@@ -44,6 +44,10 @@ import { linePathOf, type PortalFiles } from './files.ts'
 import { cancelArgs, fileReadArgs, uploadArgs } from '../remote/files.ts'
 import { usableCredential, type CredentialRow, type DenyRow, type LiveDevice, type PairBegun, type PairView, type PortalAsk, type PortalDevice, type PortalNote, type PortalStatus, type SessionEnded } from './ipc.ts'
 import { challengeLive, DevicePresence, PRESENCE_CLOCK, type PendingChallenge, type PresenceClock, type UvPurposeName } from './uv.ts'
+import { decodeBin, encodeBin } from '../remote/index.ts'
+import { outOfOrderBody } from '../remote/projection.ts'
+import { decodePeekAck, peekCloseArgs, peekInputArgs, peekOpenArgs, type PeekClosedWhy } from '../remote/peek.ts'
+import { TerminalPeek, type PeekOpenRefusal, type PeekPipe, type PeekTimers } from './terminal.ts'
 
 /** The body of uv.register (two base64url strings within the caps of WEBAUTHN_LIMITS) fits in this, JSON included. */
 export const UV_REGISTER_BODY_MAX = 8 * 1024
@@ -58,7 +62,8 @@ const CHANNEL_ID = /^[\w.:-]{1,64}$/
  * its real outcome itself, #extWrite).
  */
 /** `late`: the device was answered by the deadline, and this is the act's real outcome when it comes (an audit `late:<result>`). */
-interface Served { status: ResStatus; bytes: Bytes; audit?: string; target?: string; lockout?: boolean; final?: false; closeSession?: true; late?: Promise<string> }
+/** `after`: what runs right after the answer was written to the device (a stream's first screen follows its open's answer). */
+interface Served { status: ResStatus; bytes: Bytes; audit?: string; target?: string; lockout?: boolean; final?: false; closeSession?: true; late?: Promise<string>; after?: () => void }
 /** An act done, as the act cache keeps it: its op too, so its actId never answers for another op. */
 interface DoneAct { op: number; status: ResStatus; body: Bytes }
 type ProofVerdict = { ok: true; purpose: UvPurposeName } | { ok: false; status: ResStatus; audit: string; lockout?: boolean }
@@ -126,6 +131,13 @@ export interface HouseDeps {
   appActs?: PipeWrites
   /** How long a repeat of an app's act still in flight waits for its outcome (that path's deadline; a bench lowers both). */
   appActTimeoutMs?: number
+  /**
+   * Peeking at a terminal (RR6 6.2, ./terminal.ts): the observer's attach, its detach and the keys, on the pipe. Absent: the
+   * terminal lines answer `not-implemented`, and a BIN from a device is a protocol error as before.
+   */
+  peek?: PeekPipe
+  /** A test's clock for the terminal's timers (with `now`). */
+  peekTimers?: PeekTimers
 }
 
 /** The scope a device needs to be told anything (the push lines'), and the one a channel's notice also needs (it says a channel calls her and opens one). */
@@ -143,7 +155,20 @@ const FILE_CHUNK_OPS: ReadonlySet<number> = new Set([opByName('channels.file')!.
  * is; a cancel lets go of what is there): their answers stay out of the actId cache (RR4 B-2), so they never push out the
  * act of a speech within the device's resend window.
  */
-const UNCACHED_ACT_OPS: ReadonlySet<number> = new Set(['channels.seen', 'channels.upload', 'channels.upload-cancel'].map((n) => opByName(n)!.code))
+const UNCACHED_ACT_OPS: ReadonlySet<number> = new Set([
+  'channels.seen', 'channels.upload', 'channels.upload-cancel',
+  // The terminal's lines (RR6 6.2, fio-spec 19) are idempotent by what they leave too: an open's actId names the terminal
+  // session and opening it again replaces its stream; closing twice is nothing; keys are numbered in the session, and a
+  // number already taken types nothing. A person typing sends hundreds a minute: they must not push a speech's act out.
+  'peek.terminal.open', 'peek.terminal.close', 'peek.terminal.input',
+].map((n) => opByName(n)!.code))
+/** The keys into a terminal: counted by the device's own rate of typing, not its requests nor its gestures. */
+const TYPING_OP = opByName('peek.terminal.input')!.code
+/** The status of each refusal of an open. */
+const PEEK_OPEN_STATUS: Readonly<Record<PeekOpenRefusal, ResStatus>> = {
+  'unknown-slot': RES_STATUS.notFound, 'not-running': RES_STATUS.failed, 'too-many': RES_STATUS.limit,
+  'timeout': RES_STATUS.failed, 'bad-request': RES_STATUS.badRequest, 'failed': RES_STATUS.failed,
+}
 
 interface DeviceMem {
   acts: ActCache<DoneAct>
@@ -224,6 +249,110 @@ export class House {
     this.#feeds = new ReadFeeds(deps.noticeGapsMs)
     const reads = deps.reads
     this.#marks = reads ? new SharedRead(() => reads.read('channels.marks', {}), { now: () => this.#d.now() }) : undefined
+    this.#peek = deps.peek
+      ? new TerminalPeek<SessionRoute>({
+        pipe: deps.peek, now: () => this.#d.now(), log: (m) => this.#d.log(m), limits: this.#lim,
+        ...(deps.peekTimers ? { timers: deps.peekTimers } : {}),
+        deviceOf: (s) => s.deviceId,
+        barred: (s) => this.#peekBarred(s),
+        bin: (s, stream, bytes) => this.#peekWrite(s, 'BIN', encodeBin({ stream, data: bytes as Bytes })),
+        screen: (s, e) => this.#peekEvent(s, EVT.peekScreen, e),
+        closed: (s, e) => this.#peekEvent(s, EVT.peekClosed, e),
+        audit: (act, result, deviceId, slotId) => this.#audit(act, result, deviceId, slotId),
+      })
+      : undefined
+  }
+
+  // ---- peeking at a terminal (RR6 6.2, fio-spec 19; ./terminal.ts) ---------------------------------------------------
+
+  readonly #peek: TerminalPeek<SessionRoute> | undefined
+
+  /** Tetherd wrote output of a pane the portal observes, said its new size, or the pane has no process any more. */
+  slotOutput(slotId: string, data: string): void { this.#peek?.output(slotId, data) }
+  slotResized(slotId: string, cols: number, rows: number): void { this.#peek?.resized(slotId, cols, rows) }
+  slotEnded(slotId: string): void { this.#peek?.slotEnded(slotId) }
+  /** Streams open and bytes waiting at the house for them (a test and the status read them). */
+  peekLoad(): { streams: number; pendingBytes: number; watching: string[] } {
+    return { streams: this.#peek?.streams ?? 0, pendingBytes: this.#peek?.pendingBytes ?? 0, watching: this.#peek?.watching ?? [] }
+  }
+
+  /**
+   * Why a session may not be shown a pane now, by the line of the screen's event (rule 6: asked at every write, not only at
+   * the open): the session ended or its device is shut, the device lost the scope, or the session is not unlocked.
+   */
+  #peekBarred(s: SessionRoute): PeekClosedWhy | undefined {
+    if (this.#closedTo(s) || s.session.state !== 'open') return 'gone'
+    const scopes = new Set(this.#devices.get(s.deviceId)?.scopes ?? [])
+    if (!scopes.has(EVT.peekScreen.scope)) return 'scope'
+    return gateEvent(EVT.peekScreen, { scopes, presence: this.#sessionPresence(s, this.#d.now()).presence }) ? undefined : 'locked'
+  }
+
+  /** One record of a stream to its session, in the order asked (the session seals one at a time). Never logged. */
+  #peekWrite(s: SessionRoute, ctype: 'BIN' | 'EVT', content: Bytes): void {
+    if (s.session.state !== 'open') return
+    void s.session.send(ctype, content, this.#d.now()).then(
+      (fx) => this.#sessionEffects(s, fx),
+      (e: unknown) => { if (!(e instanceof WireError)) this.#d.log(`peek: a record could not be written (${(e as Error).name})`) },
+    )
+  }
+
+  #peekEvent<K extends 'peek.terminal.screen' | 'peek.terminal.closed'>(s: SessionRoute, line: EvtLine & { name: K }, src: EventSource<K>): void {
+    const scopes = new Set(this.#devices.get(s.deviceId)?.scopes ?? [])
+    if (!gateEvent(line, { scopes, presence: this.#sessionPresence(s, this.#d.now()).presence })) return
+    this.#peekWrite(s, 'EVT', this.#evt(line, src))
+  }
+
+  /** A device's BIN: the acknowledgement of a stream (the only BIN a device writes). Anything else of that shape is a protocol error. */
+  #peekAck(s: SessionRoute, content: Bytes): void {
+    let total: number | undefined
+    let stream = 0
+    try { const b = decodeBin(content); stream = b.stream; total = decodePeekAck(b.data) } catch { total = undefined }
+    if (!this.#peek || total === undefined) {
+      void s.session.close(CLOSE.protocol, this.#d.now()).then((x) => this.#sessionEffects(s, x))
+      return
+    }
+    // A frame for a stream that is not open crossed its close on the way: dropped.
+    this.#peek.ack(s, stream, total)
+  }
+
+  /** `peek.terminal.open`: the stream, the pane's size and the count of this terminal session's keys; the screen follows the answer. */
+  async #peekOpen(s: SessionRoute, req: Req, body: Record<string, unknown>): Promise<Served> {
+    const peek = this.#peek
+    if (!peek) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented'), final: false }
+    const a = peekOpenArgs(body)
+    if (typeof a === 'string') return { status: RES_STATUS.badRequest, bytes: errorBody(a), final: false }
+    const target = a.slotId
+    if (this.#closedTo(s)) return { status: RES_STATUS.failed, bytes: errorBody('failed'), audit: 'refused:revoked', target, final: false }
+    const r = await peek.open(s, a.slotId, toHex(req.actId!))
+    if (!r.ok) return { status: PEEK_OPEN_STATUS[r.why], bytes: errorBody(r.why), audit: `refused:${r.why}`, target, final: false }
+    return { status: RES_STATUS.ok, bytes: resultBody('peek.terminal.open', r), target, final: false, after: () => peek.start(s, r.stream) }
+  }
+
+  #peekClose(s: SessionRoute, body: Record<string, unknown>): Served {
+    const peek = this.#peek
+    if (!peek) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented'), final: false }
+    const a = peekCloseArgs(body)
+    if (typeof a === 'string') return { status: RES_STATUS.badRequest, bytes: errorBody(a), final: false }
+    const target = peek.close(s, a.stream)
+    return { status: RES_STATUS.ok, bytes: resultBody('peek.terminal.close', {}), ...(target ? { target } : {}), final: false }
+  }
+
+  /**
+   * `peek.terminal.input`: the gate already checked the write scope and the elevation window of THIS message. The audit's
+   * line says the device, the pane and the result; how many bytes were typed is said apart, by count (./terminal.ts); the
+   * keys themselves go to the pipe and nowhere else.
+   */
+  #peekInput(s: SessionRoute, body: Record<string, unknown>): Served {
+    const peek = this.#peek
+    if (!peek) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented'), final: false }
+    const a = peekInputArgs(body)
+    if (typeof a === 'string') return { status: RES_STATUS.badRequest, bytes: errorBody(a), final: false }
+    if (this.#closedTo(s)) return { status: RES_STATUS.failed, bytes: errorBody('failed'), audit: 'refused:revoked', final: false }
+    const r = peek.input(s, a.stream, a.seq, a.data, a.bytes)
+    if (r.ok) return { status: RES_STATUS.ok, bytes: resultBody('peek.terminal.input', { seq: r.seq }), audit: r.repeat ? 'replay' : 'ok', target: r.slotId, final: false }
+    if (r.why === 'unknown-stream') return { status: RES_STATUS.notFound, bytes: errorBody('unknown-stream'), audit: 'refused:unknown-stream', final: false }
+    if (r.why === 'slow-down') return { status: RES_STATUS.limit, bytes: errorBody('slow-down'), audit: 'limit:bytes', target: r.slotId, final: false }
+    return { status: RES_STATUS.failed, bytes: outOfOrderBody(r.expect), audit: 'refused:out-of-order', target: r.slotId, final: false }
   }
 
   /**
@@ -399,6 +528,7 @@ export class House {
 
   forgetDevice(deviceId: string): void {
     this.#d.push?.forget(deviceId)
+    this.#peek?.forgetDevice(deviceId)
     this.#devices.delete(deviceId)
     this.#closeDevice(deviceId, CLOSE.revoked)
     this.#mem.delete(deviceId)
@@ -413,6 +543,8 @@ export class House {
     this.#d.push?.forget(deviceId)
     const mem = this.#mem.get(deviceId)
     if (mem) mem.revoking = true
+    // Its terminals go now, before its sessions finish closing: a revoked device sees and types nothing more.
+    this.#peek?.forgetDevice(deviceId)
     await this.#closeDevice(deviceId, CLOSE.revoked)
     const added: DenyRow[] = []
     for (const r of deny) if (this.#addDeny(r.ticketId, r.exp)) added.push(r)
@@ -424,6 +556,7 @@ export class House {
 
   /** The remote goes off: every session gets CLOSE(0x06), the pairing in course is cancelled. */
   async shutdown(): Promise<void> {
+    this.#peek?.shutdown()
     for (const deviceId of [...this.#mem.keys()]) await this.#closeDevice(deviceId, CLOSE.remoteOff)
     if (this.#pairing && !this.#isOver(this.#pairing.view.state)) this.#pairEffects(await this.#pairing.p.cancel(this.#d.now()))
   }
@@ -685,14 +818,15 @@ export class House {
         this.#endSession(s, e.reason)
         if (this.#routes.has(s.route)) this.#close(s.route)
       } else if (e.ctype === 'REQ') void this.#request(s, e.content)
-      else {
-        // A device writes only REQ and BIN; BIN needs a stream opened by a REQ, and this milestone opens none.
-        void s.session.close(CLOSE.protocol, this.#d.now()).then((x) => this.#sessionEffects(s, x))
-      }
+      // A device writes only REQ and BIN, and its only BIN is the acknowledgement of a terminal's stream (fio-spec 19).
+      else if (e.ctype === 'BIN') this.#peekAck(s, e.content)
+      else void s.session.close(CLOSE.protocol, this.#d.now()).then((x) => this.#sessionEffects(s, x))
     }
   }
 
   #endSession(s: SessionRoute, reason: string): void {
+    // However the session ends, nothing stays observed at tetherd on its account (closing twice is nothing).
+    this.#peek?.closeOwner(s)
     if (this.#routes.get(s.route) === s) { this.#routes.delete(s.route); this.#queues.delete(s.route) }
     else if (!this.#mem.get(s.deviceId)?.sessions.has(s)) return // already ended: one line per session
     this.#audit('session.end', reason, s.deviceId)
@@ -759,9 +893,11 @@ export class House {
     // The rate of the device, all its sessions together, before anything of the request is looked at, the ceiling in flight
     // included: a request refused for being one too many in flight still counts, so insisting closes the session.
     // A chunk of a file counts against the device's bytes of files a minute instead (limits.ts fileChunksPerDevicePerMin).
+    // Keys into a terminal count against the device's rate of typing instead (limits.ts typingPerDevicePerMin).
     const chunk = FILE_CHUNK_OPS.has(req.op)
-    const rate = chunk ? mem.limiter.fileChunk(nowMs) : mem.limiter.request(nowMs)
-    if (rate !== 'ok') return this.#overRate(s, req, chunk ? 'file' : 'req', rate)
+    const typing = req.op === TYPING_OP
+    const rate = chunk ? mem.limiter.fileChunk(nowMs) : typing ? mem.limiter.typing(nowMs) : mem.limiter.request(nowMs)
+    if (rate !== 'ok') return this.#overRate(s, req, chunk ? 'file' : typing ? 'typing' : 'req', rate)
     if (s.inflight >= this.#lim.inflightMax) {
       this.#audit('limit.inflight', 'limit', s.deviceId, opByCode(req.op)?.name)
       return this.#send(s, req.reqId, RES_STATUS.limit, emptyBody())
@@ -779,7 +915,7 @@ export class House {
       return this.#send(s, req.reqId, verdict.status, verdict.status === RES_STATUS.unknownOp ? errorBody('unknown-op') : emptyBody())
     }
     const line = verdict.line
-    if (line.gesture) {
+    if (line.gesture && !typing) {
       const gestureRate = mem.limiter.gesture(nowMs)
       if (gestureRate !== 'ok') return this.#overRate(s, req, 'gesture', gestureRate)
     }
@@ -819,6 +955,7 @@ export class House {
     // Chained after the line above, so `late:<result>` always follows the `timeout` it corrects.
     if (served.late && audited(line)) void served.late.then((r) => this.#audit(line.name, `late:${r}`, s.deviceId, served.target))
     await this.#send(s, req.reqId, status, bytes)
+    served.after?.()
     // The fifth invalid proof (spec 7.4 point 6): the answer goes, then every session of the device.
     if (served.lockout) await this.#closeDevice(s.deviceId, CLOSE.limit)
     // A device that insists over its speech ceiling (limits.ts strikes): the answer goes, then this session, as #overRate.
@@ -888,7 +1025,12 @@ export class House {
         // Only lowers power: the device goes back to locked and the window closes, in every session of it (6.2).
         this.#memOf(s.deviceId).presence.lock()
         s.uvPending = undefined
+        // A locked device looks at no terminal: its streams close now, told why.
+        this.#peek?.closeDevice(s.deviceId, 'locked')
         return ok(resultBody('session.lock', this.#presenceBody(s)))
+      case 'peek.terminal.open': return this.#peekOpen(s, req, body)
+      case 'peek.terminal.close': return this.#peekClose(s, body)
+      case 'peek.terminal.input': return this.#peekInput(s, body)
       case 'uv.challenge': return this.#uvChallenge(s, body)
       case 'uv.assert': return this.#uvAssert(s, line, req)
       case 'uv.register': return this.#uvRegister(s, body)
@@ -1470,9 +1612,9 @@ export class House {
    * The device went over its rate (src/remoted/limits.ts): the request is answered `limit` and leaves a line naming the
    * operation; a device that insists (`close`) loses the session with CLOSE(0x07). Its counters outlive the session.
    */
-  async #overRate(s: SessionRoute, req: Req, kind: 'req' | 'gesture' | 'file', verdict: 'limit' | 'close'): Promise<void> {
+  async #overRate(s: SessionRoute, req: Req, kind: 'req' | 'gesture' | 'file' | 'typing', verdict: 'limit' | 'close'): Promise<void> {
     this.#audit(`limit.${kind}`, verdict, s.deviceId, opByCode(req.op)?.name)
-    if (verdict === 'limit') return this.#send(s, req.reqId, RES_STATUS.limit, kind === 'file' ? errorBody('slow-down') : emptyBody())
+    if (verdict === 'limit') return this.#send(s, req.reqId, RES_STATUS.limit, kind === 'file' || kind === 'typing' ? errorBody('slow-down') : emptyBody())
     this.#sessionEffects(s, await s.session.close(CLOSE.limit, this.#d.now()))
   }
 
@@ -1567,12 +1709,19 @@ export class House {
     if (channels) jobs.push(this.#pushEvent(EVT.channelsChanged, channels, (r) => r.follows.channels))
     const regency = this.#feeds.takeRegency(nowMs)
     if (regency) jobs.push(this.#pushEvent(EVT.regencyChanged, regency, (r) => r.follows.regency))
+    // The terminals: a stream whose session locked by idleness or lost its scope, or that nobody draws, goes here.
+    this.#peek?.tick(nowMs)
     await Promise.all(jobs)
+  }
+
+  /** The one place an EVT is encoded: its code from the event's line, its body from the event's projector. */
+  #evt<K extends EvtName>(line: EvtLine & { name: K }, src: EventSource<K>): Bytes {
+    return encodeEvt({ evt: line.code, body: eventBody(line.name, src) })
   }
 
   /** One event to every open session that follows it and whose device may get it now (gateEvent: scope and presence). */
   async #pushEvent<K extends EvtName>(line: EvtLine & { name: K }, src: EventSource<K>, follows: (r: SessionRoute) => boolean): Promise<void> {
-    const evt = encodeEvt({ evt: line.code, body: eventBody(line.name, src) })
+    const evt = this.#evt(line, src)
     for (const r of [...this.#routes.values()]) {
       if (r.kind !== 'session' || !follows(r) || r.session.state !== 'open') continue
       const dv = this.#devices.get(r.deviceId)

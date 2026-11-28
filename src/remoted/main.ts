@@ -32,6 +32,8 @@ import { pipeActs } from './acts.ts'
 import { APP_ACT_PORTAL_MS } from '../remote/app-acts.ts'
 import { PortalFiles } from './files.ts'
 import { audOf, RelayLink } from './relay.ts'
+import { pipePeek, slotHasEnded } from './terminal.ts'
+import type { Limits } from './limits.ts'
 
 const home = tetherHome()
 const remoteDir = join(home, 'remote')
@@ -129,8 +131,11 @@ async function main(): Promise<void> {
 
   const attention = new AttentionView()
   let feed: House | undefined // the slots and tetherd's events also feed the house's thin notices, once it exists
-  client.on('state', (s) => { attention.state(s); feed?.slotsChanged() })
-  client.on('removed', (id) => { attention.removed(id); feed?.slotsChanged() })
+  client.on('state', (s) => { attention.state(s); feed?.slotsChanged(); if (slotHasEnded(s.status)) feed?.slotEnded(s.slotId) })
+  client.on('removed', (id) => { attention.removed(id); feed?.slotsChanged(); feed?.slotEnded(id) })
+  // The output and the size of the panes the portal observes for a device that peeks (./terminal.ts): only those reach it.
+  client.on('data', (slotId, data) => feed?.slotOutput(slotId, data))
+  client.on('resized', (slotId, cols, rows) => feed?.slotResized(slotId, cols, rows))
   client.on('ext-event', (e) => feed?.extEvent(e.ext, e.name, e.payload))
   attention.reset((await client.request({ t: 'list' })).slots ?? [])
 
@@ -149,6 +154,13 @@ async function main(): Promise<void> {
   const channelsGap = knob('TETHER_TEST_REMOTE_CHANNELS_GAP_MS')
   const regencyGap = knob('TETHER_TEST_REMOTE_REGENCY_GAP_MS')
   const uploadIdleMs = knob('TETHER_TEST_REMOTE_UPLOAD_IDLE_MS')
+  // Bench: a smaller window and ceiling of a terminal's stream, to reach them with a short flood (./limits.ts).
+  const peekKnobs = {
+    peekWindowBytes: knob('TETHER_TEST_REMOTE_PEEK_WINDOW'), peekPendingBytesMax: knob('TETHER_TEST_REMOTE_PEEK_PENDING'),
+    peekRingBytes: knob('TETHER_TEST_REMOTE_PEEK_RING'), peekResyncGapMs: knob('TETHER_TEST_REMOTE_PEEK_RESYNC_MS'),
+  }
+  const peekLimits = Object.fromEntries(Object.entries(peekKnobs).filter(([, v]) => v !== undefined)) as Partial<Limits>
+
   // Web Push (./push.ts): the portal dials the devices' push services itself, never through the relay. On the bench it dials
   // only the fake service of TETHER_TEST_REMOTE_PUSH_ORIGIN (http://localhost:<port>), so no test reaches a real one.
   let pushHouse: House | undefined
@@ -172,6 +184,13 @@ async function main(): Promise<void> {
     // The gestures the app does (RR5 5.1): the one pair `regency/act`, on a write path of its own. No `onStuck`: tetherd
     // answers every act by its own wait for the app (APP_ACT_BRIDGE_MS), so a late one always settles.
     appActs: pipeWrites((body) => client.request(body), { log, timeoutMs: APP_ACT_PORTAL_MS }),
+    // The class `observe`: peeking at a terminal and typing in it (RR6 6.2), the attach's answer taken in the pipe's order.
+    peek: pipePeek({
+      ask: (body, done) => client.ask(body as never, done),
+      request: (body) => client.request(body as never),
+      input: (slotId, data) => client.input(slotId, data),
+    }),
+    ...(Object.keys(peekLimits).length > 0 ? { limits: peekLimits } : {}),
     userHome: homedir(),
     // The files of a speech from afar: read from and written to the channels' folders under tetherd's home, nowhere else.
     files: new PortalFiles({ home, now: Date.now, log }),
