@@ -2369,7 +2369,7 @@ class DaemonImpl implements Daemon {
         }
         let r: ReturnType<typeof applyChange>
         try {
-          r = applyChange(slot.ronda, { ...(req.interval !== undefined ? { interval: req.interval } : {}), ...(req.nudge !== undefined ? { nudge: req.nudge } : {}), ...(req.criterion !== undefined ? { criterion: req.criterion } : {}) }, Date.now(), this.rondaAllowSeconds)
+          r = applyChange(slot.ronda, { ...(req.interval !== undefined ? { interval: req.interval } : {}), ...(req.nudge !== undefined ? { nudge: req.nudge } : {}), ...(req.criterion !== undefined ? { criterion: req.criterion } : {}) }, Date.now(), this.rondaAllowSeconds, client.kind === 'remote' ? 'remote' : undefined)
         } catch (e) {
           if (e instanceof RondaError) throw new RequestError('bad-request', e.message)
           throw e
