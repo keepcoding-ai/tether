@@ -11,7 +11,7 @@ import { opByName, RES_STATUS, toHex, type Bytes, type UvProof } from '../../src
 import { RONDA_TEXT_MAX, SLOT_NAME_MAX } from '../../src/remote/manage.ts'
 import { createManager, type ManageSession, type Prover } from '../../remote/web/src/manage.ts'
 import {
-  actStepOf, capsOf, closedMenu, closeDeskQuestion, closePaneQuestion, deskMenu, deskNameCheck, forgetClosedQuestion, hibernateQuestion,
+  actStepOf, agentChoices,capsOf, closedMenu, closeDeskQuestion, closePaneQuestion, deskMenu, deskNameCheck, forgetClosedQuestion, hibernateQuestion,
   managesAny, neighbourOf, NO_CAPS, paneMenu, PROOF_LINE, reasonCheck, refusalWords, RESEND_MS, rondaCheck, slotNameCheck, stopAgentQuestion,
   type Caps, type DeskFacts, type MenuLine, type PaneFacts,
 } from '../../remote/web/src/manage-rules.ts'
@@ -22,6 +22,18 @@ const labels = (lines: readonly MenuLine[]): string[] => lines.map(l => (l === '
 const desk = (o: Partial<DeskFacts> = {}): DeskFacts => ({ id: 'd1', name: 'Obra', kind: 'queue', asleep: false, queue: 2, awake: 2, ...o })
 const pane = (o: Partial<PaneFacts> = {}): PaneFacts => ({
   id: 'p1', deskId: 'd1', title: 'conferente', type: 'terminal', agent: { name: 'conferente' }, asleep: false, exited: false, busy: false, moveTo: 1, ...o,
+})
+
+describe('who to give to', () => {
+  test('two agents of one name come out with different labels, each saying its desk and folder', () => {
+    const where = (id: string) => (id === 'b' ? { desk: 'Obra', folder: 'C:\\code\\api' } : { desk: 'Casa', folder: '/home/x/web' })
+    const rows = agentChoices([{ id: 'b', name: 'Claude', kind: 'claude' }, { id: 'a', name: 'Claude', kind: 'claude' }, { id: 'c', name: 'Ana', kind: 'claude' }], () => 'Claude Code', where)
+    assert.deepEqual(rows.map(r => r.value), ['b', 'a', 'c'], 'the list keeps its order')
+    assert.deepEqual(rows.map(r => r.label), ['Claude (2)', 'Claude', 'Ana'], 'the numbering follows the id order')
+    assert.equal(rows[0]?.detail, 'Claude Code · Obra · api')
+    assert.equal(rows[1]?.detail, 'Claude Code · Casa · web')
+    assert.equal(rows[0]?.title, 'Claude · Obra · C:\\code\\api')
+  })
 })
 
 describe('what the device may do', () => {

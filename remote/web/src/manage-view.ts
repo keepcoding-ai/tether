@@ -18,7 +18,7 @@ import type { OpName } from '../../../src/remote/scopes.ts'
 import type { RemoteHouse } from './host.ts'
 import type { ActOptions, ActOutcome, Manager } from './manage.ts'
 import {
-  ALREADY, closeDeskQuestion, closedMenu, closePaneQuestion, deskMenu, deskNameCheck, forgetClosedQuestion, forgetInUseQuestion,
+  agentChoices, ALREADY, closeDeskQuestion, closedMenu, closePaneQuestion, deskMenu, deskNameCheck, forgetClosedQuestion, forgetInUseQuestion,
   forgetProcQuestion, hibernateQuestion, isDeskColor, neighbourOf, paneMenu, PROVING, rondaCheck, refusalWords, slotNameCheck,
   stopAgentQuestion, type DeskFacts, type ManageAct, type MenuLine, type PaneFacts,
 } from './manage-rules.ts'
@@ -286,7 +286,12 @@ export class ManageUi {
   /** "Dar … a…": the agents of the house (the pane's own included: the app gives a pane to the agent that runs in it too). */
   private pickAgent(title: string): Promise<string | undefined> {
     const agents = this.input().agents
-    return pick(this.d.tier(), title, agents.map(a => ({ value: a.id, label: a.name, detail: engineOf(a.kind).label })), {
+    // The tree carries no folder: the pane's title (when it says more than the name) stands in for it.
+    const where = (id: string) => {
+      const at = this.paneAt(id)
+      return at ? { desk: at.desk.name, folder: at.pane.title } : undefined
+    }
+    return pick(this.d.tier(), title, agentChoices(agents, k => engineOf(k).label, where), {
       note: 'Dar poder a um agente pode pedir a biometria deste aparelho.', empty: 'Nenhum agente na casa',
     })
   }
