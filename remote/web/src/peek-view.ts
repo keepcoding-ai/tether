@@ -11,7 +11,7 @@
 import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import { DEFAULT_APPEARANCE, terminalTheme } from '../../../app/shared/terminal-theme.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
-import type { Peeker, PeekRun, PeekSink } from './peek.ts'
+import type { Peeker, PeekRun, PeekSink, PeekSource } from './peek.ts'
 import { anchoredScroll, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, STRIP, type InputForm } from './peek-rules.ts'
 import type { TermView } from './peek-term.ts'
 import { el } from './ui-lite.ts'
@@ -178,13 +178,16 @@ export class PeekView {
     this.ro.observe(this.host)
   }
 
-  /** The pane peeked at now. */
-  shown(): string | undefined { return this.run?.slotId }
+  /** The pane peeked at now (a process's record is no pane). */
+  shown(): string | undefined { return this.run?.source === 'term' ? this.run.slotId : undefined }
+
+  /** "Espiar o registro": the record of the background process `name`, live and read only (no "Digitar", no keys). */
+  openProc(name: string): void { this.open(name, 'proc') }
 
   /** "Espiar": the terminal of `slotId`. The same pane again only gives the keyboard back to it. */
-  open(slotId: string): void {
+  open(slotId: string, source: PeekSource = 'term'): void {
     if (this.disposed) return
-    if (this.run?.slotId === slotId) { this.stage.focus({ preventScroll: true }); return }
+    if (this.run?.slotId === slotId && this.run.source === source) { this.stage.focus({ preventScroll: true }); return }
     this.stopRun()
     const active = document.activeElement
     this.opener = active instanceof HTMLElement && active !== document.body && !this.element.contains(active) ? active : undefined
@@ -193,6 +196,7 @@ export class PeekView {
     this.early = []
     this.term?.reset()
     this.element.dataset.slot = slotId
+    this.element.dataset.source = source
     const sink: PeekSink = {
       screen: (cols, rows, reset) => this.draw(t => {
         if (reset) t.reset()
@@ -204,7 +208,7 @@ export class PeekView {
       write: (data, drawn) => this.draw(t => t.write(data, drawn)),
       changed: () => this.paint(),
     }
-    this.run = this.d.peeker.open(slotId, sink)
+    this.run = this.d.peeker.open(slotId, sink, source)
     this.place()
     this.element.hidden = false
     this.paint()
@@ -237,6 +241,8 @@ export class PeekView {
   /** The house changed: the head follows the pane; a pane gone from the tree closes its peek. */
   refresh(): void {
     if (!this.run) return
+    // A process's record is not in the house's tree: nothing there says it left (the stream's own close does).
+    if (this.run.source === 'proc') return
     const f = this.d.facts(this.run.slotId)
     if (!f) { if (this.d.treeKnown() && this.run.state.s !== 'waiting') this.close(); return }
     this.paintTitle(f)
@@ -254,8 +260,8 @@ export class PeekView {
   }
 
   /** What a test or a capture reads of the peek (text and flags, never the terminal's content). */
-  snapshot(): { slot: string | undefined; state: string | undefined; typing: string | undefined; input: InputForm; scale: number; cols: number; rows: number } {
-    return { slot: this.run?.slotId, state: this.run?.state.s, typing: this.run?.typing, input: this.form(), scale: this.scale, cols: this.cols, rows: this.rows }
+  snapshot(): { slot: string | undefined; source: string | undefined; state: string | undefined; typing: string | undefined; input: InputForm; scale: number; cols: number; rows: number } {
+    return { slot: this.run?.slotId, source: this.run?.source, state: this.run?.state.s, typing: this.run?.typing, input: this.form(), scale: this.scale, cols: this.cols, rows: this.rows }
   }
 
   // ---------------------------------------------------------------- the terminal
@@ -338,11 +344,23 @@ export class PeekView {
     this.element.setAttribute('aria-label', `Terminal de ${f.name}`)
   }
 
+  /** The head of a process's record: its name and what it is (there is no desk to name). */
+  private paintProcTitle(name: string): void {
+    const label = el('b', 'rr-peek-n', name)
+    const what = el('small', 'rr-peek-w', 'Registro do processo · só ver')
+    this.title.replaceChildren(glyph('terminal-window'), el('span', 'rr-peek-tt'))
+    this.title.lastElementChild!.append(label, what)
+    this.element.setAttribute('aria-label', `Registro de ${name}`)
+  }
+
   private paint(): void {
     const r = this.run
     if (!r) return
-    const f = this.d.facts(r.slotId)
-    if (f) this.paintTitle(f)
+    if (r.source === 'proc') this.paintProcTitle(r.slotId)
+    else {
+      const f = this.d.facts(r.slotId)
+      if (f) this.paintTitle(f)
+    }
     const form = this.form()
     const typing = r.typing
     const open = r.state.s === 'open'
@@ -369,7 +387,7 @@ export class PeekView {
     this.wasOn = on
     // The cover: opening, waiting for the connection, or closed (with the sentence and, when it makes sense, "Espiar de novo").
     const s = r.state
-    const cover = s.s === 'closed' ? s.text : s.s === 'waiting' ? PEEK_TEXT.waiting : s.s === 'opening' ? PEEK_TEXT.opening : ''
+    const cover = s.s === 'closed' ? s.text : s.s === 'waiting' ? PEEK_TEXT.waiting : s.s === 'opening' ? (r.source === 'proc' ? PEEK_TEXT.procOpening : PEEK_TEXT.opening) : ''
     this.cover.hidden = cover === ''
     this.coverText.textContent = cover
     this.againBtn.hidden = !(s.s === 'closed' && s.again)

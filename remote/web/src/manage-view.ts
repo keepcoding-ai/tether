@@ -45,6 +45,8 @@ export interface ManageUiDeps {
   pane(): RegencyPane | undefined
   /** The reading card of a pane ("Espiar"). */
   quick(target: Target): void
+  /** "Espiar o registro" of a process: its record, live and read only (peek.ts, fio-spec 20). Absent: the casing has no peek. */
+  peekProc?(name: string): void
   /** Paint the casing again (the "fazendo…" lines, "Sistema"). */
   schedule(): void
   now(): number
@@ -362,10 +364,15 @@ export class ManageUi {
   /** The "⋯" of a process (the view's own lists the record, which lives on the machine): "Esquecer…" from afar. */
   procMenu(name: string, anchor: HTMLElement): void {
     const r = anchor.getBoundingClientRect()
-    const rows: ContextMenuEntry[] = [{ icon: 'eye', label: 'O registro se vê na máquina', disabled: true, run: () => {} }]
+    const rows: ContextMenuEntry[] = this.canPeekProc()
+      ? [{ icon: 'eye', label: 'Espiar o registro', run: () => { this.d.peekProc!(name) } }]
+      : [{ icon: 'eye', label: 'O registro se vê na máquina', disabled: true, run: () => {} }]
     if (this.d.manager.caps.destructive) rows.push('sep', { icon: 'trash', label: 'Esquecer…', danger: true, run: () => { void this.forgetProc(name) } })
     this.d.menu.open(Math.round(r.left), Math.round(r.bottom + 2), rows)
   }
+
+  /** A device that may look at terminals may look at a process's record (the same read scope), when the casing has a peek. */
+  private canPeekProc(): boolean { return this.d.peekProc !== undefined && this.d.manager.peek.read }
 
   private async forgetProc(name: string): Promise<void> {
     if (!(await ask(this.d.tier(), forgetProcQuestion(name)))) return
@@ -476,8 +483,12 @@ export class ManageUi {
       procsActive: () => this.d.manager.caps.procs,
       identity: paneId => { const a = this.agentOf(paneId); return a ? { kind: a.kind, name: a.name, seed: a.id } : undefined },
       proc: (act, name, opts) => this.proc(act, name, opts?.force !== undefined ? { force: opts.force } : undefined) as ReturnType<SystemViewHost['proc']>,
-      // The record lives on the machine: a click on a process' head does nothing from afar (its button is not drawn).
-      peekLog: () => ({ ok: true }),
+      // "Espiar o registro" (RR6 6.4): the button, a click on the head and the menu open the record, live and read only.
+      peekLog: name => {
+        if (!this.canPeekProc()) return { refusal: 'Este aparelho não tem permissão para espiar.' }
+        this.d.peekProc!(name)
+        return { ok: true }
+      },
       logOnDesk: async () => undefined,
       seen: () => {},
       setRonda: (id, change) => this.setRonda(id, change),

@@ -307,6 +307,10 @@ export const PEEK_TEXT = {
   line: 'Digite e toque Enter',
   send: 'Enviar',
   readOnly: 'Só ver: daqui não se digita.',
+  /** The record of a process (fio-spec 20). */
+  procOpening: 'Abrindo o registro…',
+  procGone: 'Este processo não existe mais na máquina.',
+  procTitle: 'Registro',
   tooBig: 'O texto colado passa de 256 KiB: nada foi enviado.',
   keys: 'Teclas',
 } as const
@@ -328,7 +332,18 @@ export function closedWords(why: string): { text: string; again: boolean } {
 const errorOf = (body: Record<string, unknown>): string | undefined => (typeof body.error === 'string' && /^[a-z][a-z-]{0,31}$/.test(body.error) ? body.error : undefined)
 
 /** Why an open was refused, in the person's words, and whether trying again makes sense. `locked`: the session asks for presence. */
-export function openRefusal(r: { status: number; body: Record<string, unknown> }): { code: string; text: string; again: boolean } {
+export function openRefusal(r: { status: number; body: Record<string, unknown> }, source: 'term' | 'proc' = 'term'): { code: string; text: string; again: boolean } {
+  const base = terminalRefusal(r)
+  if (source !== 'proc') return base
+  // The record of a process (fio-spec 20): the same refusals, in its words.
+  if (r.status === RES_STATUS.notFound) return { ...base, text: PEEK_TEXT.procGone }
+  if (r.status === RES_STATUS.noScope) return { ...base, text: 'Este aparelho não tem permissão para espiar.' }
+  if (r.status === RES_STATUS.limit && base.code === 'too-many') return { ...base, text: 'Já há coisas demais sendo espiadas de longe agora (duas por aparelho). Feche uma e tente de novo.' }
+  if (r.status === RES_STATUS.failed && base.code === 'refused') return { ...base, text: 'A máquina não abriu este registro.' }
+  return base
+}
+
+function terminalRefusal(r: { status: number; body: Record<string, unknown> }): { code: string; text: string; again: boolean } {
   const code = errorOf(r.body)
   switch (r.status) {
     case RES_STATUS.locked: return { code: 'locked', text: closedWords('locked').text, again: false }

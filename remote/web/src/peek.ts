@@ -19,6 +19,8 @@ import type { PresenceOutcome } from './presence.ts'
 const OPEN = opByName('peek.terminal.open')!.code
 const CLOSE = opByName('peek.terminal.close')!.code
 const INPUT = opByName('peek.terminal.input')!.code
+const OPEN_PROC = opByName('peek.proc.open')!.code
+const CLOSE_PROC = opByName('peek.proc.close')!.code
 const SCREEN_EVT = EVT.peekScreen.code
 const CLOSED_EVT = EVT.peekClosed.code
 /** The frames that may wait for an open's answer (the portal never writes more than its window before it is acknowledged). */
@@ -52,8 +54,13 @@ export interface PeekSink {
   changed(): void
 }
 
+/** What a peek watches: a pane's terminal, or the record of a background process (read only: it takes no keys). */
+export type PeekSource = 'term' | 'proc'
+
 export interface PeekRun {
+  /** The pane's id, or the process's name (`source` says which). */
   readonly slotId: string
+  readonly source: PeekSource
   readonly state: PeekState
   readonly typing: Typing
   /** A sentence to show once (a refusal of the keys, keys let go), and when it was said. */
@@ -91,8 +98,8 @@ export interface Peeker {
   heard(evt: number, body: Record<string, unknown>): boolean
   /** A BIN frame of the session. */
   bin(stream: number, data: Uint8Array): void
-  /** Peeks at `slotId` (the one before closes). */
-  open(slotId: string, sink: PeekSink): PeekRun
+  /** Peeks at `slotId`, or at the record of the process named so when `source` is 'proc' (the one before closes). */
+  open(slotId: string, sink: PeekSink, source?: PeekSource): PeekRun
   /** The peek on screen now. */
   readonly run: PeekRun | undefined
 }
@@ -131,12 +138,16 @@ export function createPeeker(d: PeekerDeps): Peeker {
     #slowMs = SLOW_MS
     #done = false
 
-    constructor(slotId: string, sink: PeekSink) {
+    readonly source: PeekSource
+
+    constructor(slotId: string, sink: PeekSink, source: PeekSource) {
       this.slotId = slotId
       this.#sink = sink
+      this.source = source
     }
 
-    get canType(): boolean { return d.canType() }
+    /** A process's record takes no keys, whatever the device's scopes. */
+    get canType(): boolean { return this.source === 'term' && d.canType() }
     get stream(): number | undefined { return this.#stream }
     get opening(): boolean { return this.#opening !== undefined }
 
@@ -151,13 +162,15 @@ export function createPeeker(d: PeekerDeps): Peeker {
       this.#forgetStream()
       this.#opening = s
       if (this.state.s !== 'open') this.#set({ s: 'opening' })
-      const r = await s.request(OPEN, { slotId: this.slotId }, { actId: this.#actId })
+      const r = this.source === 'proc'
+        ? await s.request(OPEN_PROC, { name: this.slotId }, { actId: this.#actId })
+        : await s.request(OPEN, { slotId: this.slotId }, { actId: this.#actId })
       if (this.#opening === s) this.#opening = undefined
       if (this.#done || current !== this) return
       if (r.status === -1) { this.#early.clear(); this.#lose(); return }
       if (r.status !== RES_STATUS.ok || !isStream(r.body.stream)) {
         this.#early.clear()
-        const why = openRefusal(r)
+        const why = openRefusal(r, this.source)
         if (why.code === 'locked') d.onLocked?.()
         this.#end(why.text, why.again)
         return
@@ -253,7 +266,7 @@ export function createPeeker(d: PeekerDeps): Peeker {
     // ---- the keys
 
     async startTyping(): Promise<void> {
-      if (this.#done || !d.canType() || this.typing !== 'off') return
+      if (this.#done || !this.canType || this.typing !== 'off') return
       this.typing = 'asking'
       this.#sink.changed()
       const w = await d.window()
@@ -276,7 +289,7 @@ export function createPeeker(d: PeekerDeps): Peeker {
     }
 
     type(data: string): boolean {
-      if (this.#done || this.typing === 'off') return false
+      if (this.#done || this.typing === 'off' || this.source !== 'term') return false
       if (!this.#keys.type(data, now())) { this.#say(PEEK_TEXT.tooBig); return false }
       this.#pump()
       return true
@@ -372,7 +385,7 @@ export function createPeeker(d: PeekerDeps): Peeker {
       this.#keys.clear()
       this.typing = 'off'
       if (current === this) current = undefined
-      if (s && stream !== undefined) void s.request(CLOSE, { stream }, { mutates: true })
+      if (s && stream !== undefined) void s.request(this.source === 'proc' ? CLOSE_PROC : CLOSE, { stream }, { mutates: true })
     }
 
     /** The session went (the peek waits); or a new one came (the peek reopens). */
@@ -405,9 +418,9 @@ export function createPeeker(d: PeekerDeps): Peeker {
       if (current && current.owns(stream, { t: 'bin', data })) current.frame(data)
     },
 
-    open(slotId, sink) {
+    open(slotId, sink, source = 'term') {
       current?.close()
-      const r = new Run(slotId, sink)
+      const r = new Run(slotId, sink, source)
       current = r
       void r.open()
       return r

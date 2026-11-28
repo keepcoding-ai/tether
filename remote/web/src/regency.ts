@@ -640,6 +640,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     const manage = o.manage ? new ManageUi({
       house, manager: o.manage, menu, tier: () => tier, pane: () => pane,
       quick: t => look(t, card), schedule, now,
+      ...(peekView ? { peekProc: (name: string) => peekView.openProc(name) } : {}),
     }) : undefined
     // The files of the speeches of this session (step 4.3): what they brought is let go of with the session.
     const files = remoteFiles(house)

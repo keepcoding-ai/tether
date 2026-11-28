@@ -406,3 +406,69 @@ describe('the flow of a peek (peek.ts)', () => {
     assert.equal(after.s === 'closed' && after.again, false)
   })
 })
+
+describe("the record of a process (RR6 6.4, fio-spec 20): the same flow, read only", () => {
+  const OPEN_PROC = opByName('peek.proc.open')!.code
+  const CLOSE_PROC = opByName('peek.proc.close')!.code
+
+  test('it opens by name with `peek.proc.open`, draws and acknowledges as a terminal, and closes with `peek.proc.close`', async () => {
+    const { p, tick } = bench()
+    const s = new FakeSession()
+    p.attach(s)
+    const sink = new FakeSink()
+    const run = p.open('build', sink, 'proc')
+    assert.equal(run.source, 'proc')
+    assert.deepEqual(s.last(OPEN_PROC).body, { name: 'build' })
+    assert.equal(s.calls.some(c => c.op === OPEN), false, 'never the terminal op')
+    s.last(OPEN_PROC).answer({ status: RES_STATUS.ok, body: { stream: 5, cols: 100, rows: 30, seq: 0 } })
+    await settle()
+    p.heard(SCREEN, { stream: 5, cols: 100, rows: 30, reset: true })
+    p.bin(5, bytes('linha 1\r\n'))
+    assert.deepEqual([sink.text, sink.resets, sink.size], ['linha 1\r\n', 1, '100x30'])
+    sink.flush()
+    tick(300)
+    assert.deepEqual(s.bins.at(-1), { stream: 5, total: 9 }, 'acknowledged by what was drawn, as a terminal')
+    run.close()
+    assert.deepEqual(s.last(CLOSE_PROC).body, { stream: 5 })
+    assert.equal(s.calls.some(c => c.op === CLOSE), false)
+  })
+
+  test('there is no "Digitar" and no key: not with the write scope (canType is true here), not after asking', async () => {
+    const { p, windows } = bench()
+    const s = new FakeSession()
+    p.attach(s)
+    const run = p.open('build', new FakeSink(), 'proc')
+    s.last(OPEN_PROC).answer({ status: RES_STATUS.ok, body: { stream: 5, cols: 100, rows: 30, seq: 0 } })
+    await settle()
+    assert.equal(run.canType, false)
+    await run.startTyping()
+    assert.deepEqual([run.typing, windows.length], ['off', 0], 'the biometrics is not even asked')
+    assert.equal(run.type('rm -rf /\r'), false)
+    assert.equal(s.calls.some(c => c.op === INPUT), false)
+    // A terminal of the same peeker types as before.
+    const term = p.open('slot-1', new FakeSink())
+    assert.equal(term.canType, true)
+  })
+
+  test('its own words: a process that is gone, a refusal for the scope; the terminal keeps its own', () => {
+    assert.match(openRefusal({ status: RES_STATUS.notFound, body: { error: 'unknown-slot' } }, 'proc').text, /Este processo não existe mais/)
+    assert.match(openRefusal({ status: RES_STATUS.notFound, body: { error: 'unknown-slot' } }).text, /Esta guia não existe mais/)
+    assert.doesNotMatch(openRefusal({ status: RES_STATUS.noScope, body: {} }, 'proc').text, /terminais/)
+    assert.equal(openRefusal({ status: RES_STATUS.locked, body: {} }, 'proc').code, 'locked')
+  })
+
+  test('a reconnection reopens the same session with the same id, over the process op', async () => {
+    const { p } = bench()
+    const s1 = new FakeSession()
+    p.attach(s1)
+    p.open('build', new FakeSink(), 'proc')
+    const first = s1.last(OPEN_PROC)
+    first.answer({ status: RES_STATUS.ok, body: { stream: 1, cols: 100, rows: 30, seq: 0 } })
+    await settle()
+    p.detach()
+    const s2 = new FakeSession()
+    p.attach(s2)
+    assert.equal(s2.last(OPEN_PROC).actId, first.actId)
+    assert.deepEqual(s2.last(OPEN_PROC).body, { name: 'build' })
+  })
+})
