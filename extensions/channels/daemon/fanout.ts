@@ -191,6 +191,12 @@ export interface Channels {
   forgotten(agent: AgentId, name?: string): Promise<void>
   /** The process runs again: one notice per channel with what it missed. Wired to `onSlot('spawned')`. */
   spawned(agent: AgentId): Promise<void>
+  /**
+   * The pane's tab has another name (`name`, slotTitle: the same rule `join` names a member by): the member takes it in every
+   * channel it is in, one index write, and each channel that changed gets the `channel` event. No line: it is no gesture of
+   * the channel. Wired to `onSlot('changed')`.
+   */
+  renamed(agent: AgentId, name: string): Promise<void>
   /** The display name of `who`: the moderator's setting, or the pane's tab. */
   nameOf(who: Who): string
   /** The desk channel's own gestures (desk-channel.ts calls them). */
@@ -1131,6 +1137,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       })))
     },
 
+    async renamed(agent, name) {
+      for (const c of await store.renameMember(agent, name)) emitChannel(c)
+    },
+
     dispose() {
       disposed = true
       if (clockTimer !== undefined) clock.clear(clockTimer)
@@ -1150,6 +1160,13 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   void Promise.all(store.channels().filter((c) => openPolls(c).length).map((c) => lane(c.id, async () => {
     for (const p of openPolls(c)) await ask(c, p, p.to.map((t) => t.id))
   }))).catch((e: unknown) => api.log(`canais: pedidos de enquete na volta: ${(e as Error).message}`))
+  // A tab renamed before this record heard of it (the first sight of a slot is no `changed`): each member takes its tab's
+  // name now, once, over the members of the reverse index (one rename per agent, a write only when a name differs).
+  const agents = new Set(store.channels().flatMap((c) => Object.keys(c.members)))
+  void Promise.all([...agents].map((a) => {
+    const s = slotOf(a)
+    return s ? channels.renamed(a, slotTitle(s)) : undefined
+  })).catch((e: unknown) => api.log(`canais: nomes das guias na volta: ${(e as Error).message}`))
   return channels
 }
 
@@ -1174,6 +1191,7 @@ export function wireChannels(
       const id = ev.slot.slotId
       if (ev.kind === 'removed') void ready.then((c) => c.forgotten(id, slotTitle(ev.slot))).catch((e: unknown) => api.log(`canais: guia esquecida ${id}: ${(e as Error).message}`))
       else if (ev.kind === 'spawned') void ready.then((c) => c.spawned(id)).catch((e: unknown) => api.log(`canais: volta de ${id}: ${(e as Error).message}`))
+      else if (ev.kind === 'changed') { const name = slotTitle(ev.slot); void ready.then((c) => c.renamed(id, name)).catch((e: unknown) => api.log(`canais: novo nome de ${id}: ${(e as Error).message}`)) }
     }),
     toDisposable(() => { disposed = true; live?.dispose() }),
   ]
