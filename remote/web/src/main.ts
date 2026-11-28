@@ -13,6 +13,7 @@ import { connect, type Ended, type Live } from './live.ts'
 import { pair, type PairInput } from './pair.ts'
 import { createPush } from './push.ts'
 import { createManager, type Manager } from './manage.ts'
+import { createPeeker, type Peeker } from './peek.ts'
 import { biometricsAvailable, elevate, proveAct, registerPresence, registrationOf, withPresence } from './presence.ts'
 import { mountRegency, type RemoteRegency } from './regency.ts'
 import { sessionSource, type SessionSource } from './source.ts'
@@ -82,7 +83,28 @@ function dropSource(): void {
   source = undefined
   talker?.detach()
   manager?.detach()
+  peeker?.detach()
   devicePush.detach()
+}
+
+/**
+ * "Espiar" (RR6, peek.ts), for the house this device knows: one per record, like the manager, whose scopes and elevation
+ * window it uses. Only a device with a presence credential peeks (E-8).
+ */
+let peeker: Peeker | undefined
+let peekerOf = ''
+
+function peekerFor(rec: HouseRecord | undefined): Peeker | undefined {
+  if (!rec?.credentialId) return undefined
+  if (peeker && peekerOf === rec.id) return peeker
+  peeker?.run?.close()
+  peekerOf = rec.id
+  peeker = createPeeker({
+    window: () => manager?.window() ?? Promise.resolve({ ok: false, fail: 'cut' }),
+    canType: () => manager?.peek.write === true,
+    onLocked: () => { if (live) locked(live) },
+  })
+  return peeker
 }
 
 /**
@@ -143,9 +165,10 @@ async function lockHere(): Promise<void> {
   if (!l || lock) return
   talker?.detach()
   manager?.detach()
+  peeker?.detach()
   const r = await l.request(LOCK, {}, { mutates: true })
   if (live !== l) return
-  if (r.status === RES_STATUS.ok) { lock = { busy: false }; show({ s: 'list' }) } else if (!l.ended) { talker?.attach(l); manager?.attach(l) }
+  if (r.status === RES_STATUS.ok) { lock = { busy: false }; show({ s: 'list' }) } else if (!l.ended) { talker?.attach(l); manager?.attach(l); peeker?.attach(l) }
 }
 
 function show(v: View): void {
@@ -195,6 +218,7 @@ function render(): void {
         const t = talkerFor(record)
         t?.attach(l)
         managerFor(record)?.attach(l)
+        peekerFor(record)?.attach(l)
         if (t) devicePush.attach(l)
       }
       return
@@ -278,7 +302,7 @@ function casing(): RemoteRegency {
   regency ??= mountRegency(root, {
     houseName: record?.houseName ?? '', onRetry: retryNow,
     ...(talk ? { talk, onLock: () => void lockHere(), push: devicePush } : {}),
-    ...(talk && managerFor(record) ? { manage: managerFor(record)! } : {}),
+    ...(talk && managerFor(record) ? { manage: managerFor(record)!, ...(peekerFor(record) ? { peek: peekerFor(record)! } : {}) } : {}),
     layout: {
       initial: paramsOfUrlState(parseUrlState(location.search)),
       changed: l => writeUrlState(location, history, urlStateOf(l)),
@@ -348,6 +372,8 @@ async function adopt(l: Live, notice?: string): Promise<void> {
   lastContactMs = Date.now()
   l.onEvent = (evt, body) => {
     if (live === l) lastContactMs = Date.now()
+    // A peeked terminal's events (its screen, its close) are the peek's alone.
+    if (live === l && peeker?.heard(evt, body)) return
     if (source?.live === l && source.src.heard(evt, body)) return
     if (evtByCode(evt)?.name !== 'attention.changed') return
     const w = parseWaiting(body)
@@ -355,6 +381,7 @@ async function adopt(l: Live, notice?: string): Promise<void> {
     list = w
     if (view.s === 'list') show({ s: 'list' })
   }
+  l.onBin = (stream, data) => { if (live === l) { lastContactMs = Date.now(); peeker?.bin(stream, data) } }
   l.onEnded = (e) => { if (live === l) { live = undefined; lock = undefined; void ended(e) } }
   lock = undefined
   sayVisible(l)
@@ -403,6 +430,7 @@ function yieldHouse(): void {
   // The other window goes on with what waited to be said (the outbox is the origin's): this one sends nothing more.
   talker?.detach()
   manager?.detach()
+  peeker?.detach()
   const l = live
   live = undefined
   lock = undefined
@@ -467,6 +495,9 @@ async function ended(e: Ended): Promise<void> {
     manager?.dispose()
     manager = undefined
     managerOf = ''
+    peeker?.run?.close()
+    peeker = undefined
+    peekerOf = ''
     record = undefined
     dropHouseLock()
     list = { items: [], more: 0 }

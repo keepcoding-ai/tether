@@ -23,6 +23,9 @@ import { ManageUi } from './manage-view.ts'
 import { ChannelAfar } from './channel-afar.ts'
 import { channelAfarOf } from './channel-afar-rules.ts'
 import { createMenu } from './menu.ts'
+import type { Peeker } from './peek.ts'
+import { offersTerminal } from './peek-rules.ts'
+import { PeekView, type PeekFacts } from './peek-view.ts'
 import type { Talker } from './talk.ts'
 import type { DevicePush } from './push.ts'
 import { PUSH_TEXT } from './push-rules.ts'
@@ -98,6 +101,8 @@ export interface RemoteRegency {
     link: 'live' | 'closed' | 'offline' | 'loading'; tier: Tier; paneTier: Tier | undefined; card: string | undefined; channel: string | undefined
     /** Managing from afar: the last notice and the rows whose act is on its way. */
     manage?: { notice: string | undefined; doing: string[] }
+    /** "Espiar": the pane peeked at, the flow's state, typing, how keys are typed, the scale and the PTY's size. */
+    peek?: ReturnType<PeekView['snapshot']>
   }
   dispose(): void
 }
@@ -129,6 +134,11 @@ export interface RegencyOptions {
    * rows show; without any `manage:*` scope the pane stays as it reads. Absent: reading only.
    */
   manage?: Manager
+  /**
+   * "Espiar" (RR6): the terminal of a live pane, over the session (peek.ts). With it, a pane that offers its terminal opens
+   * it (the row's tap, the menu's "Espiar"); the others keep the reading card. Needs `manage` (its scopes and its window).
+   */
+  peek?: Peeker
 }
 
 /** How long a finger rests on a speech before it opens the speech's menu (a touch screen's right click). */
@@ -412,6 +422,41 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
   const menu = createMenu({ sheet: () => tier === 'mobile', tier: () => tier })
   paintPush?.()
 
+  // "Espiar" (RR6): one per casing, so a cut and the house back reopen the same terminal session under the same screen.
+  const paneAt = (id: string) => {
+    for (const desk of session?.house.input().desks.desks ?? []) { const pane = desk.panes.find(p => p.id === id); if (pane) return { pane, desk } }
+    return undefined
+  }
+  const peekFacts = (id: string): PeekFacts | undefined => {
+    const at = paneAt(id)
+    if (!at) return undefined
+    const agent = session?.house.input().agents.find(a => a.id === id)
+    return { name: agent?.name ?? at.pane.title, desk: at.desk.name, color: at.desk.color }
+  }
+  const coarse = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+  const peekView = o.peek && o.manage ? new PeekView({
+    peeker: o.peek, tier: () => tier, coarse, facts: peekFacts,
+    treeKnown: () => session?.house.loaded === true && session.house.hasTree,
+    place: full => (full ? undefined : session?.pane.element.querySelector<HTMLElement>(':scope > .rg-center')) ?? shell,
+    changed: () => { session?.card.close() },
+  }) : undefined
+  /** A pane whose terminal this device may see now: a slot's, with its process, and the scope of peeking. */
+  const peekable = (t: Target): boolean => {
+    if (!peekView || !o.manage || (t.kind !== 'pane' && t.kind !== 'agent')) return false
+    const at = paneAt(t.id)
+    return at !== undefined && offersTerminal({ type: at.pane.type, asleep: at.pane.asleep === true || at.desk.asleep, exited: at.pane.exited === true }, o.manage.peek)
+  }
+  /** "Espiar" and a pane's row: its terminal when it offers one, else the reading card. */
+  const look = (t: Target, card: QuickCard, toggle = false): void => {
+    if (peekable(t)) {
+      if (toggle && peekView!.shown() === t.id) peekView!.close(true)
+      else peekView!.open(t.id)
+      return
+    }
+    if (toggle) card.toggle(t)
+    else card.open(t)
+  }
+
   // A finger resting on a speech opens its menu, as a right click does (a touch screen has none; Android's own
   // `contextmenu` after a long press counts the same, and the second one is not opened).
   let press: { timer: ReturnType<typeof setTimeout>; x: number; y: number; target: HTMLElement } | undefined
@@ -535,6 +580,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     paintManage(s)
     s.pane.paint()
     s.card.refresh()
+    peekView?.refresh()
     paintSnap()
     s.manage?.afterPaint(s.pane.element)
     focus.afterPaint()
@@ -567,6 +613,8 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     if (!s) return
     session = undefined
     lastLayout = s.pane.state
+    // The peek outlives the session (the same terminal session reopens with the next one): out of the pane before it goes.
+    peekView?.replace()
     s.dispose()
   }
 
@@ -591,14 +639,14 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     // Managing from afar (step 5.4): the rows' menus, the questions, "Sistema"; its pane is the one made below.
     const manage = o.manage ? new ManageUi({
       house, manager: o.manage, menu, tier: () => tier, pane: () => pane,
-      quick: t => card.open(t), schedule, now,
+      quick: t => look(t, card), schedule, now,
     }) : undefined
     // The files of the speeches of this session (step 4.3): what they brought is let go of with the session.
     const files = remoteFiles(house)
     // Managing the channel from afar (RR5): a device that converses and manages, by its scopes (channel-afar.ts).
     const afar = manage && talk && o.manage ? new ChannelAfar({ house, manager: o.manage, tier: () => tier, say: t => manage.say(t) }) : undefined
     const views = createChannelViews(remoteChannelHost(house, {
-      quick: id => card.open({ kind: 'pane', id }),
+      quick: id => look({ kind: 'pane', id }, card),
       menu: (x, y, entries) => menu.open(x, y, entries),
     }, talk, files, afar))
     pane = new RegencyPane(remoteRegencyHost(house, {
@@ -609,7 +657,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
         const extra = talk ? mountTalkView({ element: view.element, channelId, talker: talk, phone: () => tier === 'mobile' }) : undefined
         return { ...view, dispose: () => { extra?.dispose(); menu.close(); house.openViews.delete(channelId); view.dispose() } }
       },
-      quick: { open: t => card.open(t), toggle: t => card.toggle(t), shown: () => card.shown(), close: () => card.close() },
+      quick: { open: t => look(t, card), toggle: t => look(t, card, true), shown: () => card.shown(), close: () => card.close() },
       visible: () => !stage.hidden,
       width: () => shell.clientWidth,
       ...(manage ? {
@@ -663,6 +711,8 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     }
     house.start()
     link = 'loading'
+    // A peek that waited for the session goes back to the Regency's centre.
+    peekView?.replace()
     paint()
   }
 
@@ -687,6 +737,8 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     paintPush?.()
     // The card changes form with the tier (a sheet on the phone): it closes, the row is one tap away.
     session?.card.close()
+    // The peek keeps its terminal and changes form (the whole screen on the phone, the centre elsewhere).
+    peekView?.replace()
     focus.tierChanged()
   })
   ro.observe(shell)
@@ -708,6 +760,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     snapshot: () => ({
       link, tier, paneTier: session?.pane.tier, card: session?.card.shown(), channel: session?.pane.state.channelId,
       ...(session?.manage ? { manage: session.manage.snapshot() } : {}),
+      ...(peekView ? { peek: peekView.snapshot() } : {}),
     }),
     dispose: () => {
       disposed = true
@@ -720,6 +773,8 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
       menu.close()
       focus.dispose()
       endSession()
+      // Locked, revoked, another screen: the peek closes (its stream with it).
+      peekView?.dispose()
       if (o.push) o.push.onChange = () => {}
       if (o.manage) o.manage.onChange = () => {}
       shell.remove()

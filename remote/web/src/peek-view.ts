@@ -1,0 +1,479 @@
+// "Espiar" on screen (RR6): the terminal of a live pane, seen from afar at the PTY's real size and drawn in scale to fit;
+// typing in it once the person asks ("Digitar", the biometrics). Four designs (peek-rules.ts decides, this file draws):
+//   - the phone: the whole screen, with a head (the agent, its desk, "Voltar"); the width fits, a pinch zooms up to four
+//     times and a finger moves the view and scrolls the history; typing is a line of text with Enter and a strip of keys
+//     (Esc, Tab, Ctrl+C, the arrows, Enter) of 44 px, since a virtual keyboard does not speak well with a terminal;
+//   - the tablet and the desk: the centre of the Regency, with the tree beside it; typing goes straight into the terminal
+//     (a physical keyboard; a screen of fingers gets the line and the strip, as the phone);
+//   - the TV: the centre, only seeing; the arrows scroll the history, Back closes.
+// The terminal's script (term.js: xterm.js) is loaded when the first peek opens. The flow (frames, acknowledgement, keys) is
+// peek.ts's; this file only draws and hands the keys over.
+import { icon, type IconName } from '../../../app/renderer/icons.ts'
+import { DEFAULT_APPEARANCE, terminalTheme } from '../../../app/shared/terminal-theme.ts'
+import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
+import type { Peeker, PeekRun, PeekSink } from './peek.ts'
+import { anchoredScroll, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, STRIP, type InputForm } from './peek-rules.ts'
+import type { TermView } from './peek-term.ts'
+import { el } from './ui-lite.ts'
+
+type TermModule = typeof import('./peek-term.ts')
+
+let termModule: Promise<TermModule> | undefined
+/** term.js, once: a script of this origin next to app.js (the CSP's script-src 'self'). */
+function loadTerm(): Promise<TermModule> {
+  termModule ??= import(/* the terminal's own script */ new URL('term.js', document.baseURI).href) as Promise<TermModule>
+  termModule.catch(() => { termModule = undefined })
+  return termModule
+}
+
+/** What the screen says of the pane it peeks at (the house's tree). */
+export interface PeekFacts { name: string; desk: string; color: string }
+
+export interface PeekViewDeps {
+  peeker: Peeker
+  tier(): Tier
+  /** The screen is touched by fingers (no fine pointer): typing is the line and the strip. */
+  coarse(): boolean
+  /** The pane as the house shows it now (undefined: not in the tree). */
+  facts(slotId: string): PeekFacts | undefined
+  /** The house's tree is read (a pane missing from it then has left; before, it is only not known yet). */
+  treeKnown(): boolean
+  /** Where the peek lives: the casing (the phone, or no session) or the Regency's centre. */
+  place(full: boolean): HTMLElement
+  /** The peek opened or closed (the row that shows it is marked). */
+  changed(): void
+}
+
+const NOTE_MS = 6_000
+const FONT_PX = 13
+/** How many rows an arrow of the TV scrolls. */
+const TV_ROWS = 3
+
+function glyph(name: IconName): SVGSVGElement {
+  const g = icon(name)
+  g.setAttribute('aria-hidden', 'true')
+  return g
+}
+
+function button(cls: string, text: string, name?: IconName): HTMLButtonElement {
+  const b = el('button', cls)
+  b.type = 'button'
+  if (name) b.append(glyph(name))
+  b.append(el('span', '', text))
+  return b
+}
+
+export class PeekView {
+  readonly element = el('section', 'rr-peek')
+  private readonly d: PeekViewDeps
+  private readonly head = el('header', 'rr-peek-h')
+  private readonly title = el('span', 'rr-peek-t')
+  private readonly size = el('span', 'rr-peek-size')
+  private readonly typeBtn = button('rr-btn rr-peek-type', PEEK_TEXT.type, 'terminal')
+  private readonly band = el('div', 'rr-peek-band')
+  private readonly bandText = el('span', 'rr-peek-band-t', PEEK_TEXT.typing)
+  private readonly stopBtn = button('rr-btn rr-peek-stop', PEEK_TEXT.stop, 'stop-circle')
+  private readonly note = el('div', 'rr-peek-note')
+  private readonly stage = el('div', 'rr-peek-stage')
+  private readonly fit = el('div', 'rr-peek-fit')
+  private readonly host = el('div', 'rr-peek-term')
+  private readonly cover = el('div', 'rr-peek-cover')
+  private readonly coverText = el('p', 'rr-peek-cover-t')
+  private readonly againBtn = button('rr-btn rr-peek-again', PEEK_TEXT.again, 'arrows-clockwise')
+  private readonly kb = el('div', 'rr-peek-kb')
+  private readonly line = el('form', 'rr-peek-line')
+  private readonly field = el('input', 'rr-peek-field')
+  private run: PeekRun | undefined
+  private term: TermView | undefined
+  /** What came before the terminal's script did: drawn, in order, once it is loaded. */
+  private early: ((t: TermView) => void)[] = []
+  private cols = 80
+  private rows = 24
+  private zoom = 1
+  private scale = 1
+  private noteTimer: ReturnType<typeof setTimeout> | undefined
+  private opener: HTMLElement | undefined
+  private readonly ro: ResizeObserver
+  private gesture: { pts: Map<number, { x: number; y: number }>; d0: number; z0: number; acc: number } = { pts: new Map(), d0: 0, z0: 1, acc: 0 }
+  private disposed = false
+  /** Typing was on at the last paint (the keyboard moves only when it turns on or off). */
+  private wasOn = false
+
+  constructor(d: PeekViewDeps) {
+    this.d = d
+    const e = this.element
+    e.hidden = true
+    e.setAttribute('role', 'dialog')
+    const back = button('rr-ib rr-peek-back', PEEK_TEXT.back, 'arrow-left')
+    back.title = PEEK_TEXT.back
+    back.setAttribute('aria-label', PEEK_TEXT.back)
+    back.addEventListener('click', () => this.close(true))
+    this.typeBtn.title = PEEK_TEXT.typeTip
+    this.typeBtn.addEventListener('click', () => { void this.run?.startTyping() })
+    this.stopBtn.addEventListener('click', () => { this.run?.stopTyping(); this.stage.focus({ preventScroll: true }) })
+    this.head.append(back, this.title, el('span', 'rr-sp'), this.size, this.typeBtn)
+    this.band.setAttribute('role', 'status')
+    this.band.append(glyph('shield-warning'), this.bandText, el('span', 'rr-sp'), this.stopBtn)
+    this.note.setAttribute('role', 'status')
+    this.note.hidden = true
+    this.stage.tabIndex = 0
+    this.stage.setAttribute('aria-label', 'Terminal')
+    this.fit.append(this.host)
+    this.stage.append(this.fit)
+    this.againBtn.addEventListener('click', () => this.run?.again())
+    const coverBox = el('div', 'rr-peek-cover-in')
+    coverBox.setAttribute('role', 'status')
+    coverBox.append(this.coverText, this.againBtn)
+    this.cover.append(coverBox)
+
+    // The phone's line: Enter sends the line and its Enter; the strip sends one key each.
+    const strip = el('div', 'rr-peek-keys')
+    strip.setAttribute('role', 'group')
+    strip.setAttribute('aria-label', PEEK_TEXT.keys)
+    for (const k of STRIP) {
+      const b = el('button', 'rr-peek-key', k.label)
+      b.type = 'button'
+      b.dataset.key = k.key
+      b.setAttribute('aria-label', k.name)
+      // The field keeps the keyboard up: a key of the strip does not take the focus from it.
+      b.addEventListener('pointerdown', ev => ev.preventDefault())
+      b.addEventListener('click', () => { this.run?.type(keyBytes(k.key, this.term?.appCursor() ?? false)) })
+      strip.append(b)
+    }
+    this.field.type = 'text'
+    this.field.enterKeyHint = 'send'
+    this.field.autocomplete = 'off'
+    this.field.spellcheck = false
+    this.field.setAttribute('autocapitalize', 'off')
+    this.field.setAttribute('autocorrect', 'off')
+    this.field.placeholder = PEEK_TEXT.line
+    this.field.setAttribute('aria-label', PEEK_TEXT.line)
+    const send = el('button', 'rr-btn rr-peek-send', PEEK_TEXT.send)
+    send.type = 'submit'
+    send.addEventListener('pointerdown', ev => ev.preventDefault())
+    this.line.append(this.field, send)
+    this.line.addEventListener('submit', ev => {
+      ev.preventDefault()
+      if (this.run?.type(lineBytes(this.field.value))) this.field.value = ''
+    })
+    this.kb.append(strip, this.line)
+
+    e.append(this.head, this.band, this.note, this.stage, this.cover, this.kb)
+    // The keys typed here are the terminal's: the pane's own keys (the tree's, the casing's) never see them.
+    e.addEventListener('keydown', ev => this.onKey(ev))
+    this.stage.addEventListener('pointerdown', ev => this.onDown(ev))
+    this.stage.addEventListener('pointermove', ev => this.onMove(ev))
+    for (const n of ['pointerup', 'pointercancel', 'pointerleave'] as const) this.stage.addEventListener(n, ev => this.onUp(ev))
+    // The wheel scrolls the history; a click while typing straight into it gives the terminal the keyboard.
+    this.stage.addEventListener('wheel', ev => {
+      if (!this.term || ev.ctrlKey || this.full()) return
+      ev.preventDefault()
+      this.term.scrollLines(Math.sign(ev.deltaY) * TV_ROWS)
+    }, { passive: false })
+    this.stage.addEventListener('click', () => {
+      if (this.run?.typing === 'on' && this.form() === 'direct') this.term?.focus()
+    })
+    this.ro = new ResizeObserver(() => this.refit())
+    this.ro.observe(this.stage)
+    this.ro.observe(this.host)
+  }
+
+  /** The pane peeked at now. */
+  shown(): string | undefined { return this.run?.slotId }
+
+  /** "Espiar": the terminal of `slotId`. The same pane again only gives the keyboard back to it. */
+  open(slotId: string): void {
+    if (this.disposed) return
+    if (this.run?.slotId === slotId) { this.stage.focus({ preventScroll: true }); return }
+    this.stopRun()
+    const active = document.activeElement
+    this.opener = active instanceof HTMLElement && active !== document.body && !this.element.contains(active) ? active : undefined
+    this.zoom = 1
+    this.field.value = ''
+    this.early = []
+    this.term?.reset()
+    this.element.dataset.slot = slotId
+    const sink: PeekSink = {
+      screen: (cols, rows, reset) => this.draw(t => {
+        if (reset) t.reset()
+        this.cols = cols
+        this.rows = rows
+        t.resize(cols, rows)
+        this.refit()
+      }),
+      write: (data, drawn) => this.draw(t => t.write(data, drawn)),
+      changed: () => this.paint(),
+    }
+    this.run = this.d.peeker.open(slotId, sink)
+    this.place()
+    this.element.hidden = false
+    this.paint()
+    this.d.changed()
+    void this.ensureTerm()
+    this.stage.focus({ preventScroll: true })
+    // A menu that opened it gives the keyboard back to its row as it goes: the terminal takes it once that is done.
+    const run = this.run
+    setTimeout(() => { if (this.run === run && !this.element.contains(document.activeElement)) this.stage.focus({ preventScroll: true }) }, 80)
+  }
+
+  close(focus = false): void {
+    if (!this.run) return
+    this.stopRun()
+    this.element.hidden = true
+    delete this.element.dataset.slot
+    this.d.changed()
+    if (focus && this.opener?.isConnected) this.opener.focus({ preventScroll: true })
+    this.opener = undefined
+  }
+
+  /** The casing changed tier, or the session came or went: the peek goes to its place and fits again. */
+  replace(): void {
+    if (!this.run) return
+    this.place()
+    this.paint()
+    this.refit()
+  }
+
+  /** The house changed: the head follows the pane; a pane gone from the tree closes its peek. */
+  refresh(): void {
+    if (!this.run) return
+    const f = this.d.facts(this.run.slotId)
+    if (!f) { if (this.d.treeKnown() && this.run.state.s !== 'waiting') this.close(); return }
+    this.paintTitle(f)
+    if (this.element.parentElement !== this.d.place(this.full())) this.place()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.stopRun()
+    this.ro.disconnect()
+    if (this.noteTimer) clearTimeout(this.noteTimer)
+    this.term?.dispose()
+    this.term = undefined
+    this.element.remove()
+  }
+
+  /** What a test or a capture reads of the peek (text and flags, never the terminal's content). */
+  snapshot(): { slot: string | undefined; state: string | undefined; typing: string | undefined; input: InputForm; scale: number; cols: number; rows: number } {
+    return { slot: this.run?.slotId, state: this.run?.state.s, typing: this.run?.typing, input: this.form(), scale: this.scale, cols: this.cols, rows: this.rows }
+  }
+
+  // ---------------------------------------------------------------- the terminal
+
+  private stopRun(): void {
+    const r = this.run
+    this.run = undefined
+    r?.close()
+    this.term?.setInput(false)
+    this.early = []
+    this.wasOn = false
+  }
+
+  private draw(f: (t: TermView) => void): void {
+    if (this.term) f(this.term)
+    else this.early.push(f)
+  }
+
+  private async ensureTerm(): Promise<void> {
+    if (this.term) return
+    let mod: TermModule
+    try { mod = await loadTerm() } catch {
+      if (this.run) this.say('Não consegui carregar o terminal neste navegador.')
+      return
+    }
+    if (this.term || this.disposed) return
+    // The app's own colours for a terminal (its default preset), in the page's scheme.
+    const light = typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: light)').matches
+    const theme = terminalTheme(DEFAULT_APPEARANCE, light ? 'light' : 'dark')
+    this.element.style.setProperty('--rr-term-bg', theme.background)
+    this.term = mod.createTerm(this.host, { cols: this.cols, rows: this.rows, fontSize: FONT_PX, theme })
+    this.term.onData(data => {
+      if (this.form() === 'direct') this.run?.type(data)
+    })
+    const early = this.early
+    this.early = []
+    for (const f of early) f(this.term)
+    this.paint()
+    this.refit()
+  }
+
+  // ---------------------------------------------------------------- the place and the scale
+
+  private full(): boolean { return this.d.tier() === 'mobile' }
+
+  private form(): InputForm { return inputFormOf(this.d.tier(), this.d.coarse()) }
+
+  private place(): void {
+    const full = this.full()
+    const to = this.d.place(full)
+    // Without the Regency's centre (no session yet) the peek takes the casing whole, as on the phone.
+    this.element.dataset.form = full || !to.classList.contains('rg-center') ? 'full' : 'center'
+    this.element.dataset.tier = this.d.tier()
+    if (this.element.parentElement !== to) to.append(this.element)
+  }
+
+  private refit(): void {
+    const t = this.term
+    if (!t || !this.run) return
+    const { w, h } = t.size()
+    const box = { w: this.stage.clientWidth, h: this.stage.clientHeight }
+    const pad = 8
+    const s = fitScale({ w, h }, { w: Math.max(0, box.w - pad * 2), h: Math.max(0, box.h - pad * 2) }, this.d.tier()) * (this.full() ? this.zoom : 1)
+    this.scale = s
+    this.host.style.transform = `scale(${s})`
+    this.fit.style.width = `${Math.round(w * s)}px`
+    this.fit.style.height = `${Math.round(h * s)}px`
+  }
+
+  // ---------------------------------------------------------------- what is drawn around it
+
+  private paintTitle(f: PeekFacts): void {
+    const name = el('b', 'rr-peek-n', f.name)
+    const where = el('small', 'rr-peek-w')
+    const swatch = el('span', 'rr-swatch')
+    swatch.style.setProperty('--rr-desk', `var(--x-${f.color}, var(--accent))`)
+    where.append(swatch, `Mesa ${f.desk}`)
+    this.title.replaceChildren(glyph('terminal-window'), el('span', 'rr-peek-tt'))
+    this.title.lastElementChild!.append(name, where)
+    this.element.setAttribute('aria-label', `Terminal de ${f.name}`)
+  }
+
+  private paint(): void {
+    const r = this.run
+    if (!r) return
+    const f = this.d.facts(r.slotId)
+    if (f) this.paintTitle(f)
+    const form = this.form()
+    const typing = r.typing
+    const open = r.state.s === 'open'
+    this.element.dataset.input = form
+    this.element.dataset.typing = typing
+    this.element.dataset.state = r.state.s
+    this.size.textContent = open ? `${this.cols}×${this.rows}` : ''
+    this.size.title = 'O tamanho do terminal na máquina'
+    // "Digitar": a device that may type, on a screen that types, while the terminal is open.
+    this.typeBtn.hidden = !(r.canType && form !== 'none' && open && typing !== 'on')
+    this.typeBtn.disabled = typing === 'asking'
+    this.typeBtn.lastElementChild!.textContent = typing === 'asking' ? PEEK_TEXT.asking : PEEK_TEXT.type
+    this.band.hidden = typing !== 'on'
+    this.kb.hidden = !(typing === 'on' && form === 'line' && open)
+    const direct = typing === 'on' && form === 'direct' && open
+    this.term?.setInput(direct)
+    // Typing just turned on: the keyboard goes where the keys are typed (the terminal itself, or the phone's line).
+    const on = typing === 'on' && open
+    if (on && !this.wasOn) {
+      if (direct) this.term?.focus()
+      else if (form === 'line') this.field.focus({ preventScroll: true })
+    }
+    if (!on && this.wasOn && this.element.contains(document.activeElement) && document.activeElement !== this.stage) this.stage.focus({ preventScroll: true })
+    this.wasOn = on
+    // The cover: opening, waiting for the connection, or closed (with the sentence and, when it makes sense, "Espiar de novo").
+    const s = r.state
+    const cover = s.s === 'closed' ? s.text : s.s === 'waiting' ? PEEK_TEXT.waiting : s.s === 'opening' ? PEEK_TEXT.opening : ''
+    this.cover.hidden = cover === ''
+    this.coverText.textContent = cover
+    this.againBtn.hidden = !(s.s === 'closed' && s.again)
+    if (r.notice && Date.now() - r.notice.at < NOTE_MS && this.note.dataset.at !== String(r.notice.at)) {
+      this.note.dataset.at = String(r.notice.at)
+      this.say(r.notice.text)
+    }
+  }
+
+  private say(text: string): void {
+    this.note.textContent = text
+    this.note.hidden = false
+    if (this.noteTimer) clearTimeout(this.noteTimer)
+    this.noteTimer = setTimeout(() => { this.note.hidden = true }, NOTE_MS)
+  }
+
+  // ---------------------------------------------------------------- keys and fingers
+
+  private onKey(ev: KeyboardEvent): void {
+    const t = ev.target
+    const inTerm = t instanceof Element && t.closest('.xterm') !== null
+    const inField = t === this.field
+    // Back (Esc, the TV's Back) closes the peek, unless the keys go to the terminal or to the line.
+    if ((ev.key === 'Escape' || ev.key === 'GoBack' || ev.key === 'BrowserBack') && !inTerm && !inField) {
+      ev.preventDefault()
+      ev.stopPropagation()
+      this.close(true)
+      return
+    }
+    // The stage holds the keyboard (the TV, or before typing): the arrows and the pages scroll the history.
+    if (t === this.stage && this.term) {
+      const by: Record<string, () => void> = {
+        ArrowUp: () => this.term!.scrollLines(-TV_ROWS), ArrowDown: () => this.term!.scrollLines(TV_ROWS),
+        PageUp: () => this.term!.scrollPages(-1), PageDown: () => this.term!.scrollPages(1),
+      }
+      const f = by[ev.key]
+      if (f) { ev.preventDefault(); f() }
+      // Left and right walk the head's buttons (the remote has nothing else).
+      if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+        const bs = [...this.head.querySelectorAll<HTMLButtonElement>('button')].filter(b => !b.hidden && !b.disabled)
+        const b = ev.key === 'ArrowLeft' ? bs[0] : bs[bs.length - 1]
+        if (b) { ev.preventDefault(); b.focus() }
+      }
+    } else if (t instanceof HTMLButtonElement && this.head.contains(t) && (ev.key === 'ArrowDown' || ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      const bs = [...this.head.querySelectorAll<HTMLButtonElement>('button')].filter(b => !b.hidden && !b.disabled)
+      const i = bs.indexOf(t)
+      ev.preventDefault()
+      if (ev.key === 'ArrowDown') this.stage.focus({ preventScroll: true })
+      else bs[Math.max(0, Math.min(bs.length - 1, i + (ev.key === 'ArrowLeft' ? -1 : 1)))]?.focus()
+    }
+    ev.stopPropagation()
+  }
+
+  /** The phone: one finger moves the view (and past its edge scrolls the history); two pinch the zoom. */
+  private onDown(ev: PointerEvent): void {
+    if (!this.full() || ev.pointerType === 'mouse') return
+    this.gesture.pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY })
+    this.stage.setPointerCapture?.(ev.pointerId)
+    if (this.gesture.pts.size === 2) {
+      const [a, b] = [...this.gesture.pts.values()]
+      this.gesture.d0 = Math.hypot(a!.x - b!.x, a!.y - b!.y)
+      this.gesture.z0 = this.zoom
+    }
+  }
+
+  private onMove(ev: PointerEvent): void {
+    const g = this.gesture
+    const p = g.pts.get(ev.pointerId)
+    if (!p) return
+    ev.preventDefault()
+    if (g.pts.size >= 2) {
+      g.pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY })
+      const [a, b] = [...g.pts.values()]
+      const d1 = Math.hypot(a!.x - b!.x, a!.y - b!.y)
+      const z = pinchZoom(g.z0, g.d0, d1)
+      if (z === this.zoom) return
+      const box = this.stage.getBoundingClientRect()
+      const mx = (a!.x + b!.x) / 2 - box.left
+      const my = (a!.y + b!.y) / 2 - box.top
+      const s0 = this.scale
+      this.zoom = z
+      this.refit()
+      this.stage.scrollLeft = anchoredScroll(this.stage.scrollLeft, mx, s0, this.scale)
+      this.stage.scrollTop = anchoredScroll(this.stage.scrollTop, my, s0, this.scale)
+      return
+    }
+    const dx = ev.clientX - p.x
+    const dy = ev.clientY - p.y
+    g.pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY })
+    this.stage.scrollLeft -= dx
+    const before = this.stage.scrollTop
+    this.stage.scrollTop -= dy
+    // What the view could not move goes to the history, a row at a time.
+    const left = -dy - (this.stage.scrollTop - before)
+    const row = (this.term?.size().row ?? 0) * this.scale
+    if (row <= 0 || !this.term) return
+    g.acc += left
+    const n = Math.trunc(g.acc / row)
+    if (n !== 0) { this.term.scrollLines(n); g.acc -= n * row }
+  }
+
+  private onUp(ev: PointerEvent): void {
+    this.gesture.pts.delete(ev.pointerId)
+    if (this.gesture.pts.size < 2) this.gesture.d0 = 0
+    if (this.gesture.pts.size === 0) this.gesture.acc = 0
+  }
+}

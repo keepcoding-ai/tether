@@ -33,7 +33,7 @@ describe('the service worker of the shell', () => {
     const sw = readFileSync(join(out, 'sw.js'), 'utf8')
     const files = listOf(sw)
     assert.deepEqual([...files].sort(), walk(out).filter(f => f !== 'sw.js').sort())
-    assert.deepEqual(files, ['app.css', 'app.js', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/icon.svg', 'index.html', 'manifest.webmanifest'])
+    assert.deepEqual(files, ['app.css', 'app.js', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/icon.svg', 'index.html', 'manifest.webmanifest', 'term.js'])
     for (const f of files) assert.doesNotMatch(f, /bench|^\/|\.\./)
   })
 
