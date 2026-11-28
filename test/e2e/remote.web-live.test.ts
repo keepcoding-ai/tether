@@ -37,6 +37,9 @@
 // "Ampliar", a finger moves the width and stops the following of the end); "Espiar o registro" of a real process of "Sistema"
 // (the log live, read only: no "Digitar", no keys); "Última resposta" of an agent from its row's menu and from the head of the
 // peek (the text drawn as text, with the notes of old and cut; without an answer, a sentence).
+// RR6 foto (fio-spec 21): "Espiar" a browser tab shows a photo of the page from a blob: URL, fitted to the phone's width and
+// "Ampliar"; a new one by itself every ~3 s and by "Atualizar"; none once closed; the centre at 1440 and 1024; the TV only
+// sees; with the app gone, "O tether não está aberto na máquina." (the bench's app answers the photo with a real JPEG).
 // Captures go to REMOTE_SHOTS_DIR (else test/e2e/artifacts): rr3-live-*.png and rr4-*.png, the TV's under rr3-tv/, RR5's under rr5/.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -63,6 +66,7 @@ import { manifest as channelsManifest } from '../../extensions/channels/manifest
 import { activateWith as activateRegency } from '../../extensions/regency/daemon.ts'
 import { manifest as regencyManifest } from '../../extensions/regency/manifest.ts'
 import { STALE_MS } from '../../extensions/regency/publish-rules.ts'
+import { jpegSize } from '../../src/remote/peek-browser.ts'
 import { removeHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { guardAppEnv } from './app-env.ts'
 import { benchHome, until } from '../unit/remoted.helpers.ts'
@@ -262,7 +266,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
   const desksNow = {
     names: { 'desk-obra': 'Obra', 'desk-migr': 'Migração' } as Record<string, string>, asleep: new Set<string>(), gone: new Set<string>(),
     /** Panes born from afar ("+ Novo", RR5) that the bench's app placed, as the app places a new slot's pane in its desk. */
-    born: [] as { deskId: string; id: string; title: string }[],
+    born: [] as { deskId: string; id: string; title: string; type?: string }[],
     /** Panes where an agent runs, besides the bench's own (RR6 6.4: "Última resposta" is the agent's). */
     agents: [] as { id: string; kind: string; name: string }[],
   }
@@ -276,7 +280,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
           id: 'desk-obra', name: desksNow.names['desk-obra'], color: 'blue', kind: 'queue', asleep: desksNow.asleep.has('desk-obra'), panes: [
             { id: memberId, type: 'terminal', icon: 'sparkle', title: o.conferente ?? 'conferente', busy: true, lines: ['Revisando a tela de filtro'] },
             { id: 'p-web', type: 'terminal', icon: 'terminal-window', title: 'web · npm run dev' },
-            ...desksNow.born.filter((b) => b.deskId === 'desk-obra').map((b) => ({ id: b.id, type: 'terminal', icon: 'terminal-window', title: b.title })),
+            ...desksNow.born.filter((b) => b.deskId === 'desk-obra').map((b) => ({ id: b.id, type: b.type ?? 'terminal', icon: b.type === 'web' ? 'globe-simple' : 'terminal-window', title: b.title })),
           ].filter((p) => !desksNow.gone.has(p.id)),
         },
         {
@@ -1727,6 +1731,112 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     await eventually(async () => ((await page.locator(peekSel).count()) === 0 || undefined), 5_000, 'Back closed it')
     await eventually(async () => ((await afarNow()) === undefined || undefined), 10_000, 'nothing observes the pane from afar')
     assert.deepEqual(cspErrors, [], 'the terminal under the page\'s CSP: no style refused')
+  })
+
+  // ---- RR6 foto (fio-spec 21): "Espiar" a browser tab shows a photo of the page, only an image ----------------------------
+  // The bench has no Electron: its app (the `app` client that publishes the tree) does the app's half of a photo as the real
+  // one (extensions/regency/renderer/remote-acts.ts remoteShots): it claims the `shot`, and answers with a real JPEG (a
+  // capture of this very page by the browser of the bench, a page of the machine stand-in). The real capture of a real tab is
+  // proved by test/e2e/app.remote-shot.test.ts.
+  test('RR6 foto. a 390, 1440, tablet e TV: a foto da guia, "Atualizar" e a foto nova sozinha a cada 3 s; app fechado, a frase', async () => {
+    const shotSel = '.rr-shot:not([hidden])'
+    const webPane = 'web:fotobancada'
+    let jpeg = ''
+    let appGone = false
+    const shotsAsked: Record<string, unknown>[] = []
+    const onShot = (e: { ext: string; name: string; payload?: unknown }): void => {
+      if (e.ext !== 'regency' || e.name !== 'shot' || appGone) return
+      const { ask, shot } = e.payload as { ask: string; shot: Record<string, unknown> }
+      void (async () => {
+        await ext(app, 'act.take', { ask }, 'regency')
+        shotsAsked.push(shot)
+        await ext(app, 'act.done', { ask, ok: true, jpeg }, 'regency')
+      })().catch((err: unknown) => logs.push(`bench app shot: ${String(err)}`))
+    }
+    await startAt(1440, 900, 'desktop')
+    const pic = await page.screenshot({ type: 'jpeg', quality: 60, scale: 'css', clip: { x: 0, y: 0, width: 1280, height: 800 } })
+    const size = jpegSize(pic)
+    assert.ok(size && size.width <= 1280, JSON.stringify(size))
+    jpeg = pic.toString('base64url')
+    desksNow.born.push({ deskId: 'desk-obra', id: webPane, title: 'Bancada no navegador', type: 'web' })
+    await sendMap()
+    await publish()
+    app.on('ext-event', onShot)
+    const webRow = `.rg-tree [data-target="pane:${webPane}"]`
+    const errors = pageErrors.length
+    try {
+      // ---- the phone: the whole screen, the photo fitted to the width, "Ampliar" ----
+      await startAt(390, 844, 'mobile')
+      await page.click(webRow)
+      await page.waitForSelector(`${shotSel}[data-state="shown"]`, { timeout: 15_000 })
+      const img = await page.evaluate(() => { const i = document.querySelector<HTMLImageElement>('.rr-shot:not([hidden]) .rr-shot-img')!; return { src: i.src.slice(0, 5), w: i.naturalWidth, h: i.naturalHeight, box: i.getBoundingClientRect().width, alt: i.alt } })
+      assert.equal(img.src, 'blob:', 'drawn from a blob: URL')
+      assert.ok(img.w === size!.width && img.h === size!.height, `the photo whole: ${JSON.stringify(img)}`)
+      assert.match(img.alt, /Bancada no navegador/)
+      assert.equal(await page.evaluate(() => document.querySelector<HTMLElement>('.rr-shot')?.dataset.form), 'full')
+      assert.ok(img.box <= 390 && img.box > 300, `fitted to the width: ${img.box}`)
+      assert.match(await text(`${shotSel} .rr-peek-h`), /Mesa Obra/)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no sideways scroll of the page')
+      await rr6shot('foto-390')
+      await page.click(`${shotSel} .rr-shot-zoom`)
+      const wide = await page.evaluate(() => document.querySelector<HTMLImageElement>('.rr-shot:not([hidden]) .rr-shot-img')!.getBoundingClientRect().width)
+      assert.ok(wide > 600, `"Ampliar" makes it wider: ${wide}`)
+      await rr6shot('foto-390-ampliada')
+      // ---- a new photo by itself every ~3 s; the URL before is revoked ----
+      const n0 = shotsAsked.length
+      await eventually(async () => (shotsAsked.length >= n0 + 2 || undefined), 12_000, 'two photos more by themselves')
+      assert.deepEqual(shotsAsked.at(-1), { deskId: 'desk-obra', paneId: webPane }, 'only the two ids reach the app')
+      // "Atualizar": one more at once (past the portal's 2 s).
+      await sleep(2_100)
+      const n1 = shotsAsked.length
+      await page.click(`${shotSel} .rr-shot-refresh`)
+      await eventually(async () => (shotsAsked.length > n1 || undefined), 5_000, '"Atualizar" took a photo')
+      await page.click(`${shotSel} .rr-peek-back`)
+      await eventually(async () => ((await page.locator(shotSel).count()) === 0 || undefined), 5_000, 'the photo closed')
+      const n2 = shotsAsked.length
+      await sleep(3_500)
+      assert.equal(shotsAsked.length, n2, 'closed: no photo by itself')
+      // ---- the desk: the Regency's centre; the tablet too; the TV only sees ----
+      await startAt(1440, 900, 'desktop')
+      await page.click(webRow)
+      await page.waitForSelector(`${shotSel}[data-state="shown"]`, { timeout: 15_000 })
+      assert.equal(await page.evaluate(() => document.querySelector<HTMLElement>('.rr-shot')?.dataset.form), 'center')
+      // The time end to end on the bench (portal, tetherd, the bench's app, the chunks, the decode).
+      await eventually(async () => (((await page.evaluate(() => document.querySelector('.rr-shot-at')?.textContent ?? '')) !== '') || undefined), 5_000, 'the time of the photo')
+      await rr6shot('foto-1440')
+      await page.keyboard.press('Escape')
+      await startAt(1024, 768, 'tablet')
+      await page.click(webRow)
+      await page.waitForSelector(`${shotSel}[data-state="shown"]`, { timeout: 15_000 })
+      assert.equal(await page.evaluate(() => document.querySelector<HTMLElement>('.rr-shot')?.dataset.form), 'center')
+      await rr6shot('foto-1024')
+      await page.keyboard.press('Escape')
+      await startAt(2560, 1440, 'wide')
+      await page.focus(webRow)
+      await page.keyboard.press('Enter')
+      await page.waitForSelector('#ctx-menu', { timeout: 5_000 })
+      await menuRow('Espiar')
+      await page.waitForSelector(`${shotSel}[data-state="shown"]`, { timeout: 15_000 })
+      assert.equal(await page.isVisible(`${shotSel} .rr-shot-refresh`), false, 'the TV only sees')
+      await rr6shot('foto-2560')
+      await page.keyboard.press('Escape')
+      await eventually(async () => ((await page.locator(shotSel).count()) === 0 || undefined), 5_000, 'Back closed it')
+      // ---- the app closed on the machine: the sentence of the acts of RR5 ----
+      await startAt(390, 844, 'mobile')
+      appGone = true
+      await sleep(2_100)
+      await page.click(webRow)
+      await eventually(async () => ((await page.evaluate(() => document.querySelector('.rr-shot:not([hidden]) .rr-peek-cover-t')?.textContent ?? '')) === 'O tether não está aberto na máquina.' || undefined), 10_000, 'the sentence of no-app')
+      assert.equal(await page.isVisible(`${shotSel} .rr-shot-img`), false, 'no photo that is no longer true')
+      await rr6shot('foto-390-sem-app')
+      await page.click(`${shotSel} .rr-peek-back`)
+      assert.deepEqual(pageErrors.slice(errors), [], 'no error in the page')
+    } finally {
+      app.off('ext-event', onShot)
+      desksNow.born = desksNow.born.filter((b) => b.id !== webPane)
+      await sendMap()
+      await publish()
+    }
   })
 
   test('RR6 de volta: o canal da bancada no centro, como os passos seguintes o esperam', async () => {
