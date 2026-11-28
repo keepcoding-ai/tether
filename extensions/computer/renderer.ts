@@ -10,7 +10,7 @@ import { shortcutLabel } from './frame-rules.ts'
 import type { ComputerChannels } from './ipc.ts'
 import { PAD_ID } from './manifest.ts'
 import { ComputerPads } from './pad.ts'
-import { PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL } from './rules.ts'
+import { EMBLEM_TOOLTIP, emblemPanes, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL } from './rules.ts'
 import { EVENT_ACTION, EVENT_STATE, REQUEST_PAUSE, REQUEST_STATUS } from './wire.ts'
 
 export { manifest } from './manifest.ts'
@@ -48,6 +48,23 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   void refresh()
   void ipc.invoke('shortcut').then(a => pads.setShortcut(a ? shortcutLabel(a) : null), () => pads.setShortcut(null))
+  // The emblem on the tab of each agent with computer use (rules.ts emblemPanes), set only where it changed.
+  const marked = new Set<string>()
+  let emblemsQueued = false
+  const paintEmblems = (): void => {
+    emblemsQueued = false
+    const byId = new Map(ui.profiles.list().map(p => [p.id, p.extensions]))
+    const want = emblemPanes(ui.agents.list(), id => byId.get(id))
+    for (const id of want) if (!marked.has(id)) { marked.add(id); ui.panes.setEmblem(id, { icon: 'monitor', tooltip: EMBLEM_TOOLTIP }) }
+    for (const id of [...marked]) if (!want.has(id)) { marked.delete(id); ui.panes.setEmblem(id, undefined) }
+  }
+  const scheduleEmblems = (): void => {
+    if (emblemsQueued) return
+    emblemsQueued = true
+    queueMicrotask(() => { try { paintEmblems() } catch (e) { console.error(`computer: emblems: ${(e as Error).message}`) } })
+  }
+  scheduleEmblems()
+  ui.test.expose('computerEmblems', () => [...marked])
   ui.test.expose('computerPad', () => pads.testView())
   ui.test.expose('computerPadOpen', () => { ui.pads.open(PAD_ID) })
   return [
@@ -59,6 +76,9 @@ export function activate(ui: TetherUi): IDisposable[] {
     ipc.on('refresh', () => { void refresh() }),
     // The core reads tetherd's processes again on every new connection: the control is asked again with them.
     ui.procs.onDidChange(e => { if (e.reconnected) void refresh() }),
+    ui.agents.onDidChange(scheduleEmblems),
+    ui.profiles.onDidChange(scheduleEmblems),
+    { dispose: () => { for (const id of marked) ui.panes.setEmblem(id, undefined); marked.clear() } },
     { dispose: () => clearTimeout(retry) },
   ]
 }

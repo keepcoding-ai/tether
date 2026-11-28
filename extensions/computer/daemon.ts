@@ -10,7 +10,6 @@ import { manifest } from './manifest.ts'
 import { resolve } from 'node:path'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
-import { profileOption } from '../../src/core/profile.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { McpHttpHost, type McpSlotRoutes } from '../../src/daemon/mcp-http.ts'
 import { findNodeAsync } from '../web-bridge/warmup.ts'
@@ -19,7 +18,7 @@ import { ComputerControl } from './control.ts'
 import type { ExecutorHost } from './executor-host.ts'
 import { createExecutorHost } from './executor-launcher.ts'
 import { ComputerJournal } from './journal.ts'
-import { PROFILE_OPTION } from './rules.ts'
+import { computerOn } from './rules.ts'
 import { ComputerMcp, MCP_SERVER_NAME } from './server.ts'
 
 export { manifest } from './manifest.ts'
@@ -56,9 +55,13 @@ export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests'>, cont
   ]
 }
 
-/** Whether the launch's profile carries the option (a slot without a profile, or whose profile is gone, does not). */
-export function serveFor(api: Pick<TetherDaemon, 'profiles'>, slot: Pick<SlotMeta, 'profileId'>): boolean {
-  return !!slot.profileId && profileOption(api.profiles.get(slot.profileId), manifest.id, PROFILE_OPTION) === true
+/**
+ * Whether the launch gets computer use (rules.ts computerOn): the slot's own `ext.computer.serve` wins, a `false` too; without
+ * it, the launch's profile (a slot without a profile, or whose profile is gone, does not).
+ */
+export function serveFor(api: Pick<TetherDaemon, 'profiles'>, slot: Pick<SlotMeta, 'profileId' | 'ext'>): boolean {
+  const profile = slot.profileId ? api.profiles.get(slot.profileId) : undefined
+  return computerOn(slot.ext, profile?.extensions)
 }
 
 /** The host's routes with the local address the agents are given (`localhost`; the host binds 127.0.0.1). */

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ENV_COMPUTER_MCP_KEY, createComputerLaunchMiddleware, keyFileOf, mcpFileOf, releaseSlot, sweepStale } from '../../extensions/computer/agents.ts'
 import { serveFor } from '../../extensions/computer/daemon.ts'
+import { emblemPanes } from '../../extensions/computer/rules.ts'
 import { MCP_SERVER_NAME } from '../../extensions/computer/server.ts'
 import { MCP_CONFIG_FLAG, withMcpConfigFlag } from '../../src/agents/mcp.ts'
 import type { AgentContribution } from '../../src/agents/registry.ts'
@@ -182,5 +183,28 @@ describe('computer: the profile decides', () => {
     assert.equal(serveFor(profiles(undefined), { profileId: 'p1' }), false)
     assert.equal(serveFor(profiles({ computer: { serve: true } }), { profileId: 'gone' }), false)
     assert.equal(serveFor(profiles({ computer: { serve: true } }), {}), false)
+  })
+  test('the slot\'s own ext.computer.serve wins over the profile, a false too', () => {
+    assert.equal(serveFor(profiles(undefined), { profileId: 'p1', ext: { computer: { serve: true } } }), true)
+    assert.equal(serveFor(profiles({ computer: { serve: true } }), { profileId: 'p1', ext: { computer: { serve: false } } }), false)
+    assert.equal(serveFor(profiles(undefined), { ext: { computer: { serve: true } } }), true)
+    // not a boolean, or another extension's options: the profile decides
+    assert.equal(serveFor(profiles({ computer: { serve: true } }), { profileId: 'p1', ext: { computer: { serve: 'no' } } }), true)
+    assert.equal(serveFor(profiles({ computer: { serve: true } }), { profileId: 'p1', ext: { browser: { serve: false } } }), true)
+  })
+})
+
+describe('computer: the tab emblem (emblemPanes)', () => {
+  const prof = (id: string) => (id === 'on' ? { computer: { serve: true } } : undefined)
+  test('slot true, or no slot option and a profile with it; never a pane-less agent', () => {
+    const got = emblemPanes([
+      { paneId: 'a', ext: { computer: { serve: true } } },
+      { paneId: 'b', ext: { computer: { serve: false } }, profile: { id: 'on' } },
+      { paneId: 'c', profile: { id: 'on' } },
+      { paneId: 'd', profile: { id: 'off' } },
+      { paneId: 'e' },
+      { paneId: 'f', placed: false, ext: { computer: { serve: true } } },
+    ], prof)
+    assert.deepEqual([...got].sort(), ['a', 'c'])
   })
 })
