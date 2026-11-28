@@ -5,7 +5,8 @@
 // and the real app (hidden window) on the same pipe, with a REAL shell in a terminal tab. Played in order:
 //   0. nobody afar: no mark on the tab, none on the Regency's line;
 //   1. the device opens the peek: the tab wears "vista de longe" (its accessible name) and the line the chip;
-//   2. the device types: both say "digitando de longe"; the pane's size is not touched (the shell itself says so);
+//   2. the device types: the line's chip says "digitando de longe"; the tab shows only the icon in the attention colour (its
+//      accessible name says it) and the tab's name keeps its width; the pane's size is not touched (the shell itself says so);
 //   3. ~10 s after the last key both go back to "vista de longe";
 //   4. the device closes the peek: both marks are gone.
 // The tab and the line are shot to REMOTE_SHOTS_DIR (rr6-app-marca-*.png).
@@ -117,14 +118,15 @@ test('remote afar: the tab and the Regency say a pane is seen and typed into fro
     }
 
     // The tab's mark, read as it stands (the tab is on screen: the shell desk is in view).
-    type Mark = { hidden: boolean; kind: string; text: string; label: string; markBox: { x: number; y: number; w: number; h: number }; tabBox: { x: number; y: number; w: number; h: number } } | null
+    type Mark = { hidden: boolean; kind: string; text: string; label: string; nameW: number; markBox: { x: number; y: number; w: number; h: number }; tabBox: { x: number; y: number; w: number; h: number } } | null
     const tabMark = async (): Promise<Mark> => page.evaluate((id) => {
       const tab = document.querySelector(`.tether-tab[data-slot="${id}"]`) as HTMLElement | null
       const m = tab?.querySelector('.afar-mark') as HTMLElement | null
       if (!tab || !m) return null
       const b = m.getBoundingClientRect(), t = tab.getBoundingClientRect()
       return {
-        hidden: m.hidden, kind: m.dataset.kind ?? '', text: m.querySelector('.afar-text')?.textContent ?? '', label: m.getAttribute('aria-label') ?? '',
+        hidden: m.hidden, kind: m.dataset.kind ?? '', text: m.textContent ?? '', label: m.getAttribute('aria-label') ?? '',
+        nameW: (tab.querySelector('.text') as HTMLElement).getBoundingClientRect().width,
         markBox: { x: b.x, y: b.y, w: b.width, h: b.height }, tabBox: { x: t.x, y: t.y, w: t.width, h: t.height },
       }
     }, slotId)
@@ -135,7 +137,8 @@ test('remote afar: the tab and the Regency say a pane is seen and typed into fro
       const m = await tabMark()
       if (want === 'none') return !m || m.hidden
       if (!m || m.hidden) return false
-      if (want === 'typing') return m.kind === 'typing' && m.text === 'digitando de longe'
+      // Icon only on the tab (the name stays readable): the words are the accessible name; the line of the Regency spells them out.
+      if (want === 'typing') return m.kind === 'typing' && m.text === '' && /^Digitando de longe/.test(m.label)
       return m.kind === 'watched' && /vista de longe/.test(m.label) && m.text === ''
     }
     const chipIs = async (want: 'watched' | 'typing' | 'none'): Promise<boolean> => {
@@ -197,6 +200,8 @@ test('remote afar: the tab and the Regency say a pane is seen and typed into fro
     await until('the tab says "digitando de longe"', () => markIs('typing'), 8_000)
     const typing = (await tabMark())!
     assert.ok(typing.markBox.x + typing.markBox.w <= typing.tabBox.x + typing.tabBox.w + 1, `the typing mark stays inside the tab: ${JSON.stringify(typing)}`)
+    assert.ok(typing.nameW >= watched.nameW - 1, `"typing" does not squeeze the tab's name: ${typing.nameW} px against ${watched.nameW} px when watched`)
+    assert.ok(typing.markBox.w <= 20, `the typing mark is an icon, not a phrase: ${typing.markBox.w} px`)
     await shoot('aba-digitando')
     await toRegency()
     await until('the line says "digitando de longe"', () => chipIs('typing'), 8_000)
