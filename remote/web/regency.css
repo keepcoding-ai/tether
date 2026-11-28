@@ -528,6 +528,9 @@ tether-xterm-style { display: none; }
 .rr-shot-at { flex: none; color: var(--fg-dim); font-size: .85em; white-space: nowrap; }
 .rr-shot[data-form="full"] .rr-shot-at { display: none; }
 .rr-shot-zoom, .rr-shot-refresh { flex: none; min-width: 44px; }
+/* The phone: icon only (44 px target), so the tab's name keeps the header; the word stays for the screen reader through aria-label. */
+.rr-shot[data-buttons="icon"] .rr-peek-h .rr-shot-zoom, .rr-shot[data-buttons="icon"] .rr-peek-h .rr-shot-refresh { width: 44px; padding: 0; gap: 0; }
+.rr-shot[data-buttons="icon"] .rr-shot-zoom > span, .rr-shot[data-buttons="icon"] .rr-shot-refresh > span { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .rr-shot-refresh[disabled] { opacity: .7; cursor: default; }
 .rr-shot-img { display: block; max-width: none; user-select: none; -webkit-user-drag: none; }
 .rr-shot-img:not([src]) { display: none; }

@@ -8,7 +8,7 @@ import { b64url } from '../../src/remote/bytes.ts'
 import { SHOT_CHUNK_BYTES, SHOT_MAX_BYTES, SHOT_REFRESH_MS } from '../../src/remote/peek-browser.ts'
 import { NO_PEEK } from '../../remote/web/src/peek-rules.ts'
 import {
-  assembleShot, canRefreshByHand, canZoom, offersShot, partOffsets, pinchTo, refreshDue, shotForm, shotWords, ZOOM_MAX,
+  assembleShot, canRefreshByHand, canZoom, headButtonsIconOnly, offersShot, partOffsets, pinchTo, refreshDue, shotForm, shotWords, ZOOM_MAX,
 } from '../../remote/web/src/shot-rules.ts'
 
 const CAPS = { read: false, write: false, browser: true }
@@ -51,6 +51,10 @@ describe('when it refreshes by itself, and its four sizes', () => {
     assert.equal(pinchTo(1, 100, 300), 3)
     assert.equal(pinchTo(2, 100, 10), 1)
     assert.equal(pinchTo(3, 100, 1000), ZOOM_MAX)
+  })
+
+  test('the header buttons are icons only on the phone; the other sizes keep the word', () => {
+    assert.deepEqual(['mobile', 'tablet', 'desktop', 'wide'].map(t => headButtonsIconOnly(t as never)), [true, false, false, false])
   })
 })
 

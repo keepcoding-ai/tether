@@ -56,6 +56,8 @@ export type ShotForm = 'full' | 'center'
 export function shotForm(tier: Tier, hasCenter: boolean): ShotForm { return tier === 'mobile' || !hasCenter ? 'full' : 'center' }
 export const canRefreshByHand = (tier: Tier): boolean => tier !== 'wide'
 export const canZoom = (tier: Tier): boolean => tier === 'mobile'
+/** The phone's header has no room for words next to the tab's name: "Ampliar" and "Atualizar" are icons there (named by label and tooltip). */
+export const headButtonsIconOnly = (tier: Tier): boolean => tier === 'mobile'
 /** The phone's zoom: the width fitted (1), or twice as large; a pinch moves between 1 and 4. */
 export const ZOOM_IN = 2
 export const ZOOM_MAX = 4

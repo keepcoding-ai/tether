@@ -9,7 +9,7 @@ import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import type { Manager } from './manage.ts'
 import {
-  assembleShot, canRefreshByHand, canZoom, partOffsets, pinchTo, refreshDue, SHOT_TEXT, shotForm, shotWords, ZOOM_IN,
+  assembleShot, canRefreshByHand, canZoom, headButtonsIconOnly, partOffsets, pinchTo, refreshDue, SHOT_TEXT, shotForm, shotWords, ZOOM_IN,
 } from './shot-rules.ts'
 import { el } from './ui-lite.ts'
 
@@ -82,7 +82,9 @@ export class ShotView {
     back.title = SHOT_TEXT.back
     back.setAttribute('aria-label', SHOT_TEXT.back)
     back.addEventListener('click', () => this.close(true))
+    // Named whole by label and tooltip: on the phone the word is hidden (regency.css, data-buttons="icon").
     this.refreshBtn.title = SHOT_TEXT.refreshTip
+    this.refreshBtn.setAttribute('aria-label', `${SHOT_TEXT.refresh}: ${SHOT_TEXT.refreshTip.toLowerCase()}`)
     this.refreshBtn.addEventListener('click', () => { this.stopped = false; void this.take() })
     this.zoomBtn.addEventListener('click', () => this.setZoom(this.zoom > 1 ? 1 : ZOOM_IN))
     this.when.setAttribute('aria-live', 'off')
@@ -258,7 +260,10 @@ export class ShotView {
     this.zoom = z
     this.element.style.setProperty('--rr-shot-zoom', String(z))
     const zoomed = z > 1
-    this.zoomBtn.lastElementChild!.textContent = zoomed ? SHOT_TEXT.zoomOut : SHOT_TEXT.zoomIn
+    const word = zoomed ? SHOT_TEXT.zoomOut : SHOT_TEXT.zoomIn
+    this.zoomBtn.lastElementChild!.textContent = word
+    this.zoomBtn.title = word
+    this.zoomBtn.setAttribute('aria-label', word)
     this.zoomBtn.replaceChild(glyph(zoomed ? 'magnifying-glass-minus' : 'magnifying-glass-plus'), this.zoomBtn.firstElementChild!)
   }
 
@@ -277,6 +282,7 @@ export class ShotView {
       this.element.setAttribute('aria-label', `Foto da guia ${f.name}`)
     }
     const tier = this.d.tier()
+    this.element.dataset.buttons = headButtonsIconOnly(tier) ? 'icon' : 'label'
     this.refreshBtn.hidden = !canRefreshByHand(tier)
     this.refreshBtn.disabled = this.flying
     this.zoomBtn.hidden = !canZoom(tier) || !this.url
