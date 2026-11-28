@@ -105,6 +105,8 @@ describe('remote operations registry', () => {
       [0x0510, 'peek.proc.open', 'peek:terminal:read', 'unlocked', true, true],
       [0x0511, 'peek.proc.close', 'peek:terminal:read', 'unlocked', true, true],
       [0x0520, 'peek.agent.last-answer', 'peek:terminal:read', 'unlocked', false, false],
+      [0x0530, 'peek.browser.shot', 'peek:browser', 'unlocked', false, false],
+      [0x0531, 'peek.browser.part', 'peek:browser', 'unlocked', false, false],
       [0x0600, 'device.list', 'manage:destructive', 'unlocked', false, false],
       [0x0601, 'device.revoke', 'manage:destructive', 'per-act', true, true],
     ])
@@ -123,7 +125,8 @@ describe('remote operations registry', () => {
       const family = l.code >>> 8
       if (family === 4) assert.ok(l.scope.startsWith('manage:'), l.name)
       // RR6 6.2 (fio-spec 19): the terminal's lines, seeing by the read scope and typing by the write scope under the window.
-      else if (family === 5) assert.deepEqual([l.scope, l.presence], l.name === 'peek.terminal.input' ? ['peek:terminal:write', 'window'] : ['peek:terminal:read', 'unlocked'], l.name)
+      // The photo of a browser tab (fio-spec 21) is a read of its own scope, with no gesture and no window.
+      else if (family === 5) assert.deepEqual([l.scope, l.presence], l.name === 'peek.terminal.input' ? ['peek:terminal:write', 'window'] : l.name.startsWith('peek.browser.') ? ['peek:browser', 'unlocked'] : ['peek:terminal:read', 'unlocked'], l.name)
       // Closing a channel from afar destroys (RR5, fio-spec 18): the channels' range reuses manage:destructive for it alone.
       else if (l.name === 'channels.close') assert.deepEqual([l.scope, l.presence], ['manage:destructive', 'per-act'])
       else assert.equal(l.scope, family === 0 ? 'session' : family === 1 ? 'attention' : family === 2 ? 'channels' : family === 3 ? 'regency:read' : 'manage:destructive', l.name)
