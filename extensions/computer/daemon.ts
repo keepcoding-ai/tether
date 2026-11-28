@@ -24,19 +24,10 @@ import { ComputerMcp, MCP_SERVER_NAME } from './server.ts'
 
 export { manifest } from './manifest.ts'
 
-// What the app (the renderer and main, through the pipe) gets of the control, under ext 'computer':
-//   events  `state`  ComputerState (control.ts): the switch, the person's hands, who holds the turn; at every change;
-//           `action` ComputerLastAction: the last action of one slot, at every tool call;
-//   requests `status` → ComputerStatus (the state plus the last action of each slot); `pause` / `resume` → ComputerState;
-//           `log` { slotId, offset?, limit? } → LogPage (journal.ts), most recent first;
-//           `shot` { slotId, name } → { mime: 'image/jpeg', base64 } | null: a thumbnail named in a log entry's `shots`.
-export const EVENT_STATE = 'state'
-export const EVENT_ACTION = 'action'
-export const REQUEST_STATUS = 'status'
-export const REQUEST_PAUSE = 'pause'
-export const REQUEST_RESUME = 'resume'
-export const REQUEST_LOG = 'log'
-export const REQUEST_SHOT = 'shot'
+// What the app (the renderer, which relays main) gets of the control, under ext 'computer': the events and requests named in
+// wire.ts (pure, shared with the renderer).
+import { EVENT_ACTION, EVENT_STATE, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
+export { EVENT_ACTION, EVENT_STATE, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
 
 const asRecord = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : {})
 const slotIdArg = (a: Record<string, unknown>): string => {
