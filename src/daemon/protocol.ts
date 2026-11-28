@@ -92,6 +92,12 @@ export interface SlotState {
    * the slot or by `seen`. Absent on daemons older than 0.3.0.
    */
   attention?: 'done' | 'waiting'
+  /**
+   * A device watches this pane from afar now (the remote portal observes the slot, RR6): present only then, so the pane can
+   * wear the mark. `typedAt` (epoch ms): when keys last came from afar during this watch; while they keep coming the state is
+   * sent again at most every 2 s, and whoever shows "typing from afar" lets the instant age by its own clock.
+   */
+  afar?: { typedAt?: number }
   /** `attention` stands until resolved (a pending request, or the person's unread mark): focus does not clear it. Present only then. */
   attentionHeld?: true
   /** A turn is in progress (Claude: prompt submitted and not yet Stop; soul: Enter and output not yet quiet). Absent = idle. */
@@ -386,6 +392,8 @@ export type Request =
 /**
  * Fire-and-forget (no reply): keystrokes. `probe` (optional) times the key->echo path: the client's stamps so far
  * (epoch ms with fraction, see core/perf-probe.ts); tetherd appends arrive + write and hangs it on the slot's next `data`.
+ * From a `remote` client (the person typing from afar, RR6) an `input` is taken only for a slot that same connection
+ * observes, with the slot and the keys alone (src/remoted/reach.ts); it counts as the person's, like the app's.
  */
 export type Notice =
   | { t: 'input'; slotId: string; data: string; probe?: Probe }

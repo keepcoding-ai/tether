@@ -273,6 +273,19 @@ export class DaemonClient extends EventEmitter<Events> {
     })
   }
 
+  /**
+   * A request whose answer is handled in the order of the wire: `done` runs synchronously as the reply is read, BEFORE any
+   * event tetherd wrote after it is emitted (a promise's continuation runs only after the whole chunk was dispatched, so
+   * events that followed the reply in the same chunk would be seen first). For a caller that must know which `data` came
+   * before its answer and which after: an observer taking the scrollback of an `attach`.
+   */
+  ask(body: RequestBody, done: (err: Error | undefined, reply?: OkReply) => void): void {
+    if (this.closed) { done(new Error('conexão com o tetherd fechada')); return }
+    const id = this.nextId++
+    this.waiting.set(id, { resolve: (r) => done(undefined, r), reject: (e) => done(e) })
+    this.socket.write(encode({ ...body, id }))
+  }
+
   /** Keystrokes (no reply); `probe` times key->echo (see Notice). */
   input(slotId: string, data: string, probe?: Probe): void {
     if (this.closed) return

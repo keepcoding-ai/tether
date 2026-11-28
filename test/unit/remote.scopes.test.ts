@@ -18,7 +18,7 @@ import {
   type GateContext, type PipeReach, type PipeType,
 } from '../../src/remoted/gate.ts'
 import { DEFAULT_SCOPES } from '../../src/remoted/house.ts'
-import { REMOTE_ACT_ARGS, REMOTE_OBSERVE_ARGS, remoteMayAct, remoteMayObserve } from '../../src/remoted/reach.ts'
+import { REMOTE_ACT_ARGS, REMOTE_INPUT_MAX, REMOTE_OBSERVE_ARGS, remoteMayAct, remoteMayObserve } from '../../src/remoted/reach.ts'
 import { isManageOp } from '../../src/remote/manage.ts'
 import { APP_ACT_FIELDS } from '../../src/remote/app-acts.ts'
 
@@ -148,7 +148,7 @@ describe('the table of remote operations is total', () => {
     const viaOps = Object.entries(PIPE_REACH as Record<string, PipeReach>).filter(([, r]) => r === 'op').map(([t]) => t).sort()
     assert.deepEqual([...new Set(OPS.flatMap(l => l.pipe))].filter(t => t !== 'ext-request').sort(), viaOps, "a type is 'op' exactly when some line emits it")
     assert.deepEqual(Object.entries(PIPE_REACH).filter(([, r]) => r === 'ext-read').map(([t]) => t), ['ext-request'], "only ext-request is of the class 'ext-read'")
-    for (const tunnel of ['verb', 'object-set', 'object-get', 'verb-list', 'input', 'typed', 'shutdown'])
+    for (const tunnel of ['verb', 'object-set', 'object-get', 'verb-list', 'typed', 'shutdown'])
       assert.equal(PIPE_REACH[tunnel as PipeType], 'never', `${tunnel}: no remote path`)
   })
 })
@@ -338,8 +338,10 @@ describe("the class 'op' (RR5 5.2): the management acts, each type with its clos
       assert.ok(l.pipe.length >= 1 && l.pipe.every(t => ops.includes(t)), l.name)
       assert.ok(l.body !== undefined, `${l.name}: a strict body`)
     }
-    for (const kept of ['create', 'set-want', 'set-profile', 'proc-adopt', 'proc-host-stop', 'proc-attach', 'pause-start', 'object-set', 'verb', 'input'])
+    for (const kept of ['create', 'set-want', 'set-profile', 'proc-adopt', 'proc-host-stop', 'proc-attach', 'pause-start', 'object-set', 'verb', 'typed'])
       assert.equal(PIPE_REACH[kept as PipeType], 'never', `${kept}: still no remote path`)
+    assert.equal(Object.hasOwn(REMOTE_ACT_ARGS, 'input'), false, 'typing is no management act: it passes only by the rule of the class observe')
+    assert.equal(remoteMayAct({ t: 'input', slotId: 's1', data: 'x' }), false)
   })
 
   test('a message passes only with the fields and values of its rule: never by, a recipe, a wait or another why', () => {
@@ -355,12 +357,22 @@ describe("the class 'op' (RR5 5.2): the management acts, each type with its clos
   })
 })
 
-describe("the class 'observe' (RR6 6.1): peeking at a terminal without setting its size", () => {
-  test('the rules are exactly the types of the class: attach and detach; typing and resizing stay without a path', () => {
+describe("the class 'observe' (RR6 6.1, 6.2): peeking at a terminal without setting its size, and typing in the one peeked at", () => {
+  test('the rules are exactly the types of the class: attach, detach and input; resizing and reading the screen stay without a path', () => {
     const observe = Object.entries(PIPE_REACH as Record<string, PipeReach>).filter(([, r]) => r === 'observe').map(([t]) => t).sort()
-    assert.deepEqual(observe, ['attach', 'detach'])
+    assert.deepEqual(observe, ['attach', 'detach', 'input'])
     assert.deepEqual(Object.keys(REMOTE_OBSERVE_ARGS).sort(), observe)
-    for (const kept of ['input', 'typed', 'resize', 'read-screen']) assert.equal(PIPE_REACH[kept as PipeType], 'never', `${kept}: still no remote path`)
+    for (const kept of ['typed', 'resize', 'read-screen']) assert.equal(PIPE_REACH[kept as PipeType], 'never', `${kept}: still no remote path`)
+  })
+
+  test('an input passes only with the slot and 1 to REMOTE_INPUT_MAX units of keys: never a probe, a size nor another field', () => {
+    assert.equal(remoteMayObserve({ t: 'input', slotId: 's1', data: 'ls\r' }), true)
+    assert.equal(remoteMayObserve({ t: 'input', slotId: 's1', data: 'x'.repeat(REMOTE_INPUT_MAX) }), true)
+    for (const m of [
+      { t: 'input', slotId: 's1' }, { t: 'input', data: 'x' }, { t: 'input', slotId: 's1', data: '' }, { t: 'input', slotId: 's1', data: 7 },
+      { t: 'input', slotId: 's1', data: 'x'.repeat(REMOTE_INPUT_MAX + 1) }, { t: 'input', slotId: 's1', data: 'x', probe: { seq: 1, t: [1] } },
+      { t: 'input', slotId: 's1', data: 'x', cols: 80 }, { t: 'input', slotId: 7, data: 'x' }, { t: 'typed', slotId: 's1', data: 'x' },
+    ]) assert.equal(remoteMayObserve(m as Record<string, unknown>), false, JSON.stringify(m).slice(0, 80))
   })
 
   test('an attach passes only as an observer and with nothing but the slot; a detach with the slot', () => {

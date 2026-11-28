@@ -2,7 +2,8 @@
 // (src/remoted/reach.ts). Proved on a bench tetherd with a portal credential of its own (never the person's tether):
 // - an ext-request of a pair outside the reach is refused (`door-denied`), the handler never runs, the pipe stays up;
 // - every pair of the reach passes and reaches its handler as `remote`;
-// - every type PIPE_REACH marks `never` is refused to that client (a request with `door-denied`, a keystroke dropped);
+// - every type PIPE_REACH marks `never` is refused to that client (a request with `door-denied`, a keystroke dropped), and
+//   so is an `input` into a slot the connection does not observe (RR6 6.2; the observed case is in daemon.observe);
 // - `cli` and `app` keep the whole pipe;
 // - the log line of a refusal names the type alone, never the extension, the name nor the arguments;
 // - parity: the portal's own sender (pipeReads) through a real `remote` connection is never refused by tetherd.
@@ -120,6 +121,9 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
     await until(() => logs.slice(from).includes('remote client: a message of unknown type refused') || undefined, 5_000, 'the refusal of the unknown type')
     const lines = logs.slice(from)
     for (const t of NEVER) assert.ok(lines.includes(`remote client: ${t} refused`), `${t} logged`)
+    // RR6 6.2: `input` has a path, but only into a slot this connection observes; into any other it is dropped and logged.
+    assert.equal(NEVER.includes('input'), false)
+    assert.ok(lines.includes('remote client: a input outside its reach refused'), 'the keys into a slot the portal does not observe were dropped')
     assert.equal(lines.some((l) => l.includes(MARKER)), false, 'the log carries no content of the message')
     assert.ok(Array.isArray((await remote.request({ t: 'list' })).slots), 'tetherd is up and the connection answers')
   })

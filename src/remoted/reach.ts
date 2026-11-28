@@ -6,8 +6,9 @@
 // Every message type a client may send tetherd is classified here, and the type is a mapped type over the pipe's union,
 // so a new message type of src/daemon/protocol.ts does not compile until it is classified. `op`: some line of the table
 // may emit it; `ext-read`: only `ext-request`, and only as one of the pairs (extension, request) of the remote's reach
-// (EXT_READS, EXT_WRITES); `observe`: `attach` only as an observer and its `detach` (REMOTE_OBSERVE_ARGS); `portal`: only the portal's own client sends it, to keep its views, never on a device's behalf;
-// `never`: no remote path reaches it, and tetherd refuses it to a `remote` client.
+// (EXT_READS, EXT_WRITES); `observe`: `attach` only as an observer, its `detach`, and `input` only into a slot the same
+// connection observes (REMOTE_OBSERVE_ARGS); `portal`: only the portal's own client sends it, to keep its views, never on a
+// device's behalf; `never`: no remote path reaches it, and tetherd refuses it to a `remote` client.
 import type { OP_TABLE } from '../remote/scopes.ts'
 import type { ClientMessage } from '../daemon/protocol.ts'
 import type { OpName } from '../remote/index.ts'
@@ -25,7 +26,7 @@ export const PIPE_REACH = {
   'start': 'op', 'stop': 'op', 'forget': 'op', 'rename-slot': 'op', 'restart': 'op',
   'create': 'never', 'read-screen': 'never', 'resize': 'never',
   // Peeking at a terminal (RR6 6.1, class `observe`): attach only with `observe` (REMOTE_OBSERVE_ARGS below), so a device
-  // reads the pane and never sets its size; `input` and `resize` stay `never` until typing from afar (6.2/6.3).
+  // reads the pane and never sets its size; `resize` stays `never`. Typing from afar (RR6 6.2) is `input` below.
   'attach': 'observe', 'detach': 'observe',
   'set-want': 'never', 'shutdown': 'never',
   'profiles-list': 'never', 'profile-save': 'never', 'profile-delete': 'never', 'set-profile': 'never',
@@ -40,7 +41,10 @@ export const PIPE_REACH = {
   'proc-forget': 'op', 'proc-use': 'op', 'proc-release': 'op',
   'proc-adopt': 'never', 'proc-ports': 'never',
   'proc-seen': 'never', 'proc-attach': 'never', 'proc-detach': 'never', 'proc-host': 'never', 'proc-host-stop': 'never',
-  'input': 'never', 'typed': 'never',
+  // The person types from afar (RR6 6.2): `input` only into a slot this same connection observes (tetherd checks its own
+  // list of who observes what, src/daemon/server.ts), with nothing in the message but the slot and the keys. `typed` is of a
+  // `direct` client that already wrote to the pane's host: the portal is never one.
+  'input': 'observe', 'typed': 'never',
 } as const satisfies { readonly [T in PipeType]: PipeReach }
 
 /** Every pipe type a line of the table may emit is a type of the pipe (a misspelt or removed type does not compile). */
@@ -169,7 +173,12 @@ export type OpPipeType = { [T in PipeType]: (typeof PIPE_REACH)[T] extends 'op' 
  * would speak as an agent's panel), a recipe outside the form of "Novo processo" (`recipe`), a wait, a `force` on start, or a
  * `why` other than `end`.
  */
-type ArgRule = 'string' | 'recipe' | readonly (string | boolean)[]
+type ArgRule = 'string' | 'recipe' | 'keys' | readonly (string | boolean)[]
+/**
+ * The most one `input` of a `remote` client may carry (rule `keys`), in UTF-16 units: the portal takes at most
+ * PEEK_INPUT_MAX_BYTES of UTF-8 from a device in one message (src/remote/peek.ts), which never has more units than bytes.
+ */
+export const REMOTE_INPUT_MAX = 4096
 /**
  * Total by type over the class: a type marked `op` without its rule, or a rule for a type outside the class, does not
  * compile. The portal builds its messages by src/remote/manage.ts and checks them here before sending (the same function
@@ -219,7 +228,8 @@ function fieldsWithin(msg: Readonly<Record<string, unknown>>, rule: Readonly<Rec
     if (k === 't' || k === 'id') continue
     if (!Object.hasOwn(rule, k)) return false
     const r = rule[k]!
-    if (r === 'recipe' ? !remoteRecipeOk(v) : r === 'string' ? typeof v !== 'string' : !r.includes(v as string | boolean)) return false
+    if (r === 'keys') { if (typeof v !== 'string' || v.length < 1 || v.length > REMOTE_INPUT_MAX) return false }
+    else if (r === 'recipe' ? !remoteRecipeOk(v) : r === 'string' ? typeof v !== 'string' : !r.includes(v as string | boolean)) return false
   }
   return true
 }
@@ -230,18 +240,25 @@ function fieldsWithin(msg: Readonly<Record<string, unknown>>, rule: Readonly<Rec
 export type ObservePipeType = { [T in PipeType]: (typeof PIPE_REACH)[T] extends 'observe' ? T : never }[PipeType]
 /**
  * What a `remote` client may put in an `observe` message. `attach` carries `observe: true` and nothing else but the slot: no
- * `cols`/`rows` (a device never sets the PTY's size), and without `observe` it is refused. Total by type over the class.
+ * `cols`/`rows` (a device never sets the PTY's size), and without `observe` it is refused. `input` carries the slot and the
+ * keys (1 to REMOTE_INPUT_MAX units), never a `probe`; that the connection observes that slot is tetherd's own check, on the
+ * list it keeps. Total by type over the class.
  */
 export const REMOTE_OBSERVE_ARGS = {
   'attach': { slotId: 'string', observe: [true] },
   'detach': { slotId: 'string' },
+  'input': { slotId: 'string', data: 'keys' },
 } as const satisfies { readonly [T in ObservePipeType]: Readonly<Record<string, ArgRule>> }
 
-/** Whether a `remote` client may send this `observe` message as it is: its fields by the rule, and an `attach` always as an observer. */
+/**
+ * Whether a `remote` client may send this `observe` message as it is: its fields by the rule, an `attach` always as an
+ * observer, an `input` always with its slot and its keys.
+ */
 export function remoteMayObserve(msg: Readonly<Record<string, unknown>>): boolean {
   const t = msg.t
   if (typeof t !== 'string' || !Object.hasOwn(REMOTE_OBSERVE_ARGS, t)) return false
   if (t === 'attach' && msg.observe !== true) return false
+  if (t === 'input' && (typeof msg.slotId !== 'string' || typeof msg.data !== 'string')) return false
   return fieldsWithin(msg, REMOTE_OBSERVE_ARGS[t as ObservePipeType] as Readonly<Record<string, ArgRule>>)
 }
 
