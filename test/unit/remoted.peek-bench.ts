@@ -1,7 +1,63 @@
 // Fakes for the tests of peeking at a terminal (src/remoted/terminal.ts): a clock with one-shot timers, the panes of a
 // tetherd that answers an observer's attach with its ring and writes output in the order of a pipe, and the screen a device
 // draws from what the house writes to it. No process, no pipe, no socket.
+import { EVT, type Bytes } from '../../src/remote/index.ts'
+import { encodePeekAck } from '../../src/remote/peek.ts'
 import type { PeekAttachReply, PeekPipe, PeekTimers } from '../../src/remoted/terminal.ts'
+import type { DeviceSession } from './remoted.helpers.ts'
+
+/**
+ * What a test device draws of one stream of a real session (the frames of fio-spec 19 as the PWA will take them): a
+ * `screen` with `reset` clears it, the BIN frames are one stream of UTF-8, and it acknowledges what it drew unless `auto`
+ * is off (a device that stopped drawing).
+ */
+export class DeviceTerm {
+  text = ''
+  resets = 0
+  /** Bytes drawn since the stream opened, and the total last acknowledged. */
+  drawn = 0
+  acked = 0
+  cols = 0
+  rows = 0
+  closed: string | undefined
+  auto = true
+  #dec = new TextDecoder()
+  readonly #s: DeviceSession
+  readonly stream: number
+
+  constructor(s: DeviceSession, stream: number) { this.#s = s; this.stream = stream }
+
+  evt(evt: number, body: Record<string, unknown>): void {
+    if (evt === EVT.peekScreen.code) {
+      if (body.reset === true) { this.text = ''; this.resets++; this.#dec = new TextDecoder() }
+      this.cols = body.cols as number
+      this.rows = body.rows as number
+    } else if (evt === EVT.peekClosed.code) this.closed = body.why as string
+  }
+
+  bin(data: Bytes): void {
+    this.drawn += data.length
+    this.text += this.#dec.decode(data, { stream: true })
+    if (this.auto) void this.ack()
+  }
+
+  ack(): Promise<void> {
+    this.acked = this.drawn
+    return this.#s.bin(this.stream, encodePeekAck(this.drawn)).catch(() => undefined)
+  }
+}
+
+/** Every stream of a session, drawn from its first frame on (a stream's terminal exists before its open's answer is read). */
+export function terminals(s: DeviceSession): (stream: number) => DeviceTerm {
+  const terms = new Map<number, DeviceTerm>()
+  const of = (stream: number): DeviceTerm => {
+    let t = terms.get(stream)
+    if (!t) { t = new DeviceTerm(s, stream); terms.set(stream, t) }
+    return t
+  }
+  s.onWire = (e) => { if (e.t === 'bin') of(e.stream).bin(e.data); else if (typeof e.body.stream === 'number') of(e.body.stream).evt(e.evt, e.body) }
+  return of
+}
 
 export class FakeClock implements PeekTimers {
   now = 1_700_000_000_000

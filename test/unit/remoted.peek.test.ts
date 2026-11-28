@@ -18,60 +18,17 @@ import { DeviceLimiter } from '../../src/remoted/limits.ts'
 import { actId, ORIGIN, present, registerAndUnlock, type SoftAuthenticator } from './remoted.authenticator.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
 import { until, type DeviceSession } from './remoted.helpers.ts'
-import { FakePanes } from './remoted.peek-bench.ts'
+import { FakePanes, terminals, type DeviceTerm } from './remoted.peek-bench.ts'
 
 const OP = OP_CODES
 const CANARY = `canario${randomBytes(8).toString('hex')}`
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
-/** What the device draws of one stream, from the session's wire, acknowledging as it draws unless told not to. */
-class Term {
-  text = ''
-  resets = 0
-  drawn = 0
-  cols = 0
-  rows = 0
-  closed: string | undefined
-  auto = true
-  #dec = new TextDecoder()
-  readonly #s: DeviceSession
-  readonly stream: number
-  constructor(s: DeviceSession, stream: number) { this.#s = s; this.stream = stream }
-
-  evt(evt: number, body: Record<string, unknown>): void {
-    if (evt === EVT.peekScreen.code) {
-      if (body.reset === true) { this.text = ''; this.resets++; this.#dec = new TextDecoder() }
-      this.cols = body.cols as number
-      this.rows = body.rows as number
-    } else if (evt === EVT.peekClosed.code) this.closed = body.why as string
-  }
-
-  bin(data: Bytes): void {
-    this.drawn += data.length
-    this.text += this.#dec.decode(data, { stream: true })
-    if (this.auto) void this.ack()
-  }
-
-  ack(): Promise<void> { return this.#s.bin(this.stream, encodePeekAck(this.drawn)).catch(() => undefined) }
-}
-
-/** Every stream of a session, drawn from the first frame on (the terminal of a stream exists before its open's answer is read). */
-function terminals(s: DeviceSession): (stream: number) => Term {
-  const terms = new Map<number, Term>()
-  const of = (stream: number): Term => {
-    let t = terms.get(stream)
-    if (!t) { t = new Term(s, stream); terms.set(stream, t) }
-    return t
-  }
-  s.onWire = (e) => { if (e.t === 'bin') of(e.stream).bin(e.data); else if (typeof e.body.stream === 'number') of(e.body.stream).evt(e.evt, e.body) }
-  return of
-}
-
 describe('peeking at a terminal through the house', () => {
   let bench: HouseBench
   let auth: SoftAuthenticator
   let s: DeviceSession
-  let term: (stream: number) => Term
+  let term: (stream: number) => DeviceTerm
   const panes = new FakePanes()
   const logs: string[] = []
   const TERM = actId()
