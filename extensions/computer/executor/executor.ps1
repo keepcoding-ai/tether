@@ -85,6 +85,84 @@ public static class Nat {
   [DllImport("dwmapi.dll", EntryPoint="DwmGetWindowAttribute")] public static extern int DwmInt(IntPtr h, int a, out int v, int sz);
 }
 
+// The person's hands: low-level mouse and keyboard hooks on a thread of their own, with its own message loop. A callback
+// only stamps the instant of the last PHYSICAL input (injected input, ours or any program's, carries LLMHF_INJECTED /
+// LLKHF_INJECTED and is skipped) and hands the event on at once: a slow low-level hook stalls the person's mouse.
+// SetCursorPos is not always flagged as injected, so mouse moves are also skipped while (and shortly after) an op of ours
+// moves the pointer. If a hook cannot be installed the executor goes on without it; State says so in `ping` and `input`.
+public static class Hook {
+  public delegate IntPtr LowLevelProc(int code, IntPtr w, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] public struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int ptx, pty; }
+  [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SetWindowsHookEx(int id, LowLevelProc p, IntPtr mod, uint tid);
+  [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int code, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern int GetMessage(out MSG m, IntPtr h, uint min, uint max);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+
+  // Kept in static fields: the GC must never collect a delegate the system calls.
+  static LowLevelProc mouseProc = new LowLevelProc(OnMouse);
+  static LowLevelProc keyProc = new LowLevelProc(OnKey);
+  static IntPtr mouseHook = IntPtr.Zero, keyHook = IntPtr.Zero;
+  static long lastTicks = 0;      // DateTime.UtcNow.Ticks of the last physical input; 0 = none since the start
+  static long selfUntil = 0;      // mouse moves before this instant are ours
+  static volatile bool selfMoving = false;
+  const long SelfGraceTicks = 100 * 10000;   // 100 ms
+  public static string State = "off";
+
+  static IntPtr OnMouse(int code, IntPtr w, IntPtr l) {
+    if (code >= 0) {
+      int flags = Marshal.ReadInt32(l, 12);   // MSLLHOOKSTRUCT.flags
+      if ((flags & 0x3) == 0) {                 // LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED
+        long now = DateTime.UtcNow.Ticks;
+        bool ours = w.ToInt64() == 0x200 && (selfMoving || now < Interlocked.Read(ref selfUntil));
+        if (!ours) Interlocked.Exchange(ref lastTicks, now);
+      }
+    }
+    return CallNextHookEx(IntPtr.Zero, code, w, l);
+  }
+
+  static IntPtr OnKey(int code, IntPtr w, IntPtr l) {
+    if (code >= 0) {
+      int flags = Marshal.ReadInt32(l, 8);    // KBDLLHOOKSTRUCT.flags
+      if ((flags & 0x12) == 0) Interlocked.Exchange(ref lastTicks, DateTime.UtcNow.Ticks);   // LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED
+    }
+    return CallNextHookEx(IntPtr.Zero, code, w, l);
+  }
+
+  public static void Start() {
+    try {
+      ManualResetEvent ready = new ManualResetEvent(false);
+      Thread th = new Thread(delegate() {
+        try {
+          IntPtr mod = GetModuleHandle(null);
+          mouseHook = SetWindowsHookEx(14, mouseProc, mod, 0);   // WH_MOUSE_LL
+          int me = Marshal.GetLastWin32Error();
+          keyHook = SetWindowsHookEx(13, keyProc, mod, 0);       // WH_KEYBOARD_LL
+          int ke = Marshal.GetLastWin32Error();
+          if (mouseHook != IntPtr.Zero && keyHook != IntPtr.Zero) State = "on";
+          else State = "failed(mouse " + (mouseHook != IntPtr.Zero ? "ok" : "err " + me) + ", keyboard " + (keyHook != IntPtr.Zero ? "ok" : "err " + ke) + ")";
+        } catch (Exception e) { State = "failed(" + e.Message + ")"; }
+        ready.Set();
+        if (mouseHook == IntPtr.Zero && keyHook == IntPtr.Zero) return;
+        MSG m;
+        while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { }
+      });
+      th.IsBackground = true;
+      th.Start();
+      if (!ready.WaitOne(3000)) State = "failed(timeout)";
+    } catch (Exception e) { State = "failed(" + e.Message + ")"; }
+  }
+
+  public static void SelfBegin() { selfMoving = true; }
+  public static void SelfEnd() { Interlocked.Exchange(ref selfUntil, DateTime.UtcNow.Ticks + SelfGraceTicks); selfMoving = false; }
+
+  // Milliseconds since the last physical input, or null when none came since the start (or no hook is on).
+  public static object IdleMs() {
+    long last = Interlocked.Read(ref lastTicks);
+    if (last == 0) return null;
+    return Math.Max(0L, (DateTime.UtcNow.Ticks - last) / 10000);
+  }
+}
+
 // What the stale-image guard remembers of a capture: the delivered pixels (before any mark is drawn) and where they came from.
 public class ShotRef {
   public long hwnd; public int ox, oy, srcW, srcH, w, h, stride; public byte[] px;
@@ -114,6 +192,13 @@ public static class Exec {
     int err = Marshal.GetLastWin32Error();
     bool v2 = Nat.AreDpiAwarenessContextsEqual(Nat.GetThreadDpiAwarenessContext(), new IntPtr(-4));
     dpiState = (ok ? "set" : "failed(err " + err + ")") + (v2 ? ",PER_MONITOR_AWARE_V2" : ",not-v2");
+    Hook.Start();
+  }
+
+  // An op that moves the pointer: the hook skips the mouse moves it makes (see Hook).
+  static object Self(Work w) {
+    Hook.SelfBegin();
+    try { return w(); } finally { Hook.SelfEnd(); }
   }
 
   // ---------- helpers ----------
@@ -206,16 +291,17 @@ public static class Exec {
   static object Dispatch(string op, Dictionary<string, object> a, ref bool quit) {
     switch (op) {
       case "ping": return D("pong", true, "protocol", 1, "pid", Process.GetCurrentProcess().Id, "apartment", Thread.CurrentThread.GetApartmentState().ToString(),
-                            "bootMs", Math.Round(bootMs, 0), "dpi", dpiState, "clr", Environment.Version.ToString(), "bits", IntPtr.Size * 8);
+                            "bootMs", Math.Round(bootMs, 0), "dpi", dpiState, "clr", Environment.Version.ToString(), "bits", IntPtr.Size * 8, "hook", Hook.State);
+      case "input": return D("hook", Hook.State, "idleMs", Hook.IdleMs());
       case "displays": return Displays();
       case "screenshot": return Screenshot(a);
       case "cursor": return Cur();
-      case "click": return Click(a);
-      case "move": return Move(a);
-      case "drag": return Drag(a);
-      case "mouse_down": return MouseButton(a, true);
-      case "mouse_up": return MouseButton(a, false);
-      case "scroll": return Scroll(a);
+      case "click": return Self(delegate() { return Click(a); });
+      case "move": return Self(delegate() { return Move(a); });
+      case "drag": return Self(delegate() { return Drag(a); });
+      case "mouse_down": return Self(delegate() { return MouseButton(a, true); });
+      case "mouse_up": return Self(delegate() { return MouseButton(a, false); });
+      case "scroll": return Self(delegate() { return Scroll(a); });
       case "type": return TypeText(a);
       case "key": return Key(a);
       case "windows": return Windows(a);
@@ -349,6 +435,23 @@ public static class Exec {
       outp.Save(ms, Codec("image/jpeg"), ep);
     }
     int ow = outp.Width, oh = outp.Height;
+    // A small JPEG of the delivered image (marks included) for the daemon's record of what the agent saw.
+    string thumb = null; int thumbSide = Int(a, "thumb", 0);
+    if (thumbSide > 0) {
+      double ts = Math.Min(1.0, (double)thumbSide / Math.Max(ow, oh));
+      int tw = Math.Max(1, (int)Math.Round(ow * ts)), th = Math.Max(1, (int)Math.Round(oh * ts));
+      using (Bitmap tb = new Bitmap(tw, th, PixelFormat.Format24bppRgb)) {
+        using (Graphics g = Graphics.FromImage(tb)) {
+          g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+          g.DrawImage(outp, new Rectangle(0, 0, tw, th), 0, 0, ow, oh, GraphicsUnit.Pixel);
+        }
+        MemoryStream tms = new MemoryStream();
+        EncoderParameters tep = new EncoderParameters(1);
+        tep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 60L);
+        tb.Save(tms, Codec("image/jpeg"), tep);
+        thumb = Convert.ToBase64String(tms.ToArray());
+      }
+    }
     if (!object.ReferenceEquals(outp, bmp)) outp.Dispose();
     bmp.Dispose();
     double totalMs = t.Elapsed.TotalMilliseconds;
@@ -356,7 +459,7 @@ public static class Exec {
     return D("format", format, "mime", mime, "width", ow, "height", oh, "srcWidth", bw, "srcHeight", bh, "scale", Math.Round(scale, 5),
              "origin", D("x", ox, "y", oy), "source", source, "pwOk", pwOk, "ref", refId,
              "bytes", bytes.Length, "captureMs", Math.Round(capMs, 1), "totalMs", Math.Round(totalMs, 1),
-             "base64", wantData ? Convert.ToBase64String(bytes) : null);
+             "base64", wantData ? Convert.ToBase64String(bytes) : null, "thumb", thumb);
   }
 
   // ---------- marks (set-of-marks) and the stale-image guard ----------

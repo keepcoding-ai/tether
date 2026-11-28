@@ -65,6 +65,8 @@ export interface ScreenshotArgs {
   quality?: number
   /** false: capture and measure only, no image data. */
   data?: boolean
+  /** Also return `thumb`: a small JPEG (longest side this many pixels) of the delivered image, marks included. */
+  thumb?: number
 }
 
 /** The executor's answer to `screenshot`. */
@@ -85,7 +87,16 @@ export interface ScreenshotResult {
   captureMs: number
   totalMs: number
   base64: string | null
+  /** Base64 of the small JPEG asked with `thumb` (null or absent otherwise). */
+  thumb?: string | null
 }
+
+/**
+ * The executor's low-level input hooks: 'on', 'off' (never started) or 'failed(...)' (the executor goes on without them).
+ * `idleMs`: milliseconds since the person's last PHYSICAL mouse or keyboard input (injected input never counts); null when
+ * none came since the executor started, or no hook is on.
+ */
+export interface InputResult { hook: string; idleMs: number | null }
 
 export interface DisplaysResult {
   monitors: Array<Rect & { index: number; primary: boolean; workArea: Rect; dpi: number; scale: number; logicalW: number; logicalH: number }>
@@ -138,7 +149,8 @@ export interface ElementNode {
 
 /** The ops of the executor and their arguments (screen pixels everywhere). */
 export interface ExecOps {
-  ping: { args: Record<string, never>; result: { pong: true; protocol: number; pid: number; bootMs: number; dpi: string } }
+  ping: { args: Record<string, never>; result: { pong: true; protocol: number; pid: number; bootMs: number; dpi: string; hook: string } }
+  input: { args: Record<string, never>; result: InputResult }
   displays: { args: Record<string, never>; result: DisplaysResult }
   screenshot: { args: ScreenshotArgs; result: ScreenshotResult }
   cursor: { args: Record<string, never>; result: { x: number; y: number } }

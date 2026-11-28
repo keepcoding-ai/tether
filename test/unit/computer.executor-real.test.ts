@@ -43,6 +43,17 @@ describe('executor.ps1, ops without screen and without input', { skip: process.p
     assert.equal((r.result as { pong: boolean }).pong, true)
   })
 
+  test('ping says whether the input hooks are on; input answers the hook and the idle time without touching anything', async () => {
+    const ping = (await ask('ping')).result as { hook: unknown }
+    assert.equal(typeof ping.hook, 'string')
+    assert.match(String(ping.hook), /^(on|failed\(.*\))$/)
+    const r = await ask('input')
+    assert.equal(r.ok, true, r.error)
+    const res = r.result as { hook: string; idleMs: unknown }
+    assert.equal(res.hook, ping.hook)
+    assert.ok(res.idleMs === null || (typeof res.idleMs === 'number' && res.idleMs >= 0), `idleMs: ${JSON.stringify(res.idleMs)}`)
+  })
+
   test('windows: every entry has an hwnd, a process, a rect and the flags the tools read', async () => {
     const r = await ask('windows')
     assert.equal(r.ok, true, r.error)
