@@ -50,6 +50,8 @@ export interface CommandHost {
   /** "Guias hibernadas…": the same list as the tab strip's moon, for the current desk; picking one wakes it. */
   asleepMenu(): void
   toggleDetails(id: string): void
+  /** Types raw bytes into the pane's terminal (its pty, same path as the keyboard); a pane that is not a terminal (a note, a screen) ignores it. */
+  sendToTerminal(id: string, data: string): void
   /** "Copiar link do painel": a tether:// link to the pane (app/shared/tether-url.ts). */
   copyLink(id: string): void
   copyFolder(id: string): void
@@ -183,6 +185,10 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'pane.mark-unread', title: UNREAD_LABEL, group: GROUP.pane, icon: 'bell', when: ctx => ctx.pane && ctx.unread === false, run: withPane(id => host.toggleUnread(id)) },
     { id: 'pane.mark-read', title: READ_LABEL, group: GROUP.pane, icon: 'bell', when: ctx => ctx.pane && ctx.unread === true, run: withPane(id => host.toggleUnread(id)) },
     { id: 'pane.details', title: 'Mostrar ou ocultar a barra de status do painel', group: GROUP.pane, icon: 'rows', ...pane, run: withPane(id => host.toggleDetails(id)) },
+    // Line editing as commands, so any key can be bound to them (the keybindings screen lists every command). No default chord:
+    // the Mac's ⌘←/⌘→ already send the same bytes through TERMINAL_INPUTS (shortcuts.ts). The bytes are the readline's Ctrl+A / Ctrl+E.
+    { id: 'terminal.line-start', title: 'Ir para o início da linha', group: GROUP.pane, icon: 'arrow-line-left', ...pane, run: withPane(id => host.sendToTerminal(id, '\x01')) },
+    { id: 'terminal.line-end', title: 'Ir para o fim da linha', group: GROUP.pane, icon: 'arrow-line-right', ...pane, run: withPane(id => host.sendToTerminal(id, '\x05')) },
     { id: 'pane.copy-link', title: 'Copiar link do painel', group: GROUP.pane, icon: 'link', ...pane, run: withPane(id => host.copyLink(id)) },
     { id: 'pane.copy-folder', title: 'Copiar pasta do painel', group: GROUP.pane, icon: 'copy', ...pane, run: withPane(id => host.copyFolder(id)) },
     { id: 'pane.open-folder', title: 'Abrir pasta do painel no Explorer', group: GROUP.pane, icon: 'folder-open', ...pane, run: withPane(id => host.openFolder(id)) },
