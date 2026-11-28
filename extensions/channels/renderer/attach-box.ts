@@ -3,7 +3,9 @@
 // did not go in, in plain words (the texts of the approved preview, screen 10). A file comes by pasting (Ctrl+V of a print or
 // of files copied in the system's explorer) or by the clip (the system's picker): the clip is the menu path of pasting.
 // Memory: the renderer never holds a file, only main's small thumbnail; at most ATTACH_MAX_PER_SAY chips.
-import { admit, APP_ATTACH_LIMITS, kindOf, KIND_LABEL, refusalText, roomNote, screenshotName, sizeLabel, type AttachLimits, type FileRefusal, type FileSource } from '../attachments.ts'
+// Each chip that went in carries its number (its place in the speech) and a click on it cites it in the text at the caret; a
+// paste cites what it brought by itself; taking a chip out tells the box which number went (file-refs.ts renumbers the text).
+import { admit, APP_ATTACH_LIMITS, fileRef, kindOf, KIND_LABEL, refusalText, roomNote, screenshotName, sizeLabel, type AttachLimits, type FileRefusal, type FileSource } from '../attachments.ts'
 import type { AttachInfo } from '../ipc.ts'
 import { glyph, type GlyphName } from './glyphs.ts'
 
@@ -23,9 +25,18 @@ export interface AttachDeps {
 export const CLIP_TITLE = 'Anexar arquivo · também: arraste para a guia ou cole com Ctrl+V'
 export const SECRET_SMALL = 'Recusado: parece conter segredos'
 
-/** What a test reads of the chips. */
+/** What the box tells the text field: references to write at the caret, and the number of a file taken out. */
+export interface AttachRefs {
+  cite(refs: readonly string[]): void
+  dropped(n: number): void
+}
+
+/** The tip of a chip that went in: what a click on it writes. */
+export const CITE_TITLE = (ref: string): string => `Citar no texto: ${ref}`
+
+/** What a test reads of the chips (`n` and `ref`: a chip that went in; a refused one has neither). */
 export interface AttachSnapshot {
-  chips: Array<{ name: string; size: number; label: string; thumb: boolean; bad: boolean }>
+  chips: Array<{ name: string; size: number; label: string; thumb: boolean; bad: boolean; n?: number; ref?: string }>
   notes: string[]
   room: string
 }
@@ -60,7 +71,7 @@ const KIND_GLYPH: Record<ReturnType<typeof kindOf>, GlyphName> = { image: 'file-
 
 interface Note { why: FileRefusal; lead: string; rest: string; name?: string }
 
-export function createAttachBox(deps: AttachDeps, changed: () => void): AttachBox {
+export function createAttachBox(deps: AttachDeps, changed: () => void, refs?: AttachRefs): AttachBox {
   const limits = deps.limits ?? APP_ATTACH_LIMITS
   const chipsEl = el('div', 'ch-fchips')
   chipsEl.setAttribute('role', 'list')
@@ -75,7 +86,10 @@ export function createAttachBox(deps: AttachDeps, changed: () => void): AttachBo
 
   const label = (f: AttachInfo): string => `${KIND_LABEL[kindOf(f.name)]} · ${sizeLabel(f.size)}`
 
-  const chip = (f: AttachInfo, refused: boolean): HTMLElement => {
+  /** The reference of the n-th chip that went in (1-based). */
+  const refOf = (f: AttachInfo, n: number): string => fileRef(n, f.name)
+
+  const chip = (f: AttachInfo, refused: boolean, n = 0): HTMLElement => {
     const c = el('div', `ch-fchip${refused ? ' bad' : ''}`)
     c.setAttribute('role', 'listitem')
     c.dataset.name = f.name
@@ -86,24 +100,45 @@ export function createAttachBox(deps: AttachDeps, changed: () => void): AttachBo
     const b = el('b', '', f.name)
     b.title = f.name
     nm.append(b, el('small', '', refused ? SECRET_SMALL : label(f)))
+    // A chip that went in: its number on the thumbnail, and the thumbnail with the name is a button that cites it at the caret.
+    let body: HTMLElement[] = [th, nm]
+    if (!refused && n > 0) {
+      const ref = refOf(f, n)
+      c.dataset.n = String(n)
+      const num = el('span', 'ch-fnum', String(n))
+      num.setAttribute('aria-hidden', 'true')
+      th.append(num)
+      const cite = el('button', 'ch-fchip-cite')
+      cite.type = 'button'
+      cite.title = CITE_TITLE(ref)
+      cite.setAttribute('aria-label', `${CITE_TITLE(ref)}, ${f.name}`)
+      cite.append(th, nm)
+      // mousedown would blur the field and lose its caret: the reference goes where the caret was.
+      cite.addEventListener('mousedown', ev => ev.preventDefault())
+      cite.addEventListener('click', () => refs?.cite([ref]))
+      body = [cite]
+    }
     const rm = el('button', 'ch-act ch-fchip-rm')
     rm.type = 'button'
     rm.title = refused ? 'Tirar' : 'Tirar anexo'
     rm.setAttribute('aria-label', `${refused ? 'Tirar' : 'Tirar anexo'} ${f.name}`)
     rm.append(glyph('x'))
     rm.addEventListener('click', () => {
+      let gone = 0
       if (refused) { bad = bad.filter(x => x !== f); notes = notes.filter(n => !(n.why === 'secret-file' && n.name === f.name)) } else {
+        gone = files.indexOf(f) + 1
         files = files.filter(x => x !== f)
         if (f.staged) deps.discard([f.path])
       }
       paint()
+      if (gone > 0) refs?.dropped(gone)
     })
-    c.append(th, nm, rm)
+    c.append(...body, rm)
     return c
   }
 
   const paint = (notify = true): void => {
-    chipsEl.replaceChildren(...files.map(f => chip(f, false)), ...bad.map(f => chip(f, true)))
+    chipsEl.replaceChildren(...files.map((f, i) => chip(f, false, i + 1)), ...bad.map(f => chip(f, true)))
     chipsEl.hidden = files.length + bad.length === 0
     notesEl.replaceChildren(...notes.map(n => {
       const d = el('div', `ch-ferr${n.why === 'too-many' ? ' warn' : ''}`)
@@ -117,7 +152,8 @@ export function createAttachBox(deps: AttachDeps, changed: () => void): AttachBo
     if (notify) changed()
   }
 
-  const add = (infos: readonly AttachInfo[]): void => {
+  /** Adds what main looked at; returns the files that went in. */
+  const add = (infos: readonly AttachInfo[]): AttachInfo[] => {
     // A file already on the speech is not added twice.
     const fresh = infos.filter(i => !files.some(f => f.path.toLowerCase() === i.path.toLowerCase()))
     const r = admit(files.length, fresh, limits)
@@ -134,6 +170,13 @@ export function createAttachBox(deps: AttachDeps, changed: () => void): AttachBo
     const out = fresh.filter(i => i.staged && !files.includes(i) && !r.refused.some(x => x.file === i))
     if (out.length) deps.discard(out.map(i => i.path))
     paint()
+    return r.accepted
+  }
+
+  /** A paste writes the references of what it brought at the caret by itself (the clip and a drop do not). */
+  const pastedIn = (infos: readonly AttachInfo[]): void => {
+    const got = add(infos)
+    if (got.length) refs?.cite(got.map(f => refOf(f, files.indexOf(f) + 1)))
   }
 
   // The first paint tells nobody: the box that owns these parts is still being built.
@@ -143,16 +186,17 @@ export function createAttachBox(deps: AttachDeps, changed: () => void): AttachBo
     sources: () => files.map(f => ({ path: f.path, name: f.name })),
     count: () => files.length,
     async pick() { add(await deps.pick()) },
+    add(infos) { add(infos) },
     paste(ev) {
       const dt = ev.clipboardData
       if (!dt) return false
-      const pasted = [...dt.files]
-      if (pasted.length === 0) return false
-      const paths = pasted.map(f => deps.pathOf(f)).filter(p => p !== '')
-      if (paths.length > 0) { void deps.inspect(paths).then(add); return true }
+      const inClip = [...dt.files]
+      if (inClip.length === 0) return false
+      const paths = inClip.map(f => deps.pathOf(f)).filter(p => p !== '')
+      if (paths.length > 0) { void deps.inspect(paths).then(pastedIn); return true }
       // A print (an image with no file behind it): main stages the clipboard's image. Text pasted with an image stays text.
-      if (pasted.some(f => f.type.startsWith('image/')) && dt.getData('text/plain') === '') {
-        void deps.stageImage(screenshotName(new Date())).then(i => { if (i) add([i]) })
+      if (inClip.some(f => f.type.startsWith('image/')) && dt.getData('text/plain') === '') {
+        void deps.stageImage(screenshotName(new Date())).then(i => { if (i) pastedIn([i]) })
         return true
       }
       return false
@@ -163,7 +207,6 @@ export function createAttachBox(deps: AttachDeps, changed: () => void): AttachBo
       void deps.inspect(paths).then(add)
       return true
     },
-    add,
     sent() {
       const staged = files.filter(f => f.staged).map(f => f.path)
       if (staged.length) deps.discard(staged)
@@ -173,7 +216,7 @@ export function createAttachBox(deps: AttachDeps, changed: () => void): AttachBo
       paint()
     },
     snapshot: () => ({
-      chips: [...files.map(f => ({ name: f.name, size: f.size, label: label(f), thumb: f.thumb !== undefined, bad: false })),
+      chips: [...files.map((f, i) => ({ name: f.name, size: f.size, label: label(f), thumb: f.thumb !== undefined, bad: false, n: i + 1, ref: refOf(f, i + 1) })),
         ...bad.map(f => ({ name: f.name, size: f.size, label: SECRET_SMALL, thumb: false, bad: true }))],
       notes: notes.map(n => `${n.lead} ${n.rest}`),
       room: roomEl.hidden ? '' : roomEl.textContent ?? '',

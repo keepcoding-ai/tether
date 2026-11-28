@@ -377,6 +377,7 @@ test('channel pane: image viewer and dropping files (viewer, arrows, keyboard, d
     assert.equal(handled, true, 'the paste of files is the box\'s (the default is stopped)')
     s = await waitView('chips from the paste', x => x.composer!.attach.chips.length === 2)
     assert.deepEqual(s.composer!.attach.chips.map(c => c.name), ['outro.png', 'contrato-v3.pdf'])
+    assert.match(s.composer!.text, /\[imagem \d+\] \[anexo \d+\] $/, 'the paste wrote the references of what it brought')
 
     // ---- 6. a narrow pane ----
     console.log('step 6: narrow pane')
