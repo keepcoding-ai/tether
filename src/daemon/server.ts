@@ -252,6 +252,11 @@ class RequestError extends Error {
   }
 }
 
+/** Typing in a slot (as the app's gestures see it) blocks the remote client's stop, restart and forget of it (RR6 B-4); other clients are not held. */
+function refuseWithUser(door: DoorSeams, client: { kind?: string }, slotId: unknown): void {
+  if (client.kind === 'remote' && typeof slotId === 'string' && door.userFree?.(slotId) === false) throw new RequestError('with-user', 'a pessoa está usando esta guia agora')
+}
+
 interface Slot {
   /** The tail of the last `paneExit` (the final events read, then the verdict and the broadcast); a stop answers after it. */
   exitTail?: Promise<void>
@@ -2301,6 +2306,7 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id }
       }
       case 'stop':
+        refuseWithUser(this.door, client, req.slotId)
         return { t: 'ok', id, slot: await this.stopById(req.slotId, stopWhyOf(req.why)) }
       case 'set-want': {
         const slot = this.slot(req.slotId)
@@ -2312,6 +2318,7 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, slot: this.stateOf(slot) }
       }
       case 'forget':
+        refuseWithUser(this.door, client, req.slotId)
         await this.forgetById(req.slotId)
         return { t: 'ok', id }
       case 'rename-slot':
@@ -2398,6 +2405,7 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, ronda: null, rondaOutcome: 'off' }
       }
       case 'restart':
+        refuseWithUser(this.door, client, req.slotId)
         return { t: 'ok', id, slot: await this.restartById(req.slotId) }
       case 'set-profile': {
         const slot = this.slot(req.slotId)

@@ -311,8 +311,12 @@ export class ActBridge {
     if ('seen' in a && !seenMatches(a, this.#desk(map, a.deskId).name)) refuseAct('stale', 'a mesa mudou desde que o aparelho a viu')
     switch (a.act) {
       case 'desks.create': return
-      case 'desks.hibernate': case 'desks.wake': case 'desks.rename': case 'desks.color': case 'desks.close':
+      case 'desks.hibernate': case 'desks.wake': case 'desks.rename': case 'desks.color':
         this.#desk(map, a.deskId)
+        return
+      // Closing with "stop" ends the processes of the desk: the person typing in any of its panes is not cut off (RR6 B-4).
+      case 'desks.close':
+        for (const p of this.#desk(map, a.deskId).panes) if (a.panes === 'stop') this.#handsOff(p.id)
         return
       case 'panes.hibernate': case 'panes.suspend':
         this.#paneOf(map, a.deskId, a.paneId)

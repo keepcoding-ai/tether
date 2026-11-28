@@ -105,6 +105,8 @@ export class DoorHost implements DoorSeams {
 
   stateChanged(state: SlotState): void { this.suspend.stateChanged(state); this.attentionService.stateChanged(state); this.slotsService.stateChanged(state); this.delivery.stateChanged(state) }
 
+  userFree(slotId: string): boolean { return this.delivery.presence.isFree(slotId, Date.now(), 'user') }
+
   resumeSuspended(slotId: string, why: string): boolean { return this.suspend.resume(slotId, why) }
 
   /** `asker`: the slot's identity the request came with; it must prove itself (its key), and then only its own desks are asked into. */

@@ -45,9 +45,11 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
   let daemon: Daemon
   let host: DaemonExtensionHost
   let remote: DaemonClient
+  let doorRef: DoorHost
 
   before(async () => {
     const door = new DoorHost({ log: () => {} })
+    doorRef = door
     const extensions = Object.entries(HANDLERS).map(([id, names]) => ({
       manifest: { id, version: '0.0.0', displayName: id, description: id, hosts: ['daemon'] },
       activate: (api: { requests: { handle: (name: string, fn: (args: unknown, ctx: { client?: string }) => unknown) => unknown } }) => {
@@ -188,5 +190,24 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
     const lines = logs.slice(from)
     assert.equal(lines.filter((l) => /^remote client: a [\w-]+ outside its reach refused$/.test(l)).length, 7, lines.join('\n'))
     assert.equal(lines.some((l) => l.includes(MARKER)), false, 'the log names the type alone')
+  })
+
+  test('RR6 B-4: stop, restart and forget from the remote client answer with-user while the person types in the slot; free, they pass; other clients are not held', async () => {
+    const app = await DaemonClient.open(pipe, 'app', { home })
+    const realFree = doorRef.userFree
+    try {
+      const withUser = (e: unknown): boolean => e instanceof DaemonError && e.code === 'with-user'
+      const first = (await app.request({ t: 'create', kind: 'shell', cwd: home })).slot!.slotId
+      const second = (await app.request({ t: 'create', kind: 'shell', cwd: home })).slot!.slotId
+      doorRef.userFree = (slotId: string): boolean => slotId !== first
+      for (const m of [{ t: 'stop', slotId: first, why: 'end' }, { t: 'restart', slotId: first }, { t: 'forget', slotId: first }])
+        await assert.rejects(remote.request(m as never), withUser, m.t)
+      assert.ok(((await remote.request({ t: 'list' })).slots ?? []).some((s) => s.slotId === first), 'the slot is untouched')
+      await app.request({ t: 'stop', slotId: first, why: 'end' }) // the app and the CLI are not held by this interlock
+      await remote.request({ t: 'stop', slotId: second, why: 'end' })
+      await remote.request({ t: 'forget', slotId: second })
+      doorRef.userFree = (): boolean => true
+      await remote.request({ t: 'forget', slotId: first })
+    } finally { doorRef.userFree = realFree; app.close() }
   })
 })
