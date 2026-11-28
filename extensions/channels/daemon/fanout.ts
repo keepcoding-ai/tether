@@ -40,7 +40,7 @@ import {
   allVoted, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, mayModerate,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
-  reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
+  reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
   type AgentId, type Channel, type ChannelId, type Line, type LineEventType, type OpenPoll, type PollClosedBy, type PollMissingWhy, type PollPerson,
   type PollResult, type Reaction, type ReactionRide, type Who,
 } from '../rules.ts'
@@ -50,7 +50,7 @@ import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './
 import {
   clockText, closedLine, createdLine, createdNotice, DESK_JOINER, deskClosedLine, deskCreatedLine, deskReopenedLine, forgottenLine,
   AFAR_MARK, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
-  removedLine, removedNotice, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
+  removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
 } from './notices.ts'
 
 /** What the fan-out uses of the daemon API (`desks` tells a sleeping desk from a stopped process; without it, "parado"). */
@@ -181,6 +181,12 @@ export interface Channels {
   unmute(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   close(who: Who, id: ChannelId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
   reopen(who: Who, id: ChannelId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
+  /**
+   * The owner or the person gives an open channel (a desk channel too) another name; the title stays. One `rename` line to
+   * every member but the one who did it, and the `channel` event. `changed: false` (no line, no event) when it is the same
+   * name. `was` is the name it had.
+   */
+  rename(who: Who, id: ChannelId, name: string, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; was: string; line?: Line }>>
   /** The pane was forgotten: it leaves every channel (the reverse index). Wired to `onSlot('removed')`. */
   forgotten(agent: AgentId, name?: string): Promise<void>
   /** The process runs again: one notice per channel with what it missed. Wired to `onSlot('spawned')`. */
@@ -225,7 +231,7 @@ export interface DeskGestures {
   retitle(id: ChannelId, title: string): Promise<Outcome<{ channel: Channel; changed: boolean }>>
 }
 
-/** Event `channel`: the channel after a structure change (create, join, leave, remove, mute, unmute, close, reopen, forget). */
+/** Event `channel`: the channel after a structure change (create, join, leave, remove, mute, unmute, close, reopen, rename, forget). */
 export interface ChannelEvent { channel: Channel }
 /** Event `line`: a line appended to a channel (never a reaction). */
 export interface LineEvent { channelId: ChannelId; room: string; line: Line }
@@ -1062,6 +1068,23 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         emitChannel(ch)
         await fanout(ch, line, who === USER ? undefined : who)
         return { ok: true as const, channel: ch, line }
+      })
+    },
+
+    rename(who, id, name, opts) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        const refusal = renameRefusal(who, ch)
+        if (refusal) return fail(refusal)
+        const was = ch.name
+        const done = await store.rename(id, name)
+        if (!done.ok) return done
+        if (!done.changed) return { ok: true as const, channel: ch, changed: false, was }
+        const line = await notice(ch, renamedLine(was, ch.name, nameOf(who)), 'rename', undefined, who, opts)
+        emitChannel(ch)
+        await fanout(ch, line, who === USER ? undefined : who)
+        return { ok: true as const, channel: ch, changed: true, was, line }
       })
     },
 
