@@ -141,7 +141,10 @@ async function freePort(): Promise<number> {
   return port
 }
 
-const OFF = ['web-bridge', 'browser', 'skills', 'for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-codex']
+// for-agents and the terminal's conductor are on (RR6 6.4: the last answer of a pane is the extension's read).
+const OFF = ['web-bridge', 'browser', 'skills', 'conductor-claude', 'conductor-soul', 'conductor-codex']
+const PROC = 'registro-bancada'
+const REC_CANARY = `registro${randomBytes(8).toString('hex')}`
 
 describe('remote peek end to end (RR6.2): a terminal seen and typed in from afar', { skip: process.platform !== 'win32' && 'the bench shell and its size command are PowerShell\'s' }, () => {
   const home = benchHome('tether-remote-peek-')
@@ -358,6 +361,46 @@ describe('remote peek end to end (RR6.2): a terminal seen and typed in from afar
     assert.equal((await call(OP['peek.terminal.input'], { stream: t.stream, seq: seq + 1, data: 'x' })).status, RES_STATUS.notFound, 'no keys into a stream that closed')
   })
 
+  // RR6 6.4 (fio-spec 20): the record of a REAL background process of the bench, read only, then an agent pane's last answer.
+  test("the record of a real process: its run so far and what it writes next, with CR LF; no key reaches it; closing lets it go", async () => {
+    const recipe = { command: 'node', args: ['-e', `let n=0;console.log('${REC_CANARY}-inicio');setInterval(()=>console.log('tick '+(++n)),250)`], cwd: home }
+    assert.equal((await cli.request({ t: 'proc-start', name: PROC, recipe })).proc!.status, 'running')
+    s = await session()
+    term = terminals(s)
+    const r = await call(OP['peek.proc.open'], { name: PROC }, actId())
+    assert.equal(r.status, RES_STATUS.ok, JSON.stringify(r))
+    const pt = term(r.body.stream as number)
+    await eventually(() => pt.resets >= 1 && pt.text.includes(`${REC_CANARY}-inicio\r\n`), 15_000, `the run so far\n${pt.text.slice(-200)}`)
+    const seen = (pt.text.match(/tick \d+/g) ?? []).length
+    await eventually(() => (pt.text.match(/tick \d+/g) ?? []).length > seen, 15_000, 'what the process writes next')
+    assert.equal(pt.text.includes('\n') && !/[^\r]\n/.test(pt.text), true, 'every line break is a CR LF')
+    // No keys, even with the write scope and the window: nothing is typed anywhere.
+    assert.equal((await present(s, auth, 'elevate')).status, RES_STATUS.ok)
+    assert.deepEqual(await call(OP['peek.terminal.input'], { stream: pt.stream, seq: 1, data: `${KEY_CANARY}\r` }), { status: RES_STATUS.failed, body: { error: 'read-only' } })
+    assert.equal((await call(OP['peek.proc.open'], { name: 'nada-assim' })).status, RES_STATUS.notFound)
+    assert.equal((await call(OP['peek.terminal.open'], { slotId: `proc:${PROC}` })).status, RES_STATUS.badRequest, 'a process is no slot')
+    assert.deepEqual(await call(OP['peek.proc.close'], { stream: pt.stream }), { status: RES_STATUS.ok, body: {} })
+    // Let go at tetherd: what the process writes afterwards no longer reaches the device.
+    const drawn = pt.drawn
+    await new Promise((res) => setTimeout(res, 1_200))
+    assert.equal(pt.drawn, drawn, 'nothing after the close')
+    assert.equal((await cli.request({ t: 'proc-info', name: PROC })).proc!.status, 'running', 'the process itself is untouched')
+  })
+
+  test("the last answer of a pane, read: the end of its screen, plain, never touching the pane; none for a pane that is not there", async () => {
+    const before = await ringNow()
+    // A read: no actId, answered from the extension's own request.
+    const r = await s.request(OP['peek.agent.last-answer'], { slotId })
+    assert.equal(r.status, RES_STATUS.ok, JSON.stringify(r.body).slice(0, 200))
+    assert.equal(typeof r.body.text, 'string', JSON.stringify(r.body).slice(0, 200))
+    assert.ok(String(r.body.text).includes('r2=120x30'), `the end of the shell's screen\n${String(r.body.text).slice(-300)}`)
+    assert.ok(String(r.body.text).length <= 8000)
+    assert.deepEqual(await s.request(OP['peek.agent.last-answer'], { slotId: 'ffffffff' }), { status: RES_STATUS.ok, body: { none: true } })
+    assert.equal((await s.request(OP['peek.agent.last-answer'], { slotId: '../x' })).status, RES_STATUS.badRequest)
+    assert.equal((await s.request(OP['peek.agent.last-answer'], { slotId, extra: 1 })).status, RES_STATUS.badRequest, 'a strict body')
+    assert.equal(await ringNow(), before, 'the pane was not touched')
+  })
+
   test('the audit says the device, the pane and the bytes; no audit line, log, reply or file of the portal has a key or the output', async () => {
     const dev = toHex(device.result!.deviceId)
     const lines = await eventually(() => { const all = audits(); return all.some((l) => l.act === 'peek.terminal.close') && all.filter((l) => l.act === 'peek.terminal.typed').length >= 2 && all }, 15_000, 'the audit written')
@@ -369,7 +412,13 @@ describe('remote peek end to end (RR6.2): a terminal seen and typed in from afar
     assert.ok(of('peek.terminal.input').some((l) => l.result === 'replay'))
     assert.ok(of('peek.terminal.typed').every((l) => /^bytes:\d+$/.test(l.result) && l.target === slotId && l.device === dev), JSON.stringify(of('peek.terminal.typed')))
     assert.ok(of('peek.terminal.typed').reduce((n, l) => n + Number(l.result.slice(6)), 0) > 200, 'the bytes typed, counted')
-    for (const what of [KEY_CANARY, OUT_CANARY, 'fimenxurrada', 'enx-']) {
+    // RR6 6.4: the record of the process is audited by its name and the result, and never by what it wrote.
+    assert.ok(of('peek.proc.open').some((l) => l.result === 'ok' && l.target === `proc:${PROC}` && l.device === dev), JSON.stringify(of('peek.proc.open')))
+    assert.ok(of('peek.proc.open').some((l) => l.result === 'refused:unknown-slot'))
+    assert.ok(of('peek.terminal.input').some((l) => l.result === 'refused:read-only' && l.target === `proc:${PROC}`))
+    assert.ok(of('peek.proc.close').some((l) => l.result === 'ok' && l.target === `proc:${PROC}`))
+    assert.equal(of('peek.agent.last-answer').length, 0, 'a read leaves no audit line')
+    for (const what of [KEY_CANARY, OUT_CANARY, 'fimenxurrada', 'enx-', REC_CANARY]) {
       assert.equal(JSON.stringify(lines).includes(what), false, `audit: ${what}`)
       assert.equal(logs.some((l) => l.includes(what)), false, `tetherd log: ${what}`)
       assert.equal(JSON.stringify(replies).includes(what), false, `replies: ${what}`)

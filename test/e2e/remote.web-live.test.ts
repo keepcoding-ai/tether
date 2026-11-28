@@ -33,6 +33,10 @@
 // keeps 100x30; "Parar de digitar" and "Voltar" undo it (tetherd no longer marks the pane watched); at 1440 typing goes by
 // the physical keyboard straight into the terminal; the tablet in the centre; the TV opens it by "Espiar" in the menu and
 // only sees. No style of the terminal is refused by the page's CSP.
+// RR6 6.4: the phone opens the terminal legible (a row of at least 11 px, anchored at the foot and the left, "Ver tudo" and
+// "Ampliar", a finger moves the width and stops the following of the end); "Espiar o registro" of a real process of "Sistema"
+// (the log live, read only: no "Digitar", no keys); "Última resposta" of an agent from its row's menu and from the head of the
+// peek (the text drawn as text, with the notes of old and cut; without an answer, a sentence).
 // Captures go to REMOTE_SHOTS_DIR (else test/e2e/artifacts): rr3-live-*.png and rr4-*.png, the TV's under rr3-tv/, RR5's under rr5/.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -206,6 +210,12 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
       extensions: [
         { manifest: remoteManifest, activate: (api) => activateRemote(api, { env }).disposables },
         { manifest: channelsManifest, activate: (api) => activateChannels(api) },
+        // The `last-answer` read of for-agents (RR6 6.4): the bench says what an agent last answered, hostile text included; the
+        // real extension's own read is proved by test/e2e/remote.peek.test.ts.
+        {
+          manifest: { id: 'for-agents', version: '0.0.0', displayName: 'for-agents (bancada)', description: 'last-answer da bancada', hosts: ['daemon'] },
+          activate: (api) => [api.requests.handle('last-answer', (args) => { lastAnswerAsked.push(String((args as { slotId?: unknown }).slotId)); return lastAnswerNow })],
+        },
         {
           manifest: regencyManifest,
           activate: (api) => activateRegency(api, {
@@ -253,7 +263,12 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     names: { 'desk-obra': 'Obra', 'desk-migr': 'Migração' } as Record<string, string>, asleep: new Set<string>(), gone: new Set<string>(),
     /** Panes born from afar ("+ Novo", RR5) that the bench's app placed, as the app places a new slot's pane in its desk. */
     born: [] as { deskId: string; id: string; title: string }[],
+    /** Panes where an agent runs, besides the bench's own (RR6 6.4: "Última resposta" is the agent's). */
+    agents: [] as { id: string; kind: string; name: string }[],
   }
+  /** What the bench's `for-agents/last-answer` answers now, and the panes it was asked for. */
+  let lastAnswerNow: Record<string, unknown> = { none: true }
+  const lastAnswerAsked: string[] = []
   const treeOf = (o: { conferente?: string; revisor?: string } = {}): Record<string, unknown> => ({
     desks: {
       desks: [
@@ -279,6 +294,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
       { id: memberId, kind: 'claude', name: 'conferente' },
       { id: 'p-migra', kind: 'soul', name: 'migra' },
       { id: 'p-revisor', kind: 'claude', name: 'revisor' },
+      ...desksNow.agents,
     ],
     since: { 'agent:p-revisor': Date.now() - 6 * 60_000, 'pane:p-revisor': Date.now() - 6 * 60_000 },
     collapsed: [],
@@ -1455,12 +1471,73 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     assert.equal(at.typing, 'off', 'it starts reading only')
     assert.match(await text(`${peekSel} .rr-peek-h`), /shell da obra/)
     assert.match(await text(`${peekSel} .rr-peek-h`), /Mesa Obra/)
+    // RR6 6.4: the phone opens legible, so a 100-column terminal is wider than the screen (the width moves under a finger).
     const fit = (await page.locator(`${peekSel} .rr-peek-fit`).boundingBox())!
-    assert.ok(fit.width <= 390 && fit.width > 300, `the terminal fits the width: ${JSON.stringify(fit)}`)
+    assert.ok(fit.width > 390, `the terminal opens legible, wider than the screen: ${JSON.stringify(fit)}`)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no sideways scroll of the page')
     await eventually(async () => ((await afarNow()) !== undefined || undefined), 10_000, 'tetherd says the pane is watched from afar')
     assert.deepEqual(pageErrors.slice(errors), [], 'no error in the page')
     await rr6shot('390-espiar')
+  })
+
+  /** The terminal's row as the person sees it (the page's own scale included), and where the stage is scrolled. */
+  const peekGeo = (): Promise<{ row: number; sl: number; st: number; sw: number; cw: number; sh: number; ch: number; gapBottom: number; gapLeft: number; fitW: number }> =>
+    page.evaluate(() => {
+      const st = document.querySelector('.rr-peek:not([hidden]) .rr-peek-stage')!
+      const f = st.querySelector('.rr-peek-fit')!.getBoundingClientRect()
+      const s = st.getBoundingClientRect()
+      return {
+        row: document.querySelector('.rr-peek:not([hidden]) .xterm-rows > div')?.getBoundingClientRect().height ?? 0,
+        sl: st.scrollLeft, st: st.scrollTop, sw: st.scrollWidth, cw: st.clientWidth, sh: st.scrollHeight, ch: st.clientHeight,
+        gapBottom: s.bottom - f.bottom, gapLeft: f.left - s.left, fitW: f.width,
+      }
+    })
+  /** A finger on the stage: down at `from`, moved by steps to `to`, up (the page reads touch pointers; a mouse is the desk's). */
+  const drag = (from: number, to: number): Promise<void> =>
+    page.evaluate(([a, b]) => {
+      const st = document.querySelector('.rr-peek:not([hidden]) .rr-peek-stage')!
+      const ev = (type: string, x: number): void => { st.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'touch', clientX: x, clientY: 400, bubbles: true })) }
+      ev('pointerdown', a!)
+      const dir = b! < a! ? -1 : 1
+      for (let x = a!; dir < 0 ? x >= b! : x <= b!; x += dir * 25) ev('pointermove', x)
+      ev('pointerup', b!)
+    }, [from, to])
+
+  test('RR6 espiar 1b. a 390: letra legível (linha de 11 px ou mais), ancorado embaixo à esquerda, "Ver tudo"/"Ampliar", arrasto para os lados e o fim seguido', { skip: rr6 }, async () => {
+    const view = `${peekSel} .rr-peek-view`
+    let g = await peekGeo()
+    assert.ok(g.row >= 10.5, `a row of the terminal is ${g.row.toFixed(1)} px on screen`)
+    assert.ok(g.fitW > g.cw, `the width scrolls: ${g.fitW} in ${g.cw}`)
+    assert.ok(g.gapLeft >= -1 && g.gapLeft <= 12, `anchored at the left: ${g.gapLeft}`)
+    // (the stage's padding, and the bar of the sideways scroll that the wide terminal brings)
+    assert.ok(g.gapBottom >= -1 && g.gapBottom <= 30, `anchored at the foot: ${g.gapBottom}`)
+    assert.equal(g.sl, 0)
+    assert.equal(await text(view), 'Ver tudo', 'the button says what a press does')
+    assert.ok((await page.locator(view).boundingBox())!.height >= 44, 'a target of 44 px')
+    await rr6shot('390-legivel')
+    // A finger to the left moves the view; the pane then writes and the view stays where she put it (no following).
+    await drag(300, 100)
+    g = await peekGeo()
+    assert.ok(g.sl > 100, `the view moved: ${g.sl}`)
+    const m = mark()
+    app.input(shellId, `${say('seg', m)}\r`)
+    await eventually(async () => ((await termText()).includes(`seg${m}`) || undefined), 30_000, 'the mark the app typed, on the device')
+    assert.ok((await peekGeo()).sl > 100, 'she moved the view: it is not taken back')
+    // "Ver tudo" fits the whole width as before; "Ampliar" is legible again, taken back to the foot and the left, following the end.
+    await page.click(view)
+    assert.equal(await text(view), 'Ampliar')
+    g = await peekGeo()
+    assert.ok(g.fitW <= g.cw && g.row < 9, `the whole width: ${g.fitW} in ${g.cw}, a row of ${g.row.toFixed(1)} px`)
+    await page.click(view)
+    assert.equal(await text(view), 'Ver tudo')
+    g = await peekGeo()
+    assert.ok(g.row >= 10.5 && g.sl === 0, `legible and at the left again: ${JSON.stringify(g)}`)
+    const n = mark()
+    app.input(shellId, `${say('fim', n)}\r`)
+    await eventually(async () => ((await termText()).includes(`fim${n}`) || undefined), 30_000, 'the next output')
+    g = await peekGeo()
+    assert.ok(g.sl === 0 && g.st + g.ch >= g.sh - 3, `following the end: ${JSON.stringify(g)}`)
+    assert.equal(await page.getAttribute(`${peekSel} .rr-peek-field`, 'placeholder'), 'Digite aqui', 'the hint of the line fits')
   })
 
   test('RR6 espiar 2. a 390: "Digitar" pede a biometria, a linha e a faixa de teclas; a marca digitada volta e o PTY segue 100x30', { skip: rr6 }, async () => {
@@ -1499,6 +1576,100 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     await eventually(async () => ((await page.locator(peekSel).count()) === 0 || undefined), 5_000, 'the peek closed')
     await eventually(async () => ((await afarNow()) === undefined || undefined), 10_000, 'nothing observes the pane from afar')
     assert.ok(await page.isVisible(shellRow()), 'back on "Mesas"')
+  })
+
+  test('RR6 registro. a 390: "Espiar o registro" de um processo do Sistema mostra o log ao vivo, só leitura (sem "Digitar", sem teclas)', { skip: rr6 }, async () => {
+    const REC = 'bench-registro'
+    const canary = `reg${mark()}`
+    const recipe = { command: process.execPath, args: ['-e', `let n=0;console.log('${canary}-inicio');setInterval(()=>console.log('tick '+(++n)),300)`], cwd: home }
+    assert.equal((await cli.request({ t: 'proc-start', name: REC, recipe } as never)).proc!.status, 'running')
+    try {
+      await startAt(390, 844, 'mobile')
+      await page.click('.rg-sys-open')
+      const row = `.rg-sr.proc[data-proc="${REC}"]`
+      // On the phone the row's actions are in its "⋯": its menu offers "Espiar o registro" (the head's tap and the button of a wide
+      // row call the same hook of the view, `peekLog`; only the menu is played here).
+      await page.waitForSelector(`${row} [data-sys="more"]`, { timeout: 15_000 })
+      await page.click(`${row} [data-sys="more"]`)
+      await page.waitForSelector('#ctx-menu', { timeout: 5_000 })
+      assert.equal(await page.locator('#ctx-menu .rr-mi', { hasText: 'O registro se vê na máquina' }).count(), 0, 'the old "on the machine" row is gone')
+      await menuRow('Espiar o registro')
+      await page.waitForSelector(`${peekSel}[data-source="proc"][data-state="open"]`, { timeout: 15_000 })
+      await eventually(async () => ((await termText()).includes(`${canary}-inicio`) || undefined), 20_000, `the record of the process\n${(await termText()).slice(-200)}`)
+      const seen = ((await termText()).match(/tick \d+/g) ?? []).length
+      await eventually(async () => (((await termText()).match(/tick \d+/g) ?? []).length > seen || undefined), 20_000, 'what the process writes next')
+      assert.match(await text(`${peekSel} .rr-peek-h`), new RegExp(REC))
+      assert.match(await text(`${peekSel} .rr-peek-h`), /Registro do processo/)
+      assert.equal(await page.isVisible(`${peekSel} .rr-peek-type`), false, 'no "Digitar"')
+      assert.equal(await page.isVisible(`${peekSel} .rr-peek-kb`), false, 'no line, no strip of keys')
+      assert.equal((await peekAt()).typing, 'off')
+      // The stage takes no keys: what is typed at the page goes nowhere (the record has no way to receive it).
+      await page.locator(`${peekSel} .rr-peek-stage`).focus()
+      await page.keyboard.type('nada-disto-chega')
+      assert.equal(await page.isVisible(`${peekSel} .rr-peek-band`), false)
+      await rr6shot('390-registro')
+      await page.click(`${peekSel} .rr-peek-back`)
+      await eventually(async () => ((await page.locator(peekSel).count()) === 0 || undefined), 5_000, 'the record closed')
+      await page.click('.rg-sys-back')
+    } finally {
+      await cli.request({ t: 'proc-stop', name: REC, force: 'fim da bancada' } as never).catch(() => undefined)
+    }
+  })
+
+  test('RR6 última resposta. a 390: pelo menu da linha e pelo cabeçalho do espiar, o texto aparece como texto (nada de HTML), com o aviso de velho e de cortado; sem resposta, a frase', { skip: rr6 }, async () => {
+    desksNow.agents.push({ id: shellId, kind: 'claude', name: 'shell da obra' })
+    await publish()
+    lastAnswerAsked.length = 0
+    const hostile = 'Pronto: <b>negrito</b> <img src=x onerror="window.__pwned=1"> <script>window.__pwned=2</script>‮\nsegunda linha'
+    lastAnswerNow = { text: `${hostile}\n${'x'.repeat(9000)}`, at: new Date().toISOString(), source: 'hook', stale: true }
+    try {
+      await startAt(390, 844, 'mobile')
+      const agentRow = `.rg-tree [data-target$=":${shellId}"]`
+      await eventually(async () => ((await page.locator(agentRow).count()) > 0 || undefined), 15_000, 'the row of the agent')
+      // The tree that says an agent runs there comes after the publish: the menu is opened again until it has the row.
+      await eventually(async () => {
+        await rowMenu(agentRow)
+        if ((await page.locator('#ctx-menu .rr-mi', { hasText: 'Última resposta' }).count()) > 0) return true
+        await page.keyboard.press('Escape')
+        await sleep(300)
+        return undefined
+      }, 20_000, `"Última resposta" in the row's menu`)
+      await menuRow('Última resposta')
+      await page.waitForSelector('dialog.rr-ask[open] .rr-ans-t', { timeout: 15_000 })
+      const shown = await page.evaluate(() => ({
+        t: document.querySelector('.rr-ask .rr-ans-t')?.textContent ?? '',
+        markup: document.querySelectorAll('.rr-ask .rr-ans img, .rr-ask .rr-ans script, .rr-ask .rr-ans b').length,
+        pwned: (window as unknown as { __pwned?: unknown }).__pwned,
+        notes: [...document.querySelectorAll('.rr-ask .rr-ans-n')].map((n) => n.textContent ?? ''),
+        title: document.querySelector('.rr-ask-t')?.textContent ?? '',
+      }))
+      assert.ok(shown.t.startsWith('Pronto: <b>negrito</b> <img src=x onerror="window.__pwned=1"> <script>'), `the text, as text: ${shown.t.slice(0, 120)}`)
+      assert.equal(shown.markup, 0, 'no element came from the text')
+      assert.equal(shown.pwned, undefined, 'nothing ran')
+      assert.equal(shown.t.includes('‮'), false, 'the bidi mark never got here')
+      assert.ok(shown.t.length <= 8000, `within the ceiling: ${shown.t.length}`)
+      assert.ok(shown.notes.some((n) => /^…cortado/.test(n)) && shown.notes.some((n) => /interromper/.test(n)), JSON.stringify(shown.notes))
+      assert.match(shown.title, /Última resposta de shell da obra/)
+      assert.deepEqual(lastAnswerAsked, [shellId])
+      await rr6shot('390-ultima-resposta')
+      await page.click('dialog.rr-ask[open] .rr-ask-x')
+      await eventually(async () => ((await page.locator('dialog.rr-ask[open]').count()) === 0 || undefined), 5_000, 'the box closed')
+      // From the head of the peek: an agent that has not answered says so in a sentence.
+      lastAnswerNow = { none: true }
+      await page.click(agentRow)
+      await page.waitForSelector(`${peekSel}[data-state="open"]`, { timeout: 15_000 })
+      await page.waitForSelector(`${peekSel} .rr-peek-answer`, { state: 'visible', timeout: 5_000 })
+      assert.ok((await page.locator(`${peekSel} .rr-peek-answer`).boundingBox())!.height >= 44, 'a target of 44 px')
+      await page.click(`${peekSel} .rr-peek-answer`)
+      await page.waitForSelector('dialog.rr-ask[open] .rr-ans-s[data-kind="none"]', { timeout: 15_000 })
+      assert.equal(await text('dialog.rr-ask[open] .rr-ans-s'), 'Este agente ainda não respondeu.')
+      await page.click('dialog.rr-ask[open] .rr-ask-x')
+      await page.click(`${peekSel} .rr-peek-back`)
+      await eventually(async () => ((await page.locator(peekSel).count()) === 0 || undefined), 5_000, 'the peek closed')
+    } finally {
+      desksNow.agents.length = 0
+      await publish()
+    }
   })
 
   test('RR6 espiar 4. a 1440: o terminal no centro, a árvore ao lado; digitar pelo teclado físico direto no terminal', { skip: rr6 }, async () => {
