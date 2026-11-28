@@ -286,10 +286,10 @@ export class ManageUi {
   /** "Dar … a…": the agents of the house (the pane's own included: the app gives a pane to the agent that runs in it too). */
   private pickAgent(title: string): Promise<string | undefined> {
     const agents = this.input().agents
-    // The tree carries no folder: the pane's title (when it says more than the name) stands in for it.
+    // The tree carries the folder's label only (never the path).
     const where = (id: string) => {
       const at = this.paneAt(id)
-      return at ? { desk: at.desk.name, folder: at.pane.title } : undefined
+      return at ? { desk: at.desk.name, folder: agents.find(a => a.id === id)?.folderLabel } : undefined
     }
     return pick(this.d.tier(), title, agentChoices(agents, k => engineOf(k).label, where), {
       note: 'Dar poder a um agente pode pedir a biometria deste aparelho.', empty: 'Nenhum agente na casa',

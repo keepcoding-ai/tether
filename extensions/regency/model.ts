@@ -44,6 +44,8 @@ export interface AgentRef {
   kind: string
   name: string
   emblem?: { name: string; color: string; icon: string }
+  /** The LABEL of the agent's folder (last segment of its path), never the path. */
+  folderLabel?: string
 }
 
 export interface RegencyInput {
