@@ -80,7 +80,7 @@ export interface Member {
 /** A role in a channel. The envelope carries 'member' for an owner who speaks (deliveryRoleOf). */
 export type ChannelRole = 'owner' | 'member' | 'moderator'
 
-export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'owner-ended' | 'owner-changed' | 'poll-close'
+export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close'
 
 /** One line of a channel's record (<home>/channels/<channelId>/NNNNNN.jsonl, 500 lines per file). */
 export interface Line {
@@ -657,6 +657,15 @@ export function closeRefusal(who: Who, ch: Channel): 'desk' | 'closed' | 'not-ow
 export function reopenRefusal(who: Who, ch: Channel): 'desk' | 'not-closed' | 'not-owner' | undefined {
   if (isDeskChannel(ch)) return 'desk'
   if (!ch.closed) return 'not-closed'
+  return mayModerate(who, ch) ? undefined : 'not-owner'
+}
+
+/**
+ * Why `who` may not rename the channel, or undefined when it may: the owner or the moderator, on an open channel. A desk
+ * channel is renamed too (its name is not its desk's; the title follows the desk).
+ */
+export function renameRefusal(who: Who, ch: Channel): 'closed' | 'not-owner' | undefined {
+  if (ch.closed) return 'closed'
   return mayModerate(who, ch) ? undefined : 'not-owner'
 }
 

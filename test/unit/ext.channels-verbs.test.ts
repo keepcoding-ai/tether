@@ -19,6 +19,7 @@ import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { joinedNotice } from '../../extensions/channels/daemon/notices.ts'
 import { CHANNEL_VERBS, INSTRUCTIONS, registerVerbs } from '../../extensions/channels/daemon/verbs.ts'
 import { EXT_ID } from '../../extensions/channels/manifest.ts'
+import { USER } from '../../extensions/channels/rules.ts'
 import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
@@ -115,7 +116,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     B = await running('fora-bravo')
     C = await running('fora-bravo')
     D = await running('fora-delta')
-    const names = ['list', 'create', 'members', 'read', 'close', 'reopen', 'join', 'leave', 'remove', 'mute', 'unmute', 'say', 'react', 'poll', 'vote', 'poll-close']
+    const names = ['list', 'create', 'members', 'read', 'close', 'reopen', 'join', 'leave', 'remove', 'mute', 'unmute', 'say', 'react', 'poll', 'vote', 'poll-close', 'rename']
     assert.deepEqual(CHANNEL_VERBS.map((v) => v.name), names)
     for (const exit of ['mcp', 'cli'] as const) {
       assert.deepEqual(door.verbs.list(exit).filter((v) => v.verb.ns === 'channels').map((v) => v.verb.name), names, exit)
@@ -272,6 +273,60 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     assert.equal(codeOf(await call(A, 'close', { canal: made.channel.id })), 'desk')
     assert.equal(codeOf(await call(A, 'reopen', { canal: made.channel.id })), 'desk')
     assert.equal(data(await call(A, 'list')).channels.find((c: { id: string }) => c.id === made.channel.id).desk, 'dx')
+  })
+
+  test('rename: the owner renames (both exits), the members are told, the title stays; not-owner, bad-name, name-taken, same name, closed; the person too; on disk', async () => {
+    const id = data(await call(A, 'create', { name: 'antes', title: 'Título fixo', members: [B] })).channel.id
+    const lastSeq = async (): Promise<number> => data(await call(A, 'read', { canal: id })).lines.at(-1).seq
+    assert.equal(codeOf(await call(B, 'rename', { canal: id, name: 'meu' })), 'not-owner', 'a member that is not the owner')
+    assert.equal(codeOf(await call(C, 'rename', { canal: id, name: 'meu' })), 'not-owner', 'not even a member')
+    assert.equal(codeOf(await call(A, 'rename', { canal: id, name: 'Ruim Nome' })), 'bad-name')
+    assert.equal(codeOf(await call(A, 'rename', { canal: id, name: 'x'.repeat(41) })), 'bad-name')
+    assert.equal(codeOf(await call(A, 'rename', { canal: id })), 'bad-request')
+    assert.equal((await call(A, 'create', { name: 'tomado' })).isError, undefined)
+    assert.equal(codeOf(await call(A, 'rename', { canal: id, name: 'tomado' })), 'name-taken')
+    const before = await lastSeq()
+    const same = await call(A, 'rename', { canal: 'antes', name: 'antes' })
+    assert.equal(same.isError, undefined, same.text)
+    assert.equal(data(same).changed, false)
+    assert.equal(await lastSeq(), before, 'the same name: no line')
+
+    const r = await cli(A, 'rename', { canal: 'antes', name: 'depois' })
+    assert.equal(r.isError, undefined, r.text)
+    assert.deepEqual(data(r).channel, { id, name: 'depois' })
+    assert.equal(data(r).was, 'antes')
+    assert.equal(data(r).changed, true)
+    const c = ch.store.get(id)!
+    assert.equal(c.name, 'depois')
+    assert.equal(c.title, 'Título fixo', 'the title stays')
+    const line = '#antes agora é #depois, por fora-dona'
+    assert.deepEqual(data(await call(A, 'read', { canal: id })).lines.at(-1).event, { type: 'rename', by: A })
+    await waitUntil(() => sent.some((s) => s.slotId === B && s.room === 'depois' && s.body.split('\n')[0] === line), 10_000, 'the member told')
+    assert.ok(!sent.some((s) => s.slotId === A && s.body.includes(line)), 'the one who did it is not told')
+    assert.equal(codeOf(await call(D, 'members', { canal: 'antes' })), 'unknown-channel', 'the old name is free')
+    assert.equal(data(await call(D, 'members', { canal: 'depois' })).channel.id, id)
+
+    // The lines after it go by the new room.
+    const said = await call(A, 'say', { canal: 'depois', text: 'oi no nome novo' })
+    assert.equal(said.isError, undefined, said.text)
+    assert.equal(data(said).ref, `depois#${data(said).seq}`)
+    // (B may still have the rename's delivery waiting: the speech then comes merged with it, by the same room.)
+    await waitUntil(() => sent.filter((s) => s.slotId === B && s.room === 'depois').length >= 2, 10_000, 'the next line by the new room')
+    assert.ok(sent.filter((s) => s.slotId === B).every((s) => s.room !== 'antes' || !s.body.includes('oi no nome novo')), 'never by the old room')
+
+    // The person (the moderator) has the owner's power.
+    const byUser = await ch.rename(USER, id, 'terceiro')
+    assert.ok(byUser.ok && byUser.changed && byUser.was === 'depois')
+    assert.equal(byUser.line!.body, '#depois agora é #terceiro, por usuário')
+    assert.deepEqual(byUser.line!.event, { type: 'rename', by: USER })
+    // The owner is told (merged with what still waited for it there, when something did), by the new room.
+    await waitUntil(() => sent.some((s) => s.slotId === A && s.room === 'terceiro'), 10_000, 'the owner told')
+
+    // On disk: a store opened again has the new name.
+    assert.equal((await openStore(fsIo, home)).get(id)!.name, 'terceiro')
+
+    assert.equal((await call(A, 'close', { canal: id })).isError, undefined)
+    assert.equal(codeOf(await call(A, 'rename', { canal: id, name: 'quarto' })), 'closed')
   })
 
   test('proven: false runs and leaves marked; the CLI exit gives the same as the MCP exit', async () => {

@@ -26,14 +26,15 @@ import { voteVerb } from './verbs/vote.ts'
 import { reactVerb } from './verbs/react.ts'
 import { readVerb } from './verbs/read.ts'
 import { removeVerb } from './verbs/remove.ts'
+import { renameVerb } from './verbs/rename.ts'
 import { reopenVerb } from './verbs/reopen.ts'
 import { sayVerb } from './verbs/say.ts'
 import { unmuteVerb } from './verbs/unmute.ts'
 
-/** The verbs: those of the contract's table 3.1, then `reopen` (C7), `react` and the poll's three. */
+/** The verbs: those of the contract's table 3.1, then `reopen` (C7), `react`, the poll's three and `rename`. */
 export const CHANNEL_VERBS: readonly VerbDef[] = [
   listVerb, createVerb, membersVerb, readVerb, closeVerb, reopenVerb,
-  joinVerb, leaveVerb, removeVerb, muteVerb, unmuteVerb, sayVerb, reactVerb, pollVerb, voteVerb, pollCloseVerb,
+  joinVerb, leaveVerb, removeVerb, muteVerb, unmuteVerb, sayVerb, reactVerb, pollVerb, voteVerb, pollCloseVerb, renameVerb,
 ]
 
 const TOOLS = ['say', 'list', 'read'].map((v) => `\`${claudeToolName(v)}\``).join(', ')
