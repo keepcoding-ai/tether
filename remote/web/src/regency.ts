@@ -26,6 +26,8 @@ import { createMenu } from './menu.ts'
 import type { Peeker } from './peek.ts'
 import { offersTerminal } from './peek-rules.ts'
 import { PeekView, type PeekFacts } from './peek-view.ts'
+import { offersShot } from './shot-rules.ts'
+import { ShotView } from './shot-view.ts'
 import type { Talker } from './talk.ts'
 import type { DevicePush } from './push.ts'
 import { PUSH_TEXT } from './push-rules.ts'
@@ -103,6 +105,8 @@ export interface RemoteRegency {
     manage?: { notice: string | undefined; doing: string[] }
     /** "Espiar": the pane peeked at, the flow's state, typing, how keys are typed, the scale and the PTY's size. */
     peek?: ReturnType<PeekView['snapshot']>
+    /** "Espiar" a browser tab: the tab, the photos drawn and revoked, the last one's size, bytes and time end to end. */
+    shot?: ReturnType<ShotView['snapshot']>
   }
   dispose(): void
 }
@@ -441,6 +445,23 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     changed: () => { session?.card.close() },
     lastAnswer: id => { session?.manage?.lastAnswer(id) },
   }) : undefined
+  // "Espiar" a browser tab (RR6, fio-spec 21): a photo of the page, only an image, refreshed while the screen is open.
+  const shotView = o.manage ? new ShotView({
+    manager: o.manage, tier: () => tier,
+    facts: id => {
+      const at = paneAt(id)
+      return at ? { name: at.pane.title, desk: at.desk.name, deskId: at.desk.id, color: at.desk.color } : undefined
+    },
+    treeKnown: () => session?.house.loaded === true && session.house.hasTree,
+    place: full => (full ? undefined : session?.pane.element.querySelector<HTMLElement>(':scope > .rg-center')) ?? shell,
+    changed: () => { session?.card.close() },
+  }) : undefined
+  /** A browser tab whose photo this device may see now: the scope `peek:browser`, the tab and its desk awake. */
+  const shootable = (t: Target): boolean => {
+    if (!shotView || !o.manage || t.kind !== 'pane') return false
+    const at = paneAt(t.id)
+    return at !== undefined && offersShot({ id: at.pane.id, asleep: at.pane.asleep === true || at.desk.asleep }, o.manage.peek)
+  }
   /** A pane whose terminal this device may see now: a slot's, with its process, and the scope of peeking. */
   const peekable = (t: Target): boolean => {
     if (!peekView || !o.manage || (t.kind !== 'pane' && t.kind !== 'agent')) return false
@@ -449,7 +470,14 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
   }
   /** "Espiar" and a pane's row: its terminal when it offers one, else the reading card. */
   const look = (t: Target, card: QuickCard, toggle = false): void => {
+    if (shootable(t)) {
+      peekView?.close()
+      if (toggle && shotView!.shown() === t.id) shotView!.close(true)
+      else shotView!.open(t.id)
+      return
+    }
     if (peekable(t)) {
+      shotView?.close()
       if (toggle && peekView!.shown() === t.id) peekView!.close(true)
       else peekView!.open(t.id)
       return
@@ -582,6 +610,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     s.pane.paint()
     s.card.refresh()
     peekView?.refresh()
+    shotView?.refresh()
     paintSnap()
     s.manage?.afterPaint(s.pane.element)
     focus.afterPaint()
@@ -616,6 +645,8 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     lastLayout = s.pane.state
     // The peek outlives the session (the same terminal session reopens with the next one): out of the pane before it goes.
     peekView?.replace()
+    // A photo does not outlive its session: no photo is asked with nobody to answer it.
+    shotView?.close()
     s.dispose()
   }
 
@@ -741,6 +772,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     session?.card.close()
     // The peek keeps its terminal and changes form (the whole screen on the phone, the centre elsewhere).
     peekView?.replace()
+    shotView?.replace()
     focus.tierChanged()
   })
   ro.observe(shell)
@@ -763,6 +795,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
       link, tier, paneTier: session?.pane.tier, card: session?.card.shown(), channel: session?.pane.state.channelId,
       ...(session?.manage ? { manage: session.manage.snapshot() } : {}),
       ...(peekView ? { peek: peekView.snapshot() } : {}),
+      ...(shotView ? { shot: shotView.snapshot() } : {}),
     }),
     dispose: () => {
       disposed = true
@@ -777,6 +810,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
       endSession()
       // Locked, revoked, another screen: the peek closes (its stream with it).
       peekView?.dispose()
+      shotView?.dispose()
       if (o.push) o.push.onChange = () => {}
       if (o.manage) o.manage.onChange = () => {}
       shell.remove()

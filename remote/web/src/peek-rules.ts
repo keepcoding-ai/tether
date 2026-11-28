@@ -11,14 +11,15 @@ import { RES_STATUS } from '../../../src/remote/index.ts'
 // ---------------------------------------------------------------- who may peek and type
 
 /** Seeing a terminal (`peek:terminal:read`) and typing in it (`peek:terminal:write`, under the elevation window). */
-export interface PeekCaps { read: boolean; write: boolean }
-export const NO_PEEK: PeekCaps = { read: false, write: false }
+/** `browser`: the photo of a browser tab (RR6, fio-spec 21; the scope `peek:browser`). */
+export interface PeekCaps { read: boolean; write: boolean; browser: boolean }
+export const NO_PEEK: PeekCaps = { read: false, write: false, browser: false }
 
 /** A device without a presence credential peeks at nothing (E-8: the portal refuses every `peek:*` line to it). */
 export function peekCapsOf(scopes: readonly unknown[], credential: boolean): PeekCaps {
   if (!credential) return NO_PEEK
   const read = scopes.includes('peek:terminal:read')
-  return { read, write: read && scopes.includes('peek:terminal:write') }
+  return { read, write: read && scopes.includes('peek:terminal:write'), browser: scopes.includes('peek:browser') }
 }
 
 /** A pane of the tree as the entry needs it. */

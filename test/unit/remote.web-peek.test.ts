@@ -23,14 +23,15 @@ const stateOf = (r: { readonly state: PeekState }): PeekState => r.state
 
 describe('who peeks, at what, and how keys are typed', () => {
   test('the scopes say it, and only with a presence credential', () => {
-    assert.deepEqual(peekCapsOf(['peek:terminal:read', 'peek:terminal:write'], true), { read: true, write: true })
-    assert.deepEqual(peekCapsOf(['peek:terminal:read'], true), { read: true, write: false })
-    assert.deepEqual(peekCapsOf(['peek:terminal:write'], true), { read: false, write: false }, 'typing without seeing is nothing')
-    assert.deepEqual(peekCapsOf(['peek:terminal:read', 'peek:terminal:write'], false), NO_PEEK, 'E-8')
+    assert.deepEqual(peekCapsOf(['peek:terminal:read', 'peek:terminal:write'], true), { read: true, write: true, browser: false })
+    assert.deepEqual(peekCapsOf(['peek:terminal:read'], true), { read: true, write: false, browser: false })
+    assert.deepEqual(peekCapsOf(['peek:terminal:write'], true), { read: false, write: false, browser: false }, 'typing without seeing is nothing')
+    assert.deepEqual(peekCapsOf(['peek:browser'], true), { read: false, write: false, browser: true }, 'the photo of a tab is a scope of its own')
+    assert.deepEqual(peekCapsOf(['peek:terminal:read', 'peek:terminal:write', 'peek:browser'], false), NO_PEEK, 'E-8')
   })
 
   test('a live slot\'s pane offers its terminal; asleep, ended, another kind or no scope does not', () => {
-    const caps = { read: true, write: false }
+    const caps = { read: true, write: false, browser: false }
     assert.equal(offersTerminal({ type: 'terminal', asleep: false, exited: false }, caps), true)
     assert.equal(offersTerminal({ type: 'terminal', asleep: true, exited: false }, caps), false)
     assert.equal(offersTerminal({ type: 'terminal', asleep: false, exited: true }, caps), false)
