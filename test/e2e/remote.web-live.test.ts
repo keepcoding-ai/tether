@@ -28,9 +28,15 @@
 // proof of the act, "Novo processo" with a common variable (and its value nowhere in the page) and a secret-looking name
 // barred before anything goes; at 1440 muting and giving the voice back, and a poll closed on its card; at 2560 "+ Novo" by
 // the arrows and OK.
+// RR6, "Espiar": a real shell of the bench (attached by the app at 100x30) opened by its row's tap at 390 px, its ring and
+// its output on the device's terminal; "Digitar" by the biometrics, a mark typed in the phone's line comes back, the PTY
+// keeps 100x30; "Parar de digitar" and "Voltar" undo it (tetherd no longer marks the pane watched); at 1440 typing goes by
+// the physical keyboard straight into the terminal; the tablet in the centre; the TV opens it by "Espiar" in the menu and
+// only sees. No style of the terminal is refused by the page's CSP.
 // Captures go to REMOTE_SHOTS_DIR (else test/e2e/artifacts): rr3-live-*.png and rr4-*.png, the TV's under rr3-tv/, RR5's under rr5/.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
@@ -1399,7 +1405,162 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
 
   test('RR5 um minuto novo de gestos depois de "+ Novo", canal e processo', async () => {
     await sleep(61_000)
-    // The steps after these read the bench's first channel in the centre, as they found it.
+  })
+
+  // ---- RR6: "Espiar" a real shell of the bench from afar, and type in it ------------------------------------------------
+  // A shell in tetherd that the app attached with 100x30; its pane in the desk "Obra". The device opens it from its row (the
+  // row's tap, and the menu's "Espiar" on the TV), sees its ring and its output, types after the biometrics, and the PTY keeps
+  // the app's size all along (the shell itself says so). Captures at the root of the shots (rr6-*.png).
+  const rr6 = (process.platform === 'win32' ? false : 'the bench shell and its size command are PowerShell\'s') as false | string
+  const rr6shot = async (name: string): Promise<void> => { await page.screenshot({ path: join(shots, `rr6-${name}.png`) }) }
+  const mark = (): string => randomBytes(5).toString('hex')
+  /** A command whose output has `a + b` joined, which the keys typed never have. */
+  const say = (a: string, b: string): string => `Write-Output ('${a}' + '${b}')`
+  /** A command that makes the shell print its terminal's size now, as `<tag>=<cols>x<rows>`. */
+  const sizeCmd = (tag: string): string => `Write-Output ('${tag}=' + $Host.UI.RawUI.WindowSize.Width + 'x' + $Host.UI.RawUI.WindowSize.Height)`
+  const peekSel = '.rr-peek:not([hidden])'
+  const termText = (): Promise<string> => page.evaluate(() => (document.querySelector('.rr-peek:not([hidden]) .xterm-rows')?.textContent ?? '').replace(/ /g, ' '))
+  const peekAt = async (): Promise<Record<string, string | undefined>> => page.evaluate(() => ({ ...(document.querySelector<HTMLElement>('.rr-peek')?.dataset ?? {}) }))
+  let shellId = ''
+  let shellSeen = ''
+  const onShell = (id: string, data: string): void => { if (id === shellId) shellSeen += data }
+  const afarNow = async (): Promise<unknown> => ((await cli.request({ t: 'list' })).slots ?? []).find((x) => x.slotId === shellId)?.afar
+  const cspErrors: string[] = []
+  const onConsole = (m: { type(): string; text(): string }): void => { if (m.type() === 'error' && /Content Security Policy|Trusted Type|style-src/i.test(m.text())) cspErrors.push(m.text()) }
+  const shellRow = (): string => `.rg-tree [data-target="pane:${shellId}"]`
+  /** Opens the shell's terminal by its row's tap, at the size given, and waits for it open and drawn. */
+  const openPeek = async (width: number, height: number, tier: string): Promise<void> => {
+    await startAt(width, height, tier)
+    await page.click(shellRow())
+    await page.waitForSelector(`${peekSel}[data-state="open"]`, { timeout: 15_000 })
+    await eventually(async () => (/s0=100x30/.test(await termText()) || undefined), 20_000, 'the ring on the device\'s terminal')
+  }
+
+  test('RR6 espiar 1. a 390: o toque na linha de um shell vivo abre o terminal dele, no tamanho da máquina, cabendo na largura', { skip: rr6 }, async () => {
+    page.on('console', onConsole)
+    const work = join(home, 'obra-rr6')
+    mkdirSync(work, { recursive: true })
+    shellId = (await cli.request({ t: 'create', kind: 'shell', cwd: work, name: 'shell da obra', start: true })).slot!.slotId
+    app.on('data', onShell)
+    await app.request({ t: 'attach', slotId: shellId, cols: 100, rows: 30 })
+    app.input(shellId, `${sizeCmd('s0')}\r`)
+    await eventually(async () => (/s0=100x30/.test(shellSeen) || undefined), 60_000, `the shell at 100x30\n${shellSeen.slice(-400)}`)
+    desksNow.born.push({ deskId: 'desk-obra', id: shellId, title: 'shell da obra' })
+    await publish()
+    const errors = pageErrors.length
+    await openPeek(390, 844, 'mobile')
+    const at = await peekAt()
+    assert.equal(at.form, 'full', 'the whole screen on the phone')
+    assert.equal(at.input, 'line')
+    assert.equal(at.typing, 'off', 'it starts reading only')
+    assert.match(await text(`${peekSel} .rr-peek-h`), /shell da obra/)
+    assert.match(await text(`${peekSel} .rr-peek-h`), /Mesa Obra/)
+    const fit = (await page.locator(`${peekSel} .rr-peek-fit`).boundingBox())!
+    assert.ok(fit.width <= 390 && fit.width > 300, `the terminal fits the width: ${JSON.stringify(fit)}`)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no sideways scroll of the page')
+    await eventually(async () => ((await afarNow()) !== undefined || undefined), 10_000, 'tetherd says the pane is watched from afar')
+    assert.deepEqual(pageErrors.slice(errors), [], 'no error in the page')
+    await rr6shot('390-espiar')
+  })
+
+  test('RR6 espiar 2. a 390: "Digitar" pede a biometria, a linha e a faixa de teclas; a marca digitada volta e o PTY segue 100x30', { skip: rr6 }, async () => {
+    const before = (await credentials())[0]!.signCount
+    await page.click(`${peekSel} .rr-peek-type`)
+    await page.waitForSelector(`${peekSel}[data-typing="on"]`, { timeout: 15_000 })
+    assert.ok((await credentials())[0]!.signCount > before, 'the window was opened by the platform authenticator')
+    assert.match(await text(`${peekSel} .rr-peek-band`), /Você está digitando de longe nesta guia/)
+    assert.match(await text(`${peekSel} .rr-peek-band`), /Parar de digitar/)
+    const keys = await page.locator(`${peekSel} .rr-peek-key`).evaluateAll((bs) => bs.map((b) => ({ t: b.textContent ?? '', w: b.getBoundingClientRect().width, h: b.getBoundingClientRect().height })))
+    assert.deepEqual(keys.map((k) => k.t), ['Esc', 'Tab', 'Ctrl+C', '←', '↑', '↓', '→', 'Enter'])
+    assert.ok(keys.every((k) => k.w >= 44 && k.h >= 44), `targets of 44 px: ${JSON.stringify(keys)}`)
+    const m = mark()
+    await page.fill(`${peekSel} .rr-peek-field`, say('rr6', m))
+    await page.press(`${peekSel} .rr-peek-field`, 'Enter')
+    await eventually(async () => ((await termText()).includes(`rr6${m}`) || undefined), 30_000, `the mark typed from afar, on the device\n${(await termText()).slice(-300)}`)
+    assert.ok(shellSeen.includes(`rr6${m}`), 'the shell ran it')
+    assert.equal(await page.inputValue(`${peekSel} .rr-peek-field`), '', 'the line is empty again')
+    await eventually(async () => (typeof (await afarNow() as { typedAt?: number } | undefined)?.typedAt === 'number' || undefined), 10_000, 'tetherd says keys came from afar')
+    // A key of the strip: the line typed and Enter by the strip's own Enter.
+    await page.fill(`${peekSel} .rr-peek-field`, sizeCmd('r1'))
+    await page.click(`${peekSel} .rr-peek-send`)
+    await eventually(async () => (/r1=100x30/.test(await termText()) || undefined), 30_000, `the size as the shell sees it\n${(await termText()).slice(-300)}`)
+    const sizes = [...shellSeen.matchAll(/r1=(\d+x\d+)/g)].map((x) => x[1])
+    assert.ok(sizes.length > 0 && sizes.every((x) => x === '100x30'), `the PTY never took the phone's size: ${sizes.join(', ')}`)
+    await rr6shot('390-digitando')
+  })
+
+  test('RR6 espiar 3. a 390: "Parar de digitar" desliga as teclas; "Voltar" fecha e a máquina deixa de ser espiada', { skip: rr6 }, async () => {
+    await page.click(`${peekSel} .rr-peek-stop`)
+    await page.waitForSelector(`${peekSel}[data-typing="off"]`, { timeout: 5_000 })
+    assert.equal(await page.isVisible(`${peekSel} .rr-peek-band`), false)
+    assert.equal(await page.isVisible(`${peekSel} .rr-peek-kb`), false)
+    assert.equal(await page.isVisible(`${peekSel} .rr-peek-type`), true, '"Digitar" again')
+    await page.click(`${peekSel} .rr-peek-back`)
+    await eventually(async () => ((await page.locator(peekSel).count()) === 0 || undefined), 5_000, 'the peek closed')
+    await eventually(async () => ((await afarNow()) === undefined || undefined), 10_000, 'nothing observes the pane from afar')
+    assert.ok(await page.isVisible(shellRow()), 'back on "Mesas"')
+  })
+
+  test('RR6 espiar 4. a 1440: o terminal no centro, a árvore ao lado; digitar pelo teclado físico direto no terminal', { skip: rr6 }, async () => {
+    await openPeek(1440, 900, 'desktop')
+    const at = await peekAt()
+    assert.deepEqual([at.form, at.input], ['center', 'direct'])
+    assert.equal(await page.evaluate(() => document.querySelector('.rr-peek')?.closest('.rg-center') !== null), true, 'in the Regency\'s centre')
+    assert.ok(await page.isVisible('.rg-tree [data-key]'), 'the tree beside it')
+    assert.match(await text(`${peekSel} .rr-peek-size`), /100×30/)
+    await page.click(`${peekSel} .rr-peek-type`)
+    await page.waitForSelector(`${peekSel}[data-typing="on"]`, { timeout: 15_000 })
+    assert.equal(await page.isVisible(`${peekSel} .rr-peek-kb`), false, 'no line: the keys go into the terminal')
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('.rr-peek .xterm') !== null), true, 'the terminal holds the keyboard')
+    const m = mark()
+    await page.keyboard.type(say('kb', m))
+    await page.keyboard.press('Enter')
+    await eventually(async () => ((await termText()).includes(`kb${m}`) || undefined), 30_000, `the mark typed by the keyboard\n${(await termText()).slice(-300)}`)
+    await page.keyboard.type(sizeCmd('r2'))
+    await page.keyboard.press('Enter')
+    await eventually(async () => (/r2=100x30/.test(await termText()) || undefined), 30_000, 'the size as the shell sees it')
+    await rr6shot('1440-digitando')
+    await page.click(`${peekSel} .rr-peek-stop`)
+    await page.waitForSelector(`${peekSel}[data-typing="off"]`, { timeout: 5_000 })
+    // Esc closes once the keys no longer go to the terminal; the keyboard goes back to the row.
+    await page.keyboard.press('Escape')
+    await eventually(async () => ((await page.locator(peekSel).count()) === 0 || undefined), 5_000, 'the peek closed')
+    await eventually(async () => ((await afarNow()) === undefined || undefined), 10_000, 'nothing observes the pane from afar')
+  })
+
+  test('RR6 espiar 5. tablet e TV: no centro; a TV só vê, abre por "Espiar" no menu e as setas ficam no terminal', { skip: rr6 }, async () => {
+    await openPeek(1024, 768, 'tablet')
+    assert.equal((await peekAt()).form, 'center')
+    await rr6shot('1024-espiar')
+    await page.click(`${peekSel} .rr-peek-back`)
+    await eventually(async () => ((await page.locator(peekSel).count()) === 0 || undefined), 5_000, 'the peek closed')
+    await startAt(2560, 1440, 'wide')
+    await page.focus(shellRow())
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('#ctx-menu', { timeout: 5_000 })
+    await menuRow('Espiar')
+    await page.waitForSelector(`${peekSel}[data-state="open"]`, { timeout: 15_000 })
+    await eventually(async () => (/s0=100x30/.test(await termText()) || undefined), 20_000, 'the ring on the TV')
+    const at = await peekAt()
+    assert.deepEqual([at.form, at.input], ['center', 'none'])
+    assert.equal(await page.isVisible(`${peekSel} .rr-peek-type`), false, 'the TV only sees')
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('.rr-peek') !== null), true, 'the terminal holds the keyboard')
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('ArrowDown')
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('.rr-peek') !== null), true, 'the arrows stay in the terminal')
+    await page.keyboard.press('ArrowLeft')
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('rr-peek-back') === true), true, 'left reaches "Voltar"')
+    await page.keyboard.press('ArrowDown')
+    await rr6shot('2560-espiar')
+    await page.keyboard.press('Escape')
+    await eventually(async () => ((await page.locator(peekSel).count()) === 0 || undefined), 5_000, 'Back closed it')
+    await eventually(async () => ((await afarNow()) === undefined || undefined), 10_000, 'nothing observes the pane from afar')
+    assert.deepEqual(cspErrors, [], 'the terminal under the page\'s CSP: no style refused')
+  })
+
+  test('RR6 de volta: o canal da bancada no centro, como os passos seguintes o esperam', async () => {
+    page.off('console', onConsole)
+    app.off('data', onShell)
     await startAt(1440, 900, 'desktop')
     await openChannel(channelId)
   })
