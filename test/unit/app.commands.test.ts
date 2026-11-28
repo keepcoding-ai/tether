@@ -7,7 +7,9 @@ import { join } from 'node:path'
 import { CORE_APP_MENU } from '../../app/renderer/app-menu.ts'
 import { appCommands, type CommandHost } from '../../app/renderer/app-commands.ts'
 import { CommandRegistry, isCommandId, RECENT_LIMIT, type Command, type CommandContext } from '../../app/renderer/commands.ts'
-import { keysLabel, PREFIX_COMMAND, resolvedDefaults, shortcutHint } from '../../app/renderer/shortcuts.ts'
+import { IS_MAC, KeyTable, keyTable, keysLabel, PREFIX_COMMAND, resolvedDefaults, setKeyTable, shortcutHint } from '../../app/renderer/shortcuts.ts'
+import { editorKeyOwner, terminalKeyOwner } from '../../app/renderer/key-capture.ts'
+import { mergeKeybindings, parseKeybindingsFile } from '../../app/renderer/keybindings-rules.ts'
 
 const CTX: CommandContext = { pane: true, desks: 3, drawerOpen: false, focus: 'terminal' }
 
@@ -15,7 +17,7 @@ function stubHost(calls: string[]): CommandHost {
   const log = (name: string) => (...args: unknown[]): void => { calls.push([name, ...args.map(a => JSON.stringify(a))].join(' ')) }
   return {
     newPanel: log('newPanel'), newTab: log('newTab'), duplicateActive: log('duplicateActive'), activePane: () => 'slot-1',
-    renamePane: log('renamePane'), switchProfile: log('switchProfile'), restartAgent: log('restartAgent'), suspendPane: log('suspendPane'), toggleNoSuspend: log('toggleNoSuspend'), hibernatePane: log('hibernatePane'), toggleUnread: log('toggleUnread'), toggleDetails: log('toggleDetails'),
+    renamePane: log('renamePane'), switchProfile: log('switchProfile'), restartAgent: log('restartAgent'), suspendPane: log('suspendPane'), toggleNoSuspend: log('toggleNoSuspend'), hibernatePane: log('hibernatePane'), toggleUnread: log('toggleUnread'), toggleDetails: log('toggleDetails'), sendToTerminal: log('sendToTerminal'),
     copyLink: log('copyLink'), copyFolder: log('copyFolder'), openFolder: log('openFolder'), movePane: log('movePane'), closePane: log('closePane'),
     createDesk: log('createDesk'), cycleDesk: log('cycleDesk'), goToDesk: log('goToDesk'), moveActiveDesk: log('moveActiveDesk'), deskActions: log('deskActions'), toggleBuilder: log('toggleBuilder'), closeDesk: log('closeDesk'),
     toggleDrawer: log('toggleDrawer'), quickShell: log('quickShell'), closePeek: log('closePeek'), pickPeek: log('pickPeek'), asleepMenu: log('asleepMenu'),
@@ -268,5 +270,63 @@ describe('the native menu (app/main/main.ts) and the registry', () => {
       assert.ok(main.includes(needle), `${what} is no longer in the native menu: update this list`)
     }
     assert.equal(appCommands(stubHost([])).find(c => c.id === 'app.reload-all')?.danger, true)
+  })
+})
+
+describe('terminal line commands', () => {
+  const key = (code: string, m: { ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean } = {}) =>
+    ({ code, ctrlKey: !!m.ctrl, shiftKey: !!m.shift, altKey: !!m.alt, metaKey: !!m.meta })
+
+  test('terminal.line-start and terminal.line-end are registered, titled, and send ^A / ^E to the active pane', async () => {
+    const calls: string[] = []
+    const r = new CommandRegistry(() => CTX)
+    r.register(...appCommands(stubHost(calls)))
+    assert.equal(r.get('terminal.line-start')?.title, 'Ir para o início da linha')
+    assert.equal(r.get('terminal.line-end')?.title, 'Ir para o fim da linha')
+    await r.run('terminal.line-start')
+    await r.run('terminal.line-end')
+    assert.deepEqual(calls, ['sendToTerminal "slot-1" "\\u0001"', 'sendToTerminal "slot-1" "\\u0005"'])
+  })
+
+  test('no active pane, no bytes', async () => {
+    const calls: string[] = []
+    const r = new CommandRegistry(() => ({ ...CTX, pane: false }))
+    r.register(...appCommands({ ...stubHost(calls), activePane: () => undefined }))
+    await r.run('terminal.line-start')
+    await r.run('terminal.line-end')
+    assert.deepEqual(calls, [])
+  })
+
+  test('they ship with no default key', () => {
+    for (const mac of [false, true]) assert.deepEqual(resolvedDefaults(mac).filter(b => b.command.startsWith('terminal.line-')), [])
+  })
+
+  test('a binding of the user (keybindings.json) resolves to the command in the terminal, and beats TERMINAL_INPUTS and the editor', () => {
+    const file = parseKeybindingsFile(JSON.stringify([
+      { key: 'ctrl+shift+left', command: 'terminal.line-start' },
+      { key: 'ctrl+shift+right', command: 'terminal.line-end' },
+      { key: 'cmd+shift+left', command: 'terminal.line-start' },
+      { key: 'cmd+left', command: 'terminal.line-end' }, // a key TERMINAL_INPUTS owns on the Mac (^A)
+    ]))
+    assert.ok(file.ok)
+    if (!file.ok) return
+    const known = new Set(appCommands(stubHost([])).map(c => c.id))
+    const { bindings, warnings } = mergeKeybindings(file.entries, known, false)
+    assert.deepEqual(warnings, [])
+    const before = keyTable()
+    setKeyTable(new KeyTable(bindings))
+    try {
+      const owner = (code: string, m: { ctrl?: boolean; shift?: boolean; meta?: boolean }) => terminalKeyOwner(key(code, m), IS_MAC)
+      assert.deepEqual(owner('ArrowLeft', { ctrl: true, shift: true }), { owner: 'app', command: 'terminal.line-start' })
+      assert.deepEqual(owner('ArrowRight', { ctrl: true, shift: true }), { owner: 'app', command: 'terminal.line-end' })
+      assert.deepEqual(owner('ArrowLeft', { meta: true, shift: true }), { owner: 'app', command: 'terminal.line-start' })
+      // ⌘← is the app's before it is the terminal's ^A: the dispatcher (capture phase) runs first, and onKey (terminalInputOf) never sees it.
+      assert.deepEqual(owner('ArrowLeft', { meta: true }), { owner: 'app', command: 'terminal.line-end' })
+      assert.equal(owner('ArrowLeft', {}).owner, 'terminal', 'unbound keys stay the terminal\'s')
+      // Inside a note every arrow chord stays the editor's (key-capture.ts): the binding never fires there.
+      assert.deepEqual(editorKeyOwner(key('ArrowLeft', { ctrl: true, shift: true }), IS_MAC), { owner: 'editor' })
+    } finally {
+      setKeyTable(before)
+    }
   })
 })
