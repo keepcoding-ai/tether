@@ -413,6 +413,8 @@ export interface PaneSlotFacts {
   attention?: { value: 'done' | 'waiting'; since: string }
   /** The attention that waits for an agent owner (the diamond): the owner's slot, the mark as the tab draws it, and since when. */
   routed?: { owner: string; value: 'done' | 'waiting'; since: string; hue: number; tooltip: string }
+  /** Present while a device watches the pane from afar (SlotState.afar): `typedAt` is when keys last came from afar (epoch ms). */
+  afar?: { typedAt?: number }
 }
 
 /**

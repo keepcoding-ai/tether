@@ -4,6 +4,7 @@
 import type { ContextMenuItem, ContextMenuRow, Disposable, TetherUi, TreePane, WakeAnswer } from '../../app/renderer/ext-api.ts'
 import type { IdentityInput } from '../../app/renderer/agent-identity.ts'
 import { GO_DESK_LABEL, WAKE_DESK_LABEL } from '../../app/renderer/manager-menu-rules.ts'
+import { afarBadge, afarTypingLeft } from '../../app/renderer/afar-rules.ts'
 import type { ITabRenderer } from 'dockview-core'
 import type { HueName } from '../../app/shared/palette.ts'
 import { WEB_PANE_PREFIX } from '../browser/manifest.ts'
@@ -604,6 +605,29 @@ export function activate(ui: TetherUi): Disposable[] {
     devicesShown: on => remoteEmbeds.setShown(on),
   }
 
+  /** One timer per pane typed into from afar: it repaints when "typing" ends (afar-rules.ts); gone when it fires or at dispose. */
+  const afarTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const afarKey = (): string => {
+    const now = Date.now()
+    const out: string[] = []
+    const live = new Set<string>()
+    for (const d of ui.desks.tree().desks) {
+      for (const p of d.panes) {
+        const afar = ui.panes.slotFacts(p.id)?.afar
+        const badge = afarBadge(afar, now)
+        if (!badge) continue
+        out.push(`${p.id}:${badge.kind}`)
+        const left = afarTypingLeft(afar, now)
+        if (left === undefined) continue
+        live.add(p.id)
+        if (!afarTimers.has(p.id)) afarTimers.set(p.id, setTimeout(() => { afarTimers.delete(p.id); schedule() }, left + 50))
+      }
+    }
+    // A pane that stopped being typed into (or went) lets its timer go.
+    for (const [id, t] of afarTimers) if (!live.has(id)) { clearTimeout(t); afarTimers.delete(id) }
+    return out.join(',')
+  }
+
   const host: RegencyHost = {
     create: openCreate,
     system,
@@ -626,6 +650,8 @@ export function activate(ui: TetherUi): Disposable[] {
       return { kind: a.kind, name: a.name, seed: paneId, emblem: ui.panes.personEmblem(paneId) }
     },
     lines: id => lines.get(id),
+    afar: id => ui.panes.slotFacts(id)?.afar,
+    afarKey,
     channel: id => channelEmbeds.list().find(c => c.id === id),
     openChannels: () => channelEmbeds.list().filter(c => !c.closed),
     mount: (el, channelId, opts) => channelEmbeds.mount(el, channelId, opts),
@@ -705,6 +731,7 @@ export function activate(ui: TetherUi): Disposable[] {
   publisher.start()
   return [
     { dispose: () => publisher.dispose() },
+    { dispose: () => { for (const t of afarTimers.values()) clearTimeout(t); afarTimers.clear() } },
     // The gestures only the app knows, asked from afar through tetherd (RR5 5.1): done with the app's rules, no dialog, the
     // desk in view unchanged; the Regency's brief notice says it was done from afar when the Regency is in view.
     remoteActs(ui, {

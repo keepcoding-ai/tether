@@ -22,6 +22,7 @@ import { decodeOsc52 } from './clipboard.ts'
 import { createTabHeader } from './tab-header.ts'
 import { icon, KIND_ICON, setIcon, type IconName } from './icons.ts'
 import { rondaLabel, rondaTooltip } from './ronda-rules.ts'
+import { afarBadge, afarTypingLeft } from './afar-rules.ts'
 import { detailsOpen } from './pane-details.ts'
 import { IS_MAC, paneShortcutOf, shortcutHint } from './shortcuts.ts'
 import { folderName } from './situations.ts'
@@ -990,6 +991,11 @@ export class SlotTab implements ITabRenderer {
   private readonly attn: HTMLElement
   /** The eye while the pane's terminal is lent to the peek card. */
   private readonly spied: HTMLElement
+  /** The phone while the pane is seen or typed into from afar (afar-rules.ts). */
+  private readonly afarMark: HTMLElement
+  private readonly afarText: HTMLElement
+  /** The one timer that ends "typing from afar" on this tab. */
+  private afarTimer: ReturnType<typeof setTimeout> | undefined
   private disposers: Array<() => void> = []
   private readonly host: PanelHost
   /** What the layout file remembers of the pane, painted before the daemon answers. */
@@ -1006,8 +1012,11 @@ export class SlotTab implements ITabRenderer {
     this.attn = document.createElement('span'); this.attn.className = 'attn'
     this.attn.addEventListener('click', () => { if (this.api) this.host.onSealClick?.(this.api.id) })
     this.spied = document.createElement('span'); this.spied.className = 'peek-mark'; this.spied.hidden = true; this.spied.append(icon('eye'))
+    this.afarText = document.createElement('span'); this.afarText.className = 'afar-text'
+    this.afarMark = document.createElement('span'); this.afarMark.className = 'afar-mark'; this.afarMark.hidden = true
+    this.afarMark.setAttribute('role', 'img'); this.afarMark.append(icon('device-mobile'), this.afarText)
     const h = createTabHeader({
-      emblems: [this.attn, this.unsafe, this.ronda, this.pin, this.spied], dot: this.dot,
+      emblems: [this.attn, this.unsafe, this.ronda, this.pin, this.spied, this.afarMark], dot: this.dot,
       close: { label: 'Fechar painel', onClose: () => { if (this.api) this.onClose(this.api.id) } },
       onMenu: ev => { if (this.api) this.host.onTabMenu(this.api.id, ev) },
       onDblClick: () => this.startRename(),
@@ -1065,6 +1074,7 @@ export class SlotTab implements ITabRenderer {
     if (this.spied.hidden !== !lentTip) this.spied.hidden = !lentTip
     if (lentTip) setAttr(this.spied, 'title', lentTip)
     if ((this.element.dataset.spied ?? '') !== (lentTip ? 'true' : '')) { if (lentTip) this.element.dataset.spied = 'true'; else delete this.element.dataset.spied }
+    this.paintAfar(s?.afar)
     const att = this.host.attentionOf?.(this.api.id) ?? { level: s?.attention, lines: attentionLines(s?.attention, [], s?.attentionHeld) }
     // Attention (the terminal's or an extension's seal) beats busy; the class keeps the level, data-mark says which mark.
     // An attention that waits for an agent owner, not for the person: a diamond in the owner's colour (door.css), not the orange dot.
@@ -1077,6 +1087,24 @@ export class SlotTab implements ITabRenderer {
     setAttr(this.attn, 'title', att.level ? att.lines.join('\n') : routed ? routed.tooltip : tabMarkTip(s))
     if (this.element.dataset.attention !== (att.level ?? '')) this.element.dataset.attention = att.level ?? ''
     setAttr(this.element, 'title', s ? panelTooltip(s) + att.lines.map(l => `\n${l}`).join('') : `Slot ${this.api.id} (desconhecido)`)
+  }
+
+  /** The mark of a pane seen or typed into from afar; while "typing" shows, one timer repaints the tab when it ends. */
+  private paintAfar(afar: SlotState['afar']): void {
+    clearTimeout(this.afarTimer)
+    this.afarTimer = undefined
+    const now = Date.now()
+    const badge = afarBadge(afar, now)
+    if (this.afarMark.hidden !== !badge) this.afarMark.hidden = !badge
+    const kind = badge?.kind ?? ''
+    if ((this.afarMark.dataset.kind ?? '') !== kind) { if (kind) this.afarMark.dataset.kind = kind; else delete this.afarMark.dataset.kind }
+    if (badge) {
+      setIfChanged(this.afarText, badge.kind === 'typing' ? badge.text : '')
+      setAttr(this.afarMark, 'title', badge.tip)
+      setAttr(this.afarMark, 'aria-label', badge.tip)
+    }
+    const left = afarTypingLeft(afar, now)
+    if (left !== undefined) this.afarTimer = setTimeout(() => { this.afarTimer = undefined; this.render() }, left + 50)
   }
 
   /**
@@ -1118,6 +1146,8 @@ export class SlotTab implements ITabRenderer {
   }
 
   dispose(): void {
+    clearTimeout(this.afarTimer)
+    this.afarTimer = undefined
     this.unmountEmblem?.()
     this.unmountEmblem = undefined
     for (const d of this.disposers) d()
