@@ -38,6 +38,7 @@ import type { StatusView } from './status-rules.ts'
 import type { FrameSnapshot, PanelFrameTree } from './panel-frames.ts'
 import type { ProcActOptions, ProcAttachment, ProcsChange } from './procs-store.ts'
 import type { Reply } from '../../src/daemon/protocol.ts'
+import type { SlotExt as SlotCreateExt } from '../../src/core/slot-ext.ts'
 import type { ClosedSession } from './closed-sessions-rules.ts'
 import type { ProcRecipe, ProcState } from '../../src/daemon/procs.ts'
 
@@ -711,9 +712,9 @@ export interface TetherUi {
     /**
      * A slot born in `deskId`: by `profileId`, or else the default profile of `kind`. `front` makes it the desk's active
      * tab (the visible desk still does not change). `{ error }`: the message to show (the daemon's, an unknown profile, a
-     * refused desk).
+     * refused desk). `ext`: the extensions' options of the new slot (SlotMeta.ext), validated by the daemon.
      */
-    slot(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean }): Promise<CreateResult | { error: string }>
+    slot(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean; ext?: SlotCreateExt }): Promise<CreateResult | { error: string }>
     /** An extension's chooser item ('note-new') or 'empty', resolved and placed the same way. undefined: cancelled. */
     item(spec: { deskId: string; itemId: string; cwd: string; destination?: ChooserDestination; front?: boolean }): Promise<CreateResult | { error: string } | undefined>
   }

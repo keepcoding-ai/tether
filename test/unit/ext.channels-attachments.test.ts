@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import {
   admit, ANEXOS_LINE, ATTACH_MAX_BYTES, ATTACH_MAX_PER_SAY, fileRefusal, isSecretName, kindOf, numberedName, refusalText, roomNote, safeFileName,
-  screenshotName, sizeLabel, withFiles,
+  screenshotName, sizeLabel, withFiles, fileRef,
 } from '../../extensions/channels/attachments.ts'
 import { createChannels, type Channels, type ChannelsApi } from '../../extensions/channels/daemon/fanout.ts'
 import { parseSources, storeFiles, type FilesDisk } from '../../extensions/channels/daemon/files.ts'
@@ -108,13 +108,22 @@ describe('attachments: the pure rules', () => {
     assert.equal(refusalText('is-folder', 'docs').rest, 'Pastas não podem ser anexadas. Compacte em .zip e anexe de novo.')
   })
 
-  test('the `anexos:` block: after the text, alone without text, nothing without files', () => {
+  test('the `anexos:` block: after the text, alone without text, nothing without files; each path after its reference', () => {
     const files = [{ path: 'C:\\h\\channels\\c_1\\files\\a.png' }, { path: 'C:\\h\\channels\\c_1\\files\\b.pdf' }]
-    assert.equal(withFiles('Veja o print.', files), `Veja o print.\n${ANEXOS_LINE}\nC:\\h\\channels\\c_1\\files\\a.png\nC:\\h\\channels\\c_1\\files\\b.pdf`)
-    assert.equal(withFiles('', files.slice(0, 1)), 'anexos:\nC:\\h\\channels\\c_1\\files\\a.png')
-    assert.equal(withFiles('texto\n\n', files.slice(0, 1)), 'texto\nanexos:\nC:\\h\\channels\\c_1\\files\\a.png')
+    assert.equal(withFiles('Veja o print.', files), `Veja o print.\n${ANEXOS_LINE}\n[imagem 1] C:\\h\\channels\\c_1\\files\\a.png\n[anexo 2] C:\\h\\channels\\c_1\\files\\b.pdf`)
+    assert.equal(withFiles('', files.slice(0, 1)), 'anexos:\n[imagem 1] C:\\h\\channels\\c_1\\files\\a.png')
+    assert.equal(withFiles('texto\n\n', files.slice(0, 1)), 'texto\nanexos:\n[imagem 1] C:\\h\\channels\\c_1\\files\\a.png')
     assert.equal(withFiles('só texto', undefined), 'só texto')
     assert.equal(withFiles('só texto', []), 'só texto')
+  })
+
+  test('the references: one number, the place in the speech; the word by the file\'s kind, its name before its path', () => {
+    assert.equal(fileRef(1, 'Captura de tela 2026-11-28 11.02.48.png'), '[imagem 1]')
+    assert.equal(fileRef(2, 'contrato.pdf'), '[anexo 2]')
+    assert.equal(fileRef(3, 'foto.JPEG'), '[imagem 3]')
+    assert.equal(fileRef(4, 'desenho.svg'), '[anexo 4]', 'an svg is drawn as a card, so it is an anexo')
+    assert.equal(withFiles('a', [{ path: 'C:\\f\\x.bin', name: 'y.png' }, { path: 'C:\\f\\z.png' }, { path: 'C:\\f\\w.ts' }]),
+      'a\nanexos:\n[imagem 1] C:\\f\\x.bin\n[imagem 2] C:\\f\\z.png\n[anexo 3] C:\\f\\w.ts')
   })
 
   test('parseSources: a list of { path, name? } with absolute paths, at most ten', () => {
@@ -268,7 +277,7 @@ describe('attachments: the fan-out and the two roads', () => {
     ])
     assert.ok(paths.every((p) => existsSync(p)))
     assert.equal(r.line.body, 'Veja o erro do print.')
-    const block = `anexos:\n${paths.join('\n')}`
+    const block = `anexos:\n[imagem 1] ${paths[0]}\n[anexo 2] ${paths[1]}`
     const inside = delivered.find((d) => d.agent === IN)!.msg
     const typed = delivered.find((d) => d.agent === OUT)!.msg
     assert.equal(inside.body, `Veja o erro do print.\n${block}`)
@@ -279,15 +288,15 @@ describe('attachments: the fan-out and the two roads', () => {
     const only = await ch.say(USER, id, { body: '', files: [{ path: join(src, 'contrato-v3.pdf') }] })
     assert.ok(only.ok)
     const second = join(dir, 'contrato-v3 (2).pdf')
-    assert.equal(delivered.find((d) => d.agent === IN)!.msg.body, `anexos:\n${second}`)
-    assert.ok(delivered.find((d) => d.agent === OUT)!.msg.body.startsWith(`anexos:\n${second}\n(para responder`))
+    assert.equal(delivered.find((d) => d.agent === IN)!.msg.body, `anexos:\n[anexo 1] ${second}`)
+    assert.ok(delivered.find((d) => d.agent === OUT)!.msg.body.startsWith(`anexos:\n[anexo 1] ${second}\n(para responder`))
 
     // `channels read` shows the same block under each speech.
     const deps = { channels: ch, api: {} } as unknown as VerbDeps
     const read = await readVerb.run(deps, { slotId: IN } as never, { canal: 'obra' })
     // The person's line names her role (RR5 B-1), as the live header does.
     assert.ok(read.text.includes(`${r.line.seq} ${ch.nameOf(USER)} (moderator): Veja o erro do print.\n${block}`), read.text)
-    assert.ok(read.text.includes(`${only.line.seq} ${ch.nameOf(USER)} (moderator):\nanexos:\n${second}`), read.text)
+    assert.ok(read.text.includes(`${only.line.seq} ${ch.nameOf(USER)} (moderator):\nanexos:\n[anexo 1] ${second}`), read.text)
     const lines = (read.data as { lines: Array<{ seq: number; files?: unknown[] }> }).lines
     assert.equal(lines.find((l) => l.seq === r.line.seq)!.files!.length, 2)
   })

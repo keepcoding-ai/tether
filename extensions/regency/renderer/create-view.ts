@@ -10,9 +10,10 @@ import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
 import { HUE_NAMES } from '../../../app/shared/palette.ts'
 import type { ChannelSummary } from '../../channels/daemon/requests.ts'
 import {
-  advance, back, CREATE_TILES, channelNameOf, defaultNameOf, deskChannelOf, deskChoices, NEW_DESK, patchDraft, startCreate, stepsOf, STEP_LABELS,
-  type CreateContext, type CreateDraft, type CreateFixed, type CreateState, type CreateStep, type CreateWhat,
+  advance, back, CREATE_TILES, channelNameOf, defaultNameOf, deskChannelOf, deskChoices, NEW_DESK, patchDraft, setComputer, startCreate, stepsOf, STEP_LABELS,
+  withProfileComputer, type CreateContext, type CreateDraft, type CreateFixed, type CreateState, type CreateStep, type CreateWhat,
 } from '../create-rules.ts'
+import { CREATE_OPTION_HINT as COMPUTER_HINT, PROFILE_OPTION_LABEL as COMPUTER_LABEL } from '../../computer/rules.ts'
 import type { RegencyInput } from '../model.ts'
 import { el, glyph } from './columns.ts'
 import { errorField } from './create-run.ts'
@@ -40,6 +41,8 @@ export interface CreateViewHost {
   pickMany<T>(spec: PickManySpec<T>): Promise<T[] | undefined>
   /** The tier the Regency is drawn in ('mobile' makes the card a sheet). */
   tier(): string
+  /** A profile's extensions' options (`profile.extensions`), for the boxes that start at them ("Computer use"). */
+  profileExtensions?(profileId: string): Record<string, unknown> | undefined
   run(state: CreateState): Promise<CreateRunEnd>
   /** The card asked from afar (the remote web client): what it may make and from what. Absent: the app's card, whole. */
   afar?: CreateAfar
@@ -270,6 +273,7 @@ export class CreateCard {
     // A folder the entry fixed (a project's "Agente aqui…") wins over the profile's own.
     const folder = this.state.fixed.cwd === undefined ? item.folder : undefined
     this.patch({ what: 'agent', kind: item.engine as string, profileId: item.id, profileName: item.name, ...(folder ? { cwd: folder } : {}) })
+    if (this.host.profileExtensions) this.state = withProfileComputer(this.state, this.host.profileExtensions(item.id))
     await this.forward()
   }
 
@@ -426,6 +430,7 @@ export class CreateCard {
       case 'join': if (t.value === '') this.drop('joinChannel'); else this.patch({ joinChannel: t.value }); break
       case 'front': this.patch({ front: on }); break
       case 'go': this.patch({ goAfter: on }); break
+      case 'computer': this.state = setComputer(this.state, on); break
       case 'for': if (t.value === '') this.drop('browserFor'); else this.patch({ browserFor: t.value }); break
       case 'place': this.patch({ name: t.value }); break
       case 'shell-row': this.patch({ kind: 'shell', profileId: t.value }); break
@@ -768,6 +773,13 @@ export class CreateCard {
         body.append(this.field('what', 'Qual agente', who))
         this.paintFolder(body)
         body.append(this.field('name', 'Nome (opcional)', this.textInput('name', d.name ?? '', 'Nome da guia', this.defaultName() || 'o nome do perfil')))
+        // A host that cannot read the profiles (the remote card) shows no box and sends no `ext`: the profile decides.
+        if (this.host.profileExtensions) {
+          if (d.computer === undefined && d.profileId !== undefined) this.state = withProfileComputer(this.state, this.host.profileExtensions(d.profileId))
+          const computer = this.check('computer', this.state.draft.computer === true, COMPUTER_LABEL, { tip: COMPUTER_HINT })
+          computer.append(el('small', 'rg-cr-vd', COMPUTER_HINT))
+          body.append(computer)
+        }
         if (this.host.afar?.joinChannel !== false) this.paintJoin(body)
         this.paintGo(body)
         return

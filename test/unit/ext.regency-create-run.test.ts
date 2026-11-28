@@ -21,6 +21,14 @@ describe('regency: the executor of "+ Novo"', () => {
     assert.deepEqual(runner.made, { deskId: 'd2', paneId: 'p1' })
   })
 
+  test('an agent with "Computer use": the slot seam gets ext.computer.serve', async () => {
+    const { seams, calls } = fakeSeams()
+    const acts = plan({ what: 'agent', kind: 'claude', profileId: 'p1', profileName: 'Claude', deskId: 'd2', cwd: 'C:/p', computer: false })
+    const run = await runPlan(acts, createRunner(acts, seams).exec)
+    assert.equal(run.ok, true)
+    assert.deepEqual((calls[0]![1] as { ext?: unknown }).ext, { computer: { serve: false } })
+  })
+
   test('an agent in a new desk, joining a channel: the desk, the slot there, the join of the new pane', async () => {
     const { seams, calls } = fakeSeams()
     const acts = plan({ what: 'agent', kind: 'claude', profileId: 'cl', deskId: NEW_DESK, newDesk: { name: 'Prova', color: 'teal' }, cwd: 'C:/p', joinChannel: 'c9' })

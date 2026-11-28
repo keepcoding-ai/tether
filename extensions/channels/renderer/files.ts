@@ -83,6 +83,11 @@ export function createFileViews(deps: FileViewDeps, now: () => number = Date.now
     b.dataset.path = f.path
     b.dataset.name = f.name
     b.dataset.label = f.label
+    // Its number in the speech, the N a `[imagem N]` / `[anexo N]` of the text points at (the badge, and the reference's target).
+    b.dataset.n = String(f.n)
+    const num = el('span', 'ch-fnum', String(f.n))
+    num.setAttribute('aria-hidden', 'true')
+    b.append(num)
     b.setAttribute('aria-label', `${f.name}, ${f.label}`)
     b.addEventListener('click', ev => {
       ev.stopPropagation()

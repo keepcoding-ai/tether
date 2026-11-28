@@ -155,12 +155,6 @@ export function createBrowserLaunchMiddleware(deps: BrowserInjectDeps): (plan: L
     if (!node) { warnOnce('node', 'node não encontrado: agentes lançados sem o navegador'); return plan }
     const keyFile = keyFileOf(deps.home, slot.slotId)
     const mcpFile = mcpFileOf(deps.home, slot.slotId)
-    // The injection is pure: a refused name leaves the plan and the disk as they were.
-    let out: LaunchPlan
-    try { out = await agent.mcp.inject(plan, mcpFile, [MCP_SERVER_NAME]) } catch (e) {
-      if (e instanceof McpNameCollisionError) { deps.log(`slot ${slot.slotId}: ${e.message}; lançado sem o navegador`); return plan }
-      throw e
-    }
     const backend = deps.backend
     const url = mcpHttpFor(agent.mcp, plan) && backend ? deps.http?.urlOf(slot.slotId) : undefined
     try {
@@ -170,9 +164,20 @@ export function createBrowserLaunchMiddleware(deps: BrowserInjectDeps): (plan: L
       // M4: the folders are the owner's alone before a key lands in them (a home outside the profile inherits an open ACL).
       await ensurePrivateDirAsync(browserDirOf(deps.home))
       await ensurePrivateDirAsync(keysDirOf(deps.home))
+      // The config file must exist before inject: some agents (Codex) read it at once to build their launch flags.
+      // A refused name releases what was written, so the plan and the disk end as they were.
+      const injectOrRelease = async (): Promise<LaunchPlan | undefined> => {
+        try { return await agent.mcp!.inject(plan, mcpFile, [MCP_SERVER_NAME]) } catch (e) {
+          await releaseSlot(deps.home, slot.slotId, io)
+          if (e instanceof McpNameCollisionError) { deps.log(`slot ${slot.slotId}: ${e.message}; lançado sem o navegador`); return undefined }
+          throw e
+        }
+      }
       if (url && deps.http && backend) {
         await io.writeTextAtomic(mcpFile, JSON.stringify(httpMcpConfigOf(MCP_SERVER_NAME, url, ENV_BROWSER_MCP_KEY), null, 2) + '\n')
         await io.writeTextAtomic(keyFile, `${key}\n`)
+        const out = await injectOrRelease()
+        if (!out) return plan
         const { [ENV_BROWSER_MCP_KEY]: _, ...childEnv } = out.env
         deps.http.grant(slot.slotId, key, {
           create: () => backend({ endpointFile: endpointFileOf(deps.home), keyFile, evaluate, env: childEnv }),
@@ -183,12 +188,12 @@ export function createBrowserLaunchMiddleware(deps: BrowserInjectDeps): (plan: L
       const proxy = deps.proxy && await exists(deps.proxy) ? deps.proxy : undefined
       await io.writeTextAtomic(mcpFile, JSON.stringify(mcpConfigOf({ node, server: deps.server, ...(proxy ? { proxy } : {}), endpointFile: endpointFileOf(deps.home), keyFile, evaluate }), null, 2) + '\n')
       await io.writeTextAtomic(keyFile, `${key}\n`)
+      return (await injectOrRelease()) ?? plan
     } catch (e) {
       deps.http?.revoke(slot.slotId)
       await releaseSlot(deps.home, slot.slotId, io)
       deps.log(`slot ${slot.slotId}: não consegui preparar a chave do navegador (${e instanceof Error ? e.message : String(e)}); lançado sem o navegador`)
       return plan
     }
-    return out
   }
 }

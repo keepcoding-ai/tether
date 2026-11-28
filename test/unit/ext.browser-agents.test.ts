@@ -30,13 +30,24 @@ const slotOf = (agent: SlotMeta['agent'], slotId = 'abc123'): SlotMeta => ({ slo
 
 const PROXY = 'C:/app/extensions/browser/mcp-proxy.mjs'
 
-function setup(over: { serve?: boolean; evaluate?: boolean; node?: string | undefined; exists?: boolean; proxy?: string; existing?: string[]; http?: BrowserHttpHost; noBackend?: boolean } = {}) {
+// Like the Codex inject: reads the config file at once to build its launch flags (ENOENT if it is not on disk yet).
+function readingAgent() {
+  const real = registry.get('claude')!
+  const inject = (plan: LaunchPlan, file: string, names: string[]): LaunchPlan => {
+    const cfg = JSON.parse(readFileSync(file, 'utf8')) as { mcpServers: Record<string, unknown> }
+    const out = real.mcp!.inject(plan, file, names) as LaunchPlan
+    return { ...out, args: [...out.args, '-c', `servers=${Object.keys(cfg.mcpServers).join(',')}`] }
+  }
+  return { ...real, mcp: { ...real.mcp!, inject } }
+}
+
+function setup(over: { serve?: boolean; evaluate?: boolean; node?: string | undefined; exists?: boolean; proxy?: string; existing?: string[]; http?: BrowserHttpHost; noBackend?: boolean; reading?: boolean } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'tether-bragents-'))
   const logs: string[] = []
   const made: BrowserBackendInput[] = []
   const mw = createBrowserLaunchMiddleware({
     home,
-    agent: n => registry.get(n),
+    agent: n => (over.reading ? readingAgent() : registry.get(n)),
     serve: () => over.serve ?? true,
     evaluate: () => over.evaluate ?? false,
     server: SERVER,
@@ -97,6 +108,26 @@ for (const agent of ['claude', 'soul'] as const) {
     })
   })
 }
+
+describe('the browser launch middleware: an inject that reads the config file', () => {
+  test('gets the server: the file exists before inject', async () => {
+    const t = setup({ reading: true })
+    try {
+      const out = await t.mw(base(), slotOf('claude'))
+      assert.ok(out.args.includes(`servers=${MCP_SERVER_NAME}`))
+    } finally { t.done() }
+  })
+
+  test('a name collision leaves no config nor key on disk', async () => {
+    const t = setup({ reading: true })
+    try {
+      const taken = { ...base(), mcpServers: { [MCP_SERVER_NAME]: 'C:/other.json' } }
+      assert.equal(await t.mw(taken, slotOf('claude')), taken)
+      assert.equal(existsSync(mcpFileOf(t.home, 'abc123')), false)
+      assert.equal(existsSync(keyFileOf(t.home, 'abc123')), false)
+    } finally { t.done() }
+  })
+})
 
 describe('the browser launch middleware: when it stays out', () => {
   test('a plain shell is never served', async () => {

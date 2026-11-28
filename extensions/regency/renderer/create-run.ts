@@ -4,6 +4,7 @@
 // desk or takes the keyboard; the person stays on the Regency.
 import type { ActResult, CreateAct } from '../create-rules.ts'
 import { REF_PANE } from '../create-rules.ts'
+import type { SlotExt } from '../../../src/core/slot-ext.ts'
 
 /** Why a browser tab was not made (the browser feed's `why`). */
 export type TabRefusal = 'no-browser' | 'no-desk' | 'no-agent' | 'full' | 'failed'
@@ -12,7 +13,7 @@ export type TabOutcome = { ok: true; tabId: string } | { ok: false; why: TabRefu
 export type FeedAct<T = object> = ({ ok: true } & T) | { refusal: string }
 
 export interface CreateSeams {
-  slot(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean }): Promise<{ paneId: string; deskId: string } | { error: string }>
+  slot(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean; ext?: SlotExt }): Promise<{ paneId: string; deskId: string } | { error: string }>
   item(spec: { deskId: string; itemId: string; cwd: string; destination?: string; front?: boolean }): Promise<{ paneId: string; deskId: string } | { error: string } | undefined>
   /** A queue desk the person does not switch to; its id. */
   desk(spec: { name: string; color?: string; after?: string }): string
@@ -81,6 +82,7 @@ export function createRunner(acts: readonly CreateAct[], seams: CreateSeams): Ac
         const r = await seams.slot({
           deskId: act.deskId, kind: act.kind, cwd: act.cwd, front: act.front,
           ...(act.profileId !== undefined ? { profileId: act.profileId } : {}), ...(act.name !== undefined ? { name: act.name } : {}),
+          ...(act.ext !== undefined ? { ext: act.ext } : {}),
         })
         if ('error' in r) return { ok: false, error: r.error }
         made.deskId = r.deskId

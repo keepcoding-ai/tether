@@ -5,6 +5,9 @@
 import type { DeskTree } from '../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../channels/daemon/requests.ts'
 import { safeName, type RegencyInput } from './model.ts'
+import type { SlotExt } from '../../src/core/slot-ext.ts'
+import { EXT_ID as COMPUTER_EXT } from '../computer/manifest.ts'
+import { PROFILE_OPTION as COMPUTER_OPTION, profileServes } from '../computer/rules.ts'
 
 /** What "+ Novo" makes. `desk-for` is "Dar uma mesa nova" (the menu of an agent), never a tile. */
 export type CreateWhat = 'agent' | 'terminal' | 'note' | 'browser' | 'channel' | 'desk' | 'desk-for'
@@ -52,6 +55,10 @@ export interface CreateDraft {
   goAfter?: boolean
   /** The chosen profile's name: the agent's name when the person gives none. */
   profileName?: string
+  /** Agent: "Computer use" (the slot's `ext.computer.serve`); starts at the profile's option (`withProfileComputer`). */
+  computer?: boolean
+  /** The person ticked or unticked "Computer use": a profile change no longer resets it. */
+  computerSet?: true
   /** Agent: a channel (id) to join as soon as it is born. */
   joinChannel?: string
   /** Browser: the agent (id) it is for. Absent = for the person. */
@@ -108,6 +115,17 @@ export function startCreate(fixed: CreateFixed = {}, what?: CreateWhat): CreateS
 }
 
 /** Changing `what` drops what belonged to the old one (the folder, the desk and `front` stay). */
+/** "Computer use" follows the chosen profile's option until the person touches the box. */
+export function withProfileComputer(state: CreateState, profileExtensions: Record<string, unknown> | undefined): CreateState {
+  if (state.draft.computerSet) return state
+  return { ...state, draft: { ...state.draft, computer: profileServes(profileExtensions) } }
+}
+
+/** The person ticked or unticked "Computer use": her choice survives a later profile change. */
+export function setComputer(state: CreateState, on: boolean): CreateState {
+  return patchDraft(state, { computer: on, computerSet: true })
+}
+
 export function patchDraft(state: CreateState, patch: Partial<CreateDraft>): CreateState {
   let draft: CreateDraft = { ...state.draft, ...patch }
   if (patch.what !== undefined && patch.what !== state.draft.what) {
@@ -272,7 +290,7 @@ interface ActBase {
 
 export type CreateAct =
   | (ActBase & { act: 'desk'; name: string; color?: string; after?: string })
-  | (ActBase & { act: 'slot'; deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front: boolean })
+  | (ActBase & { act: 'slot'; deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front: boolean; ext?: SlotExt })
   | (ActBase & { act: 'item'; deskId: string; itemId: string; cwd: string; destination?: string; front: boolean })
   | (ActBase & { act: 'browser'; deskId: string; url?: string })
   | (ActBase & { act: 'channel'; name: string })
@@ -333,6 +351,8 @@ export function planOf(state: CreateState, ctx: CreateContext = {}): CreateAct[]
     acts.push({
       act: 'slot', runs: 'tetherd', deskId, kind: agent ? (draft.kind as string) : (draft.kind ?? 'shell'), cwd: cleanSpaces(draft.cwd as string),
       ...(draft.profileId !== undefined ? { profileId: draft.profileId } : {}), ...(name !== '' ? { name } : {}), front,
+      // What the person saw in the card is what holds: the box's value is written, ticked or not.
+      ...(agent && draft.computer !== undefined ? { ext: { [COMPUTER_EXT]: { [COMPUTER_OPTION]: draft.computer } } } : {}),
       doing: agent ? 'criar o agente' : 'criar o terminal', done: agent ? 'criei o agente' : 'criei o terminal',
     })
     // the desk's own channel is joined by the desk (F1): asking again would answer "already"

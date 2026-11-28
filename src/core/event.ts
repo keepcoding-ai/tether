@@ -71,6 +71,8 @@ export interface SlotMeta {
   want?: SlotWant
   /** Boot relaunches in a row that did not prove healthy (crash-loop guard); cleared by a healthy run or a manual start. */
   bootTries?: number
+  /** The extensions' options for this slot, given at creation (core/slot-ext.ts), e.g. `{ computer: { serve: true } }`. */
+  ext?: Record<string, Record<string, unknown>>
 }
 
 /**

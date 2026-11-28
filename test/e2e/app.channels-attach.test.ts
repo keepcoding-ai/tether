@@ -180,23 +180,24 @@ test('channel pane: attaching files (paste a print, the clip, ✕, refusals, ten
     assert.equal(chip.thumb, true, 'an image chip has its thumbnail')
     assert.match(chip.label, /^Imagem · \d+ (bytes|KB)$/)
     assert.equal(v.composer!.attach.room, 'Todos os membros do canal poderão ler este arquivo.')
-    assert.equal(v.composer!.text, '', 'the paste wrote nothing in the field')
+    assert.equal(v.composer!.text, '[imagem 1] ', 'the paste wrote the print\'s reference at the caret')
+    assert.deepEqual([chip.n, chip.ref], [1, '[imagem 1]'], 'the chip carries its number')
     assert.match(await focused(), /ch-field/, 'the focus stays in the field')
     assert.equal(v.composer!.placeholder, 'Escreva para o canal… (opcional com anexo)')
     await pane.locator('.ch-say').screenshot({ path: join(SHOTS, '2-print-colado-ficha.png') })
     const staged = readdirSync(join(home, 'channels', '.staging'))
     assert.equal(staged.length, 1, 'main staged the print')
-    // Enter with no text sends the file alone.
+    // Enter sends the file with its reference as the text.
     await page.keyboard.press('Enter')
     await waitView('the chip went', x => x.composer!.attach.chips.length === 0)
     const shot = await lastLine()
-    assert.equal(shot.body, '')
+    assert.equal(shot.body, '[imagem 1]')
     assert.equal(shot.files?.length, 1)
     assert.equal(shot.files![0]!.name, chip.name)
     assert.equal(shot.files![0]!.path, join(filesDir, chip.name))
     assert.ok(existsSync(shot.files![0]!.path), 'the print is in the channel folder')
     await waitUntil(() => readdirSync(join(home, 'channels', '.staging')).length === 0, 10_000, 'the staged print was deleted')
-    await waitUntil(() => heard().some(c => c === `anexos:\n${shot.files![0]!.path}`), 15_000, 'the agent heard the print as anexos: and its path')
+    await waitUntil(() => heard().some(c => c === `[imagem 1]\nanexos:\n[imagem 1] ${shot.files![0]!.path}`), 15_000, 'the agent heard the reference, then anexos: and the path after its reference')
     await pane.locator(`.ch-msg[data-seq="${shot.seq}"] .ch-msg-files`, { hasText: chip.name }).waitFor()
 
     // ---- 2. the clip: the picker (spied), two chips, ✕ takes one out ----
@@ -221,7 +222,7 @@ test('channel pane: attaching files (paste a print, the clip, ✕, refusals, ten
     const pdf = await lastLine()
     assert.equal(pdf.body, 'Nic, compare com o contrato.')
     assert.deepEqual(pdf.files!.map(f => f.path), [join(filesDir, 'contrato-v3.pdf')])
-    await waitUntil(() => heard().some(c => c.startsWith(`Nic, compare com o contrato.\nanexos:\n${join(filesDir, 'contrato-v3.pdf')}`)), 15_000, 'the agent heard the text, then anexos:')
+    await waitUntil(() => heard().some(c => c.startsWith(`Nic, compare com o contrato.\nanexos:\n[anexo 1] ${join(filesDir, 'contrato-v3.pdf')}`)), 15_000, 'the agent heard the text, then anexos:')
 
     // ---- 3. refusals: a secret's name and a file too large; the plain one goes in ----
     console.log('step 3: refusals')

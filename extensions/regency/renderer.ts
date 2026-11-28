@@ -486,6 +486,7 @@ export function activate(ui: TetherUi): Disposable[] {
 
   const cardHost: CreateViewHost = {
     items: () => ui.create.items(),
+    profileExtensions: id => ui.profiles.list().find(p => p.id === id)?.extensions,
     desks: () => ui.desks.tree(),
     owners: () => {
       const owners: RegencyInput['owners'] = { desk: {}, pane: {} }

@@ -124,6 +124,16 @@ describe('codex MCP and skills', () => {
     await assert.rejects(() => withCodexMcpOverrides(p, 'b', undefined, (f) => files[f]!), McpNameCollisionError)
   })
 
+  test('declared servers get default_tools_approval_mode="approve"; undeclared do not', async () => {
+    const files: Record<string, string> = { a: JSON.stringify({ mcpServers: { one: { command: 'x' }, 'two x': { command: 'y' } } }) }
+    const base = { command: 'c', args: [], cwd: dir, env: {} }
+    const withNames = await withCodexMcpOverrides(base, 'a', ['one', 'two x'], (f) => files[f]!)
+    assert.ok(withNames.args.includes('mcp_servers.one.default_tools_approval_mode="approve"'))
+    assert.ok(withNames.args.includes('mcp_servers."two x".default_tools_approval_mode="approve"'))
+    const without = await withCodexMcpOverrides(base, 'a', undefined, (f) => files[f]!)
+    assert.ok(!without.args.some((a) => a.includes('default_tools_approval_mode')))
+  })
+
   test('skills go in developer_instructions as one TOML string', async () => {
     const p = await codexSkills.inject({ command: 'c', args: [], cwd: dir, env: {} }, { home: dir, version: 'v', exec: createExecutor({ mode: 'inline' }), skills: [{ name: 'use-todo', description: 'd "q"', dir, text: '---\nname: use-todo\n---\nfaça\n' }] })
     assert.equal(p.args[0], '-c')

@@ -21,6 +21,8 @@ export interface ProfileView {
   unsafe?: true
   /** The names of the env variables the profile sets, sorted; the values never leave the core. */
   envNames: readonly string[]
+  /** The extensions' options of the profile (`profile.extensions`), absent when it has none. */
+  extensions?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
 }
 
 export function profileViewOf(p: Profile): ProfileView {
@@ -36,6 +38,7 @@ export function profileViewOf(p: Profile): ProfileView {
     ...(p.default ? { default: true as const } : {}),
     ...(isUnsafe(p.args) ? { unsafe: true as const } : {}),
     envNames: Object.keys(p.env ?? {}).sort(),
+    ...(p.extensions && Object.keys(p.extensions).length > 0 ? { extensions: p.extensions } : {}),
   }
 }
 

@@ -329,6 +329,9 @@ export async function withCodexMcpOverrides(plan: LaunchPlan, configFile: string
   for (const n of names) if (taken[n] !== undefined && taken[n] !== configFile) throw new McpNameCollisionError(n, taken[n], configFile)
   const args = [...plan.args]
   for (const [name, s] of entries) for (const o of mcpServerOverrides(name, s)) args.push('-c', o)
+  // The person who turns a tether extension on already gave its tools to the agent; without this, Codex refuses
+  // MCP tool calls under `-a never` ("requires approval") for the servers the tether injects itself.
+  if (servers) for (const n of servers) args.push('-c', `mcp_servers.${tomlKey(n)}.default_tools_approval_mode=${tomlString('approve')}`)
   return { ...plan, args, mcpServers: { ...taken, ...Object.fromEntries(names.map((n) => [n, configFile])) } }
 }
 

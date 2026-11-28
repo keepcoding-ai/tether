@@ -78,6 +78,8 @@ export interface SlotState {
   /** The slot's launch profile (SlotMeta.profileId); `profileName` is its current name, absent when the profile is gone. */
   profileId?: string
   profileName?: string
+  /** The extensions' options given at creation (SlotMeta.ext), mirrored only when set. */
+  ext?: Record<string, Record<string, unknown>>
   /** The launch carries --dangerously-skip-permissions (profile, slot or TETHER_*_ARGS): the UI shows a badge. */
   unsafe?: boolean
   /** A `set-profile` restart is under way: waiting for the agent's minimum age, or relaunching with the new profile. */
@@ -253,7 +255,7 @@ export type Request =
    * desk. Absent: as before. `slotId` + `key` (TETHER_SLOT_ID, TETHER_SLOT_KEY): the request comes from an agent's pane; with
    * `desk`, only a desk that agent owns is accepted (`door-denied` otherwise, or when the key does not prove the slot).
    */
-  | { t: 'create'; id: number; kind: SlotKind; cwd: string; name?: string; args?: string[]; start?: boolean; profileId?: string; desk?: string; slotId?: string; key?: string }
+  | { t: 'create'; id: number; kind: SlotKind; cwd: string; name?: string; args?: string[]; start?: boolean; profileId?: string; desk?: string; slotId?: string; key?: string; ext?: Record<string, Record<string, boolean | number | string>> }
   /** Start the slot's process: resumes the binding; `choice: 'new'` starts a new session instead. */
   | { t: 'start'; id: number; slotId: string; choice?: 'resume' | 'new' }
   /**

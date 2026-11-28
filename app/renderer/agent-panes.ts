@@ -57,6 +57,8 @@ export type RondaAnswer =
 export interface AgentPane extends AgentInfo, PanePlace {
   placed?: false
   ronda?: AgentRonda
+  /** The extensions' options given at the slot's creation (SlotState.ext), absent when none. */
+  ext?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
 }
 
 /** The slot's ronda as an AgentRonda (undefined: off). Only the fields a screen needs, in a fixed order (the diff compares JSON). */
@@ -89,10 +91,10 @@ export function rondaSetRequest(slotId: string, change: RondaChange): { t: 'rond
   }
 }
 
-/** The ronda field of a pane, spread into it (none while off). */
-function rondaField(slot: SlotState): { ronda?: AgentRonda } {
+/** The ronda and ext fields of a pane, spread into it (each absent when none). */
+function rondaField(slot: SlotState): { ronda?: AgentRonda; ext?: AgentPane['ext'] } {
   const ronda = agentRondaOf(slot.ronda)
-  return ronda ? { ronda } : {}
+  return { ...(ronda ? { ronda } : {}), ...(slot.ext ? { ext: slot.ext } : {}) }
 }
 
 /** The agent of a live slot that no pane shows: it has an identity and a name, but no place. */

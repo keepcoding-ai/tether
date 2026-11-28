@@ -419,6 +419,18 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-fchip-rm:focus-visible, .ch-clip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-fchip.bad { border-color: color-mix(in srgb, var(--err) 60%, var(--border)); background: color-mix(in srgb, var(--err) 8%, var(--bg-2)); }
 .ch-fchip.bad .ch-fchip-th, .ch-fchip.bad small { color: var(--err); }
+/* A file's number (its place in the speech, the N of [imagem N] / [anexo N]): a small badge at the top-left of the thumbnail or card. */
+.ch-fnum { position: absolute; top: 3px; left: 3px; z-index: 1; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; display: inline-grid; place-items: center; font-size: 10.5px; font-weight: 700; line-height: 1; color: var(--bg); background: color-mix(in srgb, var(--fg) 78%, transparent); pointer-events: none; }
+.ch-fchip-th { position: relative; }
+.ch-fchip-cite { appearance: none; display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; padding: 0; margin: 0; border: 0; border-radius: 5px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.ch-fchip-cite:hover .ch-fchip-th { border-color: var(--accent); }
+.ch-fchip-cite:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A reference in a speech's text: like a #canal, a button that brings its file's card into view. */
+.ch-fileref { appearance: none; border: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; }
+.ch-fileref:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
+.ch-fileref:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ch-shot.ch-flash, .ch-fcard.ch-flash { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ch-fcard { position: relative; }
 .ch-fnotes { display: flex; flex-direction: column; gap: 6px; }
 .ch-ferr { font-size: 12px; color: var(--fg); border-left: 3px solid var(--err); padding: 3px 8px; line-height: 1.45; background: color-mix(in srgb, var(--err) 7%, transparent); border-radius: 0 5px 5px 0; }
 .ch-ferr b { font-weight: 650; }
