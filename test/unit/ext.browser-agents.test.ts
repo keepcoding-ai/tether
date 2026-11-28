@@ -61,6 +61,9 @@ function setup(over: { serve?: boolean; evaluate?: boolean; node?: string | unde
   return { home, logs, mw, made, done: () => rmSync(home, { recursive: true, force: true }) }
 }
 
+// Claude is handed the prior approval of the tools of every server the tether injects (`--allowedTools mcp__<name>`, once); soul is not.
+const approval = (agent: string, server: string): string[] => (agent === 'claude' ? ['--allowedTools', `mcp__${server}`] : [])
+
 for (const agent of ['claude', 'soul'] as const) {
   describe(`${agent}: the browser in the launch plan`, () => {
     test('served: one more --mcp-config, the key and the MCP file exist, the plan is a copy', async () => {
@@ -70,7 +73,7 @@ for (const agent of ['claude', 'soul'] as const) {
         const out = await t.mw(plan, slotOf(agent))
         assert.notEqual(out, plan)
         assert.deepEqual(plan, base(), 'the plan given is not mutated')
-        assert.deepEqual(out.args, [...base().args, MCP_CONFIG_FLAG, mcpFileOf(t.home, 'abc123')])
+        assert.deepEqual(out.args, [...base().args, MCP_CONFIG_FLAG, mcpFileOf(t.home, 'abc123'), ...approval(agent, MCP_SERVER_NAME)])
         assert.deepEqual(out.mcpServers, { [MCP_SERVER_NAME]: mcpFileOf(t.home, 'abc123') })
         assert.ok(validKeyShape(readFileSync(keyFileOf(t.home, 'abc123'), 'utf8').trim()))
         assert.ok(existsSync(mcpFileOf(t.home, 'abc123')))
@@ -91,7 +94,7 @@ for (const agent of ['claude', 'soul'] as const) {
       try {
         const withBridge = await registry.get(agent)!.mcp!.inject(base(), BRIDGE, ['tether-bridge'])
         const out = await t.mw(withBridge, slotOf(agent))
-        assert.deepEqual(out.args, [...base().args, MCP_CONFIG_FLAG, BRIDGE, MCP_CONFIG_FLAG, mcpFileOf(t.home, 'abc123')])
+        assert.deepEqual(out.args, [...base().args, MCP_CONFIG_FLAG, BRIDGE, ...approval(agent, 'tether-bridge'), MCP_CONFIG_FLAG, mcpFileOf(t.home, 'abc123'), ...approval(agent, MCP_SERVER_NAME)])
         assert.deepEqual(out.mcpServers, { 'tether-bridge': BRIDGE, [MCP_SERVER_NAME]: mcpFileOf(t.home, 'abc123') })
       } finally { t.done() }
     })
@@ -287,7 +290,7 @@ describe('the browser over HTTP (agents with mcp.http)', () => {
     const t = setup({ http: h.http, evaluate: true })
     try {
       const out = await t.mw(base(), slotOf('claude'))
-      assert.deepEqual(out.args, [...base().args, MCP_CONFIG_FLAG, mcpFileOf(t.home, 'abc123')])
+      assert.deepEqual(out.args, [...base().args, MCP_CONFIG_FLAG, mcpFileOf(t.home, 'abc123'), ...approval('claude', MCP_SERVER_NAME)])
       const text = readFileSync(mcpFileOf(t.home, 'abc123'), 'utf8')
       assert.deepEqual(JSON.parse(text), { mcpServers: { [MCP_SERVER_NAME]: { type: 'http', url: 'http://127.0.0.1:4321/mcp/abc123', headers: { Authorization: `Bearer \${${ENV_BROWSER_MCP_KEY}}` } } } })
       const key = out.env[ENV_BROWSER_MCP_KEY]!
