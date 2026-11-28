@@ -118,26 +118,27 @@ export function createComputerLaunchMiddleware(deps: ComputerInjectDeps): (plan:
     }
     const keyFile = keyFileOf(deps.home, slot.slotId)
     const mcpFile = mcpFileOf(deps.home, slot.slotId)
-    let out: LaunchPlan
-    try { out = await agent.mcp.inject(plan, mcpFile, [MCP_SERVER_NAME]) } catch (e) {
-      if (e instanceof McpNameCollisionError) { deps.log(`slot ${slot.slotId}: ${e.message}; lançado sem o computer use`); return plan }
-      throw e
-    }
     try {
       const key = (deps.key ?? newKey)()
       if (!/^[A-Za-z0-9_-]{32,}$/.test(key)) throw new Error('chave gerada com formato inválido')
+      // The config file must exist before inject: some agents (Codex) read it at once to build their launch flags.
       if (http) {
         await io.writeTextAtomic(mcpFile, JSON.stringify(httpMcpConfigOf(MCP_SERVER_NAME, url, ENV_COMPUTER_MCP_KEY), null, 2) + '\n')
-        deps.http.grant(slot.slotId, key, { create: () => deps.backend(slot.slotId) })
-        return { ...out, env: { ...out.env, [ENV_COMPUTER_MCP_KEY]: key } }
+      } else {
+        // The key file's folders are the owner's alone before the key lands (a home outside the profile inherits an open ACL).
+        await privateDir(computerDirOf(deps.home))
+        await privateDir(keysDirOf(deps.home))
+        await io.writeTextAtomic(keyFile, `${key}\n`)
+        await io.writeTextAtomic(mcpFile, JSON.stringify(stdioMcpConfigOf({ node: node!, relay: deps.relay, url, keyFile }), null, 2) + '\n')
       }
-      // The key file's folders are the owner's alone before the key lands (a home outside the profile inherits an open ACL).
-      await privateDir(computerDirOf(deps.home))
-      await privateDir(keysDirOf(deps.home))
-      await io.writeTextAtomic(keyFile, `${key}\n`)
-      await io.writeTextAtomic(mcpFile, JSON.stringify(stdioMcpConfigOf({ node: node!, relay: deps.relay, url, keyFile }), null, 2) + '\n')
+      let out: LaunchPlan
+      try { out = await agent.mcp.inject(plan, mcpFile, [MCP_SERVER_NAME]) } catch (e) {
+        await releaseSlot(deps.home, slot.slotId, io)
+        if (e instanceof McpNameCollisionError) { deps.log(`slot ${slot.slotId}: ${e.message}; lançado sem o computer use`); return plan }
+        throw e
+      }
       deps.http.grant(slot.slotId, key, { create: () => deps.backend(slot.slotId) })
-      return out
+      return http ? { ...out, env: { ...out.env, [ENV_COMPUTER_MCP_KEY]: key } } : out
     } catch (e) {
       deps.http.revoke(slot.slotId)
       await releaseSlot(deps.home, slot.slotId, io)

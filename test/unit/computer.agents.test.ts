@@ -27,6 +27,14 @@ const slotOf = (agent: string, slotId = 'abc123'): SlotMeta => ({ slotId, agent,
 const httpAgent = { name: 'claude', mcp: { inject: withMcpConfigFlag, http: true } } as unknown as AgentContribution
 const stdioAgent = { name: 'soul', mcp: { inject: withMcpConfigFlag } } as unknown as AgentContribution
 const noMcpAgent = { name: 'plain' } as unknown as AgentContribution
+// Like the Codex inject: reads the config file at once to build its launch flags (ENOENT if it is not on disk yet).
+const readingInject: NonNullable<AgentContribution['mcp']>['inject'] = (plan, file, names) => {
+  const cfg = JSON.parse(readFileSync(file, 'utf8')) as { mcpServers: Record<string, unknown> }
+  const out = withMcpConfigFlag(plan, file, names)
+  return { ...out, args: [...out.args, '-c', `servers=${Object.keys(cfg.mcpServers).join(',')}`] }
+}
+const readingHttpAgent = { name: 'reader', mcp: { inject: readingInject, http: true } } as unknown as AgentContribution
+const readingStdioAgent = { name: 'readerstdio', mcp: { inject: readingInject } } as unknown as AgentContribution
 
 function routes(listening = true) {
   const grants: Array<{ slotId: string; key: string; spec: McpBackendSpec }> = []
@@ -46,7 +54,7 @@ function setup(over: { serve?: boolean; listening?: boolean; node?: string | und
   const logs: string[] = []
   const r = routes(over.listening ?? true)
   const made: string[] = []
-  const agents: Record<string, AgentContribution> = { claude: httpAgent, soul: stdioAgent, plain: noMcpAgent }
+  const agents: Record<string, AgentContribution> = { claude: httpAgent, soul: stdioAgent, plain: noMcpAgent, reader: readingHttpAgent, readerstdio: readingStdioAgent }
   const mw = createComputerLaunchMiddleware({
     home,
     agent: n => agents[n],
@@ -146,6 +154,30 @@ describe('computer: the launch middleware', () => {
       assert.match(t.logs.join('\n'), /tether-computer/)
       assert.equal(t.grants.length, 0)
     } finally { t.done() }
+  })
+
+  test('an inject that reads the config file gets the server (HTTP and stdio): the file exists before inject', async () => {
+    for (const name of ['reader', 'readerstdio']) {
+      const t = setup()
+      try {
+        const out = await t.mw(base(), slotOf(name))
+        assert.ok(out.args.includes(`servers=${MCP_SERVER_NAME}`), name)
+        assert.deepEqual(t.grants.map(g => g.slotId), ['abc123'])
+      } finally { t.done() }
+    }
+  })
+
+  test('a collision on a reading agent leaves no config nor key on disk, nothing granted', async () => {
+    for (const name of ['reader', 'readerstdio']) {
+      const t = setup()
+      try {
+        const plan = { ...base(), mcpServers: { [MCP_SERVER_NAME]: 'C:/other.json' } }
+        assert.equal(await t.mw(plan, slotOf(name)), plan)
+        assert.equal(existsSync(mcpFileOf(t.home, 'abc123')), false)
+        assert.equal(existsSync(keyFileOf(t.home, 'abc123')), false)
+        assert.equal(t.grants.length, 0)
+      } finally { t.done() }
+    }
   })
 
   test('a failed write: revoked, nothing left, the plan untouched; the log never carries the key', async () => {
