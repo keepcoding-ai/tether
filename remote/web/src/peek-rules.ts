@@ -5,7 +5,7 @@
 // at most PEEK_INPUT_MAX_BYTES, the keys of the phone's strip, and the person's sentence for every close and refusal (never
 // the code). No DOM, no session: peek.ts holds the flow, peek-view.ts draws.
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
-import { PEEK_ACK_AFTER_MS, PEEK_ACK_EVERY_BYTES, PEEK_INPUT_MAX_BYTES, PEEK_SEQ_MAX } from '../../../src/remote/peek.ts'
+import { LAST_ANSWER_MAX_CHARS, PEEK_ACK_AFTER_MS, PEEK_ACK_EVERY_BYTES, PEEK_INPUT_MAX_BYTES, PEEK_SEQ_MAX } from '../../../src/remote/peek.ts'
 import { RES_STATUS } from '../../../src/remote/index.ts'
 
 // ---------------------------------------------------------------- who may peek and type
@@ -360,6 +360,42 @@ function terminalRefusal(r: { status: number; body: Record<string, unknown> }): 
     case RES_STATUS.badRequest: return { code: code ?? 'bad-request', text: 'A máquina não entendeu o pedido.', again: false }
     default: return { code: code ?? 'refused', text: 'A máquina não abriu este terminal.', again: true }
   }
+}
+
+// ---------------------------------------------------------------- an agent's last answer (RR6 6.4, fio-spec 20)
+
+/** What "Última resposta" shows: the text (plain: drawn with `textContent`, never as markup), or a sentence. */
+export type AnswerView =
+  | { kind: 'text'; text: string; notes: string[]; at?: string }
+  | { kind: 'none'; text: string }
+  | { kind: 'error'; text: string }
+
+export const ANSWER_TEXT = {
+  title: 'Última resposta',
+  loading: 'Buscando a resposta…',
+  none: 'Este agente ainda não respondeu.',
+  stale: 'Esta resposta é de antes de você interromper o agente.',
+  cut: '…cortado: a resposta inteira está na máquina.',
+  close: 'Fechar',
+  failed: 'Não consegui ler a resposta agora. Tente de novo em instantes.',
+} as const
+
+/** The reading's outcome (manage.ts `read`) as the person sees it. Every sentence is ours; the text is the house's, clipped again here. */
+export function answerView(r: { ok: true; body: Record<string, unknown> } | { ok: false; code: string }): AnswerView {
+  if (!r.ok) {
+    switch (r.code) {
+      case 'locked': return { kind: 'error', text: closedWords('locked').text }
+      case 'no-scope': return { kind: 'error', text: 'Este aparelho não tem permissão para espiar.' }
+      default: return { kind: 'error', text: ANSWER_TEXT.failed }
+    }
+  }
+  const b = r.body
+  if (b.none === true || typeof b.text !== 'string' || b.text.trim() === '') return { kind: 'none', text: ANSWER_TEXT.none }
+  const text = b.text.length > LAST_ANSWER_MAX_CHARS ? b.text.slice(0, LAST_ANSWER_MAX_CHARS) : b.text
+  const notes: string[] = []
+  if (b.stale === true) notes.push(ANSWER_TEXT.stale)
+  if (b.cut === true || text.length < b.text.length) notes.push(ANSWER_TEXT.cut)
+  return { kind: 'text', text, notes, ...(typeof b.at === 'string' ? { at: b.at } : {}) }
 }
 
 const two = (n: number): string => String(n).padStart(2, '0')

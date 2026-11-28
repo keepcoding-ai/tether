@@ -75,6 +75,13 @@ describe('the rows of a pane', () => {
       ['# Esta guia', 'Espiar', 'Mover…', 'Hibernar guia', 'Suspender guia', '—', 'Fechar guia'])
     assert.deepEqual(labels(paneMenu(pane(), ALL, 0)).slice(0, 4), ['# O agente conferente', 'Reiniciar agente', 'Encerrar agente…', '—'])
   })
+  test('"Última resposta" (RR6 6.4) is the agent\'s reading: with the read scope of peeking, at the head of its block, even with no manage scope; a shell has none', () => {
+    assert.deepEqual(labels(paneMenu(pane(), ALL, 0, true)).slice(0, 4), ['# O agente conferente', 'Última resposta', 'Reiniciar agente', 'Encerrar agente…'])
+    assert.deepEqual(labels(paneMenu(pane(), NO_CAPS, 0, true)).slice(0, 2), ['# O agente conferente', 'Última resposta'])
+    assert.ok(!labels(paneMenu(pane(), ALL, 0)).includes('Última resposta'), 'without the scope it is not offered')
+    assert.ok(!labels(paneMenu(pane({ agent: undefined }), ALL, 0, true)).includes('Última resposta'), 'a shell has no answer')
+    assert.ok(labels(paneMenu(pane({ exited: true }), ALL, 0, true)).includes('Última resposta'), 'what an ended agent said is still readable')
+  })
   test('hibernating shows "Despertar guia" and nothing that needs it running', () => {
     const l = labels(paneMenu(pane({ asleep: true }), ALL, 0))
     assert.ok(l.includes('Despertar guia'))

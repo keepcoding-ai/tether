@@ -431,7 +431,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     const at = paneAt(id)
     if (!at) return undefined
     const agent = session?.house.input().agents.find(a => a.id === id)
-    return { name: agent?.name ?? at.pane.title, desk: at.desk.name, color: at.desk.color }
+    return { name: agent?.name ?? at.pane.title, desk: at.desk.name, color: at.desk.color, agent: agent !== undefined }
   }
   const coarse = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
   const peekView = o.peek && o.manage ? new PeekView({
@@ -439,6 +439,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     treeKnown: () => session?.house.loaded === true && session.house.hasTree,
     place: full => (full ? undefined : session?.pane.element.querySelector<HTMLElement>(':scope > .rg-center')) ?? shell,
     changed: () => { session?.card.close() },
+    lastAnswer: id => { session?.manage?.lastAnswer(id) },
   }) : undefined
   /** A pane whose terminal this device may see now: a slot's, with its process, and the scope of peeking. */
   const peekable = (t: Target): boolean => {

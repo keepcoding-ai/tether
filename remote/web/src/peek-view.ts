@@ -12,7 +12,7 @@ import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import { DEFAULT_APPEARANCE, terminalTheme } from '../../../app/shared/terminal-theme.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import type { Peeker, PeekRun, PeekSink, PeekSource } from './peek.ts'
-import { anchoredScroll, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, STRIP, type InputForm } from './peek-rules.ts'
+import { ANSWER_TEXT, anchoredScroll, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, STRIP, type InputForm } from './peek-rules.ts'
 import type { TermView } from './peek-term.ts'
 import { el } from './ui-lite.ts'
 
@@ -27,7 +27,7 @@ function loadTerm(): Promise<TermModule> {
 }
 
 /** What the screen says of the pane it peeks at (the house's tree). */
-export interface PeekFacts { name: string; desk: string; color: string }
+export interface PeekFacts { name: string; desk: string; color: string; /** An agent runs in the pane: it has a last answer to read. */ agent: boolean }
 
 export interface PeekViewDeps {
   peeker: Peeker
@@ -42,6 +42,8 @@ export interface PeekViewDeps {
   place(full: boolean): HTMLElement
   /** The peek opened or closed (the row that shows it is marked). */
   changed(): void
+  /** "Última resposta" of the agent in the pane peeked at (RR6 6.4): a reading, in the web's box. */
+  lastAnswer(slotId: string): void
 }
 
 const NOTE_MS = 6_000
@@ -70,6 +72,7 @@ export class PeekView {
   private readonly title = el('span', 'rr-peek-t')
   private readonly size = el('span', 'rr-peek-size')
   private readonly typeBtn = button('rr-btn rr-peek-type', PEEK_TEXT.type, 'terminal')
+  private readonly answerBtn = button('rr-btn rr-peek-answer', ANSWER_TEXT.title, 'file-text')
   private readonly band = el('div', 'rr-peek-band')
   private readonly bandText = el('span', 'rr-peek-band-t', PEEK_TEXT.typing)
   private readonly stopBtn = button('rr-btn rr-peek-stop', PEEK_TEXT.stop, 'stop-circle')
@@ -111,7 +114,11 @@ export class PeekView {
     this.typeBtn.title = PEEK_TEXT.typeTip
     this.typeBtn.addEventListener('click', () => { void this.run?.startTyping() })
     this.stopBtn.addEventListener('click', () => { this.run?.stopTyping(); this.stage.focus({ preventScroll: true }) })
-    this.head.append(back, this.title, el('span', 'rr-sp'), this.size, this.typeBtn)
+    this.answerBtn.title = ANSWER_TEXT.title
+    this.answerBtn.setAttribute('aria-label', ANSWER_TEXT.title)
+    this.answerBtn.hidden = true
+    this.answerBtn.addEventListener('click', () => { if (this.run) this.d.lastAnswer(this.run.slotId) })
+    this.head.append(back, this.title, el('span', 'rr-sp'), this.size, this.answerBtn, this.typeBtn)
     this.band.setAttribute('role', 'status')
     this.band.append(glyph('shield-warning'), this.bandText, el('span', 'rr-sp'), this.stopBtn)
     this.note.setAttribute('role', 'status')
@@ -361,6 +368,8 @@ export class PeekView {
       const f = this.d.facts(r.slotId)
       if (f) this.paintTitle(f)
     }
+    // "Última resposta": only the pane of an agent has one.
+    this.answerBtn.hidden = !(r.source === 'term' && this.d.facts(r.slotId)?.agent === true)
     const form = this.form()
     const typing = r.typing
     const open = r.state.s === 'open'

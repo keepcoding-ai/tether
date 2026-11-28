@@ -38,7 +38,7 @@ export type ManageAct =
   | 'desk.rename' | 'desk.color' | 'desk.hibernate' | 'desk.wake' | 'desk.close'
   | 'desk.give' | 'desk.take' | 'desk.return' | 'desk.revoke'
   | 'pane.peek' | 'pane.rename' | 'pane.move' | 'pane.hibernate' | 'pane.wake' | 'pane.suspend' | 'pane.close'
-  | 'agent.restart' | 'agent.start' | 'agent.stop'
+  | 'agent.restart' | 'agent.start' | 'agent.stop' | 'agent.last-answer'
   | 'pane.give' | 'pane.take' | 'pane.return' | 'pane.revoke'
   | 'closed.reopen' | 'closed.forget'
 
@@ -93,6 +93,7 @@ export const LABEL = {
   wakeDesk: 'Despertar mesa',
   closeDesk: 'Fechar mesa…',
   peek: 'Espiar',
+  lastAnswer: 'Última resposta',
   move: 'Mover…',
   hibernatePane: 'Hibernar guia',
   wakePane: 'Despertar guia',
@@ -167,8 +168,10 @@ export function deskMenu(d: DeskFacts, caps: Caps, agents: number): MenuLine[] {
  * A pane's menu, in the app's blocks: "O agente <nome>" (restart, resume, end), "Esta guia" (see, name, place, sleep, close)
  * and "Quem manda aqui: <dono>" (ownership). Only what the device's scopes allow and what the pane's state makes sense of.
  */
-export function paneMenu(p: PaneFacts, caps: Caps, agents: number): MenuLine[] {
+export function paneMenu(p: PaneFacts, caps: Caps, agents: number, peekRead = false): MenuLine[] {
   const agent: MenuLine[] = []
+  // "Última resposta" (RR6 6.4) is a reading: the read scope of peeking is enough, asleep or ended included.
+  if (p.agent && peekRead) agent.push({ act: 'agent.last-answer', label: LABEL.lastAnswer, icon: 'file-text' })
   if (p.agent && caps.agents) {
     if (live(p)) agent.push({ act: 'agent.restart', label: LABEL.restart, icon: 'arrow-clockwise' }, { act: 'agent.stop', label: LABEL.stop, icon: 'stop-circle', danger: true })
     else if (p.exited && !p.asleep) agent.push({ act: 'agent.start', label: LABEL.start, icon: 'play' })

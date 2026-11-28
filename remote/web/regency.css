@@ -466,6 +466,16 @@ tether-xterm-style { display: none; }
 .rr-peek .rr-btn { min-height: 44px; }
 .rr-peek[data-tier="wide"] .rr-btn { min-height: 58px; }
 .rr-peek-type[disabled] { opacity: .7; cursor: default; }
+/* "Última resposta" in the head: the phone gives it only its icon (a target of 44 px, the word is its label). */
+.rr-peek-answer { flex: none; }
+.rr-peek[data-form="full"] .rr-peek-answer { width: 44px; padding: 0; justify-content: center; }
+.rr-peek[data-form="full"] .rr-peek-answer span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* The text of an agent's last answer (last-answer.ts): plain text that keeps its lines, scrolling inside its box. */
+.rr-ans { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.rr-ans-t { margin: 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg);
+  font: .92em/1.5 var(--mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 52vh; overflow: auto; user-select: text; }
+.rr-ans-s, .rr-ans-n { margin: 0; color: var(--rr-ask-dim, var(--fg-dim)); }
+.rr-ans-n { font-size: .88em; }
 /* While the keys go: a fixed, quiet line that says so, with the way out beside it. */
 .rr-peek-band { display: flex; align-items: center; gap: .55em; min-width: 0; padding: .3em .6em .3em .8em; border-bottom: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border));
   background: color-mix(in srgb, var(--warn) 12%, var(--bg-2)); font-size: .92em; }

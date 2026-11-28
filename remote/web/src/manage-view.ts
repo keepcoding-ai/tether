@@ -26,6 +26,7 @@ import type { WebMenu } from './menu.ts'
 import type { CreateFixed } from '../../../extensions/regency/create-rules.ts'
 import { CreateAfar } from './create-afar.ts'
 import { NewProcAfar } from './new-proc-afar.ts'
+import { showLastAnswer } from './last-answer.ts'
 import { ask, deskForm, pick, watchFocus } from './sheet.ts'
 import { el } from './ui-lite.ts'
 
@@ -146,7 +147,7 @@ export class ManageUi {
     } else if (target.kind === 'pane' || target.kind === 'agent') {
       const at2 = this.paneAt(target.id)
       if (!at2) return
-      lines = paneMenu(this.paneFacts(at2.pane, at2.desk), caps, agents)
+      lines = paneMenu(this.paneFacts(at2.pane, at2.desk), caps, agents, this.d.manager.peek.read)
       run = a => { void this.paneAct(a, at2.pane, at2.desk, key, target) }
     } else if (target.kind === 'session') {
       const c = this.input().closed?.find(s => s.slotId === target.id)
@@ -228,6 +229,7 @@ export class ManageUi {
     const name = this.nameOf(pane.id)
     switch (a) {
       case 'pane.peek': this.d.quick(target); return
+      case 'agent.last-answer': this.lastAnswer(pane.id); return
       case 'pane.rename': {
         this.d.pane()?.startRename(key, async typed => {
           const n = slotNameCheck(typed)
@@ -369,6 +371,11 @@ export class ManageUi {
       : [{ icon: 'eye', label: 'O registro se vê na máquina', disabled: true, run: () => {} }]
     if (this.d.manager.caps.destructive) rows.push('sep', { icon: 'trash', label: 'Esquecer…', danger: true, run: () => { void this.forgetProc(name) } })
     this.d.menu.open(Math.round(r.left), Math.round(r.bottom + 2), rows)
+  }
+
+  /** "Última resposta" of the agent in `slotId` (RR6 6.4): a reading, in the web's box. */
+  lastAnswer(slotId: string): void {
+    void showLastAnswer({ manager: this.d.manager, tier: this.d.tier }, slotId, this.nameOf(slotId))
   }
 
   /** A device that may look at terminals may look at a process's record (the same read scope), when the casing has a peek. */

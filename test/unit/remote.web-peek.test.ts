@@ -6,12 +6,13 @@
 // fake session (peek.ts): the frames that come before the open's answer, the acknowledgement of drawn bytes only, the
 // biometrics on 0x05 and the same `seq` again, `slow-down`, the reopen with the same terminal session after a cut.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import { decodePeekAck, PEEK_ACK_EVERY_BYTES, PEEK_INPUT_MAX_BYTES } from '../../src/remote/peek.ts'
+import { decodePeekAck, LAST_ANSWER_MAX_CHARS, PEEK_ACK_EVERY_BYTES, PEEK_INPUT_MAX_BYTES } from '../../src/remote/peek.ts'
 import { EVT, opByName, RES_STATUS, toHex, type Bytes } from '../../src/remote/index.ts'
 import { createPeeker, type PeekReply, type PeekSession, type PeekSink, type PeekState } from '../../remote/web/src/peek.ts'
 import {
-  ACK_GAP_MS, AckMeter, anchoredScroll, closedWords, cutUtf8, droppedWords, fitScale, inputFormOf, KEY_GAP_MS, keyBytes, KeyQueue, lineBytes,
+  ACK_GAP_MS, ANSWER_TEXT, answerView, AckMeter, anchoredScroll, closedWords, cutUtf8, droppedWords, fitScale, inputFormOf, KEY_GAP_MS, keyBytes, KeyQueue, lineBytes,
   NO_PEEK, offersTerminal, openRefusal, PASTE_MAX_BYTES, pasteSlices, peekCapsOf, pinchZoom, RESEND_FRESH_MS, STRIP, wellFormed, ZOOM_MAX,
 } from '../../remote/web/src/peek-rules.ts'
 
@@ -470,5 +471,31 @@ describe("the record of a process (RR6 6.4, fio-spec 20): the same flow, read on
     p.attach(s2)
     assert.equal(s2.last(OPEN_PROC).actId, first.actId)
     assert.deepEqual(s2.last(OPEN_PROC).body, { name: 'build' })
+  })
+})
+
+describe("an agent's last answer, the device's side (RR6 6.4)", () => {
+  test('the text goes as it came, with a note when it is old or was cut; "…cortado" never invented', () => {
+    assert.deepEqual(answerView({ ok: true, body: { text: 'feito\nem 2 passos', at: '2026-11-28T10:00:00.000Z' } }), { kind: 'text', text: 'feito\nem 2 passos', notes: [], at: '2026-11-28T10:00:00.000Z' })
+    const v = answerView({ ok: true, body: { text: 'x', stale: true, cut: true } })
+    assert.deepEqual(v.kind === 'text' && v.notes, [ANSWER_TEXT.stale, ANSWER_TEXT.cut])
+    assert.match(ANSWER_TEXT.cut, /^…cortado/)
+    // A house that sent more than its ceiling is clipped again here, and said so.
+    const long = answerView({ ok: true, body: { text: 'a'.repeat(LAST_ANSWER_MAX_CHARS + 10) } })
+    assert.deepEqual([long.kind === 'text' && long.text.length, long.kind === 'text' && long.notes], [LAST_ANSWER_MAX_CHARS, [ANSWER_TEXT.cut]])
+  })
+
+  test('no answer is a clear sentence; a failure never shows a code', () => {
+    for (const body of [{ none: true }, {}, { text: '' }, { text: ' \n ' }, { text: 7 }]) assert.deepEqual(answerView({ ok: true, body }), { kind: 'none', text: 'Este agente ainda não respondeu.' }, JSON.stringify(body))
+    assert.equal(answerView({ ok: false, code: 'locked' }).kind, 'error')
+    assert.match(answerView({ ok: false, code: 'locked' }).text, /trancou/)
+    assert.equal(answerView({ ok: false, code: 'cut' }).text, ANSWER_TEXT.failed)
+    assert.doesNotMatch(answerView({ ok: false, code: 'ops-xyz-123' }).text, /xyz/)
+  })
+
+  test('the box draws the text as text: no innerHTML anywhere in the view, `textContent` for the answer', () => {
+    const src = readFileSync(new URL('../../remote/web/src/last-answer.ts', import.meta.url), 'utf8')
+    assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser/)
+    assert.match(src, /pre\.textContent = v\.text/)
   })
 })
