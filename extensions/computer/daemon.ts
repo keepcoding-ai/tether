@@ -15,12 +15,55 @@ import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { McpHttpHost, type McpSlotRoutes } from '../../src/daemon/mcp-http.ts'
 import { findNodeAsync } from '../web-bridge/warmup.ts'
 import { createComputerLaunchMiddleware, releaseSlot, sweepStale } from './agents.ts'
+import { ComputerControl } from './control.ts'
 import type { ExecutorHost } from './executor-host.ts'
 import { createExecutorHost } from './executor-launcher.ts'
+import { ComputerJournal } from './journal.ts'
 import { PROFILE_OPTION } from './rules.ts'
 import { ComputerMcp, MCP_SERVER_NAME } from './server.ts'
 
 export { manifest } from './manifest.ts'
+
+// What the app (the renderer and main, through the pipe) gets of the control, under ext 'computer':
+//   events  `state`  ComputerState (control.ts): the switch, the person's hands, who holds the turn; at every change;
+//           `action` ComputerLastAction: the last action of one slot, at every tool call;
+//   requests `status` → ComputerStatus (the state plus the last action of each slot); `pause` / `resume` → ComputerState;
+//           `log` { slotId, offset?, limit? } → LogPage (journal.ts), most recent first;
+//           `shot` { slotId, name } → { mime: 'image/jpeg', base64 } | null: a thumbnail named in a log entry's `shots`.
+export const EVENT_STATE = 'state'
+export const EVENT_ACTION = 'action'
+export const REQUEST_STATUS = 'status'
+export const REQUEST_PAUSE = 'pause'
+export const REQUEST_RESUME = 'resume'
+export const REQUEST_LOG = 'log'
+export const REQUEST_SHOT = 'shot'
+
+const asRecord = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : {})
+const slotIdArg = (a: Record<string, unknown>): string => {
+  if (typeof a.slotId !== 'string' || !a.slotId) throw new Error('slotId é obrigatório')
+  return a.slotId
+}
+const numArg = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+
+/** The pipe side of the control and the journal: the events and requests above. */
+export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests'>, control: ComputerControl, journal: ComputerJournal): IDisposable[] {
+  return [
+    control.onState(s => api.events.emit(EVENT_STATE, s)),
+    control.onAction(a => api.events.emit(EVENT_ACTION, a)),
+    api.requests.handle(REQUEST_STATUS, () => control.status()),
+    api.requests.handle(REQUEST_PAUSE, () => { control.pause(); return control.state() }),
+    api.requests.handle(REQUEST_RESUME, () => { control.resume(); return control.state() }),
+    api.requests.handle(REQUEST_LOG, args => {
+      const a = asRecord(args)
+      return journal.read(slotIdArg(a), { offset: numArg(a.offset), limit: numArg(a.limit) })
+    }),
+    api.requests.handle(REQUEST_SHOT, async args => {
+      const a = asRecord(args)
+      const base64 = await journal.shot(slotIdArg(a), typeof a.name === 'string' ? a.name : '')
+      return base64 === undefined ? null : { mime: 'image/jpeg', base64 }
+    }),
+  ]
+}
 
 /** Whether the launch's profile carries the option (a slot without a profile, or whose profile is gone, does not). */
 export function serveFor(api: Pick<TetherDaemon, 'profiles'>, slot: Pick<SlotMeta, 'profileId'>): boolean {
@@ -40,7 +83,9 @@ export function activate(api: TetherDaemon): IDisposable[] {
   const log = (msg: string): void => api.log(`computer: ${msg}`)
   const http = new McpHttpHost({ name: MCP_SERVER_NAME, log })
   let executor: ExecutorHost | undefined
-  const mcp = new ComputerMcp({ executor: () => (executor ??= createExecutorHost({ log })), log })
+  const control = new ComputerControl({ nameOf: slotId => api.slots.get(slotId)?.name })
+  const journal = new ComputerJournal({ home: api.home, io: api.io, log })
+  const mcp = new ComputerMcp({ executor: () => (executor ??= createExecutorHost({ log })), log, control, journal })
   let listening: Promise<number> | undefined
   // The system node for the stdio relay, looked up once (a miss is asked again); the daemon's own binary is the last resort.
   let nodeFound: Promise<string | undefined> | undefined
@@ -74,7 +119,13 @@ export function activate(api: TetherDaemon): IDisposable[] {
       )
     }),
     api.launch.use(middleware),
-    api.onSlot(ev => { if (ev.kind === 'exited' && ev.slot.kind !== 'shell') { http.revoke(ev.slot.slotId); mcp.forget(ev.slot.slotId); void releaseSlot(api.home, ev.slot.slotId, api.io) } }),
+    ...wireControl(api, control, journal),
+    api.onSlot(ev => {
+      if (ev.kind !== 'exited' || ev.slot.kind === 'shell') return
+      const id = ev.slot.slotId
+      http.revoke(id); mcp.forget(id); control.forget(id); journal.forget(id)
+      void releaseSlot(api.home, id, api.io)
+    }),
     { dispose: () => { void http.close(); executor?.close() } },
   ]
 }

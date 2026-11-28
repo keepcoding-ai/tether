@@ -7,9 +7,15 @@
 // at the default size (what ComputerScreenshot would return), so an agent can act from ComputerDisplays alone. A zoom does
 // not move the slot's space (its shotId is returned for `shot`). No restriction on the agent: no approval, no app list.
 // Executor and geometry errors come back as MCP tool errors (isError) with a message the model can act on.
+//
+// With a `control` (control.ts), the mouse and keyboard tools obey the person's switch, her hands and the turn of the cursor
+// between slots (a refusal is a tool error with the reason); a ComputerBatch with such actions holds the turn throughout.
+// With a `journal` (journal.ts), every call is recorded with the thumbnails of the captures it took.
 import type { McpBackend, McpTransport } from '../../src/daemon/mcp-http.ts'
 import { LEGACY_REVISIONS } from '../../src/daemon/ronda-channel.ts'
+import { ControlRefusal, isGated, type ComputerControl, type InputProbe, type RefusalReason } from './control.ts'
 import { ExecutorError, type ExecutorHost } from './executor-host.ts'
+import { briefArgs, briefText, THUMB_SIDE, type ComputerJournal } from './journal.ts'
 import type { ActAction, DisplaysResult, ElementNode, Guard, Mark, Modifier, MouseButton, Rect, ScreenshotArgs, WindowInfo } from './executor-protocol.ts'
 import { captureSize, GeometryError, imageToScreen, type Point, type ShotGeometry } from './geometry.ts'
 
@@ -38,8 +44,8 @@ export class ToolInputError extends Error {}
 export interface ToolResult { content: Json[]; isError?: boolean }
 
 interface Image { base64: string; mime: string }
-/** What one action produced: data for the text part, and an image when it captured. */
-interface Outcome { data: Json; image?: Image }
+/** What one action produced: data for the text part, an image when it captured, and the thumbnails for the journal. */
+interface Outcome { data: Json; image?: Image; thumbs?: string[] }
 
 // ---- argument readers ------------------------------------------------------------------------------------------------
 
@@ -336,6 +342,10 @@ export interface ComputerMcpOptions {
   /** Injected in tests. */
   sleep?(ms: number): Promise<void>
   now?(): number
+  /** Who may drive the mouse and the keyboard (absent: every action goes through, as before the control existed). */
+  control?: ComputerControl
+  /** The record of each call (absent: nothing is recorded). */
+  journal?: ComputerJournal
 }
 
 export class ComputerMcp {
@@ -348,12 +358,15 @@ export class ComputerMcp {
   private displays: { at: number; value: DisplaysResult } | undefined
   private readonly sleep: (ms: number) => Promise<void>
   private readonly now: () => number
+  /** The person check of the control: the executor's input hooks. */
+  private readonly probe: InputProbe
 
   constructor(o: ComputerMcpOptions) {
     this.o = o
     this.slotCap = Math.max(1, o.slotCap ?? SLOT_CAP)
     this.sleep = o.sleep ?? (ms => new Promise(r => setTimeout(r, ms)))
     this.now = o.now ?? Date.now
+    this.probe = () => this.ex().call('input', {})
   }
 
   /** The server of one slot (McpBackendSpec.create). */
@@ -369,13 +382,46 @@ export class ComputerMcp {
 
   /** `tools/call`. Never rejects: every failure is a tool error the model reads. */
   async call(slotId: string, name: string, args: Json): Promise<ToolResult> {
+    const start = this.now()
+    const thumbs: string[] = []
+    let refused: RefusalReason | undefined
+    let result: ToolResult
     try {
-      if (name === 'ComputerBatch') return await this.batch(slotId, args)
-      const out = await this.run(slotId, name, args)
-      return resultOf(out)
+      const control = this.o.control
+      if (name === 'ComputerBatch') {
+        const b = await this.batch(slotId, args, thumbs)
+        result = b.result
+        refused = b.refused
+      } else if (control && isGated(name)) {
+        await control.admit(slotId, this.probe)
+        try { result = collect(await this.run(slotId, name, args), thumbs) } finally { control.done(slotId) }
+      } else {
+        result = collect(await this.run(slotId, name, args), thumbs)
+      }
     } catch (e) {
-      return errorResult(e)
+      if (e instanceof ControlRefusal) refused = e.reason
+      result = errorResult(e)
     }
+    this.note(slotId, name, args, result, start, refused, thumbs)
+    return result
+  }
+
+  /** The call's line in the journal and the slot's last action in the control. */
+  private note(slotId: string, tool: string, args: Json, result: ToolResult, start: number, refused: RefusalReason | undefined, thumbs: string[]): void {
+    const { control, journal } = this.o
+    if (!control && !journal) return
+    const at = this.now()
+    const ms = Math.max(0, Math.round(at - start))
+    const text = result.content.find(c => c.type === 'text')?.text
+    const summary = briefText(typeof text === 'string' ? text : '')
+    const ok = !result.isError
+    journal?.record(slotId, { at, tool, args: briefArgs(args) as Json, ok, result: summary, ms, control: control?.control ?? 'agent', ...(refused ? { refused } : {}) }, thumbs)
+    control?.noteAction({ slotId, tool, at, ms, ok, ...(refused ? { refused } : {}), summary })
+  }
+
+  /** The screenshot arguments with a thumbnail asked when there is a journal to keep it. */
+  private shotArgs(args: ScreenshotArgs): ScreenshotArgs {
+    return this.o.journal ? { ...args, thumb: THUMB_SIDE } : args
   }
 
   // ---- actions ----
@@ -516,9 +562,10 @@ export class ComputerMcp {
       if (display !== undefined) throw new ToolInputError('give "display" or "region", not both')
       args.region = this.regionToScreen(await this.space(slotId, str(a, 'shot', true)), region(a.region))
     }
-    const r = await this.ex().screenshot(args)
+    const r = await this.ex().screenshot(this.shotArgs(args))
     this.remember(slotId, r.shotId, args.hwnd)
     return {
+      ...(r.thumb ? { thumbs: [r.thumb] } : {}),
       data: {
         shotId: r.shotId, width: r.width, height: r.height, captured: r.source,
         ...(args.monitor !== undefined ? { display: args.monitor } : {}), ...(args.hwnd !== undefined ? { window: args.hwnd } : {}),
@@ -534,9 +581,10 @@ export class ComputerMcp {
     const space = await this.space(slotId, shot)
     const rect = this.regionToScreen(space, region(a.region))
     const hwnd = space.shotId ? this.shotWindow.get(space.shotId) : undefined
-    const r = await this.ex().screenshot({ region: rect, ...(hwnd !== undefined ? { hwnd } : {}) })
+    const r = await this.ex().screenshot(this.shotArgs({ region: rect, ...(hwnd !== undefined ? { hwnd } : {}) }))
     this.rememberWindow(r.shotId, hwnd)
     return {
+      ...(r.thumb ? { thumbs: [r.thumb] } : {}),
       data: { shotId: r.shotId, width: r.width, height: r.height, captured: r.source, screenRect: { x: r.origin.x, y: r.origin.y, w: r.srcWidth, h: r.srcHeight }, note: `to act on this image, pass shot "${r.shotId}"` },
       ...(r.base64 ? { image: { base64: r.base64, mime: r.mime } } : {}),
     }
@@ -613,6 +661,7 @@ export class ComputerMcp {
     let image: Image | undefined
     let imageError: string | undefined
     let shotId: string | undefined
+    let thumb: string | undefined
     if (withImage) {
       const marks: Mark[] = []
       for (const e of flat) {
@@ -620,9 +669,10 @@ export class ComputerMcp {
         if (marks.length < MAX_MARKS && rc && rc.w > 0 && rc.h > 0 && !e.node.offscreen && actionsOf(e.node).some(x => x !== 'focus')) marks.push({ n: Number(e.node.id.slice(1)), ...rc })
       }
       try {
-        const shot = await this.ex().screenshot({ hwnd: r.hwnd, marks })
+        const shot = await this.ex().screenshot(this.shotArgs({ hwnd: r.hwnd, marks }))
         this.remember(slotId, shot.shotId, r.hwnd)
         shotId = shot.shotId
+        if (shot.thumb) thumb = shot.thumb
         if (shot.base64) image = { base64: shot.base64, mime: shot.mime }
       } catch (e) { imageError = messageOf(e) }
     }
@@ -649,6 +699,7 @@ export class ComputerMcp {
         elements,
       },
       ...(image ? { image } : {}),
+      ...(thumb ? { thumbs: [thumb] } : {}),
     }
   }
 
@@ -660,45 +711,63 @@ export class ComputerMcp {
     return { data: { screen: { x: c.x, y: c.y }, ...(inside && shotId ? { inShot: { shot: shotId, ...inside } } : {}) } }
   }
 
-  private async batch(slotId: string, a: Json): Promise<ToolResult> {
+  private async batch(slotId: string, a: Json, thumbs: string[]): Promise<{ result: ToolResult; refused?: RefusalReason }> {
     const list = a.actions
     if (!Array.isArray(list) || list.length === 0) throw new ToolInputError('"actions" must be a non-empty list')
     if (list.length > 100) throw new ToolInputError('"actions" holds at most 100 items')
     const finalShot = a.screenshot === true ? {} : isObject(a.screenshot) ? a.screenshot : undefined
-    const done: Json[] = []
-    let failed: Json | undefined
-    let i = 0
-    for (; i < list.length; i++) {
-      const item = list[i]
+    const control = this.o.control
+    const toolOf = (item: unknown): string | undefined => {
       const action = isObject(item) ? item.action : undefined
-      if (typeof action !== 'string' || !(BATCH_ACTIONS as readonly string[]).includes(action)) {
-        failed = { index: i, action: typeof action === 'string' ? action : null, error: `"action" must be one of ${BATCH_ACTIONS.join(', ')}` }
-        break
-      }
-      const { action: _, ...args } = item as Json
-      try {
-        const out = await this.run(slotId, TOOL_OF[action as BatchAction], args)
-        done.push({ index: i, action, ...out.data })
-      } catch (e) {
-        failed = { index: i, action, error: messageOf(e) }
-        break
-      }
+      return typeof action === 'string' && (BATCH_ACTIONS as readonly string[]).includes(action) ? TOOL_OF[action as BatchAction] : undefined
     }
-    const notRun = failed ? list.slice(i + 1).map((item, k) => ({ index: i + 1 + k, action: isObject(item) ? item.action ?? null : null })) : []
-    const summary: Json = { done, ...(failed ? { failed, notRun } : {}) }
-    const content: Json[] = []
-    let shotFailed: string | undefined
-    if (finalShot) {
-      try {
-        const shot = await this.screenshot(slotId, finalShot)
-        summary.screenshot = shot.data
-        content.push({ type: 'text', text: JSON.stringify(summary) })
-        if (shot.image) content.push({ type: 'image', data: shot.image.base64, mimeType: shot.image.mime })
-      } catch (e) { shotFailed = messageOf(e) }
+    // A batch with mouse or keyboard actions takes the turn of the cursor at its start and holds it to its end.
+    const holds = !!control && list.some(item => { const t = toolOf(item); return t !== undefined && isGated(t) })
+    if (holds) await control!.beginBatch(slotId)
+    let refused: RefusalReason | undefined
+    try {
+      const done: Json[] = []
+      let failed: Json | undefined
+      let i = 0
+      for (; i < list.length; i++) {
+        const item = list[i]
+        const action = isObject(item) ? item.action : undefined
+        const tool = toolOf(item)
+        if (tool === undefined) {
+          failed = { index: i, action: typeof action === 'string' ? action : null, error: `"action" must be one of ${BATCH_ACTIONS.join(', ')}` }
+          break
+        }
+        const { action: _, ...args } = item as Json
+        try {
+          if (control && isGated(tool)) await control.admit(slotId, this.probe)
+          const out = await this.run(slotId, tool, args)
+          if (out.thumbs) thumbs.push(...out.thumbs)
+          done.push({ index: i, action, ...out.data })
+        } catch (e) {
+          if (e instanceof ControlRefusal) refused = e.reason
+          failed = { index: i, action, error: messageOf(e) }
+          break
+        }
+      }
+      const notRun = failed ? list.slice(i + 1).map((item, k) => ({ index: i + 1 + k, action: isObject(item) ? item.action ?? null : null })) : []
+      const summary: Json = { done, ...(failed ? { failed, notRun } : {}) }
+      const content: Json[] = []
+      let shotFailed: string | undefined
+      if (finalShot) {
+        try {
+          const shot = await this.screenshot(slotId, finalShot)
+          if (shot.thumbs) thumbs.push(...shot.thumbs)
+          summary.screenshot = shot.data
+          content.push({ type: 'text', text: JSON.stringify(summary) })
+          if (shot.image) content.push({ type: 'image', data: shot.image.base64, mimeType: shot.image.mime })
+        } catch (e) { shotFailed = messageOf(e) }
+      }
+      if (shotFailed !== undefined) summary.screenshotError = shotFailed
+      if (content.length === 0) content.push({ type: 'text', text: JSON.stringify(summary) })
+      return { result: { content, ...(failed || shotFailed !== undefined ? { isError: true } : {}) }, ...(refused ? { refused } : {}) }
+    } finally {
+      if (holds) control!.endBatch(slotId)
     }
-    if (shotFailed !== undefined) summary.screenshotError = shotFailed
-    if (content.length === 0) content.push({ type: 'text', text: JSON.stringify(summary) })
-    return { content, ...(failed || shotFailed !== undefined ? { isError: true } : {}) }
   }
 
   // ---- coordinates ----
@@ -847,6 +916,12 @@ function messageOf(e: unknown): string {
 
 function errorResult(e: unknown): ToolResult {
   return { content: [{ type: 'text', text: messageOf(e) }], isError: true }
+}
+
+/** The tool result of an outcome; its thumbnails go to `thumbs` (for the journal). */
+function collect(out: Outcome, thumbs: string[]): ToolResult {
+  if (out.thumbs) thumbs.push(...out.thumbs)
+  return resultOf(out)
 }
 
 function resultOf(out: Outcome): ToolResult {
