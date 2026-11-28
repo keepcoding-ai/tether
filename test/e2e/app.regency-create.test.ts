@@ -273,6 +273,13 @@ test('regency: "+ Novo" creates without leaving the Regency', { timeout: 480_000
     await page.screenshot({ path: join(SHOTS, 'r4-novo-detalhes-agente.png') })
     assert.equal(await page.locator(`${CARD} [data-field="what"] .rg-cr-lb`).innerText(), 'Qual agente')
     assert.doesNotMatch(await page.locator(CARD).innerText(), /Trazer a guia para a frente/)
+    // "Computer use": starts at the profile's option (this profile has none: unticked); ticked, the slot carries it.
+    const computerBox = page.locator(`${CARD} input[data-f="computer"]`)
+    assert.equal(await computerBox.isChecked(), false)
+    assert.match(await page.locator(`${CARD} .rg-cr-ck:has(input[data-f="computer"])`).innerText(), /Computer use\s*O agente vê a tela e usa o mouse e o teclado/)
+    await computerBox.check()
+    await until('the draft carries the choice', async () => (await view()).draft.computer === true)
+    await page.locator(`${CARD} input[data-f="join"][value="${obra}"]`).focus()
     await page.keyboard.press('Enter')
     await page.waitForSelector(CARD, { state: 'detached' })
     run = await lastRun()
@@ -283,6 +290,7 @@ test('regency: "+ Novo" creates without leaving the Regency', { timeout: 480_000
     assert.equal((await model()).tree.find(d => d.target.id === prova)?.name, 'Prova', 'the new desk has its name')
     assert.equal(await deskOf(agent), prova, 'the agent is in the new desk')
     await until('the agent is a member of #obra', async () => ch.store.get(obra)?.members[agent] !== undefined)
+    await until('the agent\'s tab carries the "Computer use" emblem', async () => (await page.evaluate(() => (window.__tether as unknown as { computerEmblems(): string[] }).computerEmblems())).includes(agent))
     await stays('agent')
     await lit(`agent:${agent}`, 'agent')
 

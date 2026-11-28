@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   advance, back, channelNameOf, CREATE_TILES, createdText, defaultNameOf, deskChannelOf, deskChoices, failureText, missing, NEW_DESK, patchDraft, planOf, REF_CHANNEL,
-  REF_DESK, REF_PANE, runPlan, startCreate, stepsOf,
+  REF_DESK, REF_PANE, runPlan, setComputer, startCreate, stepsOf, withProfileComputer,
   type ActResult, type CreateAct, type CreateContext, type CreateDraft, type CreateFixed, type CreateState,
 } from '../../extensions/regency/create-rules.ts'
 import type { DeskTree } from '../../app/renderer/ext-api.ts'
@@ -332,5 +332,28 @@ describe('regency create: the name it is born with and the notice after', () => 
     assert.equal(createdText('note', 'Mesa 2'), 'Nota criada em Mesa 2')
     assert.equal(createdText('desk', 'Prova'), 'Mesa Prova criada')
     assert.equal(createdText('channel', undefined), undefined)
+  })
+})
+
+describe('"Computer use" in the agent card', () => {
+  const on = { computer: { serve: true } }
+  const agent = (draft: CreateDraft = {}): CreateState => state({ what: 'agent', kind: 'claude', profileId: 'p1', deskId: 'd1', cwd: 'C:/p', ...draft })
+  test('starts at the chosen profile\'s option, and follows a profile change while untouched', () => {
+    assert.equal(withProfileComputer(agent(), on).draft.computer, true)
+    assert.equal(withProfileComputer(agent(), undefined).draft.computer, false)
+    assert.equal(withProfileComputer(withProfileComputer(agent(), on), { computer: { serve: false } }).draft.computer, false)
+  })
+  test('the person\'s choice survives a profile change', () => {
+    const ticked = setComputer(withProfileComputer(agent(), undefined), true)
+    assert.equal(withProfileComputer(ticked, { computer: { serve: false } }).draft.computer, true)
+    const unticked = setComputer(withProfileComputer(agent(), on), false)
+    assert.equal(withProfileComputer(unticked, on).draft.computer, false)
+  })
+  test('the slot act carries ext.computer.serve, ticked or not; a terminal never does', () => {
+    const slot = (s: CreateState) => planOf(s, ctx).find(a => a.act === 'slot') as Extract<CreateAct, { act: 'slot' }>
+    assert.deepEqual(slot(withProfileComputer(agent(), on)).ext, { computer: { serve: true } })
+    assert.deepEqual(slot(setComputer(withProfileComputer(agent(), on), false)).ext, { computer: { serve: false } })
+    assert.equal(slot(agent()).ext, undefined)
+    assert.equal(slot(state({ what: 'terminal', deskId: 'd1', cwd: 'C:/p', computer: true })).ext, undefined)
   })
 })
