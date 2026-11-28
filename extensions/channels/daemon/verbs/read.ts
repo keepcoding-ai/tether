@@ -49,7 +49,8 @@ async function pollStates(store: ChannelStore, ch: Channel, shown: readonly Line
 /** `57 atrium → nic, bancada: [enquete · aberta · fecha 10:42] Posso…?  [ok 2: nic, Guga · não ok 1: bancada · faltam: conferência]` */
 function pollRow(l: Line, s: PollState | undefined): string {
   const p = l.poll!
-  const head = `${l.seq} ${l.from.name} → ${p.to.map((t) => t.name).join(', ')}:`
+  // "de longe" after the author when the person opened the poll from a device (RR6): the mark her speeches carry in this read.
+  const head = `${l.seq} ${l.from.name}${l.afar === true ? ' (de longe)' : ''} → ${p.to.map((t) => t.name).join(', ')}:`
   if (s?.state === 'open') {
     const parts = [votersText(s.tally), s.waiting.length ? `faltam: ${s.waiting.join(', ')}` : ''].filter(Boolean)
     return `${head} [enquete · aberta · fecha ${hhmm(p.closesAt)} · ${p.options.map((o, i) => `${i + 1} ${o}`).join(', ')}] ${p.question}${parts.length ? `  [${parts.join(' · ')}]` : ''}`

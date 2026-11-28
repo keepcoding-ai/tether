@@ -116,4 +116,18 @@ describe('channels: the person manages from afar, and the system line says so', 
     for (const t of ['apague X', 'agora Y', 'e Z']) assert.ok(rows.some((r) => r.endsWith(`(moderator, de longe): ${t}`)), `${t}: ${read.text}`)
     assert.ok(rows.some((r) => r.endsWith('(moderator): daqui da máquina')), read.text)
   })
+
+  test('RR6: `channels read` marks a poll opened from afar with "de longe", and one opened on the machine without it', async () => {
+    for (const [client, name, afar] of [['remote', 'enquete-longe', true], ['app', 'enquete-aqui', false]] as const) {
+      const id = (await ask('create', { name }, 'app')).channel.id as string
+      await ask('join', { channel: id, agent: 'A' }, 'app')
+      const since = (await last(id)).seq
+      const opened = await ask('poll', { channel: id, question: 'Segue?', to: ['A'] }, client)
+      const read = await readVerb.run({ channels: ch, api: {} } as unknown as VerbDeps, { slotId: 'A' } as never, { canal: name, since })
+      const row = read.text.split('\n').find((r) => r.startsWith(`${opened.seq} `))!
+      assert.ok(row.includes('[enquete · aberta'), read.text)
+      assert.equal(row.includes('(de longe)'), afar, `${client}: ${row}`)
+      if (afar) assert.match(row, / \(de longe\) → /)
+    }
+  })
 })
