@@ -123,7 +123,7 @@ import { closeDeskSituation, closePanelSituation, hibernateSituation, suspendSit
 import { choiceToRemember, rememberedClose } from '../shared/dialog.ts'
 import { loadTerminalFonts, TerminalThemeDialog, terminalFontsLoaded } from './terminal-theme.ts'
 import { restartDaemonSituation, trayFirstCloseSituation } from './tray-situations.ts'
-import { ALLOW_SUSPEND_LABEL, canSuspendNow, DEFAULT_SUSPEND, isBusyTurn, NO_SUSPEND_LABEL, normalizeSuspend, SUSPEND_SWEEP_MS, SuspendBook, sweepSuspend, type SuspendCandidate, type SuspendOutcome, type SuspendSettings } from './suspend.ts'
+import { ALLOW_SUSPEND_LABEL, AUTO_SUSPEND_OFF, canSuspendNow, DEFAULT_SUSPEND, isBusyTurn, NO_SUSPEND_LABEL, normalizeSuspend, SUSPEND_SWEEP_MS, SuspendBook, sweepSuspend, type SuspendCandidate, type SuspendOutcome, type SuspendSettings } from './suspend.ts'
 import { appStartsPane, reconcileLayoutWants, wantMark, type WantMark } from './slot-want.ts'
 import { watchOverlays } from './overlay-freeze.ts'
 
@@ -3021,6 +3021,8 @@ async function suspendPane(slotId: string, ask = true): Promise<void> {
 
 /** ONE sweep for every pane: suspends the idle agents nobody uses (never a timer per pane: dozens of agents must scale). */
 async function sweepIdlePanes(): Promise<void> {
+  // FIXME: automatic suspension is off for now, see AUTO_SUSPEND_OFF in suspend.ts.
+  if (AUTO_SUSPEND_OFF) return
   if (!layoutRestored || !suspendSettings.enabled) return
   const now = Date.now()
   const focused = focusedPaneIds()
