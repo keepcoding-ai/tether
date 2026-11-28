@@ -253,8 +253,14 @@ export type Request =
   /**
    * Subscribe to the slot's output. Reply carries the scrollback; then `data` events stream. A `direct` client attaching a
    * hosted pane gets neither (no `scrollback` field): it reads the pane from the host.
+   *
+   * `observe: true` (RR6 6.1): watch without being the one who is looking. The connection gets the scrollback and the
+   * live `data` like an attached one, plus a `resized` event whenever the PTY changes size, but it NEVER resizes the PTY
+   * (`cols`/`rows` are not needed and are ignored; a `resize` from a connection that only observes the slot is refused),
+   * and it is not "attached" for anything else tetherd does. The reply carries the PTY's current `cols`/`rows`. A `remote`
+   * client may attach only this way (src/remoted/reach.ts).
    */
-  | { t: 'attach'; id: number; slotId: string; cols: number; rows: number }
+  | { t: 'attach'; id: number; slotId: string; cols?: number; rows?: number; observe?: boolean }
   | { t: 'detach'; id: number; slotId: string }
   /** Agent door: reads the slot's screen without attaching or resizing. Reply: `screen`. */
   | { t: 'read-screen'; id: number; slotId: string; since?: number }
@@ -432,6 +438,9 @@ export type Reply =
       released?: boolean
       /** proc-host: null when no host answers. */
       host?: { pid: number; version: string; startedAt: string; live: number } | null
+      /** attach with `observe`: the PTY's size now (what the observer draws at; it never sets it). */
+      cols?: number
+      rows?: number
       /** read-screen. */
       screen?: ScreenRead
       /** verb-list. */
@@ -451,6 +460,8 @@ export type Event =
    * (arrive, write, out); a newer probe replaces a pending one, and one pending for over 5 s is dropped.
    */
   | { t: 'data'; slotId: string; data: string; probe?: Probe }
+  /** The PTY of a slot changed size (any client's attach/resize). Sent only to the connections observing that slot (attach `observe`). */
+  | { t: 'resized'; slotId: string; cols: number; rows: number }
   /** Any change of a slot (status, binding, title, pid). Sent to every client. */
   | { t: 'state'; slot: SlotState }
   | { t: 'removed'; slotId: string }

@@ -6,7 +6,7 @@
 // Every message type a client may send tetherd is classified here, and the type is a mapped type over the pipe's union,
 // so a new message type of src/daemon/protocol.ts does not compile until it is classified. `op`: some line of the table
 // may emit it; `ext-read`: only `ext-request`, and only as one of the pairs (extension, request) of the remote's reach
-// (EXT_READS, EXT_WRITES); `portal`: only the portal's own client sends it, to keep its views, never on a device's behalf;
+// (EXT_READS, EXT_WRITES); `observe`: `attach` only as an observer and its `detach` (REMOTE_OBSERVE_ARGS); `portal`: only the portal's own client sends it, to keep its views, never on a device's behalf;
 // `never`: no remote path reaches it, and tetherd refuses it to a `remote` client.
 import type { OP_TABLE } from '../remote/scopes.ts'
 import type { ClientMessage } from '../daemon/protocol.ts'
@@ -14,7 +14,7 @@ import type { OpName } from '../remote/index.ts'
 import { remoteRecipeOk } from './recipe.ts'
 
 export type PipeType = ClientMessage['t']
-export type PipeReach = 'op' | 'ext-read' | 'portal' | 'never'
+export type PipeReach = 'op' | 'ext-read' | 'observe' | 'portal' | 'never'
 
 /** Every message type of the pipe, classified. Total: a type of the pipe without a key here does not compile. */
 export const PIPE_REACH = {
@@ -23,7 +23,10 @@ export const PIPE_REACH = {
   'perf': 'never', 'debug-block': 'never',
   // The management acts (RR5 5.2, class `op`): sent only as REMOTE_ACT_ARGS (below) lets each one be built.
   'start': 'op', 'stop': 'op', 'forget': 'op', 'rename-slot': 'op', 'restart': 'op',
-  'create': 'never', 'attach': 'never', 'detach': 'never', 'read-screen': 'never', 'resize': 'never',
+  'create': 'never', 'read-screen': 'never', 'resize': 'never',
+  // Peeking at a terminal (RR6 6.1, class `observe`): attach only with `observe` (REMOTE_OBSERVE_ARGS below), so a device
+  // reads the pane and never sets its size; `input` and `resize` stay `never` until typing from afar (6.2/6.3).
+  'attach': 'observe', 'detach': 'observe',
   'set-want': 'never', 'shutdown': 'never',
   'profiles-list': 'never', 'profile-save': 'never', 'profile-delete': 'never', 'set-profile': 'never',
   'seen': 'never', 'unseen': 'never', 'desk-map': 'never',
@@ -207,7 +210,11 @@ void actsAreOps
 export function remoteMayAct(msg: Readonly<Record<string, unknown>>): boolean {
   const t = msg.t
   if (typeof t !== 'string' || !Object.hasOwn(REMOTE_ACT_ARGS, t)) return false
-  const rule = REMOTE_ACT_ARGS[t as OpPipeType] as Readonly<Record<string, ArgRule>>
+  return fieldsWithin(msg, REMOTE_ACT_ARGS[t as OpPipeType] as Readonly<Record<string, ArgRule>>)
+}
+
+/** Every field of `msg` but `t` and `id` is one the rule lists, with a value the rule allows. */
+function fieldsWithin(msg: Readonly<Record<string, unknown>>, rule: Readonly<Record<string, ArgRule>>): boolean {
   for (const [k, v] of Object.entries(msg)) {
     if (k === 't' || k === 'id') continue
     if (!Object.hasOwn(rule, k)) return false
@@ -215,6 +222,27 @@ export function remoteMayAct(msg: Readonly<Record<string, unknown>>): boolean {
     if (r === 'recipe' ? !remoteRecipeOk(v) : r === 'string' ? typeof v !== 'string' : !r.includes(v as string | boolean)) return false
   }
   return true
+}
+
+// ---- the class `observe`: peeking at a terminal (RR6 6.1) ----------------------------------------------------------
+
+/** The pipe types of the class `observe`. */
+export type ObservePipeType = { [T in PipeType]: (typeof PIPE_REACH)[T] extends 'observe' ? T : never }[PipeType]
+/**
+ * What a `remote` client may put in an `observe` message. `attach` carries `observe: true` and nothing else but the slot: no
+ * `cols`/`rows` (a device never sets the PTY's size), and without `observe` it is refused. Total by type over the class.
+ */
+export const REMOTE_OBSERVE_ARGS = {
+  'attach': { slotId: 'string', observe: [true] },
+  'detach': { slotId: 'string' },
+} as const satisfies { readonly [T in ObservePipeType]: Readonly<Record<string, ArgRule>> }
+
+/** Whether a `remote` client may send this `observe` message as it is: its fields by the rule, and an `attach` always as an observer. */
+export function remoteMayObserve(msg: Readonly<Record<string, unknown>>): boolean {
+  const t = msg.t
+  if (typeof t !== 'string' || !Object.hasOwn(REMOTE_OBSERVE_ARGS, t)) return false
+  if (t === 'attach' && msg.observe !== true) return false
+  return fieldsWithin(msg, REMOTE_OBSERVE_ARGS[t as ObservePipeType] as Readonly<Record<string, ArgRule>>)
 }
 
 /** Whether a `remote` client may send `ext-request` for this extension and request name. */

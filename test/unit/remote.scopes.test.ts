@@ -18,7 +18,7 @@ import {
   type GateContext, type PipeReach, type PipeType,
 } from '../../src/remoted/gate.ts'
 import { DEFAULT_SCOPES } from '../../src/remoted/house.ts'
-import { REMOTE_ACT_ARGS, remoteMayAct } from '../../src/remoted/reach.ts'
+import { REMOTE_ACT_ARGS, REMOTE_OBSERVE_ARGS, remoteMayAct, remoteMayObserve } from '../../src/remoted/reach.ts'
 import { isManageOp } from '../../src/remote/manage.ts'
 import { APP_ACT_FIELDS } from '../../src/remote/app-acts.ts'
 
@@ -352,5 +352,24 @@ describe("the class 'op' (RR5 5.2): the management acts, each type with its clos
       { t: 'ronda-off', slotId: 's1', force: false }, { t: 'rename-slot', slotId: 's1', name: 7 }, { t: 'create', kind: 'claude', cwd: '.' },
       { t: 'ext-request', ext: 'channels', name: 'say' }, { t: 'proc-use', name: 'web', purpose: 'x', constructor: 'x' }, { t: 7 },
     ]) assert.equal(remoteMayAct(m as Record<string, unknown>), false, JSON.stringify(m))
+  })
+})
+
+describe("the class 'observe' (RR6 6.1): peeking at a terminal without setting its size", () => {
+  test('the rules are exactly the types of the class: attach and detach; typing and resizing stay without a path', () => {
+    const observe = Object.entries(PIPE_REACH as Record<string, PipeReach>).filter(([, r]) => r === 'observe').map(([t]) => t).sort()
+    assert.deepEqual(observe, ['attach', 'detach'])
+    assert.deepEqual(Object.keys(REMOTE_OBSERVE_ARGS).sort(), observe)
+    for (const kept of ['input', 'typed', 'resize', 'read-screen']) assert.equal(PIPE_REACH[kept as PipeType], 'never', `${kept}: still no remote path`)
+  })
+
+  test('an attach passes only as an observer and with nothing but the slot; a detach with the slot', () => {
+    assert.equal(remoteMayObserve({ t: 'attach', id: 1, slotId: 's1', observe: true }), true)
+    assert.equal(remoteMayObserve({ t: 'detach', id: 2, slotId: 's1' }), true)
+    for (const m of [
+      { t: 'attach', slotId: 's1' }, { t: 'attach', slotId: 's1', observe: false }, { t: 'attach', slotId: 's1', observe: 1 },
+      { t: 'attach', slotId: 's1', observe: true, cols: 80, rows: 24 }, { t: 'attach', slotId: 's1', cols: 80, rows: 24 },
+      { t: 'attach', slotId: 7, observe: true }, { t: 'detach', slotId: 's1', observe: true }, { t: 'resize', slotId: 's1', cols: 80, rows: 24 }, { t: 7 },
+    ]) assert.equal(remoteMayObserve(m as Record<string, unknown>), false, JSON.stringify(m))
   })
 })

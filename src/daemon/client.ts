@@ -72,6 +72,8 @@ const FOREIGN_RETRY_MS = 300
 type Events = {
   state: [slot: SlotState]
   data: [slotId: string, data: string, probe?: Probe]
+  /** Only to a connection that attached with `observe`: the slot's PTY changed size. */
+  resized: [slotId: string, cols: number, rows: number]
   removed: [slotId: string]
   profiles: [profiles: Profile[]]
   pause: [batch: PauseBatch]
@@ -223,6 +225,9 @@ export class DaemonClient extends EventEmitter<Events> {
         return
       case 'data':
         this.emit('data', msg.slotId, msg.data, msg.probe)
+        return
+      case 'resized':
+        this.emit('resized', msg.slotId, msg.cols, msg.rows)
         return
       case 'removed':
         this.emit('removed', msg.slotId)
