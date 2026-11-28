@@ -206,8 +206,11 @@ export const REMOTE_ACT_ARGS = {
   'proc-forget': { name: 'string', force: 'string' },
 } as const satisfies { readonly [T in OpPipeType]: Readonly<Record<string, ArgRule>> }
 
-/** Every type the management lines emit is of the class `op` (a line emitting a `never` type does not compile). */
-type EmittedActs = Exclude<EmittedByOps, 'ext-request'>
+/**
+ * Every type the management lines emit is of the class `op` (a line emitting a `never` type does not compile). The class
+ * `observe` is the peek lines' (below), checked apart.
+ */
+type EmittedActs = Exclude<EmittedByOps, 'ext-request' | ObservePipeType>
 const actsAreOps: [EmittedActs] extends [OpPipeType] ? ([OpPipeType] extends [EmittedActs] ? true : false) : false = true
 void actsAreOps
 
@@ -249,6 +252,23 @@ export const REMOTE_OBSERVE_ARGS = {
   'detach': { slotId: 'string' },
   'input': { slotId: 'string', data: 'keys' },
 } as const satisfies { readonly [T in ObservePipeType]: Readonly<Record<string, ArgRule>> }
+
+/** The lines of the table of the terminal's scopes, and what they and the other lines emit. */
+type PeekLine = { [K in OpName]: (typeof OP_TABLE)[K]['scope'] extends `peek:terminal:${string}` ? K : never }[OpName]
+type EmittedByPeek = (typeof OP_TABLE)[PeekLine]['pipe'][number]
+type EmittedByOthers = (typeof OP_TABLE)[Exclude<OpName, PeekLine>]['pipe'][number]
+/**
+ * The class `observe` is exactly what the terminal's lines emit, and no line of another scope emits a type of it: a line
+ * of management that attached or typed, or a peek line that reached an act, does not compile.
+ */
+const observeIsPeek: [EmittedByPeek] extends [ObservePipeType]
+  ? ([ObservePipeType] extends [EmittedByPeek] ? ([Extract<EmittedByOthers, ObservePipeType>] extends [never] ? true : false) : false)
+  : false = true
+void observeIsPeek
+/** Typing reaches the pipe only from a line of the write scope, under the elevation window, with an actId (fio-spec 7.3). */
+type InputLine = { [K in OpName]: 'input' extends (typeof OP_TABLE)[K]['pipe'][number] ? K : never }[OpName]
+const typingNeedsTheWindow: (typeof OP_TABLE)[InputLine] extends { readonly scope: 'peek:terminal:write'; readonly presence: 'window'; readonly mutates: true } ? true : false = true
+void typingNeedsTheWindow
 
 /**
  * Whether a `remote` client may send this `observe` message as it is: its fields by the rule, an `attach` always as an

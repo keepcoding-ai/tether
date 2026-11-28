@@ -118,6 +118,10 @@ export const OP_CODES = {
   'create.browser': 0x0464,
   // RR5 M-3: an agent with a profile "sem restrições", with a proof of the act (tetherd refuses one by `create.agent`).
   'create.agent-unrestricted': 0x0465,
+  // Peeking at a terminal (RR6 6.2, fio-spec 19): a stream of a pane's output, and the person's keys into it.
+  'peek.terminal.open': 0x0500,
+  'peek.terminal.close': 0x0501,
+  'peek.terminal.input': 0x0502,
   'device.list': 0x0600,
   'device.revoke': 0x0601,
 } as const
@@ -290,6 +294,18 @@ export const OP_TABLE = {
   // a proof of this very act, as `procs.new`. The same body and pair as `create.agent`; the act says `unrestricted`, and
   // tetherd refuses an unsafe profile on any act without it (`unsafe-profile`).
   'create.agent-unrestricted': { scope: 'manage:agents', presence: 'per-act', mutates: true, gesture: true, body: ['engine', 'profile', 'deskId', 'folder', 'name'], pipe: ['ext-request'] },
+  // Peeking at a terminal from afar (RR6 6.2, fio-spec 19; src/remote/peek.ts, src/remoted/terminal.ts). The portal observes
+  // the pane on the pipe (`attach` with `observe`, which never sets the PTY's size) and writes its output to the device as
+  // BIN frames on the stream the open gives, under a window the device's acknowledgements move. Opening is a gesture and
+  // changes what the house holds for the device (a stream, an observer at tetherd), so it carries an actId: that actId IS the
+  // terminal session's id, and opening it again (a reconnection) replaces the stream and keeps the count of the keys taken.
+  // E-8: no `peek:*` line passes for a device without a presence credential (the gate refuses by the scope's family).
+  'peek.terminal.open': { scope: 'peek:terminal:read', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId'], pipe: ['attach'] },
+  'peek.terminal.close': { scope: 'peek:terminal:read', presence: 'unlocked', mutates: true, gesture: true, body: ['stream'], pipe: ['detach'] },
+  // The person's keys into the pane she is peeking at: a scope of its own and the elevation window (7.3, "digitar em
+  // terminal"), checked on EVERY message (rule 6). Numbered in the terminal session (`seq`): a repeat types nothing, a gap is
+  // refused, so a reconnection neither repeats nor reorders keys. Its own rate (limits.ts), never the gestures' 30 a minute.
+  'peek.terminal.input': { scope: 'peek:terminal:write', presence: 'window', mutates: true, gesture: true, body: ['stream', 'seq', 'data'], pipe: ['input'] },
   'device.list': { scope: 'manage:destructive', presence: 'unlocked', mutates: false, gesture: false, pipe: [] },
   'device.revoke': { scope: 'manage:destructive', presence: 'per-act', mutates: true, gesture: true, body: ['deviceId'], pipe: [] },
 } as const satisfies { readonly [K in OpName]: OpRule }
@@ -324,6 +340,12 @@ export const EVT = {
   // Thin notices (step 3.4a): which channels changed, and that the Regency's tree changed. No content: the device reads again.
   channelsChanged: { code: 0x0200, name: 'channels.changed', scope: 'channels', presence: 'unlocked' },
   regencyChanged: { code: 0x0300, name: 'regency.changed', scope: 'regency:read', presence: 'unlocked' },
+  // Peeking at a terminal (RR6 6.2, fio-spec 19), in the order of the stream's BIN frames. `screen`: the pane's size, and with
+  // `reset` that a new screen follows (the first one, and each one remade after the house dropped what the device did not
+  // draw); its line also gates every BIN frame of a stream (rule 6). `closed`: the house ended the stream, and why; it
+  // carries nothing of the pane, and goes to a session that just locked too (that is one of its reasons).
+  peekScreen: { code: 0x0500, name: 'peek.terminal.screen', scope: 'peek:terminal:read', presence: 'unlocked' },
+  peekClosed: { code: 0x0501, name: 'peek.terminal.closed', scope: 'peek:terminal:read', presence: 'none' },
 } as const satisfies Record<string, EvtLine>
 export type EvtName = (typeof EVT)[keyof typeof EVT]['name']
 

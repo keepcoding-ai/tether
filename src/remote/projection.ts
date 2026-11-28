@@ -17,6 +17,7 @@ import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
 import { noticeTag, PUSH_BODIES, PUSH_TITLE, type PushKind, type PushNotice } from './webpush.ts'
+import { PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWhy } from './peek.ts'
 
 // ---- shapes a device receives ------------------------------------------------------------------------------------
 
@@ -112,6 +113,8 @@ export const TALK_ERROR_CODES = [
  * names nothing (`unknown-slot`, `unknown-proc`, status 0x06), and what tetherd refused to do and why, by its code alone
  * (src/remote/manage.ts ACT_REFUSALS gives each its status). Never tetherd's message: it carries agents' text and paths.
  */
+/** The refusals of peeking at a terminal that no other family already names (`unknown-slot`, `too-many`, `slow-down`, `timeout` are shared). */
+export const PEEK_ERROR_CODES = ['not-running', 'unknown-stream', 'out-of-order'] as const
 const MANAGE_ERROR_CODES_LIST = [
   'unknown-slot', 'unknown-proc', 'proc-in-use', 'proc-running', 'proc-not-stopped', 'port-busy', 'proc-host', 'unconfirmed',
   'ronda-unavailable', 'session-missing', 'cwd-missing', 'already-open', 'spawn-failed', 'agent-unavailable',
@@ -129,6 +132,9 @@ export const ERROR_CODES = [
   ...CREATE_ERROR_CODES,
   // "Novo processo" from afar (RR5 5.5, src/remote/procs-new.ts).
   ...PROC_NEW_ERROR_CODES,
+  // Peeking at a terminal (RR6 6.2, fio-spec 19): the pane has no process to watch, the stream is not one of this session,
+  // the keys came with a number that is not the next one.
+  ...PEEK_ERROR_CODES,
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
 
@@ -1102,6 +1108,36 @@ export function inUseBody(uses: readonly unknown[]): Bytes {
   return encode(body)
 }
 
+// ---- peeking at a terminal (RR6 6.2, fio-spec 19) ------------------------------------------------------------------
+// Only numbers and a closed word leave here: the pane's bytes go as BIN frames on the stream, sealed for the device, and
+// never through a projector, a log or the audit.
+
+/** A terminal's size as a device may draw it (a PTY is never larger than this in either direction). */
+const PEEK_SIZE_MAX = 2000
+const sizeOf = (v: unknown, fallback: number): number => int(v, 1, PEEK_SIZE_MAX) ?? fallback
+const streamOf = (v: unknown): number => int(v, 1, 0xffff_ffff) ?? 0
+
+/** The answer of `peek.terminal.open`: the stream, the pane's size now, and the number of the last keys this terminal session had taken (0: none). */
+export interface PeekOpened { stream: number; cols: number; rows: number; seq: number }
+export interface PeekInputTaken { seq: number }
+/** `peek.terminal.screen`: the size; `reset` when a new screen follows on the stream. */
+export interface PeekScreen { stream: number; cols: number; rows: number; reset?: true }
+export interface PeekClosed { stream: number; why: PeekClosedWhy }
+
+function peekOpened(s: { stream: number; cols: number; rows: number; seq: number }): PeekOpened {
+  return { stream: streamOf(s.stream), cols: sizeOf(s.cols, 80), rows: sizeOf(s.rows, 24), seq: int(s.seq, 0, PEEK_SEQ_MAX) ?? 0 }
+}
+const peekInputTaken = (s: { seq: number }): PeekInputTaken => ({ seq: int(s.seq, 0, PEEK_SEQ_MAX) ?? 0 })
+function peekScreen(s: { stream: number; cols: number; rows: number; reset?: boolean }): PeekScreen {
+  return opt<PeekScreen>({ stream: streamOf(s.stream), cols: sizeOf(s.cols, 80), rows: sizeOf(s.rows, 24) }, { reset: s.reset === true ? true : undefined })
+}
+const peekClosed = (s: { stream: number; why: PeekClosedWhy }): PeekClosed => ({ stream: streamOf(s.stream), why: oneOf(s.why, PEEK_CLOSED_WHY) ?? 'gone' })
+
+/** The body of keys refused for their number: the one the house expects next, so the device sends from there. */
+export function outOfOrderBody(expect: number): Bytes {
+  return encode({ error: 'out-of-order', expect: int(expect, 1, PEEK_SEQ_MAX) ?? 1 })
+}
+
 const empty = (_: Record<string, never>): Record<string, never> => ({})
 /** The projector of an op that has no handler yet: its source is `never`, so no result of it can be built. */
 const unbuilt = (src: never): never => src
@@ -1184,6 +1220,9 @@ export const RESULTS = {
   'create.terminal': slotCreated,
   'create.note': appActed,
   'create.browser': appActed,
+  'peek.terminal.open': peekOpened,
+  'peek.terminal.close': empty,
+  'peek.terminal.input': peekInputTaken,
   'device.list': unbuilt,
   'device.revoke': empty,
 } as const satisfies { readonly [K in OpName]: (src: never) => unknown }
@@ -1193,6 +1232,8 @@ export const EVENTS = {
   'attention.changed': attentionList,
   'channels.changed': channelsChanged,
   'regency.changed': regencyChanged,
+  'peek.terminal.screen': peekScreen,
+  'peek.terminal.closed': peekClosed,
 } as const satisfies { readonly [K in EvtName]: (src: never) => unknown }
 
 export type ResultSource<K extends OpName> = Parameters<(typeof RESULTS)[K]>[0]
