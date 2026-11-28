@@ -21,7 +21,7 @@ function addressees(deps: VerbDeps, ch: Channel, refs: readonly string[]): strin
 
 export const sayVerb: VerbDef = {
   name: 'say',
-  description: 'Speak in a channel you are in. Every member hears it; `to` (a list of member names or ids, or `usuário` for the person) only marks whom it addresses; `reply` is the seq of the line it answers; `files` attaches files by path (at most 10, 20 MB each; no folders, no secrets such as .env or keys): they are copied into the channel and every member gets their paths in the `anexos:` line. Returns at once with what became of the line for each member (`inside`, `typed`, `queued`, `away`). A muted member does not speak (`muted`).',
+  description: 'Speak in a channel you are in. Every member hears it; `to` (a list of member names or ids, or `usuário` for the person) only marks whom it addresses; `reply` is the seq of the line it answers; `files` attaches files by path (at most 10, 20 MB each; no folders, no secrets such as .env or keys): they are copied into the channel and every member gets their paths in the `anexos:` line; `[imagem N]` (an image) or `[anexo N]` (any other file) in `text` cites the N-th of `files`. Returns at once with what became of the line for each member (`inside`, `typed`, `queued`, `away`). A muted member does not speak (`muted`).',
   help: 'Fala num canal em que você está (--to A --to usuário, --reply N, --files caminho).',
   input: {
     type: 'object',

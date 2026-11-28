@@ -178,13 +178,24 @@ export function sizeLabel(bytes: number): string {
   return mb < 10 ? `${mb.toFixed(1).replace('.', ',')} MB` : `${Math.round(mb)} MB`
 }
 
+/** The word a reference to a file uses: `imagem` for an image, `anexo` for any other file. */
+export function refWord(name: string): 'imagem' | 'anexo' {
+  return kindOf(name) === 'image' ? 'imagem' : 'anexo'
+}
+
+/** How a speech's text points at its n-th file (1-based, the file's place in the speech): `[imagem 1]`, `[anexo 2]`. */
+export function fileRef(n: number, name: string): string {
+  return `[${refWord(name)} ${n}]`
+}
+
 /**
  * The text of a speech with its files, as the agents get it and as `channels read` shows it: the text, then the line `anexos:`
- * and one absolute path per line. A speech with no text is the block alone; with no files, the text alone.
+ * and one absolute path per line, each after its reference (`[imagem 1] C:\…`), the same one the text may cite. A speech with no
+ * text is the block alone; with no files, the text alone. The word comes from the name (its path's last segment when absent).
  */
-export function withFiles(body: string, files: readonly Pick<LineFile, 'path'>[] | undefined): string {
+export function withFiles(body: string, files: readonly (Pick<LineFile, 'path'> & { name?: string })[] | undefined): string {
   if (!files?.length) return body
-  const block = [ANEXOS_LINE, ...files.map((f) => f.path)].join('\n')
+  const block = [ANEXOS_LINE, ...files.map((f, i) => `${fileRef(i + 1, f.name ?? baseName(f.path))} ${f.path}`)].join('\n')
   const text = body.replace(/\s+$/, '')
   return text === '' ? block : `${text}\n${block}`
 }
