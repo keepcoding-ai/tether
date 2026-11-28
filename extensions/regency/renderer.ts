@@ -4,7 +4,7 @@
 import type { ContextMenuItem, ContextMenuRow, Disposable, TetherUi, TreePane, WakeAnswer } from '../../app/renderer/ext-api.ts'
 import type { IdentityInput } from '../../app/renderer/agent-identity.ts'
 import { GO_DESK_LABEL, WAKE_DESK_LABEL } from '../../app/renderer/manager-menu-rules.ts'
-import { afarBadge, afarTypingLeft } from '../../app/renderer/afar-rules.ts'
+import { afarBadge, afarShotLeft, afarTypingLeft, type AfarFact } from '../../app/renderer/afar-rules.ts'
 import type { ITabRenderer } from 'dockview-core'
 import type { HueName } from '../../app/shared/palette.ts'
 import { WEB_PANE_PREFIX } from '../browser/manifest.ts'
@@ -607,17 +607,25 @@ export function activate(ui: TetherUi): Disposable[] {
 
   /** One timer per pane typed into from afar: it repaints when "typing" ends (afar-rules.ts); gone when it fires or at dispose. */
   const afarTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  /** A slot's `afar`; a browser tab has no slot, so its mark is the app's own last photo of it. */
+  const afarOf = (paneId: string): AfarFact | undefined => {
+    const slot = ui.panes.slotFacts(paneId)?.afar
+    if (slot) return slot
+    if (!paneId.startsWith(WEB_PANE_PREFIX)) return undefined
+    const shotAt = browserEmbeds.shotAt(paneId.slice(WEB_PANE_PREFIX.length))
+    return shotAt === undefined ? undefined : { shotAt }
+  }
   const afarKey = (): string => {
     const now = Date.now()
     const out: string[] = []
     const live = new Set<string>()
     for (const d of ui.desks.tree().desks) {
       for (const p of d.panes) {
-        const afar = ui.panes.slotFacts(p.id)?.afar
+        const afar = afarOf(p.id)
         const badge = afarBadge(afar, now)
         if (!badge) continue
         out.push(`${p.id}:${badge.kind}`)
-        const left = afarTypingLeft(afar, now)
+        const left = afarShotLeft(afar, now) ?? afarTypingLeft(afar, now)
         if (left === undefined) continue
         live.add(p.id)
         if (!afarTimers.has(p.id)) afarTimers.set(p.id, setTimeout(() => { afarTimers.delete(p.id); schedule() }, left + 50))
@@ -650,7 +658,7 @@ export function activate(ui: TetherUi): Disposable[] {
       return { kind: a.kind, name: a.name, seed: paneId, emblem: ui.panes.personEmblem(paneId) }
     },
     lines: id => lines.get(id),
-    afar: id => ui.panes.slotFacts(id)?.afar,
+    afar: afarOf,
     afarKey,
     channel: id => channelEmbeds.list().find(c => c.id === id),
     openChannels: () => channelEmbeds.list().filter(c => !c.closed),
@@ -754,6 +762,8 @@ export function activate(ui: TetherUi): Disposable[] {
     }),
     // A photo of a browser tab asked from afar (RR6, fio-spec 21): the browser's own capture of a live tab, nothing woken.
     remoteShots(ui, { shot: paneId => browserEmbeds.shot(paneId.slice(WEB_PANE_PREFIX.length)) }),
+    // Each photo taken lights "seen from afar" on the tab's line; the feed's clock ends it (afarKey's timer repaints).
+    browserEmbeds.onShot(() => schedule()),
     // The person's key or the palette: only the Regency in sight changes (hidden, it would change out of her view).
     ui.commands.registerCommand(CMD.immersion, () => { if (visible()) livePane()?.toggleMode() }),
     // "Regência: Novo…" from the palette: the person asked for the Regency's card, so it comes to view first.

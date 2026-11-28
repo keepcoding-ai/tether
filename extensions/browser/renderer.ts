@@ -34,6 +34,8 @@ import { type ActionBar, createActionBar } from '../../app/renderer/action-bar.t
 import type { Target } from '../../app/renderer/create.ts'
 import type { AttentionHandle, ContextMenuEntry, PadHost, PadView, SurfaceBinding, TetherUi } from '../../app/renderer/ext-api.ts'
 import { icon, type IconName } from '../../app/renderer/icons.ts'
+import { afarShotLeft } from '../../app/renderer/afar-rules.ts'
+import { createAfarMark } from '../../app/renderer/afar-mark.ts'
 import { bareMark, engineSeal, identityMark } from '../../app/renderer/agent-identity.ts'
 import { identityOf, type Identity } from '../../app/renderer/agent-identity-rules.ts'
 import { createTabHeader } from '../../app/renderer/tab-header.ts'
@@ -1292,9 +1294,12 @@ export function activate(ui: TetherUi): IDisposable[] {
     private readonly globe = icon('globe-simple', 'br-web-tab-globe')
     private readonly chip = el('span', 'br-web-tab-owner')
     private readonly dot = el('span', 'br-web-tab-dot')
+    /** The phone while a device afar has a photo of this tab from the last seconds (afar-rules.ts). */
+    private readonly afarMark = createAfarMark()
+    private afarTimer: ReturnType<typeof setTimeout> | undefined
     private readonly header = createTabHeader({
       className: 'br-web-tab', kindChildren: [this.iconEl, this.globe], textClass: 'br-web-tab-title',
-      emblems: [this.chip], dot: this.dot,
+      emblems: [this.chip, this.afarMark.element], dot: this.dot,
       close: { label: 'Fechar guia', onClose: () => {
         const tabId = panels.get(this.paneId)?.saved?.tabId
         if (tabId) void runTabAction('close', tabId)
@@ -1334,10 +1339,23 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.dot.hidden = a === 'idle'
       this.element.dataset.activity = a
       this.dot.title = a === 'loading' ? LOADING : a === 'agent' ? 'O agente está agindo' : ''
+      this.paintAfar()
       const title = panel?.padTab()?.title || this.titleEl.textContent || 'Guia'
       this.element.title = [title, panel?.padTab()?.url ?? '', isPersonOwned(owner) ? PERSON_TITLE : owner ? `Agente: ${agentName(owner)}` : ''].filter(Boolean).join('\n')
     }
-    dispose(): void { this.sub?.dispose(); tabs.delete(this) }
+    /** The mark of a photo taken from afar; one timer repaints the tab when it ends. */
+    private paintAfar(): void {
+      clearTimeout(this.afarTimer)
+      this.afarTimer = undefined
+      const tabId = panels.get(this.paneId)?.saved?.tabId ?? this.paneId.slice(WEB_PANE_PREFIX.length)
+      const shotAt = browserEmbeds.shotAt(tabId)
+      const afar = shotAt === undefined ? undefined : { shotAt }
+      const now = Date.now()
+      this.afarMark.paint(afar, now)
+      const left = afarShotLeft(afar, now)
+      if (left !== undefined) this.afarTimer = setTimeout(() => { this.afarTimer = undefined; this.paint() }, left + 50)
+    }
+    dispose(): void { clearTimeout(this.afarTimer); this.sub?.dispose(); tabs.delete(this) }
   }
   const paintTabs = (): void => { for (const t of tabs) t.paint() }
 
@@ -1752,6 +1770,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       shot: tabId => ipc.invoke('shot', tabId),
     }),
     { dispose: () => document.removeEventListener('keydown', onKey) },
+    // A photo taken from afar lights the tab's phone mark (the Regency's line reads the same feed).
+    browserEmbeds.onShot(() => paintTabs()),
     ui.systemDesks.onDidChangeActive(e => { if (e.id === DESK_ID && e.active) goToOldestAsk(); refreshPad() }),
     ui.agents.tabMenu(slotId => {
       if (!padTabs().some(t => t.ownerSlotId === slotId)) return []

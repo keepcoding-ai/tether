@@ -6,7 +6,7 @@ import { identityMark, identityOf, identityView, type IdentityInput } from '../.
 import type { MemberRow } from '../../channels/renderer/view-model.ts'
 import { formatAgo } from '../../../app/renderer/sessions-rules.ts'
 import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
-import { afarBadge } from '../../../app/renderer/afar-rules.ts'
+import { afarBadge, type AfarFact } from '../../../app/renderer/afar-rules.ts'
 import { PANE_MARK_TEXT, PANE_STATE_TEXT, stateShown } from '../../../app/shared/pane-state.ts'
 import { CLOSED_ID, type AgentGroupRow, type AgentPaneRow, type ClosedRow, type ConvRow, type RegencyModel, type Target, type TreeDeskRow, type TreePaneRow, type WaitingItem } from '../model.ts'
 import { CLOSED_HEAD_KEY, closedRowKey, deskRowKey, groupRowKey, paneRowKey } from './tree-keys.ts'
@@ -17,7 +17,7 @@ export interface ColumnsContext {
   /** What a pane's seal says (the terminal's line and the extensions' messages). */
   lines(paneId: string): readonly string[] | undefined
   /** The pane's `afar` state (seen or typed into from afar), if any. */
-  afar?(paneId: string): { typedAt?: number } | undefined
+  afar?(paneId: string): AfarFact | undefined
   /** The channel in the centre. */
   selected?: string | undefined
   /** "Encerrados" open. */

@@ -48,3 +48,30 @@ test('the feed: off answers no-browser; on forwards; a stale handle leaves the n
   assert.equal(feed.active, false)
   assert.deepEqual(calls, ['a:me:desk-2:x.com', `a:${AGENT}:desk-3`, 'b:me:desk-1:'])
 })
+
+test('the feed remembers the instant of each photo taken (fake clock); a refused one leaves nothing', async () => {
+  let t = 1_000
+  const feed = createBrowserEmbeds(() => t)
+  const heard: string[] = []
+  const sub = feed.onShot((tab, at) => heard.push(`${tab}@${at}`))
+  const answers: Array<{ ok: true; jpeg: string } | { ok: false; why: 'not-shown' }> = [{ ok: false, why: 'not-shown' }, { ok: true, jpeg: 'AA' }, { ok: true, jpeg: 'AA' }]
+  feed.publish({
+    newTab: async () => ({ ok: false, why: 'full' }),
+    newTabFor: async () => ({ ok: false, why: 'full' }),
+    shot: async () => answers.shift()!,
+  })
+  await feed.shot('t1')
+  assert.equal(feed.shotAt('t1'), undefined, 'refused (not-shown): no mark')
+  assert.deepEqual(heard, [])
+  t = 4_000
+  await feed.shot('t1')
+  assert.equal(feed.shotAt('t1'), 4_000)
+  t = 7_000
+  await feed.shot('t1')
+  assert.equal(feed.shotAt('t1'), 7_000, 'the mark follows the last photo')
+  assert.equal(feed.shotAt('t2'), undefined)
+  assert.deepEqual(heard, ['t1@4000', 't1@7000'])
+  sub.dispose()
+  await feed.shot('t1').catch(() => {})
+  assert.deepEqual(heard, ['t1@4000', 't1@7000'])
+})

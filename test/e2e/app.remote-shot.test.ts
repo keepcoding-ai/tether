@@ -6,6 +6,8 @@
 //   1. pair and register the credential;
 //   2. a tab of the person's on a desk (create.browser from afar), the page of the bench loaded in it;
 //   3. the device asks the photo: a JPEG, valid by its own header, within 1280 px and 400 KB, whole from its chunks; timed;
+//   3b. the mark on the machine: the photo lights "vista de longe" on the browser tab and on the Regency's line, and 10 s after
+//       the last photo both go; a refused photo lights nothing;
 //   4. the pace: a second photo within 2 s is slow-down; five photos, one every ~2 s, to measure the time end to end;
 //   5. a tab whose desk is asleep: not-shown (nothing woken); a terminal's pane is no browser tab (0x01);
 //   6. the audit: who, which tab, how many bytes; never a byte of the image in the audit, the notes, the log or the portal's files;
@@ -36,6 +38,7 @@ type Hooks = {
   switchDesk(id: string): void
   deskOf(slotId: string): string | undefined
   desks(): { id: string; name: string; asleep?: boolean; panes: string[] }[]
+  runCommand(id: string): void
 }
 declare const window: { __tether: Hooks }
 
@@ -183,6 +186,37 @@ test('remote shot: a photo of a browser tab from afar, only an image, with no sc
     writeFileSync(join(shots, 'rr6-foto-bancada.jpg'), one.bytes)
     console.log(`photo: ${one.width}×${one.height}, ${one.bytes.length} bytes, ${Math.round(one.ms)} ms end to end`)
 
+    // ---- 3b. the mark on the machine: a photo taken from afar lights "vista de longe" on the tab and on the Regency's line ----
+    console.log('step 3b')
+    const photoAt = Date.now()
+    const tabMark = (paneId: string) => page.evaluate((id) => {
+      const m = document.querySelector(`.tether-tab[data-slot="${id}"] .afar-mark`) as HTMLElement | null
+      return m && !m.hidden ? { label: m.getAttribute('aria-label') ?? '', kind: m.dataset.kind ?? '' } : null
+    }, paneId)
+    const chips = () => page.evaluate(() => [...document.querySelectorAll('.rg .rg-afar')].map((c) => ({ text: c.textContent ?? '', label: c.getAttribute('aria-label') ?? '' })))
+    const frames = () => page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
+    await until('the tab of the browser says "vista de longe"', async () => {
+      const m = await tabMark(pane)
+      return m?.kind === 'watched' && /de longe/.test(m.label)
+    }, 5_000)
+    await page.evaluate((d) => window.__tether.runCommand(`desk.system.${d}`), 'regency.main')
+    await page.waitForSelector('.rg .rg-pane')
+    await frames()
+    await until('the Regency line says "vista de longe"', async () => {
+      const c = await chips()
+      return c.length === 1 && c[0]!.text === 'vista de longe' && /foto/i.test(c[0]!.label) && /de longe/.test(c[0]!.label)
+    }, 5_000)
+    await page.screenshot({ path: join(shots, 'rr6-app-marca-foto-regencia.png') })
+    // 10 s after the last photo both are gone (no other photo is asked meanwhile).
+    const wait = photoAt + 10_000 + 1_500 - Date.now()
+    if (wait > 0) await page.waitForTimeout(wait)
+    await until('the Regency line has no mark', async () => (await chips()).length === 0, 5_000)
+    await page.evaluate((d) => window.__tether.switchDesk(d), first)
+    await page.waitForSelector(`.tether-tab[data-slot="${pane}"]`)
+    assert.equal(await tabMark(pane), null, 'the tab has no mark 10 s after the photo')
+    // The wait above passed the 2 s pace: a photo now, so that step 4 finds the pace as it measures it.
+    await photo(first, pane)
+
     // ---- 4. the pace; five photos to measure ----
     console.log('step 4')
     assert.deepEqual(await call(OP['peek.browser.shot'], { deskId: first, paneId: pane }), { status: RES_STATUS.limit, body: { error: 'slow-down' } })
@@ -206,6 +240,11 @@ test('remote shot: a photo of a browser tab from afar, only an image, with no sc
       return r.status === RES_STATUS.failed && (r.body as { error?: string }).error === 'not-shown'
     }, 30_000)
     assert.equal((await call(OP['peek.browser.shot'], { deskId: first, paneId: 's1234567' })).status, RES_STATUS.badRequest)
+    // A refused photo (not-shown) lights nothing on the machine.
+    assert.equal(await page.evaluate((id) => {
+      const m = document.querySelector(`.tether-tab[data-slot="${id}"] .afar-mark`) as HTMLElement | null
+      return m ? m.hidden : true
+    }, asleepPane), true, 'a refused photo leaves no mark')
 
     // ---- 6. the audit: who, which tab, how many bytes; never the image anywhere ----
     console.log('step 6')

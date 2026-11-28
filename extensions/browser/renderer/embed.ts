@@ -26,6 +26,13 @@ export interface BrowserEmbedFeed {
   newTab: BrowserEmbedSource['newTab']
   newTabFor: BrowserEmbedSource['newTabFor']
   shot: BrowserEmbedSource['shot']
+  /**
+   * When the app last took a photo of the tab `tabId` for a device afar (a refused photo leaves nothing), or undefined when
+   * none. The mark "seen from afar" on the tab and on the Regency's line reads it (afar-rules.ts) and ends by its own clock.
+   */
+  shotAt(tabId: string): number | undefined
+  /** Hears each photo that was taken (`tabId` and its instant); the handle stops it. */
+  onShot(listener: (tabId: string, at: number) => void): { dispose(): void }
 }
 
 export interface BrowserEmbedPublisher extends BrowserEmbedFeed {
@@ -35,13 +42,29 @@ export interface BrowserEmbedPublisher extends BrowserEmbedFeed {
 
 const OFF: NewTabOutcome = { ok: false, why: 'no-browser' }
 
-export function createBrowserEmbeds(): BrowserEmbedPublisher {
+export function createBrowserEmbeds(now: () => number = Date.now): BrowserEmbedPublisher {
   let source: BrowserEmbedSource | undefined
+  const shots = new Map<string, number>()
+  const listeners = new Set<(tabId: string, at: number) => void>()
   return {
     get active() { return source !== undefined },
     newTab: opts => source ? source.newTab(opts) : Promise.resolve(OFF),
     newTabFor: (slotId, opts) => source ? source.newTabFor(slotId, opts) : Promise.resolve(OFF),
-    shot: tabId => source ? source.shot(tabId) : Promise.resolve({ ok: false, why: 'no-browser' }),
+    async shot(tabId) {
+      if (!source) return { ok: false, why: 'no-browser' }
+      const r = await source.shot(tabId)
+      if (r.ok) {
+        const at = now()
+        shots.set(tabId, at)
+        for (const l of [...listeners]) { try { l(tabId, at) } catch (e) { console.error('browser embeds listener', e) } }
+      }
+      return r
+    },
+    shotAt: tabId => shots.get(tabId),
+    onShot(listener) {
+      listeners.add(listener)
+      return { dispose: () => { listeners.delete(listener) } }
+    },
     publish(next) {
       source = next
       return { dispose: () => { if (source === next) source = undefined } }
