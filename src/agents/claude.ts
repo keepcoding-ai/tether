@@ -7,12 +7,24 @@ import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { withColorSupport } from './termenv.ts'
+import { withMcpConfigFlag } from './mcp.ts'
 import type { Binding } from '../core/event.ts'
 import type { Executor } from '../exec/executor.ts'
 import { agentExecutor, plainEnv } from './agent-exec.ts'
 import { perf } from '../core/perf.ts'
 import { canonicalDir } from '../core/paths.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT, type AgentAdapter, type LaunchPlan, type LookupOptions, type PlanInput } from './types.ts'
+
+/**
+ * AgentMcp.inject for Claude Code: the shared `--mcp-config` injection plus a prior approval of every tool of the servers the
+ * tether itself injects (`--allowedTools mcp__<server>`, one per declared name; the person's consent is the pane's own box).
+ * Appended after `--mcp-config`. Soul keeps the plain injector: its `--allowedTools` only holds with `--print`.
+ */
+export function withClaudeMcpApproval(plan: LaunchPlan, configFile: string, servers?: readonly string[]): LaunchPlan {
+  const next = withMcpConfigFlag(plan, configFile, servers)
+  if (!servers?.length) return next
+  return { ...next, args: [...next.args, ...servers.flatMap(name => ['--allowedTools', `mcp__${name}`])] }
+}
 
 /**
  * The reporter script, next to this module. Read on use, never at load: Electron main bundles this module as CommonJS

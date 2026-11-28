@@ -1,8 +1,7 @@
 // The claude extension in tetherd (and in the CLI/main through src/agents/load.ts): registers the agent and its checks.
 // The adapter's code stays in src/agents/claude.ts (tests and the e2e read its transcript helpers from there).
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
-import { claudeAdapter } from '../../src/agents/claude.ts'
-import { withMcpConfigFlag } from '../../src/agents/mcp.ts'
+import { claudeAdapter, withClaudeMcpApproval } from '../../src/agents/claude.ts'
 import { claudeSkills } from '../../src/agents/skills.ts'
 import { UNSAFE_ARG } from '../../src/core/profile.ts'
 import type { AgentContribution, TetherDaemon } from '../../src/daemon/ext-api.ts'
@@ -32,7 +31,7 @@ export const claudeAgent: AgentContribution = {
   envArgsVar: 'TETHER_CLAUDE_ARGS',
   // `claude --mcp-config <file>`: added to the project's own .mcp.json servers (the default; --strict-mcp-config would drop them).
   // `type: "http"` servers with `${VAR}` in their headers: the browser and the bridge come from the daemon, no process per pane.
-  mcp: { inject: withMcpConfigFlag, http: true },
+  mcp: { inject: withClaudeMcpApproval, http: true },
   // The tether's skills as a plugin named `tether` (`--plugin-dir`, this session only): `/tether:<skill>`.
   skills: claudeSkills,
   // The ronda's channel (src/daemon/ronda-channel.ts): a server of the daemon's own, not on the approved channels list, so the
