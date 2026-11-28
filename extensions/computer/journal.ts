@@ -1,0 +1,257 @@
+// The record of what each agent did with the computer, for the person to look back at:
+//   - `<home>/computer/log/<slotId>.jsonl`: one line per tool call (tool, arguments with long text cut, a short result, ms, the
+//     control's state, the refusal if any, the thumbnails it took). Past LOG_MAX_BYTES the file becomes `<slotId>.1.jsonl`
+//     (replacing the older one) and a new one starts: at most two files per slot;
+//   - `<home>/computer/shots/<slotId>/<epoch ms>-<n>.jpg`: a small JPEG of each capture the agent asked for, with a cap of
+//     disk per slot and in total (the oldest go first).
+// All disk work is asynchronous and goes through one chain (in order, one at a time): a tool call never waits for it and
+// never fails because of it. The sizes are learned from the disk once (per slot for the log, once for the shots).
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { SLOT_ID_RE } from '../../src/core/store-model.ts'
+import type { DaemonIo } from '../../src/daemon/ext-api.ts'
+import type { RefusalReason, ComputerControlMode } from './control.ts'
+
+export const LOG_MAX_BYTES = 1_000_000
+export const SHOTS_SLOT_MAX_BYTES = 20_000_000
+export const SHOTS_TOTAL_MAX_BYTES = 200_000_000
+/** Longest side of a thumbnail the executor makes for the record. */
+export const THUMB_SIDE = 480
+/** Strings of the arguments longer than this are cut (the length is kept). */
+export const ARG_TEXT_MAX = 80
+/** The result's text in a line is cut at this many characters. */
+export const RESULT_MAX = 240
+export const LOG_PAGE_DEFAULT = 50
+export const LOG_PAGE_MAX = 200
+/** Slots whose log size is kept in memory (the least recently written goes first; it is read from disk again). */
+const SIZE_CAP = 256
+
+export const logDirOf = (home: string): string => join(home, 'computer', 'log')
+export const logFileOf = (home: string, slotId: string): string => join(logDirOf(home), `${slotId}.jsonl`)
+export const rotatedLogOf = (home: string, slotId: string): string => join(logDirOf(home), `${slotId}.1.jsonl`)
+export const shotsDirOf = (home: string): string => join(home, 'computer', 'shots')
+export const shotDirOf = (home: string, slotId: string): string => join(shotsDirOf(home), slotId)
+
+/** One line of a slot's log. */
+export interface JournalEntry {
+  /** Epoch ms when the call ended. */
+  at: number
+  tool: string
+  args: Record<string, unknown>
+  ok: boolean
+  /** A short text of the result or of the error. */
+  result: string
+  ms: number
+  control: ComputerControlMode
+  refused?: RefusalReason
+  /** File names of the thumbnails (in the slot's shots folder). */
+  shots?: string[]
+}
+
+export interface LogPage {
+  /** Most recent first. */
+  entries: JournalEntry[]
+  /** Lines in the slot's log (both files). */
+  total: number
+  /** The `offset` of the next page; absent on the last one. */
+  next?: number
+}
+
+export interface ComputerJournalOptions {
+  home: string
+  io: DaemonIo
+  log?(msg: string): void
+  logMaxBytes?: number
+  slotShotBytes?: number
+  totalShotBytes?: number
+  /** Writes a binary file (the thumbnails). Default node's async writeFile. */
+  writeBytes?(path: string, data: Uint8Array): Promise<void>
+}
+
+interface ShotFile { name: string; bytes: number }
+
+/** Arguments fit for the log: long strings cut (with their length), nested objects and lists kept short. */
+export function briefArgs(v: unknown, depth = 0): unknown {
+  if (typeof v === 'string') return v.length > ARG_TEXT_MAX ? `${v.slice(0, ARG_TEXT_MAX)}… (${v.length} chars)` : v
+  if (Array.isArray(v)) {
+    if (depth >= 2) return `[${v.length} items]`
+    const head = v.slice(0, 20).map(x => briefArgs(x, depth + 1))
+    return v.length > 20 ? [...head, `… (+${v.length - 20})`] : head
+  }
+  if (typeof v === 'object' && v !== null) {
+    if (depth >= 3) return '{…}'
+    const out: Record<string, unknown> = {}
+    for (const [k, x] of Object.entries(v)) out[k] = briefArgs(x, depth + 1)
+    return out
+  }
+  return v
+}
+
+export const briefText = (s: string): string => (s.length > RESULT_MAX ? `${s.slice(0, RESULT_MAX)}…` : s)
+
+const SHOT_NAME_RE = /^(\d+)-(\d+)\.jpg$/
+
+export class ComputerJournal {
+  private readonly o: ComputerJournalOptions
+  private readonly logMax: number
+  private readonly slotShotMax: number
+  private readonly totalShotMax: number
+  private readonly writeBytes: (path: string, data: Uint8Array) => Promise<void>
+  private chain: Promise<void> = Promise.resolve()
+  private readonly sizes = new Map<string, number>()
+  /** Per slot, its thumbnails oldest first; undefined until the shots folder was read once. */
+  private shots: Map<string, ShotFile[]> | undefined
+  private shotTotal = 0
+  private seq = 0
+  private readonly madeDirs = new Set<string>()
+
+  constructor(o: ComputerJournalOptions) {
+    this.o = o
+    this.logMax = o.logMaxBytes ?? LOG_MAX_BYTES
+    this.slotShotMax = o.slotShotBytes ?? SHOTS_SLOT_MAX_BYTES
+    this.totalShotMax = o.totalShotBytes ?? SHOTS_TOTAL_MAX_BYTES
+    this.writeBytes = o.writeBytes ?? ((p, d) => writeFile(p, d))
+  }
+
+  /**
+   * Records one call of `slotId`: its thumbnails (base64 JPEG) are saved and named in the entry. Returns the entry as written
+   * (the names known at once); the disk work runs later, in order. Never throws; a failure is logged.
+   */
+  record(slotId: string, entry: Omit<JournalEntry, 'shots'>, thumbs: readonly string[] = []): JournalEntry {
+    const names = thumbs.map(() => `${String(entry.at).padStart(13, '0')}-${String(++this.seq).padStart(9, '0')}.jpg`)
+    const full: JournalEntry = { ...entry, ...(names.length ? { shots: names } : {}) }
+    if (!SLOT_ID_RE.test(slotId)) return full
+    this.enqueue(async () => {
+      for (let i = 0; i < thumbs.length; i++) await this.saveShot(slotId, names[i]!, thumbs[i]!)
+      await this.append(slotId, `${JSON.stringify(full)}\n`)
+    })
+    return full
+  }
+
+  /** Resolves when everything recorded so far is on disk (tests, close). */
+  flush(): Promise<void> { return this.chain }
+
+  /** A page of a slot's log, most recent first: `offset` lines skipped from the newest. */
+  async read(slotId: string, opts: { offset?: number; limit?: number } = {}): Promise<LogPage> {
+    if (!SLOT_ID_RE.test(slotId)) return { entries: [], total: 0 }
+    await this.flush()
+    const offset = Math.max(0, Math.floor(opts.offset ?? 0))
+    const limit = Math.min(LOG_PAGE_MAX, Math.max(1, Math.floor(opts.limit ?? LOG_PAGE_DEFAULT)))
+    const lines: string[] = []
+    for (const f of [rotatedLogOf(this.o.home, slotId), logFileOf(this.o.home, slotId)]) {
+      const text = await this.o.io.tryReadText(f).catch(() => undefined)
+      if (text) for (const l of text.split('\n')) if (l.trim()) lines.push(l)
+    }
+    const total = lines.length
+    const end = total - offset
+    const start = Math.max(0, end - limit)
+    const entries: JournalEntry[] = []
+    for (let i = end - 1; i >= start; i--) {
+      try { entries.push(JSON.parse(lines[i]!) as JournalEntry) } catch { /* a torn line */ }
+    }
+    return { entries, total, ...(start > 0 ? { next: offset + (end - start) } : {}) }
+  }
+
+  /** The base64 of one thumbnail of a slot, or undefined. */
+  async shot(slotId: string, name: string): Promise<string | undefined> {
+    if (!SLOT_ID_RE.test(slotId) || !SHOT_NAME_RE.test(name)) return undefined
+    return readFile(join(shotDirOf(this.o.home, slotId), name)).then(b => b.toString('base64'), () => undefined)
+  }
+
+  /** The slot's run is over: its log size is forgotten (the files stay for the person). */
+  forget(slotId: string): void { this.sizes.delete(slotId) }
+
+  // ---- inside ----
+
+  private enqueue(work: () => Promise<void>): void {
+    this.chain = this.chain.then(work).catch(e => { this.o.log?.(`registro do computer use falhou: ${e instanceof Error ? e.message : String(e)}`) })
+  }
+
+  private async dir(path: string): Promise<void> {
+    if (this.madeDirs.has(path)) return
+    await this.o.io.mkdirp(path)
+    if (this.madeDirs.size >= SIZE_CAP * 2) this.madeDirs.clear()
+    this.madeDirs.add(path)
+  }
+
+  private async append(slotId: string, line: string): Promise<void> {
+    const file = logFileOf(this.o.home, slotId)
+    await this.dir(logDirOf(this.o.home))
+    let size = this.sizes.get(slotId)
+    if (size === undefined) size = await this.o.io.stat(file).then(s => s.size, () => 0)
+    const bytes = Buffer.byteLength(line)
+    if (size > 0 && size + bytes > this.logMax) {
+      await this.o.io.rm(rotatedLogOf(this.o.home, slotId))
+      await this.o.io.rename(file, rotatedLogOf(this.o.home, slotId))
+      size = 0
+    }
+    await this.o.io.appendText(file, line)
+    this.sizes.delete(slotId)
+    this.sizes.set(slotId, size + bytes)
+    while (this.sizes.size > SIZE_CAP) this.sizes.delete(this.sizes.keys().next().value as string)
+  }
+
+  private async saveShot(slotId: string, name: string, base64: string): Promise<void> {
+    const index = await this.shotIndex()
+    const data = Buffer.from(base64, 'base64')
+    const dir = shotDirOf(this.o.home, slotId)
+    await this.dir(dir)
+    await this.writeBytes(join(dir, name), data)
+    let list = index.get(slotId)
+    if (!list) { list = []; index.set(slotId, list) }
+    list.push({ name, bytes: data.length })
+    this.shotTotal += data.length
+    let slotBytes = list.reduce((n, f) => n + f.bytes, 0)
+    while (slotBytes > this.slotShotMax && list.length > 1) slotBytes -= await this.dropOldest(slotId)
+    while (this.shotTotal > this.totalShotMax) {
+      const oldest = this.oldestSlot(index)
+      if (!oldest || (oldest === slotId && list.length <= 1)) break
+      await this.dropOldest(oldest)
+    }
+  }
+
+  /** Removes the oldest thumbnail of a slot; returns its size. */
+  private async dropOldest(slotId: string): Promise<number> {
+    const list = this.shots?.get(slotId)
+    const f = list?.shift()
+    if (!f) return 0
+    if (list!.length === 0) this.shots!.delete(slotId)
+    this.shotTotal -= f.bytes
+    await this.o.io.rm(join(shotDirOf(this.o.home, slotId), f.name))
+    return f.bytes
+  }
+
+  /** The slot whose oldest thumbnail is the oldest of all (names start with the epoch ms, zero-padded). */
+  private oldestSlot(index: Map<string, ShotFile[]>): string | undefined {
+    let best: string | undefined
+    let bestName = ''
+    for (const [slot, list] of index) {
+      const n = list[0]?.name
+      if (n !== undefined && (best === undefined || n < bestName)) { best = slot; bestName = n }
+    }
+    return best
+  }
+
+  /** The thumbnails on disk, read once (a daemon restart keeps counting what an earlier one left). */
+  private async shotIndex(): Promise<Map<string, ShotFile[]>> {
+    if (this.shots) return this.shots
+    const index = new Map<string, ShotFile[]>()
+    const root = shotsDirOf(this.o.home)
+    const slots = await this.o.io.readdir(root).catch(() => [])
+    for (const d of slots) {
+      if (!d.isDirectory || !SLOT_ID_RE.test(d.name)) continue
+      const files = await this.o.io.readdir(join(root, d.name)).catch(() => [])
+      const list: ShotFile[] = []
+      for (const f of files) {
+        if (!f.isFile || !SHOT_NAME_RE.test(f.name)) continue
+        const bytes = await this.o.io.stat(join(root, d.name, f.name)).then(s => s.size, () => 0)
+        list.push({ name: f.name, bytes })
+        this.shotTotal += bytes
+      }
+      list.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      if (list.length) index.set(d.name, list)
+    }
+    this.shots = index
+    return index
+  }
+}

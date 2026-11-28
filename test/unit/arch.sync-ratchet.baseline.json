@@ -44,6 +44,10 @@
     "src/remoted/notice.ts": {
       "max": 1,
       "reason": "the portal's native notice (a PowerShell toast) per pairing begun, failed or done; runs in the portal's own loop, never in tetherd's"
+    },
+    "extensions/computer/executor-launcher.ts": {
+      "max": 1,
+      "reason": "processo persistente com stdio em pipe (executor do computer use), não cabe num worker"
     }
   }
 }

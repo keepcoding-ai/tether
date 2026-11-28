@@ -44,7 +44,7 @@ import { MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type C
 import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
 import {
   agentLinkOf, applyLine, applyPage, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
-  MODERATOR_ARIA, muteBar, olderCursor, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
+  MODERATOR_ARIA, muteBar, olderCursor, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
 } from './view-model.ts'
 
 /** Lines asked per page (the daemon's ceiling is 200). */
@@ -693,6 +693,10 @@ export function createChannelViews(host: ChannelHost) {
         const members = await this.ask<MembersAnswer>('members')
         if (this.disposed) return
         this.answer = members
+        // A member's tab renamed: the lines held from before take its name now (the conversation is repainted below).
+        const renamed = renamedTimeline(this.timeline, members.members)
+        const repaint = renamed !== this.timeline
+        this.timeline = renamed
         if (this.isClosed()) this.closePicker(false)
         this.syncTitle()
         this.paintHead()
@@ -701,7 +705,7 @@ export function createChannelViews(host: ChannelHost) {
         this.paintBar()
         this.paintMuteBar()
         this.paintFoot()
-        if (this.noMembers() !== this.drewNoMembers || this.isClosed() !== this.drewClosed) this.paintMsgs()
+        if (repaint || this.noMembers() !== this.drewNoMembers || this.isClosed() !== this.drewClosed) this.paintMsgs()
         else this.paintPolls()
         this.focusJoinIfEmptied()
         this.membersChanged()

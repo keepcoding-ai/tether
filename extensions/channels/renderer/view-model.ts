@@ -41,6 +41,22 @@ export function applyPage(t: Timeline, page: Pick<HistoryPage, 'lines' | 'more' 
 }
 
 /**
+ * The held lines with the name each author has now while it is a member (a tab renamed: the daemon's reads already give it, the
+ * lines held from before do not). One who left keeps the name written. The same timeline when nothing changes.
+ */
+export function renamedTimeline(t: Timeline, members: readonly Pick<MemberInfo, 'id' | 'name'>[]): Timeline {
+  const names = new Map(members.map((m) => [m.id, m.name]))
+  let changed = false
+  const lines = t.lines.map((l) => {
+    const name = names.get(l.from.id)
+    if (name === undefined || name === l.from.name) return l
+    changed = true
+    return { ...l, from: { ...l.from, name } }
+  })
+  return changed ? { ...t, lines } : t
+}
+
+/**
  * The newest page again, over what a pane already holds (it came back to a desk, or it missed lines): the held lines stay, and
  * the page fills the end. A page that does not touch what is held (more than a page was missed) replaces it.
  */

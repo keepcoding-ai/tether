@@ -417,6 +417,60 @@ describe('the desk channel (F1)', () => {
     rewire()
   })
 
+  test('the desk channel renamed by its owner keeps the new name through the desk renamed, another owner, closed and reopened, and the tetherd restarted', async () => {
+    const a = await running('nona-a')
+    const b = await running('nona-b')
+    desks.d9 = deskOf('d9', 'Nona', [a, b])
+    await sendMap()
+    await give('d9', a)
+    await said('#nona nasceu com a mesa · owner: nona-a', 'd9')
+    const id = deskChannelId('d9')
+    assert.deepEqual(await ch.rename(b, id, 'nove'), { ok: false, error: 'not-owner' }, 'a member that is not the owner')
+    const r = await ch.rename(a, id, 'nove')
+    assert.ok(r.ok && r.changed && r.was === 'nona')
+    await said('#nona agora é #nove, por nona-a', 'd9')
+    assert.equal(channelOf('d9')!.title, 'Nona', 'the title stays')
+    const kept = (what: string): void => assert.equal(channelOf('d9')!.name, 'nove', what)
+
+    desks.d9 = { ...desks.d9!, name: 'Nona Feira' }
+    await sendMap()
+    await until('title', (c) => c!.title === 'Nona Feira', 'd9')
+    kept('the desk renamed')
+
+    let from = await lastSeq('d9')
+    await give('d9', b)
+    await said('#nove agora é de nona-b', 'd9', from)
+    kept('another owner')
+
+    from = await lastSeq('d9')
+    await revoke('d9')
+    await said('#nove foi encerrado: a mesa ficou sem dono', 'd9', from)
+    kept('closed')
+    // Restarted while closed: the record on disk has the name, and a fresh desk wiring reopens it by that name.
+    assert.equal((await openStore(fsIo, home)).get(id)!.name, 'nove', 'on disk')
+    rewire()
+    from = await lastSeq('d9')
+    await give('d9', a)
+    await said('#nove foi reaberto: a mesa é de nona-a', 'd9', from)
+    kept('reopened after the restart')
+
+    // Restarted while open: the first pass realigns the title and keeps the name.
+    rewire()
+    desks.d9 = { ...desks.d9!, name: 'Nona de Novo' }
+    await sendMap()
+    await until('title', (c) => c!.title === 'Nona de Novo', 'd9')
+    kept('the desk renamed after the restart')
+    from = await lastSeq('d9')
+    await give('d9', b)
+    await said('#nove agora é de nona-b', 'd9', from)
+    kept('another owner after the restart')
+
+    // The person renames it too.
+    const byUser = await ch.rename(USER, id, 'nove-b')
+    assert.ok(byUser.ok && byUser.changed)
+    await said('#nove agora é #nove-b, por usuário', 'd9')
+  })
+
   test('for-agents on again with no desk owned: one pass reconciles at once, with no change of the desk map', async () => {
     unbind()
     // While off, every desk loses its owner: on again, the feed publishes nothing.

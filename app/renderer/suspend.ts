@@ -7,6 +7,11 @@ import type { SuspendSettings } from '../shared/suspend-settings.ts'
 
 export { DEFAULT_SUSPEND, normalizeSuspend, SUSPEND_ENABLED_KEY, SUSPEND_IDLE_KEY, type SuspendSettings } from '../shared/suspend-settings.ts'
 
+// FIXME: the automatic (idle) suspension is turned off for now and must be fixed before it comes back.
+// What was seen (28/11/2026): it suspended every pane, and a pane just opened with its first order
+// still in the inbox was suspended, its process died and the session was lost.
+export const AUTO_SUSPEND_OFF = true
+
 /** How often the single sweep looks at every pane. */
 export const SUSPEND_SWEEP_MS = 60_000
 

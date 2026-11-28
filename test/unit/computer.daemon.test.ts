@@ -1,0 +1,122 @@
+// Computer use through a test tetherd (own home and pipe, in process; a fake agent process, no LLM, no screen): an agent
+// launched with a profile that has `extensions.computer.serve` gets an MCP file declaring `tether-computer`, and the agent
+// itself, with the key of its env, lists the tools over the daemon's HTTP host. The agent prints only what it found, never
+// the key. A slot of a profile without the option gets nothing.
+import assert from 'node:assert/strict'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { after, describe, test } from 'node:test'
+import { extensions as daemonIndex } from '../../extensions/index.daemon.ts'
+import { mcpFileOf } from '../../extensions/computer/agents.ts'
+import { MCP_SERVER_NAME, TOOLS } from '../../extensions/computer/server.ts'
+import { AgentRegistry } from '../../src/agents/registry.ts'
+import type { AgentAdapter } from '../../src/agents/types.ts'
+import { ProfileStore } from '../../src/core/profile.ts'
+import { UserSettings } from '../../src/core/user-settings.ts'
+import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
+import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
+import { createExecutor } from '../../src/exec/executor.ts'
+import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+
+function childEnv(): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'NODE_TEST_CONTEXT' && !k.startsWith('TETHER_') && !k.startsWith('CLAUDE')) env[k] = v
+  return env
+}
+
+/** The fake agent: finds the MCP file that declares tether-computer, initializes and lists the tools with its env's key. */
+const PROBE = `
+const fs = require('fs')
+const a = process.argv
+const files = a.map((x, i) => (x === '--mcp-config' ? a[i + 1] : undefined)).filter(Boolean)
+const file = files.find(f => { try { return !!JSON.parse(fs.readFileSync(f, 'utf8')).mcpServers['${MCP_SERVER_NAME}'] } catch { return false } })
+const say = s => process.stdout.write(s + '\\n')
+if (!file) { say('COMPUTER-NONE'); setInterval(() => {}, 1000) } else {
+  const cfg = JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers['${MCP_SERVER_NAME}']
+  const auth = cfg.headers.Authorization.replace(/\\$\\{(\\w+)\\}/, (_, v) => process.env[v] || '')
+  const post = async (body, session) => {
+    const r = await fetch(cfg.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: auth, ...(session ? { 'mcp-session-id': session } : {}) }, body: JSON.stringify(body) })
+    const text = await r.text()
+    const data = text.split('\\n').filter(l => l.startsWith('data: ')).map(l => JSON.parse(l.slice(6)))
+    return { session: r.headers.get('mcp-session-id'), msg: data.at(-1) || (text ? JSON.parse(text) : undefined), status: r.status }
+  }
+  ;(async () => {
+    const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'probe', version: '1' } } })
+    await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, init.session)
+    const list = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, init.session)
+    say('COMPUTER-TOOLS ' + cfg.type + ' ' + list.msg.result.tools.map(t => t.name).join(','))
+  })().catch(e => say('COMPUTER-FAILED ' + e.message))
+  setInterval(() => {}, 1000)
+}
+`
+
+describe('computer use in a test tetherd', () => {
+  const homes: string[] = []
+  after(async () => { for (const h of homes) await removeHome(h) })
+
+  test('a profile with the option: the MCP file declares tether-computer and tools/list over the host answers the tools', async () => {
+    const home = tempHome()
+    homes.push(home)
+    const cwd = join(home, 'work')
+    mkdirSync(cwd)
+    writeFileSync(join(home, 'profiles.json'), JSON.stringify({ v: 1, profiles: [
+      { id: 'cu', name: 'Com computador', agent: 'claude', args: [], extensions: { computer: { serve: true } } },
+      { id: 'plain', name: 'Sem computador', agent: 'claude', args: [] },
+    ] }))
+    const probe = join(home, 'probe.cjs')
+    writeFileSync(probe, PROBE)
+    const executor = createExecutor({ mode: 'inline' })
+    const logs: string[] = []
+    const log = (m: string): void => { logs.push(m) }
+    const registry = new AgentRegistry()
+    const profileStore = new ProfileStore(home, executor, log)
+    const userSettings = new UserSettings(home, executor, process.env, log)
+    await userSettings.fresh()
+    const host = new DaemonExtensionHost({
+      home, log, agents: registry, executor, profileStore, settings: userSettings,
+      extensions: daemonIndex.filter(e => e.manifest.id === 'claude' || e.manifest.id === 'computer'),
+    })
+    host.activate()
+    assert.ok(host.activated.includes('computer'), `computer activated (failed: ${JSON.stringify(host.failed)})`)
+    host.emitStarted()
+    const fakeClaude: AgentAdapter = {
+      name: 'claude',
+      plan: (input) => ({ command: process.execPath, args: [probe], cwd: input.slot.cwd, env: childEnv() }),
+      sessionExists: async () => 'unknown',
+      title: async (b) => b.title,
+    }
+    const daemon: Daemon = await startDaemon({
+      home, pipe: uniquePipe(home), readyFallbackMs: 60_000, minAgentAgeMs: 0, memoryIntervalMs: 0, log,
+      executor, profileStore, userSettings, adapters: { claude: fakeClaude }, transformPlan: (plan, meta, state) => host.transformPlan(plan, meta, state), onSlot: host.emitSlot,
+    })
+    const rec = await Recorder.connect(daemon.pipe)
+    try {
+      const report = async (profileId: string): Promise<{ id: string; line: string }> => {
+        const { slot } = await rec.client.request({ t: 'create', kind: 'claude', cwd, start: true, profileId })
+        const id = slot!.slotId
+        const attached = await rec.client.request({ t: 'attach', slotId: id, cols: 300, rows: 30 })
+        const seen = (): string => (attached.scrollback ?? '') + rec.text(id)
+        let m: RegExpExecArray | null = null
+        await waitUntil(() => (m = /COMPUTER-(?:TOOLS|NONE|FAILED)[^\r\n]*/.exec(seen())) !== null, 60_000, 'the agent\'s report').catch((e: Error) => {
+          throw new Error(`${e.message}; log: ${logs.slice(-12).join(' | ')}; output: ${seen().slice(-500)}`)
+        })
+        return { id, line: m![0] }
+      }
+      const on = await report('cu')
+      const cfg = JSON.parse(readFileSync(mcpFileOf(home, on.id), 'utf8')) as { mcpServers: Record<string, { type: string; url: string }> }
+      assert.equal(cfg.mcpServers[MCP_SERVER_NAME]?.type, 'http')
+      assert.match(cfg.mcpServers[MCP_SERVER_NAME]!.url, /^http:\/\/localhost:\d+\/mcp\//)
+      assert.equal(on.line.trim(), `COMPUTER-TOOLS http ${TOOLS.map(t => t.name).join(',')}`, `log: ${logs.slice(-8).join(' | ')}`)
+      // The agent exits: the key is revoked and its MCP file goes.
+      await rec.client.request({ t: 'stop', slotId: on.id })
+      await waitUntil(() => { try { readFileSync(mcpFileOf(home, on.id)); return false } catch { return true } }, 30_000, 'the MCP file removed at exit')
+      const off = await report('plain')
+      assert.equal(off.line.trim(), 'COMPUTER-NONE')
+    } finally {
+      rec.close()
+      await daemon.close()
+      host.dispose()
+      await executor.close()
+    }
+  })
+})

@@ -40,7 +40,7 @@ import {
   allVoted, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, mayModerate,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
-  reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
+  reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
   type AgentId, type Channel, type ChannelId, type Line, type LineEventType, type OpenPoll, type PollClosedBy, type PollMissingWhy, type PollPerson,
   type PollResult, type Reaction, type ReactionRide, type Who,
 } from '../rules.ts'
@@ -50,7 +50,7 @@ import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './
 import {
   clockText, closedLine, createdLine, createdNotice, DESK_JOINER, deskClosedLine, deskCreatedLine, deskReopenedLine, forgottenLine,
   AFAR_MARK, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
-  removedLine, removedNotice, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
+  removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
 } from './notices.ts'
 
 /** What the fan-out uses of the daemon API (`desks` tells a sleeping desk from a stopped process; without it, "parado"). */
@@ -181,10 +181,22 @@ export interface Channels {
   unmute(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   close(who: Who, id: ChannelId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
   reopen(who: Who, id: ChannelId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
+  /**
+   * The owner or the person gives an open channel (a desk channel too) another name; the title stays. One `rename` line to
+   * every member but the one who did it, and the `channel` event. `changed: false` (no line, no event) when it is the same
+   * name. `was` is the name it had.
+   */
+  rename(who: Who, id: ChannelId, name: string, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; was: string; line?: Line }>>
   /** The pane was forgotten: it leaves every channel (the reverse index). Wired to `onSlot('removed')`. */
   forgotten(agent: AgentId, name?: string): Promise<void>
   /** The process runs again: one notice per channel with what it missed. Wired to `onSlot('spawned')`. */
   spawned(agent: AgentId): Promise<void>
+  /**
+   * The pane's tab has another name (`name`, slotTitle: the same rule `join` names a member by): the member takes it in every
+   * channel it is in, one index write, and each channel that changed gets the `channel` event. No line: it is no gesture of
+   * the channel. Wired to `onSlot('changed')`.
+   */
+  renamed(agent: AgentId, name: string): Promise<void>
   /** The display name of `who`: the moderator's setting, or the pane's tab. */
   nameOf(who: Who): string
   /** The desk channel's own gestures (desk-channel.ts calls them). */
@@ -225,7 +237,7 @@ export interface DeskGestures {
   retitle(id: ChannelId, title: string): Promise<Outcome<{ channel: Channel; changed: boolean }>>
 }
 
-/** Event `channel`: the channel after a structure change (create, join, leave, remove, mute, unmute, close, reopen, forget). */
+/** Event `channel`: the channel after a structure change (create, join, leave, remove, mute, unmute, close, reopen, rename, forget). */
 export interface ChannelEvent { channel: Channel }
 /** Event `line`: a line appended to a channel (never a reaction). */
 export interface LineEvent { channelId: ChannelId; room: string; line: Line }
@@ -1065,6 +1077,23 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       })
     },
 
+    rename(who, id, name, opts) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        const refusal = renameRefusal(who, ch)
+        if (refusal) return fail(refusal)
+        const was = ch.name
+        const done = await store.rename(id, name)
+        if (!done.ok) return done
+        if (!done.changed) return { ok: true as const, channel: ch, changed: false, was }
+        const line = await notice(ch, renamedLine(was, ch.name, nameOf(who)), 'rename', undefined, who, opts)
+        emitChannel(ch)
+        await fanout(ch, line, who === USER ? undefined : who)
+        return { ok: true as const, channel: ch, changed: true, was, line }
+      })
+    },
+
     async forgotten(agent, name) {
       turns.delete(agent)
       for (const key of [...rates.keys()]) if (key.startsWith(`${agent} `)) rates.delete(key)
@@ -1108,6 +1137,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       })))
     },
 
+    async renamed(agent, name) {
+      for (const c of await store.renameMember(agent, name)) emitChannel(c)
+    },
+
     dispose() {
       disposed = true
       if (clockTimer !== undefined) clock.clear(clockTimer)
@@ -1127,6 +1160,13 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   void Promise.all(store.channels().filter((c) => openPolls(c).length).map((c) => lane(c.id, async () => {
     for (const p of openPolls(c)) await ask(c, p, p.to.map((t) => t.id))
   }))).catch((e: unknown) => api.log(`canais: pedidos de enquete na volta: ${(e as Error).message}`))
+  // A tab renamed before this record heard of it (the first sight of a slot is no `changed`): each member takes its tab's
+  // name now, once, over the members of the reverse index (one rename per agent, a write only when a name differs).
+  const agents = new Set(store.channels().flatMap((c) => Object.keys(c.members)))
+  void Promise.all([...agents].map((a) => {
+    const s = slotOf(a)
+    return s ? channels.renamed(a, slotTitle(s)) : undefined
+  })).catch((e: unknown) => api.log(`canais: nomes das guias na volta: ${(e as Error).message}`))
   return channels
 }
 
@@ -1151,6 +1191,7 @@ export function wireChannels(
       const id = ev.slot.slotId
       if (ev.kind === 'removed') void ready.then((c) => c.forgotten(id, slotTitle(ev.slot))).catch((e: unknown) => api.log(`canais: guia esquecida ${id}: ${(e as Error).message}`))
       else if (ev.kind === 'spawned') void ready.then((c) => c.spawned(id)).catch((e: unknown) => api.log(`canais: volta de ${id}: ${(e as Error).message}`))
+      else if (ev.kind === 'changed') { const name = slotTitle(ev.slot); void ready.then((c) => c.renamed(id, name)).catch((e: unknown) => api.log(`canais: novo nome de ${id}: ${(e as Error).message}`)) }
     }),
     toDisposable(() => { disposed = true; live?.dispose() }),
   ]

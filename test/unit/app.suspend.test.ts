@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { deskMapOf } from '../../app/renderer/door/desk-map.ts'
 import { emptyLayout, type DeskLayout, type Layout } from '../../app/renderer/layout.ts'
-import { canSuspendNow, DEFAULT_SUSPEND, isBusyTurn, isMouseMotion, normalizeSuspend, RESUME_INPUT_MAX, ResumeInput, shouldSuspend, SuspendBook, sweepSuspend, SUSPEND_ENABLED_KEY, SUSPEND_IDLE_KEY, type SuspendCandidate } from '../../app/renderer/suspend.ts'
+import { readFileSync } from 'node:fs'
+import { AUTO_SUSPEND_OFF, canSuspendNow, DEFAULT_SUSPEND, isBusyTurn, isMouseMotion, normalizeSuspend, RESUME_INPUT_MAX, ResumeInput, shouldSuspend, SuspendBook, sweepSuspend, SUSPEND_ENABLED_KEY, SUSPEND_IDLE_KEY, type SuspendCandidate } from '../../app/renderer/suspend.ts'
 import { CORE_SETTINGS } from '../../app/shared/core-settings.ts'
 import { parseDeskMap } from '../../src/daemon/door/desks.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
@@ -315,5 +316,13 @@ describe('suspend: mouse movement is not use', () => {
     const o = book.userInput('a1', typed.join(''))
     assert.equal(o.resume, true)
     assert.equal(book.stateChanged({ slotId: 'a1', kind: 'claude', cwd: '/w', status: 'exited' }, { slotId: 'a1', kind: 'claude', cwd: '/w', status: 'running' }).flush, 'x')
+  })
+})
+
+describe('suspend: automatic suspension is off for now', () => {
+  test('AUTO_SUSPEND_OFF is true and sweepIdlePanes returns early by it', () => {
+    assert.equal(AUTO_SUSPEND_OFF, true)
+    const src = readFileSync(new URL('../../app/renderer/main.ts', import.meta.url), 'utf8')
+    assert.match(src, /async function sweepIdlePanes\(\): Promise<void> \{\s*(\/\/[^\n]*\n\s*)*if \(AUTO_SUSPEND_OFF\) return/)
   })
 })

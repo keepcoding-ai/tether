@@ -84,6 +84,7 @@ export const mutedLine = (room: string, who: string, by: string): string => `${w
 export const unmutedLine = (room: string, who: string): string => `${who} pode falar de novo em #${room}`
 export const closedLine = (room: string, by: string): string => `#${room} foi encerrado por ${by}`
 export const reopenedLine = (room: string, by: string): string => `#${room} foi reaberto por ${by}`
+export const renamedLine = (was: string, room: string, by: string): string => `#${was} agora é #${room}, por ${by}`
 // The desk channel's own lines: it follows its desk, nobody opens or closes it by hand. The desk's name is the person's text
 // and never goes in a notice: the room says which desk.
 export const deskCreatedLine = (room: string, owner: string): string => `#${room} nasceu com a mesa · owner: ${owner}`
