@@ -132,7 +132,7 @@ export class ExecutorHost {
       format: args.format ?? 'jpeg',
       quality: args.quality ?? 80,
     })
-    const shotId = this.registry.add({ origin: r.origin, srcWidth: r.srcWidth, srcHeight: r.srcHeight, width: r.width, height: r.height })
+    const shotId = this.registry.add({ origin: r.origin, srcWidth: r.srcWidth, srcHeight: r.srcHeight, width: r.width, height: r.height, ref: r.ref })
     return { ...r, shotId }
   }
 

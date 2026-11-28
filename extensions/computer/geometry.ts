@@ -35,6 +35,8 @@ export interface ShotGeometry {
   /** Size of the image the model got. */
   width: number
   height: number
+  /** The executor's handle of the capture (for the stale-image guard); absent in a geometry computed without a capture. */
+  ref?: number
 }
 
 export class GeometryError extends Error {}
@@ -60,7 +62,7 @@ export class ShotRegistry {
   /** Remembers a capture and returns its id (`s1`, `s2`, ...). */
   add(g: ShotGeometry): string {
     const id = `s${++this.seq}`
-    this.shots.set(id, { origin: { ...g.origin }, srcWidth: g.srcWidth, srcHeight: g.srcHeight, width: g.width, height: g.height })
+    this.shots.set(id, { origin: { ...g.origin }, srcWidth: g.srcWidth, srcHeight: g.srcHeight, width: g.width, height: g.height, ...(g.ref !== undefined ? { ref: g.ref } : {}) })
     while (this.shots.size > this.cap) this.shots.delete(this.shots.keys().next().value as string)
     return id
   }

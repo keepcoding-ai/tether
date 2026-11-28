@@ -23,6 +23,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -84,8 +85,18 @@ public static class Nat {
   [DllImport("dwmapi.dll", EntryPoint="DwmGetWindowAttribute")] public static extern int DwmInt(IntPtr h, int a, out int v, int sz);
 }
 
+// What the stale-image guard remembers of a capture: the delivered pixels (before any mark is drawn) and where they came from.
+public class ShotRef {
+  public long hwnd; public int ox, oy, srcW, srcH, w, h, stride; public byte[] px;
+}
+
 public static class Exec {
   static JavaScriptSerializer js = new JavaScriptSerializer();
+  static Dictionary<int, ShotRef> refs = new Dictionary<int, ShotRef>();
+  static Queue<int> refOrder = new Queue<int>();
+  static int nextRef = 1;
+  const int RefCap = 8;
+  static bool listening = false;
   static Dictionary<string, AutomationElement> elById = new Dictionary<string, AutomationElement>();
   static Dictionary<string, string> ridToId = new Dictionary<string, string>();
   static Dictionary<uint, string> procNames = new Dictionary<uint, string>();
@@ -209,6 +220,8 @@ public static class Exec {
       case "key": return Key(a);
       case "windows": return Windows(a);
       case "elements": return OnWorker(delegate() { return Elements(a); }, Int(a, "timeoutMs", 10000));
+      case "find": return OnWorker(delegate() { return Find(a); }, Int(a, "timeoutMs", 8000));
+      case "open": return Open(a);
       case "act": return Act(a);
       case "clipboard": return Clip(a);
       case "focus": return Focus(a);
@@ -250,14 +263,10 @@ public static class Exec {
     if (maxPixels > 0) s = Math.Min(s, Math.Sqrt(maxPixels / ((double)w * h)));
     return s;
   }
-  static object Screenshot(Dictionary<string, object> a) {
-    string format = Str(a, "format", "jpeg").ToLowerInvariant();
-    int max = Int(a, "max", 1568); double maxPixels = Num(a, "maxPixels", 1150000);
-    int quality = Math.Min(100, Math.Max(1, Int(a, "quality", 80)));
-    bool wantData = Bool(a, "data", true);
+  // The source pixels of what the arguments name: a window (hwnd), a monitor, a region or the whole virtual screen.
+  static Bitmap Grab(Dictionary<string, object> a, out int ox, out int oy, out string source, out bool pwOk) {
     Dictionary<string, object> reg = Sub(a, "region");
-    Stopwatch t = Stopwatch.StartNew();
-    Bitmap bmp; int ox, oy; string source; bool pwOk = true;
+    Bitmap bmp; pwOk = true;
     int vx = Nat.GetSystemMetrics(76), vy = Nat.GetSystemMetrics(77), vw = Nat.GetSystemMetrics(78), vh = Nat.GetSystemMetrics(79);
     if (Has(a, "hwnd")) {
       IntPtr h = Hwnd(a, "hwnd"); RECT r;
@@ -308,6 +317,16 @@ public static class Exec {
       }
       ox = x; oy = y;
     }
+    return bmp;
+  }
+  static object Screenshot(Dictionary<string, object> a) {
+    string format = Str(a, "format", "jpeg").ToLowerInvariant();
+    int max = Int(a, "max", 1568); double maxPixels = Num(a, "maxPixels", 1150000);
+    int quality = Math.Min(100, Math.Max(1, Int(a, "quality", 80)));
+    bool wantData = Bool(a, "data", true);
+    Stopwatch t = Stopwatch.StartNew();
+    int ox, oy; string source; bool pwOk;
+    Bitmap bmp = Grab(a, out ox, out oy, out source, out pwOk);
     double capMs = t.Elapsed.TotalMilliseconds;
     int bw = bmp.Width, bh = bmp.Height; double scale = ScaleFor(bw, bh, max, maxPixels); Bitmap outp = bmp;
     if (scale < 1.0) {
@@ -318,6 +337,9 @@ public static class Exec {
         g.DrawImage(bmp, new Rectangle(0, 0, nw, nh), 0, 0, bw, bh, GraphicsUnit.Pixel);
       }
     } else scale = 1.0;
+    // The guard keeps the pixels as delivered, before the marks (a mark is not on the screen).
+    int refId = KeepRef(Has(a, "hwnd") ? Hwnd(a, "hwnd").ToInt64() : 0, ox, oy, bw, bh, outp);
+    DrawMarks(outp, ListOf(a, "marks"), ox, oy, bw, bh);
     MemoryStream ms = new MemoryStream(); string mime;
     if (format == "png") { mime = "image/png"; outp.Save(ms, ImageFormat.Png); }
     else {
@@ -332,12 +354,99 @@ public static class Exec {
     double totalMs = t.Elapsed.TotalMilliseconds;
     byte[] bytes = ms.ToArray();
     return D("format", format, "mime", mime, "width", ow, "height", oh, "srcWidth", bw, "srcHeight", bh, "scale", Math.Round(scale, 5),
-             "origin", D("x", ox, "y", oy), "source", source, "pwOk", pwOk,
+             "origin", D("x", ox, "y", oy), "source", source, "pwOk", pwOk, "ref", refId,
              "bytes", bytes.Length, "captureMs", Math.Round(capMs, 1), "totalMs", Math.Round(totalMs, 1),
              "base64", wantData ? Convert.ToBase64String(bytes) : null);
   }
 
+  // ---------- marks (set-of-marks) and the stale-image guard ----------
+  static byte[] Pixels(Bitmap b, out int stride) {
+    BitmapData bd = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+    try {
+      stride = bd.Stride; byte[] px = new byte[Math.Abs(bd.Stride) * b.Height];
+      Marshal.Copy(bd.Scan0, px, 0, px.Length); return px;
+    } finally { b.UnlockBits(bd); }
+  }
+  static int KeepRef(long hwnd, int ox, int oy, int srcW, int srcH, Bitmap delivered) {
+    ShotRef r = new ShotRef(); r.hwnd = hwnd; r.ox = ox; r.oy = oy; r.srcW = srcW; r.srcH = srcH; r.w = delivered.Width; r.h = delivered.Height;
+    r.px = Pixels(delivered, out r.stride);
+    int id = nextRef++; refs[id] = r; refOrder.Enqueue(id);
+    while (refOrder.Count > RefCap) refs.Remove(refOrder.Dequeue());
+    return id;
+  }
+  // Numbered boxes over the elements: the number is the element's id without the "e". Rects come in screen pixels.
+  static void DrawMarks(Bitmap img, List<object> marks, int ox, int oy, int srcW, int srcH) {
+    if (marks.Count == 0) return;
+    double kx = (double)img.Width / srcW, ky = (double)img.Height / srcH;
+    Color[] pal = new Color[] { Color.FromArgb(230, 40, 40), Color.FromArgb(20, 110, 230), Color.FromArgb(20, 150, 60), Color.FromArgb(200, 90, 0), Color.FromArgb(150, 40, 190) };
+    using (Graphics g = Graphics.FromImage(img))
+    using (Font f = new Font("Arial", 9f, FontStyle.Bold, GraphicsUnit.Pixel)) {
+      g.SmoothingMode = SmoothingMode.None; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+      int k = 0;
+      foreach (object o in marks) {
+        Dictionary<string, object> m = o as Dictionary<string, object>; if (m == null) continue;
+        int x = (int)Math.Round((Int(m, "x", 0) - ox) * kx), y = (int)Math.Round((Int(m, "y", 0) - oy) * ky);
+        int w = Math.Max(2, (int)Math.Round(Int(m, "w", 0) * kx)), h = Math.Max(2, (int)Math.Round(Int(m, "h", 0) * ky));
+        if (x >= img.Width || y >= img.Height || x + w <= 0 || y + h <= 0) continue;
+        Color c = pal[k++ % pal.Length];
+        using (Pen p = new Pen(c, 2f)) g.DrawRectangle(p, x, y, w, h);
+        string label = Convert.ToString(Int(m, "n", 0)); SizeF sz = g.MeasureString(label, f);
+        int lw = (int)sz.Width + 2, lh = 11, lx = Math.Max(0, x), ly = Math.Max(0, y - lh);
+        using (Brush b = new SolidBrush(c)) g.FillRectangle(b, lx, ly, lw, lh);
+        g.DrawString(label, f, Brushes.White, lx, ly);
+      }
+    }
+  }
+  static double[] BlockMeans(byte[] px, int stride, int x0, int y0, int w, int h, int nb) {
+    double[] m = new double[nb * nb * 3];
+    for (int bj = 0; bj < nb; bj++) for (int bi = 0; bi < nb; bi++) {
+      int xa = x0 + bi * w / nb, xb = x0 + (bi + 1) * w / nb, ya = y0 + bj * h / nb, yb = y0 + (bj + 1) * h / nb;
+      if (xb <= xa) xb = xa + 1; if (yb <= ya) yb = ya + 1;
+      double sb = 0, sg = 0, sr = 0; int n = 0;
+      for (int y = ya; y < yb; y++) { int o = y * stride; for (int x = xa; x < xb; x++) { int p = o + x * 3; sb += px[p]; sg += px[p + 1]; sr += px[p + 2]; n++; } }
+      int i = (bj * nb + bi) * 3; m[i] = sb / n; m[i + 1] = sg / n; m[i + 2] = sr / n;
+    }
+    return m;
+  }
+  // Refuses when the small area around the point (64x64 of the capture's image, compared in 8x8 block means so that scaling
+  // and the caret do not matter) no longer looks like what the model saw. A capture older than the last RefCap passes.
+  static void Guard(Dictionary<string, object> a) {
+    Dictionary<string, object> g = Sub(a, "guard"); if (g == null) return;
+    ShotRef r; if (!refs.TryGetValue(Int(g, "ref", 0), out r)) return;
+    int cw = Math.Min(64, r.w), ch = Math.Min(64, r.h);
+    int cx0 = Math.Max(0, Math.Min(r.w - cw, (int)Math.Round(Num(g, "x", 0)) - cw / 2)), cy0 = Math.Max(0, Math.Min(r.h - ch, (int)Math.Round(Num(g, "y", 0)) - ch / 2));
+    int sx0 = (int)Math.Floor(cx0 * (double)r.srcW / r.w), sx1 = Math.Min(r.srcW, (int)Math.Ceiling((cx0 + cw) * (double)r.srcW / r.w));
+    int sy0 = (int)Math.Floor(cy0 * (double)r.srcH / r.h), sy1 = Math.Min(r.srcH, (int)Math.Ceiling((cy0 + ch) * (double)r.srcH / r.h));
+    Dictionary<string, object> ga = new Dictionary<string, object>();
+    ga["region"] = Rc(r.ox + sx0, r.oy + sy0, Math.Max(1, sx1 - sx0), Math.Max(1, sy1 - sy0));
+    if (r.hwnd != 0) ga["hwnd"] = r.hwnd;
+    int fx, fy; string fsrc; bool fok; Bitmap fresh;
+    try { fresh = Grab(ga, out fx, out fy, out fsrc, out fok); }
+    catch (Exception e) { throw new Exception("refused: the screen changed since the capture (" + e.Message + ")"); }
+    int nb = Math.Max(1, Math.Min(8, Math.Min(cw, ch))), fstride, fw = fresh.Width, fh = fresh.Height; byte[] fpx;
+    try { fpx = Pixels(fresh, out fstride); } finally { fresh.Dispose(); }
+    double[] now = BlockMeans(fpx, fstride, 0, 0, fw, fh, nb), was = BlockMeans(r.px, r.stride, cx0, cy0, cw, ch, nb);
+    int changed = 0; double sum = 0;
+    for (int b = 0; b < nb * nb; b++) {
+      double d = Math.Max(Math.Abs(now[b * 3] - was[b * 3]), Math.Max(Math.Abs(now[b * 3 + 1] - was[b * 3 + 1]), Math.Abs(now[b * 3 + 2] - was[b * 3 + 2])));
+      sum += d; if (d > 20) changed++;
+    }
+    if (changed >= 2 || sum / (nb * nb) > 6) throw new Exception("refused: the screen changed around the point since the capture (" + changed + " of " + (nb * nb) + " blocks differ)");
+  }
+
   // ---------- windows ----------
+  static IntPtr Alive(IntPtr h) {
+    if (h == IntPtr.Zero || !Nat.IsWindow(h)) throw new Exception("invalid hwnd " + h.ToInt64() + ": no such window");
+    return h;
+  }
+  // The window an op names, or the foreground one.
+  static IntPtr TargetHwnd(Dictionary<string, object> a) {
+    if (Has(a, "hwnd")) return Alive(Hwnd(a, "hwnd"));
+    IntPtr fg = Nat.GetForegroundWindow(); IntPtr root = fg == IntPtr.Zero ? IntPtr.Zero : Nat.GetAncestor(fg, 2);
+    if (root == IntPtr.Zero) root = fg;
+    if (root == IntPtr.Zero) throw new Exception("no foreground window");
+    return root;
+  }
   static object Windows(Dictionary<string, object> a) {
     bool all = Bool(a, "all", false); string tf = Str(a, "title", null); if (tf != null) tf = tf.ToLowerInvariant();
     IntPtr fg = Nat.GetForegroundWindow(); List<object> list = new List<object>(); int z = 0;
@@ -411,8 +520,13 @@ public static class Exec {
     } else if (w.GetFirstChild(el) != null) d["hasMore"] = true;
     return d;
   }
-  static object Elements(Dictionary<string, object> a) {
-    int maxDepth = Int(a, "maxDepth", 5), maxNodes = Int(a, "maxNodes", 400);
+  // Chromium and Electron build their accessibility tree only for a client that listens: registering a UIA event handler is
+  // the documented way to say so (Chromium asks UiaClientsAreListening). A no-op handler, registered once per process.
+  static void EnsureListener() {
+    if (listening) return; listening = true;
+    try { Automation.AddAutomationFocusChangedEventHandler(delegate(object s, AutomationFocusChangedEventArgs e) { }); } catch (Exception) { }
+  }
+  static CacheRequest NewReq() {
     CacheRequest req = new CacheRequest();
     req.Add(AutomationElement.NameProperty); req.Add(AutomationElement.ControlTypeProperty); req.Add(AutomationElement.BoundingRectangleProperty);
     req.Add(AutomationElement.AutomationIdProperty); req.Add(AutomationElement.ClassNameProperty); req.Add(AutomationElement.IsEnabledProperty);
@@ -420,14 +534,57 @@ public static class Exec {
     foreach (AutomationProperty p in PatProps) req.Add(p);
     req.Add(ValuePattern.ValueProperty); req.Add(TogglePattern.ToggleStateProperty); req.Add(SelectionItemPattern.IsSelectedProperty); req.Add(ExpandCollapsePattern.ExpandCollapseStateProperty);
     req.TreeScope = TreeScope.Element; req.TreeFilter = Automation.ControlViewCondition;
-    int[] cnt = new int[2]; Dictionary<string, object> tree; curReq = req;
+    return req;
+  }
+  static object Elements(Dictionary<string, object> a) {
+    int maxDepth = Int(a, "maxDepth", 5), maxNodes = Int(a, "maxNodes", 400);
+    EnsureListener();
+    CacheRequest req = NewReq();
+    // Bounded: a long-lived executor must not keep every element it ever saw.
+    if (elById.Count > 20000) { elById.Clear(); ridToId.Clear(); }
+    int[] cnt = new int[2]; Dictionary<string, object> tree; curReq = req; long hw = 0;
     using (req.Activate()) {
       AutomationElement root;
       if (Has(a, "id")) { AutomationElement e; if (!elById.TryGetValue(Str(a, "id", ""), out e)) throw new Exception("unknown id"); root = e.GetUpdatedCache(req); }
-      else root = AutomationElement.FromHandle(Hwnd(a, "hwnd")).GetUpdatedCache(req);
+      else { IntPtr h = TargetHwnd(a); hw = h.ToInt64(); root = AutomationElement.FromHandle(h).GetUpdatedCache(req); }
       tree = Node(root, 0, maxDepth, cnt, maxNodes);
+      // A Chromium window answers the first query with a bare shell while its tree is being built: ask once more.
+      string cls = root.Cached.ClassName;
+      if (cnt[0] <= 6 && cls != null && cls.StartsWith("Chrome_WidgetWin")) {
+        Thread.Sleep(800); cnt = new int[2]; tree = Node(root, 0, maxDepth, cnt, maxNodes);
+      }
     }
-    return D("root", tree, "count", cnt[0], "truncated", cnt[1] > 0);
+    return D("root", tree, "hwnd", hw, "count", cnt[0], "truncated", cnt[1] > 0);
+  }
+  static ControlType RoleOf(string role) {
+    FieldInfo f = typeof(ControlType).GetField(role.Trim(), BindingFlags.Public | BindingFlags.Static | BindingFlags.IgnoreCase);
+    if (f == null || f.FieldType != typeof(ControlType)) throw new Exception("unknown role '" + role + "' (Button, Edit, MenuItem, CheckBox, ListItem, TabItem, Text, ...)");
+    return (ControlType)f.GetValue(null);
+  }
+  // The first element of a window (or the foreground one) whose name contains `name` and/or has the role `role`.
+  static object Find(Dictionary<string, object> a) {
+    string name = Str(a, "name", null), role = Str(a, "role", null);
+    if (name == null && role == null) throw new Exception("find needs a name or a role");
+    if (name != null) name = name.ToLowerInvariant();
+    EnsureListener();
+    IntPtr h = TargetHwnd(a);
+    CacheRequest req = NewReq(); curReq = req;
+    Condition cond = Automation.ControlViewCondition;
+    if (role != null) cond = new AndCondition(cond, new PropertyCondition(AutomationElement.ControlTypeProperty, RoleOf(role)));
+    int checkedN = 0;
+    using (req.Activate()) {
+      AutomationElement root = AutomationElement.FromHandle(h);
+      AutomationElementCollection all = root.FindAll(TreeScope.Descendants, cond);
+      foreach (AutomationElement el in all) {
+        checkedN++;
+        if (name != null && el.Cached.Name.ToLowerInvariant().IndexOf(name) < 0) continue;
+        return D("found", true, "hwnd", h.ToInt64(), "checked", checkedN, "element", Node(el, 0, 0, new int[2], int.MaxValue));
+      }
+    }
+    return D("found", false, "hwnd", h.ToInt64(), "checked", checkedN);
+  }
+  static object Pat(AutomationElement el, AutomationPattern p, string what) {
+    object o; if (!el.TryGetCurrentPattern(p, out o)) throw new Exception("this element does not support '" + what + "' (see its actions in elements)"); return o;
   }
   static object Act(Dictionary<string, object> a) {
     string id = Str(a, "id", ""); AutomationElement el;
@@ -435,14 +592,48 @@ public static class Exec {
     string action = Str(a, "action", "invoke").ToLowerInvariant(); string val = Str(a, "value", "");
     string state = null;
     OnWorker(delegate() {
-      if (action == "invoke") ((InvokePattern)el.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
-      else if (action == "set") ((ValuePattern)el.GetCurrentPattern(ValuePattern.Pattern)).SetValue(val);
-      else if (action == "toggle") { TogglePattern tp = (TogglePattern)el.GetCurrentPattern(TogglePattern.Pattern); tp.Toggle(); state = tp.Current.ToggleState.ToString(); }
-      else throw new Exception("unknown action: " + action);
+      try {
+        if (action == "invoke") ((InvokePattern)Pat(el, InvokePattern.Pattern, "invoke")).Invoke();
+        else if (action == "set") {
+          ValuePattern vp = (ValuePattern)Pat(el, ValuePattern.Pattern, "set_value");
+          if (vp.Current.IsReadOnly) throw new Exception("this element is read-only");
+          vp.SetValue(val);
+          if (!el.Current.IsPassword) state = vp.Current.Value;
+        }
+        else if (action == "toggle") { TogglePattern tp = (TogglePattern)Pat(el, TogglePattern.Pattern, "toggle"); tp.Toggle(); state = tp.Current.ToggleState.ToString(); }
+        else if (action == "select") { SelectionItemPattern sp = (SelectionItemPattern)Pat(el, SelectionItemPattern.Pattern, "select"); sp.Select(); state = sp.Current.IsSelected ? "selected" : "not selected"; }
+        else if (action == "expand") { ExpandCollapsePattern ep = (ExpandCollapsePattern)Pat(el, ExpandCollapsePattern.Pattern, "expand"); ep.Expand(); state = ep.Current.ExpandCollapseState.ToString(); }
+        else if (action == "collapse") { ExpandCollapsePattern ep = (ExpandCollapsePattern)Pat(el, ExpandCollapsePattern.Pattern, "collapse"); ep.Collapse(); state = ep.Current.ExpandCollapseState.ToString(); }
+        else if (action == "scroll_into_view") ((ScrollItemPattern)Pat(el, ScrollItemPattern.Pattern, "scroll_into_view")).ScrollIntoView();
+        else if (action == "focus") el.SetFocus();
+        else throw new Exception("unknown action: " + action);
+      } catch (ElementNotAvailableException) { throw new Exception("the element is gone (the window changed): run elements again"); }
       return null;
     }, Int(a, "timeoutMs", 4000));
     Thread.Sleep(60);
     return D("action", action, "state", state);
+  }
+  // ShellExecute, like the Run box: a program, a file (its default app) or an address. Reports the process and the windows that appeared.
+  static object Open(Dictionary<string, object> a) {
+    string target = Str(a, "target", ""); if (target.Trim().Length == 0) throw new Exception("open: target is required");
+    string args = Str(a, "args", null), cwd = Str(a, "cwd", null), verb = Str(a, "verb", null);
+    int waitMs = Math.Min(15000, Math.Max(0, Int(a, "waitMs", 3000)));
+    HashSet<long> before = new HashSet<long>();
+    foreach (object o in (List<object>)((Dictionary<string, object>)Windows(new Dictionary<string, object>()))["windows"]) before.Add(Convert.ToInt64(((Dictionary<string, object>)o)["hwnd"]));
+    ProcessStartInfo psi = new ProcessStartInfo(target.Trim()); psi.UseShellExecute = true;
+    if (args != null) psi.Arguments = args; if (cwd != null) psi.WorkingDirectory = cwd; if (verb != null) psi.Verb = verb;
+    Process p = Process.Start(psi);
+    int pid = p == null ? 0 : p.Id; string pname = null; bool exited = false; int exitCode = 0;
+    List<object> fresh = new List<object>(); Stopwatch sw = Stopwatch.StartNew();
+    while (waitMs > 0) {
+      Thread.Sleep(150);
+      fresh.Clear();
+      foreach (object o in (List<object>)((Dictionary<string, object>)Windows(new Dictionary<string, object>()))["windows"])
+        if (!before.Contains(Convert.ToInt64(((Dictionary<string, object>)o)["hwnd"]))) fresh.Add(o);
+      if (fresh.Count > 0 || sw.ElapsedMilliseconds >= waitMs) break;
+    }
+    if (p != null) { try { pname = p.ProcessName; exited = p.HasExited; if (exited) exitCode = p.ExitCode; } catch (Exception) { } }
+    return D("started", true, "pid", p == null ? null : (object)pid, "process", pname, "exited", exited, "exitCode", exited ? (object)exitCode : null, "windows", fresh);
   }
 
   // ---------- keys ----------
@@ -531,7 +722,7 @@ public static class Exec {
     int times = Math.Min(3, Math.Max(1, Int(a, "times", 1)));
     uint down, up, data; Btn(btn, out down, out up, out data);
     List<ushort> mods = ModsOf(a);
-    PointOk(x, y); Expect(a, x, y, "");
+    PointOk(x, y); Expect(a, x, y, ""); Guard(a);
     Stopwatch sw = Stopwatch.StartNew();
     ModsDown(mods);
     try {
@@ -547,12 +738,13 @@ public static class Exec {
   }
   static object Move(Dictionary<string, object> a) {
     int x = Int(a, "x", 0), y = Int(a, "y", 0);
+    PointOk(x, y); Guard(a);
     GoTo(x, y); Thread.Sleep(15);
     return D("cursor", Cur());
   }
   static object MouseButton(Dictionary<string, object> a, bool pressed) {
     string btn = Str(a, "button", "left").ToLowerInvariant(); uint down, up, data; Btn(btn, out down, out up, out data);
-    if (Has(a, "x") && Has(a, "y")) { GoTo(Int(a, "x", 0), Int(a, "y", 0)); Thread.Sleep(15); }
+    if (Has(a, "x") && Has(a, "y")) { Guard(a); GoTo(Int(a, "x", 0), Int(a, "y", 0)); Thread.Sleep(15); }
     Send(new INPUT[] { MouseIn(pressed ? down : up, data) });
     return D("button", btn, "pressed", pressed, "cursor", Cur());
   }
@@ -565,6 +757,7 @@ public static class Exec {
       Dictionary<string, object> p = o as Dictionary<string, object>; if (p == null) throw new Exception("path point must be {x,y}");
       int px = Int(p, "x", 0), py = Int(p, "y", 0); PointOk(px, py); pts.Add(new int[] { px, py });
     }
+    Guard(a);
     string btn = Str(a, "button", "left").ToLowerInvariant(); uint down, up, data; Btn(btn, out down, out up, out data);
     int stepMs = Math.Max(1, Int(a, "stepMs", 6));
     List<ushort> mods = ModsOf(a);
@@ -593,7 +786,7 @@ public static class Exec {
     // dy > 0 scrolls down, dx > 0 scrolls right; the unit is one wheel notch.
     int dx = Int(a, "dx", 0), dy = Int(a, "dy", 0);
     if (Math.Abs(dx) > 200 || Math.Abs(dy) > 200) throw new Exception("scroll is limited to 200 notches per axis");
-    if (Has(a, "x") && Has(a, "y")) { GoTo(Int(a, "x", 0), Int(a, "y", 0)); Thread.Sleep(20); }
+    if (Has(a, "x") && Has(a, "y")) { Guard(a); GoTo(Int(a, "x", 0), Int(a, "y", 0)); Thread.Sleep(20); }
     List<ushort> mods = ModsOf(a);
     ModsDown(mods);
     try {
@@ -646,7 +839,7 @@ public static class Exec {
     return D("keys", keys.Count, "repeat", repeat, "hold", hold);
   }
   static object Focus(Dictionary<string, object> a) {
-    IntPtr h = Hwnd(a, "hwnd");
+    IntPtr h = Alive(Hwnd(a, "hwnd"));
     if (Nat.IsIconic(h)) Nat.ShowWindow(h, 9);
     IntPtr fg = Nat.GetForegroundWindow(); uint pid; uint fgT = Nat.GetWindowThreadProcessId(fg, out pid); uint me = Nat.GetCurrentThreadId();
     bool att = false; if (fgT != 0 && fgT != me) att = Nat.AttachThreadInput(me, fgT, true);

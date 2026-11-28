@@ -40,8 +40,16 @@ export interface Rect { x: number; y: number; w: number; h: number }
 
 export type ImageFormat = 'jpeg' | 'png'
 
+/** A numbered box drawn over a screen rectangle of the delivered image (set-of-marks); `n` is the number shown. */
+export interface Mark extends Rect { n: number }
+
+/** The stale-image guard of a mouse action that cites a capture: `ref` is the capture's ref, x and y its image pixels. */
+export interface Guard { ref: number; x: number; y: number }
+
 /** What a screenshot targets: the whole virtual screen when none of `hwnd`, `monitor` or `region` is given. */
 export interface ScreenshotArgs {
+  /** Numbered boxes to draw over the image (screen pixels). */
+  marks?: Mark[]
   /** A window by handle (captured even covered, cropped to its visible frame). */
   hwnd?: number
   /** A monitor by index (see `displays`). */
@@ -71,6 +79,8 @@ export interface ScreenshotResult {
   origin: { x: number; y: number }
   source: 'screen' | 'monitor' | 'region' | 'window' | 'window-region'
   pwOk: boolean
+  /** The executor's handle of this capture, for the stale-image guard. */
+  ref: number
   bytes: number
   captureMs: number
   totalMs: number
@@ -86,25 +96,67 @@ export interface DisplaysResult {
 export type MouseButton = 'left' | 'right' | 'middle' | 'back' | 'forward'
 export type Modifier = 'ctrl' | 'shift' | 'alt' | 'win'
 
+/** What `act` does to an element (the executor's names). */
+export type ActAction = 'invoke' | 'set' | 'toggle' | 'select' | 'expand' | 'collapse' | 'scroll_into_view' | 'focus'
+
+/** One top-level window, in screen pixels. */
+export interface WindowInfo {
+  hwnd: number
+  title: string
+  class: string
+  pid: number
+  process: string
+  rect: Rect
+  frame: Rect | null
+  visible: boolean
+  minimized: boolean
+  cloaked: boolean
+  foreground: boolean
+  z: number
+}
+
+/** One UI Automation element, in screen pixels; `patterns` are the UIA patterns it supports. */
+export interface ElementNode {
+  id: string
+  name: string
+  role: string
+  automationId?: string
+  class?: string
+  rect?: Rect
+  enabled: boolean
+  offscreen: boolean
+  focused?: boolean
+  patterns: string[]
+  value?: string
+  password?: boolean
+  toggle?: string
+  selected?: boolean
+  expanded?: string
+  children?: ElementNode[]
+  hasMore?: boolean
+}
+
 /** The ops of the executor and their arguments (screen pixels everywhere). */
 export interface ExecOps {
   ping: { args: Record<string, never>; result: { pong: true; protocol: number; pid: number; bootMs: number; dpi: string } }
   displays: { args: Record<string, never>; result: DisplaysResult }
   screenshot: { args: ScreenshotArgs; result: ScreenshotResult }
   cursor: { args: Record<string, never>; result: { x: number; y: number } }
-  click: { args: { x: number; y: number; button?: MouseButton; times?: 1 | 2 | 3; modifiers?: Modifier[]; expect?: number }; result: { x: number; y: number; cursor: { x: number; y: number } } }
-  move: { args: { x: number; y: number }; result: { cursor: { x: number; y: number } } }
-  drag: { args: { path: Array<{ x: number; y: number }>; button?: MouseButton; modifiers?: Modifier[]; stepMs?: number }; result: { points: number; cursor: { x: number; y: number } } }
-  mouse_down: { args: { x?: number; y?: number; button?: MouseButton }; result: { pressed: true } }
-  mouse_up: { args: { x?: number; y?: number; button?: MouseButton }; result: { pressed: false } }
-  scroll: { args: { x?: number; y?: number; dx?: number; dy?: number; modifiers?: Modifier[] }; result: { dx: number; dy: number } }
+  click: { args: { x: number; y: number; button?: MouseButton; times?: 1 | 2 | 3; modifiers?: Modifier[]; expect?: number; guard?: Guard }; result: { x: number; y: number; cursor: { x: number; y: number } } }
+  move: { args: { x: number; y: number; guard?: Guard }; result: { cursor: { x: number; y: number } } }
+  drag: { args: { path: Array<{ x: number; y: number }>; button?: MouseButton; modifiers?: Modifier[]; stepMs?: number; guard?: Guard }; result: { points: number; cursor: { x: number; y: number } } }
+  mouse_down: { args: { x?: number; y?: number; button?: MouseButton; guard?: Guard }; result: { pressed: true } }
+  mouse_up: { args: { x?: number; y?: number; button?: MouseButton; guard?: Guard }; result: { pressed: false } }
+  scroll: { args: { x?: number; y?: number; dx?: number; dy?: number; modifiers?: Modifier[]; guard?: Guard }; result: { dx: number; dy: number } }
   type: { args: { text: string; delayMs?: number; expect?: number }; result: { chars: number } }
   key: { args: { keys: string; repeat?: number; hold?: number; down?: boolean; up?: boolean }; result: { keys?: number } }
-  windows: { args: { all?: boolean; title?: string }; result: { windows: unknown[]; count: number } }
-  elements: { args: { hwnd?: number; id?: string; maxDepth?: number; maxNodes?: number; timeoutMs?: number }; result: { root: unknown; count: number; truncated: boolean } }
-  act: { args: { id: string; action?: 'invoke' | 'set' | 'toggle'; value?: string; timeoutMs?: number }; result: { action: string; state: string | null } }
-  clipboard: { args: { mode?: 'read' | 'write' | 'save' | 'restore' | 'clear'; text?: string }; result: Record<string, unknown> }
-  focus: { args: { hwnd: number }; result: { foreground: boolean } }
+  windows: { args: { all?: boolean; title?: string }; result: { windows: WindowInfo[]; count: number } }
+  elements: { args: { hwnd?: number; id?: string; maxDepth?: number; maxNodes?: number; timeoutMs?: number }; result: { root: ElementNode; hwnd: number; count: number; truncated: boolean } }
+  find: { args: { hwnd?: number; name?: string; role?: string; timeoutMs?: number }; result: { found: boolean; hwnd: number; checked: number; element?: ElementNode } }
+  act: { args: { id: string; action?: ActAction; value?: string; timeoutMs?: number }; result: { action: string; state: string | null } }
+  open: { args: { target: string; args?: string; cwd?: string; verb?: string; waitMs?: number }; result: { started: true; pid: number | null; process: string | null; exited: boolean; exitCode: number | null; windows: WindowInfo[] } }
+  clipboard: { args: { mode?: 'read' | 'write' | 'save' | 'restore' | 'clear'; text?: string }; result: { text?: string | null; hasText?: boolean; formats?: string[]; written?: number } }
+  focus: { args: { hwnd: number }; result: { foreground: boolean; returned: boolean; attached: boolean } }
   hit: { args: { x: number; y: number }; result: { hwnd: number; title: string } }
   close: { args: { hwnd: number }; result: { posted: boolean } }
 }
