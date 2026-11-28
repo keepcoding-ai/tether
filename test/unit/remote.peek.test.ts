@@ -6,8 +6,12 @@ import { describe, test } from 'node:test'
 import {
   decodePeekAck, encodePeekAck, PEEK_ACK_EVERY_BYTES, PEEK_FRAME_MAX_BYTES, PEEK_INPUT_MAX_BYTES, PEEK_RING_MAX_BYTES, PEEK_SEQ_MAX,
   PEEK_WINDOW_BYTES, peekCloseArgs, peekInputArgs, peekOpenArgs, ringTail,
+  LAST_ANSWER_MAX_CHARS, PEEK_PROC_NAME_RE, peekLastAnswerArgs, peekProcOpenArgs, procKey, procNameOf,
 } from '../../src/remote/peek.ts'
 import { MAX_RECORD_CONTENT } from '../../src/remote/constants.ts'
+import { resultBody, type LastAnswerBody } from '../../src/remote/projection.ts'
+import { PROC_NAME_RE } from '../../src/daemon/procs.ts'
+import { remoteMayObserve } from '../../src/remoted/reach.ts'
 
 const text = (b: Uint8Array): string => new TextDecoder('utf-8', { fatal: true }).decode(b)
 
@@ -90,5 +94,49 @@ describe('the tail of the ring a screen starts from', () => {
     const got = text(ringTail('a'.repeat(10_000) + 'FIM', 512))
     assert.equal(got.length, 512)
     assert.ok(got.endsWith('FIM'))
+  })
+})
+
+describe("a process's record and an agent's last answer, the pure half (RR6 6.4, fio-spec 20)", () => {
+  test('a process is opened by its name, the same form tetherd makes them; its key is never a slot', () => {
+    assert.equal(PEEK_PROC_NAME_RE.source, PROC_NAME_RE.source, 'the portal and tetherd agree on a name')
+    assert.deepEqual(peekProcOpenArgs({ name: 'atrium-dev_web' }), { name: 'atrium-dev_web' })
+    for (const b of [{}, { name: '' }, { name: 7 }, { name: 'Build' }, { name: '-x' }, { name: 'a b' }, { name: '../x' }, { name: 'proc:x' }, { name: 'x'.repeat(65) }])
+      assert.equal(peekProcOpenArgs(b), 'bad-request', JSON.stringify(b))
+    assert.equal(procNameOf(procKey('build')), 'build')
+    assert.equal(procNameOf('a1b2c3d4'), undefined)
+    // A slot is opened by `peek.terminal.open` and a process key is not a slot's id.
+    assert.equal(peekOpenArgs({ slotId: procKey('build') }), 'bad-request')
+  })
+
+  test('the last answer asks for a pane by its id', () => {
+    assert.deepEqual(peekLastAnswerArgs({ slotId: 'a1b2c3d4' }), { slotId: 'a1b2c3d4' })
+    for (const b of [{}, { slotId: 7 }, { slotId: '../x' }, { slotId: procKey('x') }]) assert.equal(peekLastAnswerArgs(b), 'bad-request', JSON.stringify(b))
+  })
+
+  test("the reach of a process's record: its two messages carry a valid name and nothing else", () => {
+    assert.equal(remoteMayObserve({ t: 'proc-attach', name: 'build' }), true)
+    assert.equal(remoteMayObserve({ t: 'proc-detach', name: 'build' }), true)
+    for (const m of [
+      { t: 'proc-attach' }, { t: 'proc-attach', name: 'Build' }, { t: 'proc-attach', name: 'b', by: 'x' }, { t: 'proc-attach', name: 'b', observe: true },
+      { t: 'proc-detach', name: 'b', force: true }, { t: 'proc-detach', name: 3 }, { t: 'proc-start', name: 'b' },
+    ]) assert.equal(remoteMayObserve(m as Record<string, unknown>), false, JSON.stringify(m))
+  })
+
+  const answer = (a: unknown, home?: string): LastAnswerBody => JSON.parse(new TextDecoder().decode(resultBody('peek.agent.last-answer', { answer: a, ...(home ? { home } : {}) }))) as LastAnswerBody
+
+  test('the last answer is plain text through the floor of every text of the house: no controls, no bidi, no home folder, a ceiling', () => {
+    const body = answer({ text: 'feito <b>ok</b>\u0007\u202e\u200b\nem C:\\Users\\guga\\obra\n', at: '2026-11-28T10:00:00.000Z', source: 'claude', stale: true, secret: 'x' }, 'C:\\Users\\guga')
+    assert.deepEqual(body, { text: 'feito <b>ok</b>\nem ~\\obra', at: '2026-11-28T10:00:00.000Z', source: 'claude', stale: true })
+    const long = answer({ text: 'a'.repeat(LAST_ANSWER_MAX_CHARS + 500) })
+    assert.deepEqual([long.text?.length, long.cut], [LAST_ANSWER_MAX_CHARS, true])
+    // A cut never leaves half of a pair.
+    const pairs = answer({ text: `${'a'.repeat(LAST_ANSWER_MAX_CHARS - 1)}😀😀` })
+    assert.ok(!/[\ud800-\udbff]$/.test(pairs.text!) && pairs.cut === true)
+    assert.deepEqual(answer({ text: 'x', at: 'ontem', source: 'a\nb' }), { text: 'x', source: 'a b' }, 'an invalid time is dropped, the source is one line')
+  })
+
+  test('no answer: `none`, for an empty text, blanks or what is not text', () => {
+    for (const a of [{ none: true }, { text: '' }, { text: ' \n\t ' }, { text: 7 }, {}, null, 'x', undefined]) assert.deepEqual(answer(a), { none: true }, JSON.stringify(a))
   })
 })

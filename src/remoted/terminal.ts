@@ -19,8 +19,14 @@
 // is given: everything before the answer is in the ring, and from the answer on it queues what comes. So what the device
 // draws after a `reset` is the ring at T and then exactly the output after T: no gap, nothing twice.
 //
+// Two sources, one flow (RR6 6.4, fio-spec 20). What a stream watches is a KEY: a slot's id, or `proc:<name>` for the record
+// of a background process (src/remote/peek.ts procKey). Everything above holds for both, ceilings and closings included;
+// they differ in three places only: the pipe messages (`attach`/`detach` for a slot, `proc-attach`/`proc-detach` for a
+// process, in `pipePeek`), the line breaks (a log has bare LF, a screen needs CR LF: `crlf`), and the keys, which a process
+// does not take (`input` refuses them). A process's record has no ring: its scrollback is the run's output so far.
+//
 // Nothing of a pane is ever logged or audited here: the log and the audit carry ids, counts and closed words.
-import { PEEK_SEQ_MAX, ringTail, type PeekClosedWhy } from '../remote/peek.ts'
+import { PEEK_SEQ_MAX, procNameOf, ringTail, type PeekClosedWhy } from '../remote/peek.ts'
 import { LIMITS, type Limits } from './limits.ts'
 import { remoteMayObserve } from './reach.ts'
 
@@ -71,6 +77,7 @@ export type PeekOpenResult = { ok: true; stream: number; cols: number; rows: num
 export type PeekInputResult =
   | { ok: true; seq: number; slotId: string; repeat: boolean }
   | { ok: false; why: 'unknown-stream' }
+  | { ok: false; why: 'read-only'; slotId: string }
   | { ok: false; why: 'slow-down'; slotId: string }
   | { ok: false; why: 'out-of-order'; expect: number; slotId: string }
 
@@ -97,13 +104,20 @@ export interface PeekClient {
  */
 export function pipePeek(client: PeekClient): PeekPipe {
   return {
-    attach(slotId, done) {
-      const msg = { t: 'attach', slotId, observe: true }
+    attach(key, done) {
+      const proc = procNameOf(key)
+      const msg = proc !== undefined ? { t: 'proc-attach', name: proc } : { t: 'attach', slotId: key, observe: true }
       if (!remoteMayObserve(msg)) { done({ code: 'outside-reach' }); return }
-      client.ask(msg, (err, reply) => done(err ? { code: (err as { code?: unknown }).code as string | undefined } : undefined, reply))
+      client.ask(msg, (err, reply) => {
+        // Tetherd's code for a process it does not know is `unknown-proc`: the same refusal as a pane it does not know.
+        const code = err ? ((err as { code?: unknown }).code as string | undefined) : undefined
+        if (err) { done({ code: code === 'unknown-proc' ? 'unknown-slot' : code }); return }
+        done(undefined, reply)
+      })
     },
-    detach(slotId) {
-      const msg = { t: 'detach', slotId }
+    detach(key) {
+      const proc = procNameOf(key)
+      const msg = proc !== undefined ? { t: 'proc-detach', name: proc } : { t: 'detach', slotId: key }
       if (remoteMayObserve(msg)) client.request(msg).catch(() => { /* the pane is gone, or the pipe: nothing is observed either way */ })
     },
     input(slotId, data) {
@@ -111,6 +125,11 @@ export function pipePeek(client: PeekClient): PeekPipe {
     },
   }
 }
+/** A log's line breaks as a screen takes them: every LF a CR LF (a bare LF would step down and stay in the same column). */
+const crlf = (text: string): string => text.replace(/\r?\n/g, '\r\n')
+/** The size a process's record is drawn at: wide, for the lines of a log (the device wraps nothing of its own). */
+const PROC_COLS = 100
+const PROC_ROWS = 30
 const SIZE_MAX = 2000
 const sizeOr = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= SIZE_MAX ? v : fallback)
 
@@ -235,7 +254,8 @@ export class TerminalPeek<O extends object> {
     lane.atMs = now
     let w = this.#watches.get(slotId)
     if (!w) {
-      w = { slotId, viewers: new Set(), cols: 80, rows: 24, syncing: false, token: 0, syncedMs: -Infinity, timer: undefined, dead: false }
+      const proc = procNameOf(slotId) !== undefined
+      w = { slotId, viewers: new Set(), cols: proc ? PROC_COLS : 80, rows: proc ? PROC_ROWS : 24, syncing: false, token: 0, syncedMs: -Infinity, timer: undefined, dead: false }
       this.#watches.set(slotId, w)
     }
     const stream = this.#nextStream.get(owner) ?? 1
@@ -277,6 +297,8 @@ export class TerminalPeek<O extends object> {
   input(owner: O, stream: number, seq: number, data: string, bytes: number): PeekInputResult {
     const v = this.#byOwner.get(owner)?.get(stream)
     if (!v || v.fresh) return { ok: false, why: 'unknown-stream' }
+    // A process's record takes no keys, whatever the device's scopes: nothing here reaches the pipe.
+    if (procNameOf(v.slotId) !== undefined) return { ok: false, why: 'read-only', slotId: v.slotId }
     const bar = this.#d.barred(v.owner)
     if (bar) { this.#end(v, bar, true); return { ok: false, why: 'unknown-stream' } }
     const lane = v.lane
@@ -322,6 +344,7 @@ export class TerminalPeek<O extends object> {
   output(slotId: string, text: string): void {
     const w = this.#watches.get(slotId)
     if (!w || text === '') return
+    if (procNameOf(slotId) !== undefined) text = crlf(text)
     let bytes: Uint8Array | undefined
     for (const v of [...w.viewers]) {
       // A stream waiting for a screen keeps nothing: the ring it will be given has this output.
@@ -492,7 +515,8 @@ export class TerminalPeek<O extends object> {
     const now = this.#d.now()
     for (const v of [...w.viewers]) {
       if (v.state !== 'sync' || !this.#ready(v)) continue
-      ring ??= ringTail(typeof reply!.scrollback === 'string' ? reply!.scrollback : '', this.#ringMax)
+      const scrollback = typeof reply!.scrollback === 'string' ? reply!.scrollback : ''
+      ring ??= ringTail(procNameOf(w.slotId) !== undefined ? crlf(scrollback) : scrollback, this.#ringMax)
       v.state = 'live'
       this.#push(v, { k: 'screen', cols: w.cols, rows: w.rows, reset: true }, ITEM_COST)
       if (ring.length > 0) this.#push(v, { k: 'data', b: ring, off: 0 }, ring.length + ITEM_COST)

@@ -46,7 +46,7 @@ import { usableCredential, type CredentialRow, type DenyRow, type LiveDevice, ty
 import { challengeLive, DevicePresence, PRESENCE_CLOCK, type PendingChallenge, type PresenceClock, type UvPurposeName } from './uv.ts'
 import { decodeBin, encodeBin } from '../remote/index.ts'
 import { outOfOrderBody } from '../remote/projection.ts'
-import { decodePeekAck, peekCloseArgs, peekInputArgs, peekOpenArgs, type PeekClosedWhy } from '../remote/peek.ts'
+import { decodePeekAck, peekCloseArgs, peekInputArgs, peekLastAnswerArgs, peekOpenArgs, peekProcOpenArgs, procKey, type PeekClosedWhy } from '../remote/peek.ts'
 import { TerminalPeek, type PeekOpenRefusal, type PeekPipe, type PeekTimers } from './terminal.ts'
 
 /** The body of uv.register (two base64url strings within the caps of WEBAUTHN_LIMITS) fits in this, JSON included. */
@@ -160,7 +160,7 @@ const UNCACHED_ACT_OPS: ReadonlySet<number> = new Set([
   // The terminal's lines (RR6 6.2, fio-spec 19) are idempotent by what they leave too: an open's actId names the terminal
   // session and opening it again replaces its stream; closing twice is nothing; keys are numbered in the session, and a
   // number already taken types nothing. A person typing sends hundreds a minute: they must not push a speech's act out.
-  'peek.terminal.open', 'peek.terminal.close', 'peek.terminal.input',
+  'peek.terminal.open', 'peek.terminal.close', 'peek.terminal.input', 'peek.proc.open', 'peek.proc.close',
 ].map((n) => opByName(n)!.code))
 /** The keys into a terminal: counted by the device's own rate of typing, not its requests nor its gestures. */
 const TYPING_OP = opByName('peek.terminal.input')!.code
@@ -316,25 +316,26 @@ export class House {
   }
 
   /** `peek.terminal.open`: the stream, the pane's size and the count of this terminal session's keys; the screen follows the answer. */
-  async #peekOpen(s: SessionRoute, req: Req, body: Record<string, unknown>): Promise<Served> {
+  async #peekOpen(s: SessionRoute, req: Req, body: Record<string, unknown>, op: 'peek.terminal.open' | 'peek.proc.open' = 'peek.terminal.open'): Promise<Served> {
     const peek = this.#peek
     if (!peek) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented'), final: false }
-    const a = peekOpenArgs(body)
+    // A process's record is a stream of the same flow, watching the key `proc:<name>` (./terminal.ts).
+    const a = op === 'peek.proc.open' ? peekProcOpenArgs(body) : peekOpenArgs(body)
     if (typeof a === 'string') return { status: RES_STATUS.badRequest, bytes: errorBody(a), final: false }
-    const target = a.slotId
+    const target = 'name' in a ? procKey(a.name) : a.slotId
     if (this.#closedTo(s)) return { status: RES_STATUS.failed, bytes: errorBody('failed'), audit: 'refused:revoked', target, final: false }
-    const r = await peek.open(s, a.slotId, toHex(req.actId!))
+    const r = await peek.open(s, target, toHex(req.actId!))
     if (!r.ok) return { status: PEEK_OPEN_STATUS[r.why], bytes: errorBody(r.why), audit: `refused:${r.why}`, target, final: false }
-    return { status: RES_STATUS.ok, bytes: resultBody('peek.terminal.open', r), target, final: false, after: () => peek.start(s, r.stream) }
+    return { status: RES_STATUS.ok, bytes: resultBody(op, r), target, final: false, after: () => peek.start(s, r.stream) }
   }
 
-  #peekClose(s: SessionRoute, body: Record<string, unknown>): Served {
+  #peekClose(s: SessionRoute, body: Record<string, unknown>, op: 'peek.terminal.close' | 'peek.proc.close' = 'peek.terminal.close'): Served {
     const peek = this.#peek
     if (!peek) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented'), final: false }
     const a = peekCloseArgs(body)
     if (typeof a === 'string') return { status: RES_STATUS.badRequest, bytes: errorBody(a), final: false }
     const target = peek.close(s, a.stream)
-    return { status: RES_STATUS.ok, bytes: resultBody('peek.terminal.close', {}), ...(target ? { target } : {}), final: false }
+    return { status: RES_STATUS.ok, bytes: resultBody(op, {}), ...(target ? { target } : {}), final: false }
   }
 
   /**
@@ -350,6 +351,7 @@ export class House {
     if (this.#closedTo(s)) return { status: RES_STATUS.failed, bytes: errorBody('failed'), audit: 'refused:revoked', final: false }
     const r = peek.input(s, a.stream, a.seq, a.data, a.bytes)
     if (r.ok) return { status: RES_STATUS.ok, bytes: resultBody('peek.terminal.input', { seq: r.seq }), audit: r.repeat ? 'replay' : 'ok', target: r.slotId, final: false }
+    if (r.why === 'read-only') return { status: RES_STATUS.failed, bytes: errorBody('read-only'), audit: 'refused:read-only', target: r.slotId, final: false }
     if (r.why === 'unknown-stream') return { status: RES_STATUS.notFound, bytes: errorBody('unknown-stream'), audit: 'refused:unknown-stream', final: false }
     if (r.why === 'slow-down') return { status: RES_STATUS.limit, bytes: errorBody('slow-down'), audit: 'limit:bytes', target: r.slotId, final: false }
     return { status: RES_STATUS.failed, bytes: outOfOrderBody(r.expect), audit: 'refused:out-of-order', target: r.slotId, final: false }
@@ -998,6 +1000,7 @@ export class House {
       case 'channels.page':
       case 'regency.tree':
       case 'create.options':
+      case 'peek.agent.last-answer':
         return this.#extRead(s, line.name, body, dv?.scopes ?? [])
       case 'channels.say':
       case 'channels.react':
@@ -1031,6 +1034,8 @@ export class House {
       case 'peek.terminal.open': return this.#peekOpen(s, req, body)
       case 'peek.terminal.close': return this.#peekClose(s, body)
       case 'peek.terminal.input': return this.#peekInput(s, body)
+      case 'peek.proc.open': return this.#peekOpen(s, req, body, 'peek.proc.open')
+      case 'peek.proc.close': return this.#peekClose(s, body, 'peek.proc.close')
       case 'uv.challenge': return this.#uvChallenge(s, body)
       case 'uv.assert': return this.#uvAssert(s, line, req)
       case 'uv.register': return this.#uvRegister(s, body)
@@ -1092,6 +1097,13 @@ export class House {
         case 'create.options':
           bytes = resultBody(op, { answer: await reads.read(op, {}) })
           break
+        // An agent's last answer (RR6 6.4): the pair is the extension's own `last-answer`; the projector is the text's floor.
+        case 'peek.agent.last-answer': {
+          const a = peekLastAnswerArgs(body)
+          if (typeof a === 'string') return bad
+          bytes = resultBody(op, { answer: await reads.read(op, { slotId: a.slotId }), home: this.#d.userHome })
+          break
+        }
       }
     } catch (e) {
       if (!(e instanceof ReadError)) throw e
@@ -1102,7 +1114,7 @@ export class House {
     }
     if (bytes.length > READ_BODY_MAX) return { status: RES_STATUS.failed, bytes: errorBody('too-large') }
     if (op === 'regency.tree') s.follows.regency = true
-    else if (op !== 'create.options') s.follows.channels = true
+    else if (op !== 'create.options' && op !== 'peek.agent.last-answer') s.follows.channels = true
     return { status: RES_STATUS.ok, bytes }
   }
 

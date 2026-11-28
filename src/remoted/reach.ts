@@ -13,6 +13,7 @@ import type { OP_TABLE } from '../remote/scopes.ts'
 import type { ClientMessage } from '../daemon/protocol.ts'
 import type { OpName } from '../remote/index.ts'
 import { remoteRecipeOk } from './recipe.ts'
+import { LAST_ANSWER_REQUEST, PEEK_PROC_NAME_RE } from '../remote/peek.ts'
 
 export type PipeType = ClientMessage['t']
 export type PipeReach = 'op' | 'ext-read' | 'observe' | 'portal' | 'never'
@@ -40,7 +41,10 @@ export const PIPE_REACH = {
   'proc-list': 'op', 'proc-info': 'op', 'proc-start': 'op', 'proc-stop': 'op', 'proc-restart': 'op',
   'proc-forget': 'op', 'proc-use': 'op', 'proc-release': 'op',
   'proc-adopt': 'never', 'proc-ports': 'never',
-  'proc-seen': 'never', 'proc-attach': 'never', 'proc-detach': 'never', 'proc-host': 'never', 'proc-host-stop': 'never',
+  'proc-seen': 'never', 'proc-host': 'never', 'proc-host-stop': 'never',
+  // A process's record, read only (RR6 6.4): `proc-attach` gives the run's scrollback and then its output, `proc-detach`
+  // lets go. There is no message that writes to a process, so the class holds only what reads (REMOTE_OBSERVE_ARGS: the name, nothing else).
+  'proc-attach': 'observe', 'proc-detach': 'observe',
   // The person types from afar (RR6 6.2): `input` only into a slot this same connection observes (tetherd checks its own
   // list of who observes what, src/daemon/server.ts), with nothing in the message but the slot and the keys. `typed` is of a
   // `direct` client that already wrote to the pane's host: the portal is never one.
@@ -107,6 +111,8 @@ export const EXT_READS = {
   'regency.tree': { ext: 'regency', name: 'tree.read' },
   // "+ Novo" from afar (RR5 5.3): the choices (src/remote/create.ts CREATE_OPTIONS_REQUEST).
   'create.options': { ext: 'regency', name: 'create.options' },
+  // An agent's last answer (RR6 6.4): one read of the `for-agents` extension, which clears no attention and writes nothing.
+  'peek.agent.last-answer': { ext: 'for-agents', name: LAST_ANSWER_REQUEST },
 } as const satisfies { readonly [K in ExtReadOp]: ExtReadPair }
 
 /**
@@ -251,11 +257,14 @@ export const REMOTE_OBSERVE_ARGS = {
   'attach': { slotId: 'string', observe: [true] },
   'detach': { slotId: 'string' },
   'input': { slotId: 'string', data: 'keys' },
+  'proc-attach': { name: 'string' },
+  'proc-detach': { name: 'string' },
 } as const satisfies { readonly [T in ObservePipeType]: Readonly<Record<string, ArgRule>> }
 
 /** The lines of the table of the terminal's scopes, and what they and the other lines emit. */
 type PeekLine = { [K in OpName]: (typeof OP_TABLE)[K]['scope'] extends `peek:terminal:${string}` ? K : never }[OpName]
-type EmittedByPeek = (typeof OP_TABLE)[PeekLine]['pipe'][number]
+/** The terminal's lines emit the class `observe` and, for the one read of an answer, `ext-request` (a pair of EXT_READS). */
+type EmittedByPeek = Exclude<(typeof OP_TABLE)[PeekLine]['pipe'][number], 'ext-request'>
 type EmittedByOthers = (typeof OP_TABLE)[Exclude<OpName, PeekLine>]['pipe'][number]
 /**
  * The class `observe` is exactly what the terminal's lines emit, and no line of another scope emits a type of it: a line
@@ -279,6 +288,8 @@ export function remoteMayObserve(msg: Readonly<Record<string, unknown>>): boolea
   if (typeof t !== 'string' || !Object.hasOwn(REMOTE_OBSERVE_ARGS, t)) return false
   if (t === 'attach' && msg.observe !== true) return false
   if (t === 'input' && (typeof msg.slotId !== 'string' || typeof msg.data !== 'string')) return false
+  // A process's record: its name, in the form tetherd makes them (never a path, never another slot's key).
+  if ((t === 'proc-attach' || t === 'proc-detach') && !(typeof msg.name === 'string' && PEEK_PROC_NAME_RE.test(msg.name))) return false
   return fieldsWithin(msg, REMOTE_OBSERVE_ARGS[t as ObservePipeType] as Readonly<Record<string, ArgRule>>)
 }
 

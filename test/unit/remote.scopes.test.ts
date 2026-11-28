@@ -119,7 +119,8 @@ describe('the table of remote operations is total', () => {
       for (const t of l.pipe) {
         const reach = (PIPE_REACH as Record<string, PipeReach>)[t]
         // RR6 6.2: the terminal's lines (range 0x05) emit the class 'observe', and no other line does.
-        if (l.code >>> 8 === 0x05) assert.equal(reach, 'observe', `${l.name} emits ${t}, which must be classified 'observe'`)
+        // (the one read of an answer, RR6 6.4, is a pair of EXT_READS like any other)
+        if (l.code >>> 8 === 0x05) assert.equal(reach, t === 'ext-request' ? 'ext-read' : 'observe', `${l.name} emits ${t}, which must be classified 'observe'`)
         else assert.ok(reach === 'op' || reach === 'ext-read', `${l.name} emits ${t}, which must be classified 'op' (or 'ext-read' for ext-request)`)
       }
     }
@@ -150,7 +151,7 @@ describe('the table of remote operations is total', () => {
     const viaOps = Object.entries(PIPE_REACH as Record<string, PipeReach>).filter(([, r]) => r === 'op').map(([t]) => t).sort()
     const viaObserve = Object.entries(PIPE_REACH as Record<string, PipeReach>).filter(([, r]) => r === 'observe').map(([t]) => t).sort()
     assert.deepEqual([...new Set(OPS.flatMap(l => l.pipe))].filter(t => t !== 'ext-request' && !viaObserve.includes(t)).sort(), viaOps, "a type is 'op' exactly when some line emits it")
-    assert.deepEqual([...new Set(OPS.filter(l => l.code >>> 8 === 0x05).flatMap(l => l.pipe))].sort(), viaObserve, "a type is 'observe' exactly when a terminal line emits it")
+    assert.deepEqual([...new Set(OPS.filter(l => l.code >>> 8 === 0x05).flatMap(l => l.pipe))].filter(t => t !== 'ext-request').sort(), viaObserve, "a type is 'observe' exactly when a terminal line emits it")
     assert.deepEqual(Object.entries(PIPE_REACH).filter(([, r]) => r === 'ext-read').map(([t]) => t), ['ext-request'], "only ext-request is of the class 'ext-read'")
     for (const tunnel of ['verb', 'object-set', 'object-get', 'verb-list', 'typed', 'shutdown'])
       assert.equal(PIPE_REACH[tunnel as PipeType], 'never', `${tunnel}: no remote path`)
@@ -164,7 +165,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
     const emitters = OPS.filter(l => l.pipe.includes('ext-request' as never)).map(l => l.name).sort()
     assert.deepEqual([...Object.keys(EXT_READS), ...Object.keys(EXT_WRITES)].sort(), emitters, 'one pair per line that emits ext-request, and no pair without one')
     assert.deepEqual(Object.keys(EXT_READS).filter(k => Object.hasOwn(EXT_WRITES, k)), [])
-    assert.deepEqual(Object.keys(EXT_READS).sort(), ['channels.file', 'channels.marks', 'channels.page', 'create.options', 'regency.tree'])
+    assert.deepEqual(Object.keys(EXT_READS).sort(), ['channels.file', 'channels.marks', 'channels.page', 'create.options', 'peek.agent.last-answer', 'regency.tree'])
     assert.deepEqual(Object.keys(EXT_WRITES).filter(n => n.startsWith('channels.')).sort(), [
       'channels.close', 'channels.create', 'channels.join', 'channels.mute', 'channels.poll', 'channels.poll-close', 'channels.react',
       'channels.remove', 'channels.reopen', 'channels.say', 'channels.seen', 'channels.unmute', 'channels.vote',
@@ -237,6 +238,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'channels.file': { ext: 'channels', name: 'history' },
       'regency.tree': { ext: 'regency', name: 'tree.read' },
       'create.options': { ext: 'regency', name: 'create.options' },
+      'peek.agent.last-answer': { ext: 'for-agents', name: 'last-answer' },
     })
     // The writes of the same extensions (the person's speech and gestures, the app's publish): none is a read pair.
     const writes = ['say', 'seen', 'react', 'vote', 'poll', 'poll-close', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'tree.publish']
@@ -300,7 +302,8 @@ describe('the gate decides by the table alone', () => {
   test('no credential [E-8]: reads pass, acts outside the session family and every window or per-act line answer 0x05', () => {
     for (const l of OPS) {
       const v = status(gate(req(l.code), ctx({ presence: PRESENCE.noCredential })))
-      const refused = l.presence === 'window' || l.presence === 'per-act' || (l.scope !== 'session' && l.mutates && !l.allowedWithoutCredential)
+      // E-8: no `peek:*` line passes without a credential, not even the reads of it (gate.ts).
+      const refused = l.presence === 'window' || l.presence === 'per-act' || l.scope.startsWith('peek:') || (l.scope !== 'session' && l.mutates && !l.allowedWithoutCredential)
       assert.equal(v, refused ? RES_STATUS.presenceRequired : RES_STATUS.ok, l.name)
     }
   })
@@ -342,7 +345,7 @@ describe("the class 'op' (RR5 5.2): the management acts, each type with its clos
       assert.ok(l.pipe.length >= 1 && l.pipe.every(t => ops.includes(t)), l.name)
       assert.ok(l.body !== undefined, `${l.name}: a strict body`)
     }
-    for (const kept of ['create', 'set-want', 'set-profile', 'proc-adopt', 'proc-host-stop', 'proc-attach', 'pause-start', 'object-set', 'verb', 'typed'])
+    for (const kept of ['create', 'set-want', 'set-profile', 'proc-adopt', 'proc-host-stop', 'pause-start', 'object-set', 'verb', 'typed'])
       assert.equal(PIPE_REACH[kept as PipeType], 'never', `${kept}: still no remote path`)
     assert.equal(Object.hasOwn(REMOTE_ACT_ARGS, 'input'), false, 'typing is no management act: it passes only by the rule of the class observe')
     assert.equal(remoteMayAct({ t: 'input', slotId: 's1', data: 'x' }), false)
@@ -362,9 +365,9 @@ describe("the class 'op' (RR5 5.2): the management acts, each type with its clos
 })
 
 describe("the class 'observe' (RR6 6.1, 6.2): peeking at a terminal without setting its size, and typing in the one peeked at", () => {
-  test('the rules are exactly the types of the class: attach, detach and input; resizing and reading the screen stay without a path', () => {
+  test('the rules are exactly the types of the class: attach, detach and input (and a process record\'s two); resizing and reading the screen stay without a path', () => {
     const observe = Object.entries(PIPE_REACH as Record<string, PipeReach>).filter(([, r]) => r === 'observe').map(([t]) => t).sort()
-    assert.deepEqual(observe, ['attach', 'detach', 'input'])
+    assert.deepEqual(observe, ['attach', 'detach', 'input', 'proc-attach', 'proc-detach'])
     assert.deepEqual(Object.keys(REMOTE_OBSERVE_ARGS).sort(), observe)
     for (const kept of ['typed', 'resize', 'read-screen']) assert.equal(PIPE_REACH[kept as PipeType], 'never', `${kept}: still no remote path`)
   })
@@ -383,6 +386,7 @@ describe("the class 'observe' (RR6 6.1, 6.2): peeking at a terminal without sett
     const line = (n: OpName) => OPS.find(l => l.name === n)!
     assert.deepEqual(OPS.filter(l => l.code >>> 8 === 0x05).map(l => [l.name, l.code]), [
       ['peek.terminal.open', 0x0500], ['peek.terminal.close', 0x0501], ['peek.terminal.input', 0x0502],
+      ['peek.proc.open', 0x0510], ['peek.proc.close', 0x0511], ['peek.agent.last-answer', 0x0520],
     ])
     for (const n of ['peek.terminal.open', 'peek.terminal.close'] as const) {
       assert.deepEqual([line(n).scope, line(n).presence, line(n).mutates, line(n).gesture], ['peek:terminal:read', 'unlocked', true, true], n)
@@ -391,6 +395,16 @@ describe("the class 'observe' (RR6 6.1, 6.2): peeking at a terminal without sett
     assert.deepEqual([line('peek.terminal.close').body, line('peek.terminal.close').pipe], [['stream'], ['detach']])
     const input = line('peek.terminal.input')
     assert.deepEqual([input.scope, input.presence, input.mutates, input.gesture, input.body, input.pipe], ['peek:terminal:write', 'window', true, true, ['stream', 'seq', 'data'], ['input']])
+    // RR6 6.4 (fio-spec 20): a process's record and an agent's last answer are READ lines: the read scope, no write scope, no
+    // window, and no line of them emits `input` (the only line that does is the terminal's).
+    for (const n of ['peek.proc.open', 'peek.proc.close', 'peek.agent.last-answer'] as const) {
+      assert.deepEqual([line(n).scope, line(n).presence], ['peek:terminal:read', 'unlocked'], n)
+      assert.equal((line(n).pipe as readonly string[]).includes('input'), false, `${n}: takes no keys`)
+      assert.equal(status(gate(req(OP_CODES[n]), ctx({ scopes: new Set([...ALL].filter(s => s !== 'peek:terminal:write')) }))), RES_STATUS.ok, `${n}: the read scope is enough`)
+    }
+    assert.deepEqual([line('peek.proc.open').body, line('peek.proc.open').pipe, line('peek.proc.close').body, line('peek.proc.close').pipe], [['name'], ['proc-attach'], ['stream'], ['proc-detach']])
+    assert.deepEqual([line('peek.agent.last-answer').body, line('peek.agent.last-answer').pipe, line('peek.agent.last-answer').mutates], [['slotId'], ['ext-request'], false])
+    assert.deepEqual(OPS.filter(l => (l.pipe as readonly string[]).includes('input')).map(l => l.name), ['peek.terminal.input'])
     // No line of the table sets a size or reads the screen whole: the PTY's size is never the device's.
     assert.equal(OPS.some(l => (l.pipe as readonly string[]).includes('resize') || (l.pipe as readonly string[]).includes('read-screen')), false)
     // The gate, by the table alone: the read scope does not type; a locked or window-less session does not type; a device

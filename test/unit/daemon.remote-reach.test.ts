@@ -33,6 +33,8 @@ const HANDLERS: Record<string, readonly string[]> = {
   channels: ['marks', 'history', 'say', 'react', 'vote', 'poll', 'seen', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'poll-close', 'leave', 'members', 'asks'],
   // RR5 5.1: `act` is the bridge of the app's gestures; RR5 5.3: the choices and the creation of "+ Novo".
   regency: ['tree.read', 'tree.publish', 'act', 'act.take', 'create.options', 'create'],
+  // RR6 6.4: an agent's last answer, one read beside the verbs of the same extension, which stay outside the reach.
+  'for-agents': ['last-answer'],
 }
 const NEVER = Object.entries(PIPE_REACH).filter(([, r]) => r === 'never').map(([t]) => t as PipeType)
 const KEYSTROKES: readonly PipeType[] = ['input', 'typed']
@@ -85,6 +87,24 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
     const lines = logs.slice(from)
     assert.equal(lines.filter((l) => l === 'remote client: an ext-request outside its reach refused').length, 9, lines.join('\n'))
     assert.equal(lines.some((l) => l.includes(MARKER) || /leave|members|act\.take|tree\.publish|device\.revoke/.test(l)), false, 'the log names no extension, request nor argument')
+  })
+
+  test("RR6 6.4 canaries: a process's record is read only; its two messages carry a name and nothing else, and no write type opens", async () => {
+    const from = logs.length
+    // By name alone they reach tetherd, which answers for the process (it knows none of this name): never `door-denied`.
+    await assert.rejects(remote.request({ t: 'proc-attach', name: 'nada' } as never), (e: unknown) => e instanceof DaemonError && e.code === 'unknown-proc')
+    await remote.request({ t: 'proc-detach', name: 'nada' } as never)
+    let refused = 0
+    for (const m of [
+      { t: 'proc-attach', name: 'nada', by: { kind: 'agent' } }, { t: 'proc-attach', name: 'nada', observe: true }, { t: 'proc-attach' },
+      { t: 'proc-attach', name: '../nada' }, { t: 'proc-attach', name: 'Nada' }, { t: 'proc-attach', name: 7 }, { t: 'proc-attach', name: 'x'.repeat(65) },
+      { t: 'proc-detach', name: 'nada', force: true }, { t: 'proc-detach' },
+    ]) { await assert.rejects(remote.request(m as never), denied, JSON.stringify(m)); refused++ }
+    // Nothing writes to a process, and no other process message is of the reach.
+    for (const t of ['proc-adopt', 'proc-ports', 'proc-seen', 'proc-host', 'proc-host-stop']) await assert.rejects(remote.request({ t, name: 'nada' } as never), denied, t)
+    const lines = logs.slice(from)
+    assert.equal(lines.filter((l) => l === 'remote client: a proc-attach outside its reach refused' || l === 'remote client: a proc-detach outside its reach refused').length, refused, lines.join('\n'))
+    assert.ok(Array.isArray((await remote.request({ t: 'list' })).slots), 'the pipe stays up')
   })
 
   test('RR4 B-1: a second hello never relabels the portal; it is refused and logged, and the reach still holds', async () => {

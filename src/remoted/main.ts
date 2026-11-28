@@ -33,6 +33,7 @@ import { APP_ACT_PORTAL_MS } from '../remote/app-acts.ts'
 import { PortalFiles } from './files.ts'
 import { audOf, RelayLink } from './relay.ts'
 import { pipePeek, slotHasEnded } from './terminal.ts'
+import { procKey } from '../remote/peek.ts'
 import type { Limits } from './limits.ts'
 
 const home = tetherHome()
@@ -135,6 +136,8 @@ async function main(): Promise<void> {
   client.on('removed', (id) => { attention.removed(id); feed?.slotsChanged(); feed?.slotEnded(id) })
   // The output and the size of the panes the portal observes for a device that peeks (./terminal.ts): only those reach it.
   client.on('data', (slotId, data) => feed?.slotOutput(slotId, data))
+  // The record of a process (RR6 6.4): the same flow, under the key `proc:<name>` (src/remote/peek.ts).
+  client.on('proc-data', (name, data) => feed?.slotOutput(procKey(name), data))
   client.on('resized', (slotId, cols, rows) => feed?.slotResized(slotId, cols, rows))
   client.on('ext-event', (e) => feed?.extEvent(e.ext, e.name, e.payload))
   attention.reset((await client.request({ t: 'list' })).slots ?? [])

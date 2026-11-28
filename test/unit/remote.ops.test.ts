@@ -102,6 +102,9 @@ describe('remote operations registry', () => {
       [0x0500, 'peek.terminal.open', 'peek:terminal:read', 'unlocked', true, true],
       [0x0501, 'peek.terminal.close', 'peek:terminal:read', 'unlocked', true, true],
       [0x0502, 'peek.terminal.input', 'peek:terminal:write', 'window', true, true],
+      [0x0510, 'peek.proc.open', 'peek:terminal:read', 'unlocked', true, true],
+      [0x0511, 'peek.proc.close', 'peek:terminal:read', 'unlocked', true, true],
+      [0x0520, 'peek.agent.last-answer', 'peek:terminal:read', 'unlocked', false, false],
       [0x0600, 'device.list', 'manage:destructive', 'unlocked', false, false],
       [0x0601, 'device.revoke', 'manage:destructive', 'per-act', true, true],
     ])
@@ -142,7 +145,7 @@ describe('remote operations registry', () => {
       'panes.hibernate', 'panes.wake', 'panes.suspend', 'panes.move', 'panes.close', 'closed.reopen', 'closed.forget',
       'owners.give', 'owners.revoke', 'owners.take', 'owners.return',
       'create.agent', 'create.terminal', 'create.note', 'create.browser', 'create.agent-unrestricted',
-      'peek.terminal.open', 'peek.terminal.close', 'peek.terminal.input',
+      'peek.terminal.open', 'peek.terminal.close', 'peek.terminal.input', 'peek.proc.open', 'peek.proc.close',
       'device.revoke',
     ])
     assert.deepEqual(OPS.filter(l => l.allowedWithoutCredential).map(l => l.name), ['house.key-rotate.ack'])

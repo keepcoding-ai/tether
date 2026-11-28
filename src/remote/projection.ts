@@ -17,7 +17,7 @@ import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
 import { noticeTag, PUSH_BODIES, PUSH_TITLE, type PushKind, type PushNotice } from './webpush.ts'
-import { PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWhy } from './peek.ts'
+import { LAST_ANSWER_MAX_CHARS, PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWhy } from './peek.ts'
 
 // ---- shapes a device receives ------------------------------------------------------------------------------------
 
@@ -114,7 +114,7 @@ export const TALK_ERROR_CODES = [
  * (src/remote/manage.ts ACT_REFUSALS gives each its status). Never tetherd's message: it carries agents' text and paths.
  */
 /** The refusals of peeking at a terminal that no other family already names (`unknown-slot`, `too-many`, `slow-down`, `timeout` are shared). */
-export const PEEK_ERROR_CODES = ['not-running', 'unknown-stream', 'out-of-order'] as const
+export const PEEK_ERROR_CODES = ['not-running', 'unknown-stream', 'out-of-order', 'read-only'] as const
 const MANAGE_ERROR_CODES_LIST = [
   'unknown-slot', 'unknown-proc', 'proc-in-use', 'proc-running', 'proc-not-stopped', 'port-busy', 'proc-host', 'unconfirmed',
   'ronda-unavailable', 'session-missing', 'cwd-missing', 'already-open', 'spawn-failed', 'agent-unavailable',
@@ -1138,6 +1138,25 @@ export function outOfOrderBody(expect: number): Bytes {
   return encode({ error: 'out-of-order', expect: int(expect, 1, PEEK_SEQ_MAX) ?? 1 })
 }
 
+/**
+ * The answer of `peek.agent.last-answer` (RR6 6.4): the text of the agent's last answer as PLAIN text (the device draws it
+ * with `textContent`, never as markup). It goes through the floor of every text of the house: no controls but the line
+ * breaks, no bidi marks nor zero-width characters (`multiline`), the machine's home folder as `~` (`pathsOut`), and a ceiling
+ * (`cut` says it was cut). `none`: the agent has no answer yet (or none that can be read).
+ */
+export interface LastAnswerBody { none?: true; text?: string; at?: string; source?: string; stale?: true; cut?: true }
+export interface LastAnswerSource { answer: unknown; home?: string }
+function lastAnswer(s: LastAnswerSource): LastAnswerBody {
+  const a = rec(s.answer)
+  const clean = typeof a.text === 'string' ? multiline(pathsOut(a.text, s.home)).replace(/\s+$/, '') : ''
+  if (a.none === true || clean.trim() === '') return { none: true }
+  const cut = clean.length > LAST_ANSWER_MAX_CHARS
+  let text = cut ? clean.slice(0, LAST_ANSWER_MAX_CHARS) : clean
+  // A cut in the middle of a pair would leave half of it, which has no UTF-8 of its own.
+  if (cut && /[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1)
+  return opt<LastAnswerBody>({ text }, { at: iso(a.at), source: line(a.source, 24) || undefined, stale: a.stale === true ? true : undefined, cut: cut ? true : undefined })
+}
+
 const empty = (_: Record<string, never>): Record<string, never> => ({})
 /** The projector of an op that has no handler yet: its source is `never`, so no result of it can be built. */
 const unbuilt = (src: never): never => src
@@ -1223,6 +1242,9 @@ export const RESULTS = {
   'peek.terminal.open': peekOpened,
   'peek.terminal.close': empty,
   'peek.terminal.input': peekInputTaken,
+  'peek.proc.open': peekOpened,
+  'peek.proc.close': empty,
+  'peek.agent.last-answer': lastAnswer,
   'device.list': unbuilt,
   'device.revoke': empty,
 } as const satisfies { readonly [K in OpName]: (src: never) => unknown }

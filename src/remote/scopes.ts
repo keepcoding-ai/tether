@@ -122,6 +122,10 @@ export const OP_CODES = {
   'peek.terminal.open': 0x0500,
   'peek.terminal.close': 0x0501,
   'peek.terminal.input': 0x0502,
+  // A process's record and an agent's last answer, read only (RR6 6.4, fio-spec 20).
+  'peek.proc.open': 0x0510,
+  'peek.proc.close': 0x0511,
+  'peek.agent.last-answer': 0x0520,
   'device.list': 0x0600,
   'device.revoke': 0x0601,
 } as const
@@ -306,6 +310,13 @@ export const OP_TABLE = {
   // terminal"), checked on EVERY message (rule 6). Numbered in the terminal session (`seq`): a repeat types nothing, a gap is
   // refused, so a reconnection neither repeats nor reorders keys. Its own rate (limits.ts), never the gestures' 30 a minute.
   'peek.terminal.input': { scope: 'peek:terminal:write', presence: 'window', mutates: true, gesture: true, body: ['stream', 'seq', 'data'], pipe: ['input'] },
+  // A background process's record, read only (RR6 6.4; src/remote/peek.ts): the same flow as a terminal's, from tetherd's
+  // `proc-attach`. The scope is the READ one and no line of the process's source takes keys, so a device that cannot type
+  // still sees it and none types into it. The open's actId is the session's id, as `peek.terminal.open`.
+  'peek.proc.open': { scope: 'peek:terminal:read', presence: 'unlocked', mutates: true, gesture: true, body: ['name'], pipe: ['proc-attach'] },
+  'peek.proc.close': { scope: 'peek:terminal:read', presence: 'unlocked', mutates: true, gesture: true, body: ['stream'], pipe: ['proc-detach'] },
+  // The text of an agent's last answer, one read of the `for-agents` extension (`last-answer`): no state, no gesture, no audit.
+  'peek.agent.last-answer': { scope: 'peek:terminal:read', presence: 'unlocked', mutates: false, gesture: false, body: ['slotId'], pipe: ['ext-request'] },
   'device.list': { scope: 'manage:destructive', presence: 'unlocked', mutates: false, gesture: false, pipe: [] },
   'device.revoke': { scope: 'manage:destructive', presence: 'per-act', mutates: true, gesture: true, body: ['deviceId'], pipe: [] },
 } as const satisfies { readonly [K in OpName]: OpRule }

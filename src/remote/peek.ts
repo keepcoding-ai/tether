@@ -46,7 +46,40 @@ export type PeekRefusal = 'bad-request' | 'too-long'
 /** `peek.terminal.open { slotId }`. The terminal session's id is the request's own actId (see src/remoted/terminal.ts). */
 export function peekOpenArgs(body: Readonly<Record<string, unknown>>): { slotId: string } | PeekRefusal {
   const slotId = body.slotId
-  return typeof slotId === 'string' && SLOT_ID_RE.test(slotId) ? { slotId } : 'bad-request'
+  // A process's key is never a slot's: that stream is opened by `peek.proc.open` only.
+  return typeof slotId === 'string' && SLOT_ID_RE.test(slotId) && procNameOf(slotId) === undefined ? { slotId } : 'bad-request'
+}
+
+// ---- a process's record, read only (RR6 6.4, fio-spec 20) ----------------------------------------------------------------
+// The record of a background process (tetherd's `proc-attach`: the run's scrollback, then its output as it comes) travels as
+// a stream of the very same flow: same window, same acknowledgements, same ceilings, same closings. The portal tells the two
+// sources apart by the key a stream watches: a slot's id (eight hex digits) or `proc:<name>`. A process has no keys to take:
+// `peek.terminal.input` on such a stream is refused, and no op of the process's source types.
+
+/** A process's name as tetherd makes them (src/daemon/procs.ts PROC_NAME_RE; test/unit/remote.peek.test.ts keeps the two equal). */
+export const PEEK_PROC_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
+const PROC_KEY_PREFIX = 'proc:'
+/** The key a process's stream watches (never a slot's id: those are hex). */
+export const procKey = (name: string): string => `${PROC_KEY_PREFIX}${name}`
+/** The name inside a process's key, or undefined for a slot's id. */
+export const procNameOf = (key: string): string | undefined => (key.startsWith(PROC_KEY_PREFIX) ? key.slice(PROC_KEY_PREFIX.length) : undefined)
+
+/** `peek.proc.open { name }`. The terminal session's id is the request's own actId, as in `peek.terminal.open`. */
+export function peekProcOpenArgs(body: Readonly<Record<string, unknown>>): { name: string } | PeekRefusal {
+  const name = body.name
+  return typeof name === 'string' && PEEK_PROC_NAME_RE.test(name) ? { name } : 'bad-request'
+}
+
+// ---- an agent's last answer, read only (RR6 6.4) ---------------------------------------------------------------------
+
+/** The request of the `for-agents` extension this read is (extensions/for-agents/daemon/verbs.ts), and the pair the portal sends. */
+export const LAST_ANSWER_REQUEST = 'last-answer'
+/** The most characters of an answer a device is given; past it the body says `cut`. */
+export const LAST_ANSWER_MAX_CHARS = 8000
+
+/** `peek.agent.last-answer { slotId }`. */
+export function peekLastAnswerArgs(body: Readonly<Record<string, unknown>>): { slotId: string } | PeekRefusal {
+  return peekOpenArgs(body)
 }
 
 /** `peek.terminal.close { stream }`. */

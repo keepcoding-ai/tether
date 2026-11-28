@@ -266,6 +266,8 @@ const ANSWERS: Record<ExtReadOp, unknown> = {
     folders: [{ id: '0123456789abcdef', label: 'obra', kind: 'project', path: `C:/Users/${MARKER}/obra`, ...later() }, { id: 'nothex', label: 'x', kind: 'recent', path: '/x' }],
     ...later(),
   },
+  // An agent's last answer (RR6 6.4): the text with a path of the machine's home, and a field the projector never copies.
+  'peek.agent.last-answer': { text: `feito em C:\\Users\\${MARKER}\\obra`, at: ISO, source: 'claude', stale: false, ...later() },
 }
 
 describe('the three reads through a real House', () => {
