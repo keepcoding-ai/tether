@@ -2,6 +2,7 @@
 // watches <home>/slots/*.jsonl so every client sees the current binding. Speaks protocol.ts over a named
 // pipe / unix socket (NDJSON). "Running" means: this process holds the PTY and it has not exited.
 import { withTabEnv } from '../core/tab-env.ts'
+import { parseSlotExt } from '../core/slot-ext.ts'
 import { slotTitle } from '../../app/shared/agent-info.ts'
 import type { SlotEventKind } from './ext-api.ts'
 import { chmod, mkdir, readFile, stat as statAsync } from 'node:fs/promises'
@@ -758,6 +759,7 @@ class DaemonImpl implements Daemon {
     const profile = this.profileOf(slot.meta, profiles)
     if (profile.id) s.profileId = profile.id
     if (profile.name) s.profileName = profile.name
+    if (slot.meta.ext) s.ext = slot.meta.ext
     const extra = slot.meta.agent === 'shell' ? [] : defaultAgentArgs(slot.meta.agent)
     // While a process runs, the badge describes THAT launch (a profile switched "for the next start" does not
     // make a Claude that still skips permissions look safe); otherwise it describes what the next start gets.
@@ -2498,6 +2500,8 @@ class DaemonImpl implements Daemon {
     if (!isKind(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${String(req.kind)}`)
     if (req.kind !== 'shell' && !this.adapterOf(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${req.kind} (use ${agentChoices()})`)
     if (typeof req.cwd !== 'string' || !req.cwd) throw new RequestError('bad-request', 'cwd obrigatório')
+    const ext = req.ext === undefined ? undefined : parseSlotExt(req.ext)
+    if (ext && 'error' in ext) throw new RequestError('bad-request', ext.error)
     // Before the id is drawn: nothing awaits between the new slot's id and its entry in the map.
     const profile = req.profileId !== undefined ? await this.requireProfile(req.profileId) : undefined
     const cwd = await canonicalDir(req.cwd)
@@ -2510,6 +2514,7 @@ class DaemonImpl implements Daemon {
       createdAt: new Date().toISOString(),
     }
     if (typeof req.name === 'string' && req.name) meta.name = req.name
+    if (ext) meta.ext = ext.ext
     if (profile) {
       if (profile.agent !== req.kind) throw new RequestError('bad-request', `o perfil "${profile.name}" é de ${profile.agent}, não de ${req.kind}`)
       snapshotProfile(meta, profile)
