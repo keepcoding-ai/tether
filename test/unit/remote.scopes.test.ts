@@ -165,7 +165,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
     const emitters = OPS.filter(l => l.pipe.includes('ext-request' as never)).map(l => l.name).sort()
     assert.deepEqual([...Object.keys(EXT_READS), ...Object.keys(EXT_WRITES)].sort(), emitters, 'one pair per line that emits ext-request, and no pair without one')
     assert.deepEqual(Object.keys(EXT_READS).filter(k => Object.hasOwn(EXT_WRITES, k)), [])
-    assert.deepEqual(Object.keys(EXT_READS).sort(), ['channels.file', 'channels.marks', 'channels.page', 'create.options', 'peek.agent.last-answer', 'regency.tree'])
+    assert.deepEqual(Object.keys(EXT_READS).sort(), ['channels.file', 'channels.marks', 'channels.page', 'create.options', 'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree'])
     assert.deepEqual(Object.keys(EXT_WRITES).filter(n => n.startsWith('channels.')).sort(), [
       'channels.close', 'channels.create', 'channels.join', 'channels.mute', 'channels.poll', 'channels.poll-close', 'channels.react',
       'channels.remove', 'channels.reopen', 'channels.say', 'channels.seen', 'channels.unmute', 'channels.vote',
@@ -239,6 +239,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'regency.tree': { ext: 'regency', name: 'tree.read' },
       'create.options': { ext: 'regency', name: 'create.options' },
       'peek.agent.last-answer': { ext: 'for-agents', name: 'last-answer' },
+      'peek.browser.shot': { ext: 'regency', name: 'shot' },
     })
     // The writes of the same extensions (the person's speech and gestures, the app's publish): none is a read pair.
     const writes = ['say', 'seen', 'react', 'vote', 'poll', 'poll-close', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'tree.publish']
@@ -387,7 +388,15 @@ describe("the class 'observe' (RR6 6.1, 6.2): peeking at a terminal without sett
     assert.deepEqual(OPS.filter(l => l.code >>> 8 === 0x05).map(l => [l.name, l.code]), [
       ['peek.terminal.open', 0x0500], ['peek.terminal.close', 0x0501], ['peek.terminal.input', 0x0502],
       ['peek.proc.open', 0x0510], ['peek.proc.close', 0x0511], ['peek.agent.last-answer', 0x0520],
+      ['peek.browser.shot', 0x0530], ['peek.browser.part', 0x0531],
     ])
+    // RR6 (fio-spec 21): a photo of a browser tab is a read of its own scope, unlocked, no gesture, and its chunks reach no pipe.
+    for (const n of ['peek.browser.shot', 'peek.browser.part'] as const) {
+      assert.deepEqual([line(n).scope, line(n).presence, line(n).mutates, line(n).gesture], ['peek:browser', 'unlocked', false, false], n)
+      assert.equal(status(gate(req(OP_CODES[n]), ctx({ scopes: new Set([...ALL].filter(s => s !== 'peek:browser')) }))), RES_STATUS.noScope, `${n}: needs peek:browser`)
+      assert.equal(status(gate(req(OP_CODES[n]), ctx({ scopes: new Set(['peek:browser']) }))), RES_STATUS.ok, `${n}: peek:browser is enough`)
+    }
+    assert.deepEqual([line('peek.browser.shot').body, line('peek.browser.shot').pipe, line('peek.browser.part').body, line('peek.browser.part').pipe], [['deskId', 'paneId'], ['ext-request'], ['shot', 'offset'], []])
     for (const n of ['peek.terminal.open', 'peek.terminal.close'] as const) {
       assert.deepEqual([line(n).scope, line(n).presence, line(n).mutates, line(n).gesture], ['peek:terminal:read', 'unlocked', true, true], n)
     }

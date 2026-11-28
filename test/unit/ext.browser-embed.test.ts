@@ -31,9 +31,13 @@ test('the feed: off answers no-browser; on forwards; a stale handle leaves the n
   const source = (name: string): BrowserEmbedSource => ({
     newTab: async o => { calls.push(`${name}:me:${o.deskId}:${o.url ?? ''}`); return { ok: true, tabId: 't1' } },
     newTabFor: async (s, o) => { calls.push(`${name}:${s}:${o.deskId}`); return { ok: false, why: 'full' } },
+    shot: async tabId => { calls.push(`${name}:shot:${tabId}`); return { ok: true, jpeg: 'AA' } },
   })
+  assert.deepEqual(await feed.shot('t1'), { ok: false, why: 'no-browser' }, 'a photo with the browser off: nothing to capture')
   const first = feed.publish(source('a'))
   assert.equal(feed.active, true)
+  assert.deepEqual(await feed.shot('t9'), { ok: true, jpeg: 'AA' })
+  calls.pop()
   assert.deepEqual(await feed.newTab({ deskId: 'desk-2', url: 'x.com' }), { ok: true, tabId: 't1' })
   assert.deepEqual(await feed.newTabFor(AGENT, { deskId: 'desk-3' }), { ok: false, why: 'full' })
   const second = feed.publish(source('b'))

@@ -268,6 +268,8 @@ const ANSWERS: Record<ExtReadOp, unknown> = {
   },
   // An agent's last answer (RR6 6.4): the text with a path of the machine's home, and a field the projector never copies.
   'peek.agent.last-answer': { text: `feito em C:\\Users\\${MARKER}\\obra`, at: ISO, source: 'claude', stale: false, ...later() },
+  // A photo of a browser tab (RR6, fio-spec 21): proved in remote.peek-browser.test.ts; here only so the table is whole.
+  'peek.browser.shot': { jpeg: '', ...later() },
 }
 
 describe('the three reads through a real House', () => {

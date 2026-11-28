@@ -126,6 +126,9 @@ export const OP_CODES = {
   'peek.proc.open': 0x0510,
   'peek.proc.close': 0x0511,
   'peek.agent.last-answer': 0x0520,
+  // A photo of a browser tab, only an image (RR6, fio-spec 21).
+  'peek.browser.shot': 0x0530,
+  'peek.browser.part': 0x0531,
   'device.list': 0x0600,
   'device.revoke': 0x0601,
 } as const
@@ -317,6 +320,13 @@ export const OP_TABLE = {
   'peek.proc.close': { scope: 'peek:terminal:read', presence: 'unlocked', mutates: true, gesture: true, body: ['stream'], pipe: ['proc-detach'] },
   // The text of an agent's last answer, one read of the `for-agents` extension (`last-answer`): no state, no gesture, no audit.
   'peek.agent.last-answer': { scope: 'peek:terminal:read', presence: 'unlocked', mutates: false, gesture: false, body: ['slotId'], pipe: ['ext-request'] },
+  // A photo of a browser tab as it is drawn on the machine (RR6, fio-spec 21; src/remote/peek-browser.ts): only an image,
+  // never the page's text, address or cookies, and nothing to click or type. A read of its own scope: tetherd hands it to the
+  // app (ext `regency`, `shot`, the bridge of acts), which captures only a live tab and never wakes one. Its own pace (one
+  // every 2 s, 30 a minute per device) and its own audit line (who, which tab, how many bytes), never the image. The rest of
+  // a photo larger than one chunk comes by `part`, from the portal's memory (nothing reaches the pipe).
+  'peek.browser.shot': { scope: 'peek:browser', presence: 'unlocked', mutates: false, gesture: false, body: ['deskId', 'paneId'], pipe: ['ext-request'] },
+  'peek.browser.part': { scope: 'peek:browser', presence: 'unlocked', mutates: false, gesture: false, body: ['shot', 'offset'], pipe: [] },
   'device.list': { scope: 'manage:destructive', presence: 'unlocked', mutates: false, gesture: false, pipe: [] },
   'device.revoke': { scope: 'manage:destructive', presence: 'per-act', mutates: true, gesture: true, body: ['deviceId'], pipe: [] },
 } as const satisfies { readonly [K in OpName]: OpRule }

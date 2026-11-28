@@ -33,7 +33,7 @@ import { RegencyPane, type RegencyHost, type TreeQuery } from './renderer/pane.t
 import { RegencyTab } from './renderer/tab.ts'
 import { targetOf } from './renderer/columns.ts'
 import { TreePublisher } from './renderer/publish.ts'
-import { remoteActs } from './renderer/remote-acts.ts'
+import { remoteActs, remoteShots } from './renderer/remote-acts.ts'
 import { TREE_REQ, type PublishAnswer } from './publish-rules.ts'
 
 export { manifest }
@@ -752,6 +752,8 @@ export function activate(ui: TetherUi): Disposable[] {
         if (visible()) showToast(text)
       },
     }),
+    // A photo of a browser tab asked from afar (RR6, fio-spec 21): the browser's own capture of a live tab, nothing woken.
+    remoteShots(ui, { shot: paneId => browserEmbeds.shot(paneId.slice(WEB_PANE_PREFIX.length)) }),
     // The person's key or the palette: only the Regency in sight changes (hidden, it would change out of her view).
     ui.commands.registerCommand(CMD.immersion, () => { if (visible()) livePane()?.toggleMode() }),
     // "Regência: Novo…" from the palette: the person asked for the Regency's card, so it comes to view first.

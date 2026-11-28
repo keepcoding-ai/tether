@@ -135,6 +135,9 @@ export const ERROR_CODES = [
   // Peeking at a terminal (RR6 6.2, fio-spec 19): the pane has no process to watch, the stream is not one of this session,
   // the keys came with a number that is not the next one.
   ...PEEK_ERROR_CODES,
+  // A photo of a browser tab (RR6, fio-spec 21; src/remote/peek-browser.ts SHOT_CODES, the rest already named above): the tab
+  // is not live on the machine, the photo of a chunk is gone.
+  'not-shown', 'unknown-shot',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
 
@@ -1157,6 +1160,25 @@ function lastAnswer(s: LastAnswerSource): LastAnswerBody {
   return opt<LastAnswerBody>({ text }, { at: iso(a.at), source: line(a.source, 24) || undefined, stale: a.stale === true ? true : undefined, cut: cut ? true : undefined })
 }
 
+/**
+ * A photo of a browser tab (RR6, fio-spec 21): its id at the portal, the size its own JPEG header says, its bytes, and the
+ * first chunk (base64url); `more` when the rest comes by `peek.browser.part`. Nothing of the page but the image.
+ */
+export interface BrowserShotBody { shot: string; width: number; height: number; size: number; data: string; more?: true }
+export interface BrowserShotSource { shot: string; width: number; height: number; size: number; data: string; more: boolean }
+const SHOT_ID_BODY_RE = /^[0-9a-f]{16}$/
+function browserShot(s: BrowserShotSource): BrowserShotBody {
+  return opt<BrowserShotBody>(
+    { shot: SHOT_ID_BODY_RE.test(s.shot) ? s.shot : '', width: int(s.width) ?? 0, height: int(s.height) ?? 0, size: int(s.size) ?? 0, data: B64URL_BODY_RE.test(s.data) ? s.data : '' },
+    { more: s.more ? true : undefined },
+  )
+}
+/** One more chunk of a photo, from `offset`. */
+export interface BrowserPartBody { offset: number; data: string }
+function browserPart(s: BrowserPartBody): BrowserPartBody {
+  return { offset: int(s.offset) ?? 0, data: B64URL_BODY_RE.test(s.data) ? s.data : '' }
+}
+
 const empty = (_: Record<string, never>): Record<string, never> => ({})
 /** The projector of an op that has no handler yet: its source is `never`, so no result of it can be built. */
 const unbuilt = (src: never): never => src
@@ -1245,6 +1267,8 @@ export const RESULTS = {
   'peek.proc.open': peekOpened,
   'peek.proc.close': empty,
   'peek.agent.last-answer': lastAnswer,
+  'peek.browser.shot': browserShot,
+  'peek.browser.part': browserPart,
   'device.list': unbuilt,
   'device.revoke': empty,
 } as const satisfies { readonly [K in OpName]: (src: never) => unknown }

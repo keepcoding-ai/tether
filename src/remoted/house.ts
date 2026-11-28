@@ -48,6 +48,8 @@ import { decodeBin, encodeBin } from '../remote/index.ts'
 import { outOfOrderBody } from '../remote/projection.ts'
 import { decodePeekAck, peekCloseArgs, peekInputArgs, peekLastAnswerArgs, peekOpenArgs, peekProcOpenArgs, procKey, type PeekClosedWhy } from '../remote/peek.ts'
 import { TerminalPeek, type PeekOpenRefusal, type PeekPipe, type PeekTimers } from './terminal.ts'
+import { isShotCode, peekPartArgs, peekShotArgs, shotOf, type ShotCode } from '../remote/peek-browser.ts'
+import { ShotKeeper } from './shots.ts'
 
 /** The body of uv.register (two base64url strings within the caps of WEBAUTHN_LIMITS) fits in this, JSON included. */
 export const UV_REGISTER_BODY_MAX = 8 * 1024
@@ -149,7 +151,13 @@ const norm = (s: string): string => s.trim().toLowerCase()
 const recOf = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
 
 /** The ops of the chunks of a file: counted by the device's bytes of files a minute, not its requests. */
-const FILE_CHUNK_OPS: ReadonlySet<number> = new Set([opByName('channels.file')!.code, opByName('channels.upload')!.code])
+const FILE_CHUNK_OPS: ReadonlySet<number> = new Set([opByName('channels.file')!.code, opByName('channels.upload')!.code, opByName('peek.browser.part')!.code])
+/** The status of each refusal of a photo of a browser tab (src/remote/peek-browser.ts SHOT_CODES). */
+const SHOT_STATUS: Readonly<Record<ShotCode, ResStatus>> = {
+  'no-app': RES_STATUS.noApp, 'unknown-desk': RES_STATUS.notFound, 'unknown-pane': RES_STATUS.notFound, 'unknown-shot': RES_STATUS.notFound,
+  'busy': RES_STATUS.limit, 'slow-down': RES_STATUS.limit,
+  'not-shown': RES_STATUS.failed, 'cannot': RES_STATUS.failed, 'too-large': RES_STATUS.failed, 'no-answer': RES_STATUS.failed, 'refused': RES_STATUS.failed,
+}
 /**
  * Writes the screen sends by itself, idempotent by the state they leave (`seen` only goes up; a chunk answers where the file
  * is; a cancel lets go of what is there): their answers stay out of the actId cache (RR4 B-2), so they never push out the
@@ -261,6 +269,56 @@ export class House {
         audit: (act, result, deviceId, slotId) => this.#audit(act, result, deviceId, slotId),
       })
       : undefined
+  }
+
+  // ---- a photo of a browser tab (RR6, fio-spec 21; ./shots.ts) --------------------------------------------------------
+
+  readonly #shots: ShotKeeper = new ShotKeeper({ now: () => this.#d.now() })
+  /** Photos kept for their chunks now (a test reads it: memory only, one per device at most). */
+  get shotsKept(): number { return this.#shots.keptCount }
+
+  /**
+   * `peek.browser.shot`: the device's pace, one photo on its way per tab, then the ONE pair `regency/shot` with the two ids
+   * of the strict body. What tetherd answers is checked again on its bytes (a JPEG within the ceiling, its size read from its
+   * own header) and kept in memory for its chunks; the first chunk goes with the answer. The audit says who, which tab and how
+   * many bytes, never the image; a refusal says its code.
+   */
+  async #browserShot(s: SessionRoute, body: Record<string, unknown>): Promise<Served> {
+    const reads = this.#d.reads
+    if (!reads) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
+    const a = peekShotArgs(body)
+    if (typeof a === 'string') return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
+    const no = (code: ShotCode, why: string = code): Served => {
+      this.#audit('peek.browser.shot', `refused:${why}`, s.deviceId, a.paneId)
+      return { status: SHOT_STATUS[code], bytes: errorBody(code) }
+    }
+    if (!this.#shots.pace(s.deviceId)) return no('slow-down')
+    if (!this.#shots.fly(a.paneId)) return no('busy')
+    let answer: unknown
+    try {
+      answer = await reads.read('peek.browser.shot', { deskId: a.deskId, paneId: a.paneId })
+    } catch (e) {
+      if (!(e instanceof ReadError)) throw e
+      if (e.why === 'limit') return no('busy')
+      if (e.why === 'refused' && isShotCode(e.code)) return no(e.code)
+      if (e.why === 'refused' && e.code === 'door-denied') return no('refused')
+      return no('no-answer', e.why === 'timeout' ? 'timeout' : 'no-answer')
+    } finally { this.#shots.land(a.paneId) }
+    const shot = shotOf(answer)
+    if (typeof shot === 'string') return no(shot)
+    const kept = this.#shots.keep(s.deviceId, shot.jpeg)
+    this.#audit('peek.browser.shot', `ok:${shot.jpeg.length}`, s.deviceId, a.paneId)
+    const bytes = resultBody('peek.browser.shot', { shot: kept.id, width: shot.width, height: shot.height, size: shot.jpeg.length, data: kept.first, more: kept.more })
+    return bytes.length > READ_BODY_MAX ? { status: RES_STATUS.failed, bytes: errorBody('too-large') } : { status: RES_STATUS.ok, bytes }
+  }
+
+  /** `peek.browser.part`: one more chunk of the device's last photo, from the portal's memory (nothing reaches the pipe). */
+  #browserPart(s: SessionRoute, body: Record<string, unknown>): Served {
+    const a = peekPartArgs(body)
+    if (typeof a === 'string') return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
+    const data = this.#shots.part(s.deviceId, a.shot, a.offset)
+    if (data === undefined) return { status: RES_STATUS.notFound, bytes: errorBody('unknown-shot') }
+    return { status: RES_STATUS.ok, bytes: resultBody('peek.browser.part', { offset: a.offset, data }) }
   }
 
   // ---- peeking at a terminal (RR6 6.2, fio-spec 19; ./terminal.ts) ---------------------------------------------------
@@ -531,6 +589,7 @@ export class House {
   forgetDevice(deviceId: string): void {
     this.#d.push?.forget(deviceId)
     this.#peek?.forgetDevice(deviceId)
+    this.#shots.forget(deviceId)
     this.#devices.delete(deviceId)
     this.#closeDevice(deviceId, CLOSE.revoked)
     this.#mem.delete(deviceId)
@@ -547,6 +606,7 @@ export class House {
     if (mem) mem.revoking = true
     // Its terminals go now, before its sessions finish closing: a revoked device sees and types nothing more.
     this.#peek?.forgetDevice(deviceId)
+    this.#shots.forget(deviceId)
     await this.#closeDevice(deviceId, CLOSE.revoked)
     const added: DenyRow[] = []
     for (const r of deny) if (this.#addDeny(r.ticketId, r.exp)) added.push(r)
@@ -1030,12 +1090,16 @@ export class House {
         s.uvPending = undefined
         // A locked device looks at no terminal: its streams close now, told why.
         this.#peek?.closeDevice(s.deviceId, 'locked')
+        // Nor keeps a photo for its chunks.
+        this.#shots.drop(s.deviceId)
         return ok(resultBody('session.lock', this.#presenceBody(s)))
       case 'peek.terminal.open': return this.#peekOpen(s, req, body)
       case 'peek.terminal.close': return this.#peekClose(s, body)
       case 'peek.terminal.input': return this.#peekInput(s, body)
       case 'peek.proc.open': return this.#peekOpen(s, req, body, 'peek.proc.open')
       case 'peek.proc.close': return this.#peekClose(s, body, 'peek.proc.close')
+      case 'peek.browser.shot': return this.#browserShot(s, body)
+      case 'peek.browser.part': return this.#browserPart(s, body)
       case 'uv.challenge': return this.#uvChallenge(s, body)
       case 'uv.assert': return this.#uvAssert(s, line, req)
       case 'uv.register': return this.#uvRegister(s, body)
@@ -1059,7 +1123,7 @@ export class House {
    * read is no gesture and leaves no audit line (house.ts `audited`); its first success subscribes the session to the
    * thin notice of its family.
    */
-  async #extRead(s: SessionRoute, op: Exclude<ExtReadOp, 'channels.file'>, body: Record<string, unknown>, scopes: readonly string[]): Promise<Served> {
+  async #extRead(s: SessionRoute, op: Exclude<ExtReadOp, 'channels.file' | 'peek.browser.shot'>, body: Record<string, unknown>, scopes: readonly string[]): Promise<Served> {
     const reads = this.#d.reads
     if (!reads) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
     const bad: Served = { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }

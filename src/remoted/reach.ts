@@ -14,6 +14,7 @@ import type { ClientMessage } from '../daemon/protocol.ts'
 import type { OpName } from '../remote/index.ts'
 import { remoteRecipeOk } from './recipe.ts'
 import { LAST_ANSWER_REQUEST, PEEK_PROC_NAME_RE } from '../remote/peek.ts'
+import { SHOT_REQUEST } from '../remote/peek-browser.ts'
 
 export type PipeType = ClientMessage['t']
 export type PipeReach = 'op' | 'ext-read' | 'observe' | 'portal' | 'never'
@@ -113,6 +114,8 @@ export const EXT_READS = {
   'create.options': { ext: 'regency', name: 'create.options' },
   // An agent's last answer (RR6 6.4): one read of the `for-agents` extension, which clears no attention and writes nothing.
   'peek.agent.last-answer': { ext: 'for-agents', name: LAST_ANSWER_REQUEST },
+  // A photo of a browser tab (RR6, fio-spec 21): the Regency hands it to the app over its bridge; only an image comes back.
+  'peek.browser.shot': { ext: 'regency', name: SHOT_REQUEST },
 } as const satisfies { readonly [K in ExtReadOp]: ExtReadPair }
 
 /**

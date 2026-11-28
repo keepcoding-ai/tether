@@ -1749,6 +1749,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     browserEmbeds.publish({
       newTab: ({ url, deskId }) => newTabOnDesk(url, deskId),
       newTabFor: (slotId, { deskId }) => newTabForAgent(slotId, deskId),
+      shot: tabId => ipc.invoke('shot', tabId),
     }),
     { dispose: () => document.removeEventListener('keydown', onKey) },
     ui.systemDesks.onDidChangeActive(e => { if (e.id === DESK_ID && e.active) goToOldestAsk(); refreshPad() }),

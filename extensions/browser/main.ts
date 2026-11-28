@@ -22,7 +22,8 @@ import { AGENT_TABS_FILE, AgentTabs } from './agent-tabs.ts'
 import { CLOSED_HISTORY_FILE, ClosedHistory } from './closed-history.ts'
 import { type ClosedBy, closedEntryOf, keepOf } from './closed-rules.ts'
 import { closeTabsOnAgentRemoved } from './agent-end.ts'
-import type { BrowserChannels } from './ipc.ts'
+import type { BrowserChannels, ShotOutcome } from './ipc.ts'
+import { fitLong, SHOT_MAX_BYTES, SHOT_TRIES } from '../../src/remote/peek-browser.ts'
 import { LocalNetworkGate } from './local-network.ts'
 import { type ActionKind, hostOf } from './pad-rules.ts'
 import { cookieEncryptionInForce, createTabSession, type TabSession } from './session.ts'
@@ -128,6 +129,31 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     const img = await Promise.race([(surface.state().visibility === 'hidden' ? surface.whileDrawing(shot) : shot()).catch(() => undefined), timeout])
     if (!img || img.isEmpty()) return undefined
     return `data:image/jpeg;base64,${img.resize({ width: 480, quality: 'good' }).toJPEG(70).toString('base64')}`
+  }
+  /**
+   * A photo of the tab asked from afar (RR6, fio-spec 21): only a live tab is captured, one main has loaded and whose page did
+   * not crash; any other is `not-shown` and nothing is loaded or woken for it. A hidden live tab is drawn for the capture only
+   * (the core's `whileDrawing`, as the agents' screenshot and the upload's picture do). The JPEG fits SHOT_LONG_SIDE_PX and the
+   * first try of SHOT_TRIES within SHOT_MAX_BYTES; past the last try, `too-large`. Only the image leaves: never the page's
+   * address, text or cookies, and the image never touches the disk nor the log.
+   */
+  const remoteShot = async (tabId: unknown): Promise<ShotOutcome> => {
+    if (!isId(tabId)) return { ok: false, why: 'cannot' }
+    const surface = registry.surface(tabId)
+    const wc = surface?.webContents
+    if (!surface || !wc || wc.isDestroyed() || wc.isCrashed()) return { ok: false, why: 'not-shown' }
+    const shot = (): Promise<NativeImage> => wc.capturePage()
+    const timeout = new Promise<undefined>(r => setTimeout(() => r(undefined), 3000))
+    const img = await Promise.race([(surface.state().visibility === 'hidden' ? surface.whileDrawing(shot) : shot()).catch(() => undefined), timeout])
+    if (!img || img.isEmpty()) return { ok: false, why: 'not-shown' }
+    const size = img.getSize()
+    for (const t of SHOT_TRIES) {
+      const fit = fitLong(size.width, size.height, t.long)
+      const scaled = fit.width === size.width && fit.height === size.height ? img : img.resize({ width: fit.width, height: fit.height, quality: 'good' })
+      const jpeg = scaled.toJPEG(t.quality)
+      if (jpeg.length <= SHOT_MAX_BYTES) return { ok: true, jpeg: jpeg.toString('base64url') }
+    }
+    return { ok: false, why: 'too-large' }
   }
   const confirmUpload = async (req: { tabId: string; slotId: string; path: string; frameOrigin: string }): Promise<boolean> => {
     const wc = registry.webContents(req.tabId)
@@ -365,6 +391,7 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     }),
     ipc.handle('uploadOpen', () => uploads.open()),
     ipc.handle('uploadAnswer', (id, choice) => { if (typeof id === 'string') uploads.answer(id, choice) }),
+    ipc.handle('shot', tabId => remoteShot(tabId)),
     ipc.handle('pageDialogOpen', () => personPage.open()),
     ipc.handle('pageDialogAnswer', (id, accept, text) => personPage.answer(id, accept, text)),
     ipc.handle('take', tabId => { if (typeof tabId === 'string' && registry.get(tabId)) control.take(tabId) }),

@@ -32,7 +32,7 @@ const HANDLERS: Record<string, readonly string[]> = {
   // The reads, the person's speech and her managing a channel (RR5) of the reach, and beside them what stays outside it.
   channels: ['marks', 'history', 'say', 'react', 'vote', 'poll', 'seen', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'poll-close', 'leave', 'members', 'asks'],
   // RR5 5.1: `act` is the bridge of the app's gestures; RR5 5.3: the choices and the creation of "+ Novo".
-  regency: ['tree.read', 'tree.publish', 'act', 'act.take', 'create.options', 'create'],
+  regency: ['tree.read', 'tree.publish', 'act', 'act.take', 'create.options', 'create', 'shot'],
   // RR6 6.4: an agent's last answer, one read beside the verbs of the same extension, which stay outside the reach.
   'for-agents': ['last-answer'],
 }
