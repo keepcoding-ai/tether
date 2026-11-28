@@ -50,12 +50,30 @@ const SCALE_MIN = 0.1
  * The scale the terminal is drawn at, its real size (the PTY's columns and rows, in this device's pixels at its font) into
  * the box it has. The phone fits the width (the lines read across; the rows scroll); the other sizes fit it whole.
  */
-export function fitScale(term: Size, box: Size, tier: Tier): number {
+export function fitScale(term: Size, box: Size, tier: Tier, view: PhoneView = 'all', row = 0): number {
   if (!(term.w > 0 && term.h > 0 && box.w > 0 && box.h > 0)) return 1
   const across = box.w / term.w
-  const s = tier === 'mobile' ? across : Math.min(across, box.h / term.h)
+  // The phone's "Ampliar": a row is never drawn lower than READ_ROW_PX (the width then scrolls); only where it is the phone.
+  const s = tier === 'mobile' ? (view === 'read' && row > 0 ? Math.max(across, READ_ROW_PX / row) : across) : Math.min(across, box.h / term.h)
   return Math.min(SCALE_MAX[tier], Math.max(SCALE_MIN, s))
 }
+
+/**
+ * The phone's two ways of seeing a terminal: `read` opens with letters that can be read (a row of at least READ_ROW_PX, the
+ * view anchored at the foot and the left, where the prompt is, the width moved by a finger) and `all` fits the width whole
+ * (a 100-column terminal is then ~4 px a letter). One button of the head toggles them; the tablet, the desk and the TV have
+ * no such choice.
+ */
+export type PhoneView = 'read' | 'all'
+export const READ_ROW_PX = 11
+
+/** Whether "Ampliar" and "Ver tudo" differ here: the fitted width is already legible when the terminal is narrow. */
+export function viewsDiffer(term: Size, box: Size, row: number): boolean {
+  return fitScale(term, box, 'mobile', 'read', row) - fitScale(term, box, 'mobile', 'all') > 0.02
+}
+
+/** The words of the toggle: it names what a press does. */
+export const VIEW_TEXT = { all: 'Ver tudo', read: 'Ampliar', allTip: 'Mostrar o terminal inteiro na largura da tela', readTip: 'Ampliar as letras: arraste para os lados' } as const
 
 /** The phone's pinch: from the fitted size (1) up to four times it. */
 export const ZOOM_MAX = 4
@@ -304,7 +322,7 @@ export const PEEK_TEXT = {
   again: 'Espiar de novo',
   opening: 'Abrindo o terminal…',
   waiting: 'A conexão caiu. O terminal volta quando a máquina responder.',
-  line: 'Digite e toque Enter',
+  line: 'Digite aqui',
   send: 'Enviar',
   readOnly: 'Só ver: daqui não se digita.',
   /** The record of a process (fio-spec 20). */

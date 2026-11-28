@@ -12,7 +12,9 @@ import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import { DEFAULT_APPEARANCE, terminalTheme } from '../../../app/shared/terminal-theme.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import type { Peeker, PeekRun, PeekSink, PeekSource } from './peek.ts'
-import { ANSWER_TEXT, anchoredScroll, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, STRIP, type InputForm } from './peek-rules.ts'
+import {
+  ANSWER_TEXT, anchoredScroll, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, STRIP, VIEW_TEXT, viewsDiffer, type InputForm, type PhoneView,
+} from './peek-rules.ts'
 import type { TermView } from './peek-term.ts'
 import { el } from './ui-lite.ts'
 
@@ -73,6 +75,11 @@ export class PeekView {
   private readonly size = el('span', 'rr-peek-size')
   private readonly typeBtn = button('rr-btn rr-peek-type', PEEK_TEXT.type, 'terminal')
   private readonly answerBtn = button('rr-btn rr-peek-answer', ANSWER_TEXT.title, 'file-text')
+  /** The phone's "Ver tudo" / "Ampliar" (peek-rules.ts PhoneView): hidden where the two would look the same. */
+  private readonly viewBtn = button('rr-btn rr-peek-view', VIEW_TEXT.all, 'arrows-in-simple')
+  private view: PhoneView = 'read'
+  /** The person moved the view (a finger, a pinch): the end of the output is no longer followed until she is back at the foot. */
+  private dragged = false
   private readonly band = el('div', 'rr-peek-band')
   private readonly bandText = el('span', 'rr-peek-band-t', PEEK_TEXT.typing)
   private readonly stopBtn = button('rr-btn rr-peek-stop', PEEK_TEXT.stop, 'stop-circle')
@@ -118,7 +125,14 @@ export class PeekView {
     this.answerBtn.setAttribute('aria-label', ANSWER_TEXT.title)
     this.answerBtn.hidden = true
     this.answerBtn.addEventListener('click', () => { if (this.run) this.d.lastAnswer(this.run.slotId) })
-    this.head.append(back, this.title, el('span', 'rr-sp'), this.size, this.answerBtn, this.typeBtn)
+    this.viewBtn.hidden = true
+    this.viewBtn.addEventListener('click', () => {
+      this.view = this.view === 'read' ? 'all' : 'read'
+      this.zoom = 1
+      this.dragged = false
+      this.refit()
+    })
+    this.head.append(back, this.title, el('span', 'rr-sp'), this.size, this.answerBtn, this.viewBtn, this.typeBtn)
     this.band.setAttribute('role', 'status')
     this.band.append(glyph('shield-warning'), this.bandText, el('span', 'rr-sp'), this.stopBtn)
     this.note.setAttribute('role', 'status')
@@ -199,6 +213,8 @@ export class PeekView {
     const active = document.activeElement
     this.opener = active instanceof HTMLElement && active !== document.body && !this.element.contains(active) ? active : undefined
     this.zoom = 1
+    this.view = 'read'
+    this.dragged = false
     this.field.value = ''
     this.early = []
     this.term?.reset()
@@ -212,7 +228,7 @@ export class PeekView {
         t.resize(cols, rows)
         this.refit()
       }),
-      write: (data, drawn) => this.draw(t => t.write(data, drawn)),
+      write: (data, drawn) => this.draw(t => t.write(data, () => { drawn(); this.follow() })),
       changed: () => this.paint(),
     }
     this.run = this.d.peeker.open(slotId, sink, source)
@@ -328,14 +344,34 @@ export class PeekView {
   private refit(): void {
     const t = this.term
     if (!t || !this.run) return
-    const { w, h } = t.size()
+    const { w, h, row } = t.size()
     const box = { w: this.stage.clientWidth, h: this.stage.clientHeight }
     const pad = 8
-    const s = fitScale({ w, h }, { w: Math.max(0, box.w - pad * 2), h: Math.max(0, box.h - pad * 2) }, this.d.tier()) * (this.full() ? this.zoom : 1)
+    const inner = { w: Math.max(0, box.w - pad * 2), h: Math.max(0, box.h - pad * 2) }
+    const full = this.full()
+    // The phone opens with letters that can be read (see peek-rules.ts PhoneView); the others fit the terminal whole.
+    const s = fitScale({ w, h }, inner, this.d.tier(), full ? this.view : 'all', row) * (full ? this.zoom : 1)
     this.scale = s
     this.host.style.transform = `scale(${s})`
     this.fit.style.width = `${Math.round(w * s)}px`
     this.fit.style.height = `${Math.round(h * s)}px`
+    this.viewBtn.hidden = !(full && viewsDiffer({ w, h }, inner, row))
+    const next = this.view === 'read' ? VIEW_TEXT.all : VIEW_TEXT.read
+    if (this.viewBtn.lastElementChild!.textContent !== next) this.viewBtn.lastElementChild!.textContent = next
+    this.viewBtn.title = this.view === 'read' ? VIEW_TEXT.allTip : VIEW_TEXT.readTip
+    this.follow()
+  }
+
+  /** The phone follows the end of the output, at the foot and the left (where the prompt is), until the person moves the view. */
+  private follow(): void {
+    if (!this.full() || this.dragged) return
+    this.stage.scrollTop = this.stage.scrollHeight
+    this.stage.scrollLeft = 0
+  }
+
+  private atFoot(): boolean {
+    const s = this.stage
+    return s.scrollHeight - s.clientHeight - s.scrollTop < 3 && s.scrollLeft < 3
   }
 
   // ---------------------------------------------------------------- what is drawn around it
@@ -454,7 +490,8 @@ export class PeekView {
   private onDown(ev: PointerEvent): void {
     if (!this.full() || ev.pointerType === 'mouse') return
     this.gesture.pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY })
-    this.stage.setPointerCapture?.(ev.pointerId)
+    // A pointer the browser no longer holds (a synthetic one, a lifted finger) has nothing to capture: the gesture goes on without.
+    try { this.stage.setPointerCapture?.(ev.pointerId) } catch { /* no such pointer */ }
     if (this.gesture.pts.size === 2) {
       const [a, b] = [...this.gesture.pts.values()]
       this.gesture.d0 = Math.hypot(a!.x - b!.x, a!.y - b!.y)
@@ -473,6 +510,7 @@ export class PeekView {
       const d1 = Math.hypot(a!.x - b!.x, a!.y - b!.y)
       const z = pinchZoom(g.z0, g.d0, d1)
       if (z === this.zoom) return
+      this.dragged = true
       const box = this.stage.getBoundingClientRect()
       const mx = (a!.x + b!.x) / 2 - box.left
       const my = (a!.y + b!.y) / 2 - box.top
@@ -486,6 +524,7 @@ export class PeekView {
     const dx = ev.clientX - p.x
     const dy = ev.clientY - p.y
     g.pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY })
+    if (dx !== 0 || dy !== 0) this.dragged = true
     this.stage.scrollLeft -= dx
     const before = this.stage.scrollTop
     this.stage.scrollTop -= dy
@@ -501,6 +540,10 @@ export class PeekView {
   private onUp(ev: PointerEvent): void {
     this.gesture.pts.delete(ev.pointerId)
     if (this.gesture.pts.size < 2) this.gesture.d0 = 0
-    if (this.gesture.pts.size === 0) this.gesture.acc = 0
+    if (this.gesture.pts.size === 0) {
+      this.gesture.acc = 0
+      // Back at the foot and the left: the end of the output is followed again.
+      if (this.atFoot()) this.dragged = false
+    }
   }
 }

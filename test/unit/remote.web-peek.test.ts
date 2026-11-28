@@ -12,7 +12,7 @@ import { decodePeekAck, LAST_ANSWER_MAX_CHARS, PEEK_ACK_EVERY_BYTES, PEEK_INPUT_
 import { EVT, opByName, RES_STATUS, toHex, type Bytes } from '../../src/remote/index.ts'
 import { createPeeker, type PeekReply, type PeekSession, type PeekSink, type PeekState } from '../../remote/web/src/peek.ts'
 import {
-  ACK_GAP_MS, ANSWER_TEXT, answerView, AckMeter, anchoredScroll, closedWords, cutUtf8, droppedWords, fitScale, inputFormOf, KEY_GAP_MS, keyBytes, KeyQueue, lineBytes,
+  ACK_GAP_MS, ANSWER_TEXT, answerView, AckMeter, anchoredScroll, PEEK_TEXT, READ_ROW_PX, VIEW_TEXT, viewsDiffer, closedWords, cutUtf8, droppedWords, fitScale, inputFormOf, KEY_GAP_MS, keyBytes, KeyQueue, lineBytes,
   NO_PEEK, offersTerminal, openRefusal, PASTE_MAX_BYTES, pasteSlices, peekCapsOf, pinchZoom, RESEND_FRESH_MS, STRIP, wellFormed, ZOOM_MAX,
 } from '../../remote/web/src/peek-rules.ts'
 
@@ -56,6 +56,33 @@ describe('the scale: the PTY\'s real size, fitted', () => {
     assert.equal(fitScale(term, { w: 3000, h: 3000 }, 'desktop'), 1.5, 'never more than 1.5 on a desk')
     assert.equal(fitScale(term, { w: 3000, h: 3000 }, 'wide'), 3, 'the TV grows it up to 3')
     assert.equal(fitScale({ w: 0, h: 0 }, { w: 300, h: 300 }, 'mobile'), 1, 'nothing measured yet')
+  })
+
+  test('the phone opens legible (RR6 6.4): a row of at least 11 px, the width moves; "Ver tudo" fits the width as before; the others are unchanged', () => {
+    // 100 columns at 7.8 px and 30 rows of 16 px on a 374 px box: fitted, a letter is ~4 px and a row ~6 px.
+    const term = { w: 780, h: 480 }
+    const box = { w: 374, h: 600 }
+    const all = fitScale(term, box, 'mobile', 'all', 16)
+    assert.equal(all, 374 / 780)
+    assert.ok(16 * all < 8, 'fitted, the row is too low to read')
+    const read = fitScale(term, box, 'mobile', 'read', 16)
+    assert.ok(16 * read >= READ_ROW_PX - 1e-9, `${16 * read}`)
+    assert.ok(term.w * read > box.w, 'so the width scrolls under a finger')
+    assert.equal(fitScale(term, box, 'mobile', 'read', 0), all, 'no row measured yet: the width')
+    assert.equal(fitScale(term, box, 'mobile'), all, 'the default is the old fit')
+    // Never below the fit nor above the ceiling of the phone.
+    assert.equal(fitScale({ w: 100, h: 100 }, box, 'mobile', 'read', 16), 1.5)
+    assert.equal(fitScale({ w: 400, h: 100 }, { w: 374, h: 600 }, 'mobile', 'read', 8), 11 / 8, 'a row that is low already: the 11 px')
+    // Only the phone has the choice.
+    for (const tier of ['tablet', 'desktop', 'wide'] as const) assert.equal(fitScale(term, { w: 900, h: 500 }, tier, 'read', 16), fitScale(term, { w: 900, h: 500 }, tier), tier)
+  })
+
+  test('the toggle shows only where the two views differ: a narrow terminal is already legible fitted', () => {
+    assert.equal(viewsDiffer({ w: 780, h: 480 }, { w: 374, h: 600 }, 16), true)
+    assert.equal(viewsDiffer({ w: 390, h: 480 }, { w: 374, h: 600 }, 16), false, '48 columns: fitted it is ~0.96, a row of 15 px')
+    assert.equal(viewsDiffer({ w: 780, h: 480 }, { w: 374, h: 600 }, 0), false, 'nothing measured')
+    assert.deepEqual([VIEW_TEXT.all, VIEW_TEXT.read], ['Ver tudo', 'Ampliar'])
+    assert.ok(PEEK_TEXT.line.length <= 14, 'the line\'s hint fits the field')
   })
 
   test('the pinch zooms from the fitted size up to four times, and the point under the fingers stays', () => {

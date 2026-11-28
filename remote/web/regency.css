@@ -488,6 +488,15 @@ tether-xterm-style { display: none; }
 .rr-peek-stage:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .rr-peek[data-tier="wide"] .rr-peek-stage:focus { box-shadow: inset 0 0 0 4px var(--accent); }
 .rr-peek[data-form="full"] .rr-peek-stage { overflow: auto; touch-action: none; overscroll-behavior: contain; }
+/* The phone anchors the terminal at the foot and the left, where the prompt is: a column whose first margin takes the room that is
+   left (and loses it, with the top still reachable, when the terminal is taller than the stage). `flex: none` keeps its size. */
+.rr-peek[data-form="full"] .rr-peek-stage { display: flex; flex-direction: column; }
+.rr-peek[data-form="full"] .rr-peek-fit { flex: none; margin-top: auto; }
+/* "Ver tudo" / "Ampliar": a target of 44 px with its words, only where the two views differ (peek-rules.ts viewsDiffer). */
+.rr-peek-view { flex: none; min-width: 44px; }
+/* The phone's head holds back, the title and up to three buttons: less room around each (the height stays 44 px), so the name reads. */
+.rr-peek[data-form="full"] .rr-peek-h { gap: .35em; padding-left: .35em; padding-right: .35em; }
+.rr-peek[data-form="full"] .rr-peek-h .rr-btn:not(.rr-peek-answer) { padding: 0 .6em; gap: .3em; font-size: .88em; }
 .rr-peek:not([data-form="full"]) .rr-peek-fit { margin: 0 auto; }
 .rr-peek-fit { position: relative; overflow: hidden; }
 .rr-peek-term { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
