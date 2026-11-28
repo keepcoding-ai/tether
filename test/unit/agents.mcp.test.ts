@@ -4,7 +4,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { extensions as daemonIndex } from '../../extensions/index.daemon.ts'
-import { withClaudeMcpApproval } from '../../src/agents/claude.ts'
 import { MCP_CONFIG_FLAG, McpNameCollisionError, withMcpConfigFlag } from '../../src/agents/mcp.ts'
 import { AgentRegistry } from '../../src/agents/registry.ts'
 import type { LaunchPlan } from '../../src/agents/types.ts'
@@ -17,9 +16,6 @@ const B = 'C:/h/mcp/b.json'
 const registry = new AgentRegistry()
 const host = new DaemonExtensionHost({ home: 'C:/unused', log: () => {}, agents: registry, extensions: daemonIndex.filter(e => e.manifest.id === 'claude' || e.manifest.id === 'soul') })
 host.activate()
-
-// Claude's prior approval (`--allowedTools mcp__<name>`) is covered on its own below; the flag-order tests ignore it.
-const withoutApproval = (args: readonly string[]): string[] => args.filter((a, i) => a !== '--allowedTools' && args[i - 1] !== '--allowedTools')
 
 for (const agent of ['claude', 'soul']) {
   describe(`${agent}: MCP files in the launch plan`, () => {
@@ -35,15 +31,15 @@ for (const agent of ['claude', 'soul']) {
     test('one file: the command line is the same as before (flag + file last), with or without declared servers', () => {
       const want = [...base().args, MCP_CONFIG_FLAG, A]
       assert.deepEqual(inject(base(), A).args, want)
-      assert.deepEqual(withoutApproval(inject(base(), A, ['alpha']).args), want)
+      assert.deepEqual(inject(base(), A, ['alpha']).args, want)
     })
 
     test('two files: the flag is repeated once per file, in injection order, after the slot args', () => {
       const out = inject(inject(base(), A, ['alpha']), B, ['beta'])
-      assert.deepEqual(withoutApproval(out.args), [...base().args, MCP_CONFIG_FLAG, A, MCP_CONFIG_FLAG, B])
+      assert.deepEqual(out.args, [...base().args, MCP_CONFIG_FLAG, A, MCP_CONFIG_FLAG, B])
       assert.deepEqual(out.mcpServers, { alpha: A, beta: B })
       const flipped = inject(inject(base(), B, ['beta']), A, ['alpha'])
-      assert.deepEqual(withoutApproval(flipped.args).slice(-4),[MCP_CONFIG_FLAG, B, MCP_CONFIG_FLAG, A])
+      assert.deepEqual(flipped.args.slice(-4), [MCP_CONFIG_FLAG, B, MCP_CONFIG_FLAG, A])
     })
 
     test('a server name taken by another file is refused with a clear error; the plan given is not mutated', () => {
@@ -63,20 +59,6 @@ for (const agent of ['claude', 'soul']) {
   })
 }
 
-test('soul injects with withMcpConfigFlag, claude with withClaudeMcpApproval', () => {
-  assert.equal(registry.get('soul')!.mcp!.inject, withMcpConfigFlag)
-  assert.equal(registry.get('claude')!.mcp!.inject, withClaudeMcpApproval)
-})
-
-describe('claude approves the tether servers up front', () => {
-  test('with servers: one --allowedTools mcp__<name> per name, after --mcp-config', () => {
-    const out = withClaudeMcpApproval(base(), A, ['alpha', 'beta']) as LaunchPlan
-    assert.deepEqual(out.args.slice(-6), [MCP_CONFIG_FLAG, A, '--allowedTools', 'mcp__alpha', '--allowedTools', 'mcp__beta'])
-  })
-  test('without servers: no --allowedTools', () => {
-    assert.ok(!withClaudeMcpApproval(base(), A).args.includes('--allowedTools'))
-  })
-  test('soul never gets it', () => {
-    assert.ok(!(registry.get('soul')!.mcp!.inject(base(), A, ['alpha']) as LaunchPlan).args.includes('--allowedTools'))
-  })
+test('withMcpConfigFlag is the injector of both agents', () => {
+  for (const a of ['claude', 'soul']) assert.equal(registry.get(a)!.mcp!.inject, withMcpConfigFlag)
 })
