@@ -9,6 +9,9 @@
 // TAIL_CHANNELS channels, the least recently used one leaving when a 17th arrives. No timer lives here. The index also keeps
 // each channel's open polls with their current votes (at most POLLS_OPEN_PER_CHANNEL x members) and where the last
 // POLLS_CLOSED_KEPT results are: the lines of a poll are in the record like any other, the index is what is open now.
+//
+// A line keeps on disk the name its author had when it was said; every read gives it the name the author has now while it is
+// a member of the channel (Member.name, which follows the pane's tab: `renameMember`). One who left keeps the name written.
 import { randomInt } from 'node:crypto'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { FILES_DIR } from '../attachments.ts'
@@ -73,6 +76,11 @@ export interface ChannelStore {
   remove(id: ChannelId, agent: AgentId): Promise<Done<{ channel: Channel; endedOwner: boolean }>>
   /** The pane was forgotten: leaves every channel it is in (why 'forgotten'), one index write. */
   forget(agent: AgentId): Promise<Array<{ channel: Channel; endedOwner: boolean }>>
+  /**
+   * The pane's tab has a new name: `members[agent].name` (and the agent owner's name) in every channel it is in, by the reverse
+   * index, one index write. The channels that changed; none (nothing written) when every one already had the name.
+   */
+  renameMember(agent: AgentId, name: string): Promise<Channel[]>
   /** Takes `agent` out of `removed` (the pane left the desk). */
   clearRemoved(id: ChannelId, agent: AgentId): Promise<Done<{ channel: Channel; changed: boolean }>>
   mute(id: ChannelId, agent: AgentId, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>
@@ -333,6 +341,16 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     return ended
   }
 
+  /** The lines with the name each author has now while it is a member (see the header); a line already right is the same object. */
+  function named(id: ChannelId, lines: Line[]): Line[] {
+    const ch = channels.get(id)
+    if (!ch) return lines
+    return lines.map((l) => {
+      const m = Object.hasOwn(ch.members, l.from.id) ? ch.members[l.from.id] : undefined
+      return m && m.name !== l.from.name ? { ...l, from: { ...l.from, name: m.name } } : l
+    })
+  }
+
   const store: ChannelStore = {
     channels: () => [...channels.values()],
     get: (id) => channels.get(id),
@@ -400,6 +418,22 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       }
       if (out.length) await persist()
       return out
+    },
+
+    async renameMember(agent, name) {
+      const changed: Channel[] = []
+      for (const id of byAgent.get(agent) ?? []) {
+        const ch = channels.get(id)
+        const m = ch && Object.hasOwn(ch.members, agent) ? ch.members[agent] : undefined
+        if (!ch || !m) continue
+        const owner = ch.owner.kind === 'agent' && ch.owner.id === agent && ch.owner.name !== name
+        if (m.name === name && !owner) continue
+        m.name = name
+        if (owner) ch.owner = { ...ch.owner, name } as ChannelOwner
+        changed.push(ch)
+      }
+      if (changed.length) await persist()
+      return changed
     },
 
     async clearRemoved(id, agent) {
@@ -581,7 +615,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         await warm(id)
         const last = colds.get(id)!.seq
         const hi = before === undefined ? last : Math.min(before - 1, last)
-        return slice(id, Math.max(1, hi - limit + 1), hi)
+        return named(id, await slice(id, Math.max(1, hi - limit + 1), hi))
       })
     },
 
@@ -590,14 +624,14 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         await warm(id)
         const last = colds.get(id)!.seq
         const lo = Math.max(1, since + 1)
-        return slice(id, lo, Math.min(last, lo + limit - 1))
+        return named(id, await slice(id, lo, Math.min(last, lo + limit - 1)))
       })
     },
 
     peekTail(id, count) {
       return lane(id, async () => {
         const cold = colds.get(id)
-        if (cold) return { last: cold.seq, lines: await peekRange(id, Math.max(1, cold.seq - count + 1), cold.seq) }
+        if (cold) return { last: cold.seq, lines: named(id, await peekRange(id, Math.max(1, cold.seq - count + 1), cold.seq)) }
         // Never read before: the newest files first until the window is covered. The newest one also says the last seq and
         // whether it ends torn, which the store keeps (`colds`, one entry per channel) so the next read knows without disk.
         const nums = await fileNumbers(id)
@@ -613,12 +647,12 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         }
         const seq = last ?? 0
         colds.set(id, { seq, needsNewline })
-        return { last: seq, lines: lines.filter((l) => l.seq > seq - count) }
+        return { last: seq, lines: named(id, lines.filter((l) => l.seq > seq - count)) }
       })
     },
 
     peek(id, lo, hi) {
-      return lane(id, () => peekRange(id, lo, hi))
+      return lane(id, async () => named(id, await peekRange(id, lo, hi)))
     },
 
     knownLast: (id) => colds.get(id)?.seq,
