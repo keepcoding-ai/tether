@@ -12,6 +12,7 @@ import { pollCommand, type PollArgs, type PollMember } from './poll-form-rules.t
 import { MENTION_TEXT } from './texts.ts'
 import type { FileSource } from '../attachments.ts'
 import { CLIP_TITLE, createAttachBox, type AttachDeps, type AttachSnapshot } from './attach-box.ts'
+import { dropRef, insertRefs } from './file-refs.ts'
 
 export interface ComposerOptions {
   /** Opening a poll from the box (E4): the members the form may call, and the daemon's `poll`. Absent: no button, `/enquete` is a speech. */
@@ -185,7 +186,23 @@ export function createComposer(opts: ComposerOptions): Composer {
   clipBtn.title = CLIP_TITLE
   clipBtn.setAttribute('aria-label', 'Anexar arquivo')
   clipBtn.append(glyph('paperclip'))
-  const box = opts.attach ? createAttachBox(opts.attach, () => paintFiles()) : undefined
+  // The chips' references (file-refs.ts): a paste or a click on a chip writes them at the caret; a chip taken out renumbers them.
+  const box = opts.attach ? createAttachBox(opts.attach, () => paintFiles(), {
+    cite(refs) {
+      if (!enabled) return
+      const next = insertRefs(field.value, field.selectionStart, field.selectionEnd, refs)
+      field.value = next.text
+      field.focus()
+      field.setSelectionRange(next.caret, next.caret)
+      error.hidden = true
+    },
+    dropped(n) {
+      const next = dropRef(field.value, n, field.selectionStart)
+      if (next.text === field.value) return
+      field.value = next.text
+      field.setSelectionRange(next.caret, next.caret)
+    },
+  }) : undefined
   // A host whose box is a phone's first (the remote) puts the clip beside "Enquete", where the thumb reaches both.
   const clipNearPoll = opts.clipNearPoll === true
   row.append(...(box && !clipNearPoll ? [clipBtn] : []), hint, el('span', 'ch-say-sp'), ...(box && clipNearPoll ? [clipBtn] : []), ...(opts.poll ? [pollBtn] : []), sendBtn)
