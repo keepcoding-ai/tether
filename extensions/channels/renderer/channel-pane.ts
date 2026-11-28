@@ -40,6 +40,7 @@ import { isPeekModifier } from '../../../app/renderer/link-open.ts'
 import { agentHue } from '../../../app/shared/agent-color.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
+import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
 import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
 import {
@@ -1765,7 +1766,7 @@ export function createChannelViews(host: ChannelHost) {
         who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), dest, el('time', '', r.time))
         e.append(who)
       } else e.title = r.time
-      if (r.body.trim() !== '' || !r.files?.length) e.append(this.speech(r.body))
+      if (r.body.trim() !== '' || !r.files?.length) e.append(this.speech(r.body, r.files?.length ?? 0))
       // The speech's files: thumbnails for the images, cards for the rest (A2).
       if (r.files?.length) e.append(fileViews.block(r.files))
       // The speech is a stop of its own for the arrows (the log stays the one Tab stop) and reads as a whole: author, time, text, reactions.
@@ -2296,21 +2297,22 @@ export function createChannelViews(host: ChannelHost) {
 
     /**
      * The text of a speech as nodes (never innerHTML): the http(s) and tether:// links in it are links of the app. A plain click
-     * follows (Alt+click on a pane link peeks at it) and the right button opens the link's menu.
+     * follows (Alt+click on a pane link peeks at it) and the right button opens the link's menu. `files`: how many files the
+     * speech carries, the numbers its `[imagem N]` / `[anexo N]` may point at.
      */
-    private speech(body: string): HTMLElement {
+    private speech(body: string, files = 0): HTMLElement {
       const box = el('div', 'ch-speech')
       box.append(markdownNodes(body, {
         leaf: (text, parent) => {
-          // markdown-it's linkify does not know tether://, and a text already inside a link must not nest another.
+          // markdown-it's linkify does not know tether://, and a text already inside a link must not nest another (nor a reference's button).
           if (parent.closest('a')) { this.plainSpeech(parent, text); return }
           let at = 0
           for (const l of detectUrlLinks(text)) {
-            if (l.start > at) this.plainSpeech(parent, text.slice(at, l.start))
+            if (l.start > at) this.plainSpeech(parent, text.slice(at, l.start), files)
             parent.append(this.linkAnchor(l.url, l.url))
             at = l.end
           }
-          if (at < text.length) this.plainSpeech(parent, text.slice(at))
+          if (at < text.length) this.plainSpeech(parent, text.slice(at), files)
         },
         link: (href, parent, text) => {
           const a = this.linkAnchor(href, undefined, text)
@@ -2347,17 +2349,26 @@ export function createChannelViews(host: ChannelHost) {
     /**
      * Plain text into `p`, with each `@name` of a known member lightly highlighted and each `#name` of an open channel a button that
      * brings that channel's pane forward (text nodes, spans and buttons only, never innerHTML). A closed or unknown channel stays text.
+     * Each `[imagem N]` / `[anexo N]` with N among the speech's `files` is a button that brings the file's card N into view; a
+     * number the speech does not carry stays text.
      */
-    private plainSpeech(p: HTMLElement, text: string): void {
+    private plainSpeech(p: HTMLElement, text: string, files = 0): void {
       const members = this.answer?.members ?? []
       const channels = openChannels()
-      const spans: Array<{ start: number; end: number; name: string; channel?: ChannelSummary }> = [
+      const spans: Array<{ start: number; end: number; name: string; channel?: ChannelSummary; file?: number }> = [
         ...(members.length === 0 ? [] : mentionSpans(text, members.map(m => m.name))),
         ...channelSpans(text, channels.map(c => c.name)).map(s => ({ ...s, channel: channels.find(c => c.name === s.name)! })),
+        ...refSpans(text, files).map(s => ({ start: s.start, end: s.end, name: '', file: s.n })),
       ].sort((x, y) => x.start - y.start)
       let at = 0
       for (const s of spans) {
+        if (s.start < at) continue
         if (s.start > at) p.append(text.slice(at, s.start))
+        if (s.file !== undefined) {
+          p.append(this.fileRefButton(text.slice(s.start, s.end), s.file))
+          at = s.end
+          continue
+        }
         if (s.channel) {
           const ch = s.channel
           const b = el('button', 'ch-mention ch-chanref', text.slice(s.start, s.end))
@@ -2377,6 +2388,24 @@ export function createChannelViews(host: ChannelHost) {
         at = s.end
       }
       if (at < text.length) p.append(text.slice(at))
+    }
+
+    /** A reference to the speech's n-th file: a click brings that file's card into view, focuses it and marks it for a moment. */
+    private fileRefButton(text: string, n: number): HTMLButtonElement {
+      const b = el('button', 'ch-mention ch-fileref', text)
+      b.type = 'button'
+      b.title = FILE_REF_TIP(n)
+      b.dataset.fileRef = String(n)
+      b.addEventListener('click', ev => {
+        ev.stopPropagation()
+        const card = b.closest('.ch-msg')?.querySelector<HTMLElement>(`.ch-msg-files [data-n="${n}"]`)
+        if (!card) return
+        card.scrollIntoView?.({ block: 'nearest' })
+        card.focus({ preventScroll: true })
+        card.classList.add('ch-flash')
+        setTimeout(() => card.classList.remove('ch-flash'), FILE_REF_FLASH_MS)
+      })
+      return b
     }
 
     /**

@@ -82,7 +82,7 @@ describe('say with files: the agent road', () => {
     assert.ok(paths.every(p => existsSync(p)))
     assert.deepEqual((r.data as { files: string[] }).files, paths)
     const heard = delivered.find(d => d.agent === B)!.msg.body
-    assert.ok(heard.startsWith(`Segue o gráfico e o relatório.\nanexos:\n${paths.join('\n')}`), heard)
+    assert.ok(heard.startsWith(`Segue o gráfico e o relatório.\nanexos:\n[imagem 1] ${paths[0]}\n[anexo 2] ${paths[1]}`), heard)
     assert.equal(delivered.some(d => d.agent === A), false, 'the speaker does not hear itself')
 
     // Files alone are a speech.
@@ -120,6 +120,9 @@ describe('say with files: the agent road', () => {
     assert.ok('files' in props)
     assert.deepEqual((sayVerb.input as { required: string[] }).required, ['canal'])
     assert.ok(INSTRUCTIONS.includes(FILES_TEXT) && FILES_TEXT.includes('anexos:'))
+    // The references: the instructions and the verb say that `[imagem N]` / `[anexo N]` in the text is the file N.
+    assert.ok(FILES_TEXT.includes('`[imagem N]` or `[anexo N]` in the text is the file N of that line'), FILES_TEXT)
+    assert.ok(sayVerb.description.includes('`[imagem N]`') && sayVerb.description.includes('`[anexo N]`'), sayVerb.description)
   })
 })
 
@@ -209,6 +212,8 @@ describe('the view of a speech\'s files', () => {
     ])
     assert.equal(say.files![0]!.path, 'C:/h/channels/c/files/print.png')
     assert.equal(viewFile({ name: 'a.PNG', path: 'p', size: 1, type: 'image/png' }).kind, 'image')
+    // Each file carries its place in the speech and how the text cites it, in the speech's order (images and cards alike).
+    assert.deepEqual(say.files!.map(f => [f.n, f.ref]), [[1, '[imagem 1]'], [2, '[anexo 2]'], [3, '[anexo 3]'], [4, '[anexo 4]']])
   })
 
   test('a speech without files has none', () => {

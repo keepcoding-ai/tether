@@ -5,7 +5,7 @@
 import { agentHue } from '../../../app/shared/agent-color.ts'
 import { tabUrl } from '../../../app/shared/tether-url.ts'
 import type { PaneEmblem } from '../../../app/renderer/ext-api.ts'
-import { kindOf, KIND_LABEL, sizeLabel, type FileKind } from '../attachments.ts'
+import { fileRef, kindOf, KIND_LABEL, sizeLabel, type FileKind } from '../attachments.ts'
 import type { Line, LineEventType, LineFile } from '../rules.ts'
 import type { ChannelSummary, MemberInfo, MessageReactions, PollState } from '../daemon/requests.ts'
 
@@ -117,12 +117,16 @@ const ROLE_TEXT: Record<'owner' | 'member' | 'moderator', SpeakerRole> = { owner
 
 export interface Addressee { name: string; hue?: number; you: boolean }
 
-/** A file of a speech as the conversation draws it: its kind decides a thumbnail (image) or a card; `label` is "PDF · 2,3 MB". */
-export interface ViewFile { name: string; path: string; size: number; kind: FileKind; label: string }
+/**
+ * A file of a speech as the conversation draws it: its kind decides a thumbnail (image) or a card; `label` is "PDF · 2,3 MB";
+ * `n` is its place in the speech (1-based, the order of the `anexos:` line) and `ref` how the text cites it (`[imagem 1]`).
+ */
+export interface ViewFile { name: string; path: string; size: number; kind: FileKind; label: string; n: number; ref: string }
 
-export function viewFile(f: LineFile): ViewFile {
+/** The view of the n-th file of a speech. */
+export function viewFile(f: LineFile, n = 1): ViewFile {
   const kind = kindOf(f.name)
-  return { name: f.name, path: f.path, size: f.size, kind, label: `${KIND_LABEL[kind]} · ${sizeLabel(f.size)}` }
+  return { name: f.name, path: f.path, size: f.size, kind, label: `${KIND_LABEL[kind]} · ${sizeLabel(f.size)}`, n, ref: fileRef(n, f.name) }
 }
 
 export interface SayRow {
@@ -275,7 +279,7 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       crown: !mine && (l.from.role === 'owner' || (opts.ownerId !== undefined && l.from.id === opts.ownerId)),
       mine, to, body: l.body,
       ...(l.replyTo !== undefined ? { replyTo: l.replyTo } : {}),
-      ...(l.files?.length ? { files: l.files.map(viewFile) } : {}),
+      ...(l.files?.length ? { files: l.files.map((f, i) => viewFile(f, i + 1)) } : {}),
       ...(l.afar ? { afar: true as const } : {}),
       authorId: mine ? 'user' : l.from.id,
       continued: prev !== undefined && prev.afar === (l.afar ? true : undefined) && prev.authorId === (mine ? 'user' : l.from.id) && prev.to.map(t => t.name).join('\u0000') === toKey,

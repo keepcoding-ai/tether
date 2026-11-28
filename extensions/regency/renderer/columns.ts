@@ -8,6 +8,7 @@ import { formatAgo } from '../../../app/renderer/sessions-rules.ts'
 import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
 import { PANE_MARK_TEXT, PANE_STATE_TEXT, stateShown } from '../../../app/shared/pane-state.ts'
 import { CLOSED_ID, type AgentGroupRow, type AgentPaneRow, type ClosedRow, type ConvRow, type RegencyModel, type Target, type TreeDeskRow, type TreePaneRow, type WaitingItem } from '../model.ts'
+import { waitingSectionOf } from './layout-rules.ts'
 import { CLOSED_HEAD_KEY, closedRowKey, deskRowKey, groupRowKey, paneRowKey } from './tree-keys.ts'
 
 export interface ColumnsContext {
@@ -19,6 +20,8 @@ export interface ColumnsContext {
   selected?: string | undefined
   /** "Encerrados" open. */
   closedOpen: boolean
+  /** "Esperam você" folded to its title and count (absent: it does not fold). */
+  waitingFolded?: boolean | undefined
   /** The channels' list has not come yet. */
   loading: boolean
   /** On the phone the list sits over the conversation and folds: whether it is open (absent: it does not fold). */
@@ -159,8 +162,20 @@ export function paintWaiting(host: HTMLElement, model: RegencyModel, ctx: Column
     return undefined
   }
   const items = model.waiting
-  const out: HTMLElement[] = [heading('Esperam você', items.length)]
+  const section = waitingSectionOf(items.length, ctx.waitingFolded === true, ctx.waitingFolded !== undefined)
+  const out: HTMLElement[] = []
+  if (section === 'folded' || section === 'open') {
+    const on = section === 'open'
+    const tg = el('button', 'rg-tg rg-wait-tg')
+    tg.type = 'button'
+    tg.dataset.action = 'waiting-fold'
+    tg.setAttribute('aria-expanded', String(on))
+    tg.title = items.length === 1 ? '1 espera você' : `${items.length} esperam você`
+    tg.append(glyph(on ? 'caret-down' : 'caret-right', on ? 'Recolher' : 'Mostrar'), el('span', '', `Esperam você · ${items.length}`))
+    out.push(tg)
+  } else out.push(heading('Esperam você', items.length))
   if (items.length === 0) out.push(el('p', 'rg-empty', 'Ninguém espera você'))
+  if (section === 'folded') { host.replaceChildren(...out); return }
   for (const item of items) {
     const reason = reasonText(item, ctx)
     // What is asked comes first (the speech's first line, the poll's question); the count of the kind goes to the tooltip.
