@@ -16,7 +16,7 @@ import type { CreateFixed } from '../create-rules.ts'
 import {
   DEFAULT_LAYOUT, backToTether, layoutOnTier, layoutParams, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel,
   setFilter, setNarrowTab, setSystemSection, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierStep,
-  tierPlan, toggleCollapsed, toggleMembers, toggleMode, treeColumnOf, type NarrowTab, type RegencyLayout, type RegencyMode, type RegencyView,
+  tierPlan, toggleCollapsed, toggleMembers, toggleMode, toggleWaitingFolded, treeColumnOf, type NarrowTab, type RegencyLayout, type RegencyMode, type RegencyView,
   type TabletSide, type Tier,
 } from './layout-rules.ts'
 import { systemSummary } from '../system-rules.ts'
@@ -606,7 +606,7 @@ export class RegencyPane {
     const view = this.state.view
     // The minute is in the signature while "Fechadas" shows lines: their "há 5 min" ages.
     const minute = model.closed.rows.length > 0 ? Math.floor(Date.now() / 60_000) : 0
-    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${this.closedOpen}|${ctx.loading}|${view}|${minute}`
+    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${this.closedOpen}|${ctx.waitingFolded}|${ctx.loading}|${view}|${minute}`
     if (sig === this.signature) return
     this.signature = sig
     this.paints++
@@ -1124,6 +1124,7 @@ export class RegencyPane {
       lines: id => this.host.lines(id),
       selected: this.state.channelId,
       closedOpen: this.closedOpen,
+      ...(this.tier !== 'mobile' ? { waitingFolded: this.state.waitingFolded === true } : {}),
       loading: this.host.loading(),
       ...(this.tier === 'mobile' ? { convsOpen: this.convsOpen || !this.state.channelId } : {}),
     }
@@ -1390,6 +1391,13 @@ export class RegencyPane {
       return
     }
     if (action === 'closed') { this.closedOpen = !this.closedOpen; this.signature = ''; this.paint() }
+    else if (action === 'waiting-fold') {
+      this.setLayout(toggleWaitingFolded(this.state))
+      this.signature = ''
+      this.paint()
+      // The repaint replaced the button: the keyboard stays on its successor.
+      this.waitHost.querySelector<HTMLElement>('[data-action="waiting-fold"]')?.focus({ preventScroll: true })
+    }
     else if (action === 'members') { this.setLayout(toggleMembers(this.state)); this.paintMembersHead() }
     else if (action === 'choose') void this.host.pickChannel().then(id => { if (id) this.select(id) })
     else if (action === 'create-channel') {

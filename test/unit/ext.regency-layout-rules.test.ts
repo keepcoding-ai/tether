@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import {
   DEFAULT_LAYOUT, layoutOnTier, layoutParams, openSystem, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel, setFilter,
   setNarrowTab, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierPlan, tierStep, toggleCollapsed, toggleMembers,
-  toggleMode, treeColumnOf, type RegencyLayout,
+  toggleMode, toggleWaitingFolded, treeColumnOf, waitingSectionOf, type RegencyLayout,
 } from '../../extensions/regency/renderer/layout-rules.ts'
 
 describe('readLayout', () => {
@@ -36,6 +36,32 @@ describe('readLayout', () => {
   test('params round trip through JSON', () => {
     const l = toggleCollapsed(selectChannel(DEFAULT_LAYOUT, 'c9'), 'd1')
     assert.deepEqual(readLayout(JSON.parse(JSON.stringify(layoutParams(l)))), l)
+  })
+})
+
+describe('"Esperam você" fold', () => {
+  test('folded: only the title with the count; open: the cards; nobody waiting: nothing to fold; the phone never folds', () => {
+    assert.equal(waitingSectionOf(12, true, true), 'folded')
+    assert.equal(waitingSectionOf(12, false, true), 'open')
+    assert.equal(waitingSectionOf(0, true, true), 'empty')
+    assert.equal(waitingSectionOf(12, true, false), 'static')
+  })
+
+  test('the action flips and flips back, without touching the input', () => {
+    const l = readLayout({})
+    const folded = toggleWaitingFolded(l)
+    assert.equal(folded.waitingFolded, true)
+    assert.equal(waitingSectionOf(3, folded.waitingFolded === true, true), 'folded')
+    assert.deepEqual(toggleWaitingFolded(folded), DEFAULT_LAYOUT)
+    assert.deepEqual(l, DEFAULT_LAYOUT)
+  })
+
+  test('the state is read back from the saved params; anything but true is open', () => {
+    const l = toggleWaitingFolded(selectChannel(DEFAULT_LAYOUT, 'c1'))
+    const back = readLayout(JSON.parse(JSON.stringify(layoutParams(l))))
+    assert.deepEqual(back, l)
+    assert.equal(back.waitingFolded, true)
+    for (const bad of [false, 'true', 1, null]) assert.equal('waitingFolded' in readLayout({ waitingFolded: bad }), false)
   })
 })
 

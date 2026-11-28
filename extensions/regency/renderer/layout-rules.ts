@@ -27,6 +27,8 @@ export interface RegencyLayout {
   column?: 'system'
   /** The tablet's one side column shows "Tether" (absent: "Esperam você" and "Conversas"). */
   side?: 'tether'
+  /** "Esperam você" folded to its title and count (absent: open). */
+  waitingFolded?: true
 }
 
 export const DEFAULT_LAYOUT: Readonly<RegencyLayout> = {
@@ -53,7 +55,27 @@ export function readLayout(params: unknown): RegencyLayout {
     ...(isSystemSection(p.system) ? { system: p.system } : {}),
     ...(p.column === 'system' ? { column: 'system' as const } : {}),
     ...(p.side === 'tether' ? { side: 'tether' as const } : {}),
+    ...(p.waitingFolded === true ? { waitingFolded: true as const } : {}),
   }
+}
+
+/** Folds "Esperam você" to its title, or opens it back. */
+export function toggleWaitingFolded(l: RegencyLayout): RegencyLayout {
+  const { waitingFolded, ...rest } = l
+  return waitingFolded ? rest : { ...rest, waitingFolded: true }
+}
+
+/**
+ * What "Esperam você" draws: `empty` (nobody waits: the plain title and the empty line, nothing to fold), `static` (the
+ * plain title and the cards: the phone gives the list a tab of its own and never folds it, `canFold` false), `folded` (a
+ * button with the caret and the count, no cards) or `open` (the same button, then the cards).
+ */
+export type WaitingSection = 'empty' | 'static' | 'folded' | 'open'
+
+export function waitingSectionOf(count: number, folded: boolean, canFold: boolean): WaitingSection {
+  if (count === 0) return 'empty'
+  if (!canFold) return 'static'
+  return folded ? 'folded' : 'open'
 }
 
 /** The layout as the pane's parameters (JSON, no undefined keys). */
