@@ -628,8 +628,11 @@ export const RELAY_MODES: readonly RelayMode[] = ['off', 'keep', 'own']
 /**
  * THE KEEP'S RELAY: the one place its addresses live. NOT PUBLISHED YET: publishing it is the owner's decision, and these
  * addresses are the recommendation awaiting it. Changing them here changes them everywhere (daemon, screen, CLI).
+ * `available` becomes `true` when the service is up at these addresses; while `false`, the daemon refuses to switch on
+ * through it (nothing accepted, no device revoked) and the screen shows the option disabled.
  */
 export const KEEP_RELAY = {
+  available: false as boolean,
   relayUrl: 'wss://relay.tether.keepcoding.app/v1/house',
   webUrl: 'https://app.tether.keepcoding.app/',
 } as const
@@ -642,6 +645,10 @@ export const KEEP_TERMS = {
 
 /** The short sentence of an own relay: no terms to accept, the trust is in whoever hosts it. */
 export const OWN_TRUST = 'O relay é seu: a confiança fica com quem hospeda o relay e o app web que você abre no aparelho.'
+
+/** The Keep's relay while it is not up: the daemon's refusal and the screen's sentence under the option. */
+export const KEEP_UNAVAILABLE = 'O relay da Keep ainda não está disponível.'
+export const KEEP_UNAVAILABLE_SHORT = 'Ainda não disponível.'
 
 /** Said before switching relays with paired devices: their admission tickets are bound to the relay's host (`aud`). */
 export const RELAY_CHANGE_WARNING = 'Ao trocar de relay, os aparelhos pareados deixam de entrar. Você vai parear cada um de novo.'
@@ -739,7 +746,8 @@ export interface RelayDraft { choice: RelayMode; relayUrl: string; webUrl: strin
 export interface RelayPanel {
   /** The mode in force now. */
   current: RelayMode
-  options: readonly { id: RelayMode; label: string; hint: string }[]
+  /** `disabled` with `why`: the option cannot be picked now (the Keep's relay before it is up). */
+  options: readonly { id: RelayMode; label: string; hint: string; disabled?: boolean; why?: string }[]
   /**
    * What going ahead does: nothing; switch off (asks first); switch on with the choice; accept the Keep's terms and switch on;
    * accept them again while already on the Keep's relay (it stays on meanwhile).
@@ -780,11 +788,16 @@ export function relayDraft(s: RemoteStatusInput | undefined): RelayDraft {
   return { choice: modeOf(s), relayUrl: '', webUrl: s?.own?.webUrl ?? '' }
 }
 
-export function relayPanel(s: RemoteStatusInput | undefined, d: RelayDraft): RelayPanel {
+/** `keepAvailable`: whether the Keep's relay is up (KEEP_RELAY.available; a test passes `true` to see its path). */
+export function relayPanel(s: RemoteStatusInput | undefined, d: RelayDraft, keepAvailable: boolean = KEEP_RELAY.available): RelayPanel {
   const current = modeOf(s)
   const paired = (s?.devices ?? []).filter(x => x.state !== 'revoked').length
   const ownRelay = s?.own?.relay
-  const base = { current, options: RELAY_OPTIONS, ...(ownRelay ? { ownRelay } : {}) }
+  // Already on the Keep's relay (a file of a build where it was up), the option stays: the person can still see and leave it.
+  const keepOff = !keepAvailable && current !== 'keep'
+  const options = keepOff ? RELAY_OPTIONS.map(o => o.id === 'keep' ? { ...o, disabled: true, why: KEEP_UNAVAILABLE_SHORT } : o) : RELAY_OPTIONS
+  const base = { current, options, ...(ownRelay ? { ownRelay } : {}) }
+  if (d.choice === 'keep' && !keepAvailable) return { ...base, action: 'none' }
   const voids = (next: string | undefined): string | undefined =>
     paired > 0 && s?.relay !== undefined && next !== undefined && next !== s.relay ? RELAY_CHANGE_WARNING : undefined
   if (d.choice === 'off') {

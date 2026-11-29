@@ -14,7 +14,7 @@ import type { FromPortal, ToPortal } from '../../src/remoted/ipc.ts'
 import type { PortalChild } from '../../extensions/remote/daemon/portal.ts'
 import { RemoteService } from '../../extensions/remote/daemon/service.ts'
 import { securityLine } from '../../extensions/remote/daemon/audit.ts'
-import { KEEP_RELAY, KEEP_TERMS, RELAY_CHANGE_WARNING } from '../../extensions/remote/rules.ts'
+import { KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, RELAY_CHANGE_WARNING } from '../../extensions/remote/rules.ts'
 import { removeHome } from './daemon.helpers.ts'
 import { benchHome, until } from './remoted.helpers.ts'
 
@@ -42,7 +42,9 @@ interface Bench {
   say: (m: FromPortal) => void
 }
 
-function bench(home: string, o: { keepTerms?: { version: number; text: string } } = {}): Bench {
+/** `keepAvailable`: the Keep's relay up, to walk its path (default); 'as-built' leaves the service with KEEP_RELAY.available. */
+function bench(home: string, o: { keepTerms?: { version: number; text: string }; keepAvailable?: boolean | 'as-built' } = {}): Bench {
+  const available = o.keepAvailable ?? true
   const toPortal: ToPortal[] = []
   let onMessage: ((m: FromPortal) => void) | undefined
   let spawned = 0
@@ -50,6 +52,7 @@ function bench(home: string, o: { keepTerms?: { version: number; text: string } 
   const fake: PortalChild = { pid: 4300, send: (m) => toPortal.push(m), kill: async () => { killed++ } }
   const svc = new RemoteService({
     home, io: nodeIo, log: () => {}, env: {}, executor: agentExecutor(), ...(o.keepTerms ? { keepTerms: o.keepTerms } : {}),
+    ...(available !== 'as-built' ? { keepAvailable: available } : {}),
     spawn: async (s) => { onMessage = s.onMessage; spawned++; return fake },
   })
   return { svc, toPortal, spawned: () => spawned, killed: () => killed, say: (m) => onMessage!(m) }
@@ -221,6 +224,30 @@ describe('remote: switching relays leaves the paired devices out', () => {
     assert.ok(sec.some((l) => l.act === 'remote.relay-change' && l.result === 'revoked:2' && l.target === 'app'))
     assert.equal(sec.filter((l) => l.act === 'device.revoke' && l.result === 'by:relay-change').length, 2)
     assert.ok(sec.some((l) => l.act === 'remote.relay' && l.result === 'keep:relay.tether.keepcoding.app'))
+  })
+
+  test('as built, the Keep\'s relay is not up: refused first, even confirmed and accepted; nothing accepted, nobody revoked', async () => {
+    assert.equal(KEEP_RELAY.available, false, 'it becomes true when the service is up')
+    const h = benchHome()
+    homes.push(h)
+    const b = bench(h, { keepAvailable: 'as-built' })
+    await b.svc.handle('remote.on', { relayUrl: OWN }, APP)
+    upNow(b)
+    const one = 'ef'.repeat(16)
+    await pairOne(b, one)
+    await until(async () => (await devices(b.svc))[0]?.state === 'active' || undefined, 5_000, 'active')
+    const before = await status(b.svc)
+    const killed = b.killed()
+    for (const args of [{ relay: 'keep' }, { relay: 'keep', accept: KEEP_TERMS.version, confirmRelayChange: true }]) {
+      await assert.rejects(b.svc.handle('remote.on', args, APP), (e: Error) => e.message === KEEP_UNAVAILABLE, JSON.stringify(args))
+    }
+    assert.deepEqual((await devices(b.svc)).map((d) => d.state), ['active'], 'nobody revoked')
+    const c = config(h)
+    assert.deepEqual([c.mode, c.accepted], ['own', undefined], 'nothing accepted, the config untouched')
+    assert.equal(b.killed(), killed, 'the portal of the own relay kept serving')
+    assert.deepEqual(Object.keys(await status(b.svc)).sort(), Object.keys(before).sort(), 'the status says the same things')
+    await b.svc.dispose()
+    assert.ok(!lines(h, 'audit-security.jsonl').some((l) => l.act === 'remote.accept' || l.act === 'remote.relay-change'))
   })
 
   test('the new acts are security lines whatever their result', () => {

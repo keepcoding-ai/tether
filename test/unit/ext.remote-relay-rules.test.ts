@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { audOf } from '../../src/remoted/relay.ts'
 import {
-  acceptCurrent, KEEP_RELAY, KEEP_TERMS, OWN_TRUST, pairedRelay, parseConfig, relayAud, relayChangeVoids, relayDraft, relayPanel, RELAY_CHANGE_WARNING,
+  acceptCurrent, KEEP_RELAY, KEEP_TERMS, OWN_TRUST, pairedRelay, parseConfig, relayAud, relayChangeVoids, relayDraft, relayPanel, RELAY_CHANGE_WARNING, RELAY_OPTIONS,
   servedRelay, type DeviceView, type RemoteStatusInput,
 } from '../../extensions/remote/rules.ts'
 
@@ -93,8 +93,18 @@ describe('the relay section of the screen', () => {
     assert.deepEqual(p.options.map((o) => o.label), ['Desligada', 'Relay da Keep', 'Relay próprio'])
   })
 
-  test('the Keep\'s relay never accepted: the terms and "Aceitar e ligar", with the version in the request', () => {
+  test('as built, the Keep\'s relay is not up: its option disabled with the sentence; picked anyway, nothing to do', () => {
+    assert.equal(KEEP_RELAY.available, false)
     const p = relayPanel(status(), { choice: 'keep', relayUrl: '', webUrl: '' })
+    assert.deepEqual([p.action, p.goLabel, p.terms, p.args], ['none', undefined, undefined, undefined])
+    assert.deepEqual(p.options.find((o) => o.id === 'keep'), { ...RELAY_OPTIONS[1], disabled: true, why: 'Ainda não disponível.' })
+    assert.ok(p.options.filter((o) => o.id !== 'keep').every((o) => !o.disabled), 'off and own stay')
+    assert.equal(relayPanel(status(), { choice: 'keep', relayUrl: '', webUrl: '' }, true).options[1]!.disabled, undefined, 'up: the option is there')
+  })
+
+  // From here on the Keep's relay is up (the third argument): the path it will take once published.
+  test('the Keep\'s relay never accepted: the terms and "Aceitar e ligar", with the version in the request', () => {
+    const p = relayPanel(status(), { choice: 'keep', relayUrl: '', webUrl: '' }, true)
     assert.equal(p.action, 'accept-on')
     assert.equal(p.goLabel, 'Aceitar e ligar')
     assert.equal(p.terms, KEEP_TERMS.text)
@@ -103,13 +113,13 @@ describe('the relay section of the screen', () => {
 
   test('accepted already: "Ligar" without the terms; on it with an older version: it stays on and asks again', () => {
     const accepted = { version: KEEP_TERMS.version, at: '2026-11-29T10:00:00.000Z' }
-    const p = relayPanel(status({ accepted }), { choice: 'keep', relayUrl: '', webUrl: '' })
+    const p = relayPanel(status({ accepted }), { choice: 'keep', relayUrl: '', webUrl: '' }, true)
     assert.deepEqual([p.action, p.goLabel, p.terms], ['on', 'Ligar', undefined])
     assert.deepEqual(p.args, { relay: 'keep' })
     const on = status({ on: true, mode: 'keep', last: 'keep', accepted })
-    assert.equal(relayPanel(on, relayDraft(on)).action, 'none')
+    assert.equal(relayPanel(on, relayDraft(on), true).action, 'none')
     const old = status({ on: true, mode: 'keep', last: 'keep', accepted: { version: KEEP_TERMS.version - 1, at: accepted.at } })
-    const q = relayPanel(old, relayDraft(old))
+    const q = relayPanel(old, relayDraft(old), true)
     assert.deepEqual([q.action, q.goLabel, q.terms], ['accept', 'Aceitar', KEEP_TERMS.text])
     assert.match(q.notice ?? '', /segue ligada/)
   })
@@ -129,16 +139,16 @@ describe('the relay section of the screen', () => {
 
   test('a change of relay with paired devices warns and asks the confirmation; a revoked one does not count', () => {
     const on = status({ on: true, mode: 'own', last: 'own', relay: 'relay.minha.casa', own: { relay: 'relay.minha.casa' }, devices: [device('a'.repeat(32))] })
-    const keep = relayPanel(on, { choice: 'keep', relayUrl: '', webUrl: '' })
+    const keep = relayPanel(on, { choice: 'keep', relayUrl: '', webUrl: '' }, true)
     assert.equal(keep.warn, RELAY_CHANGE_WARNING)
     assert.equal(keep.args?.confirmRelayChange, true)
     const other = relayPanel(on, { choice: 'own', relayUrl: 'wss://outro.relay/v1/house', webUrl: '' })
     assert.equal(other.warn, RELAY_CHANGE_WARNING)
     assert.equal(relayPanel(on, { choice: 'own', relayUrl: 'wss://relay.minha.casa/v2', webUrl: '' }).warn, undefined, 'same host')
     const revoked = { ...on, devices: [device('b'.repeat(32), 'revoked')] }
-    assert.equal(relayPanel(revoked, { choice: 'keep', relayUrl: '', webUrl: '' }).warn, undefined)
+    assert.equal(relayPanel(revoked, { choice: 'keep', relayUrl: '', webUrl: '' }, true).warn, undefined)
     const off = { ...on, on: false, mode: 'off' as const }
-    assert.equal(relayPanel(off, { choice: 'keep', relayUrl: '', webUrl: '' }).warn, RELAY_CHANGE_WARNING, 'off, the devices still belong to the last relay')
+    assert.equal(relayPanel(off, { choice: 'keep', relayUrl: '', webUrl: '' }, true).warn, RELAY_CHANGE_WARNING, 'off, the devices still belong to the last relay')
     assert.deepEqual(relayPanel(on, { choice: 'off', relayUrl: '', webUrl: '' }).action, 'off')
   })
 })

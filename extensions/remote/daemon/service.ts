@@ -25,7 +25,7 @@ import {
   type SessionEnded,
 } from '../../../src/remoted/ipc.ts'
 import {
-  acceptCurrent, chosenScopes, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, KEEP_RELAY, KEEP_TERMS, migrateScopes, originAllowed,
+  acceptCurrent, chosenScopes, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, migrateScopes, originAllowed,
   PAIR_ID_RE, pairedRelay, parseConfig, parseRegistry, pruneRegistry, relayAud, relayChangeVoids, relayOf, RELAY_CHANGE_WARNING, renewDevice, sanitizeLive, scopeBits,
   SCOPE_MIGRATION_IDS, servedRelay, serializeRegistry, toPortalDevice, webUrlAllowed, withScopes, type DeviceEntry, type RelayChoice, type RemoteConfig, type RemoteRequest,
 } from '../rules.ts'
@@ -50,6 +50,8 @@ export interface RemoteDeps {
   now?: () => number
   /** The Keep's terms in force (default KEEP_TERMS; a test passes a newer text). */
   keepTerms?: { version: number; text: string }
+  /** Whether the Keep's relay is up (default KEEP_RELAY.available; a unit test passes `true` to walk its path). */
+  keepAvailable?: boolean
 }
 
 type PortalState = { kind: 'off' } | { kind: 'starting' } | { kind: 'up' } | { kind: 'refused'; reason: string } | { kind: 'down'; reason: string }
@@ -502,6 +504,8 @@ export class RemoteService {
     let target: { relayUrl: string; webUrl?: string }
     let accept: number | undefined
     if (choice === 'keep') {
+      // Before anything else: nothing accepted, no device revoked, the config untouched.
+      if (!(this.#d.keepAvailable ?? KEEP_RELAY.available)) throw bad(KEEP_UNAVAILABLE)
       if (a.relayUrl !== undefined || a.webUrl !== undefined) throw bad('o relay da Keep já traz os endereços dele: não se informa relay nem app do celular com ele')
       const terms = this.#terms
       if (a.accept !== undefined) {
