@@ -1,0 +1,60 @@
+(* Session handshake of a paired device (spec 4.1 to 4.3), and revocation at the house (spec 6.1).
+   proverif -lib tether-remote session.pv
+
+   Phase 0: every device is active. Between the phases the person revokes the device `skDrev`, whose keys the
+   attacker holds from the start (a stolen phone: the worst case, since that is why one revokes). Phase 1: the house
+   refuses it at the registry check; the handshakes in course when the phase changes die (4.2 rule 6, read again
+   before HS_DONE). The relay is the attacker, so nothing here leans on the deny list. *)
+
+free skH: skey [private].
+free skDh: skey [private].    (* one honest device, named so the queries can speak of it *)
+free skDrev: skey [private].  (* the device that is stolen and then revoked *)
+free skNone: skey [private].  (* nobody is revoked in phase 0 *)
+
+(* The device authenticates the house: a device that opened HS_DONE ran the same session (TH5) with the real house. *)
+query kH: pkey, kD: pkey, t: bitstring, ph: bitstring;
+  inj-event(DeviceEstablished(kH, kD, t)) ==> inj-event(HouseEstablished(kH, kD, t, ph)).
+query kH: pkey, kD: pkey, t: bitstring;
+  event(DeviceEstablished(kH, kD, t)) ==> kH = pk(skH).
+
+(* The house authenticates the device: it sends HS_DONE only to the holder of the K_D of the registry, in that very
+   session, unless that key is the stolen one. *)
+query kH: pkey, kD: pkey, t: bitstring, ph: bitstring;
+  inj-event(HouseEstablished(kH, kD, t, ph)) ==> inj-event(DeviceSentHS3(kH, kD, t)) || event(Stolen(kD)).
+
+(* Revocation: after it, the stolen device opens no session, whatever the attacker does with its keys. *)
+query t: bitstring; event(HouseEstablished(pk(skH), pk(skDrev), t, PH1)).
+
+(* Secrecy of the session keys of an honest device, and of the content both ways, before the relay. *)
+query k1: key, k2: key; event(DeviceSessKeys(k1, k2)) && attacker(k1).
+query k1: key, k2: key; event(DeviceSessKeys(k1, k2)) && attacker(k2).
+query attacker(sessSecretD2H).
+query attacker(hcontent(pk(skDh))).
+
+(* The identity of the device stays hidden from the relay (4.2 rule 4): neither pub_D nor deviceId. *)
+query attacker(pk(skDh)).
+query attacker(H((L_deviceid, pk(skDh)))).
+
+(* Sanity (expected false = reachable). *)
+query t: bitstring; event(HouseEstablished(pk(skH), pk(skDh), t, PH1)).
+query x: bitstring; event(DeviceGotReply(pk(skH), x)).
+query t: bitstring; event(HouseEstablished(pk(skH), pk(skDrev), t, PH0)).
+
+process
+  out(c, pk(skH));
+  insert registry(H((L_deviceid, pk(skDh))), pk(skDh));
+  insert registry(H((L_deviceid, pk(skDrev))), pk(skDrev));
+  event Stolen(pk(skDrev));
+  out(c, skDrev);
+  (
+    ! SessDevice(skDh, pk(skH))
+  | ! (new skD: skey; insert registry(H((L_deviceid, pk(skD))), pk(skD)); ! SessDevice(skD, pk(skH)))
+  | ! SessHouse(skH, PH0, pk(skNone))
+    (* What K_H signs elsewhere, given to the attacker over anything: house-pair (pairing) and key-cert (C-2.1). *)
+  | ! (in(c, x: bitstring); out(c, sign((L_housepair, x), skH)))
+  | ! (in(c, x: bitstring); out(c, sign((L_keycert, x), skH)))
+  | phase 1; (
+      ! SessDevice(skDh, pk(skH))
+    | ! SessHouse(skH, PH1, pk(skDrev))
+    )
+  )

@@ -11,6 +11,7 @@ import type { Ronda } from './ronda.ts'
 import type { ProcBy, ProcEvent, ProcRecipe, ProcState } from './procs.ts'
 import type { PortRow } from './ports.ts'
 import type { SessionsSummary } from './sessions-index.ts'
+import type { QueryResult as SessionsQueryResult, SessionsQuery } from './sessions-query.ts'
 
 export type { PerfSnapshot, Probe, Profile, ProfileInput, PauseBatch, Ronda, ProcBy, ProcEvent, ProcRecipe, ProcState, PortRow, SlotWant }
 
@@ -271,6 +272,8 @@ export type Request =
   | { t: 'list'; id: number }
   /** The sessions summary (counts by state, the ones that call, the recent ones): one fixed-size answer, whatever the number of slots. Reply: `summary`. */
   | { t: 'sessions-summary'; id: number }
+  /** The sessions list: a view, filters, search text, order and a page of rows, with totals and facets. Reply: `result`. */
+  | { t: 'sessions-query'; id: number; query: SessionsQuery }
   /** Performance ruler snapshot (pull only): loop-delay samples and incidents newer than `since` (wall-clock ms). Reply: `perf`. */
   | { t: 'perf'; id: number; since?: number }
   /** Test only (needs TETHER_TEST_BLOCK=1 in the daemon env): replies ok, then blocks the event loop for `ms` (max 30000). */
@@ -469,6 +472,8 @@ export type Reply =
       slots?: SlotState[]
       /** sessions-summary. */
       summary?: SessionsSummary
+      /** sessions-query. */
+      sessions?: SessionsQueryResult
       /** perf. */
       perf?: PerfSnapshot
       slot?: SlotState

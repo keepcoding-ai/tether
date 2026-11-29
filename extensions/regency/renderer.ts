@@ -417,6 +417,11 @@ export function activate(ui: TetherUi): Disposable[] {
       ])
       return
     }
+    if (target.kind === 'effort') {
+      const id = target.id
+      ui.menus.context(x, y, [{ icon: 'clipboard-text', label: 'Abrir como guia', run: () => { effortEmbeds.open(id, { alt: false, ctrl: false }) } }])
+      return
+    }
     if (target.kind === 'desk') {
       const desk = ui.desks.tree().desks.find(d => d.id === target.id)
       if (!desk) return
@@ -742,6 +747,10 @@ export function activate(ui: TetherUi): Disposable[] {
         if (!how.alt && !how.ctrl) { effortEmbeds.open(id, how); return }
         const over = livePane()?.quickAnchor()
         if (over) effortEmbeds.peek(id, over, how.ctrl)
+      },
+      channelOf: id => {
+        const ch = effortEmbeds.list().find(s => s.id === id)?.channel
+        return ch && channelEmbeds.list().some(c => c.id === ch) ? ch : undefined
       },
       peek: id => { const over = livePane()?.quickAnchor(); if (over) effortEmbeds.open(id, { alt: false, ctrl: false, space: true, over }) },
       create: opener => { void effortEmbeds.create(opener) },

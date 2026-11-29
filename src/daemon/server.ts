@@ -36,6 +36,7 @@ import { forBroadcast } from './env-names.ts'
 import { clientProof, daemonProof, discardKeyFile, fillKeyFile, folderIsPrivate, isNonce, newNonce, pipeKeyPath, prepareKeyFile, sameProof, servedHome, servePipeHome, unservePipeHome } from './pipe-key.ts'
 import { isPortalCredential } from './handshake.ts'
 import { SessionsIndex } from './sessions-index.ts'
+import { runQuery } from './sessions-query.ts'
 import { LAST_ANSWER_REQUEST } from '../remote/peek.ts'
 import { PIPE_REACH, remoteMayAct, remoteMayObserve, remoteMayRequest, remoteMaySend } from '../remoted/reach.ts'
 import {
@@ -512,6 +513,8 @@ class DaemonImpl implements Daemon {
   private closing = false
   /** The sessions index: one entry per slot, updated where a slot's state is built (load, broadcastState, forget); never rebuilt by a scan. */
   private readonly sessions = new SessionsIndex()
+  /** The last state indexed per slot: what the sessions query reads (kept, so the query's per-object search cache holds). */
+  private readonly sessionStates = new Map<string, SlotState>()
   /** The one timer of the "summary changed" push: set only while a push is pending. */
   private sessionsTimer: NodeJS.Timeout | undefined
   private sessionsPushedV = 0
@@ -1356,6 +1359,7 @@ class DaemonImpl implements Daemon {
   /** Puts a slot's state in the sessions index and schedules the push when the summary may have changed. */
   private indexSlot(state: SlotState): void {
     this.sessions.upsert(state)
+    this.sessionStates.set(state.slotId, state)
     this.noteSessionsChanged()
   }
 
@@ -2492,6 +2496,8 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, slots: this.slots() }
       case 'sessions-summary':
         return { t: 'ok', id, summary: this.sessions.summary() }
+      case 'sessions-query':
+        return { t: 'ok', id, sessions: runQuery({ index: this.sessions, slot: (s) => this.sessionStates.get(s), slots: () => this.sessionStates.values() }, req.query ?? {}, Date.now()) }
       case 'perf':
         return { t: 'ok', id, perf: perf.snapshot(typeof req.since === 'number' ? req.since : 0) }
       case 'debug-block': {
@@ -2873,6 +2879,7 @@ class DaemonImpl implements Daemon {
     this.afarBurstClose(slot)
     this.slotMap.delete(slot.meta.slotId)
     this.sessions.remove(slot.meta.slotId)
+    this.sessionStates.delete(slot.meta.slotId)
     this.noteSessionsChanged()
     this.bgMarkers.delete(slot.meta.slotId)
     this.dropInput(slot)

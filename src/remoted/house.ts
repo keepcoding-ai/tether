@@ -97,6 +97,8 @@ export interface HouseDeps {
   attention: AttentionView
   /** One outer frame to the relay. A no-op while the link is down. */
   send(frame: Bytes): void
+  /** Bytes the socket to the relay holds not yet sent (its `bufferedAmount`): the house's backpressure (#pressure). Absent: 0. */
+  buffered?(): number
   /** Asks the registry's writer (the extension); resolves when it wrote, rejects when it refused. */
   ask(a: PortalAsk): Promise<void>
   note(n: PortalNote): void
@@ -148,6 +150,10 @@ export interface HouseDeps {
   /** A test's clock for the terminal's timers (with `now`). */
   peekTimers?: PeekTimers
 }
+
+/** The steps of the backpressure on the relay's socket (limits.ts `relaySoftBytes`). */
+const PRESSURE = { none: 0, soft: 1, hard: 2 } as const
+type Pressure = typeof PRESSURE[keyof typeof PRESSURE]
 
 /** The scope a device needs to be told anything (the push lines'), and the one a channel's notice also needs (it says a channel calls her and opens one). */
 const PUSH_SCOPE = opByName('attention.push-on')!.scope
@@ -271,6 +277,8 @@ export class House {
   readonly #clock: PresenceClock
   /** What changed for the reads (channels.changed, regency.changed), from tetherd's events. */
   readonly #feeds: ReadFeeds
+  /** The relay's socket was over `relaySoftBytes` at the last tick: when it drains, the held streams are resumed at once. */
+  #congested = false
 
   constructor(deps: HouseDeps) {
     this.#d = deps
@@ -286,6 +294,7 @@ export class House {
         ...(deps.peekTimers ? { timers: deps.peekTimers } : {}),
         deviceOf: (s) => s.deviceId,
         barred: (s) => this.#peekBarred(s),
+        congested: () => this.#pressure() !== PRESSURE.none,
         bin: (s, stream, bytes) => this.#peekWrite(s, 'BIN', encodeBin({ stream, data: bytes as Bytes })),
         screen: (s, e) => this.#peekEvent(s, EVT.peekScreen, e),
         closed: (s, e) => this.#peekEvent(s, EVT.peekClosed, e),
@@ -315,6 +324,7 @@ export class House {
       this.#audit('peek.browser.shot', `refused:${why}`, s.deviceId, a.paneId)
       return { status: SHOT_STATUS[code], bytes: errorBody(code) }
     }
+    if (this.#pressure() === PRESSURE.hard) return no('slow-down')
     if (!this.#shots.pace(s.deviceId)) return no('slow-down')
     const full = this.#shots.admit(a.paneId, s.deviceId)
     if (full) return no(full)
@@ -342,6 +352,7 @@ export class House {
   #browserPart(s: SessionRoute, body: Record<string, unknown>): Served {
     const a = peekPartArgs(body)
     if (typeof a === 'string') return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
+    if (this.#pressure() === PRESSURE.hard) return { status: SHOT_STATUS['slow-down'], bytes: errorBody('slow-down') }
     const data = this.#shots.part(s.deviceId, a.shot, a.offset)
     if (data === undefined) return { status: RES_STATUS.notFound, bytes: errorBody('unknown-shot') }
     return { status: RES_STATUS.ok, bytes: resultBody('peek.browser.part', { offset: a.offset, data }) }
@@ -1818,7 +1829,12 @@ export class House {
     }
     if (this.#pairing && !this.#isOver(this.#pairing.view.state)) jobs.push(this.#pairing.p.tick(nowMs).then((fx) => this.#pairEffects(fx)))
     if (this.#d.files) jobs.push(this.#d.files.sweep(nowMs, this.#d.uploadIdleMs))
-    if (this.#d.attention.takeChange()) jobs.push(this.#pushEvent(EVT.attentionChanged, this.#d.attention.items(), (r) => r.watching))
+    // Backpressure (limits.ts `relaySoftBytes`): over the first step, the `*.changed` events stay in their feeds, coalesced,
+    // and go with the last state at the first tick under it; the held terminal streams are resumed then too.
+    const congested = this.#pressure() !== PRESSURE.none
+    if (this.#congested && !congested) this.#peek?.resume()
+    this.#congested = congested
+    if (!congested) this.#changes(nowMs, jobs)
     // Who began to wait since the last tick: a notice each, to the devices with no session on the screen (step 4.4).
     const entered = this.#d.attention.takeEntered()
     if (entered.length > 0 && this.#d.push) {
@@ -1828,13 +1844,24 @@ export class House {
         if (n && targets.length > 0) this.#d.push.notify(n, targets)
       }
     }
+    // The terminals: a stream whose session locked by idleness or lost its scope, or that nobody draws, goes here.
+    this.#peek?.tick(nowMs)
+    await Promise.all(jobs)
+  }
+
+  /** The `*.changed` events due now, to the sessions that follow each. */
+  #changes(nowMs: number, jobs: Promise<void>[]): void {
+    if (this.#d.attention.takeChange()) jobs.push(this.#pushEvent(EVT.attentionChanged, this.#d.attention.items(), (r) => r.watching))
     const channels = this.#feeds.takeChannels(nowMs)
     if (channels) jobs.push(this.#pushEvent(EVT.channelsChanged, channels, (r) => r.follows.channels))
     const regency = this.#feeds.takeRegency(nowMs)
     if (regency) jobs.push(this.#pushEvent(EVT.regencyChanged, regency, (r) => r.follows.regency))
-    // The terminals: a stream whose session locked by idleness or lost its scope, or that nobody draws, goes here.
-    this.#peek?.tick(nowMs)
-    await Promise.all(jobs)
+  }
+
+  /** The step of the relay's socket by its `bufferedAmount` (limits.ts `relaySoftBytes`, `relayHardBytes`). Read, never kept. */
+  #pressure(): Pressure {
+    const b = this.#d.buffered?.() ?? 0
+    return b >= this.#lim.relayHardBytes ? PRESSURE.hard : b >= this.#lim.relaySoftBytes ? PRESSURE.soft : PRESSURE.none
   }
 
   /** The one place an EVT is encoded: its code from the event's line, its body from the event's projector. */
