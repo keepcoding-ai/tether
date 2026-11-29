@@ -458,6 +458,31 @@ describe('relay core: H_PAIR_LISTEN is no oracle of rvs in use (T8-5)', () => {
   })
 })
 
+describe('relay core: an rv takes at most three entries (T8-7, spec 3.3 rule 3)', () => {
+  test('three D_PAIR on one rv open routes; the fourth discards the listen: the house hears it ended, the device gets the uniform refusal', async () => {
+    const { core, logs } = relay()
+    const H = await house(core, await makeHome())
+    const rv = randomBytes(16)
+    core.message(H.peer, listen(rv), true)
+    const tryPair = async (): Promise<string[]> => {
+      const conn = new FakeConn()
+      core.message(core.attach(conn, 'device', nextIp())!, dPair(rv), true)
+      await until(() => conn.sent.length >= 2, 1000)
+      return conn.types('device')
+    }
+    for (let i = 0; i < 3; i++) assert.deepEqual(await tryPair(), ['R_HELLO', 'R_OK'], `entry ${i + 1}`)
+    assert.equal(routeOpens(H.conn).length, 3)
+    assert.deepEqual(await tryPair(), ['R_HELLO', 'R_FAIL'], 'the fourth')
+    assert.deepEqual(H.conn.last('house'), { type: 'R_PAIR_STATE', code: 0x02 }, 'the house hears its listen ended')
+    assert.equal(routeOpens(H.conn).length, 3, 'no fourth route')
+    assert.equal(core.stats().listens, 0)
+    assert.equal(core.stats().routes, 3, 'the three routes open stay')
+    assert.deepEqual(await tryPair(), ['R_HELLO', 'R_FAIL'], 'the rv is gone')
+    assert.ok(logs.some(l => l.includes('"limit.pair-entries"')))
+    core.shutdown()
+  })
+})
+
 describe('relay core: ceilings, idleness and shutdown', () => {
   test('per IP: 20 sockets, 5 pending; the relay as a whole: maxConns', async () => {
     const { core } = relay({ maxConns: 30 })
@@ -677,10 +702,20 @@ describe('relay core: pair failures count against the device IP, never the house
     const fromHouse = (routeId: number, inner: Uint8Array): void => core.message(H.peer, routeData(routeId, inner), true)
     const closeByHouse = (routeId: number): void => core.message(H.peer, encodeOuter({ type: 'ROUTE_CLOSE', routeId }), true)
 
-    // Three ways a pairing dies before the house opened a P3: it closes after P2, it says HS_FAIL, the device goes.
+    // A pairing the house ends before a P3 is not the device's failure (T8-7): a house could open routes on its own rv
+    // and close them to lock a shared IP out of pairing. Four of them leave the IP as it was.
+    const ipD = nextIp()
+    for (let i = 0; i < 4; i++) {
+      const d = pair(ipD)
+      assert.notEqual(d.routeId, undefined, `house-closed route ${i + 1}`)
+      fromHouse(d.routeId!, P2()); fromHouse(d.routeId!, HS_FAIL()); closeByHouse(d.routeId!)
+    }
+    assert.equal(core.stats().pairFailIps, 0, 'the house closing charges no IP')
+
+    // Ways a pairing dies before the house opened a P3 that do count: the device goes after P2, or after HS_FAIL.
     const ipA = nextIp()
-    const a1 = pair(ipA); fromHouse(a1.routeId!, P2()); closeByHouse(a1.routeId!)
-    const a2 = pair(ipA); fromHouse(a2.routeId!, P2()); fromHouse(a2.routeId!, HS_FAIL()); closeByHouse(a2.routeId!)
+    const a1 = pair(ipA); fromHouse(a1.routeId!, P2()); core.closed(a1.peer)
+    const a2 = pair(ipA); fromHouse(a2.routeId!, P2()); fromHouse(a2.routeId!, HS_FAIL()); core.closed(a2.peer)
     const a3 = pair(ipA); fromHouse(a3.routeId!, P2()); core.closed(a3.peer)
     assert.deepEqual([a1.conn.types('device')[1], a2.conn.types('device')[1], a3.conn.types('device')[1]], ['R_OK', 'R_OK', 'R_OK'])
     assert.equal(core.stats().pairFailIps, 1)
@@ -719,27 +754,27 @@ describe('relay core: pair failures count against the device IP, never the house
     const { core, time } = t
     const h = await makeHome()
     let H = await house(core, h)
-    const pairOn = (ip: string): FakeConn => {
+    const pairOn = (ip: string): { conn: FakeConn; peer: Peer } => {
       const rv = randomBytes(16)
       core.message(H.peer, listen(rv), true)
       const conn = new FakeConn()
-      core.message(core.attach(conn, 'device', ip)!, dPair(rv), true)
+      const peer = core.attach(conn, 'device', ip)!
+      core.message(peer, dPair(rv), true)
       time.advance(FAIL_MS + 100)
-      return conn
+      return { conn, peer }
     }
     const ip = nextIp()
-    assert.equal(pairOn(ip).types('device')[1], 'R_OK')
+    assert.equal(pairOn(ip).conn.types('device')[1], 'R_OK')
     core.closed(H.peer)
     assert.equal(core.stats().pairFailIps, 0, 'the house went down: not the device failure')
     H = await house(core, h)
-    assert.equal(pairOn(ip).types('device')[1], 'R_OK', 'and that IP still pairs')
+    assert.equal(pairOn(ip).conn.types('device')[1], 'R_OK', 'and that IP still pairs')
 
     // Three IPs fail once each with a ceiling of two: the oldest window is forgotten, the table stays at two.
     for (let i = 0; i < 3; i++) {
-      const conn = pairOn(nextIp())
-      assert.equal(conn.types('device')[1], 'R_OK')
-      const open = routeOpens(H.conn).at(-1)!
-      core.message(H.peer, encodeOuter({ type: 'ROUTE_CLOSE', routeId: open.routeId }), true)
+      const p = pairOn(nextIp())
+      assert.equal(p.conn.types('device')[1], 'R_OK')
+      core.closed(p.peer)
     }
     assert.equal(core.stats().pairFailIps, 2)
     assert.ok(t.logs.some(l => JSON.parse(l).e === 'limit.pair-fail-evict'))
@@ -1090,9 +1125,10 @@ describe('relay core: the entrance under a stranger with many addresses (T8-1)',
     // Admitted sockets: pairing routes on a live rv settle at once, with no signature to check.
     const conns = relay({ connsPer48: 6 })
     const H = await house(conns.core, await makeHome())
-    const rv = randomBytes(16)
-    conns.core.message(H.peer, listen(rv), true)
     for (let i = 0; i < 6; i++) {
+      // A fresh rv each time: one rv takes three entries (spec 3.3).
+      const rv = randomBytes(16)
+      conns.core.message(H.peer, listen(rv), true)
       const conn = new FakeConn()
       conns.core.message(conns.core.attach(conn, 'device', v6(0xac, i))!, dPair(rv), true)
       assert.equal(conn.last('device')?.type, 'R_OK')

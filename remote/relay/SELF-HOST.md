@@ -149,7 +149,7 @@ Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20
 | `routesPerHouse` | 32 | Aparelhos conectados ao mesmo tempo em uma casa. | `RELAY_LIMIT_ROUTES_PER_HOUSE` |
 | `pairMissPerIp` | 5 | Tentativas de pareamento sem ninguém escutando, por IP, na janela abaixo; uma casa que pede para escutar um código já em uso por outra conta aqui também, e gasta uma das escutas da hora. Acima disso, todo pareamento desse IP é recusado, dos dois lados. | `RELAY_LIMIT_PAIR_MISS_PER_IP` |
 | `pairMissWindowMs` | 60 000 | Janela do limite anterior. | `RELAY_LIMIT_PAIR_MISS_WINDOW_MS` |
-| `pairFailPerIp` | 10 | Pareamentos de um IP que acabaram antes de a máquina se provar ao aparelho, na janela abaixo. Acima disso, todo pareamento desse IP é recusado até a janela acabar. A casa não é afetada. | `RELAY_LIMIT_PAIR_FAIL_PER_IP` |
+| `pairFailPerIp` | 10 | Pareamentos de um IP que acabaram antes de a máquina se provar ao aparelho, na janela abaixo. Acima disso, todo pareamento desse IP é recusado até a janela acabar. A casa não é afetada, e um pareamento que a própria casa encerra não conta para o IP (um vizinho de NAT com uma casa falsa não trava o IP de todos). Cada código de pareamento aceita no máximo 3 entradas; na quarta, o relay descarta a escuta. | `RELAY_LIMIT_PAIR_FAIL_PER_IP` |
 | `pairFailWindowMs` | 3 600 000 | Janela do limite anterior. | `RELAY_LIMIT_PAIR_FAIL_WINDOW_MS` |
 | `maxPairFailIps` | 10 000 | IPs com pareamentos falhos guardados ao mesmo tempo (o mais antigo sai primeiro). | `RELAY_LIMIT_MAX_PAIR_FAIL_IPS` |
 | `routeQueueBytes` | 1 048 576 | Bytes na fila para um aparelho. Acima disso, a rota dele cai. | `RELAY_LIMIT_ROUTE_QUEUE_BYTES` |

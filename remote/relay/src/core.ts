@@ -100,7 +100,11 @@ export class Peer {
   }
 }
 
-interface Listen { rvs: string[]; exp: number; timer: unknown }
+interface Listen {
+  rvs: string[]; exp: number; timer: unknown
+  /** rv → D_PAIR routes opened on it (spec 3.3 rule 3: at most PAIR_ENTRIES_PER_RV). */
+  entries: Map<string, number>
+}
 
 interface Contest { challenger: Peer; info: RelayHouse; echo: Bytes; timer: unknown }
 
@@ -208,6 +212,8 @@ const HOUSE_ID_HEX = /^[0-9a-f]{64}$/
  * the end. Past it the oldest goes anyway: the eviction is O(1), whatever an attacker holds open.
  */
 const RATE_EVICT_SCAN = 64
+/** Spec 3.3 rule 3: an rv takes at most this many D_PAIR; one more and the relay discards the listen. */
+const PAIR_ENTRIES_PER_RV = 3
 
 /** Refills `b` to `now` at `perMs` tokens a millisecond, up to `burst`, and takes one token if there is one. */
 function take(b: Bucket, now: number, perMs: number, burst: number): boolean {
@@ -615,7 +621,8 @@ export class RelayCore {
     const missBlocked = this.#missBlocked(peer.ip, now)
     const failBlocked = this.#pairFailed(peer.ip, now)
     const blocked = missBlocked || failBlocked
-    const entry = this.#listens.get(toHex(f.rv))
+    const rv = toHex(f.rv)
+    const entry = this.#listens.get(rv)
     const live = entry !== undefined && entry.listen !== undefined && entry.listen.exp > now && entry.peer.state === 'open' &&
       !this.isBanned(entry.id)
     if (!live) this.#chargeMiss(peer.ip, now)
@@ -623,7 +630,16 @@ export class RelayCore {
     if (failBlocked) this.#log('limit.pair-fail', {})
     this.#refuseLater(peer, arrival)
     if (!blocked && live) {
-      if (this.#openRoute(peer, entry, ROUTE_KIND.pair, f.rv)) peer.pairPending = true
+      const listen = entry.listen!
+      const entries = listen.entries.get(rv) ?? 0
+      if (entries >= PAIR_ENTRIES_PER_RV) {
+        // Spec 3.3 rule 3: one entry past the ceiling and the listen goes; the house hears it ended, the device the
+        // uniform refusal.
+        this.#log('limit.pair-entries', {})
+        this.#clearListen(entry)
+        return this.#send(entry.peer, encodeOuter({ type: 'R_PAIR_STATE', code: PAIR_STATE.expired }))
+      }
+      if (this.#openRoute(peer, entry, ROUTE_KIND.pair, f.rv)) { listen.entries.set(rv, entries + 1); peer.pairPending = true }
       else this.#log('limit.routes', {})
     }
     if (!live) this.#log('device.refused', { reasons: 'no-listen' })
@@ -870,6 +886,9 @@ export class RelayCore {
         if (!device) return this.#discard(house, f.routeId)
         house.routes.delete(f.routeId)
         device.house = undefined
+        // The house ended a pair route: not the device's failure (T8-7). A house that wants to lock an IP out of
+        // pairing, opening routes on its own rv and closing them, gains nothing: the IP is not charged.
+        device.pairPending = false
         return this.#drop(device, WS_CLOSE.normal)
       }
       case 'H_PAIR_LISTEN': return this.#listen(house, f)
@@ -947,7 +966,7 @@ export class RelayCore {
     this.#clearListen(house)
     if (f.ttl === 0) return this.#send(house.peer, encodeOuter({ type: 'R_PAIR_STATE', code: PAIR_STATE.expired }))
     const listen: Listen = {
-      rvs, exp: now + f.ttl * 1000,
+      rvs, exp: now + f.ttl * 1000, entries: new Map(),
       timer: this.#timers.set(() => {
         if (house.listen !== listen) return
         this.#clearListen(house)
