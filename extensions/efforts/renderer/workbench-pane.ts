@@ -287,7 +287,7 @@ export class WorkbenchPane implements IContentRenderer {
 
     const { base, shown } = visible(all, this.state)
     this.sub.textContent = effortsLabel(base.length)
-    this.bar.update(this.state.filter, ownerOptions(all, this.host.agents()), c.labels(), shown.length, base.length, usesByLabel(all))
+    this.bar.update(this.state.filter, ownerOptions(all, this.host.agents(), this.host.nameOf?.bind(this.host)), c.labels(), shown.length, base.length, usesByLabel(all))
 
     const n = decisionCount(all, this.state.desk)
     const on = this.state.filter.decisions

@@ -31,6 +31,8 @@ export interface WorkbenchHost {
   client: EffortsClient
   /** The live agents of the tether (the owners one may give an effort to). */
   agents(): readonly AgentRef[]
+  /** The name to show for an agent by its id: its current name, else the last seen, else the code (ui.agents.nameOf). */
+  nameOf?(slotId: string): string
   /** The owner's tab: alive or not, and whether it is working now; undefined when the tether has no such agent. */
   agentState(slotId: string): { alive: boolean; busy: boolean } | undefined
   /** The queue desks, in order. */

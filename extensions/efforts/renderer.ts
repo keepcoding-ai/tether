@@ -147,6 +147,7 @@ export function activate(ui: TetherUi): Disposable[] {
   const host: WorkbenchHost = {
     client,
     agents: () => ui.agents.list().filter(a => a.alive).map(a => ({ id: a.slotId, name: a.name })),
+    nameOf: slotId => ui.agents.nameOf(slotId),
     agentState: slotId => {
       const a = ui.agents.get(slotId)
       if (!a) return undefined

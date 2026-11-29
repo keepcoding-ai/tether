@@ -515,7 +515,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   // ---- "Fechadas": the closed history by agent, each with "Reabrir", and "Limpar histórico" ----
   let closedList: ClosedTab[] = []
-  const closedOwnerName = (slotId: string, kept: string): string => isPersonOwned(slotId) ? PERSON_NAME : shortName(ui.agents.get(slotId)?.name || slots.get(slotId)?.name || kept || 'Agente')
+  const closedOwnerName = (slotId: string, kept: string): string => isPersonOwned(slotId) ? PERSON_NAME : shortName(ui.agents.get(slotId)?.name || slots.get(slotId)?.name || ((n) => n !== slotId ? n : kept || n)(ui.agents.nameOf(slotId)))
   const reopenClosed = async (id: string): Promise<void> => {
     const info = await ipc.invoke('reopenClosed', id).catch(() => null)
     if (!info) return
