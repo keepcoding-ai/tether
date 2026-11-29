@@ -349,10 +349,13 @@ export type Request =
    */
   | { t: 'ext-request'; id: number; ext: string; name: string; args?: unknown }
   /**
-   * Politely ask agents to stop at a safe point (one batch at a time; `pause-active` otherwise). `slotIds`: those
-   * slots; omitted = every slot whose agent is mid-turn (`turn === 'busy'`). Reply: `pause` (the new batch).
+   * Politely ask agents to stop at a safe point. One batch at a time: with one active, the slots not yet in it are added
+   * to it (`pause-active` only when none is). `slotIds`: those slots (unknown, shell, dead, asleep or suspended ones stay
+   * out; an idle agent enters already stopped); omitted = every agent slot mid-turn (`turn === 'busy'`). `deadlineMs`:
+   * how long each agent gets before the daemon interrupts it (default 5 min, capped at 60). `release`: hibernate the slot
+   * once stopped (carried in the entry). Reply: `pause` (the batch).
    */
-  | { t: 'pause-start'; id: number; slotIds?: string[] }
+  | { t: 'pause-start'; id: number; slotIds?: string[]; deadlineMs?: number; release?: boolean }
   /** The current batch (`pause: null` when none). */
   | { t: 'pause-get'; id: number }
   /** Take one slot out of the batch (state removed; its request is deleted). */
