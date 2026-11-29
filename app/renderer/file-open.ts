@@ -14,6 +14,8 @@ export interface OpenFileOptions {
   root: string
   /** The pane whose tab group receives the tab (default: the focused pane). */
   reference?: string
+  /** Born in this desk, behind (an agent's link): the visible desk and the keyboard stay. The editor of an open file ignores it. */
+  deskId?: string
   /** A web page opens as its source in the editor instead of its preview ("Ver código"). */
   source?: boolean
 }

@@ -87,6 +87,7 @@ import { generateSettingsSchema } from '../shared/settings-schema.ts'
 import { monaco, setSettingsSchema } from './monaco.ts'
 import { installMonacoLinks } from './monaco-links.ts'
 import { openChannelLink, setChannelSource } from './channel-links.ts'
+import { linkBirth, type LinkBirth } from './door/agent-birth-rules.ts'
 import { IS_MAC, openLink, setLinkHandler, type LinkOrigin } from './link-open.ts'
 import { bridgeOpener, type LinkMenuAct, setBridgeOpener, setBrowserOpener, setLinkMenuHandler, setLinkMenuRowsProvider, showLinkMenu, tetherBrowserOpener } from './link-menu.ts'
 import { type LinkMenuAction, type LinkMenuFacts, linkCopyText, isPeekClick, linkMenuPlan, paneOfLink, peekKey, relativeCopyText } from './link-menu-rules.ts'
@@ -2016,8 +2017,14 @@ let peekSeq = 0
  * A pane put in a desk the person may not be looking at: the visible desk never changes and the keyboard stays where it is
  * (no focusPane). `front` makes it the active tab of its group in that desk; else it is born inactive. The caller saves.
  */
-function placeOnDesk(options: AddPanelOptions, deskId: string, front: boolean): IDockviewPanel | undefined {
-  return desks.desk(deskId)?.addPanel(front ? options : { ...options, inactive: true })
+function placeOnDesk(options: AddPanelOptions, deskId: string, front: boolean, where?: { reference?: string; index?: number }): IDockviewPanel | undefined {
+  const desk = desks.desk(deskId)
+  if (!desk) return undefined
+  const base = front ? options : { ...options, inactive: true }
+  // `where`: a tab of the group of `reference` (when that pane is in this desk), at `index`; else the desk's active group.
+  const ref = where?.reference && desk.getPanel(where.reference) ? where.reference : undefined
+  if (!ref) return desk.addPanel(base)
+  return desk.addPanel({ ...base, position: { referencePanel: ref, direction: 'within', ...(where?.index !== undefined ? { index: where.index } : {}) } } as AddPanelOptions, undefined, ref)
 }
 
 /** "Abrir nesta mesa" of a screen: a tab of the active group, as its command opened it before the card (one screen: a live tab is brought forward). */
@@ -3367,15 +3374,25 @@ async function followTetherLink(url: string, side = false): Promise<void> {
         return
       }
     }
+    // An agent's link (it names the slot, no pad): a note already open anywhere is revealed as always; a new one is born where
+    // the daemon places that agent's panes: behind in another desk, or as today when that is the desk on the screen.
+    const asked = !pad && link.slot && !panelOfFile(link.path) ? await agentLinkBirth(link.slot) : AS_TODAY
+    const deskId = asked.at === 'background' ? asked.deskId : undefined
     // In a pad: the file opens next to the pad's active pane (a blank one is replaced). A note already open anywhere is only revealed.
     const reference = pad?.desk.activePanel?.id
-    void openFile(fileOpenHost, link.path, { side, root, ...(reference ? { reference } : {}) }).then(() => {
-      const id = pad ? panelOfFile(link.path) : currentDesk().activePanel?.id
+    void openFile(fileOpenHost, link.path, { side, root, ...(reference ? { reference } : {}), ...(deskId ? { deskId } : {}) }).then(() => {
+      const id = pad || deskId ? panelOfFile(link.path) : currentDesk().activePanel?.id
       if (id) drawAttention(id)
+      if (id && link.slot && !pad) rememberAgentBirth(link.slot, asked)
     })
     return
   }
-  if (link.kind === 'channel') { openChannelLink(link.id); return }
+  if (link.kind === 'channel') {
+    const asked = link.slot ? await agentLinkBirth(link.slot) : AS_TODAY
+    const done = openChannelLink(link.id, asked.at === 'background' ? { deskId: asked.deskId } : undefined)
+    if (done === 'born' && link.slot) rememberAgentBirth(link.slot, asked)
+    return
+  }
   if (findPanel(link.id)) { revealPane(link.id); drawAttention(link.id); return }
   if (revealSavedFramePane(link.id)) { drawAttention(link.id); return }
   const slot = slots.get(link.id)
@@ -3385,6 +3402,20 @@ async function followTetherLink(url: string, side = false): Promise<void> {
     return
   }
   void askDialog(missingTabSituation())
+}
+
+const AS_TODAY: LinkBirth = { at: 'as-today' }
+
+/** Where the daemon places what this agent opens, as the link rules read it (see `linkBirth`). */
+async function agentLinkBirth(slot: string): Promise<LinkBirth> {
+  const answer = await door.agentDesks.placeForAgent(slot)
+  return linkBirth(slot, answer, desks.activeDeskId, desks.desks.map(d => d.id))
+}
+
+/** A pane the agent asked for was born (behind in its desk, or on the screen's desk): tetherd remembers that desk as the agent's last used. */
+function rememberAgentBirth(slot: string, birth: LinkBirth): void {
+  const deskId = birth.at === 'background' ? birth.deskId : drawer.isOpen ? undefined : birth.onScreen
+  if (deskId) door.agentDesks.agentOpened(slot, deskId)
 }
 
 /**
@@ -5598,11 +5629,12 @@ function activateRendererExtensions(): void {
         focus: paneId => focusPane(paneId),
         reveal: paneId => revealPane(paneId),
         moveToDesk: (paneId, deskId) => movePaneToDesk(paneId, deskId),
+        deskOf: paneId => desks.deskOf(paneId),
         // A queue desk, or a system desk this extension declares (as systemDesks.addPane); never another extension's.
         openOnDesk: (options, deskId, opts) => {
           const queue = desks.desks.some(d => d.id === deskId)
           if (!queue && !(desks.systemDesks.some(d => d.id === deskId) && manifest.contributes?.systemDesks?.some(d => d.id === deskId))) return undefined
-          const panel = placeOnDesk(options, deskId, opts?.front === true)
+          const panel = placeOnDesk(options, deskId, opts?.front === true, opts?.reference ? { reference: opts.reference, ...(opts.index !== undefined ? { index: opts.index } : {}) } : undefined)
           if (panel) scheduleSave()
           return panel
         },
@@ -5650,6 +5682,8 @@ function activateRendererExtensions(): void {
         list: () => deskViews(),
         activeId: () => desks.activeDeskId,
         onDidChange: listener => add(door.onDesksChange(listener)),
+        placeForAgent: slotId => door.agentDesks.placeForAgent(slotId),
+        agentOpened: (slotId, deskId) => door.agentDesks.agentOpened(slotId, deskId),
         tree: () => deskTree(),
         onDidChangeTree: listener => add(door.onTreeChange(listener)),
         setSeal: (deskId, seal) => door.setSeal(id, deskId, seal),

@@ -11,7 +11,7 @@ import { createMenus } from './renderer/menus.ts'
 import { createStatus } from './renderer/status.ts'
 import { failedDialog, refusalWords } from './renderer/texts.ts'
 
-import { FONT_SIZE_DEFAULT } from './manifest.ts'
+import { channelPaneId, FONT_SIZE_DEFAULT } from './manifest.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -29,10 +29,14 @@ export function activate(ui: TetherUi): Disposable[] {
   // `#name` of an existing channel is a link on every surface, and tether://channel/<id> opens it: the core asks this cache, never the daemon.
   const links = ui.links.provideChannels({
     list: () => directory.list().map(c => ({ id: c.id, name: c.name, ...(c.closed !== undefined ? { closed: true } : {}) })),
-    open: id => {
+    open: (id, opts) => {
       const c = directory.list().find(x => x.id === id)
-      if (c) panes.open(c.id, c.name)
-      else void ui.dialogs.ask(failedDialog('Abrir canal', 'unknown-channel')).catch(() => undefined)
+      if (!c) { void ui.dialogs.ask(failedDialog('Abrir canal', 'unknown-channel')).catch(() => undefined); return 'none' }
+      // Already open anywhere: brought forward as always. New with a desk (an agent's link): born there, behind.
+      const exists = ui.panes.find(channelPaneId(c.id)) !== undefined
+      if (!exists && opts?.deskId) return panes.openOn(c.id, opts.deskId, c.name) ? 'born' : 'none'
+      panes.open(c.id, c.name)
+      return exists ? 'revealed' : 'born'
     },
   })
   // Feed C: what the Regency reads of the channels (the directory, the marks as counts) and the channel's view it embeds.

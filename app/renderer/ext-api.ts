@@ -516,12 +516,14 @@ export interface TetherUi {
     reveal(id: string): void
     /** Moves a pane to a queue desk, as the "Mover…" dialog does; false when refused (unknown pane or desk, same desk, the add failed). */
     moveToDesk(paneId: string, deskId: string): boolean
+    /** The queue desk (or system desk) a pane is in; undefined for a pane in the drawer, in a pad, or unknown. */
+    deskOf(paneId: string): string | undefined
     /**
      * Adds a pane to a desk WITHOUT switching to it or taking the keyboard: a queue desk (awake or not), or a system desk
      * this extension declares. Not the desk's active tab unless `front`. undefined when refused (unknown desk, another
-     * extension's system desk).
+     * extension's system desk). `reference` (a pane of that desk) and `index`: a tab of its group, at that position.
      */
-    openOnDesk(options: AddPanelOptions, deskId: string, opts?: { front?: boolean }): IDockviewPanel | undefined
+    openOnDesk(options: AddPanelOptions, deskId: string, opts?: { front?: boolean; reference?: string; index?: number }): IDockviewPanel | undefined
     /**
      * Peeks a slot without leaving where the person is: a live slot no tab shows opens in the peek card (its live terminal
      * over everything, the drawer included); a slot with a tab is revealed there. An unknown or ended slot without a tab: nothing.
@@ -663,6 +665,13 @@ export interface TetherUi {
     activeId(): string
     /** A desk was added, removed, renamed, recoloured, moved, put to sleep or woken, or the visible desk changed. */
     onDidChange(listener: () => void): IDisposable
+    /**
+     * Where what this agent opens in the app is born: the daemon's affinity rule (`place-for-agent`), the desk and why.
+     * `undefined` when the daemon does not answer (late, absent, no ordinary desk): do what you did before.
+     */
+    placeForAgent(slotId: string): Promise<{ deskId: string; why: string } | undefined>
+    /** Something the agent asked was born in the desk: the daemon remembers it as the agent's last desk used. */
+    agentOpened(slotId: string, deskId: string): void
     /**
      * Every desk and its panes: the queue's, then the system desks, then the drawer (`kind` tells them apart), each pane with
      * its type, icon, title and state. A snapshot, built when asked.
@@ -833,7 +842,7 @@ export interface TetherUi {
      * The channels extension tells the core which channels exist (a synchronous cache, open and closed) and how to open one:
      * `#name` of an existing channel becomes a link on every surface, and tether://channel/<id> opens its pane.
      */
-    provideChannels(source: { list(): readonly { id: string; name: string; closed?: boolean }[]; open(channelId: string): void }): IDisposable
+    provideChannels(source: { list(): readonly { id: string; name: string; closed?: boolean }[]; open(channelId: string, opts?: { deskId?: string }): 'born' | 'revealed' | 'none' }): IDisposable
     /**
      * The web-bridge extension tells the core how to open an http(s) link in the browser the Bridge has connected:
      * `browser()` names it, synchronously (undefined while none is connected: the menu row then stays out).
