@@ -11,6 +11,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { SCROLLBACK_RANGE } from '../../app/shared/terminal-theme.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { stopPtyd } from './ptyd-driver.ts'
@@ -43,7 +44,7 @@ interface Session { app: ElectronApplication; page: Page; home: string; daemons:
 async function open(tag: string, hiddenPanes: boolean): Promise<Session> {
   const home = mkdtempSync(join(tmpdir(), `tether-${tag}-`))
   writeFileSync(join(home, 'emit.cjs'), EMIT)
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ performance: { hiddenPanes } }))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ performance: { hiddenPanes }, terminal: { scrollback: SCROLLBACK_RANGE.max } })) // the scrollback is a preference (default 1000): the test needs 4400+ lines
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE')) env[k] = v
   env.TETHER_PIPE = `\\\\.\\pipe\\tether-${tag}-${process.pid}`; env.TETHER_HOME = home; env.TETHER_E2E_HIDDEN = '1'
