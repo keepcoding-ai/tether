@@ -225,13 +225,14 @@ export const TOOLS: readonly Json[] = [
   },
   {
     name: 'ComputerKey',
-    description: 'Press a key or a combination, e.g. "enter", "ctrl+c", "alt+tab", "win+r", "ctrl+shift+esc", "f5", "pagedown". `repeat` presses it again; `hold` keeps it down for some seconds; `down` or `up` only presses or only releases (to hold a modifier across other actions).',
+    description: 'Press a key or a combination, e.g. "enter", "ctrl+c", "alt+tab", "win+r", "ctrl+shift+esc", "f5", "pagedown". Keys go to the window in the foreground: the result names it (`foreground`), and `window` (hwnd) brings that window forward first and refuses to press if another one is still in front, so a shortcut like "alt+f4" never hits the wrong window. `repeat` presses it again; `hold` keeps it down for some seconds; `down` or `up` only presses or only releases (to hold a modifier across other actions).',
     inputSchema: {
       type: 'object',
       properties: {
         keys: { type: 'string', description: 'Key names joined by "+": letters, digits, f1-f24, enter, tab, esc, space, backspace, delete, home, end, pageup, pagedown, left, up, right, down, ctrl, shift, alt, win, and punctuation.' },
         repeat: { type: 'integer', minimum: 1, maximum: 200 }, hold: { type: 'number', minimum: 0, maximum: 30, description: 'Seconds.' },
         down: { type: 'boolean' }, up: { type: 'boolean' },
+        window: { type: 'integer', description: 'hwnd (from ComputerWindows) of the window that must receive the keys: it is focused first, and nothing is pressed if it is not in front. Default: whatever is in front.' },
       },
       required: ['keys'],
     },
@@ -495,8 +496,10 @@ export class ComputerMcp {
         const down = a.down === true, up = a.up === true
         if (down && up) throw new ToolInputError('"down" and "up" are exclusive')
         const timeoutMs = 30_000 + (repeat ?? 1) * ((hold ?? 0) * 1000 + 50)
-        await this.ex().call('key', { keys, ...(repeat ? { repeat } : {}), ...(hold ? { hold } : {}), ...(down ? { down } : {}), ...(up ? { up } : {}) }, { timeoutMs })
-        return { data: { pressed: keys, ...(down ? { held: true } : {}), ...(up ? { released: true } : {}) } }
+        const hwnd = hwndOf(a)
+        if (hwnd !== undefined) await this.ex().call('focus', { hwnd })
+        const r = await this.ex().call('key', { keys, ...(repeat ? { repeat } : {}), ...(hold ? { hold } : {}), ...(down ? { down } : {}), ...(up ? { up } : {}), ...(hwnd !== undefined ? { expect: hwnd } : {}) }, { timeoutMs })
+        return { data: { pressed: keys, ...(down ? { held: true } : {}), ...(up ? { released: true } : {}), ...(r.foreground ? { foreground: r.foreground } : {}) } }
       }
       case 'ComputerWait': return this.wait(slotId, a)
       case 'ComputerElements': return this.elements(slotId, a)
