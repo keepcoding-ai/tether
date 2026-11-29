@@ -121,7 +121,9 @@ export function createPeeker(d: PeekerDeps): Peeker {
   class Run implements PeekRun {
     readonly slotId: string
     readonly #sink: PeekSink
-    readonly #actId = randomBytes(16)
+    // Changes only on the person's touch (again()): a new id is a new terminal session in the house, so the portal counts it
+    // as a gesture. Automatic reopens (lost session, not-found) keep it, so they never reset the idle clock.
+    #actId = randomBytes(16)
     state: PeekState = { s: 'opening' }
     typing: Typing = 'off'
     notice: { text: string; at: number } | undefined
@@ -372,6 +374,9 @@ export function createPeeker(d: PeekerDeps): Peeker {
 
     again(): void {
       if (this.#done || this.state.s !== 'closed') return
+      // New terminal session, numbering from 0: no key typed for the old one goes with the new id.
+      this.#actId = randomBytes(16)
+      this.#keys.clear()
       void this.open()
     }
 
