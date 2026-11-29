@@ -12,7 +12,9 @@ export async function confirmLink(tier: Tier, v: LinkVerdict): Promise<boolean> 
     body.dataset.situation = 'peek.link'
     if (v.disguised || v.userinfo !== undefined) {
       const text = v.userinfo !== undefined
-        ? `O link traz "${v.userinfo}" antes do endereço para parecer outro site, mas leva a ${v.host}.`
+        ? (v.userinfo !== ''
+          ? `O link traz "${v.userinfo}" antes do endereço para parecer outro site, mas leva a ${v.host}.`
+          : `O link traz um nome antes do endereço para parecer outro site, mas leva a ${v.host}.`)
         : `O texto mostra "${v.disguised!.shown}", mas o link leva a outro endereço.`
       const warn = el('p', 'rr-link-warn', text)
       warn.setAttribute('role', 'alert')

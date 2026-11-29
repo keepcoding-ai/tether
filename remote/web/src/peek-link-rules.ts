@@ -13,7 +13,8 @@ export interface LinkVerdict {
   host: string
   /** The visible text spells an address of another host than where the link leads. */
   disguised?: { shown: string; real: string }
-  /** The link carried a name (and maybe a password) before the host; `address` already leaves it out. */
+  /** The link carried a name (and maybe a password) before the host; `address` already leaves it out. Only the name is kept
+   *  (empty when there was only a password): a password or token there must never reach the sheet. */
   userinfo?: string
 }
 
@@ -28,7 +29,7 @@ export function linkVerdict(uri: string, visible: string): LinkVerdict {
   // A name before "@" (`https://login.microsoftonline.com@evil.example`) is dressing for the real host: the address shown and
   // opened drops it, and the sheet warns.
   const userinfo = url.username !== '' || url.password !== ''
-  const said = url.username + (url.password !== '' ? `:${url.password}` : '')
+  const said = url.username
   if (userinfo) { url.username = ''; url.password = '' }
   const disguised = linkDisguise(visible, url.href)
   return {

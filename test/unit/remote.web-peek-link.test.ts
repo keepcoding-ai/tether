@@ -47,7 +47,14 @@ describe('the verdict of a link', () => {
     assert.equal(v.host, 'mau.example')
     assert.equal(v.address, 'https://mau.example/x')
     assert.equal(v.userinfo, 'login.microsoftonline.com')
-    assert.equal(linkVerdict('https://u:p@mau.example/', 'x').userinfo, 'u:p')
+    assert.equal(linkVerdict('https://u:p@mau.example/', 'x').userinfo, 'u')
+    // a password or token before the host never reaches the verdict, so never the sheet
+    const secret = linkVerdict('https://user:segredo@mau.example', 'x')
+    assert.equal(secret.userinfo, 'user')
+    assert.equal(JSON.stringify(secret).includes('segredo'), false)
+    const onlyPass = linkVerdict('https://:segredo@mau.example', 'x')
+    assert.equal(onlyPass.userinfo, '')
+    assert.equal(JSON.stringify(onlyPass).includes('segredo'), false)
     assert.equal(linkVerdict('https://mau.example/', 'x').userinfo, undefined)
   })
 
