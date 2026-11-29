@@ -123,7 +123,7 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
     if (!leg) return reject(socket, 404)
     if (!offers(req, WS_SUBPROTOCOL)) return reject(socket, 400)
     if (leg === 'device' && o.origins && !o.origins.includes(String(req.headers.origin ?? ''))) return reject(socket, 403)
-    if (!core.canAccept(ip)) { o.log?.('limit.conns', { leg }); return reject(socket, 429) }
+    if (!core.canAccept(ip, leg)) { o.log?.('limit.conns', { leg }); return reject(socket, 429) }
     wss.handleUpgrade(req, socket, head, ws => {
       sockets.add(ws)
       const conn: Conn = {

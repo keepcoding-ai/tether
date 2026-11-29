@@ -465,8 +465,8 @@ describe('relay core: ceilings, idleness and shutdown', () => {
     core.attach(new FakeConn(), 'device', nextIp())
     core.shutdown()
     assert.deepEqual(core.stats(), {
-      peers: 0, houses: 0, routes: 0, listens: 0, ips: 0, queued: 0, peakBuffered: 0, banned: 0, accounts: 0, violations: 0,
-      pairFailIps: 0,
+      peers: 0, houses: 0, routes: 0, listens: 0, ips: 0, rateIps: 0, pending: 0, queued: 0, peakBuffered: 0, banned: 0,
+      accounts: 0, violations: 0, pairFailIps: 0,
     })
     assert.equal(H.conn.closedWith, 1001)
     assert.equal(d.conn.closedWith, 1001)
@@ -914,6 +914,128 @@ describe('relay core: process-wide ceilings', () => {
     t.time.advance(60_000)
     assert.equal((await device(core, good, { ip })).reply, 'R_OK', 'a new minute')
     core.shutdown()
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// T8-1: a stranger with a /48 (65 536 /64 keys) or thousands of IPv4 addresses must not lock the entrance for everyone.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** An IPv6 key as the shell makes it: the /64 `2001:db8:<a>:<b>::/64`, inside the /48 `2001:db8:<a>::/48`. */
+const v6 = (a: number, b: number): string => `2001:db8:${a.toString(16)}:${b.toString(16)}::/64`
+
+describe('relay core: the entrance under a stranger with many addresses (T8-1)', () => {
+  test('20 001 /64 keys, each with one D_PAIR on no listen: a new IP is still accepted and pairs; the rate table keeps its ceiling', async () => {
+    // A short refusal delay: the whole sweep of keys fits in a second of the fake clock, inside every window.
+    const t = timed({ failDelayMs: 1 })
+    const { core, logs } = t
+    for (let i = 0; i <= 20_000; i++) {
+      const peer = core.attach(new FakeConn(), 'device', v6(i >> 8, i & 255))
+      assert.ok(peer, `key ${i} accepted`)
+      core.message(peer, dPair(randomBytes(16)), true)
+      // Forty at a time in flight: under the pending ceiling of one /48, as a careful attacker would be.
+      if (i % 40 === 39) t.time.advance(2)
+    }
+    t.time.advance(2)
+    assert.equal(core.stats().pending, 0)
+    assert.equal(core.stats().peers, 0)
+    assert.equal(core.stats().rateIps, RELAY_LIMITS.maxRateIps, 'the counters stop at their ceiling')
+    assert.ok(logs.some(l => l.includes('"limit.rate-evict"')), 'and forget the oldest instead of refusing')
+    const H = await house(core, await makeHome())
+    const rv = randomBytes(16)
+    core.message(H.peer, listen(rv), true)
+    for (const ip of [nextIp(), v6(0xffff, 1)]) {
+      assert.equal(core.canAccept(ip, 'device'), true, 'a new IP is accepted')
+      const conn = new FakeConn()
+      const peer = core.attach(conn, 'device', ip)!
+      core.message(peer, dPair(rv), true)
+      assert.deepEqual(conn.types('device'), ['R_HELLO', 'R_OK'], 'and pairs')
+    }
+    core.shutdown()
+  })
+
+  test('a whole /48 is refused at its own ceilings (pending, sockets, houses), and the /48 next to it enters', async () => {
+    const pend = relay()
+    for (let i = 0; i < RELAY_LIMITS.pendingPer48; i++) assert.ok(pend.core.attach(new FakeConn(), 'device', v6(0xaa, i)), `/64 ${i}`)
+    assert.equal(pend.core.canAccept(v6(0xaa, 0x999), 'device'), false, 'one more /64 of a /48 at its pending ceiling')
+    assert.equal(pend.core.attach(new FakeConn(), 'device', v6(0xaa, 0x999)), undefined)
+    assert.ok(pend.core.attach(new FakeConn(), 'device', v6(0xab, 0)), 'the /48 next to it')
+    assert.deepEqual([RELAY_LIMITS.connsPer48, RELAY_LIMITS.pendingPer48, RELAY_LIMITS.housesPer48], [200, 50, 60])
+    pend.core.shutdown()
+
+    // Admitted sockets: pairing routes on a live rv settle at once, with no signature to check.
+    const conns = relay({ connsPer48: 6 })
+    const H = await house(conns.core, await makeHome())
+    const rv = randomBytes(16)
+    conns.core.message(H.peer, listen(rv), true)
+    for (let i = 0; i < 6; i++) {
+      const conn = new FakeConn()
+      conns.core.message(conns.core.attach(conn, 'device', v6(0xac, i))!, dPair(rv), true)
+      assert.equal(conn.last('device')?.type, 'R_OK')
+    }
+    assert.equal(conns.core.stats().pending, 0)
+    assert.equal(conns.core.canAccept(v6(0xac, 0x77), 'device'), false, 'the /48 holds connsPer48 sockets')
+    assert.equal(conns.core.canAccept(v6(0xad, 0), 'device'), true, 'the /48 next to it')
+    conns.core.shutdown()
+
+    const houses = relay({ housesPerIp: 2, housesPer48: 3 })
+    const hc = houses.core
+    for (let i = 0; i < 2; i++) assert.ok(hc.attach(new FakeConn(), 'house', v6(0xae, 1)))
+    assert.equal(hc.canAccept(v6(0xae, 1), 'house'), false, 'a third house socket of one /64')
+    assert.equal(hc.attach(new FakeConn(), 'house', v6(0xae, 1)), undefined)
+    assert.ok(hc.attach(new FakeConn(), 'device', v6(0xae, 1)), 'a device of that /64 still enters')
+    assert.ok(hc.attach(new FakeConn(), 'house', v6(0xae, 2)), 'the third house socket of the /48')
+    assert.equal(hc.canAccept(v6(0xae, 3), 'house'), false, 'a fourth house socket of the /48, from a fresh /64')
+    assert.ok(hc.attach(new FakeConn(), 'house', v6(0xaf, 1)), 'the /48 next to it')
+    const ip = nextIp()
+    for (let i = 0; i < 2; i++) assert.ok(hc.attach(new FakeConn(), 'house', ip))
+    assert.equal(hc.canAccept(ip, 'house'), false, 'an IPv4 address has the /64 ceiling of houses')
+    assert.equal(RELAY_LIMITS.housesPerIp, 6)
+    hc.shutdown()
+  })
+
+  test('the process holds at most maxPending sockets not yet admitted; admitted ones do not count', async () => {
+    const { core } = relay({ maxPending: 2 })
+    await house(core, await makeHome())
+    assert.equal(core.stats().pending, 0, 'the authenticated house left the pending count')
+    const first = core.attach(new FakeConn(), 'device', nextIp())!
+    assert.ok(core.attach(new FakeConn(), 'device', nextIp()))
+    assert.equal(core.canAccept(nextIp(), 'device'), false, 'a third pending socket, from a fresh IP')
+    core.closed(first)
+    assert.equal(core.canAccept(nextIp(), 'device'), true)
+    assert.equal(RELAY_LIMITS.maxPending, RELAY_LIMITS.maxConns / 5)
+    core.shutdown()
+  })
+
+  test('over the process budget of verifications, or the /48 cap: the uniform refusal with no check, the same bytes and instant', async () => {
+    const t = timed({ verifiesPerSecond: 3 })
+    const h = await makeHome()
+    await house(t.core, h)
+    const good = await makeDevice(h, AUD)
+    assert.equal((await device(t.core, good)).reply, 'R_OK')
+    assert.equal((await device(t.core, good)).reply, 'R_OK')
+    // Three verifications in this instant: the house and two devices. A fourth, from a fresh IP, finds the budget spent.
+    const capped = await attempt(t, 'device', nR => deviceAdmit(good, nR, AUD))
+    const offline = await attempt(t, 'device', async nR => deviceAdmit(await makeDevice(await makeHome(), AUD), nR, AUD))
+    assert.deepEqual(capped, offline, 'a valid ticket over the process budget is refused like an offline house')
+    assert.ok(t.logs.some(l => l.includes('"limit.verify"') && l.includes('"scope":"process"')))
+    t.time.advance(1_000)
+    assert.equal((await device(t.core, good)).reply, 'R_OK', 'the budget refills')
+    t.core.shutdown()
+
+    const w = timed({ verifiesPer48PerMinute: 2 })
+    const h2 = await makeHome()
+    await house(w.core, h2)
+    const dev = await makeDevice(h2, AUD)
+    assert.equal((await device(w.core, dev, { ip: v6(0xb0, 1) })).reply, 'R_OK')
+    assert.equal((await device(w.core, dev, { ip: v6(0xb0, 2) })).reply, 'R_OK')
+    const cappedWide = await attempt(w, 'device', nR => deviceAdmit(dev, nR, AUD), v6(0xb0, 3))
+    const offlineWide = await attempt(w, 'device', async nR => deviceAdmit(await makeDevice(await makeHome(), AUD), nR, AUD), v6(0xb1, 1))
+    assert.deepEqual(cappedWide, offlineWide, 'a fresh /64 of a /48 over its cap is refused like an offline house')
+    assert.ok(w.logs.some(l => l.includes('"limit.verify"') && l.includes('"scope":"48"')))
+    assert.equal((await device(w.core, dev, { ip: v6(0xb1, 2) })).reply, 'R_OK', 'the /48 next to it verifies')
+    assert.deepEqual([RELAY_LIMITS.verifiesPer48PerMinute, RELAY_LIMITS.verifiesPerSecond], [600, 1_000])
+    w.core.shutdown()
   })
 })
 

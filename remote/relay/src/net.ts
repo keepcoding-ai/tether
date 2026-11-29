@@ -197,6 +197,17 @@ export function ipKey(a: Addr | undefined): string {
   return `${g(0)}:${g(1)}:${g(2)}:${g(3)}::/64`
 }
 
+/**
+ * The second level of an IPv6 key: the /48 around a /64 key of `ipKey` (one tunnel broker hands out a whole /48, 65 536
+ * /64s, for free). Undefined for an IPv4 key and for `unknown`: those have one level only.
+ */
+export function wideKey(key: string): string | undefined {
+  if (!key.endsWith('::/64')) return undefined
+  const g = key.split(':')
+  if (g.length !== 6) return undefined
+  return `${g[0]}:${g[1]}:${g[2]}::/48`
+}
+
 /** The key of a client: `clientAddr` and `ipKey` together, which is all the shell needs. */
 export function clientKey(remote: string | undefined, xff: string | readonly string[] | undefined, trusted: readonly Cidr[]): string {
   return ipKey(clientAddr(remote, xff, trusted))

@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   clientAddr, clientKey, inCidr, ipKey, limitEnvName, parseBansText, parseCidr, parseCidrList, parseIp, parseLimitEnv,
+  wideKey,
 } from '../src/net.ts'
 import { RELAY_LIMITS } from '../src/limits.ts'
 
@@ -165,6 +166,14 @@ describe('clientAddr: the X-Forwarded-For walk', () => {
     assert.equal(ipKey(parseIp('2001:db8:aaaa:bbbb:1:2:3:4')), '2001:db8:aaaa:bbbb::/64')
     assert.equal(ipKey(parseIp('::1')), '0:0:0:0::/64')
     assert.equal(ipKey(undefined), 'unknown')
+  })
+
+  test('wideKey: the /48 of an IPv6 key; IPv4 and unknown have none', () => {
+    assert.equal(wideKey(ipKey(parseIp('2001:db8:aaaa:bbbb:1:2:3:4'))), '2001:db8:aaaa::/48')
+    assert.equal(wideKey(ipKey(parseIp('2001:db8:aaaa:cccc::9'))), '2001:db8:aaaa::/48', 'two /64s of one /48 share it')
+    assert.equal(wideKey(ipKey(parseIp('::1'))), '0:0:0::/48')
+    assert.equal(wideKey('1.2.3.4'), undefined)
+    assert.equal(wideKey('unknown'), undefined)
   })
 })
 

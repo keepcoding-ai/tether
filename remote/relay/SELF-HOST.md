@@ -141,6 +141,11 @@ Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20
 | `secondHousePingMs` | 5 000 | Tempo que a primeira casa tem para responder quando uma segunda prova a mesma chave. | `RELAY_LIMIT_SECOND_HOUSE_PING_MS` |
 | `connsPerIp` | 20 | Conexões simultâneas por IP. | `RELAY_LIMIT_CONNS_PER_IP` |
 | `pendingPerIp` | 5 | Conexões ainda não autenticadas por IP. | `RELAY_LIMIT_PENDING_PER_IP` |
+| `housesPerIp` | 6 | Conexões de casa por IP (autenticadas ou não): três casas, cada uma com uma segunda conexão enquanto reconecta. | `RELAY_LIMIT_HOUSES_PER_IP` |
+| `connsPer48` | 200 | Conexões simultâneas por bloco IPv6 `/48` (dez vezes o limite por `/64`). | `RELAY_LIMIT_CONNS_PER48` |
+| `pendingPer48` | 50 | Conexões ainda não autenticadas por bloco IPv6 `/48`. | `RELAY_LIMIT_PENDING_PER48` |
+| `housesPer48` | 60 | Conexões de casa por bloco IPv6 `/48`. | `RELAY_LIMIT_HOUSES_PER48` |
+| `verifiesPer48PerMinute` | 600 | Verificações de assinatura por bloco IPv6 `/48` por minuto. Acima disso, a recusa uniforme sai sem verificar. | `RELAY_LIMIT_VERIFIES_PER48_PER_MINUTE` |
 | `routesPerHouse` | 32 | Aparelhos conectados ao mesmo tempo em uma casa. | `RELAY_LIMIT_ROUTES_PER_HOUSE` |
 | `pairMissPerIp` | 5 | Tentativas de pareamento sem ninguém escutando, por IP, na janela abaixo. Acima disso, todo pareamento desse IP é recusado. | `RELAY_LIMIT_PAIR_MISS_PER_IP` |
 | `pairMissWindowMs` | 60 000 | Janela do limite anterior. | `RELAY_LIMIT_PAIR_MISS_WINDOW_MS` |
@@ -151,7 +156,9 @@ Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20
 | `houseQueueBytes` | 8 388 608 | Bytes na fila para uma casa. Acima disso, a rota que escreve cai. | `RELAY_LIMIT_HOUSE_QUEUE_BYTES` |
 | `listensPerHour` | 10 | Pareamentos abertos por casa por hora (um ativo por vez). | `RELAY_LIMIT_LISTENS_PER_HOUR` |
 | `houseDiscards` | 3 | Quadros de uma casa para rotas que nunca existiram antes de a conexão dela ser fechada. | `RELAY_LIMIT_HOUSE_DISCARDS` |
-| `maxConns` | 10 000 | Conexões no processo inteiro. A tabela de IPs vai até o dobro. | `RELAY_LIMIT_MAX_CONNS` |
+| `maxConns` | 10 000 | Conexões no processo inteiro. | `RELAY_LIMIT_MAX_CONNS` |
+| `maxPending` | 2 000 | Conexões ainda não autenticadas no processo inteiro (20 % de `maxConns`; se mudar `maxConns`, mude este na mesma proporção). | `RELAY_LIMIT_MAX_PENDING` |
+| `maxRateIps` | 20 000 | IPs (e blocos `/48`) com contadores de taxa guardados ao mesmo tempo. Cheia, a tabela esquece o mais antigo, de preferência um sem conexão aberta; ela nunca recusa um IP novo. | `RELAY_LIMIT_MAX_RATE_IPS` |
 | `maxAccounts` | 20 000 | Contas de casa (o que cada casa usou) guardadas ao mesmo tempo. | `RELAY_LIMIT_MAX_ACCOUNTS` |
 | `accountTtlMs` | 3 600 000 | Uma conta sem uso por esse tempo é esquecida. | `RELAY_LIMIT_ACCOUNT_TTL_MS` |
 | `routeFramesPerSecond` | 1 000 | Quadros repassados por segundo, por casa e por sentido. | `RELAY_LIMIT_ROUTE_FRAMES_PER_SECOND` |
@@ -172,6 +179,7 @@ Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20
 | `maxOperatorBans` | 10 000 | Entradas da lista do operador. O que passar é cortado, e o corte vai para o log. | `RELAY_LIMIT_MAX_OPERATOR_BANS` |
 | `maxBufferedBytes` | 268 435 456 | Bytes esperando em todos os sockets juntos. Acima disso, a rota que escreve cai. | `RELAY_LIMIT_MAX_BUFFERED_BYTES` |
 | `verifiesPerIpPerMinute` | 60 | Verificações de assinatura por IP por minuto. Acima disso, a recusa uniforme sai sem verificar. | `RELAY_LIMIT_VERIFIES_PER_IP_PER_MINUTE` |
+| `verifiesPerSecond` | 1 000 | Verificações de assinatura por segundo no processo inteiro. Acima disso, a recusa uniforme sai sem verificar, e o aparelho ou a casa tenta de novo. | `RELAY_LIMIT_VERIFIES_PER_SECOND` |
 
 ### Muitos aparelhos atrás de um IP (CGNAT, NAT, redes de empresa)
 
@@ -181,7 +189,7 @@ O limite de conexões é por IP. Uma casa e 20 aparelhos na mesma rede (um escri
 - O limite `verifiesPerIpPerMinute` (60) vem calculado como três verificações por conexão permitida; se subir `connsPerIp`, suba esse na mesma proporção (três vezes o valor).
 ### IPv6
 
-Para endereços IPv6 o relay conta por bloco `/64`, não por endereço: uma assinante recebe um `/64` inteiro, e contar os endereços um a um deixaria uma única pessoa encher a tabela. Na prática, todos os dispositivos de uma mesma rede IPv6 doméstica dividem o mesmo contador. Valem as mesmas orientações do NAT. Endereços IPv4 mapeados (`::ffff:a.b.c.d`) são tratados como IPv4.
+Para endereços IPv6 o relay conta por bloco `/64`, não por endereço: uma assinante recebe um `/64` inteiro, e contar os endereços um a um deixaria uma única pessoa encher a tabela. Na prática, todos os dispositivos de uma mesma rede IPv6 doméstica dividem o mesmo contador. Acima do `/64` há um segundo contador, por bloco `/48` (um *tunnel broker* entrega um `/48` inteiro de graça), com os limites `*Per48`, dez vezes os do `/64`. Valem as mesmas orientações do NAT. Endereços IPv4 mapeados (`::ffff:a.b.c.d`) são tratados como IPv4.
 
 ## 5. Banimento
 
@@ -255,7 +263,8 @@ Eventos do núcleo, para diagnóstico. Todos vêm com campos pequenos, nunca com
 
 Sinais úteis:
 
-- `limit.conns` com frequência: conexões acima de `connsPerIp` ou `maxConns` (veja NAT na seção 4).
+- `limit.conns` com frequência: conexões acima de `connsPerIp`, `housesPerIp`, dos limites por `/48`, de `maxPending` ou de `maxConns` (veja NAT na seção 4).
+- `limit.verify` com `scope` `process`: o orçamento de verificações do processo (`verifiesPerSecond`) se esgotou. Em rajada curta (o relay acabou de subir e todas as casas voltam), é esperado; contínuo, é alguém forçando verificações.
 - `ban.auto`: uma casa passou dos limites (`strikes` e `ms` dizem quantas vezes e por quanto tempo).
 - `core.error`: um defeito no relay custou uma conexão. Guarde a linha e avise os mantenedores.
 

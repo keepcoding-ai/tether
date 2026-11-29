@@ -19,6 +19,11 @@ export const RELAY_LIMITS = {
   secondHousePingMs: 5_000,
   connsPerIp: 20,
   pendingPerIp: 5,
+  /**
+   * Sockets of the house leg per IP key, pending or open. A person rarely has more than two or three houses, and a
+   * house that reconnects holds a second socket while the first is asked (5.1): three houses, two sockets each.
+   */
+  housesPerIp: 6,
   routesPerHouse: ROUTES_PER_HOUSE,
   /** D_PAIR with no listen, per IP, in `pairMissWindowMs`; beyond it every D_PAIR of that IP is refused (5.7). */
   pairMissPerIp: 5,
@@ -41,8 +46,27 @@ export const RELAY_LIMITS = {
   listensPerHour: 10,
   /** Frames from a house to routeIds it never had before its socket closes (5.4). Counted per houseId. */
   houseDiscards: 3,
-  /** Ceiling of sockets on one relay process; the IP table is capped at twice this. */
+  /** Ceiling of sockets on one relay process. */
   maxConns: 10_000,
+  /**
+   * Sockets not yet admitted or authenticated, in the whole process: 20 % of `maxConns`. Lower it with `maxConns`.
+   * Pending sockets are what an attacker gets for free; admitted ones cost a ticket or a house key.
+   */
+  maxPending: 2_000,
+  /**
+   * IP keys (and IPv6 /48s) whose rate counters (misses, verifications) are kept at once. A full table forgets the one
+   * used longest ago, preferring one with no socket open: losing a stranger's counter for a minute is cheap, refusing
+   * every new IP is not. Its size never decides whether a socket is accepted.
+   */
+  maxRateIps: 20_000,
+
+  // ---- The /48 around an IPv6 /64: one tunnel broker hands out 65 536 /64s at once, so a /64 alone is no ceiling --
+  // Ten times the /64 ceilings. IPv4 has no second level.
+
+  connsPer48: 200,
+  pendingPer48: 50,
+  housesPer48: 60,
+  verifiesPer48PerMinute: 600,
 
   // ---- Per-house accounts: what a house used, kept by houseId so that reconnecting does not reset it ------------
 
@@ -125,6 +149,12 @@ export const RELAY_LIMITS = {
    * every device behind one NAT reconnecting three times a minute. Above it the uniform refusal goes with no check.
    */
   verifiesPerIpPerMinute: 60,
+  /**
+   * Signature verifications per second in the whole process, a token bucket of one second. Each H_AUTH or D_ADMIT is
+   * two or three ECDSA checks on the libuv pool; this keeps the pool for honest work when many IPs ask at once. Above
+   * it the uniform refusal goes with no check, as with the per-IP cap.
+   */
+  verifiesPerSecond: 1_000,
 } as const
 
 export type RelayLimits = { -readonly [K in keyof typeof RELAY_LIMITS]: number }
