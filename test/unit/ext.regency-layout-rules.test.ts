@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import {
   DEFAULT_LAYOUT, resetFilter, layoutOnTier, layoutParams, openSystem, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel, setFilter,
   setNarrowTab, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierPlan, tierStep, toggleCollapsed, toggleMembers,
-  toggleMode, toggleWaitingFolded, treeColumnOf, waitingSectionOf, type RegencyLayout,
+  foldAll, foldableIds, toggleGroup, toggleOneOpen, unfoldAll, toggleMode, toggleWaitingFolded, treeColumnOf, waitingSectionOf, type RegencyLayout,
 } from '../../extensions/regency/renderer/layout-rules.ts'
 
 describe('readLayout', () => {
@@ -81,6 +81,46 @@ describe('"Esperam você" fold', () => {
     assert.deepEqual(back, l)
     assert.equal(back.waitingFolded, true)
     for (const bad of [false, 'true', 1, null]) assert.equal('waitingFolded' in readLayout({ waitingFolded: bad }), false)
+  })
+})
+
+describe('folding every group and "Uma de cada vez"', () => {
+  const model = {
+    tree: [{ target: { kind: 'desk', id: 'd1' }, paneCount: 2 }, { target: { kind: 'desk', id: 'd2' }, paneCount: 0 }, { target: { kind: 'desk', id: 'd3' }, paneCount: 1 }],
+    byAgent: [{ target: { kind: 'agent', id: 'a1' }, paneCount: 3 }, { target: { kind: 'agent', id: 'you' }, paneCount: 1 }],
+  } as unknown as Parameters<typeof foldableIds>[0]
+
+  test('the foldable ids are the groups with panes of the view in use', () => {
+    assert.deepEqual(foldableIds(model, 'desk'), ['d1', 'd3'])
+    assert.deepEqual(foldableIds(model, 'agent'), ['a1', 'you'])
+  })
+
+  test('fold all and unfold all act on the given ids only, without touching the input', () => {
+    const l = { ...DEFAULT_LAYOUT, collapsed: ['a1', 'closed:open'] }
+    const folded = foldAll(l, ['d1', 'd3', 'a1'])
+    assert.deepEqual(folded.collapsed, ['a1', 'closed:open', 'd1', 'd3'])
+    assert.deepEqual(unfoldAll(folded, ['d1', 'd3']).collapsed, ['a1', 'closed:open'])
+    assert.deepEqual(l.collapsed, ['a1', 'closed:open'])
+  })
+
+  test('opening a folded group folds the others only with the mode on', () => {
+    const l = foldAll(DEFAULT_LAYOUT, ['d1'])
+    const off = toggleGroup(l, 'd1', ['d1', 'd3'])
+    assert.deepEqual(off.collapsed, [])
+    const on = toggleGroup(toggleOneOpen(l), 'd1', ['d1', 'd3'])
+    assert.deepEqual(on.collapsed, ['d3'])
+    // folding an open group is the plain toggle, mode on or off
+    assert.deepEqual(toggleGroup(toggleOneOpen(DEFAULT_LAYOUT), 'd1', ['d1', 'd3']).collapsed, ['d1'])
+    // other ids (the view not in use, "Fechadas") stay
+    assert.deepEqual(toggleGroup({ ...toggleOneOpen(l), collapsed: ['d1', 'a1'] }, 'd1', ['d1', 'd3']).collapsed, ['a1', 'd3'])
+  })
+
+  test('turning the mode on changes nothing else; it flips back and is read back from the params', () => {
+    const l = toggleOneOpen(DEFAULT_LAYOUT)
+    assert.deepEqual(l, { ...DEFAULT_LAYOUT, oneOpen: true })
+    assert.deepEqual(toggleOneOpen(l), DEFAULT_LAYOUT)
+    assert.deepEqual(readLayout(JSON.parse(JSON.stringify(layoutParams(l)))), l)
+    for (const bad of [false, 'true', 1, null]) assert.equal('oneOpen' in readLayout({ oneOpen: bad }), false)
   })
 })
 

@@ -1,6 +1,6 @@
 // The Regency's layout, pure: what the pane keeps in its parameters (chosen channel, mode, folded desks...) and the ruler of
 // the four tiers by the pane's width. No DOM. The search text is not kept here: it lives only in the open pane.
-import { DEFAULT_FILTER, TREE_FILTERS, type TreeFilter } from '../model.ts'
+import { DEFAULT_FILTER, TREE_FILTERS, type RegencyModel, type TreeFilter } from '../model.ts'
 import { DEFAULT_SYSTEM_SECTION, isSystemSection, type SystemSection } from '../system-rules.ts'
 
 export type RegencyMode = 'manage' | 'immersion'
@@ -29,6 +29,8 @@ export interface RegencyLayout {
   side?: 'tether'
   /** "Esperam você" folded to its title and count (absent: open). */
   waitingFolded?: true
+  /** "Uma de cada vez": opening a desk (or an agent group) folds the others of the view (absent: off). */
+  oneOpen?: true
   /**
    * The person picked a filter herself. A saved "Todos" without this mark only was the old default, so it reads as
    * "Acordadas" once; after a pick, "Todos" stays.
@@ -63,8 +65,41 @@ export function readLayout(params: unknown): RegencyLayout {
     ...(p.column === 'system' ? { column: 'system' as const } : {}),
     ...(p.side === 'tether' ? { side: 'tether' as const } : {}),
     ...(p.waitingFolded === true ? { waitingFolded: true as const } : {}),
+    ...(p.oneOpen === true ? { oneOpen: true as const } : {}),
     ...(chosen ? { filterChosen: true as const } : {}),
   }
+}
+
+/** The groups the fold commands act on: the desks ("Por mesa") or the agent groups ("Por agente") that hold panes. */
+export function foldableIds(model: Pick<RegencyModel, 'tree' | 'byAgent'>, view: RegencyView): string[] {
+  const rows = view === 'agent' ? model.byAgent : model.tree
+  return rows.filter(r => r.paneCount > 0).map(r => r.target.id)
+}
+
+/** Turns "Uma de cada vez" on or off. */
+export function toggleOneOpen(l: RegencyLayout): RegencyLayout {
+  const { oneOpen, ...rest } = l
+  return oneOpen ? rest : { ...rest, oneOpen: true }
+}
+
+/** "Recolher tudo": folds the given groups (the ones of the view in use that have panes); other folds stay. */
+export function foldAll(l: RegencyLayout, ids: readonly string[]): RegencyLayout {
+  return { ...l, collapsed: [...new Set([...l.collapsed, ...ids])] }
+}
+
+/** "Expandir tudo": opens the given groups; other folds stay. */
+export function unfoldAll(l: RegencyLayout, ids: readonly string[]): RegencyLayout {
+  const open = new Set(ids)
+  return { ...l, collapsed: l.collapsed.filter(x => !open.has(x)) }
+}
+
+/**
+ * A person's click on a group's fold. With "Uma de cada vez" on, opening a folded group folds the other groups of the view
+ * (`siblings`, this one included or not); folding, or the mode off, is the plain toggle.
+ */
+export function toggleGroup(l: RegencyLayout, id: string, siblings: readonly string[]): RegencyLayout {
+  if (l.oneOpen !== true || !l.collapsed.includes(id)) return toggleCollapsed(l, id)
+  return unfoldAll(foldAll(l, siblings.filter(x => x !== id)), [id])
 }
 
 /** Folds "Esperam você" to its title, or opens it back. */
