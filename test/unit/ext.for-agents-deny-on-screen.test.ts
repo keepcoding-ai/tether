@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { conductorRegistry, type Conductor, type Detected } from '../../extensions/for-agents/conductor-api.ts'
-import { DENY_MESSAGE, ScreenDenier, SETTING_KEY } from '../../extensions/for-agents/daemon/deny-on-screen.ts'
+import { manifest } from '../../extensions/for-agents/manifest.ts'
+import { DENY_MESSAGE, LEGACY_SETTING_KEY, ScreenDenier, SETTING_KEY } from '../../extensions/for-agents/daemon/deny-on-screen.ts'
 import type { DeliveryMessage } from '../../src/daemon/ext-api.ts'
 import type { ScreenRead, SlotState } from '../../src/daemon/protocol.ts'
 import { sleep } from './daemon.helpers.ts'
@@ -99,7 +100,13 @@ class World {
   }
 }
 
-const settle = (ms = 120): Promise<void> => sleep(ms)
+/** For tests that assert NOTHING happens: longer than cardWaitMs + goneWaitMs, with slack for a loaded machine. */
+const settle = (ms = 500): Promise<void> => sleep(ms)
+/** For tests that assert something happens: re-reads the condition every 10 ms until it holds or 3 s pass. */
+const waitFor = async (cond: () => boolean, ms = 3000): Promise<void> => {
+  const end = Date.now() + ms
+  while (!cond() && Date.now() < end) await sleep(10)
+}
 
 describe('for-agents: deny a permission card on the screen of an unsafe guia without owner', () => {
   let w: World
@@ -112,7 +119,7 @@ describe('for-agents: deny a permission card on the screen of an unsafe guia wit
   test('unsafe soul in permission: "no" is typed as an answer, then the message is delivered', async () => {
     w.add('s1'); w.show('s1', CARD)
     w.wait('s1')
-    await settle()
+    await waitFor(() => w.events.length >= 2)
     assert.deepEqual(w.events, ['write:2:answer', 'deliver'])
     assert.equal(w.delivered[0]!.to, 's1')
     assert.equal(w.delivered[0]!.msg.body, DENY_MESSAGE)
@@ -123,7 +130,7 @@ describe('for-agents: deny a permission card on the screen of an unsafe guia wit
   test('codex too', async () => {
     w.add('c1', { kind: 'codex' }); w.show('c1', CARD)
     w.wait('c1')
-    await settle()
+    await waitFor(() => w.events.length >= 2)
     assert.deepEqual(w.events, ['write:2:answer', 'deliver'])
     d.dispose()
   })
@@ -133,7 +140,7 @@ describe('for-agents: deny a permission card on the screen of an unsafe guia wit
     w.wait('s1')
     await sleep(40)
     w.show('s1', CARD)
-    await settle()
+    await waitFor(() => w.events.length >= 2)
     assert.deepEqual(w.events, ['write:2:answer', 'deliver'])
     d.dispose()
   })
@@ -141,7 +148,8 @@ describe('for-agents: deny a permission card on the screen of an unsafe guia wit
   test('the same edge is handled once', async () => {
     w.add('s1'); w.show('s1', CARD)
     w.wait('s1'); w.wait('s1')
-    await settle()
+    await waitFor(() => w.delivered.length >= 1)
+    await sleep(200)
     assert.equal(w.delivered.length, 1)
     d.dispose()
   })
@@ -152,6 +160,26 @@ describe('for-agents: deny a permission card on the screen of an unsafe guia wit
     await settle()
     assert.deepEqual(w.events, [])
     d.dispose()
+  })
+
+  test('the old key false: nothing, unless the new one says otherwise', async () => {
+    w.settings[LEGACY_SETTING_KEY] = false
+    w.settings[SETTING_KEY] = true
+    w.add('s1'); w.show('s1', CARD)
+    w.wait('s1')
+    await waitFor(() => w.events.length >= 1)
+    assert.notDeepEqual(w.events, [])
+    d.dispose()
+  })
+
+  test('the manifest declares both refusal preferences, on by default', () => {
+    const s = manifest.contributes!.settings!
+    for (const k of ['denyPermissionPrompts', 'denyPermissionPromptsOnScreen']) {
+      assert.equal(s[k]!.type, 'boolean', k)
+      assert.equal(s[k]!.default, true, k)
+      assert.ok(s[k]!.title && s[k]!.description, k)
+    }
+    assert.equal(SETTING_KEY, 'extensions.for-agents.denyPermissionPromptsOnScreen')
   })
 
   test('setting false: nothing', async () => {
@@ -203,7 +231,7 @@ describe('for-agents: deny a permission card on the screen of an unsafe guia wit
     w.stuck = true
     w.add('s1'); w.show('s1', CARD)
     w.wait('s1')
-    await settle(300)
+    await waitFor(() => /o cartão não saiu/.test(w.log.join(' ')))
     assert.deepEqual(w.events, ['write:2:answer'])
     assert.match(w.log.join('\n'), /o cartão não saiu/)
     d.dispose()
