@@ -25,6 +25,7 @@ node remote/relay/bench/run.ts --houses 500 --devices 20 --minutes 30 --rss-max-
 | `--sample-s` | 5 a 30 | intervalo das amostras |
 | `--rss-max-mb` | 512 | teto do RSS do relay |
 | `--p99-max-ms` | 250 | teto do p99 de repasse |
+| `--heap-diff` | desligado | dois retratos do heap do relay (depois do aquecimento e no fim da carga), ao lado do relatório |
 | `--out` | `RELAY_BENCH_OUT_DIR`, senão `tether-relay-bench/` no diretório temporário do sistema | relatório JSON (nunca dentro do repositório) |
 
 Os limites do relay ficam no padrão. A única exceção é `maxConns`, que sobe para 1,25 × os sockets quando a carga
@@ -51,6 +52,10 @@ passa de 10 000, porque um processo só segura todos. Cada socket leva um `X-For
 - **carga honesta**: violações, casas banidas, rotas derrubadas por limite (`limit.rate`, `route.slow`), recusas de
   admissão e de casa, upgrades recusados (429). Numa carga honesta tudo isso é zero. Se não for, o achado é sobre os
   limites.
+
+Com `--heap-diff`, `node remote/relay/bench/heap-diff.ts <antes> <depois>` soma tamanho e contagem por construtor ou
+tipo nos dois retratos e mostra os 20 que mais cresceram. `--retainers <retrato> "Peer (object)"` mostra quem segura
+os objetos de uma linha.
 
 Código de saída 0 quando tudo passa e 1 quando algo reprova. No fim a bancada fecha os clientes, pede ao relay que
 pare e espera o processo sair.

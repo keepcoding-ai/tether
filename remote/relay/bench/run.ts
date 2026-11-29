@@ -5,6 +5,7 @@
 //
 //   node remote/relay/bench/run.ts [--houses 20] [--devices 5] [--minutes 1] [--churn 0.1] [--house-churn 0.02]
 //     [--rate 2] [--bytes 256] [--ramp 200] [--nat 1] [--sample-s N] [--rss-max-mb 512] [--p99-max-ms 250] [--out F]
+//     [--heap-diff]
 //
 // The bench is an honest load: every frame is inside the relay's limits. A violation, a ban or a route the relay drops
 // is therefore a finding about the limits, not noise to raise them away.
@@ -47,6 +48,8 @@ interface Options {
   rssMaxMb: number
   p99MaxMs: number
   out: string
+  /** Two heap snapshots of the relay, after the warmup and at the end of the load, next to the report. */
+  heapDiff: boolean
 }
 
 const DEFAULT_OUT_DIR = process.env.RELAY_BENCH_OUT_DIR ?? join(tmpdir(), 'tether-relay-bench')
@@ -56,12 +59,13 @@ function parseArgs(argv: readonly string[]): Options {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     if (!a.startsWith('--')) throw new Error(`argumento inesperado: ${a}`)
+    if (a === '--heap-diff') { raw.set('heap-diff', 'sim'); continue }
     const v = argv[i + 1]
     if (v === undefined || v.startsWith('--')) throw new Error(`${a} pede um valor`)
     raw.set(a.slice(2), v)
     i++
   }
-  const known = ['houses', 'devices', 'minutes', 'churn', 'house-churn', 'rate', 'bytes', 'ramp', 'nat', 'sample-s', 'rss-max-mb', 'p99-max-ms', 'out']
+  const known = ['houses', 'devices', 'minutes', 'churn', 'house-churn', 'rate', 'bytes', 'ramp', 'nat', 'sample-s', 'rss-max-mb', 'p99-max-ms', 'out', 'heap-diff']
   for (const k of raw.keys()) if (!known.includes(k)) throw new Error(`flag desconhecida: --${k}`)
   const num = (k: string, d: number, ok: (n: number) => boolean, what: string): number => {
     const s = raw.get(k)
@@ -87,6 +91,7 @@ function parseArgs(argv: readonly string[]): Options {
     rssMaxMb: num('rss-max-mb', 512, n => n > 0, 'pede MB > 0'),
     p99MaxMs: num('p99-max-ms', 250, n => n > 0, 'pede ms > 0'),
     out: raw.get('out') ?? join(DEFAULT_OUT_DIR, `relay-bench-${new Date().toISOString().replace(/[:.]/g, '-')}.json`),
+    heapDiff: raw.has('heap-diff'),
   }
   const out = resolve(o.out)
   const rel = relative(repoRoot, out)
@@ -180,16 +185,19 @@ class RelayProcess {
     })
   }
 
-  #ask<T>(type: 'sample' | 'stop', ms: number): Promise<T> {
+  #ask<T>(type: 'sample' | 'stop' | 'snapshot', ms: number, extra: Record<string, unknown> = {}): Promise<T> {
     const id = this.#next++
     return new Promise((res, rej) => {
       const t = setTimeout(() => { this.#waiting.delete(id); rej(new Error(`o relay não respondeu a ${type} em ${ms} ms`)) }, ms)
       this.#waiting.set(id, m => { clearTimeout(t); res(m as T) })
-      this.child.send({ id, type })
+      this.child.send({ id, type, ...extra })
     })
   }
 
   sample(): Promise<Sample> { return this.#ask<Sample>('sample', 60_000) }
+
+  /** A V8 heap snapshot of the relay, written by the child to `path`. */
+  snapshot(path: string): Promise<{ file: string; ms: number }> { return this.#ask('snapshot', 300_000, { path }) }
 
   /** Asks the relay to close and waits for the process to end; kills it (it is ours) if it does not in 15 s. */
   async stop(): Promise<number | null> {
@@ -733,6 +741,20 @@ async function load(o: Options, relay: RelayProcess, sim: Sim, limits: Partial<R
     return s
   }
 
+  // ---- Heap snapshots (--heap-diff): written by the relay, next to the report ------------------------------------
+  const snapshots: { at: number; file: string; ms: number; peers: number }[] = []
+  const snapshot = async (n: number): Promise<void> => {
+    const path = `${o.out.replace(/\.json$/i, '')}-heap-${n}.heapsnapshot`
+    const from = performance.now()
+    gcOpenSince = from
+    const peers = (await relay.sample()).stats.peers
+    const r = await relay.snapshot(path)
+    gcWindows.push({ from, to: performance.now() })
+    gcOpenSince = undefined
+    snapshots.push({ at: elapsedS(), file: r.file, ms: Math.round(r.ms), peers })
+    process.stdout.write(`retrato do heap ${n}: ${r.file} (${Math.round(r.ms)} ms, ${peers} sockets)\n`)
+  }
+
   // ---- Ramp ---------------------------------------------------------------------------------------------------------
   for (const h of houses) queueHouse(h)
   const rampBudgetMs = (totalSockets / o.ramp) * 2000 + 60_000
@@ -758,9 +780,14 @@ async function load(o: Options, relay: RelayProcess, sim: Sim, limits: Partial<R
   while (performance.now() - steadyAt < steadyMs) {
     const wait = Math.min(nextSample, steadyAt + steadyMs) - performance.now()
     if (wait > 0) await sleep(wait)
-    if (performance.now() >= nextSample) { await takeSample('carga'); nextSample = performance.now() + o.sampleS * 1000 }
+    if (performance.now() >= nextSample) {
+      await takeSample('carga')
+      if (o.heapDiff && snapshots.length === 0 && (performance.now() - steadyAt) / 60_000 >= warmupMin) await snapshot(1)
+      nextSample = performance.now() + o.sampleS * 1000
+    }
   }
   await takeSample('carga')
+  if (o.heapDiff) await snapshot(2)
 
   // ---- Drain: no new frames, then whatever is still undelivered is lost --------------------------------------------
   churnOn = false
@@ -836,6 +863,7 @@ async function load(o: Options, relay: RelayProcess, sim: Sim, limits: Partial<R
         recusasDeAdmissao: c.admitFail, recusasDeCasa: c.houseAuthFail, upgradesRecusados: c.upgradeRefused, eventosDeLimite: limitEvents,
       },
     },
+    retratosDoHeap: snapshots,
     contadores: c,
     amostras: samples,
   }
@@ -864,6 +892,7 @@ async function load(o: Options, relay: RelayProcess, sim: Sim, limits: Partial<R
       (unplanned ? ` (aparelho ${JSON.stringify(c.deviceUnplannedClose)}, casa ${JSON.stringify(c.houseUnplannedClose)})` : ''),
     c.benchSkipped > 0 ? `  ATENÇÃO: a bancada pulou ${c.benchSkipped} quadros por fila cheia no cliente: ela não deu conta da taxa` : '',
     `relatório: ${o.out}`,
+    snapshots.length === 2 ? `comparar os retratos: node remote/relay/bench/heap-diff.ts "${snapshots[0]!.file}" "${snapshots[1]!.file}"` : '',
     '',
   ].filter(Boolean).join('\n') + '\n')
   return ok ? 0 : 1

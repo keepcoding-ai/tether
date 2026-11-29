@@ -1,14 +1,14 @@
 // The relay under load, in a process of its own so that the memory the bench measures is the relay's alone. Started
 // by `run.ts` with `--expose-gc` and an IPC channel; argv[2] is a JSON with the limits to override and the proxies to
 // trust. Over IPC it answers `sample` (two full GCs, then `process.memoryUsage()`, `stats()` and the count of each
-// log event) and `stop` (closes the relay and exits). It exits too when the channel goes, so it never outlives the bench.
-import { getHeapSpaceStatistics } from 'node:v8'
+// log event), `snapshot` (a V8 heap snapshot to the path given) and `stop` (closes the relay and exits). It exits too when the channel goes, so it never outlives the bench.
+import { getHeapSpaceStatistics, writeHeapSnapshot } from 'node:v8'
 import { startRelay } from '../src/shell.ts'
 import type { RelayLimits } from '../src/limits.ts'
 
 interface ChildConfig { limits?: Partial<RelayLimits>; trustProxy?: string[] }
 
-type Request = { id: number; type: 'sample' } | { id: number; type: 'stop' }
+type Request = { id: number; type: 'sample' } | { id: number; type: 'stop' } | { id: number; type: 'snapshot'; path: string }
 
 const gc = (globalThis as { gc?: () => void }).gc
 if (!gc || !process.send) {
@@ -47,6 +47,12 @@ process.on('message', (m: Request) => {
     // Per V8 space: code and feedback grow while the JIT warms up, which is not a leak of the relay's own state.
     const spaces = Object.fromEntries(getHeapSpaceStatistics().map(s => [s.space_name, s.space_used_size]))
     reply({ id: m.id, type: 'sample', gcMs, memory: process.memoryUsage(), spaces, cpu: process.cpuUsage(), stats: relay.stats(), counts: { ...counts } })
+  } else if (m.type === 'snapshot') {
+    // The bench picks the path (next to its report, never inside the repository); writing it runs a full GC first.
+    const t0 = performance.now()
+    gc()
+    const file = writeHeapSnapshot(m.path)
+    reply({ id: m.id, type: 'snapshot', file, ms: performance.now() - t0 })
   } else if (m.type === 'stop') {
     void stop(m.id)
   }
