@@ -166,11 +166,11 @@ export function parseFrontmatter(text: string): Parsed {
 // ---------------------------------------------------------------------------------------------------------------------
 // writing
 
-// eslint-disable-next-line no-control-regex
-const ODD_RE = /[\u0000-\u0008\u000b-\u001f\u007f  ﻿]/
+// Control characters (but tab and newline) and the Unicode line separators cannot sit raw in a block: they go quoted.
+const oddChars = (s: string): boolean => { for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if ((c < 32 && c !== 9 && c !== 10) || c === 127 || c === 0x2028 || c === 0x2029 || c === 0xfeff) return true } return false }
 
 function canBlock(s: string): boolean {
-  if (!s.includes('\n') || ODD_RE.test(s)) return false
+  if (!s.includes('\n') || oddChars(s)) return false
   if (s.startsWith('\n') || s.startsWith(' ') || s.startsWith('\t') || s.endsWith('\n\n')) return false
   return true
 }

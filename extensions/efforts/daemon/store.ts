@@ -450,7 +450,7 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
         await mutate(eid, who, async ({ effort }) => {
           if (!effort.labels.includes(id)) return { result: undefined, entries: [] }
           const next = { ...effort, labels: effort.labels.filter((l) => l !== id) }
-          return { result: undefined, entries: [{ kind: 'change', field: 'labels', from: effort.labels.join(','), to: next.labels.join(',') }], effort: next }
+          return { result: undefined, entries: [{ kind: 'change', field: 'labels', from: effort.labels.join(','), ...(next.labels.length > 0 ? { to: next.labels.join(',') } : {}) }], effort: next }
         }).catch((e) => { if (!(e instanceof EffortError && e.code === 'no-effort')) throw e })
       }
     },
