@@ -171,6 +171,7 @@ export class DoorHost implements DoorSeams {
     const desks: DoorDesks = {
       map: () => this.desks.map(),
       deskOf: (paneId) => this.desks.deskOf(paneId),
+      onScreen: () => this.desks.onScreen(),
       onDidChange: (listener) => own.add(this.desks.onDidChange(listener)),
       requestPane: (slotId, deskId) => this.desks.requestPane(slotId, deskId),
       useOwnership: (check) => own.add(this.desks.useOwnership(check)),

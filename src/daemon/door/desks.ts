@@ -36,7 +36,8 @@ export function parseDeskMap(raw: unknown): DeskMap | undefined {
     if (!Array.isArray(x.panes) || !x.panes.every(isPane)) return undefined
     desks.push({ id: x.id, name: x.name, kind: x.kind, ...(x.asleep === true ? { asleep: true as const } : {}), panes: x.panes.map(paneOf) })
   }
-  return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf) }
+  const onScreen = (r as { onScreen?: unknown }).onScreen
+  return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf), ...(typeof onScreen === 'string' && onScreen ? { onScreen } : {}) }
 }
 
 export class DeskService implements DoorDesks {
@@ -82,6 +83,9 @@ export class DeskService implements DoorDesks {
   map(): DeskMap | undefined { return this.current }
 
   deskOf(paneId: string): DeskMapDesk | undefined { return this.byPane.get(paneId) }
+
+  /** The desk on the app's screen, as the last map said (machine state, never synced); undefined when it did not say. */
+  onScreen(): string | undefined { return this.current?.onScreen }
 
   /** The app suspended this pane to save resources (map `suspended`): anything that needs it resumes it first. */
   isSuspended(paneId: string): boolean { return this.suspendedPanes.has(paneId) }

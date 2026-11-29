@@ -177,6 +177,8 @@ export interface DeskMap {
   desks: DeskMapDesk[]
   /** The drawer, which is not a desk. */
   drawer: DeskMapPane[]
+  /** The desk on the app's screen (a queue desk or a system one); absent when the app did not say. */
+  onScreen?: string
 }
 
 /** The objects an extension keeps data on (agent door, objects). */

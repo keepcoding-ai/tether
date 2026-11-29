@@ -4,6 +4,10 @@ import assert from 'node:assert/strict'
 import { DeskMapSender, deskMapOf, mapSignature, shouldSendMap } from '../../app/renderer/door/desk-map.ts'
 import { emptyLayout, type DeskLayout, type Layout } from '../../app/renderer/layout.ts'
 import type { DeskMap } from '../../src/daemon/protocol.ts'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DeskService, parseDeskMap } from '../../src/daemon/door/desks.ts'
 
 const typeOf = (component: string): string => (component === 'terminal' ? 'terminal' : component === 'note-pane' ? 'note' : component)
 
@@ -101,5 +105,33 @@ describe('deskMapOf: the panes of pads', () => {
   })
   test('a layout with no pad state makes the map it always made', () => {
     assert.deepEqual(deskMapOf(layoutOf([desk('d1', 'A', { f: { a: 'terminal' } })]), typeOf).desks[0]!.panes, [{ id: 'a', type: 'terminal' }])
+  })
+})
+
+describe('the desk on the screen', () => {
+  test('the map carries the active desk of the layout, a system desk too, and a switch changes the signature', () => {
+    const base = layoutOf([desk('d1', 'A', {}), desk('d2', 'B', {})], { systemDesks: { 'ext.agents': { frames: desk('x', 'x', {}).frames } } })
+    const at = (id: string) => deskMapOf({ ...base, activeDesk: id }, typeOf)
+    assert.equal(at('d2').onScreen, 'd2')
+    assert.equal(at('ext.agents').onScreen, 'ext.agents')
+    assert.notEqual(mapSignature(at('d1')), mapSignature(at('d2')))
+  })
+
+  test('the daemon keeps the field when it adopts a map and drops one that is not a text', () => {
+    const map = deskMapOf(layoutOf([desk('d1', 'A', {})]), typeOf)
+    assert.equal(parseDeskMap(JSON.parse(JSON.stringify(map)))!.onScreen, 'd1')
+    assert.equal('onScreen' in parseDeskMap({ ...map, onScreen: 7 })!, false)
+    assert.equal('onScreen' in parseDeskMap({ desks: [], drawer: [] })!, false)
+  })
+
+  test('the service answers it from the last map', async () => {
+    const svc = new DeskService({ log: () => {} })
+    assert.equal(svc.onScreen(), undefined)
+    const port = { home: mkdtempSync(join(tmpdir(), 'desk-onscreen-')), broadcast: () => {}, list: () => [], meta: () => undefined } as never
+    ;(svc as unknown as { port: unknown }).port = port
+    ;(svc as unknown as { resolveReady(): void }).resolveReady()
+    await svc.handleMap({ t: 'desk-map', map: deskMapOf(layoutOf([desk('d1', 'A', {}), desk('d2', 'B', {})], { activeDesk: 'd2' }), typeOf) } as never, undefined as never)
+    await svc.flush()
+    assert.equal(svc.onScreen(), 'd2')
   })
 })
