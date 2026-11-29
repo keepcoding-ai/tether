@@ -234,6 +234,17 @@ export function parseBansText(text: string): BansText {
   return { ids, skipped }
 }
 
+/**
+ * What the start must warn about, as `relay.warning` reasons; it never refuses. A trusted proxy means a relay published
+ * to the internet, and there no Origin list leaves the device leg open to any web page: it would use its visitors'
+ * browsers, and their IPs' budgets, to open `/v1/device`. A relay hosted only for oneself, with no proxy, is not warned.
+ */
+export function startupWarnings(o: { trustProxy?: readonly string[]; origins?: readonly string[] }): string[] {
+  const out: string[] = []
+  if ((o.trustProxy?.length ?? 0) > 0 && (o.origins?.length ?? 0) === 0) out.push('trust-proxy-without-origins')
+  return out
+}
+
 /** `connsPerIp` -> `RELAY_LIMIT_CONNS_PER_IP`. */
 export function limitEnvName(key: string): string {
   return `RELAY_LIMIT_${key.replace(/[A-Z]/g, c => `_${c}`).toUpperCase()}`

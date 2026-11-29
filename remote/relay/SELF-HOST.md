@@ -108,15 +108,17 @@ proxy_read_timeout 120s;
 
 O `proxy_read_timeout` de 120 s é uma sugestão deste guia, não vem do código. O relay fecha uma conexão sem nenhum quadro por 90 s (`idleMs`); o padrão do nginx, 60 s, cortaria conexões ociosas antes disso.
 
-### `--trust-proxy`: obrigatório atrás de proxy, perigoso sem
+### `--trust-proxy`: obrigatório atrás de proxy, perigoso com faixa larga
 
 O relay limita conexões e verificações por endereço IP. Atrás de um proxy, todas as conexões chegam do endereço do proxy.
 
 - **Atrás de proxy, sem `--trust-proxy`:** o relay vê um único IP para todo mundo, e todos dividem o mesmo limite (20 conexões por IP). O serviço trava com poucas casas.
-- **Com `--trust-proxy`:** o relay lê o cliente real do `X-Forwarded-For`, de trás para frente, até o primeiro endereço que não é um proxy confiável. Só vale quando a conexão vem de um endereço da lista.
-- **Sem proxy, com `--trust-proxy`:** qualquer cliente poderia forjar o cabeçalho e escolher o IP com que é contado, escapando dos limites. Se o relay está exposto direto à internet, não use `--trust-proxy`.
+- **Com `--trust-proxy`:** o relay lê o cliente real do `X-Forwarded-For`, de trás para frente, até o primeiro endereço que não é um proxy confiável. O cabeçalho só é lido quando a conexão vem de um endereço da lista; de qualquer outro endereço, ele é ignorado.
+- **O perigo é a faixa larga.** Quem está dentro de uma faixa confiável escreve o `X-Forwarded-For` que quiser e escolhe o IP com que é contado, escapando dos limites. Confiar em `172.16.0.0/12` (a ponte do Docker) entrega isso a qualquer contêiner vizinho; confiar em `0.0.0.0/0` entrega a qualquer um.
 
-Liste só os endereços do seu proxy. No exemplo, o proxy roda na mesma máquina e conecta por `127.0.0.1` ou `::1`.
+**Liste só o endereço do proxy**, nunca uma faixa maior do que ele. No exemplo, o proxy roda na mesma máquina e conecta por `127.0.0.1` ou `::1`.
+
+**Com `--trust-proxy`, passe também `--origins`.** O par é o de um relay publicado na internet, e sem a lista de origens qualquer página da internet usa o navegador de quem a visita para abrir `/v1/device`, gastando os limites dos IPs dessas pessoas. O relay sobe assim mesmo (quem hospeda só para si não precisa da lista), mas escreve na partida uma linha `relay.warning` com `reason` `trust-proxy-without-origins`.
 
 ## 3. O `aud`: a identidade do relay
 
@@ -262,6 +264,7 @@ Linhas que o processo principal escreve:
 |---|---|---|
 | `relay.listening` | Ao subir | `port`, `aud`, `origins` (quantidade, ou `any`), `proxies` (quantidade), `bans` (`file` ou `none`) |
 | `relay.limits` | Ao subir, só se você mudou algum limite | os limites mudados e seus valores |
+| `relay.warning` | Ao subir, com uma configuração arriscada (hoje: `--trust-proxy` sem `--origins`) | `reason`, `detail` |
 | `relay.stats` | A cada `RELAY_STATS_MS` (60 s) | ver abaixo |
 | `relay.stopped` | Ao parar por `SIGINT` ou `SIGTERM` | `signal`, `peers`, `houses`, `routes`, `listens`, `ips` |
 | `relay.failed` | Quando não consegue subir | `error` |
@@ -336,7 +339,34 @@ Se já havia aparelhos pareados em outro relay, a tela avisa: "Ao trocar de rela
 
 **Na linha de comando:** `tether remote on <endereço-do-relay> [--web <endereço-do-app>] [--confirm]` existe, mas é só de bancada: funciona apenas com a variável `TETHER_TEST_REMOTE=1` no ambiente da CLI e do tetherd, e o código a descreve como "uma bandeira de teste, nunca para uso". Para uso real, a tela é o caminho. A CLI de uso normal tem `tether remote status`, `tether remote off` e `tether remote revoke <aparelho>`.
 
-**O app web:** o app que o aparelho abre fica em `remote/web/`. O build (`node remote/web/build.mjs --relay wss://relay.exemplo.com`) grava o endereço do relay (só o host, sem caminho) no app e na política de segurança da página. Publique a pasta gerada (`remote/web/dist` por padrão) em um endereço `https://`, e use esse mesmo endereço em `--origins` e na tela do tether. Este guia não cobre como publicar o app em si.
+**O app web:** o app que o aparelho abre fica em `remote/web/`. O build (`node remote/web/build.mjs --relay wss://relay.exemplo.com`) grava o endereço do relay (só o host, sem caminho) no app e na política de segurança da página. Publique a pasta gerada (`remote/web/dist` por padrão) em um endereço `https://`, e use esse mesmo endereço em `--origins` e na tela do tether. Este guia não cobre a escolha do servidor estático, mas os cabeçalhos abaixo são obrigatórios.
+
+### Cabeçalhos obrigatórios da origem do app
+
+O app guarda a chave de admissão do aparelho e mostra tudo o que a casa mostra. O servidor que o publica tem de mandar, em toda resposta:
+
+- **Origem dedicada.** O app mora sozinho no seu endereço (por exemplo `https://app.exemplo.com`), sem outro site, outro app nem conteúdo enviado por usuários na mesma origem. Qualquer script nessa origem lê o que o app lê.
+- **`Content-Security-Policy` com `frame-ancestors 'none'`**, por cabeçalho (a tag `<meta>` não vale para `frame-ancestors`). Sem isso, outra página põe o app numa moldura e engana o toque da pessoa. Mantenha a política que o build grava no app e acrescente essa diretiva no cabeçalho.
+- **`Strict-Transport-Security: max-age=31536000; includeSubDomains`** (HSTS): o navegador nunca mais abre o app por `http://`.
+- **`Cross-Origin-Opener-Policy: same-origin`** (COOP): uma janela aberta por outro site não fica com referência ao app.
+- **`Referrer-Policy: no-referrer`**: o endereço do app não vaza para os sites em que a pessoa toca.
+
+No Caddy, por exemplo:
+
+```text
+app.exemplo.com {
+  root * /srv/tether-web
+  file_server
+  header {
+    Content-Security-Policy "frame-ancestors 'none'"
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    Cross-Origin-Opener-Policy "same-origin"
+    Referrer-Policy "no-referrer"
+  }
+}
+```
+
+Se o build já entrega uma `Content-Security-Policy` por cabeçalho, junte `frame-ancestors 'none'` a ela em vez de mandar duas.
 
 ## 9. Docker
 

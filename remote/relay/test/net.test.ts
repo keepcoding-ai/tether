@@ -3,7 +3,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   clientAddr, clientKey, inCidr, ipKey, limitEnvName, parseBansText, parseCidr, parseCidrList, parseIp, parseLimitEnv,
-  wideKey,
+  startupWarnings, wideKey,
 } from '../src/net.ts'
 import { LIMIT_RANGES, RELAY_LIMITS, WIRE_LIMITS } from '../src/limits.ts'
 
@@ -194,6 +194,16 @@ describe('parseBansText', () => {
 
   test('the same id twice comes twice: the core deduplicates', () => {
     assert.deepEqual(parseBansText(`${A}\n${A}`), { ids: [A, A], skipped: 0 })
+  })
+})
+
+describe('startupWarnings', () => {
+  test('a trusted proxy with no Origin list warns; either alone, or both, does not', () => {
+    assert.deepEqual(startupWarnings({ trustProxy: ['127.0.0.1'] }), ['trust-proxy-without-origins'])
+    assert.deepEqual(startupWarnings({ trustProxy: ['127.0.0.1'], origins: [] }), ['trust-proxy-without-origins'])
+    assert.deepEqual(startupWarnings({ trustProxy: ['127.0.0.1'], origins: ['https://app.example'] }), [])
+    assert.deepEqual(startupWarnings({ origins: ['https://app.example'] }), [])
+    assert.deepEqual(startupWarnings({}), [], 'a relay hosted for oneself')
   })
 })
 

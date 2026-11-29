@@ -10,7 +10,7 @@
 import { isValidAudBytes } from '../../../src/remote/index.ts'
 import { LIMIT_RANGES, WIRE_LIMITS, type RelayLimits } from './limits.ts'
 import { foldedLog } from './logs.ts'
-import { parseLimitEnv } from './net.ts'
+import { parseLimitEnv, startupWarnings } from './net.ts'
 import { startRelay } from './shell.ts'
 
 function flag(args: readonly string[], name: string): string | undefined {
@@ -51,6 +51,9 @@ async function serve(args: readonly string[]): Promise<void> {
   log('relay.listening', { port: relay.port, aud: relay.aud, origins: origins ? origins.length : 'any', proxies: trustProxy ? trustProxy.length : 0, bans: bansFile ? 'file' : 'none' })
   // Only what was overridden: the defaults are in the code, what differs is what the operator must be able to audit.
   if (Object.keys(limits).length > 0) log('relay.limits', limits as Record<string, number>)
+  for (const reason of startupWarnings({ trustProxy, origins })) {
+    log('relay.warning', { reason, detail: 'com --trust-proxy e sem --origins, qualquer página da internet abre /v1/device pelo navegador de quem a visita' })
+  }
 
   const timer = everyMs > 0
     ? setInterval(() => {
