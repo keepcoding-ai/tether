@@ -52,6 +52,7 @@ export const USAGE = `uso: tether <comando> [opções]
   attach <slot>                       anexa este terminal ao slot (Ctrl+] solta)
   stop <slot>                         encerra o processo do slot (o vínculo fica)
   rm <slot> [--yes]                   esquece o slot (não apaga a sessão do agente)
+  unarchive <slot...>                 desarquiva sessões (pelo id do slot)
   rename <slot> <nome>                renomeia o slot
   profiles [--json]                   lista os perfis de lançamento
   profile add <claude|soul|hands|shell> <nome> [--default] [--env K=V]... [--cwd p]
@@ -154,6 +155,7 @@ export async function main(argv: string[]): Promise<number> {
       case 'attach': return await cmdAttach(rest)
       case 'stop': return await cmdStop(rest)
       case 'rm': return await cmdRm(rest)
+      case 'unarchive': return await cmdUnarchive(rest)
       case 'rename': return await cmdRename(rest)
       case 'profiles': return await cmdProfiles(rest)
       case 'profile': return await cmdProfile(rest)
@@ -582,6 +584,18 @@ async function cmdStop(args: string[]): Promise<number> {
   await killByPid(target)
   out(`slot ${slot.slotId}: processo ${target} encerrado\n`)
   return 0
+}
+
+/** Sends one `unarchive` with every id given and prints each outcome; exit 1 when any was not brought back. */
+async function cmdUnarchive(args: string[]): Promise<number> {
+  const ids = parseArgs(args).positional
+  if (!ids.length) throw new UsageError('informe o id de pelo menos uma sessão arquivada')
+  const client = await tryConnect(context())
+  if (!client) throw new Error('tetherd parado: desarquivar só funciona com o tetherd rodando')
+  const { outcomes } = await client.request({ t: 'unarchive', slotIds: ids })
+  client.close()
+  for (const o of outcomes ?? []) out(`${o.slotId}: ${o.outcome === 'done' ? 'desarquivada' : o.message ?? (o.outcome === 'unknown' ? 'desconhecida' : 'recusada')}\n`)
+  return (outcomes ?? []).every((o) => o.outcome === 'done') ? 0 : 1
 }
 
 async function cmdRm(args: string[]): Promise<number> {

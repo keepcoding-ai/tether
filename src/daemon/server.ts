@@ -125,11 +125,19 @@ const ARCHIVE_CHUNK = 25
 const DAY_MS = 86_400_000
 
 /**
- * Auto-archive, as configured: the constructor option wins, else `daemon.autoArchive` (false turns it off) and
- * `daemon.autoArchiveDays` (a number >= 1) in settings.json, else on with AUTO_ARCHIVE_DAYS. Read at every pass.
+ * Auto-archive off unless asked for. The default flips to on once the sessions box can list the archived sessions and
+ * unarchive them: until then an archived session is out of sight in the app (only `tether ls --view archived` and
+ * `tether unarchive` reach it).
+ */
+export const AUTO_ARCHIVE_DEFAULT = false
+
+/**
+ * Auto-archive, as configured: the constructor option wins, else `daemon.autoArchive` (true/false) and
+ * `daemon.autoArchiveDays` (a number >= 1) in settings.json, else AUTO_ARCHIVE_DEFAULT with AUTO_ARCHIVE_DAYS.
  */
 export function autoArchiveConfig(settings: Record<string, unknown>, opt?: { enabled?: boolean; days?: number }): { enabled: boolean; days: number } {
-  const enabled = opt?.enabled ?? treeValueAt(settings, 'daemon.autoArchive') !== false
+  const setting = treeValueAt(settings, 'daemon.autoArchive')
+  const enabled = opt?.enabled ?? (typeof setting === 'boolean' ? setting : AUTO_ARCHIVE_DEFAULT)
   const raw = opt?.days ?? treeValueAt(settings, 'daemon.autoArchiveDays')
   const days = typeof raw === 'number' && Number.isFinite(raw) && raw >= 1 ? raw : AUTO_ARCHIVE_DAYS
   return { enabled, days }
@@ -822,9 +830,10 @@ class DaemonImpl implements Daemon {
     // Slots meant to run that nothing brought back (no adoption, no other tetherd): relaunched through the queue, off the
     // boot's path. `hydrated()` settles once each of them is launched, queued or left alone.
     const relaunch = this.relaunchAtBoot(metas, ownedElsewhere)
-    // Auto-archive: one pass once every slot's end time is known, then the single daily timer.
+    // Auto-archive: one pass once every slot's end time is known, then the single daily timer. Off at boot: no pass and no
+    // timer (turning it on in settings.json takes effect at the next boot; days changed while on apply at the next pass).
     this.booting = Promise.all([hydration, relaunch]).then(() => this.autoArchivePass()).then(() => {
-      if (this.closing) return
+      if (this.closing || !autoArchiveConfig(this.userSettings.get(), this.autoArchiveOpt).enabled) return
       this.autoArchiveTimer = setInterval(perf.wrap('timer:auto-archive', () => void this.autoArchivePass()), AUTO_ARCHIVE_EVERY_MS)
       this.autoArchiveTimer.unref()
     })

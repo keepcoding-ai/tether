@@ -157,9 +157,10 @@ describe('auto-archive', () => {
     seed(home, cwd, 'new013', { want: 'ended', endedAt: new Date(NOW - 13 * DAY).toISOString(), createdAt: new Date(NOW - 14 * DAY).toISOString() })
   }
 
-  test('archives the one ended 15 days ago and leaves the one ended 13 days ago', async () => {
+  test('turned on in settings.json: archives the one ended 15 days ago and leaves the one ended 13 days ago', async () => {
     const { home, cwd } = newHome()
     seedAges(home, cwd)
+    writeFileSync(join(home, 'settings.json'), JSON.stringify({ daemon: { autoArchive: true } }))
     const daemon = await startDaemon({ home, pipe: uniquePipe(home), now: () => NOW, memoryIntervalMs: 0 })
     const c = await Recorder.connect(daemon.pipe)
     try {
@@ -167,6 +168,18 @@ describe('auto-archive', () => {
       assert.deepEqual(all.rows.map((r) => r.slotId), ['new013'])
       const arch = (await c.client.request({ t: 'sessions-query', query: { view: 'archived' } })).sessions!
       assert.deepEqual(arch.rows.map((r) => r.slotId), ['old015'])
+    } finally { c.close(); await daemon.close() }
+  })
+
+  test('default settings: off, nothing is archived at startup', async () => {
+    const { home, cwd } = newHome()
+    seedAges(home, cwd)
+    const daemon = await startDaemon({ home, pipe: uniquePipe(home), now: () => NOW, memoryIntervalMs: 0 })
+    const c = await Recorder.connect(daemon.pipe)
+    try {
+      const all = (await c.client.request({ t: 'sessions-query', query: { view: 'all' } })).sessions!
+      assert.deepEqual(all.rows.map((r) => r.slotId).sort(), ['new013', 'old015'])
+      assert.ok(!existsSync(join(home, 'archive', 'catalog.jsonl')))
     } finally { c.close(); await daemon.close() }
   })
 
