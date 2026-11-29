@@ -382,7 +382,8 @@ describe('relay core: pairing rendezvous', () => {
   })
 
   test('a listen expires with R_PAIR_STATE 0x02; the eleventh listen in an hour gets R_NOTICE 0x02', async () => {
-    const { core } = relay()
+    // Room for eleven meeting points a minute from one IP: this test is about the listens of the hour.
+    const { core } = relay({ pairMissPerIp: 20 })
     const h = await makeHome()
     const H = await house(core, h)
     core.message(H.peer, encodeOuter({ type: 'H_PAIR_LISTEN', ttl: 1, rvs: [randomBytes(16)] }), true)
@@ -454,6 +455,47 @@ describe('relay core: H_PAIR_LISTEN is no oracle of rvs in use (T8-5)', () => {
     core.message(B.peer, listen(rv), true)
     core.message(B.peer, listen(randomBytes(16)), true)
     assert.deepEqual(B.conn.last('house'), { type: 'R_NOTICE', code: 0x02 }, 'two guesses spent the two listens of the hour')
+    core.shutdown()
+  })
+})
+
+describe('relay core: every meeting point tried counts, per key and per /48 (T8R-6)', () => {
+  test('listens that collide with nothing still count: the sixth of a minute from one IP gets R_NOTICE 0x02', async () => {
+    const { core } = relay()
+    const H = await house(core, await makeHome())
+    for (let i = 0; i < 5; i++) {
+      core.message(H.peer, listen(), true)
+      assert.deepEqual(H.conn.last('house'), { type: 'R_PAIR_STATE', code: 0x00 }, `listen ${i + 1}`)
+    }
+    core.message(H.peer, listen(), true)
+    assert.deepEqual(H.conn.last('house'), { type: 'R_NOTICE', code: 0x02 }, 'a fresh account would buy nothing: the IP pays')
+    core.shutdown()
+  })
+
+  test('a D_PAIR on a live rv counts too; a /48 spreads its keys in vain: past pairMissPer48 it is refused, the /48 next to it is not', async () => {
+    const { core } = relay({ pairMissPer48: 8 })
+    const A = await house(core, await makeHome())
+    const rv = randomBytes(16)
+    core.message(A.peer, listen(rv), true)
+    const tryPair = async (ip: string, r: Uint8Array = randomBytes(16)): Promise<string[]> => {
+      const conn = new FakeConn()
+      core.message(core.attach(conn, 'device', ip)!, dPair(r), true)
+      await until(() => conn.sent.length >= 2, 1000)
+      return conn.types('device')
+    }
+    // Eight keys of one /48, one guess each: the /48 spent its eight.
+    for (let i = 0; i < 8; i++) assert.deepEqual(await tryPair(v6(0xc0, i)), ['R_HELLO', 'R_FAIL'])
+    assert.deepEqual(await tryPair(v6(0xc0, 0x99), rv), ['R_HELLO', 'R_FAIL'], 'a fresh /64 of that /48, even on the live rv')
+    assert.deepEqual(await tryPair(v6(0xc1, 1), rv), ['R_HELLO', 'R_OK'], 'the /48 next to it pairs')
+    // One IP, hits only: live rvs entered five times in a minute (two listens, three entries each) spend the five.
+    const ip = nextIp()
+    const [r1, r2] = [randomBytes(16), randomBytes(16)]
+    core.message(A.peer, listen(r1), true)
+    for (let i = 0; i < 3; i++) assert.deepEqual(await tryPair(ip, r1), ['R_HELLO', 'R_OK'], `hit ${i + 1}`)
+    core.message(A.peer, listen(r2), true)
+    for (let i = 3; i < 5; i++) assert.deepEqual(await tryPair(ip, r2), ['R_HELLO', 'R_OK'], `hit ${i + 1}`)
+    assert.deepEqual(await tryPair(ip, r2), ['R_HELLO', 'R_FAIL'], 'the sixth, though it hits')
+    assert.equal(RELAY_LIMITS.pairMissPer48, 50)
     core.shutdown()
   })
 })
@@ -632,7 +674,7 @@ const notices = (conn: FakeConn): number => conn.types('house').filter(t => t ==
 
 describe('relay core: per-house accounts survive reconnecting', () => {
   test('listens of the hour and discards persist after the house goes down and comes back', async () => {
-    const { core } = relay()
+    const { core } = relay({ pairMissPerIp: 20 })
     const h = await makeHome()
     let H = await house(core, h)
     for (let i = 0; i < 10; i++) core.message(H.peer, listen(), true)
@@ -655,7 +697,7 @@ describe('relay core: per-house accounts survive reconnecting', () => {
   })
 
   test('the account table keeps its ceiling, drops the oldest offline account first, and forgets after the TTL', async () => {
-    const t = timed({ maxAccounts: 2, accountTtlMs: 5_000 })
+    const t = timed({ maxAccounts: 2, accountTtlMs: 5_000, pairMissPerIp: 20 })
     const { core } = t
     const [A, B, C] = [await makeHome(), await makeHome(), await makeHome()]
     let a = await house(core, A)
@@ -688,7 +730,8 @@ describe('relay core: pair failures count against the device IP, never the house
 
   test('routes that end before a P4 lock that IP out of D_PAIR for the window; another IP of the same house pairs; a route that saw P4 does not count', async () => {
     assert.deepEqual([RELAY_LIMITS.pairFailPerIp, RELAY_LIMITS.pairFailWindowMs], [10, 3_600_000])
-    const t = timed({ pairFailPerIp: 3, pairFailWindowMs: 60_000, listensPerHour: 1_000 })
+    // The house listens on a fresh rv for every pairing: room for that many meeting points from its IP.
+    const t = timed({ pairFailPerIp: 3, pairFailWindowMs: 60_000, listensPerHour: 1_000, pairMissPerIp: 1_000 })
     const { core, time } = t
     const h = await makeHome()
     const H = await house(core, h)
@@ -755,7 +798,7 @@ describe('relay core: pair failures count against the device IP, never the house
   })
 
   test('a house that goes away mid-pairing does not charge the device IP; the table keeps its ceiling', async () => {
-    const t = timed({ pairFailPerIp: 1, maxPairFailIps: 2, listensPerHour: 1_000 })
+    const t = timed({ pairFailPerIp: 1, maxPairFailIps: 2, listensPerHour: 1_000, pairMissPerIp: 1_000 })
     const { core, time } = t
     const h = await makeHome()
     let H = await house(core, h)
@@ -1130,8 +1173,9 @@ const v6 = (a: number, b: number): string => `2001:db8:${a.toString(16)}:${b.toS
 
 describe('relay core: the entrance under a stranger with many addresses (T8-1)', () => {
   test('20 001 /64 keys, each with one D_PAIR on no listen: a new IP is still accepted and pairs; the rate table keeps its ceiling', async () => {
-    // A short refusal delay: the whole sweep of keys fits in a second of the fake clock, inside every window.
-    const t = timed({ failDelayMs: 1 })
+    // A short refusal delay: the whole sweep of keys fits in a second of the fake clock, inside every window. The /48s
+    // get room for every guess, so that each /64 leaves its counter in the table: this test is about the table.
+    const t = timed({ failDelayMs: 1, pairMissPer48: 1_000_000 })
     const { core, logs } = t
     for (let i = 0; i <= 20_000; i++) {
       const peer = core.attach(new FakeConn(), 'device', v6(i >> 8, i & 255))
@@ -1168,7 +1212,7 @@ describe('relay core: the entrance under a stranger with many addresses (T8-1)',
     pend.core.shutdown()
 
     // Admitted sockets: pairing routes on a live rv settle at once, with no signature to check.
-    const conns = relay({ connsPer48: 6 })
+    const conns = relay({ connsPer48: 6, pairMissPerIp: 20, pairMissPer48: 200 })
     const H = await house(conns.core, await makeHome())
     for (let i = 0; i < 6; i++) {
       // A fresh rv each time: one rv takes three entries (spec 3.3).

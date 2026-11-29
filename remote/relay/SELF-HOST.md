@@ -160,7 +160,8 @@ Os limites ajustáveis:
 | `pendingPer48` | 50 | Conexões ainda não autenticadas por bloco IPv6 `/48`. | `RELAY_LIMIT_PENDING_PER48` |
 | `housesPer48` | 60 | Conexões de casa por bloco IPv6 `/48`. | `RELAY_LIMIT_HOUSES_PER48` |
 | `verifiesPer48PerMinute` | 600 | Verificações de assinatura por bloco IPv6 `/48` por minuto. Acima disso, a recusa uniforme sai sem verificar. | `RELAY_LIMIT_VERIFIES_PER48_PER_MINUTE` |
-| `pairMissPerIp` | 5 | Tentativas de pareamento sem ninguém escutando, por IP, na janela abaixo; uma casa que pede para escutar um código já em uso por outra conta aqui também, e gasta uma das escutas da hora. Acima disso, todo pareamento desse IP é recusado, dos dois lados. | `RELAY_LIMIT_PAIR_MISS_PER_IP` |
+| `pairMissPerIp` | 5 | Pontos de encontro (pareamento) tentados por IP na janela abaixo: cada pedido de escuta da casa e cada tentativa do aparelho, ache alguém ou não. Perguntar se um código está em uso custa o mesmo que adivinhar um. Uma escuta de código já em uso por outra casa gasta também uma das escutas da hora. Acima disso, todo pareamento desse IP é recusado, dos dois lados. | `RELAY_LIMIT_PAIR_MISS_PER_IP` |
+| `pairMissPer48` | 50 | O mesmo, por bloco IPv6 `/48`. | `RELAY_LIMIT_PAIR_MISS_PER48` |
 | `pairMissWindowMs` | 60 000 | Janela do limite anterior. | `RELAY_LIMIT_PAIR_MISS_WINDOW_MS` |
 | `pairFailPerIp` | 10 | Pareamentos de um IP que acabaram antes de a máquina se provar ao aparelho, na janela abaixo. Acima disso, todo pareamento desse IP é recusado até a janela acabar. A casa não é afetada, e um pareamento que a própria casa encerra não conta para o IP (um vizinho de NAT com uma casa falsa não trava o IP de todos). Cada código de pareamento aceita no máximo 3 entradas; na quarta, o relay descarta a escuta. | `RELAY_LIMIT_PAIR_FAIL_PER_IP` |
 | `pairFailWindowMs` | 3 600 000 | Janela do limite anterior. | `RELAY_LIMIT_PAIR_FAIL_WINDOW_MS` |

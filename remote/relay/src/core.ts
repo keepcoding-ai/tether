@@ -665,14 +665,14 @@ export class RelayCore {
 
   #devicePair(peer: Peer, f: Frame<'D_PAIR'>, arrival: number): void {
     const now = this.#clock.mono()
-    const missBlocked = this.#missBlocked(peer.ip, now)
+    const missBlocked = this.#missBlocked(peer, now)
     const failBlocked = this.#pairFailed(peer.ip, now)
     const blocked = missBlocked || failBlocked
     const rv = toHex(f.rv)
     const entry = this.#listens.get(rv)
     const live = entry !== undefined && entry.listen !== undefined && entry.listen.exp > now && entry.peer.state === 'open' &&
       !this.isBanned(entry.id)
-    if (!live) this.#chargeMiss(peer.ip, now)
+    if (!missBlocked) this.#chargeMiss(peer, now)
     if (missBlocked) this.#log('limit.pair-miss', {})
     if (failBlocked) this.#log('limit.pair-fail', {})
     this.#refuseLater(peer, arrival)
@@ -735,19 +735,26 @@ export class RelayCore {
   }
 
   /**
-   * Whether `ip` used up its misses in the current window (pairMissPerIp): a D_PAIR on an rv nobody listens on, or an
-   * H_PAIR_LISTEN on an rv another house holds. Both are one guess at a meeting point; they share the count.
+   * Whether `peer`'s IP key used up its meeting points in the current window (pairMissPerIp), or its /48 did
+   * (pairMissPer48). Every D_PAIR and every H_PAIR_LISTEN is one meeting point tried, hit or not: asking whether an rv
+   * is in use costs what guessing one does, so the search for someone's code goes at one pace on both legs (T8R-6).
    */
-  #missBlocked(ip: string, now: number): boolean {
-    const r = this.#rates.get(ip)
-    if (r && now - r.missStart >= this.limits.pairMissWindowMs) { r.missCount = 0; r.missStart = now }
-    return r !== undefined && r.missCount >= this.limits.pairMissPerIp
+  #missBlocked(peer: Peer, now: number): boolean {
+    const l = this.limits
+    const blocked = (key: string | undefined, cap: number): boolean => {
+      const r = key === undefined ? undefined : this.#rates.get(key)
+      if (r && now - r.missStart >= l.pairMissWindowMs) { r.missCount = 0; r.missStart = now }
+      return r !== undefined && r.missCount >= cap
+    }
+    return blocked(peer.ip, l.pairMissPerIp) || blocked(peer.wide, l.pairMissPer48)
   }
 
-  #chargeMiss(ip: string, now: number): void {
-    const r = this.#rate(ip, now)
-    if (r.missCount === 0) r.missStart = now
-    r.missCount++
+  #chargeMiss(peer: Peer, now: number): void {
+    for (const key of peer.wide === undefined ? [peer.ip] : [peer.ip, peer.wide]) {
+      const r = this.#rate(key, now)
+      if (r.missCount === 0) r.missStart = now
+      r.missCount++
+    }
   }
 
   /** Whether `ip` used up its pair failures in the current window (pairFailPerIp, E-16). */
@@ -1030,9 +1037,8 @@ export class RelayCore {
   #listen(house: HouseEntry, f: Frame<'H_PAIR_LISTEN'>): void {
     const now = this.#clock.mono()
     const account = house.account
-    const ip = house.peer.ip
     // An IP out of guesses gets the notice of a spent budget, whatever the rvs: the refusal says nothing of them.
-    if (this.#missBlocked(ip, now)) {
+    if (this.#missBlocked(house.peer, now)) {
       this.#log('limit.pair-miss', { leg: 'house' })
       return this.#send(house.peer, encodeOuter({ type: 'R_NOTICE', code: NOTICE.limit }))
     }
@@ -1041,15 +1047,16 @@ export class RelayCore {
       this.#log('limit.listen', {})
       return this.#send(house.peer, encodeOuter({ type: 'R_NOTICE', code: NOTICE.limit }))
     }
+    // Every listen is a meeting point tried, whether its rvs are in use or not (T8R-6): the question "is this rv in
+    // use?" costs the same whatever the answer, and a fresh account buys no fresh budget, the IP and its /48 pay.
+    this.#chargeMiss(house.peer, now)
     const rvs = f.rvs.map(toHex)
     for (const rv of rvs) {
       const holder = this.#listens.get(rv)
       if (holder && holder !== house) {
-        // "This rv is in use" answers a guess at someone's meeting point (T8-5): it spends a listen of the account and
-        // a miss of the IP, the count a D_PAIR on no listen spends. An honest house collides with N live listens in
-        // 10^9 codes: almost never.
+        // "This rv is in use" also spends a listen of the account (T8-5). An honest house collides with N live
+        // listens in 10^9 codes: almost never.
         account.listenTimes.push(now)
-        this.#chargeMiss(ip, now)
         this.#log('pair.rv-in-use', {})
         return this.#send(house.peer, encodeOuter({ type: 'R_PAIR_STATE', code: PAIR_STATE.rvInUse }))
       }

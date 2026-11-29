@@ -34,6 +34,11 @@ export const RELAY_LIMITS = {
   routesPerHouse: ROUTES_PER_HOUSE,
   /** D_PAIR with no listen, per IP, in `pairMissWindowMs`; beyond it every D_PAIR of that IP is refused (5.7). */
   pairMissPerIp: 5,
+  /**
+   * The same count for an IPv6 /48, ten times the key's. Every D_PAIR and every H_PAIR_LISTEN counts, hit or not: the
+   * search for a code goes at one pace however it is asked (T8R-6).
+   */
+  pairMissPer48: 50,
   pairMissWindowMs: 60_000,
   /**
    * Pair routes of one device IP that ended before the house sent P4, in `pairFailWindowMs`; beyond it every D_PAIR of
@@ -243,6 +248,7 @@ export const LIMIT_RANGES: Readonly<Record<TunableLimit, readonly [number, numbe
   connsPerIp4: [1, 10_000],
   housesPerIp4: [1, 10_000],
   pairMissPerIp: [1, 1_000],
+  pairMissPer48: [1, 10_000],
   pairMissWindowMs: [1_000, HOUR],
   pairFailPerIp: [1, 1_000],
   pairFailWindowMs: [MINUTE, DAY],
