@@ -82,6 +82,13 @@ export class TerminalAddons {
     this.term.element?.classList.toggle('ligatures', want)
   }
 
+  /** The xterm is about to be disposed: WebGL first (its loss listener goes before the context), then the ligatures. */
+  dispose(): void {
+    this.webgl.drop()
+    this.ligatures?.dispose()
+    this.ligatures = undefined
+    this.ligatureFont = undefined
+  }
 }
 
 /**
