@@ -28,19 +28,36 @@ node remote/relay/bench/run.ts --houses 500 --devices 20 --minutes 30 --rss-max-
 | `--heap-diff` | desligado | dois retratos do heap do relay (depois do aquecimento e no fim da carga), ao lado do relatório |
 | `--out` | `RELAY_BENCH_OUT_DIR`, senão `tether-relay-bench/` no diretório temporário do sistema | relatório JSON (nunca dentro do repositório) |
 
-Os limites do relay ficam no padrão. A única exceção é `maxConns`, que sobe para 1,25 × os sockets quando a carga
-passa de 10 000, porque um processo só segura todos. Cada socket leva um `X-Forwarded-For` sintético (casa
-`10.x.y.z`, aparelho `11.x.y.z`) e o relay confia no loopback como proxy, o caminho real atrás do proxy. Assim
-`connsPerIp` continua em 20.
+Os limites do relay ficam no padrão, salvo o que o formato da carga exige, e só no relay da bancada: o filho sobe
+com variáveis `RELAY_LIMIT_*` no ambiente dele, lidas pelas mesmas faixas que as do operador, e a bancada escreve
+quais na partida e no relatório (`limitesDoRelayDaBancada`). Nenhum padrão do código muda. Cada socket leva um
+`X-Forwarded-For` sintético (cada casa num `10.x.y.z` próprio, os aparelhos em `11.x.y.z`, um endereço para cada
+`--nat` deles) e o relay confia no loopback como proxy, o caminho real atrás do proxy. Por isso os limites por IP
+quase nunca entram na conta. Sobem só quando:
+
+| limite | sobe para | quando |
+|---|---|---|
+| `maxConns` | 1,25 × os sockets | a carga passa de 8 000 sockets (um processo segura todos) |
+| `connsPerIp`, `pendingPerIp` | `--nat` | mais aparelhos atrás de um endereço do que o padrão (20 e 5) |
+| `verifiesPerIpPerMinute` | 3 × `--nat` | idem (padrão 60) |
+| `verifiesPerSecond` | 2 × `--ramp` | `--ramp` acima de 500 (padrão 1 000) |
+| `maxPending` | 2 × os apertos de mão simultâneos (512) | nunca, com o padrão de 2 000 |
+
+Os demais limites novos (`housesPerIp`, os do `/48`, `floodsPerIp`, as escutas) não barram a carga: uma casa por
+endereço, tudo em IPv4, e a bancada não pareia nem estoura balde.
 
 ## O que cada número quer dizer
 
-- **heap pós-GC**: `heapUsed` do relay depois de dois GC completos, a cada amostra. O veredito faz a regressão linear
-  das amostras depois do aquecimento (25% da carga, até 5 min). "Plano" quer dizer crescer menos que 5% do heap médio
-  por hora (piso de 256 KiB/h). Um vazamento que pesa em escala, de algumas centenas de bytes por rota que entra e
-  sai, fica muito acima disso. "Inconclusivo" aparece com menos de 4 amostras, com menos de 5 min de janela (numa
-  janela curta o que se mede é o JIT aquecendo) ou com inclinação dentro de dois erros-padrão. Inconclusivo não
-  reprova. O relatório traz também a inclinação sem o espaço de código do V8 e os bytes por entrada de aparelho.
+- **heap pós-GC**: `heapUsed` do relay depois de dois GC completos, a cada amostra, menos o espaço de código do V8
+  (o JIT compila por minutos, e isso não é estado do relay). O veredito faz a regressão linear das amostras depois do
+  aquecimento (25% da carga, até 5 min). "Plano" quer dizer crescer menos que 5% do heap médio por hora (piso de
+  256 KiB/h). Um vazamento que pesa em escala, de algumas centenas de bytes por rota que entra e sai, fica muito acima
+  disso. "Cresce" pede as duas metades da janela inclinadas acima do limiar, cada uma na sua reta: um degrau (um
+  `Map` que dobra, uma promoção para a geração velha) inclina uma metade só, um vazamento inclina as duas. Abaixo de
+  15 min de janela a bancada só diz "plano" ou "inconclusivo", salvo se o heap crescer mais de 10% do médio, o que
+  reprova em qualquer janela. "Inconclusivo" aparece também com menos de 4 amostras, com inclinação dentro de dois
+  erros-padrão ou com uma metade só inclinada. Inconclusivo não reprova. O relatório traz a inclinação com o código do
+  JIT, a de cada metade e os bytes por entrada de aparelho contra um teto de referência de 64 B.
 - **RSS**: o máximo do processo do relay em todas as amostras, contra `--rss-max-mb`.
 - **repasse**: tempo de quem envia até quem recebe, nos dois sentidos, num histograma de baldes de 2%. A medida
   "sem GC forçado" deixa de fora os quadros que cruzaram um GC pedido pela bancada, e é ela que vai ao veredito. Os

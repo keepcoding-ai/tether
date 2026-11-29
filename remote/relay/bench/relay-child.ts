@@ -1,12 +1,13 @@
 // The relay under load, in a process of its own so that the memory the bench measures is the relay's alone. Started
-// by `run.ts` with `--expose-gc` and an IPC channel; argv[2] is a JSON with the limits to override and the proxies to
-// trust. Over IPC it answers `sample` (two full GCs, then `process.memoryUsage()`, `stats()` and the count of each
+// by `run.ts` with `--expose-gc` and an IPC channel; argv[2] is a JSON with the proxies to trust, and the limits come
+// from `RELAY_LIMIT_*` in its environment, read as `main.ts` reads them (ranges, no constant of the wire). Over IPC it answers `sample` (two full GCs, then `process.memoryUsage()`, `stats()` and the count of each
 // log event), `snapshot` (a V8 heap snapshot to the path given) and `stop` (closes the relay and exits). It exits too when the channel goes, so it never outlives the bench.
 import { getHeapSpaceStatistics, writeHeapSnapshot } from 'node:v8'
 import { startRelay } from '../src/shell.ts'
-import type { RelayLimits } from '../src/limits.ts'
+import { LIMIT_RANGES, WIRE_LIMITS } from '../src/limits.ts'
+import { parseLimitEnv } from '../src/net.ts'
 
-interface ChildConfig { limits?: Partial<RelayLimits>; trustProxy?: string[] }
+interface ChildConfig { trustProxy?: string[] }
 
 type Request = { id: number; type: 'sample' } | { id: number; type: 'stop' } | { id: number; type: 'snapshot'; path: string }
 
@@ -22,7 +23,7 @@ const counts: Record<string, number> = {}
 const relay = await startRelay({
   port: 0,
   host: 'localhost',
-  limits: config.limits,
+  limits: parseLimitEnv(process.env, LIMIT_RANGES, WIRE_LIMITS),
   trustProxy: config.trustProxy,
   log: event => { counts[event] = (counts[event] ?? 0) + 1 },
 })

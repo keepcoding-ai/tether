@@ -19,6 +19,7 @@ import WebSocket from 'ws'
 import { decodeOuter, encodeOuter, randomBytes, toHex, WS_SUBPROTOCOL, MAX_INNER, type OuterFrame } from '../../../src/remote/index.ts'
 import type { RelayStats } from '../src/core.ts'
 import { RELAY_LIMITS, type RelayLimits } from '../src/limits.ts'
+import { limitEnvName } from '../src/net.ts'
 import { deviceAdmit, houseAuth, makeDevice, makeHome, type Device, type Home } from '../test/fixtures.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -158,9 +159,10 @@ class RelayProcess {
   #next = 1
   readonly #waiting = new Map<number, (m: unknown) => void>()
 
-  constructor(config: { limits: Partial<RelayLimits>; trustProxy: string[] }) {
-    this.child = fork(join(here, 'relay-child.ts'), [JSON.stringify(config)], {
+  constructor(config: { env: Record<string, string>; trustProxy: string[] }) {
+    this.child = fork(join(here, 'relay-child.ts'), [JSON.stringify({ trustProxy: config.trustProxy })], {
       execArgv: ['--expose-gc'],
+      env: { ...process.env, ...config.env },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     })
     this.exited = new Promise(r => this.child.once('exit', code => r(code)))
@@ -281,6 +283,30 @@ const bump = (m: Record<string, number>, k: string | number, by = 1): void => { 
 // Main
 // ---------------------------------------------------------------------------------------------------------------
 
+/**
+ * The limits the relay of the bench starts with, beyond the defaults: only what the shape of the load needs, so that
+ * every other limit judges an honest load as it would in production. Each house comes from an address of its own and
+ * the devices from one address per `--nat` of them (`X-Forwarded-For` from a trusted loopback), so the per-IP limits
+ * only bite when `--nat` puts more devices behind one address than they allow, and the process-wide budgets only when
+ * the bench holds more sockets, or opens them faster, than they allow. Passed to the child as `RELAY_LIMIT_*` in its
+ * environment, through the same ranges the operator's variables go through; the report says which.
+ */
+function benchLimits(o: Options, totalSockets: number): Partial<RelayLimits> {
+  const l: Partial<RelayLimits> = {}
+  const raise = (k: keyof RelayLimits, need: number): void => { if (need > RELAY_LIMITS[k]) l[k] = need }
+  raise('maxConns', Math.ceil(totalSockets * 1.25))
+  // Behind one NAT every device of it may be connected, and all of them may be handshaking at once.
+  raise('connsPerIp', o.nat)
+  raise('pendingPerIp', o.nat)
+  // Three verifications per socket an address may hold per minute, as the default is sized.
+  raise('verifiesPerIpPerMinute', 3 * o.nat)
+  // The ramp and every reconnection go through `--ramp` new sockets a second, each one verification, at most
+  // MAX_HANDSHAKES of them pending at once.
+  raise('verifiesPerSecond', 2 * o.ramp)
+  raise('maxPending', 2 * MAX_HANDSHAKES)
+  return l
+}
+
 /** The relay trusts the loopback as its proxy, and the bench sets `X-Forwarded-For` to a synthetic client per socket. */
 const TRUST_PROXY = ['::1', '127.0.0.0/8']
 const AUTH_TIMEOUT_MS = 15_000
@@ -291,8 +317,15 @@ const HOUSE_PING_MS = 20_000
 /** Above this many bytes waiting in a client socket the bench skips a frame: it is the bench that cannot keep up. */
 const CLIENT_BACKLOG = 1024 * 1024
 const MAX_HANDSHAKES = 256
-/** Least span of post-warmup samples for the heap line to fail a run: shorter runs come out `inconclusivo`. */
-const MIN_SPAN_MIN = 5
+/**
+ * Least span of post-warmup samples for a slope to fail a run: shorter runs come out `plano` or `inconclusivo`, unless
+ * the heap grew past HEAP_GROWTH_MAX.
+ */
+const MIN_SPAN_MIN = 15
+/** Growth over the window, as a fraction of the mean heap, that fails a run in any window. */
+const HEAP_GROWTH_MAX = 0.1
+/** Bytes of heap a device coming and going may leave behind before it weighs at scale. Shown, not judged. */
+const BYTES_PER_ENTRY_MAX = 64
 
 const rand = (a: number, b: number): number => a + Math.random() * (b - a)
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
@@ -301,20 +334,20 @@ const mb = (b: number): number => Math.round(b / 1024 / 1024 * 10) / 10
 async function main(): Promise<number> {
   const o = parseArgs(process.argv.slice(2))
   const totalSockets = o.houses * (1 + o.devices)
-  // Only what the size of the bench needs: one process holding every socket. The per-IP and rate limits stay at
-  // their defaults, so what they do to an honest load is what gets measured.
-  const limits: Partial<RelayLimits> = {}
-  if (Math.ceil(totalSockets * 1.25) > RELAY_LIMITS.maxConns) limits.maxConns = Math.ceil(totalSockets * 1.25)
+  const limits = benchLimits(o, totalSockets)
+  const env = Object.fromEntries(Object.entries(limits).map(([k, v]) => [limitEnvName(k), String(v)]))
 
   process.stdout.write(`bancada do relay: ${o.houses} casas × ${o.devices} aparelhos (${totalSockets} sockets), ${o.minutes} min, ` +
     `entra e sai ${o.churn}/min (casas ${o.houseChurn}/min), ${o.rate} quadros/s por rota e sentido de ${o.bytes} bytes\n`)
-  if (Object.keys(limits).length > 0) process.stdout.write(`limites sobrescritos: ${JSON.stringify(limits)}\n`)
+  if (Object.keys(env).length > 0) {
+    process.stdout.write(`limites do relay da bancada (só no filho, pelo ambiente): ${Object.entries(env).map(([k, v]) => `${k}=${v}`).join(' ')}\n`)
+  }
 
-  const relay = new RelayProcess({ limits, trustProxy: TRUST_PROXY })
+  const relay = new RelayProcess({ env, trustProxy: TRUST_PROXY })
   await relay.ready()
   const sim: Sim = { houses: [], devices: [], stopping: false, ticker: undefined, loop: monitorEventLoopDelay({ resolution: 10 }) }
   try {
-    return await load(o, relay, sim, limits, totalSockets)
+    return await load(o, relay, sim, env, totalSockets)
   } finally {
     // Clients first, then the relay, so that nothing the bench started is left running.
     sim.stopping = true
@@ -339,7 +372,7 @@ interface Sim {
   readonly loop: ReturnType<typeof monitorEventLoopDelay>
 }
 
-async function load(o: Options, relay: RelayProcess, sim: Sim, limits: Partial<RelayLimits>, totalSockets: number): Promise<number> {
+async function load(o: Options, relay: RelayProcess, sim: Sim, limitEnv: Record<string, string>, totalSockets: number): Promise<number> {
   const aud = relay.aud
   const url = (leg: string): string => `ws://localhost:${relay.port}/v1/${leg}`
   const { houses, devices, loop } = sim
@@ -798,22 +831,36 @@ async function load(o: Options, relay: RelayProcess, sim: Sim, limits: Partial<R
 
   // ---- Verdict ----------------------------------------------------------------------------------------------------
   const points = heapPoints.filter(p => p.tMin >= warmupMin)
-  const reg = regression(points.map(p => p.tMin), points.map(p => p.heap))
-  const meanHeap = points.length > 0 ? points.reduce((a, p) => a + p.heap, 0) / points.length : 0
+  const xs = points.map(p => p.tMin)
+  // Judged without V8's code space: the JIT keeps compiling for minutes, and that growth is not the relay's state.
+  const ys = points.map(p => p.heap - p.code)
+  const reg = regression(xs, ys)
+  // Kept for the report: the line with the code space, what the verdict used to judge.
+  const regWithCode = regression(xs, points.map(p => p.heap))
+  const meanHeap = ys.length > 0 ? ys.reduce((a, y) => a + y, 0) / ys.length : 0
   // "Flat": growing less than 5% of the mean heap per hour, with a floor of 256 KiB/h for small heaps. A leak that
   // matters at scale (a few hundred bytes per route that comes and goes, at thousands of comings a minute) is far
   // above it; the GC noise of a heap that legitimately breathes with the come-and-go stays below.
   const slopeMax = Math.max(0.05 * meanHeap, 256 * 1024) / 60
-  // The same line without V8's code space: the JIT keeps compiling for minutes, and that growth is not the relay's state.
-  const regNoCode = regression(points.map(p => p.tMin), points.map(p => p.heap - p.code))
+  // A step (a Map that doubles its capacity, a promotion to the old generation) tilts one half of the window; a leak
+  // tilts both. Each half gets its own line, and only both above the threshold say `cresce`.
+  const half = Math.floor(points.length / 2)
+  const firstHalf = regression(xs.slice(0, half), ys.slice(0, half))
+  const secondHalf = regression(xs.slice(half), ys.slice(half))
   const spanMin = points.length > 0 ? points.at(-1)!.tMin - points[0]!.tMin : 0
+  // Growth over the whole window, by the line: past HEAP_GROWTH_MAX of the mean heap it fails in any window.
+  const growth = reg.slope * spanMin
   let heapVerdict: 'plano' | 'cresce' | 'inconclusivo'
-  if (reg.slope <= slopeMax) heapVerdict = points.length < 4 ? 'inconclusivo' : 'plano'
-  // Too few points, or under MIN_SPAN_MIN of them: what a short run measures is the JIT and the first GCs warming up.
-  else if (points.length < 4 || spanMin < MIN_SPAN_MIN) heapVerdict = 'inconclusivo'
+  if (points.length < 4) heapVerdict = 'inconclusivo'
+  else if (growth > HEAP_GROWTH_MAX * meanHeap) heapVerdict = 'cresce'
+  else if (reg.slope <= slopeMax) heapVerdict = 'plano'
+  // Under MIN_SPAN_MIN of window, a slope is the JIT and the first GCs warming up as much as anything else.
+  else if (spanMin < MIN_SPAN_MIN) heapVerdict = 'inconclusivo'
   // Above the line but within two standard errors of zero: noise, not a trend.
   else if (reg.slope <= 2 * reg.se) heapVerdict = 'inconclusivo'
-  else heapVerdict = 'cresce'
+  else if (firstHalf.slope > slopeMax && secondHalf.slope > slopeMax) heapVerdict = 'cresce'
+  // One half tilted, the other flat: a step, not a leak.
+  else heapVerdict = 'inconclusivo'
   const comings = c.deviceLeaves + c.houseLeaves * o.devices
   const comingsPerMin = comings / o.minutes
 
@@ -837,7 +884,8 @@ async function load(o: Options, relay: RelayProcess, sim: Sim, limits: Partial<R
   const report = {
     quando: new Date().toISOString(),
     parametros: { ...o, totalSockets },
-    limitesSobrescritos: limits,
+    // Only in the child of the bench, through its environment: the defaults of the relay are untouched.
+    limitesDoRelayDaBancada: limitEnv,
     proxyConfiavel: TRUST_PROXY,
     veredito: {
       aprovado: ok,
@@ -845,12 +893,18 @@ async function load(o: Options, relay: RelayProcess, sim: Sim, limits: Partial<R
       heap: {
         veredito: heapVerdict, amostras: points.length, aquecimentoMin: warmupMin,
         janelaMin: Math.round(spanMin * 100) / 100,
+        // Every number below is of the heap without V8's code space, the one the verdict judges.
+        semCodigoDoJit: true,
         inclinacaoBytesPorMin: Math.round(reg.slope), erroPadraoBytesPorMin: Number.isFinite(reg.se) ? Math.round(reg.se) : null,
+        inclinacaoPrimeiraMetade: Math.round(firstHalf.slope), inclinacaoSegundaMetade: Math.round(secondHalf.slope),
         limiarBytesPorMin: Math.round(slopeMax),
-        inclinacaoSemCodigoBytesPorMin: Math.round(regNoCode.slope),
-        mediaBytes: Math.round(meanHeap), inicioBytes: points[0]?.heap ?? 0, fimBytes: points.at(-1)?.heap ?? 0,
+        janelaMinimaMin: MIN_SPAN_MIN,
+        crescimentoBytes: Math.round(growth), crescimentoMaxBytes: Math.round(HEAP_GROWTH_MAX * meanHeap),
+        inclinacaoComCodigoBytesPorMin: Math.round(regWithCode.slope),
+        mediaBytes: Math.round(meanHeap), inicioBytes: ys[0] ?? 0, fimBytes: ys.at(-1) ?? 0,
         entradasPorMin: Math.round(comingsPerMin),
         bytesPorEntrada: comingsPerMin > 0 ? Math.round(reg.slope / comingsPerMin * 10) / 10 : null,
+        bytesPorEntradaTeto: BYTES_PER_ENTRY_MAX,
       },
       rss: { maxBytes: rssMax, maxMB: mb(rssMax), tetoMB: o.rssMaxMb },
       repasse: { semGcForcado: clean, todos: all, limiteP99Ms: o.p99MaxMs },
@@ -876,10 +930,15 @@ async function load(o: Options, relay: RelayProcess, sim: Sim, limits: Partial<R
     '',
     `veredito: ${ok ? 'APROVADO' : 'REPROVADO'}`,
     `  rampa: ${yes(checks.rampa)} (${rampS} s)`,
-    `  heap pós-GC: ${heapVerdict} (${yes(checks.heap)}): ${mb(points[0]?.heap ?? 0)} → ${mb(points.at(-1)?.heap ?? 0)} MB em ${points.length} amostras ` +
-      `depois de ${warmupMin} min de aquecimento; inclinação ${Math.round(reg.slope / 1024)} KiB/min ± ${Math.round(reg.se / 1024)} ` +
-      `(limiar ${Math.round(slopeMax / 1024)} KiB/min; sem o código do JIT ${Math.round(regNoCode.slope / 1024)} KiB/min)` +
-      (comingsPerMin > 0 ? `, ${report.veredito.heap.bytesPorEntrada} bytes por entrada de aparelho (${Math.round(comingsPerMin)}/min)` : ''),
+    `  heap pós-GC sem o código do JIT: ${heapVerdict} (${yes(checks.heap)}): ${mb(ys[0] ?? 0)} → ${mb(ys.at(-1) ?? 0)} MB em ${points.length} amostras ` +
+      `em ${Math.round(spanMin * 10) / 10} min, depois de ${warmupMin} min de aquecimento; inclinação ${Math.round(reg.slope / 1024)} KiB/min ± ${Math.round(reg.se / 1024)} ` +
+      `(metades ${Math.round(firstHalf.slope / 1024)} e ${Math.round(secondHalf.slope / 1024)} KiB/min; limiar ${Math.round(slopeMax / 1024)} KiB/min, ` +
+      `e só diz cresce com as duas metades acima dele e ${MIN_SPAN_MIN} min de janela, ou com crescimento acima de ${HEAP_GROWTH_MAX * 100} % do heap; ` +
+      `com o código do JIT ${Math.round(regWithCode.slope / 1024)} KiB/min)` +
+      (comingsPerMin > 0
+        ? `, ${report.veredito.heap.bytesPorEntrada} bytes por entrada de aparelho (${Math.round(comingsPerMin)}/min; teto de referência ${BYTES_PER_ENTRY_MAX} B` +
+          `${(report.veredito.heap.bytesPorEntrada ?? 0) > BYTES_PER_ENTRY_MAX ? ', ACIMA' : ''})`
+        : ''),
     `  RSS máximo do relay: ${mb(rssMax)} MB, teto ${o.rssMaxMb} MB (${yes(checks.rss)})`,
     `  repasse sem GC forçado: p50 ${clean.p50} · p95 ${clean.p95} · p99 ${clean.p99} · máx ${clean.max} ms, limite p99 ${o.p99MaxMs} ms ` +
       `(${yes(checks.p99)}); com os GC forçados: p99 ${all.p99} · máx ${all.max} ms`,
