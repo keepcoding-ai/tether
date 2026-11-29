@@ -412,7 +412,26 @@ Se o build já entrega uma `Content-Security-Policy` por cabeçalho, junte `fram
 
 ## 9. Docker
 
-A imagem oficial do relay ainda não foi publicada, e não há `Dockerfile` neste pacote. Rode com Node direto, como na seção 2.
+O pacote traz `remote/relay/Dockerfile` (`node:24-alpine`, usuário `node`, só o `ws` como dependência). A imagem oficial ainda não foi publicada: construa a sua. O contexto de build é a **raiz do repositório**, porque o relay importa `src/remote/`; o que entra na imagem é só `src/remote/` e `remote/relay/src/` (a lista está em `remote/relay/Dockerfile.dockerignore`).
+
+```sh
+docker build -f remote/relay/Dockerfile -t tether-relay:$(git rev-parse --short HEAD) .
+
+docker run -d --name relay --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -p 8787:8787 \
+  -e RELAY_AUD=relay.exemplo.com \
+  -e RELAY_ORIGINS=https://app.exemplo.com \
+  -e RELAY_TRUST_PROXY=<endereço-do-proxy> \
+  tether-relay:<sha>
+```
+
+- **Sistema de arquivos só leitura:** o relay não grava nada em disco, então `--read-only` funciona sem `--tmpfs`. Arquivos de `RELAY_BANS` e `RELAY_DENY_PREFIXES` entram por volume montado `:ro` (`-v /etc/relay/bans.txt:/etc/relay/bans.txt:ro -e RELAY_BANS=/etc/relay/bans.txt`); recarregue com `docker kill -s HUP relay`.
+- **Variáveis que importam:** `RELAY_AUD` (obrigatória na prática, seção 3), `RELAY_ORIGINS` (seção 2), `RELAY_TRUST_PROXY` (só o endereço do proxy; na rede do Docker, o endereço do contêiner dele, nunca a faixa da ponte, seção 2), `RELAY_BANS`, `RELAY_DENY_PREFIXES`, `RELAY_LIMIT_*` (seção 4) e `RELAY_STATS_MS`. A imagem já define `RELAY_HOST=0.0.0.0` (dentro do contêiner o relay precisa escutar em todas as interfaces) e `RELAY_PORT=8787`.
+- **Porta:** publique só para o proxy. Com o proxy na mesma máquina, `-p 127.0.0.1:8787:8787` mantém o relay fora da internet; o TLS termina no proxy (seção 2).
+- **Saúde:** a imagem tem `HEALTHCHECK` contra `/healthz`; `docker ps` mostra `healthy`. Use o mesmo endereço no seu orquestrador.
+- **Logs:** saem no stdout, uma linha JSON por evento (seção 6). Configure a rotação do driver: `--log-opt max-size=10m --log-opt max-file=5`.
+- **Parada:** `docker stop` manda `SIGTERM`; o relay fecha os sockets e sai com 0.
+- **Teste de fumaça:** `node --test remote/relay/test/docker.smoke.ts`, na raiz do repositório, constrói a imagem, sobe, espera ficar saudável, confere a recusa de um quadro inválido e derruba. Sem o comando `docker`, ele pula.
 
 ## 10. Resíduos conhecidos
 
