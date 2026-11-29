@@ -1,5 +1,6 @@
 // The remote extension's pure rules: who may ask what (E-7, A-2), the registry of devices (<home>/remote/devices.json) and
 // its transitions, the deny list it implies, and the projections that leave the extension. No I/O.
+import { relayUrlAllowed } from '../../src/remote/aud.ts'
 import { PERSON_TAB_SCOPE, SCOPE_FAMILIES, type ScopeFamily } from '../../src/remote/scopes.ts'
 import { LIVE_DOING, usableCredential, type CredentialRow, type DenyRow, type LiveDevice, type PortalDevice, type PushSubRow, type TicketRow } from '../../src/remoted/ipc.ts'
 
@@ -295,6 +296,15 @@ export interface RemoteStatusInput {
   live?: readonly { deviceId: string; since: string; doing?: string }[]
   /** The address of the phone's app, when configured: the QR carries it. */
   webUrl?: string
+  /** The relay chosen (absent from a daemon of before RR8: `on` says it). */
+  mode?: RelayMode
+  last?: RelayChoice
+  /** The person's own relay, by host, and the phone app's address that goes with it (kept while off or on the Keep's). */
+  own?: { relay?: string; webUrl?: string }
+  /** The Keep's terms accepted (version and when). */
+  accepted?: RelayAccept
+  /** The Keep's terms in force, for whoever reads the status outside the screen (the CLI). */
+  keepTerms?: { version: number; text: string }
 }
 
 /**
@@ -608,17 +618,208 @@ export function qrStepWords(webUrl: string | undefined): string {
     : 'Este tether ainda não sabe o endereço do app do celular, então o QR não abre o app sozinho. No aparelho, abra o tether remoto e digite o código:'
 }
 
-export interface RemoteConfig { v: 1; on: boolean; relayUrl?: string; webUrl?: string; houseName: string }
+// ---- the relay: off, the Keep's, or the person's own (RR8) ---------------------------------------------------------------
 
+/** `off`: the remote is off (the default of whoever never chose). `keep`: the Keep's relay. `own`: a relay of the person's. */
+export type RelayMode = 'off' | 'keep' | 'own'
+export type RelayChoice = Exclude<RelayMode, 'off'>
+export const RELAY_MODES: readonly RelayMode[] = ['off', 'keep', 'own']
+
+/**
+ * THE KEEP'S RELAY: the one place its addresses live. NOT PUBLISHED YET: publishing it is the owner's decision, and these
+ * addresses are the recommendation awaiting it. Changing them here changes them everywhere (daemon, screen, CLI).
+ */
+export const KEEP_RELAY = {
+  relayUrl: 'wss://relay.tether.keepcoding.app/v1/house',
+  webUrl: 'https://app.tether.keepcoding.app/',
+} as const
+
+/** The terms of the Keep's relay. A text that changes gets a higher version: whoever accepted an older one is asked again. */
+export const KEEP_TERMS = {
+  version: 1,
+  text: 'O relay não lê o que passa por ele: tudo vai cifrado de ponta a ponta. Ele vê o seu endereço IP, os horários e os tamanhos das mensagens. Quem publica o app web que você abre no aparelho faz parte da confiança.',
+} as const
+
+/** The short sentence of an own relay: no terms to accept, the trust is in whoever hosts it. */
+export const OWN_TRUST = 'O relay é seu: a confiança fica com quem hospeda o relay e o app web que você abre no aparelho.'
+
+/** Said before switching relays with paired devices: their admission tickets are bound to the relay's host (`aud`). */
+export const RELAY_CHANGE_WARNING = 'Ao trocar de relay, os aparelhos pareados deixam de entrar. Você vai parear cada um de novo.'
+
+export interface RelayAccept { version: number; at: string }
+
+export interface RemoteConfig {
+  v: 2
+  mode: RelayMode
+  /**
+   * The relay the remote was last on with: the paired devices' admission tickets carry its host (`aud`), and switching on
+   * again without a choice goes back to it. Kept while off.
+   */
+  last?: RelayChoice
+  /** The person's own relay and the address of the phone's app that goes with it: kept while off or on the Keep's. */
+  relayUrl?: string
+  webUrl?: string
+  /** The Keep's terms as accepted: which version, and when. */
+  accepted?: RelayAccept
+  houseName: string
+}
+
+const isChoice = (v: unknown): v is RelayChoice => v === 'keep' || v === 'own'
+
+function acceptOf(v: unknown): RelayAccept | undefined {
+  const a = v as Partial<RelayAccept> | undefined
+  if (!a || typeof a !== 'object' || !Number.isInteger(a.version) || a.version! < 1 || typeof a.at !== 'string' || Number.isNaN(Date.parse(a.at))) return undefined
+  return { version: a.version!, at: new Date(Date.parse(a.at)).toISOString() }
+}
+
+/**
+ * The config file, of either shape. v1 (`on` + `relayUrl`) migrates without losing anything: `on:false` is `off` (its relay
+ * kept as `last`), `on:true` with a relay is `own` with that relay and NO acceptance (the relay was the person's). A v2 file
+ * that does not hold together falls back to `off`: `keep` without an acceptance, `own` without a relay.
+ */
 export function parseConfig(text: string | undefined): RemoteConfig {
-  const base: RemoteConfig = { v: 1, on: false, houseName: 'tether' }
+  const base: RemoteConfig = { v: 2, mode: 'off', houseName: 'tether' }
   if (text === undefined) return base
-  try {
-    const c = JSON.parse(text) as Partial<RemoteConfig>
-    return {
-      v: 1, on: c.on === true, houseName: typeof c.houseName === 'string' && c.houseName.trim() ? c.houseName.slice(0, 64) : 'tether',
-      ...(typeof c.relayUrl === 'string' ? { relayUrl: c.relayUrl } : {}),
-      ...(webUrlAllowed(c.webUrl) ? { webUrl: c.webUrl } : {}),
+  let c: Record<string, unknown>
+  try { c = JSON.parse(text) as Record<string, unknown> } catch { return base }
+  if (!c || typeof c !== 'object') return base
+  const houseName = typeof c.houseName === 'string' && c.houseName.trim() ? c.houseName.slice(0, 64) : 'tether'
+  const relayUrl = typeof c.relayUrl === 'string' ? c.relayUrl : undefined
+  const webUrl = webUrlAllowed(c.webUrl) ? c.webUrl : undefined
+  const own = { ...(relayUrl !== undefined ? { relayUrl } : {}), ...(webUrl !== undefined ? { webUrl } : {}) }
+  if (c.mode === undefined) {
+    const mode: RelayMode = c.on === true && relayUrl !== undefined ? 'own' : 'off'
+    return { v: 2, mode, ...(relayUrl !== undefined ? { last: 'own' as const } : {}), ...own, houseName }
+  }
+  const accepted = acceptOf(c.accepted)
+  let mode: RelayMode = (RELAY_MODES as readonly unknown[]).includes(c.mode) ? c.mode as RelayMode : 'off'
+  if ((mode === 'keep' && !accepted) || (mode === 'own' && relayUrl === undefined)) mode = 'off'
+  let last = mode !== 'off' ? mode : isChoice(c.last) ? c.last : undefined
+  if (last === 'own' && relayUrl === undefined) last = undefined
+  return { v: 2, mode, ...(last ? { last } : {}), ...own, ...(accepted ? { accepted } : {}), houseName }
+}
+
+/** The relay and phone app of a choice; `own` without a relay configured has none. */
+export function relayOf(c: RemoteConfig, choice: RelayChoice): { relayUrl: string; webUrl?: string } | undefined {
+  if (choice === 'keep') return { relayUrl: KEEP_RELAY.relayUrl, webUrl: KEEP_RELAY.webUrl }
+  return c.relayUrl === undefined ? undefined : { relayUrl: c.relayUrl, ...(c.webUrl !== undefined ? { webUrl: c.webUrl } : {}) }
+}
+
+/** The relay the portal serves now; none while off. */
+export function servedRelay(c: RemoteConfig): { relayUrl: string; webUrl?: string } | undefined {
+  return c.mode === 'off' ? undefined : relayOf(c, c.mode)
+}
+
+/** The relay the paired devices were admitted for (the one served now, or the last one while off). */
+export function pairedRelay(c: RemoteConfig): { relayUrl: string; webUrl?: string } | undefined {
+  return c.last === undefined ? undefined : relayOf(c, c.last)
+}
+
+/** The `aud` of a relay URL, as the portal derives it (src/remoted/relay.ts audOf): its host, lowercase, with the port. */
+export function relayAud(url: string | undefined): string | undefined {
+  if (url === undefined) return undefined
+  try { return new URL(url).host.toLowerCase() || undefined } catch { return undefined }
+}
+
+/** Whether the Keep's terms accepted are the current text (`version`: the text in force). */
+export function acceptCurrent(accepted: RelayAccept | undefined, version: number = KEEP_TERMS.version): boolean {
+  return (accepted?.version ?? 0) >= version
+}
+
+/** Going on with `next` leaves the paired devices out: their tickets name another relay's host. */
+export function relayChangeVoids(c: RemoteConfig, next: string): boolean {
+  const p = pairedRelay(c)
+  return p !== undefined && relayAud(p.relayUrl) !== relayAud(next)
+}
+
+/** What the person has chosen on the screen, not sent yet. */
+export interface RelayDraft { choice: RelayMode; relayUrl: string; webUrl: string }
+
+/** The relay section of the screen, from the status and the draft. */
+export interface RelayPanel {
+  /** The mode in force now. */
+  current: RelayMode
+  options: readonly { id: RelayMode; label: string; hint: string }[]
+  /**
+   * What going ahead does: nothing; switch off (asks first); switch on with the choice; accept the Keep's terms and switch on;
+   * accept them again while already on the Keep's relay (it stays on meanwhile).
+   */
+  action: 'none' | 'off' | 'on' | 'accept-on' | 'accept'
+  goLabel?: string
+  goHint?: string
+  /** The Keep's terms, when acceptance is asked. */
+  terms?: string
+  /** The own relay's trust sentence. */
+  trust?: string
+  /** On the Keep's relay with an older text accepted. */
+  notice?: string
+  /** Going ahead leaves the paired devices out: asked before. */
+  warn?: string
+  /** The draft cannot go: why (and the go button is off). */
+  error?: string
+  /** The own relay now, by host, for the field's placeholder. */
+  ownRelay?: string
+  /** What `remote.on` gets, when the action switches on or accepts. */
+  args?: Record<string, unknown>
+}
+
+export const RELAY_OPTIONS: RelayPanel['options'] = [
+  { id: 'off', label: 'Desligada', hint: 'Nenhum aparelho alcança este tether' },
+  { id: 'keep', label: 'Relay da Keep', hint: 'O relay que a Keep mantém: você não precisa hospedar nada' },
+  { id: 'own', label: 'Relay próprio', hint: 'Um relay seu, com o endereço dele e o do app do celular' },
+]
+
+/** The mode the status says (a daemon of before says only `on`: its relay was the person's). */
+export function modeOf(s: RemoteStatusInput | undefined): RelayMode {
+  if (!s) return 'off'
+  return s.mode ?? (s.on ? 'own' : 'off')
+}
+
+/** The draft a fresh screen starts from: the mode in force (or, while off, nothing picked but off) and the own fields. */
+export function relayDraft(s: RemoteStatusInput | undefined): RelayDraft {
+  return { choice: modeOf(s), relayUrl: '', webUrl: s?.own?.webUrl ?? '' }
+}
+
+export function relayPanel(s: RemoteStatusInput | undefined, d: RelayDraft): RelayPanel {
+  const current = modeOf(s)
+  const paired = (s?.devices ?? []).filter(x => x.state !== 'revoked').length
+  const ownRelay = s?.own?.relay
+  const base = { current, options: RELAY_OPTIONS, ...(ownRelay ? { ownRelay } : {}) }
+  const voids = (next: string | undefined): string | undefined =>
+    paired > 0 && s?.relay !== undefined && next !== undefined && next !== s.relay ? RELAY_CHANGE_WARNING : undefined
+  if (d.choice === 'off') {
+    return current === 'off' ? { ...base, action: 'none' } : { ...base, action: 'off', goLabel: 'Desligar a remota', goHint: 'Derruba todos os aparelhos agora; os pareamentos continuam' }
+  }
+  if (d.choice === 'keep') {
+    // The daemon says the text in force; this screen's copy is the same build's.
+    const terms = s?.keepTerms ?? KEEP_TERMS
+    const stale = !acceptCurrent(s?.accepted, terms.version)
+    const accept = stale ? { accept: terms.version } : {}
+    if (current === 'keep') {
+      if (!stale) return { ...base, action: 'none' }
+      return {
+        ...base, action: 'accept', goLabel: 'Aceitar', goHint: 'Grava que você leu e aceitou este texto', terms: terms.text,
+        notice: 'O texto do relay da Keep mudou. Leia e aceite de novo: enquanto isso, a remota segue ligada.', args: { relay: 'keep', ...accept },
+      }
     }
-  } catch { return base }
+    const warn = voids(relayAud(KEEP_RELAY.relayUrl))
+    return {
+      ...base, action: stale ? 'accept-on' : 'on', goLabel: stale ? 'Aceitar e ligar' : 'Ligar',
+      goHint: stale ? 'Grava que você aceitou este texto e liga a remota pelo relay da Keep' : 'Liga a remota pelo relay da Keep',
+      ...(stale ? { terms: terms.text } : {}), ...(warn ? { warn } : {}), args: { relay: 'keep', ...accept, ...(warn ? { confirmRelayChange: true } : {}) },
+    }
+  }
+  const typed = d.relayUrl.trim()
+  const web = d.webUrl.trim()
+  const own = { ...base, trust: OWN_TRUST }
+  if (typed === '' && !ownRelay) return { ...own, action: 'on', goLabel: 'Ligar', error: 'Digite o endereço do relay (wss://…).' }
+  if (typed !== '' && !relayUrlAllowed(typed)) return { ...own, action: 'on', goLabel: 'Ligar', error: 'Endereço do relay inválido: wss://, ou ws:// só para localhost, sem usuário nem senha.' }
+  if (web !== '' && !webUrlAllowed(web)) return { ...own, action: 'on', goLabel: 'Ligar', error: 'Endereço do app do celular inválido: https://, ou http:// só para localhost, sem usuário, senha nem #.' }
+  const same = current === 'own' && typed === '' && web === (s?.own?.webUrl ?? '')
+  if (same) return { ...own, action: 'none' }
+  const warn = voids(typed !== '' ? relayAud(typed) : ownRelay)
+  return {
+    ...own, action: 'on', goLabel: current === 'own' ? 'Salvar' : 'Ligar', goHint: current === 'own' ? 'Passa a usar estes endereços' : 'Liga a remota pelo seu relay',
+    ...(warn ? { warn } : {}), args: { relay: 'own', ...(typed !== '' ? { relayUrl: typed } : {}), webUrl: web, ...(warn ? { confirmRelayChange: true } : {}) },
+  }
 }

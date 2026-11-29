@@ -25,9 +25,9 @@ import {
   type SessionEnded,
 } from '../../../src/remoted/ipc.ts'
 import {
-  chosenScopes, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, migrateScopes, originAllowed, PAIR_ID_RE, parseConfig,
-  parseRegistry, pruneRegistry, renewDevice, sanitizeLive, scopeBits, SCOPE_MIGRATION_IDS, serializeRegistry, toPortalDevice, webUrlAllowed, withScopes, type DeviceEntry, type RemoteConfig,
-  type RemoteRequest,
+  acceptCurrent, chosenScopes, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, KEEP_RELAY, KEEP_TERMS, migrateScopes, originAllowed,
+  PAIR_ID_RE, pairedRelay, parseConfig, parseRegistry, pruneRegistry, relayAud, relayChangeVoids, relayOf, RELAY_CHANGE_WARNING, renewDevice, sanitizeLive, scopeBits,
+  SCOPE_MIGRATION_IDS, servedRelay, serializeRegistry, toPortalDevice, webUrlAllowed, withScopes, type DeviceEntry, type RelayChoice, type RemoteConfig, type RemoteRequest,
 } from '../rules.ts'
 import { AuditLog } from './audit.ts'
 import { ensureKeys } from './keys.ts'
@@ -48,6 +48,8 @@ export interface RemoteDeps {
   executor: Pick<Executor, 'run'>
   spawn?: SpawnPortal
   now?: () => number
+  /** The Keep's terms in force (default KEEP_TERMS; a test passes a newer text). */
+  keepTerms?: { version: number; text: string }
 }
 
 type PortalState = { kind: 'off' } | { kind: 'starting' } | { kind: 'up' } | { kind: 'refused'; reason: string } | { kind: 'down'; reason: string }
@@ -57,7 +59,7 @@ export class RemoteService {
   readonly #dir: string
   readonly #auditLog: AuditLog
   #devices: DeviceEntry[] = []
-  #config: RemoteConfig = { v: 1, on: false, houseName: 'tether' }
+  #config: RemoteConfig = { v: 2, mode: 'off', houseName: 'tether' }
   #loaded: Promise<void> | undefined
   #portal: PortalChild | undefined
   #portalState: PortalState = { kind: 'off' }
@@ -88,7 +90,11 @@ export class RemoteService {
   get #now(): number { return (this.#d.now ?? Date.now)() }
 
   /** A device for the screen: `biometrics` only for a credential that serves under the current address of the phone's app. */
-  #view(d: DeviceEntry): ReturnType<typeof deviceView> { return deviceView(d, webRelyingParty(this.#config.webUrl)) }
+  #view(d: DeviceEntry): ReturnType<typeof deviceView> { return deviceView(d, webRelyingParty(this.#webUrl)) }
+  /** The phone app's address in force: the served relay's, or the last one's while off. */
+  get #webUrl(): string | undefined { return (servedRelay(this.#config) ?? pairedRelay(this.#config))?.webUrl }
+  get #on(): boolean { return this.#config.mode !== 'off' }
+  get #terms(): { version: number; text: string } { return this.#d.keepTerms ?? KEEP_TERMS }
   get #bench(): boolean { return remoteBenchOn(this.#d.env, this.#d.home) }
 
   /** One writer at a time: every change of the registry, the config or the keys runs in this chain. */
@@ -152,12 +158,14 @@ export class RemoteService {
   /** tetherd owns its pipe: the remote comes back on if it was on. */
   async started(): Promise<void> {
     await this.#load()
-    if (this.#config.on) await this.#serial(() => this.#startPortal()).catch((e: Error) => this.#d.log(`remote: not started (${e.message})`))
+    // On the Keep's relay with an older text accepted, it stays on: the screen asks for the new acceptance.
+    if (this.#on) await this.#serial(() => this.#startPortal()).catch((e: Error) => this.#d.log(`remote: not started (${e.message})`))
   }
 
   async #startPortal(): Promise<void> {
     if (this.#portal) return
-    if (!this.#config.relayUrl || !relayUrlAllowed(this.#config.relayUrl)) throw new DoorError('bad-request', 'sem relay válido configurado (wss://, ou ws:// só para localhost)')
+    const relay = servedRelay(this.#config)?.relayUrl
+    if (!relay || !relayUrlAllowed(relay)) throw new DoorError('bad-request', 'sem relay válido configurado (wss://, ou ws:// só para localhost)')
     await this.#privateFolder()
     const keys = await ensureKeys({
       house: await this.#d.io.tryReadText(join(this.#dir, KEY_FILES.house)),
@@ -223,11 +231,11 @@ export class RemoteService {
     if (this.#portalState.kind !== 'refused') this.#portalState = permanent ? { kind: 'refused', reason: `saiu com o código ${code}` } : { kind: 'down', reason: `saiu com o código ${code ?? 'sinal'}` }
     this.#d.log(`remote: portal exited (code ${code ?? 'signal'})`)
     this.#audit('portal.exit', String(code ?? 'signal'))
-    if (permanent || !this.#config.on) return
+    if (permanent || !this.#on) return
     const wait = this.#respawnMs
     this.#respawnMs = Math.min(RESPAWN_MAX_MS, this.#respawnMs * 2)
     this.#respawnTimer = setTimeout(() => {
-      if (this.#config.on && !this.#portal) void this.#serial(() => this.#startPortal()).catch((e: Error) => this.#d.log(`remote: respawn failed (${e.message})`))
+      if (this.#on && !this.#portal) void this.#serial(() => this.#startPortal()).catch((e: Error) => this.#d.log(`remote: respawn failed (${e.message})`))
     }, wait)
     this.#respawnTimer.unref?.()
   }
@@ -235,14 +243,16 @@ export class RemoteService {
   #onPortal(child: PortalChild | undefined, m: FromPortal): void {
     if (child === undefined || this.#portal !== child) return
     switch (m.t) {
-      case 'want-init':
+      case 'want-init': {
+        const served = servedRelay(this.#config)
         child.send({
-          t: 'init', relayUrl: this.#config.relayUrl!, houseName: this.#config.houseName,
-          ...(this.#config.webUrl ? { webUrl: this.#config.webUrl } : {}), ...(this.#webChanged ? { webChanged: true } : {}),
+          t: 'init', relayUrl: served?.relayUrl ?? '', houseName: this.#config.houseName,
+          ...(served?.webUrl ? { webUrl: served.webUrl } : {}), ...(this.#webChanged ? { webChanged: true } : {}),
           devices: this.#devices.map(toPortalDevice), deny: denyList(this.#devices, Math.floor(this.#now / 1000)),
         })
         this.#webChanged = false
         return
+      }
       case 'ready':
         this.#portalState = { kind: 'up' }
         this.#respawnMs = RESPAWN_FIRST_MS
@@ -402,40 +412,15 @@ export class RemoteService {
       case 'device.list': return { devices: this.#devices.map((d) => this.#view(d)) }
       case 'remote.off':
         return this.#serial(async () => {
-          const was = this.#config.on
-          this.#config = { ...this.#config, on: false }
+          const was = this.#on
+          // `last` stays: the paired devices still belong to that relay, and switching on again goes back to it.
+          this.#config = { ...this.#config, mode: 'off' }
           if (await this.#d.io.exists(this.#dir)) await this.#saveConfig()
           await this.#stopPortal()
           this.#audit('remote.off', `${was ? 'by' : 'already-off:by'}:${ctx.client ?? '?'}`)
           return { on: false }
         })
-      case 'remote.on': {
-        const url = a.relayUrl === undefined ? this.#config.relayUrl : a.relayUrl
-        if (typeof url !== 'string' || !relayUrlAllowed(url)) throw new DoorError('bad-request', 'relay inválido: wss://, ou ws:// só para localhost, sem usuário nem senha na URL')
-        // The phone app's address goes with the relay: absent, kept; '' or null, forgotten; else https (http only for localhost).
-        const web = a.webUrl === undefined ? this.#config.webUrl : a.webUrl === null || a.webUrl === '' ? undefined : a.webUrl
-        if (web !== undefined && !webUrlAllowed(web)) throw new DoorError('bad-request', 'endereço do app do celular inválido: https://, ou http:// só para localhost, sem usuário, senha nem # na URL')
-        return this.#serial(async () => {
-          await this.#privateFolder()
-          const changed = url !== this.#config.relayUrl
-          if (changed && this.#portal) await this.#stopPortal()
-          const { webUrl: old, ...rest } = this.#config
-          // A portal already up keeps serving: it only learns the new origin of the PWA (one that is starting reads it in init).
-          const tellWeb = this.#portal !== undefined && this.#portalState.kind === 'up' && old !== web
-          this.#config = { ...rest, on: true, relayUrl: url, ...(web !== undefined ? { webUrl: web } : {}) }
-          await this.#saveConfig()
-          this.#audit('remote.on', `by:${ctx.client ?? '?'}`)
-          // The origin of the PWA is the relying party of the biometrics: its change is a security line of its own, with the
-          // host; the portal checks the registered credentials against it and gives the notice (web, or init after this).
-          if (old !== web) {
-            this.#audit('remote.web', web !== undefined ? `web:${new URL(web).host}` : 'web:none', undefined, ctx.client ?? '?')
-            if (!tellWeb) this.#webChanged = true
-          }
-          await this.#startPortal()
-          if (tellWeb) this.#portal?.send(web !== undefined ? { t: 'web', webUrl: web } : { t: 'web' })
-          return { on: true }
-        })
-      }
+      case 'remote.on': return this.#turnOn(a, ctx.client ?? '?')
       case 'device.revoke': {
         const d = findDevice(this.#devices, a.device)
         if (d === 'ambiguous') throw new DoorError('bad-request', 'esse começo de id serve a mais de um aparelho: dê mais dígitos')
@@ -502,19 +487,104 @@ export class RemoteService {
     }
   }
 
+  /**
+   * `remote.on`: the relay chosen (`relay`: 'keep' | 'own'; absent, the one in force, or the last one while off; a `relayUrl`
+   * alone is `own`, as before RR8), the Keep's terms accepted (`accept`: the version the person read), and the confirmation
+   * of a relay change that leaves the paired devices out (`confirmRelayChange`). Answers `{ on: true }`.
+   */
+  async #turnOn(a: Record<string, unknown>, by: string): Promise<{ on: true }> {
+    const bad = (m: string): DoorError => new DoorError('bad-request', m)
+    const c = this.#config
+    if (a.relay !== undefined && a.relay !== 'keep' && a.relay !== 'own') throw bad('relay desconhecido: escolha o relay da Keep ou o seu')
+    const choice: RelayChoice | undefined = a.relay !== undefined ? a.relay as RelayChoice
+      : a.relayUrl !== undefined ? 'own' : c.mode !== 'off' ? c.mode : c.last
+    if (choice === undefined) throw bad('relay inválido: escolha o relay da Keep ou informe o seu (wss://, ou ws:// só para localhost)')
+    let target: { relayUrl: string; webUrl?: string }
+    let accept: number | undefined
+    if (choice === 'keep') {
+      if (a.relayUrl !== undefined || a.webUrl !== undefined) throw bad('o relay da Keep já traz os endereços dele: não se informa relay nem app do celular com ele')
+      const terms = this.#terms
+      if (a.accept !== undefined) {
+        if (a.accept !== terms.version) throw bad('esse não é o texto atual do relay da Keep: leia de novo e aceite')
+        accept = terms.version
+      } else if (!acceptCurrent(c.accepted, terms.version)) {
+        // Whoever is already on stays on (started() does not ask): only switching on asks the text again.
+        throw bad(`para ligar pelo relay da Keep, aceite antes o texto dele (versão ${terms.version}): ${terms.text}`)
+      }
+      target = { relayUrl: KEEP_RELAY.relayUrl, webUrl: KEEP_RELAY.webUrl }
+    } else {
+      if (a.accept !== undefined) throw bad('o relay próprio não pede aceite: ele é seu')
+      const url = a.relayUrl === undefined ? c.relayUrl : a.relayUrl
+      if (typeof url !== 'string' || !relayUrlAllowed(url)) throw bad('relay inválido: wss://, ou ws:// só para localhost, sem usuário nem senha na URL')
+      // The phone app's address goes with the relay: absent, kept; '' or null, forgotten; else https (http only for localhost).
+      const web = a.webUrl === undefined ? c.webUrl : a.webUrl === null || a.webUrl === '' ? undefined : a.webUrl
+      if (web !== undefined && !webUrlAllowed(web)) throw bad('endereço do app do celular inválido: https://, ou http:// só para localhost, sem usuário, senha nem # na URL')
+      target = { relayUrl: url, ...(web !== undefined ? { webUrl: web } : {}) }
+    }
+    return this.#serial(async () => {
+      const cur = this.#config
+      // Looked at inside the chain: a pairing that finished meanwhile counts.
+      const kept = this.#devices.filter((d) => d.state !== 'revoked')
+      const voids = kept.length > 0 && relayChangeVoids(cur, target.relayUrl)
+      if (voids && a.confirmRelayChange !== true) throw bad(`${RELAY_CHANGE_WARNING} Confirme a troca para seguir.`)
+      await this.#privateFolder()
+      const before = servedRelay(cur)
+      const oldWeb = (before ?? pairedRelay(cur))?.webUrl
+      const web = target.webUrl
+      const relayChanged = before?.relayUrl !== target.relayUrl
+      if (relayChanged && this.#portal) await this.#stopPortal()
+      // A portal already up keeps serving: it only learns the new origin of the PWA (one that is starting reads it in init).
+      const tellWeb = this.#portal !== undefined && this.#portalState.kind === 'up' && oldWeb !== web
+      if (voids) {
+        // The paired devices' admission tickets name the old relay's host: no relay admits them again. They are revoked
+        // before the config changes (spec 6.1: the revocation is written first), so none is ever listed as usable.
+        for (const d of kept) await this.#revoke(d, 'relay-change')
+        this.#audit('remote.relay-change', `revoked:${kept.length}`, undefined, by)
+      }
+      const { relayUrl: _r, webUrl: _w, ...rest } = cur
+      // The own relay is remembered while on the Keep's: going back to it needs no retyping.
+      const own = choice === 'own' ? target : relayOf(cur, 'own')
+      this.#config = {
+        ...rest, mode: choice, last: choice,
+        ...(own ? { relayUrl: own.relayUrl, ...(own.webUrl !== undefined ? { webUrl: own.webUrl } : {}) } : {}),
+        ...(accept !== undefined ? { accepted: { version: accept, at: new Date(this.#now).toISOString() } } : {}),
+      }
+      await this.#saveConfig()
+      if (accept !== undefined) this.#audit('remote.accept', `v:${accept}`, undefined, by)
+      this.#audit('remote.on', `by:${by}`)
+      if (cur.mode !== choice || relayChanged) this.#audit('remote.relay', `${choice}:${relayAud(target.relayUrl) ?? '-'}`, undefined, by)
+      // The origin of the PWA is the relying party of the biometrics: its change is a security line of its own, with the
+      // host; the portal checks the registered credentials against it and gives the notice (web, or init after this).
+      if (oldWeb !== web) {
+        this.#audit('remote.web', web !== undefined ? `web:${new URL(web).host}` : 'web:none', undefined, by)
+        if (!tellWeb) this.#webChanged = true
+      }
+      await this.#startPortal()
+      if (tellWeb) this.#portal?.send(web !== undefined ? { t: 'web', webUrl: web } : { t: 'web' })
+      return { on: true as const }
+    })
+  }
+
   async #status(): Promise<unknown> {
     let portal: PortalStatus | undefined
     if (this.#portal && this.#portalState.kind === 'up') portal = await this.#command({ cmd: 'status' }).catch(() => undefined) as PortalStatus | undefined
     const st = this.#portalState
+    const c = this.#config
+    const ownRelay = relayAud(c.relayUrl)
     return {
-      on: this.#config.on,
-      relay: this.#config.relayUrl ? new URL(this.#config.relayUrl).host : undefined,
+      on: this.#on,
+      mode: c.mode,
+      ...(c.last ? { last: c.last } : {}),
+      relay: relayAud((servedRelay(c) ?? pairedRelay(c))?.relayUrl),
+      ...(ownRelay || c.webUrl ? { own: { ...(ownRelay ? { relay: ownRelay } : {}), ...(c.webUrl ? { webUrl: c.webUrl } : {}) } } : {}),
+      ...(c.accepted ? { accepted: c.accepted } : {}),
+      keepTerms: { version: this.#terms.version, text: this.#terms.text },
       portal: st.kind === 'refused' || st.kind === 'down' ? { state: st.kind, reason: st.reason, ...(this.#portal?.pid ? { pid: this.#portal.pid } : {}) } : { state: st.kind, ...(this.#portal?.pid ? { pid: this.#portal.pid } : {}) },
       link: portal?.link ?? this.#link,
       sessions: portal?.sessions ?? this.#sessions,
-      live: this.#config.on ? (portal ? sanitizeLive(portal.live) : this.#live) : [],
+      live: this.#on ? (portal ? sanitizeLive(portal.live) : this.#live) : [],
       ...(portal ? { fingerprint: portal.houseFingerprint } : {}),
-      ...(this.#config.webUrl ? { webUrl: this.#config.webUrl } : {}),
+      ...(this.#webUrl ? { webUrl: this.#webUrl } : {}),
       devices: this.#devices.map((d) => this.#view(d)),
     }
   }
