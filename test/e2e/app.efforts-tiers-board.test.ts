@@ -224,7 +224,7 @@ test('efforts board: the Kanban and the List follow the four tiers by the pane w
       await page.locator('.ef-seg button[data-view="list"]').click()
       await waitSnap('the List', x => x.view === 'list' && x.rows.length >= 7)
       await new Promise(r => setTimeout(r, 300))
-      m = await measure('tr.ef-row .ef-c-title-tx')
+      m = await measure('tr.ef-row td.ef-c-title')
       assert.ok(m.over <= 0, `${name}: the List goes past the pane by ${m.over}px`)
       assert.ok(m.titles >= 7 && m.minTitle >= READABLE, `${name}: the List titles are cut (${m.titles} titles, narrowest ${m.minTitle}px)`)
       const heads = await page.evaluate(sel => Array.from(document.querySelectorAll<HTMLElement>(`${sel} .ef-tb th`)).filter(t => t.getClientRects().length > 0).map(t => t.dataset.col), root$)
