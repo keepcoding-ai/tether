@@ -3,18 +3,23 @@
 // checks the house for real (test/unit/remoted.helpers.ts), test devices made of DevicePairing / DeviceHandshake, and the real
 // app on the same pipe, hidden window. Played in order:
 //   1. the top bar's state icon says "off"; a click brings the Regency's "Sistema › Aparelhos" forward;
-//   2. "Ligar a remota" without a relay says why in words; on (with a relay), the icon says nobody is connected;
+//   2. the relay section (RR8): "Relay próprio" without a relay, or with one the transport rules refuse, says why in words and
+//      cannot go; with the bench relay typed, "Ligar" switches it on and the icon says nobody is connected;
 //   3. pairing at 1440 px: QR and the 12-digit code with the 2-minute clock; without the phone app's address the card says
 //      the code has to be typed and the QR carries the fragment alone; the device arrives, the card shows its declared
 //      name, what it may do and the field; wrong digits count (the portal refuses), the right ones pair it; its row says
 //      "Ligado agora há…" with "Encerrar sessão", and the icon counts it;
+//   3b. "Relay da Keep" with a device paired: the Keep's text and "Aceitar e ligar"; going ahead opens the warning that the
+//      paired devices will not get in any more, with "Trocar de relay"; "Cancelar" changes nothing (nothing accepted, the
+//      device still active, the own relay still served). The Keep's relay is never reached;
 //   4. pairing at 390 px (phone tier), with the phone app's address configured: the QR carries `<webUrl>#pair=…`; the same
 //      card, 44 px targets, no horizontal scroll, the "Aparelhos" tab whole; the icon counts DEVICES (one has 2 sessions);
 //   5. cancel: a code begun and cancelled closes the card;
 //   6. "Encerrar sessão" asks first; then only that device falls (CLOSE 0x01), its row says "Desligado", it is not revoked
 //      and it connects again;
 //   7. "Revogar aparelho" asks first; then the device's session falls and its row goes;
-//   8. "Desligar a remota" asks first; then every session falls and the icon says off; "Ligar a remota" brings it back.
+//   8. "Desligar a remota" asks first; then every session falls and the icon says off; "Relay próprio" (its relay remembered,
+//      nothing to type) and "Ligar" bring it back, the pairings kept.
 // Captures: C:/atrium/.tmp/tether-agents/onda-3/regencia-remota/capturas/rr22b-*.png.
 // Run: npm run app:build && env -u TETHER_USER_DIR node --test --test-force-exit --test-concurrency=1 test/e2e/app.remote-devices.test.ts
 import assert from 'node:assert/strict'
@@ -29,13 +34,15 @@ import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { activateWith } from '../../extensions/remote/daemon.ts'
 import { manifest } from '../../extensions/remote/manifest.ts'
+import { KEEP_TERMS, RELAY_CHANGE_WARNING } from '../../extensions/remote/rules.ts'
 import { removeHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { benchHome, FakeRelay, TestDevice, until as untilSync, type DeviceSession } from '../unit/remoted.helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Snap = {
   head: string; acts: string[]; ask?: string; paints: number
-  rows: { id: string; text: string; state?: string; acts: string[]; panel?: string }[]
+  relay: { choice: string; current: string; text: string; acts: string[]; fields: boolean }
+  rows:{ id: string; text: string; state?: string; acts: string[]; panel?: string }[]
   pair?: { phase: string; title: string; code: string; clock: string; qr: boolean; qrText?: string; text: string; typing: boolean }
 }
 const WEB = 'https://remota.exemplo/app/'
@@ -115,6 +122,8 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     const head = (id: string) => page.locator(`.rr-head button[data-rr="${id}"]`)
     const rowAct = (id: string, act: string) => page.locator(`.rg-sr.device[data-device="${id}"] .rg-sr-h button[data-rr="${act}"]`)
     const askGo = (act: string) => page.locator(`.rg-sr-x button[data-rr="${act}-go"]`)
+    const relayOpt = (id: 'off' | 'keep' | 'own') => page.locator(`.rr-relay input[value="${id}"]`)
+    const relayBtn = (id: string) => page.locator(`.rr-relay button[data-rr="${id}"]`)
     const regDevices = (): { deviceId: string; state: string; name: string }[] =>
       (JSON.parse(readFileSync(join(home, 'remote', 'devices.json'), 'utf8')) as { devices: { deviceId: string; state: string; name: string }[] }).devices
 
@@ -176,16 +185,30 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     await until('the Regency shows Sistema › Aparelhos', async () => { const s = await sys(); return (await page.evaluate(() => window.__tether.activeDesk())) === DESK && s?.column === 'system' && s.section === 'devices' })
     await until('the devices view drawn', async () => (await snap()).head !== '')
     assert.match((await snap()).head, /^Desligada/)
-    assert.deepEqual((await snap()).acts, ['on'], 'pairing waits for the remote to be on')
+    assert.deepEqual((await snap()).acts, [], 'pairing waits for the remote to be on; switching on is the relay section\'s')
+    assert.deepEqual([(await snap()).relay.choice, (await snap()).relay.current, (await snap()).relay.acts], ['off', 'off', []], 'off by default, nothing to do')
+    assert.equal(await relayOpt('off').isChecked(), true)
     assert.equal(await page.locator('.rg-sys-tab[data-section="devices"]').isVisible(), true)
     assert.match((await page.locator('.rg-sys-tab[data-section="devices"]').getAttribute('title')) ?? '', /^Aparelhos/)
 
-    // ---- 2. on without a relay says why; on with one ----
+    // ---- 2. an own relay: without one (or with one the transport rules refuse) it says why; with the bench relay, on ----
     console.log('step 2')
-    await head('on').click()
-    await until('the refusal in words', async () => /relay inválido/.test(await page.locator('.rr-head .rg-sr-err').innerText().catch(() => '')))
-    assert.deepEqual(await ext(cli, 'remote.on', { relayUrl: relay.url }), { on: true }) // the bench flag: the relay of the test
+    await relayOpt('own').check()
+    await until('the own relay\'s fields and why it cannot go yet', async () => {
+      const r = (await snap()).relay
+      return r.fields && /Digite o endereço do relay/.test(r.text) && r.acts.length === 0
+    })
+    assert.equal(await relayBtn('relay-go').isDisabled(), true, 'no going ahead without a relay')
+    assert.match((await snap()).relay.text, /O relay é seu: a confiança fica com quem hospeda o relay/, 'the trust sentence, no terms to accept')
+    await page.fill('.rr-relay input[data-field="relay-url"]', 'ws://relay.exemplo/v1/house')
+    await until('the refusal in words', async () => /Endereço do relay inválido: wss:\/\/, ou ws:\/\/ só para localhost/.test((await snap()).relay.text))
+    assert.equal(await relayBtn('relay-go').isDisabled(), true)
+    await page.fill('.rr-relay input[data-field="relay-url"]', relay.url) // the relay of the test (ws:// to localhost)
+    await until('"Ligar" can go', async () => (await snap()).relay.acts.join() === 'relay-go')
+    assert.match(await relayBtn('relay-go').innerText(), /Ligar/)
+    await relayBtn('relay-go').click()
     await untilSync(() => relay.linkUp, 20_000, 'the house at the relay')
+    assert.equal((await ext(cli, 'remote.status')).mode, 'own')
     await refresh()
     await until('on, nobody connected', async () => (await icon()).kind === 'idle')
     assert.match((await snap()).head, /^Ligada pelo relay localhost:\d+ · nenhum aparelho conectado$/)
@@ -208,6 +231,26 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     assert.doesNotMatch(row1.text, /ainda não diz qual aparelho/)
     assert.equal(await page.locator('.status-wrap[data-status="remote.status"] .status-badge').innerText(), '1')
     assert.ok(Array.isArray((await ext(cli, 'remote.status')).live), 'the status says the live devices')
+
+    // ---- 3b. the Keep's relay asks its text; with a device paired, the change warns first; cancel changes nothing ----
+    console.log('step 3b')
+    await relayOpt('keep').check()
+    await until('the Keep\'s text and "Aceitar e ligar"', async () => { const r = (await snap()).relay; return r.choice === 'keep' && r.text.includes(KEEP_TERMS.text) && r.acts.join() === 'relay-go' })
+    assert.match(await relayBtn('relay-go').innerText(), /Aceitar e ligar/)
+    assert.equal((await snap()).relay.fields, false, 'the Keep\'s relay brings its own addresses')
+    await shot('relay-keep-1440')
+    await relayBtn('relay-go').click()
+    await until('the warning before the change', async () => { const r = (await snap()).relay; return r.text.includes(RELAY_CHANGE_WARNING) && r.acts.join() === 'relay-confirm,relay-cancel' })
+    assert.match(await relayBtn('relay-confirm').innerText(), /Trocar de relay/)
+    await shot('relay-troca-1440')
+    await relayBtn('relay-cancel').click()
+    await until('the warning closed', async () => !(await snap()).relay.text.includes(RELAY_CHANGE_WARNING))
+    const still = await ext(cli, 'remote.status')
+    assert.deepEqual([still.mode, still.accepted], ['own', undefined], 'nothing accepted, the own relay still served')
+    assert.equal(regDevices().find(d => d.deviceId === one.id)!.state, 'active', 'the device still paired')
+    assert.equal(one.session.closed, undefined, 'and still connected')
+    await relayOpt('own').check()
+    await until('back to the relay in force: nothing to do', async () => { const r = (await snap()).relay; return r.choice === 'own' && r.acts.length === 0 && !r.text.includes('inválido') })
 
     // ---- 4. pairing at 390 (the phone tier), with the phone app's address configured ----
     console.log('step 4')
@@ -343,7 +386,15 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     assert.match((await snap()).head, /^Desligada/)
     assert.equal((await ext(cli, 'remote.status')).on, false)
     await shot('desligada-1440')
-    await head('on').click()
+    assert.equal(await relayOpt('off').isChecked(), true, 'off: "Desligada" picked')
+    await relayOpt('own').check()
+    await until('the own relay remembered: "Ligar" with nothing to type', async () => {
+      const r = (await snap()).relay
+      return r.fields && r.acts.join() === 'relay-go' && !r.text.includes(RELAY_CHANGE_WARNING)
+    })
+    assert.match(await page.locator('.rr-relay input[data-field="relay-url"]').getAttribute('placeholder') ?? '', /agora: localhost:\d+/)
+    assert.equal(await page.inputValue('.rr-relay input[data-field="relay-web"]'), WEB, 'the phone app\'s address kept with it')
+    await relayBtn('relay-go').click()
     await untilSync(() => relay.linkUp, 20_000, 'the house back at the relay')
     await until('on again', async () => (await icon()).kind === 'idle', 20_000)
     assert.equal(regDevices().find(d => d.deviceId === two.id)!.state, 'active', 'off kept the pairings')
