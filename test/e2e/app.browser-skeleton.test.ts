@@ -1,5 +1,5 @@
 // E2E of the browser extension's skeleton (Tether Browser E1), shells only (hidden window, private home/pipe, real tetherd,
-// CLAUDE* stripped), the product build (no test extensions): the pill "Browser" sits beside the Drawer's, toggles to the
+// CLAUDE* stripped), the product build (no test extensions): the pill "Navegador" sits beside the Drawer's, toggles to the
 // empty desk and back; the pad "Guias" is on the left bar and opens with the empty state, plus the line that leads to the
 // setting while `browser.serveToAgents` is off (its default).
 import { test } from 'node:test'
@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { DESK_TITLE } from '../../extensions/browser/manifest.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = { activeDesk(): string; desks(): { id: string }[]; connection(): { connected: boolean; pid?: number } | undefined }
@@ -59,7 +60,7 @@ test('browser skeleton: pill, empty desk and the pad Guias with its empty state'
 
     // The pill "Browser" beside the Drawer's, not in the queue.
     const pills = await page.evaluate(() => [...document.querySelectorAll('#desk-switch .seg.sys')].map(el => ({ id: el.getAttribute('data-system'), text: el.textContent, pressed: el.getAttribute('aria-pressed'), after: el.previousElementSibling?.id ?? '' })))
-    assert.deepEqual(pills, [{ id: DESK, text: 'Browser', pressed: 'false', after: 'btn-drawer' }])
+    assert.deepEqual(pills, [{ id: DESK, text: DESK_TITLE, pressed: 'false', after: 'btn-drawer' }])
     assert.deepEqual(await page.evaluate(() => window.__tether.desks().map(d => d.id)), [d1], 'the queue does not list it')
 
     // It toggles to the empty desk and back.
