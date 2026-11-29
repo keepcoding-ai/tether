@@ -66,6 +66,14 @@ export function changeWords(e: ActivityEntry, w: ActivityWords = {}, pairedOwner
     case 'desk': return to === undefined || to === '' ? 'tirou o effort da mesa' : 'trocou a mesa'
     case 'channel': return to === undefined || to === '' ? 'desligou o canal' : 'ligou o canal'
     case 'body': return 'mudou o corpo'
+    case 'code': {
+      const hadFrom = from !== undefined && from !== ''
+      const hasTo = to !== undefined && to !== ''
+      if (!hadFrom && hasTo) return `ligou o repositório ${short(to)}`
+      if (hadFrom && !hasTo) return `tirou o repositório ${short(from)}`
+      if (hadFrom && hasTo) return `trocou o código de ${short(from)} para ${short(to)}`
+      return 'mexeu no código'
+    }
     case 'labels': {
       const before = new Set(ids(from))
       const after = new Set(ids(to))
