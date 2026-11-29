@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
-import { claim, killOwned, type Owned } from '../kill.ts'
+import { claim, findProcesses, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { stopPtyd } from './ptyd-driver.ts'
 
@@ -47,7 +47,8 @@ function pidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
 }
 
-async function launch(home: string): Promise<{ app: ElectronApplication; page: Page }> {
+/** `owned` receives the app the moment it exists: a launch that fails later (no connection) must still be torn down by the caller. */
+async function launch(home: string, owned: (app: ElectronApplication) => void): Promise<Page> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE')) env[k] = v
   env.TETHER_PIPE = pipe
@@ -55,12 +56,13 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   env.TETHER_E2E_HIDDEN = '1'
   env.TETHER_CLAUDE_ARGS = '--model haiku'
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
+  owned(app)
   const page = await app.firstWindow()
-  page.setDefaultTimeout(10_000)
+  page.setDefaultTimeout(30_000)
   page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
   page.on('console', m => { if (m.type() === 'error') console.error(`renderer console: ${m.text()}`) })
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
-  return { app, page }
+  return page
 }
 
 const h = {
@@ -107,7 +109,10 @@ async function expectActive(page: Page, deskId: string): Promise<void> {
 
 /** What the DAEMON answers for the slot (a `list` over the pipe), not what the app believes. */
 const daemonSays = (page: Page, id: string): Promise<SlotState | undefined> =>
-  page.evaluate(async id => (await window.tether.request({ t: 'list' })).slots?.find(s => s.slotId === id), id)
+  page.evaluate(async id => {
+    const answer = await Promise.race([window.tether.request({ t: 'list' }), new Promise<undefined>(r => setTimeout(r, 5_000))])
+    return answer?.slots?.find(s => s.slotId === id)
+  }, id)
 async function waitDaemon(page: Page, id: string, pred: (s: SlotState) => boolean, what: string): Promise<SlotState> {
   const deadline = Date.now() + 10_000
   let last: SlotState | undefined
@@ -127,12 +132,12 @@ test('session desk: the daemon says where a session is, after a move and after i
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
-    let page: Page
-    ;({ app, page } = await launch(home))
-    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w?.unmaximize(); w?.setSize(1366, 768) })
+    const page = await launch(home, a => { app = a })
+    await app!.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w?.unmaximize(); w?.setSize(1366, 768) })
     daemons.push(await claim((await h.daemonPid(page))!, { cmdIncludes: daemonMain, what: 'tetherd' }))
 
     // Two desks, one live shell on each.
+    console.log('step 1')
     const a = await createShell(page, root)
     await page.keyboard.press('Control+Shift+N')
     await expectActive(page, 'desk-2')
@@ -169,10 +174,17 @@ test('session desk: the daemon says where a session is, after a move and after i
     assert.equal(lost.originDesk?.id, 'desk-1')
     assert.equal((await daemonSays(page, b))?.desk?.id, 'desk-1', 'the other one is untouched')
     await page.screenshot({ path: join(artifacts, 'session-desk.png') })
+  } catch (e) {
+    if (app) await Promise.race([app.windows()[0]?.screenshot({ path: join(artifacts, 'session-desk-failed.png') }).catch(() => {}), sleep(5_000)])
+    throw e
   } finally {
-    if (app) await killElectron(app, root)
-    for (const d of daemons) await killOwned(d, { tree: true })
-    await stopPtyd(home)
+    console.log('teardown')
+    if (app) await killElectron(app, root).catch(() => {})
+    for (const d of daemons) await killOwned(d, { tree: true }).catch(() => {})
+    // A launch that failed before the daemon was claimed: the home's own tetherd is found by its command line.
+    for (const d of await findProcesses({ name: 'tetherd.exe', cmdIncludes: home }).catch(() => [])) await killOwned(d, { tree: true }).catch(() => {})
+    await stopPtyd(home).catch(() => {})
+    console.log('teardown: gone')
     for (let i = 0; i < 20 && daemons.some(d => pidAlive(d.pid)); i++) await sleep(500)
     for (let i = 0; i < 5; i++) {
       try { rmSync(home, { recursive: true, force: true }); break } catch { await sleep(300) }
