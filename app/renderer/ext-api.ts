@@ -24,6 +24,7 @@ import type { PaneType } from './pane-registry.ts'
 import type { OpenFileOptions } from './file-open.ts'
 import type { LinkTarget } from '../shared/links.ts'
 import type { LinkOrigin } from './link-open.ts'
+import type { LinkElementOptions } from './link-element.ts'
 import type { ProjectFolder } from './workspace.ts'
 import type { AgentUi } from './agent-ui.ts'
 import type { ProfileOption } from './profile-options.ts'
@@ -847,8 +848,16 @@ export interface TetherUi {
   }
   /** The app's links (app/renderer/link-open.ts, link-menu.ts): one opener and one right-click menu for every surface. */
   links: {
-    /** Follows a link the way Ctrl+click does (`peek`: a link to a pane peeks at it; `side`: a file or note opens beside). */
+    /**
+     * Follows a link the way Ctrl+click does; `how` (link-gesture-rules.ts) asks another way: `peek` / `view` (the small / large
+     * quick view, where it can show the target; else a tab), `external` (outside the tether). `side`: a file or note opens beside.
+     */
     follow(target: LinkTarget, origin?: LinkOrigin): void
+    /**
+     * The app's link element: an `<a>` born with every gesture of a link (Ctrl+click, Ctrl+Alt+click, Ctrl+Shift+click, the
+     * middle button, the right button's menu, Enter) over the same opener and menu. Every surface that shows a link uses it.
+     */
+    element(target: LinkTarget, opts?: LinkElementOptions): HTMLAnchorElement
     /** Whether an absolute path written in a text exists (the terminal's resolver, no base folder): its real path, or null. Never rejects. */
     resolvePath(candidate: string): Promise<{ path: string; isDirectory: boolean } | null>
     /** The right-click menu of a link at page coordinates; false when the link has none (an anchor, an ignored one). */

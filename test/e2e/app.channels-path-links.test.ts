@@ -6,7 +6,8 @@
 //   4. an existing folder is a link;
 //   5. an absolute path that does not exist stays text;   6. a relative path stays text;
 //   7. a URL holding something path-like: only the URL is a link;
-//   8. the right button on the file's link: the menu has "Copiar caminho".
+//   8. the right button on the file's link: the menu has "Abrir em guia" and "Copiar caminho";
+//   9. Ctrl+click on another file's link opens it in a tab too (the plain click opens in a speech, the text being to read).
 // Run alone: node --test test/e2e/app.channels-path-links.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -83,6 +84,8 @@ test('channel speech: absolute paths that exist become file links; the rest stay
     const d = slash(dir)
     const missing = slash(join(home, 'obra', 'nao-existe.ts'))
     const url = 'https://exemplo.com/home/user/alvo.ts?x=1'
+    const other = join(dir, 'outro.ts')
+    writeFileSync(other, 'outro\n')
 
     const made = await ch.create(USER, { name: 'caminhos' })
     assert.ok(made.ok)
@@ -100,6 +103,7 @@ test('channel speech: absolute paths that exist become file links; the rest stay
     const sMissing = await say(`sumiu ${missing} de vez`)
     const sRel = await say('relativo ./src/alvo.ts e src/alvo.ts nada')
     const sUrl = await say(`o site ${url} basta`)
+    const sOther = await say(`e o outro ${slash(other)} tambem`)
 
     let page: Page
     ;({ app, page } = await launch(home, pipe))
@@ -153,6 +157,7 @@ test('channel speech: absolute paths that exist become file links; the rest stay
     await page.waitForSelector('#ctx-menu')
     const rows = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
     assert.ok(rows.includes('Copiar caminho'), `menu: ${rows.join(' | ')}`)
+    assert.ok(rows.some(r => r.startsWith('Abrir em guia') && r.includes('Ctrl+clique')), `menu: ${rows.join(' | ')}`)
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => document.getElementById('ctx-menu') === null)
     await page.mouse.move(5, 5)
@@ -171,6 +176,14 @@ test('channel speech: absolute paths that exist become file links; the rest stay
     await links(sLine).first().click()
     await page.waitForFunction(() => window.__tether.notes()[0]?.cursor?.lineNumber === 3)
     assert.equal((await notesOf()).length, 1, 'the same file: still one tab')
+
+    // ---- 9. Ctrl+click opens too ----
+    await openPane()
+    await pane.waitFor({ state: 'visible' })
+    await links(sOther).first().waitFor()
+    await links(sOther).first().click({ modifiers: ['Control'] })
+    await page.waitForFunction(() => window.__tether.notes().length === 2)
+    assert.ok((await notesOf()).some(n => same(n.path, other)), 'Ctrl+click opened the other file')
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
     ch.dispose()
