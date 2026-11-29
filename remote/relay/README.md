@@ -39,5 +39,5 @@ de rede (`/24` IPv4, `/48` IPv6) com mais recusas. `SIGINT`/`SIGTERM` fecham os 
 recarrega os arquivos de banimento e de prefixos (não existe no Windows; recarregar não derruba sockets já abertos).
 
 O relay não fala TLS: em produção o `wss://` termina no proxy da frente; `ws://` só em `localhost` (fio-spec 0.3
-regra 4). Os exemplos de Caddy e nginx estão no guia. Um processo é uma linha de execução só: a capacidade medida está na
+regra 4). Os exemplos de Caddy e nginx estão no guia, e `Caddyfile.example` é o Caddy pronto para o relay e para a página. Um processo é uma linha de execução só: a capacidade medida está na
 seção 7 do guia.

@@ -72,17 +72,18 @@ O subprotocolo WebSocket é `tether-remote.v1`; sem ele a conexão é recusada c
 
 ### Exemplo atrás de proxy: Caddy
 
-```caddy
-relay.exemplo.com {
-    reverse_proxy localhost:8787
-}
-```
+O arquivo pronto é `remote/relay/Caddyfile.example`: copie, troque os dois domínios de exemplo (`relay.example.org` e `app.example.org`) e rode `caddy run --config Caddyfile`. Ele cobre o relay e a página do app (seção 8). Na parte do relay:
 
-O Caddy já cuida de WebSocket e acrescenta o endereço do cliente ao `X-Forwarded-For`. Rode o relay com:
+- o `reverse_proxy` repassa o WebSocket sem configuração extra;
+- `header_up X-Forwarded-For {remote_host}` põe o endereço do cliente no cabeçalho que o `--trust-proxy` lê, e descarta o que o cliente mandou;
+- só `/v1/house`, `/v1/device` e `/healthz` chegam ao relay;
+- o log de acesso está desligado (`output discard`), porque guardaria o IP inteiro de cada casa e aparelho.
+
+Rode o relay com:
 
 ```sh
-node remote/relay/src/main.ts serve --port 8787 --aud relay.exemplo.com \
-  --origins https://app.exemplo.com --trust-proxy 127.0.0.1/32,::1/128
+node remote/relay/src/main.ts serve --port 8787 --aud relay.example.org \
+  --origins https://app.example.org --trust-proxy 127.0.0.1/32,::1/128
 ```
 
 ### Exemplo atrás de proxy: nginx
@@ -430,20 +431,12 @@ O app guarda a chave de admissão do aparelho e mostra tudo o que a casa mostra.
 - **`Cross-Origin-Opener-Policy: same-origin`** (COOP): uma janela aberta por outro site não fica com referência ao app.
 - **`Referrer-Policy: no-referrer`**: o endereço do app não vaza para os sites em que a pessoa toca.
 
-No Caddy, por exemplo:
+Mais dois cuidados, que o `Caddyfile.example` também traz:
 
-```text
-app.exemplo.com {
-  root * /srv/tether-web
-  file_server
-  header {
-    Content-Security-Policy "frame-ancestors 'none'"
-    Strict-Transport-Security "max-age=31536000; includeSubDomains"
-    Cross-Origin-Opener-Policy "same-origin"
-    Referrer-Policy "no-referrer"
-  }
-}
-```
+- **`Cache-Control: no-cache`** para `index.html`, `sw.js`, `release.json` e `release.sig`: são os arquivos pelos quais o app se atualiza e confere o release assinado, e uma cópia velha em cache atrasaria uma atualização ou uma correção. O resto pode ficar em cache.
+- **Sem log de acesso**, ou sem o IP.
+
+O bloco `app.example.org` do `remote/relay/Caddyfile.example` é a receita pronta, com os cabeçalhos acima. (`npm run remote:web:serve` serve a pasta só em `localhost`, para prova no celular; não é para publicar.)
 
 Se o build já entrega uma `Content-Security-Policy` por cabeçalho, junte `frame-ancestors 'none'` a ela em vez de mandar duas.
 
