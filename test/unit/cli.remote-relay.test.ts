@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { cmdRemote, describeStatus, type RemoteIo } from '../../src/cli/remote.ts'
 import { DaemonError, type DaemonClient } from '../../src/daemon/client.ts'
-import { KEEP_TERMS } from '../../extensions/remote/rules.ts'
+import { KEEP_TERMS, KEEP_UNAVAILABLE } from '../../extensions/remote/rules.ts'
 
 const BENCH_HOME = 'C:\\atrium\\.tmp\\bench-home-cli-relay'
 
@@ -41,12 +41,22 @@ describe('tether remote on: the relay', () => {
     assert.match(f.out.join(''), /relay próprio/)
   })
 
-  test('on --keep without --accept, the text never accepted: the text is printed and nothing is switched on', async () => {
-    const f = fakeIo()
+  test('on --keep without --accept, the text never accepted: the daemon\'s refusal with the text, and how to accept', async () => {
+    const f = fakeIo({ refuse: `para ligar pelo relay da Keep, aceite antes o texto dele (versão ${KEEP_TERMS.version}): ${KEEP_TERMS.text}` })
     assert.equal(await cmdRemote(['on', '--keep'], f.io), 2)
-    assert.deepEqual(ons(f.sent), [])
+    assert.deepEqual(ons(f.sent), [{ name: 'remote.on', args: { relay: 'keep' } }], 'no acceptance sent')
     assert.ok(f.err.join('').includes(KEEP_TERMS.text))
-    assert.match(f.err.join(''), /tether remote on --keep --accept/)
+    assert.match(f.err.join(''), /Para aceitar: tether remote on --keep --accept/)
+    assert.deepEqual(f.out, [])
+  })
+
+  test('the Keep\'s relay not up yet: the sentence, a code other than 0, nothing said as on', async () => {
+    for (const argv of [['on', '--keep'], ['on', '--keep', '--accept']]) {
+      const f = fakeIo({ refuse: KEEP_UNAVAILABLE })
+      assert.notEqual(await cmdRemote(argv, f.io), 0, argv.join(' '))
+      assert.match(f.err.join(''), /O relay da Keep ainda não está disponível\./)
+      assert.deepEqual(f.out, [])
+    }
   })
 
   test('on --keep --accept: the version the daemon says goes with the request; the text is printed', async () => {
@@ -56,13 +66,11 @@ describe('tether remote on: the relay', () => {
     assert.ok(f.out.join('').includes(KEEP_TERMS.text))
   })
 
-  test('on --keep with the current text accepted needs no flag; an older acceptance does', async () => {
-    const ok = fakeIo({ status: { accepted: { version: KEEP_TERMS.version, at: '2026-11-29T10:00:00.000Z' } } })
+  test('on --keep with the text accepted (the daemon takes it) needs no flag', async () => {
+    const ok = fakeIo()
     assert.equal(await cmdRemote(['on', '--keep'], ok.io), 0)
     assert.deepEqual(ons(ok.sent), [{ name: 'remote.on', args: { relay: 'keep' } }])
-    const old = fakeIo({ status: { accepted: { version: 1, at: '2026-11-01T10:00:00.000Z' }, keepTerms: { version: 2, text: 'Texto novo.' } } })
-    assert.equal(await cmdRemote(['on', '--keep'], old.io), 2)
-    assert.match(old.err.join(''), /Texto novo\./)
+    assert.match(ok.out.join(''), /ligado pelo relay da Keep/)
   })
 
   test('a change that leaves the paired devices out: the refusal says how to confirm; --confirm sends it', async () => {

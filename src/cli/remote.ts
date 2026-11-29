@@ -131,17 +131,16 @@ async function turnOn(client: DaemonClient, a: ReturnType<typeof parseArgs>, io:
   let args: Record<string, unknown>
   let said: string
   if (keep) {
-    const s = await req(client, 'remote.status') as Status
-    const terms = s.keepTerms
-    if (!terms) { io.err('tether: este tetherd ainda não conhece o relay da Keep: atualize o tether.\n'); return 1 }
-    const current = (s.accepted?.version ?? 0) >= terms.version
-    if (!current && !a.flags.has('accept')) {
-      io.err(`Para ligar pelo relay da Keep, leia e aceite o texto dele (versão ${terms.version}):\n\n  ${terms.text}\n\nPara aceitar: tether remote on --keep --accept\n`)
-      return 2
+    // Whether the Keep's relay is up, and whether its text is accepted, is the daemon's to say: without --accept the request
+    // goes as is, and its refusal (not up yet; or the text, to be read and accepted) is printed.
+    let accept: { version: number; text: string } | undefined
+    if (a.flags.has('accept')) {
+      accept = (await req(client, 'remote.status') as Status).keepTerms
+      if (!accept) { io.err('tether: este tetherd ainda não conhece o relay da Keep: atualize o tether.\n'); return 1 }
     }
-    args = { relay: 'keep', ...(a.flags.has('accept') ? { accept: terms.version } : {}), ...confirm }
-    said = a.flags.has('accept')
-      ? `Você aceitou o texto do relay da Keep (versão ${terms.version}):\n  ${terms.text}\nAcesso remoto ligado pelo relay da Keep (bancada).\n`
+    args = { relay: 'keep', ...(accept ? { accept: accept.version } : {}), ...confirm }
+    said = accept
+      ? `Você aceitou o texto do relay da Keep (versão ${accept.version}):\n  ${accept.text}\nAcesso remoto ligado pelo relay da Keep (bancada).\n`
       : 'Acesso remoto ligado pelo relay da Keep (bancada).\n'
   } else {
     const web = a.options.web
@@ -152,7 +151,12 @@ async function turnOn(client: DaemonClient, a: ReturnType<typeof parseArgs>, io:
     await req(client, 'remote.on', args)
   } catch (e) {
     const m = e instanceof Error ? e.message : String(e)
-    // The daemon's sentence for a change that leaves the paired devices out ends asking for the confirmation.
+    // The daemon's sentence for a change that leaves the paired devices out ends asking for the confirmation; the one for
+    // the Keep's text not accepted carries the text.
+    if (/aceite antes o texto/.test(m)) {
+      io.err(`tether: ${m}\nPara aceitar: tether remote on --keep --accept\n`)
+      return 2
+    }
     io.err(`tether: ${m}${/Confirme a troca/.test(m) ? '\nPara confirmar a troca: repita com --confirm.' : ''}\n`)
     return 1
   }
