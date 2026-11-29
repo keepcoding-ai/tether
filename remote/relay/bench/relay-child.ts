@@ -1,0 +1,57 @@
+// The relay under load, in a process of its own so that the memory the bench measures is the relay's alone. Started
+// by `run.ts` with `--expose-gc` and an IPC channel; argv[2] is a JSON with the limits to override and the proxies to
+// trust. Over IPC it answers `sample` (two full GCs, then `process.memoryUsage()`, `stats()` and the count of each
+// log event) and `stop` (closes the relay and exits). It exits too when the channel goes, so it never outlives the bench.
+import { getHeapSpaceStatistics } from 'node:v8'
+import { startRelay } from '../src/shell.ts'
+import type { RelayLimits } from '../src/limits.ts'
+
+interface ChildConfig { limits?: Partial<RelayLimits>; trustProxy?: string[] }
+
+type Request = { id: number; type: 'sample' } | { id: number; type: 'stop' }
+
+const gc = (globalThis as { gc?: () => void }).gc
+if (!gc || !process.send) {
+  process.stderr.write('relay-child: precisa de --expose-gc e de um canal IPC (rode pelo run.ts)\n')
+  process.exit(2)
+}
+
+const config = JSON.parse(process.argv[2] ?? '{}') as ChildConfig
+/** Count of each log event: the names are a fixed set in the core, so the map stays small. */
+const counts: Record<string, number> = {}
+const relay = await startRelay({
+  port: 0,
+  host: 'localhost',
+  limits: config.limits,
+  trustProxy: config.trustProxy,
+  log: event => { counts[event] = (counts[event] ?? 0) + 1 },
+})
+
+const reply = (m: unknown): void => { process.send?.(m) }
+
+let stopping = false
+async function stop(id?: number): Promise<void> {
+  if (stopping) return
+  stopping = true
+  await relay.close()
+  if (id === undefined || !process.connected) process.exit(0)
+  process.send?.({ id, type: 'stopped' }, () => process.exit(0))
+}
+
+process.on('message', (m: Request) => {
+  if (m.type === 'sample') {
+    const t0 = performance.now()
+    gc()
+    gc()
+    const gcMs = performance.now() - t0
+    // Per V8 space: code and feedback grow while the JIT warms up, which is not a leak of the relay's own state.
+    const spaces = Object.fromEntries(getHeapSpaceStatistics().map(s => [s.space_name, s.space_used_size]))
+    reply({ id: m.id, type: 'sample', gcMs, memory: process.memoryUsage(), spaces, cpu: process.cpuUsage(), stats: relay.stats(), counts: { ...counts } })
+  } else if (m.type === 'stop') {
+    void stop(m.id)
+  }
+})
+// The bench went away (crashed or was killed): the relay goes with it.
+process.on('disconnect', () => { void stop() })
+
+reply({ type: 'ready', port: relay.port, aud: relay.aud, pid: process.pid })
