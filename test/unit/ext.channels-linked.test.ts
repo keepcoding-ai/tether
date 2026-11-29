@@ -144,11 +144,25 @@ describe('channels: the linked gestures (a channel tied to another extension\'s 
     assert.equal(taken.channel.name, 'casa-nova-2')
   })
 
+  test('say: one line of the tether to a member, delivered to it alone; a non-member, a blank body, a closed or a desk channel is refused', async () => {
+    const r = await ch.linked.say(obra, { body: 'Guga respondeu a decisão «X?»: sim', to: A, by: USER })
+    assert.ok(r.ok, JSON.stringify(r))
+    assert.deepEqual(r.line.from, { id: 'tether', name: 'tether', role: 'system' })
+    assert.equal(r.line.kind, 'message')
+    assert.equal(r.line.to?.length, 1)
+    assert.equal(lastLine(obra).body, 'Guga respondeu a decisão «X?»: sim')
+    assert.notEqual(r.receipt, undefined)
+    assert.deepEqual(await ch.linked.say(obra, { body: 'oi', to: C, by: USER }), { ok: false, error: 'not-member' })
+    assert.deepEqual(await ch.linked.say(obra, { body: '  ', to: A, by: USER }), { ok: false, error: 'bad-request' })
+    assert.deepEqual(await ch.linked.say('c_none', { body: 'oi', to: A, by: USER }), { ok: false, error: 'unknown-channel' })
+  })
+
   test('a desk channel is not a linked one; an unknown channel is refused', async () => {
     const desk = await ch.desk.open('linked-desk', { name: 'mesa-linked-desk', title: 'Mesa', owner: A, panes: [] })
     assert.ok(desk.ok, JSON.stringify(desk))
     assert.deepEqual(await ch.linked.setOwner(desk.channel.id, B, USER), { ok: false, error: 'bad-request' })
     assert.deepEqual(await ch.linked.retitle(desk.channel.id, 'X', 'x', USER), { ok: false, error: 'bad-request' })
+    assert.deepEqual(await ch.linked.say(desk.channel.id, { body: 'oi', to: A, by: USER }), { ok: false, error: 'bad-request' })
     assert.deepEqual(await ch.linked.setOwner('c_none', B, USER), { ok: false, error: 'unknown-channel' })
   })
 })
