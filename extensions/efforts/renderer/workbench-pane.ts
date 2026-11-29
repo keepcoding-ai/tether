@@ -67,7 +67,7 @@ export class WorkbenchPane implements IContentRenderer {
   private readonly newBtn = el('button', 'ef-btn pri')
   private readonly main = el('div', 'ef-main')
   private readonly notice = el('div', 'ef-notice')
-  private readonly kanban = createKanban((id, how) => { this.host.openEffort(id, how) }, () => { this.set({ allDone: !this.state.allDone }) })
+  private readonly kanban = createKanban((id, how) => { this.host.openEffort(id, how) }, () => { this.set({ allDone: !this.state.allDone }) }, tab => { this.set({ tab }) })
   private readonly list = createList((id, how) => { this.host.openEffort(id, how) }, key => { this.sortBy(key) })
   private readonly mural = createMural({
     open: (id, how) => { this.host.openEffort(id, how) },
@@ -338,7 +338,7 @@ export class WorkbenchPane implements IContentRenderer {
     if (waiting) this.drawNotice(c.error)
     if (kanban) {
       const columns = boardColumns(all, this.state, now)
-      this.kanban.update(columns, anyFilter(this.state.filter), on && !barOn(this.state.filter), ctx, this.state.allDone)
+      this.kanban.update(columns, anyFilter(this.state.filter), on && !barOn(this.state.filter), ctx, this.state.allDone, { tier: this.tier, tab: this.state.tab })
       c.wantCode(columns.flatMap(col => col.cards.map(s => s.id)))
     } else if (view === 'mural') {
       const cards = muralOrder(shown)
