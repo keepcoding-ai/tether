@@ -8,6 +8,7 @@
 //   no owner / `ended`   -> closed by the person, readable
 //   desk gone from map   -> closed
 //   desk renamed         -> the title follows, the name stays
+//   channel before `nameBy` -> once, while open: the plain name its desk gave it becomes the desk room (-desk); any other is kept
 //   for-agents off       -> nothing follows (the feed is inactive: the channels stay as they are); on again, one pass
 //   system desk          -> no channel
 //   a pane in / out      -> joins by 'desk' unless removed / leaves if the desk brought it, and out of `removed` (P5, C18)
@@ -19,7 +20,7 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { DeskMap, DeskMapDesk } from '../../../src/daemon/protocol.ts'
 import { deskOwnerFeed, type DeskOwnerFact, type DeskOwnerFeed } from '../../for-agents/desk-owners.ts'
-import { deskChannelId, deskRoomName, isDeskChannel, joinsByDesk, type AgentId, type Channel } from '../rules.ts'
+import { bornRoomOf, deskChannelId, deskRoomName, isDeskChannel, isPlainDeskRoomName, joinsByDesk, type AgentId, type Channel } from '../rules.ts'
 import type { Channels } from './fanout.ts'
 
 /** What the desk channel uses of the daemon API. */
@@ -91,7 +92,28 @@ export function wireDeskChannels(api: DeskChannelsApi, ready: Promise<Channels>,
       if (ch.title !== desk.name) refused(`título ${id}`, await c.desk.retitle(id, desk.name))
       if (ownerMoved(ch, fact!)) refused(`owner ${id}`, await c.desk.setOwner(id, owner))
     }
+    await judgeName(c, deskId, desk)
     await followPanes(c, deskId, desk)
+  }
+
+  /**
+   * A desk channel from before `nameBy`, open, is looked at once, the first time its desk is followed: its room is the
+   * automatic one only when nobody changed it (its first line says it was born with this name) and it is still the plain slug
+   * of the desk's name (`atrium`, `atrium-2`). Then it takes the desk room (`atrium-desk`) and the members are told; anything
+   * else is marked `hand` and never touched. Both leave `nameBy` set, so this runs once per channel and a restart repeats nothing.
+   * A closed channel is left as it is until its desk reopens it. Cost: one read of the first line, once, and nothing after.
+   */
+  async function judgeName(c: Channels, deskId: string, desk: DeskMapDesk): Promise<void> {
+    const id = deskChannelId(deskId)
+    const ch = c.store.get(id)
+    if (!ch || ch.closed || ch.nameBy !== undefined) return
+    const [first] = await c.store.peek(id, 1, 1)
+    const born = first?.seq === 1 ? bornRoomOf(first.body) : undefined
+    if (born !== ch.name || !isPlainDeskRoomName(ch.name, desk.name)) {
+      refused(`nome ${id}`, await c.desk.keepName(id))
+      return
+    }
+    refused(`nome ${id}`, await c.desk.autoName(id, deskRoomName(desk.name, c.store.openNames())))
   }
 
   /**

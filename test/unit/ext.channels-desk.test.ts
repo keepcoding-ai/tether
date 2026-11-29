@@ -496,4 +496,98 @@ describe('the desk channel (F1)', () => {
     await said('#sexta-desk foi encerrado: a mesa ficou sem dono', 'd6', from)
     assert.equal(channelOf('d6')!.closed!.by, USER)
   })
+
+  // ---- the room of the desk channels that already existed (nameBy absent) ----
+  /** A desk channel as the tetherd wrote it before `nameBy`: born with `room`, the marker absent. */
+  const legacyChannel = async (deskId: string, room: string, title: string): Promise<Channel> => {
+    const r = await ch.desk.open(deskId, { name: room, title, owner, panes: [] })
+    assert.ok(r.ok)
+    delete r.channel.nameBy
+    return r.channel
+  }
+  const roomLine = (deskId: string, body: string): LineEvent | undefined => lines.find((e) => e.channelId === deskChannelId(deskId) && e.line.body === body)
+
+  test('migration: a desk channel that still has the plain name its desk gave it takes -desk, once, and the members are told', async () => {
+    assert.ok((await ch.create(USER, { name: 'tether' })).ok, 'the common channel that made it tether-2')
+    await legacyChannel('d11', 'tether-2', 'Tether')
+    desks.d11 = deskOf('d11', 'Tether', [owner])
+    await sendMap()
+    await give('d11', owner)
+    const told = '#tether-2 agora é #tether-desk: o canal da mesa passou a levar o sufixo -desk'
+    await said(told, 'd11')
+    const c = channelOf('d11')!
+    assert.equal(c.name, 'tether-desk')
+    assert.equal(c.nameBy, 'desk')
+    assert.equal(ch.store.findOpen('tether')?.desk, undefined, 'the common channel keeps its name')
+    const line = roomLine('d11', told)!.line
+    assert.deepEqual([line.event?.type, line.event?.by, line.from.role], ['rename', undefined, 'system'])
+    assert.equal((await openStore(fsIo, home)).get(c.id)!.nameBy, 'desk', 'on disk')
+
+    // Idempotent: a restart and the desk renamed change nothing more (the title follows, the name stays).
+    const settled = await lastSeq('d11')
+    rewire()
+    desks.d11 = { ...desks.d11!, name: 'Tether Novo' }
+    await sendMap()
+    await until('title', (x) => x!.title === 'Tether Novo', 'd11')
+    await sleep(200)
+    assert.equal(channelOf('d11')!.name, 'tether-desk')
+    assert.equal(await lastSeq('d11'), settled, 'no second line')
+
+    // A name chosen by hand after it sticks through the same.
+    assert.ok((await ch.rename(USER, c.id, 'meu-tether')).ok)
+    rewire()
+    desks.d11 = { ...desks.d11!, name: 'Tether Outro' }
+    await sendMap()
+    await until('title', (x) => x!.title === 'Tether Outro', 'd11')
+    await sleep(200)
+    assert.equal(channelOf('d11')!.name, 'meu-tether')
+    assert.equal(channelOf('d11')!.nameBy, 'hand')
+  })
+
+  test('migration: a name taken by another open channel falls to -2', async () => {
+    assert.ok((await ch.create(USER, { name: 'bairro-desk' })).ok)
+    await legacyChannel('d15', 'bairro-2', 'Bairro')
+    desks.d15 = deskOf('d15', 'Bairro', [owner])
+    await sendMap()
+    await give('d15', owner)
+    await said('#bairro-2 agora é #bairro-desk-2: o canal da mesa passou a levar o sufixo -desk', 'd15')
+    assert.equal(channelOf('d15')!.name, 'bairro-desk-2')
+  })
+
+  test('migration: a desk channel renamed by hand, or whose desk changed name since, is marked hand and never touched', async () => {
+    const renamed = await legacyChannel('d12', 'academia-2', 'Academia')
+    assert.ok((await ch.rename(USER, renamed.id, 'academia-desk')).ok, 'renamed to the new form by hand')
+    delete renamed.nameBy
+    const away = await legacyChannel('d13', 'antiga', 'Antiga')
+    desks.d12 = deskOf('d12', 'Academia', [owner])
+    desks.d13 = deskOf('d13', 'Outra', [owner])
+    await sendMap()
+    const before = { d12: await lastSeq('d12'), d13: await lastSeq('d13') }
+    await give('d12', owner)
+    await give('d13', owner)
+    await until('judged', (c) => c!.nameBy === 'hand', 'd12')
+    await until('judged', (c) => c!.nameBy === 'hand', 'd13')
+    await sleep(200)
+    assert.equal(channelOf('d12')!.name, 'academia-desk')
+    assert.equal(channelOf('d13')!.name, away.name)
+    assert.equal(channelOf('d13')!.name, 'antiga')
+    assert.equal(await lastSeq('d12'), before.d12, 'no line: nobody was told')
+    assert.equal(await lastSeq('d13'), before.d13, 'no line: nobody was told')
+  })
+
+  test('migration: a closed desk channel is not touched; reopened by its desk, it is open and takes the desk room', async () => {
+    const shut = await legacyChannel('d14', 'velha-2', 'Velha')
+    assert.ok((await ch.desk.close(shut.id, 'gone')).ok)
+    desks.d14 = deskOf('d14', 'Velha', [owner])
+    await sendMap()
+    const closedAt = await lastSeq('d14')
+    await sleep(300)
+    assert.equal(channelOf('d14')!.name, 'velha-2')
+    assert.equal(channelOf('d14')!.nameBy, undefined, 'not looked at while closed')
+    assert.equal(await lastSeq('d14'), closedAt)
+    await give('d14', owner)
+    await said('#velha-2 agora é #velha-desk: o canal da mesa passou a levar o sufixo -desk', 'd14')
+    assert.equal(channelOf('d14')!.closed, undefined)
+    assert.equal(channelOf('d14')!.nameBy, 'desk')
+  })
 })
