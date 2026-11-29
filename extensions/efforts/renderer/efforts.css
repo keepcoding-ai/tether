@@ -253,7 +253,8 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-ep-dec-k { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--fg-dim); }
 .ef-ep-dec-q { margin: 0; font-weight: 600; }
 .ef-ep-opts { display: flex; flex-wrap: wrap; gap: 6px; }
-.ef-ep-ans { display: flex; gap: 6px; }
+.ef-ep-ans { display: flex; gap: 6px; align-items: flex-start; }
+.ef-ep-free { height: auto; min-height: 28px; padding: 4px 8px; resize: vertical; font: inherit; color: var(--fg); }
 .ef-ep-ans .ef-input { flex: 1; min-width: 0; }
 
 .ef-ep-sec { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
@@ -380,3 +381,4 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-ep-donelist { display: flex; flex-direction: column; gap: 4px; }
 .ef-ep-done { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); font-size: 12px; }
 .ef-ep-done-q { font-weight: 600; }
+.ef-ep-done-tx { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

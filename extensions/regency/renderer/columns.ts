@@ -236,17 +236,20 @@ function decisionCard(item: WaitingItem): HTMLElement {
       b.dataset.choice = String(i)
       ans.append(b)
     })
-  } else {
-    const input = el('input', 'rg-dec-in')
-    input.type = 'text'
-    input.placeholder = 'Sua resposta'
-    input.setAttribute('aria-label', `Responder: ${d.question}`)
-    input.maxLength = 500
-    const send = el('button', 'rg-dec-opt', 'Responder')
-    send.type = 'button'
-    send.dataset.action = 'ef-answer'
-    ans.append(input, send)
   }
+  // "Outra resposta": free text on every card (the only answer when there are no options). Enter sends, Shift+Enter breaks the line.
+  const free = el('div', 'rg-dec-free')
+  const input = el('textarea', 'rg-dec-in')
+  input.rows = 1
+  input.placeholder = 'Outra resposta'
+  input.title = 'Escreva a sua resposta; Enter envia'
+  input.setAttribute('aria-label', `Outra resposta: ${d.question}`)
+  input.maxLength = 2000
+  const send = el('button', 'rg-dec-opt', 'Responder')
+  send.type = 'button'
+  send.dataset.action = 'ef-answer'
+  free.append(input, send)
+  ans.append(free)
   r.append(qm, q, who, ans)
   return r
 }
