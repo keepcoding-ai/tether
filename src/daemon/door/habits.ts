@@ -1,0 +1,185 @@
+// The habits of the desks: which folders and launch profiles were opened lately, per desk and overall. One keeper, the only
+// writer of two files in the home:
+//   desk-habits.json    { desks: { [deskId]: { folders, profiles } }, profiles }   (the per-desk habits and the overall profiles)
+//   recent-folders.json [folder, ...]                                              (the overall folders; the app and the Regency read it)
+// Whoever opens (the person in the app, an agent, the CLI, a device) tells it through `note`; nobody else writes the files.
+// Folders are canonical and unique ignoring case, the newest first.
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { canonicalDir } from '../../core/paths-sync.ts'
+import type { DeskMap } from '../protocol.ts'
+import { DoorError, type DoorReplyBody, type DoorRequestHandler } from './port.ts'
+
+export const HABIT_FOLDERS_MAX = 12
+export const HABIT_PROFILES_MAX = 3
+
+/** What a desk (or the whole) remembers: the folders and the launch profile ids opened lately, newest first. */
+export interface Habit { folders: string[]; profiles: string[] }
+export interface Habits { desk: Habit; global: Habit }
+
+interface HabitsFile { desks: Record<string, Habit>; profiles: string[] }
+
+export const habitsPath = (home: string): string => join(home, 'desk-habits.json')
+export const recentFoldersPath = (home: string): string => join(home, 'recent-folders.json')
+
+const strings = (v: unknown): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '') : []
+
+/** `item` first, the others after it, without repeating (`fold`: ignoring case), at most `max`. */
+export function remember(list: readonly string[], item: string, max: number, fold = false): string[] {
+  const key = (s: string): string => fold ? s.toLowerCase() : s
+  return [item, ...list.filter((x) => key(x) !== key(item))].slice(0, max)
+}
+
+/** A folder list as the disk holds it, made canonical and unique (entries saved by older versions may differ only in casing). */
+function foldersOf(raw: unknown, canonical: (p: string) => string): string[] {
+  const out: string[] = []
+  for (const f of strings(raw)) {
+    const dir = canonical(f)
+    if (!out.some((o) => o.toLowerCase() === dir.toLowerCase())) out.push(dir)
+  }
+  return out.slice(0, HABIT_FOLDERS_MAX)
+}
+
+const habitOf = (raw: unknown, canonical: (p: string) => string): Habit => {
+  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as { folders?: unknown; profiles?: unknown }
+  return { folders: foldersOf(r.folders, canonical), profiles: strings(r.profiles).slice(0, HABIT_PROFILES_MAX) }
+}
+
+const clone = (h: Habit): Habit => ({ folders: [...h.folders], profiles: [...h.profiles] })
+
+export interface HabitKeeperOptions {
+  log: (msg: string) => void
+  /** The folder's canonical form; the real one by default (tests hand another). */
+  canonical?: (path: string) => string
+}
+
+export class HabitKeeper {
+  private home: string | undefined
+  private readonly log: (msg: string) => void
+  private readonly canonical: (path: string) => string
+  private file: HabitsFile = { desks: {}, profiles: [] }
+  private folders: string[] = []
+  private loaded: Promise<void> | undefined
+  private writing: Promise<void> = Promise.resolve()
+
+  constructor(opts: HabitKeeperOptions) {
+    this.log = opts.log
+    this.canonical = opts.canonical ?? canonicalDir
+  }
+
+  /** The home is known: the files are read on first use. */
+  attach(home: string): void { this.home = home }
+
+  /** The habits of a desk (empty when there is none or it has no record) and the overall ones. */
+  async habits(deskId?: string): Promise<Habits> {
+    await this.load()
+    const d = deskId !== undefined ? this.file.desks[deskId] : undefined
+    return { desk: d ? clone(d) : { folders: [], profiles: [] }, global: { folders: [...this.folders], profiles: [...this.file.profiles] } }
+  }
+
+  /**
+   * Something was opened: the folder and/or the launch profile go to the desk's habit (when `deskId`) and to the overall one.
+   * `profiles` is the migration of the app's old list (newest first): it goes after what is already there and changes no desk.
+   */
+  async note(note: { deskId?: string; folder?: string; profileId?: string; profiles?: readonly string[] }): Promise<void> {
+    await this.load()
+    const folder = note.folder ? this.canonical(note.folder) : undefined
+    const d = note.deskId !== undefined ? (this.file.desks[note.deskId] ??= { folders: [], profiles: [] }) : undefined
+    if (folder) {
+      this.folders = remember(this.folders, folder, HABIT_FOLDERS_MAX, true)
+      if (d) d.folders = remember(d.folders, folder, HABIT_FOLDERS_MAX, true)
+    }
+    if (note.profileId) {
+      this.file.profiles = remember(this.file.profiles, note.profileId, HABIT_PROFILES_MAX)
+      if (d) d.profiles = remember(d.profiles, note.profileId, HABIT_PROFILES_MAX)
+    }
+    if (note.profiles) {
+      const merged = [...this.file.profiles]
+      for (const p of note.profiles) if (!merged.includes(p)) merged.push(p)
+      this.file.profiles = merged.slice(0, HABIT_PROFILES_MAX)
+    }
+    this.persist(folder !== undefined)
+    await this.writing
+  }
+
+  /** A desk that is not in the map is forgotten (the map is the truth about which desks exist). */
+  async prune(map: DeskMap): Promise<void> {
+    await this.load()
+    const alive = new Set(map.desks.map((d) => d.id))
+    const gone = Object.keys(this.file.desks).filter((id) => !alive.has(id))
+    if (!gone.length) return
+    for (const id of gone) delete this.file.desks[id]
+    this.persist(false)
+    await this.writing
+  }
+
+  /** Resolves when everything noted is on disk. */
+  flush(): Promise<void> { return this.writing }
+
+  // ---- the pipe's `habits` and `habit` ---------------------------------------------------------------
+
+  readonly handleHabits: DoorRequestHandler = async (req): Promise<DoorReplyBody> => {
+    const deskId = (req as { deskId?: unknown }).deskId
+    if (deskId !== undefined && typeof deskId !== 'string') throw new DoorError('bad-request', 'habits: deskId precisa ser texto')
+    this.need()
+    return { habits: await this.habits(deskId) }
+  }
+
+  readonly handleHabit: DoorRequestHandler = async (req): Promise<DoorReplyBody> => {
+    const { deskId, folder, profileId, profiles } = req as { deskId?: unknown; folder?: unknown; profileId?: unknown; profiles?: unknown }
+    for (const [k, v] of Object.entries({ deskId, folder, profileId })) if (v !== undefined && (typeof v !== 'string' || !v)) throw new DoorError('bad-request', `habit: ${k} precisa ser texto`)
+    if (profiles !== undefined && (!Array.isArray(profiles) || !profiles.every((p) => typeof p === 'string'))) throw new DoorError('bad-request', 'habit: profiles precisa ser uma lista de textos')
+    this.need()
+    await this.note({
+      ...(deskId !== undefined ? { deskId: deskId as string } : {}), ...(folder !== undefined ? { folder: folder as string } : {}),
+      ...(profileId !== undefined ? { profileId: profileId as string } : {}), ...(profiles ? { profiles: profiles as string[] } : {}),
+    })
+    return {}
+  }
+
+  // ---- internals -------------------------------------------------------------------------------------
+
+  private need(): string {
+    if (!this.home) throw new DoorError('door-unavailable', 'a porta do agente não está disponível neste processo (habits)')
+    return this.home
+  }
+
+  private load(): Promise<void> {
+    return this.loaded ??= (async () => {
+      const home = this.need()
+      const read = async (path: string): Promise<unknown> => {
+        try { return JSON.parse(await readFile(path, 'utf8')) } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'ENOENT') this.log(`door: ${path} ilegível, ignorado: ${(e as Error).message}`)
+          return undefined
+        }
+      }
+      const raw = (await read(habitsPath(home))) as { desks?: unknown; profiles?: unknown } | undefined
+      const desks: Record<string, Habit> = {}
+      if (raw && typeof raw.desks === 'object' && raw.desks !== null) for (const [id, h] of Object.entries(raw.desks)) desks[id] = habitOf(h, this.canonical)
+      this.file = { desks, profiles: strings(raw?.profiles).slice(0, HABIT_PROFILES_MAX) }
+      this.folders = foldersOf(await read(recentFoldersPath(home)), this.canonical)
+    })()
+  }
+
+  /** Whole files, temp + rename, one write at a time; the last state wins. `withFolders`: recent-folders.json changed too. */
+  private persist(withFolders: boolean): void {
+    const home = this.need()
+    const habits = JSON.stringify(this.file, null, 2) + '\n'
+    const folders = withFolders ? JSON.stringify(this.folders, null, 2) + '\n' : undefined
+    this.writing = this.writing.then(async () => {
+      try {
+        await mkdir(home, { recursive: true })
+        await atomic(habitsPath(home), habits)
+        if (folders !== undefined) await atomic(recentFoldersPath(home), folders)
+      } catch (e) {
+        this.log(`door: não gravei os hábitos: ${(e as Error).message}`)
+      }
+    })
+  }
+}
+
+async function atomic(path: string, text: string): Promise<void> {
+  const tmp = `${path}.${process.pid}.tmp`
+  await writeFile(tmp, text)
+  await rename(tmp, path)
+}

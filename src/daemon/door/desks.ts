@@ -8,10 +8,13 @@ import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifec
 import type { DeskMap, DeskMapDesk, DeskMapPane } from '../protocol.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
 import type { DoorAgentDesks, DoorDesks } from './types.ts'
+import { HabitKeeper } from './habits.ts'
 import { placeFor, type DeskInfo, type Origin, type Placement } from '../../core/desk-affinity.ts'
 
 export interface DeskServiceOptions {
   log: (msg: string) => void
+  /** The folder's canonical form for the habits (the real one by default). */
+  canonical?: (path: string) => string
 }
 
 export function desksPath(home: string): string {
@@ -69,16 +72,21 @@ export class DeskService implements DoorDesks {
   private readonly listeners = new Set<(map: DeskMap) => void>()
   private writing: Promise<void> = Promise.resolve()
 
+  /** The folders and profiles opened lately, per desk and overall: the one keeper (see habits.ts). */
+  readonly habits: HabitKeeper
+
   private resolveReady!: () => void
 
   constructor(opts: DeskServiceOptions) {
     this.log = opts.log
+    this.habits = new HabitKeeper({ log: opts.log, ...(opts.canonical ? { canonical: opts.canonical } : {}) })
     this.ready = new Promise<void>((resolve) => { this.resolveReady = resolve })
   }
 
   /** The server's port arrived: the home is known, so the last map is read from disk. Once. */
   attach(port: SlotPort): void {
     this.port = port
+    this.habits.attach(port.home)
     readFile(desksPath(port.home), 'utf8').then((text) => {
       const map = parseDeskMap(JSON.parse(text))
       if (map && this.current === undefined) this.adopt(map)
@@ -198,6 +206,11 @@ export class DeskService implements DoorDesks {
   /** A pane was born in the desk by the agent: it is where the agent's next one goes by default (when it commands several). */
   agentOpened(slotId: string, deskId: string): void { this.agents?.opened(slotId, deskId) }
 
+  /** Remembers what was opened (folder, profile) in the desk where the pane was born and overall; a failure is logged, never thrown. */
+  noteHabit(deskId: string | undefined, what: { folder?: string; profileId?: string }): void {
+    this.habits.note({ ...(deskId !== undefined ? { deskId } : {}), ...what }).catch((e: unknown) => this.log(`door: hábito não gravado: ${(e as Error).message}`))
+  }
+
   /** What the agent extension registered (`DoorDesks.useAgentDesks`). */
   private agents: DoorAgentDesks | undefined
 
@@ -216,6 +229,7 @@ export class DeskService implements DoorDesks {
     await this.ready
     if (this.adopt(map)) {
       this.persist(port.home)
+      this.habits.prune(map).catch((e: unknown) => this.log(`door: hábitos não podados: ${(e as Error).message}`))
       port.broadcast({ t: 'desks', map })
       for (const l of [...this.listeners]) l(map)
     }
