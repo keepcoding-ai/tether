@@ -7,6 +7,8 @@ import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
 import { isSecretName } from '../../channels/attachments.ts'
 import { refuse } from '../../channels/daemon/verbs/common.ts'
+import type { DeskPort } from '../../for-agents/daemon.ts'
+import { giveDeskToOwner, releaseDesk, resolveDesk, withDesk, type DeskInfo } from './desk.ts'
 import { channelOfRoom, followOwner, followTitle, openChannel, roomOfChannel, type ChannelTie } from './channel.ts'
 import { LIST_MAX, type ActivityRead, type Attachment, type ListQuery, type Patch } from './store.ts'
 import { contrastWarning, isSafeId, isStatus, USER, type Author, type Decision, type Effort, type Label, type Status, type Summary } from '../rules.ts'
@@ -16,6 +18,10 @@ export const READ_ACTIVITY = 20
 
 export interface EffortsCtx extends ChannelTie {
   slots: Pick<TetherDaemon['slots'], 'get' | 'list'>
+  /** The desk map. Absent: a desk is taken as it is given and nothing is said of its name. */
+  desks?: Pick<TetherDaemon['desks'], 'map'>
+  /** The for-agents port of desk ownership; its function answers undefined while for-agents is off. Absent: no ownership. */
+  deskPort?: () => DeskPort | undefined
 }
 
 // ---- who ---------------------------------------------------------------------------------------
@@ -99,19 +105,21 @@ export async function createEffort(ctx: EffortsCtx, by: Author, a: CreateArgs): 
   else if (by.id !== USER) owner = { id: by.id, name: by.name }
   else refuse('no-owner', 'todo effort tem um agente dono: diga quem (owner)')
   const labels = a.labels ? await labelIdsOf(ctx, a.labels) : undefined
+  const desk = a.desk ? resolveDesk(ctx, a.desk) : a.desk
   const effort = await ctx.store.create({
     title: a.title, owner: owner.id, ownerName: owner.name,
-    ...(a.desk !== undefined ? { desk: a.desk } : {}), ...(labels ? { labels } : {}), ...(a.now !== undefined ? { now: a.now } : {}),
+    ...(desk !== undefined ? { desk } : {}), ...(labels ? { labels } : {}), ...(a.now !== undefined ? { now: a.now } : {}),
     ...(a.next !== undefined ? { next: a.next } : {}), ...(a.link !== undefined ? { link: a.link } : {}),
     ...(a.request !== undefined ? { request: a.request } : {}), ...(a.requestFrom !== undefined ? { requestFrom: a.requestFrom } : {}),
     ...(a.body !== undefined ? { body: a.body } : {}),
   }, by)
+  if (effort.desk) await giveDeskToOwner(ctx, effort, effort.desk, false)
   return openChannel(ctx, effort, by)
 }
 
 export interface ListArgs { status?: string; owner?: string; desk?: string; labels?: string[]; limit?: number; cursor?: string }
 
-export async function listEfforts(ctx: EffortsCtx, a: ListArgs): Promise<{ efforts: Summary[]; next?: string }> {
+export async function listEfforts(ctx: EffortsCtx, a: ListArgs): Promise<{ efforts: Array<Summary & DeskInfo>; next?: string }> {
   if (a.status !== undefined && !isStatus(a.status)) refuse('bad-status', `estado: um de queued, doing, stalled, review, done`)
   let owner = a.owner
   if (owner !== undefined) { try { owner = resolveAgent(ctx, owner).id } catch { /* a gone owner: its id as given */ } }
@@ -120,11 +128,12 @@ export async function listEfforts(ctx: EffortsCtx, a: ListArgs): Promise<{ effor
     ...(a.desk !== undefined ? { desk: a.desk } : {}), ...(a.labels ? { labels: await labelIdsOf(ctx, a.labels) } : {}),
     ...(a.limit !== undefined ? { limit: a.limit } : {}), ...(a.cursor !== undefined ? { cursor: a.cursor } : {}),
   }
-  return ctx.store.list(q)
+  const page = await ctx.store.list(q)
+  return { ...page, efforts: page.efforts.map((s) => withDesk(ctx, s)) }
 }
 
 export interface EffortView {
-  effort: Effort
+  effort: Effort & DeskInfo
   body: string
   decisions: Decision[]
   attachments: Attachment[]
@@ -138,7 +147,7 @@ export async function readEffort(ctx: EffortsCtx, ref: string): Promise<EffortVi
   const got = await ctx.store.get(id)
   if (!got) refuse('no-effort', `o effort ${id} não existe`)
   const [attachments, activity, room] = await Promise.all([ctx.store.attachments(id), ctx.store.activity(id, { limit: READ_ACTIVITY }), roomOfChannel(ctx, got.effort.channel)])
-  return { ...got, attachments, activity, ...(room !== undefined ? { room } : {}) }
+  return { ...got, effort: withDesk(ctx, got.effort), attachments, activity, ...(room !== undefined ? { room } : {}) }
 }
 
 /** `null` clears a field (what `""` means in the verbs). */
@@ -163,9 +172,15 @@ async function change(ctx: EffortsCtx, by: Author, id: string, patch: Patch): Pr
   if (!cur) refuse('no-effort', `o effort ${id} não existe`)
   const name = ownerNameNow(ctx, patch.owner ?? cur.effort.owner)
   const full: Patch = name !== undefined && patch.ownerName === undefined && name !== cur.effort.ownerName ? { ...patch, ownerName: name } : patch
+  // The desk follows the effort's owner. A desk newly named is given first, so the port's refusal (a system desk) is the `set`'s.
+  const deskWas = cur.effort.desk
+  const deskIs = full.desk === undefined ? deskWas : (full.desk ?? undefined) || undefined
+  if (deskIs && deskIs !== deskWas) await giveDeskToOwner(ctx, cur.effort, deskIs, true)
   const { effort } = await ctx.store.update(id, full, by)
   if (effort.title !== cur.effort.title) await followTitle(ctx, effort, by)
   if (effort.owner !== cur.effort.owner) await followOwner(ctx, effort, by)
+  if (deskWas && deskWas !== deskIs) await releaseDesk(ctx, id, deskWas)
+  if (effort.desk && effort.desk === deskWas && effort.owner !== cur.effort.owner) await giveDeskToOwner(ctx, effort, effort.desk, false)
   return effort
 }
 
@@ -174,6 +189,7 @@ export async function setEffort(ctx: EffortsCtx, by: Author, ref: string, a: Set
   const patch: Patch = {}
   for (const k of ['title', 'status', 'now', 'next', 'link', 'desk', 'request', 'requestFrom'] as const) if (a[k] !== undefined) patch[k] = a[k]
   if (a.labels !== undefined) patch.labels = a.labels === null ? null : await labelIdsOf(ctx, a.labels)
+  if (patch.desk) patch.desk = resolveDesk(ctx, patch.desk)
   return change(ctx, by, id, patch)
 }
 

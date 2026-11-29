@@ -55,7 +55,7 @@ export const listVerb: EffortVerbDef = {
       ...pick({ status: optString(args, 'status'), owner: optString(args, 'owner'), desk: optString(args, 'desk'), cursor: optString(args, 'cursor') }),
       ...(labels ? { labels } : {}), ...(limit !== undefined ? { limit } : {}),
     })
-    const text = r.efforts.length ? r.efforts.map(effortLine).join('\n') + (r.next ? `\n(mais: --cursor ${r.next})` : '') : 'Nenhum effort.'
+    const text = r.efforts.length ? r.efforts.map((s) => effortLine(s)).join('\n') + (r.next ? `\n(mais: --cursor ${r.next})` : '') : 'Nenhum effort.'
     return ok(text, { efforts: r.efforts, ...(r.next ? { next: r.next } : {}) })
   },
 }

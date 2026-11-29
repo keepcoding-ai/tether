@@ -6,6 +6,9 @@
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { channelsReady } from '../channels/daemon.ts'
+import { deskPort } from '../for-agents/daemon.ts'
+import { deskOwnerFeed, type DeskOwnerFeed } from '../for-agents/desk-owners.ts'
+import { reconcileDesks, watchDeskOwners, withDesk, type DeskInfo } from './daemon/desk.ts'
 import type { EffortsCtx } from './daemon/ops.ts'
 import { registerEffortRequests } from './daemon/requests.ts'
 import { openEffortsStore, type ChangeEvent } from './daemon/store.ts'
@@ -15,14 +18,14 @@ import type { Label, Summary } from './rules.ts'
 export { manifest } from './manifest.ts'
 
 /** Event `effort`: one effort after a change; `summary` absent when it is gone. */
-export interface EffortEvent { id: string; summary?: Summary }
+export interface EffortEvent { id: string; summary?: Summary & DeskInfo }
 /** Event `labels`: the catalog after a change. */
 export interface LabelsEvent { labels: Label[] }
 
 /** Wires the store's changes to the screen's events. */
 export function emitChanges(api: Pick<TetherDaemon, 'events' | 'log'>, ctx: EffortsCtx): () => void {
   return ctx.store.onChange((e: ChangeEvent) => {
-    if (e.kind === 'effort') { api.events.emit('effort', { id: e.id, ...(e.summary ? { summary: e.summary } : {}) } satisfies EffortEvent); return }
+    if (e.kind === 'effort') { api.events.emit('effort', { id: e.id, ...(e.summary ? { summary: withDesk(ctx, e.summary) } : {}) } satisfies EffortEvent); return }
     void ctx.store.labels().then((labels) => api.events.emit('labels', { labels } satisfies LabelsEvent))
       .catch((err: unknown) => api.log(`efforts: catálogo de labels: ${(err as Error).message}`))
   })
@@ -33,13 +36,24 @@ export function activate(api: TetherDaemon): IDisposable[] {
   const ready = new Promise<EffortsCtx>((r) => { resolve = r })
   let stop: (() => void) | undefined
   let disposed = false
+  /** Once the record is open: the desks are reconciled (now, and each time for-agents turns on) and their owners listened to. */
+  const followDesks = async (a: TetherDaemon, ctx: EffortsCtx, feed: DeskOwnerFeed): Promise<void> => {
+    await Promise.all([a.desks.ready, feed.ready])
+    if (disposed) return
+    const run = (): void => { reconcileDesks(ctx).catch((e: unknown) => a.log(`efforts: a mesa dos efforts não reconciliou: ${(e as Error).message}`)) }
+    run()
+    const off = watchDeskOwners(ctx, feed)
+    const on = feed.onDidActivate(run)
+    const prev = stop
+    stop = () => { prev?.(); off(); on.dispose() }
+  }
   return [
     api.onStarted(() => {
       if (disposed) return
       const store = openEffortsStore({ io: api.io, home: api.home })
-      const ctx: EffortsCtx = { store, slots: api.slots, channels: channelsReady, log: (m) => api.log(m) }
+      const ctx: EffortsCtx = { store, slots: api.slots, channels: channelsReady, desks: api.desks, deskPort, log: (m) => api.log(m) }
       stop = emitChanges(api, ctx)
-      store.ready.then(() => resolve(ctx), (e: unknown) => api.log(`o registro dos efforts não abriu: ${(e as Error).message}`))
+      store.ready.then(() => { resolve(ctx); return followDesks(api, ctx, deskOwnerFeed) }, (e: unknown) => api.log(`o registro dos efforts não abriu: ${(e as Error).message}`))
     }),
     ...registerEffortVerbs(api, ready),
     ...registerEffortRequests(api, ready),
