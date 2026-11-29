@@ -16,6 +16,7 @@ import { DESK_GONE_TEXT, deskView } from './desk-rules.ts'
 import { signalOf } from './code-rules.ts'
 import { openLabelEditor } from './label-editor.ts'
 import { usesByLabel } from './label-rules.ts'
+import { tierOf, type Tier } from '../../regency/renderer/layout-rules.ts'
 import { createKanban } from './kanban.ts'
 import { createList } from './list-view.ts'
 import { createMural } from './mural.ts'
@@ -56,6 +57,8 @@ export class WorkbenchPane implements IContentRenderer {
   private frame = 0
   private clock: ReturnType<typeof setInterval> | undefined
   private resize: ResizeObserver | undefined
+  /** The tier of the pane's own width (the ruler of four); the views read it from `data-tier` on the root. */
+  private tier: Tier = 'desktop'
 
   private readonly sub = el('span', 'ef-sub')
   private readonly deskSel = el('select', 'ef-sel ef-desksel')
@@ -92,7 +95,13 @@ export class WorkbenchPane implements IContentRenderer {
       this.host.client.onDidChange(() => { this.schedule() }),
       this.host.onDidChangeWorld(() => { this.schedule() }),
     )
-    this.resize = new ResizeObserver(() => { if (this.element.clientWidth > 0) { this.kanban.refit(); this.list.refit(); this.mural.refit() } })
+    this.resize = new ResizeObserver(() => {
+      const w = this.element.clientWidth
+      if (w <= 0) return
+      this.applyTier(w)
+      this.kanban.refit(); this.list.refit(); this.mural.refit()
+    })
+    this.resize.observe(this.element)
     this.resize.observe(this.main)
     this.clock = setInterval(() => {
       if (this.element.offsetParent === null || document.hidden) return
@@ -181,6 +190,15 @@ export class WorkbenchPane implements IContentRenderer {
     try {
       await this.host.client.request('label', { id, text: l.text, fg: l.fg, bg: l.bg, ...(l.icon ? { icon: l.icon } : {}), ...(pinned ? { pinned: true } : {}) })
     } catch { /* the event of the next change shows the truth; nothing to undo here */ }
+  }
+
+  /** The pane's width, not the window's, decides the tier. A change of tier redraws what depends on it. */
+  private applyTier(width: number): void {
+    const next = tierOf(width)
+    if (this.element.dataset.tier === next) return
+    this.element.dataset.tier = next
+    this.tier = next
+    this.schedule()
   }
 
   // ---- state -------------------------------------------------------------------------------------
