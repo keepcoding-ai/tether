@@ -7,7 +7,7 @@
 // stay out: they are objects the core writes whole. Defaults and enums come from ui-settings.ts / theme.ts, so the readers
 // there (normalizeUi, normalizeTheme) and the registry cannot drift (a unit test holds that too). Pure.
 import type { ConfigurationNode } from './vscode-configuration-registry.ts'
-import { DEFAULT_UI, DIM_LEVELS, FIXED_DESK_LABELS } from './ui-settings.ts'
+import { DEFAULT_UI, DIM_LEVELS, FIXED_DESK_LABELS, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP } from './ui-settings.ts'
 import { DEFAULT_OS_NOTIFY, OS_NOTIFY_LEVELS } from './os-notify.ts'
 import { DEFAULT_THEME, THEME_LABEL, THEME_SETTINGS } from './theme.ts'
 import { DEFAULT_SUSPEND, SUSPEND_ENABLED_KEY, SUSPEND_IDLE_KEY, SUSPEND_IDLE_MAX, SUSPEND_IDLE_MIN } from './suspend-settings.ts'
@@ -49,6 +49,14 @@ export const CORE_SETTINGS: ConfigurationNode = {
     'ui.padsFollowFocus': {
       type: 'boolean', default: DEFAULT_UI.padsFollowFocus, title: 'Prancheta acompanha o painel/mesa',
       description: 'Fecha ao sair do painel ou mesa e reabre ao voltar.', section: 'Janela', order: 16,
+    },
+    'ui.zoom': {
+      type: 'integer', default: DEFAULT_UI.zoom, min: TEXT_SCALE_MIN, max: TEXT_SCALE_MAX, title: 'Zoom da interface (%)',
+      description: `A janela inteira cresce ou encolhe, em passos de ${TEXT_SCALE_STEP}%. Vale na hora, sem reiniciar. Atalhos: Ctrl+K Ctrl+= (aumentar), Ctrl+K Ctrl+- (diminuir) e Ctrl+K Ctrl+0 (100%).`, section: 'Texto', order: 5,
+    },
+    'ui.chatTextScale': {
+      type: 'integer', default: DEFAULT_UI.chatTextScale, min: TEXT_SCALE_MIN, max: TEXT_SCALE_MAX, title: 'Tamanho do texto do chat (%)',
+      description: `Só o texto das falas e o campo de digitação dos canais, em passos de ${TEXT_SCALE_STEP}%. Vale na hora, sem reiniciar. Atalhos: Ctrl+K Shift+= (aumentar), Ctrl+K Shift+- (diminuir) e Ctrl+K Shift+0 (100%).`, section: 'Texto', order: 6,
     },
     'notifications.os': {
       type: 'string', default: DEFAULT_OS_NOTIFY, enum: OS_NOTIFY_LEVELS, enumLabels: ['Todas', 'Só quando esperam você', 'Desligadas'],
