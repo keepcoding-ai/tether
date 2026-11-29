@@ -160,7 +160,7 @@ test('efforts tiers: the Mural and the Panel lay out by the pane width, nothing 
       const cols = cs.display === 'grid' ? cs.gridTemplateColumns.split(' ').length : 0
       return { tier: wb.dataset.tier ?? '', sw: main.scrollWidth, cw: main.clientWidth, cols, titles: Array.from(wb.querySelectorAll<HTMLElement>('.ef-mc-t, .ef-prow-t')).filter(t => t.offsetParent !== null).map(t => t.clientWidth) }
     }, sel)
-    const expectCols: Record<string, Record<string, number>> = { mural: { mobile: 1, tablet: 2, desktop: 3, wide: 5 }, panel: {} }
+    const expectCols: Record<string, number> = { mobile: 1, tablet: 2, desktop: 3, wide: 5 }
 
     for (const view of ['mural', 'panel'] as const) {
       await page.locator(`.ef-seg button[data-view="${view}"]`).click()
@@ -175,7 +175,7 @@ test('efforts tiers: the Mural and the Panel lay out by the pane width, nothing 
         assert.ok(p.sw <= p.cw, `${view} ${name}: nothing past the pane (${p.sw} > ${p.cw})`)
         assert.ok(p.titles.every(t => t >= 100), `${view} ${name}: titles readable ${p.titles}`)
         if (view === 'mural') {
-          const want = expectCols.mural[tier]!
+          const want = expectCols[tier]!
           if (tier === 'desktop') assert.ok(p.cols >= 3 && p.cols <= 4, `desktop columns ${p.cols}`)
           else if (tier === 'wide') assert.ok(p.cols >= want, `wide columns ${p.cols}`)
           else assert.equal(p.cols, want, `${name} columns`)
