@@ -12,7 +12,7 @@
 // another through a per-id promise chain that forgets the id when it drains. No lock: whoever acts is only recorded.
 import { constants } from 'node:fs'
 import { copyFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve as resolvePath } from 'node:path'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { readEffort, writeEffort } from '../frontmatter.ts'
 import {
@@ -75,6 +75,8 @@ export interface EffortsStore {
   renameAttachment(id: string, from: string, to: string, who: Author): Promise<{ name: string }>
   detach(id: string, name: string, who: Author): Promise<void>
   attachments(id: string): Promise<Attachment[]>
+  /** The absolute path on this machine of an effort's EFFORT.md, or of one of its attachments; computed now, never stored. */
+  pathOf(id: string, attachment?: string): Promise<string>
   onChange(listener: (e: ChangeEvent) => void): () => void
   /** Rebuilds the index from the folders (what `ready` does when the index is missing). */
   reindex(): Promise<void>
@@ -508,6 +510,15 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
     async attachments(id) {
       await ready
       return isSafeId(id) ? listAttachments(id) : []
+    },
+
+    async pathOf(id, attachment) {
+      await ready
+      if (!isSafeId(id) || !index.has(id)) throw new EffortError('no-effort')
+      if (attachment === undefined) return resolvePath(file(id, 'EFFORT.md'))
+      const name = safeAttachmentName(attachment)
+      if (!name || name !== attachment || !(await io.exists(file(id, `attachments/${name}`)))) throw new EffortError('no-attachment')
+      return resolvePath(file(id, `attachments/${name}`))
     },
 
     onChange(listener) {
