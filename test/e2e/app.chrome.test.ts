@@ -105,9 +105,8 @@ async function focusPane(page: Page, id: string): Promise<void> {
 }
 
 async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
-  await page.click('#btn-theme')
-  await page.waitForSelector('#theme-menu:not([hidden])')
-  await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  // Through the command: the toolbar folds the theme icon into the ≡ menu when the bar is short of room (d58dbe54).
+  assert.equal(await page.evaluate(id => window.__tether.runCommand(id), `theme.${scheme}`), 'ran')
   await page.waitForFunction(s => (document.documentElement as { dataset: Record<string, string> }).dataset.theme === s, scheme)
   await page.mouse.move(400, 300) // inside a card, away from its edges: no "+" in the screenshot
   await sleep(300)
@@ -907,8 +906,8 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     assert.equal(await attr(page, '.status-bar', 'role'), 'group')
     assert.equal(await attr(page, '.status-bar', 'aria-label'), 'Barra de status')
     assert.equal(await attr(page, '#drawer-pill', 'aria-pressed'), 'true')
-    // Every control without text carries a name.
-    assert.deepEqual(await probe<string[]>(page, `return [...document.querySelectorAll('button')].filter(b => !b.textContent.trim() && !b.getAttribute('aria-label') && !b.getAttribute('aria-labelledby')).map(b => b.id || b.className)`), [], 'every icon-only button has an aria-label')
+    // Every control without text carries a name. (A hidden one is no control yet: the ronda chip and the peek's back button get their name when they show.)
+    assert.deepEqual(await probe<string[]>(page, `return [...document.querySelectorAll('button')].filter(b => !b.closest('[hidden]') && !b.textContent.trim() && !b.getAttribute('aria-label') && !b.getAttribute('aria-labelledby')).map(b => b.id || b.className)`), [], 'every icon-only button has an aria-label')
 
     // ---- Tab order: bar -> capsule (the pill, then the active tab) -> right side ----
     await page.locator('#btn-sessions').focus()

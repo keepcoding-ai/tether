@@ -56,8 +56,8 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
 }
 
 async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
-  await page.click('#btn-theme')
-  await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  // Through the command, not the toolbar icon: below ~1250px the bar folds the theme icon into the ≡ menu (d58dbe54).
+  assert.equal(await page.evaluate(id => window.__tether.runCommand(id), `theme.${scheme}`), 'ran')
   await page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
 }
 
