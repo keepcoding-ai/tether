@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { conductorRegistry, type Conductor, type Detected } from '../../extensions/for-agents/conductor-api.ts'
-import { DENY_MESSAGE, ScreenDenier, SETTING_KEY } from '../../extensions/for-agents/daemon/deny-on-screen.ts'
+import { manifest } from '../../extensions/for-agents/manifest.ts'
+import { DENY_MESSAGE, LEGACY_SETTING_KEY, ScreenDenier, SETTING_KEY } from '../../extensions/for-agents/daemon/deny-on-screen.ts'
 import type { DeliveryMessage } from '../../src/daemon/ext-api.ts'
 import type { ScreenRead, SlotState } from '../../src/daemon/protocol.ts'
 import { sleep } from './daemon.helpers.ts'
@@ -152,6 +153,26 @@ describe('for-agents: deny a permission card on the screen of an unsafe guia wit
     await settle()
     assert.deepEqual(w.events, [])
     d.dispose()
+  })
+
+  test('the old key false: nothing, unless the new one says otherwise', async () => {
+    w.settings[LEGACY_SETTING_KEY] = false
+    w.settings[SETTING_KEY] = true
+    w.add('s1'); w.show('s1', CARD)
+    w.wait('s1')
+    await settle()
+    assert.notDeepEqual(w.events, [])
+    d.dispose()
+  })
+
+  test('the manifest declares both refusal preferences, on by default', () => {
+    const s = manifest.contributes!.settings!
+    for (const k of ['denyPermissionPrompts', 'denyPermissionPromptsOnScreen']) {
+      assert.equal(s[k]!.type, 'boolean', k)
+      assert.equal(s[k]!.default, true, k)
+      assert.ok(s[k]!.title && s[k]!.description, k)
+    }
+    assert.equal(SETTING_KEY, 'extensions.for-agents.denyPermissionPromptsOnScreen')
   })
 
   test('setting false: nothing', async () => {
