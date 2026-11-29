@@ -187,7 +187,7 @@ test('efforts M1: real Claudes: A creates, sets, asks and notes; B lists, reads 
   await rig.type(A, `Use as ferramentas efforts do tether, nesta ordem: 1) efforts_create com title "${TITLE}"; 2) efforts_set nesse effort com status "doing" e now "${NOW}"; 3) efforts_ask nesse effort com question "${QUESTION}" e options ["${OPT_1}", "${OPT_2}"]; 4) efforts_note nesse effort com text "${NOTE}". Não faça mais nada.`)
   const created = await rig.waitFor('effort created', async () => {
     const l = await rig.ask('list', {})
-    return (l.efforts as Array<{ title: string }>).find((e) => e.title === TITLE)
+    return (l.efforts as Array<{ id: string; title: string }>).find((e) => e.title === TITLE)
   }, 150_000)
   await rig.waitFor('A made its four calls', async () => (await rig.ask('read', { effort: created.id })).activity.some((a: { kind: string; text?: string }) => a.kind === 'note' && a.text === NOTE) || undefined, 150_000)
   await rig.idle(A)
