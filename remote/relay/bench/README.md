@@ -25,7 +25,7 @@ node remote/relay/bench/run.ts --houses 500 --devices 20 --minutes 30 --rss-max-
 | `--sample-s` | 5 a 30 | intervalo das amostras |
 | `--rss-max-mb` | 512 | teto do RSS do relay |
 | `--p99-max-ms` | 250 | teto do p99 de repasse |
-| `--out` | `RELAY_BENCH_OUT_DIR` ou `C:/atrium/.tmp/tether-agents/onda-3/regencia-remota/bench/` | relatório JSON (nunca dentro do repositório) |
+| `--out` | `RELAY_BENCH_OUT_DIR`, senão `tether-relay-bench/` no diretório temporário do sistema | relatório JSON (nunca dentro do repositório) |
 
 Os limites do relay ficam no padrão. A única exceção é `maxConns`, que sobe para 1,25 × os sockets quando a carga
 passa de 10 000, porque um processo só segura todos. Cada socket leva um `X-Forwarded-For` sintético (casa

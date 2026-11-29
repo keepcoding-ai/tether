@@ -10,6 +10,7 @@
 // is therefore a finding about the limits, not noise to raise them away.
 import { fork, type ChildProcess } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
@@ -48,7 +49,7 @@ interface Options {
   out: string
 }
 
-const DEFAULT_OUT_DIR = process.env.RELAY_BENCH_OUT_DIR ?? 'C:/atrium/.tmp/tether-agents/onda-3/regencia-remota/bench'
+const DEFAULT_OUT_DIR = process.env.RELAY_BENCH_OUT_DIR ?? join(tmpdir(), 'tether-relay-bench')
 
 function parseArgs(argv: readonly string[]): Options {
   const raw = new Map<string, string>()
