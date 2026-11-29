@@ -66,7 +66,7 @@ export const openVerb: VerbDef = {
     }
     // What the person did not say comes from the habits of the desk where the pane is born (core/desk-habits): the folder (the
     // agent's own pane counts as pointed), the profile (the engine's default, then its first, when there is no habit).
-    const habits = await deps.api.desks.habits(deskId)
+    const habits = await deps.api.desks.habitsOf(deskId)
     const pointed = askedCwd ?? deps.api.slots.get(owner)?.cwd
     const cwd = suggestFolder({ habits, ...(pointed ? { pointed } : {}) })
     if (!cwd) refuse('bad-request', 'cwd: sem pasta pedida nem hábito da mesa; informe a pasta')

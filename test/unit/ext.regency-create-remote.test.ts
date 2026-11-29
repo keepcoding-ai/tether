@@ -126,6 +126,20 @@ describe("tetherd's Creator", () => {
     ])
   })
 
+  test('no profile named: the desk habit picks it (of the engine), else the overall one, else the default', async () => {
+    const habits = async (id: string) => ({
+      desk: { folders: [], profiles: id === 'desk-1' ? ['bash', 'claude-2'] : [] },
+      global: { folders: [], profiles: id === 'desk-2' ? [] : ['claude'] },
+    })
+    const { creator, created } = creatorBench({ habits })
+    const folder = folderId('C:\\p\\obra', true)
+    await creator.create({ what: 'agent', engine: 'claude', deskId: 'desk-1', folder }, remote)
+    assert.equal((created[0] as { profileId?: string }).profileId, 'claude-2', 'the desk habit of the engine')
+    const none = creatorBench()
+    await none.creator.create({ what: 'agent', engine: 'claude', deskId: 'desk-1', folder }, remote)
+    assert.equal((none.created[0] as { profileId?: string }).profileId, 'claude', 'without habits, the default')
+  })
+
   test('each stale or foreign choice is refused by its code, before anything is created; only the portal may ask', async () => {
     const { creator, created } = creatorBench()
     const folder = folderId('C:\\p\\obra', true)

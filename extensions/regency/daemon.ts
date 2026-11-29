@@ -21,6 +21,7 @@ import type { DeskMap, DeskMapDesk, DoorSlots, ExtRequestContext } from '../../s
 import type { ErrorCode, SlotState } from '../../src/daemon/protocol.ts'
 import { AfarCaps, afarDevice } from '../../src/daemon/afar-caps.ts'
 import { isUnsafe } from '../../src/core/unsafe.ts'
+import { NO_HABITS, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import { EXT_ID } from './manifest.ts'
 import {
   ACT_TAKE, APP_ACT_BRIDGE_MS, APP_ACT_DONE, APP_ACT_EVENT, APP_ACT_REQUEST, APP_ACTS_PENDING_MAX, APP_ANSWER_CODES, appActAnswer, appActTarget, parseAppAct, seenMatches,
@@ -407,6 +408,8 @@ export interface CreateDeps {
   slots: Pick<DoorSlots, 'list' | 'create'>
   /** What was opened from afar goes to the desk's habits (api.desks.noteHabit). */
   noteHabit?: (deskId: string, what: { folder?: string; profileId?: string }) => void
+  /** The habits of the desk and the overall ones (api.desks.habits): what the profile of a creation with none named is picked from. */
+  habits?: (deskId: string) => Promise<HabitSet>
   /** The engines registered now (`claude`, `codex`…), without `shell`. */
   engines: () => Promise<readonly string[]>
   /**
@@ -500,8 +503,11 @@ export class Creator {
       profileId = p!.id
       unsafe = p!.unsafe === true
     } else {
-      // No profile named: the engine's default, as the app opens it (and badges it: "Claude modo dev" made the default is unsafe).
-      const d = this.#d.defaultFor(a.engine)
+      // No profile named: the one the habits of the desk suggest, else the engine's default, as the app opens it (and badges it:
+      // "Claude modo dev" made the default is unsafe).
+      const all = await this.#d.profiles()
+      const suggested = suggestProfile({ habits: await this.#d.habits?.(a.deskId) ?? NO_HABITS, profiles: all.map((x) => ({ id: x.id, agent: x.agent, ...(this.#d.defaultFor(x.agent)?.id === x.id ? { default: true } : {}) })), engine: a.engine })
+      const d = all.find((x) => x.id === suggested) ?? this.#d.defaultFor(a.engine)
       profileId = d?.id
       unsafe = unsafeProfile(d)
     }
@@ -568,6 +574,7 @@ export function activateWith(
     map: () => api.desks.map(),
     slots: api.slots,
     noteHabit: (deskId, what) => api.desks.noteHabit(deskId, what),
+    habits: (deskId) => api.desks.habitsOf(deskId),
     // Loaded when asked, as profilesOf: the registry loads the agents, which load the extensions (a cycle at import).
     engines: async () => (await import('../../src/agents/registry.ts')).agentRegistry.names(),
     profiles: () => profilesOf(api.io, api.home),
