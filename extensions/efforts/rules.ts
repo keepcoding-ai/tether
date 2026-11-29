@@ -63,6 +63,8 @@ export interface Summary {
   link?: string
   channel?: string
   openDecisions: number
+  /** The oldest open decision, so a card needs no read to show the question. */
+  question?: { id: string; text: string; askedByName: string }
   attachments: number
   updated: string
   updatedBy: Who
@@ -184,7 +186,7 @@ export function numberedName(name: string, n: number): string {
 }
 
 /** Summary from the effort and the two counts that live in other files. */
-export function summaryOf(e: Effort, openDecisions: number, attachments: number): Summary {
+export function summaryOf(e: Effort, openDecisions: number, attachments: number, question?: Decision): Summary {
   return {
     id: e.id, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName,
     ...(e.desk ? { desk: e.desk } : {}),
@@ -193,6 +195,8 @@ export function summaryOf(e: Effort, openDecisions: number, attachments: number)
     ...(e.next ? { next: e.next } : {}),
     ...(e.link ? { link: e.link } : {}),
     ...(e.channel ? { channel: e.channel } : {}),
-    openDecisions, attachments, updated: e.updated, updatedBy: e.updatedBy,
+    openDecisions,
+    ...(question ? { question: { id: question.id, text: question.question, askedByName: question.askedByName } } : {}),
+    attachments, updated: e.updated, updatedBy: e.updatedBy,
   }
 }

@@ -76,5 +76,8 @@ describe('summary', () => {
     const s = summaryOf(e, 2, 3)
     assert.deepEqual(s, { id: 'e_1', title: 'T', status: 'doing', owner: 'a1', ownerName: 'ana', labels: ['l_1'], now: 'n', openDecisions: 2, attachments: 3, updated: 'u', updatedBy: 'a1' })
     assert.notEqual(s.labels, e.labels)
+    const q = summaryOf(e, 1, 0, { id: 'd1', question: 'Qual?', askedBy: 'a1', askedByName: 'ana', askedAt: 't' })
+    assert.deepEqual(q.question, { id: 'd1', text: 'Qual?', askedByName: 'ana' })
+    assert.equal('question' in s, false)
   })
 })
