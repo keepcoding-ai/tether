@@ -8,6 +8,7 @@ import { runInNewContext } from 'node:vm'
 import { DENY_MAX, encodeOuter, randomBytes, toHex, type OuterFrame } from '../../../src/remote/index.ts'
 import { RelayCore, type Clock, type Peer, type Timers } from '../src/core.ts'
 import { RELAY_LIMITS, type RelayLimits } from '../src/limits.ts'
+import { benchLimits, FRAMES_PER_SECOND_MEASURED, framesPerSecond } from '../bench/limits.ts'
 import {
   data, deviceAdmit, dPair, FakeConn, houseAuth, makeDevice, makeHome, routeData, sleep, until, type Device, type Home,
 } from './fixtures.ts'
@@ -1577,6 +1578,44 @@ describe('relay core: the process-wide ceilings are shared, not taken (T8R-1)', 
     assert.deepEqual(stranger, wrong, 'an unknown house gets the uniform R_AUTH_FAIL, as a wrong signature does')
     assert.equal(stranger.frames.length, 1)
     assert.deepEqual([RELAY_LIMITS.verifiesKnownPerSecond, RELAY_LIMITS.verifiesPerIpPerSecondShort, RELAY_LIMITS.verifiesPer48PerSecondShort], [200, 1, 10])
+    core.shutdown()
+  })
+})
+
+describe('relay core: the ramp of the 500 × 20 bench, reduced (RR8, leva 4)', () => {
+  test('500 houses, each from its own IPv4, and their devices one IPv4 each, at the bench pace: no ceiling, no eviction, no refusal', async () => {
+    // The bench's limits for 500 × 20, as its child gets them; devices cut to 2 per house (the shape of the addresses
+    // and of the pace is what the limits see; 20 per house only multiplies the crypto of this test).
+    const limits = benchLimits({ nat: 1, ramp: 200 }, 500 * 21)
+    assert.deepEqual(limits, { maxConns: 13_125 })
+    const t = timed(limits)
+    const { core, logs } = t
+    const step = 1_000 / 200
+    const homes: Home[] = []
+    for (let i = 0; i < 500; i++) {
+      const h = await makeHome()
+      homes.push(h)
+      const conn = new FakeConn()
+      const peer = core.attach(conn, 'house', `10.0.${(i + 1) >> 8}.${(i + 1) & 255}`)!
+      core.message(peer, await houseAuth(h, (conn.frames('house')[0] as Frame<'R_CHALLENGE'>).r, AUD), true)
+      await until(() => conn.sent.length >= 2, 5000, `house ${i}`)
+      assert.equal(conn.last('house')?.type, 'R_AUTH_OK', `house ${i}`)
+      t.time.advance(step)
+    }
+    let g = 0
+    for (const h of homes) {
+      for (let k = 0; k < 2; k++, g++) {
+        const d = await device(core, await makeDevice(h, AUD), { ip: `11.0.${(g + 1) >> 8}.${(g + 1) & 255}` })
+        assert.equal(d.reply, 'R_OK', `device ${g}`)
+        t.time.advance(step)
+      }
+    }
+    assert.deepEqual([core.stats().houses, core.stats().routes, core.stats().pending], [500, 1_000, 0])
+    const limited = logs.filter(l => /"e":"limit\.|-evict"/.test(l))
+    assert.deepEqual(limited, [], 'no ceiling, budget or share was met on the way')
+    assert.equal(core.stats().violations, 0)
+    assert.ok(framesPerSecond({ houses: 500, devices: 20, rate: 2 }) > 2 * FRAMES_PER_SECOND_MEASURED,
+      'the full load at 2 frames/s asks more than twice what one process routed: the ramp dies of CPU, not of a ceiling')
     core.shutdown()
   })
 })

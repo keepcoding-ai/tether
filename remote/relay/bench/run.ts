@@ -18,8 +18,9 @@ import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
 import { decodeOuter, encodeOuter, randomBytes, toHex, WS_SUBPROTOCOL, MAX_INNER, type OuterFrame } from '../../../src/remote/index.ts'
 import type { RelayStats } from '../src/core.ts'
-import { RELAY_LIMITS, type RelayLimits } from '../src/limits.ts'
+import type { RelayLimits } from '../src/limits.ts'
 import { limitEnvName } from '../src/net.ts'
+import { benchLimits, FRAMES_PER_SECOND_MEASURED, framesPerSecond, MAX_HANDSHAKES } from './limits.ts'
 import { deviceAdmit, houseAuth, makeDevice, makeHome, type Device, type Home } from '../test/fixtures.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -283,34 +284,6 @@ const bump = (m: Record<string, number>, k: string | number, by = 1): void => { 
 // Main
 // ---------------------------------------------------------------------------------------------------------------
 
-/**
- * The limits the relay of the bench starts with, beyond the defaults: only what the shape of the load needs, so that
- * every other limit judges an honest load as it would in production. Each house comes from an address of its own and
- * the devices from one address per `--nat` of them (`X-Forwarded-For` from a trusted loopback), so the per-IP limits
- * only bite when `--nat` puts more devices behind one address than they allow, and the process-wide budgets only when
- * the bench holds more sockets, or opens them faster, than they allow. Passed to the child as `RELAY_LIMIT_*` in its
- * environment, through the same ranges the operator's variables go through; the report says which.
- */
-function benchLimits(o: Options, totalSockets: number): Partial<RelayLimits> {
-  const l: Partial<RelayLimits> = {}
-  const raise = (k: keyof RelayLimits, need: number): void => { if (need > RELAY_LIMITS[k]) l[k] = need }
-  raise('maxConns', Math.ceil(totalSockets * 1.25))
-  // Behind one NAT every device of it may be connected, and all of them may be handshaking at once.
-  // The bench's clients are IPv4: their ceiling of connections is connsPerIp4.
-  raise('connsPerIp4', o.nat)
-  raise('pendingPerIp', o.nat)
-  // Three verifications per socket an address may hold per minute, as the default is sized.
-  raise('verifiesPerIpPerMinute', 3 * o.nat)
-  // A key must not be allowed more than its /48 (the start checks it): the /48 ceilings follow, though the bench is IPv4.
-  raise('pendingPer48', o.nat)
-  raise('verifiesPer48PerMinute', 3 * o.nat)
-  // The ramp and every reconnection go through `--ramp` new sockets a second, each one verification, at most
-  // MAX_HANDSHAKES of them pending at once.
-  raise('verifiesPerSecond', 2 * o.ramp)
-  raise('maxPending', 2 * MAX_HANDSHAKES)
-  return l
-}
-
 /** The relay trusts the loopback as its proxy, and the bench sets `X-Forwarded-For` to a synthetic client per socket. */
 const TRUST_PROXY = ['::1', '127.0.0.0/8']
 const AUTH_TIMEOUT_MS = 15_000
@@ -320,7 +293,6 @@ const TICK_MS = 50
 const HOUSE_PING_MS = 20_000
 /** Above this many bytes waiting in a client socket the bench skips a frame: it is the bench that cannot keep up. */
 const CLIENT_BACKLOG = 1024 * 1024
-const MAX_HANDSHAKES = 256
 /**
  * Least span of post-warmup samples for a slope to fail a run: shorter runs come out `plano` or `inconclusivo`, unless
  * the heap grew past HEAP_GROWTH_MAX.
@@ -345,6 +317,12 @@ async function main(): Promise<number> {
     `entra e sai ${o.churn}/min (casas ${o.houseChurn}/min), ${o.rate} quadros/s por rota e sentido de ${o.bytes} bytes\n`)
   if (Object.keys(env).length > 0) {
     process.stdout.write(`limites do relay da bancada (só no filho, pelo ambiente): ${Object.entries(env).map(([k, v]) => `${k}=${v}`).join(' ')}\n`)
+  }
+  // One relay process is one thread: a load past what it routes in a second saturates it, whatever the limits.
+  const asked = framesPerSecond(o)
+  if (asked > FRAMES_PER_SECOND_MEASURED) {
+    process.stdout.write(`ATENÇÃO: a carga pede ~${asked} quadros/s ao relay; um processo deu conta de ~${FRAMES_PER_SECOND_MEASURED}/s ` +
+      `na medição de referência. Acima disso o repasse acumula e o relay para de responder. Baixe --rate ou o tamanho.\n`)
   }
 
   const relay = new RelayProcess({ env, trustProxy: TRUST_PROXY })
@@ -984,6 +962,11 @@ function regression(x: readonly number[], y: readonly number[]): { slope: number
 }
 
 main().then(code => { process.exitCode = code }, e => {
+  // The relay that does not answer a sample is a saturated relay, not a broken bench: say so first.
+  if (e instanceof Error && /não respondeu a sample/.test(e.message)) {
+    process.stderr.write('o relay não respondeu à amostra em 60 s: o laço de eventos dele está saturado (veja a linha ATENÇÃO da partida ' +
+      'e o repasse p99 das últimas amostras). A carga passou do que um processo repassa.\n')
+  }
   process.stderr.write(`bancada falhou: ${e instanceof Error ? e.stack ?? e.message : String(e)}\n`)
   process.exitCode = 1
 })
