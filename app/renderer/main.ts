@@ -5950,7 +5950,7 @@ function activateRendererExtensions(): void {
       },
       menus: {
         app: (item: RegistryMenuItem<CommandContext>) => add(menuRegistry.appendMenuItem(MenuId.App, item as RegistryMenuItem)),
-        context: (x, y, entries: ContextMenuEntry[]) => showContextMenu(x, y, fromExtMenu(entries)),
+        context: (x, y, entries: readonly ContextMenuRow[], opener) => showContextMenu(x, y, fromExtMenu(entries), opener),
       },
       links: {
         follow: (target, origin) => openLink(target, origin),
