@@ -74,8 +74,27 @@ test('app note links: Ctrl+click on a tether://tab link activates that tab; a pl
     await page.waitForTimeout(800) // Monaco's link detection settles
     assert.notEqual(await page.evaluate(() => window.__tether.activeId()), tabId, 'the note is the active panel')
 
-    const box = (await page.locator('.note-panel .monaco-editor .view-line').first().boundingBox())!
-    const x = box.x + 150, y = box.y + box.height / 2
+    // The middle of the link as rendered (the glyph width follows the editor font, so no fixed offset from the line's left edge).
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    const { x, y } = (await page.evaluate(() => {
+      const doc = (globalThis as any).document
+      const line = doc.querySelector('.note-panel .view-line')
+      const text = (line.textContent ?? '').replace(/ /g, ' ')
+      const mid = text.indexOf('tether://tab/') + 'tether://tab/'.length
+      const walker = doc.createTreeWalker(line, 4 /* NodeFilter.SHOW_TEXT */)
+      let offset = 0
+      for (let node = walker.nextNode() as any; node; node = walker.nextNode()) {
+        const len = node.textContent.length
+        if (mid < offset + len) {
+          const r = doc.createRange()
+          r.setStart(node, mid - offset); r.setEnd(node, mid - offset + 1)
+          const b = r.getBoundingClientRect()
+          return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+        }
+        offset += len
+      }
+      return undefined
+    }))!
     await page.mouse.click(x, y) // plain click: only places the caret
     await page.waitForTimeout(300)
     assert.notEqual(await page.evaluate(() => window.__tether.activeId()), tabId, 'a plain click does not follow')
