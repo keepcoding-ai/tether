@@ -30,7 +30,7 @@ export const createVerb: EffortVerbDef = {
       title: wantString(args, 'title'), ...pick({ owner: s('owner'), desk: s('desk'), now: s('now'), next: s('next'), link: s('link'), request: s('request'), requestFrom: s('request_from'), body: s('body') }),
       ...(optStrings(args, 'labels') ? { labels: optStrings(args, 'labels')! } : {}),
     })
-    return ok(`Effort criado: ${effortLine(e)}.${e.channel ? '' : ' (sem canal: veja a atividade)'}`, { effort: e })
+    return ok(`Effort criado: ${effortLine(ctx, e)}.${e.channel ? '' : ' (sem canal: veja a atividade)'}`, { effort: e })
   },
 }
 
@@ -55,7 +55,7 @@ export const listVerb: EffortVerbDef = {
       ...pick({ status: optString(args, 'status'), owner: optString(args, 'owner'), desk: optString(args, 'desk'), cursor: optString(args, 'cursor') }),
       ...(labels ? { labels } : {}), ...(limit !== undefined ? { limit } : {}),
     })
-    const text = r.efforts.length ? r.efforts.map((s) => effortLine(s)).join('\n') + (r.next ? `\n(mais: --cursor ${r.next})` : '') : 'Nenhum effort.'
+    const text = r.efforts.length ? r.efforts.map((s) => effortLine(ctx, s)).join('\n') + (r.next ? `\n(mais: --cursor ${r.next})` : '') : 'Nenhum effort.'
     return ok(text, { efforts: r.efforts, ...(r.next ? { next: r.next } : {}) })
   },
 }
@@ -71,7 +71,7 @@ export const readVerb: EffortVerbDef = {
     const e = v.effort
     const open = v.decisions.filter((d) => d.answeredAt === undefined)
     const text = [
-      effortLine(e),
+      effortLine(ctx, e),
       ...(v.room ? [`canal: #${v.room}`] : []),
       ...(e.now ? [`agora: ${e.now}`] : []), ...(e.next ? [`próximo: ${e.next}`] : []),
       ...(open.length ? [`decisões abertas: ${open.map((d) => `${d.id} ${d.question}`).join(' | ')}`] : []),
@@ -103,7 +103,7 @@ export const setVerb: EffortVerbDef = {
     set.labels = clearableList(args, 'labels')
     const clean = Object.fromEntries(Object.entries(set).filter(([, v]) => v !== undefined))
     const e = await setEffort(ctx, authorOfCaller(caller), wantString(args, 'effort'), clean)
-    return ok(`Effort atualizado: ${effortLine(e)}.`, { effort: e })
+    return ok(`Effort atualizado: ${effortLine(ctx, e)}.`, { effort: e })
   },
 }
 

@@ -51,7 +51,9 @@ export function activate(api: TetherDaemon): IDisposable[] {
     api.onStarted(() => {
       if (disposed) return
       const store = openEffortsStore({ io: api.io, home: api.home })
-      const ctx: EffortsCtx = { store, slots: api.slots, channels: channelsReady, desks: api.desks, deskPort, log: (m) => api.log(m) }
+      const ctx: EffortsCtx = {
+        store, slots: api.slots, channels: channelsReady, desks: api.desks, deskPort, log: (m) => api.log(m), nameOf: (id) => api.agents.nameOf(id),
+      }
       stop = emitChanges(api, ctx)
       store.ready.then(() => { resolve(ctx); return followDesks(api, ctx, deskOwnerFeed) }, (e: unknown) => api.log(`o registro dos efforts não abriu: ${(e as Error).message}`))
     }),

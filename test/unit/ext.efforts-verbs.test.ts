@@ -24,6 +24,8 @@ import { EFFORT_REQUESTS, registerEffortRequests } from '../../extensions/effort
 import { openEffortsStore } from '../../extensions/efforts/daemon/store.ts'
 import { EFFORT_VERBS, INSTRUCTIONS, registerEffortVerbs } from '../../extensions/efforts/daemon/verbs.ts'
 import { EXT_ID } from '../../extensions/efforts/manifest.ts'
+import { effortLine } from '../../extensions/efforts/daemon/verbs/common.ts'
+import type { Summary } from '../../extensions/efforts/rules.ts'
 import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
@@ -251,5 +253,24 @@ describe('efforts verbs and requests (M1 T2)', () => {
     assert.equal(e.channel, undefined)
     const notes = await ctx.store.activity(e.id)
     assert.ok(notes.some((n) => n.kind === 'note' && n.by === 'user' && n.byName === 'tether'), JSON.stringify(notes))
+  })
+})
+
+describe('effort line: the owner is named by the tether rule', () => {
+  const summary = (o: Partial<Summary>): Summary => ({ id: 'e_1', title: 'T', status: 'doing', owner: 'slot-1', labels: [], openDecisions: 0, attachments: 0, updated: 'u', updatedBy: 'slot-1', ...o } as Summary)
+  const names: Record<string, string> = { 'slot-1': 'Ana da Silva' }
+  const ctx = { nameOf: (id: string) => names[id] ?? id }
+
+  test('an owner without a recorded name shows the name of the slot', () => {
+    assert.match(effortLine(ctx, summary({})), / · dono Ana da Silva$/)
+  })
+
+  test('a recorded owner name wins over the slot name', () => {
+    assert.match(effortLine(ctx, summary({ ownerName: 'Bia' })), / · dono Bia$/)
+  })
+
+  test('an owner the tether does not know shows its id, and no owner shows "nenhum"', () => {
+    assert.match(effortLine(ctx, summary({ owner: 'slot-9' })), / · dono slot-9$/)
+    assert.match(effortLine({}, summary({ owner: '' })), / · dono nenhum$/)
   })
 })

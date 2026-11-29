@@ -22,6 +22,8 @@ export interface EffortsCtx extends ChannelTie {
   desks?: Pick<TetherDaemon['desks'], 'map'>
   /** The for-agents port of desk ownership; its function answers undefined while for-agents is off. Absent: no ownership. */
   deskPort?: () => DeskPort | undefined
+  /** The name to show for an agent slot id (the tether's rule: current name, else last seen, else the id). Absent: the id. */
+  nameOf?: (id: string) => string
 }
 
 // ---- who ---------------------------------------------------------------------------------------
