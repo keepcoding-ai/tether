@@ -41,9 +41,17 @@ export function deskOptions(known: readonly { id: string; name: string }[]): { v
 const DAEMON_NAME = 'tether'
 const DESK_NOTE = /^(a posse da mesa |a mesa |o dono da mesa )/
 
-/** Whether an entry is what the daemon wrote about the ownership of a desk (a note by the tether that speaks of a desk). */
-export const isDeskEntry = (e: Pick<ActivityEntry, 'kind' | 'by' | 'byName' | 'text'>): boolean =>
-  e.kind === 'note' && e.by === USER && e.byName === DAEMON_NAME && DESK_NOTE.test(e.text ?? '')
+/** The `field` of the change entry the daemon writes about the ownership of a desk. */
+export const DESK_OWNER_FIELD = 'desk-owner'
+
+/**
+ * Whether an entry is what the daemon wrote about the ownership of a desk: a change with `field: 'desk-owner'`.
+ * Legacy: entries written before that field existed are notes by the tether, recognised by the prefix of their text;
+ * that fallback only keeps the old log lines drawn as they were.
+ */
+export const isDeskEntry = (e: Pick<ActivityEntry, 'kind' | 'by' | 'byName' | 'text'> & { field?: string }): boolean =>
+  (e.kind === 'change' && e.field === DESK_OWNER_FIELD) ||
+  (e.kind === 'note' && e.by === USER && e.byName === DAEMON_NAME && DESK_NOTE.test(e.text ?? ''))
 
 /** The effort a desk shows on the tree: the one touched last among those that sit on it. */
 export function lastOfDesk<T extends Pick<Summary, 'desk' | 'updated'>>(efforts: readonly T[], deskId: string): T | undefined {

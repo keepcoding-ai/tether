@@ -68,6 +68,8 @@ export interface EffortsStore {
   ask(id: string, q: { question: string; options?: string[] }, who: Author): Promise<Decision>
   answer(id: string, decisionId: string, a: { answer?: string; choice?: number }, who: Author): Promise<Decision>
   note(id: string, text: string, who: Author): Promise<ActivityEntry>
+  /** The daemon's word about the ownership of a desk: a change entry `field: 'desk-owner'` (`from`/`to` are owner names), with the readable `text`. */
+  deskOwner(id: string, e: { text: string; from?: string; to?: string }, who: Author): Promise<ActivityEntry>
   activity(id: string, q?: { limit?: number; before?: number }): Promise<ActivityRead[]>
   labels(): Promise<Label[]>
   saveLabel(input: LabelInput, who: Author): Promise<Label>
@@ -404,6 +406,15 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
         if (t === '') throw new EffortError('bad-text')
         return { result: { at: '', by: who.id, byName: who.name, kind: 'note', text: t } as ActivityEntry, entries: [{ kind: 'note', text: t }], effort: cur.effort }
       }).then((e) => ({ ...e, at: (index.get(id)?.updated ?? e.at) }))
+    },
+
+    deskOwner(id, e, who) {
+      return mutate(id, who, async (cur) => {
+        const t = e.text.trim()
+        if (t === '') throw new EffortError('bad-text')
+        const entry = { kind: 'change' as const, field: 'desk-owner', ...(e.from !== undefined ? { from: e.from } : {}), ...(e.to !== undefined ? { to: e.to } : {}), text: t }
+        return { result: { at: '', by: who.id, byName: who.name, ...entry } as ActivityEntry, entries: [entry], effort: cur.effort }
+      }).then((x) => ({ ...x, at: (index.get(id)?.updated ?? x.at) }))
     },
 
     async activity(id, q = {}) {

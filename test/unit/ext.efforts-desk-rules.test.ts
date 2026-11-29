@@ -27,7 +27,15 @@ test('lastOfDesk: the effort touched last on that desk', () => {
 
 const item = (n: number, o: Partial<ActivityItem>): ActivityItem => ({ n, at: '2026-11-29T10:00:00Z', by: 'user', byName: 'tether', kind: 'note', text: '', ...o })
 
-test('the daemon words on a desk are changes: kept by "Mudanças", out of "Anotações"', () => {
+test('a desk-owner change is recognised by its field, whatever its text', () => {
+  const e = item(1, { kind: 'change', field: 'desk-owner', from: 'ana', to: 'bia', text: 'qualquer coisa' })
+  assert.equal(isDeskEntry(e), true)
+  assert.equal(isDeskEntry({ ...e, field: 'status' }), false)
+  assert.deepEqual(activityRows([e], 'changes').map(r => [r.n, r.text, r.desk]), [[1, 'qualquer coisa', true]])
+  assert.deepEqual(activityRows([e], 'notes'), [])
+})
+
+test('legacy: the daemon words on a desk are changes: kept by "Mudanças", out of "Anotações"', () => {
   const desk = item(1, { text: 'a mesa Obra passou de ana para bia (pelo effort)' })
   const plain = item(2, { byName: 'ana', by: 's1', text: 'a mesa ficou boa' })
   const change = item(3, { kind: 'change', field: 'status', to: 'doing', by: 's1', byName: 'ana' })

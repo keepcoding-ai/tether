@@ -57,9 +57,10 @@ const nameOfOwner = (ctx: EffortsCtx, o: Ownership): string => {
   return s ? slotTitle(s) : (o.ended?.name ?? o.owner)
 }
 
-async function say(ctx: EffortsCtx, effortId: string, text: string): Promise<void> {
+/** Tells Activity about a desk's ownership as a change `desk-owner` (`from`/`to` are owner names when the entry is a handover). */
+async function say(ctx: EffortsCtx, effortId: string, text: string, names: { from?: string; to?: string } = {}): Promise<void> {
   ctx.log(`effort ${effortId}: ${text}`)
-  await ctx.store.note(effortId, text, TETHER_AUTHOR).catch((e: unknown) => ctx.log(`effort ${effortId}: nota da mesa: ${(e as Error).message}`))
+  await ctx.store.deskOwner(effortId, { text, ...names }, TETHER_AUTHOR).catch((e: unknown) => ctx.log(`effort ${effortId}: nota da mesa: ${(e as Error).message}`))
 }
 
 async function withInflight<T>(deskId: string, fn: () => Promise<T>): Promise<T> {
@@ -92,9 +93,9 @@ export async function giveDeskToOwner(ctx: EffortsCtx, effort: Pick<Effort, 'id'
   }
   if (!previous || (previous.owner === effort.owner && !previous.ended)) return
   const to = effort.ownerName || effort.owner
-  await say(ctx, effort.id, `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to} (pelo effort)`)
+  await say(ctx, effort.id, `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to} (pelo effort)`, { from: nameOfOwner(ctx, previous), to })
   if (previous.givenBy.startsWith(KEEPER_PREFIX) && previous.givenBy !== keeper) {
-    await say(ctx, previous.givenBy.slice(KEEPER_PREFIX.length), `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to}, tomada por outro effort (${effort.id}); este mantém o vínculo`)
+    await say(ctx, previous.givenBy.slice(KEEPER_PREFIX.length), `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to}, tomada por outro effort (${effort.id}); este mantém o vínculo`, { from: nameOfOwner(ctx, previous), to })
   }
 }
 
@@ -145,7 +146,7 @@ async function changedFromOutside(ctx: EffortsCtx, deskId: string, ownerNow: str
     const text = ownerNow === undefined
       ? `a mesa ${desk} ficou sem dono, por fora do effort; ele mantém o vínculo`
       : `o dono da mesa ${desk} mudou por fora do effort (de ${s.ownerName || s.owner} para ${name ?? ownerNow}); ele mantém o vínculo e a posse volta a seguir o dono do effort na próxima troca`
-    await say(ctx, s.id, text)
+    await say(ctx, s.id, text, { from: s.ownerName || s.owner, ...(ownerNow !== undefined ? { to: name ?? ownerNow } : {}) })
   }
 }
 

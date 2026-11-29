@@ -67,7 +67,7 @@ async function bench() {
     deskPort: () => (state.on ? port : undefined), log: (m) => logs.push(m),
   }
   const off = watchDeskOwners(ctx, feed)
-  const notes = async (id: string): Promise<string[]> => (await store.activity(id, { limit: 100 })).filter((a) => a.kind === 'note').map((a) => (a as { text: string }).text)
+  const notes = async (id: string): Promise<string[]> => (await store.activity(id, { limit: 100 })).filter((a) => a.kind === 'note' || a.field === 'desk-owner').map((a) => (a as { text: string }).text)
   return { ctx, store, objects, port, state, notes, off, dropDesk: (id: string) => { map = { ...map, desks: map.desks.filter((d) => d.id !== id) } }, ownerOf: (d: string) => owners.deskOwnership(d) }
 }
 
@@ -103,6 +103,10 @@ describe('efforts desk', () => {
     const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1', desk: 'd1' })
     assert.equal(b.ownerOf('d1')?.owner, 'a1')
     assert.ok((await b.notes(e.id)).some((t) => /^a mesa Casa passou de Beto para .*Ana.* \(pelo effort\)$/.test(t)))
+    const entry = (await b.store.activity(e.id, { limit: 100 })).find((a) => a.field === 'desk-owner')
+    assert.equal(entry?.kind, 'change')
+    assert.equal(entry?.from, 'Beto')
+    assert.match(entry?.to ?? '', /Ana/)
   })
 
   test('changing the owner of the effort passes the desk along; the old owner loses it', async () => {
