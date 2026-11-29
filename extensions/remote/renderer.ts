@@ -5,7 +5,8 @@
 // them from anything but the app.
 import type { Disposable, TetherUi } from '../../app/renderer/ext-api.ts'
 import { STATUS_ID } from './manifest.ts'
-import { liveCount, remoteIcon, type RemoteStatusInput } from './rules.ts'
+import { liveCount, remoteIcon, type RemoteIcon, type RemoteStatusInput } from './rules.ts'
+import { afarIcon, type AfarIcon, type AfarPane } from './renderer/afar-icon.ts'
 import { DevicesView } from './renderer/devices-view.ts'
 import { remoteEmbeds } from './renderer/embed.ts'
 
@@ -23,7 +24,7 @@ export function activate(ui: TetherUi): Disposable[] {
   let view: DevicesView | undefined
   let disposed = false
   const listeners = new Set<() => void>()
-  const changed = (): void => { handle.update(); view?.paint(); for (const l of [...listeners]) l() }
+  const changed = (): void => { handle.update(); armAfar(); view?.paint(); for (const l of [...listeners]) l() }
 
   const refresh = async (): Promise<void> => {
     try {
@@ -67,22 +68,52 @@ export function activate(ui: TetherUi): Disposable[] {
     onDidChange: (l: () => void) => { listeners.add(l); return { dispose: () => { listeners.delete(l) } } },
   }
 
+  // Panes seen or typed into from afar (slotFacts().afar), wherever they live: the icon says it even when the pane is out of sight.
+  const afarNow = (): AfarIcon => {
+    const panes: AfarPane[] = []
+    for (const d of ui.desks.tree().desks) {
+      for (const p of d.panes) {
+        const afar = ui.panes.slotFacts(p.id)?.afar
+        if (afar) panes.push({ paneId: p.id, title: p.title, desk: d.name, afar })
+      }
+    }
+    return afarIcon(panes, Date.now())
+  }
+  // The icon is the status' own unless somebody is afar and the remote is on: "typing" is the attention colour AND a dot
+  // (a shape, not only colour; no animation), "watched" keeps the count of devices.
+  const face = (): { icon: RemoteIcon; afar: AfarIcon } => {
+    const icon = remoteIcon(status)
+    const afar = status?.on === true ? afarNow() : { kind: 'none' as const, tip: '' }
+    return { icon, afar }
+  }
+  let afarTimer: ReturnType<typeof setTimeout> | undefined
+  const armAfar = (): void => {
+    clearTimeout(afarTimer)
+    if (disposed) return
+    const left = status?.on === true ? afarNow().typingLeft : undefined
+    if (left !== undefined) afarTimer = setTimeout(() => { handle.update() ; armAfar() }, left + 50)
+  }
+
   const closePopover = (): void => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) }
   const handle = ui.status.register({
     id: STATUS_ID,
-    title: () => remoteIcon(status).title,
-    state: () => remoteIcon(status).state,
-    badge: () => remoteIcon(status).badge,
-    // A click goes to "Aparelhos" (the Regency's Sistema); without the Regency, the popover says the state.
+    title: () => { const s = face(); return s.afar.kind === 'none' ? s.icon.title : `${s.afar.tip}. ${s.icon.title}` },
+    state: () => { const s = face(); return s.afar.kind === 'typing' ? 'warn' : s.icon.state },
+    badge: () => { const s = face(); return s.afar.kind === 'typing' ? 'dot' : s.icon.badge },
+    // A click goes to the one pane afar when there is exactly one; with several (or none) it goes to "Aparelhos" (the
+    // Regency's Sistema); without the Regency, the popover says the state.
     render: pop => {
+      const s = face()
       pop.replaceChildren()
       const p = document.createElement('p')
       p.className = 'rr-pop'
-      p.textContent = remoteIcon(status).title
+      p.textContent = s.afar.kind === 'none' ? s.icon.title : `${s.afar.tip}. ${s.icon.title}`
       pop.append(p)
+      if (s.afar.target !== undefined) { ui.panes.reveal(s.afar.target); queueMicrotask(closePopover); return }
       if (remoteEmbeds.reveal()) queueMicrotask(closePopover)
     },
   })
+  const marks = ui.panes.onDidChangeMarks(() => { handle.update(); armAfar() })
 
   ui.test.expose('devices', () => view?.snapshot())
   ui.test.expose('icon', () => remoteIcon(status))
@@ -92,6 +123,7 @@ export function activate(ui: TetherUi): Disposable[] {
   void refresh().finally(loop)
   return [
     handle,
-    { dispose: () => { disposed = true; clearTimeout(timer); feed?.dispose(); view?.dispose() } },
+    marks,
+    { dispose: () => { disposed = true; clearTimeout(timer); clearTimeout(afarTimer); feed?.dispose(); view?.dispose() } },
   ]
 }
