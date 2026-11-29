@@ -142,7 +142,7 @@ test('app menu layer: the app menu stays above the editor minimap and scrollbar'
     for (const gone of ['theme.light', 'ui.desk-line', 'ui.dim-weak', 'ui.word-wrap', 'confirmations.restore']) assert.ok(!cmds.includes(gone), `${gone} left the menu`)
     const palette = new Set((await page.evaluate(() => window.__tether.commands())).map(c => c.id))
     for (const c of cmds) assert.ok(palette.has(c), `${c} is in the palette`)
-    console.log("CMDS", JSON.stringify(cmds)); assert.equal(cmds.length, 27)
+    assert.equal(cmds.length, 27)
 
     // The root fits without scrolling at the default size (1280x800) and in a modest window (1024x560).
     const fits = (): Promise<{ scrollHeight: number; clientHeight: number; top: number; bottom: number; inner: number }> => page.evaluate(() => {
