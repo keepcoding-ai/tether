@@ -136,7 +136,8 @@ test('restore: panes painted before the daemon answers, loading stages, then ter
     ;({ app, page } = await launch(home, appPipe))
     await page.waitForFunction(n => document.querySelectorAll('.panel[data-slot-id]').length === n, ids.length, { timeout: 15_000 })
     assert.equal(proxy.released(), false, 'the panes exist before the daemon could answer')
-    assert.equal(await page.evaluate(() => window.__tether.connection()), undefined, 'no daemon connection yet')
+    // The boot pull (getConnection) hands the renderer a state with `connected: false` while the proxy holds, not `undefined`.
+    assert.notEqual((await page.evaluate(() => window.__tether.connection()))?.connected, true, 'no daemon connection yet')
     const early = await page.evaluate(() => [...document.querySelectorAll('.panel[data-slot-id]')].map(p => {
       const l = p.querySelector('.panel-loading')
       return { id: p.dataset.slotId!, stage: l && !l.hidden ? l.dataset.stage : undefined, text: l?.textContent ?? '', cwd: p.querySelector('.status-bar .info-cwd')?.textContent ?? '' }
