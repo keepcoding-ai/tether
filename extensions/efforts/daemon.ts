@@ -14,6 +14,7 @@ import { reconcileDesks, watchDeskOwners, withDesk, type DeskInfo } from './daem
 import type { EffortsCtx } from './daemon/ops.ts'
 import { registerEffortRequests } from './daemon/requests.ts'
 import { openEffortsStore, type ChangeEvent } from './daemon/store.ts'
+import { registerEffortSync } from './daemon/sync.ts'
 import { registerEffortVerbs } from './daemon/verbs.ts'
 import type { Label, Summary } from './rules.ts'
 
@@ -63,6 +64,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
     }),
     ...registerEffortVerbs(api, ready),
     ...registerEffortRequests(api, ready),
+    ...registerEffortSync(api, ready),
     toDisposable(() => { disposed = true; stop?.() }),
   ]
 }

@@ -11,9 +11,11 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Label } from '../../../extensions/efforts/rules.ts'
 import type { SlotMeta } from '../event.ts'
 import type { Profile } from '../profile.ts'
 import { createEntityStore, serializeEntity } from '../storage/entity-store.ts'
+import { ACTIVITY_COLLECTION, EFFORTS_COLLECTION, exportEfforts, importEfforts, LABELS_COLLECTION, type AttachmentFact, type EffortsImport, type EffortsWork, type PlannedEffort } from './codecs/efforts.ts'
 import { exportHabits, HABITS_COLLECTION, importHabits, type HabitMode, type HabitsWork } from './codecs/habits.ts'
 import { exportLayout, importLayout, type DeskIds, type LayoutCodecOpts, type LayoutJson } from './codecs/layout.ts'
 import { exportProfiles, importProfiles } from './codecs/profiles.ts'
@@ -37,6 +39,8 @@ export interface Working {
   keybindings: unknown
   /** desk-habits.json by local desk id. Absent: the habits are neither exported nor imported. */
   habits?: HabitsWork
+  /** The efforts' record (efforts, activity, decisions, labels). Absent: the efforts are neither exported nor imported. */
+  efforts?: EffortsWork
 }
 
 /** What an import changed. Only the keys that changed are present; an empty plan is never sent. */
@@ -53,6 +57,8 @@ export interface ApplyPlan {
   keybindings?: unknown
   /** The desks whose habit changed (local desk id → the whole new habit); the others stay as they are. */
   habits?: HabitsWork
+  /** The efforts that changed (each whole, with the conflicting bodies to keep) and the whole new label list when it changed. */
+  efforts?: { efforts: Record<string, PlannedEffort>; labels?: Label[] }
 }
 
 export interface SyncPorts {
@@ -76,7 +82,9 @@ export interface SyncEngineDeps {
   opts?: SyncEngineOpts
 }
 
-export interface Applied { profiles: boolean; layout: boolean; slots: boolean; settings: boolean; keybindings: boolean; habits: boolean }
+export interface Applied { profiles: boolean; layout: boolean; slots: boolean; settings: boolean; keybindings: boolean; habits: boolean
+  /** Present only when the ports hold efforts. */
+  efforts?: boolean }
 
 export interface ExportReport {
   /** Entity files written or rewritten (`<collection>/<id>`). */
@@ -106,6 +114,10 @@ export interface ImportReport {
   /** Local ids of the desks that arrived / left. */
   arrivedDesks: string[]
   removedDesks: string[]
+  /** Entities (`<collection>/<id>`) the import merged into something the folder does not have: they went out again. Present when any. */
+  reexport?: string[]
+  /** Efforts whose body lost a conflict: the losing text is in the effort's folder. Present when any. */
+  bodyConflicts?: string[]
 }
 
 export interface SyncReport extends ExportReport, ImportReport {
@@ -129,7 +141,12 @@ export interface SyncEngine {
 }
 
 /** The collections the codecs own; nothing else in the folder is ever touched. */
-export const OWNED_COLLECTIONS: readonly string[] = ['profiles', 'profiles.meta', 'desks', 'layout', 'slots', HABITS_COLLECTION, 'settings']
+export const OWNED_COLLECTIONS: readonly string[] = ['profiles', 'profiles.meta', 'desks', 'layout', 'slots', HABITS_COLLECTION, 'settings', EFFORTS_COLLECTION, ACTIVITY_COLLECTION, LABELS_COLLECTION]
+/** An effort never leaves the folder because it is missing here (a hand edit can hide it); only labels are deleted. */
+const NEVER_DELETED: readonly string[] = [EFFORTS_COLLECTION, ACTIVITY_COLLECTION]
+const EFFORT_COLLECTIONS: readonly string[] = [EFFORTS_COLLECTION, ACTIVITY_COLLECTION, LABELS_COLLECTION]
+/** A base entry no projection hashes to: the entity goes out again at the next export. */
+const RESEND = 'resend'
 const LAYOUT_COLLECTIONS = ['desks', 'layout', 'slots', HABITS_COLLECTION] // the slots that travel come from the desks
 export const BEHIND_RETRIES = 3
 export const DESK_IDS_FILE = 'desk-ids.json'
@@ -208,7 +225,7 @@ interface Projection {
 }
 
 /** This machine's working files as entities (the four exports), with the maps they grew. */
-function project(work: Working, places: PlaceMap, ids: DeskIds, opts: SyncEngineOpts): Projection {
+function project(work: Working, places: PlaceMap, ids: DeskIds, opts: SyncEngineOpts, inherit: Readonly<Record<string, readonly AttachmentFact[]>> = {}): Projection {
   const p = exportProfiles(work.profiles, places, opts)
   const l = exportLayout(work.layout, p.map, ids, opts)
   const layoutOk = !l.skipped.includes('layout')
@@ -232,10 +249,16 @@ function project(work: Working, places: PlaceMap, ids: DeskIds, opts: SyncEngine
     }
   }
   skipped.push(...l.skipped)
+  const finalIds = layoutOk ? l.ids : ids
+  if (work.efforts) {
+    const ef = exportEfforts(work.efforts, finalIds, inherit)
+    Object.assign(entities, ef.entities)
+    skipped.push(...ef.skipped)
+  }
   const st = exportSettings(work.settings, work.keybindings, opts.localSettings)
   Object.assign(entities, st.entities)
   leaks.push(...st.leaks)
-  const covered = new Set(OWNED_COLLECTIONS.filter((c) => (layoutOk || !LAYOUT_COLLECTIONS.includes(c)) && (c !== HABITS_COLLECTION || work.habits !== undefined)))
+  const covered = new Set(OWNED_COLLECTIONS.filter((c) => (layoutOk || !LAYOUT_COLLECTIONS.includes(c)) && (c !== HABITS_COLLECTION || work.habits !== undefined) && (!EFFORT_COLLECTIONS.includes(c) || work.efforts !== undefined)))
   return { entities, covered, places: map, ids: layoutOk ? l.ids : ids, skipped, leaks, localPads: l.localPads, localHabits }
 }
 
@@ -247,6 +270,14 @@ function baseOf(proj: Projection, old: Record<string, string>): Record<string, s
     for (const [id, value] of Object.entries(byId)) base[`${collection}/${id}`] = sha(serializeEntity(value))
   }
   return base
+}
+
+/** The efforts as the working files are after the plan was applied. */
+function nextEfforts(now: EffortsWork, plan: ApplyPlan['efforts']): EffortsWork {
+  if (!plan) return now
+  const efforts = { ...now.efforts }
+  for (const [id, w] of Object.entries(plan.efforts)) efforts[id] = { effort: w.effort, body: w.body, decisions: w.decisions, activity: w.activity, attachments: w.attachments }
+  return { efforts, labels: plan.labels ?? now.labels }
 }
 
 const noneApplied = (): Applied => ({ profiles: false, layout: false, slots: false, settings: false, keybindings: false, habits: false })
@@ -263,10 +294,22 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     writeDeskIds(home, proj.ids)
   }
 
+  /** The attachments' manifest each effort already has in the folder: a name that is not on this machine stays in it. */
+  function folderFacts(work: Working): Record<string, AttachmentFact[]> {
+    const out: Record<string, AttachmentFact[]> = {}
+    if (!work.efforts) return out
+    for (const id of store.list(EFFORTS_COLLECTION)) {
+      let value: unknown
+      try { value = store.get(EFFORTS_COLLECTION, id) } catch { continue }
+      if (isObject(value) && Array.isArray(value.attachments)) out[id] = value.attachments as AttachmentFact[]
+    }
+    return out
+  }
+
   async function exportNow(): Promise<ExportReport> {
     const work = await ports.read()
     const state = readState(home)
-    const proj = project(work, readPlaceMap(home), readDeskIds(home), opts)
+    const proj = project(work, readPlaceMap(home), readDeskIds(home), opts, folderFacts(work))
     persistMaps(proj) // before the files: a uid minted for a desk must not be minted again
     const written: string[] = []
     const removed: string[] = []
@@ -286,7 +329,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     }
     for (const key of Object.keys(state.base)) {
       const collection = key.slice(0, key.lastIndexOf('/'))
-      if (fresh.has(key) || !proj.covered.has(collection) || !OWNED_COLLECTIONS.includes(collection)) continue
+      if (fresh.has(key) || !proj.covered.has(collection) || !OWNED_COLLECTIONS.includes(collection) || NEVER_DELETED.includes(collection)) continue
       if (store.delete(collection, key.slice(collection.length + 1))) removed.push(key)
     }
     writeState(home, { ...state, base: baseOf(proj, state.base) })
@@ -309,7 +352,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     return { entities, skipped }
   }
 
-  async function importNow(): Promise<ImportReport> {
+  async function importNow(conflicted: readonly string[] = []): Promise<ImportReport> {
     const { entities, skipped: unreadable } = readFolder()
     const work = await ports.read()
     const places = readPlaceMap(home)
@@ -344,6 +387,21 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     }
     const hr = work.habits && lr ? importHabits(entities, work.habits, lr.ids, places, modes, opts) : work.habits ? importHabits(entities, work.habits, ids, places, modes, opts) : undefined
 
+    // The efforts are merged, never replaced: what the folder has and what is here both count (see codecs/efforts.ts).
+    let er: EffortsImport | undefined
+    const keepLabels = new Set<string>()
+    if (work.efforts) {
+      const knownLabels = new Set<string>()
+      const prefix = `${LABELS_COLLECTION}/`
+      for (const k of Object.keys(baseBefore)) if (k.startsWith(prefix)) knownLabels.add(k.slice(prefix.length))
+      const localLabels = exportEfforts(work.efforts, lr ? lr.ids : ids).entities[LABELS_COLLECTION] ?? {}
+      for (const [id, value] of Object.entries(localLabels)) {
+        const old = baseBefore[`${prefix}${id}`]
+        if (conflicted.includes(`${prefix}${id}.json`) || (old !== undefined && old !== sha(serializeEntity(value)))) keepLabels.add(id)
+      }
+      er = importEfforts(entities, work.efforts, { ids: lr ? lr.ids : ids, map: places, knownLabels, keepLabels }, opts)
+    }
+
     const plan: ApplyPlan = {}
     if (!same(pr.profiles, work.profiles)) plan.profiles = pr.profiles
     if (lr && !same(lr.layout, work.layout)) plan.layout = lr.layout
@@ -351,6 +409,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     if (hr && Object.keys(hr.habits).length > 0) plan.habits = hr.habits
     if (se.changed.settings) plan.settings = se.settings
     if (se.changed.keybindings) plan.keybindings = se.keybindings
+    if (er && (Object.keys(er.efforts).length > 0 || er.labels)) plan.efforts = { efforts: er.efforts, ...(er.labels ? { labels: er.labels } : {}) }
     if (Object.keys(plan).length > 0) await ports.apply(plan)
 
     // The working files as they are now, by construction: the base becomes their projection.
@@ -368,16 +427,18 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       settings: plan.settings ?? work.settings,
       keybindings: se.changed.keybindings ? se.keybindings : work.keybindings,
       ...(work.habits ? { habits: { ...work.habits, ...plan.habits } } : {}),
+      ...(work.efforts ? { efforts: nextEfforts(work.efforts, plan.efforts) } : {}),
     }
     const state = readState(home)
-    const proj = project(next, places, lr ? lr.ids : ids, opts)
+    const proj = project(next, places, lr ? lr.ids : ids, opts, folderFacts(next))
     persistMaps(proj)
     const newBase = baseOf(proj, state.base)
     for (const id of keepLocal) newBase[`settings/${id}`] = baseBefore[`settings/${id}`]!
     for (const [uid, mode] of modes) if (mode === 'keep') newBase[`${HABITS_COLLECTION}/${uid}`] = baseBefore[`${HABITS_COLLECTION}/${uid}`]!
+    for (const key of er?.reexport ?? []) newBase[key] = RESEND
     writeState(home, { base: newBase, needsImport: false })
 
-    const skipped = [...unreadable, ...(hr?.skipped ?? []).map((id) => `${HABITS_COLLECTION}/${id}`), ...pr.skipped.map((id) => `profiles/${id}`), ...(lr?.skipped ?? []), ...sr.skipped.map((id) => `slots/${id}`)]
+    const skipped = [...unreadable, ...(hr?.skipped ?? []).map((id) => `${HABITS_COLLECTION}/${id}`), ...pr.skipped.map((id) => `profiles/${id}`), ...(lr?.skipped ?? []), ...sr.skipped.map((id) => `slots/${id}`), ...(er?.skipped ?? [])]
     if (!layoutOk) skipped.push('layout')
     return {
       applied: {
@@ -387,13 +448,16 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
         settings: plan.settings !== undefined,
         keybindings: se.changed.keybindings,
         habits: plan.habits !== undefined,
+        ...(work.efforts ? { efforts: plan.efforts !== undefined } : {}),
       },
       pending: sr.pending,
       missingEnv: pr.missingEnv,
-      unmappedPlaces: uniqSorted([...pr.unmappedPlaces, ...(lr?.unmappedPlaces ?? []), ...(hr?.unmappedPlaces ?? [])]),
+      unmappedPlaces: uniqSorted([...pr.unmappedPlaces, ...(lr?.unmappedPlaces ?? []), ...(hr?.unmappedPlaces ?? []), ...(er?.unmappedPlaces ?? [])]),
       skipped: uniqSorted(skipped),
       arrivedDesks: lr?.arrived ?? [],
       removedDesks: lr?.removed ?? [],
+      ...(er && er.reexport.length > 0 ? { reexport: er.reexport } : {}),
+      ...(er && er.bodyConflicts.length > 0 ? { bodyConflicts: er.bodyConflicts } : {}),
     }
   }
 
@@ -413,14 +477,22 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       const state = readState(home)
       if (r.changed.length === 0 && r.conflicts.length === 0 && !state.needsImport) return
       if (!state.needsImport) writeState(home, { ...state, needsImport: true }) // survives a failed apply: the next sync imports again
-      const im = await importNow()
-      for (const k of Object.keys(im.applied) as (keyof Applied)[]) report.applied[k] ||= im.applied[k]
+      const im = await importNow(r.conflicts.map((c) => c.path))
+      for (const k of Object.keys(im.applied) as (keyof Applied)[]) report.applied[k] = (report.applied[k] ?? false) || (im.applied[k] ?? false)
       report.pending = im.pending
       report.missingEnv = im.missingEnv
       report.unmappedPlaces = im.unmappedPlaces
       report.skipped = uniqSorted([...report.skipped, ...im.skipped])
       report.arrivedDesks.push(...im.arrivedDesks)
       report.removedDesks.push(...im.removedDesks)
+      if (im.bodyConflicts) report.bodyConflicts = uniqSorted([...(report.bodyConflicts ?? []), ...im.bodyConflicts])
+      if (im.reexport) {
+        // What the import merged is not what the folder has: it goes out before the push.
+        report.reexport = uniqSorted([...(report.reexport ?? []), ...im.reexport])
+        const again = await exportNow()
+        report.written = uniqSorted([...report.written, ...again.written])
+        report.removed = uniqSorted([...report.removed, ...again.removed])
+      }
     }
 
     await pullAndImport()

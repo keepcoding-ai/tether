@@ -191,10 +191,12 @@ export function describeReport(r: SyncReport, home: string, profileNames: Readon
   if (r.applied.settings) got.push('preferências')
   if (r.applied.keybindings) got.push('atalhos')
   if (r.applied.habits) got.push('hábitos das mesas')
+  if (r.applied.efforts) got.push('efforts')
   lines.push(got.length ? `Chegou: ${got.join(', ')}.` : 'Nada novo chegou.')
   const sent = r.written.length + r.removed.length
   lines.push(r.pushed ? `Enviado: ${plural(sent, 'item', 'itens')}.` : sent > 0 ? 'Nada foi enviado ainda (veja acima).' : 'Nada a enviar.')
   for (const c of r.conflicts) lines.push(`Conflito em ${c.path}: valeu a versão do remoto${c.trashed ? `; a sua ficou na lixeira (${trashDir(home)})` : ''}.`)
+  for (const id of r.bodyConflicts ?? []) lines.push(`O corpo do effort ${id} mudou nas duas máquinas: valeu o mais novo e o outro ficou em EFFORT.conflito-*.md na pasta do effort.`)
   if (r.pending.length) lines.push(`Aguardam uma pasta nesta máquina: ${r.pending.map((p) => `${p.slotId} (${p.place})`).join(', ')}.`)
   if (r.unmappedPlaces.length) lines.push(`Lugares sem pasta nesta máquina: ${r.unmappedPlaces.join(', ')}.`)
   for (const [id, names] of Object.entries(r.missingEnv)) {

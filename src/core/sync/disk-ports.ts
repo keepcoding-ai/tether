@@ -3,6 +3,7 @@
 // Where tetherd is up it owns an in-memory copy of the profiles and learns of slot renames only through its own requests,
 // so those writes go through it (`daemon`); a slot created on disk is adopted by it. The arrangement (layout.json) is
 // the renderer's while the app is open: the CLI decides whether that is safe before it calls `apply`.
+import { randomBytes } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse, type ParseError } from 'jsonc-parser'
@@ -12,6 +13,7 @@ import type { Profile } from '../profile.ts'
 import { readProfiles, writeProfiles } from '../profile-sync.ts'
 import { createSlot, listSlots, writeSlotMeta } from '../store-sync.ts'
 import { habitsWorkOf, type HabitsWork } from './codecs/habits.ts'
+import { readEffortsWork, writeEffortsPlan } from './efforts-disk.ts'
 import type { ApplyPlan, SyncPorts, Working } from './engine.ts'
 
 /** The part of a daemon client the ports use. */
@@ -42,6 +44,7 @@ function writeAtomic(file: string, text: string): void {
 }
 
 export const habitsPath = (home: string): string => join(home, 'desk-habits.json')
+export const machineIdPath = (home: string): string => join(home, 'machine-id')
 export const layoutPath = (home: string): string => join(home, 'layout.json')
 export const settingsPath = (userDir: string): string => join(userDir, 'settings.json')
 export const keybindingsPath = (userDir: string): string => join(userDir, 'keybindings.json')
@@ -49,6 +52,18 @@ export const keybindingsPath = (userDir: string): string => join(userDir, 'keybi
 /** desk-habits.json as the keeper wrote it (read-only here: with the service up the keeper is the one writer). */
 export function readHabitsFile(home: string): HabitsWork {
   return habitsWorkOf(parseJsonFile(readText(habitsPath(home))))
+}
+
+/** This machine's id for the sync (`<home>/machine-id`): made once, from random bytes, and read back ever after. */
+export function readMachineId(home: string): string {
+  const file = machineIdPath(home)
+  const had = readText(file)?.trim()
+  if (had) return had
+  mkdirSync(home, { recursive: true })
+  const id = randomBytes(6).toString('hex')
+  try { writeFileSync(file, `${id}
+`, { flag: 'wx' }) } catch { return readText(file)?.trim() || id } // another process made it first
+  return id
 }
 
 function parseJsonFile(text: string | undefined): unknown {
@@ -142,8 +157,20 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
     writeAtomic(habitsPath(home), JSON.stringify(file, null, 2) + '\n')
   }
 
+  /** Through the efforts extension when tetherd is up (it owns the index and tells the screen); else straight to disk. */
+  async function applyEfforts(plan: NonNullable<ApplyPlan['efforts']>): Promise<void> {
+    if (opts.daemon) {
+      try { await opts.daemon.request({ t: 'ext-request', ext: 'efforts', name: 'sync-apply', args: plan }); return } catch (e) {
+        if ((e as { code?: string }).code !== 'unknown-request') throw e // the extension is off: the files are all there is
+      }
+    }
+    writeEffortsPlan(home, plan)
+  }
+
+  readMachineId(home)
   return {
     async read(): Promise<Working> {
+      const efforts = readEffortsWork(home)
       const settings = parseSettings(readText(settingsPath(userDir)) ?? '').value
       return {
         profiles: readProfiles(home, { raw: true }).profiles,
@@ -152,6 +179,7 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
         settings,
         keybindings: readKeybindings(readText(keybindingsPath(userDir))),
         habits: readHabitsFile(home),
+        ...(efforts ? { efforts } : {}),
       }
     },
 
@@ -165,6 +193,7 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
       if (plan.keybindings !== undefined) writeAtomic(keybindingsPath(userDir), JSON.stringify(plan.keybindings, null, 2) + '\n')
       if (plan.layout) writeLayoutFile(home, plan.layout)
       if (plan.habits) await applyHabits(plan.habits)
+      if (plan.efforts) await applyEfforts(plan.efforts)
     },
   }
 }

@@ -15,11 +15,13 @@ import { copyFile, writeFile } from 'node:fs/promises'
 import { join, resolve as resolvePath } from 'node:path'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { codeLabel, normalizeCodeRef, repoKey, CODE_MAX, type CodeRef } from '../code-rules.ts'
+import type { PlannedEffort } from '../../../src/core/sync/codecs/efforts.ts'
 import { readEffort, writeEffort } from '../frontmatter.ts'
 import {
   defaultRandom, EffortError, isColor, isOpen, isSafeId, isStatus, newEffortId, newLabelId, numberedName, oneLine, REMOVED_DIR,
   safeAttachmentName, summaryOf, type ActivityEntry, type Author, type Decision, type Effort, type Label, type PatchField, type Status, type Summary,
 } from '../rules.ts'
+import { effortFiles, labelsText } from '../sync-files.ts'
 
 export const STORE_VERSION = 1
 export const LIST_DEFAULT = 200
@@ -82,6 +84,12 @@ export interface EffortsStore {
   /** The absolute path on this machine of an effort's EFFORT.md, or of one of its attachments; computed now, never stored. */
   pathOf(id: string, attachment?: string): Promise<string>
   onChange(listener: (e: ChangeEvent) => void): () => void
+  /**
+   * What the sync brings: each effort written whole (EFFORT.md, decisions, activity, the bodies that lost a conflict) through the
+   * effort's own queue, the index kept and the screen told; the label catalog replaced when it comes. No activity is added here:
+   * the activity is part of what arrives.
+   */
+  applySync(plan: { efforts: Record<string, PlannedEffort>; labels?: Label[] }): Promise<{ efforts: number; labels: boolean }>
   /** Rebuilds the index from the folders (what `ready` does when the index is missing). */
   reindex(): Promise<void>
 }
@@ -563,6 +571,30 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
     onChange(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
+    },
+
+    async applySync(plan) {
+      await ready
+      let efforts = 0
+      for (const [id, w] of Object.entries(plan.efforts)) {
+        if (!isSafeId(id) || w.effort.id !== id) continue
+        await queue(id, async () => {
+          await io.mkdirp(dir(id))
+          for (const f of effortFiles(w)) await io.writeTextAtomic(file(id, f.name), f.text)
+          await sync(w.effort, true)
+        })
+        efforts++
+      }
+      if (plan.labels) {
+        const labels = plan.labels
+        await queue(' labels', async () => {
+          await io.mkdirp(root)
+          await io.writeTextAtomic(join(root, 'labels.json'), labelsText(labels))
+          labelsCache = labels.map((l) => ({ ...l }))
+        })
+        emit({ kind: 'labels' })
+      }
+      return { efforts, labels: plan.labels !== undefined }
     },
 
     async reindex() {
