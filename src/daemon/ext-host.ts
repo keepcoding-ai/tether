@@ -185,6 +185,7 @@ export class DaemonExtensionHost implements IDisposable {
       profiles: {
         get: (pid) => this.profileStore.profiles().find((p) => p.id === pid),
         defaultFor: (agent) => defaultProfileFor(this.profileStore.profiles(), agent),
+        list: () => [...this.profileStore.profiles()],
       },
       io,
       log: (msg) => log(`[${id}] ${msg}`),

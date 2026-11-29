@@ -88,6 +88,8 @@ export interface TetherDaemon extends DoorApi {
     get(id: string): Profile | undefined
     /** The launch profile marked default for an engine (what opening a pane of that engine from the app uses). */
     defaultFor(agent: string): Profile | undefined
+    /** Every launch profile, in the file's order. */
+    list(): Profile[]
   }
   /** The disk facade: the only way a daemon extension reads or writes files. */
   io: DaemonIo

@@ -190,6 +190,7 @@ export class DoorHost implements DoorSeams {
       pointed: (ref) => this.desks.pointed(ref),
       agentOpened: (slotId, deskId) => this.desks.agentOpened(slotId, deskId),
       noteHabit: (deskId, what) => this.desks.noteHabit(deskId, what),
+      habits: (deskId) => this.desks.habitsOf(deskId),
       useAgentDesks: (provider) => own.add(this.desks.useAgentDesks(provider)),
       get ready() { return desksService.ready },
     }
