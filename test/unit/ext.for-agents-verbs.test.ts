@@ -12,7 +12,7 @@ import { conductorRegistry, ConductError, type Conductor, type Detected } from '
 import { wire } from '../../extensions/for-agents/daemon.ts'
 import { AGENT_VERBS } from '../../extensions/for-agents/daemon/verbs.ts'
 import { EXT_ID, manifest } from '../../extensions/for-agents/manifest.ts'
-import type { Ownership } from '../../extensions/for-agents/rules.ts'
+import { OBJECT_KEYS, type Ownership } from '../../extensions/for-agents/rules.ts'
 import type { ExtensionEntry } from '../../extensions/types.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry } from '../../src/agents/registry.ts'
@@ -566,13 +566,28 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     assert.match(screenOf(child), /de Atrium \(owner\)/)
 
     assert.equal(codeOf(await call(A, 'open', { kind: 'soul', cwd: home, desk: 'nenhuma' })), 'unknown-desk')
-    assert.equal(codeOf(await call(A, 'open', { kind: 'soul', cwd: home, desk: 'casa' })), 'not-owner')
-    assert.equal(codeOf(await call(K, 'open', { kind: 'soul', cwd: home })), 'no-desk', 'owns no desk')
+    assert.equal(codeOf(await call(A, 'open', { kind: 'soul', cwd: home, desk: 'sistema' })), 'bad-request', 'a system desk takes no pane from an agent')
+    // No lock: a desk that is pointed at is taken even when it is not the agent's (the record of who did it stays).
+    const pointed = await call(A, 'open', { kind: 'soul', cwd: home, name: 'apontada', desk: 'casa' })
+    assert.equal(pointed.isError, undefined, pointed.text)
+    assert.deepEqual(slots.get(String(data(pointed).pane))!.paneRequest, { deskId: 'casa' })
+    assert.deepEqual(slots.get(String(data(pointed).pane))!.createdBy, { ext: EXT_ID, slotId: A })
+    await call(A, 'close', { guia: String(data(pointed).pane) }).catch(() => undefined)
+    // An agent with no desk of its own is placed by the rule: the desk of its own pane (K sits in `casa`).
+    const loose = await call(K, 'open', { kind: 'soul', cwd: home, name: 'solta' })
+    assert.equal(loose.isError, undefined, loose.text)
+    assert.deepEqual(slots.get(String(data(loose).pane))!.paneRequest, { deskId: 'casa' })
+    await call(K, 'close', { guia: String(data(loose).pane) }).catch(() => undefined)
     assert.equal(codeOf(await call(A, 'open', { kind: 'zzz', cwd: home })), 'agent-unavailable')
     assert.equal(codeOf(await call(A, 'open', { kind: 'shell', cwd: home, model: 'x' })), 'bad-request')
     assert.equal(codeOf(await call(A, 'open', { kind: 'soul' })), 'bad-request')
+    // Two desks of its own and none named: the one of its own pane, else the last one it opened something in (remembered on the pane object).
     await appSet('desk', 'casa', 'owner', { owner: A, since: new Date().toISOString(), givenBy: 'user' } satisfies Ownership)
-    assert.equal(codeOf(await call(A, 'open', { kind: 'soul', cwd: home })), 'no-desk', 'two desks and none named')
+    const two = await call(A, 'open', { kind: 'soul', cwd: home, name: 'dupla' })
+    assert.equal(two.isError, undefined, two.text)
+    assert.deepEqual(slots.get(String(data(two).pane))!.paneRequest, { deskId: 'cena' }, 'the desk of its own pane')
+    await call(A, 'close', { guia: String(data(two).pane) }).catch(() => undefined)
+    assert.equal(door.apiFor(EXT_ID, probe).objects.get<string>('pane', A, OBJECT_KEYS.lastDesk), 'cena', "lastUsed was written on the agent's pane object")
     await appSet('desk', 'casa', 'owner')
   })
 
