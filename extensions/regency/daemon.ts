@@ -19,7 +19,7 @@ import { DoorError } from '../../src/daemon/door/port.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import type { DeskMap, DeskMapDesk, DoorSlots, ExtRequestContext } from '../../src/daemon/door/types.ts'
 import type { ErrorCode, SlotState } from '../../src/daemon/protocol.ts'
-import { AfarCaps, afarDevice, AfarMade, slotFromAfar, slotLiveFromAfar } from '../../src/daemon/afar-caps.ts'
+import { AfarCaps, afarDevice, AfarMade, slotLiveFromAfar, type Release } from '../../src/daemon/afar-caps.ts'
 import { isUnsafe } from '../../src/core/unsafe.ts'
 import {
   ACT_TAKE, APP_ACT_BRIDGE_MS, APP_ACT_DONE, APP_ACT_EVENT, APP_ACT_REQUEST, APP_ACTS_PENDING_MAX, APP_ANSWER_CODES, appActAnswer, appActTarget, parseAppAct, seenMatches,
@@ -196,13 +196,11 @@ export class ActBridge {
    * RR5 M-2, on waking: every act here comes from the portal, so a slot made from afar that would run again must leave the
    * house within the live ceiling of the slots made from afar (src/daemon/afar-caps.ts), with the creation's own refusal.
    * `targets`: every slot the act would run again (a desk wakes all its sleeping panes at once); a slot not made from afar,
-   * or already counted, adds nothing. The slots are listed only when one made from afar would wake.
+   * or already counted, adds nothing. The slots are listed only when one made from afar would wake. Their places are held
+   * from here (acts at once see each other, S-4) until the act ends: the caller releases them in a `finally`.
    */
-  #roomToWake(targets: readonly (SlotState | undefined)[]): void {
-    const waking = targets.filter((s): s is SlotState => s !== undefined && slotFromAfar(s) && !slotLiveFromAfar(s)).length
-    if (waking === 0) return
-    const live = (this.#d.slots.list?.() ?? []).filter(slotLiveFromAfar).length
-    if (!this.#caps.room('slots', live + waking - 1)) refuseAct('too-many', 'agentes de longe demais rodando agora')
+  #roomToWake(targets: readonly (SlotState | undefined)[]): Release {
+    return this.#caps.wakeSlots(targets, () => this.#d.slots.list?.() ?? []) ?? refuseAct('too-many', 'agentes de longe demais rodando agora')
   }
 
   get pending(): number { return this.#waiting.size }
@@ -219,21 +217,26 @@ export class ActBridge {
       const slot = this.#d.slots.get(a.paneId) ?? refuseAct('cannot', 'só guias com processo despertam')
       if (LIVE_STATUS.has(slot.status)) return { state: 'already' }
       if (slot.status === 'unconfirmed') refuseAct('unconfirmed', 'a sessão desta guia precisa de uma escolha na própria guia')
-      this.#roomToWake([slot])
-      await this.#d.slots.start(a.paneId)
+      const woke = this.#roomToWake([slot])
+      try {
+        await this.#d.slots.start(a.paneId)
+      } finally { woke() }
       return { state: 'done' }
     }
     if (!this.#d.app().live || !map) refuseAct('no-app', 'o app não está aberto; nada foi feito')
-    this.#confer(a, map!)
-    // A note's folder: an id of the list tetherd knows now (the app looks it up again in its own).
-    if (a.act === 'create.note' && !(await this.#d.folderKnown?.(a.folder))) refuseAct('unknown-folder', 'essa pasta não está entre as conhecidas')
-    const target = appActTarget(a)
-    if (this.#waiting.size >= APP_ACTS_PENDING_MAX || (target !== '' && this.#targets.has(target))) refuseAct('busy', 'outro ato espera o app')
-    // A new desk from afar: the ceilings of desks (RR5 M-2), the hour and the ones standing, with nothing awaited since the
-    // count; the desk counts from here, and by its id once the map shows it.
-    const made = a.act === 'desks.create' ? this.#takeDesk(args) : undefined
+    // The slots the act runs again hold their places from the conference to the app's answer (the desk's panes, a reopened
+    // session); nothing is awaited between the count and the hold.
+    const woke = this.#confer(a, map!)
+    let made: ((id?: string) => void) | undefined
     let deskId: string | undefined
     try {
+      // A note's folder: an id of the list tetherd knows now (the app looks it up again in its own).
+      if (a.act === 'create.note' && !(await this.#d.folderKnown?.(a.folder))) refuseAct('unknown-folder', 'essa pasta não está entre as conhecidas')
+      const target = appActTarget(a)
+      if (this.#waiting.size >= APP_ACTS_PENDING_MAX || (target !== '' && this.#targets.has(target))) refuseAct('busy', 'outro ato espera o app')
+      // A new desk from afar: the ceilings of desks (RR5 M-2), the hour and the ones standing, with nothing awaited since the
+      // count; the desk counts from here, and by its id once the map shows it.
+      made = a.act === 'desks.create' ? this.#takeDesk(args) : undefined
       const answer = await this.#ask(APP_ACT_EVENT, { act: a }, target, this.#d.bridgeMs ?? APP_ACT_BRIDGE_MS)
       if (typeof answer === 'string') refuseAct(answer, 'o app não fez o ato')
       const r = answer as Record<string, unknown>
@@ -242,7 +245,7 @@ export class ActBridge {
       await this.#mapShows(a, out)
       deskId = out.deskId
       return out
-    } finally { made?.(deskId) }
+    } finally { made?.(deskId); woke?.() }
   }
 
   #takeDesk(args: unknown): (id?: string) => void {
@@ -371,8 +374,11 @@ export class ActBridge {
     if (this.#d.slots.get(paneId) && !this.#d.slots.userFree(paneId)) refuseAct('with-user', 'a pessoa está usando esta guia agora')
   }
 
-  /** What tetherd confers alone, from its map and its slots; the app confers the rest with its own rules. */
-  #confer(a: AppAct, map: DeskMap): void {
+  /**
+   * What tetherd confers alone, from its map and its slots; the app confers the rest with its own rules. An act that runs
+   * slots again gives back the hold of their places (#roomToWake), last, so no refusal of the conference leaves it held.
+   */
+  #confer(a: AppAct, map: DeskMap): Release | undefined {
     const inMap = (id: string): boolean => map.desks.some((d) => d.panes.some((p) => p.id === id)) || map.drawer.some((p) => p.id === id)
     // An act that destroys or changes who holds a desk or a pane names the desk as the device saw it (RR5 M-1): a desk of
     // that id under another name is not the one the person confirmed.
@@ -384,8 +390,7 @@ export class ActBridge {
         return
       // Waking a desk runs again every pane of it that sleeps.
       case 'desks.wake':
-        this.#roomToWake(this.#desk(map, a.deskId).panes.map((p) => this.#d.slots.get(p.id)).filter((s) => s?.want === 'asleep'))
-        return
+        return this.#roomToWake(this.#desk(map, a.deskId).panes.map((p) => this.#d.slots.get(p.id)).filter((s) => s?.want === 'asleep'))
       // Closing with "stop" ends the processes of the desk: the person typing in any of its panes is not cut off (RR6 B-4).
       case 'desks.close':
         for (const p of this.#desk(map, a.deskId).panes) if (a.panes === 'stop') this.#handsOff(p.id)
@@ -410,8 +415,7 @@ export class ActBridge {
         if (!this.#d.slots.get(a.slotId)) refuseAct('unknown-slot', 'essa sessão não existe')
         if (inMap(a.slotId)) refuseAct('not-closed', 'essa sessão tem guia')
         // A session reopened runs again in its new pane.
-        this.#roomToWake([this.#d.slots.get(a.slotId)])
-        return
+        return this.#roomToWake([this.#d.slots.get(a.slotId)])
       case 'closed.forget':
         if (!this.#d.slots.get(a.slotId)) refuseAct('unknown-slot', 'essa sessão não existe')
         if (inMap(a.slotId)) refuseAct('not-closed', 'essa sessão tem guia')
@@ -546,7 +550,8 @@ export class Creator {
     if (!(await this.#d.exists(cwd))) refuseCreate('cwd-missing', 'a pasta não existe mais')
     // The ceilings (RR5 M-2), last, with nothing awaited between the count and the create's start.
     const device = afarDevice((args as { device?: unknown }).device)
-    if (!this.#caps.take('slots', device, this.#d.slots.list().filter(slotLiveFromAfar).length)) refuseCreate('too-many', 'criações de longe demais por agora')
+    // Its place is held until the new slot counts as live by itself (S-4: creations at once see each other).
+    const held = this.#caps.takeLive('slots', device, this.#d.slots.list().filter(slotLiveFromAfar).length) ?? refuseCreate('too-many', 'criações de longe demais por agora')
     let slot
     try {
       slot = await this.#d.slots.create({ kind: a.engine, cwd, ...(profileId ? { profileId } : {}), ...(a.name ? { name: a.name } : {}), desk: a.deskId, start: true })
@@ -554,7 +559,7 @@ export class Creator {
       // The desk vanished between the check and the create (`bad-request` of the map) or the launch failed: by code alone.
       const code = (e as { code?: unknown }).code
       refuseCreate(code === 'bad-request' ? 'unknown-desk' : 'spawn-failed', 'o tether não criou')
-    }
+    } finally { held() }
     return createSlotAnswer({ slotId: slot!.slotId })
   }
 }

@@ -5,7 +5,9 @@
 //   and `closed.reopen` hold the same ceiling; a slot not made from afar always wakes;
 // - a bench tetherd (fake adapter, a tether-procd host in this process; never the person's tether): the pipe `start` of a
 //   slot made from afar from `remote` is refused at the ceiling and passes from `app`; a slot of the person's passes;
-//   `proc-start` and `proc-restart` of a stopped process made from afar, from `remote`, the same; `cli` is never held.
+//   `proc-start` and `proc-restart` of a stopped process made from afar, from `remote`, the same; `cli` is never held;
+// - S-4: wakes at once hold their places: four `desks.wake` of 16 panes each, twenty `panes.wake`, three pipe starts and
+//   two process starts sent together never pass the ceiling, and every act ended (a failed launch too) gives its place back.
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
@@ -15,7 +17,7 @@ import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { ActBridge, Creator } from '../../extensions/regency/daemon.ts'
 import { EXT_ID } from '../../extensions/regency/manifest.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
-import { AFAR_CAPS, AFAR_HOUR_MS, AFAR_SLOT_EXT, AfarCaps } from '../../src/daemon/afar-caps.ts'
+import { AFAR_CAPS, AFAR_HOUR_MS, AFAR_SLOT_EXT, AfarCaps, afarOnTheirWay } from '../../src/daemon/afar-caps.ts'
 import { DaemonClient, DaemonError } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { setPortalCredential } from '../../src/daemon/handshake.ts'
@@ -108,6 +110,58 @@ describe('the live ceiling on waking, at the Regency (agents and terminals made 
     await assert.rejects(acts.act({ act: 'closed.reopen', deskId: 'desk-1', slotId: 'closed' }, remote), code('too-many'))
     b.slots.find((s) => s.slotId === 'closed')!.createdBy = undefined
     await assert.rejects(acts.act({ act: 'closed.reopen', deskId: 'desk-1', slotId: 'closed' }, remote), code('no-app'))
+    assert.equal(afarOnTheirWay('slots'), 0, 'every act ended gave its places back')
+  })
+})
+
+describe('S-4: wakes at once hold their places (the live ceiling is never passed in parallel)', () => {
+  const afar = (slotId: string, want = 'asleep'): FakeSlot => ({ slotId, kind: 'claude', cwd: 'C:\\p', status: 'exited', want, createdBy: { ext: 'regency' } })
+  /** Four desks of 16 sleeping panes made from afar each; a start that takes a turn before the slot counts as live. */
+  function wideBench(fail: Set<string> = new Set()) {
+    const slots: FakeSlot[] = []
+    const desks = [1, 2, 3, 4].map((d) => {
+      const panes = Array.from({ length: 16 }, (_, i) => { const s = afar(`d${d}p${i}`); slots.push(s); return { id: s.slotId, type: 'terminal' } })
+      return { id: `desk-${d}`, name: `Mesa ${d}`, kind: 'queue' as const, panes }
+    })
+    const started: string[] = []
+    const acts = new ActBridge({
+      map: () => ({ desks, drawer: [] }),
+      slots: {
+        list: () => slots as never,
+        get: (id: string) => slots.find((s) => s.slotId === id) as never,
+        userFree: () => true,
+        start: async (id: string) => {
+          await new Promise((r) => setImmediate(r))
+          if (fail.has(id)) throw new Error('the launch failed')
+          const s = slots.find((x) => x.slotId === id)!
+          s.status = 'running'; s.want = 'run'; started.push(id)
+          return s as never
+        },
+      },
+      app: () => ({ live: true, conn: 1 }), emit: () => {}, ackMs: 20,
+    })
+    return { slots, acts, started }
+  }
+
+  test('four desks.wake at once, 16 sleeping panes made from afar each, none live: one passes, three are too-many', async () => {
+    const b = wideBench()
+    const out = await Promise.allSettled([1, 2, 3, 4].map((d) => b.acts.act({ act: 'desks.wake', deskId: `desk-${d}` }, remote)))
+    const codes = out.map((r) => (r.status === 'rejected' ? (r.reason as { code?: string }).code : 'ok'))
+    assert.deepEqual(codes.sort(), ['no-app', 'too-many', 'too-many', 'too-many'], 'one reached the app (none here), the rest refused')
+    assert.equal(afarOnTheirWay('slots'), 0, 'the places held go back when the act ends')
+  })
+
+  test('twenty panes.wake at once: sixteen start, four are too-many; a failed start gives its place back', async () => {
+    const b = wideBench(new Set(['d1p0']))
+    const ids = b.slots.slice(0, 20).map((s) => s.slotId)
+    const out = await Promise.allSettled(ids.map((paneId) => b.acts.act({ act: 'panes.wake', deskId: `desk-${paneId[1]}`, paneId }, remote)))
+    const refused = out.filter((r) => r.status === 'rejected' && (r.reason as { code?: string }).code === 'too-many').length
+    assert.equal(refused, 4)
+    assert.equal(b.started.length, 15, 'sixteen let through, one of them failed to launch')
+    assert.equal(afarOnTheirWay('slots'), 0)
+    // The place of the failed one is free again: one more wakes, and the next is refused.
+    assert.deepEqual(await b.acts.act({ act: 'panes.wake', deskId: 'desk-2', paneId: 'd2p4' }, remote), { state: 'done' })
+    await assert.rejects(b.acts.act({ act: 'panes.wake', deskId: 'desk-2', paneId: 'd2p5' }, remote), code('too-many'))
   })
 })
 
@@ -160,17 +214,20 @@ describe('the live ceiling on waking, at tetherd (the pipe start of a slot, the 
 
   test('slots: from remote, the second made from afar is too-many; from app it starts; the person\'s own starts from remote', async () => {
     const slots = door.apiFor('regency', own).slots
-    const one = await slots.create({ kind: 'soul', cwd: home, start: false })
-    const two = await slots.create({ kind: 'soul', cwd: home, start: false })
+    const made = [await slots.create({ kind: 'soul', cwd: home, start: false }), await slots.create({ kind: 'soul', cwd: home, start: false }), await slots.create({ kind: 'soul', cwd: home, start: false })]
     const mine = (await cli.request({ t: 'create', kind: 'soul', cwd: home, start: false })).slot!
-    assert.deepEqual(one.createdBy, { ext: 'regency' })
-    await remoteC.request({ t: 'start', slotId: one.slotId })
-    await assert.rejects(remoteC.request({ t: 'start', slotId: two.slotId }), (e: unknown) => e instanceof DaemonError && e.code === 'too-many')
-    assert.equal(['running', 'starting', 'queued'].includes(slots.get(two.slotId)!.status), false, 'not started')
+    assert.deepEqual(made[0]!.createdBy, { ext: 'regency' })
+    // Three starts from remote at once (S-4): the ceiling is one, so one starts and two are too-many.
+    const out = await Promise.allSettled(made.map((s) => remoteC.request({ t: 'start', slotId: s.slotId })))
+    assert.equal(out.filter((r) => r.status === 'fulfilled').length, 1)
+    assert.ok(out.every((r) => r.status === 'fulfilled' || (r.reason instanceof DaemonError && r.reason.code === 'too-many')))
+    assert.equal(afarOnTheirWay('slots'), 0, 'every start ended gave its place back')
+    const left = made.filter((_, i) => out[i]!.status === 'rejected')
+    assert.equal(left.some((s) => ['running', 'starting', 'queued'].includes(slots.get(s.slotId)!.status)), false, 'not started')
     await remoteC.request({ t: 'start', slotId: mine.slotId })
-    await app.request({ t: 'start', slotId: two.slotId })
-    await waitUntil(() => ['running', 'starting'].includes(slots.get(two.slotId)!.status), 30_000, 'the app started it')
-    for (const s of [one, two, mine]) await cli.request({ t: 'stop', slotId: s.slotId })
+    await app.request({ t: 'start', slotId: left[0]!.slotId })
+    await waitUntil(() => ['running', 'starting'].includes(slots.get(left[0]!.slotId)!.status), 30_000, 'the app started it')
+    for (const s of [...made, mine]) await cli.request({ t: 'stop', slotId: s.slotId })
   })
 
   test('processes: a stopped one made from afar, started or restarted from remote past the ceiling, is too-many; cli starts it', async () => {
@@ -187,8 +244,14 @@ describe('the live ceiling on waking, at tetherd (the pipe start of a slot, the 
     await cli.request({ t: 'proc-start', name: 'meu', recipe: { command: process.execPath, args: [join(home, 'idle.cjs')], cwd: home } })
     await stopped('meu')
     await remoteC.request({ t: 'proc-start', name: 'p3', recipe: idle, device: A } as never)
-    await remoteC.request({ t: 'proc-start', name: 'p1' } as never)
     const refused = (e: unknown): boolean => e instanceof DaemonError && e.code === 'too-many'
+    // One live (p3), the ceiling two: p1 and p2 started at once from remote (S-4), one passes, the other is too-many.
+    const out = await Promise.allSettled(['p1', 'p2'].map((name) => remoteC.request({ t: 'proc-start', name } as never)))
+    assert.equal(out.filter((r) => r.status === 'fulfilled').length, 1)
+    assert.ok(out.every((r) => r.status === 'fulfilled' || refused(r.reason)))
+    assert.equal(afarOnTheirWay('procs'), 0)
+    // From here p1 runs and p2 is stopped, whichever won.
+    if (out[1]!.status === 'fulfilled') { await stopped('p2'); await remoteC.request({ t: 'proc-start', name: 'p1' } as never) }
     await assert.rejects(remoteC.request({ t: 'proc-start', name: 'p2' } as never), refused, 'start: two live from afar')
     await assert.rejects(remoteC.request({ t: 'proc-restart', name: 'p2' } as never), refused, 'restart of a stopped one is its start')
     assert.notEqual((await cli.request({ t: 'proc-info', name: 'p2' })).proc!.status, 'running')

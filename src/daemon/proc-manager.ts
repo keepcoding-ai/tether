@@ -14,7 +14,9 @@ import type { HostRun, RunExit } from '../procd/protocol.ts'
 import { relativeTime } from '../cli/format.ts'
 import { sampleProcessTable } from './memory.ts'
 import { noticeLine, quoted } from './notices.ts'
-import { AfarCaps, afarDevice } from './afar-caps.ts'
+import { AfarCaps, afarDevice, type Release } from './afar-caps.ts'
+
+const tooMany = (message: string): never => { throw new ProcError('too-many', message) }
 import { buildPortRows, listListeners, ownerText, probePort, treeOwners, type PortRow } from './ports.ts'
 import { LaunchError, planForAsync } from './proc-launch.ts'
 import {
@@ -333,40 +335,46 @@ export class ProcManager {
         if (busy) throw new ProcError('port-busy', `não iniciei ${name}: ${busy}. Escolha outra porta (tether proc ports mostra quem ouve onde), pare quem ocupa, ou inicie mesmo assim com --force`)
       }
       const afar = client === 'remote'
-      // The ceilings, after the last await before the card is written: the count and the take are one step.
-      if (fields && !e && afar && !this.afarCaps.take('procs', afarDevice(device), this.liveFromAfar()))
-        throw new ProcError('too-many', 'processos novos de longe demais por agora')
-      this.roomToWake(e, client)
-      if (fields) {
-        if (!e) {
-          const card: ProcCard = { v: 1, name, ...fields, registeredBy: author, createdAt: new Date().toISOString(), ...(afar ? { fromAfar: true as const } : {}) }
-          this.files.writeCard(card)
-          e = newEntry(card, [])
-          this.entries.set(name, e)
-          this.append(e, { kind: 'registered', by: author })
-        } else {
-          const diff = recipeDiff(recipeOf(e.card), fields)
-          if (diff) {
-            const card: ProcCard = { ...e.card, ...fields }
-            if (fields.description === undefined) delete card.description
+      // The ceilings, after the last await before the card is written: the count and the take are one step, and the place is
+      // held until the launch is done (S-4: starts at once see each other).
+      const held = fields && !e && afar
+        ? this.afarCaps.takeLive('procs', afarDevice(device), this.liveFromAfar()) ?? tooMany('processos novos de longe demais por agora')
+        : this.holdToWake(e, client)
+      try {
+        if (fields) {
+          if (!e) {
+            const card: ProcCard = { v: 1, name, ...fields, registeredBy: author, createdAt: new Date().toISOString(), ...(afar ? { fromAfar: true as const } : {}) }
             this.files.writeCard(card)
-            e.card = card
-            this.append(e, { kind: 'recipe-changed', by: author, before: diff.before, after: diff.after })
+            e = newEntry(card, [])
+            this.entries.set(name, e)
+            this.append(e, { kind: 'registered', by: author })
+          } else {
+            const diff = recipeDiff(recipeOf(e.card), fields)
+            if (diff) {
+              const card: ProcCard = { ...e.card, ...fields }
+              if (fields.description === undefined) delete card.description
+              this.files.writeCard(card)
+              e.card = card
+              this.append(e, { kind: 'recipe-changed', by: author, before: diff.before, after: diff.after })
+            }
           }
         }
-      }
-      await this.launch(e!, author)
+        await this.launch(e!, author)
+      } finally { held() }
       return this.state(e!)
     })
   }
 
   /**
    * RR5 M-2, on waking: a process registered from afar, stopped, started again by the `remote` client must leave the house
-   * within the live ceiling of its creation. The person on the machine and the agents are never held by it.
+   * within the live ceiling of its creation, and holds its place until its launch is done (the caller releases it in a
+   * `finally`). One that runs now (a restart) keeps its place held while it stops and runs again, so no other wake takes
+   * it in between. The person on the machine and the agents are never held by it.
    */
-  private roomToWake(e: Entry | undefined, client: string | undefined): void {
-    if (client !== 'remote' || !e || e.card.fromAfar !== true || isLive(e)) return
-    if (!this.afarCaps.room('procs', this.liveFromAfar())) throw new ProcError('too-many', 'processos de longe demais rodando agora')
+  private holdToWake(e: Entry | undefined, client: string | undefined): Release {
+    if (client !== 'remote' || !e || e.card.fromAfar !== true) return () => {}
+    if (isLive(e)) return this.afarCaps.keep('procs')
+    return this.afarCaps.reserve('procs', this.liveFromAfar()) ?? tooMany('processos de longe demais rodando agora')
   }
 
   /** The processes registered from afar that run now (RR5 M-2: the house's live ceiling). */
@@ -399,16 +407,18 @@ export class ProcManager {
       const over = await this.guard(e, 'restart', author, guard)
       const why = reason ?? guard.force
       // A restart of a stopped process is its start: the same live ceiling from afar.
-      this.roomToWake(e, client)
-      if (isLive(e)) {
-        const run = replay(e.events).started!.run!
-        this.append(e, { kind: 'restart-requested', by: author, run, ...(why ? { reason: why } : {}) })
-        if (e.adopt) {
-          await this.stopExternal(e, run)
-          await this.waitPortsFree(e.card.ports)
-        } else await this.stopRun(e, run)
-      }
-      await this.launch(e, author)
+      const held = this.holdToWake(e, client)
+      try {
+        if (isLive(e)) {
+          const run = replay(e.events).started!.run!
+          this.append(e, { kind: 'restart-requested', by: author, run, ...(why ? { reason: why } : {}) })
+          if (e.adopt) {
+            await this.stopExternal(e, run)
+            await this.waitPortsFree(e.card.ports)
+          } else await this.stopRun(e, run)
+        }
+        await this.launch(e, author)
+      } finally { held() }
       const s = this.state(e)
       this.tellUsers(e, author, `${e.card.name} foi reiniciado por ${authorText(author)}${over ? ', à força sobre o seu uso' : ''}${why ? `, motivo: ${quoted(why)}` : ''}; ${s.status === 'running' ? `execução nova: pid ${s.pid}` : `não subiu: ${s.error ?? statusText(s)}`}. Seu uso continua valendo`)
       return s

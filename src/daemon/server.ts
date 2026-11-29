@@ -2407,10 +2407,13 @@ class DaemonImpl implements Daemon {
       }
       case 'start': {
         const slot = this.slot(req.slotId)
-        // RR5 M-2: a slot made from afar started again from afar holds the live ceiling of its creation (afar-caps.ts).
-        if (client.kind === 'remote' && !this.afarCaps.wakeSlot(this.stateOf(slot), () => this.slots()))
-          throw new RequestError('too-many', 'agentes de longe demais rodando agora')
-        await this.manualStart(slot, req.choice === 'new' || req.choice === 'resume' ? req.choice : undefined)
+        // RR5 M-2: a slot made from afar started again from afar holds the live ceiling of its creation (afar-caps.ts); its
+        // place is held until the start is done (S-4: starts at once see each other).
+        const held = client.kind === 'remote' ? this.afarCaps.wakeSlots([this.stateOf(slot)], () => this.slots()) : undefined
+        if (client.kind === 'remote' && !held) throw new RequestError('too-many', 'agentes de longe demais rodando agora')
+        try {
+          await this.manualStart(slot, req.choice === 'new' || req.choice === 'resume' ? req.choice : undefined)
+        } finally { held?.() }
         return { t: 'ok', id, slot: this.stateOf(slot) }
       }
       case 'attach': {

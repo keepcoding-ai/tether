@@ -11,7 +11,9 @@
 // The live ceiling holds on waking too (`room`): a slot or a process made from afar, started again from afar (`agents.start`,
 // `panes.wake`, `desks.wake`, `closed.reopen`, `procs.start`, `procs.restart` of a stopped one), is refused when the house
 // already runs its ceiling, so stopping each one after creating it and waking them all later never passes it. The person
-// on the machine and the agents are never held by it: only the `remote` client's requests are counted.
+// on the machine and the agents are never held by it: only the `remote` client's requests are counted. A wake or a
+// creation let through holds its place until it counts as live by itself (`reserve`, `takeLive`), so acts at once never
+// all read the same count and pass together.
 // The hourly windows live in memory (a restart of tetherd starts them again; the live ceiling still holds). Memory: one
 // list of at most `perDeviceHour` timestamps per device that created in the last hour, and one per kind for the house.
 
@@ -52,6 +54,31 @@ export const slotFromAfar = (s: AfarSlotLike): boolean => s.createdBy?.ext === A
 /** A slot made from afar that runs, or will run at the next start of tetherd: what the live ceiling counts. */
 export const slotLiveFromAfar = (s: AfarSlotLike): boolean => slotFromAfar(s) && (LIVE_STATUS.has(s.status) || s.want === 'run')
 
+/** Gives back a place held in the live ceiling; a second call does nothing. */
+export type Release = () => void
+const NOTHING: Release = () => {}
+
+/**
+ * The wakes and creations from afar on their way, per kind: let through by the live ceiling and not yet counted as live by
+ * themselves (a desk's panes waking in the app, a process between its card and its launch). Every AfarCaps of tetherd shares
+ * them, because the house is one: a `desks.wake` at the bridge and a pipe `start` at once see each other. Each hold is
+ * released by its caller in a `finally`, so the count only holds what is in flight (at most the live ceiling per kind).
+ */
+const onTheirWay: Record<AfarKind, number> = { slots: 0, procs: 0, desks: 0, channels: 0 }
+
+function hold(kind: AfarKind, n: number): Release {
+  onTheirWay[kind] += n
+  let held = true
+  return () => {
+    if (!held) return
+    held = false
+    onTheirWay[kind] -= n
+  }
+}
+
+/** The holds on their way now (tests: every act ended gives its place back). */
+export const afarOnTheirWay = (kind: AfarKind): number => onTheirWay[kind]
+
 export class AfarCaps {
   readonly #made = new Map<string, number[]>()
   readonly #now: () => number
@@ -68,7 +95,7 @@ export class AfarCaps {
    */
   take(kind: AfarKind, device: string, live: number): boolean {
     const c = this.#caps[kind]
-    if (live >= c.houseLive) return false
+    if (live + onTheirWay[kind] >= c.houseLive) return false
     const now = this.#now()
     const mine = this.#recent(`${kind}:${device}`, now)
     const house = this.#recent(`${kind}:*`, now)
@@ -80,19 +107,41 @@ export class AfarCaps {
     return true
   }
 
-  /** Whether one more of `kind` made from afar may run again (a wake, not a creation): `live` below the live ceiling. */
-  room(kind: AfarKind, live: number): boolean {
-    return live < this.#caps[kind].houseLive
+  /**
+   * A creation taken, and its place in the live ceiling held until it runs: `take` and the hold in one step, nothing awaited
+   * between. The caller releases the hold once the new one counts as live by itself, or the creation failed (a `finally`).
+   */
+  takeLive(kind: AfarKind, device: string, live: number): Release | undefined {
+    return this.take(kind, device, live) ? hold(kind, 1) : undefined
   }
 
   /**
-   * Whether a wake from afar of this slot keeps the house within its live ceiling: a slot not made from afar, or already
-   * counted (it runs, or will), always passes; otherwise the slots made from afar that are live now must leave room.
-   * `all` is read only when it matters (a slot made from afar that is stopped).
+   * `n` of `kind` made from afar run again (a wake, not a creation): held at once when `live`, plus every wake and creation
+   * on its way, plus `n` stays within the live ceiling; undefined otherwise. The caller releases the hold once the woken
+   * ones count as live by themselves, or the act failed or was refused (a `finally`). `n` 0 holds nothing.
    */
-  wakeSlot(target: AfarSlotLike, all: () => readonly AfarSlotLike[]): boolean {
-    if (!slotFromAfar(target) || slotLiveFromAfar(target)) return true
-    return this.room('slots', all().filter(slotLiveFromAfar).length)
+  reserve(kind: AfarKind, live: number, n = 1): Release | undefined {
+    if (n <= 0) return NOTHING
+    if (live + onTheirWay[kind] + n > this.#caps[kind].houseLive) return undefined
+    return hold(kind, n)
+  }
+
+  /**
+   * One of `kind` that runs now and will stop and run again (a restart from afar) keeps a place held meanwhile, without a
+   * check: it already counts, and in between no other wake may take its place. Released by the caller in a `finally`.
+   */
+  keep(kind: AfarKind): Release {
+    return hold(kind, 1)
+  }
+
+  /**
+   * A wake from afar of these slots, held within the live ceiling: the slots not made from afar, or already counted (they run,
+   * or will), add nothing; the others must leave room beside the slots made from afar live now and the ones on their way.
+   * `all` is read only when it matters (a slot made from afar that is stopped). Undefined: over the ceiling.
+   */
+  wakeSlots(targets: readonly (AfarSlotLike | undefined)[], all: () => readonly AfarSlotLike[]): Release | undefined {
+    const n = targets.filter((s) => s !== undefined && slotFromAfar(s) && !slotLiveFromAfar(s)).length
+    return n === 0 ? NOTHING : this.reserve('slots', all().filter(slotLiveFromAfar).length, n)
   }
 
   /** The creations of a key within the last hour; a key with none is dropped. */
