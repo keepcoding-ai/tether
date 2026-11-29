@@ -317,7 +317,7 @@ export async function identifyProcess(pid: number): Promise<ProcessInfo | null> 
 
 // ---- the pipe keys (src/daemon/pipe-key.ts) ----
 
-/** The current user's SID (whoami from System32), remembered like private-dir's. Only isPrivateFolder pays for it now. */
+/** The current user's SID (whoami from System32), remembered like private-dir's. */
 async function userSid(): Promise<string> {
   if (sidMemory.sid) return sidMemory.sid
   const m = /"(S-1-[\d-]+)"/.exec(await runFile(system32('whoami.exe'), ['/user', '/fo', 'csv', '/nh']))
@@ -355,42 +355,50 @@ export function keyAccount(env: NodeJS.ProcessEnv = process.env, user: () => str
 export interface KeyAclSystem {
   /** `DOMAIN\user` of the current process (keyAccount); throws when it cannot be known. */
   account(): string
+  /** The SID of the process token (whoami from System32); rejects when it cannot be read. */
+  sid(): Promise<string>
   /** Runs icacls.exe from System32 with these arguments; rejects when it fails. */
   icacls(args: string[]): Promise<unknown>
   /** The file's DACL as SDDL, read from the system (never remembered); undefined when unreadable. */
   sddl(path: string): Promise<string | undefined>
-  /** The user's SID when this process already knows it (sidMemory), to pin the read-back to it. */
-  knownSid(): string | undefined
 }
 
+const SID = /^S-1-\d+(-\d+)+$/
+
 /**
- * Windows half of restrictKeyFile, on `sys`. The file is a NEW empty one (prepareKeyFile's `wx`), so this process created it and
- * its token is the owner. One icacls makes the DACL protected (`/inheritance:r` drops what the folder gave) with only the user
- * (by name, no whoami) and SYSTEM; a second sets the user as owner (the owner keeps WRITE_DAC whatever the DACL says; icacls
- * does not take `/setowner` with `/grant`). Then the DACL is read back from the system and checked: protected, and besides
- * SYSTEM / Administrators at most one account, the user (pinned to its SID when known). Throws, saying what is wrong, otherwise.
+ * Windows half of restrictKeyFile, on `sys`. The file is a NEW empty one (prepareKeyFile's `wx`). The first icacls makes the DACL
+ * protected (`/inheritance:r` drops what the folder gave) with only the user, granted by name, and SYSTEM; the token's SID is read
+ * (whoami) at the same time, so the two children overlap instead of adding up. The second icacls sets that SID as owner (the
+ * owner keeps WRITE_DAC whatever the DACL says, so an account that swapped the file keeps nothing; icacls does not take
+ * `/setowner` with `/grant`). Then the DACL is read back from the system and pinned to the SID (keyDaclProblem): protected,
+ * the user's SID present, nothing besides it, SYSTEM and Administrators. A name that resolved to another account, a group
+ * written in between (Everyone, Authenticated Users, Users) or a missing SID refuses. Throws, saying what is wrong, otherwise.
  */
 export async function restrictKeyFileWin(path: string, sys: KeyAclSystem): Promise<null> {
   const account = sys.account()
-  await sys.icacls([path, '/inheritance:r', '/grant:r', `${account}:(F)`, '*S-1-5-18:(F)', '/q'])
-  await sys.icacls([path, '/setowner', account, '/q'])
+  const [sid] = await Promise.all([
+    sys.sid(),
+    sys.icacls([path, '/inheritance:r', '/grant:r', `${account}:(F)`, '*S-1-5-18:(F)', '/q']),
+  ])
+  if (!SID.test(sid)) throw new Error('não consegui ler o SID do usuário atual')
+  await sys.icacls([path, '/setowner', `*${sid}`, '/q'])
   const sddl = await sys.sddl(path)
   if (!sddl) throw new Error('não consegui ler de volta a ACL do arquivo')
-  const problem = keyDaclProblem(sddl, sys.knownSid())
+  const problem = keyDaclProblem(sddl, sid)
   if (problem) throw new Error(problem)
   return null
 }
 
 const realKeyAclSystem: KeyAclSystem = {
   account: () => keyAccount(),
+  sid: userSid,
   icacls: (args) => runFile(system32('icacls.exe'), args),
   sddl: sddlOf,
-  knownSid: () => sidMemory.sid,
 }
 
 /**
- * A key file readable by its user only: Windows, restrictKeyFileWin (two icacls and a read-back, no whoami); elsewhere mode
- * 0600, checked. Throws, saying what is wrong, when the file does not end up private.
+ * A key file readable by its user only: Windows, restrictKeyFileWin (whoami beside the first icacls, the owner, a read-back
+ * pinned to the SID); elsewhere mode 0600, checked. Throws, saying what is wrong, when the file does not end up private.
  */
 async function restrictKeyFile(path: string): Promise<null> {
   if (process.platform !== 'win32') {
