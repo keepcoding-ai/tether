@@ -26,8 +26,9 @@ import type { Ownership } from '../for-agents/rules.ts'
 import { CMD, DESK_ID, REGENCY_COMPONENT, REGENCY_LAYOUT, REGENCY_PANE_ID, REGENCY_TAB, REGENCY_TITLE, manifest } from './manifest.ts'
 import {
   CLOSED_ID, regencyModelOf, stateCounts, type AgentRef, type ClosedInput, type OwnerRef, type RegencyInput, type RegencyModel, type StateCounts, type Target,
-  type TreeFilter,
+  type TreeFilter, type DecisionInput, type EffortInput,
 } from './model.ts'
+import { effortEmbeds } from '../efforts/renderer/embed.ts'
 import { DEFAULT_LAYOUT, layoutParams, modeActionLabel, type RegencyLayout } from './renderer/layout-rules.ts'
 import { RegencyPane, type RegencyHost, type TreeQuery } from './renderer/pane.ts'
 import { RegencyTab } from './renderer/tab.ts'
@@ -125,10 +126,27 @@ export function activate(ui: TetherUi): Disposable[] {
     return { ...base, since: Object.fromEntries(since), ...narrow }
   }
 
-  const modelOf = (collapsed: readonly string[]): RegencyModel => regencyModelOf(inputOf(collapsed))
+  /**
+   * The efforts, while the feed is available (efforts on and its daemon answered): the screen's model only, never the entry
+   * published for a remote screen (inputOf alone), so the remote's model stays as it was.
+   */
+  const withEfforts = (input: RegencyInput, folds: readonly string[]): RegencyInput => {
+    if (!effortEmbeds.available()) return input
+    const midnight = new Date()
+    midnight.setHours(0, 0, 0, 0)
+    const efforts: EffortInput[] = effortEmbeds.list().map(s => ({
+      id: s.id, title: s.title, status: s.status, owner: s.owner, ownerName: s.ownerName, openDecisions: s.openDecisions, updated: s.updated,
+      ...(s.channel ? { channel: s.channel } : {}),
+    }))
+    const decisions: DecisionInput[] = effortEmbeds.decisions().map(d => ({
+      effortId: d.effortId, id: d.id, question: d.question, askedByName: d.askedByName, askedAt: d.askedAt, ...(d.options ? { options: [...d.options] } : {}),
+    }))
+    return { ...input, efforts: { efforts, decisions, todayStart: midnight.getTime(), folds: [...folds] } }
+  }
+  const modelOf = (collapsed: readonly string[], effortFolds: readonly string[] = []): RegencyModel => regencyModelOf(withEfforts(inputOf(collapsed), effortFolds))
   /** One read of the sources gives both the narrowed model and the chips' counts (counted before the filter). */
   const viewOf = (q: TreeQuery): { model: RegencyModel; counts: StateCounts } => {
-    const input = inputOf(q.collapsed, { filter: q.filter, query: q.query })
+    const input = withEfforts(inputOf(q.collapsed, { filter: q.filter, query: q.query }), q.effortFolds ?? [])
     return { model: regencyModelOf(input), counts: stateCounts(input) }
   }
 
@@ -147,7 +165,8 @@ export function activate(ui: TetherUi): Disposable[] {
     const here = tree.desks.find(d => d.id === DESK_ID)
     let moved = false
     for (const p of here?.panes ?? []) {
-      if (p.id === REGENCY_PANE_ID || refused.has(p.id)) continue
+      // The Workbench and the efforts' tabs live here too (a fixed tab and the ones the person opens from the Regency).
+      if (p.id === REGENCY_PANE_ID || refused.has(p.id) || effortEmbeds.belongs(p.id)) continue
       const from = home.get(p.id)
       const to = (from && queue.some(d => d.id === from) ? from : undefined) ?? (lastQueue && queue.some(d => d.id === lastQueue) ? lastQueue : queue[0]?.id)
       if (!to || !ui.panes.moveToDesk(p.id, to)) refused.add(p.id)
@@ -187,6 +206,38 @@ export function activate(ui: TetherUi): Disposable[] {
       ui.systemDesks.addPane(DESK_ID, { id: REGENCY_PANE_ID, component: REGENCY_COMPONENT, tabComponent: REGENCY_TAB, title: REGENCY_TITLE, params: layoutParams(lastLayout) })
     } catch (e) { console.error('regência: painel', e) }
   }
+
+  /**
+   * With efforts available, the Workbench is the desk's second fixed tab, right after the Regency: made when missing; one
+   * left on another desk (a layout of before) comes here with its parameters.
+   */
+  let placing = false
+  const ensureWorkbench = (): boolean => {
+    if (placing) return false
+    // At activation the app's desks do not exist yet: nothing to place until the first tree change.
+    try { ui.desks.tree() } catch { return false }
+    const spec = effortEmbeds.available() ? effortEmbeds.workbench() : undefined
+    if (!spec || !ui.panes.find(REGENCY_PANE_ID)) return false
+    const there = ui.panes.find(spec.id)
+    if (there && ui.desks.tree().desks.find(d => d.id === DESK_ID)?.panes.some(p => p.id === spec.id)) return true
+    const params = there ? { ...(there.params ?? {}) } : spec.params
+    placing = true
+    try {
+      if (there) ui.panes.close(spec.id)
+      ui.systemDesks.addPane(DESK_ID, { ...spec, params }, { reference: REGENCY_PANE_ID, index: 1 })
+      return true
+    } catch (e) { console.error('regência: workbench', e); return false } finally { placing = false }
+  }
+  const workbenchDock = effortEmbeds.dock({
+    reveal: () => {
+      if (!visible()) ui.desks.reveal(DESK_ID)
+      ensurePane()
+      if (!ensureWorkbench()) return false
+      const id = effortEmbeds.workbench()!.id
+      ui.panes.reveal(id)
+      return true
+    },
+  })
 
   const livePane = (): RegencyPane | undefined => [...panes].find(p => p.id === REGENCY_PANE_ID) ?? [...panes][0]
 
@@ -677,9 +728,24 @@ export function activate(ui: TetherUi): Disposable[] {
     gone: pane => { panes.delete(pane); lastLayout = pane.state },
     menu: (x, y, entries) => ui.menus.context(x, y, entries),
     immersionKey: () => { try { return ui.keybindings.table().hint(CMD.immersion) } catch { return '' } },
+    efforts: {
+      open: (id, how) => {
+        if (!how.alt && !how.ctrl) { effortEmbeds.open(id, how); return }
+        const over = livePane()?.quickAnchor()
+        if (over) effortEmbeds.peek(id, over, how.ctrl)
+      },
+      peek: id => { const over = livePane()?.quickAnchor(); if (over) effortEmbeds.open(id, { alt: false, ctrl: false, space: true, over }) },
+      create: opener => { void effortEmbeds.create(opener) },
+      answer: (effortId, decisionId, a) => {
+        void effortEmbeds.answer(effortId, decisionId, a).then(r => { if ('refusal' in r) refuse('A decisão não foi respondida', r.refusal) })
+      },
+      accept: effortId => {
+        void effortEmbeds.accept(effortId).then(r => { if ('refusal' in r) refuse('O effort não foi aceito', r.refusal) })
+      },
+    },
   }
 
-  ui.test.expose('model', (): RegencyModel => modelOf(livePane()?.modelFolds ?? []))
+  ui.test.expose('model', (): RegencyModel => modelOf(livePane()?.modelFolds ?? [], livePane()?.state.effortFolds ?? []))
   ui.test.expose('layout', (): RegencyLayout | undefined => livePane()?.state)
   ui.test.expose('select', (channelId: string): void => { livePane()?.select(channelId) })
   ui.test.expose('close', (): void => { ui.panes.close(REGENCY_PANE_ID) })
@@ -801,12 +867,14 @@ export function activate(ui: TetherUi): Disposable[] {
         ])
       },
     }),
-    ui.desks.onDidChangeTree(() => { sweepStrangers(); ensurePane(); schedule() }),
+    ui.desks.onDidChangeTree(() => { sweepStrangers(); ensurePane(); ensureWorkbench(); schedule() }),
     ui.systemDesks.onDidChangeActive(e => {
       if (e.id !== DESK_ID) return
       for (const p of panes) p.setShown(e.active)
-      if (e.active) { ensurePane(); schedule() }
+      if (e.active) { ensurePane(); ensureWorkbench(); schedule() }
     }),
+    workbenchDock,
+    effortEmbeds.onDidChange(() => { ensureWorkbench(); schedule() }),
     ui.sessions.onDidChange(() => { closedCache = undefined; schedule() }),
     ui.agents.onDidChange(schedule),
     ui.panes.onDidChangeMarks(schedule),

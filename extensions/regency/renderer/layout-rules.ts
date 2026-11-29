@@ -36,6 +36,8 @@ export interface RegencyLayout {
    * "Acordadas" once; after a pick, "Todos" stays.
    */
   filterChosen?: true
+  /** The folds of the "Efforts" section (model.ts `EffortsInput.folds`); absent: none. */
+  effortFolds?: string[]
 }
 
 export const DEFAULT_LAYOUT: Readonly<RegencyLayout> = {
@@ -52,6 +54,9 @@ export function readLayout(params: unknown): RegencyLayout {
     ? [...new Set(p.collapsed.filter((x): x is string => typeof x === 'string' && x !== ''))]
     : []
   const chosen = p.filterChosen === true
+  const effortFolds = Array.isArray(p.effortFolds)
+    ? [...new Set(p.effortFolds.filter((x): x is string => typeof x === 'string' && x !== ''))].slice(0, 16)
+    : []
   const saved = TREE_FILTERS.find(f => f === p.filter) ?? DEFAULT_LAYOUT.filter
   return {
     ...(channelId !== undefined ? { channelId } : {}),
@@ -67,7 +72,16 @@ export function readLayout(params: unknown): RegencyLayout {
     ...(p.waitingFolded === true ? { waitingFolded: true as const } : {}),
     ...(p.oneOpen === true ? { oneOpen: true as const } : {}),
     ...(chosen ? { filterChosen: true as const } : {}),
+    ...(effortFolds.length > 0 ? { effortFolds } : {}),
   }
+}
+
+/** Folds or opens one fold of the "Efforts" section (the whole section, a status, or "Concluído"'s opening). */
+export function toggleEffortFold(l: RegencyLayout, id: string): RegencyLayout {
+  const now = l.effortFolds ?? []
+  const next = now.includes(id) ? now.filter(x => x !== id) : [...now, id]
+  // Kept even when empty: the frame merges the parameters, so a key left out would keep its old value.
+  return { ...l, effortFolds: next }
 }
 
 /** The groups the fold commands act on: the desks ("Por mesa") or the agent groups ("Por agente") that hold panes. */

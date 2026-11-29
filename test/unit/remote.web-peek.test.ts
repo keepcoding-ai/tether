@@ -12,8 +12,8 @@ import { decodePeekAck, LAST_ANSWER_MAX_CHARS, PEEK_ACK_EVERY_BYTES, PEEK_INPUT_
 import { EVT, opByName, RES_STATUS, toHex, type Bytes } from '../../src/remote/index.ts'
 import { createPeeker, type PeekReply, type PeekSession, type PeekSink, type PeekState } from '../../remote/web/src/peek.ts'
 import {
-  ACK_GAP_MS, ANSWER_TEXT, answerView, AckMeter, anchoredScroll, PEEK_TEXT, READ_ROW_PX, VIEW_TEXT, viewsDiffer, closedWords, cutUtf8, droppedWords, fitScale, inputFormOf, KEY_GAP_MS, keyBytes, KeyQueue, lineBytes,
-  NO_PEEK, offersTerminal, openRefusal, PASTE_MAX_BYTES, pasteSlices, peekCapsOf, pinchZoom, RESEND_FRESH_MS, STRIP, wellFormed, ZOOM_MAX,
+  ACK_GAP_MS, ANSWER_TEXT, answerView, AckMeter, anchoredScroll, clearsOnSecretOff, PEEK_TEXT, READ_ROW_PX, VIEW_TEXT, viewsDiffer, closedWords, cutUtf8, droppedWords, fitScale, inputFormOf, KEY_GAP_MS, keyBytes, KeyQueue, lineBytes,
+  NO_PEEK, offersTerminal, openRefusal, PASTE_MAX_BYTES, pasteSlices, peekCapsOf, pinchZoom, RESEND_FRESH_MS, secretAfterSend, secretLineType, STRIP, toggleSecretLine, wellFormed, withoutTerminalReports, ZOOM_MAX,
 } from '../../remote/web/src/peek-rules.ts'
 
 const utf8 = (s: string): number => new TextEncoder().encode(s).length
@@ -195,6 +195,64 @@ describe('the keys (fio-spec 19 V8)', () => {
     assert.equal(keyBytes('up', true), '\x1bOA')
     assert.equal(keyBytes('enter', false), '\r')
     assert.equal(lineBytes('echo oi'), 'echo oi\r')
+  })
+
+  test('"Senha": the field is a password, the send carries the same keys and the field goes back to text', () => {
+    let secret = false
+    assert.equal(secretLineType(secret), 'text')
+    secret = toggleSecretLine(secret)
+    assert.equal(secret, true)
+    assert.equal(secretLineType(secret), 'password')
+    assert.equal(lineBytes('hunter2'), 'hunter2\r', 'the bytes do not depend on the mode')
+    secret = secretAfterSend(secret, false)
+    assert.equal(secretLineType(secret), 'password', 'a refused send keeps the switch for another try')
+    secret = secretAfterSend(secret, true)
+    assert.equal(secret, false)
+    assert.equal(secretLineType(secret), 'text')
+    assert.equal(toggleSecretLine(toggleSecretLine(false)), false, 'touching twice is off again')
+    assert.equal(clearsOnSecretOff(true, toggleSecretLine(true)), true, 'switching off clears the field')
+    assert.equal(clearsOnSecretOff(false, toggleSecretLine(false)), false, 'switching on keeps the text')
+  })
+})
+
+describe('typing straight in: the terminal\'s own reports never reach the PTY (RR6 B-4)', () => {
+  const E = '\x1b'
+  test('each form of mouse report and of focus report goes away', () => {
+    const reports = [
+      `${E}[M !!`, `${E}[M#\x7f\x7f`, // X10
+      `${E}[<0;12;5M`, `${E}[<0;12;5m`, `${E}[<64;1;1M`, // SGR 1006
+      `${E}[<0;1234;567M`, // SGR-pixels 1016
+      `${E}[32;12;5M`, // URXVT 1015
+      `${E}[I`, `${E}[O`, // focus 1004
+    ]
+    for (const r of reports) assert.equal(withoutTerminalReports(r), '', JSON.stringify(r))
+  })
+
+  test('keys, arrows, F1-F4, Alt+O/Alt+I, text with M/I/O and a bracketed paste pass untouched', () => {
+    const kept = [
+      'abc', 'MIO', 'M', 'I', 'O', '\r', '\x7f', '\x03', E,
+      `${E}[A`, `${E}[B`, `${E}OA`, `${E}[1;5C`, `${E}[3~`, `${E}[Z`,
+      `${E}OP`, `${E}OQ`, `${E}OR`, `${E}OS`, `${E}[1;2P`,
+      `${E}O`, `${E}I`, `${E}OM`, `${E}[200~colado M I O${E}[201~`,
+      `${E}[200~${E}[<0;1;1M${E}[I${E}[201~`,
+    ]
+    for (const k of kept) assert.equal(withoutTerminalReports(k), k, JSON.stringify(k))
+  })
+
+  test('a mixed chunk loses only the report', () => {
+    assert.equal(withoutTerminalReports(`ls${E}[<0;3;4M${E}[A`), `ls${E}[A`)
+    assert.equal(withoutTerminalReports(`${E}[I${E}[<0;3;4m${E}[M !!x${E}[O`), 'x')
+    assert.equal(withoutTerminalReports(`a${E}[I${E}[200~p${E}[<0;1;1M${E}[201~b`), `a${E}[200~p${E}[<0;1;1M${E}[201~b`)
+  })
+
+  test('the opinion: a program turns on ?1000h, a click while typing carries nothing to the PTY', () => {
+    // xterm answers the click with the report of the mode the program asked for (here X10/normal, then SGR); none goes on.
+    const typed: string[] = []
+    const onData = (d: string): void => { const k = withoutTerminalReports(d); if (k) typed.push(k) }
+    onData(`${E}[M  !`); onData(`${E}[<0;40;12M`); onData(`${E}[<0;40;12m`); onData(`${E}[I`)
+    assert.deepEqual(typed, [])
+    onData('q')
+    assert.deepEqual(typed, ['q'])
   })
 })
 

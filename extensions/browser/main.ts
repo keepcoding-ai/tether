@@ -24,6 +24,7 @@ import { type ClosedBy, closedEntryOf, keepOf } from './closed-rules.ts'
 import { closeTabsOnAgentRemoved } from './agent-end.ts'
 import type { BrowserChannels, ShotOutcome } from './ipc.ts'
 import { fitLong, SHOT_MAX_BYTES, SHOT_TRIES } from '../../src/remote/peek-browser.ts'
+import { remoteShotAllowed } from '../../app/main/surface-rules.ts'
 import { LocalNetworkGate } from './local-network.ts'
 import { type ActionKind, hostOf } from './pad-rules.ts'
 import { cookieEncryptionInForce, createTabSession, type TabSession } from './session.ts'
@@ -132,8 +133,10 @@ export function activateLocal(main: TetherMain): IDisposable[] {
   }
   /**
    * A photo of the tab asked from afar (RR6, fio-spec 21): only a live tab is captured, one main has loaded and whose page did
-   * not crash; any other is `not-shown` and nothing is loaded or woken for it. A hidden live tab is drawn for the capture only
-   * (the core's `whileDrawing`, as the agents' screenshot and the upload's picture do). The JPEG fits SHOT_LONG_SIDE_PX and the
+   * not crash; any other is `not-shown` and nothing is loaded or woken for it. A hidden tab is `not-shown` too, and it is never
+   * drawn for the photo: a capture in flight makes Electron report the page as visible (unless `stayHidden`), so a chat hidden
+   * on the machine would mark messages read and show the person online at every renewal (Temper RR6, B-7). Only a tab the
+   * machine already shows (or parks, at its full size) is captured, with a plain `capturePage`. The JPEG fits SHOT_LONG_SIDE_PX and the
    * first try of SHOT_TRIES within SHOT_MAX_BYTES; past the last try, `too-large`. Only the image leaves: never the page's
    * address, text or cookies, and the image never touches the disk nor the log.
    */
@@ -142,9 +145,12 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     const surface = registry.surface(tabId)
     const wc = surface?.webContents
     if (!surface || !wc || wc.isDestroyed() || wc.isCrashed()) return { ok: false, why: 'not-shown' }
-    const shot = (): Promise<NativeImage> => wc.capturePage()
+    const win = main.window.current()
+    const minimized = !!win && !win.isDestroyed() && win.isMinimized()
+    if (!remoteShotAllowed(surface.state().visibility, minimized)) return { ok: false, why: 'not-shown' }
     const timeout = new Promise<undefined>(r => setTimeout(() => r(undefined), 3000))
-    const img = await Promise.race([(surface.state().visibility === 'hidden' ? surface.whileDrawing(shot) : shot()).catch(() => undefined), timeout])
+    // `stayHidden`: a page its window does not show (covered, screen locked) must not be made visible by the capture (Temper RR7, N-1).
+    const img = await Promise.race([wc.capturePage(undefined, { stayHidden: true }).catch(() => undefined), timeout])
     if (!img || img.isEmpty()) return { ok: false, why: 'not-shown' }
     const size = img.getSize()
     for (const t of SHOT_TRIES) {

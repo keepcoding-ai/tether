@@ -45,9 +45,16 @@ export function createList(open: (id: string, how: OpenHow) => void, sortBy: (ke
   const byId = (target: EventTarget | null): string | undefined => (target as HTMLElement | null)?.closest<HTMLElement>('tr.ef-row')?.dataset.effort
   tbody.addEventListener('click', ev => { const id = byId(ev.target); if (id) open(id, howOf(ev)) })
   tbody.addEventListener('keydown', ev => {
-    if (ev.key !== 'Enter' || ev.target !== (ev.target as HTMLElement).closest('tr.ef-row')) return
+    if (ev.target !== (ev.target as HTMLElement).closest('tr.ef-row')) return
     const id = byId(ev.target)
-    if (id) { ev.preventDefault(); open(id, howOf(ev)) }
+    if (!id) return
+    if (ev.key === 'Enter') { ev.preventDefault(); open(id, howOf(ev)) }
+    else if (ev.key === ' ') { ev.preventDefault(); open(id, howOf(ev, true)) }
+    else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      const row = ev.target as HTMLElement
+      const next = ev.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling
+      if (next instanceof HTMLElement) { ev.preventDefault(); next.focus() }
+    }
   })
 
   const cell = (cls: string, ...kids: (Node | undefined)[]): HTMLElement => {

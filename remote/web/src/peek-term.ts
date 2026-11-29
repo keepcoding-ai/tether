@@ -6,6 +6,8 @@
 // elements it makes. The build (bundle.mjs) has xterm make a `tether-xterm-style` instead, defined here: the same text, set
 // into a constructed sheet the document adopts (the CSSOM, which the CSP allows), and let go when xterm removes it.
 import { Terminal, type ITheme } from '@xterm/xterm'
+import { confirmLink } from './peek-link-view.ts'
+import { isTap, linkVerdict, rangeText } from './peek-link-rules.ts'
 
 const STYLE_TAG = 'tether-xterm-style'
 
@@ -74,12 +76,31 @@ export function createTerm(host: HTMLElement, o: TermOptions): TermView {
     fontFamily: '"Cascadia Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, "Courier New", monospace',
     scrollback: 5000, disableStdin: true, cursorBlink: false, allowProposedApi: false,
     // The device never decides the size: nothing here measures the box to resize the PTY.
-    // A link the program prints (OSC 8) opens only as an address of the web, in a tab with no way back to this page.
+    // A link the program prints (OSC 8) never opens on the touch: the sheet names its real host first (B-3), and only the
+    // second touch opens it, as an address of the web, in a tab with no way back to this page.
     linkHandler: {
-      activate: (_ev, uri) => { if (/^https?:\/\//i.test(uri)) window.open(uri, '_blank', 'noopener,noreferrer') },
+      activate: (_ev, uri, range) => {
+        // A press that moved is the person scrolling the screen, not a touch on the link.
+        if (!tapped || asking) return
+        const verdict = linkVerdict(uri, rangeText(range, y => term.buffer.active.getLine(y - 1)?.translateToString(true)))
+        if (!verdict.openable) return
+        asking = true
+        const tier = host.closest<HTMLElement>('[data-tier]')?.dataset.tier
+        void confirmLink(tier === 'tablet' || tier === 'desktop' || tier === 'wide' ? tier : 'mobile', verdict)
+          .then(yes => { if (yes) window.open(verdict.address, '_blank', 'noopener,noreferrer') })
+          .catch(() => undefined)
+          .finally(() => { asking = false })
+      },
       allowNonHttpProtocols: false,
     },
   })
+  let asking = false
+  let tapped = true
+  let down: { x: number; y: number } | undefined
+  host.addEventListener('pointerdown', ev => { down = { x: ev.clientX, y: ev.clientY }; tapped = true }, true)
+  host.addEventListener('pointermove', ev => { if (down && !isTap(down, { x: ev.clientX, y: ev.clientY })) tapped = false }, true)
+  host.addEventListener('pointercancel', () => { tapped = false }, true)
+  host.addEventListener('wheel', () => { tapped = false }, true)
   term.open(host)
   // The device only watches: the machine's own terminal answers what a program asks of its terminal (the cursor's place,
   // which terminal it is, a mode, a colour). Were this one to answer too while the person types, the PTY would get each

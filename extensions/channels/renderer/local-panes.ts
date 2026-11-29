@@ -26,6 +26,8 @@ export interface ChannelPanes {
   snapshot(channelId: string): PaneSnapshot | undefined
   /** The channel's view outside the dockview (the Regency's centre): the same view as the tab, with no tab of its own. */
   mountEmbed(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel
+  /** Goes to a speech of a channel (id or name); false when the channel is unknown. */
+  openSpeech(channel: string, seq: number): boolean
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -187,5 +189,5 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
   ui.test.expose('scrollTo', (channelId: string, top: number): void => paneOf(channelId)?.scrollTo(top))
   ui.test.expose('loadOlder', (channelId: string): Promise<void> => paneOf(channelId)?.olderNow() ?? Promise.resolve())
 
-  return { disposables, open, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed }
+  return { disposables, open, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech }
 }

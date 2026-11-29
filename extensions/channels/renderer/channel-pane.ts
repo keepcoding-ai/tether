@@ -2890,5 +2890,16 @@ export function createChannelViews(host: ChannelHost) {
     /** Whether the channel's place is kept in memory (its view went). */
     isKept: (channelId: string): boolean => kept.has(channelId),
     mountEmbed,
+    /** Goes to speech `seq` of a channel (id or name) from outside any view: opens or fronts the channel and shows it there. False when unknown. */
+    openSpeech: (channel: string, seq: number): boolean => {
+      const lower = channel.toLowerCase()
+      const c = channelList().find(x => x.id === channel) ?? channelList().find(x => x.name.toLowerCase() === lower)
+      if (!c) return false
+      wanted = { channelId: c.id, seq }
+      host.follow({ kind: 'channel', id: c.id })
+      const there = paneOf(c.id)
+      if (there) { wanted = undefined; void there.revealSeq(seq) }
+      return true
+    },
   }
 }

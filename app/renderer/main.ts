@@ -2024,7 +2024,11 @@ function peekNew(typeId: string, spec?: PeekNewSpec, from?: HTMLElement): string
   if (id !== undefined) {
     if (!id || (type.idPrefix && !id.startsWith(type.idPrefix))) return undefined
     if (findPanel(id)) { peekPane(id, { from: from ?? menuRunOwner, ...(spec?.over ? { over: spec.over, focus: false } : {}) }); return id }
-    if (peekCard.screenId === id) { if (!spec?.over) requestAnimationFrame(() => type.focus?.(id)); return id }
+    if (peekCard.screenId === id) {
+      if (spec?.over && spec.quick && spec.size) peekCard.resize(spec.size)
+      if (!spec?.over) requestAnimationFrame(() => type.focus?.(id))
+      return id
+    }
   } else {
     const tab = allPanels().find(p => type.has(p.id))
     if (tab) { peekCard.close({ restoreFocus: false }); revealPane(tab.id); return tab.id }
@@ -2046,7 +2050,7 @@ function peekNew(typeId: string, spec?: PeekNewSpec, from?: HTMLElement): string
     paneId, typeId, title: options.title ?? typeId, icon: type.icon as IconName, element: content.element,
     focus: () => type.focus?.(paneId),
     dispose: () => content.dispose?.(),
-  }, from ?? menuRunOwner, spec?.over)
+  }, from ?? menuRunOwner, spec?.over, spec?.over && spec.quick ? { frame: spec.quick, ...(spec.size ? { size: spec.size } : {}), ...(spec.onSize ? { onSize: spec.onSize } : {}) } : undefined)
   return paneId
 }
 let peekSeq = 0

@@ -29,6 +29,8 @@ export interface ColumnsContext {
   loading: boolean
   /** On the phone the list sits over the conversation and folds: whether it is open (absent: it does not fold). */
   convsOpen?: boolean | undefined
+  /** "N guias paradas" open (with efforts on). */
+  stalledOpen?: boolean
 }
 
 /** What the tree is drawn by: the view, and whether a filter or a search narrows it (for the empty state). */
@@ -45,7 +47,7 @@ export function targetOf(key: string | undefined): Target | undefined {
   const at = key.indexOf(':')
   if (at <= 0) return undefined
   const kind = key.slice(0, at)
-  if (kind !== 'desk' && kind !== 'pane' && kind !== 'channel' && kind !== 'agent' && kind !== 'session') return undefined
+  if (kind !== 'desk' && kind !== 'pane' && kind !== 'channel' && kind !== 'agent' && kind !== 'session' && kind !== 'effort') return undefined
   return { kind, id: key.slice(at + 1) }
 }
 
@@ -149,6 +151,8 @@ function reasonText(item: WaitingItem, ctx: ColumnsContext): string {
     case 'to-you': return n === 1 ? '1 fala para você' : `${n} falas para você`
     case 'reaction-asks': return n === 1 ? 'reação pede você' : `${n} reações pedem você`
     case 'poll-owed': return n === 1 ? 'enquete espera seu voto' : `${n} enquetes esperam seu voto`
+    case 'decision': return item.decision?.question ?? 'decisão sua'
+    case 'review': return 'Conferir'
   }
 }
 
@@ -183,7 +187,85 @@ export function paintWaiting(host: HTMLElement, model: RegencyModel, ctx: Column
   } else out.push(heading('Esperam você', items.length))
   if (items.length === 0) out.push(el('p', 'rg-empty', 'Ninguém espera você'))
   if (section === 'folded') { host.replaceChildren(...out); return }
+  let reviews = 0
   for (const item of items) {
+    if (item.reason === 'decision') { out.push(decisionCard(item)); continue }
+    if (item.reason === 'review') {
+      if (reviews++ === 0) out.push(el('div', 'rg-wgrp', 'Conferir'))
+      out.push(reviewCard(item))
+      continue
+    }
+    out.push(waitRow(item, ctx, paneIcon))
+  }
+  const stalled = model.stalled ?? []
+  if (stalled.length > 0) {
+    const open = ctx.stalledOpen === true
+    const tg = el('button', 'rg-tg rg-stalled-tg')
+    tg.type = 'button'
+    tg.dataset.action = 'stalled-fold'
+    tg.setAttribute('aria-expanded', String(open))
+    tg.title = 'Guias de agente que pararam sem pergunta escrita para você'
+    tg.append(glyph(open ? 'caret-down' : 'caret-right', open ? 'Recolher' : 'Mostrar'), el('span', '', `${stalled.length} guia${stalled.length === 1 ? '' : 's'} parada${stalled.length === 1 ? '' : 's'}`))
+    out.push(tg)
+    if (open) for (const item of stalled) out.push(waitRow(item, ctx, paneIcon))
+  }
+  host.replaceChildren(...out)
+}
+
+/** A decision asked of the person: the question, the effort and who asked; the options as buttons, or a short answer. */
+function decisionCard(item: WaitingItem): HTMLElement {
+  const d = item.decision!
+  const r = row('rg-wait rg-dec', item.target, `Decisão sua: ${d.question} · ${item.label}`)
+  r.dataset.reason = 'decision'
+  r.dataset.decision = d.id
+  const qm = el('span', 'rg-qm', '?')
+  qm.setAttribute('aria-hidden', 'true')
+  const q = el('span', 'rg-w1', d.question)
+  q.title = d.question
+  const who = el('span', 'rg-w2', `${item.label} · ${d.askedByName}`)
+  who.title = `${item.label} · perguntada por ${d.askedByName}`
+  const ans = el('div', 'rg-dec-ans')
+  if (d.options) {
+    d.options.forEach((text, i) => {
+      const b = el('button', 'rg-dec-opt', text)
+      b.type = 'button'
+      b.dataset.action = 'ef-choice'
+      b.dataset.choice = String(i)
+      ans.append(b)
+    })
+  } else {
+    const input = el('input', 'rg-dec-in')
+    input.type = 'text'
+    input.placeholder = 'Sua resposta'
+    input.setAttribute('aria-label', `Responder: ${d.question}`)
+    input.maxLength = 500
+    const send = el('button', 'rg-dec-opt', 'Responder')
+    send.type = 'button'
+    send.dataset.action = 'ef-answer'
+    ans.append(input, send)
+  }
+  r.append(qm, q, who, ans)
+  return r
+}
+
+/** An effort the owner says is done: "Conferir", calmer; "Aceitar" takes it to Concluído, the body opens it. */
+function reviewCard(item: WaitingItem): HTMLElement {
+  const r = row('rg-wait rg-rev', item.target, `Conferir: ${item.label}`)
+  r.dataset.reason = 'review'
+  const mark = glyph('check', 'Para conferir')
+  const name = el('span', 'rg-w1', item.label)
+  name.title = item.label
+  const who = el('span', 'rg-w2', item.ownerName ? `Conferir · ${item.ownerName}` : 'Conferir')
+  const ok = el('button', 'rg-dec-opt rg-accept', 'Aceitar')
+  ok.type = 'button'
+  ok.dataset.action = 'ef-accept'
+  ok.title = 'Aceitar: o effort vai para Concluído'
+  r.append(mark, name, who, ok)
+  return r
+}
+
+function waitRow(item: WaitingItem, ctx: ColumnsContext, paneIcon: (id: string) => string | undefined): HTMLElement {
+  {
     const reason = reasonText(item, ctx)
     // What is asked comes first (the speech's first line, the poll's question); the count of the kind goes to the tooltip.
     const line = item.said ?? reason
@@ -195,7 +277,74 @@ export function paintWaiting(host: HTMLElement, model: RegencyModel, ctx: Column
     const why = el('span', 'rg-w2', line)
     why.title = whole
     r.append(waitingMark(item, ctx, paneIcon), name, why)
-    out.push(r)
+    return r
+  }
+}
+
+/** The person's initial of an owner, in a hue of its own (the same name, the same hue). */
+function ownerInitial(name: string, seed: string): HTMLElement {
+  const s = el('span', 'rg-ef-who', [...(name.trim() || '?')][0]!.toUpperCase())
+  let h = 0
+  for (const ch of seed || name) h = (h * 31 + ch.charCodeAt(0)) >>> 0
+  s.style.setProperty('--rg-ef-hue', String(h % 360))
+  s.title = name ? `dono: ${name}` : 'sem dono'
+  return s
+}
+
+/**
+ * The "Efforts" section: its fold, the count of the open ones and the "+" of "Novo effort"; then the five status groups, each
+ * folding; rows carry `data-target="effort:<id>"` (click opens, Alt+click peeks, Ctrl+click peeks large: pane.ts).
+ */
+export function paintEfforts(host: HTMLElement, model: RegencyModel): void {
+  const s = model.efforts
+  host.hidden = s === undefined
+  if (!s) { host.replaceChildren(); return }
+  const head = el('div', 'rg-ef-hd')
+  const tg = el('button', 'rg-tg rg-ef-tg')
+  tg.type = 'button'
+  tg.dataset.action = 'efforts-fold:efforts'
+  tg.setAttribute('aria-expanded', String(!s.collapsed))
+  tg.append(glyph(s.collapsed ? 'caret-right' : 'caret-down', s.collapsed ? 'Mostrar' : 'Recolher'), el('span', 'rg-hd-t', 'Efforts'))
+  if (s.open > 0) {
+    const c = el('span', 'cnt dim', String(s.open))
+    c.title = s.open === 1 ? '1 effort aberto' : `${s.open} efforts abertos`
+    tg.append(c)
+  }
+  const add = el('button', 'rg-hd-b rg-ef-new')
+  add.type = 'button'
+  add.dataset.action = 'efforts-new'
+  add.title = 'Novo effort'
+  add.setAttribute('aria-label', 'Novo effort')
+  add.setAttribute('aria-haspopup', 'dialog')
+  const plus = glyph('plus', 'Novo effort')
+  plus.setAttribute('aria-hidden', 'true')
+  add.append(plus)
+  head.append(tg, add)
+  const out: HTMLElement[] = [head]
+  if (!s.collapsed) {
+    for (const g of s.groups) {
+      const gt = el('button', `rg-tg rg-efg st-${g.status}`)
+      gt.type = 'button'
+      gt.dataset.action = `efforts-fold:${g.status === 'done' ? 'done:open' : g.status}`
+      gt.dataset.status = g.status
+      gt.setAttribute('aria-expanded', String(!g.collapsed))
+      const dot = el('span', 'rg-ef-dot')
+      dot.setAttribute('aria-hidden', 'true')
+      gt.append(glyph(g.collapsed ? 'caret-right' : 'caret-down', g.collapsed ? 'Mostrar' : 'Recolher'), dot, el('span', '', g.label), el('span', 'rg-ef-n', String(g.count)))
+      if (g.status === 'done') gt.title = 'Os concluídos hoje'
+      out.push(gt)
+      for (const e of g.rows) {
+        const r = row('rg-ef', e.target, `${e.title}, ${g.label}, de ${e.ownerName || 'ninguém'}${e.decisions > 0 ? ', decisão sua' : ''}`)
+        r.title = `${e.title} · ${e.ownerName || 'sem dono'}\nClique abre · Alt+clique espia · Ctrl+clique espia ampliado`
+        r.append(ownerInitial(e.ownerName, e.owner), el('span', 'rg-t', e.title))
+        if (e.decisions > 0) {
+          const q = el('span', 'rg-qm', '?')
+          q.title = e.decisions === 1 ? '1 decisão sua' : `${e.decisions} decisões suas`
+          r.append(q)
+        }
+        out.push(r)
+      }
+    }
   }
   host.replaceChildren(...out)
 }
@@ -218,7 +367,13 @@ function convRow(c: ConvRow, ctx: ColumnsContext): HTMLElement {
     n.title = c.marks.unread === 1 ? '1 fala não lida' : `${c.marks.unread} falas não lidas`
     mk.append(n)
   }
-  r.append(hash(), name, mk)
+  r.append(hash(), name)
+  if (c.effort) {
+    const st = el('span', `rg-efst st-${c.effort.status}`, c.effort.label)
+    st.title = `Canal de um effort: ${c.effort.label}`
+    r.append(st)
+  }
+  r.append(mk)
   return r
 }
 

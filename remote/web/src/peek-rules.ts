@@ -308,12 +308,42 @@ export function keyBytes(key: StripKey, appCursor: boolean): string {
   }
 }
 
+/**
+ * What xterm may hand to the PTY while typing straight into a scaled screen: its mouse reports (X10 `CSI M`+3, SGR 1006
+ * and SGR-pixels 1016 `CSI < b;x;y M/m`, URXVT 1015 `CSI b;x;y M`) and focus reports (1004 `CSI I`/`CSI O`) are dropped,
+ * because their coordinates are measured on a scaled screen and a click meant to look would click a TUI. Everything else
+ * passes untouched. A bracketed paste is kept whole (what was pasted is the person's text, escapes and all). `SS3 O`
+ * (F1-F4) and Alt+O/Alt+I (`ESC O`, `ESC I`) have no `[` and never match; only the odd `Alt+[` then `I`/`O` in one chunk would.
+ */
+const TERMINAL_REPORTS = /\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)|\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[\d+;\d+;\d+M|\x1b\[M[\s\S]{3}|\x1b\[[IO]/g
+export function withoutTerminalReports(data: string): string {
+  return data.replace(TERMINAL_REPORTS, m => (m.startsWith('\x1b[200~') ? m : ''))
+}
+
 /** A line typed on the phone, as the terminal takes it: its text, then Enter. */
 export const lineBytes = (text: string): string => `${text}\r`
+
+/**
+ * The phone's "Senha" switch (a `sudo`/`ssh` prompt does not echo, but the line would show it and the keyboard learn it):
+ * on, the field is a password field (no echo, anonymous keyboard); one send brings it back to text. The bytes sent are
+ * the same either way (`lineBytes`).
+ */
+export const secretLineType = (secret: boolean): 'text' | 'password' => (secret ? 'password' : 'text')
+
+/** What the switch is after the person touches it. */
+export const toggleSecretLine = (secret: boolean): boolean => !secret
+
+/** Whether the field must be emptied when the switch changes: leaving password mode (other than by a send) would show the secret in clear. */
+export const clearsOnSecretOff = (before: boolean, after: boolean): boolean => before && !after
+
+/** What the switch is after a send: a line that went ends the secret; a line the run refused keeps it, for another try. */
+export const secretAfterSend = (secret: boolean, sent: boolean): boolean => (sent ? false : secret)
 
 // ---------------------------------------------------------------- the person's words
 
 export const PEEK_TEXT = {
+  secret: 'Senha',
+  secretTip: 'Digitar uma senha: o texto não aparece e o teclado não a aprende. Vale para um envio.',
   back: 'Voltar',
   type: 'Digitar',
   typeTip: 'Digitar nesta guia de longe: pede a biometria deste aparelho',
