@@ -79,7 +79,7 @@ describe('the output of a pane, grouped and in order', () => {
     b.panes.pane('s1', { ring: 'antes\r\n$ ', history: 'antes\r\n$ ', cols: 100, rows: 25 })
     const o: Owner = { deviceId: 'd1' }
     const r = await b.peek.open(o, 's1', term())
-    assert.deepEqual(r, { ok: true, stream: 1, cols: 100, rows: 25, seq: 0 })
+    assert.deepEqual(r, { ok: true, stream: 1, cols: 100, rows: 25, seq: 0, reopened: false })
     assert.equal(b.screenOf(o, 1).order.length, 0, 'nothing of the stream goes before the open\'s answer is written')
     b.panes.write('s1', 'x')
     b.clock.advance(200)
@@ -497,7 +497,7 @@ describe('the person\'s keys', () => {
     assert.deepEqual(b.panes.detaches, ['s1'])
     const after: Owner = { deviceId: 'd1' }
     const second = await b.open(after, 's1', t)
-    assert.deepEqual(second.r, { ok: true, stream: 1, cols: 120, rows: 30, seq: 2 }, 'the device learns its second keys were taken')
+    assert.deepEqual(second.r, { ok: true, stream: 1, cols: 120, rows: 30, seq: 2, reopened: true }, 'the device learns its second keys were taken')
     assert.equal(b.peek.input(after, second.stream, 2, 'echo dois\r', 10).ok, true)
     assert.equal(b.peek.input(after, second.stream, 3, 'echo tres\r', 10).ok, true)
     assert.deepEqual(b.panes.typed.map((x) => x.data), ['echo um\r', 'echo dois\r', 'echo tres\r'])

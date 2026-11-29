@@ -73,7 +73,8 @@ export interface PeekDeps<O extends object> {
 }
 
 export type PeekOpenRefusal = 'unknown-slot' | 'not-running' | 'too-many' | 'timeout' | 'bad-request' | 'failed'
-export type PeekOpenResult = { ok: true; stream: number; cols: number; rows: number; seq: number } | { ok: false; why: PeekOpenRefusal }
+/** `reopened`: the portal already knew this terminal session of this device (a cut and a new session reopening it), so it is no new gesture. */
+export type PeekOpenResult = { ok: true; stream: number; cols: number; rows: number; seq: number; reopened: boolean } | { ok: false; why: PeekOpenRefusal }
 export type PeekInputResult =
   | { ok: true; seq: number; slotId: string; repeat: boolean }
   | { ok: false; why: 'unknown-stream' }
@@ -270,7 +271,10 @@ export class TerminalPeek<O extends object> {
     if (!mine) { mine = new Map(); this.#byOwner.set(owner, mine) }
     mine.set(stream, v)
     const watch = w
-    return new Promise<PeekOpenResult>((resolve) => { v.opened = resolve; this.#sync(watch) })
+    // Known before this open: the terminal session was held by this device already (the lane lives typingLaneTtlMs past its
+    // last use), so this open only resumes what the device was looking at. The portal's own memory decides, never the device.
+    const reopened = known !== undefined
+    return new Promise<PeekOpenResult>((resolve) => { v.opened = resolve; this.#sync(watch) }).then((r) => (r.ok ? { ...r, reopened } : r))
   }
 
   /** The open's answer was written to the device: the stream's screen and output may follow it. */
@@ -525,7 +529,7 @@ export class TerminalPeek<O extends object> {
         v.fresh = false
         const opened = v.opened
         v.opened = undefined
-        opened?.({ ok: true, stream: v.stream, cols: w.cols, rows: w.rows, seq: v.lane.last })
+        opened?.({ ok: true, stream: v.stream, cols: w.cols, rows: w.rows, seq: v.lane.last, reopened: false })
       } else this.#flushOne(v, now) // a remade screen leaves whole now, before the pane's next output can crowd it out
     }
     this.#capHouse()
