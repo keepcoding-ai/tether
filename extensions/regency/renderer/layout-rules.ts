@@ -1,6 +1,6 @@
 // The Regency's layout, pure: what the pane keeps in its parameters (chosen channel, mode, folded desks...) and the ruler of
 // the four tiers by the pane's width. No DOM. The search text is not kept here: it lives only in the open pane.
-import { TREE_FILTERS, type TreeFilter } from '../model.ts'
+import { DEFAULT_FILTER, TREE_FILTERS, type RegencyModel, type TreeFilter } from '../model.ts'
 import { DEFAULT_SYSTEM_SECTION, isSystemSection, type SystemSection } from '../system-rules.ts'
 
 export type RegencyMode = 'manage' | 'immersion'
@@ -29,10 +29,17 @@ export interface RegencyLayout {
   side?: 'tether'
   /** "Esperam você" folded to its title and count (absent: open). */
   waitingFolded?: true
+  /** "Uma de cada vez": opening a desk (or an agent group) folds the others of the view (absent: off). */
+  oneOpen?: true
+  /**
+   * The person picked a filter herself. A saved "Todos" without this mark only was the old default, so it reads as
+   * "Acordadas" once; after a pick, "Todos" stays.
+   */
+  filterChosen?: true
 }
 
 export const DEFAULT_LAYOUT: Readonly<RegencyLayout> = {
-  mode: 'manage', membersOpen: false, collapsed: [], narrowTab: 'waiting', view: 'desk', filter: 'all',
+  mode: 'manage', membersOpen: false, collapsed: [], narrowTab: 'waiting', view: 'desk', filter: 'awake',
 }
 
 const NARROW_TABS: readonly NarrowTab[] = ['waiting', 'conversation', 'tether']
@@ -44,6 +51,8 @@ export function readLayout(params: unknown): RegencyLayout {
   const collapsed = Array.isArray(p.collapsed)
     ? [...new Set(p.collapsed.filter((x): x is string => typeof x === 'string' && x !== ''))]
     : []
+  const chosen = p.filterChosen === true
+  const saved = TREE_FILTERS.find(f => f === p.filter) ?? DEFAULT_LAYOUT.filter
   return {
     ...(channelId !== undefined ? { channelId } : {}),
     mode: p.mode === 'immersion' ? 'immersion' : 'manage',
@@ -51,12 +60,46 @@ export function readLayout(params: unknown): RegencyLayout {
     collapsed,
     narrowTab: NARROW_TABS.find(t => t === p.narrowTab) ?? DEFAULT_LAYOUT.narrowTab,
     view: p.view === 'agent' ? 'agent' : 'desk',
-    filter: TREE_FILTERS.find(f => f === p.filter) ?? 'all',
+    filter: saved === 'all' && !chosen ? 'awake' : saved,
     ...(isSystemSection(p.system) ? { system: p.system } : {}),
     ...(p.column === 'system' ? { column: 'system' as const } : {}),
     ...(p.side === 'tether' ? { side: 'tether' as const } : {}),
     ...(p.waitingFolded === true ? { waitingFolded: true as const } : {}),
+    ...(p.oneOpen === true ? { oneOpen: true as const } : {}),
+    ...(chosen ? { filterChosen: true as const } : {}),
   }
+}
+
+/** The groups the fold commands act on: the desks ("Por mesa") or the agent groups ("Por agente") that hold panes. */
+export function foldableIds(model: Pick<RegencyModel, 'tree' | 'byAgent'>, view: RegencyView): string[] {
+  const rows = view === 'agent' ? model.byAgent : model.tree
+  return rows.filter(r => r.paneCount > 0).map(r => r.target.id)
+}
+
+/** Turns "Uma de cada vez" on or off. */
+export function toggleOneOpen(l: RegencyLayout): RegencyLayout {
+  const { oneOpen, ...rest } = l
+  return oneOpen ? rest : { ...rest, oneOpen: true }
+}
+
+/** "Recolher tudo": folds the given groups (the ones of the view in use that have panes); other folds stay. */
+export function foldAll(l: RegencyLayout, ids: readonly string[]): RegencyLayout {
+  return { ...l, collapsed: [...new Set([...l.collapsed, ...ids])] }
+}
+
+/** "Expandir tudo": opens the given groups; other folds stay. */
+export function unfoldAll(l: RegencyLayout, ids: readonly string[]): RegencyLayout {
+  const open = new Set(ids)
+  return { ...l, collapsed: l.collapsed.filter(x => !open.has(x)) }
+}
+
+/**
+ * A person's click on a group's fold. With "Uma de cada vez" on, opening a folded group folds the other groups of the view
+ * (`siblings`, this one included or not); folding, or the mode off, is the plain toggle.
+ */
+export function toggleGroup(l: RegencyLayout, id: string, siblings: readonly string[]): RegencyLayout {
+  if (l.oneOpen !== true || !l.collapsed.includes(id)) return toggleCollapsed(l, id)
+  return unfoldAll(foldAll(l, siblings.filter(x => x !== id)), [id])
 }
 
 /** Folds "Esperam você" to its title, or opens it back. */
@@ -82,6 +125,9 @@ export function waitingSectionOf(count: number, folded: boolean, canFold: boolea
 export function layoutParams(layout: RegencyLayout): Record<string, unknown> {
   return { ...layout, collapsed: [...layout.collapsed] }
 }
+
+/** What the switch (and the guide's menu row) offers in a mode: immersion from "Gerir", the way back from immersion. */
+export const modeActionLabel = (mode: RegencyMode): string => mode === 'immersion' ? 'Voltar a Gerir' : 'Imersão: só a conversa'
 
 export const toggleMode = (l: RegencyLayout): RegencyLayout => ({ ...l, mode: l.mode === 'immersion' ? 'manage' : 'immersion' })
 
@@ -110,7 +156,10 @@ export function openingTab(saved: NarrowTab, waiting: number): NarrowTab {
 
 export const setView = (l: RegencyLayout, view: RegencyView): RegencyLayout => ({ ...l, view })
 
-export const setFilter = (l: RegencyLayout, filter: TreeFilter): RegencyLayout => ({ ...l, filter })
+export const setFilter = (l: RegencyLayout, filter: TreeFilter): RegencyLayout => ({ ...l, filter, filterChosen: true })
+
+/** Back to the default filter: not a choice, so the `filterChosen` mark stays as it was. */
+export const resetFilter = (l: RegencyLayout): RegencyLayout => ({ ...l, filter: DEFAULT_FILTER })
 
 /** Which column the right side shows. */
 export const rightColumnOf = (l: RegencyLayout): 'tether' | 'system' => (l.column === 'system' ? 'system' : 'tether')

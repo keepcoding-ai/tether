@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  DEFAULT_LAYOUT, layoutOnTier, layoutParams, openSystem, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel, setFilter,
+  DEFAULT_LAYOUT, resetFilter, layoutOnTier, layoutParams, openSystem, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel, setFilter,
   setNarrowTab, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierPlan, tierStep, toggleCollapsed, toggleMembers,
-  toggleMode, toggleWaitingFolded, treeColumnOf, waitingSectionOf, type RegencyLayout,
+  foldAll, foldableIds, modeActionLabel, toggleGroup, toggleOneOpen, unfoldAll, toggleMode, toggleWaitingFolded, treeColumnOf, waitingSectionOf, type RegencyLayout,
 } from '../../extensions/regency/renderer/layout-rules.ts'
 
 describe('readLayout', () => {
@@ -15,18 +15,37 @@ describe('readLayout', () => {
 
   test('reads valid params and drops bad collapsed entries and repeats', () => {
     const l = readLayout({ channelId: 'c1', mode: 'immersion', membersOpen: true, collapsed: ['d1', 4, 'd1', '', 'd2'], narrowTab: 'tether', view: 'agent' })
-    assert.deepEqual(l, { channelId: 'c1', mode: 'immersion', membersOpen: true, collapsed: ['d1', 'd2'], narrowTab: 'tether', view: 'agent', filter: 'all' })
+    assert.deepEqual(l, { channelId: 'c1', mode: 'immersion', membersOpen: true, collapsed: ['d1', 'd2'], narrowTab: 'tether', view: 'agent', filter: 'awake' })
   })
 
-  test('the filter: default "all", invalid falls to it, valid is kept, and it round trips; the search is not kept', () => {
-    assert.equal(DEFAULT_LAYOUT.filter, 'all')
-    for (const bad of ['', 'nope', 3, null, 'WAITING']) assert.equal(readLayout({ filter: bad }).filter, 'all')
-    for (const f of ['all', 'waiting', 'busy', 'idle', 'asleep'] as const) assert.equal(readLayout({ filter: f }).filter, f)
+  test('the filter: default "awake", invalid falls to it, valid is kept, and it round trips; the search is not kept', () => {
+    assert.equal(DEFAULT_LAYOUT.filter, 'awake')
+    for (const bad of ['', 'nope', 3, null, 'WAITING']) assert.equal(readLayout({ filter: bad }).filter, 'awake')
+    for (const f of ['awake', 'waiting', 'busy', 'idle', 'asleep'] as const) assert.equal(readLayout({ filter: f }).filter, f)
     const l = setFilter(setView(DEFAULT_LAYOUT, 'agent'), 'asleep')
     assert.deepEqual(readLayout(JSON.parse(JSON.stringify(layoutParams(l)))), l)
     assert.equal('query' in layoutParams(readLayout({ filter: 'busy', query: 'obra' })), false)
     assert.equal(l.filter, 'asleep')
-    assert.equal(DEFAULT_LAYOUT.filter, 'all')
+    assert.equal(DEFAULT_LAYOUT.filter, 'awake')
+  })
+
+  test('a saved "all" without the mark was the old default and reads as "awake"; a picked "all" stays and round trips', () => {
+    assert.equal(readLayout({ filter: 'all' }).filter, 'awake')
+    assert.equal(readLayout({ filter: 'all', filterChosen: false }).filter, 'awake')
+    const picked = setFilter(DEFAULT_LAYOUT, 'all')
+    assert.equal(picked.filter, 'all')
+    assert.equal(picked.filterChosen, true)
+    assert.equal(readLayout(JSON.parse(JSON.stringify(layoutParams(picked)))).filter, 'all')
+    assert.equal(readLayout({ filter: 'all', filterChosen: true }).filter, 'all')
+    // the mark is kept with any pick, and a layout never picked carries none
+    assert.equal(readLayout({ filter: 'busy', filterChosen: true }).filterChosen, true)
+    assert.equal('filterChosen' in readLayout({}), false)
+  })
+
+  test('resetFilter goes back to "awake" without writing the mark', () => {
+    const r = resetFilter({ ...DEFAULT_LAYOUT, filter: 'busy' })
+    assert.equal(r.filter, 'awake')
+    assert.equal('filterChosen' in r, false)
   })
 
   test('the default does not alias: a read never shares the default array', () => {
@@ -65,7 +84,52 @@ describe('"Esperam você" fold', () => {
   })
 })
 
+describe('folding every group and "Uma de cada vez"', () => {
+  const model = {
+    tree: [{ target: { kind: 'desk', id: 'd1' }, paneCount: 2 }, { target: { kind: 'desk', id: 'd2' }, paneCount: 0 }, { target: { kind: 'desk', id: 'd3' }, paneCount: 1 }],
+    byAgent: [{ target: { kind: 'agent', id: 'a1' }, paneCount: 3 }, { target: { kind: 'agent', id: 'you' }, paneCount: 1 }],
+  } as unknown as Parameters<typeof foldableIds>[0]
+
+  test('the foldable ids are the groups with panes of the view in use', () => {
+    assert.deepEqual(foldableIds(model, 'desk'), ['d1', 'd3'])
+    assert.deepEqual(foldableIds(model, 'agent'), ['a1', 'you'])
+  })
+
+  test('fold all and unfold all act on the given ids only, without touching the input', () => {
+    const l = { ...DEFAULT_LAYOUT, collapsed: ['a1', 'closed:open'] }
+    const folded = foldAll(l, ['d1', 'd3', 'a1'])
+    assert.deepEqual(folded.collapsed, ['a1', 'closed:open', 'd1', 'd3'])
+    assert.deepEqual(unfoldAll(folded, ['d1', 'd3']).collapsed, ['a1', 'closed:open'])
+    assert.deepEqual(l.collapsed, ['a1', 'closed:open'])
+  })
+
+  test('opening a folded group folds the others only with the mode on', () => {
+    const l = foldAll(DEFAULT_LAYOUT, ['d1'])
+    const off = toggleGroup(l, 'd1', ['d1', 'd3'])
+    assert.deepEqual(off.collapsed, [])
+    const on = toggleGroup(toggleOneOpen(l), 'd1', ['d1', 'd3'])
+    assert.deepEqual(on.collapsed, ['d3'])
+    // folding an open group is the plain toggle, mode on or off
+    assert.deepEqual(toggleGroup(toggleOneOpen(DEFAULT_LAYOUT), 'd1', ['d1', 'd3']).collapsed, ['d1'])
+    // other ids (the view not in use, "Fechadas") stay
+    assert.deepEqual(toggleGroup({ ...toggleOneOpen(l), collapsed: ['d1', 'a1'] }, 'd1', ['d1', 'd3']).collapsed, ['a1', 'd3'])
+  })
+
+  test('turning the mode on changes nothing else; it flips back and is read back from the params', () => {
+    const l = toggleOneOpen(DEFAULT_LAYOUT)
+    assert.deepEqual(l, { ...DEFAULT_LAYOUT, oneOpen: true })
+    assert.deepEqual(toggleOneOpen(l), DEFAULT_LAYOUT)
+    assert.deepEqual(readLayout(JSON.parse(JSON.stringify(layoutParams(l)))), l)
+    for (const bad of [false, 'true', 1, null]) assert.equal('oneOpen' in readLayout({ oneOpen: bad }), false)
+  })
+})
+
 describe('toggles', () => {
+  test('the mode action says where a click goes', () => {
+    assert.equal(modeActionLabel('manage'), 'Imersão: só a conversa')
+    assert.equal(modeActionLabel('immersion'), 'Voltar a Gerir')
+  })
+
   test('mode, members and collapsed flip and flip back, without touching the input', () => {
     const l = readLayout({})
     assert.equal(toggleMode(l).mode, 'immersion')

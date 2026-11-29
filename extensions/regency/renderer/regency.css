@@ -28,7 +28,12 @@
 .rg-edge-l.lit .rg-edge-cnt { font-weight: 700; }
 .rg-edge-b, .rg-mode { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; flex: none; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
 .rg-edge-b:hover, .rg-mode:hover { background: var(--bg-hover); color: var(--fg); }
-.rg-mode { width: 24px; height: 24px; margin: -4px -2px -4px 0; }
+/* The mode's switch: the pane's top right corner, the same place in "Gerir" and "Imersão". What sits under the corner makes room. */
+.rg { position: relative; }
+.rg > .rg-mode { position: absolute; z-index: 26; top: 6px; right: 9px; width: 24px; height: 24px; }
+.rg[data-tier="desktop"] .rg-right .rg-members-tg { margin-right: 38px; }
+.rg[data-tier="desktop"] .rg-right > .rg-members[hidden] + .rg-hd { padding-right: 38px; }
+.rg[data-mode="immersion"] > .rg-edge-r { padding-top: 42px; }
 .rg .rg-mode .rg-ic, .rg .rg-edge-b .rg-ic { color: inherit; }
 .rg .rg-mode .rg-ic svg { width: 14px; height: 14px; }
 .rg-edge:focus-visible, .rg-edge-b:focus-visible, .rg-mode:focus-visible, .rg-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -61,7 +66,7 @@
 .rg .rg-ic svg { width: 13px; height: 13px; }
 .rg-sp { flex: 1 1 auto; min-width: 0; }
 .rg-hd { display: flex; align-items: center; gap: 6px; padding: 9px 10px 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); flex: none; }
-.rg-hd .cnt { box-shadow: none; }
+.rg-hd .cnt, .rg-tg .cnt { box-shadow: none; }
 .rg-empty { margin: 2px 16px 8px; font-size: 12px; color: var(--fg-dim); }
 .rg-tg { display: flex; align-items: center; gap: 4px; width: calc(100% - 12px); margin: 2px 6px; padding: 4px 6px; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); font: inherit; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; text-align: left; cursor: pointer; }
 .rg-wait-tg { margin-top: 6px; flex: none; }
@@ -198,13 +203,14 @@
 .rg-none { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px 0 10px; }
 .rg-none .rg-btn { margin-left: 16px; }
 
-/* The search behind its icon in the heading (the field opens under it); lit while a search narrows the tree. */
-.rg-search-open { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: none; margin: -4px 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
-.rg-search-open:hover, .rg-search-open[aria-expanded="true"] { background: var(--bg-hover); color: var(--fg); }
-.rg-search-open.on { color: var(--accent); }
-.rg .rg-search-open .rg-ic { color: inherit; }
-.rg .rg-search-open .rg-ic svg { width: 14px; height: 14px; }
-.rg-search-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The heading's icon buttons (the fold menu, the search behind its icon: the field opens under it); lit while a search narrows the tree. */
+.rg-hd-b { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: none; margin: -4px 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
+.rg-hd-b:hover, .rg-hd-b[aria-expanded="true"] { background: var(--bg-hover); color: var(--fg); }
+.rg-hd-b.on { color: var(--accent); }
+.rg-hd-b[hidden] { display: none; }
+.rg .rg-hd-b .rg-ic { color: inherit; }
+.rg .rg-hd-b .rg-ic svg { width: 14px; height: 14px; }
+.rg-hd-b:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* A desk with no pane: a quiet sentence (not a line that looks like a pane), "+ nova guia" at its right. */
 .rg-vazia { display: flex; align-items: center; gap: 8px; margin: 0 6px; padding: 2px 6px 4px 26px; min-height: 24px; }
@@ -259,7 +265,7 @@
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-seg-b { height: 44px; padding: 0 12px; font-size: 12.5px; }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-seg { padding: 0; }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-search { height: 46px; padding-right: 0; }
-.rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-search-open { width: 44px; height: 44px; }
+.rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-hd-b { width: 44px; height: 44px; }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-search-in { font-size: 14px; }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-search-x { width: 44px; height: 44px; }
 /* The five chips do not fit a phone (nor a tablet's side column): one line that scrolls sideways, with its scrollbar in view
@@ -631,7 +637,9 @@ dialog.rg-cr.rg-np[data-tier="mobile"] { width: 100vw; height: 100vh; height: 10
 .rg[data-tier="tablet"] .rg-hd { flex-wrap: wrap; row-gap: 6px; }
 .rg[data-tier="tablet"] .rg-hd > .rg-seg { order: 9; flex: 1 1 100%; }
 .rg[data-tier="tablet"] .rg-hd > .rg-seg > .rg-seg-b { flex: 1 1 0; justify-content: center; }
-.rg[data-tier="tablet"] .rg-mode { width: 44px; height: 44px; margin: -10px -6px -10px 0; }
+.rg[data-tier="tablet"] > .rg-mode { width: 44px; height: 44px; top: 6px; right: 2px; }
+.rg[data-tier="tablet"][data-mode="manage"] > .rg-trail, .rg[data-tier="tablet"][data-mode="immersion"] > .rg-edge-r { padding-top: 56px; }
+.rg[data-tier="wide"][data-mode="manage"] > .rg-srail { padding-top: 34px; }
 .rg[data-tier="tablet"] .rg-btn { height: 44px; padding: 0 16px; font-size: 13px; }
 /* Immersion on the tablet: the same edges, as touch targets. */
 .rg[data-tier="tablet"][data-mode="immersion"] { grid-template-columns: 48px minmax(0, 1fr) 48px; }

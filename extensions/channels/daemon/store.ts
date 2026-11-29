@@ -16,7 +16,7 @@ import { randomInt } from 'node:crypto'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { FILES_DIR } from '../attachments.ts'
 import {
-  endsOwnership, isRoomName, POLLS_CLOSED_KEPT, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type OpenPoll, type Who,
+  endsOwnership, isRoomName, POLLS_CLOSED_KEPT, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Who,
   USER, deskChannelId,
 } from '../rules.ts'
 
@@ -54,6 +54,8 @@ export interface CreateInput {
   createdBy: Who
   /** The desk's id: the channel is then the desk's, with id `desk_<id>`. */
   desk?: string
+  /** Only with `desk`: who chose the name; the tether, from the desk's name, by default. */
+  nameBy?: NameBy
 }
 
 export interface ChannelStore {
@@ -91,8 +93,13 @@ export interface ChannelStore {
   /** A desk channel's new owner (from the desk): clears `ownerEnded`. */
   setOwner(id: ChannelId, owner: ChannelOwner): Promise<Done<{ channel: Channel }>>
   setTitle(id: ChannelId, title: string): Promise<Done<{ channel: Channel; changed: boolean }>>
-  /** A new room name (a desk channel reopening while another open channel took its name). `name-taken` when an open one has it. */
-  rename(id: ChannelId, name: string): Promise<Done<{ channel: Channel; changed: boolean }>>
+  /**
+   * A new room name (a hand renaming, or a desk channel reopening while another open channel took its name). `name-taken` when
+   * an open one has it. `by` is written to a desk channel's `nameBy` when the name changed; without it the marker stays.
+   */
+  rename(id: ChannelId, name: string, by?: NameBy): Promise<Done<{ channel: Channel; changed: boolean }>>
+  /** Who chose a desk channel's room (`nameBy`); `changed: false` and nothing written when it is already so; a channel that is not a desk's: `unknown-channel`. */
+  setNameBy(id: ChannelId, by: NameBy): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** Raises `seenByUser` in memory; `flush` writes it. */
   markSeen(id: ChannelId, seq: number): void
   /** Raises the member's `reactionsSeen` (the ride's cursor) in memory; `flush` writes it. */
@@ -367,7 +374,10 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const ch: Channel = {
         id, name: input.name, title: input.title ?? input.name, owner: input.owner, createdAt: at, createdBy: input.createdBy, members: {}, seenByUser: 0,
       }
-      if (input.desk !== undefined) ch.desk = input.desk
+      if (input.desk !== undefined) {
+        ch.desk = input.desk
+        ch.nameBy = input.nameBy ?? 'desk'
+      }
       if (input.owner.kind === 'agent') {
         ch.members[input.owner.id] = { since: at, by: input.createdBy === input.owner.id ? 'self' : input.createdBy === USER ? 'user' : input.createdBy, name: input.owner.name }
         indexAdd(input.owner.id, id)
@@ -505,13 +515,23 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       return { ok: true, channel: ch, changed: true }
     },
 
-    async rename(id, name) {
+    async rename(id, name, by) {
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
       if (ch.name === name) return { ok: true, channel: ch, changed: false }
       if (!isRoomName(name)) return failure('bad-name')
       if (findOpen(name)) return failure('name-taken')
       ch.name = name
+      if (by !== undefined && ch.desk !== undefined) ch.nameBy = by
+      await persist()
+      return { ok: true, channel: ch, changed: true }
+    },
+
+    async setNameBy(id, by) {
+      const ch = need(id)
+      if (!ch || ch.desk === undefined) return failure('unknown-channel')
+      if (ch.nameBy === by) return { ok: true, channel: ch, changed: false }
+      ch.nameBy = by
       await persist()
       return { ok: true, channel: ch, changed: true }
     },

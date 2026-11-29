@@ -28,7 +28,7 @@ import {
   CLOSED_ID, regencyModelOf, stateCounts, type AgentRef, type ClosedInput, type OwnerRef, type RegencyInput, type RegencyModel, type StateCounts, type Target,
   type TreeFilter,
 } from './model.ts'
-import { DEFAULT_LAYOUT, layoutParams, type RegencyLayout } from './renderer/layout-rules.ts'
+import { DEFAULT_LAYOUT, layoutParams, modeActionLabel, type RegencyLayout } from './renderer/layout-rules.ts'
 import { RegencyPane, type RegencyHost, type TreeQuery } from './renderer/pane.ts'
 import { RegencyTab } from './renderer/tab.ts'
 import { targetOf } from './renderer/columns.ts'
@@ -675,6 +675,7 @@ export function activate(ui: TetherUi): Disposable[] {
     saved: () => { const p = livePane(); if (p) lastLayout = p.state; ui.layout.scheduleSave() },
     visible,
     gone: pane => { panes.delete(pane); lastLayout = pane.state },
+    menu: (x, y, entries) => ui.menus.context(x, y, entries),
     immersionKey: () => { try { return ui.keybindings.table().hint(CMD.immersion) } catch { return '' } },
   }
 
@@ -767,6 +768,10 @@ export function activate(ui: TetherUi): Disposable[] {
     browserEmbeds.onShot(() => schedule()),
     // The person's key or the palette: only the Regency in sight changes (hidden, it would change out of her view).
     ui.commands.registerCommand(CMD.immersion, () => { if (visible()) livePane()?.toggleMode() }),
+    // The fold commands, like the immersion: only the Regency in sight changes.
+    ui.commands.registerCommand(CMD.foldAll, () => { if (visible()) livePane()?.foldAllGroups() }),
+    ui.commands.registerCommand(CMD.unfoldAll, () => { if (visible()) livePane()?.unfoldAllGroups() }),
+    ui.commands.registerCommand(CMD.oneOpen, () => { if (visible()) livePane()?.toggleOneOpen() }),
     // "Regência: Novo…" from the palette: the person asked for the Regency's card, so it comes to view first.
     ui.commands.registerCommand(CMD.create, () => {
       const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined
@@ -786,7 +791,15 @@ export function activate(ui: TetherUi): Disposable[] {
       createTab: () => new RegencyTab() as unknown as ITabRenderer,
       has: id => [...panes].some(p => p.id === id),
       focus: () => livePane()?.focus(),
-      tabMenu: (_id, x, y) => ui.menus.context(x, y, [{ icon: 'push-pin', label: 'A Regência é uma guia fixa', disabled: true, run: () => {} }]),
+      // The mode's row works on the live pane in or out of sight (the mode is only layout state, nothing comes to the front).
+      tabMenu: (_id, x, y) => {
+        const pane = livePane()
+        const mode = (pane?.state ?? lastLayout ?? DEFAULT_LAYOUT).mode
+        ui.menus.context(x, y, [
+          { icon: mode === 'immersion' ? 'columns' : 'arrows-out-simple', label: modeActionLabel(mode), run: () => { livePane()?.toggleMode() } },
+          { icon: 'push-pin', label: 'A Regência é uma guia fixa', disabled: true, run: () => {} },
+        ])
+      },
     }),
     ui.desks.onDidChangeTree(() => { sweepStrangers(); ensurePane(); schedule() }),
     ui.systemDesks.onDidChangeActive(e => {

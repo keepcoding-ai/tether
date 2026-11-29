@@ -23,14 +23,17 @@ export const USER = 'user'
 /** The longest room name. */
 export const ROOM_NAME_MAX = 40
 
-/** The prefix of a desk channel's id. The NAME of a desk channel has no prefix: it is the slug of the desk's name. */
+/** The prefix of a desk channel's id. The NAME of a desk channel has no prefix: it is the slug of the desk's name and `-desk` (deskRoomName). */
 export const DESK_CHANNEL_PREFIX = 'desk_'
 
-export type ChannelOwner = { kind: 'user' } | { kind: 'agent'; id: AgentId; name: string }
+/** Who chose a desk channel's room (Channel.nameBy). */
+export type NameBy = 'desk' | 'hand'
+
+export type ChannelOwner ={ kind: 'user' } | { kind: 'agent'; id: AgentId; name: string }
 
 export interface Channel {
   id: ChannelId
-  /** The room: what goes in `room` and what the verbs accept. isRoomName; unique among the open channels. Fixed at birth, but a desk channel reopening while an open channel took its name gets a suffix (slugOf). */
+  /** The room: what goes in `room` and what the verbs accept. isRoomName; unique among the open channels. Fixed at birth (a desk channel's: deskRoomName), changed only by the `rename` verb, and by a desk channel reopening while an open channel took its name (a suffix, slugOf). */
   name: string
   /** What the channel's pane shows. A desk channel's follows the desk's name. */
   title: string
@@ -44,6 +47,12 @@ export interface Channel {
   ownerEnded?: { at: string; name: string; why: 'forgotten' | 'left' | 'removed' }
   /** Only on a desk channel: the desk's id in the layout. This, not the name, is what makes it the desk's. */
   desk?: string
+  /**
+   * Only on a desk channel: who chose the room. `desk`: the tether, from the desk's name (deskRoomName), and so still the
+   * automatic one; `hand`: someone renamed it, or it was found with a name that is not the automatic one, and the desk never
+   * touches it. Absent: a channel from before this was written, not yet looked at (desk-channel.ts looks once, when it is open).
+   */
+  nameBy?: NameBy
   createdAt: string
   createdBy: Who
   /** Closed: nobody speaks; the history stays readable and the owner or the moderator may reopen it (a desk channel only follows its desk). */
@@ -686,17 +695,54 @@ export function isRoomName(name: string): boolean {
   return name.length <= ROOM_NAME_MAX && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name)
 }
 
+const trimHyphens = (s: string): string => s.replace(/^-+|-+$/g, '')
+
+/** The room name a free text slugs to, before any suffix for a taken name: accents dropped, lowercase, every run of other characters one hyphen, at most 40; empty after that: 'canal'. */
+export function slugBase(text: string): string {
+  return trimHyphens(trimHyphens(text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-')).slice(0, ROOM_NAME_MAX)) || 'canal'
+}
+
+/** `base` when `taken` does not have it, else the first free of `-2`, `-3`… (the base cut to fit). */
+function freeName(base: string, taken?: { has(name: string): boolean }): string {
+  if (!taken?.has(base)) return base
+  for (let n = 2; ; n++) {
+    const suffix = `-${n}`
+    const name = trimHyphens(base.slice(0, ROOM_NAME_MAX - suffix.length)) + suffix
+    if (!taken.has(name)) return name
+  }
+}
+
 /**
  * The room name for a free text (a desk's name, a title): accents dropped, lowercase, every run of other characters one
  * hyphen, at most 40. Empty after that: 'canal'. When `taken` has it, the first free of `-2`, `-3`… (the base cut to fit).
  */
 export function slugOf(text: string, taken?: { has(name: string): boolean }): string {
-  const trim = (s: string): string => s.replace(/^-+|-+$/g, '')
-  const base = trim(trim(text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-')).slice(0, ROOM_NAME_MAX)) || 'canal'
-  if (!taken?.has(base)) return base
-  for (let n = 2; ; n++) {
-    const suffix = `-${n}`
-    const name = trim(base.slice(0, ROOM_NAME_MAX - suffix.length)) + suffix
-    if (!taken.has(name)) return name
-  }
+  return freeName(slugBase(text), taken)
+}
+
+/** What a desk channel's room ends with, so it rarely collides with an agent, a common channel or a subject of the same name. */
+export const DESK_ROOM_SUFFIX = '-desk'
+
+/**
+ * The room name of a desk channel born from the desk's name: the slug and `-desk` (`atrium-desk`). A slug that already ends in
+ * the word `desk` (`desk`, `mesa-desk`) is kept as it is; one too long to take the suffix is cut to leave room for it. When
+ * `taken` has it, the first free of `-2`, `-3`… (slugOf's rule), which is what is left of the collisions.
+ */
+export function deskRoomName(deskName: string, taken?: { has(name: string): boolean }): string {
+  const base = slugBase(deskName)
+  const room = /(^|-)desk$/.test(base) ? base : trimHyphens(base.slice(0, ROOM_NAME_MAX - DESK_ROOM_SUFFIX.length)) + DESK_ROOM_SUFFIX
+  return freeName(room, taken)
+}
+
+/** Whether `name` is what `slugOf(deskName, openNames)` gave a desk channel before desk rooms took the `-desk` suffix: the slug, or the slug with `-2`, `-3`… */
+export function isPlainDeskRoomName(name: string, deskName: string): boolean {
+  const base = slugBase(deskName)
+  if (name === base) return true
+  const m = /^(.*)-(\d+)$/.exec(name)
+  return m !== null && Number(m[2]) >= 2 && (m[1] === base || m[1] === trimHyphens(base.slice(0, ROOM_NAME_MAX - m[2]!.length - 1)))
+}
+
+/** The room a desk channel's first line says it was born with (`#<room> nasceu com a mesa…`), or undefined when the line is not that. */
+export function bornRoomOf(firstLine: string): string | undefined {
+  return /^#([a-z0-9-]+) nasceu com a mesa/.exec(firstLine)?.[1]
 }

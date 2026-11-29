@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  agentOwnerOf, closeRefusal, deliveryRoleOf, deskChannelId, endsOwnership, isDeskChannel, isMember, isModerator, isMuted, isRemoved, isRoomName, joinRefusal,
+  agentOwnerOf, bornRoomOf, closeRefusal, deliveryRoleOf, deskChannelId, deskRoomName, endsOwnership, isDeskChannel, isMember, isModerator, isMuted, isPlainDeskRoomName, isRemoved, isRoomName, joinRefusal,
   joinsByDesk, mayModerate, mayRead, maySay, ownerOf, reopenRefusal, roleIn, sayRefusal, slugOf, USER, type Channel, type Member,
 } from '../../extensions/channels/rules.ts'
 
@@ -214,6 +214,60 @@ describe('channels: room names', () => {
     assert.equal(slugOf(cut, new Set([cut])), 'a'.repeat(36) + '-b-2')
     const edge = 'a'.repeat(38) + '-b'
     assert.equal(slugOf(edge, new Set([edge])), 'a'.repeat(38) + '-2', 'no hyphen pair where the base is cut')
+  })
+
+  test('deskRoomName: the slug of the desk and -desk, so it rarely meets an agent or a subject of the same name', () => {
+    assert.equal(deskRoomName('Atrium'), 'atrium-desk')
+    assert.equal(deskRoomName('Praça da Sé'), 'praca-da-se-desk')
+    assert.equal(deskRoomName('!!!'), 'canal-desk', 'nothing to slug: the slug of an empty name')
+    assert.equal(deskRoomName('Atrium', new Set(['atrium'])), 'atrium-desk', 'a common channel called atrium is no collision any more')
+  })
+
+  test('deskRoomName: a name that already ends in the word desk is kept; a word that only ends in the letters is not', () => {
+    assert.equal(deskRoomName('Tether Desk'), 'tether-desk')
+    assert.equal(deskRoomName('tether-desk'), 'tether-desk')
+    assert.equal(deskRoomName('Desk'), 'desk')
+    assert.equal(deskRoomName('Mydesk'), 'mydesk-desk')
+    assert.equal(deskRoomName('Desk 2'), 'desk-2-desk')
+  })
+
+  test('deskRoomName: a long name is cut to leave room for -desk, with no hyphen pair where it is cut, and always a room name', () => {
+    const long = deskRoomName('a'.repeat(60))
+    assert.equal(long, 'a'.repeat(35) + '-desk')
+    assert.equal(long.length, 40)
+    const cut = deskRoomName('a'.repeat(34) + ' bcdef')
+    assert.equal(cut, 'a'.repeat(34) + '-desk')
+    for (const name of [long, cut, deskRoomName('x'.repeat(41) + '-desk')]) assert.equal(isRoomName(name), true, name)
+    assert.equal(deskRoomName('x'.repeat(41) + ' desk'), 'x'.repeat(35) + '-desk', 'the slug is cut to 40 first, and no longer ends in desk: the suffix goes in')
+  })
+
+  test('deskRoomName: what is left of the collisions falls to -2, -3, still within 40', () => {
+    assert.equal(deskRoomName('Atrium', new Set(['atrium-desk'])), 'atrium-desk-2')
+    assert.equal(deskRoomName('Atrium', new Set(['atrium-desk', 'atrium-desk-2'])), 'atrium-desk-3')
+    assert.equal(deskRoomName('Tether Desk', new Set(['tether-desk'])), 'tether-desk-2')
+    const full = 'a'.repeat(35) + '-desk'
+    const second = deskRoomName('a'.repeat(60), new Set([full]))
+    assert.equal(second, 'a'.repeat(35) + '-de-2')
+    assert.equal(isRoomName(second), true)
+  })
+
+  test('isPlainDeskRoomName: the room slugOf gave a desk before -desk (the slug, or with -2, -3...), nothing else', () => {
+    assert.equal(isPlainDeskRoomName('atrium', 'Atrium'), true)
+    assert.equal(isPlainDeskRoomName('atrium-2', 'Atrium'), true)
+    assert.equal(isPlainDeskRoomName('atrium-17', 'Atrium'), true)
+    assert.equal(isPlainDeskRoomName('atrium-1', 'Atrium'), false, 'a -1 is never given')
+    assert.equal(isPlainDeskRoomName('atrium-desk', 'Atrium'), false)
+    assert.equal(isPlainDeskRoomName('atrium-2-desk', 'Atrium'), false)
+    assert.equal(isPlainDeskRoomName('outra', 'Atrium'), false)
+    assert.equal(isPlainDeskRoomName('sprint-2', 'Sprint 2'), true, 'a desk whose own name ends in a number')
+    const long = 'a'.repeat(60)
+    assert.equal(isPlainDeskRoomName('a'.repeat(38) + '-2', long), true, 'the slug cut to take its suffix')
+  })
+
+  test('bornRoomOf: the room the desk channel\'s first line says it was born with', () => {
+    assert.equal(bornRoomOf('#atrium-2 nasceu com a mesa · owner: dono'), 'atrium-2')
+    assert.equal(bornRoomOf('#atrium-2 foi reaberto: a mesa é de dono'), undefined)
+    assert.equal(bornRoomOf('atrium nasceu com a mesa'), undefined)
   })
 })
 

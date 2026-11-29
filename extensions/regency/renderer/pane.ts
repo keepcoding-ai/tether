@@ -8,15 +8,16 @@
 // the remote web client's own): it knows neither the app's `TetherUi` nor the dockview. Its tab is tab.ts.
 import { quickAbilities, type QuickFrame } from '../../../app/renderer/quick-card-rules.ts'
 import type { IdentityInput } from '../../../app/renderer/agent-identity.ts'
+import type { ContextMenuEntry } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../../channels/daemon/requests.ts'
 import type { EmbeddedChannel, EmbedOptions } from '../../channels/renderer/embed.ts'
 import type { RegencyModel, StateCounts, Target, TreeFilter } from '../model.ts'
-import { CLOSED_ID, TREE_FILTERS, modelSignature, safeName } from '../model.ts'
+import { CLOSED_ID, DEFAULT_FILTER, TREE_FILTERS, modelSignature, narrows, safeName } from '../model.ts'
 import type { CreateFixed } from '../create-rules.ts'
 import {
   DEFAULT_LAYOUT, backToTether, layoutOnTier, layoutParams, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel,
-  setFilter, setNarrowTab, setSystemSection, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierStep,
-  tierPlan, toggleCollapsed, toggleMembers, toggleMode, toggleWaitingFolded, treeColumnOf, type NarrowTab, type RegencyLayout, type RegencyMode, type RegencyView,
+  resetFilter, setFilter, setNarrowTab, setSystemSection, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierStep,
+  foldAll, foldableIds, modeActionLabel, unfoldAll, toggleGroup, toggleOneOpen, tierPlan, toggleCollapsed, toggleMembers, toggleMode, toggleWaitingFolded, treeColumnOf, type NarrowTab, type RegencyLayout, type RegencyMode, type RegencyView,
   type TabletSide, type Tier,
 } from './layout-rules.ts'
 import { systemSummary } from '../system-rules.ts'
@@ -99,6 +100,8 @@ export interface RegencyHost {
   gone(pane: RegencyPane): void
   /** The immersion's key as the key table shows it ('' when the person unbound it). */
   immersionKey(): string
+  /** A menu at page coordinates (the core's menu). Absent from afar: the fold button is not drawn there. */
+  menu?(x: number, y: number, entries: ContextMenuEntry[]): void
   /**
    * "+ Novo" (no desk) or a desk row's "+" (`deskId`): the card of steps. `restore` gives the keyboard back to where it was
    * when the card closes with nothing made.
@@ -133,6 +136,7 @@ const VIEWS: readonly { view: RegencyView; label: string; tip: string }[] = [
 ]
 
 const FILTERS: Record<TreeFilter, { label: string; tip: string }> = {
+  awake: { label: 'Acordadas', tip: 'Todas as guias, menos as hibernando' },
   all: { label: 'Todos', tip: 'Mostrar todas as guias' },
   waiting: { label: 'Esperam você', tip: 'Só as guias que esperam você' },
   busy: { label: 'Trabalhando', tip: 'Só as guias que estão trabalhando' },
@@ -177,7 +181,7 @@ export class RegencyPane {
   private readonly edgeLeft = el('button', 'rg-edge rg-edge-l')
   private readonly edgeCount = el('span', 'rg-edge-cnt')
   private readonly edgeRight = el('div', 'rg-edge rg-edge-r')
-  /** The visible switch between "Gerir" and "Imersão" (it moves to the right edge in immersion). */
+  /** The visible switch between "Gerir" and "Imersão" (the pane's top right corner, in both modes). */
   private readonly modeBtn = el('button', 'rg-mode')
   private readonly treeHd = el('div', 'rg-hd')
   /** The phone's bottom bar: "Esperam você", "Conversa", "Tether". */
@@ -186,7 +190,11 @@ export class RegencyPane {
   private readonly viewSeg = el('div', 'rg-seg')
   private readonly tools = el('div', 'rg-tools')
   /** The search lives behind an icon in the heading: the field shows while open or while it holds text. */
-  private readonly searchBtn = el('button', 'rg-search-open')
+  private readonly searchBtn = el('button', 'rg-hd-b rg-search-open')
+  /** The button of the fold menu ("Recolher tudo", "Expandir tudo", "Uma de cada vez"). `rg-hd-b` is the look the heading's buttons share; `rg-search-open` names the search's alone. */
+  private readonly foldBtn = el('button', 'rg-hd-b rg-fold-open')
+  /** The ids of the groups of the view in use that hold panes, as the last paint saw them. */
+  private foldable: readonly string[] = []
   private readonly searchBox = el('div', 'rg-search')
   private searchOpen = false
   /** On the phone "Conversas" sits over the conversation and folds (open until a conversation is chosen there). */
@@ -282,7 +290,7 @@ export class RegencyPane {
     const plus = glyph('plus', 'Novo')
     plus.setAttribute('aria-hidden', 'true')
     this.newBtn.append(plus, el('span', '', 'Novo'))
-    this.treeHd.append(el('span', 'rg-hd-t', 'Mesas'), this.newBtn, el('span', 'rg-sp'), this.searchBtn, this.viewSeg)
+    this.treeHd.append(el('span', 'rg-hd-t', 'Mesas'), this.newBtn, el('span', 'rg-sp'), this.foldBtn, this.searchBtn, this.viewSeg)
     this.buildTools()
     this.treeHost.setAttribute('role', 'tree')
     this.treeHost.setAttribute('aria-label', 'Mesas e guias')
@@ -291,7 +299,7 @@ export class RegencyPane {
     this.buildTabBar()
     this.buildTiers()
     // The DOM order is the TV's columns' order; each tier shows and places what its design asks (regency.css).
-    this.element.append(this.left, this.edgeLeft, this.sideSeg, this.center, this.quickCol, this.right, this.sysRail, this.sheetRail, this.edgeRight, this.tabBar)
+    this.element.append(this.left, this.edgeLeft, this.sideSeg, this.center, this.quickCol, this.right, this.sysRail, this.sheetRail, this.edgeRight, this.modeBtn, this.tabBar)
     this.sysBtn.type = 'button'
     this.sysBtn.dataset.action = 'system'
     this.sysBtn.dataset.place = 'system'
@@ -352,6 +360,13 @@ export class RegencyPane {
   setFilter(filter: TreeFilter): void {
     if (this.state.filter === filter) return
     this.setLayout(setFilter(this.state, filter))
+    this.repaint()
+  }
+
+  /** Back to the default filter: not a choice, so nothing is marked as chosen. */
+  resetFilter(): void {
+    if (this.state.filter === DEFAULT_FILTER) return
+    this.setLayout(resetFilter(this.state))
     this.repaint()
   }
 
@@ -600,6 +615,7 @@ export class RegencyPane {
     this.syncCenter()
     this.paintSystem()
     const { model, counts } = this.host.view({ collapsed: this.modelFolds, filter: this.state.filter, query: this.query })
+    this.foldable = foldableIds(model, this.state.view)
     const ctx = this.context()
     if (!this.opened && !ctx.loading) {
       this.opened = true
@@ -616,7 +632,7 @@ export class RegencyPane {
     this.paints++
     this.waitingCount = model.waiting.length
     this.paintCounts()
-    const narrowed = this.state.filter !== 'all' || this.query.trim() !== ''
+    const narrowed = narrows(this.state.filter) ||this.query.trim() !== ''
     // A name being typed in a row keeps its row: the tree waits (the next paint after the rename draws it whole).
     const holdTree = this.renaming !== undefined
     if (holdTree) this.signature = ''
@@ -639,6 +655,30 @@ export class RegencyPane {
   get modelFolds(): readonly string[] {
     const open = this.state.collapsed.includes(CLOSED_OPEN)
     return open ? this.state.collapsed : [...this.state.collapsed, CLOSED_ID]
+  }
+
+  /** "Recolher tudo": every group of the view in use folds. */
+  foldAllGroups(): void {
+    this.setLayout(foldAll(this.state, this.foldable))
+    this.repaint()
+  }
+
+  /** "Expandir tudo": every group of the view in use opens. */
+  unfoldAllGroups(): void {
+    this.setLayout(unfoldAll(this.state, this.foldable))
+    this.repaint()
+  }
+
+  /** "Uma de cada vez" on or off; turning it on changes nothing on screen. */
+  toggleOneOpen(): void { this.setLayout(toggleOneOpen(this.state)) }
+
+  private openFoldMenu(): void {
+    const r = this.foldBtn.getBoundingClientRect()
+    this.host.menu?.(Math.round(r.left), Math.round(r.bottom + 2), [
+      { icon: 'arrows-in-line-vertical', label: 'Recolher tudo', run: () => this.foldAllGroups() },
+      { icon: 'arrows-out-line-vertical', label: 'Expandir tudo', run: () => this.unfoldAllGroups() },
+      { icon: 'list-numbers', label: 'Uma de cada vez', checked: this.state.oneOpen === true, run: () => this.toggleOneOpen() },
+    ])
   }
 
   /** "Fechadas" opened or folded, kept in the layout. */
@@ -667,10 +707,10 @@ export class RegencyPane {
 
   private freshen(targets: readonly string[], focus: boolean): void {
     // Made by "+ Novo": a search or a filter that would hide the new row goes (the person asked to see it).
-    if (focus && (this.query !== '' || this.state.filter !== 'all')) {
+    if (focus && (this.query !== '' || narrows(this.state.filter))) {
       this.query = ''
       this.searchInput.value = ''
-      if (this.state.filter !== 'all') this.setLayout(setFilter(this.state, 'all'))
+      if (narrows(this.state.filter)) this.setLayout(resetFilter(this.state))
     }
     this.fresh = { targets, until: Date.now() + FRESH_WAIT_MS, focus }
     this.repaint()
@@ -856,10 +896,10 @@ export class RegencyPane {
     if (next.collapsed.includes(paneId)) next = toggleCollapsed(next, paneId)
     if (next !== this.state) this.setLayout(next)
     this.repaint()
-    if (!this.rowEl(key) && (this.query !== '' || this.state.filter !== 'all')) {
+    if (!this.rowEl(key) && (this.query !== '' || narrows(this.state.filter))) {
       this.query = ''
       this.searchInput.value = ''
-      if (this.state.filter !== 'all') this.setLayout(setFilter(this.state, 'all'))
+      if (narrows(this.state.filter)) this.setLayout(resetFilter(this.state))
       this.repaint()
     }
     this.revealTree()
@@ -930,6 +970,15 @@ export class RegencyPane {
       b.setAttribute('role', 'radio')
       this.viewSeg.append(b)
     }
+    this.foldBtn.type = 'button'
+    this.foldBtn.dataset.action = 'fold-menu'
+    this.foldBtn.title = 'Recolher e expandir'
+    this.foldBtn.setAttribute('aria-label', 'Recolher e expandir')
+    this.foldBtn.setAttribute('aria-haspopup', 'menu')
+    const stack = glyph('arrows-in-line-vertical', 'Recolher e expandir', 'caret-down')
+    stack.setAttribute('aria-hidden', 'true')
+    this.foldBtn.append(stack)
+    this.foldBtn.hidden = this.host.menu === undefined
     this.searchBtn.type = 'button'
     this.searchBtn.dataset.action = 'search'
     this.searchBtn.title = 'Filtrar mesas e guias (Ctrl+F na árvore)'
@@ -1059,7 +1108,7 @@ export class RegencyPane {
   private fold(foldId: string, open: boolean): void {
     if (foldId === CLOSED_ID) { this.setClosedOpen(open); return }
     if (this.state.collapsed.includes(foldId) === !open) return
-    this.setLayout(toggleCollapsed(this.state, foldId))
+    this.setLayout(toggleGroup(this.state, foldId, this.foldable))
     this.repaint()
   }
 
@@ -1083,18 +1132,16 @@ export class RegencyPane {
     }
   }
 
-  /** The mode on the element, the switch's look and where it sits (the tree's heading, or the right edge in immersion). */
+  /** The mode on the element and the switch's look; the switch sits in the pane's top right corner in both modes (regency.css `.rg-mode`). */
   private paintMode(): void {
     const imm = this.state.mode === 'immersion'
     this.element.dataset.mode = this.state.mode
     const key = this.host.immersionKey()
-    const tip = imm ? 'Voltar a Gerir' : 'Imersão: só a conversa'
+    const tip = modeActionLabel(this.state.mode)
     this.modeBtn.title = key ? `${tip} (${key})` : tip
     this.modeBtn.setAttribute('aria-label', tip)
     this.modeBtn.setAttribute('aria-pressed', String(imm))
     this.modeBtn.replaceChildren(glyph(imm ? 'columns' : 'arrows-out-simple', tip))
-    if (imm) this.edgeRight.prepend(this.modeBtn)
-    else this.treeHd.append(this.modeBtn)
   }
 
   private paintTabs(): void {
@@ -1293,7 +1340,7 @@ export class RegencyPane {
       case 'go': this.afterPick(row); this.host.go(step.target); break
       case 'menu': this.openMenu(step.target, row); break
       case 'clear-search': this.setQuery(''); break
-      case 'clear-filter': this.setFilter('all'); break
+      case 'clear-filter': this.resetFilter(); break
       case 'search': this.openSearch(); break
     }
   }
@@ -1319,7 +1366,7 @@ export class RegencyPane {
     if (ev.key === 'Escape') {
       if (this.query !== '') this.setQuery('')
       else if (this.searchOpen) this.closeSearch()
-      else if (this.state.filter !== 'all') this.setFilter('all')
+      else if (narrows(this.state.filter)) this.resetFilter()
       else return
       ev.preventDefault()
       ev.stopPropagation()
@@ -1360,6 +1407,7 @@ export class RegencyPane {
 
   private act(action: string): void {
     if (action === 'new') { this.openCreate({}); return }
+    if (action === 'fold-menu') { this.openFoldMenu(); return }
     if (action.startsWith('new-in:')) { this.openCreate({ deskId: action.slice(7) }); return }
     if (action === 'search') { if (this.searchOpen && this.query === '') this.closeSearch(); else this.openSearch(); return }
     if (action === 'convs') { this.convsOpen = !this.convsOpen; this.repaint(); return }
@@ -1391,7 +1439,7 @@ export class RegencyPane {
       this.searchInput.focus({ preventScroll: true })
       this.query = ''
       this.searchInput.value = ''
-      this.setLayout(setFilter(this.state, 'all'))
+      this.setLayout(resetFilter(this.state))
       this.repaint()
       return
     }
@@ -1418,7 +1466,7 @@ export class RegencyPane {
     if (row.dataset.row === 'closed-head') { this.setClosedOpen(row.getAttribute('aria-expanded') !== 'true'); return }
     const folds = row.dataset.row === 'desk' || row.dataset.row === 'group' || (row.dataset.row === 'agent' && onCaret)
     if (folds && row.dataset.fold) {
-      this.setLayout(toggleCollapsed(this.state, row.dataset.fold))
+      this.setLayout(toggleGroup(this.state, row.dataset.fold, this.foldable))
       this.repaint()
       return
     }
@@ -1432,7 +1480,7 @@ export class RegencyPane {
       if (phone) this.repaint()
       this.afterPick(row)
     }
-    else if (target.kind === 'desk') { this.setLayout(toggleCollapsed(this.state, target.id)); this.signature = ''; this.paint() }
+    else if (target.kind === 'desk') { this.setLayout(toggleGroup(this.state, target.id, this.foldable)); this.signature = ''; this.paint() }
     // An ended session has nowhere to go: its row opens its menu (reopen, forget).
     else if (target.kind === 'session') this.openMenu(target, row)
     // A pane or an agent: the click is the quick view over the conversation (the person stays here); Enter goes to the tab.

@@ -173,8 +173,12 @@ export function paintWaiting(host: HTMLElement, model: RegencyModel, ctx: Column
     tg.type = 'button'
     tg.dataset.action = 'waiting-fold'
     tg.setAttribute('aria-expanded', String(on))
-    tg.title = items.length === 1 ? '1 espera você' : `${items.length} esperam você`
-    tg.append(glyph(on ? 'caret-down' : 'caret-right', on ? 'Recolher' : 'Mostrar'), el('span', '', `Esperam você · ${items.length}`))
+    tg.append(glyph(on ? 'caret-down' : 'caret-right', on ? 'Recolher' : 'Mostrar'), el('span', 'rg-hd-t', 'Esperam você'))
+    if (items.length > 0) {
+      const c = el('span', 'cnt', String(items.length))
+      c.title = items.length === 1 ? '1 espera você' : `${items.length} esperam você`
+      tg.append(c)
+    }
     out.push(tg)
   } else out.push(heading('Esperam você', items.length))
   if (items.length === 0) out.push(el('p', 'rg-empty', 'Ninguém espera você'))

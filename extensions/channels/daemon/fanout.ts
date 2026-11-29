@@ -48,7 +48,7 @@ import { withFiles, type FileRefusal } from '../attachments.ts'
 import { storeFiles, type FileSource } from './files.ts'
 import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './store.ts'
 import {
-  clockText, closedLine, createdLine, createdNotice, DESK_JOINER, deskClosedLine, deskCreatedLine, deskReopenedLine, forgottenLine,
+  clockText, closedLine, createdLine, createdNotice, DESK_JOINER, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, forgottenLine,
   AFAR_MARK, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
   removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
 } from './notices.ts'
@@ -235,6 +235,13 @@ export interface DeskGestures {
   close(id: ChannelId, why: DeskClosedWhy): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /** The desk was renamed: the title follows (no line, the `channel` event); the name stays. */
   retitle(id: ChannelId, title: string): Promise<Outcome<{ channel: Channel; changed: boolean }>>
+  /**
+   * An open desk channel from before `nameBy` still had the plain name its desk gave it: it takes `name` (the desk room) with
+   * `nameBy: 'desk'`, one `rename` line to the members. The same name only marks it. A closed channel: 'closed', untouched.
+   */
+  autoName(id: ChannelId, name: string): Promise<Outcome<{ channel: Channel; changed: boolean; was: string; line?: Line }>>
+  /** An open desk channel from before `nameBy` has a name that is not the plain one its desk gave it: it is marked `hand` (no line, no event) and the desk never renames it. */
+  keepName(id: ChannelId): Promise<Outcome<{ channel: Channel; changed: boolean }>>
 }
 
 /** Event `channel`: the channel after a structure change (create, join, leave, remove, mute, unmute, close, reopen, rename, forget). */
@@ -786,6 +793,36 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         return { ok: true as const, channel: ch, changed: done.changed }
       })
     },
+
+    autoName(id, name) {
+      return lane(id, async () => {
+        const ch = deskChannel(id)
+        if (refused(ch)) return ch
+        if (ch.closed) return fail('closed')
+        const was = ch.name
+        const done = await store.rename(id, name, 'desk')
+        if (!done.ok) return done
+        if (!done.changed) {
+          const marked = await store.setNameBy(id, 'desk')
+          return marked.ok ? { ok: true as const, channel: ch, changed: false, was } : marked
+        }
+        const line = await notice(ch, deskRenamedLine(was, ch.name), 'rename')
+        emitChannel(ch)
+        await fanout(ch, line)
+        return { ok: true as const, channel: ch, changed: true, was, line }
+      })
+    },
+
+    keepName(id) {
+      return lane(id, async () => {
+        const ch = deskChannel(id)
+        if (refused(ch)) return ch
+        if (ch.closed) return fail('closed')
+        const done = await store.setNameBy(id, 'hand')
+        if (!done.ok) return done
+        return { ok: true as const, channel: ch, changed: done.changed }
+      })
+    },
   }
 
   const channels: Channels = {
@@ -1084,7 +1121,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const refusal = renameRefusal(who, ch)
         if (refusal) return fail(refusal)
         const was = ch.name
-        const done = await store.rename(id, name)
+        const done = await store.rename(id, name, 'hand')
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false, was }
         const line = await notice(ch, renamedLine(was, ch.name, nameOf(who)), 'rename', undefined, who, opts)

@@ -198,7 +198,7 @@
 /* Phone: the targets stay 44 px on the glass (the pane's own 44 px, scaled, would be 53): the rows give the scale back. */
 .rr .rg[data-tier="mobile"] :is(.rg-wait, .rg-conv, .rg-desk, .rg-pane, .rg-agent, .rg-tg, .rg-cl-head, .rg-cl) { min-height: 37px; }
 .rr .rg[data-tier="mobile"] :is(.rg-chip, .rg-seg-b) { height: 34px; }
-.rr .rg[data-tier="mobile"] :is(.rg-search-open, .rg-search-x) { width: 37px; height: 37px; }
+.rr .rg[data-tier="mobile"] :is(.rg-hd-b, .rg-search-x) { width: 37px; height: 37px; }
 .rr .rg[data-tier="mobile"] .rg-search { height: 38px; }
 /* The heading of "Mesas" has no room for the view's switch beside the title (and "às 14:32"): it goes under, whole width, as on the tablet. */
 .rr .rg[data-tier="mobile"] .rg-right > .rg-hd { flex-wrap: wrap; row-gap: 6px; }
