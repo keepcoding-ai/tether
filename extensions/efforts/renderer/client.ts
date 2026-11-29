@@ -126,7 +126,7 @@ export class EffortsClient {
         this.failure = undefined
         this.done = true
       } catch (e) {
-        this.failure = (e as Error).message || 'não foi possível ler os efforts'
+        this.failure = (e as Error).message || 'não foi possível ler as frentes'
       } finally {
         this.loading = undefined
       }

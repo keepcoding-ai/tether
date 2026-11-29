@@ -31,10 +31,10 @@ export function createHeader(deps: HeaderDeps): Header {
   const title = el('input', 'ef-ep-title')
   title.type = 'text'
   title.maxLength = 200
-  title.setAttribute('aria-label', 'Título do effort')
+  title.setAttribute('aria-label', 'Título da frente')
   const cmds = el('div', 'ef-ep-cmds')
   const status = el('select', 'ef-sel ef-ep-status')
-  status.setAttribute('aria-label', 'Status')
+  status.setAttribute('aria-label', 'Estado')
   for (const c of STATUS_CHOICES) status.append(new Option(c.text, c.value))
   const ownerBox = el('span', 'ef-ep-owner')
   const swap = el('button', 'ef-btn ef-ep-swap')

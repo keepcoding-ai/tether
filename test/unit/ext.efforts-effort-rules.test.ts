@@ -75,7 +75,7 @@ describe('effort pane rules', () => {
     assert.equal(ownerStateText('ended'), 'guia encerrada')
     assert.equal(ownerStateText('working'), 'trabalhando')
     assert.equal(paneTitle('Carta'), 'Carta')
-    assert.equal(paneTitle(undefined), 'Effort')
+    assert.equal(paneTitle(undefined), 'Frente')
   })
 
   test('gestures: click opens, Alt peeks, Ctrl peeks large, Space reuses the last size', () => {

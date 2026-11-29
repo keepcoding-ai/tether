@@ -275,7 +275,7 @@ test('efforts document: body (markdown, Monaco, conflict), attachments, Activity
     s = await waitEffort(long, 'older lines loaded', x => x.activity.rows.length > before)
     assert.equal(s.activity.more, true, 'a page is 50 lines: the first two are still older')
     await page.getByRole('button', { name: 'Carregar mais' }).last().click()
-    s = await waitEffort(long, 'the first lines loaded', x => x.activity.rows.some(r => r.text === 'criou o effort “Obra antiga”'))
+    s = await waitEffort(long, 'the first lines loaded', x => x.activity.rows.some(r => r.text === 'criou a frente “Obra antiga”'))
     assert.equal(s.activity.rows.length, 72)
     assert.equal(s.activity.more, false)
   } finally {

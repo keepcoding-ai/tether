@@ -3,6 +3,7 @@
 // the pipe is the lock. Writes <home>/tether-ptyd.pid, logs to <home>/tether-ptyd.log. Leaves when idle (no live
 // process for TETHER_PTYD_IDLE_MS) or on a `shutdown`; a signal kills the hosted trees first. An uncaught error is
 // logged and the host carries on. Async fs only: this file is a root of the sync-fs ratchet.
+import './preload.ts' // first: one shared conout hub instead of node-pty's per-terminal Worker, before node-pty loads
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { tetherHome } from '../core/paths.ts'
@@ -10,6 +11,7 @@ import { pipePath } from '../daemon/protocol.ts'
 import { HostClient } from '../procd/client.ts'
 import { ProcHost, PROCD_IDLE_MS } from '../procd/host.ts'
 import { makePrioritySetter, prioritiesEnabled, PRIORITY_ABOVE_NORMAL } from '../procd/priority.ts'
+import { setConoutHubLog } from './conout-hub.ts'
 import { startPtydPerfLog } from './mem-log.ts'
 import { ptydLogPath, ptydPidPath, ptydPipePath } from './paths.ts'
 
@@ -20,6 +22,7 @@ async function main(): Promise<void> {
   const log = (msg: string): void => {
     appendFile(ptydLogPath(home), `${new Date().toISOString()} [${process.pid}] ${msg}\n`).catch(() => { /* disk full or gone */ })
   }
+  setConoutHubLog(log)
   const other = await HostClient.ping(pipe, home)
   if (other) {
     log(`another tether-ptyd (pid ${other.pid}) answers on ${pipe}; exiting`)

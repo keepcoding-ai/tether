@@ -134,7 +134,7 @@ export function createCode(deps: CodeDeps): Code {
     const box = el('form', 'ef-cd-edit')
     const b = field('Ramo do trabalho', c.branch, 'agent/…', 'branch')
     const d = field('Ramo de entrega', c.delivery ?? '', 'vazio = o padrão do repositório', 'delivery')
-    const p = field('Pedido de merge', c.pr ?? '', 'endereço (opcional)', 'pr')
+    const p = field('Pedido de mesclagem', c.pr ?? '', 'endereço (opcional)', 'pr')
     const save = el('button', 'ef-btn solid', 'Salvar')
     save.type = 'submit'
     const cancel = el('button', 'ef-btn', 'Cancelar')
