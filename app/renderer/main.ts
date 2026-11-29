@@ -28,6 +28,8 @@ import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-
 import type { PaletteMode } from './palette-rules.ts'
 import { beginPaneDrag, type Desk, type DeskHost, transferFrame, transferPanel } from './desk.ts'
 import { DeskSet } from './desk-set.ts'
+import { personBirth, rememberedDesk } from './person-desk-rules.ts'
+import type { DeskInfo as AffinityDesk } from '../../src/core/desk-affinity.ts'
 import { SurfaceHosts, type FreezeTiming } from './surface-host.ts'
 import { DeskSwitch, sealNode, type DeskAttention } from './desk-switch.ts'
 import type { OverflowSeal } from './desk-switch-rules.ts'
@@ -889,16 +891,20 @@ function addPaneOptions(options: AddPanelOptions, target?: Target, reference?: s
   if (deskOnly(options.id, options.component) && (reference ? framePadOf(reference) : !drawer.isOpen && padInFocus())) {
     reference = fileTargetDesk().activePanel?.id
     if (!reference) target = undefined
-    const dest = drawer.isOpen ? drawer.desk : desks
-    const panel = dest.addPanel(options, reference ? target : undefined, reference)
+    const born = drawer.isOpen ? { dest: drawer.desk, reference, target } as BirthOnDesks : birthOnDesks(reference, target)
+    const panel = born.dest.addPanel(options, born.reference ? born.target : undefined, born.reference)
     panel.api.setActive()
+    if (born.go) desks.switchTo(born.go)
     return panel
   }
   // No reference: the focused pad's frames, when a pad has the focus (and the drawer is closed) — except for a file being
   // opened, which goes to the Foco de Mesa (fileTargetDesk).
   const pad = into === 'drawer' ? undefined : reference ? framePadOf(reference) : !drawer.isOpen && !openingFile ? padInFocus() : undefined
   const useDrawer = into === 'drawer' || (reference ? inDrawer(reference) : drawer.isOpen)
-  const dest = pad ? pad.desk : useDrawer ? drawer.desk : desks
+  // Among the desks, the affinity rule picks which one (a pad and the drawer are places, not desks: they decide as before).
+  const born = pad || useDrawer ? undefined : birthOnDesks(reference, target)
+  const dest: Desk | DeskSet = pad ? pad.desk : useDrawer ? drawer.desk : born!.dest
+  if (born) { reference = born.reference; target = born.target }
   // A blank pane is a place kept for what comes next: opening something there (as a tab of it, or with no place named at
   // all) takes its place instead of sitting beside it, so a new desk and then Ctrl+N leave no "Vazio" tab behind. A split
   // beside it, or another empty pane, leaves it alone.
@@ -906,7 +912,43 @@ function addPaneOptions(options: AddPanelOptions, target?: Target, reference?: s
   const blankId = asTab && options.component !== EMPTY_COMPONENT ? (reference ?? dest.activePanel?.id) : undefined
   const panel = (blankId && empties.get(blankId)?.blank ? dest.replacePanel(blankId, options) : undefined) ?? dest.addPanel(options, target, reference)
   panel.api.setActive()
+  if (born?.go) desks.switchTo(born.go)
   return panel
+}
+
+/** The desks as the affinity rule sees them: the queue and the declared system desks. */
+function deskInfos(): AffinityDesk[] {
+  return [
+    ...desks.desks.map(d => ({ id: d.id, kind: 'queue' as const, ...(d.asleep ? { asleep: true } : {}) })),
+    ...desks.systemDesks.map(d => ({ id: d.id, kind: 'system' as const })),
+  ]
+}
+
+/** A pane that comes back (reopening): set around the reopen, so the pane born meanwhile asks the rule with origin `return`. */
+let returning: { from?: string } | undefined
+
+/** The desk each closed pane left, for the way back (Ctrl+Shift+T, the bell, the sessions list). */
+const closedFrom = new Map<string, string>()
+
+interface BirthOnDesks { dest: Desk | DeskSet; reference?: string | undefined; target?: Target | undefined; go?: string }
+
+/**
+ * The desk a pane the person opens is born in (`personBirth`): `reference` counts as pointing at its desk. Gives back the desk
+ * to add to, the reference and target when they still make sense there, and `go`: the desk to bring forward (she asked to see it).
+ */
+function birthOnDesks(reference: string | undefined, target: Target | undefined): BirthOnDesks {
+  const refDesk = reference ? desks.deskOf(reference) : undefined
+  const birth = personBirth({
+    here: desks.activeDeskId,
+    desks: deskInfos(),
+    lastQueue: desks.returnDeskId,
+    ...(refDesk ? { reference: refDesk } : {}),
+    ...(returning ? { returning } : {}),
+  })
+  const desk = birth ? desks.desk(birth.deskId) : undefined
+  if (!birth || !desk) return { dest: desks, reference, target }
+  const keep = reference !== undefined && refDesk === birth.deskId
+  return { dest: desk, reference: keep ? reference : undefined, target: keep ? target : undefined, ...(birth.goThere ? { go: birth.deskId } : {}) }
 }
 
 /** The pane's opening folder: a terminal's cwd, a note's repository, an empty pane's suggestion; undefined for none. */
@@ -3156,7 +3198,7 @@ function openPauseDialog(): void {
     placeOf,
     titleOf: slotId => { const s = slots.get(slotId); return s ? panelTitle(s) : undefined },
     request: async body => { const r = await window.tether.request(body); return r.t === 'error' ? r.message : undefined },
-    openSlot,
+    openSlot: slotId => openSlot(slotId, true, true),
   })
 }
 
@@ -3168,7 +3210,7 @@ function placeOf(slotId: string): string | undefined {
 }
 
 /** Opens a panel for a slot the daemon knows; an exited slot is started (an unconfirmed one shows the choice). */
-function openSlot(slotId: string, start = true): void {
+function openSlot(slotId: string, start = true, back = false): void {
   const s = slots.get(slotId)
   if (!s) return
   // A pane of the drawer opens the drawer; any other brings the user back to the desks (and to the pane's desk).
@@ -3201,9 +3243,17 @@ function openSlot(slotId: string, start = true): void {
   setFocusedPad(undefined)
   const deskId = desks.deskOf(slotId)
   if (deskId && deskId !== desks.activeDeskId) desks.switchTo(deskId)
-  const panel = desks.getPanel(slotId) ?? addPanel(s)
+  const panel = desks.getPanel(slotId) ?? (back ? reopenBackPanel(slotId, s) : addPanel(s))
   if (start && effectiveStatus(s) === 'exited') void startSlot(s.slotId)
   panel.api.setActive()
+}
+
+/** A slot's pane that comes back to the desk it left (see `reopenBack`); the pane is born there and the person goes there. */
+function reopenBackPanel(slotId: string, s: SlotState): IDockviewPanel {
+  const from = closedFrom.get(slotId)
+  const was = returning
+  returning = from ? { from } : {}
+  try { return addPanel(s) } finally { returning = was }
 }
 
 /**
@@ -4260,19 +4310,31 @@ function closeSlotless(id: string): void {
 // reopening RESUMES it, as the closed-slots menu does) or what another pane type keeps (a note's file). Reopening takes
 // the newest that still makes sense (the slot still exists and has no pane; the note is not open).
 // Each pane type says what it leaves (PaneType.closedEntry).
-const closedPanes: ClosedEntry[] = []
+const closedPanes: Array<ClosedEntry & { paneId: string }> = []
 
 function rememberClosed(id: string): void {
+  const from = rememberedDesk(desks.deskOf(id), deskInfos())
+  if (from) { closedFrom.delete(id); closedFrom.set(id, from); if (closedFrom.size > 200) closedFrom.delete(closedFrom.keys().next().value!) }
   const entry = liveTypeOf(paneTypes, id)?.closedEntry?.(id)
   if (!entry) return
   const i = closedPanes.findIndex(c => c.key === entry.key)
   if (i !== -1) closedPanes.splice(i, 1)
-  closedPanes.push(entry)
+  closedPanes.push({ ...entry, paneId: id })
   if (closedPanes.length > 50) closedPanes.shift()
 }
 
 function reopenClosed(): void {
-  while (closedPanes.length) if (closedPanes.pop()!.reopen()) return
+  while (closedPanes.length) {
+    const entry = closedPanes.pop()!
+    if (reopenBack(entry.paneId, () => entry.reopen())) return
+  }
+}
+
+/** Runs a reopen as a pane that comes back: it is born in the desk it left, and the person goes there. */
+function reopenBack(paneId: string, reopen: () => boolean): boolean {
+  const from = closedFrom.get(paneId)
+  returning = from ? { from } : {}
+  try { return reopen() } finally { returning = undefined }
 }
 
 // ---------- profiles ----------
@@ -4888,7 +4950,7 @@ function setupUi(): void {
   })
   setupToolbarOverflow($('toolbar'))
   bell = setupBell({
-    openSlot: slotId => openSlot(slotId),
+    openSlot: slotId => openSlot(slotId, true, true),
     showSettings: key => { if (settingsRevealer) settingsRevealer(key); else void commands.run('settings.show', 'menu') },
     closeOthers: () => { statusBar?.close(); $('conn-wrap').classList.remove('pinned'); $('theme-menu').hidden = true; $('btn-theme').setAttribute('aria-expanded', 'false') },
   })
