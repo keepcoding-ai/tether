@@ -108,8 +108,8 @@ test('system desk: pill, toggle, outside the queue, moves, persistence', { timeo
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-sysdesk-'))
-  // This test proves the bare mechanism: the product's own system desk (browser.desk) stays out.
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser'] } }))
+  // This test proves the bare mechanism: the product's own system desk (browser.desk, regency.main) stays out.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser', 'regency'] } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
