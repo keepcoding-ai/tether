@@ -12,6 +12,8 @@
 //                    source that counts the facets and keeps the matching sessions, then one sort of the matches; only the p rows
 //                    of the window are projected. The pass allocates nothing per session except the first time a slot object is
 //                    searched (its folded text is cached in a WeakMap, re-checked against the fields it was built from).
+//                    View `cleanup` adds one more pass first (the newest unnamed session per folder, a map of folders).
+//                    View `archived` runs the same pass over the archive the caller loaded (A archived sessions), not the index.
 // The fast paths read the index's own clock for the age buckets; give the index and `runQuery` the same clock.
 //
 // Facet counts ("filter with count"): for each facet, the number of sessions per bucket given the view, the text and every OTHER
@@ -30,10 +32,11 @@ import type { SlotState } from './protocol.ts'
 // --- the vocabulary of a query -----------------------------------------------------------------
 
 /**
- * The ready-made views that exist without archive or pause. Later milestones add `cleanup`, `archived`, `paused` here (and in
- * VIEW_LABEL / VIEW_TEST): a view is a row of the tables below, nothing else changes.
+ * The ready-made views. `cleanup` (Limpeza) reads the working set like the others and keeps only evident junk, each row with its
+ * reasons; `archived` (Arquivadas) reads the archive (`QuerySource.archived`), never the working set. A later milestone adds
+ * `paused` here (and in VIEW_LABEL / VIEW_TEST).
  */
-export const VIEW_IDS = ['now', 'calling', 'heavy', 'asleep', 'ended', 'loose', 'all'] as const
+export const VIEW_IDS = ['now', 'calling', 'heavy', 'asleep', 'ended', 'loose', 'all', 'cleanup', 'archived'] as const
 export type ViewId = (typeof VIEW_IDS)[number]
 export const VIEW_LABEL: Record<ViewId, string> = {
   now: 'Agora',
@@ -43,6 +46,8 @@ export const VIEW_LABEL: Record<ViewId, string> = {
   ended: 'Encerradas',
   loose: 'Sem mesa',
   all: 'Todas',
+  cleanup: 'Limpeza',
+  archived: 'Arquivadas',
 }
 /** What each view selects, from the session's state and desk bucket. */
 const VIEW_TEST: Record<ViewId, (state: SessionStateId, desk: string) => boolean> = {
@@ -53,6 +58,9 @@ const VIEW_TEST: Record<ViewId, (state: SessionStateId, desk: string) => boolean
   ended: (s) => s === 'ended',
   loose: (s, d) => isLiveState(s) && d === DESK_NONE, // alive and in no desk (the menu's "Soltas")
   all: () => true,
+  // Only ended sessions can be junk: never a live, asleep, suspended or interrupted one. The reasons decide the rest.
+  cleanup: (s) => s === 'ended',
+  archived: () => true,
 }
 
 export const ORDER_IDS = ['activity', 'name', 'created', 'state', 'memory'] as const
@@ -61,7 +69,7 @@ export const ORDER_LABEL: Record<OrderId, string> = { activity: 'Última ativida
 /** The direction each order has when `dir` is not given: newest, heaviest and most urgent first; names A to Z. */
 const ORDER_DEFAULT_DIR: Record<OrderId, 'asc' | 'desc'> = { activity: 'desc', name: 'asc', created: 'desc', state: 'asc', memory: 'desc' }
 /** The order a view asks for when the query names none. */
-export const VIEW_DEFAULT_ORDER: Record<ViewId, OrderId> = { now: 'activity', calling: 'activity', heavy: 'memory', asleep: 'activity', ended: 'activity', loose: 'activity', all: 'activity' }
+export const VIEW_DEFAULT_ORDER: Record<ViewId, OrderId> = { now: 'activity', calling: 'activity', heavy: 'memory', asleep: 'activity', ended: 'activity', loose: 'activity', all: 'activity', cleanup: 'activity', archived: 'activity' }
 
 export const GROUP_IDS = ['none', 'desk', 'state', 'creator'] as const
 export type GroupId = (typeof GROUP_IDS)[number]
@@ -98,6 +106,60 @@ export interface SessionsQuery {
   limit?: number
 }
 
+// --- the cleanup reasons ------------------------------------------------------------------------
+
+/**
+ * Why a stopped session is evident junk (view `cleanup`), from what the daemon knows today:
+ *  - no-conversation: nothing was ever submitted to it (`hadConversation` false; absent on old slots = not known, not junk);
+ *  - short-lived:     it ended less than a minute after it was created (`endedAt - createdAt`, the last run's end);
+ *  - shell:           an ended plain shell (no session to resume);
+ *  - old:             it ended more than CLEANUP_OLD_DAYS days ago;
+ *  - duplicate:       it has no name and no title, and a more recent ended session with no name in the same folder exists.
+ */
+export const CLEANUP_REASONS = ['no-conversation', 'short-lived', 'shell', 'old', 'duplicate'] as const
+export type CleanupReasonId = (typeof CLEANUP_REASONS)[number]
+export const CLEANUP_LABEL: Record<CleanupReasonId, string> = {
+  'no-conversation': 'Nunca teve conversa',
+  'short-lived': 'Durou menos de um minuto',
+  shell: 'Shell encerrado',
+  old: 'Encerrada há mais de 30 dias',
+  duplicate: 'Repetida sem nome na mesma pasta',
+}
+export const CLEANUP_SHORT_MS = 60_000
+export const CLEANUP_OLD_DAYS = 30
+
+const unnamed = (s: SlotState): boolean => !s.name && !s.title
+const folderOf = (s: SlotState): string => s.folder ?? s.cwd
+
+/** The cleanup reasons of one session, in CLEANUP_REASONS order; [] when it is not junk. `newest`: per folder, the most recent ended unnamed session. */
+export function cleanupReasonsOf(s: SlotState, now: number, newest?: ReadonlyMap<string, string>): CleanupReasonId[] {
+  if (sessionStateOf(s) !== 'ended') return []
+  const out: CleanupReasonId[] = []
+  if (s.hadConversation === false) out.push('no-conversation')
+  const created = ms(s.createdAt)
+  const ended = ms(s.endedAt)
+  if (created && ended && ended >= created && ended - created < CLEANUP_SHORT_MS) out.push('short-lived')
+  if (s.kind === 'shell') out.push('shell')
+  if (ended && now - ended > CLEANUP_OLD_DAYS * 86_400_000) out.push('old')
+  if (newest && unnamed(s)) { const n = newest.get(folderOf(s)); if (n !== undefined && n !== s.slotId) out.push('duplicate') }
+  return out
+}
+
+/** One pass: per folder, the most recent (by last activity, ties by slotId) ended session with no name and no title. */
+function newestUnnamedByFolder(slots: Iterable<SlotState>, now: number): Map<string, string> {
+  const best = new Map<string, { id: string; act: number }>()
+  for (const s of slots) {
+    if (!unnamed(s) || sessionStateOf(s) !== 'ended') continue
+    const f = folderOf(s)
+    const act = activityOf(s, now)
+    const b = best.get(f)
+    if (!b || act > b.act || (act === b.act && s.slotId > b.id)) best.set(f, { id: s.slotId, act })
+  }
+  const out = new Map<string, string>()
+  for (const [f, b] of best) out.set(f, b.id)
+  return out
+}
+
 export const DEFAULT_LIMIT = 60
 export const MAX_LIMIT = 500
 const MAX_TERMS = 8
@@ -126,6 +188,11 @@ export interface SessionRow {
   /** Working-set memory, live sessions only. */
   memoryMB?: number
   endedAt?: number
+  /** View `cleanup` only: why the session is evident junk (at least one reason). */
+  cleanup?: { id: CleanupReasonId; label: string }[]
+  /** View `archived` only: the session is archived (its `state` reads as it was, `ended`), and since when (epoch ms). */
+  archived?: true
+  archivedAt?: number
 }
 
 export interface GroupCount { key: string; label: string; count: number; memoryMB: number }
@@ -150,6 +217,8 @@ export interface QuerySource {
   index: Pick<SessionsIndex, 'size' | 'order' | 'facets' | 'callingAll' | 'summary'>
   slot(slotId: string): SlotState | undefined
   slots(): Iterable<SlotState>
+  /** The archived sessions, for view `archived` only (absent: that view is empty). `at`: when each was archived (epoch ms). */
+  archived?: { all(): Iterable<SlotState>; at(slotId: string): number | undefined }
 }
 
 // --- text --------------------------------------------------------------------------------------
@@ -233,7 +302,7 @@ function clampInt(n: number | undefined, lo: number, hi: number, dflt: number): 
 
 // --- the projection ----------------------------------------------------------------------------
 
-function project(s: SlotState, now: number): SessionRow {
+function project(s: SlotState, now: number, view?: ViewId, source?: QuerySource, newest?: ReadonlyMap<string, string>): SessionRow {
   const state = sessionStateOf(s)
   const r: SessionRow = { slotId: s.slotId, state, deskKey: deskBucketOf(s), creator: creatorBucketOf(s), kind: s.kind, activity: activityOf(s, now) }
   const name = s.name ?? s.title
@@ -249,6 +318,12 @@ function project(s: SlotState, now: number): SessionRow {
   if (isLiveState(state) && s.memoryMB !== undefined) r.memoryMB = s.memoryMB
   const ended = ms(s.endedAt)
   if (ended) r.endedAt = ended
+  if (view === 'cleanup') r.cleanup = cleanupReasonsOf(s, now, newest).map((id) => ({ id, label: CLEANUP_LABEL[id] }))
+  else if (view === 'archived') {
+    r.archived = true
+    const at = source?.archived?.at(s.slotId)
+    if (at) r.archivedAt = at
+  }
   return r
 }
 
@@ -284,6 +359,7 @@ export function runQuery(source: QuerySource, query: SessionsQuery, now: number)
   const monthStart = startOfLocalDay(now, AGE_MONTH_DAYS)
   const deskKeys = new Map<string, string>()
   const test = VIEW_TEST[view]
+  const newest = view === 'cleanup' ? newestUnnamedByFolder(source.slots(), now) : undefined
 
   const stateCount = zeroed(SESSION_STATES)
   const creatorCount = zeroed(CREATOR_BUCKETS)
@@ -315,6 +391,7 @@ export function runQuery(source: QuerySource, query: SessionsQuery, now: number)
       deskKey = k
     } else deskKey = s.inDrawer ? DESK_DRAWER : s.noDesk ? DESK_NONE : 'unknown'
     if (!test(st, deskKey)) return
+    if (newest && cleanupReasonsOf(s, now, newest).length === 0) return
     if (terms.length) {
       const text = hayOf(s).text
       for (let i = 0; i < terms.length; i++) if (text.indexOf(terms[i]!) < 0) return
@@ -368,6 +445,9 @@ export function runQuery(source: QuerySource, query: SessionsQuery, now: number)
       const s = source.slot(c.slotId)
       if (s) consider(s)
     }
+  } else if (view === 'archived') {
+    // The archive, never the working set: the caller loaded it on demand (see daemon/archive.ts).
+    if (source.archived) for (const s of source.archived.all()) consider(s)
   } else {
     for (const s of source.slots()) consider(s)
   }
@@ -414,7 +494,7 @@ export function runQuery(source: QuerySource, query: SessionsQuery, now: number)
   })
 
   const rows: SessionRow[] = []
-  for (let i = offset; i < m && i < offset + limit; i++) rows.push(project(cSlot[idx[i]!]!, now))
+  for (let i = offset; i < m && i < offset + limit; i++) rows.push(project(cSlot[idx[i]!]!, now, view, source, newest))
 
   const byKind: Record<string, number> = {}
   for (const [k, n] of kindCount) byKind[k] = n

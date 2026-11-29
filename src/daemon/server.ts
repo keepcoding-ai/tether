@@ -37,12 +37,17 @@ import { clientProof, daemonProof, discardKeyFile, fillKeyFile, folderIsPrivate,
 import { isPortalCredential } from './handshake.ts'
 import { SessionsIndex } from './sessions-index.ts'
 import { runQuery } from './sessions-query.ts'
+import { sessionStateOf } from './sessions-vocab.ts'
+import { SessionArchive, type ArchivedEntry } from './archive.ts'
 import { LAST_ANSWER_REQUEST } from '../remote/peek.ts'
 import { PIPE_REACH, remoteMayAct, remoteMayObserve, remoteMayRequest, remoteMaySend } from '../remoted/reach.ts'
 import {
   KILL_WAIT_CAP_MS,
   MIN_AGENT_AGE_MS,
+  ARCHIVE_MAX_IDS,
   PROTOCOL_VERSION,
+  type ArchiveOutcome,
+  type ArchiveRefusal,
   type ClientMessage,
   type DaemonMessage,
   type ErrorCode,
@@ -111,6 +116,24 @@ export function defaultAgentArgs(agent: AgentName, env: NodeJS.ProcessEnv = proc
 /** The "summary changed" push goes out at most this often (trailing). */
 const SESSIONS_PUSH_MS = 1_000
 const WATCH_DEBOUNCE_MS = 100
+/** Auto-archive: sessions ended more than this many days ago leave the working set by themselves (settings: `daemon.autoArchiveDays`). */
+export const AUTO_ARCHIVE_DAYS = 14
+/** The single daemon-wide auto-archive timer: one pass at boot, then at most once per this interval. */
+const AUTO_ARCHIVE_EVERY_MS = 24 * 3_600_000
+/** Sessions archived or unarchived per step: the disk work of a batch yields to the loop between steps. */
+const ARCHIVE_CHUNK = 25
+const DAY_MS = 86_400_000
+
+/**
+ * Auto-archive, as configured: the constructor option wins, else `daemon.autoArchive` (false turns it off) and
+ * `daemon.autoArchiveDays` (a number >= 1) in settings.json, else on with AUTO_ARCHIVE_DAYS. Read at every pass.
+ */
+export function autoArchiveConfig(settings: Record<string, unknown>, opt?: { enabled?: boolean; days?: number }): { enabled: boolean; days: number } {
+  const enabled = opt?.enabled ?? treeValueAt(settings, 'daemon.autoArchive') !== false
+  const raw = opt?.days ?? treeValueAt(settings, 'daemon.autoArchiveDays')
+  const days = typeof raw === 'number' && Number.isFinite(raw) && raw >= 1 ? raw : AUTO_ARCHIVE_DAYS
+  return { enabled, days }
+}
 /** Boot: slots whose files load at once (each read is async; the sync fold of one slot is well under a millisecond). */
 /** Pause between listening and the first slot load, so the clients that reconnect at once hear the loads as state broadcasts. */
 const HYDRATE_GRACE_MS = 50
@@ -226,10 +249,14 @@ export interface DaemonOptions {
   door?: DoorSeams
   /** The ceilings on what is made from afar (RR5 M-2, afar-caps.ts; tests lower them). Default: AFAR_CAPS. */
   afarCaps?: AfarCaps
+  /** Auto-archive overrides (see autoArchiveConfig): `enabled` false turns it off, `days` changes the age. Default: settings.json. */
+  autoArchive?: { enabled?: boolean; days?: number }
+  /** The clock of auto-archive and of the cleanup view (tests move it). Default: Date.now. */
+  now?: () => number
 }
 
 /** The disk reads `fsProbe` reports: the boot scan of slots/, an events file (whole or from an offset), a slot's marker listing and stats, a run file, the hook's attention and pause reports, a start's folder check. */
-export type FsProbeOp = 'slots:scan' | 'events:full' | 'events:tail' | 'markers:list' | 'markers:stat' | 'run:read' | 'ronda:read' | 'attention:read' | 'pause:read' | 'cwd:check'
+export type FsProbeOp = 'archive:journal' | 'archive:catalog' | 'slots:scan' | 'events:full' | 'events:tail' | 'markers:list' | 'markers:stat' | 'run:read' | 'ronda:read' | 'attention:read' | 'pause:read' | 'cwd:check'
 
 export interface Daemon {
   readonly home: string
@@ -492,6 +519,15 @@ class DaemonImpl implements Daemon {
   /** The ronda's channel: the daemon's own MCP server, one route per slot. */
   private readonly rondaChannel: RondaChannel
   private memoryTimer: NodeJS.Timeout | undefined
+  /** Archived sessions on disk (daemon/archive.ts): only its journal is read at boot. */
+  private readonly archive: SessionArchive
+  /** Ids this run archived: a late watcher event of their move never adopts them again (one string per archive of this run). */
+  private readonly archivedHere = new Set<string>()
+  /** Ids being brought back: the watcher leaves their meta to the unarchive that is loading it. */
+  private readonly restoring = new Set<string>()
+  private autoArchiveTimer: NodeJS.Timeout | undefined
+  private readonly autoArchiveOpt: { enabled?: boolean; days?: number } | undefined
+  private readonly now: () => number
   private memorySampling = false
   private memoryKick: NodeJS.Timeout | undefined
   /** <home>/profiles.json, re-read when it changes on disk (the CLI edits it while tetherd runs). */
@@ -546,6 +582,9 @@ class DaemonImpl implements Daemon {
     this.executor = opts.executor ?? createExecutor({ mode: process.env.TETHER_EXECUTOR === 'worker' ? 'worker' : 'inline', log: this.log })
     setAgentExecutor(this.executor) // the launch middlewares (skills) and the doctor's resolvers reach the adapters' operations through it
     this.store = new SlotStore(this.executor, { log: this.log })
+    this.archive = new SessionArchive(this.executor, this.home, slotsDir(this.home), { log: this.log, ...(opts.fsProbe ? { probe: (op) => opts.fsProbe!(op) } : {}) })
+    this.autoArchiveOpt = opts.autoArchive
+    this.now = opts.now ?? Date.now
     this.readyFallbackMs = opts.readyFallbackMs ?? READY_FALLBACK_MS
     this.helloTimeoutMs = opts.helloTimeoutMs ?? HELLO_TIMEOUT_MS
     this.afarBurstGapMs = opts.afarBurstGapMs ?? AFAR_BURST_GAP_MS
@@ -720,6 +759,8 @@ class DaemonImpl implements Daemon {
   /** The boot once the key file is staged (`staged`): what listen does after prepareKeyFile. */
   private async boot(staged: string): Promise<void> {
     this.startedAt = (await processStartTime(process.pid)) ?? this.startedAt
+    // A batch of archive moves cut short by a crash is finished first, so the scan sees each session on one side only.
+    await this.archive.recover()
     this.fsProbe?.('slots:scan')
     const scan = await scanSlotsAsync(this.home)
     const metas = scan.metas
@@ -781,7 +822,12 @@ class DaemonImpl implements Daemon {
     // Slots meant to run that nothing brought back (no adoption, no other tetherd): relaunched through the queue, off the
     // boot's path. `hydrated()` settles once each of them is launched, queued or left alone.
     const relaunch = this.relaunchAtBoot(metas, ownedElsewhere)
-    this.booting = Promise.all([hydration, relaunch]).then(() => undefined)
+    // Auto-archive: one pass once every slot's end time is known, then the single daily timer.
+    this.booting = Promise.all([hydration, relaunch]).then(() => this.autoArchivePass()).then(() => {
+      if (this.closing) return
+      this.autoArchiveTimer = setInterval(perf.wrap('timer:auto-archive', () => void this.autoArchivePass()), AUTO_ARCHIVE_EVERY_MS)
+      this.autoArchiveTimer.unref()
+    })
     // Only the owner of the pipe serves the channel (a loser of the race never gets here).
     try { this.log(`ronda channel served on 127.0.0.1:${await this.rondaChannel.listen()}`) }
     catch (e) { this.log(`ronda channel not served (${(e as Error).message}); the ronda is unavailable this run`) }
@@ -1027,7 +1073,7 @@ class DaemonImpl implements Daemon {
 
   /** Queues the slot's meta. Never for a forgotten slot (a late write must not bring its file back). */
   private saveMeta(meta: SlotMeta): void {
-    if (this.forgotten.has(meta.slotId)) return
+    if (this.forgotten.has(meta.slotId) || this.archivedHere.has(meta.slotId)) return
     perf.timed('store:slot-write', () => this.store.put(slotMetaPath(this.home, meta.slotId), serializeMeta(meta)))
   }
 
@@ -1075,7 +1121,7 @@ class DaemonImpl implements Daemon {
     const path = slotMetaPath(this.home, slotId)
     let text: string
     try { text = await readFile(path, 'utf8') } catch { return }
-    if (this.closing || this.slotMap.has(slotId) || this.forgotten.has(slotId) || this.store.isEcho(path, text)) return
+    if (this.closing || this.slotMap.has(slotId) || this.forgotten.has(slotId) || this.archivedHere.has(slotId) || this.restoring.has(slotId) || this.store.isEcho(path, text)) return
     const meta = parseSlotMeta(text, slotId)
     if (!meta) return
     const adopted = this.load(meta)
@@ -1258,6 +1304,8 @@ class DaemonImpl implements Daemon {
     this.closing = true
     perf.stop()
     if (this.memoryTimer) clearInterval(this.memoryTimer)
+    if (this.autoArchiveTimer) clearInterval(this.autoArchiveTimer)
+    this.archive.close()
     if (this.memoryKick) clearTimeout(this.memoryKick)
     if (this.sessionsTimer) { clearTimeout(this.sessionsTimer); this.sessionsTimer = undefined }
     if (this.pauseTimer) { clearTimeout(this.pauseTimer); this.pauseTimer = undefined }
@@ -2485,8 +2533,20 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, slots: this.slots() }
       case 'sessions-summary':
         return { t: 'ok', id, summary: this.sessions.summary() }
-      case 'sessions-query':
-        return { t: 'ok', id, sessions: runQuery({ index: this.sessions, slot: (s) => this.sessionStates.get(s), slots: () => this.sessionStates.values() }, req.query ?? {}, Date.now()) }
+      case 'sessions-query': {
+        const query = req.query ?? {}
+        // The archive is read only for its own view, on demand (daemon/archive.ts).
+        const archived = query.view === 'archived' ? await this.archive.entries() : undefined
+        const source = {
+          index: this.sessions, slot: (s: string) => this.sessionStates.get(s), slots: () => this.sessionStates.values(),
+          ...(archived ? { archived: { all: () => mapIter(archived.values(), (e) => e.state), at: (s: string) => Date.parse(archived.get(s)?.archivedAt ?? '') || undefined } } : {}),
+        }
+        return { t: 'ok', id, sessions: runQuery(source, query, this.now()) }
+      }
+      case 'archive':
+        return { t: 'ok', id, outcomes: await this.archiveSessions(idList(req.slotIds)) }
+      case 'unarchive':
+        return { t: 'ok', id, outcomes: await this.unarchiveSessions(idList(req.slotIds)) }
       case 'perf':
         return { t: 'ok', id, perf: perf.snapshot(typeof req.since === 'number' ? req.since : 0) }
       case 'debug-block': {
@@ -2514,6 +2574,11 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, slot: this.stateOf(slot) }
       }
       case 'start': {
+        // Reopen: an archived session comes back first, then starts like any other.
+        if (typeof req.slotId === 'string' && !this.slotMap.has(req.slotId) && SLOT_ID_RE.test(req.slotId) && await this.archive.has(req.slotId)) {
+          const [o] = await this.unarchiveSessions([req.slotId])
+          if (o && o.outcome === 'refused') throw new RequestError('bad-request', o.message ?? 'não deu para desarquivar')
+        }
         const slot = this.slot(req.slotId)
         // RR5 M-2: a slot made from afar started again from afar holds the live ceiling of its creation (afar-caps.ts); its
         // place is held until the start is done (S-4: starts at once see each other).
@@ -2884,6 +2949,165 @@ class DaemonImpl implements Daemon {
     this.emitSlot('removed', slot)
     this.procs.slotGone(slot.meta.slotId)
     this.broadcast({ t: 'removed', slotId: slot.meta.slotId })
+  }
+
+  // ---- archive (daemon/archive.ts holds the disk side and the crash rule) -----------------------------------
+
+  /** Why a slot cannot be archived now; undefined when it can (an ended session with nothing in flight). */
+  private archiveBlocker(slot: Slot, state: SlotState): ArchiveRefusal | undefined {
+    const st = sessionStateOf(state)
+    if (st === 'asleep' || st === 'suspended' || st === 'interrupted') return st
+    if (st !== 'ended') return 'live'
+    if (isAlive(slot) || slot.launching || slot.preLaunch || slot.startPending || slot.restarting || slot.stopping || this.queue.includes(slot)) return 'busy'
+    return undefined
+  }
+
+  /**
+   * Archives the ended sessions among `ids`, ARCHIVE_CHUNK at a time (the loop gets a turn between chunks). Per chunk: each slot
+   * leaves memory first (map, index, summary state; a start meanwhile finds no slot), the store's queued writes are flushed, one
+   * listing of slots/ is taken, and the archive moves the files (meta last). A slot whose move failed comes back into memory as it was.
+   */
+  private async archiveSessions(ids: string[]): Promise<ArchiveOutcome[]> {
+    const out = new Map<string, ArchiveOutcome>()
+    const todo: Slot[] = []
+    const queued = new Set<string>()
+    const unknown: string[] = []
+    for (const id of ids) {
+      if (out.has(id) || queued.has(id)) continue
+      const slot = this.slotMap.get(id)
+      if (!slot) { unknown.push(id); continue }
+      const why = this.archiveBlocker(slot, this.stateOf(slot))
+      if (why) out.set(id, refused(id, why))
+      else { todo.push(slot); queued.add(id) }
+    }
+    if (unknown.length) {
+      const catalog = await this.archive.entries()
+      for (const id of unknown) out.set(id, catalog.has(id) ? refused(id, 'already-archived') : { slotId: id, outcome: 'unknown', message: `sessão desconhecida: ${id}` })
+    }
+    for (let i = 0; i < todo.length; i += ARCHIVE_CHUNK) {
+      if (i > 0) await new Promise<void>((resolve) => setImmediate(resolve))
+      if (this.closing) break
+      const chunk: { slot: Slot; entry: ArchivedEntry }[] = []
+      for (const slot of todo.slice(i, i + ARCHIVE_CHUNK)) {
+        if (slot.hydrating) await slot.hydrating
+        const id = slot.meta.slotId
+        const state = this.stateOf(slot)
+        const why = this.slotMap.get(id) === slot ? this.archiveBlocker(slot, state) : 'busy'
+        if (why) { out.set(id, refused(id, why)); continue }
+        this.detachArchived(slot)
+        chunk.push({ slot, entry: { slotId: id, archivedAt: new Date(this.now()).toISOString(), state } })
+      }
+      if (!chunk.length) continue
+      await this.store.flush() // barrier: what the daemon queued for these slots is on disk before their files move
+      let names: string[] = []
+      try { names = (await this.executor.run('readdir', [slotsDir(this.home)])).map((d) => d.name) } catch { /* the moves fail below */ }
+      const moved = await this.archive.archive(chunk.map((c) => c.entry), names)
+        .catch((e: Error) => new Map(chunk.map((c) => [c.slot.meta.slotId, { error: e.message }])))
+      for (const { slot } of chunk) {
+        const id = slot.meta.slotId
+        const failure = moved.get(id)
+        if (failure) {
+          this.log(`slot ${id}: not archived, it stays live: ${failure.error}`)
+          this.archivedHere.delete(id)
+          this.slotMap.set(id, slot)
+          this.indexSlot(this.stateOf(slot))
+          out.set(id, refused(id, 'io', `não deu para arquivar (${failure.error}); a sessão continua como estava`))
+          continue
+        }
+        out.set(id, { slotId: id, outcome: 'done' })
+        this.broadcast({ t: 'removed', slotId: id, archived: true })
+      }
+    }
+    return ids.map((id) => out.get(id) ?? refused(id, 'busy'))
+  }
+
+  /** Takes an archived slot out of memory: map, index, summary state, timers, attachments. Its files and its door data stay. */
+  private detachArchived(slot: Slot): void {
+    const id = slot.meta.slotId
+    this.archivedHere.add(id)
+    this.slotMap.delete(id)
+    this.sessions.remove(id)
+    this.sessionStates.delete(id)
+    this.noteSessionsChanged()
+    this.bgMarkers.delete(id)
+    const t = this.pending.get(id)
+    if (t) { clearTimeout(t); this.pending.delete(id) }
+    this.eventsDirty.delete(id)
+    this.dropInput(slot)
+    this.rondaChannel.revoke(id)
+    if (slot.rondaTimer) clearTimeout(slot.rondaTimer)
+    for (const timer of [slot.readyTimer, slot.attentionTimer, slot.wakeTimer]) if (timer) clearTimeout(timer)
+    this.unwatchTitle(slot)
+    for (const c of slot.attached) c.attached.delete(id)
+    for (const c of slot.observers) c.observing.delete(id)
+    slot.attached.clear()
+    slot.observers.clear()
+  }
+
+  /** Brings archived sessions back: their files return to slots/ (meta last), then each is loaded and hydrated like a slot at boot. */
+  private async unarchiveSessions(ids: string[]): Promise<ArchiveOutcome[]> {
+    const out = new Map<string, ArchiveOutcome>()
+    const todo: string[] = []
+    const queued = new Set<string>()
+    for (const id of ids) {
+      if (out.has(id) || queued.has(id)) continue
+      if (this.slotMap.has(id)) out.set(id, refused(id, 'not-archived'))
+      else { todo.push(id); queued.add(id) }
+    }
+    for (let i = 0; i < todo.length; i += ARCHIVE_CHUNK) {
+      if (i > 0) await new Promise<void>((resolve) => setImmediate(resolve))
+      if (this.closing) break
+      const chunk = todo.slice(i, i + ARCHIVE_CHUNK)
+      for (const id of chunk) this.restoring.add(id)
+      try {
+        const back = await this.archive.restore(chunk, (id) => this.slotMap.has(id))
+        for (const id of chunk) {
+          const r = back.get(id)
+          if (r === undefined || r === 'unknown') { out.set(id, { slotId: id, outcome: 'unknown', message: `sessão arquivada desconhecida: ${id}` }); continue }
+          if ('error' in r) {
+            out.set(id, r.error === 'conflict' ? refused(id, 'conflict') : refused(id, 'io', `não deu para desarquivar (${r.error}); a sessão continua arquivada`))
+            continue
+          }
+          const meta = parseSlotMeta(r.meta, id)
+          if (!meta) { out.set(id, refused(id, 'io', 'o arquivo da sessão não pôde ser lido; os arquivos voltaram para a pasta das sessões')); continue }
+          this.archivedHere.delete(id)
+          const slot = this.load(meta)
+          this.broadcastState(slot)
+          await this.hydrate(slot)
+          out.set(id, { slotId: id, outcome: 'done' })
+        }
+      } finally {
+        for (const id of chunk) this.restoring.delete(id)
+      }
+    }
+    return ids.map((id) => out.get(id) ?? refused(id, 'busy'))
+  }
+
+  /**
+   * Auto-archive: archives the sessions that ended more than `days` ago (by `endedAt`; a session with no known end is left
+   * alone), except those a client has open. Never forgets anything. One O(n) pass over the summary states.
+   */
+  private async autoArchivePass(): Promise<void> {
+    if (this.closing) return
+    const cfg = autoArchiveConfig(this.userSettings.get(), this.autoArchiveOpt)
+    if (!cfg.enabled) return
+    const cutoff = this.now() - cfg.days * DAY_MS
+    const ids: string[] = []
+    for (const s of this.sessionStates.values()) {
+      const ended = s.endedAt ? Date.parse(s.endedAt) : NaN
+      if (!(ended < cutoff) || sessionStateOf(s) !== 'ended') continue
+      const slot = this.slotMap.get(s.slotId)
+      if (!slot || slot.attached.size > 0 || slot.observers.size > 0) continue
+      ids.push(s.slotId)
+    }
+    if (!ids.length) return
+    try {
+      const outcomes = await this.archiveSessions(ids)
+      const done = outcomes.filter((o) => o.outcome === 'done').length
+      this.log(`auto-archive: ${done} of ${ids.length} session(s) ended more than ${cfg.days} days ago archived`)
+    } catch (e) {
+      this.log(`auto-archive failed: ${(e as Error).message}`)
+    }
   }
 
   private async renameById(slotId: unknown, name: unknown): Promise<SlotState> {
@@ -3724,6 +3948,33 @@ class DaemonImpl implements Daemon {
     }), WATCH_DEBOUNCE_MS)
     this.pending.set(slotId, t)
   }
+}
+
+const ARCHIVE_REFUSAL_TEXT: Record<ArchiveRefusal, string> = {
+  live: 'a sessão está viva: encerre antes de arquivar',
+  asleep: 'a sessão está dormindo: só uma encerrada é arquivada',
+  suspended: 'a sessão está suspensa: só uma encerrada é arquivada',
+  interrupted: 'a sessão foi interrompida e quer voltar: só uma encerrada é arquivada',
+  busy: 'a sessão está começando, parando ou reiniciando agora',
+  'already-archived': 'a sessão já está arquivada',
+  'not-archived': 'a sessão não está arquivada',
+  conflict: 'já existe uma sessão viva com este id',
+  io: 'o disco recusou a mudança; a sessão ficou como estava',
+}
+
+function refused(slotId: string, why: ArchiveRefusal, message?: string): ArchiveOutcome {
+  return { slotId, outcome: 'refused', why, message: message ?? ARCHIVE_REFUSAL_TEXT[why] }
+}
+
+/** The ids of an archive/unarchive request: strings, at most ARCHIVE_MAX_IDS. */
+function idList(x: unknown): string[] {
+  if (!Array.isArray(x) || !x.every((v) => typeof v === 'string')) throw new RequestError('bad-request', 'slotIds: uma lista de ids')
+  if (x.length > ARCHIVE_MAX_IDS) throw new RequestError('bad-request', `no máximo ${ARCHIVE_MAX_IDS} ids por pedido`)
+  return x as string[]
+}
+
+function* mapIter<T, U>(it: Iterable<T>, f: (x: T) => U): Iterable<U> {
+  for (const x of it) yield f(x)
 }
 
 function isKind(x: unknown): x is SlotKind {

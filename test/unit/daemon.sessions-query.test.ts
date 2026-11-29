@@ -108,8 +108,8 @@ const BY_ACTIVITY = ['s03', 's01', 's05', 's02', 's04', 's06', 's07', 's09', 's1
 
 describe('sessions-query: the views', () => {
   test('the labels are the preview words', () => {
-    assert.deepEqual(VIEW_LABEL, { now: 'Agora', calling: 'Chamam você', heavy: 'Pesando', asleep: 'Dormindo', ended: 'Encerradas', loose: 'Sem mesa', all: 'Todas' })
-    assert.deepEqual([...VIEW_IDS], ['now', 'calling', 'heavy', 'asleep', 'ended', 'loose', 'all'])
+    assert.deepEqual(VIEW_LABEL, { now: 'Agora', calling: 'Chamam você', heavy: 'Pesando', asleep: 'Dormindo', ended: 'Encerradas', loose: 'Sem mesa', all: 'Todas', cleanup: 'Limpeza', archived: 'Arquivadas' })
+    assert.deepEqual([...VIEW_IDS], ['now', 'calling', 'heavy', 'asleep', 'ended', 'loose', 'all', 'cleanup', 'archived'])
   })
   test('all: every session by last activity (the index path)', () => {
     const r = q({ view: 'all' })
@@ -379,7 +379,9 @@ function randomSlot(r: () => number, id: string): SlotState {
 // The naive reference: everything is recomputed from the vocabulary's functions, nothing is shared with the implementation.
 const norm = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 const REF_ORDER_DIR: Record<OrderId, 1 | -1> = { activity: -1, name: 1, created: -1, state: 1, memory: -1 }
-const REF_VIEW_ORDER: Record<ViewId, OrderId> = { now: 'activity', calling: 'activity', heavy: 'memory', asleep: 'activity', ended: 'activity', loose: 'activity', all: 'activity' }
+const REF_VIEW_ORDER: Record<ViewId, OrderId> = { now: 'activity', calling: 'activity', heavy: 'memory', asleep: 'activity', ended: 'activity', loose: 'activity', all: 'activity', cleanup: 'activity', archived: 'activity' }
+// The reference models the working-set views; `cleanup` and `archived` have their own tests (daemon.archive.test.ts).
+const REF_VIEWS = VIEW_IDS.filter((v) => v !== 'cleanup' && v !== 'archived')
 
 function refRow(s: SlotState): SessionRow {
   const state = sessionStateOf(s)
@@ -494,7 +496,7 @@ describe('sessions-query: property', () => {
       assert.equal(runQuery(src, { view: 'calling', limit: 1 }, NOW).total, summary.byState.calling)
       for (let i = 0; i < 100; i++) {
         const query: SessionsQuery = {
-          view: pick(VIEW_IDS),
+          view: pick(REF_VIEWS),
           offset: r() < 0.5 ? 0 : Math.floor(r() * 200),
           limit: pick([0, 1, 8, 25, 60, 120]),
         }

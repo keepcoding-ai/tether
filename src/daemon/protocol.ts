@@ -214,6 +214,23 @@ export interface DeskMap {
 /** The objects an extension keeps data on (agent door, objects). */
 export type ObjectKind = 'desk' | 'pane'
 
+/** At most this many ids in one `archive` or `unarchive`. */
+export const ARCHIVE_MAX_IDS = 5000
+
+/**
+ * Why an id was not archived or unarchived: live (calling, working, idle), asleep, suspended, interrupted (it wants to run),
+ * busy (a start, stop or restart in flight), already-archived, not-archived (it is in the working set), conflict (a live slot
+ * already has that id), io (the disk refused a move; the session stayed whole where it was).
+ */
+export type ArchiveRefusal = 'live' | 'asleep' | 'suspended' | 'interrupted' | 'busy' | 'already-archived' | 'not-archived' | 'conflict' | 'io'
+export interface ArchiveOutcome {
+  slotId: string
+  outcome: 'done' | 'refused' | 'unknown'
+  why?: ArchiveRefusal
+  /** The reason in Portuguese, for the person. */
+  message?: string
+}
+
 export type ErrorCode =
   | 'unknown-slot'
   | 'session-missing'   // the agent no longer has the bound session
@@ -313,6 +330,15 @@ export type Request =
   | { t: 'set-want'; id: number; slotId: string; want: 'asleep' | 'suspended' }
   /** Stop and remove the slot from tether (agent session files are never touched). */
   | { t: 'forget'; id: number; slotId: string }
+  /**
+   * Archive these sessions (at most ARCHIVE_MAX_IDS): each leaves the working set (summary, counts, views, `list`) and the boot,
+   * and its files move whole to <home>/archive/. Only an ended session is archived; a live, asleep, suspended or interrupted one,
+   * or one in the middle of a start or stop, is refused. Reply: `outcomes`, one per id, in order. Clients get `removed` with
+   * `archived: true` for each archived one.
+   */
+  | { t: 'archive'; id: number; slotIds: string[] }
+  /** Bring archived sessions back exactly as they were (a `start` of an archived id also does it). Reply: `outcomes`; clients get `state`. */
+  | { t: 'unarchive'; id: number; slotIds: string[] }
   | { t: 'rename-slot'; id: number; slotId: string; name: string }
   /** Ask the daemon to exit (tests / upgrades). Running agents die with it; they resume on next start. */
   | { t: 'shutdown'; id: number }
@@ -472,6 +498,8 @@ export type Reply =
       slots?: SlotState[]
       /** sessions-summary. */
       summary?: SessionsSummary
+      /** archive / unarchive: what happened to each id, in the order asked. */
+      outcomes?: ArchiveOutcome[]
       /** sessions-query. */
       sessions?: SessionsQueryResult
       /** perf. */
@@ -535,7 +563,8 @@ export type Event =
   | { t: 'resized'; slotId: string; cols: number; rows: number }
   /** Any change of a slot (status, binding, title, pid). Sent to every client. */
   | { t: 'state'; slot: SlotState }
-  | { t: 'removed'; slotId: string }
+  /** The slot left the working set: forgotten, or `archived` (it can come back with `unarchive`). */
+  | { t: 'removed'; slotId: string; archived?: true }
   /** The sessions summary changed (at most once a second, the last change is never lost): `v` is its new version; ask `sessions-summary` for the content. Sent to every client. */
   | { t: 'sessions-changed'; v: number }
   /** The profile list changed (save/delete through any client). Sent to every client. */

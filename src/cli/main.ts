@@ -324,7 +324,11 @@ async function cmdLs(args: string[]): Promise<number> {
     if (!result) throw new Error('o tetherd não respondeu a consulta das sessões')
     if (p.flags.has('json')) out(JSON.stringify(result, null, 2) + '\n')
     else {
-      for (const r of result.rows) out(`${truncate(r.name ?? r.start ?? r.slotId, 48).padEnd(50)}${SESSION_STATE_LABEL[r.state].padEnd(14)}${r.deskName ?? '-'}\n`)
+      for (const r of result.rows) {
+        const state = r.archived ? 'Arquivada' : SESSION_STATE_LABEL[r.state]
+        const why = r.cleanup ? `  ${r.cleanup.map((c) => c.label).join('; ')}` : ''
+        out(`${truncate(r.name ?? r.start ?? r.slotId, 48).padEnd(50)}${state.padEnd(14)}${r.deskName ?? '-'}${why}\n`)
+      }
       out(`Total: ${result.total}\n`)
     }
     return 0
