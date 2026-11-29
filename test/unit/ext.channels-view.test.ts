@@ -267,6 +267,21 @@ test('rows: "novas para você · hora" goes right before the first unseen line t
   assert.deepEqual(rowsOf(lines, { moderatorName: 'usuário' }).map(r => r.kind), ['day', 'say', 'say', 'say'])
 })
 
+test('rows: a reply carries the quote of the speech it answers (who, first words, colour), the same for the person and an agent', () => {
+  const lines = [
+    say(1, 'a1', 'Atrium', 'owner', 'O **plano** tem três partes'),
+    say(2, 'user', 'usuário', 'moderator', 'qual é a primeira?', { replyTo: 1 }),
+    say(3, 'a1', 'Atrium', 'owner', 'a mesa', { replyTo: 2 }),
+    say(4, 'a1', 'Atrium', 'owner', 'e a de antes', { replyTo: 99 }),
+  ]
+  const rows = rowsOf(lines, { moderatorName: 'usuário' }).filter((r): r is SayRow => r.kind === 'say')
+  assert.equal(rows[0]!.quote, undefined, 'a speech that answers nothing has no quote')
+  assert.deepEqual(rows[1]!.quote, { seq: 1, held: true, who: 'Atrium', snippet: 'O plano tem três partes', mine: false, authorId: 'a1', hue: agentHue('a1') })
+  assert.equal(rows[1]!.replyTo, 1)
+  assert.deepEqual(rows[2]!.quote, { seq: 2, held: true, who: 'você', snippet: 'qual é a primeira?', mine: true, authorId: 'user' }, 'the person\'s own speech is "você", without a hue')
+  assert.deepEqual(rows[3]!.quote, { seq: 99, held: false }, 'a speech the pane does not hold: only its number')
+})
+
 test('memberAria: one sentence per row (who, role, muted, how it hears); the dot is never the only source', () => {
   const rows = memberRows(answer())
   const by = (name: string) => rows.find(r => r.name === name)!

@@ -65,7 +65,7 @@ export function deskMapOf(layout: Layout, typeOf: PaneTypeOf, nameOf: (systemDes
   for (const [id, sd] of Object.entries(layout.systemDesks ?? {})) {
     desks.push({ id, name: nameOf(id) || id, kind: 'system', panes: mark([...panesOf(sd.frames, typeOf), ...padPanesOf(sd, layout, typeOf)].sort(byId)) })
   }
-  return { desks, drawer: layout.drawer ? mark(panesOf(layout.drawer.frames, typeOf)) : [] }
+  return { desks, drawer: layout.drawer ? mark(panesOf(layout.drawer.frames, typeOf)) : [], ...(layout.activeDesk ? { onScreen: layout.activeDesk } : {}) }
 }
 
 /** The text two maps are compared by. */

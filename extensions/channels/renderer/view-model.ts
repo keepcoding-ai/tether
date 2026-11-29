@@ -8,6 +8,7 @@ import type { PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import { fileRef, kindOf, KIND_LABEL, sizeLabel, type FileKind } from '../attachments.ts'
 import type { Line, LineEventType, LineFile } from '../rules.ts'
 import type { ChannelSummary, MemberInfo, MessageReactions, PollState } from '../daemon/requests.ts'
+import { quoteOf, type Quote } from './speech-refs.ts'
 
 /** The answer of the `history` request. `polls`: the state of each poll line of the page (open, or its result). */
 export interface HistoryPage { channel: ChannelSummary; lines: Line[]; reactions?: MessageReactions[]; polls?: PollState[]; more: boolean; last: number }
@@ -146,6 +147,8 @@ export interface SayRow {
   to: Addressee[]
   body: string
   replyTo?: number
+  /** What a reply answers, drawn as one short line over its text (speech-refs.ts quoteOf); `hue`: the quoted author's colour. */
+  quote?: Quote & { hue?: number }
   /** The speech's files, in order: images are thumbnails, the others cards (the pane draws them). */
   files?: ViewFile[]
   /** Said from a device ("de longe"). */
@@ -240,6 +243,13 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
   const rows: Row[] = []
   let lastDay = ''
   let prev: SayRow | undefined
+  /** The held lines by number, built only when a reply needs its quote. */
+  let bySeq: Map<number, Line> | undefined
+  const quote = (seq: number): Quote & { hue?: number } => {
+    bySeq ??= new Map(lines.map(l => [l.seq, l]))
+    const q = quoteOf(seq, bySeq)
+    return q.held && !q.mine ? { ...q, hue: agentHue(q.authorId) } : q
+  }
   for (const l of lines) {
     const day = dayKey(new Date(l.at))
     if (day !== lastDay && !day.includes('NaN')) { rows.push({ kind: 'day', key: day, label: dayLabel(l.at, now) }); lastDay = day; prev = undefined }
@@ -278,7 +288,7 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       role: ROLE_TEXT[role],
       crown: !mine && (l.from.role === 'owner' || (opts.ownerId !== undefined && l.from.id === opts.ownerId)),
       mine, to, body: l.body,
-      ...(l.replyTo !== undefined ? { replyTo: l.replyTo } : {}),
+      ...(l.replyTo !== undefined ? { replyTo: l.replyTo, quote: quote(l.replyTo) } : {}),
       ...(l.files?.length ? { files: l.files.map((f, i) => viewFile(f, i + 1)) } : {}),
       ...(l.afar ? { afar: true as const } : {}),
       authorId: mine ? 'user' : l.from.id,

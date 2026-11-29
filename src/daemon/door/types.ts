@@ -80,6 +80,8 @@ export interface DoorDesks {
   /** The last map the app sent (from disk when the app is closed). `undefined` before the first one. */
   map(): DeskMap | undefined
   deskOf(paneId: string): DeskMapDesk | undefined
+  /** The desk on the app's screen, as the last map said; `undefined` before one that says it. */
+  onScreen(): string | undefined
   onDidChange(listener: (map: DeskMap) => void): IDisposable
   /** Asks for a terminal pane for an existing slot (`create` with `desk` does this itself). */
   requestPane(slotId: string, deskId: string): Promise<void>

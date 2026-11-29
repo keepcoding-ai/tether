@@ -36,7 +36,8 @@ export function parseDeskMap(raw: unknown): DeskMap | undefined {
     if (!Array.isArray(x.panes) || !x.panes.every(isPane)) return undefined
     desks.push({ id: x.id, name: x.name, kind: x.kind, ...(x.asleep === true ? { asleep: true as const } : {}), panes: x.panes.map(paneOf) })
   }
-  return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf) }
+  const onScreen = (r as { onScreen?: unknown }).onScreen
+  return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf), ...(typeof onScreen === 'string' && onScreen ? { onScreen } : {}) }
 }
 
 export class DeskService implements DoorDesks {
@@ -44,6 +45,8 @@ export class DeskService implements DoorDesks {
   private port: SlotPort | undefined
   private current: DeskMap | undefined
   private currentText: string | undefined
+  /** The map's text without `onScreen`: what decides whether the map changed. */
+  private bodyText: string | undefined
   private byPane = new Map<string, DeskMapDesk>()
   /** The slots whose terminal pane sits in a desk. */
   private shownSlots = new Set<string>()
@@ -82,6 +85,9 @@ export class DeskService implements DoorDesks {
   map(): DeskMap | undefined { return this.current }
 
   deskOf(paneId: string): DeskMapDesk | undefined { return this.byPane.get(paneId) }
+
+  /** The desk on the app's screen, as the last map said (machine state, never synced); undefined when it did not say. */
+  onScreen(): string | undefined { return this.current?.onScreen }
 
   /** The app suspended this pane to save resources (map `suspended`): anything that needs it resumes it first. */
   isSuspended(paneId: string): boolean { return this.suspendedPanes.has(paneId) }
@@ -184,10 +190,19 @@ export class DeskService implements DoorDesks {
     return this.port
   }
 
-  /** Takes the map as the current one; false when it is the same as before. */
+  /**
+   * Takes the map as the current one; false when it is the same as before. A map that differs only in `onScreen` (the person
+   * switched desks) is kept for `onScreen()` and reported as unchanged: nothing is persisted, broadcast or heard.
+   */
   private adopt(map: DeskMap): boolean {
+    const { onScreen: _screen, ...body } = map
+    const bodyText = JSON.stringify(body)
+    if (bodyText === this.bodyText) {
+      this.current = map
+      return false
+    }
     const text = JSON.stringify(map)
-    if (text === this.currentText) return false
+    this.bodyText = bodyText
     this.current = map
     this.currentText = text
     this.byPane = new Map()

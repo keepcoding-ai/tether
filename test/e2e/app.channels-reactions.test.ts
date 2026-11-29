@@ -4,6 +4,9 @@
 //      tab's marks and the end of the conversation untouched;
 //   2. a click on a pill puts the person's reaction on (marked, counted) and a click on it again takes it back;
 //   3. the hover bar reacts (and marks what is given); the right-click menu reacts (and marks what is given);
+//   3b. the bar's "Copiar referência" copies `obra#<seq>` and says so; "Responder" puts the box in "respondendo a" (Esc and the x
+//      give up), the speech goes with `reply_to` and is drawn with its quote (a click goes to the speech, an agent's reply too);
+//      `obra#<seq>` in a text is a button to that speech, here or in another channel's pane;
 //   4. the person's reaction is in `channels read` of an agent;
 //   5. a refusal (the 4th emoji of the person on one message) undoes the pill and shows the short notice;
 //   6. a closed channel: the pills stay, as plain text, with no bar and no menu of reactions.
@@ -127,6 +130,12 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
     const m3 = await ch.say(USER, id, { body: 'Sobe depois do almoço.' })
     assert.ok(m1.ok && m2.ok && m3.ok)
     const [s1, s2, s3] = [m1.line.seq, m2.line.seq, m3.line.seq]
+    // A second channel, for an address that leads out of this one (step 3b).
+    const other = await ch.create(USER, { name: 'vizinho', title: 'Vizinho' })
+    assert.ok(other.ok)
+    assert.ok((await ch.join(USER, other.channel.id, a)).ok)
+    const there = await ch.say(a, other.channel.id, { body: 'Fala no canal vizinho.' })
+    assert.ok(there.ok)
 
     let page: Page
     ;({ app, page } = await launch(home, pipe))
@@ -233,6 +242,83 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
     const pillMenu = (await menu.locator('li').allTextContents()).map(t => t.trim())
     assert.ok(pillMenu.includes('Reagir com 👍 também') && pillMenu.includes('Quem reagiu') && pillMenu.includes(nameB), JSON.stringify(pillMenu))
     await page.keyboard.press('Escape')
+
+    // ---- 3b. the bar's "Copiar referência" and "Responder"; a speech's address in a text is a link to it ----
+    console.log('step 3b')
+    const savedClip = await app!.evaluate(({ clipboard }) => clipboard.readText())
+    try {
+      await msg(s2).hover()
+      const refBtn = msg(s2).locator('.ch-hb-ref')
+      await refBtn.waitFor({ state: 'visible' })
+      assert.deepEqual([await refBtn.getAttribute('aria-label'), await refBtn.getAttribute('title')], ['Copiar referência', 'Copiar referência'])
+      await refBtn.click()
+      await waitView('the copy notice', v => v.toast === `Referência copiada: obra#${s2}`)
+      assert.equal(await app!.evaluate(({ clipboard }) => clipboard.readText()), `obra#${s2}`, 'the address is on the clipboard')
+    } finally {
+      await app!.evaluate(({ clipboard }, t) => clipboard.writeText(t), savedClip)
+    }
+    const replyBar = pane.locator('.ch-say .ch-reply')
+    const startReply = async (seq: number): Promise<void> => {
+      await msg(seq).hover()
+      const b = msg(seq).locator('.ch-hb-reply')
+      await b.waitFor({ state: 'visible' })
+      assert.deepEqual([await b.getAttribute('aria-label'), await b.getAttribute('title')], ['Responder', 'Responder'])
+      await b.click()
+      await replyBar.waitFor({ state: 'visible' })
+    }
+    await startReply(s1)
+    assert.equal((await view())!.composer!.reply!.seq, s1)
+    const replyText = await replyBar.innerText()
+    assert.ok(replyText.includes(`respondendo a ${nameA}`) && replyText.includes('Terminei a revisão. Posso subir?'), replyText)
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('ch-field')), true, 'the focus goes to the box')
+    await page.keyboard.press('Escape')
+    await replyBar.waitFor({ state: 'hidden' })
+    assert.equal((await view())!.composer!.reply, null, 'Esc gives up')
+    await startReply(s1)
+    await replyBar.locator('.ch-reply-x').click()
+    await replyBar.waitFor({ state: 'hidden' })
+    assert.equal((await view())!.composer!.reply, null, 'the x gives up')
+    await startReply(s1)
+    await page.keyboard.type('Pode subir.')
+    await page.keyboard.press('Enter')
+    await replyBar.waitFor({ state: 'hidden' })
+    let answered = 0
+    for (const end = Date.now() + 15_000; answered === 0; await new Promise(r => setTimeout(r, 100))) {
+      const l = (await ch.store.since(id, 0, 1000)).find(x => x.kind === 'message' && x.body === 'Pode subir.')
+      if (l) { assert.equal(l.replyTo, s1, 'the reply went with reply_to'); answered = l.seq }
+      else assert.ok(Date.now() < end, 'timeout: the reply never reached the record')
+    }
+    const quote = msg(answered).locator('.ch-quote')
+    await quote.waitFor({ state: 'visible' })
+    const quoteText = await quote.innerText()
+    assert.ok(quoteText.includes(nameA) && quoteText.includes('Terminei a revisão'), quoteText)
+    await quote.click()
+    await page.waitForFunction(([i, s]) => document.activeElement === document.querySelector(`.ch-pane[data-channel="${i}"] .ch-msg[data-seq="${s}"]`), [id, s1] as const)
+    // An agent's reply is drawn the same way.
+    const agentReply = await ch.say(a, id, { body: 'Subindo.', replyTo: answered })
+    assert.ok(agentReply.ok)
+    await msg(agentReply.line.seq).locator('.ch-quote').waitFor({ state: 'visible' })
+    assert.ok((await msg(agentReply.line.seq).locator('.ch-quote').innerText()).includes('Pode subir.'))
+    // `obra#<seq>` in a text is a button to that speech; a number past the last line, a colour and a bare "#N" stay text.
+    const cited = await ch.say(b, id, { body: `Como em obra#${s2}; não obra#9999, nem a cor #123.` })
+    assert.ok(cited.ok)
+    const refs = msg(cited.line.seq).locator('.ch-speechref')
+    await refs.first().waitFor()
+    assert.equal(await refs.count(), 1)
+    assert.equal(await refs.first().innerText(), `obra#${s2}`)
+    await refs.first().click()
+    await page.waitForFunction(([i, s]) => document.activeElement === document.querySelector(`.ch-pane[data-channel="${i}"] .ch-msg[data-seq="${s}"]`), [id, s2] as const)
+    // Another channel's speech (the channel the app knew from the start): its pane comes forward on that speech.
+    const far = await ch.say(b, id, { body: `Lá em vizinho#${there.line.seq}.` })
+    assert.ok(far.ok)
+    const farRef = msg(far.line.seq).locator('.ch-speechref')
+    await farRef.waitFor()
+    await farRef.click()
+    const otherPane = page.locator(`.ch-pane[data-channel="${other.channel.id}"]`)
+    await otherPane.waitFor({ state: 'visible' })
+    await page.waitForFunction(([i, s]) => document.activeElement === document.querySelector(`.ch-pane[data-channel="${i}"] .ch-msg[data-seq="${s}"]`), [other.channel.id, there.line.seq] as const)
+    await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, 'obra'] as const)
+    await pane.waitFor({ state: 'visible' })
 
     // ---- 4. the person's reaction is what an agent reads ----
     console.log('step 4')

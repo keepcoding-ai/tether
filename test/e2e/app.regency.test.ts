@@ -583,6 +583,18 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     assert.deepEqual([...new Set(await page.locator('.rg-tree .rg-pane').evaluateAll(es => es.map(e => (e as unknown as { dataset: { state: string } }).dataset.state)))], ['wait'])
     assert.ok(!(await shown()).model.tree.some(d => d.panes.length === 0), 'desks with nobody waiting are gone')
     assert.equal(await page.locator('.rg-tree .rg-group[data-kind="drawer"]').count(), 0, 'the empty drawer is gone')
+    // A filter does not take the fold away: a desk folds and opens as under "Acordadas" (the fold is the person's choice).
+    const filteredDesk = page.locator('.rg-tree .rg-desk[aria-expanded="true"]').first()
+    const filteredTarget = (await filteredDesk.getAttribute('data-target')) ?? ''
+    const filteredId = filteredTarget.replace(/^desk:/, '')
+    assert.ok(filteredId !== '', 'a desk row is in the filtered tree')
+    await page.click(`.rg-desk[data-target="${filteredTarget}"]`)
+    await until('folded under the filter', async () => (await layout())?.collapsed.includes(filteredId) === true)
+    await until('the filtered desk hides its panes', async () => (await page.locator(`.rg-group[data-desk="${filteredId}"] .rg-pane`).count()) === 0)
+    assert.equal(await page.locator(`.rg-desk[data-target="${filteredTarget}"]`).getAttribute('aria-expanded'), 'false')
+    await page.click(`.rg-desk[data-target="${filteredTarget}"]`)
+    await until('unfolded under the filter', async () => (await page.locator(`.rg-group[data-desk="${filteredId}"] .rg-pane`).count()) > 0)
+    assert.equal((await layout())?.collapsed.includes(filteredId), false)
     // The search lives behind the heading's icon; Ctrl+F in the tree opens it with the keyboard.
     const field = page.locator('.rg-search-in')
     assert.equal(await page.locator('.rg-search').isVisible(), false, 'folded into its icon')
