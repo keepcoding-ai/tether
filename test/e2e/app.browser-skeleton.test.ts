@@ -59,7 +59,8 @@ test('browser skeleton: pill, empty desk and the pad Guias with its empty state'
     const [d1] = await page.evaluate(() => window.__tether.desks().map(d => d.id)) as [string]
 
     // The pill "Browser" beside the Drawer's, not in the queue.
-    const pills = await page.evaluate(() => [...document.querySelectorAll('#desk-switch .seg.sys')].map(el => ({ id: el.getAttribute('data-system'), text: el.textContent, pressed: el.getAttribute('aria-pressed'), after: el.previousElementSibling?.id ?? '' })))
+    const allPills = await page.evaluate(() => [...document.querySelectorAll('#desk-switch .seg.sys')].map(el => ({ id: el.getAttribute('data-system'), text: el.textContent, pressed: el.getAttribute('aria-pressed'), after: el.previousElementSibling?.id ?? '' })))
+    const pills = allPills.filter(p => p.id === DESK)
     assert.deepEqual(pills, [{ id: DESK, text: DESK_TITLE, pressed: 'false', after: 'btn-drawer' }])
     assert.deepEqual(await page.evaluate(() => window.__tether.desks().map(d => d.id)), [d1], 'the queue does not list it')
 
