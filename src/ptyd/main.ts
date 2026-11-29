@@ -3,6 +3,7 @@
 // the pipe is the lock. Writes <home>/tether-ptyd.pid, logs to <home>/tether-ptyd.log. Leaves when idle (no live
 // process for TETHER_PTYD_IDLE_MS) or on a `shutdown`; a signal kills the hosted trees first. An uncaught error is
 // logged and the host carries on. Async fs only: this file is a root of the sync-fs ratchet.
+import './preload.ts' // first: lean limits for node-pty's per-terminal conout Worker, before node-pty loads
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { tetherHome } from '../core/paths.ts'
