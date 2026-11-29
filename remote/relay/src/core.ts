@@ -390,18 +390,23 @@ export class RelayCore {
    */
   canAccept(ip: string, leg?: Leg): boolean {
     const l = this.limits
-    if (this.#stopped || this.#peers.size >= l.maxConns) return false
+    if (this.#stopped) return false
     const v4 = isV4Key(ip)
     if (!fitsCount(this.#conns.get(ip), leg, v4 ? l.connsPerIp4 : l.connsPerIp, l.pendingPerIp, v4 ? l.housesPerIp4 : l.housesPerIp)) return false
     const wide = wideKey(ip)
     if (wide !== undefined && !fitsCount(this.#wideConns.get(wide), leg, l.connsPer48, l.pendingPer48, l.housesPer48)) return false
-    // A full pending ceiling makes room, at the expense of whoever holds the most of it (T8R-1).
+    // A full process-wide ceiling makes room, at the expense of whoever holds the most of it (T8R-1, T8R-2).
+    if (this.#peers.size >= l.maxConns && this.#connVictim(ip) === undefined) return false
     return this.#pending < l.maxPending || this.#pendingVictim(ip) !== undefined
   }
 
   /** A WebSocket opened on `leg`. Returns undefined, with the socket already closed, when it does not fit. */
   attach(conn: Conn, leg: Leg, ip: string): Peer | undefined {
     if (!this.canAccept(ip, leg)) { conn.close(WS_CLOSE.policy); this.#log('limit.conns', { leg }); return undefined }
+    if (this.#peers.size >= this.limits.maxConns) {
+      const victim = this.#connVictim(ip)
+      if (victim) { this.#log('limit.conns-evict', { leg: victim.leg }); this.#drop(victim, WS_CLOSE.policy) }
+    }
     if (this.#pending >= this.limits.maxPending) {
       const victim = this.#pendingVictim(ip)
       if (victim) { this.#log('limit.pending-evict', { leg: victim.leg }); this.#drop(victim, WS_CLOSE.policy) }
@@ -1302,13 +1307,7 @@ export class RelayCore {
    * so a socket that sat silent is the stranger's. Undefined when nobody holds more than the asker: then it is refused.
    */
   #pendingVictim(ip: string): Peer | undefined {
-    const byPending = (c: ConnCount): number => c.pending
-    const wide = wideKey(ip)
-    const ownKey = this.#conns.get(ip)?.pending ?? 0
-    const ownWide = wide === undefined ? 0 : this.#wideConns.get(wide)?.pending ?? 0
-    const key = heaviest(this.#conns, byPending, ownKey)
-    const wideC = heaviest(this.#wideConns, byPending, ownWide)
-    const pick = key && wideC ? (key.pending - ownKey >= wideC.pending - ownWide ? key : wideC) : key ?? wideC
+    const pick = this.#heaviestOf(ip, c => c.pending)
     if (!pick) return undefined
     let first: Peer | undefined
     for (const p of pick.peers) {
@@ -1317,6 +1316,37 @@ export class RelayCore {
       first ??= p
     }
     return first
+  }
+
+  /**
+   * The socket that makes room under a full `maxConns` for one more from `ip` (T8R-2): one of the key, or of the /48,
+   * that holds the most sockets, by more than one over the asker's own. The oldest pending one first, then the oldest
+   * device, then the oldest house: a house costs its devices too. Undefined when nobody holds more than the asker.
+   */
+  #connVictim(ip: string): Peer | undefined {
+    const pick = this.#heaviestOf(ip, c => c.conns)
+    if (!pick) return undefined
+    let device: Peer | undefined
+    let any: Peer | undefined
+    for (const p of pick.peers) {
+      if (p.pending) return p
+      if (p.leg === 'device') device ??= p
+      any ??= p
+    }
+    return device ?? any
+  }
+
+  /** Of the keys and the /48s, the one that holds the most by `measure`, against the asker's own at the same level. */
+  #heaviestOf(ip: string, measure: (c: ConnCount) => number): ConnCount | undefined {
+    const wide = wideKey(ip)
+    const own = this.#conns.get(ip)
+    const ownKey = own ? measure(own) : 0
+    const ownWideC = wide === undefined ? undefined : this.#wideConns.get(wide)
+    const ownWide = ownWideC ? measure(ownWideC) : 0
+    const key = heaviest(this.#conns, measure, ownKey)
+    const wideC = heaviest(this.#wideConns, measure, ownWide)
+    if (key && wideC) return measure(key) - ownKey >= measure(wideC) - ownWide ? key : wideC
+    return key ?? wideC
   }
 
   // ---- Per-IP rate counters -------------------------------------------------------------------------------------

@@ -494,9 +494,14 @@ describe('relay core: ceilings, idleness and shutdown', () => {
     assert.equal(refused.closedWith, 1008)
     for (let i = 0; i < 25; i++) core.attach(new FakeConn(), 'device', nextIp())
     assert.equal(core.stats().peers, 30)
-    assert.equal(core.canAccept(nextIp()), false, 'maxConns')
+    assert.equal(core.canAccept(nextIp()), true, 'a full maxConns makes room at the expense of the key with five (T8R-2)')
     assert.deepEqual([RELAY_LIMITS.connsPerIp, RELAY_LIMITS.pendingPerIp], [20, 5])
     core.shutdown()
+    // Thirty keys with one each: nobody holds more than a newcomer, and maxConns refuses.
+    const even = relay({ maxConns: 30 })
+    for (let i = 0; i < 30; i++) even.core.attach(new FakeConn(), 'device', nextIp())
+    assert.equal(even.core.canAccept(nextIp()), false, 'maxConns')
+    even.core.shutdown()
   })
 
   test('a socket with no frame for the idle time closes', async () => {
@@ -1379,6 +1384,33 @@ describe('relay core: the process-wide ceilings are shared, not taken (T8R-1)', 
     assert.ok(silent[0]!.closedWith === 1008, 'the oldest of a key that held the most')
     assert.ok(logs.some(l => l.includes('"limit.pending-evict"')))
     assert.ok(core.stats().pending <= RELAY_LIMITS.maxPending)
+    core.shutdown()
+  })
+
+  test('T8R-2: maxConns full of fake houses and their devices from one key: a socket from another key takes the place of one of them', async () => {
+    const { core, logs } = relay({ maxConns: 12 })
+    const ipA = nextIp()
+    const fakes = await Promise.all(Array.from({ length: 6 }, () => makeHome()))
+    const fakeConns: FakeConn[] = []
+    for (const h of fakes) {
+      const conn = new FakeConn()
+      const peer = core.attach(conn, 'house', ipA)!
+      core.message(peer, await houseAuth(h, (conn.frames('house')[0] as Frame<'R_CHALLENGE'>).r, AUD), true)
+      await until(() => conn.sent.length >= 2, 3000, 'fake house verdict')
+      assert.equal(conn.last('house')?.type, 'R_AUTH_OK')
+      fakeConns.push(conn)
+    }
+    const devConns: FakeConn[] = []
+    for (const h of fakes) devConns.push((await device(core, await makeDevice(h, AUD), { ip: ipA })).conn)
+    assert.equal(core.stats().peers, 12)
+    assert.equal(core.stats().pending, 0, 'every socket of the attacker is admitted')
+    const honest = await makeHome()
+    const H = await house(core, honest)
+    assert.equal(H.conn.last('house')?.type, 'R_AUTH_OK', 'the honest house is in')
+    assert.equal(devConns[0]!.closedWith, 1008, 'the oldest device of the key that held the most made the room')
+    assert.ok(fakeConns.every(c => c.closedWith === undefined), 'a device goes before a house')
+    assert.ok(logs.some(l => l.includes('"limit.conns-evict"')))
+    assert.equal(core.stats().peers, 12)
     core.shutdown()
   })
 

@@ -170,7 +170,7 @@ Os limites ajustáveis:
 | `houseBufferedBytes` | 4 194 304 | Bytes em todas as filas de uma casa juntas (a conexão dela e as rotas dos aparelhos). Acima disso cai a maior fila daquela casa (o aparelho lento, não o rápido que recebe); se a maior é a da própria casa, cai a rota que escreve nela. Enquanto for menor que `houseQueueBytes`, é também o teto da fila da casa. | `RELAY_LIMIT_HOUSE_BUFFERED_BYTES` |
 | `listensPerHour` | 10 | Pareamentos abertos por casa por hora (um ativo por vez). | `RELAY_LIMIT_LISTENS_PER_HOUR` |
 | `houseDiscards` | 3 | Quadros de uma casa para rotas que nunca existiram antes de a conexão dela ser fechada. | `RELAY_LIMIT_HOUSE_DISCARDS` |
-| `maxConns` | 10 000 | Conexões no processo inteiro. | `RELAY_LIMIT_MAX_CONNS` |
+| `maxConns` | 10 000 | Conexões no processo inteiro. Cheio, ele não recusa a conexão nova de um IP com poucas: derruba uma do IP (ou `/48`) que tem mais, de preferência uma pendente, depois um aparelho, por último uma casa. Veja a capacidade sob ataque na seção 7. | `RELAY_LIMIT_MAX_CONNS` |
 | `maxPending` | 2 000 | Conexões ainda não autenticadas no processo inteiro (20 % de `maxConns`; se mudar `maxConns`, mude este na mesma proporção). Cheio, ele não recusa a conexão nova: derruba a pendente mais antiga do IP (ou `/48`) que tem mais pendentes, de preferência uma que ainda não mandou nada. | `RELAY_LIMIT_MAX_PENDING` |
 | `maxRateIps` | 20 000 | IPs (e blocos `/48`) com contadores de taxa guardados ao mesmo tempo. Cheia, a tabela esquece o mais antigo, de preferência um sem conexão aberta; ela nunca recusa um IP novo. | `RELAY_LIMIT_MAX_RATE_IPS` |
 | `maxAccounts` | 20 000 | Contas de casa (o que cada casa usou) guardadas ao mesmo tempo. | `RELAY_LIMIT_MAX_ACCOUNTS` |
@@ -317,6 +317,8 @@ Sinais úteis:
 **Retenção sugerida: 7 dias.** Mesmo sem IP no log, horários e volumes dizem algo sobre o uso. O relay não grava nada em disco; a retenção dos logs é sua.
 
 ## 7. Capacidade
+
+**Capacidade sob ataque.** Um atacante com muitas chaves (endereços IPv4, ou blocos `/48` IPv6) consegue ocupar conexões admitidas com casas falsas e aparelhos delas, sem violar nada. Com `maxConns` cheio, cada conexão nova toma o lugar de uma da chave que tem mais, então ninguém fica de fora enquanto o atacante tiver mais conexões por chave que os honestos. O que sobra para os honestos, no pior caso, é `maxConns` dividido pelo número de chaves do atacante, por chave: com 10 000 e um atacante de 500 chaves, cada chave fica com cerca de 20 conexões, e uma casa honesta com os seus aparelhos ainda cabe na dela. Contra um atacante com milhares de chaves, a saída é mais processos (ou `maxConns` maior, com memória para isso) e a lista de prefixos recusados (seção 5).
 
 A bancada de carga roda o relay em um processo filho e simula casas e aparelhos reais (admissão com bilhete, quadros nos dois sentidos, entra e sai contínuo).
 
