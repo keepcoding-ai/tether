@@ -31,8 +31,8 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
   const owner = el('select', 'ef-sel')
   owner.setAttribute('aria-label', 'Dono')
   const status = el('select', 'ef-sel')
-  status.setAttribute('aria-label', 'Status')
-  status.append(new Option('Status: todos', ''), ...STATUSES.map(s => new Option(STATUS_LABEL[s], s)))
+  status.setAttribute('aria-label', 'Estado')
+  status.append(new Option('Estado: todos', ''), ...STATUSES.map(s => new Option(STATUS_LABEL[s], s)))
   owner.addEventListener('change', () => { change({ ...filter, owner: owner.value }) })
   status.addEventListener('change', () => { change({ ...filter, status: status.value as Filter['status'] }) })
 
@@ -41,18 +41,18 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
   lbBtn.type = 'button'
   lbBtn.setAttribute('aria-haspopup', 'dialog')
   lbBtn.setAttribute('aria-expanded', 'false')
-  const lbText = el('span', '', 'Label')
+  const lbText = el('span', '', 'Etiqueta')
   const lbCount = el('span', 'ef-fbtn-k')
   lbCount.hidden = true
   lbBtn.append(lbText, lbCount, glyph('caret-down'))
   const pop = el('div', 'ef-pop')
   pop.setAttribute('role', 'dialog')
-  pop.setAttribute('aria-label', 'Filtrar por label')
+  pop.setAttribute('aria-label', 'Filtrar por etiqueta')
   pop.hidden = true
   wrap.append(lbBtn, pop)
 
   const pins = el('div', 'ef-fpins')
-  pins.setAttribute('aria-label', 'Labels fixadas')
+  pins.setAttribute('aria-label', 'Etiquetas fixadas')
   const clear = el('button', 'ef-clear', 'Limpar')
   clear.type = 'button'
   const count = el('span', 'ef-fcount')
@@ -67,14 +67,14 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
   // The popover keeps its search box and its list as two parts, so typing redraws the list only (the box keeps the focus).
   const search = el('input', 'ef-input ef-pop-q')
   search.type = 'search'
-  search.placeholder = 'Buscar label'
-  search.setAttribute('aria-label', 'Buscar label')
+  search.placeholder = 'Buscar etiqueta'
+  search.setAttribute('aria-label', 'Buscar etiqueta')
   const list = el('div', 'ef-pop-list')
   list.setAttribute('role', 'group')
-  list.setAttribute('aria-label', 'Labels')
+  list.setAttribute('aria-label', 'Etiquetas')
   const newBtn = el('button', 'ef-pop-new')
   newBtn.type = 'button'
-  newBtn.append(glyph('plus'), document.createTextNode('Nova label'))
+  newBtn.append(glyph('plus'), document.createTextNode('Nova etiqueta'))
   pop.append(search, list, newBtn)
   const iconBtn = (cls: string, icon: 'push-pin' | 'push-pin-fill' | 'pencil-simple', title: string): HTMLButtonElement => {
     const b = el('button', `ef-pop-ib ${cls}`)
@@ -87,9 +87,9 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
   const drawList = (): void => {
     list.replaceChildren()
     search.hidden = labelList.length <= SEARCH_FROM
-    if (labelList.length === 0) { list.append(el('p', 'ef-pop-none', 'Ainda não há labels.')); return }
+    if (labelList.length === 0) { list.append(el('p', 'ef-pop-none', 'Ainda não há etiquetas.')); return }
     const shown = matchLabels(labelList, query)
-    if (shown.length === 0) { list.append(el('p', 'ef-pop-none', `Nenhuma label com “${query}”.`)); return }
+    if (shown.length === 0) { list.append(el('p', 'ef-pop-none', `Nenhuma etiqueta com “${query}”.`)); return }
     for (const l of shown) {
       const row = el('div', 'ef-pop-row')
       row.dataset.label = l.id
@@ -102,7 +102,7 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
       pick.append(box, labelChip(l))
       const n = usesMap.get(l.id) ?? 0
       const k = el('span', 'ef-pop-n', String(n))
-      k.title = `${effortsCount(n)} com esta label`
+      k.title = `${effortsCount(n)} com esta etiqueta`
       row.append(pick, k)
       if (actions) {
         const pinned = l.pinned === true
@@ -167,7 +167,7 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
       lbBtn.classList.toggle('on', k > 0)
       lbCount.hidden = k === 0
       lbCount.textContent = String(k)
-      lbBtn.title = k > 0 ? next.labels.map(id => labels.find(l => l.id === id)?.text ?? id).join(', ') : 'Filtrar por label'
+      lbBtn.title = k > 0 ? next.labels.map(id => labels.find(l => l.id === id)?.text ?? id).join(', ') : 'Filtrar por etiqueta'
       const lsig = labels.map(l => `${l.id}|${l.text}|${l.icon ?? ''}|${l.fg}|${l.bg}|${l.pinned ? 1 : 0}|${uses.get(l.id) ?? 0}`).join(',')
       if (lsig !== labelsSig) {
         labelsSig = lsig

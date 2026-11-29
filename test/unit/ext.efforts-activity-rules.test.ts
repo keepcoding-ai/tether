@@ -15,8 +15,8 @@ describe('activity rules', () => {
   test('the words of each change', () => {
     assert.equal(words({ field: 'status', from: 'queued', to: 'doing' }), 'moveu para Andando')
     assert.equal(words({ field: 'status', to: 'review' }), 'moveu para Para conferir')
-    assert.equal(words({ field: 'created', to: 'Reforma' }), 'criou o effort “Reforma”')
-    assert.equal(words({ field: 'title', from: 'A', to: 'B' }), 'renomeou o effort: A → B')
+    assert.equal(words({ field: 'created', to: 'Reforma' }), 'criou a frente “Reforma”')
+    assert.equal(words({ field: 'title', from: 'A', to: 'B' }), 'renomeou a frente: A → B')
     assert.equal(words({ field: 'now', to: 'lendo' }), 'escreveu o Agora: lendo')
     assert.equal(words({ field: 'next', from: 'x', to: 'y' }), 'mudou o Próximo: x → y')
     assert.equal(words({ field: 'link', from: 'x' }), 'limpou a Issue')
@@ -28,7 +28,7 @@ describe('activity rules', () => {
     assert.equal(words({ field: 'decision', from: 'd1: Qual cor?', to: 'd1: azul' }), 'respondeu a decisão d1: azul')
     assert.equal(words({ field: 'channel', to: 'c_1' }), 'ligou o canal')
     assert.equal(words({ field: 'desk', to: 'd2' }), 'trocou a mesa')
-    assert.equal(words({ field: 'desk', from: 'd2' }), 'tirou o effort da mesa')
+    assert.equal(words({ field: 'desk', from: 'd2' }), 'tirou a frente da mesa')
   })
 
   test('the code: the repository came, went or was swapped, in Portuguese', () => {
@@ -46,10 +46,10 @@ describe('activity rules', () => {
 
   test('labels say which came and which went, by name', () => {
     const names = { l1: 'urgente', l2: 'casa', l3: 'obra' }
-    assert.equal(words({ field: 'labels', to: 'l1' }, names), 'pôs a label urgente')
-    assert.equal(words({ field: 'labels', from: 'l1,l2', to: 'l2' }, names), 'tirou a label urgente')
-    assert.equal(words({ field: 'labels', from: 'l1', to: 'l2,l3' }, names), 'pôs as labels casa, obra e tirou a label urgente')
-    assert.equal(words({ field: 'labels', from: 'l9', to: 'l9' }, names), 'mexeu nas labels')
+    assert.equal(words({ field: 'labels', to: 'l1' }, names), 'pôs a etiqueta urgente')
+    assert.equal(words({ field: 'labels', from: 'l1,l2', to: 'l2' }, names), 'tirou a etiqueta urgente')
+    assert.equal(words({ field: 'labels', from: 'l1', to: 'l2,l3' }, names), 'pôs as etiquetas casa, obra e tirou a etiqueta urgente')
+    assert.equal(words({ field: 'labels', from: 'l9', to: 'l9' }, names), 'mexeu nas etiquetas')
   })
 
   test('long texts are cut, a note keeps its words', () => {

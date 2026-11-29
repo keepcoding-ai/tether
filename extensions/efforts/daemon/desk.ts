@@ -93,9 +93,9 @@ export async function giveDeskToOwner(ctx: EffortsCtx, effort: Pick<Effort, 'id'
   }
   if (!previous || (previous.owner === effort.owner && !previous.ended)) return
   const to = effort.ownerName || effort.owner
-  await say(ctx, effort.id, `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to} (pelo effort)`, { from: nameOfOwner(ctx, previous), to })
+  await say(ctx, effort.id, `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to} (pela frente)`, { from: nameOfOwner(ctx, previous), to })
   if (previous.givenBy.startsWith(KEEPER_PREFIX) && previous.givenBy !== keeper) {
-    await say(ctx, previous.givenBy.slice(KEEPER_PREFIX.length), `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to}, tomada por outro effort (${effort.id}); este mantém o vínculo`, { from: nameOfOwner(ctx, previous), to })
+    await say(ctx, previous.givenBy.slice(KEEPER_PREFIX.length), `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to}, tomada por outra frente (${effort.id}); este mantém o vínculo`, { from: nameOfOwner(ctx, previous), to })
   }
 }
 
@@ -144,8 +144,8 @@ async function changedFromOutside(ctx: EffortsCtx, deskId: string, ownerNow: str
   for (const s of await openWithDesk(ctx, deskId)) {
     if (ownerNow === s.owner) continue
     const text = ownerNow === undefined
-      ? `a mesa ${desk} ficou sem dono, por fora do effort; ele mantém o vínculo`
-      : `o dono da mesa ${desk} mudou por fora do effort (de ${s.ownerName || s.owner} para ${name ?? ownerNow}); ele mantém o vínculo e a posse volta a seguir o dono do effort na próxima troca`
+      ? `a mesa ${desk} ficou sem dono, por fora da frente; ele mantém o vínculo`
+      : `o dono da mesa ${desk} mudou por fora da frente (de ${s.ownerName || s.owner} para ${name ?? ownerNow}); ele mantém o vínculo e a posse volta a seguir o dono da frente na próxima troca`
     await say(ctx, s.id, text, { from: s.ownerName || s.owner, ...(ownerNow !== undefined ? { to: name ?? ownerNow } : {}) })
   }
 }

@@ -4,7 +4,7 @@
 //   1. a desk made in the app and an effort put on it by name: the card and the Mesa property say its name, with the line "o dono
 //      do effort manda nesta mesa"; Activity shows the daemon's word on the desk with the desk's icon, kept by "Mudanças";
 //   2. the Regency's tree of desks wears the effort's seal (its status); a click opens the effort's tab;
-//   4. (after 3, the effort pane is one) "Nova mesa para este effort" makes a desk named by the title, at the end, out of sight, and gives it to the effort;
+//   4. (after 3, the effort pane is one) "Nova mesa para esta frente" makes a desk named by the title, at the end, out of sight, and gives it to the effort;
 //   3. the desk closed: "mesa apagada" on the card and the property, with the id in the tooltip.
 // Run alone: node --test test/e2e/app.efforts-desk.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
@@ -149,7 +149,7 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     await sel.waitFor()
     await until('the property says Obra', async () => (await sel.locator('option:checked').innerText()) === 'Obra')
     assert.equal(await page.locator('.ef-pr-deskrule').isVisible(), true)
-    assert.equal(await page.locator('.ef-pr-deskrule').innerText(), 'o dono do effort manda nesta mesa')
+    assert.equal(await page.locator('.ef-pr-deskrule').innerText(), 'o dono da frente manda nesta mesa')
     assert.equal((await sel.locator('option').allInnerTexts()).filter(x => x === 'Sem mesa').length, 1, 'the option "Sem mesa" is offered')
     await page.screenshot({ path: join(SHOTS, 'propriedade-mesa.png') })
 
@@ -197,7 +197,7 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     assert.equal(await card.locator('.ef-desk.gone').count(), 1)
     await page.screenshot({ path: join(SHOTS, 'mesa-apagada.png') })
 
-    // ---- 4. "Nova mesa para este effort": the desk is born with the title, at the end, out of sight, and given to the effort ----
+    // ---- 4. "Nova mesa para esta frente": the desk is born with the title, at the end, out of sight, and given to the effort ----
     console.log('step 4')
     const eid2 = (await request('create', { title: 'Mapa do terreno', owner: ana })).id as string
     await page.evaluate(() => window.__tether.ext.efforts.open())
@@ -206,10 +206,10 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     await card2.click()
     const sel2 = page.locator('.ef-pr-v select[aria-label="Mesa"]')
     await sel2.waitFor()
-    assert.equal((await sel2.locator('option').allInnerTexts()).at(-1), 'Nova mesa para este effort', 'the option is the last one')
+    assert.equal((await sel2.locator('option').allInnerTexts()).at(-1), 'Nova mesa para esta frente', 'the option is the last one')
     const before = await page.evaluate(() => window.__tether.desks().map(d => d.id))
     const front = await page.evaluate(() => window.__tether.activeDesk())
-    await sel2.selectOption({ label: 'Nova mesa para este effort' })
+    await sel2.selectOption({ label: 'Nova mesa para esta frente' })
     await until('a desk named by the title is at the end of the row', async () => {
       const ds = await page.evaluate(() => window.__tether.desks().map(d => ({ id: d.id, name: d.name })))
       return ds.length === before.length + 1 && ds.at(-1)?.name === 'Mapa do terreno'

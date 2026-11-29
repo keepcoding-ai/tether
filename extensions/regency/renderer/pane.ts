@@ -30,7 +30,7 @@ import { SystemView, type SystemViewHost } from './system-view.ts'
 import type { SystemSection } from '../system-rules.ts'
 
 /** What the tree is narrowed by: the folds, the state filter and the search. */
-export interface TreeQuery { collapsed: readonly string[]; filter: TreeFilter; query: string; /** The "Efforts" section's folds. */ effortFolds?: readonly string[] }
+export interface TreeQuery { collapsed: readonly string[]; filter: TreeFilter; query: string; /** The "Frentes" section's folds. */ effortFolds?: readonly string[] }
 
 /** The efforts' acts the pane asks (absent: the host has no efforts, as the remote's). */
 export interface RegencyEffortActs {

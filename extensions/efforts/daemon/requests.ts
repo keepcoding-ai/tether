@@ -72,7 +72,7 @@ const asRecord = (args: unknown): Record<string, unknown> => {
 /** Registers the requests; each waits for `ready` (the record opens once tetherd owns its pipe). */
 export function registerEffortRequests(api: Pick<TetherDaemon, 'requests'>, ready: Promise<EffortsCtx>): IDisposable[] {
   const person = (ctx: ExtRequestContext): void => {
-    if (ctx.client !== 'app' && ctx.client !== 'remote') throw new DoorError('not-moderator' as ErrorCode, 'só a pessoa (no app ou de longe) faz pedidos de efforts')
+    if (ctx.client !== 'app' && ctx.client !== 'remote') throw new DoorError('not-moderator' as ErrorCode, 'só a pessoa (no app ou de longe) faz pedidos de frentes')
   }
   return EFFORT_REQUESTS.map(([name, fn]) => api.requests.handle<unknown>(name, async (args, rctx) => {
     person(rctx)

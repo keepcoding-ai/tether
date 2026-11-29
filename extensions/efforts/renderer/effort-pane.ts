@@ -217,7 +217,7 @@ export class EffortPane implements IContentRenderer {
       this.error = undefined
     } catch (e) {
       const code = (e as { code?: string }).code
-      this.error = code === 'no-effort' ? 'Este effort não existe mais.' : ((e as Error).message || 'Não foi possível ler o effort.')
+      this.error = code === 'no-effort' ? 'Esta frente não existe mais.' : ((e as Error).message || 'Não foi possível ler a frente.')
       if (code === 'no-effort') this.read = undefined
     } finally {
       this.loading = false
@@ -260,7 +260,7 @@ export class EffortPane implements IContentRenderer {
     if (this.mounted && this.mounted.channelId !== channelId) this.unmount()
     if (this.mounted) return
     this.sideBody.replaceChildren()
-    const none = (): void => { this.sideBody.replaceChildren(el('p', 'ef-ep-nochan', 'Este effort não tem canal')); this.props.setParticipants([]) }
+    const none = (): void => { this.sideBody.replaceChildren(el('p', 'ef-ep-nochan', 'Esta frente não tem canal')); this.props.setParticipants([]) }
     if (!channelId) { none(); return }
     const host = el('div', 'ef-ep-chan')
     this.sideBody.append(host)

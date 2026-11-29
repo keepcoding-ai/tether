@@ -69,7 +69,7 @@ class EffortTab implements ITabRenderer {
     this.close.append(glyph('x'))
     this.close.addEventListener('pointerdown', ev => { ev.stopPropagation() })
     this.close.addEventListener('click', ev => { ev.stopPropagation(); this.onClose(paneId) })
-    this.title.textContent = p.api.title ?? p.title ?? 'Effort'
+    this.title.textContent = p.api.title ?? p.title ?? 'Frente'
     p.api.onDidTitleChange(() => { this.title.textContent = p.api.title ?? '' })
     this.element.append(glyph('flag'), this.title, this.close)
   }
@@ -214,7 +214,7 @@ export function activate(ui: TetherUi): Disposable[] {
           try {
             await client.request('create', { title: v.title, owner: v.owner, ...(v.desk ? { desk: v.desk } : {}), ...(v.labels.length > 0 ? { labels: v.labels } : {}) })
             return undefined
-          } catch (e) { return (e as Error).message || 'Não foi possível criar o effort.' }
+          } catch (e) { return (e as Error).message || 'Não foi possível criar a frente.' }
         },
       }, opener)
     } finally { layer.remove() }
@@ -261,7 +261,7 @@ export function activate(ui: TetherUi): Disposable[] {
       createTab: () => new WorkbenchTab(id => { ui.panes.close(id) }) as unknown as ITabRenderer,
       has: id => id === WORKBENCH_PANE_ID && live !== undefined,
       tabMenu: (_id, x, y) => {
-        if (effortEmbeds.docked()) ui.menus.context(x, y, [{ icon: 'push-pin', label: 'A Workbench é uma guia fixa da Regência', disabled: true, run: () => {} }])
+        if (effortEmbeds.docked()) ui.menus.context(x, y, [{ icon: 'push-pin', label: 'A Bancada é uma guia fixa da Regência', disabled: true, run: () => {} }])
       },
     }),
     ui.panes.register({
