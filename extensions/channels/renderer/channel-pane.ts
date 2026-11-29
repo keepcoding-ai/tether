@@ -1660,7 +1660,7 @@ export function createChannelViews(host: ChannelHost) {
       return entries.flatMap((e): ContextMenuRow[] => {
         if (e === 'sep' || 'heading' in e) return [rowOf(e)]
         if (omit(e.id)) return []
-        return e.id === 'channelLink' ? [{ icon: 'arrow-square-out', label: OPEN_AS_TAB, run: () => open(channel, answer.channel.name) }, rowOf(e)] : [rowOf(e)]
+        return e.id === 'channelLink' ? [{ icon: 'arrow-square-out', label: OPEN_AS_TAB, run: () => host.follow({ kind: 'channel', id: channel }) }, rowOf(e)] : [rowOf(e)]
       })
     }
 
@@ -2492,7 +2492,7 @@ export function createChannelViews(host: ChannelHost) {
           b.type = 'button'
           b.title = HASH_TEXT.open(ch.name)
           b.dataset.channelRef = ch.id
-          b.addEventListener('click', () => open(ch.id, ch.name))
+          b.addEventListener('click', () => host.follow({ kind: 'channel', id: ch.id }))
           p.append(b)
           at = s.end
           continue
