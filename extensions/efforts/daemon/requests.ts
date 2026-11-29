@@ -31,6 +31,8 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['set', (c, by, a) => setEffort(c, by, wantString(a, 'effort'), defined({
     title: clearable(a, 'title'), status: clearable(a, 'status'), now: clearable(a, 'now'), next: clearable(a, 'next'), link: clearable(a, 'link'),
     desk: clearable(a, 'desk'), labels: clearableList(a, 'labels'), request: clearable(a, 'request'), requestFrom: clearable(a, 'request_from'),
+    // Only the screen's request carries this (the verbs of the agents do not read it).
+    deskCreated: a.deskCreated === true ? true : undefined,
   }))],
   ['write', (c, by, a) => {
     if (typeof a.body !== 'string') refuse('bad-request', 'body: texto obrigatório (pode ser vazio)')
