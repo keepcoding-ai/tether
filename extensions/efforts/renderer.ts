@@ -213,7 +213,7 @@ export function activate(ui: TetherUi): Disposable[] {
   const effortHost: EffortHost = {
     client: host.client, agents: host.agents, agentState: host.agentState, desks: host.desks, onDidChangeWorld: host.onDidChangeWorld,
     mountChannel: (div, channelId, opts) => channelEmbeds.mount(div, channelId, opts),
-    openFile: p => ui.openers.open(p, {}),
+    openFile: p => ui.openers.open(p, { side: false, root: p.replace(/[\\/][^\\/]*$/, '') }),
   }
 
   return [
