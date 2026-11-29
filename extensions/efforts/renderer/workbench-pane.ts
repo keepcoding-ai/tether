@@ -8,6 +8,7 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DrawCtx } from './card.ts'
 import { openCreateDialog } from './create-dialog.ts'
 import { el } from './dom.ts'
+import { WORKBENCH_HINTS } from './effort-rules.ts'
 import { createFilterBar } from './filter-bar.ts'
 import { glyph } from './glyphs.ts'
 import type { WorkbenchHost } from './host.ts'
@@ -15,10 +16,14 @@ import { openLabelEditor } from './label-editor.ts'
 import { usesByLabel } from './label-rules.ts'
 import { createKanban } from './kanban.ts'
 import { createList } from './list-view.ts'
+import { createMural } from './mural.ts'
+import { muralOrder, panelData } from './mural-rules.ts'
+import { createPanel } from './panel-view.ts'
 import {
-  anyFilter, barOn, boardColumns, decisionCount, decisionsLabel, deskChoices, effortsLabel, nextSort, NO_DESK, ownerOptions, ownerState, readState, sortList,
-  stateParams, visible, type Filter, type Sort, type SortKey, type ViewKey, type WbState,
+  anyFilter, barOn, boardColumns, decisionCount, decisionsLabel, deskChoices, effortsLabel, emptyFilter, nextSort, NO_DESK, ownerOptions, ownerState, readState,
+  sortList, stateParams, visible, type Filter, type Sort, type SortKey, type ViewKey, type WbState,
 } from './workbench-rules.ts'
+import type { Status } from '../rules.ts'
 
 /** What the test reads of a pane (the E2E's hook): the text of the screen and the order of its nodes. */
 export interface WorkbenchSnapshot {
@@ -31,6 +36,10 @@ export interface WorkbenchSnapshot {
   count: string
   columns: { status: string; count: string; ids: string[]; narrow: boolean }[]
   rows: string[]
+  /** The Mural's cards in the order drawn. */
+  mural: string[]
+  /** The Panel's numbers and lists (the ids of each list), as drawn. */
+  panel: { counts: Record<string, string>; withYou: string[]; stalled: string[]; recent: string[]; owners: string[]; barHidden: boolean }
   loaded: boolean
 }
 
@@ -55,6 +64,11 @@ export class WorkbenchPane implements IContentRenderer {
   private readonly notice = el('div', 'ef-notice')
   private readonly kanban = createKanban((id, how) => { this.host.openEffort(id, how) }, () => { this.set({ allDone: !this.state.allDone }) })
   private readonly list = createList((id, how) => { this.host.openEffort(id, how) }, key => { this.sortBy(key) })
+  private readonly mural = createMural({
+    open: (id, how) => { this.host.openEffort(id, how) },
+    setStatus: (id, status) => { void this.host.client.request('set', { effort: id, status }).catch(() => { /* the event of the next change shows the truth */ }) },
+  })
+  private readonly panel = createPanel((id, how) => { this.host.openEffort(id, how) }, status => { this.set({ view: 'kanban', filter: { ...emptyFilter(), status } }) })
   private readonly bar = createFilterBar(filter => { this.set({ filter }) }, {
     create: opener => { void this.openLabelEditor(undefined, opener) },
     edit: (id, opener) => { void this.openLabelEditor(id, opener) },
@@ -70,16 +84,20 @@ export class WorkbenchPane implements IContentRenderer {
     this.api = p.api
     this.state = readState(p.params)
     this.buildHeader()
-    this.element.append(this.bar.element, this.main)
-    this.main.append(this.notice, this.kanban.element, this.list.element)
+    this.element.append(this.bar.element, this.main, this.hints())
+    this.main.append(this.notice, this.kanban.element, this.list.element, this.mural.element, this.panel.element)
     this.subs.push(
       this.host.client.onDidChange(() => { this.schedule() }),
       this.host.onDidChangeWorld(() => { this.schedule() }),
     )
-    this.resize = new ResizeObserver(() => { if (this.element.clientWidth > 0) { this.kanban.refit(); this.list.refit() } })
+    this.resize = new ResizeObserver(() => { if (this.element.clientWidth > 0) { this.kanban.refit(); this.list.refit(); this.mural.refit() } })
     this.resize.observe(this.main)
     this.clock = setInterval(() => {
-      if (this.state.view === 'list' && this.element.offsetParent !== null && !document.hidden) this.list.tick(new Date())
+      if (this.element.offsetParent === null || document.hidden) return
+      const now = new Date()
+      if (this.state.view === 'list') this.list.tick(now)
+      else if (this.state.view === 'mural') this.mural.tick(now)
+      else if (this.state.view === 'panel') this.panel.tick(now)
     }, CLOCK_MS)
     this.render()
   }
@@ -96,7 +114,8 @@ export class WorkbenchPane implements IContentRenderer {
   /** Reads the screen for the tests. */
   snapshot(): WorkbenchSnapshot {
     this.render()
-    const cols = Array.from(this.kanban.element.querySelectorAll<HTMLElement>('.ef-col')).map(c => ({
+    const ids = (box: string): string[] => Array.from(this.panel.element.querySelectorAll<HTMLElement>(`${box} .ef-prow`)).map(x => x.dataset.effort ?? '')
+    const cols =Array.from(this.kanban.element.querySelectorAll<HTMLElement>('.ef-col')).map(c => ({
       status: c.dataset.status ?? '',
       count: c.querySelector('.ef-col-n')?.textContent ?? '',
       ids: Array.from(c.querySelectorAll<HTMLElement>('.ef-card')).map(x => x.dataset.effort ?? ''),
@@ -106,6 +125,13 @@ export class WorkbenchPane implements IContentRenderer {
       view: this.state.view, desk: this.state.desk, title: this.element.querySelector('.ef-wb-title')?.textContent ?? '', filter: this.state.filter, sort: this.state.sort,
       pill: this.pill.hidden ? undefined : this.pill.textContent ?? '', count: this.element.querySelector('.ef-fcount')?.textContent ?? '',
       columns: cols, rows: Array.from(this.list.element.querySelectorAll<HTMLElement>('tr.ef-row')).map(x => x.dataset.effort ?? ''), loaded: this.host.client.loaded,
+      mural: Array.from(this.mural.element.querySelectorAll<HTMLElement>('.ef-mc')).map(x => x.dataset.effort ?? ''),
+      panel: {
+        counts: Object.fromEntries(Array.from(this.panel.element.querySelectorAll<HTMLElement>('.ef-stat')).map(x => [x.dataset.status ?? '', x.querySelector('b')?.textContent ?? ''])),
+        withYou: ids('.ef-p-you'), stalled: ids('.ef-p-stalled'), recent: ids('.ef-p-recent'),
+        owners: Array.from(this.panel.element.querySelectorAll<HTMLElement>('.ef-pown')).map(x => `${x.querySelector('.ef-who-nm')?.textContent ?? ''}: ${x.querySelector('.ef-pown-cs')?.textContent ?? ''}`),
+        barHidden: this.bar.element.hidden,
+      },
     }
   }
 
@@ -169,6 +195,21 @@ export class WorkbenchPane implements IContentRenderer {
     this.frame = requestAnimationFrame(() => { this.frame = 0; this.render() })
   }
 
+  /** The footer's strip of gestures (what a click, Alt, Ctrl, Space and Esc do on a card). */
+  private hints(): HTMLElement {
+    const foot = el('div', 'ef-hints')
+    for (const h of WORKBENCH_HINTS) {
+      const item = el('span', 'ef-hint')
+      h.keys.forEach((k, i) => {
+        if (i > 0) item.append(document.createTextNode(' + '))
+        item.append(el('kbd', 'ef-kbd', k))
+      })
+      item.append(document.createTextNode(` ${h.text}`))
+      foot.append(item)
+    }
+    return foot
+  }
+
   // ---- header ------------------------------------------------------------------------------------
 
   private buildHeader(): void {
@@ -181,23 +222,17 @@ export class WorkbenchPane implements IContentRenderer {
     const seg = el('div', 'ef-seg')
     seg.setAttribute('role', 'group')
     seg.setAttribute('aria-label', 'Vista')
-    const views: { key: ViewKey | undefined; text: string; icon: 'kanban' | 'rows' | 'wall' | 'squares-four' }[] = [
+    const views: { key: ViewKey; text: string; icon: 'kanban' | 'rows' | 'wall' | 'squares-four' }[] = [
       { key: 'kanban', text: 'Kanban', icon: 'kanban' }, { key: 'list', text: 'Lista', icon: 'rows' },
-      { key: undefined, text: 'Mural', icon: 'wall' }, { key: undefined, text: 'Painel', icon: 'squares-four' },
+      { key: 'mural', text: 'Mural', icon: 'wall' }, { key: 'panel', text: 'Painel', icon: 'squares-four' },
     ]
     for (const v of views) {
       const b = el('button')
       b.type = 'button'
       b.append(glyph(v.icon), document.createTextNode(v.text))
-      if (v.key) {
-        b.dataset.view = v.key
-        b.addEventListener('click', () => { this.set({ view: v.key! }) })
-        this.viewBtns.set(v.key, b)
-      } else {
-        b.disabled = true
-        b.title = `${v.text}: em breve`
-        b.append(el('span', 'ef-soon', 'em breve'))
-      }
+      b.dataset.view = v.key
+      b.addEventListener('click', () => { this.set({ view: v.key }) })
+      this.viewBtns.set(v.key, b)
       seg.append(b)
     }
     this.pill.type = 'button'
@@ -262,9 +297,14 @@ export class WorkbenchPane implements IContentRenderer {
     this.pill.replaceChildren(el('span', 'ef-pill-n', String(n)), document.createTextNode(decisionsLabel(n)))
 
     for (const [key, b] of this.viewBtns) b.setAttribute('aria-pressed', String(this.state.view === key))
-    const kanban = this.state.view === 'kanban'
+    const view = this.state.view
+    const kanban = view === 'kanban'
     this.kanban.element.hidden = !kanban
-    this.list.element.hidden = kanban
+    this.list.element.hidden = view !== 'list'
+    this.mural.element.hidden = view !== 'mural'
+    this.panel.element.hidden = view !== 'panel'
+    // The Panel is the summary of the desk: the bar and its filter do not apply to it.
+    this.bar.element.hidden = view === 'panel'
 
     // The notice stands in for the board while nothing was read, or when reading failed.
     const waiting = !c.loaded
@@ -272,8 +312,12 @@ export class WorkbenchPane implements IContentRenderer {
     if (waiting) this.drawNotice(c.error)
     if (kanban) {
       this.kanban.update(boardColumns(all, this.state, now), anyFilter(this.state.filter), on && !barOn(this.state.filter), ctx, this.state.allDone)
+    } else if (view === 'mural') {
+      this.mural.update(muralOrder(shown), ctx, all.length === 0 ? 'Nenhum effort ainda.' : 'Nenhum effort com esse filtro', now)
+    } else if (view === 'panel') {
+      this.panel.update(panelData(base), ctx, now)
     } else {
-      const names = { desk: (id: string | undefined) => (id ? ctx.deskName(id) : ''), label: (id: string) => c.label(id)?.text ?? '' }
+      const names ={ desk: (id: string | undefined) => (id ? ctx.deskName(id) : ''), label: (id: string) => c.label(id)?.text ?? '' }
       const rows = sortList(shown, this.state.sort, names)
       this.list.update(rows, this.state.sort, ctx, all.length === 0 ? 'Nenhum effort ainda.' : 'Nenhum effort com esse filtro', now)
     }
