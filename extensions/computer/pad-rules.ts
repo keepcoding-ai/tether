@@ -11,7 +11,7 @@ export const PAD_PAGE = 20
 export const PAD_PAUSE = 'Pausar'
 export const PAD_RESUME = 'Retomar'
 export const PAD_MORE = 'Mostrar mais antigas'
-export const PAD_EMPTY = 'Nenhum agente usou o computador ainda. Quando um agente com a opção "Computer use" agir, as ações dele aparecem aqui.'
+export const PAD_EMPTY = 'Nenhum agente usou o computador ainda. Quando um agente com a opção "Uso do computador" agir, as ações dele aparecem aqui.'
 export const PAD_LOADING = 'Carregando…'
 export const PAD_EXPORT = 'Exportar sessão'
 export const PAD_EXPORTING = 'Exportando…'
@@ -137,5 +137,5 @@ export const countText = (total: number): string => (total === 1 ? '1 ação' : 
 
 /** The pad icon's badge: attention while paused (the agents wait for the person). */
 export function padBadge(status: PadStatus): { attention: true; tooltip: string } | undefined {
-  return status.mode === 'paused' ? { attention: true, tooltip: 'Computer use pausado' } : undefined
+  return status.mode === 'paused' ? { attention: true, tooltip: 'Uso do computador pausado' } : undefined
 }

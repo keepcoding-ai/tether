@@ -36,7 +36,7 @@ describe('padStatus', () => {
   })
 
   test('the badge flags only the pause', () => {
-    assert.deepEqual(padBadge(padStatus(state({ control: 'paused', pausedAt: 1 }), 1_000, 1_000)), { attention: true, tooltip: 'Computer use pausado' })
+    assert.deepEqual(padBadge(padStatus(state({ control: 'paused', pausedAt: 1 }), 1_000, 1_000)), { attention: true, tooltip: 'Uso do computador pausado' })
     assert.equal(padBadge(padStatus(state(), 1_000, 1_000)), undefined)
   })
 
