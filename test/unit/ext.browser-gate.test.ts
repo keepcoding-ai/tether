@@ -14,7 +14,7 @@ import {
   validKeyShape,
 } from '../../extensions/browser/gate-rules.ts'
 import { dialogsProven } from '../../extensions/browser/tabs.ts'
-import { isPersonOwned, PERSON_OWNER } from '../../extensions/browser/tab-rules.ts'
+import { isPersonOwned, PERSON_OWNER, shotScopeAllowed } from '../../extensions/browser/tab-rules.ts'
 import { acceptOf, frame, FrameParser } from '../../extensions/browser/ws-frames.ts'
 
 const KEY = 'abcdefghABCDEFGH01234567_-xyz'
@@ -87,6 +87,12 @@ test('gate (person): no key stands for the person, so no connection is ever serv
   // A daemon slot id (8 hex) never names the person.
   assert.equal(isPersonOwned('a1b2c3d4'), false)
   assert.ok(isPersonOwned(PERSON_OWNER))
+})
+
+test('shotScopeAllowed: the person\'s own tab needs person === true; an agent\'s tab never does', () => {
+  for (const person of [true, false, undefined, 'true', 1, null]) assert.equal(shotScopeAllowed('a1b2c3d4', person), true, `agent, ${String(person)}`)
+  assert.equal(shotScopeAllowed(PERSON_OWNER, true), true)
+  for (const person of [false, undefined, 'true', 1, null]) assert.equal(shotScopeAllowed(PERSON_OWNER, person), false, `person tab, ${String(person)}`)
 })
 
 test('gate: session table — ids are the gate\'s, another connection\'s id is unknown', () => {

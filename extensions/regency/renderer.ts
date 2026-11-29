@@ -829,7 +829,7 @@ export function activate(ui: TetherUi): Disposable[] {
       },
     }),
     // A photo of a browser tab asked from afar (RR6, fio-spec 21): the browser's own capture of a live tab, nothing woken.
-    remoteShots(ui, { shot: paneId => browserEmbeds.shot(paneId.slice(WEB_PANE_PREFIX.length)) }),
+    remoteShots(ui, { shot: (paneId, person) => browserEmbeds.shot(paneId.slice(WEB_PANE_PREFIX.length), person) }),
     // Each photo taken lights "seen from afar" on the tab's line; the feed's clock ends it (afarKey's timer repaints).
     browserEmbeds.onShot(() => schedule()),
     // The person's key or the palette: only the Regency in sight changes (hidden, it would change out of her view).

@@ -216,13 +216,16 @@ export function remoteActRunner(ui: RemoteActsUi, deps: RemoteActsDeps): (a: App
  * image the browser took, or a code. No notice on the machine and nothing brought forward: a photo changes nothing. The image
  * is never logged.
  */
-export function remoteShots(ui: Pick<RemoteActsUi, 'desks' | 'daemon'>, deps: { shot(paneId: string): Promise<{ ok: true; jpeg: string } | { ok: false; why: string }>; now?: () => number; log?: (m: string) => void }): IDisposable {
+export function remoteShots(ui: Pick<RemoteActsUi, 'desks' | 'daemon'>, deps: { shot(paneId: string, person: boolean): Promise<{ ok: true; jpeg: string } | { ok: false; why: string }>; now?: () => number; log?: (m: string) => void }): IDisposable {
   const now = deps.now ?? Date.now
   const log = deps.log ?? (m => console.warn(m))
   const inDesk = (deskId: string, paneId: string): boolean =>
     ui.desks.tree().desks.some(d => d.id === deskId && d.kind === 'queue' && d.panes.some(p => p.id === paneId))
   return ui.daemon.onEvent<ShotEvent>(SHOT_EVENT, (ev) => {
-    const at = peekShotArgs((ev?.shot && typeof ev.shot === 'object' ? ev.shot : {}) as Record<string, unknown>)
+    const raw = (ev?.shot && typeof ev.shot === 'object' ? ev.shot : {}) as Record<string, unknown>
+    const at = peekShotArgs(raw)
+    // Only an exact `true` lets the person's own tab be photographed; absent or anything else is a refusal (decided in main).
+    const person = raw.person === true
     if (typeof at === 'string' || typeof ev.ask !== 'string' || typeof ev.until !== 'number' || ev.until < now()) return
     const ask = ev.ask
     void (async () => {
@@ -231,8 +234,8 @@ export function remoteShots(ui: Pick<RemoteActsUi, 'desks' | 'daemon'>, deps: { 
       try {
         if (!inDesk(at.deskId, at.paneId)) answer = { ask, ok: false, code: 'unknown-pane' }
         else {
-          const r = await deps.shot(at.paneId)
-          answer = r.ok ? { ask, ok: true, jpeg: r.jpeg } : { ask, ok: false, code: r.why === 'not-shown' || r.why === 'too-large' ? r.why : 'cannot' }
+          const r = await deps.shot(at.paneId, person)
+          answer = r.ok ? { ask, ok: true, jpeg: r.jpeg } : { ask, ok: false, code: r.why === 'not-shown' || r.why === 'too-large' || r.why === 'no-scope' ? r.why : 'cannot' }
         }
       } catch (e) {
         log(`regência: foto de longe falhou: ${(e as Error).message}`)

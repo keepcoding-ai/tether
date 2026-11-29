@@ -30,7 +30,7 @@ import { type ActionKind, hostOf } from './pad-rules.ts'
 import { cookieEncryptionInForce, createTabSession, type TabSession } from './session.ts'
 import { prepareDiskPartition } from './disk-partition.ts'
 import { scrubLogLine } from './log-scrub.ts'
-import { bornForAgentVerdict, giveVerdict, isId, isNavigable, isPersonOwned, isWebUrl, personTabRoom, PERSON_OWNER,type SavedTab, savedTabOf, typedUrl } from './tab-rules.ts'
+import { bornForAgentVerdict, giveVerdict, isId, isNavigable, isPersonOwned, isWebUrl, personTabRoom, PERSON_OWNER, type SavedTab, savedTabOf, shotScopeAllowed, typedUrl } from './tab-rules.ts'
 import { type TabBlocked, TabRegistry } from './tabs.ts'
 import { PersonPage } from './person-page.ts'
 
@@ -140,8 +140,10 @@ export function activateLocal(main: TetherMain): IDisposable[] {
    * first try of SHOT_TRIES within SHOT_MAX_BYTES; past the last try, `too-large`. Only the image leaves: never the page's
    * address, text or cookies, and the image never touches the disk nor the log.
    */
-  const remoteShot = async (tabId: unknown): Promise<ShotOutcome> => {
+  const remoteShot = async (tabId: unknown, person: unknown): Promise<ShotOutcome> => {
     if (!isId(tabId)) return { ok: false, why: 'cannot' }
+    // The person's own tab ("Você") needs the device's scope `peek:browser:person`; the owner is read here, now, never told by a renderer.
+    if (!shotScopeAllowed(registry.get(tabId)?.ownerSlotId, person)) return { ok: false, why: 'no-scope' }
     const surface = registry.surface(tabId)
     const wc = surface?.webContents
     if (!surface || !wc || wc.isDestroyed() || wc.isCrashed()) return { ok: false, why: 'not-shown' }
@@ -397,7 +399,7 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     }),
     ipc.handle('uploadOpen', () => uploads.open()),
     ipc.handle('uploadAnswer', (id, choice) => { if (typeof id === 'string') uploads.answer(id, choice) }),
-    ipc.handle('shot', tabId => remoteShot(tabId)),
+    ipc.handle('shot', (tabId, person) => remoteShot(tabId, person)),
     ipc.handle('pageDialogOpen', () => personPage.open()),
     ipc.handle('pageDialogAnswer', (id, accept, text) => personPage.answer(id, accept, text)),
     ipc.handle('take', tabId => { if (typeof tabId === 'string' && registry.get(tabId)) control.take(tabId) }),
@@ -498,6 +500,8 @@ export function activateLocal(main: TetherMain): IDisposable[] {
         return ((await surface.debugger.send('Page.navigate', { url })) as { errorText?: string }).errorText ?? ''
       },
       eval: (tabId: string, code: string) => registry.webContents(tabId)?.executeJavaScript(code, true),
+      /** A photo from afar as the app's main process answers it (the scope decision is here), for a device with or without `person`. */
+      remoteShot,
       /** E7: who has each tab, and the person's actions. */
       control,
       /** E13: where the downloads land, and what "Mostrar na pasta" would have shown. */

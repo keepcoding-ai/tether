@@ -30,7 +30,7 @@ import {
   CREATE_DESKS_MAX, CREATE_OPTIONS_REQUEST, CREATE_PROFILES_MAX, CREATE_REQUEST, createSlotAnswer, knownFolders, parseCreateSlot,
   type CreateCode, type CreateOptionsAnswer, type CreateSlotAnswer, type KnownFolder,
 } from '../../src/remote/create.ts'
-import { peekShotArgs, SHOT_APP_CODES, SHOT_BRIDGE_MS, SHOT_EVENT, SHOT_REQUEST, shotOf, type ShotCode, type ShotEvent } from '../../src/remote/peek-browser.ts'
+import { SHOT_APP_CODES, SHOT_BRIDGE_MS, SHOT_EVENT, SHOT_REQUEST, shotOf, shotRequestArgs, type ShotCode, type ShotEvent, type ShotRequest } from '../../src/remote/peek-browser.ts'
 import { join } from 'node:path'
 import type { RegencyInput } from './model.ts'
 import {
@@ -256,9 +256,9 @@ export class ActBridge {
    */
   async shot(args: unknown, ctx: ExtRequestContext): Promise<{ jpeg: string }> {
     if (!(ctx.client === 'remote' || (this.#d.bench && ctx.client === 'test'))) refuseAct('door-denied', 'só o portal pede uma foto de longe')
-    const a = peekShotArgs((args && typeof args === 'object' ? args : {}) as Record<string, unknown>)
-    if (typeof a === 'string' || Object.keys(args as object).some((k) => k !== 'deskId' && k !== 'paneId')) refuseAct('bad-request', 'foto fora da forma')
-    const { deskId, paneId } = a as { deskId: string; paneId: string }
+    const a = shotRequestArgs(args)
+    if (typeof a === 'string') refuseAct('bad-request', 'foto fora da forma')
+    const { deskId, paneId, person } = a as ShotRequest
     const map = this.#d.map()
     if (!this.#d.app().live || !map) refuseAct('no-app', 'o app não está aberto')
     const desk = this.#desk(map, deskId)
@@ -266,7 +266,7 @@ export class ActBridge {
     if (desk.asleep || pane.asleep || pane.suspended) refuseShot('not-shown', 'a guia não está à vista na máquina')
     const target = `shot:${paneId}`
     if (this.#waiting.size >= APP_ACTS_PENDING_MAX || this.#targets.has(target)) refuseAct('busy', 'outra foto desta guia está a caminho')
-    const answer = await this.#ask(SHOT_EVENT, { shot: { deskId, paneId } }, target, this.#d.shotBridgeMs ?? SHOT_BRIDGE_MS)
+    const answer = await this.#ask(SHOT_EVENT, { shot: { deskId, paneId, person } }, target, this.#d.shotBridgeMs ?? SHOT_BRIDGE_MS)
     if (typeof answer === 'string') refuseShot(answer === 'no-answer' || answer === 'no-app' ? answer : 'refused', 'o app não tirou a foto')
     const r = answer as Record<string, unknown>
     if (r.ok !== true) refuseShot((SHOT_APP_CODES as readonly unknown[]).includes(r.code) ? (r.code as ShotCode) : 'refused', 'o app recusou a foto')

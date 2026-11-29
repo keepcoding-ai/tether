@@ -122,8 +122,8 @@ describe("tetherd's half: the bridge hands the photo to the app", () => {
   test('only the portal asks, in the strict form; nothing emitted otherwise', async () => {
     const x = bridge()
     for (const client of ['app', 'cli', 'test', undefined])
-      await assert.rejects(x.b.shot({ deskId: 'desk-1', paneId: 'web:t1' }, { client }), code('door-denied'), String(client))
-    for (const args of [{ deskId: 'desk-1', paneId: 's_1' }, { deskId: 'desk-1', paneId: 'web:t1', url: 'x' }, {}, null])
+      await assert.rejects(x.b.shot({ deskId: 'desk-1', paneId: 'web:t1', person: false }, { client }), code('door-denied'), String(client))
+    for (const args of [{ deskId: 'desk-1', paneId: 's_1', person: false }, { deskId: 'desk-1', paneId: 'web:t1', person: false, url: 'x' }, { deskId: 'desk-1', paneId: 'web:t1' }, { deskId: 'desk-1', paneId: 'web:t1', person: 'true' }, {}, null])
       await assert.rejects(x.b.shot(args, REMOTE), code('bad-request'), JSON.stringify(args))
     assert.deepEqual(x.events, [])
   })
@@ -131,45 +131,53 @@ describe("tetherd's half: the bridge hands the photo to the app", () => {
   test('no app: no-app at once; the tab is conferred on the map; anything asleep is not-shown, never woken', async () => {
     const x = bridge()
     x.setLive(false)
-    await assert.rejects(x.b.shot({ deskId: 'desk-1', paneId: 'web:t1' }, REMOTE), code('no-app'))
+    await assert.rejects(x.b.shot({ deskId: 'desk-1', paneId: 'web:t1', person: false }, REMOTE), code('no-app'))
     x.setLive(true)
-    await assert.rejects(x.b.shot({ deskId: 'desk-9', paneId: 'web:t1' }, REMOTE), code('unknown-desk'))
-    await assert.rejects(x.b.shot({ deskId: 'desk-1', paneId: 'web:t9' }, REMOTE), code('unknown-pane'))
-    await assert.rejects(x.b.shot({ deskId: 'desk-2', paneId: 'web:t1' }, REMOTE), code('unknown-pane'), 'the tab with the desk it is in')
-    await assert.rejects(x.b.shot({ deskId: 'desk-1', paneId: 'web:t2' }, REMOTE), code('not-shown'), 'a hibernated tab')
-    await assert.rejects(x.b.shot({ deskId: 'desk-2', paneId: 'web:t3' }, REMOTE), code('not-shown'), 'a tab of a desk asleep')
+    await assert.rejects(x.b.shot({ deskId: 'desk-9', paneId: 'web:t1', person: false }, REMOTE), code('unknown-desk'))
+    await assert.rejects(x.b.shot({ deskId: 'desk-1', paneId: 'web:t9', person: false }, REMOTE), code('unknown-pane'))
+    await assert.rejects(x.b.shot({ deskId: 'desk-2', paneId: 'web:t1', person: false }, REMOTE), code('unknown-pane'), 'the tab with the desk it is in')
+    await assert.rejects(x.b.shot({ deskId: 'desk-1', paneId: 'web:t2', person: false }, REMOTE), code('not-shown'), 'a hibernated tab')
+    await assert.rejects(x.b.shot({ deskId: 'desk-2', paneId: 'web:t3', person: false }, REMOTE), code('not-shown'), 'a tab of a desk asleep')
     assert.deepEqual(x.events, [])
   })
 
   test('the event carries only ids; the answer is the JPEG checked on its bytes, nothing else of the app', async () => {
     const x = bridge()
-    const p = x.b.shot({ deskId: 'desk-1', paneId: 'web:t1' }, REMOTE)
+    const p = x.b.shot({ deskId: 'desk-1', paneId: 'web:t1', person: false }, REMOTE)
     const j = jpeg64(1280, 720, 2000)
     await appAnswers(x, { ok: true, jpeg: j, url: 'https://banco.example', title: 'conta' })
     assert.deepEqual(await p, { jpeg: j })
     assert.equal(x.events[0]!.name, 'shot')
     assert.deepEqual(Object.keys(x.events[0]!.payload).sort(), ['ask', 'shot', 'until'])
-    assert.deepEqual(x.events[0]!.payload.shot, { deskId: 'desk-1', paneId: 'web:t1' })
+    assert.deepEqual(x.events[0]!.payload.shot, { deskId: 'desk-1', paneId: 'web:t1', person: false })
+  })
+
+  test('person is handed on to the app exactly as the portal set it', async () => {
+    const x = bridge()
+    const p = x.b.shot({ deskId: 'desk-1', paneId: 'web:t1', person: true }, REMOTE)
+    await appAnswers(x, { ok: false, code: 'no-scope' })
+    await assert.rejects(p, code('no-scope'))
+    assert.deepEqual(x.events[0]!.payload.shot, { deskId: 'desk-1', paneId: 'web:t1', person: true })
   })
 
   test("the app's code when it is one of its own, else refused; a photo over the ceiling is too-large; no claim is no-app", async () => {
     const x = bridge()
-    const p1 = x.b.shot({ deskId: 'desk-1', paneId: 'web:t1' }, REMOTE)
+    const p1 = x.b.shot({ deskId: 'desk-1', paneId: 'web:t1', person: false }, REMOTE)
     await appAnswers(x, { ok: false, code: 'not-shown' })
     await assert.rejects(p1, code('not-shown'))
-    const p2 = x.b.shot({ deskId: 'desk-1', paneId: 'web:t1' }, REMOTE)
+    const p2 = x.b.shot({ deskId: 'desk-1', paneId: 'web:t1', person: false }, REMOTE)
     await appAnswers(x, { ok: false, code: 'in-view' }, 2)
     await assert.rejects(p2, code('refused'))
-    const p3 = x.b.shot({ deskId: 'desk-1', paneId: 'web:t1' }, REMOTE)
+    const p3 = x.b.shot({ deskId: 'desk-1', paneId: 'web:t1', person: false }, REMOTE)
     await appAnswers(x, { ok: true, jpeg: jpeg64(1280, 720, SHOT_MAX_BYTES) }, 3)
     await assert.rejects(p3, code('too-large'))
-    await assert.rejects(x.b.shot({ deskId: 'desk-1', paneId: 'web:t1' }, REMOTE), code('no-app'), 'nobody claimed it within the ack')
+    await assert.rejects(x.b.shot({ deskId: 'desk-1', paneId: 'web:t1', person: false }, REMOTE), code('no-app'), 'nobody claimed it within the ack')
   })
 
   test('one photo at a time per tab, apart from the acts on it; claimed and not answered is no-answer', async () => {
     const x = bridge()
-    const p = x.b.shot({ deskId: 'desk-1', paneId: 'web:t1' }, REMOTE)
-    await assert.rejects(x.b.shot({ deskId: 'desk-1', paneId: 'web:t1' }, REMOTE), code('busy'))
+    const p = x.b.shot({ deskId: 'desk-1', paneId: 'web:t1', person: false }, REMOTE)
+    await assert.rejects(x.b.shot({ deskId: 'desk-1', paneId: 'web:t1', person: false }, REMOTE), code('busy'))
     for (let i = 0; i < 50 && x.events.length === 0; i++) await new Promise((r) => setTimeout(r, 5))
     x.b.take({ ask: x.events[0]!.payload.ask }, APP)
     await assert.rejects(p, code('no-answer'))
@@ -192,9 +200,10 @@ describe("the app's half: claims, checks its tree, answers", () => {
       },
     }
     let next: { ok: true; jpeg: string } | { ok: false; why: string } = { ok: true, jpeg: 'AAAA' }
-    remoteShots(ui as never, { shot: async (paneId) => { shots.push(paneId); return next }, log: () => {} })
-    const fire = async (ask: string, deskId: string, paneId: string, until = Date.now() + 1000): Promise<void> => {
-      handler!({ ask, shot: { deskId, paneId }, until })
+    const people: boolean[] = []
+    remoteShots(ui as never, { shot: async (paneId, person) => { shots.push(paneId); people.push(person); return next }, log: () => {} })
+    const fire = async (ask: string, deskId: string, paneId: string, until = Date.now() + 1000, person: unknown = false): Promise<void> => {
+      handler!({ ask, shot: { deskId, paneId, person: person as boolean }, until })
       for (let i = 0; i < 50 && !sent.some((s) => s.name === 'act.done' && s.args.ask === ask); i++) await new Promise((r) => setTimeout(r, 5))
     }
     await fire('a1', 'desk-1', 'web:t1')
@@ -203,13 +212,20 @@ describe("the app's half: claims, checks its tree, answers", () => {
     await fire('a3', 'desk-1', 'web:t1')
     next = { ok: false, why: 'not-shown' }
     await fire('a4', 'desk-1', 'web:t1')
-    handler!({ ask: 'a5', shot: { deskId: 'desk-1', paneId: 'web:t1' }, until: Date.now() - 1 })
+    next = { ok: false, why: 'no-scope' }
+    await fire('a6', 'desk-1', 'web:t1', Date.now() + 1000, true)
+    next = { ok: true, jpeg: 'AAAA' }
+    handler!({ ask: 'a7', shot: { deskId: 'desk-1', paneId: 'web:t1' } as never, until: Date.now() + 1000 })
+    for (let i = 0; i < 50 && !sent.some((s) => s.name === 'act.done' && s.args.ask === 'a7'); i++) await new Promise((r) => setTimeout(r, 5))
+    assert.deepEqual(people, [false, false, false, true, false], 'person is only true when it is exactly true; absent is false')
+    handler!({ ask: 'a5', shot: { deskId: 'desk-1', paneId: 'web:t1', person: false }, until: Date.now() - 1 })
     await new Promise((r) => setTimeout(r, 20))
-    assert.deepEqual(sent.filter((s) => s.name === 'act.take').map((s) => s.args.ask), ['a1', 'a2', 'a3', 'a4'], 'an ask past its time is not claimed')
+    assert.deepEqual(sent.filter((s) => s.name === 'act.take').map((s) => s.args.ask), ['a1', 'a2', 'a3', 'a4', 'a6', 'a7'], 'an ask past its time is not claimed')
     assert.deepEqual(sent.filter((s) => s.name === 'act.done').map((s) => s.args), [
       { ask: 'a1', ok: true, jpeg: 'AAAA' }, { ask: 'a2', ok: false, code: 'unknown-pane' }, { ask: 'a3', ok: false, code: 'cannot' }, { ask: 'a4', ok: false, code: 'not-shown' },
+      { ask: 'a6', ok: false, code: 'no-scope' }, { ask: 'a7', ok: true, jpeg: 'AAAA' },
     ])
-    assert.deepEqual(shots, ['web:t1', 'web:t1', 'web:t1'])
+    assert.deepEqual(shots, ['web:t1', 'web:t1', 'web:t1', 'web:t1', 'web:t1'])
   })
 })
 

@@ -165,7 +165,6 @@ export function shotOf(v: unknown): Shot | 'refused' | 'too-large' {
 }
 
 /** The event tetherd emits to the app: one ask, the tab, and until when it may be claimed (epoch ms). */
-// `person` is optional here only until tetherd hands it on (ShotRequest); the app treats it absent as false.
-export interface ShotEvent { ask: string; shot: { deskId: string; paneId: string; person?: boolean }; until: number }
+export interface ShotEvent { ask: string; shot: { deskId: string; paneId: string; person: boolean }; until: number }
 /** The app's answer: the photo, or a code. */
 export type ShotDoneArgs = { ask: string; ok: true; jpeg: string } | { ask: string; ok: false; code: string }

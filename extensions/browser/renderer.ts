@@ -1805,7 +1805,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     browserEmbeds.publish({
       newTab: ({ url, deskId }) => newTabOnDesk(url, deskId),
       newTabFor: (slotId, { deskId }) => newTabForAgent(slotId, deskId),
-      shot: tabId => ipc.invoke('shot', tabId),
+      shot: (tabId, person) => ipc.invoke('shot', tabId, person),
     }),
     { dispose: () => document.removeEventListener('keydown', onKey) },
     // A photo taken from afar lights the tab's phone mark (the Regency's line reads the same feed).

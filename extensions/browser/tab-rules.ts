@@ -79,6 +79,13 @@ export const PERSON_OWNER = 'person'
 export const isPersonOwned = (ownerSlotId: string | undefined): boolean => ownerSlotId === PERSON_OWNER
 
 /**
+ * May a photo from afar be taken of this tab? An agent's tab: yes, with or without `person`. The person's own tab ("Você"):
+ * only when `person` is exactly `true` (the device holds `peek:browser:person`); absent or anything else is a refusal.
+ * A tab that is not known has no owner to protect: the capture's own checks answer it.
+ */
+export const shotScopeAllowed = (ownerSlotId: string | undefined, person: unknown): boolean => !isPersonOwned(ownerSlotId) || person === true
+
+/**
  * May her tab go to the agent `to` ("Entregar a um agente…")? Only a tab she owns, only to a live agent (a slot id, never the
  * person), only while that agent is under its ceiling of tabs (the give opens him a new tab at the same address and closes hers).
  */

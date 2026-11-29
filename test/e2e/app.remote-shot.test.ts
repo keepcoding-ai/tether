@@ -214,6 +214,20 @@ test('remote shot: a photo of a browser tab from afar, only an image, with no sc
     await page.evaluate((d) => window.__tether.switchDesk(d), first)
     await page.waitForSelector(`.tether-tab[data-slot="${pane}"]`)
     assert.equal(await tabMark(pane), null, 'the tab has no mark 10 s after the photo')
+    // ---- 3c. the person's own tab needs `peek:browser:person`: without it (`person` false or absent) the app answers no-scope ----
+    // The portal sets `person` from the device's scopes (the default pairing holds it, so the photos above are the `person: true`
+    // ones); a device without the scope cannot be made here, so the app's own answer is asked as the portal would hand it on.
+    console.log('step 3c')
+    const tabId = pane.slice(4)
+    const owner = await browserRun('return t.registry.get(a).ownerSlotId', tabId)
+    assert.equal(owner, 'person', 'the tab born from afar by create.browser is the person\'s own')
+    for (const person of [false, undefined, 'true', 1]) {
+      assert.deepEqual(await browserRun('return t.remoteShot(a.tabId, a.person)', { tabId, person }), { ok: false, why: 'no-scope' }, `person: ${String(person)}`)
+    }
+    const allowed = await browserRun('return t.remoteShot(a.tabId, true)', { tabId }) as { ok: boolean; jpeg?: string }
+    assert.equal(allowed.ok, true, 'with person: true the photo goes as before')
+    assert.ok(isJpeg(new Uint8Array(Buffer.from(String(allowed.jpeg), 'base64url'))), 'a JPEG')
+    assert.equal(await tabMark(pane), null, 'a refused photo lights no mark on the machine')
     // The wait above passed the 2 s pace: a photo now, so that step 4 finds the pace as it measures it.
     await photo(first, pane)
 

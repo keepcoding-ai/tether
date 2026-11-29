@@ -8,7 +8,7 @@ export type NewTabOutcome =
   | { ok: false; why: 'no-browser' | 'no-desk' | 'no-agent' | 'full' | 'failed' }
 
 /** What a photo of a tab gave (the Regency's peek from afar, RR6): the JPEG as base64url, or why not. */
-export type ShotOutcome = { ok: true; jpeg: string } | { ok: false; why: 'no-browser' | 'not-shown' | 'cannot' | 'too-large' }
+export type ShotOutcome = { ok: true; jpeg: string } | { ok: false; why: 'no-browser' | 'not-shown' | 'cannot' | 'too-large' | 'no-scope' }
 
 /** What the browser extension gives the feed while it is on. */
 export interface BrowserEmbedSource {
@@ -16,8 +16,8 @@ export interface BrowserEmbedSource {
   newTab(opts: { url?: string; deskId: string }): Promise<NewTabOutcome>
   /** A tab born the agent's on `deskId`, shield up before any navigation; failing, nothing is left open. */
   newTabFor(slotId: string, opts: { deskId: string }): Promise<NewTabOutcome>
-  /** A photo of the live tab `tabId` (only the image; a tab that is not live is never woken for it). */
-  shot(tabId: string): Promise<ShotOutcome>
+  /** A photo of the live tab `tabId` (only the image; a tab that is not live is never woken for it). `person`: the device may see the person's own tab. */
+  shot(tabId: string, person: boolean): Promise<ShotOutcome>
 }
 
 export interface BrowserEmbedFeed {
@@ -50,9 +50,9 @@ export function createBrowserEmbeds(now: () => number = Date.now): BrowserEmbedP
     get active() { return source !== undefined },
     newTab: opts => source ? source.newTab(opts) : Promise.resolve(OFF),
     newTabFor: (slotId, opts) => source ? source.newTabFor(slotId, opts) : Promise.resolve(OFF),
-    async shot(tabId) {
+    async shot(tabId, person) {
       if (!source) return { ok: false, why: 'no-browser' }
-      const r = await source.shot(tabId)
+      const r = await source.shot(tabId, person)
       if (r.ok) {
         const at = now()
         shots.set(tabId, at)

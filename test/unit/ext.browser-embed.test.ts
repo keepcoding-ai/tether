@@ -33,10 +33,10 @@ test('the feed: off answers no-browser; on forwards; a stale handle leaves the n
     newTabFor: async (s, o) => { calls.push(`${name}:${s}:${o.deskId}`); return { ok: false, why: 'full' } },
     shot: async tabId => { calls.push(`${name}:shot:${tabId}`); return { ok: true, jpeg: 'AA' } },
   })
-  assert.deepEqual(await feed.shot('t1'), { ok: false, why: 'no-browser' }, 'a photo with the browser off: nothing to capture')
+  assert.deepEqual(await feed.shot('t1', false), { ok: false, why: 'no-browser' }, 'a photo with the browser off: nothing to capture')
   const first = feed.publish(source('a'))
   assert.equal(feed.active, true)
-  assert.deepEqual(await feed.shot('t9'), { ok: true, jpeg: 'AA' })
+  assert.deepEqual(await feed.shot('t9', false), { ok: true, jpeg: 'AA' })
   calls.pop()
   assert.deepEqual(await feed.newTab({ deskId: 'desk-2', url: 'x.com' }), { ok: true, tabId: 't1' })
   assert.deepEqual(await feed.newTabFor(AGENT, { deskId: 'desk-3' }), { ok: false, why: 'full' })
@@ -60,18 +60,18 @@ test('the feed remembers the instant of each photo taken (fake clock); a refused
     newTabFor: async () => ({ ok: false, why: 'full' }),
     shot: async () => answers.shift()!,
   })
-  await feed.shot('t1')
+  await feed.shot('t1', false)
   assert.equal(feed.shotAt('t1'), undefined, 'refused (not-shown): no mark')
   assert.deepEqual(heard, [])
   t = 4_000
-  await feed.shot('t1')
+  await feed.shot('t1', true)
   assert.equal(feed.shotAt('t1'), 4_000)
   t = 7_000
-  await feed.shot('t1')
+  await feed.shot('t1', true)
   assert.equal(feed.shotAt('t1'), 7_000, 'the mark follows the last photo')
   assert.equal(feed.shotAt('t2'), undefined)
   assert.deepEqual(heard, ['t1@4000', 't1@7000'])
   sub.dispose()
-  await feed.shot('t1').catch(() => {})
+  await feed.shot('t1', false).catch(() => {})
   assert.deepEqual(heard, ['t1@4000', 't1@7000'])
 })

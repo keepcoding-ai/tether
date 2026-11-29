@@ -25,7 +25,7 @@ export type GiveOutcome ='ok' | 'no-tab' | 'not-hers' | 'no-agent' | 'full' | 'f
  * What a photo from afar gave (RR6, fio-spec 21): the JPEG as base64url, or why not: the tab is not live (`not-shown`: never
  * woken for a photo), not a tab id (`cannot`), or no try fit the ceiling (`too-large`).
  */
-export type ShotOutcome = { ok: true; jpeg: string } | { ok: false; why: 'not-shown' | 'cannot' | 'too-large' }
+export type ShotOutcome = { ok: true; jpeg: string } | { ok: false; why: 'not-shown' | 'cannot' | 'too-large' | 'no-scope' }
 
 export interface BrowserChannels {
   invoke: {
@@ -105,8 +105,11 @@ export interface BrowserChannels {
     pageDialogOpen: () => PageDialogAsk[]
     /** F3: her answer in the pane's band (OK: accept true; a prompt's text); ignored unless she still holds the tab. */
     pageDialogAnswer: (id: string, accept: boolean, text?: string) => void
-    /** A photo of a live tab, for the Regency's peek from afar (only the image; a tab that is not live is never woken). */
-    shot: (tabId: string) => ShotOutcome
+    /**
+     * A photo of a live tab, for the Regency's peek from afar (only the image; a tab that is not live is never woken).
+     * `person`: the device holds `peek:browser:person`; main refuses the person's own tab with `no-scope` unless it is `true`.
+     */
+    shot: (tabId: string, person: boolean) => ShotOutcome
   }
   events: {
     /** A tab was created or changed (title, address, loading). */
