@@ -52,6 +52,7 @@ async function launch(home: string): Promise<{ app: ElectronApplication; win: Pa
   env.TETHER_HOME = home
   env.TETHER_E2E_HIDDEN = '1'
   env.TETHER_SOUL_CMD = FAKE_SOUL_CMD
+  env.TETHER_DAEMON_START_TIMEOUT_MS = '90000'
   delete env.NODE_TEST_CONTEXT
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   const win = await app.firstWindow()

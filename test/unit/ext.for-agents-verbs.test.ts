@@ -210,7 +210,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
   }
 
   test('the table: every verb of 3.1 is registered with both exits, an English description and a Portuguese help', () => {
-    const names = ['list', 'open', 'send', 'interrupt', 'read-screen', 'last-answer', 'answer', 'command', 'type', 'keys', 'close', 'restart', 'hibernate', 'suspend', 'wake', 'give', 'revoke']
+    const names = ['list', 'open', 'send', 'interrupt', 'read-screen', 'last-answer', 'answer', 'command', 'type', 'keys', 'close', 'restart', 'computer', 'hibernate', 'suspend', 'wake', 'give', 'revoke']
     assert.deepEqual(AGENT_VERBS.map((v) => v.name), names)
     for (const exit of ['mcp', 'cli'] as const) {
       const listed = door.verbs.list(exit).filter((v) => v.verb.ns === 'agents').map((v) => v.verb.name)
@@ -611,6 +611,44 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     assert.equal(codeOf(r), 'ambiguous')
     assert.deepEqual((data(r).options as { id: string }[]).map((o) => o.id).sort(), [d1, d2].sort())
     assert.equal(data(await call(A, 'read-screen', { guia: d1 })).state, 'idle', 'by id it is fine')
+  })
+
+  test('open with computer, and the computer verb: the own ext of the slot wins; list marks it; it refuses a bad flag', async () => {
+    const on = await call(A, 'open', { kind: 'soul', cwd: home, name: 'cu-on', computer: true })
+    assert.equal(on.isError, undefined, on.text)
+    const a = String(data(on).pane)
+    assert.deepEqual(slots.get(a)!.ext, { computer: { serve: true } })
+    const off = await call(A, 'open', { kind: 'soul', cwd: home, name: 'cu-off', computer: false })
+    const b = String(data(off).pane)
+    assert.deepEqual(slots.get(b)!.ext, { computer: { serve: false } })
+    const plain = await call(A, 'open', { kind: 'soul', cwd: home, name: 'cu-plain' })
+    const c = String(data(plain).pane)
+    assert.equal(slots.get(c)!.ext, undefined, 'no value: the profile decides')
+    assert.equal(codeOf(await call(A, 'open', { kind: 'soul', cwd: home, name: 'cu-bad', computer: 'sim' })), 'bad-request')
+
+    await sendMap(map([A, p1, p2, a, b, c], [K, p3]))
+    const marks = async (): Promise<Record<string, unknown>> => {
+      const panes = (data(await call(A, 'list')).desks as { panes: Record<string, unknown>[] }[])[0]!.panes
+      return Object.fromEntries(panes.map((p) => [p.id as string, p.computer]))
+    }
+    let m = await marks()
+    assert.equal(m[a], true)
+    assert.equal(m[b], undefined)
+    assert.equal(m[c], undefined)
+
+    const turnOn = await call(A, 'computer', { guia: c, on: true })
+    assert.equal(turnOn.isError, undefined, turnOn.text)
+    assert.match(turnOn.text, /próximo início/)
+    assert.deepEqual(slots.get(c)!.ext, { computer: { serve: true } })
+    assert.equal((await marks())[c], true)
+    await call(A, 'computer', { guia: a, on: false })
+    assert.deepEqual(slots.get(a)!.ext, { computer: { serve: false } })
+    m = await marks()
+    assert.equal(m[a], undefined)
+    assert.equal(codeOf(await call(A, 'computer', { guia: c, on: 'sim' })), 'bad-request')
+    assert.equal(codeOf(await call(A, 'computer', { guia: c })), 'bad-request')
+    assert.equal(codeOf(await call(A, 'computer', { guia: p3, on: true })), 'not-commanded', 'a pane of another desk')
+    for (const id of [a, b, c]) await call(A, 'close', { guia: id }).catch(() => undefined)
   })
 
   test('close and restart: stop keeps the pane, forget removes it, fresh restarts; never its own pane', async () => {
