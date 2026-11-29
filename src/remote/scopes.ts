@@ -12,8 +12,14 @@
 export const SCOPE_FAMILIES = [
   'attention', 'channels', 'regency:read', 'manage:agents', 'manage:desks', 'manage:procs', 'manage:destructive',
   'peek:terminal:read', 'peek:terminal:write', 'peek:browser',
+  // No line asks it: a photo needs `peek:browser` at the gate, and the portal tells tetherd whether the device also holds
+  // this one (the person's own browser tab, the "Você" tab); the app, which alone knows whose tab it is, refuses that tab
+  // without it (src/remote/peek-browser.ts ShotRequest).
+  'peek:browser:person',
 ] as const
 export type ScopeFamily = (typeof SCOPE_FAMILIES)[number]
+/** The scope the portal reads to say `person` in a photo's request (src/remote/peek-browser.ts ShotRequest). */
+export const PERSON_TAB_SCOPE: ScopeFamily = 'peek:browser:person'
 
 /** The scope of a line. `session` is the family every session has: what remains when the session is locked. */
 export type OpScope = 'session' | ScopeFamily
@@ -29,7 +35,7 @@ export const RANGE_SCOPES: Readonly<Record<number, readonly OpScope[]>> = {
   0x02: ['channels', 'manage:destructive'],
   0x03: ['regency:read'],
   0x04: ['manage:agents', 'manage:desks', 'manage:procs', 'manage:destructive'],
-  0x05: ['peek:terminal:read', 'peek:terminal:write', 'peek:browser'],
+  0x05: ['peek:terminal:read', 'peek:terminal:write', 'peek:browser', 'peek:browser:person'],
   // The devices reuse manage:destructive (spec 7.2): the wire fixes the code and the presence class, not this scope.
   0x06: ['manage:destructive'],
 }

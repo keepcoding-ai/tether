@@ -175,6 +175,7 @@ describe('the pairing card', () => {
   test('what a pairing grants is the portal\'s default, each scope in words', () => {
     assert.deepEqual([...PAIR_SCOPES], [...DEFAULT_SCOPES])
     for (const w of scopeWords(PAIR_SCOPES)) assert.match(w, /^[a-zà-ú ,]+$/, w)
+    assert.deepEqual(scopeWords(['peek:browser', 'peek:browser:person']), ['ver as guias do navegador dos agentes', 'ver a sua guia do navegador'])
   })
 
   test('the QR payload: the PWA address with the fragment, or the fragment alone', () => {

@@ -305,7 +305,8 @@ export const SCOPE_WORDS: Readonly<Record<string, string>> = {
   'manage:destructive': 'fechar e apagar',
   'peek:terminal:read': 'ver os terminais',
   'peek:terminal:write': 'digitar nos terminais',
-  'peek:browser': 'ver o navegador',
+  'peek:browser': 'ver as guias do navegador dos agentes',
+  'peek:browser:person': 'ver a sua guia do navegador',
 }
 /** The scopes a pairing grants (the portal's DEFAULT_SCOPES; a unit test keeps them equal). */
 export const PAIR_SCOPES: readonly string[] = Object.keys(SCOPE_WORDS)

@@ -3,7 +3,7 @@
 // portal checks on the bytes themselves. Pure: no node:*, no DOM.
 //
 // The path, in one paragraph. The device asks `peek.browser.shot {deskId, paneId}` (a read of the scope `peek:browser`).
-// The portal sends tetherd the ONE pair `regency/shot` with those two ids; tetherd confers the pane on its own map (a browser
+// The portal sends tetherd the ONE pair `regency/shot` with those two ids and `person` (ShotRequest); tetherd confers the pane on its own map (a browser
 // tab of that desk, awake) and hands it to the app over the Regency's bridge of acts (the same claim and answer, `act.take` and
 // `act.done`); the app's browser captures the page as it is drawn, only if it is live (it never wakes a tab to capture it),
 // as a JPEG of at most SHOT_LONG_SIDE_PX on its longer side and SHOT_MAX_BYTES; the answer carries the image and nothing
@@ -66,6 +66,21 @@ export function peekShotArgs(body: Readonly<Record<string, unknown>>): { deskId:
   return isBrowserPane(paneId) ? { deskId, paneId } : 'bad-request'
 }
 
+/**
+ * What the portal sends tetherd (`regency/shot`): the tab, and `person` = the device holds the scope `peek:browser:person`.
+ * The device never says it: the portal sets it from the device's scopes. Only the app knows whether the tab is the person's
+ * own (the "Você" tab); it refuses that one with `no-scope` unless `person` is exactly `true` (absent is a refusal).
+ */
+export interface ShotRequest { deskId: string; paneId: string; person: boolean }
+
+/** The portal's request as tetherd takes it: exactly `deskId`, `paneId` and a boolean `person`, nothing else. */
+export function shotRequestArgs(v: unknown): ShotRequest | ShotRefusal {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
+  if (Object.keys(o).some((k) => k !== 'deskId' && k !== 'paneId' && k !== 'person') || typeof o.person !== 'boolean') return 'bad-request'
+  const a = peekShotArgs(o)
+  return typeof a === 'string' ? a : { ...a, person: o.person }
+}
+
 /** `peek.browser.part {shot, offset}`: one chunk of the photo `shot`, from `offset` (a multiple of the chunk, never 0: that one came with the answer). */
 export function peekPartArgs(body: Readonly<Record<string, unknown>>): { shot: string; offset: number } | ShotRefusal {
   const { shot, offset } = body
@@ -80,13 +95,13 @@ export function peekPartArgs(body: Readonly<Record<string, unknown>>): { shot: s
  * desk asleep, the browser stopped): capturing it would mean waking it, and a photo never does. `cannot`: not a browser tab.
  * `busy`: a photo of that tab is already on its way. `slow-down`: the device's rate. `too-large`: no try fit the ceiling.
  * `no-answer`: the app claimed it and did not answer in time. `unknown-shot`: the photo of a chunk is gone (a newer one came,
- * or it was kept too long).
+ * or it was kept too long). `no-scope`: the person's own tab, and the device lacks `peek:browser:person` (ShotRequest).
  */
-export const SHOT_CODES = ['no-app', 'unknown-desk', 'unknown-pane', 'not-shown', 'cannot', 'busy', 'slow-down', 'too-large', 'no-answer', 'refused', 'unknown-shot'] as const
+export const SHOT_CODES = ['no-app', 'unknown-desk', 'unknown-pane', 'not-shown', 'cannot', 'busy', 'slow-down', 'too-large', 'no-answer', 'refused', 'unknown-shot', 'no-scope'] as const
 export type ShotCode = (typeof SHOT_CODES)[number]
 export const isShotCode = (v: unknown): v is ShotCode => typeof v === 'string' && (SHOT_CODES as readonly string[]).includes(v)
 /** The codes the app may answer with; any other is `refused`. */
-export const SHOT_APP_CODES: readonly ShotCode[] = ['unknown-pane', 'not-shown', 'cannot', 'too-large', 'refused']
+export const SHOT_APP_CODES: readonly ShotCode[] = ['unknown-pane', 'not-shown', 'cannot', 'too-large', 'refused', 'no-scope']
 
 // ---- the image itself ----------------------------------------------------------------------------------------------
 
@@ -150,6 +165,7 @@ export function shotOf(v: unknown): Shot | 'refused' | 'too-large' {
 }
 
 /** The event tetherd emits to the app: one ask, the tab, and until when it may be claimed (epoch ms). */
-export interface ShotEvent { ask: string; shot: { deskId: string; paneId: string }; until: number }
+// `person` is optional here only until tetherd hands it on (ShotRequest); the app treats it absent as false.
+export interface ShotEvent { ask: string; shot: { deskId: string; paneId: string; person?: boolean }; until: number }
 /** The app's answer: the photo, or a code. */
 export type ShotDoneArgs = { ask: string; ok: true; jpeg: string } | { ask: string; ok: false; code: string }

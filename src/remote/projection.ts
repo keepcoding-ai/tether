@@ -136,8 +136,8 @@ export const ERROR_CODES = [
   // the keys came with a number that is not the next one.
   ...PEEK_ERROR_CODES,
   // A photo of a browser tab (RR6, fio-spec 21; src/remote/peek-browser.ts SHOT_CODES, the rest already named above): the tab
-  // is not live on the machine, the photo of a chunk is gone.
-  'not-shown', 'unknown-shot',
+  // is not live on the machine, the photo of a chunk is gone, the person's own tab to a device without peek:browser:person.
+  'not-shown', 'unknown-shot', 'no-scope',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
 

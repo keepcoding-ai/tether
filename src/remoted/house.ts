@@ -16,7 +16,7 @@ import {
   ActCache, ADMIT_TTL_S, CLOCK_SKEW_S, CLOSE, DENY_MAX, NOTICE, decodeOuter, decodeReq, encodeEvt, encodeOuter, encodeRes, fromB64url, fromHex,
   HousePairing, HouseHandshake, houseFingerprint, houseIdOf, issueAdmitTicket, keyIdOf, PairLockout, parseAdmitTicket,
   opByCode, opByName, parseJsonObject, parseKeyCert, PRESENCE, qrFragment, RES_STATUS, ROUTE_KIND,
-  admitRenewKeyAllowed, b64url, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, IDLE_LOCK_MS, EVT, SCOPE_FAMILIES,
+  admitRenewKeyAllowed, b64url, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, IDLE_LOCK_MS, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE,
   assertionChallenge, registrationChallenge, verifyAssertion, verifyRegistration, WEBAUTHN_LIMITS,
   type Bytes, type CloseCode, type DeviceRecord, type EvtLine, type EvtName, type HouseHsEffect, type HousePairEffect, type OpLine, type OuterFrame, type Req,
   type PresenceContext, type Presence, type RelyingParty, type ResStatus, type RoleKey, type Session, type SessionEffect,
@@ -48,7 +48,7 @@ import { decodeBin, encodeBin } from '../remote/index.ts'
 import { outOfOrderBody } from '../remote/projection.ts'
 import { decodePeekAck, peekCloseArgs, peekInputArgs, peekLastAnswerArgs, peekOpenArgs, peekProcOpenArgs, procKey, type PeekClosedWhy } from '../remote/peek.ts'
 import { TerminalPeek, type PeekOpenRefusal, type PeekPipe, type PeekTimers } from './terminal.ts'
-import { isShotCode, peekPartArgs, peekShotArgs, shotOf, type ShotCode } from '../remote/peek-browser.ts'
+import { isShotCode, peekPartArgs, peekShotArgs, shotOf, type ShotCode, type ShotRequest } from '../remote/peek-browser.ts'
 import { ShotKeeper } from './shots.ts'
 
 /** The body of uv.register (two base64url strings within the caps of WEBAUTHN_LIMITS) fits in this, JSON included. */
@@ -157,7 +157,7 @@ const FILE_CHUNK_OPS: ReadonlySet<number> = new Set([opByName('channels.file')!.
 /** The status of each refusal of a photo of a browser tab (src/remote/peek-browser.ts SHOT_CODES). */
 const SHOT_STATUS: Readonly<Record<ShotCode, ResStatus>> = {
   'no-app': RES_STATUS.noApp, 'unknown-desk': RES_STATUS.notFound, 'unknown-pane': RES_STATUS.notFound, 'unknown-shot': RES_STATUS.notFound,
-  'busy': RES_STATUS.limit, 'slow-down': RES_STATUS.limit,
+  'busy': RES_STATUS.limit, 'slow-down': RES_STATUS.limit, 'no-scope': RES_STATUS.noScope,
   'not-shown': RES_STATUS.failed, 'cannot': RES_STATUS.failed, 'too-large': RES_STATUS.failed, 'no-answer': RES_STATUS.failed, 'refused': RES_STATUS.failed,
 }
 /**
@@ -302,7 +302,9 @@ export class House {
     if (full) return no(full)
     let answer: unknown
     try {
-      answer = await reads.read('peek.browser.shot', { deskId: a.deskId, paneId: a.paneId })
+      // `person` comes from the device's scopes, never from its body: the app refuses the person's own tab without it.
+      const person = (this.#devices.get(s.deviceId)?.scopes ?? []).includes(PERSON_TAB_SCOPE)
+      answer = await reads.read('peek.browser.shot', { deskId: a.deskId, paneId: a.paneId, person } satisfies ShotRequest)
     } catch (e) {
       if (!(e instanceof ReadError)) throw e
       if (e.why === 'limit') return no('busy')

@@ -16,7 +16,7 @@ import { remoteShots } from '../../extensions/regency/renderer/remote-acts.ts'
 import type { DeskMap, ExtRequestContext } from '../../src/daemon/door/types.ts'
 import { b64url, OP_CODES, RES_STATUS, toHex } from '../../src/remote/index.ts'
 import {
-  BROWSER_PANE_PREFIX, fitLong, jpegSize, peekPartArgs, peekShotArgs, SHOT_CHUNK_BYTES, SHOT_LONG_SIDE_PX, SHOT_MAX_BYTES, SHOT_TRIES, shotOf, type ShotEvent,
+  BROWSER_PANE_PREFIX, fitLong, jpegSize, peekPartArgs, peekShotArgs, SHOT_CHUNK_BYTES, SHOT_LONG_SIDE_PX, SHOT_MAX_BYTES, SHOT_TRIES, shotOf, shotRequestArgs, type ShotEvent,
 } from '../../src/remote/peek-browser.ts'
 import { ReadError, type PipeReads } from '../../src/remoted/reads.ts'
 import { ShotKeeper } from '../../src/remoted/shots.ts'
@@ -53,6 +53,11 @@ describe('the contract of a photo', () => {
     assert.deepEqual(peekShotArgs({ deskId: 'desk-1', paneId: 'web:t1' }), { deskId: 'desk-1', paneId: 'web:t1' })
     for (const b of [{ deskId: 'desk-1', paneId: 's_1' }, { deskId: 'desk-1', paneId: 'web:' }, { deskId: '../x', paneId: 'web:t1' }, { paneId: 'web:t1' }, { deskId: 'desk-1', paneId: 7 }])
       assert.equal(peekShotArgs(b), 'bad-request', JSON.stringify(b))
+    // The portal's request to tetherd: the tab and a boolean `person`, nothing else; `person` absent is no request at all.
+    assert.deepEqual(shotRequestArgs({ deskId: 'desk-1', paneId: 'web:t1', person: true }), { deskId: 'desk-1', paneId: 'web:t1', person: true })
+    assert.deepEqual(shotRequestArgs({ deskId: 'desk-1', paneId: 'web:t1', person: false }), { deskId: 'desk-1', paneId: 'web:t1', person: false })
+    for (const b of [{ deskId: 'desk-1', paneId: 'web:t1' }, { deskId: 'desk-1', paneId: 'web:t1', person: 'true' }, { deskId: 'desk-1', paneId: 'web:t1', person: 1 }, { deskId: 'desk-1', paneId: 'web:t1', person: true, url: 'x' }, { deskId: 'desk-1', paneId: 's_1', person: true }, null])
+      assert.equal(shotRequestArgs(b), 'bad-request', JSON.stringify(b))
     assert.deepEqual(peekPartArgs({ shot: '0123456789abcdef', offset: SHOT_CHUNK_BYTES }), { shot: '0123456789abcdef', offset: SHOT_CHUNK_BYTES })
     for (const b of [{ shot: '0123456789abcdef', offset: 0 }, { shot: '0123456789abcdef', offset: SHOT_CHUNK_BYTES + 1 }, { shot: 'xyz', offset: SHOT_CHUNK_BYTES }, { shot: '0123456789abcdef', offset: SHOT_MAX_BYTES + SHOT_CHUNK_BYTES }])
       assert.equal(peekPartArgs(b), 'bad-request', JSON.stringify(b))
@@ -287,7 +292,7 @@ describe('a photo through a real House', () => {
       got = Buffer.concat([got, Buffer.from((p.body as { data: string }).data, 'base64url')])
     }
     assert.deepEqual(new Uint8Array(got), full, 'the same bytes, whole')
-    assert.deepEqual(calls, [{ op: 'peek.browser.shot', args: { deskId: 'desk-1', paneId: 'web:t1' } }], 'one read; the chunks came from memory')
+    assert.deepEqual(calls, [{ op: 'peek.browser.shot', args: { deskId: 'desk-1', paneId: 'web:t1', person: true } }], 'one read; the chunks came from memory; a new device holds peek:browser:person')
     const lines = bench.audits().slice(audits)
     assert.deepEqual(lines.map((l) => [l.act, l.result, l.target, l.deviceId]), [['peek.browser.shot', `ok:${full.length}`, 'web:t1', deviceId()]])
     assert.equal(JSON.stringify(bench.audits()).includes(CANARY), false, 'never a byte of the image in the audit')
@@ -331,6 +336,29 @@ describe('a photo through a real House', () => {
     assert.equal((await s.request(PART, { shot: '0123456789abcdef', offset: SHOT_CHUNK_BYTES })).status, RES_STATUS.noScope)
     scopes(all)
     assert.deepEqual(calls, [], 'nothing reached the pipe')
+  })
+
+  test("the person's own tab: `person` from the device's scopes, never its body; the app's no-scope is 0x03, audited", async () => {
+    calls.length = 0
+    later()
+    assert.equal((await s.request(SHOT, { deskId: 'desk-1', paneId: 'web:t1', person: true })).status, RES_STATUS.badRequest, 'the device never says it')
+    const all = bench.registry.get(deviceId())!.scopes
+    assert.ok(all.includes('peek:browser:person'))
+    scopes(all.filter((x) => x !== 'peek:browser:person'))
+    later()
+    assert.equal((await s.request(SHOT, { deskId: 'desk-1', paneId: 'web:t1' })).status, RES_STATUS.ok, "the agents' tabs still go")
+    assert.deepEqual(calls, [{ op: 'peek.browser.shot', args: { deskId: 'desk-1', paneId: 'web:t1', person: false } }])
+    later()
+    answer = async () => { throw new ReadError('refused', 'no-scope') }
+    assert.deepEqual(await s.request(SHOT, { deskId: 'desk-1', paneId: 'web:you' }), { status: RES_STATUS.noScope, body: { error: 'no-scope' } })
+    const last = bench.audits().at(-1)!
+    assert.deepEqual([last.act, last.result, last.target, last.deviceId], ['peek.browser.shot', 'refused:no-scope', 'web:you', deviceId()])
+    answer = async () => ({ jpeg: jpeg64(1280, 720, 300_000) })
+    scopes(all)
+    later()
+    calls.length = 0
+    assert.equal((await s.request(SHOT, { deskId: 'desk-1', paneId: 'web:t1' })).status, RES_STATUS.ok)
+    assert.equal(calls[0]!.args.person, true, 'given back, the scope rides again')
   })
 
   test('canary: the image crossed the relay only sealed; the photo stays in memory only, one per device', () => {

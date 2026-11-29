@@ -129,10 +129,13 @@ describe('the table of remote operations is total', () => {
   test('the scope families are those of the plan, and a device gets all of them at pairing', () => {
     assert.deepEqual([...SCOPE_FAMILIES], [
       'attention', 'channels', 'regency:read', 'manage:agents', 'manage:desks', 'manage:procs', 'manage:destructive',
-      'peek:terminal:read', 'peek:terminal:write', 'peek:browser',
+      'peek:terminal:read', 'peek:terminal:write', 'peek:browser', 'peek:browser:person',
     ])
     assert.deepEqual([...DEFAULT_SCOPES], [...SCOPE_FAMILIES])
     for (const l of OPS) assert.ok(l.scope === 'session' || ALL.has(l.scope), l.name)
+    // The person's own browser tab is a scope no line asks: the portal hands it to tetherd with the photo (peek-browser.test).
+    assert.deepEqual(OPS.filter(l => l.scope === 'peek:browser:person'), [])
+    assert.ok(RANGE_SCOPES[0x05]!.includes('peek:browser:person'))
     assert.deepEqual(knownScopes(['peek:browser', 'root', 'attention', 7, 'attention']), ['attention', 'peek:browser'])
   })
 
@@ -395,6 +398,7 @@ describe("the class 'observe' (RR6 6.1, 6.2): peeking at a terminal without sett
       assert.deepEqual([line(n).scope, line(n).presence, line(n).mutates, line(n).gesture], ['peek:browser', 'unlocked', false, false], n)
       assert.equal(status(gate(req(OP_CODES[n]), ctx({ scopes: new Set([...ALL].filter(s => s !== 'peek:browser')) }))), RES_STATUS.noScope, `${n}: needs peek:browser`)
       assert.equal(status(gate(req(OP_CODES[n]), ctx({ scopes: new Set(['peek:browser']) }))), RES_STATUS.ok, `${n}: peek:browser is enough`)
+      assert.equal(status(gate(req(OP_CODES[n]), ctx({ scopes: new Set(['peek:browser:person']) }))), RES_STATUS.noScope, `${n}: the person's tab alone opens nothing`)
     }
     assert.deepEqual([line('peek.browser.shot').body, line('peek.browser.shot').pipe, line('peek.browser.part').body, line('peek.browser.part').pipe], [['deskId', 'paneId'], ['ext-request'], ['shot', 'offset'], []])
     for (const n of ['peek.terminal.open', 'peek.terminal.close'] as const) {
