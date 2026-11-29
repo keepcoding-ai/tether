@@ -2,7 +2,9 @@
 // The one screen so far; the effort's own pane and the label editor come in the next steps (`openEffort` below is where they plug).
 import type { GroupPanelPartInitParameters, IContentRenderer, ITabRenderer } from 'dockview-core'
 import type { Disposable, TetherUi, TreePane } from '../../app/renderer/ext-api.ts'
+import { quickAbilities, type QuickFrame } from '../../app/renderer/quick-card-rules.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
+import { tierOf } from '../regency/renderer/layout-rules.ts'
 import {
   CMD, EFFORT_COMPONENT, EFFORT_LAYOUT, EFFORT_TAB, EFFORT_TYPE, WORKBENCH_COMPONENT, WORKBENCH_LAYOUT, WORKBENCH_PANE_ID, WORKBENCH_TAB, WORKBENCH_TITLE,
 } from './manifest.ts'
@@ -121,7 +123,14 @@ export function activate(ui: TetherUi): Disposable[] {
       return
     }
     lastPeek = peekSize(g, lastPeek)
-    ui.panes.peekNew(EFFORT_TYPE, { id: paneId, title: paneTitle(client.get(id)?.title), params: effortParams(id), ...(how?.over ? { over: how.over } : {}) })
+    const area = how?.over
+    // The card grows over the board's area, as far as the tier allows (the Regency's rule); the size the person picks with the card's button is remembered.
+    const quick: QuickFrame | undefined = area ? { area, abilities: () => quickAbilities(tierOf(area.getBoundingClientRect().width), false) } : undefined
+    ui.panes.peekNew(EFFORT_TYPE, {
+      id: paneId, title: paneTitle(client.get(id)?.title), params: effortParams(id),
+      ...(area ? { over: area } : {}),
+      ...(quick ? { quick, size: lastPeek, onSize: (s: PeekSize) => { lastPeek = s } } : {}),
+    })
   }
 
   const host: WorkbenchHost = {

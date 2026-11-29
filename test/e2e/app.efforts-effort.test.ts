@@ -220,6 +220,24 @@ test('efforts effort pane: open by click, title, status, decision, owner, channe
     await page.screenshot({ path: join(SHOTS, 'effort-quickview.png') })
     await page.keyboard.press('Escape')
     await page.waitForSelector('#peek[data-open="true"]', { state: 'detached' }).catch(() => {})
+    assert.equal(await page.locator('#peek[data-size]').count(), 0, 'closed: no size mark left')
+
+    // ---- 7. Alt peeks small, Ctrl+click peeks large, Esc reduces ----
+    console.log('step 7')
+    const sizeOf = (): Promise<string | null> => page.evaluate(() => document.querySelector('#peek')?.getAttribute('data-size') ?? null)
+    await page.locator(`.ef-card[data-effort="${e2}"]`).click({ modifiers: ['Alt'] })
+    await page.waitForSelector('#peek[data-open="true"]')
+    assert.equal(await sizeOf(), 'docked', 'Alt peeks small')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#peek[data-open="true"]', { state: 'detached' }).catch(() => {})
+    await page.locator(`.ef-card[data-effort="${e2}"]`).click({ modifiers: ['Control'] })
+    await page.waitForSelector('#peek[data-open="true"]')
+    await page.waitForFunction(() => document.querySelector('#peek')?.getAttribute('data-size') === 'large')
+    await page.screenshot({ path: join(SHOTS, 'effort-quickview-large.png') })
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => document.querySelector('#peek')?.getAttribute('data-size') === 'docked')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#peek[data-open="true"]', { state: 'detached' }).catch(() => {})
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})
