@@ -1,0 +1,319 @@
+# Hospedar o seu próprio relay
+
+Este guia é para quem administra um servidor e quer rodar o relay do tether por conta própria. Você não precisa conhecer o tether por dentro. Tudo o que está aqui existe no código de `remote/relay/`; onde algo não existe, o guia diz.
+
+## 1. O que o relay é e o que ele não é
+
+O relay é uma ponte. A casa (o tether no computador de alguém) e o aparelho (o celular ou navegador que controla a casa) se conectam a ele, e ele repassa as mensagens de um lado para o outro. Ele guarda tudo em memória e nada em disco. Se o processo reinicia, as conexões caem e voltam sozinhas.
+
+**O que ele não faz:**
+
+- Não lê o conteúdo. As mensagens são cifradas de ponta a ponta entre o tether e o aparelho. O relay só enxerga quadros binários opacos.
+- Não forja mensagens. Quem hospeda o relay pode negar serviço (derrubar, atrasar, recusar), mas não consegue ler nem inventar o que a casa e o aparelho dizem um ao outro.
+
+**O que ele vê:**
+
+- O endereço IP de quem se conecta (casas e aparelhos).
+- Os horários das conexões e das mensagens.
+- O tamanho de cada mensagem.
+- Quais casas estão online, e quantos aparelhos cada uma tem conectados.
+
+**Quem mais faz parte da confiança:** o app web, a página que o aparelho abre para falar com a casa. Quem hospeda esse app entrega o código que roda no aparelho. Se ele for adulterado, o conteúdo pode ser lido no aparelho. Por isso a confiança no relay próprio é, na prática, a confiança em quem hospeda o relay e o app web (a tela do tether diz o mesmo).
+
+## 2. Requisitos e como subir
+
+Você precisa de:
+
+- Node 24 ou mais novo (`engines` no `package.json` do relay).
+- O repositório do tether inteiro, não só a pasta `remote/relay/`: o relay importa o módulo do protocolo de `src/remote/`.
+- A dependência `ws`, instalada com `npm ci` dentro de `remote/relay`.
+
+```sh
+cd remote/relay && npm ci        # uma vez
+cd ../..                         # raiz do repositório
+node remote/relay/src/main.ts serve --port 8787 --host localhost --aud relay.exemplo.com --origins https://app.exemplo.com --trust-proxy 127.0.0.1/32,::1/128
+```
+
+Cada opção tem uma variável de ambiente equivalente. A opção de linha de comando vence a variável.
+
+| Opção | Variável | Padrão | O que faz |
+|---|---|---|---|
+| `--port N` | `RELAY_PORT` | `8787` | Porta de escuta (0 a 65535; 0 escolhe uma livre). |
+| `--host H` | `RELAY_HOST` | `localhost` | Interface em que escuta. Atrás de um proxy na mesma máquina, deixe `localhost`. Para escutar em outra interface, informe o endereço dela. |
+| `--aud A` | `RELAY_AUD` | `localhost:<porta>` | A identidade do relay (seção 3). |
+| `--origins a,b` | `RELAY_ORIGINS` | sem conferência | Origens aceitas no lado do aparelho, separadas por vírgula. Cada uma tem de ser idêntica ao cabeçalho `Origin` que o navegador manda, por exemplo `https://app.exemplo.com`. |
+| `--trust-proxy CIDR,CIDR` | `RELAY_TRUST_PROXY` | nenhum | Proxies em que o relay acredita para ler o `X-Forwarded-For`. Aceita endereços soltos ou faixas, IPv4 e IPv6. |
+| `--bans ARQUIVO` | `RELAY_BANS` | nenhum | Arquivo de banimento do operador (seção 5). |
+| (sem opção) | `RELAY_LIMIT_<NOME>` | ver seção 4 | Ajusta um limite. |
+| (sem opção) | `RELAY_STATS_MS` | `60000` | Período da linha `relay.stats`, em milissegundos. `0` desliga. |
+
+Detalhes que valem saber:
+
+- Sem `--origins`, o relay não confere a `Origin`. O código descreve isso como "para bancada e testes". Em produção, sempre informe. A conferência vale só para o lado do aparelho (`/v1/device`); o lado da casa (`/v1/house`) não passa por ela.
+- Um valor inválido em qualquer opção, uma entrada malformada em `--trust-proxy`, um arquivo `--bans` ilegível ou uma variável `RELAY_LIMIT_*` com nome desconhecido impedem o relay de subir. Isso é de propósito: um erro de digitação não pode deixar um limite diferente do que você acredita ter configurado.
+- Existe `npm run serve` dentro de `remote/relay`, que roda `node src/main.ts serve` sem opções (só variáveis de ambiente).
+
+### Rotas
+
+O relay responde só a estas rotas:
+
+- `GET /healthz`: devolve `200 ok` em texto simples. Use como verificação de saúde. Qualquer outra requisição HTTP recebe `404`.
+- WebSocket em `/v1/house`: a casa.
+- WebSocket em `/v1/device`: o aparelho (confere `Origin` quando `--origins` está definido; falha com `403`).
+
+O subprotocolo WebSocket é `tether-remote.v1`; sem ele a conexão é recusada com `400`. Acima do limite de conexões por IP a resposta é `429`.
+
+### TLS
+
+**O relay não fala TLS.** Não existe opção de certificado no relay. A conexão `wss://` termina no proxy da frente, e o relay recebe `ws://` simples. O tether só aceita `wss://` para qualquer endereço, e `ws://` apenas para `localhost`. Portanto, na internet, o proxy com TLS é obrigatório.
+
+### Exemplo atrás de proxy: Caddy
+
+```caddy
+relay.exemplo.com {
+    reverse_proxy localhost:8787
+}
+```
+
+O Caddy já cuida de WebSocket e acrescenta o endereço do cliente ao `X-Forwarded-For`. Rode o relay com:
+
+```sh
+node remote/relay/src/main.ts serve --port 8787 --aud relay.exemplo.com \
+  --origins https://app.exemplo.com --trust-proxy 127.0.0.1/32,::1/128
+```
+
+### Exemplo atrás de proxy: nginx
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name relay.exemplo.com;
+    # ssl_certificate e ssl_certificate_key aqui
+
+    location /v1/house  { proxy_pass http://localhost:8787; include relay-ws.conf; }
+    location /v1/device { proxy_pass http://localhost:8787; include relay-ws.conf; }
+    location = /healthz { proxy_pass http://localhost:8787; }
+}
+```
+
+E `relay-ws.conf`:
+
+```nginx
+proxy_http_version 1.1;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection "upgrade";
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_read_timeout 120s;
+```
+
+O `proxy_read_timeout` de 120 s é uma sugestão deste guia, não vem do código. O relay fecha uma conexão sem nenhum quadro por 90 s (`idleMs`); o padrão do nginx, 60 s, cortaria conexões ociosas antes disso.
+
+### `--trust-proxy`: obrigatório atrás de proxy, perigoso sem
+
+O relay limita conexões e verificações por endereço IP. Atrás de um proxy, todas as conexões chegam do endereço do proxy.
+
+- **Atrás de proxy, sem `--trust-proxy`:** o relay vê um único IP para todo mundo, e todos dividem o mesmo limite (20 conexões por IP). O serviço trava com poucas casas.
+- **Com `--trust-proxy`:** o relay lê o cliente real do `X-Forwarded-For`, de trás para frente, até o primeiro endereço que não é um proxy confiável. Só vale quando a conexão vem de um endereço da lista.
+- **Sem proxy, com `--trust-proxy`:** qualquer cliente poderia forjar o cabeçalho e escolher o IP com que é contado, escapando dos limites. Se o relay está exposto direto à internet, não use `--trust-proxy`.
+
+Liste só os endereços do seu proxy. No exemplo, o proxy roda na mesma máquina e conecta por `127.0.0.1` ou `::1`.
+
+## 3. O `aud`: a identidade do relay
+
+O `aud` é o nome pelo qual o relay se identifica. A casa e os aparelhos assinam esse nome nas provas que apresentam. Se o `aud` do relay não for igual ao que eles assinaram, a prova não vale.
+
+- O tether calcula o `aud` a partir do endereço do relay: o host em minúsculas, com a porta quando ela existe. Para `wss://relay.exemplo.com/v1/house`, o `aud` é `relay.exemplo.com`. Para `wss://relay.exemplo.com:8443/v1/house`, é `relay.exemplo.com:8443`.
+- O `--aud` do relay tem de ser exatamente esse texto. Regras: de 1 a 253 caracteres ASCII visíveis, sem maiúsculas.
+- O padrão (`localhost:<porta>`) só serve para bancada. Atrás de proxy, defina sempre.
+- **Trocar o endereço do relay muda o `aud` e invalida os aparelhos já pareados.** Cada aparelho precisa parear de novo. Escolha o endereço definitivo antes de pareá-los.
+
+## 4. Limites
+
+Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20 conectados espiando terminais). Para mudar um, defina a variável `RELAY_LIMIT_<NOME>`, com um inteiro positivo. O nome é o do limite em maiúsculas, com `_` antes de cada maiúscula (`connsPerIp` vira `RELAY_LIMIT_CONNS_PER_IP`). Os limites que você mudar aparecem no log na linha `relay.limits`.
+
+| Limite | Padrão | O que protege | Variável |
+|---|---|---|---|
+| `maxPreAuth` | 4096 bytes | Maior quadro antes de a conexão provar quem é. | `RELAY_LIMIT_MAX_PRE_AUTH` |
+| `maxOuter` | 262 152 bytes | Maior quadro depois de autenticado; é também o `maxPayload` do WebSocket. | `RELAY_LIMIT_MAX_OUTER` |
+| `authDeadlineMs` | 10 000 | Tempo que uma conexão tem para se autenticar. | `RELAY_LIMIT_AUTH_DEADLINE_MS` |
+| `failDelayMs` | 500 | Atraso das recusas uniformes (todas parecem iguais e saem no mesmo tempo). | `RELAY_LIMIT_FAIL_DELAY_MS` |
+| `idleMs` | 90 000 | Conexão sem nenhum quadro por esse tempo é fechada. | `RELAY_LIMIT_IDLE_MS` |
+| `secondHousePingMs` | 5 000 | Tempo que a primeira casa tem para responder quando uma segunda prova a mesma chave. | `RELAY_LIMIT_SECOND_HOUSE_PING_MS` |
+| `connsPerIp` | 20 | Conexões simultâneas por IP. | `RELAY_LIMIT_CONNS_PER_IP` |
+| `pendingPerIp` | 5 | Conexões ainda não autenticadas por IP. | `RELAY_LIMIT_PENDING_PER_IP` |
+| `routesPerHouse` | 32 | Aparelhos conectados ao mesmo tempo em uma casa. | `RELAY_LIMIT_ROUTES_PER_HOUSE` |
+| `pairMissPerIp` | 5 | Tentativas de pareamento sem ninguém escutando, por IP, na janela abaixo. Acima disso, todo pareamento desse IP é recusado. | `RELAY_LIMIT_PAIR_MISS_PER_IP` |
+| `pairMissWindowMs` | 60 000 | Janela do limite anterior. | `RELAY_LIMIT_PAIR_MISS_WINDOW_MS` |
+| `routeQueueBytes` | 1 048 576 | Bytes na fila para um aparelho. Acima disso, a rota dele cai. | `RELAY_LIMIT_ROUTE_QUEUE_BYTES` |
+| `houseQueueBytes` | 8 388 608 | Bytes na fila para uma casa. Acima disso, a rota que escreve cai. | `RELAY_LIMIT_HOUSE_QUEUE_BYTES` |
+| `listensPerHour` | 10 | Pareamentos abertos por casa por hora (um ativo por vez). | `RELAY_LIMIT_LISTENS_PER_HOUR` |
+| `houseDiscards` | 3 | Quadros de uma casa para rotas que nunca existiram antes de a conexão dela ser fechada. | `RELAY_LIMIT_HOUSE_DISCARDS` |
+| `maxConns` | 10 000 | Conexões no processo inteiro. A tabela de IPs vai até o dobro. | `RELAY_LIMIT_MAX_CONNS` |
+| `maxAccounts` | 20 000 | Contas de casa (o que cada casa usou) guardadas ao mesmo tempo. | `RELAY_LIMIT_MAX_ACCOUNTS` |
+| `accountTtlMs` | 3 600 000 | Uma conta sem uso por esse tempo é esquecida. | `RELAY_LIMIT_ACCOUNT_TTL_MS` |
+| `routeFramesPerSecond` | 1 000 | Quadros repassados por segundo, por casa e por sentido. | `RELAY_LIMIT_ROUTE_FRAMES_PER_SECOND` |
+| `routeFramesBurst` | 4 000 | Quadros de uma vez por sentido (4 s na taxa cheia). | `RELAY_LIMIT_ROUTE_FRAMES_BURST` |
+| `routeBytesPerSecond` | 4 194 304 | Bytes repassados por segundo, por casa e por sentido. | `RELAY_LIMIT_ROUTE_BYTES_PER_SECOND` |
+| `routeBytesBurst` | 41 943 040 | Bytes de uma vez por sentido. | `RELAY_LIMIT_ROUTE_BYTES_BURST` |
+| `denyPerMinute` | 30 | Quadros de revogação (`H_DENY`) por minuto, por casa. | `RELAY_LIMIT_DENY_PER_MINUTE` |
+| `denyBurst` | 16 | Quadros de revogação de uma vez. | `RELAY_LIMIT_DENY_BURST` |
+| `controlPerSecond` | 20 | Quadros de controle da casa por segundo (ping, pong, fechar rota, abrir e cancelar pareamento). | `RELAY_LIMIT_CONTROL_PER_SECOND` |
+| `controlBurst` | 100 | Quadros de controle de uma vez. | `RELAY_LIMIT_CONTROL_BURST` |
+| `violationsToBan` | 5 | Violações na janela abaixo que banem uma casa. | `RELAY_LIMIT_VIOLATIONS_TO_BAN` |
+| `violationWindowMs` | 600 000 | Janela de contagem das violações. | `RELAY_LIMIT_VIOLATION_WINDOW_MS` |
+| `violationGapMs` | 1 000 | Excessos da mesma casa dentro desse intervalo não contam de novo: uma enxurrada é uma violação por segundo. | `RELAY_LIMIT_VIOLATION_GAP_MS` |
+| `banBaseMs` | 60 000 | Duração do primeiro banimento automático. | `RELAY_LIMIT_BAN_BASE_MS` |
+| `banMaxMs` | 3 600 000 | Duração máxima de um banimento automático. | `RELAY_LIMIT_BAN_MAX_MS` |
+| `banMemoryMs` | 86 400 000 | Por quanto tempo, depois de um banimento acabar, o relay lembra dele para o próximo ser mais longo. | `RELAY_LIMIT_BAN_MEMORY_MS` |
+| `maxAutoBans` | 10 000 | Registros de banimento automático guardados (o mais antigo sai primeiro). | `RELAY_LIMIT_MAX_AUTO_BANS` |
+| `maxOperatorBans` | 10 000 | Entradas da lista do operador. O que passar é cortado, e o corte vai para o log. | `RELAY_LIMIT_MAX_OPERATOR_BANS` |
+| `maxBufferedBytes` | 268 435 456 | Bytes esperando em todos os sockets juntos. Acima disso, a rota que escreve cai. | `RELAY_LIMIT_MAX_BUFFERED_BYTES` |
+| `verifiesPerIpPerMinute` | 60 | Verificações de assinatura por IP por minuto. Acima disso, a recusa uniforme sai sem verificar. | `RELAY_LIMIT_VERIFIES_PER_IP_PER_MINUTE` |
+
+### Muitos aparelhos atrás de um IP (CGNAT, NAT, redes de empresa)
+
+O limite de conexões é por IP. Uma casa e 20 aparelhos na mesma rede (um escritório, uma operadora com CGNAT, uma casa com vários celulares) aparecem para o relay como o mesmo IP: são 21 conexões, acima do padrão de 20 (`connsPerIp`). O 21º é recusado com `429`.
+
+- Se os seus usuários costumam compartilhar rede, suba `RELAY_LIMIT_CONNS_PER_IP` (por exemplo para 60).
+- O limite `verifiesPerIpPerMinute` (60) vem calculado como três verificações por conexão permitida; se subir `connsPerIp`, suba esse na mesma proporção (três vezes o valor).
+### IPv6
+
+Para endereços IPv6 o relay conta por bloco `/64`, não por endereço: uma assinante recebe um `/64` inteiro, e contar os endereços um a um deixaria uma única pessoa encher a tabela. Na prática, todos os dispositivos de uma mesma rede IPv6 doméstica dividem o mesmo contador. Valem as mesmas orientações do NAT. Endereços IPv4 mapeados (`::ffff:a.b.c.d`) são tratados como IPv4.
+
+## 5. Banimento
+
+O relay bane uma casa pelo identificador dela (64 dígitos hexadecimais). Para a casa e para os aparelhos dela, uma casa banida aparece como casa offline: não há mensagem de "você foi banido".
+
+### Automático
+
+Cada excesso de um limite de taxa (quadros, bytes, quadros de revogação, quadros de controle) e o teto de quadros descartados contam como uma violação da casa. As regras, todas ajustáveis na seção 4:
+
+- Excessos da mesma casa com menos de 1 s entre eles contam como uma violação só.
+- 5 violações em 10 minutos banem a casa.
+- O primeiro banimento dura 60 s. Cada novo banimento dentro de 24 h após o fim do anterior dobra a duração, até 1 hora.
+- O banimento é por identificador de casa: reconectar não zera.
+- O relay guarda até 10 000 registros e descarta o mais antigo.
+
+### Do operador
+
+Um arquivo de texto, uma casa por linha:
+
+```text
+# casas banidas
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  # motivo, se quiser
+```
+
+- Cada linha é um identificador de casa: 64 dígitos hexadecimais em minúsculas.
+- `#` começa um comentário (linha inteira ou fim de linha). Linhas vazias são ignoradas.
+- Linha que não é nenhuma dessas coisas é ignorada e contada em `skipped` no log (o texto dela não vai para o log).
+- Arquivo maior que 8 MiB não é lido.
+- O arquivo é lido antes de a porta abrir. Se não existir ou não puder ser lido, o relay não sobe.
+- Cada banimento do arquivo vale até a próxima recarga.
+
+Para recarregar sem reiniciar, envie `SIGHUP` ao processo (`kill -HUP <pid>`). A lista inteira é substituída; os banimentos automáticos continuam. Uma casa banida que está online perde a conexão na hora. Se o arquivo sumiu ou não pôde ser lido na recarga, a lista anterior fica e o log traz `bans.reload-failed` com o motivo.
+
+**No Windows não existe `SIGHUP`.** O relay registra o tratador mas o sistema nunca o dispara. Para mudar a lista no Windows, reinicie o processo.
+
+**De onde vem o identificador:** o relay não escreve o identificador de nenhuma casa no log (de propósito). Não existe, neste pacote, ferramenta que o liste para o operador. Ele tem de chegar de fora, por exemplo da própria pessoa dona da casa.
+
+## 6. Observação
+
+Os logs saem no stdout, um objeto JSON por linha, sempre com `t` (horário em ISO) e `event`. Redirecione para o seu sistema de logs (journald, Docker, arquivo com rotação).
+
+**Nunca aparecem nos logs:** endereço IP, identificador de casa, bilhete, nem prova. O relay guarda isso só na memória, enquanto precisa.
+
+Linhas que o processo principal escreve:
+
+| Evento | Quando | Campos |
+|---|---|---|
+| `relay.listening` | Ao subir | `port`, `aud`, `origins` (quantidade, ou `any`), `proxies` (quantidade), `bans` (`file` ou `none`) |
+| `relay.limits` | Ao subir, só se você mudou algum limite | os limites mudados e seus valores |
+| `relay.stats` | A cada `RELAY_STATS_MS` (60 s) | ver abaixo |
+| `relay.stopped` | Ao parar por `SIGINT` ou `SIGTERM` | `signal`, `peers`, `houses`, `routes`, `listens`, `ips` |
+| `relay.failed` | Quando não consegue subir | `error` |
+| `bans.loaded` | Ao carregar ou recarregar o arquivo | `size`, `skipped` |
+| `bans.reload-failed` | Recarga que não funcionou | `reason` |
+
+Campos de `relay.stats`:
+
+- `peers`: conexões abertas agora.
+- `houses`: casas online.
+- `routes`: aparelhos conectados (rotas abertas).
+- `listens`: pareamentos esperando.
+- `ips`: endereços (ou blocos) diferentes na tabela.
+- `queued`: itens esperando prazo (autenticação e recusas atrasadas).
+- `peakBuffered`: maior fila vista em um socket antes de escrever nele.
+- `banned`: casas banidas agora (operador e automático).
+- `accounts`: contas de casa guardadas.
+- `violations`: violações contadas desde que o processo subiu.
+- `rss` e `heapUsed`: memória do processo, em bytes.
+
+Eventos do núcleo, para diagnóstico. Todos vêm com campos pequenos, nunca com identificadores: `limit.conns`, `limit.rate`, `limit.deny-rate`, `limit.control`, `limit.deny`, `limit.listen`, `limit.pair-miss`, `limit.routes`, `limit.verify`, `limit.buffered`, `route.slow`, `route.discard`, `ban.auto`, `ban.operator`, `ban.operator-full`, `ban.lifted`, `ban.list`, `ban.truncated`, `ban.evict`, `account.evict`, `house.up`, `house.down`, `house.replaced`, `house.second-refused`, `house.refused`, `house.error`, `device.refused`, `device.error`, `auth.deadline`, `frame.text`, `frame.unexpected`, `frame.too-big`, `frame.malformed`, `core.error`.
+
+Sinais úteis:
+
+- `limit.conns` com frequência: conexões acima de `connsPerIp` ou `maxConns` (veja NAT na seção 4).
+- `ban.auto`: uma casa passou dos limites (`strikes` e `ms` dizem quantas vezes e por quanto tempo).
+- `core.error`: um defeito no relay custou uma conexão. Guarde a linha e avise os mantenedores.
+
+**Retenção sugerida: 7 dias.** Mesmo sem IP no log, horários e volumes dizem algo sobre o uso. O relay não grava nada em disco; a retenção dos logs é sua.
+
+## 7. Capacidade
+
+A bancada de carga roda o relay em um processo filho e simula casas e aparelhos reais (admissão com bilhete, quadros nos dois sentidos, entra e sai contínuo).
+
+```sh
+cd remote/relay && npm ci                                  # uma vez
+cd ../..
+node remote/relay/bench/run.ts                             # padrão: 20 casas x 5 aparelhos, 1 min
+node remote/relay/bench/run.ts --houses 250 --devices 20 --minutes 5
+node remote/relay/bench/run.ts --houses 500 --devices 20 --minutes 30 --rss-max-mb 1024
+```
+
+(`npm run bench` dentro de `remote/relay` roda o mesmo `bench/run.ts`.) O relatório sai em JSON na pasta temporária do sistema (`tether-relay-bench/`), ou onde `--out` ou `RELAY_BENCH_OUT_DIR` apontarem. O código de saída é 0 quando tudo passa e 1 quando algo reprova. A lista completa de opções e o que cada número significa estão em `bench/README.md`.
+
+Como ler o veredito:
+
+- **Heap pós-GC:** "plano" é bom (cresce menos que 5% por hora). "Inconclusivo" aparece em janelas curtas (menos de 5 min) e não reprova; para provar que não há vazamento, rode 30 minutos.
+- **RSS:** o máximo de memória do processo, contra `--rss-max-mb` (512 por padrão).
+- **Repasse (p99):** tempo entre quem envia e quem recebe, contra `--p99-max-ms` (250 por padrão). Como a bancada roda na mesma máquina, o número inclui o atraso do próprio laço dela.
+- **Perdas:** deve ser zero.
+- **Carga honesta:** violações, casas banidas, rotas derrubadas por limite e recusas devem ser zero. Se não forem, o achado é sobre os limites.
+
+**O que foi medido em bancada até agora:** 250 casas com 20 aparelhos cada (5 250 conexões): cerca de 275 MB de RSS, p99 de repasse em torno de 50 ms, zero perdas. **A carga de 500 casas x 20 aparelhos por 30 minutos ainda não foi rodada.** Não trate 500 x 20 como capacidade comprovada. Com 10 500 conexões, a estimativa do README da bancada é de 450 a 750 MB de RSS, e atenção: o padrão de `maxConns` é 10 000, abaixo disso. A bancada sobe esse limite sozinha acima de 10 000 conexões; em produção você teria de subir `RELAY_LIMIT_MAX_CONNS` também.
+
+## 8. Apontar o tether para o seu relay
+
+Pela tela do tether (a tela de acesso remoto):
+
+1. Escolha "Relay próprio".
+2. Em "Endereço do relay", informe o endereço com o caminho da casa, por exemplo `wss://relay.exemplo.com/v1/house`. Só `wss://` é aceito; `ws://` só para `localhost`; sem usuário nem senha no endereço.
+3. Em "Endereço do app do celular", informe onde o app web está publicado, por exemplo `https://app.exemplo.com/`. Só `https://` (ou `http://` para `localhost`), sem usuário, senha nem `#`. É esse endereço que o QR do pareamento abre.
+4. Clique em "Ligar" (ou "Salvar", se já usa um relay próprio).
+
+Se já havia aparelhos pareados em outro relay, a tela avisa: "Ao trocar de relay, os aparelhos pareados deixam de entrar. Você vai parear cada um de novo." Isso acontece porque os bilhetes dos aparelhos carregam o `aud` do relay (seção 3). Trocar de relay com aparelhos pareados exige confirmação.
+
+**Na linha de comando:** `tether remote on <endereço-do-relay> [--web <endereço-do-app>] [--confirm]` existe, mas é só de bancada: funciona apenas com a variável `TETHER_TEST_REMOTE=1` no ambiente da CLI e do tetherd, e o código a descreve como "uma bandeira de teste, nunca para uso". Para uso real, a tela é o caminho. A CLI de uso normal tem `tether remote status`, `tether remote off` e `tether remote revoke <aparelho>`.
+
+**O app web:** o app que o aparelho abre fica em `remote/web/`. O build (`node remote/web/build.mjs --relay wss://relay.exemplo.com`) grava o endereço do relay (só o host, sem caminho) no app e na política de segurança da página. Publique a pasta gerada (`remote/web/dist` por padrão) em um endereço `https://`, e use esse mesmo endereço em `--origins` e na tela do tether. Este guia não cobre como publicar o app em si.
+
+## 9. Docker
+
+A imagem oficial do relay ainda não foi publicada, e não há `Dockerfile` neste pacote. Rode com Node direto, como na seção 2.
+
+## 10. Resíduos conhecidos
+
+O que este desenho não esconde, mesmo com a cifra de ponta a ponta:
+
+- **Ritmo e tamanho.** Quem observa a rede (o relay, o seu provedor, o proxy) vê quando as mensagens passam e o tamanho delas, e pode inferir atividade sem ler nada: por exemplo, que alguém está digitando, ou que uma foto de aba foi enviada.
+- **Número de aparelhos.** O relay sabe quantos aparelhos cada casa tem conectados em cada momento.
+- **Teclado "Senha".** O modo "Senha" do teclado não repete o texto na tela, mas o ritmo das teclas continua visível como tráfego, pelo mesmo motivo do primeiro item.
+- **Endereços IP e horários** de casas e aparelhos, como na seção 1.
+
+**O que ainda falta antes de abrir um serviço a terceiros:**
+
+- Um modelo formal do protocolo (hoje há especificação e testes, não prova formal).
+- Um manifesto de release assinado do app web, para o aparelho conferir o que baixou.
+- Termos de uso e adequação à LGPD.
+
+Para uso próprio ou de um grupo que se conhece, nada disso impede de rodar. Para oferecer o relay ao público, trate como pendência.
