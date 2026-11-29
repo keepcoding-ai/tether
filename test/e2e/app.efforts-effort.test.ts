@@ -224,6 +224,9 @@ test('efforts effort pane: open by click, title, status, decision, owner, channe
 
     // ---- 7. Alt peeks small, Ctrl+click peeks large, Esc reduces ----
     console.log('step 7')
+    // A common laptop window: the large peek must work there, whatever this machine's screen is.
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w?.unmaximize(); w?.setSize(1366, 768) })
+    await page.waitForFunction(() => document.documentElement.clientWidth >= 1360 && document.documentElement.clientWidth <= 1370)
     const sizeOf = (): Promise<string | null> => page.evaluate(() => document.querySelector('#peek')?.getAttribute('data-size') ?? null)
     await page.locator(`.ef-card[data-effort="${e2}"]`).click({ modifiers: ['Alt'] })
     await page.waitForSelector('#peek[data-open="true"]')

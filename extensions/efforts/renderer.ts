@@ -136,7 +136,7 @@ export function activate(ui: TetherUi): Disposable[] {
     lastPeek = peekSize(g, lastPeek)
     const area = how?.over
     // The card grows over the board's area, as far as the tier allows (the Regency's rule); the size the person picks with the card's button is remembered.
-    const quick: QuickFrame | undefined = area ? { area, abilities: () => quickAbilities(tierOf(area.getBoundingClientRect().width), false) } : undefined
+    const quick: QuickFrame | undefined = area ? { area, abilities: () => quickAbilities(tierOf(window.innerWidth), false) } : undefined
     ui.panes.peekNew(EFFORT_TYPE, {
       id: paneId, title: paneTitle(client.get(id)?.title), params: effortParams(id),
       ...(area ? { over: area } : {}),
