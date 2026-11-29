@@ -11,6 +11,19 @@
 .rr-fp code { font-family: var(--mono, monospace); color: var(--fg); letter-spacing: .02em; }
 .rr-acts { align-items: center; }
 .rr-ask:empty, .rr-ask[hidden] { display: none; }
+
+/* The relay (RR8): the options are the Regency's radio rows (.rg-cr-opt), the fields its input box (.rg-cr-in); the hint of
+   each option is an icon with a tooltip. Buttons keep their own width: nothing here stretches them. */
+.rr-relay[hidden], .rr-relay-fields[hidden] { display: none; }
+.rr-relay-opts { display: flex; flex-direction: column; gap: 2px; }
+.rr-relay-opts .rg-cr-opt > .rg-ic { margin-left: auto; color: var(--fg-dim); }
+.rr-relay-fields { display: flex; flex-direction: column; gap: 8px; }
+.rr-relay-fields .rr-sas { font-size: 12px; }
+.rr-relay-fields .rr-sas > span:first-child { display: inline-flex; align-items: center; gap: 4px; }
+.rr-relay-dyn { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.rr-relay-dyn:empty { display: none; }
+.rr-relay-dyn > :is(p, blockquote, .rg-sr-x) { align-self: stretch; }
+.rr-terms { margin: 0; }
 .rr-ask { padding-top: 8px; }
 .rr-list { display: flex; flex-direction: column; }
 .rr-foot { margin-top: auto; flex-direction: column; align-items: flex-start; }
@@ -74,6 +87,9 @@
 
 /* Phone and tablet: 44 px for the field and the buttons (the Regency's rule covers .rg-sys-btn), the QR centred. */
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rr-sas-in { height: 48px; width: 100%; max-width: 14ch; }
+.rg:is([data-tier="mobile"], [data-tier="tablet"]) .rr-relay .rg-cr-opt { min-height: 44px; }
+.rg:is([data-tier="mobile"], [data-tier="tablet"]) .rr-relay .rg-cr-in { height: 44px; }
+.rg:is([data-tier="mobile"], [data-tier="tablet"]) .rr-relay .rg-cr-in input { font-size: 15px; }
 .rg[data-tier="mobile"] .rr-code-box { flex-direction: column; align-items: center; }
 .rg[data-tier="mobile"] .rr-qr { width: min(240px, 70vw); height: min(240px, 70vw); }
 .rg[data-tier="mobile"] .rr-code { justify-content: center; }
