@@ -749,7 +749,7 @@ export function activate(ui: TetherUi): Disposable[] {
         void effortEmbeds.answer(effortId, decisionId, a).then(r => { if ('refusal' in r) refuse('A decisão não foi respondida', r.refusal) })
       },
       accept: effortId => {
-        void effortEmbeds.accept(effortId).then(r => { if ('refusal' in r) refuse('O effort não foi aceito', r.refusal) })
+        void effortEmbeds.accept(effortId).then(r => { if ('refusal' in r) refuse('A frente não foi aceita', r.refusal) })
       },
     },
   }

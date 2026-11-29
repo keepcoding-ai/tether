@@ -106,7 +106,7 @@ describe('efforts desk', () => {
     const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1' })
     await own(b, e.id, 'd1')
     assert.equal(b.ownerOf('d1')?.owner, 'a1')
-    assert.ok((await b.notes(e.id)).some((t) => /^a mesa Casa passou de Beto para .*Ana.* \(pelo effort\)$/.test(t)))
+    assert.ok((await b.notes(e.id)).some((t) => /^a mesa Casa passou de Beto para .*Ana.* \(pela frente\)$/.test(t)))
     const entry = (await b.store.activity(e.id, { limit: 100 })).find((a) => a.field === 'desk-owner')
     assert.equal(entry?.kind, 'change')
     assert.equal(entry?.from, 'Beto')
@@ -191,7 +191,7 @@ describe('efforts desk', () => {
     const f = await createEffort(b.ctx, GUGA, { title: 'Dois', owner: 'a2' })
     await own(b, f.id, 'd1')
     assert.equal(b.ownerOf('d1')?.owner, 'a2')
-    assert.ok((await b.notes(e.id)).some((t) => /tomada por outro effort/.test(t)))
+    assert.ok((await b.notes(e.id)).some((t) => /tomada por outra frente/.test(t)))
     await setEffort(b.ctx, GUGA, e.id, { desk: null })
     assert.equal(b.ownerOf('d1')?.owner, 'a2')
     assert.equal(b.ownerOf('d1')?.givenBy, `effort:${f.id}`)
@@ -209,7 +209,7 @@ describe('efforts desk', () => {
     const before = (await b.notes(e.id)).length
     await reconcileDesks(b.ctx)
     assert.equal((await b.notes(e.id)).length, before)
-    assert.equal((await b.notes(f.id)).filter((t) => /pelo effort/.test(t)).length, 0)
+    assert.equal((await b.notes(f.id)).filter((t) => /pela frente/.test(t)).length, 0)
   })
 
   test('with for-agents off, set keeps the link and says the ownership was not given', async () => {
