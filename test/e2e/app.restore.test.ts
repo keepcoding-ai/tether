@@ -160,6 +160,10 @@ test('restore: panes painted before the daemon answers, loading stages, then ter
       await page.waitForFunction(id => document.querySelector(`.panel[data-slot-id="${id}"] .panel-loading`)?.hidden === true, id, { timeout: 5_000 })
     }
     await page.evaluate(id => window.__tether.activate(id), goneId)
+    // A slot the person stopped keeps its intent (`want: 'ended'`, 361216f5): the app does not start it on its own, so the
+    // missing folder shows when the person starts it again, and only on this pane.
+    await page.waitForFunction(id => { const o = document.querySelector(`.panel[data-slot-id="${id}"] .panel-overlay`); return !!o && !o.hidden && !!o.querySelector('button[data-action="start"]') }, goneId, { timeout: 20_000 })
+    await page.click(`.panel[data-slot-id="${goneId}"] .panel-overlay button[data-action="start"]`)
     await page.waitForFunction(id => {
       const p = document.querySelector(`.panel[data-slot-id="${id}"]`)
       const o = p?.querySelector('.panel-overlay')
