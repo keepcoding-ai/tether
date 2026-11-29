@@ -1,6 +1,6 @@
 // The remote extension's pure rules: who may ask what (E-7, A-2), the registry of devices (<home>/remote/devices.json) and
 // its transitions, the deny list it implies, and the projections that leave the extension. No I/O.
-import { PERSON_TAB_SCOPE } from '../../src/remote/scopes.ts'
+import { PERSON_TAB_SCOPE, SCOPE_FAMILIES, type ScopeFamily } from '../../src/remote/scopes.ts'
 import { LIVE_DOING, usableCredential, type CredentialRow, type DenyRow, type LiveDevice, type PortalDevice, type PushSubRow, type TicketRow } from '../../src/remoted/ipc.ts'
 
 export const EXT_ID = 'remote'
@@ -21,6 +21,8 @@ export const ORIGIN = {
   /** Ends a device's live sessions without revoking it: it lowers power, like revoke. */
   'session.end': 'any',
   'remote.on': 'app',
+  /** Sets what one device may do: it can raise power, so only the app, like pairing (the CLI only lowers power). */
+  'device.scopes': 'app',
   'pair.begin': 'app',
   'pair.sas': 'app',
   'pair.cancel': 'app',
@@ -95,6 +97,40 @@ export function migrateScopes(devices: readonly DeviceEntry[]): { devices: Devic
     return { ...d, scopes, scopeMigrations: [...applied, ...todo.map((m) => m.id)] }
   })
   return { devices: out, migrated }
+}
+
+/** A scope that means nothing without another one: switching the other off takes it off too. */
+export const SCOPE_NEEDS: Readonly<Partial<Record<ScopeFamily, ScopeFamily>>> = {
+  'peek:browser:person': 'peek:browser',
+}
+
+/**
+ * The scopes the person chose for one device (`device.scopes`), or why they are refused: not a list of strings, or a name
+ * that is not a scope family (refused, never dropped in silence). Duplicates go; the order is SCOPE_FAMILIES'; a scope whose
+ * SCOPE_NEEDS is off is taken off.
+ */
+export function chosenScopes(raw: unknown): { scopes: ScopeFamily[] } | { refused: 'shape' | 'unknown' } {
+  if (!Array.isArray(raw) || raw.length > 4 * SCOPE_FAMILIES.length || !raw.every((s) => typeof s === 'string')) return { refused: 'shape' }
+  if (!raw.every((s) => (SCOPE_FAMILIES as readonly string[]).includes(s))) return { refused: 'unknown' }
+  const on = SCOPE_FAMILIES.filter((s) => raw.includes(s))
+  return { scopes: on.filter((s) => { const need = SCOPE_NEEDS[s]; return need === undefined || on.includes(need) }) }
+}
+
+/**
+ * The device's scopes after the person's choice: the chosen families, plus any scope it holds that this version does not
+ * know (written by a newer one, which the person cannot see here). Every migration counts as applied: the choice is hers.
+ */
+export function withScopes(d: DeviceEntry, chosen: readonly ScopeFamily[]): DeviceEntry {
+  const foreign = d.scopes.filter((s) => !(SCOPE_FAMILIES as readonly string[]).includes(s))
+  const applied = Array.isArray(d.scopeMigrations) ? d.scopeMigrations.filter((x) => typeof x === 'string') : []
+  return { ...d, scopes: [...chosen, ...foreign], scopeMigrations: [...applied, ...SCOPE_MIGRATION_IDS.filter((id) => !applied.includes(id))] }
+}
+
+/** The known scopes of a list as hex bits in SCOPE_FAMILIES order (bit 0 the first): the audit's short form of a choice. */
+export function scopeBits(scopes: readonly string[]): string {
+  let n = 0
+  SCOPE_FAMILIES.forEach((s, i) => { if (scopes.includes(s)) n |= 1 << i })
+  return n.toString(16)
 }
 
 /**
@@ -210,11 +246,14 @@ export function renewDevice(d: DeviceEntry, ticket: TicketRow, nowS: number, den
 export interface DeviceView {
   id: string; name: string; state: DeviceEntry['state']; access: DeviceEntry['access']; biometrics: boolean; createdAt: string
   lastSeenAt?: string; revokedAt?: string
+  /** What it may do: its scope families (a daemon of before did not say them). */
+  scopes?: string[]
 }
 
 export function deviceView(d: DeviceEntry, rp?: { origin: string; rpId: string }): DeviceView {
   return {
     id: d.deviceId, name: d.name, state: d.state, access: d.access, biometrics: usableCredential(d.credential, rp) !== undefined, createdAt: d.createdAt,
+    scopes: [...d.scopes],
     ...(d.lastSeenAt ? { lastSeenAt: d.lastSeenAt } : {}), ...(d.revokedAt ? { revokedAt: d.revokedAt } : {}),
   }
 }
@@ -366,7 +405,24 @@ export interface DeviceRow {
   liveText: string
   lastText: string
   pairedText: string
-  can: { end: boolean; revoke: boolean }
+  /**
+   * Every scope family in SCOPE_WORDS' order, whether this device holds it, and the one it needs (SCOPE_NEEDS): with that one
+   * off, this one is off and cannot be switched on. Empty when the daemon did not say the device's scopes.
+   */
+  scopes: DeviceScopeRow[]
+  /** `scopes`: the person may change them (`device.scopes`). */
+  can: { end: boolean; revoke: boolean; scopes: boolean }
+}
+
+export interface DeviceScopeRow { id: string; words: string; on: boolean; needs?: string }
+
+/** The scope rows of one device: all families, on or off; a scope whose need is off is off. */
+export function scopeRows(held: readonly string[] | undefined): DeviceScopeRow[] {
+  if (!held) return []
+  return Object.keys(SCOPE_WORDS).map((id): DeviceScopeRow => {
+    const needs = SCOPE_NEEDS[id as ScopeFamily]
+    return { id, words: SCOPE_WORDS[id]!, on: held.includes(id) && (needs === undefined || held.includes(needs)), ...(needs ? { needs } : {}) }
+  })
 }
 
 export interface DevicesModel {
@@ -405,7 +461,8 @@ export function devicesModel(s: RemoteStatusInput | undefined, now: number): Dev
       live, liveText,
       lastText: last ? `último uso ${last}` : 'nunca usado',
       pairedText: `pareado ${ago(d.createdAt, now) ?? ''} pelo ${d.access === 'qr' ? 'QR' : 'código'}`.replace('  ', ' '),
-      can: { end: live, revoke: true },
+      scopes: scopeRows(d.scopes),
+      can: { end: live, revoke: true, scopes: d.scopes !== undefined },
     }
   }).sort((a, b) => Number(b.live) - Number(a.live) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.id < b.id ? -1 : 1))
   const n = liveCount(s)

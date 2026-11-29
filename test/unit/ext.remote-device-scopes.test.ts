@@ -5,17 +5,24 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, before, describe, test } from 'node:test'
 import { agentExecutor } from '../../src/agents/agent-exec.ts'
+import { DaemonClient, DaemonError } from '../../src/daemon/client.ts'
+import { DoorHost } from '../../src/daemon/door/host.ts'
+import { DoorError } from '../../src/daemon/door/port.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
+import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
+import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
+import { manifest } from '../../extensions/remote/manifest.ts'
+import { activateWith } from '../../extensions/remote/daemon.ts'
 import type { FromPortal, PortalDevice, ToPortal } from '../../src/remoted/ipc.ts'
 import { KEY_FILES } from '../../src/remoted/keyfiles.ts'
 import { ensureKeys } from '../../extensions/remote/daemon/keys.ts'
 import type { PortalChild } from '../../extensions/remote/daemon/portal.ts'
 import { RemoteService } from '../../extensions/remote/daemon/service.ts'
-import type { DeviceEntry } from '../../extensions/remote/rules.ts'
-import { removeHome } from './daemon.helpers.ts'
-import { benchHome } from './remoted.helpers.ts'
+import { devicesModel, type DeviceEntry, type DeviceView, type RemoteStatusInput } from '../../extensions/remote/rules.ts'
+import { removeHome, uniquePipe } from './daemon.helpers.ts'
+import { benchHome, until } from './remoted.helpers.ts'
 
 const nodeIo: DaemonIo = {
   readText: (p) => readFile(p, 'utf8'),
@@ -55,7 +62,14 @@ function bench(home: string): { svc: RemoteService; toPortal: ToPortal[]; portal
   const toPortal: ToPortal[] = []
   const logs: string[] = []
   let onMessage: ((m: FromPortal) => void) | undefined
-  const fake: PortalChild = { pid: 4250, send: (m) => toPortal.push(m), kill: async () => {} }
+  const fake: PortalChild = {
+    pid: 4250, kill: async () => {},
+    send: (m) => {
+      toPortal.push(m)
+      // The status the screen reads asks the portal: it answers at once.
+      if (m.t === 'cmd' && m.cmd === 'status') queueMicrotask(() => onMessage?.({ t: 'reply', id: m.id, ok: true, result: { link: 'up', sessions: 0, houseFingerprint: 'f', live: [] } }))
+    },
+  }
   const svc = new RemoteService({
     home, io: nodeIo, log: (m) => logs.push(m), env: {}, executor: agentExecutor(),
     spawn: async (o) => { onMessage = o.onMessage; return fake },
@@ -101,5 +115,89 @@ describe('the scope migration runs when the service loads the registry', () => {
     assert.ok(!again.logs.some((l) => /migrated/.test(l)))
     reg = registry(home)
     assert.equal(reg.devices.length, 3)
+  })
+})
+
+describe('device.scopes: the person sets what one device may do', () => {
+  const home = benchHome()
+  after(async () => { await removeHome(home) })
+  const app = { client: 'app', conn: 1 } as const
+  const audit = (): Record<string, string>[] => {
+    try { return readFileSync(join(home, 'remote', 'audit.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, string>) } catch { return [] }
+  }
+
+  test('on and off, written, sent to the portal at once, reflected in the list and in the row; refusals change nothing', async () => {
+    await seed(home, [entry(A, { scopes: [...OLD, 'peek:browser:person'], scopeMigrations: ['person-tab'] }), entry(B, { state: 'revoked' })])
+    const { svc, toPortal, portal } = bench(home)
+    await svc.handle('remote.on', { relayUrl: 'ws://localhost:9/v1/house' }, app)
+    portal()({ t: 'want-init' })
+    portal()({ t: 'ready', pid: 4250 })
+    const upserts = (): PortalDevice[] => toPortal.flatMap((m) => m.t === 'device' ? [m.device] : [])
+
+    // Off: "ver o navegador" goes, and the "Você" tab with it, though the list still named it.
+    const off = await svc.handle('device.scopes', { device: A, scopes: ['attention', 'channels', 'peek:browser:person'] }, app) as { device: DeviceView }
+    assert.deepEqual(off.device.scopes, ['attention', 'channels'])
+    assert.deepEqual(registry(home).devices.find((d) => d.deviceId === A)!.scopes, ['attention', 'channels'])
+    assert.deepEqual(upserts().at(-1)?.scopes, ['attention', 'channels'], 'the portal goes by it on the next request')
+    assert.equal(upserts().at(-1)?.deviceId, A)
+
+    // On again, with the "Você" tab: the hierarchy holds, and the migration marker never brings anything back by itself.
+    await svc.handle('device.scopes', { device: A, scopes: ['peek:browser', 'peek:browser:person', 'attention'] }, app)
+    assert.deepEqual(upserts().at(-1)?.scopes, ['attention', 'peek:browser', 'peek:browser:person'])
+    const listed = (await svc.handle('device.list', {}, app)) as { devices: DeviceView[] }
+    assert.deepEqual(listed.devices.find((d) => d.id === A)?.scopes, ['attention', 'peek:browser', 'peek:browser:person'])
+    const st = await svc.handle('remote.status', {}, app) as RemoteStatusInput
+    const row = devicesModel(st, Date.now()).rows.find((r) => r.id === A)!
+    assert.deepEqual(row.scopes.filter((s) => s.on).map((s) => s.id), ['attention', 'peek:browser', 'peek:browser:person'])
+
+    // Refused: an unknown scope (nothing dropped in silence), a device that does not exist, a revoked one, a prefix, bad shape.
+    const sent = upserts().length
+    const before = readFileSync(join(home, 'remote', 'devices.json'), 'utf8')
+    const bad = (e: unknown, re: RegExp): boolean => e instanceof DoorError && e.code === 'bad-request' && re.test(e.message)
+    await assert.rejects(svc.handle('device.scopes', { device: A, scopes: ['attention', 'admin'] }, app), (e) => bad(e, /escopo desconhecido/))
+    await assert.rejects(svc.handle('device.scopes', { device: C, scopes: ['attention'] }, app), (e) => bad(e, /nenhum aparelho/))
+    await assert.rejects(svc.handle('device.scopes', { device: B, scopes: ['attention'] }, app), (e) => bad(e, /nenhum aparelho/))
+    await assert.rejects(svc.handle('device.scopes', { device: A.slice(0, 8), scopes: ['attention'] }, app), (e) => bad(e, /nenhum aparelho/))
+    await assert.rejects(svc.handle('device.scopes', { device: A, scopes: 'attention' }, app), (e) => bad(e, /escopos inválidos/))
+    // Not from the CLI nor a remote (the door says so before anything is read).
+    for (const client of ['cli', 'test', 'remote'] as const) {
+      await assert.rejects(svc.handle('device.scopes', { device: A, scopes: [] }, { client, conn: 2 }), (e) => e instanceof DoorError && e.code === 'door-denied', client)
+    }
+    assert.equal(readFileSync(join(home, 'remote', 'devices.json'), 'utf8'), before)
+    assert.equal(upserts().length, sent)
+
+    await svc.handle('remote.off', {}, app)
+    await until(() => audit().some((l) => l.act === 'remote.off') || undefined, 5_000, 'audit written')
+    const lines = audit().filter((l) => l.act === 'device.scopes')
+    assert.deepEqual(lines.filter((l) => l.result === 'by:app').map((l) => [l.device, l.target]), [[A, 'scopes:3'], [A, 'scopes:601']])
+    assert.ok(lines.some((l) => l.result === 'refused:door-denied' && l.target === 'cli'))
+    assert.doesNotMatch(JSON.stringify(lines), /admin|attention/, 'never the argument')
+  })
+})
+
+describe('device.scopes on the pipe: neither the CLI nor a remote without the portal\'s credential reach it', () => {
+  const home = benchHome()
+  const pipe = uniquePipe(home)
+  let daemon: Daemon
+  let host: DaemonExtensionHost
+  before(async () => {
+    const door = new DoorHost({ log: () => {} })
+    host = new DaemonExtensionHost({ home, log: () => {}, door, extensions: [{ manifest, activate: (api) => activateWith(api, { env: {} }).disposables }] })
+    host.activate()
+    daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, door })
+    host.emitStarted()
+  })
+  after(async () => { host?.dispose(); await daemon?.close(); await removeHome(home) })
+
+  test('cli, test and remote are refused at the door; the app passes it (and finds no device)', async () => {
+    const args = { device: A, scopes: ['attention'] }
+    for (const kind of ['cli', 'test', 'remote'] as const) {
+      const c = await DaemonClient.open(pipe, kind, { home })
+      await assert.rejects(c.request({ t: 'ext-request', ext: 'remote', name: 'device.scopes', args }), (e: unknown) => e instanceof DaemonError && e.code === 'door-denied', kind)
+      c.close()
+    }
+    const c = await DaemonClient.open(pipe, 'app', { home })
+    await assert.rejects(c.request({ t: 'ext-request', ext: 'remote', name: 'device.scopes', args }), (e: unknown) => e instanceof DaemonError && e.code === 'bad-request')
+    c.close()
   })
 })

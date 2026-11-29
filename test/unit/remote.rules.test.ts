@@ -6,9 +6,9 @@ import { describe, test } from 'node:test'
 import { DEFAULT_SCOPES } from '../../src/remoted/house.ts'
 import { PAIR_TTL_MS, PAIR_SAS_WINDOW_MS } from '../../src/remote/constants.ts'
 import {
-  burnWords, clockWords, codeGroups, confirmOf, devicesModel, liveCount, migrateScopes, PAIR_SCOPES, pairScreen, parseConfig, parseRegistry,
-  qrPayload, qrStepWords, remoteIcon, sanitizeLive, SAS_WARNING, SAS_WINDOW_MS, sasDigits, SCOPE_MIGRATION_IDS, scopeWords, serializeRegistry,
-  webUrlAllowed, type DeviceEntry, type RemoteStatusInput,
+  burnWords, chosenScopes, clockWords, codeGroups, confirmOf, devicesModel, liveCount, migrateScopes, originAllowed, PAIR_SCOPES, pairScreen,
+  parseConfig, parseRegistry, qrPayload, qrStepWords, remoteIcon, sanitizeLive, SAS_WARNING, SAS_WINDOW_MS, sasDigits, scopeBits,
+  SCOPE_MIGRATION_IDS, SCOPE_WORDS, scopeWords, serializeRegistry, webUrlAllowed, withScopes, type DeviceEntry, type RemoteStatusInput,
 } from '../../extensions/remote/rules.ts'
 import { encodeQr, qrPath, versionFor } from '../../extensions/remote/renderer/qr.ts'
 import { systemModelOf, type SystemInput } from '../../extensions/regency/system-rules.ts'
@@ -287,5 +287,39 @@ describe('the registry: scope migrations, once per device, marked on the device 
     assert.deepEqual(back.devices[0]!.futureField, { x: 1 })
     assert.deepEqual(back.devices[0]!.scopes, [...OLD, 'future:scope', 'peek:browser:person'])
     assert.deepEqual(back.devices[0]!.scopeMigrations, ['future-one', 'person-tab'])
+  })
+
+  test('the person\'s choice: known families only (refused, never dropped), SCOPE_FAMILIES order, the hierarchy applied', () => {
+    assert.deepEqual(chosenScopes(['peek:browser', 'attention', 'attention']), { scopes: ['attention', 'peek:browser'] })
+    assert.deepEqual(chosenScopes(['attention', 'peek:browser:person']), { scopes: ['attention'] }, 'the "Você" tab goes with peek:browser')
+    assert.deepEqual(chosenScopes(['peek:browser', 'peek:browser:person']), { scopes: ['peek:browser', 'peek:browser:person'] })
+    assert.deepEqual(chosenScopes([]), { scopes: [] })
+    assert.deepEqual(chosenScopes(['attention', 'admin']), { refused: 'unknown' })
+    for (const bad of [undefined, 'attention', [1], [null], Array(100).fill('attention')]) assert.deepEqual(chosenScopes(bad), { refused: 'shape' }, JSON.stringify(bad))
+  })
+
+  test('the choice written: foreign scopes of a newer version kept, every migration marked; the audit\'s bits', () => {
+    const d = withScopes(entry({ scopes: [...OLD, 'future:scope'], scopeMigrations: ['future-one'] }), ['attention'])
+    assert.deepEqual([d.scopes, d.scopeMigrations], [['attention', 'future:scope'], ['future-one', 'person-tab']])
+    assert.equal(migrateScopes([d]).migrated, 0, 'no migration after the person chose')
+    assert.equal(scopeBits(['attention']), '1')
+    assert.equal(scopeBits(['peek:browser:person', 'future:scope']), (1 << 10).toString(16))
+  })
+
+  test('only the app sets a device\'s scopes; the bench widens it to cli/test, never to a remote', () => {
+    assert.equal(originAllowed('device.scopes', 'app', false), true)
+    for (const c of ['cli', 'test', 'remote', undefined]) assert.equal(originAllowed('device.scopes', c, false), false, String(c))
+    assert.equal(originAllowed('device.scopes', 'remote', true), false)
+  })
+
+  test('the row carries every scope in the person\'s words, on or off; the "Você" tab off without peek:browser', () => {
+    const m = devicesModel(status({ devices: [dev('a1', 'Telefone', { scopes: ['attention', 'peek:browser:person'] }), dev('b2', 'Velho')] }), NOW)
+    const tel = m.rows.find(r => r.id === 'a1')!
+    assert.deepEqual(tel.scopes.map(s => s.id), Object.keys(SCOPE_WORDS))
+    assert.deepEqual(tel.scopes.find(s => s.id === 'attention'), { id: 'attention', words: 'ver quem espera você', on: true })
+    assert.deepEqual(tel.scopes.find(s => s.id === 'peek:browser:person'), { id: 'peek:browser:person', words: 'ver a sua guia do navegador', on: false, needs: 'peek:browser' })
+    assert.equal(tel.can.scopes, true)
+    const old = m.rows.find(r => r.id === 'b2')!
+    assert.deepEqual([old.scopes, old.can.scopes], [[], false], 'a daemon that did not say them: nothing to switch')
   })
 })

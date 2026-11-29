@@ -25,8 +25,8 @@ import {
   type SessionEnded,
 } from '../../../src/remoted/ipc.ts'
 import {
-  denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, migrateScopes, originAllowed, PAIR_ID_RE, parseConfig,
-  parseRegistry, pruneRegistry, renewDevice, sanitizeLive, SCOPE_MIGRATION_IDS, serializeRegistry, toPortalDevice, webUrlAllowed, type DeviceEntry, type RemoteConfig,
+  chosenScopes, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, migrateScopes, originAllowed, PAIR_ID_RE, parseConfig,
+  parseRegistry, pruneRegistry, renewDevice, sanitizeLive, scopeBits, SCOPE_MIGRATION_IDS, serializeRegistry, toPortalDevice, webUrlAllowed, withScopes, type DeviceEntry, type RemoteConfig,
   type RemoteRequest,
 } from '../rules.ts'
 import { AuditLog } from './audit.ts'
@@ -442,6 +442,29 @@ export class RemoteService {
         if (!d) throw new DoorError('bad-request', 'nenhum aparelho com esse id')
         await this.#serial(() => this.#revoke(d, ctx.client ?? '?'))
         return { device: this.#view(d) }
+      }
+      case 'device.scopes': {
+        // The whole id (the screen has it): a choice that can raise power never rides on a prefix.
+        const d = typeof a.device === 'string' ? this.#devices.find((x) => x.deviceId === a.device) : undefined
+        if (!d || d.state === 'revoked') throw new DoorError('bad-request', 'nenhum aparelho pareado com esse id')
+        const chosen = chosenScopes(a.scopes)
+        if ('refused' in chosen) {
+          throw new DoorError('bad-request', chosen.refused === 'unknown' ? 'escopo desconhecido: nada foi mudado' : 'escopos inválidos: mande a lista dos escopos que ficam ligados')
+        }
+        return this.#serial(async () => {
+          // Looked up again inside the chain: a revocation queued before this one wins.
+          // Changed in place: other requests hold this row (a revocation found it before its turn) and must see one device.
+          const cur = this.#devices.find((x) => x.deviceId === d.deviceId)
+          if (!cur || cur.state === 'revoked') throw new DoorError('bad-request', 'nenhum aparelho pareado com esse id')
+          const { scopes, scopeMigrations } = withScopes(cur, chosen.scopes)
+          cur.scopes = scopes
+          cur.scopeMigrations = scopeMigrations
+          await this.#saveRegistry()
+          // The portal reads a device's scopes on every request: the next one already goes by these.
+          this.#portal?.send({ t: 'device', device: toPortalDevice(cur) })
+          this.#audit('device.scopes', `by:${ctx.client ?? '?'}`, cur.deviceId, `scopes:${scopeBits(cur.scopes)}`)
+          return { device: this.#view(cur) }
+        })
       }
       case 'session.end': {
         const d = findDevice(this.#devices, a.device)
