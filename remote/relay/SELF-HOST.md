@@ -144,6 +144,9 @@ Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20
 | `routesPerHouse` | 32 | Aparelhos conectados ao mesmo tempo em uma casa. | `RELAY_LIMIT_ROUTES_PER_HOUSE` |
 | `pairMissPerIp` | 5 | Tentativas de pareamento sem ninguém escutando, por IP, na janela abaixo. Acima disso, todo pareamento desse IP é recusado. | `RELAY_LIMIT_PAIR_MISS_PER_IP` |
 | `pairMissWindowMs` | 60 000 | Janela do limite anterior. | `RELAY_LIMIT_PAIR_MISS_WINDOW_MS` |
+| `pairFailPerIp` | 10 | Pareamentos de um IP que acabaram antes de a máquina se provar ao aparelho, na janela abaixo. Acima disso, todo pareamento desse IP é recusado até a janela acabar. A casa não é afetada. | `RELAY_LIMIT_PAIR_FAIL_PER_IP` |
+| `pairFailWindowMs` | 3 600 000 | Janela do limite anterior. | `RELAY_LIMIT_PAIR_FAIL_WINDOW_MS` |
+| `maxPairFailIps` | 10 000 | IPs com pareamentos falhos guardados ao mesmo tempo (o mais antigo sai primeiro). | `RELAY_LIMIT_MAX_PAIR_FAIL_IPS` |
 | `routeQueueBytes` | 1 048 576 | Bytes na fila para um aparelho. Acima disso, a rota dele cai. | `RELAY_LIMIT_ROUTE_QUEUE_BYTES` |
 | `houseQueueBytes` | 8 388 608 | Bytes na fila para uma casa. Acima disso, a rota que escreve cai. | `RELAY_LIMIT_HOUSE_QUEUE_BYTES` |
 | `listensPerHour` | 10 | Pareamentos abertos por casa por hora (um ativo por vez). | `RELAY_LIMIT_LISTENS_PER_HOUR` |

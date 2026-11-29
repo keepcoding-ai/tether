@@ -1,6 +1,8 @@
 // The relay core (fio-spec 5): admission of houses and devices, and the routing of opaque frames between them. Pure:
 // no socket, no `ws`, no disk. The shell hands it one `Conn` per WebSocket and forwards what arrives; the core
 // answers through the same `Conn`. It never opens an inner frame: it reads the outer frame, checks sizes and routes.
+// The one exception is a byte: on a pair route it reads the type of what the house sends, to know whether a P4 went
+// (a pair route that ends without one counts against the device's IP, E-16). Nothing else of an inner frame is read.
 //
 // Scale (hundreds of houses, dozens of routes each): every map has a ceiling (sockets, IPs, routes per house, rvs per
 // house, the deny list per house, accounts, bans), work per frame is O(1), and the timers are shared: one FIFO for the
@@ -13,7 +15,7 @@
 // reconnecting does not reset it. A banned house is, to every device and to its own H_AUTH, a house that is offline:
 // the same bytes at the same instant (arrival + failDelayMs).
 import {
-  decodeOuter, DenyList, encodeOuter, equal, NOTICE, PAIR_STATE, R_AUTH_FAIL_CODE, randomBytes, ROUTE_KIND, toHex,
+  decodeOuter, DenyList, encodeOuter, equal, ITYPE, NOTICE, PAIR_STATE, R_AUTH_FAIL_CODE, randomBytes, ROUTE_KIND, toHex,
   verifyDeviceAdmit, verifyHouseAuth, WireError,
   type Bytes, type Leg, type OuterFrame, type RelayHouse,
 } from '../../../src/remote/index.ts'
@@ -80,6 +82,8 @@ export class Peer {
   due = false
   /** `buffered()` as last seen, part of the relay-wide sum. */
   queued = 0
+  /** Device leg on a pair route the house has not sent a P4 on yet: if the route ends so, it counts for this IP. */
+  pairPending = false
 
   constructor(leg: Leg, ip: string, conn: Conn, nonce: Bytes, now: number) {
     this.leg = leg
@@ -142,6 +146,9 @@ interface AutoBan { until: number; strikes: number; forget: number }
 
 interface IpEntry { conns: number; pending: number; missCount: number; missStart: number; verifies: number; verifyStart: number }
 
+/** Pair failures of one IP in the window that started at `start` (monotonic). */
+interface PairFails { count: number; start: number }
+
 export interface RelayStats {
   peers: number
   houses: number
@@ -157,6 +164,8 @@ export interface RelayStats {
   accounts: number
   /** Violations counted since the core started. */
   violations: number
+  /** IPs with pair failures kept (pairFailPerIp). */
+  pairFailIps: number
 }
 
 const HOUR_MS = 3_600_000
@@ -273,6 +282,8 @@ export class RelayCore {
   /** rv (hex) → the house listening on it. At most two rvs per house. */
   readonly #listens = new Map<string, HouseEntry>()
   readonly #ips = new Map<string, IpEntry>()
+  /** IP → pair routes that ended before a P4, in order of the start of their window. At most `maxPairFailIps`. */
+  readonly #pairFails = new Map<string, PairFails>()
   /** houseId → what it used, in order of last use. At most `maxAccounts`. */
   readonly #accounts = new Map<string, Account>()
   /** The operator's list: houseId → end of the ban (Infinity until `unban`). At most `maxOperatorBans`. */
@@ -357,6 +368,7 @@ export class RelayCore {
     this.#houses.clear()
     this.#listens.clear()
     this.#ips.clear()
+    this.#pairFails.clear()
     this.#accounts.clear()
     this.#operatorBans.clear()
     this.#autoBans.clear()
@@ -373,7 +385,7 @@ export class RelayCore {
     return {
       peers: this.#peers.size, houses: this.#houses.size, routes, listens: this.#listens.size, ips: this.#ips.size,
       queued: this.#deadlines.length + this.#refusals.length, peakBuffered: this.#peakBuffered,
-      banned, accounts: this.#accounts.size, violations: this.#violations,
+      banned, accounts: this.#accounts.size, violations: this.#violations, pairFailIps: this.#pairFails.size,
     }
   }
 
@@ -532,7 +544,9 @@ export class RelayCore {
     const now = this.#clock.mono()
     const ip = this.#ips.get(peer.ip)
     if (ip && now - ip.missStart >= this.limits.pairMissWindowMs) { ip.missCount = 0; ip.missStart = now }
-    const blocked = ip !== undefined && ip.missCount >= this.limits.pairMissPerIp
+    const missBlocked = ip !== undefined && ip.missCount >= this.limits.pairMissPerIp
+    const failBlocked = this.#pairFailed(peer.ip, now)
+    const blocked = missBlocked || failBlocked
     const entry = this.#listens.get(toHex(f.rv))
     const live = entry !== undefined && entry.listen !== undefined && entry.listen.exp > now && entry.peer.state === 'open' &&
       !this.isBanned(entry.id)
@@ -540,10 +554,40 @@ export class RelayCore {
       if (ip.missCount === 0) ip.missStart = now
       ip.missCount++
     }
-    if (blocked) this.#log('limit.pair-miss', {})
+    if (missBlocked) this.#log('limit.pair-miss', {})
+    if (failBlocked) this.#log('limit.pair-fail', {})
     this.#refuseLater(peer, arrival)
-    if (!blocked && live && !this.#openRoute(peer, entry, ROUTE_KIND.pair, f.rv)) this.#log('limit.routes', {})
+    if (!blocked && live) {
+      if (this.#openRoute(peer, entry, ROUTE_KIND.pair, f.rv)) peer.pairPending = true
+      else this.#log('limit.routes', {})
+    }
     if (!live) this.#log('device.refused', { reasons: 'no-listen' })
+  }
+
+  /** Whether `ip` used up its pair failures in the current window (pairFailPerIp, E-16). */
+  #pairFailed(ip: string, now: number): boolean {
+    const e = this.#pairFails.get(ip)
+    return e !== undefined && now - e.start < this.limits.pairFailWindowMs && e.count >= this.limits.pairFailPerIp
+  }
+
+  /**
+   * A pair route ended before the house sent a P4: one failure for the device's IP. The house is not told and its
+   * PAIR_LOCKOUT does not move; a stranger who reached a meeting point spends the attempts of its own IP only.
+   */
+  #chargePairFail(ip: string, now: number): void {
+    let e = this.#pairFails.get(ip)
+    if (e && now - e.start >= this.limits.pairFailWindowMs) { this.#pairFails.delete(ip); e = undefined }
+    if (!e) {
+      // A new window goes to the end, so the map stays in order of window start (the sweep stops at the first live).
+      if (this.#pairFails.size >= this.limits.maxPairFailIps) {
+        const oldest = this.#pairFails.keys().next()
+        if (!oldest.done) { this.#pairFails.delete(oldest.value); this.#log('limit.pair-fail-evict', {}) }
+      }
+      e = { count: 0, start: now }
+      this.#pairFails.set(ip, e)
+    }
+    e.count++
+    this.#log('pair.fail', { count: e.count })
   }
 
   /** Admits a device into a route of `house`, or leaves it to the uniform refusal when the house is full. */
@@ -682,6 +726,8 @@ export class RelayCore {
         return this.#violation(account, now)
       }
       if (!device) return this.#discard(house, f.routeId)
+      // The one byte of an inner frame the relay reads: a P4 means the house opened a P3, and the route no longer counts.
+      if (device.pairPending && f.inner[0] === ITYPE.P4) device.pairPending = false
       const frame = encodeOuter({ type: 'DATA', inner: f.inner })
       if (!this.#fits(device, frame, this.limits.routeQueueBytes)) return this.#slow(device)
       device.conn.send(frame)
@@ -946,6 +992,8 @@ export class RelayCore {
       if (e.conns <= 0 && e.missCount === 0 && e.verifies === 0) this.#ips.delete(peer.ip)
     }
     peer.pending = false
+    // A pair route that ends before a P4, by either side, by a limit or by a timeout: one failure for this IP (E-16).
+    if (peer.pairPending) { peer.pairPending = false; this.#chargePairFail(peer.ip, this.#clock.mono()) }
     const house = peer.house
     peer.house = undefined
     if (!house) return
@@ -966,6 +1014,8 @@ export class RelayCore {
     this.#clearListen(house)
     for (const device of house.routes.values()) {
       device.house = undefined
+      // The house went away: that is not the device's failure, and its IP is not charged.
+      device.pairPending = false
       this.#drop(device, WS_CLOSE.goingAway)
     }
     house.routes.clear()
@@ -990,6 +1040,11 @@ export class RelayCore {
     }
     for (const [ip, e] of this.#ips) {
       if (e.conns <= 0 && now - e.missStart >= this.limits.pairMissWindowMs && now - e.verifyStart >= MINUTE_MS) this.#ips.delete(ip)
+    }
+    // In order of window start: the first window still open ends the pass.
+    for (const [ip, e] of this.#pairFails) {
+      if (now - e.start < this.limits.pairFailWindowMs) break
+      this.#pairFails.delete(ip)
     }
     // In order of last use: the first live account ends the pass. One online is kept and moves to the end.
     const ttl = Math.max(1, this.limits.accountTtlMs)

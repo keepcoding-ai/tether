@@ -23,6 +23,16 @@ export const RELAY_LIMITS = {
   /** D_PAIR with no listen, per IP, in `pairMissWindowMs`; beyond it every D_PAIR of that IP is refused (5.7). */
   pairMissPerIp: 5,
   pairMissWindowMs: 60_000,
+  /**
+   * Pair routes of one device IP that ended before the house sent P4, in `pairFailWindowMs`; beyond it every D_PAIR of
+   * that IP is refused until the window ends (3.4, E-16). These failures happen before the house opened a P3, so they
+   * never count for its PAIR_LOCKOUT: they are counted here, against the device's IP, and never touch the house. Ten, not
+   * five: houses behind one NAT fail honestly too.
+   */
+  pairFailPerIp: 10,
+  pairFailWindowMs: 3_600_000,
+  /** IPs whose pair failures are kept at once; a full table forgets the oldest window first. */
+  maxPairFailIps: 10_000,
   /** Bytes waiting towards one device (one route): above it the route is dropped (5.7). */
   routeQueueBytes: 1024 * 1024,
   /** Bytes waiting towards one house: a route that writes while it is above this is dropped (5.7). */
