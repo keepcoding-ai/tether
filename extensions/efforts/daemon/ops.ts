@@ -239,6 +239,10 @@ export async function answerDecision(ctx: EffortsCtx, by: Author, ref: string, d
   return ctx.store.answer(await effortIdOf(ctx, ref), decision, a, by)
 }
 
+export async function unanswerDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string): Promise<Decision> {
+  return ctx.store.unanswer(await effortIdOf(ctx, ref), decision, by)
+}
+
 export async function noteEffort(ctx: EffortsCtx, by: Author, ref: string, text: string) {
   return ctx.store.note(await effortIdOf(ctx, ref), text, by)
 }
