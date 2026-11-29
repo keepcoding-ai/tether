@@ -34,6 +34,7 @@ import { RegencyPane, type RegencyHost, type TreeQuery } from './renderer/pane.t
 import { RegencyTab } from './renderer/tab.ts'
 import { targetOf } from './renderer/columns.ts'
 import { TreePublisher } from './renderer/publish.ts'
+import { regencyDesks } from './renderer/desk-embed.ts'
 import { remoteActs, remoteShots } from './renderer/remote-acts.ts'
 import { TREE_REQ, type PublishAnswer } from './publish-rules.ts'
 
@@ -823,7 +824,18 @@ export function activate(ui: TetherUi): Disposable[] {
 
   schedule()
   publisher.start()
+  // The effort's pane paints its desk with the Regency's rows (its "Mesa da frente"): the model narrowed to that desk.
+  const desksFeed = regencyDesks.publish({
+    desk: deskId => {
+      const model = modelOf([])
+      const d = model.tree.find(t => t.target.id === deskId)
+      return d ? { ...model, tree: [d], shelf: [] } : undefined
+    },
+    context: () => ({ identity: host.identity, lines: host.lines, afar: afarOf }),
+    go,
+  })
   return [
+    desksFeed,
     { dispose: () => publisher.dispose() },
     { dispose: () => { for (const t of afarTimers.values()) clearTimeout(t); afarTimers.clear() } },
     // The gestures only the app knows, asked from afar through tetherd (RR5 5.1): done with the app's rules, no dialog, the
