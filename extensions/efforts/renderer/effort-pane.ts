@@ -14,7 +14,7 @@ import { createCode, type CodeSnapshot } from './effort-code.ts'
 import { createDecisions } from './effort-decisions.ts'
 import { createHeader } from './effort-header.ts'
 import { createProps } from './effort-props.ts'
-import { effortIdOf, paneTitle, type EffortActs, type EffortRead } from './effort-rules.ts'
+import { NARROW_TABS, effortIdOf, isNarrow, narrowTabOf, narrowTabParams, paneTitle, type EffortActs, type EffortRead, type NarrowTab } from './effort-rules.ts'
 import { el } from './dom.ts'
 import { glyph } from './glyphs.ts'
 import type { EffortHost, MountedChannel } from './host.ts'
@@ -70,6 +70,13 @@ export class EffortPane implements IContentRenderer {
   private toastTimer: ReturnType<typeof setTimeout> | undefined
 
   private readonly main = el('div', 'ef-ep-main')
+  // The top (title, status, owner, open decision) stays above the narrow switch; the details are the properties and the places.
+  private readonly top = el('div', 'ef-ep-top')
+  private readonly details = el('div', 'ef-ep-details')
+  private readonly switchEl = el('div', 'ef-ep-switch')
+  private readonly tabButtons = new Map<NarrowTab, HTMLButtonElement>()
+  private tab: NarrowTab = 'channel'
+  private resizer: ResizeObserver | undefined
   private readonly side = el('aside', 'ef-ep-side')
   private readonly sideHead = el('div', 'ef-ep-side-h')
   private readonly sideName = el('span', 'ef-ep-side-n')
@@ -139,7 +146,20 @@ export class EffortPane implements IContentRenderer {
     this.notice.hidden = true
     this.toast.hidden = true
     this.toast.setAttribute('role', 'alert')
-    this.main.append(this.notice, this.header.element, this.decisions.element, this.props.element, this.sections)
+    this.tab = narrowTabOf(p.params)
+    this.top.append(this.notice, this.header.element, this.decisions.element)
+    this.details.append(this.props.element, this.sections)
+    this.switchEl.setAttribute('role', 'tablist')
+    for (const { key, label } of NARROW_TABS) {
+      const b = el('button', 'ef-ep-tab', label)
+      b.type = 'button'
+      b.setAttribute('role', 'tab')
+      b.addEventListener('click', () => { this.setTab(key) })
+      this.tabButtons.set(key, b)
+      this.switchEl.append(b)
+    }
+    this.main.append(this.top, this.switchEl, this.details)
+    this.paintTab()
     this.fold.type = 'button'
     this.fold.title = 'Recolher o canal'
     this.fold.setAttribute('aria-label', 'Recolher o canal')
@@ -153,6 +173,14 @@ export class EffortPane implements IContentRenderer {
     this.side.append(this.sideHead, this.sideBody, this.membersHost)
     this.element.append(this.main, this.side, this.toast)
     this.api.setTitle?.(paneTitle(this.host.client.get(this.effortId)?.title))
+    // The width that counts is the pane's own, not the window's.
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizer = new ResizeObserver(entries => {
+        const w = entries[entries.length - 1]?.contentRect.width ?? 0
+        this.element.classList.toggle('narrow', isNarrow(w))
+      })
+      this.resizer.observe(this.element)
+    }
     this.subs.push(
       this.host.client.onDidChange(c => {
         if (c.kind === 'effort' && c.id !== this.effortId) return
@@ -169,6 +197,7 @@ export class EffortPane implements IContentRenderer {
     this.disposed = true
     if (this.frame) cancelAnimationFrame(this.frame)
     if (this.toastTimer) clearTimeout(this.toastTimer)
+    this.resizer?.disconnect()
     for (const s of this.subs) s.dispose()
     this.body.dispose()
     this.attachments.dispose()
@@ -200,6 +229,18 @@ export class EffortPane implements IContentRenderer {
       loaded: this.read !== undefined,
       error: this.error,
     }
+  }
+
+  private setTab(tab: NarrowTab): void {
+    if (tab === this.tab) return
+    this.tab = tab
+    this.paintTab()
+    this.api?.updateParameters(narrowTabParams(tab))
+  }
+
+  private paintTab(): void {
+    this.element.dataset.tab = this.tab
+    for (const [key, b] of this.tabButtons) b.setAttribute('aria-selected', String(key === this.tab))
   }
 
   // ---- reading -----------------------------------------------------------------------------------
@@ -237,7 +278,7 @@ export class EffortPane implements IContentRenderer {
       retry.addEventListener('click', () => { void this.load() })
       this.notice.replaceChildren(el('p', '', this.error!), retry)
     }
-    for (const c of [this.header.element, this.decisions.element, this.props.element, this.sections]) c.hidden = r === undefined
+    for (const c of [this.header.element, this.decisions.element, this.props.element, this.sections, this.switchEl]) c.hidden = r === undefined
     if (!r) return
     this.api?.setTitle?.(paneTitle(r.effort.title))
     this.header.update(r)

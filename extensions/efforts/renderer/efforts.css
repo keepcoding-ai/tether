@@ -215,6 +215,7 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-shell { height: 100%; min-width: 0; }
 .ef-ep { flex-direction: row; overflow: hidden; }
 .ef-ep-main { flex: 1; min-width: 0; overflow: auto; padding: 16px 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+.ef-ep-top, .ef-ep-details { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .ef-ep-side { flex: none; width: min(380px, 38%); min-width: 260px; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--bg-2); }
 .ef-ep-side.folded { width: 40px; min-width: 40px; }
 .ef-ep-side.folded .ef-ep-side-b, .ef-ep-side.folded .ef-ep-side-n, .ef-ep-side.folded .ef-ep-side-st { display: none; }
@@ -278,16 +279,25 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-pr-quote { margin: 0; padding: 2px 10px; border-left: 3px solid var(--border); }
 .ef-pr-member { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; }
 
-/* Narrow (the quick view, a small window): the channel goes under the document, the table in one column */
-.ef-ep { container-type: inline-size; }
-@container (max-width: 760px) {
-  .ef-ep { flex-direction: column; overflow: auto; }
-  .ef-ep-main { flex: none; overflow: visible; }
-  .ef-ep-side, .ef-ep-side.folded { width: auto; min-width: 0; height: 420px; flex: none; border-left: 0; border-top: 1px solid var(--border); }
-  .ef-pr { grid-template-columns: 96px minmax(0, 1fr); }
-  .ef-pr-v.wide { grid-column: auto; }
-  .ef-pr > :nth-child(2) { border-top: 0; }
-}
+/* Narrow (the pane's own width under NARROW_MAX, set by the pane as .narrow): one column. The top (title, status, owner, decision)
+   stays; a Canal | Detalhes switch picks what is under it, opening on the Canal. */
+.ef-ep-switch { display: none; }
+.ef-ep.narrow { flex-direction: column; }
+.ef-ep.narrow .ef-ep-main { display: contents; }
+.ef-ep.narrow .ef-ep-top { flex: none; max-height: 45%; overflow: auto; padding: 12px 14px 8px; display: flex; flex-direction: column; gap: 10px; }
+.ef-ep.narrow .ef-ep-switch { flex: none; display: flex; gap: 4px; padding: 0 14px; border-bottom: 1px solid var(--border); }
+.ef-ep.narrow .ef-ep-switch[hidden] { display: none; }
+.ef-ep-tab { padding: 6px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--fg-dim); font-weight: 600; cursor: pointer; }
+.ef-ep-tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.ef-ep.narrow .ef-ep-details { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px 20px; display: flex; flex-direction: column; gap: 14px; }
+.ef-ep.narrow .ef-ep-side, .ef-ep.narrow .ef-ep-side.folded { width: auto; min-width: 0; flex: 1; min-height: 0; border-left: 0; border-top: 0; }
+.ef-ep.narrow .ef-ep-side-h { display: none; }
+.ef-ep.narrow .ef-ep-side.folded .ef-ep-side-b { display: flex; }
+.ef-ep.narrow[data-tab="channel"] .ef-ep-details { display: none; }
+.ef-ep.narrow[data-tab="details"] .ef-ep-side { display: none; }
+.ef-ep.narrow .ef-pr { grid-template-columns: 96px minmax(0, 1fr); }
+.ef-ep.narrow .ef-pr-v.wide { grid-column: auto; }
+.ef-ep.narrow .ef-pr > :nth-child(2) { border-top: 0; }
 
 /* ---- the document sections: Corpo, Anexos, Atividades ---- */
 .ef-ep-doc, .ef-ep-doc:not(.ef-ep-props) { padding: 0; }

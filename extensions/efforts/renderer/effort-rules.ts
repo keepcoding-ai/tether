@@ -33,6 +33,22 @@ export function effortIdOf(params: unknown, paneId: string): string | undefined 
 }
 export const effortParams = (effortId: string): Record<string, unknown> => ({ effortId })
 
+/**
+ * Below this pane width (px) the pane is one column with a Canal | Detalhes switch. It is the sum of what each side needs:
+ * a channel of at least ~300 px and a document of at least ~420 px. It is the pane's own width, not the window's.
+ */
+export const NARROW_MAX = 720
+export const isNarrow = (paneWidth: number): boolean => paneWidth > 0 && paneWidth < NARROW_MAX
+
+/** What the narrow pane shows under the top: the channel (the default) or the details. Kept in the pane's params. */
+export const NARROW_TABS = [{ key: 'channel', label: 'Canal' }, { key: 'details', label: 'Detalhes' }] as const
+export type NarrowTab = (typeof NARROW_TABS)[number]['key']
+export function narrowTabOf(params: unknown): NarrowTab {
+  const p = (params as { narrowTab?: unknown } | null | undefined)?.narrowTab
+  return NARROW_TABS.find(t => t.key === p)?.key ?? NARROW_TABS[0].key
+}
+export const narrowTabParams = (tab: NarrowTab): Record<string, unknown> => ({ narrowTab: tab })
+
 /** The properties edited as plain text in their cell (what a save sends is the verb's own key). */
 export const TEXT_PROPS = [
   { key: 'now', label: 'Agora', placeholder: 'o que está acontecendo agora' },
