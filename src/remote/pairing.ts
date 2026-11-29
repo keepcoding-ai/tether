@@ -287,7 +287,7 @@ export class DevicePairing {
 
 /**
  * PAIR_LOCKOUT: five failed ceremonies within 60 minutes block new pairings for 60 minutes. A ceremony counts only when
- * it failed after the ct3 of P3 opened (E-16).
+ * the person was in the loop: a SAS was typed wrong, or the SAS matched and the ceremony still did not finish (E-16).
  */
 export class PairLockout {
   #failures: number[] = []
@@ -334,8 +334,8 @@ export type HousePairEffect =
   /** The SAS matched. Write the device to the registry, issue its first admission ticket, then call `confirm`. */
   | { t: 'sas-ok'; device: PairedDevice }
   /**
-   * The ticket is dead. `afterReveal`: P2 had gone out (the machine shows a notice). `countsForLockout`: the ct3 of P3
-   * had opened (E-16). `eraseDeviceId` names a device already handed out by `sas-ok` that must be erased.
+   * The ticket is dead. `afterReveal`: P2 had gone out (the machine shows a notice). `countsForLockout`: the person was in
+   * the loop (a wrong SAS had been typed, or the SAS had matched) (E-16). `eraseDeviceId` names a device already handed out by `sas-ok` that must be erased.
    */
   | { t: 'burned'; reason: BurnReason; afterReveal: boolean; countsForLockout: boolean; eraseDeviceId?: Bytes }
   /** PAIR_ACK arrived. The route now belongs to `session`, a normal session marked `freshPair`. */
@@ -382,7 +382,7 @@ export class HousePairing {
   #qrS: Bytes | undefined
   #state: PairState = 'open'
   #p2Sent = false
-  /** The ct3 of P3 opened: from here a failure counts for PAIR_LOCKOUT (E-16). */
+  /** P3 opened and verified (commitment and sig_D): only from here can the person be in the loop. */
   #p3Opened = false
   #active: Active | undefined
   #doneRoute: number | undefined
@@ -547,9 +547,11 @@ export class HousePairing {
   }
 
   /**
-   * Every ceremony that fails after P2 is noticed on the machine; only one that fails after the ct3 of P3 opened
-   * counts for PAIR_LOCKOUT (spec 3.4, E-16). Before that, the one who failed holds at most the public meeting point:
-   * a stranger who reached it must not block the pairing of the house (those failures are the relay's, per IP).
+   * Every ceremony that fails after P2 is noticed on the machine; only one where the person was in the loop counts for
+   * PAIR_LOCKOUT (spec 3.4, E-16): a wrong SAS typed (whatever burns the ticket afterwards), or a SAS that matched and a
+   * PAIR_ACK that never came. A collision, a P3 that fails its commitment or signature, or a SAS window that lapses with
+   * nothing typed is within reach of a stranger who found the meeting point, whose own keys can make a P3 verify: it
+   * must not block the pairing of the house (those failures are the relay's, per IP).
    */
   #burn(reason: BurnReason, nowMs: number, routeGone = false): HousePairEffect[] {
     const out: HousePairEffect[] = []
@@ -559,13 +561,13 @@ export class HousePairing {
       out.push({ t: 'close', route: a.route, reason: `pairing burned: ${reason}` })
     }
     const eraseDeviceId = this.#state === 'confirmed' ? a?.device?.deviceId : undefined
+    const countsForLockout = this.#p3Opened && (this.#tries > 0 || this.#state === 'confirmed')
     a?.z?.destroy()
     a?.session?.drop(reason)
     this.#wipeSecrets()
     this.#active = undefined
     this.#state = 'burned'
     const afterReveal = this.#p2Sent
-    const countsForLockout = this.#p3Opened
     if (countsForLockout) this.#init.lockout.recordFailure(nowMs)
     const burned = { t: 'burned', reason, afterReveal, countsForLockout } as const
     out.push(eraseDeviceId ? { ...burned, eraseDeviceId } : burned)
@@ -616,7 +618,6 @@ export class HousePairing {
     const kD2h = new OneShotKey(await z.aesKey(t3, 'k-hs-d2h', 'decrypt'))
     const kH2d = new OneShotKey(await z.aesKey(t3, 'k-hs-h2d', 'encrypt'))
     const r = new Reader(await kD2h.open(t3, f.ct3))
-    this.#p3Opened = true
     const helloBytes = r.lp16()
     const sigD = r.take(64)
     r.end()
@@ -628,6 +629,7 @@ export class HousePairing {
     if (equal(hello.pubA, hello.pubD)) return this.#burn('key-reuse', nowMs)
     const t4 = await TH.th4(t3, helloBytes)
     if (!(await verifyLabeled(hello.pubD, 'device-pair', t4, sigD))) return this.#burn('protocol', nowMs)
+    this.#p3Opened = true
     this.#sas = await sasOf(z, t4)
     const t5 = await TH.th5(t4, f.ct3)
     const ct4 = await kH2d.seal(t5, await this.#init.kH.sign('house-pair', t5))

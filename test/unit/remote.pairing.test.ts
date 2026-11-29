@@ -109,7 +109,8 @@ async function manualDevice(access: PairAccess, keys: { kD: RoleKey; kA: RoleKey
   const t1 = await TH.th1(await TH.th0(1, SUITE), 1, SUITE, access.rv, commit)
   return {
     p1: encodeInner({ type: 'P1', ver: 1, suite: SUITE, rv: access.rv, commit }),
-    async p3(p2: Uint8Array, s: { eph?: Ephemeral; nD?: Bytes; hello?: Bytes; signer?: RoleKey } = {}) {
+    /** `plain` replaces what ct3 seals (lp16(hello) ‖ sig_D), for a P3 that opens with anything inside. */
+    async p3(p2: Uint8Array, s: { eph?: Ephemeral; nD?: Bytes; hello?: Bytes; signer?: RoleKey; plain?: Bytes } = {}) {
       const f = decodeInner(p2)
       assert.ok(f.type === 'P2')
       const e = s.eph ?? eph
@@ -121,7 +122,7 @@ async function manualDevice(access: PairAccess, keys: { kD: RoleKey; kA: RoleKey
       const t4 = await TH.th4(t3, hb)
       const sas = String.fromCharCode(...await sasOf(z, t4))
       const sigD = await (s.signer ?? keys.kD).sign('device-pair', t4)
-      const ct3 = await new OneShotKey(await z.aesKey(t3, 'k-hs-d2h', 'encrypt')).seal(t3, concat(lp16(hb), sigD))
+      const ct3 = await new OneShotKey(await z.aesKey(t3, 'k-hs-d2h', 'encrypt')).seal(t3, s.plain ?? concat(lp16(hb), sigD))
       const t5 = await TH.th5(t4, ct3)
       return {
         frame: concat(u8(0x13), e.pub, n, lp16(ct3)),
@@ -336,7 +337,7 @@ describe('remote pairing: what must fail', () => {
     assert.equal(p4Seen.size, N)
   })
 
-  test('16: a reveal that does not open the commitment burns the ticket and counts for the lockout (its ct3 opened)', async () => {
+  test('16: a reveal that does not open the commitment burns the ticket and does not count (no person in the loop, T8-6)', async () => {
     const h = await house()
     const ticket = await HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: NOW })
     const keys = await deviceKeys()
@@ -345,10 +346,10 @@ describe('remote pairing: what must fail', () => {
     const out = await ticket.onFrame(ROUTE, (await m.p3(p2, { nD: randomBytes(32) })).frame, NOW)
     assert.deepEqual(out, [
       { t: 'send', route: ROUTE, frame: HS_FAIL_FRAME() }, { t: 'close', route: ROUTE, reason: 'pairing burned: reveal-mismatch' },
-      { t: 'burned', reason: 'reveal-mismatch', afterReveal: true, countsForLockout: true },
+      { t: 'burned', reason: 'reveal-mismatch', afterReveal: true, countsForLockout: false },
     ])
     assert.equal(ticket.state, 'burned')
-    assert.equal(h.lockout.recentFailures, 1)
+    assert.equal(h.lockout.recentFailures, 0)
     assert.equal(await rejects(ticket.submitSas('000000', NOW)), 'bad-state')
     assert.equal(await rejects(Promise.resolve().then(() => ticket.code())), 'bad-state', 'a burned ticket shows no code')
   })
@@ -485,7 +486,7 @@ describe('remote pairing: what must fail', () => {
       const e4 = await ticket.onFrame(ROUTE, p3.frame, NOW)
       const ch = await p3.channel(one(e4))
       const out = await ticket.onFrame(ROUTE, (await ch.seal(ctype, new Uint8Array(0))).frame, NOW)
-      assert.deepEqual(out, [{ t: 'close', route: ROUTE, reason: 'pairing burned: protocol' }, { t: 'burned', reason: 'protocol', afterReveal: true, countsForLockout: true }], `${ctype} from the device`)
+      assert.deepEqual(out, [{ t: 'close', route: ROUTE, reason: 'pairing burned: protocol' }, { t: 'burned', reason: 'protocol', afterReveal: true, countsForLockout: false }], `${ctype} from the device`)
     }
     for (const ctype of ['RES', 'EVT', 'BIN', 'HS_DONE'] as const) {
       const h = await house()
@@ -547,19 +548,34 @@ describe('remote pairing: what must fail', () => {
     for (const frame of c.wire) assert.equal(toHex(frame).includes(toHex(ascii(c.sas))), false)
   })
 
-  test('26 / E-16: failures before the ct3 of P3 opened burn the ticket and are noticed, but never count, Q9 included', async () => {
+  test('26 / E-16 / T8-6: failures without the person in the loop burn the ticket and are noticed, but never count, Q9 included', async () => {
     const h = await house()
-    const beforeP3: [string, (t: HousePairing, m: Awaited<ReturnType<typeof manualDevice>>, p2: Bytes) => Promise<HousePairEffect[]>][] = [
+    type Manual = Awaited<ReturnType<typeof manualDevice>>
+    // A P3 that verifies, as a stranger who found the meeting point sends with keys of their own: the SAS is now awaited.
+    const verified = async (t: HousePairing, m: Manual, p2: Bytes): Promise<Bytes> => {
+      const p3 = await m.p3(p2)
+      const e4 = await t.onFrame(ROUTE, p3.frame, NOW)
+      assert.deepEqual(kinds(e4), ['send', 'await-sas'])
+      return p3.frame
+    }
+    const unrelated: [string, (t: HousePairing, m: Manual, p2: Bytes) => Promise<HousePairEffect[]>][] = [
       ['HS_DEADLINE between P1 and P3 (Q9)', t => t.tick(NOW + HS_DEADLINE_MS)],
       ['a P3 whose ct3 does not open', async (t, m, p2) => { const f = (await m.p3(p2)).frame; f[f.length - 1] = f[f.length - 1]! ^ 1; return t.onFrame(ROUTE, f, NOW) }],
+      ['a P3 whose ct3 opens with garbage inside', async (t, m, p2) => t.onFrame(ROUTE, (await m.p3(p2, { plain: randomBytes(200) })).frame, NOW)],
+      ['a P3 that does not open the commitment', async (t, m, p2) => t.onFrame(ROUTE, (await m.p3(p2, { nD: randomBytes(32) })).frame, NOW)],
+      ['a P3 signed by another key', async (t, m, p2) => t.onFrame(ROUTE, (await m.p3(p2, { signer: (await generateRoleKey('device')).key })).frame, NOW)],
       ['an e_D off the curve', t => t.onFrame(ROUTE, concat(u8(0x13), SELF_TEST_POINTS.offCurve(), randomBytes(32), lp16(randomBytes(230))), NOW)],
       ['P1 again instead of P3', (t, m) => t.onFrame(ROUTE, m.p1, NOW)],
       ['a second P1 on another route', (t, m) => t.onFrame(ROUTE + 1, m.p1, NOW)],
       ['the route closed', t => t.routeClosed(ROUTE, NOW)],
       ['cancelled on the machine', t => t.cancel(NOW)],
+      ['a collision while the SAS is awaited', async (t, m, p2) => { await verified(t, m, p2); return t.onFrame(ROUTE + 1, m.p1, NOW) }],
+      ['PAIR_SAS_WINDOW passed with nothing typed', async (t, m, p2) => { await verified(t, m, p2); return t.tick(NOW + PAIR_SAS_WINDOW_MS + 1) }],
+      ['the route closed while the SAS is awaited, nothing typed', async (t, m, p2) => { await verified(t, m, p2); return t.routeClosed(ROUTE, NOW) }],
+      ['P1 again after P4, nothing typed', async (t, m, p2) => { await verified(t, m, p2); return t.onFrame(ROUTE, m.p1, NOW) }],
     ]
-    // Twice each, fourteen in all: far over PAIR_LOCKOUT_FAILURES, and pairing is never blocked.
-    for (const [name, breakIt] of [...beforeP3, ...beforeP3]) {
+    // Twice each: far over PAIR_LOCKOUT_FAILURES, and pairing is never blocked.
+    for (const [name, breakIt] of [...unrelated, ...unrelated]) {
       const ticket = await HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: NOW })
       const m = await manualDevice(await accessFromCode(ticket.code()), await deviceKeys())
       const p2 = one(await ticket.onFrame(ROUTE, m.p1, NOW))
@@ -571,23 +587,32 @@ describe('remote pairing: what must fail', () => {
     assert.equal(await rejects(HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: NOW + HS_DEADLINE_MS })), 'no-error')
   })
 
-  test('26 / E-16: five ceremonies that fail after the ct3 of P3 opened block pairing for 60 minutes', async () => {
+  test('26 / E-16 / T8-6: five ceremonies that fail with the person in the loop block pairing for 60 minutes', async () => {
     const h = await house()
+    const oneWrong = async () => {
+      const c = await untilSas(h)
+      assert.deepEqual(kinds(await c.ticket.submitSas(otherDigits(c.sas), NOW)), ['sas-wrong'])
+      return c
+    }
+    const sasOk = async () => {
+      const c = await untilSas(h)
+      const ok = pick(await c.ticket.submitSas(c.sas, NOW), 'sas-ok').device
+      return { c, ok }
+    }
     const afterP3: [string, () => Promise<HousePairEffect[]>][] = [
-      ['a reveal that does not open the commitment', async () => {
-        const ticket = await HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: NOW })
-        const m = await manualDevice(await accessFromCode(ticket.code()), await deviceKeys())
-        const p2 = one(await ticket.onFrame(ROUTE, m.p1, NOW))
-        return ticket.onFrame(ROUTE, (await m.p3(p2, { nD: randomBytes(32) })).frame, NOW)
-      }],
       ['three wrong SAS', async () => {
-        const c = await untilSas(h)
-        for (let i = 0; i < 2; i++) await c.ticket.submitSas(otherDigits(c.sas), NOW)
+        const c = await oneWrong()
+        await c.ticket.submitSas(otherDigits(c.sas), NOW)
         return c.ticket.submitSas(otherDigits(c.sas), NOW)
       }],
-      ['PAIR_SAS_WINDOW passed', async () => (await untilSas(h)).ticket.tick(NOW + PAIR_SAS_WINDOW_MS + 1)],
-      ['the route closed while the SAS is awaited', async () => (await untilSas(h)).ticket.routeClosed(ROUTE, NOW)],
-      ['cancelled while the SAS is awaited', async () => (await untilSas(h)).ticket.cancel(NOW)],
+      ['one wrong SAS, then PAIR_SAS_WINDOW passed', async () => (await oneWrong()).ticket.tick(NOW + PAIR_SAS_WINDOW_MS + 1)],
+      ['one wrong SAS, then the route closed', async () => (await oneWrong()).ticket.routeClosed(ROUTE, NOW)],
+      ['the SAS matched, then no PAIR_ACK', async () => {
+        const { c, ok } = await sasOk()
+        await c.ticket.confirm({ admitTicket: await admitFor(h, ok.pubA), houseName: 'x', nowMs: NOW })
+        return c.ticket.tick(NOW + PAIR_ACK_WAIT_MS)
+      }],
+      ['the SAS matched, then the route closed before PAIR_ACK', async () => (await sasOk()).c.ticket.routeClosed(ROUTE, NOW)],
     ]
     for (const [i, [name, fail]] of afterP3.entries()) {
       assert.equal(h.lockout.blockedUntil(NOW + PAIR_SAS_WINDOW_MS + 1), undefined, `still open before failure ${i + 1}`)
@@ -605,13 +630,12 @@ describe('remote pairing: what must fail', () => {
     const h = await house()
     for (let i = 0; i < 5; i++) {
       assert.equal(h.lockout.blockedUntil(NOW + i), undefined)
-      const ticket = await HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: NOW + i })
-      const m = await manualDevice(await accessFromCode(ticket.code()), await deviceKeys())
-      const p2 = one(await ticket.onFrame(ROUTE, m.p1, NOW + i))
-      const out = await ticket.onFrame(ROUTE, (await m.p3(p2, { nD: randomBytes(32) })).frame, NOW + i + HS_DEADLINE_MS - 1)
+      const c = await untilSas(h)
+      let out: HousePairEffect[] = []
+      for (let k = 0; k < 3; k++) out = await c.ticket.submitSas(otherDigits(c.sas), NOW + i)
       assert.equal(burnedOf(out).countsForLockout, true)
     }
-    const fifth = NOW + 4 + HS_DEADLINE_MS - 1
+    const fifth = NOW + 4
     assert.equal(h.lockout.blockedUntil(fifth), fifth + PAIR_LOCKOUT_BLOCK_MS)
     assert.equal(await rejects(HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: fifth + 1 })), 'locked')
     assert.equal(await rejects(HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: fifth + PAIR_LOCKOUT_BLOCK_MS - 1 })), 'locked')
