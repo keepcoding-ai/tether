@@ -2409,8 +2409,8 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /**
-     * The text of a speech as nodes (never innerHTML): the http(s) and tether:// links in it are links of the app. A plain click
-     * follows (Alt+click on a pane link peeks at it) and the right button opens the link's menu. `files`: how many files the
+     * The text of a speech as nodes (never innerHTML): the http(s) and tether:// links in it are links of the app (targetAnchor),
+     * with every gesture of a link and a plain click that opens too. `files`: how many files the
      * speech carries, the numbers its `[imagem N]` / `[anexo N]` may point at.
      */
     private speech(body: string, files = 0): HTMLElement {
@@ -2469,7 +2469,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /**
-     * The app link for a URL: a plain click follows, Alt+click peeks, the right button opens the link's menu. `shows`: the text a
+     * The app link for a URL (targetAnchor). `shows`: the text a
      * markdown link shows; when it is not the address itself the tip tells the real one, and when it spells ANOTHER address
      * (linkDisguise) the click asks first.
      */
