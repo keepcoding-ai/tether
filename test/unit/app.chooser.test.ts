@@ -133,9 +133,10 @@ describe('rows', () => {
 })
 
 describe('folder, button, Esc', () => {
-  test('the profile\'s own folder applies until the field is touched', () => {
+  test('the profile\'s own folder applies only while nothing pointed or suggested fills the field', () => {
     const soul = ITEMS.find(i => i.id === 'soul')!
-    assert.deepEqual(effectiveFolder(soul, 'D:\\x', false), { folder: 'D:\\atrium', fromProfile: true })
+    assert.deepEqual(effectiveFolder(soul, '', false), { folder: 'D:\\atrium', fromProfile: true })
+    assert.deepEqual(effectiveFolder(soul, 'D:\\x', false), { folder: 'D:\\x', fromProfile: false })
     assert.deepEqual(effectiveFolder(soul, 'D:\\x', true), { folder: 'D:\\x', fromProfile: false })
     assert.deepEqual(effectiveFolder(ITEMS[0], 'D:\\x', false), { folder: 'D:\\x', fromProfile: false })
     assert.deepEqual(effectiveFolder(undefined, '', false), { folder: '', fromProfile: false })

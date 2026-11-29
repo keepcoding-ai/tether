@@ -8,6 +8,7 @@
 // Keys: type to filter; ↑/↓ wrap; 1–9 select the item with that number as shown; Enter opens the highlighted item;
 // a click on an item selects it, a double click opens it; Esc clears the text, then closes the folder list, then cancels (the host
 // decides what cancelling means from the pane's origin). Nothing here talks to tetherd: the host resolves the pick.
+import { mergeFolders, mergeProfiles, suggestFolder, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { Profile } from '../../src/daemon/protocol.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
 import { type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems } from './chooser-rules.ts'
@@ -32,7 +33,8 @@ export interface ChooserHost {
   profiles(): Profile[]
   /** The last profiles opened through any chooser, most recent first (ids). */
   recentProfiles(): string[]
-  recentFolders(): Promise<string[]>
+  /** The habits of the desk where the pane will be born (`deskId` absent: only the overall ones), as tetherd keeps them. */
+  habits(deskId?: string): Promise<HabitSet>
   pickFolder(initial?: string): Promise<string | null>
   /** "Gerenciar perfis…" / "Criar perfil…". */
   openProfiles(id?: string): void
@@ -55,7 +57,10 @@ export interface ChooserOptions {
   mode: 'pane' | 'popup'
   /** A pane's origin decides the Cancelar button (a "+" pane has one; a laid-out pane has none) and what Esc means. */
   origin: EmptyOrigin
+  /** The folder pointed at (the folder of the tab it came from, the asked one): it comes before every habit. */
   folder?: string
+  /** The desk the new pane will be born in, whose habits suggest the folder and the profile (absent: a drawer or pad, only the overall habits). A pane asks when it is already placed. */
+  deskId?: string | (() => string | undefined)
   /** The "Onde" row (the contextless popup): the reference as its tab reads and the starting target. Absent = no row. */
   where?: { refName: string; initial: Target }
   /** The empty pane is offered as an item (the contextless popup). */
@@ -111,6 +116,10 @@ export class Chooser {
   private rows: ChooserRow[] = []
   private items: ChooserItem[] = []
   private recentFolders: string[] = []
+  /** The habits once answered: the recent profiles of the "Recentes" group come from them. */
+  private habits: HabitSet | undefined
+  /** The profile the chooser highlighted on its own (until the person picks another one, the habits may still change it). */
+  private autoPick: string | undefined
   private busy = false
   private errorText: string | undefined
   private recentsOpen = false
@@ -271,12 +280,22 @@ export class Chooser {
 
     this.query.value = this.state.query
     this.render()
-    void this.host.recentFolders().then(list => {
+    // The pane is placed (its desk is known) a moment after it is made: the habits are asked then.
+    setTimeout(() => {
       if (this.disposed) return
-      this.recentFolders = list
-      // Nothing to suggest yet: the most recent folder.
-      if (!this.state.folder && list[0]) { this.state.folder = list[0]; this.paintFolder() }
-    })
+      const deskId = typeof this.opts.deskId === 'function' ? this.opts.deskId() : this.opts.deskId
+      void this.host.habits(deskId).then(h => {
+        if (this.disposed) return
+        this.habits = h
+        this.recentFolders = mergeFolders(h)
+        // Nothing pointed at: the desk's habit, then the overall one (the profile's own folder comes after them: effectiveFolder).
+        if (!this.state.folder.trim()) { const f = suggestFolder({ habits: h }); if (f) { this.state.folder = f; this.paintFolder() } }
+        // The profile highlighted on its own follows the habits; one the person picked stays.
+        if (this.autoPick !== undefined && this.state.highlight === this.autoPick) this.state.highlight = undefined
+        this.render()
+        this.paintFolder()
+      }, () => undefined)
+    }, 0)
   }
 
   // ---------- state ----------
@@ -329,12 +348,14 @@ export class Chooser {
   render(): void {
     const profiles = this.host.profiles()
     const all = chooserItems(profiles, { empty: !!this.opts.offerEmpty })
-    this.rows = chooserRows(all, this.state.query, this.host.recentProfiles())
+    const recentIds = this.habits ? mergeProfiles(this.habits) : this.host.recentProfiles()
+    this.rows = chooserRows(all, this.state.query, recentIds)
     this.items = rowItems(this.rows)
     if (!this.state.highlight && !this.state.query) {
       // The initial highlight: the last used (first row) when there is history, else the Claude default.
-      const recent = this.host.recentProfiles()[0]
+      const recent = this.habits ? suggestProfile({ habits: this.habits, profiles }) : this.host.recentProfiles()[0]
       this.state.highlight = (recent && this.items.some(i => i.id === recent) ? recent : undefined) ?? defaultOf(profiles, 'claude')?.id
+      this.autoPick = this.state.highlight
     }
     this.list.replaceChildren()
     if (this.items.length === 0) {

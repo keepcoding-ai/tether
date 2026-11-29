@@ -724,7 +724,7 @@ export interface TetherUi {
    */
   create: {
     /** The rows of "Novo painel…" (profiles by engine, the extensions' chooser items, the empty pane), recent profiles first. */
-    items(): readonly CreateItem[]
+    items(deskId?: string): readonly CreateItem[]
     /** The rows changed: profiles listed again, an extension's items came or went. */
     onDidChange(listener: () => void): IDisposable
     /**
@@ -780,7 +780,10 @@ export interface TetherUi {
   }
   /** The app's folders: the recent ones ("Novo painel" keeps them) and the native folder picker. */
   folders: {
-    recent(): Promise<string[]>
+    /** The recent folders: the desk's first, then the overall ones (`deskId` absent: the overall ones). */
+    recent(deskId?: string): Promise<string[]>
+    /** The folder a new pane of `deskId` starts in (core/desk-habits): `pointed`, else the desk's habit, else the overall one. */
+    suggest(spec?: { deskId?: string; pointed?: string }): Promise<string | undefined>
     pickFolder(initial?: string): Promise<string | null>
     /** Puts a folder at the top of the recent ones. */
     remember(path: string): void

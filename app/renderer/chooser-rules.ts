@@ -234,10 +234,10 @@ export function rememberProfile(recent: readonly string[], id: string): string[]
 
 // ---------- folder, button, Esc ----------
 
-/** The folder that applies to an item: the profile's own while the field is untouched, else what the field holds. */
+/** The folder that applies to an item: what the field holds (pointed at or suggested by the habits), the profile's own only while the field is empty. */
 export function effectiveFolder(item: ChooserItem | undefined, folder: string, touched: boolean): { folder: string; fromProfile: boolean } {
   // A suggested folder inside `.tether` is cut there (app/shared/tether-folder.ts); a folder the person chose is kept.
-  if (!touched && item?.cwd) return { folder: stripTether(item.cwd), fromProfile: true }
+  if (!touched && item?.cwd && !folder.trim()) return { folder: stripTether(item.cwd), fromProfile: true }
   return { folder: touched ? folder : stripTether(folder), fromProfile: false }
 }
 
