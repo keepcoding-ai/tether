@@ -138,9 +138,9 @@ export function panelHostEnabled(settings: Record<string, unknown>, env: NodeJS.
   return treeValueAt(settings, 'daemon.panelHost') !== false
 }
 
-/** `agents.claude.denyPermissionPrompts` in settings.json: in bypass mode, tether refuses Claude's permission cards for the person. Default on. */
+/** `extensions.for-agents.denyPermissionPrompts` in settings.json (the old `agents.claude.denyPermissionPrompts` still counts when it is unset): in bypass mode, tether refuses Claude's permission cards for the person. Default on. */
 export function denyPermissionPromptsEnabled(settings: Record<string, unknown>): boolean {
-  return treeValueAt(settings, 'agents.claude.denyPermissionPrompts') !== false
+  return (treeValueAt(settings, 'extensions.for-agents.denyPermissionPrompts') ?? treeValueAt(settings, 'agents.claude.denyPermissionPrompts')) !== false
 }
 
 export interface DaemonOptions {

@@ -239,6 +239,10 @@ export async function answerDecision(ctx: EffortsCtx, by: Author, ref: string, d
   return ctx.store.answer(await effortIdOf(ctx, ref), decision, a, by)
 }
 
+export async function unanswerDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string): Promise<Decision> {
+  return ctx.store.unanswer(await effortIdOf(ctx, ref), decision, by)
+}
+
 export async function noteEffort(ctx: EffortsCtx, by: Author, ref: string, text: string) {
   return ctx.store.note(await effortIdOf(ctx, ref), text, by)
 }
@@ -380,6 +384,11 @@ export async function codeOf(ctx: EffortsCtx, ref: string, fresh = false): Promi
   const kit = kitOf(ctx)
   const id = await effortIdOf(ctx, ref)
   return { effort: id, code: await kit.states(await codeOfStored(ctx, id), fresh) }
+}
+
+/** What a folder is to git (a repository? on which branch?), for the screen to suggest the branch. Reads only. */
+export async function codeProbe(ctx: EffortsCtx, path: string): Promise<{ repo: boolean; branch?: string }> {
+  return kitOf(ctx).probe(path)
 }
 
 /** The code of several efforts at once (the cards in view), by id; an id that is not an effort is told in `unknown`. */

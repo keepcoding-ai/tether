@@ -191,6 +191,13 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     await until('the Workbench card lost its mark', async () => (await page.locator(`.ef-card[data-effort="${e1}"] .ef-qm`).count()) === 0)
     await until('the section lost its mark', async () => (await page.locator(`.rg-ef[data-target="effort:${e1}"] .rg-qm`).count()) === 0)
 
+    // Reopening brings the decision back to "Esperam você"; answering again leaves the state as step 5 expects.
+    await request('unanswer', { effort: e1, decision: 'd1' })
+    await until('the decision is back in "Esperam você"', async () => (await model()).waiting.some(w => w.reason === 'decision' && w.target.id === e1))
+    await card.waitFor()
+    await card.locator('.rg-dec-opt', { hasText: 'Laje' }).click()
+    await until('the card left again', async () => !(await model()).waiting.some(w => w.reason === 'decision') && (await card.count()) === 0)
+
     // ---- 5. "Conferir": Aceitar takes it to Concluído ----
     console.log('step 5')
     await request('set', { effort: e1, status: 'review' })

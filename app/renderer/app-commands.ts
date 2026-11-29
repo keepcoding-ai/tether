@@ -78,6 +78,10 @@ export interface CommandHost {
   toggleDimUnfocused(): void
   /** The × on the tabs: shown or hidden (ui.tabClose). */
   toggleTabClose(): void
+  /** The window's zoom (ui.zoom): one step up (1), one down (-1) or back to 100%. */
+  zoom(step: 1 | -1 | 'reset'): void
+  /** The size of the channels' text (ui.chatTextScale): one step up (1), one down (-1) or back to 100%. */
+  chatTextScale(step: 1 | -1 | 'reset'): void
   /** Picks the strength of the dim and turns the dim on. */
   setDimLevel(level: DimLevel): void
   openTerminalTheme(): void
@@ -231,6 +235,12 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'ui.dim-weak', title: 'Esmaecer: fraco', group: GROUP.look, icon: 'square-half', run: () => host.setDimLevel('weak') },
     { id: 'ui.dim-medium', title: 'Esmaecer: médio', group: GROUP.look, icon: 'square-half', run: () => host.setDimLevel('medium') },
     { id: 'ui.dim-strong', title: 'Esmaecer: forte', group: GROUP.look, icon: 'square-half', run: () => host.setDimLevel('strong') },
+    { id: 'ui.zoom-in', title: 'Aumentar o zoom da interface', group: GROUP.look, icon: 'magnifying-glass-plus', run: () => host.zoom(1) },
+    { id: 'ui.zoom-out', title: 'Diminuir o zoom da interface', group: GROUP.look, icon: 'magnifying-glass-minus', run: () => host.zoom(-1) },
+    { id: 'ui.zoom-reset', title: 'Zoom da interface em 100%', group: GROUP.look, icon: 'magnifying-glass', run: () => host.zoom('reset') },
+    { id: 'chat.text-bigger', title: 'Aumentar o texto do chat', group: GROUP.look, icon: 'text-aa', run: () => host.chatTextScale(1) },
+    { id: 'chat.text-smaller', title: 'Diminuir o texto do chat', group: GROUP.look, icon: 'text-aa', run: () => host.chatTextScale(-1) },
+    { id: 'chat.text-reset', title: 'Texto do chat em 100%', group: GROUP.look, icon: 'text-aa', run: () => host.chatTextScale('reset') },
     { id: 'terminal.theme', title: 'Tema do Tether…', group: GROUP.look, icon: 'palette', run: () => host.openTerminalTheme() },
     { id: 'font.increase', title: 'Aumentar a fonte do terminal', group: GROUP.look, icon: 'text-aa', run: () => host.fontSize('increase') },
     { id: 'font.decrease', title: 'Diminuir a fonte do terminal', group: GROUP.look, icon: 'text-aa', run: () => host.fontSize('decrease') },

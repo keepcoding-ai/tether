@@ -241,6 +241,7 @@ export function activate(ui: TetherUi): Disposable[] {
     copy: text => { ui.shell.writeClipboard(text) },
     openExternal: url => { ui.shell.openExternal(url) },
     pickFolder: () => ui.folders.pickFolder(),
+    createDesk: name => ui.desks.create({ name, stay: true }),
   }
 
   return [
