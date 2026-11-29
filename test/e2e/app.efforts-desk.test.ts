@@ -4,6 +4,7 @@
 //   1. a desk made in the app and an effort put on it by name: the card and the Mesa property say its name, with the line "o dono
 //      do effort manda nesta mesa"; Activity shows the daemon's word on the desk with the desk's icon, kept by "Mudanças";
 //   2. the Regency's tree of desks wears the effort's seal (its status); a click opens the effort's tab;
+//   4. (after 3, the effort pane is one) "Nova mesa para este effort" makes a desk named by the title, at the end, out of sight, and gives it to the effort;
 //   3. the desk closed: "mesa apagada" on the card and the property, with the id in the tooltip.
 // Run alone: node --test test/e2e/app.efforts-desk.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
@@ -134,7 +135,7 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     await page.evaluate(d => window.__tether.renameDesk(d, 'Obra'), deskId)
     await waitUntil(() => doorApi.desks.map()?.desks.some(d => d.id === deskId && d.name === 'Obra') === true, 15_000, 'the daemon knows the desk')
     const eid = (await request('create', { title: 'Levantar a planta', owner: ana })).id as string
-    await request('set', { effort: eid, desk: 'Obra' })
+    await request('set', { effort: eid, desk: 'Obra', deskCreated: true })
     assert.equal((await request('read', { effort: eid })).effort.desk, deskId, 'the id is what is stored')
 
     await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
@@ -195,6 +196,32 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     assert.match(await card.locator('.ef-desk').getAttribute('title') ?? '', new RegExp(deskId))
     assert.equal(await card.locator('.ef-desk.gone').count(), 1)
     await page.screenshot({ path: join(SHOTS, 'mesa-apagada.png') })
+
+    // ---- 4. "Nova mesa para este effort": the desk is born with the title, at the end, out of sight, and given to the effort ----
+    console.log('step 4')
+    const eid2 = (await request('create', { title: 'Mapa do terreno', owner: ana })).id as string
+    await page.evaluate(() => window.__tether.ext.efforts.open())
+    const card2 = page.locator(`.ef-card[data-effort="${eid2}"]`)
+    await card2.waitFor()
+    await card2.click()
+    const sel2 = page.locator('.ef-pr-v select[aria-label="Mesa"]')
+    await sel2.waitFor()
+    assert.equal((await sel2.locator('option').allInnerTexts()).at(-1), 'Nova mesa para este effort', 'the option is the last one')
+    const before = await page.evaluate(() => window.__tether.desks().map(d => d.id))
+    const front = await page.evaluate(() => window.__tether.activeDesk())
+    await sel2.selectOption({ label: 'Nova mesa para este effort' })
+    await until('a desk named by the title is at the end of the row', async () => {
+      const ds = await page.evaluate(() => window.__tether.desks().map(d => ({ id: d.id, name: d.name })))
+      return ds.length === before.length + 1 && ds.at(-1)?.name === 'Mapa do terreno'
+    })
+    const made = (await page.evaluate(() => window.__tether.desks().map(d => d.id))).at(-1)!
+    assert.equal(await page.evaluate(() => window.__tether.activeDesk()), front, 'the new desk is not brought to the front')
+    await until('the effort holds the new desk', async () => (await request('read', { effort: eid2 })).effort.desk === made).catch(async e => {
+      console.error('deskerr:', await page.locator('.ef-pr-deskerr').allInnerTexts(), 'map:', JSON.stringify(doorApi.desks.map()?.desks), 'made:', made)
+      throw e
+    })
+    await until('the property shows the new desk', async () => (await sel2.locator('option:checked').innerText()) === 'Mapa do terreno')
+    await page.screenshot({ path: join(SHOTS, 'nova-mesa-do-effort.png') })
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

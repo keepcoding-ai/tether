@@ -108,6 +108,12 @@ export function toAttention(hookName, payload, ts) {
 }
 
 
+/** How many background-agent markers (<slot>.bg.*) this slot has in `dir`; a failed listing counts as 0.
+ * @param {string} dir @param {string} slotId @returns {number} */
+function countBackground(dir, slotId) {
+  try { return readdirSync(dir).filter((n) => n.startsWith(`${slotId}.bg.`)).length } catch { return 0 }
+}
+
 /**
  * Polite pause: when <home>/slots/<slot>.pause-request.json exists, PostToolUse / UserPromptSubmit return its text for
  * the agent and log `delivered` once per batch; Stop logs the agent's last message as `stop`.
@@ -123,7 +129,8 @@ export function pauseStep(home, slotId, hookName, payload, ts) {
   if (!batchId) return
   const report = join(dir, `${slotId}.pause.jsonl`)
   if (hookName === 'Stop') {
-    appendFileSync(report, JSON.stringify({ ts, batchId, kind: 'stop', text: str(payload.last_assistant_message) ?? '' }) + '\n')
+    const background = countBackground(dir, slotId)
+    appendFileSync(report, JSON.stringify({ ts, batchId, kind: 'stop', text: str(payload.last_assistant_message) ?? '', ...(background > 0 ? { background } : {}) }) + '\n')
     return
   }
   if (hookName !== 'PostToolUse' && hookName !== 'UserPromptSubmit') return

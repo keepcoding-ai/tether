@@ -204,6 +204,34 @@ describe('the hands extension', () => {
     }
   })
 
+  test('skills: hands receives unmarked and hands-marked skills, never one marked only for soul', async () => {
+    const exec = createExecutor({ mode: 'inline' })
+    try {
+      const home = dirs.make()
+      const lib = dirs.make()
+      const make = (name: string, agents?: string[]) => {
+        mkdirSync(join(lib, name))
+        writeFileSync(join(lib, name, 'SKILL.md'), `---
+name: ${name}
+description: x
+---
+body
+`)
+        return { name, description: 'x', ...(agents ? { agents } : {}), dir: join(lib, name), text: 'body' }
+      }
+      const bundle = { skills: [make('plain'), make('both', ['soul', 'hands']), make('only-soul', ['soul'])], home, version: 'v1', exec }
+      const out = await handsSkills.inject({ command: 'h', args: [], cwd: '.', env: {} }, bundle as never)
+      const dir = out.env[HANDS_SHARED_FOLDERS_ENV]!
+      assert.ok(existsSync(join(dir, 'skills', 'plain', 'SKILL.md')))
+      assert.ok(existsSync(join(dir, 'skills', 'both', 'SKILL.md')))
+      assert.ok(!existsSync(join(dir, 'skills', 'only-soul')))
+      const none = await handsSkills.inject({ command: 'h', args: [], cwd: '.', env: {} }, { ...bundle, skills: [make('s2', ['soul'])] } as never)
+      assert.deepEqual(none.env, {})
+    } finally {
+      await exec.close()
+    }
+  })
+
   test('profiles: -r/--resume, -c/--continue, --session-id, --fork-session refused; -H, -a, -w fine; the report variables refused', () => {
     const base = { name: 'X', agent: 'hands' as const, args: [] as string[] }
     for (const arg of ['-r', '--resume', '-c', '--continue', '--session-id', '--fork-session', '--resume=abc']) {

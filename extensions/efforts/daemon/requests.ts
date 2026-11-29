@@ -8,7 +8,7 @@ import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import {
-  activityOf, addCode, answerDecision, askDecision, attachAny, authorOf, closeEffort, codeMany, codeOf, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
+  activityOf, addCode, answerDecision, unanswerDecision, askDecision, attachAny, authorOf, closeEffort, codeMany, codeOf, codeProbe, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
   pathOfEffort, readEffort, removeCode, removeLabel, renameAttachment, reopenEffort, saveLabel, setCode, setEffort, setOwner, tagEffort, writeBody, type EffortsCtx,
 } from './ops.ts'
 import { repoArg } from './verbs/code.ts'
@@ -31,6 +31,8 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['set', (c, by, a) => setEffort(c, by, wantString(a, 'effort'), defined({
     title: clearable(a, 'title'), status: clearable(a, 'status'), now: clearable(a, 'now'), next: clearable(a, 'next'), link: clearable(a, 'link'),
     desk: clearable(a, 'desk'), labels: clearableList(a, 'labels'), request: clearable(a, 'request'), requestFrom: clearable(a, 'request_from'),
+    // Only the screen's request carries this (the verbs of the agents do not read it).
+    deskCreated: a.deskCreated === true ? true : undefined,
   }))],
   ['write', (c, by, a) => {
     if (typeof a.body !== 'string') refuse('bad-request', 'body: texto obrigatório (pode ser vazio)')
@@ -42,6 +44,7 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['tag', (c, by, a) => tagEffort(c, by, wantString(a, 'effort'), optStrings(a, 'add') ?? [], optStrings(a, 'remove') ?? [])],
   ['ask', (c, by, a) => askDecision(c, by, wantString(a, 'effort'), wantString(a, 'question'), optStrings(a, 'options'))],
   ['answer', (c, by, a) => answerDecision(c, by, wantString(a, 'effort'), wantString(a, 'decision'), defined({ answer: optString(a, 'answer'), choice: optInt(a, 'choice') }))],
+  ['unanswer', (c, by, a) => unanswerDecision(c, by, wantString(a, 'effort'), wantString(a, 'decision'))],
   ['note', (c, by, a) => noteEffort(c, by, wantString(a, 'effort'), wantString(a, 'text'))],
   ['activity', (c, _by, a) => activityOf(c, wantString(a, 'effort'), defined({ limit: optInt(a, 'limit'), before: optInt(a, 'before') }))],
   ['labels', (c) => labelsOf(c)],
@@ -58,6 +61,7 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['code_set', (c, by, a) => setCode(c, by, wantString(a, 'effort'), { repo: repoArg(a), ...defined({ branch: optString(a, 'branch'), delivery: clearable(a, 'delivery'), pr: clearable(a, 'pr') }) })],
   ['code_remove', (c, by, a) => removeCode(c, by, wantString(a, 'effort'), repoArg(a))],
   ['code', (c, _by, a) => codeOf(c, wantString(a, 'effort'), optFlag(a, 'fresh'))],
+  ['code_probe', (c, _by, a) => codeProbe(c, wantString(a, 'path'))],
   ['code_many', (c, _by, a) => codeMany(c, optStrings(a, 'efforts') ?? [], optFlag(a, 'fresh'))],
 ]
 

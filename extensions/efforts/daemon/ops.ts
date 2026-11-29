@@ -13,9 +13,9 @@ import type { PlaceRef } from '../../../src/core/sync/places-core.ts'
 import { CODE_MAX, codeLabel, isBranchName, sameRepo, type CodeRef } from '../code-rules.ts'
 import type { CodeKit } from './code.ts'
 import type { CodeState } from './git.ts'
-import { giveDeskToOwner, releaseDesk, resolveDesk, withDesk, type DeskInfo } from './desk.ts'
+import { giveDeskToOwner, refuseSystemDesk, releaseDesk, resolveDesk, withDesk, type DeskInfo } from './desk.ts'
 import { channelOfRoom, followOwner, followTitle, openChannel, roomOfChannel, type ChannelTie } from './channel.ts'
-import { LIST_MAX, type ActivityRead, type Attachment, type ListQuery, type Patch } from './store.ts'
+import { LIST_MAX, type ActivityRead, type Attachment, type DeskLink, type ListQuery, type Patch } from './store.ts'
 import { contrastWarning, isSafeId, isStatus, USER, type Author, type Decision, type Effort, type Label, type Status, type Summary } from '../rules.ts'
 
 /** How many entries of Activity `read` brings. */
@@ -122,7 +122,7 @@ export async function createEffort(ctx: EffortsCtx, by: Author, a: CreateArgs): 
     ...(a.request !== undefined ? { request: a.request } : {}), ...(a.requestFrom !== undefined ? { requestFrom: a.requestFrom } : {}),
     ...(a.body !== undefined ? { body: a.body } : {}),
   }, by)
-  if (effort.desk) await giveDeskToOwner(ctx, effort, effort.desk, false)
+  if (effort.desk) await ctx.store.setDeskLink(effort.id, { desk: effort.desk })
   return openChannel(ctx, effort, by)
 }
 
@@ -170,25 +170,36 @@ export interface SetArgs {
   labels?: string[] | null
   request?: string | null
   requestFrom?: string | null
+  /** Set only by the screen's "Nova mesa para esta frente": `desk` was made for this effort, so its ownership follows the effort. */
+  deskCreated?: boolean
 }
 
 /**
  * Every change of the effort's properties goes through here: the owner's current name rides along when it changed, and the
  * channel follows a new title or a new owner.
  */
-async function change(ctx: EffortsCtx, by: Author, id: string, patch: Patch): Promise<Effort> {
+async function change(ctx: EffortsCtx, by: Author, id: string, patch: Patch, deskCreated = false): Promise<Effort> {
   const cur = await ctx.store.get(id)
   if (!cur) refuse('no-effort', `o effort ${id} não existe`)
   const name = ownerNameNow(ctx, patch.owner ?? cur.effort.owner)
   const full: Patch = name !== undefined && patch.ownerName === undefined && name !== cur.effort.ownerName ? { ...patch, ownerName: name } : patch
-  // The desk follows the effort's owner. A desk newly named is given first, so the port's refusal (a system desk) is the `set`'s.
+  // Linking a desk never changes its owner; only a desk made for this effort follows it. A refusal (a system desk) is the `set`'s.
   const deskWas = cur.effort.desk
   const deskIs = full.desk === undefined ? deskWas : (full.desk ?? undefined) || undefined
-  if (deskIs && deskIs !== deskWas) await giveDeskToOwner(ctx, cur.effort, deskIs, true)
+  const oldLink = deskWas ? await ctx.store.deskLink(id) : undefined
+  if (deskIs && deskIs !== deskWas) {
+    refuseSystemDesk(ctx, deskIs)
+    const link: DeskLink = { desk: deskIs, ...(deskCreated ? { created: true as const } : {}) }
+    if (deskCreated) await giveDeskToOwner(ctx, cur.effort, deskIs, true, link)
+    else await ctx.store.setDeskLink(id, link)
+  }
   const { effort } = await ctx.store.update(id, full, by)
   if (effort.title !== cur.effort.title) await followTitle(ctx, effort, by)
   if (effort.owner !== cur.effort.owner) await followOwner(ctx, effort, by)
-  if (deskWas && deskWas !== deskIs) await releaseDesk(ctx, id, deskWas)
+  if (deskWas && deskWas !== deskIs) {
+    await releaseDesk(ctx, id, deskWas, oldLink)
+    if (!deskIs) await ctx.store.setDeskLink(id, undefined)
+  }
   if (effort.desk && effort.desk === deskWas && effort.owner !== cur.effort.owner) await giveDeskToOwner(ctx, effort, effort.desk, false)
   return effort
 }
@@ -199,7 +210,7 @@ export async function setEffort(ctx: EffortsCtx, by: Author, ref: string, a: Set
   for (const k of ['title', 'status', 'now', 'next', 'link', 'desk', 'request', 'requestFrom'] as const) if (a[k] !== undefined) patch[k] = a[k]
   if (a.labels !== undefined) patch.labels = a.labels === null ? null : await labelIdsOf(ctx, a.labels)
   if (patch.desk) patch.desk = resolveDesk(ctx, patch.desk)
-  return change(ctx, by, id, patch)
+  return change(ctx, by, id, patch, a.deskCreated === true && !!patch.desk)
 }
 
 export async function writeBody(ctx: EffortsCtx, by: Author, ref: string, body: string): Promise<Effort> {
@@ -237,6 +248,10 @@ export async function askDecision(ctx: EffortsCtx, by: Author, ref: string, ques
 
 export async function answerDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string, a: { answer?: string; choice?: number }): Promise<Decision> {
   return ctx.store.answer(await effortIdOf(ctx, ref), decision, a, by)
+}
+
+export async function unanswerDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string): Promise<Decision> {
+  return ctx.store.unanswer(await effortIdOf(ctx, ref), decision, by)
 }
 
 export async function noteEffort(ctx: EffortsCtx, by: Author, ref: string, text: string) {
@@ -380,6 +395,11 @@ export async function codeOf(ctx: EffortsCtx, ref: string, fresh = false): Promi
   const kit = kitOf(ctx)
   const id = await effortIdOf(ctx, ref)
   return { effort: id, code: await kit.states(await codeOfStored(ctx, id), fresh) }
+}
+
+/** What a folder is to git (a repository? on which branch?), for the screen to suggest the branch. Reads only. */
+export async function codeProbe(ctx: EffortsCtx, path: string): Promise<{ repo: boolean; branch?: string }> {
+  return kitOf(ctx).probe(path)
 }
 
 /** The code of several efforts at once (the cards in view), by id; an id that is not an effort is told in `unknown`. */
