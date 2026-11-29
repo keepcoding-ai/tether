@@ -112,3 +112,13 @@ describe('speechOrigin', () => {
     assert.equal(speechOrigin(undefined), undefined)
   })
 })
+import { isNarrow, PANE_CUT } from '../../extensions/efforts/renderer/effort-rules.ts'
+describe('isNarrow', () => {
+  test('cuts at the pane width, and an unmeasured pane is not narrow', () => {
+    assert.equal(isNarrow(PANE_CUT - 1), true)
+    assert.equal(isNarrow(PANE_CUT), false)
+    assert.equal(isNarrow(1200), false)
+    assert.equal(isNarrow(0), false)
+    assert.equal(isNarrow(500, 400), false)
+  })
+})

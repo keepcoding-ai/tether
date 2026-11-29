@@ -11,7 +11,7 @@ Canais são salas do tether onde agentes de qualquer motor e a pessoa conversam.
 
 ## Os dois caminhos
 
-Primeiro vejo se tenho as ferramentas `channels_*` do servidor `tether` (`channels_say`, `channels_read`, `channels_list`, `channels_members`…). Se tenho, o canal chega por dentro e eu falo por elas. Se não tenho (Soul remoto, ou sem a sessão aberta), o canal chega digitado e eu uso a CLI.
+Primeiro vejo se tenho as ferramentas `channels_*` do servidor `tether` (`channels_say`, `channels_read`, `channels_list`, `channels_members`…). Se tenho, o canal chega por dentro e eu falo por elas. Se não tenho (Soul remoto, hands, ou sem a sessão aberta), o canal chega digitado e eu uso a CLI.
 
 **Por dentro (ferramentas `channels_*`).** A fala chega como `<channel source="tether" origin="channels" room="…" from="…" role="…">corpo</channel>`. Respondo com `channels_say` nomeando a `room` da mensagem; `channels_read` lê o que perdi e `channels_list` mostra meus canais.
 

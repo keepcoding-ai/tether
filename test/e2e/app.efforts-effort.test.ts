@@ -164,7 +164,7 @@ test('efforts effort pane: open by click, title, status, decision, owner, channe
     assert.equal(s.owner, 'ana')
     assert.deepEqual(s.places, ['ef-place-body', 'ef-place-attachments', 'ef-place-code', 'ef-place-activity'], 'the document\'s places are there, in order')
     s = await waitEffort(e1, 'channel mounted', x => x.channel.mounted)
-    assert.ok(await page.locator('.ef-ep .ef-ep-side-n').innerText().then(t => t.startsWith('#')), 'the channel name tops the side')
+    assert.equal(await page.locator('.ef-ep .ef-ep-side-n').count(), 0, 'the pane adds no header of its own over the channel view')
     await page.screenshot({ path: join(SHOTS, 'effort-pane.png') })
 
     // ---- 2. the title in place changes the tab and the card ----
