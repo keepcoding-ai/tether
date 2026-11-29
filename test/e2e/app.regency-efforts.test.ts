@@ -198,6 +198,24 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     await card.locator('.rg-dec-opt', { hasText: 'Laje' }).click()
     await until('the card left again', async () => !(await model()).waiting.some(w => w.reason === 'decision') && (await card.count()) === 0)
 
+    // "Outra resposta": the card answers by free text too, with options on it (the person disagrees with all of them).
+    const asked2 = await door.verbs.run(ask, { slotId: ana, state: doorApi.slots.get(ana)!, via: 'mcp', proven: true }, { effort: e1, question: 'Qual cor?', options: ['Azul', 'Verde'] })
+    assert.equal(asked2.isError, undefined, asked2.text)
+    const card2 = page.locator(`.rg-waiting .rg-dec[data-target="effort:${e1}"][data-decision="d2"]`)
+    await card2.waitFor()
+    const freeIn = card2.locator('.rg-dec-in')
+    assert.equal(await freeIn.getAttribute('placeholder'), 'Outra resposta')
+    await freeIn.fill('Nenhuma das duas')
+    await freeIn.press('Shift+Enter')
+    await freeIn.pressSequentially('um cinza grafite')
+    await freeIn.press('Enter')
+    await until('the free answer left "Esperam você"', async () => !(await model()).waiting.some(w => w.reason === 'decision') && (await card2.count()) === 0)
+    const freeRead = await request('read', { effort: e1 })
+    assert.equal(freeRead.decisions[1].answer, 'Nenhuma das duas\num cinza grafite')
+    assert.equal(freeRead.decisions[1].choice, undefined)
+    const acts = await request('activity', { effort: e1 })
+    assert.ok(acts.some((a: { to?: string }) => a.to === 'd2: Nenhuma das duas\num cinza grafite'), 'the Activity holds the whole text')
+
     // ---- 5. "Conferir": Aceitar takes it to Concluído ----
     console.log('step 5')
     await request('set', { effort: e1, status: 'review' })
