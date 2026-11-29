@@ -201,7 +201,33 @@ export interface Channels {
   nameOf(who: Who): string
   /** The desk channel's own gestures (desk-channel.ts calls them). */
   readonly desk: DeskGestures
+  /** The gestures of a channel tied to a record of another extension (an effort's channel). */
+  readonly linked: LinkedGestures
   dispose(): void
+}
+
+/**
+ * What another extension does to a common channel it keeps tied to a record of its own (an effort's channel, one to one).
+ * Channels does not know what the record is: nothing in the channel says so, the record keeps the channel's id. Each gesture
+ * runs in the channel's lane, like every gesture; none asks the rules who may (the record locks nothing); each line credits
+ * `by`, whoever did the act in the record (the person or an agent's slot). On a desk channel: 'bad-request'.
+ */
+export interface LinkedGestures {
+  /**
+   * A common channel `owner` owns and is a member of, created by `by`; a name an open channel has takes the first free `-2`,
+   * `-3`… (slugOf). One `create` line; the owner gets its notice.
+   */
+  open(owner: AgentId, input: { name: string; title: string; by: Who }): Promise<Outcome<{ channel: Channel; line: Line }>>
+  /**
+   * `owner` owns the channel and joins when not a member (out of `removed`); the old owner stays a member. Line
+   * `owner-changed` to every member. `changed: false` (no line) when it owns it already.
+   */
+  setOwner(id: ChannelId, owner: AgentId, by: Who): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
+  /**
+   * The title and the name follow the record: the title with no line (the `channel` event), a new name (slugOf of `name`, a
+   * taken one with the first free suffix) with one `rename` line to every member but `by`. `changed: false` when both were so.
+   */
+  retitle(id: ChannelId, title: string, name: string, by: Who): Promise<Outcome<{ channel: Channel; changed: boolean; was: string; line?: Line }>>
 }
 
 /**
@@ -825,10 +851,80 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     },
   }
 
+  /** The common channel `id` a record keeps, or the refusal (a desk channel is the desk's). Inside the lane. */
+  const linkedChannel = (id: ChannelId): Channel | { ok: false; error: Refusal } => {
+    const ch = store.get(id)
+    if (!ch) return fail('unknown-channel')
+    return isDeskChannel(ch) ? fail('bad-request') : ch
+  }
+  /** The join notice of an agent a linked gesture brought in; `by` absent when it did the act itself. */
+  const linkedJoinNotice = (ch: Channel, agent: AgentId, by: Who): string =>
+    joinedNotice(ch.name, by === agent ? undefined : nameOf(by), Object.keys(ch.members).filter((m) => m !== agent).map(nameOf), api.delivery.routeOf(agent), api.delivery.hasTools(agent), nameOf(agent))
+
+  const linked: LinkedGestures = {
+    async open(owner, input) {
+      if (!isAgent(owner)) return fail('unknown-agent')
+      const made = await store.create({
+        name: slugOf(input.name, store.openNames()), title: input.title,
+        owner: { kind: 'agent', id: owner, name: nameOf(owner) }, createdBy: input.by,
+      })
+      if (!made.ok) return made
+      const ch = made.channel
+      return lane(ch.id, async () => {
+        const line = await notice(ch, createdLine(ch.name, nameOf(input.by)), 'create', owner, input.by)
+        emitChannel(ch)
+        await tell(owner, ch, input.by === owner ? createdNotice(ch.name, nameOf(owner)) : linkedJoinNotice(ch, owner, input.by), line)
+        return { ok: true as const, channel: ch, line }
+      })
+    },
+
+    setOwner(id, owner, by) {
+      return lane(id, async () => {
+        const ch = linkedChannel(id)
+        if (refused(ch)) return ch
+        if (ch.closed) return fail('closed')
+        if (!isAgent(owner)) return fail('unknown-agent')
+        if (ch.owner.kind === 'agent' && ch.owner.id === owner && !ch.ownerEnded && isMember(ch, owner)) return { ok: true as const, channel: ch, changed: false }
+        await store.setOwner(id, { kind: 'agent', id: owner, name: nameOf(owner) })
+        const joined = await store.join(id, owner, nameOf(owner), by === owner ? 'self' : by)
+        if (!joined.ok) return joined
+        if (!joined.already) forgetMissed(owner, id)
+        const line = await notice(ch, ownerChangedLine(ch.name, nameOf(owner)), 'owner-changed', owner, by)
+        emitChannel(ch)
+        await fanout(ch, line, undefined, joined.already ? undefined : new Map([[owner, linkedJoinNotice(ch, owner, by)]]))
+        return { ok: true as const, channel: ch, changed: true, line }
+      })
+    },
+
+    retitle(id, title, name, by) {
+      return lane(id, async () => {
+        const ch = linkedChannel(id)
+        if (refused(ch)) return ch
+        if (ch.closed) return fail('closed')
+        const was = ch.name
+        const titled = await store.setTitle(id, title)
+        if (!titled.ok) return titled
+        const open = store.openNames()
+        const want = slugOf(name, { has: (n) => n !== was && open.has(n) })
+        let line: Line | undefined
+        if (want !== was) {
+          const done = await store.rename(id, want)
+          if (!done.ok) return done
+          line = await notice(ch, renamedLine(was, ch.name, nameOf(by)), 'rename', undefined, by)
+        }
+        if (!titled.changed && !line) return { ok: true as const, channel: ch, changed: false, was }
+        emitChannel(ch)
+        if (line) await fanout(ch, line, by === USER ? undefined : by)
+        return { ok: true as const, channel: ch, changed: true, was, ...(line ? { line } : {}) }
+      })
+    },
+  }
+
   const channels: Channels = {
     store,
     nameOf,
     desk,
+    linked,
 
     async create(who, input) {
       if (who !== USER && !isAgent(who)) return fail('unknown-agent')
