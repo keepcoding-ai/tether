@@ -172,7 +172,7 @@ export function createCode(deps: CodeDeps): Code {
     for (const bit of bits) {
       const merged = /^no /.test(bit)
       const warn = bit === 'sem push' || bit === 'ramo sumiu' || bit === 'ramo de entrega sumiu' || bit === 'não está nesta máquina' || /alteraç/.test(bit)
-      toggle.append(document.createTextNode(' · '), el('span', `ef-cd-bit${merged ? ' done' : ''}${warn ? ' warn' : ''}`, bit))
+      toggle.append(el('span', 'ef-cd-sep', ' · '), el('span', `ef-cd-bit${merged ? ' done' : ''}${warn ? ' warn' : ''}`, bit))
     }
     toggle.addEventListener('click', () => {
       if (open.has(key)) open.delete(key); else open.add(key)

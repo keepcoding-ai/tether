@@ -358,6 +358,7 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-cd-line .ph { margin-right: 8px; transition: transform .12s; flex: none; }
 .ef-cd-row:not(.open) .ef-cd-line .ph { transform: rotate(-90deg); }
 .ef-cd-h { font-weight: 600; overflow-wrap: anywhere; }
+.ef-cd-sep { white-space: pre; color: var(--fg-dim); }
 .ef-cd-bit { color: var(--fg-dim); }
 .ef-cd-bit.done { color: var(--ok, var(--accent)); font-weight: 600; }
 .ef-cd-bit.warn { color: var(--warn, var(--err)); }
