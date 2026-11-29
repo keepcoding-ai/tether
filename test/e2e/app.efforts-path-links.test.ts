@@ -141,10 +141,7 @@ test('efforts: an existing absolute path in the body, a note and Agora is a link
     }
 
     const target = join(home, 'alvo.ts')
-    await writeFile(target, 'um
-dois
-tres
-')
+    await writeFile(target, 'um\ndois\ntres\n')
     const t = slash(target)
     const missing = slash(join(home, 'sumiu.ts'))
     const body = `## Plano
