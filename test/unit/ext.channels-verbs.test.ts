@@ -462,6 +462,8 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
       const line = (await ch.store.history(id, undefined, 10)).find((l) => l.seq === data(to).seq)!
       assert.deepEqual(line.to, ['h-terceiro', 'usuário'])
       assert.equal(line.replyTo, data(r).seq)
+      const readBack = await call(G, 'read', { canal: id, limit: 5 })
+      assert.match(readBack.text, new RegExp(`^${data(to).seq} h-fala → h-terceiro, usuário \\(em resposta a ${data(r).seq}\\): para você$`, 'm'), 'read says which speech a reply answers')
       const byName = await call(F, 'say', { canal: id, text: 'por nome', to: 'h-dona' })
       assert.deepEqual((await ch.store.history(id, undefined, 10)).find((l) => l.seq === data(byName).seq)!.to, ['h-dona'])
 
