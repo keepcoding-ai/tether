@@ -187,7 +187,7 @@ export function activate(ui: TetherUi): Disposable[] {
       has: id => id === WORKBENCH_PANE_ID && live !== undefined,
     }),
     ui.panes.register({
-      ...EFFORT_LAYOUT, hasSlot: false, icon: 'flag', peek: 'fresh',
+      ...EFFORT_LAYOUT, hasSlot: false, icon: 'clipboard-text', peek: 'fresh',
       create: () => {
         client.start()
         return new EffortPaneShell(effortHost, effortPanes) as unknown as IContentRenderer

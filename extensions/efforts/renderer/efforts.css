@@ -264,3 +264,14 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-pr-x:hover { background: var(--bg-hover); color: var(--fg); }
 .ef-pr-quote { margin: 0; padding: 2px 10px; border-left: 3px solid var(--border); }
 .ef-pr-member { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; }
+
+/* Narrow (the quick view, a small window): the channel goes under the document, the table in one column */
+.ef-ep { container-type: inline-size; }
+@container (max-width: 760px) {
+  .ef-ep { flex-direction: column; overflow: auto; }
+  .ef-ep-main { flex: none; overflow: visible; }
+  .ef-ep-side, .ef-ep-side.folded { width: auto; min-width: 0; height: 420px; flex: none; border-left: 0; border-top: 1px solid var(--border); }
+  .ef-pr { grid-template-columns: 96px minmax(0, 1fr); }
+  .ef-pr-v.wide { grid-column: auto; }
+  .ef-pr > :nth-child(2) { border-top: 0; }
+}

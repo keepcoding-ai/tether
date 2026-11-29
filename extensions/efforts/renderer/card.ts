@@ -106,7 +106,8 @@ export function drawSig(s: Summary, ctx: DrawCtx): string {
 }
 
 export function howOf(ev: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; target: EventTarget | null }, space = false): OpenHow {
-  const over = (ev.target as HTMLElement | null)?.closest?.<HTMLElement>('.ef-card, tr.ef-row') ?? undefined
+  // The quick view docks on the board's area, not on the small card: a card-sized anchor leaves the docked card with no room.
+  const over = (ev.target as HTMLElement | null)?.closest?.<HTMLElement>('.ef-main') ?? undefined
   return { alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey, ...(space ? { space: true } : {}), ...(over ? { over } : {}) }
 }
 
