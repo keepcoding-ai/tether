@@ -249,7 +249,7 @@ export class ComputerPads {
   }
 
   private put(slotId: string, entries: LogPage['entries'], page: LogPage): void {
-    const name = this.names.get(slotId) ?? this.ui.agents.get(slotId)?.name ?? slotId
+    const name = this.names.get(slotId) ?? this.ui.agents.nameOf(slotId)
     const log: AgentLog = { slotId, name, entries, total: page.total, lastAt: entries[0]?.at ?? 0 }
     if (page.next !== undefined) log.next = page.next
     this.logs.set(slotId, log)

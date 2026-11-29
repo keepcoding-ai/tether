@@ -101,7 +101,7 @@ async function main(): Promise<void> {
 
   let daemon: Daemon
   try {
-    daemon = await startDaemon({ home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: () => exit('shutdown request'), transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, door })
+    daemon = await startDaemon({ home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: () => exit('shutdown request'), transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, agentNames: extHost.names, door })
   } catch (e) {
     const err = e as NodeJS.ErrnoException
     if (err.code === 'EADDRINUSE' || err.code === 'EACCES') {

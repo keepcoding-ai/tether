@@ -368,6 +368,8 @@ export type Request =
   | { t: 'ronda-get'; id: number; slotId: string }
   /** Switch the ronda off; with a criterion and no `force` → `ronda-criterion` (the stimulus). The UI always forces. */
   | { t: 'ronda-off'; id: number; slotId: string; force?: boolean }
+  /** The last name seen per slot (src/core/agent-names.ts). Reply: `agentNames` (slot id to name). */
+  | { t: 'agent-names'; id: number }
   /** Background processes (tether proc). `by`: who asks (CLI); the app sends none and is "você (pelo app)". */
   | { t: 'proc-list'; id: number }
   /** The process and its last events. */
@@ -450,6 +452,8 @@ export type Reply =
       /** ronda-set / ronda-get / ronda-off: the slot's ronda (null = off). */
       ronda?: (Ronda & { due?: boolean; channel?: 'listening' | 'none' }) | null
       rondaOutcome?: 'created' | 'updated' | 'unchanged' | 'off' | 'was-off'
+      /** agent-names: slot id to the last name seen. */
+      agentNames?: Record<string, string>
       /** proc-list. */
       procs?: ProcState[]
       /** proc-info / proc-start / proc-stop / proc-restart. */

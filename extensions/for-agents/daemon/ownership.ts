@@ -206,13 +206,50 @@ export class OwnershipStore {
    */
   async giveDesk(deskId: string, owner: OwnerId, by: Who = 'user'): Promise<Ownership> {
     if (by !== 'user') throw new OwnershipRefusal('not-owner', 'só a pessoa dá uma mesa')
-    const desk = this.desks.map()?.desks.find((d) => d.id === deskId)
-    if (!desk) throw new OwnershipRefusal('unknown-desk', `a mesa ${deskId} não existe`)
-    if (!deskAcceptsOwner(desk.kind)) throw new OwnershipRefusal('system-desk', `a mesa ${desk.name} é de sistema: não recebe dono`)
+    this.deskThatAccepts(deskId)
     const value: Ownership = { owner, since: this.now(), givenBy: 'user' }
     await this.writeOwner('desk', deskId, value)
     this.traceOwner('deu', 'desk', deskId, owner, by, this.route(by))
     return value
+  }
+
+  /** The desk of the map that takes an owner; refuses a desk that is gone and a system desk. */
+  private deskThatAccepts(deskId: string): void {
+    const desk = this.desks.map()?.desks.find((d) => d.id === deskId)
+    if (!desk) throw new OwnershipRefusal('unknown-desk', `a mesa ${deskId} não existe`)
+    if (!deskAcceptsOwner(desk.kind)) throw new OwnershipRefusal('system-desk', `a mesa ${desk.name} é de sistema: não recebe dono`)
+  }
+
+  /**
+   * The door for another extension that is the desk's keeper while it holds it (the efforts: the owner of an effort owns its
+   * desk). A real ownership like the person's, with `givenBy` naming the keeper (never `'user'`). The verbs' rule that only the
+   * person gives a desk is untouched: it is about an agent's request, this is the extension's own act. `previous` is what the
+   * desk had before.
+   */
+  async giveDeskFor(deskId: string, owner: OwnerId, givenBy: string): Promise<{ value: Ownership; previous?: Ownership }> {
+    if (!givenBy || givenBy === 'user') throw new OwnershipRefusal('not-owner', 'quem dá a mesa por uma extensão se identifica (não é a pessoa)')
+    await Promise.all([this.objects.ready, this.desks.ready])
+    this.deskThatAccepts(deskId)
+    const previous = asOwnership(this.objects.get('desk', deskId, OBJECT_KEYS.owner))
+    const value: Ownership = { owner, since: this.now(), givenBy }
+    await this.writeOwner('desk', deskId, value)
+    this.traceOwner('deu', 'desk', deskId, owner, givenBy, 'extensão')
+    return { value, ...(previous ? { previous } : {}) }
+  }
+
+  /** Takes a desk back from the keeper that gave it, and only from it: false (nothing done) when the desk is another's now. */
+  async revokeDeskFor(deskId: string, givenBy: string): Promise<boolean> {
+    await this.objects.ready
+    const was = asOwnership(this.objects.get('desk', deskId, OBJECT_KEYS.owner))
+    if (!was || was.givenBy !== givenBy) return false
+    await this.writeOwner('desk', deskId, undefined)
+    this.traceOwner('tirou', 'desk', deskId, was.owner, givenBy, 'extensão')
+    return true
+  }
+
+  /** What a desk's owner is now, as stored (a forgotten owner included: `ended`). */
+  deskOwnership(deskId: string): Ownership | undefined {
+    return asOwnership(this.objects.get('desk', deskId, OBJECT_KEYS.owner))
   }
 
   /** The person takes a desk back from its owner (also how a forgotten owner's struck mark is cleared: "Ficar com a mesa"). */

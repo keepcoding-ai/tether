@@ -9,6 +9,9 @@ import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
 import { afarBadge, type AfarFact } from '../../../app/renderer/afar-rules.ts'
 import { PANE_MARK_TEXT, PANE_STATE_TEXT, stateShown } from '../../../app/shared/pane-state.ts'
 import { CLOSED_ID, type AgentGroupRow, type AgentPaneRow, type ClosedRow, type ConvRow, type RegencyModel, type Target, type TreeDeskRow, type TreePaneRow, type WaitingItem } from '../model.ts'
+import { STATUS_LABEL, type Summary } from '../../efforts/rules.ts'
+import { lastOfDesk } from '../../efforts/renderer/desk-rules.ts'
+import { effortEmbeds } from '../../efforts/renderer/embed.ts'
 import { waitingSectionOf } from './layout-rules.ts'
 import { CLOSED_HEAD_KEY, closedRowKey, deskRowKey, groupRowKey, paneRowKey } from './tree-keys.ts'
 
@@ -459,7 +462,17 @@ function ownerSeal(name: string, what: string): HTMLElement {
   return s
 }
 
-function deskRow(d: TreeDeskRow): HTMLElement {
+/** The seal of an effort on its desk's line: the effort's status (the colours of the channel's seal), its title on hover; a click opens it. */
+function effortDeskSeal(e: Pick<Summary, 'id' | 'title' | 'status'>): HTMLElement {
+  const s = el('span', `rg-efst rg-desk-ef st-${e.status}`, STATUS_LABEL[e.status])
+  s.dataset.target = `effort:${e.id}`
+  s.title = `Effort desta mesa: ${e.title}`
+  s.setAttribute('role', 'button')
+  s.setAttribute('aria-label', `Abrir o effort ${e.title}, ${STATUS_LABEL[e.status]}`)
+  return s
+}
+
+function deskRow(d: TreeDeskRow, effort?: Pick<Summary, 'id' | 'title' | 'status'>): HTMLElement {
   const r = treeRow('rg-desk', d.target, `${d.name}, ${d.paneCount} guias`, deskRowKey(d.target.id), 'desk', 1)
   r.dataset.fold = d.target.id
   if (d.paneCount > 0) r.setAttribute('aria-expanded', String(!d.collapsed))
@@ -473,6 +486,7 @@ function deskRow(d: TreeDeskRow): HTMLElement {
     glyph(d.icon ?? kind.icon, kind.tip),
     el('span', 'rg-dn', d.name),
   )
+  if (effort) r.append(effortDeskSeal(effort))
   if (d.owner) r.append(ownerSeal(d.owner, 'da mesa'))
   const n = el('span', 'rg-n2', `${d.paneCount} guia${d.paneCount === 1 ? '' : 's'}${d.asleep ? ' · hibernando' : ''}`)
   // Only a desk of the queue sleeps; Browser and the drawer have the menu alone ("Ir até a mesa").
@@ -643,12 +657,14 @@ function nothingShown(): HTMLElement {
 export function paintTree(host: HTMLElement, model: RegencyModel, ctx: TreeContext): void {
   const out: HTMLElement[] = []
   if (ctx.view === 'desk') {
+    // With efforts off the feed is empty and the desks are as they were.
+    const efforts = effortEmbeds.available() ? effortEmbeds.list() : []
     for (const d of model.tree) {
       const group = el('div', 'rg-group')
       group.setAttribute('role', 'none')
       group.dataset.desk = d.target.id
       group.dataset.kind = d.kind
-      group.append(deskRow(d))
+      group.append(deskRow(d, lastOfDesk(efforts, d.target.id)))
       // Folded or not, the desk says when someone in it waits for the person.
       if (model.waiting.some(w => w.desk?.id === d.target.id)) group.querySelector('.rg-sp')?.after(attnDot())
       for (const p of d.panes) group.append(paneRow(p, ctx))

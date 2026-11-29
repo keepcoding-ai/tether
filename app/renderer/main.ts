@@ -110,6 +110,7 @@ import { identityOf, markOf } from './agent-identity.ts'
 import { letterOf } from './agent-identity-rules.ts'
 import { extensionRows } from './extensions-list.ts'
 import { agentPaneChanges, agentPaneOf, loosePaneOf, rondaAnswerOf, rondaSetRequest, type AgentPane } from './agent-panes.ts'
+import { AgentNamesView } from './agent-names.ts'
 import { profileViewsOf } from './profile-views.ts'
 import { trackedTab } from './tab-tracking.ts'
 import { PROBE } from './panel.ts'
@@ -137,6 +138,8 @@ const TAB = TERMINAL_TAB
 const SAVE_DEBOUNCE_MS = 300
 
 const slots = new Map<string, SlotState>()
+/** Agent names the screen saw, plus the daemon's last-seen registry (asked at boot): `ui.agents.nameOf`. */
+const agentNames = new AgentNamesView()
 const panels = new Map<string, TerminalPanel>()
 const tabs = new Map<string, SlotTab>()
 /** Badges the extensions put on their pads' icons and system desks' pills (seal-rules.ts). */
@@ -2795,6 +2798,7 @@ async function moveToFolder(slotId: string): Promise<void> {
 function applyState(slot: SlotState): void {
   const before = slots.get(slot.slotId)
   slots.set(slot.slotId, slot)
+  agentNames.learn(slot)
   queue.update(slot.slotId, slot.status === 'queued')
   if (slot.status === 'running' || slot.status === 'starting' || slot.status === 'queued') {
     startErrors.delete(slot.slotId)
@@ -2868,8 +2872,10 @@ async function refreshSlots(): Promise<void> {
   if (reply.t === 'error') throw new Error(reply.message)
   slots.clear()
   queue.clear()
-  for (const s of reply.slots ?? []) { slots.set(s.slotId, s); queue.update(s.slotId, s.status === 'queued') }
+  for (const s of reply.slots ?? []) { slots.set(s.slotId, s); agentNames.learn(s); queue.update(s.slotId, s.status === 'queued') }
   door.slotsListed(reply.slots ?? [])
+  // The names of agents that are gone (one request; a daemon that does not know it answers an error, which is just no history).
+  void window.tether.request({ t: 'agent-names' }).then((r) => { if (r.t !== 'error') agentNames.merge(r.agentNames) }).catch(() => {})
 }
 
 /** Shows or hides a pane's header details; the state is a layout param, saved with the layout. */
@@ -5948,6 +5954,7 @@ function activateRendererExtensions(): void {
         register: ui => add(registerAgentUi(ui)),
         list: () => agentPanes(),
         get: slotId => agentPanes().find(p => p.slotId === slotId),
+        nameOf: slotId => agentNames.nameOf(slotId),
         onDidChange: listener => { agentPaneListeners.add(listener); return add(toDisposable(() => { agentPaneListeners.delete(listener) })) },
         focus: slotId => focusAgentPane(slotId),
         tabMenu: provider => { agentTabMenuProviders.add(provider); return add(toDisposable(() => { agentTabMenuProviders.delete(provider) })) },

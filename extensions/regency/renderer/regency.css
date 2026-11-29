@@ -120,6 +120,8 @@
 .rg-efst { flex: none; padding: 0 6px; border-radius: 999px; font-size: 10px; line-height: 15px; white-space: nowrap; border: 1px solid var(--border); color: var(--fg-dim); }
 .rg-efst.st-doing { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
 .rg-efst.st-stalled { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.rg-desk-ef { cursor: pointer; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.rg-desk-ef:hover { background: var(--bg-3); }
 .rg-efst.st-review { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) :is(.rg-ef, .rg-dec-opt) { min-height: 44px; }
 

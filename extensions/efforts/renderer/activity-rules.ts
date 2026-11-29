@@ -1,6 +1,7 @@
 // The Activity's pure rules: the words of each kind of change (in Portuguese, "bia moveu para Andando"), the person as "você",
 // the three filters, how a page of older entries joins the list, and the hour of an entry. No DOM here.
 import { STATUS_LABEL, USER, isStatus, type ActivityEntry } from '../rules.ts'
+import { isDeskEntry } from './desk-rules.ts'
 
 /** An entry as `read` and `activity` give it: `n` is its line in the log (the cursor of `before`). */
 export type ActivityItem = ActivityEntry & { n: number }
@@ -50,6 +51,7 @@ const decisionTail = (s: string | undefined): { id: string; text: string } => {
 export function changeWords(e: ActivityEntry, w: ActivityWords = {}, pairedOwner = false): string | undefined {
   if (e.kind === 'note') return e.text ?? ''
   const { field, from, to } = e
+  if (field === 'desk-owner') return e.text ?? ''
   switch (field) {
     case 'created': return `criou o effort ${quoted(to)}`
     case 'title': return `renomeou o effort: ${short(from)} → ${short(to)}`
@@ -64,6 +66,14 @@ export function changeWords(e: ActivityEntry, w: ActivityWords = {}, pairedOwner
     case 'desk': return to === undefined || to === '' ? 'tirou o effort da mesa' : 'trocou a mesa'
     case 'channel': return to === undefined || to === '' ? 'desligou o canal' : 'ligou o canal'
     case 'body': return 'mudou o corpo'
+    case 'code': {
+      const hadFrom = from !== undefined && from !== ''
+      const hasTo = to !== undefined && to !== ''
+      if (!hadFrom && hasTo) return `ligou o repositório ${short(to)}`
+      if (hadFrom && !hasTo) return `tirou o repositório ${short(from)}`
+      if (hadFrom && hasTo) return `trocou o código de ${short(from)} para ${short(to)}`
+      return 'mexeu no código'
+    }
     case 'labels': {
       const before = new Set(ids(from))
       const after = new Set(ids(to))
@@ -99,6 +109,8 @@ export interface ActivityRow {
   at: string
   /** A change: the phrase after the name. A note: its text. */
   text: string
+  /** The daemon's word about the ownership of a desk: drawn as a line with the desk's icon, and kept by the filter "Mudanças". */
+  desk?: true
 }
 
 const initialOf = (name: string): string => (name.trim()[0] ?? '?').toUpperCase()
@@ -108,13 +120,14 @@ export function activityRows(items: readonly ActivityItem[], filter: ActivityFil
   const out: ActivityRow[] = []
   const sorted = [...items].sort((a, b) => b.n - a.n)
   for (const e of sorted) {
-    if (filter === 'notes' && e.kind !== 'note') continue
-    if (filter === 'changes' && e.kind !== 'change') continue
+    const desk = isDeskEntry(e)
+    if (filter === 'notes' && (e.kind !== 'note' || desk)) continue
+    if (filter === 'changes' && e.kind !== 'change' && !desk) continue
     const paired = e.kind === 'change' && e.field === 'ownerName' && items.some(o => o.kind === 'change' && o.field === 'owner' && o.at === e.at && o.by === e.by)
     const text = changeWords(e, w, paired)
     if (text === undefined) continue
     const who = actorName(e)
-    out.push({ n: e.n, kind: e.kind, who, initial: initialOf(who), whoId: e.by, at: e.at, text })
+    out.push({ n: e.n, kind: desk ? 'change' : e.kind, who, initial: initialOf(who), whoId: e.by, at: e.at, text, ...(desk ? { desk: true as const } : {}) })
   }
   return out
 }

@@ -17,6 +17,9 @@ import type { SlotState } from './protocol.ts'
 import { BRAND } from '../../app/shared/brand.ts'
 import type { Executor } from '../exec/executor.ts'
 import { createExecutorIo, fsIo } from './ext-io.ts'
+import { AgentNames, AGENT_NAMES_FILE } from '../core/agent-names.ts'
+import { slotTitle } from '../../app/shared/agent-info.ts'
+import { join } from 'node:path'
 import { DoorHost } from './door/host.ts'
 
 type Middleware = (plan: LaunchPlan, slot: SlotMeta, state?: SlotState) => LaunchPlan | Promise<LaunchPlan>
@@ -64,10 +67,13 @@ export class DaemonExtensionHost implements IDisposable {
   private readonly opts: DaemonHostOptions
   /** The agent door behind each extension's door services; inert unless tetherd's daemon attached its port. */
   readonly door: DoorHost
+  /** The last name seen per slot (<home>/agent-names.json); tetherd hands it to the daemon, which teaches it the names. */
+  readonly names: AgentNames
 
   constructor(opts: DaemonHostOptions) {
     this.opts = opts
     this.door = opts.door ?? new DoorHost({ log: opts.log })
+    this.names = new AgentNames(join(opts.home, AGENT_NAMES_FILE), opts.executor ? createExecutorIo(opts.executor) : fsIo, opts.log)
   }
 
   activate(): void {
@@ -139,6 +145,7 @@ export class DaemonExtensionHost implements IDisposable {
   readonly emitStarted = (): void => {
     if (this.started) return
     this.started = true
+    void this.names.load()
     for (const l of [...this.startListeners]) {
       try { l() } catch (e) { this.opts.log(`onStarted listener failed: ${(e as Error).message}`) }
     }
@@ -166,12 +173,23 @@ export class DaemonExtensionHost implements IDisposable {
       const i = list.indexOf(item)
       if (i >= 0) list.splice(i, 1)
     })
+    const doorApi = this.door.apiFor(id, own)
+    const currentName = (slotId: string): string | undefined => {
+      try {
+        const s = doorApi.slots.get(slotId)
+        return s && s.kind !== 'shell' ? slotTitle(s) : undefined
+      } catch { return undefined } // the door is inert here: no live slot to ask
+    }
     return {
-      ...this.door.apiFor(id, own),
+      ...doorApi,
       id,
       brand: BRAND,
       home,
-      agents: { register: (agent) => own.add(agents.register(agent)), get: (name) => agents.get(name) },
+      agents: {
+        register: (agent) => own.add(agents.register(agent)),
+        get: (name) => agents.get(name),
+        nameOf: (slotId) => this.names.nameOf(slotId, currentName(slotId)),
+      },
       onStarted: (l) => {
         if (this.started) { l(); return toDisposable(() => {}) }
         this.startListeners.add(l)

@@ -240,7 +240,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
   async function joinAll(channel: ChannelSummary, agentIds: readonly string[]): Promise<void> {
     const outcomes: JoinOutcome[] = []
     for (const id of agentIds) {
-      const name = ui.agents.get(id)?.name ?? id
+      const name = ui.agents.nameOf(id)
       const r = await joinAgent(ui, channel.id, id)
       outcomes.push('ok' in r ? { name } : { name, code: r.code, ...(r.reason !== undefined ? { reason: r.reason } : {}) })
     }
@@ -259,7 +259,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       const a = await membersOf(channel.id)
       const m = a.members.find(x => x.id === agent)
       return {
-        channel: channel.name, member: m?.name ?? ui.agents.get(agent)?.name ?? agent, fromDesk: m?.by === 'desk',
+        channel: channel.name, member: m?.name ?? ui.agents.nameOf(agent), fromDesk: m?.by === 'desk',
         isOwner: a.channel.owner.kind === 'agent' && a.channel.owner.id === agent, desk: a.channel.desk !== undefined,
       }
     } catch (e) {

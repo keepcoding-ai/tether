@@ -229,7 +229,7 @@ test('efforts workbench: cards in columns, live moves, filter, list, new effort'
     assert.deepEqual(await page.evaluate(() => window.__tether.ext.efforts.opened()), [e1], 'a click calls openEffort with the id')
     // The click opened the effort's tab over the board: back to the Workbench.
     await page.evaluate(() => window.__tether.ext.efforts.open())
-    await page.locator('.ef-btn.pri').click()
+    await page.getByRole('button', { name: 'Novo effort' }).click()
     await page.locator('.ef-dialog .ef-input[type="text"]').fill('Pintar a fachada')
     await page.locator('.ef-dialog select').first().selectOption(ana)
     await page.locator('.ef-dialog .ef-btn.solid').click()
