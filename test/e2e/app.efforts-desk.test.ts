@@ -151,7 +151,11 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     await until('the property says Obra', async () => (await selectText(sel)) === 'Obra')
     assert.equal(await page.locator('.ef-pr-deskrule').isVisible(), true)
     assert.equal(await page.locator('.ef-pr-deskrule').innerText(), 'o dono da frente manda nesta mesa')
-    assert.equal((await sel.locator('option').allInnerTexts()).filter(x => x === 'Sem mesa').length, 1, 'the option "Sem mesa" is offered')
+    await sel.click()
+    await page.locator('#ctx-menu').waitFor()
+    assert.equal((await page.locator('#ctx-menu li[role^=menuitem]').allInnerTexts()).filter(x => x.trim() === 'Sem mesa').length, 1, 'the option "Sem mesa" is offered')
+    await page.keyboard.press('Escape')
+    await page.locator('#ctx-menu').waitFor({ state: 'detached' })
     await page.screenshot({ path: join(SHOTS, 'propriedade-mesa.png') })
 
     // The daemon's word on the desk (no agents extension here) is a line with the desk's icon, kept by "Mudanças".
@@ -225,7 +229,7 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
       console.error('deskerr:', await page.locator('.ef-pr-deskerr').allInnerTexts(), 'map:', JSON.stringify(doorApi.desks.map()?.desks), 'made:', made)
       throw e
     })
-    await until('the property shows the new desk', async () => (await sel2.locator('option:checked').innerText()) === 'Mapa do terreno')
+    await until('the property shows the new desk', async () => (await selectText(sel2)) === 'Mapa do terreno')
     await page.screenshot({ path: join(SHOTS, 'nova-mesa-do-effort.png') })
   } finally {
     contribution.channels = savedChannels
