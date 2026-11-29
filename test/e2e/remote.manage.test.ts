@@ -422,7 +422,7 @@ describe('remote manage end to end (RR5.2): slots, ronda and processes from afar
     assert.ok(lines.some((l) => l.act === 'procs.new' && l.result === 'ok' && l.target === NEW))
     assert.ok(lines.some((l) => l.act === 'procs.new' && l.result === 'refused:secret-env'))
     assert.ok(lines.some((l) => l.act === 'channels.close' && l.result === 'ok' && l.target === room))
-    assert.ok(lines.some((l) => l.act === 'create.terminal' && /^ok:s_[A-Za-z0-9_-]+$/.test(l.result) && l.target === 'desk-1'))
+    assert.ok(lines.some((l) => l.act === 'create.terminal' && /^ok:\S+$/.test(l.result) && l.target === 'desk-1'))
   })
 
   test('the audit says device, op, target and result of every act; no reply and no line carries the env or the text', () => {

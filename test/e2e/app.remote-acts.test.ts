@@ -250,7 +250,7 @@ test('remote acts: the app does from afar what only it knows, with no screen on 
     assert.ok(has('owners.give', 'ok', third))
     assert.ok(has('owners.revoke', 'ok', third))
     assert.ok(has('panes.close', 'ok', bancada))
-    await untilSync(() => { lines = read(); return has('create.agent', 'ok', second) || undefined }, 10_000, 'the creation in the audit')
+    await untilSync(() => { lines = read(); return lines.some((l) => l.act === 'create.agent' && /^ok:\S+$/.test(l.result) && l.device === dev && l.target === second) || undefined }, 10_000, 'the creation in the audit')
     assert.ok(has('create.note', 'ok', second))
     assert.ok(has('create.note', 'refused:unknown-folder', second))
     const secondName = (await desks()).find((d) => d.id === second)?.name
