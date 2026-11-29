@@ -22,9 +22,11 @@ query tid: bitstring, kA: pkey, nR: bitstring, ph: bitstring, ph2: bitstring;
   event(RelayAdmits(H((L_houseid, pk(skHB))), tid, kA, nR, ph)) ==> event(HouseIssued(H((L_houseid, pk(skHB))), tid, kA, ph2)).
 
 (* The ticket is not a bearer token: each admission matches one proof of possession of K_A over that fresh n_R,
-   unless K_A is stolen. *)
-query hid: bitstring, tid: bitstring, kA: pkey, nR: bitstring, ph: bitstring;
-  inj-event(RelayAdmits(hid, tid, kA, nR, ph)) ==> inj-event(DeviceProves(hid, tid, kA, nR)) || event(Stolen(kA)).
+   unless K_A is stolen (for the two honest houses; a house of the attacker admits devices of the attacker). *)
+query tid: bitstring, kA: pkey, nR: bitstring, ph: bitstring;
+  inj-event(RelayAdmits(H((L_houseid, pk(skHA))), tid, kA, nR, ph)) ==> inj-event(DeviceProves(H((L_houseid, pk(skHA))), tid, kA, nR)) || event(Stolen(kA)).
+query tid: bitstring, kA: pkey, nR: bitstring, ph: bitstring;
+  inj-event(RelayAdmits(H((L_houseid, pk(skHB))), tid, kA, nR, ph)) ==> inj-event(DeviceProves(H((L_houseid, pk(skHB))), tid, kA, nR)) || event(Stolen(kA)).
 
 (* Revocation by H_DENY: in phase 1 the stolen device of A is not admitted. *)
 query nR: bitstring; event(RelayAdmits(H((L_houseid, pk(skHA))), tidRevA, pk(skArevA), nR, PH1)).

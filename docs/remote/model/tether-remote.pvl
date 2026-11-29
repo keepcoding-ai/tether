@@ -41,14 +41,17 @@ fun aenc(key, bitstring, bitstring): bitstring.
 reduc forall k: key, a: bitstring, p: bitstring; adec(k, a, aenc(k, a, p)) = p.
 
 (* The SAS is six decimal digits: about 20 bits, so an attacker who knows Z and TH3 BEFORE fixing the DeviceHello can
-   search offline for a declared name whose SAS hits any target. `coll` is that search, given to the attacker as an
-   equation: it is what makes the commitment of spec 3.4 step 3 necessary, and the mutant pairing-sem-compromisso.pv
+   search offline for a declared name whose SAS hits any target. `coll` is that search, given to the attacker: it is what makes the commitment of spec 3.4 step 3 necessary, and the mutant pairing-sem-compromisso.pv
    shows the model finds the attack when the house stops checking it. TH4 = H(TH3 ‖ 0x04 ‖ lp16(DeviceHello)) with
-   DeviceHello = pub_D ‖ pub_A ‖ caps ‖ lp8(name) is written th4(TH3, pub_D, pub_A, name). *)
+   DeviceHello = pub_D ‖ pub_A ‖ caps ‖ lp8(name) is written th4(TH3, pub_D, pub_A, name).
+   The search is written as the house's comparison (a destructor, not an equation, so the saturation terminates):
+   the typed digits `s` match the house's SAS when they are its exact value, or when the name was found by `coll`
+   for that target `s`, that Z and that TH3. *)
 fun th4(bitstring, pkey, pkey, bitstring): bitstring.
 fun sasf(G, bitstring): bitstring.
 fun coll(G, bitstring, pkey, pkey, bitstring): bitstring.
-equation forall z: G, t3: bitstring, a: pkey, b: pkey, s: bitstring; sasf(z, th4(t3, a, b, coll(z, t3, a, b, s))) = s.
+reduc forall z: G, t4: bitstring; sasMatch(sasf(z, t4), z, t4) = true;
+      forall z: G, t3: bitstring, a: pkey, b: pkey, s: bitstring; sasMatch(s, z, th4(t3, a, b, coll(z, t3, a, b, s))) = true.
 
 (* ---------------------------------------------------------------------------------------------------------------
    Labels (spec 1.4): LBL("tether-remote/v1/" + name) ‖ 0x00, all distinct
@@ -144,7 +147,8 @@ let PairDevice =
   let kd2h = kdf(z, th6, L_kd2h) in
   let kh2d = kdf(z, th6, L_kh2d) in
   event DeviceShowsSas(pkH, pkD, pkA, th6);
-  out(person_sas, sas);
+  (* The SAS stays on the screen; the device does not wait for anyone to type it (ProVerif outputs are rendez-vous). *)
+  ( out(person_sas, sas) ) | (
   in(c, rec0: bitstring);
   let (=CT_PAIRDONE, hc: key, did: bitstring, ((=TKT, thid: bitstring, ktid: bitstring, tid: bitstring, tpkA: pkey, taud: bitstring), sigT: bitstring))
     = adec(kh2d, (L_rec, th6, DIR_H2D, CTR0), rec0) in
@@ -159,7 +163,7 @@ let PairDevice =
   out(c, aenc(kd2h, (L_rec, th6, DIR_D2H, CTR1), (CT_REQ, pairSecretD2H)));
   in(c, rec1: bitstring);
   let (=CT_RES, x: bitstring) = adec(kh2d, (L_rec, th6, DIR_H2D, CTR1), rec1) in
-  event DeviceGotReply(pkH, x).
+  event DeviceGotReply(pkH, x) ).
 
 (* One pairing ticket of the house. It reveals (e_H, N_H) once: there is no loop inside a ticket (PAIR_REVEALS = 1).
    `checkCommit` is true in the real model; the mutant sets it false to show the model sees the attack. *)
@@ -189,7 +193,6 @@ let PairHouse(skH: skey, skT: skey, checkCommit: bool) =
   if pkA <> pkD then
   let t4 = th4(th3, pkD, pkA, nm) in
   if checksign(sigD, pkD, (L_devicepair, t4)) = true then
-  let sas = sasf(z, t4) in
   let th5 = H((t4, tP5, ct3)) in
   let ct4 = aenc(khsh2d, th5, sign((L_housepair, th5), skH)) in
   let th6 = H((th5, tP6, ct4)) in
@@ -197,7 +200,7 @@ let PairHouse(skH: skey, skT: skey, checkCommit: bool) =
   let kh2d = kdf(z, th6, L_kh2d) in
   out(c, (tP4, ct4));
   in(person_sas, typed: bitstring);
-  if typed = sas then
+  if sasMatch(typed, z, t4) = true then
   event HouseRegisters(pkH, pkD, pkA, th6);
   event HousePairKeys(kd2h, kh2d);
   new tid: bitstring;
