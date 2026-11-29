@@ -13,7 +13,10 @@ export const REGENCY_TAB = 'regency-pane-tab'
 export const REGENCY_TITLE = 'Regência'
 
 /** The commands' ids. Ids never change: keybindings.json names them. */
-export const CMD = { immersion: 'regency.immersion', create: 'regency.create' } as const
+export const CMD = {
+  immersion: 'regency.immersion', create: 'regency.create',
+  foldAll: 'regency.fold-all', unfoldAll: 'regency.unfold-all', oneOpen: 'regency.one-open',
+} as const
 /** The immersion's key: `Ctrl+\` is the core's (duplicate pane), so the Regency takes the one beside it. */
 export const IMMERSION_KEY = 'ctrl+shift+\\'
 
@@ -36,6 +39,9 @@ export const manifest: ExtensionManifest = {
     commands: [
       { command: CMD.immersion, title: 'Imersão', category: REGENCY_TITLE, icon: 'arrows-out-simple' },
       { command: CMD.create, title: 'Novo…', category: REGENCY_TITLE, icon: 'plus' },
+      { command: CMD.foldAll, title: 'Recolher tudo', category: REGENCY_TITLE, icon: 'arrows-in-line-vertical' },
+      { command: CMD.unfoldAll, title: 'Expandir tudo', category: REGENCY_TITLE, icon: 'arrows-out-line-vertical' },
+      { command: CMD.oneOpen, title: 'Uma de cada vez', category: REGENCY_TITLE, icon: 'list-numbers' },
     ],
     keybindings: [
       { key: IMMERSION_KEY, command: CMD.immersion },

@@ -641,6 +641,7 @@ export function activate(ui: TetherUi): Disposable[] {
     saved: () => { const p = livePane(); if (p) lastLayout = p.state; ui.layout.scheduleSave() },
     visible,
     gone: pane => { panes.delete(pane); lastLayout = pane.state },
+    menu: (x, y, entries) => ui.menus.context(x, y, entries),
     immersionKey: () => { try { return ui.keybindings.table().hint(CMD.immersion) } catch { return '' } },
   }
 
@@ -728,6 +729,10 @@ export function activate(ui: TetherUi): Disposable[] {
     }),
     // The person's key or the palette: only the Regency in sight changes (hidden, it would change out of her view).
     ui.commands.registerCommand(CMD.immersion, () => { if (visible()) livePane()?.toggleMode() }),
+    // The fold commands, like the immersion: only the Regency in sight changes.
+    ui.commands.registerCommand(CMD.foldAll, () => { if (visible()) livePane()?.foldAllGroups() }),
+    ui.commands.registerCommand(CMD.unfoldAll, () => { if (visible()) livePane()?.unfoldAllGroups() }),
+    ui.commands.registerCommand(CMD.oneOpen, () => { if (visible()) livePane()?.toggleOneOpen() }),
     // "Regência: Novo…" from the palette: the person asked for the Regency's card, so it comes to view first.
     ui.commands.registerCommand(CMD.create, () => {
       const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined

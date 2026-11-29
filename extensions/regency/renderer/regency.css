@@ -200,6 +200,7 @@
 .rg-search-open { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: none; margin: -4px 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
 .rg-search-open:hover, .rg-search-open[aria-expanded="true"] { background: var(--bg-hover); color: var(--fg); }
 .rg-search-open.on { color: var(--accent); }
+.rg-search-open[hidden] { display: none; }
 .rg .rg-search-open .rg-ic { color: inherit; }
 .rg .rg-search-open .rg-ic svg { width: 14px; height: 14px; }
 .rg-search-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
