@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SessionsSummary } from '../../src/daemon/sessions-index.ts'
 import type { SessionRow } from '../../src/daemon/sessions-query.ts'
-import { QUICK_MENU_MAX_LINES, searchModel, standingModel, summaryText } from '../../app/renderer/quick-menu-rules.ts'
+import { QUICK_MENU_MAX_LINES, menuFor, searchModel, standingModel, summaryText } from '../../app/renderer/quick-menu-rules.ts'
 
 const NOW = Date.parse('2026-11-29T12:00:00Z')
 const zero = { calling: 0, working: 0, idle: 0, asleep: 0, suspended: 0, interrupted: 0, ended: 0 }
@@ -76,5 +76,15 @@ describe('quick menu model', () => {
     assert.equal(m.lines[1]!.anonymous, true)
     assert.equal(searchModel([], undefined, NOW).empty, 'Nenhuma sessão encontrada.')
     assert.ok(searchModel(Array.from({ length: 20 }, (_, i) => row(`x${i}`, 'ended')), undefined, NOW).lines.length <= 8)
+  })
+})
+
+describe('menuFor: the Sessions button on an older daemon', () => {
+  test('only an answered summary opens the quick menu; error, rejection and timeout fall back to the old one', () => {
+    assert.equal(menuFor('ok'), 'quick')
+    assert.equal(menuFor('error'), 'old')
+    assert.equal(menuFor('rejected'), 'old')
+    assert.equal(menuFor('timeout'), 'old')
+    assert.equal(menuFor('ok'), 'quick') // after a reconnect to a newer daemon
   })
 })

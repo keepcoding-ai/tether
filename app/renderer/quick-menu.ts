@@ -8,7 +8,7 @@ import type { Reply } from '../../src/daemon/protocol.ts'
 import type { SessionsSummary } from '../../src/daemon/sessions-index.ts'
 import type { SessionRow } from '../../src/daemon/sessions-query.ts'
 import type { RequestBody } from '../shared/api.ts'
-import { QUICK_SEARCH_LIMIT, searchModel, standingModel, type QuickLine, type QuickModel } from './quick-menu-rules.ts'
+import { PROBE_TIMEOUT_MS, QUICK_SEARCH_LIMIT, menuFor, searchModel, type ProbeOutcome, standingModel, type QuickLine, type QuickModel } from './quick-menu-rules.ts'
 
 export interface QuickMenuHost {
   request(body: RequestBody): Promise<Reply>
@@ -26,6 +26,8 @@ export interface QuickMenu {
   isOpen(): boolean
   setOpen(open: boolean): void
   contains(node: Node): boolean
+  /** The daemon connection came up (again): the next click probes afresh, so a newer daemon brings the quick menu back. */
+  onReconnect(): void
   /** The daemon said the summary changed: re-asked only while open. */
   onSessionsChanged(): void
 }
@@ -142,14 +144,28 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
     paintKbd()
   }
 
+  /** Decided once per connection: undefined until the first answer (or 2 s without one). 'old' = the daemon lacks the summary. */
+  let kind: 'quick' | 'old' | undefined
+
   async function askSummary(): Promise<void> {
+    let outcome: ProbeOutcome = 'rejected'
     try {
-      const r = await host.request({ t: 'sessions-summary' })
-      if (r.t === 'error' || !r.summary) return
-      const changed = r.summary.v !== rendered
-      summary = r.summary
-      if (isOpen() && changed && !text.trim()) render()
-    } catch { /* the connection went away: the next open asks again */ }
+      const r = await Promise.race([
+        host.request({ t: 'sessions-summary' }),
+        new Promise<'timeout'>(res => setTimeout(() => res('timeout'), PROBE_TIMEOUT_MS)),
+      ])
+      if (r === 'timeout') outcome = 'timeout'
+      else if (r.t === 'error' || !r.summary) outcome = 'error'
+      else {
+        outcome = 'ok'
+        const changed = r.summary.v !== rendered
+        summary = r.summary
+        if (isOpen() && changed && !text.trim()) render()
+      }
+    } catch { /* rejected: the connection went away */ }
+    if (kind !== undefined) return // decided for this connection; a later hiccup is not a verdict
+    kind = menuFor(outcome)
+    if (kind === 'old') { setOpen(false); btn.click() } // the click goes on to the old menu
   }
 
   async function askSearch(): Promise<void> {
@@ -200,7 +216,8 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
   }
 
   // The button opens THIS menu: the capture phase on the button itself runs before the old menu's own handler.
-  btn.addEventListener('click', ev => { ev.stopImmediatePropagation(); setOpen(!isOpen()) }, true)
+  // On a daemon without the summary (kind 'old') the click goes on to the old menu's own handler.
+  btn.addEventListener('click', ev => { if (kind === 'old') return; ev.stopImmediatePropagation(); setOpen(!isOpen()) }, true)
 
   panel.addEventListener('click', ev => {
     const t = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]')
@@ -240,6 +257,7 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
     isOpen,
     setOpen,
     contains: node => panel.contains(node) || btn.contains(node),
+    onReconnect: () => { kind = undefined },
     onSessionsChanged: () => { if (isOpen()) void askSummary() },
   }
 }

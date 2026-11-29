@@ -3014,6 +3014,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
   }
   conn.replaceChildren(icon('plugs-connected'))
   conn.className = 'ib conn on'
+  quickMenu?.onReconnect() // the daemon may be a newer one: probe the summary again on the next click
   $('overlay').hidden = true
   startErrors.clear()
   void syncHabits()
