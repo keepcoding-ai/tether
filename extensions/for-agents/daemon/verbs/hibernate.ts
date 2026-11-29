@@ -43,7 +43,7 @@ export class SleepBridge {
   /** Registers the app's answer; only the app's client may answer. */
   listen(): IDisposable {
     return this.api.requests.handle<HibernatedArgs>(HIBERNATED_REQUEST, (args, ctx) => {
-      if (ctx.client !== 'app') refuse('not-app', 'só o app responde a um pedido de hibernar')
+      if (ctx.client !== 'app') refuse('not-app', 'só o app responde a este pedido')
       const a = (args ?? {}) as Partial<HibernatedArgs>
       const panes = a.panes ?? []
       if (typeof a.ask !== 'string' || !SLEEP_STATES.includes(a.state as string) || !Array.isArray(panes) || !panes.every((p) => typeof p === 'string')) {
@@ -80,7 +80,7 @@ export class SleepBridge {
 /** The app's answer, or `no-app` when there was none. */
 export async function askApp(deps: VerbDeps, event: string, payload: Record<string, unknown>): Promise<SleepReply> {
   const r = await deps.sleep.ask(event, payload)
-  if (r === undefined) refuse('no-app', 'o app não respondeu: sem o app aberto não há quem faça a guia dormir ou acordar; nada foi feito')
+  if (r === undefined) refuse('no-app', 'o app não respondeu: sem o app aberto não há quem faça a guia dormir, acordar ou fechar; nada foi feito')
   return r
 }
 

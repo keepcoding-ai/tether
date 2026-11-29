@@ -660,6 +660,12 @@ export interface TetherUi {
      */
     closeGuide(paneId: string, opts?: { process?: 'keep' | 'stop' }): Promise<void>
     /**
+     * Closes a pane with no slot (a note, a preview, a channel's tab), as an extension acting for an owner: what its tab's ×
+     * does, with no question and nothing brought forward, once `PaneType.settle` has its content safe. Resolves with
+     * 'closed', 'no-pane' (no such pane, or one with a slot) or 'unsaved' (the content could not be saved: it stays open).
+     */
+    closeSlotless(paneId: string): Promise<'closed' | 'no-pane' | 'unsaved'>
+    /**
      * "Hibernar guia" for the pane of a slot, as an extension acting for an owner, with no question and without bringing it
      * forward: its process stops and the pane sleeps (not started on launch) until a `start` wakes it. Resolves with
      * 'asleep', 'already' (it slept already) or 'no-pane' (no pane of that slot in the window).

@@ -177,6 +177,7 @@ const door = new DoorHost({
   slot: slotId => slots.get(slotId),
   ownerName: slotId => { const o = slots.get(slotId); return o ? panelTitle(o) : undefined },
   closeGuide: (paneId, process) => closeGuideQuiet(paneId, process),
+  closeSlotless: paneId => closeSlotlessSettled(paneId),
   hibernate: async slotId => {
     const s = slots.get(slotId)
     if (!s || !findPanel(slotId)) return 'no-pane'
@@ -4513,6 +4514,26 @@ function closeSlotless(id: string): void {
   if (panel) { closedByPerson.add(id); removeAnyPanel(panel) }
 }
 
+/** How long a pane's content has to be saved; shorter than the daemon's wait (SLEEP_ANSWER_MS), so no pane closes after 'no-app'. */
+const SETTLE_MS = 5_000
+
+/** `closeSlotless` for an owner (the door): the pane's content is saved first, and the pane stays open when it cannot be. */
+async function closeSlotlessSettled(id: string): Promise<'closed' | 'no-pane' | 'unsaved'> {
+  if (slots.has(id)) return 'no-pane'
+  if (!findPanel(id)) {
+    // A pane kept in a pad frame never shown: its view is built (hidden), so it closes like any other.
+    const saved = savedFrameTabs().find(p => p.id === id)
+    if (!saved || !mountFrame(saved.key) || !findPanel(id)) return 'no-pane'
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), SETTLE_MS) })
+  const safe = await Promise.race([liveTypeOf(paneTypes, id)?.settle?.(id) ?? true, late])
+  clearTimeout(timer)
+  if (!safe) return 'unsaved'
+  if (!findPanel(id)) return 'no-pane'
+  closeSlotless(id)
+  return 'closed'
+}
 
 // ---------- reopen the last closed pane (Ctrl+Shift+T) ----------
 // What closing leaves behind, newest last: a slot (it stays in the tetherd, "Rodando sem painel" / "Encerrados", and
@@ -5952,6 +5973,7 @@ function activateRendererExtensions(): void {
         emblemMenu: (paneId, x, y) => { if (findPanel(paneId)) openEmblemMenu(paneId, x, y) },
         rename: (paneId, name) => renamePaneTo(paneId, name),
         closeGuide: (paneId, opts) => door.closeGuide(paneId, opts?.process),
+        closeSlotless: paneId => door.closeSlotless(paneId),
         hibernate: paneId => door.hibernate(paneId),
         suspend: paneId => door.suspend(paneId),
         tabMenu: (provider, opts) => add(door.paneMenu(id, provider, opts)),
