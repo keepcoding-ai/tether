@@ -1156,19 +1156,30 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
   // from the app's files in the shared home, so a case that wants a default folder pins a project there (layout.json).
   const homeName = home.split(/[\\/]/).filter(Boolean).pop()!
   const pinProjects = (paths: string[]): void => writeFileSync(join(home, 'layout.json'), JSON.stringify({ workspace: { pinned: paths.map((path) => ({ path })) } }))
-  /** The form's folder button, and the picker it opens: the folder of the bench's agents, chosen as the person does. */
-  const chooseAgentFolder = async (form: string): Promise<void> => {
+  /**
+   * The form's folder button, and the picker it opens: the bench's folder, chosen as the person does. `origin` is where the
+   * picker must show it from: `'agent'` the first time (only the agents work there: "Pasta de <agente>"), `'recent'` once
+   * she used it from afar (the create is noted as her recent folder; her entry wins over the agent's, and shows once).
+   */
+  const chooseFolder = async (form: string, origin: 'agent' | 'recent'): Promise<void> => {
     const btn = `${form} [data-do="folder"]`
-    // The default is never an agent's folder: with no project of hers, the button asks.
+    // The default is only the first project of hers (never an agent's folder, never a recent one): the button asks.
     assert.match(await text(btn), /Escolher pasta…/, 'before choosing, the button asks for the folder')
     await page.click(btn)
     await page.waitForSelector(`${box} .rr-ask-o`, { timeout: 10_000 })
     const groups = await page.locator(`${box} .rr-ask-g`).allTextContents()
-    assert.ok(groups.some((g) => /^Pasta de \S+/.test(g)), `the picker shows the origin: ${groups.join(' | ')}`)
+    if (origin === 'agent') assert.ok(groups.some((g) => /^Pasta de \S+/.test(g)), `the picker shows the origin: ${groups.join(' | ')}`)
+    else {
+      assert.ok(groups.includes('Recentes'), `the folder she used is her recent one: ${groups.join(' | ')}`)
+      assert.equal(groups.some((g) => /^Pasta de /.test(g)), false, `the agent's entry does not hide it nor repeat it: ${groups.join(' | ')}`)
+    }
+    assert.equal(await page.locator(`${box} .rr-ask-o`, { hasText: homeName }).count(), 1, 'the folder shows once in the picker')
     await page.locator(`${box} .rr-ask-o`, { hasText: homeName }).first().click()
     await eventually(async () => (await page.locator(`${box} .rr-ask-o`).count()) === 0 || undefined, 5_000, 'the picker closed')
     const shown = await text(btn)
-    assert.ok(shown.includes(homeName) && /pasta de \S+/.test(shown), `the button shows the folder and whose it is: ${shown}`)
+    assert.ok(shown.includes(homeName), `the button shows the folder: ${shown}`)
+    if (origin === 'agent') assert.match(shown, /pasta de \S+/, 'and whose it is')
+    else assert.doesNotMatch(shown, /pasta de/i, 'a folder of hers is not "pasta de <agente>"')
     assert.doesNotMatch(shown, /[\\/]/, 'never a path')
   }
   /** A channel of the bench in the centre (its row in "Canais"; on the phone, the "Canal" place). */
@@ -1224,7 +1235,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     await page.waitForSelector(`${card}[data-step="details"]`, { timeout: 5_000 })
     // The folder is one of the tether's list, by its label and its origin; nothing of the machine's screen ("Ir até a guia", an address).
     // Only agents' folders exist on the bench, and an agent's folder is never the default: the person chooses it.
-    await chooseAgentFolder(card)
+    await chooseFolder(card, 'agent')
     assert.equal(await page.locator(`${card} input[data-f="go"], ${card} input[data-f="url"]`).count(), 0)
     await rr5shot('novo-390-detalhes')
     await page.click(`${card} [data-do="next"]`)
@@ -1351,7 +1362,8 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     await page.fill(`${npForm} input[data-f="name"]`, NAME)
     await page.fill(`${npForm} input[data-f="command"]`, 'node -e "setInterval(() => {}, 1000)"')
     await page.fill(`${npForm} input[data-f="description"]`, 'de longe')
-    await chooseAgentFolder(npForm)
+    // "RR5 novo 1" made a terminal in this folder from afar: it is now her recent folder.
+    await chooseFolder(npForm, 'recent')
     await page.click(`${npForm} [data-do="env-add"]`)
     await page.fill(`${npForm} input[data-f="env-name"]`, 'BENCH_MODE')
     await page.fill(`${npForm} input[data-f="env-value"]`, MARK)
