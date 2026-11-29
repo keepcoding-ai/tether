@@ -16,6 +16,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { clickMenuItem } from './menu-helpers.ts'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 
 type Hooks = {
   connection(): { connected: boolean; pid?: number } | undefined
@@ -88,21 +89,29 @@ const EXPECTED: Array<[string, string, string | null, string | null, string | nu
   ['pane.new-at-frame-edge', 'Novo painel na borda do quadro…', null, null, 'false'],
   ['frame.new', 'Novo quadro…', null, null, 'false'],
   ['pane.switch-profile', 'Trocar perfil do painel…', null, null, 'true'],
+  ['pane.asleep', 'Guias hibernadas…', null, null, 'false'],
   ['sub:note', 'Nota', null, null, null],
   ['note.new', 'Nova nota', null, null, 'false'],
   ['note.open', 'Abrir nota…', 'Ctrl+O', null, 'false'],
   ['note.save-as', 'Salvar nota como…', 'Ctrl+Shift+S', null, 'true'],
   ['sub:desk', 'Mesa', null, null, null],
   ['desk.new', 'Nova mesa', 'Ctrl+Shift+N', null, 'false'],
+  ['desk.builder', 'Montar a mesa (modo builder)', 'Ctrl+K M', null, 'false'],
   ['pane.move', 'Mover…', null, null, 'true'],
   ['desk.actions', 'Mesa atual: renomear, cor, mover…', null, null, 'false'],
   ['desk.close', 'Fechar mesa…', 'Ctrl+K F', null, 'true'],
   ['sub:tools', 'Ferramentas', null, null, null],
   ['profiles.manage', 'Perfis de lançamento…', null, null, 'false'],
+  ['sessions.search', 'Buscar sessão…', 'Ctrl+Shift+J', null, 'false'],
+  ['sessions.menu', 'Sessões…', null, null, 'false'],
   ['keybindings.show', 'Atalhos de teclado', 'Ctrl+K Ctrl+S', null, 'false'],
   ['extensions.show', 'Extensões', null, null, 'false'],
+  ['daemon.restart', 'Reiniciar o tetherd…', null, null, 'false'],
+  ['theme.pick', 'Tema: claro, escuro ou automático…', 'Ctrl+K Ctrl+T', null, 'false'],
   ['web-bridge.install', 'Instalar Tether Bridge…', null, null, 'false'],
+  ['links.associate', 'Associar links tether:// a este Tether…', null, null, 'false'],
   ['sep', '', null, null, null],
+  ['terminal.theme', 'Tema do Tether…', null, null, 'false'],
   ['settings.show', 'Configurações…', 'Ctrl+,', null, 'false'],
   ['sep', '', null, null, null],
   ['window.close', 'Fechar a janela', 'Ctrl+Shift+W', null, 'false'],
@@ -180,7 +189,8 @@ test('app extensions (F9 0b): generated ≡ menu equals the old one + "Extensõe
     await page.evaluate(() => { window.__seen = []; window.tether.onExtSetting(c => window.__seen!.push(c)); window.tether.setExtSetting('demo', 'flag', false) })
     await page.waitForFunction(() => (window.__seen ?? []).length === 1)
     assert.deepEqual(await page.evaluate(() => window.__seen), [{ id: 'demo', key: 'flag', value: false }])
-    const saved = JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')) as Record<string, unknown>
+    // The file writes dotted keys at the top level (f5104fd3); read it as the values tree.
+    const saved = parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value
     assert.equal(saved.theme, 'auto', 'core keys kept')
     assert.deepEqual(saved.extensions, { disabled: ['nada'], demo: { flag: false } })
   } finally {

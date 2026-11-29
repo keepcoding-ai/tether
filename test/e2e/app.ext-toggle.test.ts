@@ -17,6 +17,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { FAKE_SOUL_CMD } from './browser-kit.ts'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 
 type SavedPanel = { id: string; contentComponent: string; tabComponent: string; params?: Record<string, unknown> }
 type Hooks = {
@@ -62,7 +63,8 @@ function savedPanes(home: string): SavedPanel[] {
     return file.desks.flatMap(d => Object.values(d.frames.views).flatMap(v => Object.values(v.panels)))
   } catch { return [] }
 }
-const settings = (home: string): Record<string, unknown> => JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')) as Record<string, unknown>
+// settings.json writes dotted keys at the top level ("extensions.disabled"): read it as the values tree (f5104fd3).
+const settings = (home: string): Record<string, unknown> => parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value
 const disabled = (home: string): unknown => (settings(home).extensions as { disabled?: unknown } | undefined)?.disabled
 
 async function waitFor(what: string, check: () => boolean, ms = 10_000): Promise<void> {
