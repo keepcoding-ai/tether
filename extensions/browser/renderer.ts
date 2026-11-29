@@ -1779,6 +1779,15 @@ export function activate(ui: TetherUi): IDisposable[] {
         sideOrigin = opts.side ? opts.originPane : undefined
         void newTab(url)
       },
+      // The quick view of an address: the person's tab drawn behind in the Browser desk (openTab), its pane id once it exists.
+      peek: async url => {
+        sideOrigin = undefined
+        const info = await ipc.invoke('openForPerson', url).catch(() => null)
+        if (!info) return undefined
+        const paneId = paneIdOf(info.tabId)
+        for (let tries = 60; tries > 0 && !ui.panes.find(paneId); tries--) await new Promise(r => setTimeout(r, 50))
+        return ui.panes.find(paneId) ? paneId : undefined
+      },
     }),
     ipc.on('tab', info => {
       const p = panels.get(paneIdOf(info.tabId))

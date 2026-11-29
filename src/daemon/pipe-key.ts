@@ -114,7 +114,8 @@ const ENV_TEST_ACL_FAIL = 'TETHER_TEST_KEY_ACL_FAIL'
 
 /**
  * The key file's DACL becomes the user and SYSTEM, no inheritance, the user as owner, read back and checked (an open home
- * gives the file nothing); 0600 elsewhere. Throws when the file does not end up private.
+ * gives the file nothing); 0600 elsewhere. Throws when the file does not end up private. Windows: whoami beside the first
+ * icacls, the owner, and a read-back pinned to the SID (restrictKeyFileWin in src/exec/ops-os.ts).
  */
 async function restrictKeyFile(path: string): Promise<void> {
   if (process.env[ENV_TEST_ACL_FAIL] === '1') throw new Error(`falha simulada (${ENV_TEST_ACL_FAIL}=1)`)
@@ -146,20 +147,29 @@ export class KeyNotPrivateError extends Error {
  * The key's own path is not touched here: a process that then loses the pipe's race never removes the winner's key.
  */
 export async function prepareKeyFile(home: string, path: string, log: (msg: string) => void): Promise<string> {
-  const staged = `${path}.${process.pid}-${randomBytes(4).toString('hex')}.new`
-  const fh = await open(staged, 'wx', 0o600)
-  await fh.close()
+  const staged = await createStaged(path)
   try {
     await restrictKeyFile(staged)
+    return staged
   } catch (e) {
     const why = (e as Error).message
+    // A restrict that failed half way may have left a DACL granting someone (a name that resolved to another account): that
+    // file is never used. In a private folder a NEW one is created (`wx`), which inherits the folder's owner-only entries.
+    await discardKeyFile(staged)
     if (!(await folderIsPrivate(home))) {
-      await discardKeyFile(staged)
       throw new KeyNotPrivateError(`não consegui deixar ${path} legível só por você (${why}), e a pasta ${home} não é privada: `
         + 'recusei subir, porque outra conta da máquina poderia ler a chave. Corrija as permissões da pasta ou aponte TETHER_HOME para uma pasta só sua')
     }
     log(`key: could not restrict ${path} (${why}); the folder ${home} is private to the user, so the key is written there`)
+    return createStaged(path)
   }
+}
+
+/** A NEW empty file beside `path` (`wx`: an existing one, planted or left, makes this throw and is never written into). */
+async function createStaged(path: string): Promise<string> {
+  const staged = `${path}.${process.pid}-${randomBytes(4).toString('hex')}.new`
+  const fh = await open(staged, 'wx', 0o600)
+  await fh.close()
   return staged
 }
 
@@ -175,7 +185,12 @@ export async function discardKeyFile(staged: string): Promise<void> {
  */
 export async function fillKeyFile(path: string, staged: string): Promise<Buffer> {
   const key = randomBytes(32)
-  await writeFile(staged, key.toString('hex'), { encoding: 'utf8', mode: 0o600 })
+  try {
+    await writeFile(staged, key.toString('hex'), { encoding: 'utf8', mode: 0o600 })
+  } catch (e) {
+    await discardKeyFile(staged)
+    throw new KeyNotPrivateError(`não consegui escrever a chave nova para ${path} (${(e as Error).message}): recusei servir`)
+  }
   for (let attempt = 0; ; attempt++) {
     try {
       await rename(staged, path)

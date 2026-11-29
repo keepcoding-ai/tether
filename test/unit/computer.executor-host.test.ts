@@ -346,7 +346,13 @@ describe('computer executor (real executor.ps1, no screen and no input)', { skip
       await assert.rejects(send(h, 'screenshot', { hwnd: 1 }), /invalid hwnd/)
       await assert.rejects(send(h, 'screenshot', { region: { x: 10_000_000, y: 0, w: 5, h: 5 } }), /outside the virtual screen/)
       await assert.rejects(send(h, 'nosuchop'), /unknown op/)
-      assert.deepEqual(await h.call('cursor', {}), c, 'the cursor did not move')
+      // Not an equality check: the person may move the mouse during the run.
+      // If the cursor was not at (0,0) before, a refused click must not have left it there.
+      const after = await h.call('cursor', {})
+      assert.ok(Number.isInteger(after.x) && Number.isInteger(after.y))
+      if (c.x !== 0 || c.y !== 0) {
+        assert.notDeepEqual({ x: after.x, y: after.y }, { x: 0, y: 0 }, 'a refused click moved the cursor to its target')
+      }
     } finally { h.close() }
   })
 })

@@ -45,6 +45,8 @@ async function serve(args: readonly string[]): Promise<void> {
   const origins = originsRaw ? originsRaw.split(',').map(s => s.trim()).filter(Boolean) : undefined
   const trustRaw = flag(args, 'trust-proxy') ?? process.env.RELAY_TRUST_PROXY
   const trustProxy = trustRaw?.trim() ? trustRaw.split(',').map(s => s.trim()).filter(Boolean) : undefined
+  // A switch, with no value: behind a proxy with no --origins the start refuses unless it is given (O-4).
+  const allowAnyOrigin = args.includes('--allow-any-origin') || process.env.RELAY_ALLOW_ANY_ORIGIN === '1'
   const bansFile = flag(args, 'bans') ?? (process.env.RELAY_BANS?.trim() || undefined)
   const denyPrefixesFile = flag(args, 'deny-prefixes') ?? (process.env.RELAY_DENY_PREFIXES?.trim() || undefined)
   const limits: Partial<RelayLimits> = parseLimitEnv(process.env, LIMIT_RANGES, WIRE_LIMITS)
@@ -53,7 +55,7 @@ async function serve(args: readonly string[]): Promise<void> {
 
   // Refusals and limits leave folded, one line a second per kind: a flood of strangers must not fill the disk (T8-8).
   const relayLog = foldedLog(log)
-  const relay = await startRelay({ port, host, aud, origins, limits, trustProxy, bansFile, denyPrefixesFile, log: relayLog.log })
+  const relay = await startRelay({ port, host, aud, origins, limits, trustProxy, allowAnyOrigin, bansFile, denyPrefixesFile, log: relayLog.log })
   log('relay.listening', {
     port: relay.port, aud: relay.aud, origins: origins ? origins.length : 'any', proxies: trustProxy ? trustProxy.length : 0,
     bans: bansFile ? 'file' : 'none', denyPrefixes: denyPrefixesFile ? 'file' : 'none',
@@ -104,6 +106,6 @@ const [command, ...rest] = process.argv.slice(2)
 if (command === 'serve') {
   serve(rest).catch(e => { log('relay.failed', { error: e instanceof Error ? e.message : String(e) }); process.exit(1) })
 } else {
-  process.stderr.write('uso: node remote/relay/src/main.ts serve [--port N] [--host H] [--aud A] [--origins a,b] [--trust-proxy CIDR,CIDR] [--bans FILE] [--deny-prefixes FILE]\n')
+  process.stderr.write('uso: node remote/relay/src/main.ts serve [--port N] [--host H] [--aud A] [--origins a,b] [--trust-proxy CIDR,CIDR] [--allow-any-origin] [--bans FILE] [--deny-prefixes FILE]\n')
   process.exit(2)
 }

@@ -39,8 +39,8 @@ declare const document: any
 type Tabs = { registry: { list(): { tabId: string; ownerSlotId: string; url: string }[] } }
 
 const shots = process.env.N2_SHOTS_DIR ?? 'C:/atrium/.tmp/tether-agents/onda-3/navegador-pessoa/n2'
-const PLAIN = 'Abrir no navegador do sistema [Ctrl+clique]'
-const TETHER_ROWS = ['Abrir no navegador do tether', 'Abrir ao lado']
+const PLAIN = 'Abrir fora do tether [botão do meio]'
+const TETHER_ROWS = ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado']
 
 function servePage(): Promise<{ server: Server; base: string; hits: Record<string, number> }> {
   const hits: Record<string, number> = {}
@@ -160,12 +160,12 @@ test('menu de link http: duas linhas do navegador do tether, abrem guia da pesso
 
     console.log('step 1: the menu')
     const rows = await rightClick(win, await pointOf(win, host, url))
-    assert.deepEqual(rows, [PLAIN, ...TETHER_ROWS, '-', 'Copiar link'])
+    assert.deepEqual(rows, [...TETHER_ROWS, PLAIN, '-', 'Copiar link'])
     await sleep(300)
     await win.screenshot({ path: join(shots, 'menu.png') })
 
     console.log('step 2: in the Browser desk')
-    await win.locator('#ctx-menu li', { hasText: 'navegador do tether' }).first().click()
+    await win.locator('#ctx-menu li', { hasText: /^Abrir em guia/ }).first().click()
     const first = await until('her first tab', async () => (await tabs()).find(t => t.ownerSlotId === 'person' && t.url.includes('/n2/primeira')))
     const firstPane = await until('her first pane', async () => (await panes()).find(p => p.tabId === first.tabId))
     assert.equal(firstPane.owner, 'person')
@@ -179,7 +179,7 @@ test('menu de link http: duas linhas do navegador do tether, abrem guia da pesso
     await win.click('#desk-switch .seg.sys[data-system="browser.desk"]') // the Browser desk is in front: back to the terminal's
     await focusPane(win, host)
     const url2 = await print(win, host, 'http://local', `host:${pages.base.split(':').pop()}/n2/segunda`)
-    assert.deepEqual((await rightClick(win, await pointOf(win, host, url2)))[2], 'Abrir ao lado')
+    assert.deepEqual((await rightClick(win, await pointOf(win, host, url2)))[3], 'Abrir ao lado')
     await win.locator('#ctx-menu li', { hasText: /^Abrir ao lado/ }).first().click()
     const second = await until('her second tab', async () => (await tabs()).find(t => t.ownerSlotId === 'person' && t.url.includes('/n2/segunda')))
     const secondPane = await until('her second pane', async () => (await panes()).find(p => p.tabId === second.tabId))
