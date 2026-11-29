@@ -357,6 +357,9 @@ export class RelayCore {
   readonly #verifyBudget: Bucket
   /** The band of the houses the relay knows (verifiesKnownPerSecond). */
   readonly #knownBudget: Bucket
+  /** houseId → verifications of the band in the second `#knownSec` (T8S-1). */
+  readonly #knownByHouse = new Map<string, number>()
+  #knownSec = -1
   /** IP → pair routes that ended before a P4, in order of the start of their window. At most `maxPairFailIps`. */
   readonly #pairFails = new Map<string, PairFails>()
   /**
@@ -669,7 +672,7 @@ export class RelayCore {
    * `verifiesPer48PerSecondShort` ('share'): what is left is shared. With the process budget spent, `known` (a house
    * the relay knows and that behaved) still verifies in the band of its own, `verifiesKnownPerSecond` (T8R-1).
    */
-  #chargeVerify(peer: Peer, now: number, known: boolean): 'ip' | '48' | 'share' | 'process' | undefined {
+  #chargeVerify(peer: Peer, now: number, known: string | undefined): 'ip' | '48' | 'share' | 'process' | undefined {
     const l = this.limits
     const own = this.#rate(peer.ip, now)
     rollVerifies(own, now)
@@ -689,11 +692,27 @@ export class RelayCore {
       if (wide && wide.secVerifies >= l.verifiesPer48PerSecondShort) return 'share'
     }
     if (budget.tokens >= 1) budget.tokens -= 1
-    else if (!known || !take(this.#knownBudget, now, l.verifiesKnownPerSecond / 1000, l.verifiesKnownPerSecond)) return 'process'
+    else if (known === undefined || !this.#takeKnown(known, now)) return 'process'
     own.verifies++
     own.secVerifies++
     if (wide) { wide.verifies++; wide.secVerifies++ }
     return undefined
+  }
+
+  /**
+   * One verification of the band of known houses for house `id` (hex): at most `verifiesKnownPerHousePercent` of the
+   * band per house per second (T8S-1), then the band itself. The per-house counts live for one second; the map holds at
+   * most the houses that used the band in it (≤ verifiesKnownPerSecond).
+   */
+  #takeKnown(id: string, now: number): boolean {
+    const l = this.limits
+    const sec = Math.floor(now / 1000)
+    if (sec !== this.#knownSec) { this.#knownSec = sec; this.#knownByHouse.clear() }
+    const used = this.#knownByHouse.get(id) ?? 0
+    if (used >= Math.max(1, Math.floor(l.verifiesKnownPerSecond * l.verifiesKnownPerHousePercent / 100))) return false
+    if (!take(this.#knownBudget, now, l.verifiesKnownPerSecond / 1000, l.verifiesKnownPerSecond)) return false
+    this.#knownByHouse.set(id, used + 1)
+    return true
   }
 
   /** A house the relay knows and that behaved: an account kept (seen within accountTtlMs), no violation in the window. */
@@ -707,7 +726,7 @@ export class RelayCore {
     const id = toHex(f.houseId)
     if (this.#flooded(peer.ip, id, arrival)) { this.#log('limit.flood', {}); return }
     // A device of a house online that behaved has the band of known houses: reaching home is what the relay is for.
-    const capped = this.#chargeVerify(peer, arrival, this.#houses.has(id) && this.#knownHouse(id, arrival))
+    const capped = this.#chargeVerify(peer, arrival, this.#houses.has(id) && this.#knownHouse(id, arrival) ? id : undefined)
     if (capped) { this.#log('limit.verify', { leg: 'device', scope: capped }); return }
     const entry = this.#houses.get(id)
     // A banned house is never online (its socket goes with the ban); the check only covers a ban in this instant.
@@ -870,7 +889,7 @@ export class RelayCore {
 
   #houseAuth(peer: Peer, f: Frame<'H_AUTH'>, arrival: number): void {
     this.#refuseLater(peer, arrival)
-    const capped = this.#chargeVerify(peer, arrival, false)
+    const capped = this.#chargeVerify(peer, arrival, undefined)
     if (capped === 'process') {
       // The process budget is spent: a house the relay knows still has its band. Which house it claims to be is one
       // hash of its key, far cheaper than the signatures, and the claim is checked by the verification that follows.
@@ -878,7 +897,8 @@ export class RelayCore {
         .then(raw => {
           if (peer.state !== 'verifying') return
           const now = this.#clock.mono()
-          const again = this.#knownHouse(toHex(raw), now) ? this.#chargeVerify(peer, now, true) : 'process'
+          const claimed = toHex(raw)
+          const again = this.#knownHouse(claimed, now) ? this.#chargeVerify(peer, now, claimed) : 'process'
           if (again) { this.#log('limit.verify', { leg: 'house', scope: again }); return this.#failHouse(peer) }
           this.#verifyHouse(peer, f)
         })

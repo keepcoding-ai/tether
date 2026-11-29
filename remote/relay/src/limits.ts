@@ -210,6 +210,12 @@ export const RELAY_LIMITS = {
    */
   verifiesKnownPerSecond: 200,
   /**
+   * One house takes at most this percent of that band in a second (T8S-1): a stranger with houses of his own, known
+   * and behaved, takes his slice and not everyone else's. Per houseId, not per IP, so a CGNAT with many houses is not
+   * slowed by it.
+   */
+  verifiesKnownPerHousePercent: 10,
+  /**
    * While the process budget is under half, each IP key verifies at most this many a second, and each IPv6 /48 the
    * second number: the budget left is shared, not taken by whoever asks fastest.
    */
@@ -300,6 +306,7 @@ export const LIMIT_RANGES: Readonly<Record<TunableLimit, readonly [number, numbe
   // What a libuv pool verifies in a second, about; past it the budget no longer protects the pool.
   verifiesPerSecond: [1, 20_000],
   verifiesKnownPerSecond: [1, 5_000],
+  verifiesKnownPerHousePercent: [1, 100],
   verifiesPerIpPerSecondShort: [1, 1_000],
   verifiesPer48PerSecondShort: [1, 10_000],
 }

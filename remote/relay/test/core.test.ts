@@ -1502,6 +1502,24 @@ describe('relay core: the process-wide ceilings are shared, not taken (T8R-1)', 
     core.shutdown()
   })
 
+  test('T8S-1: in the band of known houses one house takes its slice, not everyone else\'s', async () => {
+    const t = timed({ verifiesPerSecond: 4, verifiesKnownPerSecond: 10 })
+    const [hA, hB] = [await makeHome(), await makeHome()]
+    await house(t.core, hA)
+    await house(t.core, hB)
+    // Two more verifications spend the process budget.
+    const bogus = await deviceAdmit(await makeDevice(await makeHome(), AUD), randomBytes(32), AUD)
+    for (let i = 0; i < 2; i++) t.core.message(t.core.attach(new FakeConn(), 'device', nextIp())!, bogus, true)
+    const devA = await makeDevice(hA, AUD)
+    assert.equal((await device(t.core, devA)).reply, 'R_OK', 'house A: one verification in the band (10 % of 10)')
+    const second = await attempt(t, 'device', nR => deviceAdmit(devA, nR, AUD))
+    const offline = await attempt(t, 'device', async nR => deviceAdmit(await makeDevice(await makeHome(), AUD), nR, AUD))
+    assert.deepEqual(second, offline, 'house A has used its slice of this second')
+    assert.equal((await device(t.core, await makeDevice(hB, AUD))).reply, 'R_OK', 'house B still has its own')
+    assert.equal(RELAY_LIMITS.verifiesKnownPerHousePercent, 10)
+    t.core.shutdown()
+  })
+
   test('1 000 keys at the verification ceiling: a house the relay knows still authenticates; an unknown one does not', async () => {
     const t = timed({ verifiesPerSecond: 50, verifiesKnownPerSecond: 5 })
     const { core, logs } = t
