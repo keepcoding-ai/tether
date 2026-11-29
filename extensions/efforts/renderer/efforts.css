@@ -384,3 +384,77 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-ep-done { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); font-size: 12px; }
 .ef-ep-done-q { font-weight: 600; }
 .ef-ep-done-tx { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---- the header and the filter bar by tier (the pane's width, read from data-tier on .ef-wb; never the window's) ---- */
+.ef-fctl { display: contents; }
+.ef-fmob, .ef-fscrim, .ef-fsheet-h { display: none; }
+.ef-fmore { flex: none; height: 22px; padding: 0 7px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg); color: var(--fg-dim); font-size: 11px; font-weight: 600; cursor: pointer; }
+.ef-fmore:hover { background: var(--bg-hover); color: var(--fg); }
+.ef-fbar .ef-fpins { order: 1; flex: 0 1 auto; }
+.ef-fbar .ef-clear { order: 2; }
+.ef-fbar .ef-fcount { order: 3; }
+.ef-pill-t { white-space: nowrap; }
+.ef-vt, .ef-nt { white-space: nowrap; }
+
+/* tablet: compact controls in one line; the chips that do not fit give way to "+N" */
+.ef-wb[data-tier="tablet"] .ef-fbar .ef-sel { max-width: 118px; }
+.ef-wb[data-tier="tablet"] .ef-head { gap: 8px; padding: 8px; flex-wrap: nowrap; }
+.ef-wb[data-tier="tablet"] .ef-wb-title { flex: none; }
+.ef-wb[data-tier="tablet"] .ef-desksel { flex: 1 1 0; min-width: 90px; max-width: 170px; }
+.ef-wb[data-tier="tablet"] .ef-seg button { padding: 0 9px; }
+.ef-wb[data-tier="tablet"] .ef-nt { display: none; }
+.ef-wb[data-tier="tablet"] .ef-head .ef-btn.pri { width: 28px; padding: 0; justify-content: center; }
+
+/* desktop: as it was, in one line */
+.ef-wb[data-tier="desktop"] .ef-head, .ef-wb[data-tier="wide"] .ef-head { flex-wrap: nowrap; }
+.ef-wb[data-tier="desktop"] .ef-wb-title, .ef-wb[data-tier="wide"] .ef-wb-title { flex: none; }
+
+/* wide: the header and the bar share one line, every chip visible */
+.ef-wb[data-tier="wide"] { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+.ef-wb[data-tier="wide"] > .ef-head { grid-column: 1; grid-row: 1; }
+.ef-wb[data-tier="wide"] > .ef-fbar { grid-column: 2; grid-row: 1; border-bottom: 1px solid var(--border); }
+.ef-wb[data-tier="wide"] > .ef-main { grid-column: 1 / -1; grid-row: 2; min-height: 0; }
+.ef-wb[data-tier="wide"] > .ef-hints { grid-column: 1 / -1; grid-row: 3; }
+.ef-wb[data-tier="wide"]:has(> .ef-fbar[hidden]) > .ef-head { grid-column: 1 / -1; }
+.ef-wb[data-tier="wide"] .ef-fbar .ef-fpins { overflow: visible; }
+
+/* mobile: a compact header, a "Filtros" button that opens the controls from below, the chips in a row that scrolls */
+.ef-wb[data-tier="mobile"] .ef-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title right" "desk seg"; gap: 6px 8px; padding: 8px; }
+.ef-wb[data-tier="mobile"] .ef-wb-title { grid-area: title; min-width: 0; }
+.ef-wb[data-tier="mobile"] .ef-wb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ef-wb[data-tier="mobile"] .ef-sub { white-space: nowrap; }
+.ef-wb[data-tier="mobile"] .ef-head-r { grid-area: right; margin-left: 0; }
+.ef-wb[data-tier="mobile"] .ef-desksel { grid-area: desk; min-width: 0; max-width: none; width: 100%; height: 32px; }
+.ef-wb[data-tier="mobile"] .ef-seg { grid-area: seg; }
+.ef-wb[data-tier="mobile"] .ef-seg button { height: 32px; width: 38px; padding: 0; justify-content: center; }
+.ef-wb[data-tier="mobile"] .ef-vt, .ef-wb[data-tier="mobile"] .ef-nt { display: none; }
+.ef-wb[data-tier="mobile"] .ef-head .ef-btn.pri { width: 32px; height: 32px; padding: 0; justify-content: center; }
+.ef-wb[data-tier="mobile"] .ef-pill { height: 32px; padding: 0 5px; }
+.ef-wb[data-tier="mobile"] .ef-pill-t { font-size: 0; }
+
+.ef-wb[data-tier="mobile"] .ef-fbar { flex-wrap: wrap; gap: 6px 8px; padding: 6px 8px; }
+.ef-wb[data-tier="mobile"] .ef-fmob { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font-size: 13px; cursor: pointer; }
+.ef-wb[data-tier="mobile"] .ef-fmob svg.ph { width: 14px; height: 14px; }
+.ef-wb[data-tier="mobile"] .ef-fmob.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
+.ef-wb[data-tier="mobile"] .ef-fbar .ef-fcount { order: 1; margin-left: auto; }
+.ef-wb[data-tier="mobile"] .ef-fbar .ef-fpins { order: 3; flex: 1 0 100%; padding: 0 0 2px; margin: 0; border-left: 0; height: auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.ef-wb[data-tier="mobile"] .ef-fbar .ef-fpin { padding: 4px 3px; }
+.ef-wb[data-tier="mobile"] .ef-fbar .ef-fmore { display: none; }
+.ef-wb[data-tier="mobile"] .ef-fctl { display: none; }
+.ef-wb[data-tier="mobile"] .ef-fbar.open .ef-fscrim { display: block; position: absolute; inset: 0; z-index: 30; background: rgba(0, 0, 0, .45); }
+.ef-wb[data-tier="mobile"] .ef-fbar.open .ef-fctl {
+  display: flex; flex-direction: column; gap: 10px; position: absolute; left: 0; right: 0; bottom: 0; z-index: 31; max-height: 82%; overflow: auto;
+  padding: 12px 14px 16px; background: var(--bg-2); border-top: 1px solid var(--border); border-radius: 14px 14px 0 0; box-shadow: 0 -8px 24px rgba(0, 0, 0, .35);
+}
+.ef-wb[data-tier="mobile"] .ef-fsheet-h { display: flex; align-items: center; justify-content: space-between; font-size: 15px; }
+.ef-wb[data-tier="mobile"] .ef-fsheet-x { height: 36px; padding: 0 16px; }
+.ef-wb[data-tier="mobile"] .ef-fctl .ef-sel { width: 100%; max-width: none; height: 44px; font-size: 14px; }
+.ef-wb[data-tier="mobile"] .ef-fctl .ef-lbwrap { width: 100%; }
+.ef-wb[data-tier="mobile"] .ef-fctl .ef-fbtn { width: 100%; height: 44px; justify-content: space-between; font-size: 14px; }
+.ef-wb[data-tier="mobile"] .ef-fctl .ef-clear { width: 100%; height: 44px; border: 1px solid var(--border); font-size: 14px; }
+.ef-wb[data-tier="mobile"] .ef-fctl .ef-pop { position: static !important; width: 100% !important; max-height: 38vh; margin-top: 6px; overflow: hidden; }
+.ef-wb[data-tier="mobile"] .ef-fctl .ef-pop-list { overflow: auto; flex: 1 1 auto; }
+.ef-wb[data-tier="mobile"] .ef-fctl .ef-pop-row { min-height: 44px; }
+.ef-wb[data-tier="mobile"] .ef-fctl .ef-pop-ib { width: 36px; height: 36px; }
+.ef-wb[data-tier="mobile"] .ef-fctl .ef-pop-ib svg.ph { width: 16px; height: 16px; }
+.ef-wb[data-tier="mobile"] .ef-fctl .ef-pop-new { min-height: 44px; font-size: 13px; }
