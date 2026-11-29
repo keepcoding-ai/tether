@@ -4,7 +4,7 @@
 // a page served on http://localhost:<port> (the browser allows the local network in this home's settings), the real app built
 // with the test extensions (the tab is created as the agent's through `__browserTabs`), hidden window. Nothing touches the
 // person's tether.
-//   1. the agent's browser tab (on the Browser desk) in the MODAL card: the page is shown alive (its counter goes on) exactly
+//   1. the agent's browser tab (on the agent's desk, out of view) in the MODAL card: the page is shown alive (its counter goes on) exactly
 //      in the card's page area (main's rectangle of the view = the element's), the freeze holds the window behind and spares
 //      the card (no picture); the agent's shield stays on and a click on it answers "Assumir" in the card; a menu over the
 //      card freezes its page (picture) and closing it brings the page back; the window resized, the view follows; closed,
@@ -198,9 +198,14 @@ test('quick view V4: the browser page lent alive to the card (modal and docked),
     const count = (sel: string): Promise<number> => page.evaluate(s => document.querySelectorAll(s).length, sel)
     const freeze = (): Promise<Freeze> => page.evaluate(() => window.__tether.freeze())
     const peekState = (): Promise<{ open: boolean; pane?: string; mode?: string }> => page.evaluate(() => window.__tether.peekState())
-    const homeDesk = await page.evaluate(() => window.__tether.activeDesk())
+    // The agent's tab is born on the agent's own desk (decision 3), and a tab in view is only revealed by a peek: the person stands
+    // on a desk of hers, so the tab is out of view as the card lends it.
+    const agentDesk = await page.evaluate(() => window.__tether.activeDesk())
+    const homeDesk = await page.evaluate(() => window.__tether.createDesk('after'))
+    await page.evaluate(d => window.__tether.switchDesk(d), homeDesk)
+    await page.waitForFunction(d => window.__tether.activeDesk() === d, homeDesk)
 
-    // ---- the agent's tab on the Browser desk, alive ----
+    // ---- the agent's tab on the agent's desk, out of view, alive ----
     console.log('step 0')
     const tabId = (await B((t, x) => t.create(x.owner, x.url), { owner: a, url: `${site.base}/live.html` })).tabId
     const webPane = `web:${tabId}`
@@ -209,7 +214,7 @@ test('quick view V4: the browser page lent alive to the card (modal and docked),
     await page.waitForFunction(p => window.__tether.panelIds().includes(p), webPane)
     await until('the page runs', async () => (await ticks()) > 0, 20_000)
     await B((t, id) => t.eval(id, 'window.__mark = 7; 1'), tabId)
-    assert.notEqual(await page.evaluate(() => window.__tether.activeDesk()), 'browser.desk', 'the Browser desk is not the one shown')
+    assert.notEqual(await page.evaluate(() => window.__tether.activeDesk()), agentDesk, 'the agent desk is not the one shown')
     const CARD_PAGE = '.peek-pane .br-web-page'
     const SHELL_PAGE = `.pane-shell[data-pane="${webPane}"] .br-web-page`
 
@@ -286,7 +291,7 @@ test('quick view V4: the browser page lent alive to the card (modal and docked),
     await T.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1600, 900))
     await until('the view follows it back', async () => { const [st, el] = [await surface(), await rectOf(CARD_PAGE)]; return st?.visibility === 'shown' && el && el.width > inCard.rect!.width - 2 && near(st.rect, el) })
 
-    // Closed: the pane is back in its tab whole; the view hidden (the Browser desk is not shown), the page not reloaded.
+    // Closed: the pane is back in its tab whole; the view hidden (the agent's desk is not shown), the page not reloaded.
     await page.click('#peek .qv-close')
     await page.waitForSelector('#peek', { state: 'hidden' })
     assert.equal(await count(`.pane-shell[data-pane="${webPane}"] > .br-web`), 1, 'the pane is back in its shell')

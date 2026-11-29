@@ -1,16 +1,18 @@
 // The verbs of an effort's attachments: attach a file of this machine (copied in), rename one, detach one (it is kept apart,
 // never deleted).
-import { attachFile, detachFile, renameAttachment } from '../ops.ts'
+import { attachAny, detachFile, renameAttachment } from '../ops.ts'
 import { authorOfCaller, EFFORT_PROP, ok, optString, wantString, type EffortVerbDef } from './common.ts'
+
+const opt = <K extends string>(key: K, value: string | undefined): { [P in K]?: string } => (value === undefined ? {} : { [key]: value } as { [P in K]?: string })
 
 export const attachVerb: EffortVerbDef = {
   name: 'attach',
-  description: 'Attach a file of this machine to an effort (`path`, absolute; it is copied in). `name`: the name it takes; a taken name gets " (2)". A secret\'s name (.env, keys, certificates, credentials) is refused.',
-  help: 'Anexa um arquivo a um effort (cópia; --name para outro nome).',
-  input: { type: 'object', properties: { effort: EFFORT_PROP, path: { type: 'string' }, name: { type: 'string' } }, required: ['effort', 'path'] },
+  description: 'Attach a file to an effort: a file of this machine (`path`, absolute; it is copied in) or content held in memory (`content`, base64, with its `name`, up to 20 MB: a picture you only have in memory). `name`: the name it takes; a taken name gets " (2)". A secret\'s name (.env, keys, certificates, credentials) is refused.',
+  help: 'Anexa um arquivo a um effort (cópia; --name para outro nome; --content para conteúdo em base64).',
+  input: { type: 'object', properties: { effort: EFFORT_PROP, path: { type: 'string' }, name: { type: 'string' }, content: { type: 'string' } }, required: ['effort'] },
   positional: ['effort', 'path'],
   async run(ctx, caller, args) {
-    const r = await attachFile(ctx, authorOfCaller(caller), wantString(args, 'effort'), wantString(args, 'path'), optString(args, 'name'))
+    const r = await attachAny(ctx, authorOfCaller(caller), wantString(args, 'effort'), { ...opt('path', optString(args, 'path')), ...opt('name', optString(args, 'name')), ...opt('content', optString(args, 'content')) })
     return ok(`Anexado como ${r.name}.`, r)
   },
 }

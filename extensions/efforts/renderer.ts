@@ -123,14 +123,17 @@ export function activate(ui: TetherUi): Disposable[] {
    * The entry point of "open this effort": a click opens its tab on the current desk (one per effort: it is revealed again);
    * Alt peeks it over the card, Ctrl asks for the large peek, Space reuses the last size.
    */
-  const openEffort = (id: string, how?: OpenHow): void => {
+  const openEffort = (id: string, how?: OpenHow, fromHome = false): void => {
     opened.push(id)
     if (opened.length > OPENED_MAX) opened.shift()
     const paneId = effortPaneId(id)
     const g = gestureOf(how)
     if (g === 'open') {
       if (ui.panes.find(paneId)) { ui.panes.reveal(paneId); return }
-      ui.panes.open({ id: paneId, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB, title: paneTitle(client.get(id)?.title), params: effortParams(id) })
+      const spec: WorkbenchPaneSpec = { id: paneId, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB, title: paneTitle(client.get(id)?.title), params: effortParams(id) }
+      // Opened from the Workbench or the Regency, the tab is born on the Regency's desk (pointed at it); else the common affinity.
+      if (fromHome && effortEmbeds.docked()?.openEffort(spec)) return
+      ui.panes.open(spec)
       return
     }
     lastPeek = peekSize(g, lastPeek)
@@ -161,7 +164,7 @@ export function activate(ui: TetherUi): Disposable[] {
       const subs = [ui.agents.onDidChange(fire), ui.desks.onDidChange(fire), ui.desks.onDidChangeTree(fire)]
       return { dispose: () => { for (const s of subs) s.dispose() } }
     },
-    openEffort,
+    openEffort: (id, how) => { openEffort(id, how, true) },
   }
 
   let retries = 0
@@ -217,7 +220,7 @@ export function activate(ui: TetherUi): Disposable[] {
     } finally { layer.remove() }
   }
 
-  const source = createEffortSource({ client, open: openEffort, create: createEffort, workbench: workbenchSpec })
+  const source = createEffortSource({ client, open: (id, how) => { openEffort(id, how, true) }, create: createEffort, workbench: workbenchSpec })
   client.start()
 
   ui.test.expose('open', open)
