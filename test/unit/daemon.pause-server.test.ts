@@ -1,35 +1,86 @@
 // The polite pause in the daemon: pause-start writes the request file, the agent's reports (jsonl) fold into the
-// batch in order, a stop without `done` is stopped-silent, and a restarted daemon reloads the batch.
+// batch in order, a stop without `done` is stopped-silent, and a restarted daemon reloads the batch. The slots run a fake
+// agent (a node script that logs its stdin), made busy through the attention file as the engine's hook would.
 import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, before, describe, test } from 'node:test'
+import '../../src/agents/load.ts'
+import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
+import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import { pausePath, slotAttentionPath, slotPauseReportPath, slotPauseRequestPath } from '../../src/core/paths.ts'
 import { DaemonError } from '../../src/daemon/client.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
+const FAKE_AGENT = String.raw`
+const fs = require('node:fs')
+process.stdout.write('READY\r\n')
+if (process.stdin.setRawMode) process.stdin.setRawMode(true)
+process.stdin.on('data', (d) => fs.appendFileSync(process.env.ECHO_LOG, d.toString()))
+fs.writeFileSync(process.env.ECHO_LOG + '.ready', '')
+setInterval(() => {}, 60000)
+`
+
 const homes: string[] = []
 const daemons: Daemon[] = []
+// The fake is `node <script>`: the door's channel flag would be read by node, so the channel stays off for these tests.
+const contribution = agentRegistry.get('claude')! as { channels?: AgentContribution['channels'] }
+const savedChannels = contribution.channels
+before(() => { contribution.channels = () => [] })
 after(async () => {
   for (const d of daemons) await d.close()
   for (const h of homes) await removeHome(h)
+  contribution.channels = savedChannels
 })
+
+const echoLog = (home: string, slotId: string): string => join(home, `echo-${slotId}.log`)
+const typed = (home: string, slotId: string): string => (existsSync(echoLog(home, slotId)) ? readFileSync(echoLog(home, slotId), 'utf8') : '')
+
+function fakeOf(home: string): AgentAdapter {
+  return {
+    name: 'claude',
+    plan: (input): LaunchPlan => {
+      const env: Record<string, string> = {}
+      for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v
+      delete env.NODE_TEST_CONTEXT
+      env.ECHO_LOG = echoLog(home, input.slot.slotId)
+      return { command: process.execPath, args: [join(home, 'fake-agent.cjs')], cwd: input.slot.cwd, env }
+    },
+    sessionExists: async () => 'unknown',
+    title: async (b) => b.title,
+  }
+}
 
 async function boot(home?: string): Promise<{ home: string; daemon: Daemon; rec: Recorder; events: PauseBatch[] }> {
   const h = home ?? tempHome()
-  if (!home) { homes.push(h); mkdirSync(join(h, 'work')) }
-  const daemon = await startDaemon({ home: h, pipe: uniquePipe(h) })
+  if (!home) { homes.push(h); mkdirSync(join(h, 'work')); writeFileSync(join(h, 'fake-agent.cjs'), FAKE_AGENT) }
+  const daemon = await startDaemon({ home: h, pipe: uniquePipe(h), memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, adapters: { claude: fakeOf(h) }, channelOf: () => undefined, log: () => {} })
   daemons.push(daemon)
   const rec = await Recorder.connect(daemon.pipe)
   const events: PauseBatch[] = []
   rec.client.on('pause', (b) => events.push(structuredClone(b)))
+  daemonOf.set(rec, daemon)
   return { home: h, daemon, rec, events }
 }
 
-async function shell(rec: Recorder, home: string, name: string, start = false): Promise<string> {
-  return (await rec.client.request({ t: 'create', kind: 'shell', cwd: join(home, 'work'), name, ...(start ? { start: true } : {}) })).slot!.slotId
+const daemonOf = new WeakMap<Recorder, Daemon>()
+
+/** A running fake agent, mid-turn (the attention file says a turn started). */
+async function agent(rec: Recorder, home: string, name: string): Promise<string> {
+  const id = (await rec.client.request({ t: 'create', kind: 'claude', cwd: join(home, 'work'), name, start: true })).slot!.slotId
+  await waitUntil(() => existsSync(echoLog(home, id) + '.ready'), 30_000, `${name} listening on stdin`)
+  await turn(rec, home, id, 'start')
+  return id
+}
+
+/** The attention file says a turn started or ended; waits for the daemon's slot as it is now (not a past state). */
+async function turn(rec: Recorder, home: string, id: string, kind: 'start' | 'done'): Promise<void> {
+  writeFileSync(slotAttentionPath(home, id), JSON.stringify({ ts: new Date().toISOString(), kind }))
+  // An idle slot carries no `turn` in its state: only busy is spelled out.
+  const busy = (): boolean => daemonOf.get(rec)!.slots().find((s) => s.slotId === id)?.turn === 'busy'
+  await waitUntil(() => (kind === 'start') === busy(), 10_000, kind === 'start' ? 'busy' : 'idle')
 }
 
 const report = (home: string, slotId: string, batchId: string, kind: string, text?: string): void => {
@@ -41,11 +92,10 @@ const isErr = (code: string) => (e: unknown): boolean => e instanceof DaemonErro
 describe('pause in the daemon', () => {
   test('start writes the request and persists; reports fold in order; done clears the request; the batch becomes paused', async () => {
     const { home, rec, events } = await boot()
-    const a = await shell(rec, home, 'a')
-    const b = await shell(rec, home, 'b')
-
     await assert.rejects(rec.client.request({ t: 'pause-start' }), isErr('bad-request'))
-    await assert.rejects(rec.client.request({ t: 'pause-start', slotIds: ['nope'] }), isErr('unknown-slot'))
+    await assert.rejects(rec.client.request({ t: 'pause-start', slotIds: ['nope'] }), isErr('bad-request'))
+    const a = await agent(rec, home, 'a')
+    const b = await agent(rec, home, 'b')
     assert.equal((await rec.client.request({ t: 'pause-get' })).pause, null)
 
     const batch = (await rec.client.request({ t: 'pause-start', slotIds: [a, b] })).pause!
@@ -90,7 +140,7 @@ describe('pause in the daemon', () => {
 
   test('lines of another batch or before the request are ignored', async () => {
     const { home, rec, events } = await boot()
-    const a = await shell(rec, home, 'a')
+    const a = await agent(rec, home, 'a')
     appendFileSync(slotPauseReportPath(home, a), JSON.stringify({ ts: '2020-01-01T00:00:00.000Z', batchId: 'old', kind: 'done', text: 'x' }) + '\n')
     const batch = (await rec.client.request({ t: 'pause-start', slotIds: [a] })).pause!
     report(home, a, 'other-batch', 'done', 'y')
@@ -101,8 +151,8 @@ describe('pause in the daemon', () => {
 
   test('a restarted daemon reloads the batch and rewrites the request of listening entries', async () => {
     const first = await boot()
-    const a = await shell(first.rec, first.home, 'a')
-    const b = await shell(first.rec, first.home, 'b')
+    const a = await agent(first.rec, first.home, 'a')
+    const b = await agent(first.rec, first.home, 'b')
     const batch = (await first.rec.client.request({ t: 'pause-start', slotIds: [a, b] })).pause!
     report(first.home, b, batch.id, 'delivered')
     report(first.home, b, batch.id, 'done', 'nota')
@@ -126,7 +176,7 @@ describe('pause in the daemon', () => {
 })
 
 describe('pause: remove, cancel, resume', () => {
-  /** Starts a batch over `ids` and brings each to `stopped` with a note. */
+  /** Starts a batch over `ids` and brings each to `stopped` with a note, its turn over. */
   async function stopped(rec: Recorder, home: string, events: PauseBatch[], ids: string[]): Promise<PauseBatch> {
     const batch = (await rec.client.request({ t: 'pause-start', slotIds: ids })).pause!
     for (const id of ids) {
@@ -134,13 +184,14 @@ describe('pause: remove, cancel, resume', () => {
       report(home, id, batch.id, 'done', `nota de ${id}`)
     }
     await waitUntil(() => events.at(-1)!.state === 'paused', 5_000, 'batch paused')
+    for (const id of ids) await turn(rec, home, id, 'done')
     return batch
   }
 
   test('remove takes an entry out, clears its request; the last removal closes the batch; no batch = no-pause', async () => {
     const { home, rec, events } = await boot()
-    const a = await shell(rec, home, 'a')
-    const b = await shell(rec, home, 'b')
+    const a = await agent(rec, home, 'a')
+    const b = await agent(rec, home, 'b')
     await assert.rejects(rec.client.request({ t: 'pause-remove', slotId: a }), isErr('no-pause'))
     const batch = (await rec.client.request({ t: 'pause-start', slotIds: [a, b] })).pause!
     await assert.rejects(rec.client.request({ t: 'pause-remove', slotId: 'nope' }), isErr('unknown-slot'))
@@ -161,8 +212,8 @@ describe('pause: remove, cancel, resume', () => {
 
   test('cancel deletes every request and closes the batch', async () => {
     const { home, rec, events } = await boot()
-    const a = await shell(rec, home, 'a')
-    const b = await shell(rec, home, 'b')
+    const a = await agent(rec, home, 'a')
+    const b = await agent(rec, home, 'b')
     await assert.rejects(rec.client.request({ t: 'pause-cancel' }), isErr('no-pause'))
     const batch = (await rec.client.request({ t: 'pause-start', slotIds: [a, b] })).pause!
     report(home, a, batch.id, 'done', 'x')
@@ -180,13 +231,11 @@ describe('pause: remove, cancel, resume', () => {
 
   test('resume types the note then Enter into idle slots, skips a busy one, and closes the batch when none is left', async () => {
     const { home, rec, events } = await boot()
-    const a = await shell(rec, home, 'a', true)
-    const b = await shell(rec, home, 'b', true)
-    for (const id of [a, b]) await rec.client.request({ t: 'attach', slotId: id, cols: 100, rows: 30 })
+    const a = await agent(rec, home, 'a')
+    const b = await agent(rec, home, 'b')
     const batch = await stopped(rec, home, events, [a, b])
     // b becomes mid-turn (the hook says a turn started)
-    writeFileSync(slotAttentionPath(home, b), JSON.stringify({ ts: new Date().toISOString(), kind: 'start' }))
-    await rec.state(b, (s) => s.turn === 'busy', 5_000, 'busy')
+    await turn(rec, home, b, 'start')
 
     const res = (await rec.client.request({ t: 'pause-resume' })).pause!
     assert.equal(res.id, batch.id)
@@ -199,23 +248,20 @@ describe('pause: remove, cancel, resume', () => {
     const eb = last.entries.find((e) => e.slotId === b)!
     assert.equal(eb.state, 'resume-skipped')
     assert.match(eb.skipReason!, /ocupado/)
-    // the shell echoes the typed line (it may wrap at the terminal width, so match the parts)
-    await rec.see(a, /Retomando a pausa/, 10_000)
-    await rec.see(a, /nota de/, 10_000)
-    assert.ok(!rec.text(b).includes('Retomando a pausa'), 'busy slot got nothing')
+    await waitUntil(() => /Retomando a pausa\. Sua nota: "nota de [^"]+"\./.test(typed(home, a)), 10_000, 'the resume reached the agent')
+    assert.ok(!typed(home, b).includes('Retomando a pausa'), 'busy slot got nothing')
     assert.equal((await rec.client.request({ t: 'pause-get' })).pause, null)
   })
 
   test('resume with slotIds only takes those; the batch goes back to paused with the rest', async () => {
     const { home, rec, events } = await boot()
-    const a = await shell(rec, home, 'a', true)
-    const b = await shell(rec, home, 'b', true)
-    for (const id of [a, b]) await rec.client.request({ t: 'attach', slotId: id, cols: 100, rows: 30 })
+    const a = await agent(rec, home, 'a')
+    const b = await agent(rec, home, 'b')
     await stopped(rec, home, events, [a, b])
     await assert.rejects(rec.client.request({ t: 'pause-resume', slotIds: ['nope'] }), isErr('bad-request'))
     await rec.client.request({ t: 'pause-resume', slotIds: [a] })
     await waitUntil(() => events.at(-1)!.entries.find((e) => e.slotId === a)!.state === 'resumed' && events.at(-1)!.state === 'paused', 8_000, 'a resumed, batch paused')
     assert.equal(events.at(-1)!.entries.find((e) => e.slotId === b)!.state, 'stopped')
-    assert.ok(!rec.text(b).includes('Retomando a pausa'))
+    assert.ok(!typed(home, b).includes('Retomando a pausa'))
   })
 })

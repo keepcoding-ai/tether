@@ -58,8 +58,19 @@ export type ChangeEvent = { kind: 'effort'; id: string; summary?: Summary } | { 
 /** An entry as read back: `n` is its line number in activity.jsonl (1-based), the cursor of `before`. */
 export type ActivityRead = ActivityEntry & { n: number }
 
+/**
+ * What an effort keeps about the ownership of its desk (`desk.json` in its folder). Linking a desk never changes who owns it:
+ * `created` marks the desk made for this effort (its ownership follows the effort's owner); `gave` says the effort wrote the
+ * ownership; `previous` is who held the desk before that, to be given back when the desk is taken off the effort.
+ */
+export interface DeskLink { desk: string; created?: true; gave?: true; previous?: { owner: string; givenBy: string } }
+
 export interface EffortsStore {
   ready: Promise<void>
+  /** The desk link record of an effort; undefined when it has none (every effort before this record existed). */
+  deskLink(id: string): Promise<DeskLink | undefined>
+  /** Replaces the record; undefined clears it. */
+  setDeskLink(id: string, link: DeskLink | undefined): Promise<void>
   list(q?: ListQuery): Promise<{ efforts: Summary[]; next?: string }>
   get(id: string): Promise<{ effort: Effort; body: string; decisions: Decision[] } | undefined>
   create(input: CreateInput, who: Author): Promise<Effort>
@@ -426,6 +437,16 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
         if (t === '') throw new EffortError('bad-text')
         return { result: { at: '', by: who.id, byName: who.name, kind: 'note', text: t } as ActivityEntry, entries: [{ kind: 'note', text: t }], effort: cur.effort }
       }).then((e) => ({ ...e, at: (index.get(id)?.updated ?? e.at) }))
+    },
+
+    deskLink(id) {
+      if (!isSafeId(id)) return Promise.resolve(undefined)
+      return readJson<{ link?: DeskLink }>(file(id, 'desk.json')).then((j) => (j?.link && typeof j.link.desk === 'string' ? j.link : undefined))
+    },
+
+    setDeskLink(id, link) {
+      if (!isSafeId(id)) return Promise.reject(new EffortError('no-effort'))
+      return queue(`${id}\0desk`, () => io.writeTextAtomic(file(id, 'desk.json'), JSON.stringify({ version: STORE_VERSION, ...(link ? { link } : {}) }, null, 1) + '\n'))
     },
 
     deskOwner(id, e, who) {
