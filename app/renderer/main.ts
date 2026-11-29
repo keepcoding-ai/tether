@@ -37,7 +37,7 @@ import type { OverflowSeal } from './desk-switch-rules.ts'
 import { attentionLines, BadgeBoard, effectiveAttention, SealBoard, type AttentionHandle } from './seal-rules.ts'
 import { deskMark, markAttention, routedHue, type DeskMark } from './desk-mark.ts'
 import { deskTokens, readDeskColor, type DeskHue } from './desks.ts'
-import { DEFAULT_UI, DIM_LEVELS, type UiSettings, type DimLevel } from '../shared/ui-settings.ts'
+import { DEFAULT_UI, DIM_LEVELS, stepTextScale, TEXT_SCALE_DEFAULT, type UiSettings, type DimLevel } from '../shared/ui-settings.ts'
 import { cycleDesk, deskAt, neighbourDesk } from './desks.ts'
 import { askDialog, dialogOpen } from './dialog.ts'
 import { Drawer } from './drawer.ts'
@@ -542,6 +542,8 @@ void document.fonts?.ready.then(refitStrip)
 function applyUi(next: UiSettings): void {
   ui = next
   document.body.classList.toggle('desk-line', ui.deskLine)
+  // The chat's text scale: the channels' CSS multiplies its base size by this (the window zoom is main's: setZoomFactor).
+  document.documentElement.style.setProperty('--ch-text-scale', String(ui.chatTextScale / 100))
   document.body.classList.toggle('tab-border', ui.tabBorder)
   document.body.classList.toggle('no-tab-close', !ui.tabClose)
   // ui.padsFollowFocus changes which pad a side bar shows.
@@ -4692,6 +4694,8 @@ const commandHost: CommandHost = {
   toggleTabBorder: () => window.tether.setUi({ ...ui, tabBorder: !ui.tabBorder }),
   toggleDimUnfocused: () => window.tether.setUi({ ...ui, dimUnfocused: !ui.dimUnfocused }),
   toggleTabClose: () => window.tether.setUi({ ...ui, tabClose: !ui.tabClose }),
+  zoom: step => window.tether.setUi({ ...ui, zoom: step === 'reset' ? TEXT_SCALE_DEFAULT : stepTextScale(ui.zoom, step) }),
+  chatTextScale: step => window.tether.setUi({ ...ui, chatTextScale: step === 'reset' ? TEXT_SCALE_DEFAULT : stepTextScale(ui.chatTextScale, step) }),
   setDimLevel: level => window.tether.setUi({ ...ui, dimUnfocused: true, dimLevel: level }),
   openTerminalTheme: () => themeDialog.show(),
   fontSize: command => runFontSizeCommand(command),
