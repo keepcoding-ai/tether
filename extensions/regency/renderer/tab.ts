@@ -6,8 +6,10 @@ import { el } from './columns.ts'
 
 export class RegencyTab implements ITabRenderer {
   readonly element: HTMLElement
+  private readonly onMenu: ((paneId: string, x: number, y: number) => void) | undefined
 
-  constructor() {
+  constructor(onMenu?: (paneId: string, x: number, y: number) => void) {
+    this.onMenu = onMenu
     this.element = el('div', 'tether-tab regency')
     const kind = el('span', 'kind')
     kind.append(icon('columns'))
@@ -19,7 +21,12 @@ export class RegencyTab implements ITabRenderer {
     this.element.title = `${REGENCY_TITLE}\nQuem espera você, os canais e todas as mesas`
   }
 
-  init(_p: TabPartInitParameters): void {}
+  init(p: TabPartInitParameters): void {
+    const paneId = p.api.id
+    const open = this.onMenu
+    // Right-click opens the common tab menu, as the core's own tabs do.
+    if (open) this.element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); open(paneId, ev.clientX, ev.clientY) })
+  }
 
   dispose(): void {}
 }

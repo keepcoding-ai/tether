@@ -1,5 +1,5 @@
 // The verbs of what is said in an effort: a decision opened for the person (ask) and its answer, a note, and the Activity.
-import { activityOf, answerDecision, askDecision, noteEffort } from '../ops.ts'
+import { activityOf, answerDecision, askDecision, noteEffort, unanswerDecision } from '../ops.ts'
 import { authorOfCaller, EFFORT_PROP, ok, optInt, optString, optStrings, refuse, wantString, type EffortVerbDef } from './common.ts'
 
 export const askVerb: EffortVerbDef = {
@@ -37,6 +37,18 @@ export const answerVerb: EffortVerbDef = {
       ...(answer !== undefined ? { answer } : {}), ...(choice !== undefined ? { choice } : {}),
     })
     return ok(`Decisão ${d.id} respondida: ${d.answer}.`, { decision: d })
+  },
+}
+
+export const unanswerVerb: EffortVerbDef = {
+  name: 'unanswer',
+  description: 'Take back the answer of a decision (`decision`: its id, `d1`…): it is open again for the person, and the old answer stays in the Activity.',
+  help: 'Reabre uma decisão respondida (<decisão>).',
+  input: { type: 'object', properties: { effort: EFFORT_PROP, decision: { type: 'string' } }, required: ['effort', 'decision'] },
+  positional: ['effort', 'decision'],
+  async run(ctx, caller, args) {
+    const d = await unanswerDecision(ctx, authorOfCaller(caller), wantString(args, 'effort'), wantString(args, 'decision'))
+    return ok(`Decisão ${d.id} reaberta: ${d.question}.`, { decision: d })
   },
 }
 

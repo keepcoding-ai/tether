@@ -14,8 +14,8 @@ export interface ListView {
 }
 
 const HEADS: readonly { key: SortKey; text: string }[] = [
-  { key: 'title', text: 'Título' }, { key: 'owner', text: 'Dono' }, { key: 'status', text: 'Status' }, { key: 'decision', text: 'Decisão' },
-  { key: 'labels', text: 'Labels' }, { key: 'desk', text: 'Mesa' }, { key: 'updated', text: 'Mexido' },
+  { key: 'title', text: 'Título' }, { key: 'owner', text: 'Dono' }, { key: 'status', text: 'Estado' }, { key: 'decision', text: 'Decisão' },
+  { key: 'labels', text: 'Etiquetas' }, { key: 'desk', text: 'Mesa' }, { key: 'updated', text: 'Mexido' },
 ]
 
 export function createList(open: (id: string, how: OpenHow) => void, sortBy: (key: SortKey) => void): ListView {

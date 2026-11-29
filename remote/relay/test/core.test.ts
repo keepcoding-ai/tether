@@ -8,6 +8,7 @@ import { runInNewContext } from 'node:vm'
 import { DENY_MAX, encodeOuter, randomBytes, toHex, type OuterFrame } from '../../../src/remote/index.ts'
 import { RelayCore, type Clock, type Peer, type Timers } from '../src/core.ts'
 import { RELAY_LIMITS, type RelayLimits } from '../src/limits.ts'
+import { benchLimits, FRAMES_PER_SECOND_MEASURED, framesPerSecond } from '../bench/limits.ts'
 import {
   data, deviceAdmit, dPair, FakeConn, houseAuth, makeDevice, makeHome, routeData, sleep, until, type Device, type Home,
 } from './fixtures.ts'
@@ -17,7 +18,9 @@ type Frame<T extends OuterFrame['type']> = Extract<OuterFrame, { type: T }>
 
 function relay(limits: Partial<RelayLimits> = {}): { core: RelayCore; logs: string[] } {
   const logs: string[] = []
-  const core = new RelayCore({ aud: AUD, limits: { failDelayMs: 30, ...limits }, log: (e, f) => logs.push(JSON.stringify({ e, ...f })) })
+  // The uniform refusal goes at arrival + failDelayMs even for a verdict not ready yet: on a busy machine the real
+  // signatures of a valid D_ADMIT can take tens of milliseconds, so the margin is a few times that.
+  const core = new RelayCore({ aud: AUD, limits: { failDelayMs: 150, ...limits }, log: (e, f) => logs.push(JSON.stringify({ e, ...f })) })
   return { core, logs }
 }
 
@@ -1053,6 +1056,43 @@ describe('relay core: token buckets, violations and the automatic ban', () => {
     core.shutdown()
   })
 
+  test('B-5: bytes per house per hour and per day, both directions: past them its routes are refused as a limit, no ban', async () => {
+    const HOUR = 3_600_000
+    const t = timed({ houseBytesPerHour: 3_000, houseBytesPerDay: 5_000, idleMs: 100 * HOUR, accountTtlMs: 100 * HOUR })
+    const { core, logs } = t
+    const h = await makeHome()
+    const H = await house(core, h)
+    const dev = await makeDevice(h, AUD)
+    const chunk = new Uint8Array(998).fill(0x20) // a DATA of 1 000 bytes, a ROUTE_DATA of 1 004
+    let d = await device(core, dev)
+    core.message(d.peer, data(chunk), true)
+    core.message(H.peer, routeData(routeOpens(H.conn).at(-1)!.routeId, chunk), true)
+    assert.equal(d.conn.last('device')?.type, 'DATA', '2 004 bytes of the hour')
+    core.message(d.peer, data(chunk), true)
+    assert.equal(d.conn.closedWith, 'terminate', 'the frame that passes 3 000 drops its route')
+    assert.ok(logs.some(l => l.includes('"limit.house-quota"')))
+    const refused = await attempt(t, 'device', nR => deviceAdmit(dev, nR, AUD))
+    const offline = await attempt(t, 'device', async nR => deviceAdmit(await makeDevice(await makeHome(), AUD), nR, AUD))
+    assert.deepEqual(refused, offline, 'until the hour ends, no route: the refusal of an offline house')
+    t.time.advance(HOUR)
+    d = await device(core, dev)
+    assert.equal(d.reply, 'R_OK', 'a new hour')
+    core.message(d.peer, data(chunk), true)
+    core.message(d.peer, data(chunk), true)
+    core.message(d.peer, data(chunk), true)
+    assert.equal(d.conn.closedWith, 'terminate', 'the day: 2 004 + 2 000, and the next passes 5 000')
+    t.time.advance(HOUR)
+    const dayGone = await attempt(t, 'device', nR => deviceAdmit(dev, nR, AUD))
+    assert.deepEqual(dayGone, offline, 'a new hour, the same day: still refused')
+    t.time.advance(24 * HOUR)
+    assert.equal((await device(core, dev)).reply, 'R_OK', 'a new day')
+    assert.equal(H.conn.closedWith, undefined)
+    assert.equal(core.stats().violations, 0, 'a quota is a limit, never a violation')
+    assert.equal(core.isBanned(toHex(h.houseId)), false)
+    assert.deepEqual([RELAY_LIMITS.houseBytesPerHour, RELAY_LIMITS.houseBytesPerDay], [4 * 1024 ** 3, 32 * 1024 ** 3])
+    core.shutdown()
+  })
+
   test('H_DENY has its own rhythm: over it the frame is refused whole with R_NOTICE 0x02 and counted', async () => {
     const t = timed({ denyBurst: 2, denyPerMinute: 60 })
     const { core } = t
@@ -1431,6 +1471,44 @@ describe('relay core: the process-wide ceilings are shared, not taken (T8R-1)', 
     core.shutdown()
   })
 
+  test('T8S-2: with both ceilings full, the work to choose who makes room does not grow with the number of keys', async () => {
+    const perUpgrade = (keys: number): number => {
+      const { core } = relay({ maxConns: 5 * keys, maxPending: 5 * keys })
+      for (let i = 0; i < keys; i++) for (let k = 0; k < 5; k++) core.attach(new FakeConn(), 'device', `10.7.${i >> 8}.${i & 255}`)
+      assert.equal(core.stats().peers, 5 * keys)
+      const before = core.victimSteps
+      for (let i = 0; i < 50; i++) {
+        const ip = `10.6.${i >> 8}.${i & 255}`
+        const plan = core.plan(ip, 'device')
+        assert.ok(plan?.conn, 'a full maxConns names who makes room')
+        assert.ok(core.attach(new FakeConn(), 'device', ip, plan))
+      }
+      const steps = (core.victimSteps - before) / 50
+      assert.equal(core.stats().peers, 5 * keys)
+      core.shutdown()
+      return steps
+    }
+    const small = perUpgrade(100)
+    const large = perUpgrade(4_000)
+    assert.equal(large, small, `steps per upgrade: ${small} with 100 keys, ${large} with 4 000`)
+    assert.ok(small <= 12, `${small} steps per upgrade`)
+  })
+
+  test('T8S-3: with maxConns full, a CGNAT IPv4 with many sockets but under its share is not the first to lose', async () => {
+    // Pending sockets stand in for admitted ones: the per-key pending ceilings are opened so that only maxConns binds.
+    const { core } = relay({ maxConns: 65, maxPending: 1_000, pendingPerIp: 100, pendingPer48: 1_000 })
+    const cgnat: FakeConn[] = []
+    for (let i = 0; i < 25; i++) { const c = new FakeConn(); core.attach(c, 'device', '100.64.0.1'); cgnat.push(c) }
+    const stranger: FakeConn[] = []
+    // Five /64s, each in a /48 of its own, with 8 sockets each: 40 % of connsPerIp, 4 % of connsPer48.
+    for (let k = 0; k < 5; k++) for (let i = 0; i < 8; i++) { const c = new FakeConn(); core.attach(c, 'device', v6(0xe0 + k, 1)); stranger.push(c) }
+    assert.equal(core.stats().peers, 65)
+    for (let i = 0; i < 10; i++) assert.ok(core.attach(new FakeConn(), 'device', nextIp()), `newcomer ${i + 1}`)
+    assert.equal(cgnat.filter(c => c.closedWith !== undefined).length, 0, 'the CGNAT holds 25 % of its ceiling: it keeps all 25')
+    assert.equal(stranger.filter(c => c.closedWith !== undefined).length, 10, 'the /64s at 40 % of theirs made the room')
+    core.shutdown()
+  })
+
   test('T8R-2: maxConns full of fake houses and their devices from one key: a socket from another key takes the place of one of them', async () => {
     const { core, logs } = relay({ maxConns: 12 })
     const ipA = nextIp()
@@ -1445,7 +1523,11 @@ describe('relay core: the process-wide ceilings are shared, not taken (T8R-1)', 
       fakeConns.push(conn)
     }
     const devConns: FakeConn[] = []
-    for (const h of fakes) devConns.push((await device(core, await makeDevice(h, AUD), { ip: ipA })).conn)
+    for (const h of fakes) {
+      const d = await device(core, await makeDevice(h, AUD), { ip: ipA })
+      assert.equal(d.reply, 'R_OK', `fake device ${devConns.length + 1}`)
+      devConns.push(d.conn)
+    }
     assert.equal(core.stats().peers, 12)
     assert.equal(core.stats().pending, 0, 'every socket of the attacker is admitted')
     const honest = await makeHome()
@@ -1456,6 +1538,24 @@ describe('relay core: the process-wide ceilings are shared, not taken (T8R-1)', 
     assert.ok(logs.some(l => l.includes('"limit.conns-evict"')))
     assert.equal(core.stats().peers, 12)
     core.shutdown()
+  })
+
+  test('T8S-1: in the band of known houses one house takes its slice, not everyone else\'s', async () => {
+    const t = timed({ verifiesPerSecond: 4, verifiesKnownPerSecond: 10 })
+    const [hA, hB] = [await makeHome(), await makeHome()]
+    await house(t.core, hA)
+    await house(t.core, hB)
+    // Two more verifications spend the process budget.
+    const bogus = await deviceAdmit(await makeDevice(await makeHome(), AUD), randomBytes(32), AUD)
+    for (let i = 0; i < 2; i++) t.core.message(t.core.attach(new FakeConn(), 'device', nextIp())!, bogus, true)
+    const devA = await makeDevice(hA, AUD)
+    assert.equal((await device(t.core, devA)).reply, 'R_OK', 'house A: one verification in the band (10 % of 10)')
+    const second = await attempt(t, 'device', nR => deviceAdmit(devA, nR, AUD))
+    const offline = await attempt(t, 'device', async nR => deviceAdmit(await makeDevice(await makeHome(), AUD), nR, AUD))
+    assert.deepEqual(second, offline, 'house A has used its slice of this second')
+    assert.equal((await device(t.core, await makeDevice(hB, AUD))).reply, 'R_OK', 'house B still has its own')
+    assert.equal(RELAY_LIMITS.verifiesKnownPerHousePercent, 10)
+    t.core.shutdown()
   })
 
   test('1 000 keys at the verification ceiling: a house the relay knows still authenticates; an unknown one does not', async () => {
@@ -1478,6 +1578,44 @@ describe('relay core: the process-wide ceilings are shared, not taken (T8R-1)', 
     assert.deepEqual(stranger, wrong, 'an unknown house gets the uniform R_AUTH_FAIL, as a wrong signature does')
     assert.equal(stranger.frames.length, 1)
     assert.deepEqual([RELAY_LIMITS.verifiesKnownPerSecond, RELAY_LIMITS.verifiesPerIpPerSecondShort, RELAY_LIMITS.verifiesPer48PerSecondShort], [200, 1, 10])
+    core.shutdown()
+  })
+})
+
+describe('relay core: the ramp of the 500 × 20 bench, reduced (RR8, leva 4)', () => {
+  test('500 houses, each from its own IPv4, and their devices one IPv4 each, at the bench pace: no ceiling, no eviction, no refusal', async () => {
+    // The bench's limits for 500 × 20, as its child gets them; devices cut to 2 per house (the shape of the addresses
+    // and of the pace is what the limits see; 20 per house only multiplies the crypto of this test).
+    const limits = benchLimits({ nat: 1, ramp: 200 }, 500 * 21)
+    assert.deepEqual(limits, { maxConns: 13_125 })
+    const t = timed(limits)
+    const { core, logs } = t
+    const step = 1_000 / 200
+    const homes: Home[] = []
+    for (let i = 0; i < 500; i++) {
+      const h = await makeHome()
+      homes.push(h)
+      const conn = new FakeConn()
+      const peer = core.attach(conn, 'house', `10.0.${(i + 1) >> 8}.${(i + 1) & 255}`)!
+      core.message(peer, await houseAuth(h, (conn.frames('house')[0] as Frame<'R_CHALLENGE'>).r, AUD), true)
+      await until(() => conn.sent.length >= 2, 5000, `house ${i}`)
+      assert.equal(conn.last('house')?.type, 'R_AUTH_OK', `house ${i}`)
+      t.time.advance(step)
+    }
+    let g = 0
+    for (const h of homes) {
+      for (let k = 0; k < 2; k++, g++) {
+        const d = await device(core, await makeDevice(h, AUD), { ip: `11.0.${(g + 1) >> 8}.${(g + 1) & 255}` })
+        assert.equal(d.reply, 'R_OK', `device ${g}`)
+        t.time.advance(step)
+      }
+    }
+    assert.deepEqual([core.stats().houses, core.stats().routes, core.stats().pending], [500, 1_000, 0])
+    const limited = logs.filter(l => /"e":"limit\.|-evict"/.test(l))
+    assert.deepEqual(limited, [], 'no ceiling, budget or share was met on the way')
+    assert.equal(core.stats().violations, 0)
+    assert.ok(framesPerSecond({ houses: 500, devices: 20, rate: 2 }) > 2 * FRAMES_PER_SECOND_MEASURED,
+      'the full load at 2 frames/s asks more than twice what one process routed: the ramp dies of CPU, not of a ceiling')
     core.shutdown()
   })
 })

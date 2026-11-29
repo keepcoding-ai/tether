@@ -6,6 +6,7 @@ import { after, describe, test } from 'node:test'
 import { slotPauseReportPath } from '../../src/core/paths.ts'
 import { cmdPause } from '../../src/cli/pause.ts'
 import { newEntry, type PauseBatch } from '../../src/daemon/pause.ts'
+import { readPauseFile } from '../../src/daemon/pause-read.ts'
 import { writePauseFile } from '../../src/daemon/pause-sync.ts'
 
 const homes: string[] = []
@@ -73,5 +74,41 @@ describe('tether pause', () => {
     const j = await run(h, ['status', '--json'])
     assert.equal(JSON.parse(j.out).id, 'b1')
     assert.match((await run(home(false), ['status'])).out, /Nenhuma pausa/)
+  })
+  test('more appends the right line', async () => {
+    const h = home(true)
+    const r = await run(h, ['more', '5', 'ainda', 'testando'], { TETHER_SLOT_ID: 's1' })
+    assert.equal(r.code, 0)
+    assert.equal(r.out, 'Anotado: pedido de mais 5 minuto(s). Vale uma vez só e o teto é 10 minutos.\n')
+    const l = JSON.parse(readFileSync(slotPauseReportPath(h, 's1'), 'utf8').trim())
+    assert.deepEqual([l.kind, l.batchId, l.minutes, l.text], ['more', 'b1', 5, 'ainda testando'])
+  })
+  test('more rejects bad minutes and empty reason', async () => {
+    const h = home(true)
+    for (const m of ['0', '-1', '2.5', 'abc']) {
+      const r = await run(h, ['more', m, 'x'], { TETHER_SLOT_ID: 's1' })
+      assert.equal(r.code, -1, m)
+      assert.match(r.err, /minutos/)
+    }
+    const e = await run(h, ['more', '5', '  '], { TETHER_SLOT_ID: 's1' })
+    assert.equal(e.code, -1)
+    assert.match(e.err, /motivo/)
+  })
+  test('more without a batch gives the usual message', async () => {
+    const r = await run(home(false), ['more', '5', 'x'], { TETHER_SLOT_ID: 's1' })
+    assert.equal(r.code, 1)
+    assert.match(r.err, /não há pausa em andamento/)
+  })
+  test('status shows the deadline and extra time', async () => {
+    const h = home(true)
+    const at = new Date(2030, 0, 1, 9, 7).toISOString()
+    const b = readPauseFile(h)!
+    b.entries[0]!.state = 'preparing'
+    b.entries[0]!.deadlineAt = at
+    b.entries[0]!.more = { minutes: 5, at }
+    writePauseFile(h, b)
+    const r = await run(h, ['status'])
+    assert.match(r.out, /prazo: 09:07/)
+    assert.match(r.out, /mais tempo: 5 min/)
   })
 })

@@ -18,6 +18,7 @@ import { checkHands, checkHandsExe } from '../../src/doctor-hands.ts'
 import { HandsEventsReader } from '../../src/context/hands.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 import '../../extensions/index.daemon.ts'
+import { DEFAULT_ENTER_DELAY_MS, defaultTyping, typingOf } from '../../src/daemon/door/typing.ts'
 import { handsAgent } from '../../extensions/hands/daemon.ts'
 import { handsProvider } from '../../extensions/context/providers.ts'
 import { CONTEXT_AGENTS, agentLabel, memoryTitle } from '../../extensions/context/rules.ts'
@@ -184,6 +185,14 @@ describe('the hands extension', () => {
     assert.equal(handsAgent.skills, handsSkills)
   })
 
+  test('typing: a channel line is typed the way the soul cli takes it (text, 150 ms, Enter; several lines pasted), the core default', () => {
+    assert.ok(handsAgent.typing)
+    assert.equal(typingOf(handsAgent), handsAgent.typing)
+    assert.deepEqual(handsAgent.typing.submit('[tether · channels · #sala · de ana (user) · 7] oi'), [{ data: '[tether · channels · #sala · de ana (user) · 7] oi' }, { data: '\r', waitMs: 150 }])
+    assert.deepEqual(handsAgent.typing.submit('a\nb'), defaultTyping.submit('a\nb'))
+    assert.equal(handsAgent.typing.submit('x')[1]!.waitMs, DEFAULT_ENTER_DELAY_MS)
+  })
+
   test('skills: one shared folder in HANDS_SHARED_FOLDERS, appended to what the env holds', async () => {
     const exec = createExecutor({ mode: 'inline' })
     try {
@@ -199,6 +208,34 @@ describe('the hands extension', () => {
       const again = await handsSkills.inject({ command: 'h', args: [], cwd: '.', env: { [HANDS_SHARED_FOLDERS_ENV]: 'mine' } }, bundle as never)
       assert.ok(again.env[HANDS_SHARED_FOLDERS_ENV]!.startsWith('mine'))
       assert.deepEqual(Object.keys(out.env), [HANDS_SHARED_FOLDERS_ENV])
+    } finally {
+      await exec.close()
+    }
+  })
+
+  test('skills: hands receives unmarked and hands-marked skills, never one marked only for soul', async () => {
+    const exec = createExecutor({ mode: 'inline' })
+    try {
+      const home = dirs.make()
+      const lib = dirs.make()
+      const make = (name: string, agents?: string[]) => {
+        mkdirSync(join(lib, name))
+        writeFileSync(join(lib, name, 'SKILL.md'), `---
+name: ${name}
+description: x
+---
+body
+`)
+        return { name, description: 'x', ...(agents ? { agents } : {}), dir: join(lib, name), text: 'body' }
+      }
+      const bundle = { skills: [make('plain'), make('both', ['soul', 'hands']), make('only-soul', ['soul'])], home, version: 'v1', exec }
+      const out = await handsSkills.inject({ command: 'h', args: [], cwd: '.', env: {} }, bundle as never)
+      const dir = out.env[HANDS_SHARED_FOLDERS_ENV]!
+      assert.ok(existsSync(join(dir, 'skills', 'plain', 'SKILL.md')))
+      assert.ok(existsSync(join(dir, 'skills', 'both', 'SKILL.md')))
+      assert.ok(!existsSync(join(dir, 'skills', 'only-soul')))
+      const none = await handsSkills.inject({ command: 'h', args: [], cwd: '.', env: {} }, { ...bundle, skills: [make('s2', ['soul'])] } as never)
+      assert.deepEqual(none.env, {})
     } finally {
       await exec.close()
     }

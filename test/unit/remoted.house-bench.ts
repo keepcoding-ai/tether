@@ -54,6 +54,8 @@ export interface HouseBenchOptions {
   log?: (m: string) => void
   /** Peeking at a terminal (src/remoted/terminal.ts): the pipe's three messages; absent, the terminal lines answer not-implemented. */
   peek?: PeekPipe
+  /** What the relay's socket says it holds unsent (its `bufferedAmount`); absent, the real socket's. */
+  buffered?: () => number
 }
 
 export interface PairedDevice { device: TestDevice; fresh: DeviceSession }
@@ -170,7 +172,7 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
     const house = new House({
       keys, aud, houseName: 'bench', attention: o.attention ?? new AttentionView(), log: o.log ?? (() => {}), now: o.now ?? Date.now, ask: answer,
       ...(push ? { push } : {}),
-      send: (f) => link?.send(f), note: onNote, notice: (t) => { notices.push(t) },
+      send: (f) => link?.send(f), buffered: o.buffered ?? (() => link?.buffered ?? 0), note: onNote, notice: (t) => { notices.push(t) },
       ...(o.limits ? { limits: o.limits } : {}), ...(o.renewDenyAfterMs ? { renewDenyAfterMs: o.renewDenyAfterMs } : {}), ...(rp ? { rp } : {}), ...(o.presenceClock ? { presenceClock: o.presenceClock } : {}),
       ...(o.reads ? { reads: o.reads } : {}), ...(o.noticeGapsMs ? { noticeGapsMs: o.noticeGapsMs } : {}),
       ...(o.writes ? { writes: o.writes } : {}), ...(o.writeTimeoutMs ? { writeTimeoutMs: o.writeTimeoutMs } : {}),

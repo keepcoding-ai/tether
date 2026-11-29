@@ -89,7 +89,7 @@ export function createEffortSource(deps: EffortSourceDeps): EffortEmbedSource & 
       try {
         await client.request('set', { effort: effortId, status: 'done' })
         return { ok: true }
-      } catch (e) { return failed(e, 'O effort não foi aceito.') }
+      } catch (e) { return failed(e, 'A frente não foi aceita.') }
     },
     open: (effortId, how) => { deps.open(effortId, how) },
     peek: (effortId, over, large) => { deps.open(effortId, { alt: !large, ctrl: large === true, over }) },

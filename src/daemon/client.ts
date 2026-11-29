@@ -75,6 +75,8 @@ type Events = {
   /** Only to a connection that attached with `observe`: the slot's PTY changed size. */
   resized: [slotId: string, cols: number, rows: number]
   removed: [slotId: string]
+  /** The sessions summary changed: `v` is its new version (ask `sessions-summary` for the content). */
+  'sessions-changed': [v: number]
   profiles: [profiles: Profile[]]
   pause: [batch: PauseBatch]
   proc: [proc: ProcState]
@@ -231,6 +233,9 @@ export class DaemonClient extends EventEmitter<Events> {
         return
       case 'removed':
         this.emit('removed', msg.slotId)
+        return
+      case 'sessions-changed':
+        this.emit('sessions-changed', msg.v)
         return
       case 'profiles':
         this.emit('profiles', msg.profiles)

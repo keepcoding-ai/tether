@@ -158,7 +158,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     assert.equal(await pane(hz).locator('.ch-bar .ch-join').getAttribute('aria-label'), 'Chamar agente…')
     assert.equal(await pane(hz).locator('.ch-bar .ch-join').getAttribute('title'), 'Chamar agente…')
     // The empty state says the words once, in the body: the accent of the bar is only an icon here, and the column has no "+".
-    assert.deepEqual((await view(hz))!.actions, { primary: 'join', labeled: false, more: true, toEnd: !(await isNarrow(hz)) })
+    assert.deepEqual((await view(hz))!.actions, { primary: 'join', labeled: false, more: true, toEnd: true })
     assert.equal(await pane(hz).locator('.ch-bar .ch-join .ch-lbl').isVisible(), false)
     assert.equal(await pane(hz).locator('.ch-sec-add').count(), 0)
     await page.screenshot({ path: join(SHOTS, 'canal-vazio.png') })
@@ -189,11 +189,11 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
 
     // With a member the accent carries its text in the wide composition and only the icon in the narrow one; the column has no "+".
     const narrow = await isNarrow(hz)
-    assert.deepEqual((await view(hz))!.actions, { primary: 'join', labeled: !narrow, more: true, toEnd: !narrow })
+    assert.deepEqual((await view(hz))!.actions, { primary: 'join', labeled: !narrow, more: true, toEnd: true })
     assert.equal(await pane(hz).locator('.ch-bar .ch-join .ch-lbl').isVisible(), !narrow)
     assert.equal(await pane(hz).locator('.ch-sec-add').count(), 0)
 
-    // The "⋯" opens the tab's menu: the same rows, with "Ir para o fim" (the narrow bar drops its own button).
+    // The "⋯" opens the tab's menu: the same rows, with "Ir para o fim" (the narrow bar keeps its own icon too).
     await pane(hz).locator('.ch-bar .ch-more').click()
     await page.waitForSelector('#ctx-menu li')
     const moreLabels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim())
@@ -293,7 +293,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     assert.equal(await pane(old.channel.id).locator('.ch-nobody').count(), 0)
     assert.equal(await pane(old.channel.id).locator('.ch-sec-add').count(), 0)
     // A closed common channel has "Reabrir canal" as its accent, with text; the "⋯" stays.
-    assert.deepEqual((await view(old.channel.id))!.actions, { primary: 'reopen', labeled: true, more: true, toEnd: !(await isNarrow(old.channel.id)) })
+    assert.deepEqual((await view(old.channel.id))!.actions, { primary: 'reopen', labeled: true, more: true, toEnd: true })
     assert.equal((await pane(old.channel.id).locator('.ch-bar .ch-reopen').innerText()).trim(), 'Reabrir canal')
     await page.screenshot({ path: join(SHOTS, 'encerrado-larga.png') })
     // The click asks first (G8); the confirmation reopens it and the accent turns into "Juntar agente…".
@@ -317,7 +317,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await run('channels.open', { channel: mesa.channel.id })
     await pane(mesa.channel.id).waitFor()
     await pane(mesa.channel.id).locator('.ch-closed').waitFor()
-    assert.deepEqual((await view(mesa.channel.id))!.actions, { primary: 'none', labeled: false, more: true, toEnd: !(await isNarrow(mesa.channel.id)) })
+    assert.deepEqual((await view(mesa.channel.id))!.actions, { primary: 'none', labeled: false, more: true, toEnd: true })
     assert.equal(await pane(mesa.channel.id).locator('.ch-bar .ch-join').isHidden(), true)
     assert.equal(await pane(mesa.channel.id).locator('.ch-bar .ch-reopen').isHidden(), true)
 
@@ -333,8 +333,9 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await pane(hz).screenshot({ path: join(SHOTS, 'g1-larga.png') })
     await resize(1650, 760)
     await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"]`)?.classList.contains('narrow') === true, hz)
-    assert.deepEqual((await view(hz))!.actions, { primary: 'join', labeled: false, more: true, toEnd: false })
-    assert.equal(await pane(hz).locator('.ch-bar .ch-end').isVisible(), false)
+    assert.deepEqual((await view(hz))!.actions, { primary: 'join', labeled: false, more: true, toEnd: true })
+    assert.equal(await pane(hz).locator('.ch-bar .ch-end').isVisible(), true, '"Ir para o fim" stays, as an icon with a hint')
+    assert.equal(await pane(hz).locator('.ch-sub').isVisible(), true, 'the count and the owner stay in the narrow header')
     await pane(hz).screenshot({ path: join(SHOTS, 'g1-estreita.png') })
 
     // ---- 7. the empty channel, wide and narrow (the pictures of G2) ----
@@ -407,9 +408,9 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     assert.equal(await fold.locator('.ch-fold-warn').isVisible(), true)
     assert.equal(await fold.locator('.ch-fold-muted').isVisible(), true)
     assert.ok(f0.scroll.client > 0, 'the conversation is visible')
-    // The header is one line (title and buttons side by side) and the subtitle is away.
-    assert.ok((await pane(of).locator('.ch-head').evaluate(e => e.clientHeight)) < 56, 'one-line header')
-    assert.equal(await pane(of).locator('.ch-sub').isVisible(), false)
+    // The header keeps the subtitle as a short second line (nothing is taken away, only moved).
+    assert.ok((await pane(of).locator('.ch-head').evaluate(e => e.clientHeight)) < 72, 'two-line header at most')
+    assert.equal(await pane(of).locator('.ch-sub').isVisible(), true)
     await pane(of).screenshot({ path: join(SHOTS, 'g7-recolhida.png') })
     // Open: the list comes down above the conversation (the strip button and the bar's "Membros" are the same toggle).
     await fold.click()

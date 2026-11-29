@@ -151,6 +151,16 @@ export interface Limits {
   typingLaneTtlMs: number
   /** While keys keep coming, the audit says how many bytes of them a terminal session took at most this often (and when it ends). */
   typingAuditEveryMs: number
+  /**
+   * Backpressure on the ONE socket to the relay, by its `bufferedAmount` (every device's frames share it, so no step names a
+   * device and none closes the link). At or over `relaySoftBytes`, what can be remade is held and coalesced: the terminals'
+   * streams wait (their own ceilings turn what waited into a new screen) and the `*.changed` events wait in their feeds (the
+   * last state goes once the queue drains). At or over `relayHardBytes`, the house also stops producing the photos of a tab
+   * (`peek.browser.shot` and `.part` answer `limit` with `slow-down`; the screen takes the next one). Answers, closes and
+   * denials always go, in their order.
+   */
+  relaySoftBytes: number
+  relayHardBytes: number
 }
 
 export const LIMITS: Readonly<Limits> = Object.freeze({
@@ -197,6 +207,8 @@ export const LIMITS: Readonly<Limits> = Object.freeze({
   typingLanesPerDevice: 4,
   typingLaneTtlMs: 15 * 60_000,
   typingAuditEveryMs: 10_000,
+  relaySoftBytes: 1024 * 1024,
+  relayHardBytes: 4 * 1024 * 1024,
 })
 
 const WINDOW_MS = 60_000

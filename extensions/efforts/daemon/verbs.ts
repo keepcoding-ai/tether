@@ -8,19 +8,19 @@ import { VERB_NS } from '../manifest.ts'
 import type { EffortsCtx } from './ops.ts'
 import { attachVerb, detachVerb, renameAttachmentVerb } from './verbs/attachments.ts'
 import { failOf, type EffortVerbDef } from './verbs/common.ts'
-import { codeAddVerb, codeManyVerb, codeRemoveVerb, codeSetVerb, codeVerb } from './verbs/code.ts'
+import { codeAddVerb, codeManyVerb, codeProbeVerb, codeRemoveVerb, codeSetVerb, codeVerb } from './verbs/code.ts'
 import { closeVerb, createVerb, listVerb, ownerVerb, readVerb, reopenVerb, setVerb, tagVerb, writeVerb } from './verbs/effort.ts'
 import { pathVerb } from './verbs/path.ts'
 import { labelsVerb, labelVerb, unlabelVerb } from './verbs/labels.ts'
-import { activityVerb, answerVerb, askVerb, noteVerb } from './verbs/talk.ts'
+import { activityVerb, answerVerb, askVerb, noteVerb, unanswerVerb } from './verbs/talk.ts'
 
 export const EFFORT_VERBS: readonly EffortVerbDef[] = [
   createVerb, listVerb, readVerb, setVerb, writeVerb, ownerVerb, closeVerb, reopenVerb, tagVerb,
-  askVerb, answerVerb, noteVerb, activityVerb, labelsVerb, labelVerb, unlabelVerb, attachVerb, renameAttachmentVerb, detachVerb, pathVerb,
-  codeAddVerb, codeSetVerb, codeRemoveVerb, codeVerb, codeManyVerb,
+  askVerb, answerVerb, unanswerVerb, noteVerb, activityVerb, labelsVerb, labelVerb, unlabelVerb, attachVerb, renameAttachmentVerb, detachVerb, pathVerb,
+  codeAddVerb, codeSetVerb, codeRemoveVerb, codeVerb, codeManyVerb, codeProbeVerb,
 ]
 
-export const INSTRUCTIONS = 'Efforts are the units of work of this tether: each has an owner agent, a status (queued, doing, stalled, review, done), `now` and `next`, a markdown body, decisions, attachments, an Activity log and a channel of its own (its members are the people on it). There are no locks: any agent may do anything to any effort, and every change is recorded with who made it. The owner keeps `now`, `next` and `status` up to date (`efforts_set`); a decision for the person is opened with `efforts_ask`; `efforts_note` is where you write what whoever takes the effort over later needs to know. Closing as an agent sends it to review for the person. The code of an effort is a repository and the branch the work is on (`efforts_code_add`, kept as a place, never a path); what git says about it (commits ahead of the delivery branch, merged, pushed, where the branch is open on this machine) is read when asked with `efforts_code`, never stored, and the tether only shows it. These tools may be deferred: if one is not loaded, load it with your tool search before concluding it does not exist.'
+export const INSTRUCTIONS = 'Efforts are the units of work of this tether: each has an owner agent, a status (queued, doing, stalled, review, done), `now` and `next`, a markdown body, decisions, attachments, an Activity log and a channel of its own (its members are the people on it). There are no locks: any agent may do anything to any effort, and every change is recorded with who made it. The person calls them "frentes" on her screen; the tools are `efforts_*`. USE THEM WITHOUT BEING ASKED whenever the work will last (several steps, or more than a few minutes): when you start it, call `efforts_list` first and take over the effort that already covers it (`efforts_read`; `efforts_owner` if it is another agent\'s) or, only if none does, open one with `efforts_create` (title, `request` as it was asked, `now`, `next`) and set `status` to `doing`; at every step that moves, `efforts_note` what was done or found and update `now`, `next` and `status` with `efforts_set` (an effort left in `doing` with no note looks abandoned); when you need the person to decide, ask it in the effort with `efforts_ask` (one question, `options` when it is a choice) instead of asking in the chat and waiting, and read what she answered with `efforts_read` (if someone asks you a decision, `efforts_answer`); when you finish, `efforts_close` (it goes to review for the person) with a last note saying what is delivered. Skip all this for a quick answer or a one-step task. `efforts_note` is where you write what whoever takes the effort over later needs to know; `efforts_attach` puts a file in it. In Claude Code the tools are `mcp__tether__efforts_list`, `mcp__tether__efforts_create`, `mcp__tether__efforts_set`, `mcp__tether__efforts_note`, `mcp__tether__efforts_ask`, `mcp__tether__efforts_close`. The skill `tether:efforts` has the step by step. The code of an effort is a repository and the branch the work is on (`efforts_code_add`, kept as a place, never a path); what git says about it (commits ahead of the delivery branch, merged, pushed, where the branch is open on this machine) is read when asked with `efforts_code`, never stored, and the tether only shows it. These tools may be deferred: if one is not loaded, load it with your tool search before concluding it does not exist.'
 
 const NOT_PROVEN_CALLER = 'chamador sem prova de identidade'
 
