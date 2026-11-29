@@ -25,8 +25,8 @@ import {
   type SessionEnded,
 } from '../../../src/remoted/ipc.ts'
 import {
-  denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, originAllowed, PAIR_ID_RE, parseConfig,
-  parseRegistry, pruneRegistry, renewDevice, sanitizeLive, serializeRegistry, toPortalDevice, webUrlAllowed, type DeviceEntry, type RemoteConfig,
+  denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, migrateScopes, originAllowed, PAIR_ID_RE, parseConfig,
+  parseRegistry, pruneRegistry, renewDevice, sanitizeLive, SCOPE_MIGRATION_IDS, serializeRegistry, toPortalDevice, webUrlAllowed, type DeviceEntry, type RemoteConfig,
   type RemoteRequest,
 } from '../rules.ts'
 import { AuditLog } from './audit.ts'
@@ -103,7 +103,15 @@ export class RemoteService {
       this.#config = parseConfig(await this.#d.io.tryReadText(join(this.#dir, 'config.json')).catch(() => undefined))
       const reg = parseRegistry(await this.#d.io.tryReadText(join(this.#dir, 'devices.json')).catch(() => undefined))
       if (reg.dropped) this.#d.log(`remote: ${reg.dropped} unreadable entr${reg.dropped === 1 ? 'y' : 'ies'} of devices.json ignored`)
-      this.#devices = pruneRegistry(reg.devices, Math.floor(this.#now / 1000))
+      // Scope families added after a device was paired (rules.ts SCOPE_MIGRATIONS): once per device, written at once, so the
+      // portal's init carries the migrated scopes and a scope the person switches off later is never switched on again.
+      const mig = migrateScopes(pruneRegistry(reg.devices, Math.floor(this.#now / 1000)))
+      this.#devices = mig.devices
+      if (mig.migrated) {
+        await this.#saveRegistry().then(
+          () => this.#d.log(`remote: scopes of ${mig.migrated} device${mig.migrated === 1 ? '' : 's'} migrated`),
+          (e: Error) => this.#d.log(`remote: migrated scopes not written (${e.message})`))
+      }
     })()
     return this.#loaded
   }
@@ -274,7 +282,8 @@ export class RemoteService {
       if (this.#devices.filter((d) => d.state !== 'revoked').length >= DEVICES_MAX) throw new Error('too many devices')
       this.#devices.push({
         deviceId: a.device.deviceId, pubD: a.device.pubD, name: a.device.name, access: a.device.access, state: 'pending',
-        scopes: [...DEFAULT_SCOPES], createdAt: nowIso, maxVerUsed: a.device.ver, tickets: [a.ticket], usedKeyIds: [a.ticket.keyId], denied: [],
+        // A new device already holds every family: every migration counts as applied to it.
+        scopes: [...DEFAULT_SCOPES], scopeMigrations: [...SCOPE_MIGRATION_IDS], createdAt: nowIso, maxVerUsed: a.device.ver, tickets: [a.ticket], usedKeyIds: [a.ticket.keyId], denied: [],
       })
       await this.#saveRegistry()
       this.#audit('pair.sas-ok', 'pending', a.device.deviceId)

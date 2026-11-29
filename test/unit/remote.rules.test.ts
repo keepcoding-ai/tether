@@ -6,8 +6,9 @@ import { describe, test } from 'node:test'
 import { DEFAULT_SCOPES } from '../../src/remoted/house.ts'
 import { PAIR_TTL_MS, PAIR_SAS_WINDOW_MS } from '../../src/remote/constants.ts'
 import {
-  burnWords, clockWords, codeGroups, confirmOf, devicesModel, liveCount, PAIR_SCOPES, pairScreen, parseConfig, qrPayload, qrStepWords,
-  remoteIcon, sanitizeLive, SAS_WARNING, SAS_WINDOW_MS, sasDigits, scopeWords, webUrlAllowed, type RemoteStatusInput,
+  burnWords, clockWords, codeGroups, confirmOf, devicesModel, liveCount, migrateScopes, PAIR_SCOPES, pairScreen, parseConfig, parseRegistry,
+  qrPayload, qrStepWords, remoteIcon, sanitizeLive, SAS_WARNING, SAS_WINDOW_MS, sasDigits, SCOPE_MIGRATION_IDS, scopeWords, serializeRegistry,
+  webUrlAllowed, type DeviceEntry, type RemoteStatusInput,
 } from '../../extensions/remote/rules.ts'
 import { encodeQr, qrPath, versionFor } from '../../extensions/remote/renderer/qr.ts'
 import { systemModelOf, type SystemInput } from '../../extensions/regency/system-rules.ts'
@@ -235,5 +236,56 @@ describe('"Aparelhos" in the Regency\'s Sistema', () => {
     assert.deepEqual(m.sections.map(s => s.id), ['processes', 'ronda', 'profiles', 'projects', 'devices', 'settings'])
     assert.deepEqual(m.sections[4], { id: 'devices', label: 'Aparelhos', count: 1, dot: false })
     assert.deepEqual(m.devices, { on: true, devices: 2, live: 1, text: 'ligado' })
+  })
+})
+
+describe('the registry: scope migrations, once per device, marked on the device (v stays 1)', () => {
+  const OLD = ['attention', 'channels', 'regency:read', 'peek:terminal:read', 'peek:browser']
+  const entry = (o: Partial<DeviceEntry> = {}): DeviceEntry => ({
+    deviceId: 'ab'.repeat(16), pubD: '04' + '11'.repeat(64), name: 'Telefone', access: 'code', state: 'active', scopes: [...OLD],
+    createdAt: iso(60), maxVerUsed: 1, tickets: [], usedKeyIds: [], denied: [], ...o,
+  })
+
+  test('a device paired before, with peek:browser, gets peek:browser:person and the marker', () => {
+    const r = migrateScopes([entry()])
+    assert.equal(r.migrated, 1)
+    assert.deepEqual(r.devices[0]!.scopes, [...OLD, 'peek:browser:person'])
+    assert.deepEqual(r.devices[0]!.scopeMigrations, ['person-tab'])
+    assert.deepEqual([...SCOPE_MIGRATION_IDS], ['person-tab'])
+  })
+
+  test('without peek:browser it does not get it, but is marked (turning peek:browser on later does not bring it back)', () => {
+    const r = migrateScopes([entry({ scopes: ['attention'] })])
+    assert.deepEqual([r.migrated, r.devices[0]!.scopes, r.devices[0]!.scopeMigrations], [1, ['attention'], ['person-tab']])
+  })
+
+  test('marked and without the scope (the person switched it off): stays without; nothing to write', () => {
+    const d = entry({ scopeMigrations: ['person-tab'] })
+    const r = migrateScopes([d])
+    assert.equal(r.migrated, 0)
+    assert.equal(r.devices[0], d, 'the same row, untouched')
+    assert.ok(!r.devices[0]!.scopes.includes('peek:browser:person'))
+  })
+
+  test('twice is once; a revoked device is left alone; a marker that does not parse never raises power', () => {
+    const once = migrateScopes([entry(), entry({ deviceId: 'cd'.repeat(16), state: 'revoked' })])
+    const twice = migrateScopes(once.devices)
+    assert.equal(twice.migrated, 0)
+    assert.deepEqual(twice.devices, once.devices)
+    assert.equal(once.devices[1]!.scopeMigrations, undefined)
+    const odd = migrateScopes([entry({ scopeMigrations: 'person-tab' as unknown as string[] })])
+    assert.deepEqual([odd.migrated, odd.devices[0]!.scopes, odd.devices[0]!.scopeMigrations], [1, OLD, ['person-tab']])
+  })
+
+  test('fields the registry does not know, and an unknown applied id, survive the read, the migration and the write', () => {
+    const text = JSON.stringify({ v: 1, devices: [{ ...entry({ scopes: [...OLD, 'future:scope'] }), futureField: { x: 1 }, scopeMigrations: ['future-one'] }] })
+    const read = parseRegistry(text)
+    assert.equal(read.dropped, 0)
+    const r = migrateScopes(read.devices)
+    const back = JSON.parse(serializeRegistry(r.devices)) as { v: number; devices: Record<string, unknown>[] }
+    assert.equal(back.v, 1)
+    assert.deepEqual(back.devices[0]!.futureField, { x: 1 })
+    assert.deepEqual(back.devices[0]!.scopes, [...OLD, 'future:scope', 'peek:browser:person'])
+    assert.deepEqual(back.devices[0]!.scopeMigrations, ['future-one', 'person-tab'])
   })
 })

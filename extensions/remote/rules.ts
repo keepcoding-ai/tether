@@ -1,5 +1,6 @@
 // The remote extension's pure rules: who may ask what (E-7, A-2), the registry of devices (<home>/remote/devices.json) and
 // its transitions, the deny list it implies, and the projections that leave the extension. No I/O.
+import { PERSON_TAB_SCOPE } from '../../src/remote/scopes.ts'
 import { LIVE_DOING, usableCredential, type CredentialRow, type DenyRow, type LiveDevice, type PortalDevice, type PushSubRow, type TicketRow } from '../../src/remoted/ipc.ts'
 
 export const EXT_ID = 'remote'
@@ -57,6 +58,43 @@ export interface DeviceEntry {
   registeredAt?: string
   /** Its Web Push subscription (step 4.4). Gone at revocation, at `push-off` and when its push service says 404/410. */
   push?: PushSubRow
+  /**
+   * The ids of SCOPE_MIGRATIONS already applied to this device (absent on a row written before the first one). Once an id is
+   * here its migration never runs again, so a scope the person switched off after it stays off.
+   */
+  scopeMigrations?: string[]
+}
+
+/**
+ * A one-time change of a paired device's scopes, for a scope family added after it was paired. The registry keeps `v: 1`
+ * (a new `v` would make an earlier version of the app drop every device): each device carries the ids it already got.
+ */
+export interface ScopeMigration { id: string; apply(scopes: readonly string[]): string[] }
+
+export const SCOPE_MIGRATIONS: readonly ScopeMigration[] = [
+  // The person's own browser tab ("Você"): a device that could see the agents' tabs gets it, as a new pairing does.
+  { id: 'person-tab', apply: (s) => s.includes('peek:browser') && !s.includes(PERSON_TAB_SCOPE) ? [...s, PERSON_TAB_SCOPE] : [...s] },
+]
+export const SCOPE_MIGRATION_IDS: readonly string[] = SCOPE_MIGRATIONS.map((m) => m.id)
+
+/**
+ * Applies to each device the migrations it lacks, and marks them. A revoked device is left as it is. A marker that does not
+ * parse counts as every migration applied (a doubt never raises a device's power). Every other field is kept as read.
+ * `migrated`: how many devices changed, so the caller knows whether to write.
+ */
+export function migrateScopes(devices: readonly DeviceEntry[]): { devices: DeviceEntry[]; migrated: number } {
+  let migrated = 0
+  const out = devices.map((d): DeviceEntry => {
+    if (d.state === 'revoked') return d
+    const raw: unknown = d.scopeMigrations
+    const applied = raw === undefined ? [] : Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [...SCOPE_MIGRATION_IDS]
+    const todo = SCOPE_MIGRATIONS.filter((m) => !applied.includes(m.id))
+    if (todo.length === 0 && Array.isArray(raw) && applied.length === raw.length) return d
+    migrated++
+    const scopes = todo.reduce<string[]>((s, m) => m.apply(s), d.scopes)
+    return { ...d, scopes, scopeMigrations: [...applied, ...todo.map((m) => m.id)] }
+  })
+  return { devices: out, migrated }
 }
 
 /**
