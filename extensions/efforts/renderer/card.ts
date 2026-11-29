@@ -1,6 +1,7 @@
 // The pieces both views draw: the label chip, the owner (initial in a coloured square, name, the state of the tab), the open
 // decision's mark, the desk tag, the clip, and the card of the board.
 import type { Label, Summary } from '../rules.ts'
+import { DESK_GONE_TEXT, NO_DESK_TEXT, type DeskView } from './desk-rules.ts'
 import { el } from './dom.ts'
 import { glyph, labelGlyph } from './glyphs.ts'
 import type { OpenHow } from './host.ts'
@@ -10,7 +11,8 @@ import { decisionsLabel, hueOf, OWNER_STATE_LABEL, type OwnerState } from './wor
 export interface DrawCtx {
   labelOf(id: string): Label | undefined
   ownerState(s: Summary): OwnerState
-  deskName(id: string): string
+  /** How the effort's desk reads (its name, or "mesa apagada"); undefined for an effort with no desk. */
+  deskOf(s: Summary): DeskView | undefined
 }
 
 /** A label as a chip: its colours, its icon (when it has one) and always its text. */
@@ -84,10 +86,11 @@ export function decisionMark(s: Summary): HTMLElement | undefined {
   return dm
 }
 
-export function deskTag(s: Summary, ctx: Pick<DrawCtx, 'deskName'>): HTMLElement {
-  const tag = el('span', `ef-desk${s.desk ? '' : ' none'}`)
-  tag.title = s.desk ? `mesa ${ctx.deskName(s.desk)}` : 'sem mesa'
-  tag.append(glyph('desktop'), el('span', 'ef-desk-nm', s.desk ? ctx.deskName(s.desk) : 'sem mesa'))
+export function deskTag(s: Summary, ctx: Pick<DrawCtx, 'deskOf'>): HTMLElement {
+  const v = ctx.deskOf(s)
+  const tag = el('span', `ef-desk${v === undefined ? ' none' : v.gone ? ' gone' : ''}`)
+  tag.title = v === undefined ? NO_DESK_TEXT : v.gone ? `${DESK_GONE_TEXT} (${v.id})` : `mesa ${v.text}`
+  tag.append(glyph('desktop'), el('span', 'ef-desk-nm', v === undefined ? NO_DESK_TEXT : v.text))
   return tag
 }
 
@@ -102,7 +105,7 @@ export function clip(s: Summary): HTMLElement | undefined {
 /** What a card or row looks like, as one string: a node is rebuilt only when this changes. */
 export function drawSig(s: Summary, ctx: DrawCtx): string {
   const labels = s.labels.map(id => { const l = ctx.labelOf(id); return l ? `${l.text}|${l.icon ?? ''}|${l.fg}|${l.bg}` : id }).join(',')
-  return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, s.desk ? ctx.deskName(s.desk) : '', ctx.ownerState(s), s.question?.text ?? '', labels].join('\u0001')
+  return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, ctx.deskOf(s)?.text ?? '', ctx.ownerState(s), s.question?.text ?? '', labels].join('\u0001')
 }
 
 export function howOf(ev: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; target: EventTarget | null }, space = false): OpenHow {

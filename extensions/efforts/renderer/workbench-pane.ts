@@ -12,6 +12,7 @@ import { WORKBENCH_HINTS } from './effort-rules.ts'
 import { createFilterBar } from './filter-bar.ts'
 import { glyph } from './glyphs.ts'
 import type { WorkbenchHost } from './host.ts'
+import { DESK_GONE_TEXT, deskView } from './desk-rules.ts'
 import { openLabelEditor } from './label-editor.ts'
 import { usesByLabel } from './label-rules.ts'
 import { createKanban } from './kanban.ts'
@@ -256,7 +257,7 @@ export class WorkbenchPane implements IContentRenderer {
     return {
       labelOf: id => c.label(id),
       ownerState: s => ownerState(this.host.agentState(s.owner), s.status),
-      deskName: id => desks.get(id) ?? id,
+      deskOf: s => deskView(s, desks),
     }
   }
 
@@ -266,6 +267,7 @@ export class WorkbenchPane implements IContentRenderer {
     const now = new Date()
     const ctx = this.ctx()
     const known = this.host.desks()
+    const deskMap = new Map(known.map(d => [d.id, d.name]))
 
     // The desk selector: its options are redrawn only when the names or counts changed.
     const choices = deskChoices(all, known)
@@ -278,7 +280,11 @@ export class WorkbenchPane implements IContentRenderer {
       this.deskSig = sig
       this.deskSel.replaceChildren(
         new Option(`Todas as mesas · ${choices.total}`, ''),
-        ...choices.desks.map(d => new Option(`${d.name} · ${d.count}`, d.id)),
+        ...choices.desks.map(d => {
+          const o = new Option(`${deskMap.has(d.id) ? d.name : DESK_GONE_TEXT} · ${d.count}`, d.id)
+          if (!deskMap.has(d.id)) o.title = d.id
+          return o
+        }),
         new Option(`Sem mesa · ${choices.none}`, NO_DESK),
       )
     }
@@ -317,7 +323,7 @@ export class WorkbenchPane implements IContentRenderer {
     } else if (view === 'panel') {
       this.panel.update(panelData(base), ctx, now)
     } else {
-      const names ={ desk: (id: string | undefined) => (id ? ctx.deskName(id) : ''), label: (id: string) => c.label(id)?.text ?? '' }
+      const names = { desk: (id: string | undefined) => (id ? deskView({ desk: id }, deskMap)?.text ?? '' : ''), label: (id: string) => c.label(id)?.text ?? '' }
       const rows = sortList(shown, this.state.sort, names)
       this.list.update(rows, this.state.sort, ctx, all.length === 0 ? 'Nenhum effort ainda.' : 'Nenhum effort com esse filtro', now)
     }

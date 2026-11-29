@@ -1,0 +1,53 @@
+// The desk of an effort on the screen, as pure rules: what to call it (its name, or "mesa apagada" when it is gone), the line that
+// says who rules it, which activity entries are the desk's, and which effort a desk shows on the Regency's tree. No DOM here.
+import { USER, type ActivityEntry, type Summary } from '../rules.ts'
+
+/** What the daemon adds to an effort or a summary that has a desk (`deskName` or `deskGone`; absent while the desk map is unknown). */
+export interface DeskInfo { deskName?: string; deskGone?: boolean }
+
+/** The word for a desk that no longer exists. */
+export const DESK_GONE_TEXT = 'mesa apagada'
+/** The word for an effort with no desk. */
+export const NO_DESK_TEXT = 'sem mesa'
+
+/** How a desk reads on the screen: its words, whether it is gone, and the id the tooltip keeps. */
+export interface DeskView { text: string; gone: boolean; id: string }
+
+/**
+ * The desk of an effort as it reads now. The tether's live desks (`known`, id → name) are the truth; the daemon's own words
+ * (`deskName`, `deskGone`) stand while the live list is not there. With neither, the id is all there is to show.
+ */
+export function deskView(e: { desk?: string } & DeskInfo, known: ReadonlyMap<string, string>): DeskView | undefined {
+  const id = e.desk
+  if (!id) return undefined
+  // With the live list in hand it alone decides: the daemon's words come with a read that may be older than the desk's closing.
+  if (known.size > 0) {
+    const name = known.get(id)
+    return name !== undefined ? { text: name, gone: false, id } : { text: DESK_GONE_TEXT, gone: true, id }
+  }
+  if (e.deskGone === true) return { text: DESK_GONE_TEXT, gone: true, id }
+  return { text: e.deskName ?? id, gone: false, id }
+}
+
+/** The small line under the Mesa property: who rules the desk because of the effort. */
+export const DESK_RULE_TEXT = 'o dono do effort manda nesta mesa'
+
+/** The options of the property's selector: "Sem mesa" first, then the desks that exist (a gone desk is not offered). */
+export function deskOptions(known: readonly { id: string; name: string }[]): { value: string; text: string }[] {
+  return [{ value: '', text: 'Sem mesa' }, ...known.map(d => ({ value: d.id, text: d.name }))]
+}
+
+/** The author the daemon uses for what it tells on its own. */
+const DAEMON_NAME = 'tether'
+const DESK_NOTE = /^(a posse da mesa |a mesa |o dono da mesa )/
+
+/** Whether an entry is what the daemon wrote about the ownership of a desk (a note by the tether that speaks of a desk). */
+export const isDeskEntry = (e: Pick<ActivityEntry, 'kind' | 'by' | 'byName' | 'text'>): boolean =>
+  e.kind === 'note' && e.by === USER && e.byName === DAEMON_NAME && DESK_NOTE.test(e.text ?? '')
+
+/** The effort a desk shows on the tree: the one touched last among those that sit on it. */
+export function lastOfDesk<T extends Pick<Summary, 'desk' | 'updated'>>(efforts: readonly T[], deskId: string): T | undefined {
+  let best: T | undefined
+  for (const e of efforts) if (e.desk === deskId && (best === undefined || e.updated > best.updated)) best = e
+  return best
+}

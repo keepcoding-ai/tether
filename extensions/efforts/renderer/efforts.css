@@ -88,6 +88,13 @@
 .ef-desk svg.ph { width: 10px; height: 10px; }
 .ef-desk-nm { overflow: hidden; text-overflow: ellipsis; }
 .ef-desk.none { font-style: italic; }
+.ef-desk.gone { font-style: italic; color: var(--fg-mute, var(--fg-dim)); opacity: .7; }
+.ef-sel.gone { font-style: italic; color: var(--fg-dim); }
+.ef-pr-deskrule { font-size: 10.5px; color: var(--fg-dim); }
+.ef-pr-deskerr { font-size: 11px; color: var(--danger, #c0392b); flex-basis: 100%; }
+.ef-ac-line[data-desk] { color: var(--fg-dim); }
+.ef-ac-dot.ef-ac-deskic { width: auto; height: auto; border: 0; border-radius: 0; display: inline-flex; }
+.ef-ac-dot.ef-ac-deskic svg.ph { width: 11px; height: 11px; }
 .ef-clip { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; font-weight: 600; color: var(--fg-dim); white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
 .ef-clip svg.ph { width: 11px; height: 11px; }
 
