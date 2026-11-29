@@ -430,6 +430,45 @@ describe('the desk channel (F1)', () => {
     rewire()
   })
 
+  test('a hibernated and a suspended pane change desks: both channels say so, nothing is delivered to them and neither wakes', async () => {
+    const o = await running('mudanca-dona')
+    const sleeps = await running('mudanca-dormindo')
+    const rests = await running('mudanca-suspensa')
+    desks.d20 = deskOf('d20', 'Mudanca Um', [o, sleeps, rests])
+    desks.d21 = deskOf('d21', 'Mudanca Dois', [])
+    await sendMap()
+    for (const d of ['d20', 'd21']) await give(d, o)
+    await said('#mudanca-um-desk nasceu com a mesa · owner: mudanca-dona', 'd20')
+    await said('#mudanca-dois-desk nasceu com a mesa · owner: mudanca-dona', 'd21')
+    await waitUntil(() => isMember(channelOf('d20')!, sleeps) && isMember(channelOf('d20')!, rests), 10_000, 'both in the first channel')
+    const marked = [{ id: sleeps, type: 'terminal', asleep: true as const }, { id: rests, type: 'terminal', suspended: true as const }]
+    desks.d20 = { ...desks.d20, panes: [{ id: o, type: 'terminal' }, ...marked] }
+    await sendMap()
+    await rec.client.request({ t: 'stop', slotId: sleeps, why: 'hibernate' })
+    await rec.client.request({ t: 'stop', slotId: rests, why: 'suspend' })
+    const down = (id: string): boolean => { const s = doorApi.slots.get(id); return s !== undefined && s.pid === undefined && !['running', 'starting', 'queued'].includes(s.status) }
+    await waitUntil(() => down(sleeps) && down(rests), 15_000, 'both stopped')
+    const waiting = (id: string): number => doorApi.delivery.pending(id).length
+    const before = [waiting(sleeps), waiting(rests)]
+    const from = logs.length
+
+    desks.d20 = { ...desks.d20, panes: [{ id: o, type: 'terminal' }] }
+    desks.d21 = { ...desks.d21, panes: marked }
+    await sendMap()
+    await waitUntil(() => [sleeps, rests].every((a) => isMember(channelOf('d21')!, a) && !isMember(channelOf('d20')!, a)), 10_000, 'both left one channel and entered the other')
+    await sleep(1500) // room for a late resume
+    assert.ok(down(sleeps) && down(rests), 'neither has a process')
+    assert.deepEqual([doorApi.slots.get(sleeps)!.want, doorApi.slots.get(rests)!.want], ['asleep', 'suspended'])
+    assert.deepEqual([waiting(sleeps), waiting(rests)], before, 'nothing was queued for them')
+    const about = (id: string): string[] => logs.slice(from).filter((l) => l.includes(id) && /retomada|spawned pid|relaunching/.test(l))
+    assert.deepEqual([...about(sleeps), ...about(rests)], [])
+
+    // The probe is sharp: a real delivery does resume the suspended pane (and only that one).
+    for (const id of [sleeps, rests]) await doorApi.delivery.deliver(id, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: 'contraprova' })
+    await waitUntil(() => about(rests).some((l) => l.includes('retomada')), 10_000, 'the delivery resumes the suspended pane')
+    assert.deepEqual(about(sleeps), [])
+  })
+
   test('the desk channel renamed by its owner keeps the new name through the desk renamed, another owner, closed and reopened, and the tetherd restarted', async () => {
     const a = await running('nona-a')
     const b = await running('nona-b')
