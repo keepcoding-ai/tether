@@ -38,7 +38,7 @@ const FIT_CSS = 'html,body{background:transparent!important;overflow:hidden}body
 function createMarkdownView(): { element: HTMLIFrameElement; set(text: string): void; read(): { text: string; checkboxes: number }; dispose(): void } {
   const frame = el('iframe', 'ef-ep-md')
   frame.setAttribute('sandbox', 'allow-same-origin')
-  frame.title = 'Corpo do effort'
+  frame.title = 'Corpo da frente'
   let version = 0
   let ready = false
   let html: string | undefined
@@ -124,7 +124,7 @@ export function createBody(deps: BodyDeps): Body {
   const stale = el('div', 'ef-bd-stale')
   stale.hidden = true
   stale.setAttribute('role', 'alert')
-  const staleText = el('span', '', 'Este effort mudou por fora enquanto você editava.')
+  const staleText = el('span', '', 'Esta frente mudou por fora enquanto você editava.')
   const keep = el('button', 'ef-btn', 'Manter a minha')
   keep.type = 'button'
   const reload = el('button', 'ef-btn', 'Recarregar o novo')
@@ -195,7 +195,7 @@ export function createBody(deps: BodyDeps): Body {
     editor = monaco.editor.create(editorHost, {
       model, theme: defineTheme(schemeNow()), automaticLayout: true, minimap: { enabled: false }, wordWrap: 'on', wrappingIndent: 'same',
       lineNumbers: 'off', glyphMargin: false, folding: false, scrollBeyondLastLine: false, padding: { top: 8, bottom: 8 },
-      renderLineHighlight: 'none', overviewRulerLanes: 0, fixedOverflowWidgets: true, ariaLabel: 'Corpo do effort (markdown)', tabSize: 2, insertSpaces: true,
+      renderLineHighlight: 'none', overviewRulerLanes: 0, fixedOverflowWidgets: true, ariaLabel: 'Corpo da frente (markdown)', tabSize: 2, insertSpaces: true,
       quickSuggestions: false, suggestOnTriggerCharacters: false, wordBasedSuggestions: 'off', stickyScroll: { enabled: false },
       ...(mono ? { fontFamily: mono } : {}),
     })

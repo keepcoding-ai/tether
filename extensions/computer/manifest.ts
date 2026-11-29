@@ -12,8 +12,8 @@ export const PAD_ID = 'computer.control'
 export const manifest: ExtensionManifest = {
   id: EXT_ID,
   version: '0.1.0',
-  displayName: 'Computer use',
-  description: 'Os agentes dos painéis veem a tela e usam o mouse e o teclado deste computador, quando o perfil deles tem a opção "Computer use".',
+  displayName: 'Uso do computador',
+  description: 'Os agentes dos painéis veem a tela e usam o mouse e o teclado deste computador, quando o perfil deles tem a opção "Uso do computador".',
   hosts: ['renderer', 'main', 'daemon'],
   optional: true,
   contributes: {

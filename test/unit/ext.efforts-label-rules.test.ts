@@ -40,11 +40,11 @@ test('uses: the efforts per label, and the words that say it', () => {
   assert.equal(m.get('a'), 2)
   assert.equal(m.get('b'), 1)
   assert.equal(m.get('c'), undefined)
-  assert.equal(effortsCount(0), 'nenhum effort')
-  assert.equal(effortsCount(1), '1 effort')
-  assert.equal(effortsCount(3), '3 efforts')
-  assert.equal(removeQuestion('Urgente', 3, true), 'Remover “Urgente”? Sai de 3 efforts e da barra.')
-  assert.equal(removeQuestion('Urgente', 1, false), 'Remover “Urgente”? Sai de 1 effort.')
+  assert.equal(effortsCount(0), 'nenhuma frente')
+  assert.equal(effortsCount(1), '1 frente')
+  assert.equal(effortsCount(3), '3 frentes')
+  assert.equal(removeQuestion('Urgente', 3, true), 'Remover “Urgente”? Sai de 3 frentes e da barra.')
+  assert.equal(removeQuestion('Urgente', 1, false), 'Remover “Urgente”? Sai de 1 frente.')
 })
 
 test('the popover search ignores case and accents', () => {

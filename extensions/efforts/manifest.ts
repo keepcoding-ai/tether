@@ -13,7 +13,7 @@ export const WORKBENCH_PREFIX = 'efforts:'
 export const WORKBENCH_PANE_ID = 'efforts:workbench'
 export const WORKBENCH_COMPONENT = 'efforts-workbench'
 export const WORKBENCH_TAB = 'efforts-workbench-tab'
-export const WORKBENCH_TITLE = 'Workbench'
+export const WORKBENCH_TITLE = 'Bancada'
 
 /** The effort's own pane: id `effort:<id>`, one per effort. Saved in layout.json: the names never change. */
 export const EFFORT_PREFIX = 'effort:'
@@ -33,19 +33,19 @@ export const WORKBENCH_LAYOUT: PaneTypeContribution = {
 /** The effort's tab as layout.json knows it; everything is rebuilt from the params `{effortId}` (the title is read again on load). */
 export const EFFORT_LAYOUT: PaneTypeContribution = {
   id: EFFORT_TYPE, placement: 'main-area', idPrefix: EFFORT_PREFIX, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB,
-  optionsOf: p => ({ id: p.id, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB, title: p.title ?? 'Effort', params: p.params ?? {} }),
+  optionsOf: p => ({ id: p.id, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB, title: p.title ?? 'Frente', params: p.params ?? {} }),
 }
 
 export const manifest: ExtensionManifest = {
   id: EXT_ID,
   version: '0.1.0',
-  displayName: 'Efforts',
+  displayName: 'Frentes',
   description: 'Frentes de trabalho que agentes e você tocam juntos: cada uma com dono, estado, agora e próximo, decisões, anexos, atividades e um canal próprio.',
   hosts: ['daemon', 'renderer', 'main'],
   optional: true,
   requires: ['channels'],
   contributes: {
     paneTypes: [WORKBENCH_LAYOUT, EFFORT_LAYOUT],
-    commands: [{ command: CMD.openWorkbench, title: 'Abrir a Workbench', category: 'Efforts', icon: 'squares-four' }],
+    commands: [{ command: CMD.openWorkbench, title: 'Abrir a Bancada', category: 'Frentes', icon: 'squares-four' }],
   },
 }

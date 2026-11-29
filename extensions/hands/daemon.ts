@@ -9,6 +9,7 @@
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { handsAdapter, handsSkills } from '../../src/agents/hands.ts'
 import type { AgentContribution, TetherDaemon } from '../../src/daemon/ext-api.ts'
+import { DEFAULT_ENTER_DELAY_MS, typingWith } from '../../src/daemon/door/typing.ts'
 import { probeHands, probeHandsExe } from '../../src/doctor-hands.ts'
 export { manifest } from './manifest.ts'
 
@@ -30,6 +31,11 @@ export const handsAgent: AgentContribution = {
     '--fork-session': 'bifurcar é uma ação por retomada, não uma propriedade do perfil (o slot perderia a sessão a cada reinício)',
   },
   envArgsVar: 'TETHER_HANDS_ARGS',
+  // No MCP, so the door's channel never opens inside: a channel line reaches the pane by typing (door/delivery.ts, the terminal path)
+  // and the guide answers with the CLI (`node "$TETHER_CLI" channels say`; the pane's env carries TETHER_CLI and the slot's key).
+  // The compositor is the soul cli's, which declares no typing of its own, so it takes the core's default: text, 150 ms, Enter.
+  // Declared here so the hands' ritmo does not change if the default does.
+  typing: typingWith({ enterDelayMs: DEFAULT_ENTER_DELAY_MS }),
   skills: handsSkills,
 }
 

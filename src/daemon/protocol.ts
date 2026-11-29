@@ -10,6 +10,7 @@ import type { PauseBatch } from './pause.ts'
 import type { Ronda } from './ronda.ts'
 import type { ProcBy, ProcEvent, ProcRecipe, ProcState } from './procs.ts'
 import type { PortRow } from './ports.ts'
+import type { SessionsSummary } from './sessions-index.ts'
 
 export type { PerfSnapshot, Probe, Profile, ProfileInput, PauseBatch, Ronda, ProcBy, ProcEvent, ProcRecipe, ProcState, PortRow, SlotWant }
 
@@ -147,6 +148,18 @@ export interface SlotState {
   hadConversation?: boolean
   /** A terminal pane is asked for this slot in that desk (SlotMeta.paneRequest); cleared once a desk map shows the slot. */
   paneRequest?: { deskId: string }
+  /**
+   * Where the slot's pane is now, from the desk map the app last sent the daemon (no question to the app). Three present
+   * forms and one absence: `desk` (id and name): the pane sits in that desk; `inDrawer`: the pane is in the drawer, which is not a desk;
+   * `noDesk`: the map is known and the slot is in no desk and not in the drawer (e.g. its tab was closed; a slot that
+   * still waits for the pane it asked for in `paneRequest` is not flagged). None of the three: the daemon has no desk map yet ("unknown").
+   * An exited slot with no pane also reads `noDesk`: filter by `status` for "live and without a desk".
+   */
+  desk?: { id: string; name: string }
+  inDrawer?: true
+  noDesk?: true
+  /** The desk the slot was born on (SlotMeta.originDesk), fixed for its life. Absent: not recorded (older slots are never backfilled). */
+  originDesk?: { id: string; name: string }
   /** The pane is in an agent's hands (SlotMeta.held). Absent: with the user. */
   held?: SlotHold
   /** This slot's attention is rerouted to a live slot: `attention` is then ABSENT and its value lives here. */
@@ -256,6 +269,8 @@ export type Request =
    */
   | { t: 'hello'; id: number; v: number; client: 'app' | 'cli' | 'test' | 'remote'; direct?: boolean; proof?: string; cred?: string }
   | { t: 'list'; id: number }
+  /** The sessions summary (counts by state, the ones that call, the recent ones): one fixed-size answer, whatever the number of slots. Reply: `summary`. */
+  | { t: 'sessions-summary'; id: number }
   /** Performance ruler snapshot (pull only): loop-delay samples and incidents newer than `since` (wall-clock ms). Reply: `perf`. */
   | { t: 'perf'; id: number; since?: number }
   /** Test only (needs TETHER_TEST_BLOCK=1 in the daemon env): replies ok, then blocks the event loop for `ms` (max 30000). */
@@ -359,10 +374,13 @@ export type Request =
    */
   | { t: 'ext-request'; id: number; ext: string; name: string; args?: unknown }
   /**
-   * Politely ask agents to stop at a safe point (one batch at a time; `pause-active` otherwise). `slotIds`: those
-   * slots; omitted = every slot whose agent is mid-turn (`turn === 'busy'`). Reply: `pause` (the new batch).
+   * Politely ask agents to stop at a safe point. One batch at a time: with one active, the slots not yet in it are added
+   * to it (`pause-active` only when none is). `slotIds`: those slots (unknown, shell, dead, asleep or suspended ones stay
+   * out; an idle agent enters already stopped); omitted = every agent slot mid-turn (`turn === 'busy'`). `deadlineMs`:
+   * how long each agent gets before the daemon interrupts it (default 5 min, capped at 60). `release`: hibernate the slot
+   * once stopped (carried in the entry). Reply: `pause` (the batch).
    */
-  | { t: 'pause-start'; id: number; slotIds?: string[] }
+  | { t: 'pause-start'; id: number; slotIds?: string[]; deadlineMs?: number; release?: boolean }
   /** The current batch (`pause: null` when none). */
   | { t: 'pause-get'; id: number }
   /** Take one slot out of the batch (state removed; its request is deleted). */
@@ -449,6 +467,8 @@ export type Reply =
       /** auth: tetherd's nonce and its proof over both nonces (pipe-key.ts daemonProof). */
       auth?: { nonce: string; proof: string }
       slots?: SlotState[]
+      /** sessions-summary. */
+      summary?: SessionsSummary
       /** perf. */
       perf?: PerfSnapshot
       slot?: SlotState
@@ -511,6 +531,8 @@ export type Event =
   /** Any change of a slot (status, binding, title, pid). Sent to every client. */
   | { t: 'state'; slot: SlotState }
   | { t: 'removed'; slotId: string }
+  /** The sessions summary changed (at most once a second, the last change is never lost): `v` is its new version; ask `sessions-summary` for the content. Sent to every client. */
+  | { t: 'sessions-changed'; v: number }
   /** The profile list changed (save/delete through any client). Sent to every client. */
   | { t: 'profiles'; profiles: Profile[] }
   /** The pause batch changed (any state or entry). Sent to every client. */

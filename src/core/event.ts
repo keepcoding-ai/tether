@@ -79,6 +79,10 @@ export interface SlotMeta {
   hadConversation?: boolean
   /** Agent door: a terminal pane is asked for in this desk; written before `create` answers, cleared by a desk map that shows the slot. */
   paneRequest?: { deskId: string }
+  /** The desk the slot was born on (id and name then): set at creation when the request names a desk, else at the first desk map that shows the slot. Never changed; absent on older slots (never backfilled). */
+  originDesk?: { id: string; name: string }
+  /** Born with no desk named: the first desk map that shows the slot records `originDesk` and clears this. Absent on older slots. */
+  originPending?: true
   /** Agent door: the pane is in an agent's hands (`ext` says so, `by` is the holder's slotId). Absent: with the user. */
   held?: { ext: string; by: string }
   /** Agent door: the slotId this slot's attention is rerouted to. */

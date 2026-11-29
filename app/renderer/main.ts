@@ -1800,7 +1800,8 @@ function drawerEscapeInTerminal(panel: TerminalPanel): boolean {
     focus: {
       in: 'terminal',
       kind: slots.get(panel.slotId)?.kind ?? 'claude', // unknown: treated as an agent, whose Esc is never taken
-      programOwnsScreen: panel.term.buffer.active.type === 'alternate' || panel.term.modes.mouseTrackingMode !== 'none',
+      // No xterm (a parked pane released it): no program owns a screen there.
+      programOwnsScreen: !!panel.term && (panel.term.buffer.active.type === 'alternate' || panel.term.modes.mouseTrackingMode !== 'none'),
     },
     now,
     lastEsc,
@@ -5277,6 +5278,10 @@ declare global {
       mouseMode(slotId: string): string | undefined
       /** Writes to the xterm as if the program had (tests: ConPTY does not forward every DECSET). */
       inject(slotId: string, data: string): void
+      /** Whether the pane has an xterm right now (a parked pane out of view releases it). Never mounts one. */
+      termMounted(slotId: string): boolean
+      /** How many terminal panes have an xterm right now. */
+      termsMounted(): number
       /** The row of desks with each desk's panes and attention counts, and the active desk. */
       desks(): { id: string; name: string; color: string; panes: string[]; attention: DeskAttention }[]
       activeDesk(): string
@@ -5399,9 +5404,9 @@ function setupTestHooks(): void {
     commandPane: () => commandPaneId(),
     slots: () => [...slots.values()],
     text: slotId => {
-      const p = panels.get(slotId)
-      if (!p) return ''
-      const buf = p.term.buffer.active
+      const t = panels.get(slotId)?.terminal()
+      if (!t) return ''
+      const buf = t.buffer.active
       const lines: string[] = []
       for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? '')
       return lines.join('\n').replace(/\n+$/, '')
@@ -5411,22 +5416,23 @@ function setupTestHooks(): void {
     openSlot,
     applyState,
     theme: () => theme,
-    termTheme: slotId => panels.get(slotId)?.term.options.theme as Record<string, string | undefined> | undefined,
+    termTheme: slotId => panels.get(slotId)?.terminal()?.options.theme as Record<string, string | undefined> | undefined,
     termOptions: slotId => {
       const p = panels.get(slotId)
-      if (!p) return undefined
-      const o = p.term.options
+      const t = p?.terminal()
+      if (!p || !t) return undefined
+      const o = t.options
       return { fontFamily: o.fontFamily!, fontWeight: o.fontWeight!, fontWeightBold: o.fontWeightBold!, fontSize: o.fontSize!, lineHeight: o.lineHeight!, letterSpacing: o.letterSpacing!, minimumContrastRatio: o.minimumContrastRatio!, renderer: p.renderer, ligatures: p.ligaturesActive }
     },
     linkHover: slotId => {
-      const p = panels.get(slotId)
-      if (!p) return undefined
+      const t = panels.get(slotId)?.terminal()
+      if (!t) return undefined
       // xterm keeps the hovered link's state in its (private) linkifier; a test is the only reader.
       type Decorations = { underline: boolean; pointerCursor: boolean }
       type Linkifier = { _currentLink?: { state?: { decorations?: Decorations } } }
-      const holder = (p.term as unknown as { _core?: { _linkifier?: Linkifier & { value?: Linkifier } } })._core?._linkifier
+      const holder = (t as unknown as { _core?: { _linkifier?: Linkifier & { value?: Linkifier } } })._core?._linkifier
       const d = (holder?.value ?? holder)?._currentLink?.state?.decorations
-      return { underline: !!d?.underline, hand: !!d?.pointerCursor, title: p.term.element?.getAttribute('title') ?? '' }
+      return { underline: !!d?.underline, hand: !!d?.pointerCursor, title: t.element?.getAttribute('title') ?? '' }
     },
     terminalAppearance: () => appearance,
     openTerminalTheme: () => themeDialog.show(),
@@ -5474,10 +5480,10 @@ function setupTestHooks(): void {
     openProfiles,
     switchProfile: slotId => { void switchProfile(slotId) },
     duplicate: (slotId, direction, level = 'pane') => { void duplicatePanel(slotId, { level, placement: direction }) },
-    selection: slotId => panels.get(slotId)?.term.getSelection() ?? '',
-    termSize: slotId => { const t = panels.get(slotId)?.term; return t ? { cols: t.cols, rows: t.rows } : undefined },
+    selection: slotId => panels.get(slotId)?.terminal()?.getSelection() ?? '',
+    termSize: slotId => { const t = panels.get(slotId)?.terminal(); return t ? { cols: t.cols, rows: t.rows } : undefined },
     selectText: (slotId, needle) => {
-      const term = panels.get(slotId)?.term
+      const term = panels.get(slotId)?.terminal()
       if (!term) return false
       const buf = term.buffer.active
       for (let row = 0; row < buf.length; row++) {
@@ -5489,7 +5495,7 @@ function setupTestHooks(): void {
       return false
     },
     screenPos: (slotId, needle) => {
-      const term = panels.get(slotId)?.term
+      const term = panels.get(slotId)?.terminal()
       if (!term) return undefined
       const buf = term.buffer.active
       for (let row = 0; row < buf.length; row++) {
@@ -5500,8 +5506,10 @@ function setupTestHooks(): void {
       }
       return undefined
     },
-    mouseMode: slotId => panels.get(slotId)?.term.modes.mouseTrackingMode,
-    inject: (slotId, data) => panels.get(slotId)?.term.write(data),
+    mouseMode: slotId => panels.get(slotId)?.terminal()?.modes.mouseTrackingMode,
+    inject: (slotId, data) => panels.get(slotId)?.terminal()?.write(data),
+    termMounted: slotId => panels.get(slotId)?.term !== undefined,
+    termsMounted: () => { let n = 0; for (const p of panels.values()) if (p.term) n++; return n },
     desks: () => desks.desks.map(d => ({ ...d, panes: (desks.desk(d.id)?.panels ?? []).map(p => p.id), attention: deskAttention(d.id) })),
     activeDesk: () => desks.activeDeskId,
     declareSystemDesk,
@@ -5585,7 +5593,7 @@ function setupTestHooks(): void {
     tabIndex: id => { const p = findPanel(id); const i = p ? p.group.panels.indexOf(p) : -1; return i >= 0 ? i : undefined },
     groupOf: id => findPanel(id)?.group.id,
     cellSize: slotId => {
-      const term = panels.get(slotId)?.term as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width: number; height: number } } } } } } | undefined
+      const term = panels.get(slotId)?.terminal() as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width: number; height: number } } } } } } | undefined
       return term?._core?._renderService?.dimensions?.css?.cell
     },
   }
