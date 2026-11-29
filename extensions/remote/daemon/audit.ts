@@ -62,7 +62,7 @@ export function auditField(v: string): string {
 /** Acts that are security lines whatever their result: none of them can be repeated at will by a paired device. */
 const SECURITY_ACTS = /^(pair\.[\w.-]+|remote\.(on|off|web)|relay\.notice|portal\.exit|uv\.lockout|uv\.sign-count|uv\.credential-stale|device\.revoke\.closed)$/
 /** Acts that are security lines when they happened (a device's refused attempts are common lines: it can repeat them). */
-const SECURITY_WHEN_DONE = /^(uv\.register|uv\.assert|device\.revoke|device\.revoke-self)$/
+const SECURITY_WHEN_DONE = /^(uv\.register|uv\.assert|device\.revoke|device\.revoke-self|device\.scopes)$/
 const DONE = /^(ok|by:)/
 
 /** Whether a line goes to the security rotation too. Decided on the fields as written (already cut). */

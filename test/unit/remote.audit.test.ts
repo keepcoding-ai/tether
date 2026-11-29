@@ -179,10 +179,10 @@ describe('the audited cannot rotate the audit away (M-3 of the RR2 gate)', () =>
 
   test('which lines are security lines', () => {
     for (const [act, result] of [['pair.begin', 'by:app'], ['pair.refused', 'sas'], ['remote.on', 'by:app'], ['remote.off', 'by:cli'], ['device.revoke', 'by:app'],
-      ['device.revoke', 'ok'], ['device.revoke-self', 'ok'], ['device.revoke.closed', 'ok'], ['uv.register', 'ok'], ['uv.assert', 'ok:elevate'],
+      ['device.revoke', 'ok'], ['device.scopes', 'by:app'], ['device.revoke-self', 'ok'], ['device.revoke.closed', 'ok'], ['uv.register', 'ok'], ['uv.assert', 'ok:elevate'],
       ['uv.lockout', 'locked'], ['uv.sign-count', 'refused'], ['relay.notice', 'deny-full'], ['portal.exit', '0']] as const) assert.ok(securityLine(act, result), `${act} ${result}`)
     for (const [act, result] of [['uv.assert', 'refused:no-credential'], ['uv.register', 'presenceRequired'], ['device.revoke', 'presenceRequired'],
-      ['device.revoke', 'refused:challenge'], ['session.lock', 'ok'], ['limit.req', 'limit'], ['session.open', 'ok'], ['admit.renew', 'limit:gap']] as const) {
+      ['device.revoke', 'refused:challenge'], ['device.scopes', 'refused:door-denied'], ['session.lock', 'ok'], ['limit.req', 'limit'], ['session.open', 'ok'], ['admit.renew', 'limit:gap']] as const) {
       assert.ok(!securityLine(act, result), `${act} ${result}`)
     }
   })
