@@ -3,9 +3,15 @@
 // answers through the same `Conn`. It never opens an inner frame: it reads the outer frame, checks sizes and routes.
 //
 // Scale (hundreds of houses, dozens of routes each): every map has a ceiling (sockets, IPs, routes per house, rvs per
-// house, the deny list per house), work per frame is O(1), and the timers are shared: one FIFO for the auth deadline,
-// one FIFO for the uniform refusal (both delays are constants, so arrival order is deadline order), one idle sweep.
-// The only per-object timers are the rare ones: a pair listen and a second-house contest, at most one each per house.
+// house, the deny list per house, accounts, bans), work per frame is O(1), and the timers are shared: one FIFO for the
+// auth deadline, one FIFO for the uniform refusal of both legs (both delays are constants, so arrival order is
+// deadline order), one idle sweep that also forgets expired accounts and bans. The only per-object timers are the
+// rare ones: a pair listen and a second-house contest, at most one each per house. Token buckets refill lazily, on
+// the frame that uses them: no timer per house.
+//
+// What a house used (listens, discards, buckets, violations) lives in an account keyed by houseId, not in the socket:
+// reconnecting does not reset it. A banned house is, to every device and to its own H_AUTH, a house that is offline:
+// the same bytes at the same instant (arrival + failDelayMs).
 import {
   decodeOuter, DenyList, encodeOuter, equal, NOTICE, PAIR_STATE, R_AUTH_FAIL_CODE, randomBytes, ROUTE_KIND, toHex,
   verifyDeviceAdmit, verifyHouseAuth, WireError,
@@ -68,6 +74,12 @@ export class Peer {
   house: HouseEntry | undefined
   routeId = 0
   ticketId: Bytes | undefined
+  /** House leg, while verifying: the verdict is a refusal, sent when the refusal instant comes. */
+  failed = false
+  /** House leg, while verifying: the refusal instant passed before the verdict, so a refusal goes at once. */
+  due = false
+  /** `buffered()` as last seen, part of the relay-wide sum. */
+  queued = 0
 
   constructor(leg: Leg, ip: string, conn: Conn, nonce: Bytes, now: number) {
     this.leg = leg
@@ -86,20 +98,49 @@ interface HouseEntry {
   readonly id: string
   readonly peer: Peer
   readonly info: RelayHouse
+  /** What this houseId used, across its sockets. */
+  readonly account: Account
   /** routeId → device socket. Per house socket, never global (5.4). */
   readonly routes: Map<number, Peer>
   nextRouteId: number
   /** The route counter went around u32 once: from then on every id counts as one this house had. */
   wrapped: boolean
   readonly deny: DenyList
-  discards: number
   listen: Listen | undefined
-  /** Monotonic instants of the listens of the last hour (at most `listensPerHour`). */
-  listenTimes: number[]
   contest: Contest | undefined
 }
 
-interface IpEntry { conns: number; pending: number; missCount: number; missStart: number }
+/** A token bucket with one rate. Refilled on use: `tokens` as of the instant `at`. */
+interface Bucket { tokens: number; at: number }
+
+/** The two buckets of one direction of routed traffic, refilled together. */
+interface Flow { frames: number; bytes: number; at: number }
+
+/**
+ * What one houseId used, kept across its sockets (reconnecting does not reset it) for `accountTtlMs` after its last
+ * use. The map is in order of last use, so the oldest is first: expiry stops at the first live one, and a full table
+ * drops the oldest that is not online.
+ */
+interface Account {
+  readonly id: string
+  used: number
+  /** Monotonic instants of the listens of the last hour (at most `listensPerHour`). */
+  listenTimes: number[]
+  discards: number
+  violations: number
+  violationStart: number
+  /** Instant of the last counted violation, -Infinity before the first. */
+  lastViolation: number
+  readonly d2h: Flow
+  readonly h2d: Flow
+  readonly deny: Bucket
+  readonly control: Bucket
+}
+
+/** An automatic ban: in force until `until`, remembered until `forget` so that the next one is longer. */
+interface AutoBan { until: number; strikes: number; forget: number }
+
+interface IpEntry { conns: number; pending: number; missCount: number; missStart: number; verifies: number; verifyStart: number }
 
 export interface RelayStats {
   peers: number
@@ -110,10 +151,29 @@ export interface RelayStats {
   queued: number
   /** Highest `buffered()` seen on any socket right before the relay wrote to it. */
   peakBuffered: number
+  /** Houses banned now: the operator's list and the automatic bans in force. */
+  banned: number
+  /** Per-house accounts kept. */
+  accounts: number
+  /** Violations counted since the core started. */
+  violations: number
 }
 
 const HOUR_MS = 3_600_000
+const MINUTE_MS = 60_000
 const U32 = 0x1_0000_0000
+/** An account is moved to the end of the table (last use) at most this often, not on every frame. */
+const TOUCH_MS = 1_000
+const HOUSE_ID_HEX = /^[0-9a-f]{64}$/
+
+/** Refills `b` to `now` at `perMs` tokens a millisecond, up to `burst`, and takes one token if there is one. */
+function take(b: Bucket, now: number, perMs: number, burst: number): boolean {
+  b.tokens = Math.min(burst, b.tokens + Math.max(0, now - b.at) * perMs)
+  b.at = now
+  if (b.tokens < 1) return false
+  b.tokens -= 1
+  return true
+}
 
 /** Items ordered by a constant delay: arrival order is deadline order, so one timer for the head serves them all. */
 class FifoTimer<T> {
@@ -206,11 +266,20 @@ export class RelayCore {
   /** rv (hex) → the house listening on it. At most two rvs per house. */
   readonly #listens = new Map<string, HouseEntry>()
   readonly #ips = new Map<string, IpEntry>()
+  /** houseId → what it used, in order of last use. At most `maxAccounts`. */
+  readonly #accounts = new Map<string, Account>()
+  /** The operator's list: houseId → end of the ban (Infinity until `unban`). At most `maxOperatorBans`. */
+  #operatorBans = new Map<string, number>()
+  /** houseId → automatic ban, in order of the last ban. At most `maxAutoBans`. */
+  readonly #autoBans = new Map<string, AutoBan>()
   readonly #deadlines: FifoTimer<Peer>
   readonly #refusals: FifoTimer<Peer>
   #sweep: unknown
   #stopped = false
   #peakBuffered = 0
+  /** Sum of `Peer.queued` over the live sockets: the bytes the relay holds, as last seen. */
+  #buffered = 0
+  #violations = 0
 
   constructor(o: RelayCoreOptions) {
     this.aud = o.aud
@@ -243,7 +312,7 @@ export class RelayCore {
     const now = this.#clock.mono()
     const peer = new Peer(leg, ip, conn, randomBytes(32), now)
     this.#peers.add(peer)
-    const e = this.#ips.get(ip) ?? { conns: 0, pending: 0, missCount: 0, missStart: 0 }
+    const e = this.#ips.get(ip) ?? { conns: 0, pending: 0, missCount: 0, missStart: 0, verifies: 0, verifyStart: 0 }
     e.conns++
     e.pending++
     this.#ips.set(ip, e)
@@ -263,8 +332,8 @@ export class RelayCore {
     let f: OuterFrame
     try { f = decodeOuter(peer.leg, 'end', data) }
     catch (e) { return this.#malformed(peer, e) }
-    if (peer.leg === 'device') return this.#fromDevice(peer, f)
-    return this.#fromHouse(peer, f)
+    if (peer.leg === 'device') return this.#fromDevice(peer, f, data.length, arrival)
+    return this.#fromHouse(peer, f, data.length, arrival)
   }
 
   /** The WebSocket closed, from either side. Idempotent. */
@@ -281,15 +350,90 @@ export class RelayCore {
     this.#houses.clear()
     this.#listens.clear()
     this.#ips.clear()
+    this.#accounts.clear()
+    this.#operatorBans.clear()
+    this.#autoBans.clear()
+    this.#buffered = 0
   }
 
   stats(): RelayStats {
     let routes = 0
     for (const h of this.#houses.values()) routes += h.routes.size
+    const now = this.#clock.mono()
+    let banned = 0
+    for (const until of this.#operatorBans.values()) if (until > now) banned++
+    for (const [id, b] of this.#autoBans) if (b.until > now && !((this.#operatorBans.get(id) ?? 0) > now)) banned++
     return {
       peers: this.#peers.size, houses: this.#houses.size, routes, listens: this.#listens.size, ips: this.#ips.size,
       queued: this.#deadlines.length + this.#refusals.length, peakBuffered: this.#peakBuffered,
+      banned, accounts: this.#accounts.size, violations: this.#violations,
     }
+  }
+
+  // -------------------------------------------------------------------------------------------------------------
+  // Bans (memory only). To the house and to its devices a banned house is one that is offline.
+  // -------------------------------------------------------------------------------------------------------------
+
+  /**
+   * Puts `houseId` (lowercase hex) on the operator's list, for `ms` or, with no `ms`, until `unban`. A house online
+   * loses its socket and its routes at once. A full list keeps what it has and logs.
+   */
+  ban(houseId: string, ms?: number): void {
+    if (!HOUSE_ID_HEX.test(houseId)) throw new TypeError('houseId must be 64 lowercase hex digits')
+    const until = ms === undefined ? Infinity : this.#clock.mono() + Math.max(0, ms)
+    if (!this.#operatorBans.has(houseId) && this.#operatorBans.size >= this.limits.maxOperatorBans) {
+      this.#log('ban.operator-full', { size: this.#operatorBans.size })
+      return
+    }
+    this.#operatorBans.set(houseId, until)
+    this.#log('ban.operator', { ms: ms ?? 'forever', size: this.#operatorBans.size })
+    this.#evict(houseId)
+  }
+
+  /** Lifts every ban of `houseId`, the operator's and the automatic one (and forgets its strikes). */
+  unban(houseId: string): boolean {
+    const was = this.isBanned(houseId)
+    this.#operatorBans.delete(houseId)
+    this.#autoBans.delete(houseId)
+    if (was) this.#log('ban.lifted', {})
+    return was
+  }
+
+  /**
+   * Replaces the whole operator's list (a reloaded file): every entry lasts until the next `setBans` or `unban`.
+   * The automatic bans stay. Entries that are not a houseId are skipped; past `maxOperatorBans` the list is cut.
+   */
+  setBans(houseIds: Iterable<string>): void {
+    const next = new Map<string, number>()
+    let invalid = 0
+    let dropped = 0
+    for (const id of houseIds) {
+      if (!HOUSE_ID_HEX.test(id)) { invalid++; continue }
+      if (next.has(id)) continue
+      if (next.size >= this.limits.maxOperatorBans) { dropped++; continue }
+      next.set(id, Infinity)
+    }
+    this.#operatorBans = next
+    if (dropped > 0) this.#log('ban.truncated', { kept: next.size, dropped })
+    this.#log('ban.list', { size: next.size, invalid })
+    for (const id of next.keys()) if (this.#houses.has(id)) this.#evict(id)
+  }
+
+  isBanned(houseId: string): boolean {
+    const now = this.#clock.mono()
+    const op = this.#operatorBans.get(houseId)
+    if (op !== undefined) {
+      if (op > now) return true
+      this.#operatorBans.delete(houseId)
+    }
+    const auto = this.#autoBans.get(houseId)
+    return auto !== undefined && auto.until > now
+  }
+
+  /** The house of a ban that just began loses its socket, its routes and its listen. */
+  #evict(houseId: string): void {
+    const entry = this.#houses.get(houseId)
+    if (entry) this.#drop(entry.peer, WS_CLOSE.policy)
   }
 
   // -------------------------------------------------------------------------------------------------------------
@@ -302,7 +446,7 @@ export class RelayCore {
     let f: OuterFrame
     try { f = decodeOuter(peer.leg, 'end', data, { preAuth: true }) }
     catch (e) { return this.#malformed(peer, e) }
-    if (peer.leg === 'house' && f.type === 'H_AUTH') return this.#houseAuth(peer, f)
+    if (peer.leg === 'house' && f.type === 'H_AUTH') return this.#houseAuth(peer, f, arrival)
     if (peer.leg === 'device' && f.type === 'D_ADMIT') return this.#deviceAdmit(peer, f, arrival)
     if (peer.leg === 'device' && f.type === 'D_PAIR') return this.#devicePair(peer, f, arrival)
     this.#log('frame.unexpected', { leg: peer.leg })
@@ -312,6 +456,10 @@ export class RelayCore {
   /**
    * The uniform refusal (5.3): R_FAIL with no body at arrival + FAIL_DELAY, then close 1000 with no reason. The
    * instant comes from the arrival, not from the verification: a verdict that is not ready by then is a refusal too.
+   *
+   * The house leg shares the instant: every refusal of an H_AUTH (no verification, a banned house, a full IP, a
+   * contest pending) is the one R_AUTH_FAIL at arrival + FAIL_DELAY, so none of them can be told apart by time. An
+   * acceptance does not wait; a refusal whose verdict comes after that instant goes when the verdict comes.
    */
   #refuseLater(peer: Peer, arrival: number): void {
     peer.state = 'verifying'
@@ -321,20 +469,48 @@ export class RelayCore {
 
   #refuseNow(peer: Peer): void {
     if (peer.state !== 'verifying') return
+    if (peer.leg === 'house') {
+      if (peer.failed) this.#refuseHouse(peer)
+      else peer.due = true
+      return
+    }
     peer.conn.send(encodeOuter({ type: 'R_FAIL' }))
     this.#drop(peer, WS_CLOSE.normal)
   }
 
+  /** The verdict of an H_AUTH is a refusal: it goes at the refusal instant, or now if that instant passed. */
+  #failHouse(peer: Peer): void {
+    if (peer.state !== 'verifying') return
+    if (peer.due) this.#refuseHouse(peer)
+    else peer.failed = true
+  }
+
+  /**
+   * One signature verification (H_AUTH, D_ADMIT) for `ip`, if it is under `verifiesPerIpPerMinute`. Above it the
+   * caller refuses with no check: the refusal is the uniform one, at the same instant, so the cap is not visible.
+   */
+  #chargeVerify(ip: string, now: number): boolean {
+    const e = this.#ips.get(ip)
+    if (!e) return true
+    if (e.verifies === 0 || now - e.verifyStart >= MINUTE_MS) { e.verifies = 0; e.verifyStart = now }
+    if (e.verifies >= this.limits.verifiesPerIpPerMinute) return false
+    e.verifies++
+    return true
+  }
+
   #deviceAdmit(peer: Peer, f: Frame<'D_ADMIT'>, arrival: number): void {
     this.#refuseLater(peer, arrival)
-    const entry = this.#houses.get(toHex(f.houseId))
-    const house = entry && entry.peer.state === 'open' ? entry : undefined
+    if (!this.#chargeVerify(peer.ip, arrival)) { this.#log('limit.verify', { leg: 'device' }); return }
+    const id = toHex(f.houseId)
+    const entry = this.#houses.get(id)
+    // A banned house is never online (its socket goes with the ban); the check only covers a ban in this instant.
+    const house = entry && entry.peer.state === 'open' && !this.isBanned(id) ? entry : undefined
     verifyDeviceAdmit({ admit: f, nR: peer.nonce, aud: this.aud, nowS: this.#clock.wallS(), house: house?.info, deny: house?.deny })
       .then(v => {
         if (peer.state !== 'verifying') return
         if (!v.ok) { this.#log('device.refused', { reasons: v.failed.join(',') }); return }
         // The house may have gone, or been replaced, while the signatures were checked.
-        if (!house || this.#houses.get(house.id) !== house || house.peer.state !== 'open') {
+        if (!house || this.#houses.get(house.id) !== house || house.peer.state !== 'open' || this.isBanned(house.id)) {
           this.#log('device.refused', { reasons: 'house-online' })
           return
         }
@@ -351,7 +527,8 @@ export class RelayCore {
     if (ip && now - ip.missStart >= this.limits.pairMissWindowMs) { ip.missCount = 0; ip.missStart = now }
     const blocked = ip !== undefined && ip.missCount >= this.limits.pairMissPerIp
     const entry = this.#listens.get(toHex(f.rv))
-    const live = entry !== undefined && entry.listen !== undefined && entry.listen.exp > now && entry.peer.state === 'open'
+    const live = entry !== undefined && entry.listen !== undefined && entry.listen.exp > now && entry.peer.state === 'open' &&
+      !this.isBanned(entry.id)
     if (!live && ip) {
       if (ip.missCount === 0) ip.missStart = now
       ip.missCount++
@@ -378,16 +555,19 @@ export class RelayCore {
     return true
   }
 
-  #houseAuth(peer: Peer, f: Frame<'H_AUTH'>): void {
-    peer.state = 'verifying'
+  #houseAuth(peer: Peer, f: Frame<'H_AUTH'>, arrival: number): void {
+    this.#refuseLater(peer, arrival)
+    if (!this.#chargeVerify(peer.ip, arrival)) { this.#log('limit.verify', { leg: 'house' }); return this.#failHouse(peer) }
     verifyHouseAuth({ auth: f, r: peer.nonce, aud: this.aud, nowS: this.#clock.wallS() })
       .then(v => {
         if (peer.state !== 'verifying') return
-        if (!v.ok) { this.#log('house.refused', { reason: v.reason }); return this.#refuseHouse(peer) }
+        if (!v.ok) { this.#log('house.refused', { reason: v.reason }); return this.#failHouse(peer) }
         const id = toHex(v.house.houseId)
+        // A banned house gets what a wrong signature gets: the same R_AUTH_FAIL at the same instant.
+        if (this.isBanned(id)) { this.#log('house.refused', { reason: 'banned' }); return this.#failHouse(peer) }
         const current = this.#houses.get(id)
         if (!current) return this.#acceptHouse(peer, id, v.house)
-        if (current.contest) { this.#log('house.refused', { reason: 'contest-pending' }); return this.#refuseHouse(peer) }
+        if (current.contest) { this.#log('house.refused', { reason: 'contest-pending' }); return this.#failHouse(peer) }
         // A second socket proves the same key (5.1, M-2): the live one is asked first, never dropped in silence.
         peer.state = 'contest'
         peer.house = current
@@ -408,8 +588,8 @@ export class RelayCore {
 
   #acceptHouse(peer: Peer, id: string, info: RelayHouse): void {
     const entry: HouseEntry = {
-      id, peer, info, routes: new Map(), nextRouteId: 1, wrapped: false, deny: new DenyList(), discards: 0, listen: undefined,
-      listenTimes: [], contest: undefined,
+      id, peer, info, account: this.#account(id), routes: new Map(), nextRouteId: 1, wrapped: false, deny: new DenyList(),
+      listen: undefined, contest: undefined,
     }
     this.#houses.set(id, entry)
     peer.house = entry
@@ -437,34 +617,85 @@ export class RelayCore {
     this.#timers.clear(c.timer)
     this.#log('house.replaced', {})
     if (entry.peer.state !== 'closed') this.#drop(entry.peer, WS_CLOSE.goingAway)
-    if (c.challenger.state === 'contest') this.#acceptHouse(c.challenger, entry.id, c.info)
+    if (c.challenger.state !== 'contest') return
+    // The first went because the house was banned: the second does not take its place.
+    if (this.isBanned(entry.id)) return this.#refuseHouse(c.challenger)
+    this.#acceptHouse(c.challenger, entry.id, c.info)
   }
 
   // -------------------------------------------------------------------------------------------------------------
   // After admission: routing (5.4) and the house's own frames
   // -------------------------------------------------------------------------------------------------------------
 
-  #fromDevice(peer: Peer, f: OuterFrame): void {
+  /**
+   * The routed traffic of a house is metered per direction: device-to-house (every DATA of its devices) and
+   * house-to-device (every ROUTE_DATA of the house). Per direction and not summed, so that a noisy device can starve
+   * only the other devices' uplink, never the house's own frames, and so that an overflow is charged to the side that
+   * wrote. Each frame costs its size as received, before the route is looked up: a frame to a closed route still
+   * cost the relay its reading. An overflow drops the route that wrote, as a full queue does, and counts a violation.
+   */
+  #flow(flow: Flow, size: number, now: number): boolean {
+    const dt = Math.max(0, now - flow.at)
+    flow.at = now
+    const l = this.limits
+    flow.frames = Math.min(l.routeFramesBurst, flow.frames + dt * l.routeFramesPerSecond / 1000)
+    flow.bytes = Math.min(l.routeBytesBurst, flow.bytes + dt * l.routeBytesPerSecond / 1000)
+    if (flow.frames < 1 || flow.bytes < size) return false
+    flow.frames -= 1
+    flow.bytes -= size
+    return true
+  }
+
+  #fromDevice(peer: Peer, f: OuterFrame, size: number, now: number): void {
     const house = peer.house
     if (f.type !== 'DATA' || !house) { this.#log('frame.unexpected', { leg: 'device' }); return this.#drop(peer, WS_CLOSE.policy) }
+    const account = house.account
+    this.#touch(account, now)
+    if (!this.#flow(account.d2h, size, now)) {
+      this.#log('limit.rate', { dir: 'd2h' })
+      this.#drop(peer, 'terminate')
+      return this.#violation(account, now)
+    }
     const frame = encodeOuter({ type: 'ROUTE_DATA', routeId: peer.routeId, inner: f.inner })
     // The house queue is full: the route writing into it goes, the relay does not hold its bytes (5.7).
-    if (this.#over(house.peer, frame, this.limits.houseQueueBytes)) return this.#slow(peer)
+    if (!this.#fits(house.peer, frame, this.limits.houseQueueBytes)) return this.#slow(peer)
     house.peer.conn.send(frame)
   }
 
-  #fromHouse(peer: Peer, f: OuterFrame): void {
+  #fromHouse(peer: Peer, f: OuterFrame, size: number, now: number): void {
     const house = peer.house
     if (!house) return this.#drop(peer, WS_CLOSE.policy)
-    switch (f.type) {
-      case 'ROUTE_DATA': {
-        const device = house.routes.get(f.routeId)
-        if (!device) return this.#discard(house, f.routeId)
-        const frame = encodeOuter({ type: 'DATA', inner: f.inner })
-        if (this.#over(device, frame, this.limits.routeQueueBytes)) return this.#slow(device)
-        device.conn.send(frame)
-        return
+    const account = house.account
+    this.#touch(account, now)
+    if (f.type === 'ROUTE_DATA') {
+      const device = house.routes.get(f.routeId)
+      if (!this.#flow(account.h2d, size, now)) {
+        this.#log('limit.rate', { dir: 'h2d' })
+        if (device) this.#drop(device, 'terminate')
+        return this.#violation(account, now)
       }
+      if (!device) return this.#discard(house, f.routeId)
+      const frame = encodeOuter({ type: 'DATA', inner: f.inner })
+      if (!this.#fits(device, frame, this.limits.routeQueueBytes)) return this.#slow(device)
+      device.conn.send(frame)
+      return
+    }
+    if (f.type === 'H_DENY') {
+      if (take(account.deny, now, this.limits.denyPerMinute / MINUTE_MS, this.limits.denyBurst)) return this.#deny(house, f)
+      // Refused whole, as a full list is: the house hears the same R_NOTICE 0x02 and the portal keeps refusing.
+      this.#log('limit.deny-rate', {})
+      this.#send(peer, encodeOuter({ type: 'R_NOTICE', code: NOTICE.limit }))
+      return this.#violation(account, now)
+    }
+    if (!take(account.control, now, this.limits.controlPerSecond / 1000, this.limits.controlBurst)) {
+      this.#log('limit.control', {})
+      this.#violation(account, now)
+      if (peer.state === 'closed') return
+      // What would make the relay work or answer is not done; what only frees state still is.
+      if (f.type === 'H_PAIR_LISTEN') return this.#send(peer, encodeOuter({ type: 'R_NOTICE', code: NOTICE.limit }))
+      if (f.type === 'LINK_PING') return
+    }
+    switch (f.type) {
       case 'ROUTE_CLOSE': {
         const device = house.routes.get(f.routeId)
         if (!device) return this.#discard(house, f.routeId)
@@ -472,7 +703,6 @@ export class RelayCore {
         device.house = undefined
         return this.#drop(device, WS_CLOSE.normal)
       }
-      case 'H_DENY': return this.#deny(house, f)
       case 'H_PAIR_LISTEN': return this.#listen(house, f)
       case 'H_PAIR_CANCEL': return this.#clearListen(house)
       case 'LINK_PING': return this.#send(peer, encodeOuter({ type: 'LINK_PONG', echo: f.echo }))
@@ -493,9 +723,15 @@ export class RelayCore {
    */
   #discard(house: HouseEntry, routeId: number): void {
     if (routeId >= 1 && (routeId < house.nextRouteId || house.wrapped)) return
-    house.discards++
-    this.#log('route.discard', { count: house.discards })
-    if (house.discards >= this.limits.houseDiscards) this.#drop(house.peer, WS_CLOSE.policy)
+    // Counted per houseId: a new socket does not buy three more probes. Reaching the ceiling closes the socket,
+    // counts a violation and starts the count again.
+    const account = house.account
+    account.discards++
+    this.#log('route.discard', { count: account.discards })
+    if (account.discards < this.limits.houseDiscards) return
+    account.discards = 0
+    this.#drop(house.peer, WS_CLOSE.policy)
+    this.#violation(account, this.#clock.mono())
   }
 
   #deny(house: HouseEntry, f: Frame<'H_DENY'>): void {
@@ -512,8 +748,9 @@ export class RelayCore {
 
   #listen(house: HouseEntry, f: Frame<'H_PAIR_LISTEN'>): void {
     const now = this.#clock.mono()
-    house.listenTimes = house.listenTimes.filter(t => now - t < HOUR_MS)
-    if (house.listenTimes.length >= this.limits.listensPerHour) {
+    const account = house.account
+    account.listenTimes = account.listenTimes.filter(t => now - t < HOUR_MS)
+    if (account.listenTimes.length >= this.limits.listensPerHour) {
       this.#log('limit.listen', {})
       return this.#send(house.peer, encodeOuter({ type: 'R_NOTICE', code: NOTICE.limit }))
     }
@@ -522,7 +759,7 @@ export class RelayCore {
       const holder = this.#listens.get(rv)
       if (holder && holder !== house) return this.#send(house.peer, encodeOuter({ type: 'R_PAIR_STATE', code: PAIR_STATE.rvInUse }))
     }
-    house.listenTimes.push(now)
+    account.listenTimes.push(now)
     // One active listen per house: a new one replaces the previous.
     this.#clearListen(house)
     if (f.ttl === 0) return this.#send(house.peer, encodeOuter({ type: 'R_PAIR_STATE', code: PAIR_STATE.expired }))
@@ -551,10 +788,109 @@ export class RelayCore {
   // Queues, closing and housekeeping
   // -------------------------------------------------------------------------------------------------------------
 
-  #over(target: Peer, frame: Uint8Array, cap: number): boolean {
+  /**
+   * Whether `frame` fits the queue of `target` (`cap`) and the relay-wide `maxBufferedBytes`. The relay-wide sum is
+   * kept, not computed: each socket's `buffered()` as last seen here (refreshed on every write to it and on the
+   * sweep), so a write costs O(1). A socket that drained since its last write still counts what it had, until the
+   * sweep; the sum errs high, never low.
+   */
+  #fits(target: Peer, frame: Uint8Array, cap: number): boolean {
     const buffered = target.conn.buffered()
     if (buffered > this.#peakBuffered) this.#peakBuffered = buffered
-    return buffered + frame.length > cap
+    this.#requeue(target, buffered)
+    if (buffered + frame.length > cap) return false
+    if (this.#buffered + frame.length > this.limits.maxBufferedBytes) { this.#log('limit.buffered', {}); return false }
+    this.#requeue(target, buffered + frame.length)
+    return true
+  }
+
+  #requeue(peer: Peer, queued: number): void {
+    this.#buffered += queued - peer.queued
+    peer.queued = queued
+  }
+
+  // ---- Accounts and violations --------------------------------------------------------------------------------
+
+  /** The account of `id`, made if there is none. A full table first drops the oldest account not online. */
+  #account(id: string): Account {
+    const now = this.#clock.mono()
+    const had = this.#accounts.get(id)
+    if (had) {
+      had.used = now
+      this.#accounts.delete(id)
+      this.#accounts.set(id, had)
+      return had
+    }
+    if (this.#accounts.size >= this.limits.maxAccounts) this.#evictAccount()
+    const l = this.limits
+    const account: Account = {
+      id, used: now, listenTimes: [], discards: 0, violations: 0, violationStart: now, lastViolation: -Infinity,
+      d2h: { frames: l.routeFramesBurst, bytes: l.routeBytesBurst, at: now },
+      h2d: { frames: l.routeFramesBurst, bytes: l.routeBytesBurst, at: now },
+      deny: { tokens: l.denyBurst, at: now },
+      control: { tokens: l.controlBurst, at: now },
+    }
+    this.#accounts.set(id, account)
+    return account
+  }
+
+  /**
+   * Drops the oldest account whose house is not online. Runs only when a house comes up with the table full, and
+   * passes at most the online houses (each touched within TOUCH_MS of its last frame, so they sit at the end).
+   */
+  #evictAccount(): void {
+    for (const [id, a] of this.#accounts) {
+      if (this.#houses.get(id)?.account === a) continue
+      this.#accounts.delete(id)
+      this.#log('account.evict', {})
+      return
+    }
+    // Every account is of a house online: the oldest goes anyway; its socket keeps the object until it closes.
+    const first = this.#accounts.keys().next()
+    if (!first.done) { this.#accounts.delete(first.value); this.#log('account.evict', {}) }
+  }
+
+  /** Moves an account to the end of the table (last use), at most once per TOUCH_MS. */
+  #touch(account: Account, now: number): void {
+    if (now - account.used < TOUCH_MS) return
+    account.used = now
+    // An account dropped from a full table while its house was online is not put back: the table keeps its ceiling.
+    if (this.#accounts.get(account.id) !== account) return
+    this.#accounts.delete(account.id)
+    this.#accounts.set(account.id, account)
+  }
+
+  /**
+   * One violation of the house of `account`. Overflows within `violationGapMs` of the last counted one are not
+   * counted again; `violationsToBan` within `violationWindowMs` ban the house.
+   */
+  #violation(account: Account, now: number): void {
+    if (now - account.lastViolation < this.limits.violationGapMs) return
+    account.lastViolation = now
+    if (now - account.violationStart >= this.limits.violationWindowMs) { account.violations = 0; account.violationStart = now }
+    if (account.violations === 0) account.violationStart = now
+    account.violations++
+    this.#violations++
+    if (account.violations >= this.limits.violationsToBan) {
+      account.violations = 0
+      this.#autoBan(account.id, now)
+    }
+  }
+
+  /** Bans `id` for `banBaseMs`, doubled for every earlier ban still remembered, up to `banMaxMs`. */
+  #autoBan(id: string, now: number): void {
+    const l = this.limits
+    const before = this.#autoBans.get(id)
+    const strikes = before && now < before.forget ? before.strikes + 1 : 1
+    const ms = Math.min(l.banMaxMs, l.banBaseMs * 2 ** Math.min(strikes - 1, 52))
+    this.#autoBans.delete(id)
+    if (this.#autoBans.size >= l.maxAutoBans) {
+      const first = this.#autoBans.keys().next()
+      if (!first.done) { this.#autoBans.delete(first.value); this.#log('ban.evict', {}) }
+    }
+    this.#autoBans.set(id, { until: now + ms, strikes, forget: now + ms + l.banMemoryMs })
+    this.#log('ban.auto', { strikes, ms })
+    this.#evict(id)
   }
 
   /** The slow route is dropped at once: its socket is terminated and its bytes are not kept (5.7). */
@@ -594,11 +930,13 @@ export class RelayCore {
     const was = peer.state
     peer.state = 'closed'
     this.#peers.delete(peer)
+    this.#requeue(peer, 0)
     const e = this.#ips.get(peer.ip)
     if (e) {
       e.conns--
       if (peer.pending) e.pending--
-      if (e.conns <= 0 && e.missCount === 0) this.#ips.delete(peer.ip)
+      // An IP with misses or verifications in its window stays until the sweep, or closing would reset its counts.
+      if (e.conns <= 0 && e.missCount === 0 && e.verifies === 0) this.#ips.delete(peer.ip)
     }
     peer.pending = false
     const house = peer.house
@@ -633,15 +971,28 @@ export class RelayCore {
     this.#sweep = this.#timers.set(() => { this.#runSweep(); if (!this.#stopped) this.#armSweep() }, every)
   }
 
-  /** Idle sockets close (5.7), and IP entries kept only for the D_PAIR window are forgotten once it passes. */
+  /**
+   * Idle sockets close (5.7), and the relay-wide buffered sum is brought up to date with each socket. IP entries kept
+   * only for the D_PAIR or verification windows, accounts past their TTL and bans past their end are forgotten.
+   */
   #runSweep(): void {
     const now = this.#clock.mono()
     for (const p of [...this.#peers]) {
-      if (now - p.lastSeen > this.limits.idleMs) { this.#log('idle', { leg: p.leg }); this.#drop(p, WS_CLOSE.goingAway) }
+      if (now - p.lastSeen > this.limits.idleMs) { this.#log('idle', { leg: p.leg }); this.#drop(p, WS_CLOSE.goingAway); continue }
+      this.#requeue(p, p.conn.buffered())
     }
     for (const [ip, e] of this.#ips) {
-      if (e.conns <= 0 && now - e.missStart >= this.limits.pairMissWindowMs) this.#ips.delete(ip)
+      if (e.conns <= 0 && now - e.missStart >= this.limits.pairMissWindowMs && now - e.verifyStart >= MINUTE_MS) this.#ips.delete(ip)
     }
+    // In order of last use: the first live account ends the pass. One online is kept and moves to the end.
+    const ttl = Math.max(1, this.limits.accountTtlMs)
+    for (const [id, a] of this.#accounts) {
+      if (now - a.used < ttl) break
+      this.#accounts.delete(id)
+      if (this.#houses.get(id)?.account === a) { a.used = now; this.#accounts.set(id, a) }
+    }
+    for (const [id, until] of this.#operatorBans) if (until <= now) this.#operatorBans.delete(id)
+    for (const [id, b] of this.#autoBans) if (b.forget <= now) this.#autoBans.delete(id)
   }
 }
 

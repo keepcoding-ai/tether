@@ -27,12 +27,94 @@ export const RELAY_LIMITS = {
   routeQueueBytes: 1024 * 1024,
   /** Bytes waiting towards one house: a route that writes while it is above this is dropped (5.7). */
   houseQueueBytes: 8 * 1024 * 1024,
-  /** Pair listens: one active per house, this many per hour per house socket (5.7). */
+  /** Pair listens: one active per house, this many per hour per house (5.7). Counted per houseId: reconnecting keeps it. */
   listensPerHour: 10,
-  /** Routes from a house to routeIds that are not its own before its socket closes (5.4). */
+  /** Frames from a house to routeIds it never had before its socket closes (5.4). Counted per houseId. */
   houseDiscards: 3,
   /** Ceiling of sockets on one relay process; the IP table is capped at twice this. */
   maxConns: 10_000,
+
+  // ---- Per-house accounts: what a house used, kept by houseId so that reconnecting does not reset it ------------
+
+  /**
+   * Accounts kept at once. Twice `maxConns`: every socket could be a house, and as many again recently offline. An
+   * account is a few dozen numbers (~300 bytes), so the table stays under ~6 MiB.
+   */
+  maxAccounts: 20_000,
+  /** An account nobody used for this long is forgotten. One hour: the window of `listensPerHour`. */
+  accountTtlMs: 3_600_000,
+
+  // ---- Routed traffic: one token bucket per house and per direction (d2h, h2d), for frames and for bytes ---------
+
+  /**
+   * Routed frames per second, per direction (DATA from the devices; ROUTE_DATA from the house). Real use: 20 devices
+   * peeking a terminal at ~25 updates/s is 500 frames/s house-to-device; twice that leaves room for bursts of acts.
+   */
+  routeFramesPerSecond: 1_000,
+  /** Frames a direction may send at once: four seconds at the full rate (a reconnect of every device at once). */
+  routeFramesBurst: 4_000,
+  /**
+   * Routed bytes per second, per direction. Real use: 20 devices, each a terminal (~20 KiB/s) and a tab photo of up to
+   * MAX_OUTER (256 KiB) every ~2 s, is ~2.9 MiB/s; 4 MiB/s keeps ~40% above it.
+   */
+  routeBytesPerSecond: 4 * 1024 * 1024,
+  /**
+   * Bytes a direction may send at once: what the queue ceilings already let a house have in flight, every route queue
+   * full (ROUTES_PER_HOUSE × routeQueueBytes = 32 MiB) plus the house queue (8 MiB). 160 photos of MAX_OUTER.
+   */
+  routeBytesBurst: 40 * 1024 * 1024,
+
+  // ---- The house's own frames ---------------------------------------------------------------------------------
+
+  /**
+   * H_DENY frames per minute per house. Each one walks the deny list (up to DENY_MAX) and the routes, so it has its
+   * own bucket. The house sends its whole list (at most 4 frames of 256) when the link comes up, then one per
+   * revocation: 30/min is a full list every 8 s, a link that flaps every 8 s.
+   */
+  denyPerMinute: 30,
+  /** H_DENY frames at once: four full lists. */
+  denyBurst: 16,
+  /**
+   * Every other frame of the house that is not ROUTE_DATA (LINK_PING, LINK_PONG, ROUTE_CLOSE, H_PAIR_LISTEN,
+   * H_PAIR_CANCEL), per second. Real use: a LINK_PING every 5 s and a ROUTE_CLOSE per route that ends.
+   */
+  controlPerSecond: 20,
+  /** Control frames at once: every route closing together (32) three times over. */
+  controlBurst: 100,
+
+  // ---- Violations and the automatic ban ----------------------------------------------------------------------
+
+  /** Violations (a bucket overflow, the discard ceiling) in `violationWindowMs` that ban a house. */
+  violationsToBan: 5,
+  violationWindowMs: 600_000,
+  /**
+   * After a violation, overflows of the same house in this gap shed the traffic but are not counted again: one flood
+   * is one violation per second, so a noisy device does not ban its house in one burst.
+   */
+  violationGapMs: 1_000,
+  /** The first automatic ban; each new one within `banMemoryMs` of the last doubles it, up to `banMaxMs`. */
+  banBaseMs: 60_000,
+  banMaxMs: 3_600_000,
+  /** How long after a ban ends the relay remembers it, for the next one to be longer. */
+  banMemoryMs: 86_400_000,
+  /** Automatic ban records kept at once (the oldest goes first). As many as the sockets of one process. */
+  maxAutoBans: 10_000,
+  /** Entries of the operator's list (`ban`, `setBans`). A bigger list is truncated, and the truncation is logged. */
+  maxOperatorBans: 10_000,
+
+  // ---- Process-wide ceilings ---------------------------------------------------------------------------------
+
+  /**
+   * Bytes waiting in all sockets together. The per-socket caps add up to ~10 GiB at `maxConns`; the process keeps at
+   * most this (a quarter of a 1 GiB node): 32 full house queues, or 256 full route queues. Above it the route that
+   * writes is dropped, as with a full queue.
+   */
+  maxBufferedBytes: 256 * 1024 * 1024,
+  /**
+   * Signature verifications (H_AUTH, D_ADMIT) per IP per minute. Three per socket the IP may hold (`connsPerIp` 20):
+   * every device behind one NAT reconnecting three times a minute. Above it the uniform refusal goes with no check.
+   */
+  verifiesPerIpPerMinute: 60,
 } as const
 
 export type RelayLimits = { -readonly [K in keyof typeof RELAY_LIMITS]: number }
