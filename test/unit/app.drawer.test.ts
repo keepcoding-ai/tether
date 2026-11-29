@@ -2,7 +2,8 @@
 // rule (who owns Esc inside the drawer), the folder of the default shell, the attention count; and its chords.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CLOSED, closeDrawer, countAttention, DOUBLE_ESC_MS, escAction, focusAfterClose, openDrawer, quickCwd, toggleDrawer, type EscInput } from '../../app/renderer/drawer-rules.ts'
+import { CLOSED, closeDrawer, countAttention, DOUBLE_ESC_MS, escAction, focusAfterClose, openDrawer, toggleDrawer, type EscInput } from '../../app/renderer/drawer-rules.ts'
+import { quickCwd } from '../../app/renderer/drawer-cwd-rules.ts'
 import { shortcutHint, shortcutOf } from '../../app/renderer/shortcuts.ts'
 
 describe('drawer state', () => {

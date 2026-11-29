@@ -5,7 +5,8 @@
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
-import { isSecretName } from '../../channels/attachments.ts'
+import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
+import { ATTACH_MAX_BYTES, contentRefusal } from '../paste-rules.ts'
 import { refuse } from '../../channels/daemon/verbs/common.ts'
 import type { DeskPort } from '../../for-agents/daemon.ts'
 import type { PlaceRef } from '../../../src/core/sync/places-core.ts'
@@ -272,6 +273,27 @@ export async function attachFile(ctx: EffortsCtx, by: Author, ref: string, path:
   // A secret never goes into an effort: neither by the file's own name nor by the one it would take.
   if (isSecretName(baseName(path)) || (name !== undefined && isSecretName(name))) refuse('secret-file', 'arquivo com nome de segredo (.env, chaves, certificados, credenciais) não é anexado')
   return ctx.store.attach(await effortIdOf(ctx, ref), path, name !== undefined ? { name } : undefined, by)
+}
+
+/** Attaches content held in memory (base64, as a pasted print or an agent's picture is) under `name`; same ceiling as the channels' files. */
+export async function attachContent(ctx: EffortsCtx, by: Author, ref: string, name: string, content: string): Promise<{ name: string }> {
+  if (isSecretName(name)) refuse('secret-file', 'arquivo com nome de segredo (.env, chaves, certificados, credenciais) não é anexado')
+  const why = contentRefusal(content)
+  if (why === 'bad-content') refuse('bad-content', 'content: base64 inválido')
+  if (why === 'empty') refuse('empty-content', 'content: nada para anexar')
+  if (why === 'too-large') refuse('too-large', `content: passa do limite de ${sizeLabel(ATTACH_MAX_BYTES)} por arquivo`)
+  return ctx.store.attach(await effortIdOf(ctx, ref), '', { name, bytes: Buffer.from(content, 'base64') }, by)
+}
+
+/** The one door of `attach` (verb and request): a `path` is copied in, a `content` (base64, with its `name`) is written in. */
+export function attachAny(ctx: EffortsCtx, by: Author, ref: string, a: { path?: string; name?: string; content?: string }): Promise<{ name: string }> {
+  if (a.content !== undefined) {
+    if (a.path !== undefined) refuse('bad-request', 'attach: passe path ou content, não os dois')
+    if (a.name === undefined) refuse('bad-request', 'attach: content pede name (o nome do arquivo)')
+    return attachContent(ctx, by, ref, a.name, a.content)
+  }
+  if (a.path === undefined) refuse('bad-request', 'attach: passe path (um arquivo desta máquina) ou content (base64) com name')
+  return attachFile(ctx, by, ref, a.path, a.name)
 }
 
 export async function renameAttachment(ctx: EffortsCtx, by: Author, ref: string, from: string, to: string): Promise<{ name: string }> {

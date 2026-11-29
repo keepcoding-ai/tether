@@ -270,7 +270,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.layout.scheduleSave()
     // In its own group the preview takes the keyboard; beside the editor the person keeps typing; a quiet open takes none.
     if (opts.quiet) return panel
-    if (opts.side) { setActive(opts.reference); requestAnimationFrame(() => ui.panes.focus(opts.reference)) }
+    if (opts.side) { setActive(opts.reference!); requestAnimationFrame(() => ui.panes.focus(opts.reference!)) }
     else requestAnimationFrame(() => ui.panes.focus(panel.id))
     return panel
   }

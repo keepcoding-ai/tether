@@ -237,6 +237,11 @@ export function activate(ui: TetherUi): Disposable[] {
       ui.panes.reveal(id)
       return true
     },
+    openEffort: spec => {
+      if (!visible()) ui.desks.reveal(DESK_ID)
+      ensurePane()
+      return ui.panes.openOnDesk(spec as unknown as Parameters<typeof ui.panes.openOnDesk>[0], DESK_ID, { front: true }) !== undefined
+    },
   })
 
   const livePane = (): RegencyPane | undefined => [...panes].find(p => p.id === REGENCY_PANE_ID) ?? [...panes][0]

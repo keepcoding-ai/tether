@@ -220,6 +220,11 @@ test('browser: the person opens, types and closes a tab of her own; no agent see
       return r.slot!.slotId
     }, home)
     await until('Sonda runs', async () => (await win.evaluate(() => window.__tether.slots())).find(s => s.slotId === sonda)?.status === 'running', 20_000)
+    // She opened Sonda from the Browser desk without pointing: a system desk takes no intruders, so it went to the last ordinary desk and she with it (decision 11).
+    // Back where this step began, so that what follows proves the agent's tab alone does not move her.
+    assert.equal(await win.evaluate(() => window.__tether.activeDesk()), other, 'Sonda, opened with no pointing from the Browser desk, took her to the last ordinary desk')
+    await win.evaluate(h => window.__tether.switchDesk(h), here)
+    await win.waitForFunction(h => window.__tether.activeDesk() === h, here)
     const forAgent = await win.evaluate(async a => window.__tether.browserNewTabFor(a.s, a.d), { s: sonda, d: other })
     assert.equal(forAgent.ok, true, `the agent's tab (${forAgent.why ?? ''})`)
     assert.equal((await tabs()).find(t => t.tabId === forAgent.tabId)?.ownerSlotId, sonda, 'born the agent\'s')

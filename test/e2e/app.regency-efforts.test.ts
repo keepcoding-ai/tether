@@ -12,7 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
@@ -40,8 +40,11 @@ type Hooks = {
   activeDesk(): string
   systemDesks(): { id: string; name: string; panes: string[]; active: boolean }[]
   runCommand(id: string): Promise<string>
+  openNote(path: string): Promise<void>
+  notes(): { id: string }[]
+  movePaneToDesk(paneId: string, deskId: string): void
   ext: {
-    efforts: { open(): void; request(name: string, args?: unknown): Promise<any> }
+    efforts: { open(): void; openEffort(id: string): void; request(name: string, args?: unknown): Promise<any> }
     regency: { model(): RegencyModel }
   }
 }
@@ -202,6 +205,35 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
       return !m.waiting.some(w => w.target.id === e1) && m.efforts?.groups.find(g => g.status === 'done')?.count === 1
     })
     assert.equal((await model()).efforts!.groups.find(g => g.status === 'done')!.collapsed, true, 'Concluído starts folded')
+
+    // ---- 6. an effort's tab opened from the Workbench is born on the Regency's desk, in front ----
+    console.log('step 6')
+    await page.evaluate(() => window.__tether.ext.efforts.open())
+    await page.waitForSelector(`.ef-card[data-effort="${e1}"]`)
+    await page.locator(`.ef-card[data-effort="${e1}"]`).click()
+    await until('the effort tab beside the fixed ones', async () => JSON.stringify(await deskPanes()) === JSON.stringify([PANE, WORKBENCH, `effort:${e1}`]))
+    await page.locator('.ef-ep-title').waitFor({ state: 'visible' })
+    assert.equal(await page.evaluate(() => window.__tether.activeDesk()), DESK, 'the Regency stays in front')
+    // Closed, the next click on the card makes it again (no second one).
+    await page.locator('.ef-tab:has(.close) .close').click()
+    await until('closed', async () => !(await deskPanes()).includes(`effort:${e1}`))
+
+    // Another way in (no pointing at the Regency) follows the common affinity: the tab does not stay on the Regency's desk.
+    const e2 = (await request('create', { title: 'Pintar a fachada de novo', owner: ana })).id as string
+    await page.evaluate(id => window.__tether.ext.efforts.openEffort(id), e2)
+    await until('the plain open exists', async () => (await page.evaluate(() => window.__tether.panelIds())).includes(`effort:${e2}`))
+    assert.ok(!(await deskPanes()).includes(`effort:${e2}`), 'a plain open does not go to the Regency')
+
+    // Any other tab put on the Regency's desk is still sent back.
+    const notePath = join(SHOTS, 'intruso.md')
+    mkdirSync(SHOTS, { recursive: true })
+    writeFileSync(notePath, '# intruso\n')
+    await page.evaluate(p => window.__tether.openNote(p), notePath)
+    await page.waitForFunction(() => window.__tether.notes().length === 1)
+    const noteId = await page.evaluate(() => window.__tether.notes()[0]!.id)
+    await page.evaluate(([p, d]) => window.__tether.movePaneToDesk(p!, d!), [noteId, DESK] as const)
+    await page.waitForTimeout(500)
+    assert.ok(!(await deskPanes()).includes(noteId), 'the stranger went back')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})
