@@ -1439,7 +1439,7 @@ export function createChannelViews(host: ChannelHost) {
         : !this.isClosed() ? 'join'
         : this.answer!.channel.desk === undefined ? 'reopen' : 'none'
       const labeled = primary === 'reopen' || (primary === 'join' && !this.isNarrow() && !this.noMembers())
-      return { primary, labeled, more: true, toEnd: !this.isNarrow() }
+      return { primary, labeled, more: true, toEnd: true }
     }
 
     private paintBar(): void {
@@ -1470,10 +1470,10 @@ export function createChannelViews(host: ChannelHost) {
         sub.append(lead)
       }
       sub.append(owner)
-      if (h.closed) sub.append(' · encerrado')
+      if (h.closed) sub.append(el('span', 'ch-sub-closed', ' · encerrado'))
       this.titleBox.append(glyph(h.closed ? 'lock' : 'chats-circle'), el('span', 'ch-name-title', h.title), sub)
       if (h.closed) {
-        // The narrow header drops the subtitle: the state stays as a chip (the wide one says it in the subtitle).
+        // The narrow header keeps the subtitle as a second line; the state also rides beside the name as a chip (the wide one says it in the subtitle).
         const chip = el('span', 'ch-role ch-closed-chip')
         chip.append(glyph('lock'), 'encerrado')
         this.titleBox.append(chip)
