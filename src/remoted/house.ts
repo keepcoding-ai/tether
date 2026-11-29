@@ -298,7 +298,7 @@ export class House {
       return { status: SHOT_STATUS[code], bytes: errorBody(code) }
     }
     if (!this.#shots.pace(s.deviceId)) return no('slow-down')
-    const full = this.#shots.admit(a.paneId)
+    const full = this.#shots.admit(a.paneId, s.deviceId)
     if (full) return no(full)
     let answer: unknown
     try {

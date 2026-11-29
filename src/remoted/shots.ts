@@ -24,7 +24,8 @@ export class ShotKeeper {
   readonly #keepMs: number
   readonly #asked = new Map<string, number[]>()
   readonly #kept = new Map<string, Kept>()
-  readonly #flying = new Set<string>()
+  /** Tab -> the device whose photo of it is on its way ('' for `fly`, which knows no device). */
+  readonly #flying = new Map<string, string>()
   readonly #houseFlying: number
   readonly #housePerMin: number
   /** Instants of the photos the house accepted in the last minute (never more than #housePerMin: a refusal is not stored). */
@@ -57,7 +58,7 @@ export class ShotKeeper {
   /** One photo on its way per tab, every device together: false when one already is. `land` lets it go. */
   fly(paneId: string): boolean {
     if (this.#flying.has(paneId)) return false
-    this.#flying.add(paneId)
+    this.#flying.set(paneId, '')
     return true
   }
   land(paneId: string): void { this.#flying.delete(paneId) }
@@ -65,15 +66,17 @@ export class ShotKeeper {
   /**
    * After the device's pace: the tab's own photo and the house ceilings together (at most SHOT_HOUSE_FLYING on their way and
    * SHOT_HOUSE_PER_MIN accepted in the sliding minute, every device summed). Undefined when accepted (the photo is now on its
-   * way: `land` it); otherwise the refusal, `busy` or `slow-down`. A refused ask neither flies nor counts.
+   * way: `land` it); otherwise the refusal, `busy` or `slow-down`. A refused ask neither flies nor counts. One device has at
+   * most one photo on its way (any tab), so the house's slots are never all one device's.
    */
-  admit(paneId: string): 'busy' | 'slow-down' | undefined {
+  admit(paneId: string, deviceId: string): 'busy' | 'slow-down' | undefined {
     if (this.#flying.has(paneId) || this.#flying.size >= this.#houseFlying) return 'busy'
+    for (const d of this.#flying.values()) if (d === deviceId) return 'busy'
     const now = this.#now()
     this.#houseAsked = this.#houseAsked.filter((t) => now - t < MINUTE_MS)
     if (this.#houseAsked.length >= this.#housePerMin) return 'slow-down'
     this.#houseAsked.push(now)
-    this.#flying.add(paneId)
+    this.#flying.set(paneId, deviceId)
     return undefined
   }
 
@@ -93,10 +96,15 @@ export class ShotKeeper {
   }
 
   /** The device locked: its photo goes (its pace stays, so locking never resets it). */
-  drop(deviceId: string): void { this.#kept.delete(deviceId) }
+  drop(deviceId: string): void { this.#kept.delete(deviceId); this.#unfly(deviceId) }
 
   /** The device was revoked or forgotten: nothing of it stays. */
-  forget(deviceId: string): void { this.#kept.delete(deviceId); this.#asked.delete(deviceId) }
+  forget(deviceId: string): void { this.#kept.delete(deviceId); this.#asked.delete(deviceId); this.#unfly(deviceId) }
+
+  /** The device's photo on its way no longer holds a slot (its own `land` later is a no-op or frees a tab already free). */
+  #unfly(deviceId: string): void {
+    for (const [p, d] of this.#flying) if (d === deviceId) this.#flying.delete(p)
+  }
 
   /** How many photos are kept now (a test reads it). */
   get keptCount(): number { return this.#kept.size }

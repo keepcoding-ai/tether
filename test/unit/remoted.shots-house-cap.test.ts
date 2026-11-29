@@ -8,7 +8,7 @@ import { ShotKeeper } from '../../src/remoted/shots.ts'
 /** What the house does for one ask: pace, then admit; the photo lands at once unless `hold`. */
 function ask(k: ShotKeeper, device: string, pane: string, hold = false): 'ok' | 'slow-down' | 'busy' {
   if (!k.pace(device)) return 'slow-down'
-  const full = k.admit(pane)
+  const full = k.admit(pane, device)
   if (full) return full
   if (!hold) k.land(pane)
   return 'ok'
@@ -45,6 +45,32 @@ describe('house ceiling of photos', () => {
     t += SHOT_GAP_MS
     assert.equal(ask(k, 'c', 'web:3', true), 'ok')
     k.land('web:2'); k.land('web:3')
+  })
+
+  test('one photo on its way per device: another tab of it is busy, another device is accepted, land frees it', () => {
+    let t = 0
+    const k = new ShotKeeper({ now: () => t })
+    assert.equal(ask(k, 'a', 'web:1', true), 'ok')
+    t += SHOT_GAP_MS
+    assert.equal(ask(k, 'a', 'web:2', true), 'busy')
+    assert.equal(ask(k, 'b', 'web:3', true), 'ok')
+    k.land('web:1')
+    t += SHOT_GAP_MS
+    assert.equal(ask(k, 'a', 'web:2', true), 'ok')
+    k.land('web:2'); k.land('web:3')
+  })
+
+  test('a forgotten or locked device with a photo on its way leaves no slot held', () => {
+    let t = 0
+    const k = new ShotKeeper({ now: () => t })
+    assert.equal(ask(k, 'a', 'web:1', true), 'ok')
+    assert.equal(ask(k, 'b', 'web:2', true), 'ok')
+    k.forget('a')
+    k.drop('b')
+    assert.equal(ask(k, 'c', 'web:3', true), 'ok')
+    t += SHOT_GAP_MS
+    assert.equal(ask(k, 'a', 'web:4', true), 'ok')
+    k.land('web:3'); k.land('web:4')
   })
 
   test('the minute ceiling is slow-down, and the window walks: 60 accepted, then refused, then accepted again', () => {
