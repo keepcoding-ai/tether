@@ -8,7 +8,7 @@ import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import {
-  activityOf, addCode, answerDecision, askDecision, attachAny, authorOf, closeEffort, codeMany, codeOf, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
+  activityOf, addCode, answerDecision, askDecision, attachAny, authorOf, closeEffort, codeMany, codeOf, codeProbe, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
   pathOfEffort, readEffort, removeCode, removeLabel, renameAttachment, reopenEffort, saveLabel, setCode, setEffort, setOwner, tagEffort, writeBody, type EffortsCtx,
 } from './ops.ts'
 import { repoArg } from './verbs/code.ts'
@@ -58,6 +58,7 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['code_set', (c, by, a) => setCode(c, by, wantString(a, 'effort'), { repo: repoArg(a), ...defined({ branch: optString(a, 'branch'), delivery: clearable(a, 'delivery'), pr: clearable(a, 'pr') }) })],
   ['code_remove', (c, by, a) => removeCode(c, by, wantString(a, 'effort'), repoArg(a))],
   ['code', (c, _by, a) => codeOf(c, wantString(a, 'effort'), optFlag(a, 'fresh'))],
+  ['code_probe', (c, _by, a) => codeProbe(c, wantString(a, 'path'))],
   ['code_many', (c, _by, a) => codeMany(c, optStrings(a, 'efforts') ?? [], optFlag(a, 'fresh'))],
 ]
 

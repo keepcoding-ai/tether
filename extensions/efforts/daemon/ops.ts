@@ -382,6 +382,11 @@ export async function codeOf(ctx: EffortsCtx, ref: string, fresh = false): Promi
   return { effort: id, code: await kit.states(await codeOfStored(ctx, id), fresh) }
 }
 
+/** What a folder is to git (a repository? on which branch?), for the screen to suggest the branch. Reads only. */
+export async function codeProbe(ctx: EffortsCtx, path: string): Promise<{ repo: boolean; branch?: string }> {
+  return kitOf(ctx).probe(path)
+}
+
 /** The code of several efforts at once (the cards in view), by id; an id that is not an effort is told in `unknown`. */
 export async function codeMany(ctx: EffortsCtx, ids: readonly string[], fresh = false): Promise<{ efforts: Array<{ id: string; code: CodeState[] }>; unknown?: string[] }> {
   const kit = kitOf(ctx)
