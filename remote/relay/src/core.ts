@@ -169,7 +169,7 @@ export interface RelayStats {
   houses: number
   routes: number
   listens: number
-  /** IP keys and IPv6 /48s with a socket open. */
+  /** IP keys (an IPv4 address, an IPv6 /64) with a socket open. */
   ips: number
   /** IP keys and /48s whose rate counters are kept (maxRateIps). */
   rateIps: number
@@ -308,8 +308,10 @@ export class RelayCore {
   readonly #houses = new Map<string, HouseEntry>()
   /** rv (hex) → the house listening on it. At most two rvs per house. */
   readonly #listens = new Map<string, HouseEntry>()
-  /** IP key or /48 → its sockets open now. At most two entries per socket. */
+  /** IP key → its sockets open now. At most one entry per socket. */
   readonly #conns = new Map<string, ConnCount>()
+  /** IPv6 /48 → its sockets open now. At most one entry per IPv6 socket. */
+  readonly #wideConns = new Map<string, ConnCount>()
   /** IP key or /48 → its rate counters, in order of last use. At most `maxRateIps`. */
   readonly #rates = new Map<string, Rates>()
   /** Sockets not yet admitted or authenticated, in the whole process. */
@@ -361,7 +363,7 @@ export class RelayCore {
     if (this.#stopped || this.#peers.size >= l.maxConns || this.#pending >= l.maxPending) return false
     if (!fitsCount(this.#conns.get(ip), leg, l.connsPerIp, l.pendingPerIp, l.housesPerIp)) return false
     const wide = wideKey(ip)
-    return wide === undefined || fitsCount(this.#conns.get(wide), leg, l.connsPer48, l.pendingPer48, l.housesPer48)
+    return wide === undefined || fitsCount(this.#wideConns.get(wide), leg, l.connsPer48, l.pendingPer48, l.housesPer48)
   }
 
   /** A WebSocket opened on `leg`. Returns undefined, with the socket already closed, when it does not fit. */
@@ -371,8 +373,8 @@ export class RelayCore {
     const peer = new Peer(leg, ip, conn, randomBytes(32), now)
     this.#peers.add(peer)
     this.#pending++
-    this.#countIn(ip, leg)
-    if (peer.wide !== undefined) this.#countIn(peer.wide, leg)
+    countIn(this.#conns, ip, leg)
+    if (peer.wide !== undefined) countIn(this.#wideConns, peer.wide, leg)
     this.#deadlines.push(now + this.limits.authDeadlineMs, peer)
     if (this.#deadlines.length > 2 * this.#peers.size + 1024) this.#deadlines.compact(p => p.state === 'awaiting')
     conn.send(encodeOuter(leg === 'house' ? { type: 'R_CHALLENGE', r: peer.nonce } : { type: 'R_HELLO', nR: peer.nonce }))
@@ -407,6 +409,7 @@ export class RelayCore {
     this.#houses.clear()
     this.#listens.clear()
     this.#conns.clear()
+    this.#wideConns.clear()
     this.#rates.clear()
     this.#pending = 0
     this.#pairFails.clear()
@@ -1096,29 +1099,11 @@ export class RelayCore {
     this.#pending--
     const e = this.#conns.get(peer.ip)
     if (e) e.pending--
-    const w = peer.wide === undefined ? undefined : this.#conns.get(peer.wide)
+    const w = peer.wide === undefined ? undefined : this.#wideConns.get(peer.wide)
     if (w) w.pending--
   }
 
-  // ---- Per-IP counts --------------------------------------------------------------------------------------------
-
-  #countIn(key: string, leg: Leg): void {
-    const c = this.#conns.get(key) ?? { conns: 0, pending: 0, houses: 0 }
-    c.conns++
-    c.pending++
-    if (leg === 'house') c.houses++
-    this.#conns.set(key, c)
-  }
-
-  /** `peer` leaves the counts of `key`; called before `peer.pending` is cleared. */
-  #countOut(key: string, peer: Peer): void {
-    const c = this.#conns.get(key)
-    if (!c) return
-    c.conns--
-    if (peer.pending) c.pending--
-    if (peer.leg === 'house') c.houses--
-    if (c.conns <= 0) this.#conns.delete(key)
-  }
+  // ---- Per-IP rate counters -------------------------------------------------------------------------------------
 
   /** The rate counters of `key`, made if there are none, moved to the end of the table (last use). */
   #rate(key: string, now: number): Rates {
@@ -1140,7 +1125,7 @@ export class RelayCore {
       if (first.done) return
       const [key, r] = first.value
       this.#rates.delete(key)
-      if (!this.#conns.has(key)) { this.#log('limit.rate-evict', {}); return }
+      if (!this.#conns.has(key) && !this.#wideConns.has(key)) { this.#log('limit.rate-evict', {}); return }
       // A key with a socket open keeps its counters and goes to the end; its `used` stays, so the sweep can still drop it.
       this.#rates.set(key, r)
     }
@@ -1163,8 +1148,8 @@ export class RelayCore {
     this.#requeue(peer, 0)
     peer.owner = undefined
     // The rate counters of the IP are in their own table and outlive its sockets: closing does not reset them.
-    this.#countOut(peer.ip, peer)
-    if (peer.wide !== undefined) this.#countOut(peer.wide, peer)
+    countOut(this.#conns, peer.ip, peer)
+    if (peer.wide !== undefined) countOut(this.#wideConns, peer.wide, peer)
     if (peer.pending) this.#pending--
     peer.pending = false
     // A pair route that ends before a P4, by either side, by a limit or by a timeout: one failure for this IP (E-16).
@@ -1234,6 +1219,24 @@ export class RelayCore {
     for (const [id, until] of this.#operatorBans) if (until <= now) this.#operatorBans.delete(id)
     for (const [id, b] of this.#autoBans) if (b.forget <= now) this.#autoBans.delete(id)
   }
+}
+
+function countIn(counts: Map<string, ConnCount>, key: string, leg: Leg): void {
+  const c = counts.get(key) ?? { conns: 0, pending: 0, houses: 0 }
+  c.conns++
+  c.pending++
+  if (leg === 'house') c.houses++
+  counts.set(key, c)
+}
+
+/** `peer` leaves the counts of `key`; called before `peer.pending` is cleared. */
+function countOut(counts: Map<string, ConnCount>, key: string, peer: Peer): void {
+  const c = counts.get(key)
+  if (!c) return
+  c.conns--
+  if (peer.pending) c.pending--
+  if (peer.leg === 'house') c.houses--
+  if (c.conns <= 0) counts.delete(key)
 }
 
 /** Whether one more socket on `leg` fits the counts `c` of one key (none yet: it fits). */
