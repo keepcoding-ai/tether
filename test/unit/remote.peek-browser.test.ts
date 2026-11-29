@@ -8,6 +8,7 @@
 // - the portal (src/remoted/shots.ts and a real House): the pace (one every 2 s, 30 a minute), the scope, the chunks from
 //   memory, the audit with who, which tab and how many bytes, and never a byte of the image in the audit nor in clear on the relay.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
 import { WEB_PANE_PREFIX } from '../../extensions/browser/manifest.ts'
 import { ActBridge, type ActBridgeDeps } from '../../extensions/regency/daemon.ts'
@@ -336,4 +337,18 @@ describe('a photo through a real House', () => {
     assert.equal(bench.relay.allBytes().includes(Buffer.from(CANARY, 'latin1')), false)
     assert.equal(bench.house.shotsKept, 1)
   })
+})
+
+// The app's capture (extensions/browser/main.ts remoteShot) needs Electron, so its wiring is read from the source (Temper RR6,
+// B-7): a hidden tab answers `not-shown` before any capture, and the photo from afar never pumps `whileDrawing` (a capture in
+// flight makes the hidden page see itself visible). The rule itself is in app.surface-rules.test.ts (remoteShotAllowed).
+test('the app: a photo from afar of a hidden tab is not-shown before any capture, never drawn for it', () => {
+  const src = readFileSync(new URL('../../extensions/browser/main.ts', import.meta.url), 'utf8')
+  const start = src.indexOf('const remoteShot = async')
+  assert.ok(start >= 0, 'remoteShot in the browser main')
+  const body = src.slice(start, src.indexOf('\n  }\n', start))
+  const gate = body.indexOf("if (!remoteShotAllowed(surface.state().visibility)) return { ok: false, why: 'not-shown' }")
+  assert.ok(gate >= 0, 'the hidden tab is refused as not-shown')
+  assert.ok(gate < body.indexOf('capturePage('), 'refused before the capture')
+  assert.equal(body.includes('whileDrawing'), false, 'never drawn for the photo')
 })
