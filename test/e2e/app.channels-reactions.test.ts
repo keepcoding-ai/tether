@@ -54,6 +54,7 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
 const SHOTS = 'C:/atrium/.tmp/tether-agents/onda-3/reacoes/r2'
+const SHOTS_NARROW = 'C:/atrium/.tmp/tether-efforts/m21'
 
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = {}
@@ -73,7 +74,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
 test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { timeout: 420_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
-  mkdirSync(SHOTS, { recursive: true })
+  mkdirSync(SHOTS, { recursive: true }); mkdirSync(SHOTS_NARROW, { recursive: true })
   const home = tempHome()
   const pipe = uniquePipe(home)
   const logs: string[] = []
@@ -344,6 +345,29 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
     await pane.evaluate(e => { e.style.width = '340px'; e.style.maxWidth = '340px' })
     await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('narrow'), id)
     await pane.screenshot({ path: join(SHOTS, 'guia-estreita.png') })
+    // The narrow composition changes the layout, never the information or the actions (the pane is one piece, wide or narrow).
+    await pane.evaluate(e => { e.style.width = '380px'; e.style.maxWidth = '380px' })
+    await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('narrow'), id)
+    assert.match((await pane.locator('.ch-sub').innerText()).trim(), /\d+ membros? · dono/, 'the count and the owner stay in the header')
+    assert.equal(await pane.locator('.ch-sub').isVisible(), true)
+    assert.equal(await pane.locator('.ch-bar .ch-end').isVisible(), true, '"Ir para o fim" stays, as an icon')
+    assert.ok(((await pane.locator('.ch-bar .ch-end').getAttribute('title')) ?? '') !== '', 'with a hint')
+    await page.mouse.move(0, 0)
+    assert.equal(await msg(s2).locator('.ch-msg-more').isVisible(), true, 'the "⋯" is there without the mouse')
+    await msg(s2).locator('.ch-msg-more').click()
+    await menu.waitFor({ state: 'visible' })
+    const narrowRows = (await menu.locator('li[role^="menuitem"]').allTextContents()).map(t => t.trim())
+    assert.ok(narrowRows.some(t => t.startsWith('Responder')), `Responder in the "⋯": ${narrowRows.join(' | ')}`)
+    assert.ok(narrowRows.some(t => t.startsWith('Copiar referência')), 'Copiar referência in the "⋯"')
+    await pane.screenshot({ path: join(SHOTS_NARROW, 'canal-380.png') })
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'detached' })
+    // With a mouse the compact bar still comes on hover.
+    await msg(s2).hover()
+    await msg(s2).locator('.ch-hb').waitFor({ state: 'visible' })
+    await pane.evaluate(e => { e.style.width = '900px'; e.style.maxWidth = '900px' })
+    await page.waitForFunction(i => !document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('narrow'), id)
+    await pane.screenshot({ path: join(SHOTS_NARROW, 'canal-900.png') })
     await pane.evaluate(e => { e.style.width = ''; e.style.maxWidth = '' })
 
     // ---- 6. closed: the pills stay, read only ----
