@@ -105,6 +105,16 @@ describe('looksSecretValue', () => {
     assert.deepEqual(values.filter(v => !looksSecretValue(v)), [])
   })
 
+  test('an authorization scheme and a credential, in any case', () => {
+    const values = ['Bearer abc123', 'Basic dXNlcjpwYXNz', 'Token xyz', 'bearer abc123', 'BASIC dXNlcjpwYXNz', 'token   xyz', '  Bearer abc123']
+    assert.deepEqual(values.filter(v => !looksSecretValue(v)), [])
+  })
+
+  test('a scheme word alone, or inside a longer word, is not', () => {
+    const values = ['Bearer', 'basic', 'Token', 'Bearers abc', 'Tokenizer x']
+    assert.deepEqual(values.filter(v => looksSecretValue(v)), [])
+  })
+
   test('ordinary values are not', () => {
     const values = ['production', '3000', 'http://localhost:3000', 'https://example.com/a/b?c=d', 'C:\\Users\\me\\projects\\web',
       '/usr/local/bin', 'debug', 'true', 'pt-BR', 'node_modules/.bin', 'ssh://git@github.com/org/repo.git', 'a b c d e f g h i j k l m n o p',

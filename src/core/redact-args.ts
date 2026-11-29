@@ -46,6 +46,9 @@ function entropy(s: string): number {
   return h
 }
 
+/** An authorization-header value: a scheme word and a credential (`Bearer abc123`, `Basic dXNlcjpwYXNz`, `Token xyz`). */
+const AUTH_SCHEME_VALUE = /^(Bearer|Basic|Token)\s+\S+/i
+
 /**
  * A value that has the shape of a credential whatever its name: a URL with a password in it, a PEM block, a known token
  * prefix (`sk-`, `ghp_`, `xox?-`, `AKIA`, a JWT), or a long random word (32+ characters of letters and digits mixed, with
@@ -56,6 +59,7 @@ export function looksSecretValue(v: string): boolean {
   TOKEN_SHAPE.lastIndex = 0
   if (URL_USERINFO.test(v) || PEM_BLOCK.test(v) || TOKEN_SHAPE.test(v)) return true
   const s = v.trim()
+  if (AUTH_SCHEME_VALUE.test(s)) return true
   return s.length >= 32 && /^[A-Za-z0-9+/=_-]+$/.test(s) && /[0-9]/.test(s) && /[A-Za-z]/.test(s) && entropy(s) >= 4
 }
 
