@@ -2,7 +2,7 @@
 // `extensions.computer.serve` (the daemon reads it at every launch, daemon.ts); the pad "Computador" (pad.ts); and the relay
 // between the daemon and Electron main (ipc.ts), which draws the frame and owns the global shortcut: every snapshot of the
 // control goes to main, and main's "pause" (the frame's "Parar", the shortcut) and "refresh" come back here to be asked.
-// The checkbox of the agent creation card is a later slice.
+// The checkbox of the agent creation card sits in the regency's create view (regency/renderer/create-view.ts).
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { ComputerLastAction, ComputerState, ComputerStatus } from './control.ts'

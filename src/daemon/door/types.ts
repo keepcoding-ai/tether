@@ -17,6 +17,8 @@ export interface SlotCreate {
   profileId?: string
   args?: string[]
   name?: string
+  /** The extensions' options of the slot (core/slot-ext.ts), validated by the server like the pipe's `create`. */
+  ext?: unknown
   /** The desk (layout desk id) the pane should be born in. Becomes SlotMeta.paneRequest. Absent: a session with no pane, as today. */
   desk?: string
   /**
@@ -47,6 +49,12 @@ export interface DoorSlots {
   /** Stops and removes the slot and its pane (today's `forget`). */
   forget(slotId: string): Promise<void>
   rename(slotId: string, name: string): Promise<SlotState>
+  /**
+   * Rewrites the extensions' options of a slot (SlotMeta.ext): each extension named in `ext` has its options replaced, the others
+   * stay. Validated by `parseSlotExt` (`bad-request`). The meta is on disk and the state is sent before the reply; a running
+   * process is untouched (the launch middlewares read `ext` at the next start).
+   */
+  setExt(slotId: string, ext: unknown): Promise<SlotState>
   get(slotId: string): SlotState | undefined
   list(): SlotState[]
   /** Every change of a slot's state (the same SlotState the clients get): turn, attention, status. */
