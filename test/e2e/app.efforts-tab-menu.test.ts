@@ -167,7 +167,12 @@ test('efforts tabs: the common tab menu on the effort and Workbench tabs', { tim
     await page.locator('#ctx-menu li[role=menuitem]', { hasText: 'Copiar caminho' }).click()
     const expected = (await request('path', { effort: e1 })).path as string
     assert.ok(expected.endsWith('EFFORT.md'), expected)
-    await waitUntil(async () => (await app!.evaluate(({ clipboard }) => clipboard.readText())) === expected, 10_000, 'path on the clipboard')
+    const readClip = (): Promise<string> => app!.evaluate(({ clipboard }) => clipboard.readText())
+    const until = Date.now() + 10_000
+    while ((await readClip()) !== expected) {
+      if (Date.now() > until) assert.equal(await readClip(), expected, 'path on the clipboard')
+      await new Promise(r => setTimeout(r, 100))
+    }
 
     // ---- 2. Fechar closes the tab ----
     console.log('step 2')
