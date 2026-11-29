@@ -173,7 +173,7 @@ describe('the app acts through a real House', () => {
     ])
     const lines = bench.audits().slice(from)
     assert.deepEqual(lines.map((l) => [l.act, l.result, l.target]), [
-      ['create.agent', 'ok', 'desk-1'], ['create.terminal', 'ok', 'desk-1'], ['create.note', 'ok', 'desk-1'], ['create.browser', 'ok', 'desk-1'],
+      ['create.agent', 'ok:s_new', 'desk-1'], ['create.terminal', 'ok:s_new', 'desk-1'], ['create.note', 'ok', 'desk-1'], ['create.browser', 'ok', 'desk-1'],
       ['create.agent', 'refused:unknown-profile', 'desk-1'], ['create.agent', 'badRequest', undefined],
     ])
     assert.equal(JSON.stringify(lines).includes('revisor') || JSON.stringify(lines).includes(MARKER), false, 'never the name nor anything of the answer')

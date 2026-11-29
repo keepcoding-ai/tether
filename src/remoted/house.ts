@@ -36,7 +36,7 @@ import { PIPE_WRITE_TIMEOUT_MS, WriteError, type PipeWrites, type WriteOutcome }
 import { ActError, PIPE_ACT_TIMEOUT_MS, type ActOutcome, type PipeActs } from './acts.ts'
 import { ACT_REFUSALS, isActRefusal, isManageOp, manageArgs, type ManageOp } from '../remote/manage.ts'
 import { APP_ACT_PORTAL_MS, APP_ACT_REFUSALS, appActArgs, isAppActOp, isAppActRefusal, type AppActOp } from '../remote/app-acts.ts'
-import { CREATE_REFUSALS, createSlotArgs, isCreateRefusal, isCreateSlotOp, type CreateSlotOp } from '../remote/create.ts'
+import { CREATE_REFUSALS, createSlotAnswer, createSlotArgs, isCreateRefusal, isCreateSlotOp, type CreateSlotOp } from '../remote/create.ts'
 import { inUseBody, secretEnvBody } from '../remote/projection.ts'
 import { procNewArgs } from './recipe.ts'
 import { folderPathOf } from '../remote/create.ts'
@@ -1528,7 +1528,11 @@ export class House {
   /** The answer of an app's act: the line's projector on success, tetherd's or the app's code mapped by APP_ACT_REFUSALS otherwise. */
   #appActed(op: AppActOp | CreateSlotOp, o: WriteOutcome, target: string): Served {
     const aim = target === '' ? {} : { target }
-    if (o.ok) return { status: RES_STATUS.ok, bytes: resultBody(op, { answer: o.result }), ...aim }
+    if (o.ok) {
+      // A creation's audit line names the slot the house made (its id only), for the forensics.
+      const made = isCreateSlotOp(op) ? createSlotAnswer(o.result).slotId : ''
+      return { status: RES_STATUS.ok, bytes: resultBody(op, { answer: o.result }), ...(made ? { audit: `ok:${made}` } : {}), ...aim }
+    }
     const e = o.error
     if (e.why === 'limit') return { status: RES_STATUS.limit, bytes: errorBody('busy'), audit: 'limit:busy', ...aim }
     if (e.why === 'timeout') return { status: RES_STATUS.failed, bytes: errorBody('timeout'), audit: 'timeout', ...aim }
