@@ -88,3 +88,24 @@ export async function channelOfRoom(tie: ChannelTie, room: string): Promise<stri
   const shut = channels.store.channels().filter((c) => c.closed && c.name === room)
   return shut.length === 1 ? shut[0]!.id : undefined
 }
+
+/**
+ * One line of the tether in the effort's channel, to whoever asked a decision (`asker`); when that agent is no longer a member,
+ * to the effort's owner. A failure never undoes the answer: it goes into Activity as a note of the tether.
+ */
+export async function tellAsker(tie: ChannelTie, effort: Effort, asker: string, body: string): Promise<void> {
+  if (!effort.channel) return
+  try {
+    const channels = await tie.channels()
+    if (!channels) return
+    const ch = channels.store.get(effort.channel)
+    if (!ch) return
+    const to = asker !== USER && Object.hasOwn(ch.members, asker) ? asker : effort.owner
+    // Nobody to tell: the person asked (or the effort has no owner); the screen already shows the answer.
+    if (to === '' || to === USER) return
+    const r = await channels.linked.say(effort.channel, { body, to, by: TETHER_AUTHOR.id })
+    if (!r.ok) await noteFailure(tie, effort, 'o aviso da resposta não chegou à agente', r.error)
+  } catch (e) {
+    await noteFailure(tie, effort, 'o aviso da resposta não chegou à agente', reasonOf(e))
+  }
+}
