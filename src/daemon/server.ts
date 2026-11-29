@@ -24,7 +24,7 @@ import { cliScript } from '../core/tab-env.ts'
 import { RONDA_MCP_SERVER as RONDA_SERVER_NAME, RondaChannel, showsConfirm, type RondaChannelAgent } from './ronda-channel.ts'
 import type { ChannelConfirm } from '../agents/registry.ts'
 import { applyChange, buildChannelText, criterionStimulus, ENV_RONDA_TEST_SECONDS, flatText, parseRonda, RondaError, type Ronda } from './ronda.ts'
-import { applyReportLine, buildRequestText, buildResumeText, canTransition, dueEntries, isLive, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, transition, type PauseBatch, type PauseEntry } from './pause.ts'
+import { applyReportLine, buildRequestText, buildResumeText, canTransition, dueEntries, isLive, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, PAUSE_EXT, PAUSE_NOTICE_REQUEST, requestDeadlineOf, transition, type PauseBatch, type PauseEntry } from './pause.ts'
 import { isProfileAgent, isUnsafe, ProfileError, ProfileStore, slotProfile, snapshotProfile, type Profile, type ProfileInput, type SlotProfile } from '../core/profile.ts'
 import { readEventsFrom, scanSlotsAsync } from '../core/store-async.ts'
 import { assertSlotId, currentBinding, parseEventLine, parseEvents, parseRunInfo, parseSlotMeta, randomSlotId, serializeMeta, serializeRun, SLOT_ID_RE, type EventsRead, type SlotsScan } from '../core/store-model.ts'
@@ -3253,7 +3253,7 @@ class DaemonImpl implements Daemon {
       }
       this.batch = batch
     }
-    for (const e of entries) if (isLive(e)) this.writePauseRequest(batch, e)
+    for (const e of entries) if (isLive(e)) { this.writePauseRequest(batch, e); this.noticePause(batch, e) }
     this.settlePause(batch)
     this.savePause()
     this.log(`pause ${batch.id}: ${active ? 'added' : 'started with'} ${entries.length} slot(s)`)
@@ -3372,7 +3372,24 @@ class DaemonImpl implements Daemon {
   /** Atomic (temp + rename): the hook may read the file at any moment. */
   private writePauseRequest(batch: PauseBatch, entry: PauseEntry): void {
     const cli = `node "${cliScript().replaceAll('\\', '/')}"`
-    this.store.put(slotPauseRequestPath(this.home, entry.slotId), JSON.stringify({ batchId: batch.id, text: buildRequestText(cli) }) + '\n')
+    this.store.put(slotPauseRequestPath(this.home, entry.slotId), JSON.stringify({ batchId: batch.id, text: buildRequestText(cli, requestDeadlineOf(entry)) }) + '\n')
+  }
+
+  /**
+   * The same request told mid-turn through the door by the pause extension (inside only, dropped at the deadline), once
+   * pause.json and the request file are on disk: the extension reads both and trusts nothing else of the call. One per entry
+   * created; a refusal or a failure is logged and the pause goes on (the deadline's interrupt covers that agent).
+   */
+  private noticePause(batch: PauseBatch, entry: PauseEntry): void {
+    const handler = this.door.requestHandler('ext-request')
+    if (!handler) return
+    const args = { slotId: entry.slotId, batchId: batch.id }
+    // A microtask later: pauseStart has saved the batch by then, so the flush covers this entry.
+    void Promise.resolve()
+      .then(() => this.flushPause())
+      .then(() => handler({ t: 'ext-request', id: 0, ext: PAUSE_EXT, name: PAUSE_NOTICE_REQUEST, args }, { client: 'tetherd' }))
+      .then((body) => this.log(`pause ${batch.id}: notice to ${entry.slotId}: ${String((body?.result as { state?: unknown } | undefined)?.state ?? 'no receipt')}`))
+      .catch((e: Error) => this.log(`pause ${batch.id}: notice to ${entry.slotId} not delivered: ${e.message}`))
   }
 
   private clearPauseRequest(slotId: string): void {

@@ -187,17 +187,53 @@ export function markWithUser(entry: PauseEntry, on: boolean): PauseEntry {
   return next
 }
 
-/** The text injected into the agent's context. `cliCommand` is the CLI invocation, e.g. `node "<repo>/bin/tether.mjs"`. */
-export function buildRequestText(cliCommand: string): string {
-  return [
-    '[tether] Uma pausa temporária foi pedida pelo Guga. Você decide o ponto seguro para parar.',
+/** The deadline an entry carries, as the request text shows it: the ISO time and the minutes counted from its birth. */
+export interface RequestDeadline {
+  at: string
+  minutes: number
+}
+
+/** The entry's deadline for the request text; undefined without one. */
+export function requestDeadlineOf(entry: PauseEntry): RequestDeadline | undefined {
+  if (entry.deadlineAt === undefined) return undefined
+  const born = Date.parse(entry.history[0]?.at ?? entry.since)
+  return { at: entry.deadlineAt, minutes: Math.max(1, Math.round((Date.parse(entry.deadlineAt) - born) / 60_000)) }
+}
+
+/** HH:MM in the machine's local time (the agent runs on the same machine as tetherd). */
+export function clockOf(iso: string): string {
+  const d = new Date(iso)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/** The daemon extension that answers for the pause on the agent door (extensions/pause), and its notice request. */
+export const PAUSE_EXT = 'pause'
+export const PAUSE_NOTICE_REQUEST = 'notice'
+
+/** The MCP tool names of the pause verbs (extensions/pause: namespace `pause`, the door joins it to the name with `_`). */
+export const PAUSE_TOOLS = { ack: 'pause_ack', done: 'pause_done', more: 'pause_more' } as const
+
+/**
+ * The text injected into the agent's context (the hook's request file and the door's notice). `cliCommand` is the CLI
+ * invocation, e.g. `node "<repo>/bin/tether.mjs"`, the fallback for an agent without the door's tools. Without `deadline`
+ * the text names no time and no interruption.
+ */
+export function buildRequestText(cliCommand: string, deadline?: RequestDeadline): string {
+  const head = deadline
+    ? `[tether] Uma pausa temporária foi pedida. Você tem ${deadline.minutes} ${deadline.minutes === 1 ? 'minuto' : 'minutos'}, até ${clockOf(deadline.at)}, para parar num ponto seguro.`
+    : '[tether] Uma pausa temporária foi pedida. Você decide o ponto seguro para parar.'
+  const lines = [
+    head,
     '',
-    `1. Ao ler este pedido, rode: ${cliCommand} pause ack "<o que está fazendo e até onde vai>"`,
-    '2. Termine o passo em andamento, sem começar tarefa nova.',
-    `3. Rode: ${cliCommand} pause done "<nota de retomada: onde parou e qual é o próximo passo>" e encerre o turno.`,
+    `1. Responda agora com ${PAUSE_TOOLS.ack}, dizendo o que está fazendo e onde vai parar (sem a ferramenta: ${cliCommand} pause ack "<o que está fazendo e onde vai parar>").`,
+    '2. Feche a casa, sem começar tarefa nova: não lance agente novo, e deixe os agentes de fundo terminarem ou encerre-os.',
+    `3. Ao parar, mande ${PAUSE_TOOLS.done} com a nota de retomada, onde parou e qual é o próximo passo, e encerre o turno (sem a ferramenta: ${cliCommand} pause done "<nota de retomada: onde parou e qual é o próximo passo>").`,
+    `4. Se o prazo não der, peça mais tempo UMA vez com ${PAUSE_TOOLS.more}, até 10 minutos, dizendo o motivo (sem a ferramenta: ${cliCommand} pause more <minutos> "<motivo>").`,
     '',
-    'Depois o Guga retoma você com essa nota. Se você já recebeu este pedido antes, ignore esta repetição.',
-  ].join('\n')
+  ]
+  if (deadline) lines.push('No fim do prazo, quem não parou é interrompido, e a última fala vira a nota de retomada.')
+  lines.push('A pessoa retoma você depois com essa nota. Se você já recebeu este pedido, ignore esta repetição e não responda de novo.')
+  return lines.join('\n')
 }
 
 // ---- report lines -------------------------------------------------------------------------------------------------

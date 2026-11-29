@@ -22,6 +22,7 @@ import * as efforts from './efforts/daemon.ts'
 import * as sync from './sync/daemon.ts'
 import * as remote from './remote/daemon.ts'
 import * as regency from './regency/daemon.ts'
+import * as pause from './pause/daemon.ts'
 
 export const extensions: readonly ExtensionEntry<TetherDaemon>[] = [
   { manifest: claude.manifest, activate: claude.activate },
@@ -43,4 +44,5 @@ export const extensions: readonly ExtensionEntry<TetherDaemon>[] = [
   { manifest: sync.manifest, activate: sync.activate },
   { manifest: remote.manifest, activate: remote.activate },
   { manifest: regency.manifest, activate: regency.activate },
+  { manifest: pause.manifest, activate: pause.activate },
 ]
