@@ -1445,7 +1445,7 @@ export function createChannelViews(host: ChannelHost) {
         : !this.isClosed() ? 'join'
         : this.answer!.channel.desk === undefined ? 'reopen' : 'none'
       const labeled = primary === 'reopen' || (primary === 'join' && !this.isNarrow() && !this.noMembers())
-      return { primary, labeled, more: true, toEnd: !this.isNarrow() }
+      return { primary, labeled, more: true, toEnd: true }
     }
 
     private paintBar(): void {
@@ -1476,10 +1476,10 @@ export function createChannelViews(host: ChannelHost) {
         sub.append(lead)
       }
       sub.append(owner)
-      if (h.closed) sub.append(' · encerrado')
+      if (h.closed) sub.append(el('span', 'ch-sub-closed', ' · encerrado'))
       this.titleBox.append(glyph(h.closed ? 'lock' : 'chats-circle'), el('span', 'ch-name-title', h.title), sub)
       if (h.closed) {
-        // The narrow header drops the subtitle: the state stays as a chip (the wide one says it in the subtitle).
+        // The narrow header keeps the subtitle as a second line; the state also rides beside the name as a chip (the wide one says it in the subtitle).
         const chip = el('span', 'ch-role ch-closed-chip')
         chip.append(glyph('lock'), 'encerrado')
         this.titleBox.append(chip)
@@ -2409,8 +2409,8 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /**
-     * The text of a speech as nodes (never innerHTML): the http(s) and tether:// links in it are links of the app. A plain click
-     * follows (Alt+click on a pane link peeks at it) and the right button opens the link's menu. `files`: how many files the
+     * The text of a speech as nodes (never innerHTML): the http(s) and tether:// links in it are links of the app (targetAnchor),
+     * with every gesture of a link and a plain click that opens too. `files`: how many files the
      * speech carries, the numbers its `[imagem N]` / `[anexo N]` may point at.
      */
     private speech(body: string, files = 0): HTMLElement {
@@ -2469,7 +2469,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /**
-     * The app link for a URL: a plain click follows, Alt+click peeks, the right button opens the link's menu. `shows`: the text a
+     * The app link for a URL (targetAnchor). `shows`: the text a
      * markdown link shows; when it is not the address itself the tip tells the real one, and when it spells ANOTHER address
      * (linkDisguise) the click asks first.
      */
@@ -2477,21 +2477,28 @@ export function createChannelViews(host: ChannelHost) {
       return this.targetAnchor(linkTargetOfUrl(url), text, url, shows)
     }
 
-    /** The anchor of a ready target (a file found in a speech, or the target of a URL): the click, Alt+click and menu of linkAnchor. */
+    /**
+     * The anchor of a ready target (a file found in a speech, or the target of a URL). In the app it is the app's link element
+     * (every gesture of a link; a plain click opens too, the speech being text to read), with the disguise asked before it opens.
+     * The remote web client has no such element: there a plain click follows and the right button asks the host's link menu.
+     */
     private targetAnchor(target: LinkTarget, text?: string, url?: string, shows?: string): HTMLAnchorElement {
-      const a = el('a', 'ch-link', text)
-      a.href = '#'
       const tip = shows === undefined || url === undefined ? undefined : linkTip(shows, url)
-      if (tip) a.title = tip
       const disguise = shows === undefined || url === undefined ? undefined : linkDisguise(shows, url)
+      const confirm = async (): Promise<boolean> =>
+        !disguise || (await host.ask(disguisedLinkDialog(disguise)).catch(() => undefined))?.choice === 'follow'
+      let a: HTMLAnchorElement
+      if (host.linkElement) {
+        // No text: a markdown link's own nodes go inside it afterwards (speech-markdown.ts), never the address on top.
+        a = host.linkElement(target, { text: text ?? '', plainOpens: true, className: 'ch-link', ...(tip ? { title: tip } : {}), ...(disguise ? { before: confirm } : {}) })
+      } else {
+        a = el('a', 'ch-link', text)
+        a.href = '#'
+        if (tip) a.title = tip
+        a.addEventListener('click', ev => { ev.preventDefault(); void confirm().then(ok => { if (ok) host.follow(target) }) })
+        a.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); host.linkMenu(ev.clientX, ev.clientY, target) })
+      }
       if (disguise) a.dataset.disguised = ''
-      a.addEventListener('click', ev => {
-        ev.preventDefault()
-        const opts = ev.altKey && !ev.ctrlKey && !ev.metaKey ? { peek: true } : {}
-        if (!disguise) { host.follow(target, opts); return }
-        void host.ask(disguisedLinkDialog(disguise)).catch(() => undefined).then(r => { if (r?.choice === 'follow') host.follow(target, opts) })
-      })
-      a.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); host.linkMenu(ev.clientX, ev.clientY, target) })
       return a
     }
 

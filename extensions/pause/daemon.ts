@@ -3,7 +3,8 @@
 // - The notice: the core asks `notice { slotId, batchId }` once per live entry it creates, after pause.json and the slot's
 //   request file are on disk. The text and the deadline come from those files, never from the call (any pipe client can send
 //   an ext-request), and an entry is noticed once. It goes inside only (typing into an agent would wake it out of turn) and is
-//   dropped at the entry's deadline. A receipt that says `inside` folds a `delivered` line into the report file.
+//   dropped at the entry's deadline. It is the one delivery that passes the pause's hold on the slot (`pausePass`, honored
+//   for this extension only). A receipt that says `inside` folds a `delivered` line into the report file.
 // - The verbs `pause ack|done|more`: the agent's answers as MCP tools. Each appends the same line the CLI (`tether pause`)
 //   appends to the caller's own report file, so the file stays the one source the core folds; the reply is the model's fold
 //   of that file plus the new line. The CLI exit is left out: `tether pause` is the core's own command there.
@@ -93,7 +94,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
     } catch { /* no usable request file */ }
     if (!body) return { state: 'refused', reason: 'no-request-file' }
     noticed.add(key)
-    const receipt = await api.delivery.deliver(slotId, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body }, { paths: ['inside'], until: entry.deadlineAt })
+    const receipt = await api.delivery.deliver(slotId, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body }, { paths: ['inside'], until: entry.deadlineAt, pausePass: true })
     if (receipt.state === 'inside') markDelivered(slotId, batchId)
     else if (receipt.state === 'queued') waiting.set(receipt.id, { slotId, batchId })
     return { state: receipt.state }

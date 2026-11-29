@@ -2,6 +2,7 @@
 // detect and classify through app/shared/links.ts and call openLink; what "opening" means is registered once by the
 // app's core (main.ts): the browser for http(s), the Explorer for a folder, a file the way Ctrl+P opens it.
 import { followLinkTip, isFollowModifier, type LinkTarget } from '../shared/links.ts'
+import type { LinkHow } from './link-gesture-rules.ts'
 
 export const IS_MAC = /Macintosh/.test(navigator.userAgent)
 export const FOLLOW_LINK_TIP = followLinkTip(IS_MAC)
@@ -13,9 +14,18 @@ export interface LinkOrigin {
   baseDir?: string
   /** Open a file or a note beside the reference pane instead of in it ("Abrir ao lado"). */
   side?: boolean
-  /** A link to a pane peeks at it (Alt+click, "Espiar") instead of going to its tab. */
+  /** Older form of `how: 'peek'`, kept for the surfaces that still pass it. */
   peek?: boolean
+  /**
+   * How it opens (link-gesture-rules.ts): `open` (the default) in a tab; `peek` / `view` in the small / large quick view when
+   * the quick view can show the target (a pane), else in a tab; `external` outside the tether (an address in the system's
+   * browser, a file in its default program, a folder in the file manager; a pane, channel or note has no outside: nothing).
+   */
+  how?: LinkHow
 }
+
+/** The way an origin asks a link to open (`how`, else the older `peek`, else `open`). */
+export const howOf = (origin: LinkOrigin): LinkHow => origin.how ?? (origin.peek ? 'peek' : 'open')
 
 /** Whether the peek modifier is down: Alt (Option on macOS), alone (Ctrl or Cmd with it is the follow gesture). */
 export const isPeekModifier = (ev: MouseEvent | KeyboardEvent): boolean => ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey
