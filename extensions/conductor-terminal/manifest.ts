@@ -6,7 +6,7 @@ export const manifest: ExtensionManifest = {
   id: 'conductor-terminal',
   version: '0.1.0',
   displayName: 'Condutor do terminal',
-  description: 'Ensina o Tether for agents a digitar, teclar e ler a tela de qualquer guia de terminal, inclusive de um CLI sem condutor próprio.',
+  description: 'Ensina o Tether para agentes a digitar, teclar e ler a tela de qualquer guia de terminal, inclusive de um CLI sem condutor próprio.',
   hosts: ['daemon'],
   optional: true,
   requires: ['for-agents'],

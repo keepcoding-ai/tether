@@ -60,6 +60,7 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
       view: path => filesIpc.invoke('view', path),
     },
     follow: (target, opts) => ui.links.follow(target, opts),
+    resolvePath: candidate => ui.links.resolvePath(candidate),
     linkMenu: (x, y, target) => { ui.links.showMenu(x, y, target) },
     menu: (x, y, entries) => ui.menus.context(x, y, entries),
     ask: spec => ui.dialogs.ask(spec),

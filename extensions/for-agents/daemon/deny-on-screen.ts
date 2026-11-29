@@ -1,4 +1,4 @@
-// The refusal of a permission card on the screen of an unsafe guia nobody commands (Soul and Codex; Claude has its own hook).
+// The refusal of a permission card on the screen of an unsafe guia nobody commands (Soul, Hands and Codex; Claude has its own hook).
 //
 // A guia launched with its permissions released (`SlotState.unsafe`) that still shows a permission card is a card that would wait
 // for a person for good (the engine only asks about what it judges dangerous). With no owner to answer it, the tether answers
@@ -35,7 +35,7 @@ export const SETTING_KEY = 'extensions.for-agents.denyPermissionPromptsOnScreen'
 /** The key before the manifest declared it: still honoured when the new one is unset. */
 export const LEGACY_SETTING_KEY = 'agents.denyPermissionPromptsOnScreen'
 /** The engines this covers. */
-const KINDS: readonly string[] = ['soul', 'codex']
+const KINDS: readonly string[] = ['soul', 'hands', 'codex']
 /** After "no", how long the card has to leave the screen before the message is delivered, and how often it is checked. */
 export const GONE_WAIT_MS = 4000
 export const GONE_POLL_MS = 150

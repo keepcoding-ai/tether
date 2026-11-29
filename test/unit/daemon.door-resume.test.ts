@@ -9,7 +9,7 @@ import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
-import { slotPauseReportPath } from '../../src/core/paths.ts'
+import { slotAttentionPath, slotPauseReportPath } from '../../src/core/paths.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { DeliveryMessage, DeliveryReceipt, DoorDelivery, DoorSlots } from '../../src/daemon/door/types.ts'
 import { USER_QUIET_MS } from '../../src/daemon/door/user-presence.ts'
@@ -91,13 +91,21 @@ describe('pause resume through the agent door (D6b)', () => {
     await waitUntil(() => slots.get(id)?.status === 'running' && slots.readScreen(id).data.includes('READY'), 30_000, `${name} running`)
     return id
   }
-  /** A batch over `id` brought to `paused` (the agent said it stopped). */
+  /** The attention file says a turn started or ended, as the engine's hook would. */
+  const turn = async (id: string, kind: 'start' | 'done'): Promise<void> => {
+    writeFileSync(slotAttentionPath(home, id), JSON.stringify({ ts: new Date().toISOString(), kind }))
+    // An idle slot carries no `turn` in its state: only busy is spelled out.
+    await waitUntil(() => (slots.get(id)?.turn === 'busy') === (kind === 'start'), 10_000, `turn ${kind}`)
+  }
+  /** A batch over `id`, mid-turn, brought to `paused` (the agent said it stopped and its turn ended). */
   const paused = async (id: string): Promise<void> => {
+    await turn(id, 'start')
     const batch = (await rec.client.request({ t: 'pause-start', slotIds: [id] })).pause!
     for (const kind of ['delivered', 'done']) {
       appendFileSync(slotPauseReportPath(home, id), JSON.stringify({ ts: new Date().toISOString(), batchId: batch.id, kind, ...(kind === 'done' ? { text: 'nota' } : {}) }) + '\n')
     }
     await waitUntil(() => events.at(-1)?.state === 'paused', 10_000, 'batch paused')
+    await turn(id, 'done')
   }
   const resumed = (): Promise<void> => waitUntil(() => events.at(-1)?.state === 'closed', 10_000, 'batch closed')
 

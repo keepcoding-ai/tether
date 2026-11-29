@@ -71,6 +71,9 @@ async function bench() {
   return { ctx, store, objects, port, state, notes, off, dropDesk: (id: string) => { map = { ...map, desks: map.desks.filter((d) => d.id !== id) } }, ownerOf: (d: string) => owners.deskOwnership(d) }
 }
 
+/** Links a desk the way the screen's "Nova mesa para esta frente" does: the desk is the effort's own. */
+const own = (b: Awaited<ReturnType<typeof bench>>, id: string, desk: string) => setEffort(b.ctx, GUGA, id, { desk, deskCreated: true })
+
 const until = async (fn: () => Promise<boolean>): Promise<void> => {
   for (let i = 0; i < 100; i++) { if (await fn()) return; await new Promise((r) => setTimeout(r, 20)) }
   assert.fail('condition not reached')
@@ -80,13 +83,13 @@ describe('efforts desk', () => {
   let b: Awaited<ReturnType<typeof bench>>
   beforeEach(async () => { b = await bench() })
 
-  test('a desk given by id, or by name, goes to the owner of the effort and is stored by id', async () => {
+  test('a desk made for the effort, by id or by name, goes to the owner of the effort and is stored by id', async () => {
     const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1' })
-    const byId = await setEffort(b.ctx, GUGA, e.id, { desk: 'd1' })
+    const byId = await own(b, e.id, 'd1')
     assert.equal(byId.desk, 'd1')
     assert.deepEqual({ owner: b.ownerOf('d1')?.owner, by: b.ownerOf('d1')?.givenBy }, { owner: 'a1', by: `effort:${e.id}` })
     const f = await createEffort(b.ctx, GUGA, { title: 'Dois', owner: 'a2' })
-    const byName = await setEffort(b.ctx, GUGA, f.id, { desk: ' obra ' })
+    const byName = await setEffort(b.ctx, GUGA, f.id, { desk: ' obra ', deskCreated: true })
     assert.equal(byName.desk, 'd2')
     assert.equal(b.ownerOf('d2')?.owner, 'a2')
   })
@@ -98,9 +101,10 @@ describe('efforts desk', () => {
     assert.equal((await readEffort(b.ctx, e.id)).effort.desk, undefined)
   })
 
-  test('taking a desk from another owner is told in Activity of the effort', async () => {
+  test('a desk made for the effort that already had an owner: the handover is told in Activity of the effort', async () => {
     await b.objects.set('desk', 'd1', 'owner', { owner: 'a2', since: 'x', givenBy: 'user' })
-    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1', desk: 'd1' })
+    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1' })
+    await own(b, e.id, 'd1')
     assert.equal(b.ownerOf('d1')?.owner, 'a1')
     assert.ok((await b.notes(e.id)).some((t) => /^a mesa Casa passou de Beto para .*Ana.* \(pela frente\)$/.test(t)))
     const entry = (await b.store.activity(e.id, { limit: 100 })).find((a) => a.field === 'desk-owner')
@@ -109,8 +113,9 @@ describe('efforts desk', () => {
     assert.match(entry?.to ?? '', /Ana/)
   })
 
-  test('changing the owner of the effort passes the desk along; the old owner loses it', async () => {
-    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1', desk: 'd1' })
+  test('changing the owner of the effort passes its own desk along; the old owner loses it', async () => {
+    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1' })
+    await own(b, e.id, 'd1')
     await setOwner(b.ctx, GUGA, e.id, 'a2')
     assert.equal(b.ownerOf('d1')?.owner, 'a2')
     assert.equal(b.ownerOf('d1')?.givenBy, `effort:${e.id}`)
@@ -119,19 +124,58 @@ describe('efforts desk', () => {
     assert.equal((await b.notes(e.id)).filter((t) => /por fora/.test(t)).length, 0)
   })
 
-  test('taking the desk off the effort takes the ownership only if this effort gave it', async () => {
+  test('linking a desk with an owner leaves the owner; unlinking leaves the desk with the same owner', async () => {
+    await b.objects.set('desk', 'd1', 'owner', { owner: 'a2', since: 'x', givenBy: 'user' })
+    const before = JSON.stringify(b.ownerOf('d1'))
     const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1', desk: 'd1' })
+    assert.equal(JSON.stringify(b.ownerOf('d1')), before)
+    const f = await createEffort(b.ctx, GUGA, { title: 'Dois', owner: 'a1' })
+    assert.equal((await setEffort(b.ctx, GUGA, f.id, { desk: 'd1' })).desk, 'd1')
+    assert.equal(JSON.stringify(b.ownerOf('d1')), before)
+    await setOwner(b.ctx, GUGA, f.id, 'a2')
+    await setOwner(b.ctx, GUGA, e.id, 'a2')
+    assert.equal(JSON.stringify(b.ownerOf('d1')), before)
     await setEffort(b.ctx, GUGA, e.id, { desk: null })
-    assert.equal(b.ownerOf('d1'), undefined)
+    await setEffort(b.ctx, GUGA, f.id, { desk: '' })
+    assert.equal(JSON.stringify(b.ownerOf('d1')), before)
+    assert.equal((await b.notes(e.id)).filter((t) => /passou de/.test(t)).length, 0)
+  })
+
+  test('a link to a desk with no owner leaves it without owner and does not invent one', async () => {
+    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1', desk: 'd2' })
+    assert.equal(b.ownerOf('d2'), undefined)
+    await setEffort(b.ctx, GUGA, e.id, { desk: null })
+    assert.equal(b.ownerOf('d2'), undefined)
+  })
+
+  test('a desk made for the effort keeps its owner when it is unlinked (never left without one)', async () => {
+    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1' })
+    await own(b, e.id, 'd1')
+    assert.equal(b.ownerOf('d1')?.owner, 'a1')
+    await setEffort(b.ctx, GUGA, e.id, { desk: null })
+    assert.equal(b.ownerOf('d1')?.owner, 'a1')
+    assert.equal((await readEffort(b.ctx, e.id)).effort.desk, undefined)
+  })
+
+  test('an effort that gave a desk that had an owner B gives it back to B when unlinked (the old case)', async () => {
+    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1', desk: 'd1' })
+    // the record the old regime's give would leave: the effort holds the desk, B held it before
+    await b.objects.set('desk', 'd1', 'owner', { owner: 'a1', since: 'x', givenBy: `effort:${e.id}` })
+    await b.store.setDeskLink(e.id, { desk: 'd1', created: true, gave: true, previous: { owner: 'a2', givenBy: 'user' } })
+    await setEffort(b.ctx, GUGA, e.id, { desk: null })
+    assert.equal(b.ownerOf('d1')?.owner, 'a2')
+    assert.ok((await b.notes(e.id)).some((t) => /voltou para/.test(t)))
+    // taken meanwhile by the person: not touched
     const f = await createEffort(b.ctx, GUGA, { title: 'Dois', owner: 'a1', desk: 'd2' })
-    await b.objects.set('desk', 'd2', 'owner', { owner: 'a2', since: 'x', givenBy: 'user' })
+    await b.objects.set('desk', 'd2', 'owner', { owner: 'a1', since: 'x', givenBy: 'user' })
+    await b.store.setDeskLink(f.id, { desk: 'd2', created: true, gave: true, previous: { owner: 'a2', givenBy: 'user' } })
     await setEffort(b.ctx, GUGA, f.id, { desk: null })
-    assert.equal(b.ownerOf('d2')?.owner, 'a2')
-    assert.equal((await readEffort(b.ctx, f.id)).effort.desk, undefined)
+    assert.equal(b.ownerOf('d2')?.owner, 'a1')
   })
 
   test('a change from outside is told in Activity; the link stays and the next owner change takes the desk back', async () => {
-    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1', desk: 'd1' })
+    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1' })
+    await own(b, e.id, 'd1')
     await b.objects.set('desk', 'd1', 'owner', { owner: 'a2', since: 'x', givenBy: 'user' })
     await until(async () => (await b.notes(e.id)).some((t) => /mudou por fora/.test(t)))
     assert.equal((await readEffort(b.ctx, e.id)).effort.desk, 'd1')
@@ -141,17 +185,21 @@ describe('efforts desk', () => {
     await until(async () => (await b.notes(e.id)).some((t) => /ficou sem dono/.test(t)))
   })
 
-  test('two efforts on one desk: the last assignment holds it, the other tells and does not release it', async () => {
-    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1', desk: 'd1' })
-    const f = await createEffort(b.ctx, GUGA, { title: 'Dois', owner: 'a2', desk: 'd1' })
+  test('two efforts on one desk made for them: the last assignment holds it, the other tells and does not release it', async () => {
+    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1' })
+    await own(b, e.id, 'd1')
+    const f = await createEffort(b.ctx, GUGA, { title: 'Dois', owner: 'a2' })
+    await own(b, f.id, 'd1')
     assert.equal(b.ownerOf('d1')?.owner, 'a2')
     assert.ok((await b.notes(e.id)).some((t) => /tomada por outra frente/.test(t)))
     await setEffort(b.ctx, GUGA, e.id, { desk: null })
+    assert.equal(b.ownerOf('d1')?.owner, 'a2')
     assert.equal(b.ownerOf('d1')?.givenBy, `effort:${f.id}`)
   })
 
   test('the start reconciles a missing or stale ownership once, and leaves a desk the person holds', async () => {
-    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1', desk: 'd1' })
+    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1' })
+    await own(b, e.id, 'd1')
     await b.objects.set('desk', 'd1', 'owner', { owner: 'a2', since: 'x', givenBy: `effort:${e.id}` })
     const f = await createEffort(b.ctx, GUGA, { title: 'Dois', owner: 'a1', desk: 'd2' })
     await b.objects.set('desk', 'd2', 'owner', { owner: 'a2', since: 'x', givenBy: 'user' })
@@ -167,11 +215,34 @@ describe('efforts desk', () => {
   test('with for-agents off, set keeps the link and says the ownership was not given', async () => {
     b.state.on = false
     const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1' })
-    const s = await setEffort(b.ctx, GUGA, e.id, { desk: 'd1' })
+    const s = await own(b, e.id, 'd1')
     assert.equal(s.desk, 'd1')
     assert.ok((await b.notes(e.id)).some((t) => /posse da mesa Casa não foi dada/.test(t)))
     await setEffort(b.ctx, GUGA, e.id, { desk: null })
     await reconcileDesks(b.ctx)
+  })
+
+  test('the start does not touch a desk that was only linked, even when its owner is someone else', async () => {
+    const e = await createEffort(b.ctx, GUGA, { title: 'Um', owner: 'a1', desk: 'd1' })
+    await b.objects.set('desk', 'd1', 'owner', { owner: 'a2', since: 'x', givenBy: `effort:${e.id}` })
+    await reconcileDesks(b.ctx)
+    assert.equal(b.ownerOf('d1')?.owner, 'a2')
+    assert.deepEqual((await b.notes(e.id)).filter((t) => /mesa/.test(t)), [])
+  })
+
+  test('the day it broke: efforts of several benches made on the desk of another owner, then cleared: the owner never changes and the desk is never left without one', async () => {
+    await b.objects.set('desk', 'd1', 'owner', { owner: 'a1', since: 'x', givenBy: 'user' })
+    const seen: Array<string | undefined> = []
+    const sub = b.objects.onDidChange((e) => { if (e.kind === 'desk' && e.id === 'd1' && e.key === 'owner') seen.push((e.value as { owner?: string } | undefined)?.owner) })
+    const made = []
+    for (const [title, owner] of [['A', 'a2'], ['B', 'a2'], ['C', 'a1']] as const) made.push(await createEffort(b.ctx, { id: owner, name: owner }, { title, desk: 'd1' }))
+    for (const e of made) await setEffort(b.ctx, { id: e.owner, name: e.ownerName }, e.id, { desk: '' })
+    await new Promise((r) => setTimeout(r, 80))
+    sub.dispose()
+    assert.equal(b.ownerOf('d1')?.owner, 'a1')
+    assert.equal(b.ownerOf('d1')?.givenBy, 'user')
+    assert.deepEqual(seen, [], 'not one write on the desk owner')
+    for (const e of made) assert.deepEqual((await b.notes(e.id)).filter((t) => /mesa/.test(t)), [])
   })
 
   test('read and list bring the current desk name, or deskGone when it is gone', async () => {

@@ -4,7 +4,6 @@
 // what the person is typing in.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import { STATUS_LABEL } from '../rules.ts'
 import type { EffortsIpc } from '../ipc.ts'
 import { createActivity, type ActivitySnapshot } from './effort-activity.ts'
 import { createAttachments, type AttachmentsSnapshot, type AttachSystem } from './effort-attachments.ts'
@@ -72,8 +71,6 @@ export class EffortPane implements IContentRenderer {
   private readonly main = el('div', 'ef-ep-main')
   private readonly side = el('aside', 'ef-ep-side')
   private readonly sideHead = el('div', 'ef-ep-side-h')
-  private readonly sideName = el('span', 'ef-ep-side-n')
-  private readonly sideStatus = el('span', 'ef-ep-side-st')
   private readonly sideBody = el('div', 'ef-ep-side-b')
   private readonly membersHost = el('div', 'ef-ep-members')
   private readonly fold = el('button', 'ef-ep-fold')
@@ -149,7 +146,7 @@ export class EffortPane implements IContentRenderer {
       this.element.classList.toggle('side-off', off)
       this.fold.setAttribute('aria-pressed', String(off))
     })
-    this.sideHead.append(this.sideName, this.sideStatus, this.fold)
+    this.sideHead.append(this.fold)
     this.side.append(this.sideHead, this.sideBody, this.membersHost)
     this.element.append(this.main, this.side, this.toast)
     this.api.setTitle?.(paneTitle(this.host.client.get(this.effortId)?.title))
@@ -254,9 +251,6 @@ export class EffortPane implements IContentRenderer {
 
   private paintSide(r: EffortRead): void {
     const channelId = r.effort.channel
-    this.sideName.textContent = r.room ? `#${r.room}` : ''
-    this.sideStatus.textContent = STATUS_LABEL[r.effort.status]
-    this.sideStatus.dataset.status = r.effort.status
     if (this.mounted && this.mounted.channelId !== channelId) this.unmount()
     if (this.mounted) return
     this.sideBody.replaceChildren()
