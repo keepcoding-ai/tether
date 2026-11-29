@@ -594,11 +594,15 @@ export class TerminalPanel implements IContentRenderer {
     if (this.disposed) return
     this.term.open(this.termHost)
     this.opened = true
+    this.addons.setVisible(false) // WebGL waits for the first "in view" report below
     this.loadRenderer()
     this.ensureFont()
     this.observer = new ResizeObserver(() => this.scheduleFit())
     this.observer.observe(this.termHost)
-    this.visibility = new VisibilityReporter(this.termHost, visible => window.tether.panelVisible?.(this.slotId, visible))
+    this.visibility = new VisibilityReporter(this.termHost, visible => {
+      this.addons.setVisible(visible)
+      window.tether.panelVisible?.(this.slotId, visible)
+    })
     this.scheduleFit()
     if (api.isActive) focusIfStillActive(api, () => this.term.focus())
     await this.host.daemonReady()

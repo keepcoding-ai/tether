@@ -6,6 +6,7 @@
 import { Terminal } from '@xterm/xterm'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { LigaturesAddon } from '@xterm/addon-ligatures'
+import { WebglSlot, type WebglLoader } from './webgl-slot.ts'
 import {
   DEFAULT_APPEARANCE, FONT_SIZE_RANGE, FONT_WEIGHT_STEP, fontLoadSpecs, fontOf, LINE_HEIGHT_RANGE, normalizeAppearance, SCROLLBACK_RANGE,
   TERMINAL_FONTS, TERMINAL_PRESETS, terminalFontOptions, terminalTheme, weightLabel, type TerminalAppearance, type TerminalFontId,
@@ -31,34 +32,39 @@ export type TerminalRenderer = 'webgl' | 'dom'
  */
 export class TerminalAddons {
   private readonly term: Terminal
-  private webgl: WebglAddon | undefined
+  private readonly webgl: WebglSlot
   private ligatures: LigaturesAddon | undefined
   private ligatureFont: TerminalFontId | undefined
-  /** The WebGL context was lost once: the terminal stays on the DOM renderer from then on. */
-  private lost = false
 
-  constructor(term: Terminal) { this.term = term }
+  constructor(term: Terminal) {
+    this.term = term
+    this.webgl = new WebglSlot(term, loadWebglRenderer)
+  }
 
-  get renderer(): TerminalRenderer { return this.webgl ? 'webgl' : 'dom' }
+  get renderer(): TerminalRenderer { return this.webgl.active ? 'webgl' : 'dom' }
   /** True while the ligatures addon is loaded (the state the terminal really is in). */
   get ligaturesActive(): boolean { return this.ligatures !== undefined }
 
-  /** After `term.open()`: the ligatures the appearance asks for, then the renderer. */
+  /** After `term.open()`: the ligatures the appearance asks for, then the renderer (not while out of view). */
   start(appearance: TerminalAppearance): void {
     this.setLigatures(appearance)
-    this.loadWebgl()
+    this.webgl.start()
   }
+
+  /**
+   * In view: WebGL. Out of view: the WebGL addon is released (its context goes back to the browser) and the DOM
+   * renderer carries on. Releasing is ours, so it never counts as a lost context (see WebglSlot).
+   */
+  setVisible(visible: boolean): void { this.webgl.setVisible(visible) }
 
   /** An appearance change: when the ligatures change (on/off, or another font's list), WebGL is reloaded after them. */
   update(appearance: TerminalAppearance): void {
     if (!this.term.element) return
     const want = wantsLigatures(appearance)
     if (want === this.ligaturesActive && (!want || appearance.font === this.ligatureFont)) return
-    const hadWebgl = this.webgl !== undefined
-    this.webgl?.dispose()
-    this.webgl = undefined
+    const hadWebgl = this.webgl.drop()
     this.setLigatures(appearance)
-    if (hadWebgl) this.loadWebgl()
+    if (hadWebgl) this.webgl.load()
   }
 
   private setLigatures(appearance: TerminalAppearance): void {
@@ -76,27 +82,20 @@ export class TerminalAddons {
     this.term.element?.classList.toggle('ligatures', want)
   }
 
-  private loadWebgl(): void {
-    if (this.lost) return
-    const webgl = loadWebglRenderer(this.term, () => {
-      if (this.webgl === webgl) this.webgl = undefined
-      this.lost = true
-    })
-    this.webgl = webgl
-  }
 }
 
 /**
  * Loads the WebGL renderer on an opened xterm; undefined when the GPU is not there (the DOM renderer stays).
- * On a lost context the addon is disposed (xterm falls back to DOM) and `onLost` runs.
+ * On a lost context the addon is disposed (xterm falls back to DOM) and `onLost` runs. The returned handle
+ * detaches the loss listener before disposing, so releasing the addon never reads as a loss.
  */
-function loadWebglRenderer(term: Terminal, onLost: () => void): WebglAddon | undefined {
+const loadWebglRenderer: WebglLoader = (term, onLost) => {
   try {
     // preserveDrawingBuffer: the canvas keeps its last frame, so a window capture (E2E screenshots) sees it.
     const webgl = new WebglAddon(true)
-    webgl.onContextLoss(() => { webgl.dispose(); onLost() })
+    const sub = webgl.onContextLoss(() => { webgl.dispose(); onLost() })
     term.loadAddon(webgl)
-    return webgl
+    return { dispose: () => { sub.dispose(); webgl.dispose() } }
   } catch {
     return undefined
   }
