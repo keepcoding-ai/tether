@@ -988,7 +988,10 @@ function birthOnDesks(reference: string | undefined, target: Target | undefined)
   const desk = birth ? desks.desk(birth.deskId) : undefined
   if (!birth || !desk) return { dest: desks, reference, target }
   const keep = reference !== undefined && refDesk === birth.deskId
-  return { dest: desk, reference: keep ? reference : undefined, target: keep ? target : undefined, ...(birth.goThere ? { go: birth.deskId } : {}) }
+  // An explicit target with no reference (a frame or desk edge, e.g. an extension's `{ level: 'frame', placement: 'right' }`)
+  // is the opener's pointing and does not depend on any pane: it holds in whichever desk the rule picked.
+  const keepTarget = keep || (reference === undefined && target !== undefined)
+  return { dest: desk, reference: keep ? reference : undefined, target: keepTarget ? target : undefined, ...(birth.goThere ? { go: birth.deskId } : {}) }
 }
 
 /** The pane's opening folder: a terminal's cwd, a note's repository, an empty pane's suggestion; undefined for none. */
