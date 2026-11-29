@@ -129,7 +129,7 @@ test('app chooser: popup, strip "+", Ctrl+N, origins, digits, focus mode, edge "
     assert.equal(snap.shown[0]!.id, 'claude')
     assert.ok(snap.shown.some(s => s.id === 'kind:note-new') && snap.shown.some(s => s.id === 'kind:empty'), 'notes and the empty pane are offered in the popup')
     assert.ok(snap.focused, 'the search has the keyboard')
-    assert.deepEqual(await page.locator('#dlg-new .ch-sep').allInnerTexts().then(l => l.map(s => s.trim().toLowerCase())), ['claude', 'soul', 'shell', 'nota', 'vazio'])
+    assert.deepEqual(await page.locator('#dlg-new .ch-sep').allInnerTexts().then(l => l.map(s => s.trim().toLowerCase())), ['claude', 'soul', 'hands', 'codex', 'shell', 'nota', 'vazio'])
     assert.equal(await page.locator('#dlg-new .btn.primary .go-l').innerText(), 'Abrir')
     await page.fill('#dlg-new .ch-path-input', work)
     await page.click('#dlg-new .ch-item[data-id="powershell"]')
