@@ -1055,6 +1055,43 @@ describe('relay core: token buckets, violations and the automatic ban', () => {
     core.shutdown()
   })
 
+  test('B-5: bytes per house per hour and per day, both directions: past them its routes are refused as a limit, no ban', async () => {
+    const HOUR = 3_600_000
+    const t = timed({ houseBytesPerHour: 3_000, houseBytesPerDay: 5_000, idleMs: 100 * HOUR, accountTtlMs: 100 * HOUR })
+    const { core, logs } = t
+    const h = await makeHome()
+    const H = await house(core, h)
+    const dev = await makeDevice(h, AUD)
+    const chunk = new Uint8Array(998).fill(0x20) // a DATA of 1 000 bytes, a ROUTE_DATA of 1 004
+    let d = await device(core, dev)
+    core.message(d.peer, data(chunk), true)
+    core.message(H.peer, routeData(routeOpens(H.conn).at(-1)!.routeId, chunk), true)
+    assert.equal(d.conn.last('device')?.type, 'DATA', '2 004 bytes of the hour')
+    core.message(d.peer, data(chunk), true)
+    assert.equal(d.conn.closedWith, 'terminate', 'the frame that passes 3 000 drops its route')
+    assert.ok(logs.some(l => l.includes('"limit.house-quota"')))
+    const refused = await attempt(t, 'device', nR => deviceAdmit(dev, nR, AUD))
+    const offline = await attempt(t, 'device', async nR => deviceAdmit(await makeDevice(await makeHome(), AUD), nR, AUD))
+    assert.deepEqual(refused, offline, 'until the hour ends, no route: the refusal of an offline house')
+    t.time.advance(HOUR)
+    d = await device(core, dev)
+    assert.equal(d.reply, 'R_OK', 'a new hour')
+    core.message(d.peer, data(chunk), true)
+    core.message(d.peer, data(chunk), true)
+    core.message(d.peer, data(chunk), true)
+    assert.equal(d.conn.closedWith, 'terminate', 'the day: 2 004 + 2 000, and the next passes 5 000')
+    t.time.advance(HOUR)
+    const dayGone = await attempt(t, 'device', nR => deviceAdmit(dev, nR, AUD))
+    assert.deepEqual(dayGone, offline, 'a new hour, the same day: still refused')
+    t.time.advance(24 * HOUR)
+    assert.equal((await device(core, dev)).reply, 'R_OK', 'a new day')
+    assert.equal(H.conn.closedWith, undefined)
+    assert.equal(core.stats().violations, 0, 'a quota is a limit, never a violation')
+    assert.equal(core.isBanned(toHex(h.houseId)), false)
+    assert.deepEqual([RELAY_LIMITS.houseBytesPerHour, RELAY_LIMITS.houseBytesPerDay], [4 * 1024 ** 3, 32 * 1024 ** 3])
+    core.shutdown()
+  })
+
   test('H_DENY has its own rhythm: over it the frame is refused whole with R_NOTICE 0x02 and counted', async () => {
     const t = timed({ denyBurst: 2, denyPerMinute: 60 })
     const { core } = t

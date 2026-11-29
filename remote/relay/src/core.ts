@@ -184,6 +184,11 @@ interface Rates {
   used: number
 }
 
+/** Bytes one house routed, both directions, in the hour and the day that started at `hourStart` and `dayStart`. */
+interface Quota { hourStart: number; hour: number; dayStart: number; day: number }
+
+const DAY_MS = 86_400_000
+
 /** Pair failures of one IP in the window that started at `start` (monotonic). */
 interface PairFails { count: number; start: number }
 
@@ -369,6 +374,11 @@ export class RelayCore {
   readonly #deniedTickets = new Map<string, number>()
   /** `${ip} ${houseId}` → d2h overflows in the window, in order of window start. At most `maxRateIps`. */
   readonly #floods = new Map<string, PairFails>()
+  /**
+   * houseId → bytes routed in its hour and its day (B-5), in order of the start of its day window: the sweep stops at
+   * the first live one, a full table (maxAccounts) forgets the oldest.
+   */
+  readonly #quotas = new Map<string, Quota>()
   /** /24 or /48 → refusals since the last `takeRefusedPrefixes`. At most MAX_REFUSED_PREFIXES; past it, `#refusedOther`. */
   readonly #refused = new Map<string, number>()
   #refusedOther = 0
@@ -498,6 +508,7 @@ export class RelayCore {
     this.#pairFails.clear()
     this.#deniedTickets.clear()
     this.#floods.clear()
+    this.#quotas.clear()
     this.#refused.clear()
     this.#refusedOther = 0
     this.#accounts.clear()
@@ -871,6 +882,8 @@ export class RelayCore {
   /** Admits a device into a route of `house`, or leaves it to the uniform refusal when the house is full. */
   #openRoute(peer: Peer, house: HouseEntry, kind: number, hint: Bytes): boolean {
     if (house.routes.size >= this.limits.routesPerHouse) return false
+    // A house past its bytes of the hour or the day takes no route until the window ends (B-5): a limit, not a ban.
+    if (this.#quotaSpent(house.id, this.#clock.mono())) { this.#log('limit.house-quota', { at: 'route' }); return false }
     let id = house.nextRouteId
     while (house.routes.has(id) || id === 0) id = (id + 1) % U32
     house.nextRouteId = (id + 1) % U32
@@ -1024,6 +1037,7 @@ export class RelayCore {
       if (top) this.#slow(top)
       return
     }
+    if (!this.#chargeQuota(house.id, size, now)) return this.#overQuota(peer)
     const frame = encodeOuter({ type: 'ROUTE_DATA', routeId: peer.routeId, inner: f.inner })
     // The house queue is full: the route writing into it goes, the relay does not hold its bytes (5.7).
     if (!this.#fits(house.peer, frame, this.limits.houseQueueBytes)) return this.#slow(peer)
@@ -1045,6 +1059,7 @@ export class RelayCore {
         return this.#violation(account, now)
       }
       if (!device) return this.#discard(house, f.routeId)
+      if (!this.#chargeQuota(house.id, size, now)) return this.#overQuota(device)
       // The one byte of an inner frame the relay reads: a P4 means the house opened a P3, and the route no longer counts.
       if (device.pairPending && f.inner[0] === ITYPE.P4) device.pairPending = false
       const frame = encodeOuter({ type: 'DATA', inner: f.inner })
@@ -1365,6 +1380,52 @@ export class RelayCore {
     this.#evict(id)
   }
 
+  // ---- Bytes per house per hour and per day (B-5) -------------------------------------------------------------
+
+  #quotaOf(id: string, now: number): Quota {
+    let q = this.#quotas.get(id)
+    if (q && now - q.dayStart >= DAY_MS) { this.#quotas.delete(id); q = undefined }
+    if (!q) {
+      if (this.#quotas.size >= this.limits.maxAccounts) {
+        const oldest = this.#quotas.keys().next()
+        if (!oldest.done) this.#quotas.delete(oldest.value)
+      }
+      q = { hourStart: now, hour: 0, dayStart: now, day: 0 }
+      this.#quotas.set(id, q)
+    }
+    if (now - q.hourStart >= HOUR_MS) { q.hourStart = now; q.hour = 0 }
+    return q
+  }
+
+  /** Counts `size` routed bytes for house `id`; false, with nothing counted, when that passes the hour or the day. */
+  #chargeQuota(id: string, size: number, now: number): boolean {
+    const q = this.#quotaOf(id, now)
+    const l = this.limits
+    if (q.hour + size > l.houseBytesPerHour || q.day + size > l.houseBytesPerDay) {
+      // The window is spent from now on: new routes are refused until it ends, not only this frame.
+      if (q.hour + size > l.houseBytesPerHour) q.hour = l.houseBytesPerHour
+      if (q.day + size > l.houseBytesPerDay) q.day = l.houseBytesPerDay
+      return false
+    }
+    q.hour += size
+    q.day += size
+    return true
+  }
+
+  #quotaSpent(id: string, now: number): boolean {
+    const q = this.#quotas.get(id)
+    if (!q) return false
+    const day = now - q.dayStart < DAY_MS && q.day >= this.limits.houseBytesPerDay
+    const hour = now - q.hourStart < HOUR_MS && q.hour >= this.limits.houseBytesPerHour
+    return day || hour
+  }
+
+  /** A frame past the house's quota: the route goes, as with a limit; the house is not charged a violation. */
+  #overQuota(route: Peer): void {
+    this.#log('limit.house-quota', { at: 'frame' })
+    if (route.state !== 'closed') this.#drop(route, 'terminate')
+  }
+
   /** The slow route is dropped at once: its socket is terminated and its bytes are not kept (5.7). */
   #slow(device: Peer): void {
     if (device.state === 'closed') return
@@ -1618,6 +1679,10 @@ export class RelayCore {
     for (const [key, e] of this.#floods) {
       if (now - e.start < this.limits.floodWindowMs) break
       this.#floods.delete(key)
+    }
+    for (const [id, q] of this.#quotas) {
+      if (now - q.dayStart < DAY_MS) break
+      this.#quotas.delete(id)
     }
     // In order of last use: the first live account ends the pass. One online is kept and moves to the end.
     const ttl = Math.max(1, this.limits.accountTtlMs)
