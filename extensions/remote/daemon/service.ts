@@ -25,7 +25,7 @@ import {
   type SessionEnded,
 } from '../../../src/remoted/ipc.ts'
 import {
-  acceptCurrent, chosenScopes, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, migrateScopes, originAllowed,
+  acceptCurrent, chosenScopes, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, KEEP_DOWN, KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, migrateScopes, originAllowed,
   PAIR_ID_RE, pairedRelay, parseConfig, parseRegistry, pruneRegistry, relayAud, relayChangeVoids, relayOf, RELAY_CHANGE_WARNING, renewDevice, sanitizeLive, scopeBits,
   SCOPE_MIGRATION_IDS, servedRelay, serializeRegistry, toPortalDevice, webUrlAllowed, withScopes, type DeviceEntry, type RelayChoice, type RemoteConfig, type RemoteRequest,
 } from '../rules.ts'
@@ -103,8 +103,10 @@ export class RemoteService {
   /** A device for the screen: `biometrics` only for a credential that serves under the current address of the phone's app. */
   #view(d: DeviceEntry): ReturnType<typeof deviceView> { return deviceView(d, webRelyingParty(this.#webUrl)) }
   /** The phone app's address in force: the served relay's, or the last one's while off. */
-  get #webUrl(): string | undefined { return (servedRelay(this.#config) ?? pairedRelay(this.#config))?.webUrl }
+  get #webUrl(): string | undefined { return (this.#served(this.#config) ?? pairedRelay(this.#config))?.webUrl }
   get #on(): boolean { return this.#config.mode !== 'off' }
+  get #keepAvailable(): boolean { return this.#d.keepAvailable ?? KEEP_RELAY.available }
+  #served(c: RemoteConfig): ReturnType<typeof servedRelay> { return servedRelay(c, this.#keepAvailable) }
   get #terms(): { version: number; text: string } { return this.#d.keepTerms ?? KEEP_TERMS }
   get #bench(): boolean { return remoteBenchOn(this.#d.env, this.#d.home) }
 
@@ -175,7 +177,12 @@ export class RemoteService {
 
   async #startPortal(): Promise<void> {
     if (this.#portal) return
-    const relay = servedRelay(this.#config)?.relayUrl
+    if (this.#config.mode === 'keep' && !this.#keepAvailable) {
+      // On the Keep's relay and the Keep took it down: no portal, and the status says why (the mode stays as the person chose).
+      this.#portalState = { kind: 'refused', reason: KEEP_DOWN }
+      throw new DoorError('bad-request', KEEP_DOWN)
+    }
+    const relay = this.#served(this.#config)?.relayUrl
     if (!relay || !relayUrlAllowed(relay)) throw new DoorError('bad-request', 'sem relay válido configurado (wss://, ou ws:// só para localhost)')
     await this.#privateFolder()
     const keys = await ensureKeys({
@@ -255,7 +262,7 @@ export class RemoteService {
     if (child === undefined || this.#portal !== child) return
     switch (m.t) {
       case 'want-init': {
-        const served = servedRelay(this.#config)
+        const served = this.#served(this.#config)
         child.send({
           t: 'init', relayUrl: served?.relayUrl ?? '', houseName: this.#config.houseName,
           ...(served?.webUrl ? { webUrl: served.webUrl } : {}), ...(this.#webChanged ? { webChanged: true } : {}),
@@ -546,7 +553,7 @@ export class RemoteService {
     let accept: number | undefined
     if (choice === 'keep') {
       // Before anything else: nothing accepted, no device revoked, the config untouched.
-      if (!(this.#d.keepAvailable ?? KEEP_RELAY.available)) throw bad(KEEP_UNAVAILABLE)
+      if (!this.#keepAvailable) throw bad(KEEP_UNAVAILABLE)
       if (a.relayUrl !== undefined || a.webUrl !== undefined) throw bad('o relay da Keep já traz os endereços dele: não se informa relay nem app do celular com ele')
       const terms = this.#terms
       if (a.accept !== undefined) {
@@ -573,7 +580,7 @@ export class RemoteService {
       const voids = kept.length > 0 && relayChangeVoids(cur, target.relayUrl)
       if (voids && a.confirmRelayChange !== true) throw bad(`${RELAY_CHANGE_WARNING} Confirme a troca para seguir.`)
       await this.#privateFolder()
-      const before = servedRelay(cur)
+      const before = this.#served(cur)
       const oldWeb = (before ?? pairedRelay(cur))?.webUrl
       const web = target.webUrl
       const relayChanged = before?.relayUrl !== target.relayUrl
@@ -620,7 +627,7 @@ export class RemoteService {
       on: this.#on,
       mode: c.mode,
       ...(c.last ? { last: c.last } : {}),
-      relay: relayAud((servedRelay(c) ?? pairedRelay(c))?.relayUrl),
+      relay: relayAud((this.#served(c) ?? pairedRelay(c))?.relayUrl),
       ...(ownRelay || c.webUrl ? { own: { ...(ownRelay ? { relay: ownRelay } : {}), ...(c.webUrl ? { webUrl: c.webUrl } : {}) } } : {}),
       ...(c.accepted ? { accepted: c.accepted } : {}),
       keepTerms: { version: this.#terms.version, text: this.#terms.text },

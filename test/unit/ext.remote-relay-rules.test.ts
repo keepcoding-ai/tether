@@ -45,7 +45,11 @@ describe('the config: off by default; the config of before migrates without losi
     const accepted = { version: 1, at: '2026-11-29T10:00:00.000Z' }
     const keep = { v: 2, mode: 'keep', last: 'keep', relayUrl: OWN, accepted, houseName: 'Casa' }
     assert.deepEqual(parseConfig(JSON.stringify(keep)), keep)
-    assert.deepEqual(servedRelay(parseConfig(JSON.stringify(keep))), { relayUrl: KEEP_RELAY.relayUrl, webUrl: KEEP_RELAY.webUrl })
+    assert.deepEqual(servedRelay(parseConfig(JSON.stringify(keep)), true), { relayUrl: KEEP_RELAY.relayUrl, webUrl: KEEP_RELAY.webUrl })
+    // T8-9: the Keep's relay taken down (or not up yet, as built) serves nothing, whatever the config says.
+    assert.equal(servedRelay(parseConfig(JSON.stringify(keep)), false), undefined)
+    assert.deepEqual(servedRelay(parseConfig(JSON.stringify(keep))), KEEP_RELAY.available ? servedRelay(parseConfig(JSON.stringify(keep)), true) : undefined)
+    assert.deepEqual(servedRelay(parseConfig(JSON.stringify({ ...keep, mode: 'own', last: 'own' })), false), { relayUrl: OWN }, 'an own relay does not depend on it')
     assert.equal(parseConfig(JSON.stringify({ ...keep, accepted: undefined })).mode, 'off', 'keep without an acceptance')
     assert.equal(parseConfig(JSON.stringify({ ...keep, accepted: { version: 0, at: accepted.at } })).mode, 'off', 'an acceptance of no version')
     assert.equal(parseConfig(JSON.stringify({ v: 2, mode: 'own' })).mode, 'off', 'own without a relay')

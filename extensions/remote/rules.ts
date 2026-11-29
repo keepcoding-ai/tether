@@ -649,6 +649,8 @@ export const OWN_TRUST = 'O relay é seu: a confiança fica com quem hospeda o r
 /** The Keep's relay while it is not up: the daemon's refusal and the screen's sentence under the option. */
 export const KEEP_UNAVAILABLE = 'O relay da Keep ainda não está disponível.'
 export const KEEP_UNAVAILABLE_SHORT = 'Ainda não disponível.'
+/** The remote was on the Keep's relay and the Keep took it down: the portal does not start, and the status says why. */
+export const KEEP_DOWN = 'O relay da Keep está indisponível: a remota não liga por ele. Escolha o seu relay ou espere ele voltar.'
 
 /** Said before switching relays with paired devices: their admission tickets are bound to the relay's host (`aud`). */
 export const RELAY_CHANGE_WARNING = 'Ao trocar de relay, os aparelhos pareados deixam de entrar. Você vai parear cada um de novo.'
@@ -712,9 +714,14 @@ export function relayOf(c: RemoteConfig, choice: RelayChoice): { relayUrl: strin
   return c.relayUrl === undefined ? undefined : { relayUrl: c.relayUrl, ...(c.webUrl !== undefined ? { webUrl: c.webUrl } : {}) }
 }
 
-/** The relay the portal serves now; none while off. */
-export function servedRelay(c: RemoteConfig): { relayUrl: string; webUrl?: string } | undefined {
-  return c.mode === 'off' ? undefined : relayOf(c, c.mode)
+/**
+ * The relay the portal serves now; none while off, and none on the Keep's while it is not available (a Keep that withdraws
+ * its relay switches off every house on it, and a config written by hand cannot switch it on). `keepAvailable`: default
+ * KEEP_RELAY.available; a test passes `true` to walk its path.
+ */
+export function servedRelay(c: RemoteConfig, keepAvailable: boolean = KEEP_RELAY.available): { relayUrl: string; webUrl?: string } | undefined {
+  if (c.mode === 'off' || (c.mode === 'keep' && !keepAvailable)) return undefined
+  return relayOf(c, c.mode)
 }
 
 /** The relay the paired devices were admitted for (the one served now, or the last one while off). */

@@ -14,7 +14,7 @@ import type { FromPortal, ToPortal } from '../../src/remoted/ipc.ts'
 import type { PortalChild } from '../../extensions/remote/daemon/portal.ts'
 import { RemoteService } from '../../extensions/remote/daemon/service.ts'
 import { securityLine } from '../../extensions/remote/daemon/audit.ts'
-import { KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, RELAY_CHANGE_WARNING } from '../../extensions/remote/rules.ts'
+import { KEEP_DOWN, KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, RELAY_CHANGE_WARNING } from '../../extensions/remote/rules.ts'
 import { removeHome } from './daemon.helpers.ts'
 import { benchHome, until } from './remoted.helpers.ts'
 
@@ -43,7 +43,7 @@ interface Bench {
 }
 
 /** `keepAvailable`: the Keep's relay up, to walk its path (default); 'as-built' leaves the service with KEEP_RELAY.available. */
-function bench(home: string, o: { keepTerms?: { version: number; text: string }; keepAvailable?: boolean | 'as-built' } = {}): Bench {
+function bench(home: string, o: { keepTerms?: { version: number; text: string }; keepAvailable?: boolean | 'as-built'; log?: (m: string) => void } = {}): Bench {
   const available = o.keepAvailable ?? true
   const toPortal: ToPortal[] = []
   let onMessage: ((m: FromPortal) => void) | undefined
@@ -51,7 +51,7 @@ function bench(home: string, o: { keepTerms?: { version: number; text: string };
   let killed = 0
   const fake: PortalChild = { pid: 4300, send: (m) => toPortal.push(m), kill: async () => { killed++ } }
   const svc = new RemoteService({
-    home, io: nodeIo, log: () => {}, env: {}, executor: agentExecutor(), ...(o.keepTerms ? { keepTerms: o.keepTerms } : {}),
+    home, io: nodeIo, log: o.log ?? (() => {}), env: {}, executor: agentExecutor(), ...(o.keepTerms ? { keepTerms: o.keepTerms } : {}),
     ...(available !== 'as-built' ? { keepAvailable: available } : {}),
     spawn: async (s) => { onMessage = s.onMessage; spawned++; return fake },
   })
@@ -148,6 +148,28 @@ describe('remote: the relay chosen, off by default', () => {
     assert.deepEqual(await b.svc.handle('remote.on', { relay: 'keep', accept: 2 }, APP), { on: true })
     assert.equal((config(h).accepted as { version: number }).version, 2)
     await b.svc.dispose()
+  })
+
+  test('T8-9: on the Keep\'s relay with it taken down, the portal does not start and the status says why; up and accepted, it starts', async () => {
+    const h = home()
+    await agentExecutor().run('ensurePrivateDir', [join(h, 'remote')])
+    await writeFile(join(h, 'remote', 'config.json'), JSON.stringify({ v: 2, mode: 'keep', last: 'keep', accepted: { version: KEEP_TERMS.version, at: '2026-11-01T00:00:00.000Z' }, houseName: 'Casa' }))
+    const logged: string[] = []
+    const down = bench(h, { keepAvailable: false, log: (m) => logged.push(m) })
+    await down.svc.started()
+    assert.equal(down.spawned(), 0, 'no portal through a relay the Keep took down')
+    const s = await status(down.svc)
+    assert.deepEqual([s.on, s.mode, s.portal], [true, 'keep', { state: 'refused', reason: KEEP_DOWN }], 'the mode as chosen, and why nothing serves')
+    assert.ok(logged.some((l) => l.includes(KEEP_DOWN)), 'the reason is in the log')
+    assert.equal(config(h).mode, 'keep', 'the config untouched: the Keep\'s relay coming back switches it on again')
+    await down.svc.dispose()
+
+    const up = bench(h, { keepAvailable: true })
+    await up.svc.started()
+    assert.equal(up.spawned(), 1, 'up and accepted: the portal starts')
+    assert.equal(upNow(up).relayUrl, KEEP_RELAY.relayUrl)
+    assert.deepEqual((await status(up.svc)).portal, { state: 'up', pid: 4300 })
+    await up.svc.dispose()
   })
 
   test('an own relay asks no acceptance; a relayUrl alone is own, as before; acceptance offered to it is refused', async () => {
