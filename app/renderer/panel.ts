@@ -1,6 +1,6 @@
 // One dockview panel = one slot: a header strip (agent, title, folder, status) over an xterm, plus an
 // overlay for the states that need the user (unconfirmed binding, error, exited, queued).
-// Attaches on first layout, streams `data`, sends `input`/`resize`, detaches on dispose.
+// Attaches when its xterm mounts, streams `data`, sends `input`/`resize`, detaches when the xterm is released or on dispose.
 import { agentTable, isAgentUnavailable } from './agent-ui.ts'
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
 import { Terminal } from '@xterm/xterm'
@@ -52,11 +52,12 @@ const IMAGE_PASTE_KEY = IS_WINDOWS ? '\x1bv' : '\x16'
 // the current value; every panel is repainted through setAppearance when it or the scheme changes.
 
 /** An xterm with the appearance's font and palette for the scheme (every terminal pane: the agents' and a process' output). */
-export function createTerminal(appearance: TerminalAppearance, scheme: ColorScheme, opts: { cursorBlink?: boolean; disableStdin?: boolean } = {}): Terminal {
+export function createTerminal(appearance: TerminalAppearance, scheme: ColorScheme, opts: { cursorBlink?: boolean; disableStdin?: boolean; size?: { cols: number; rows: number } } = {}): Terminal {
   const term = new Terminal({
     ...terminalFontOptions(appearance),
     cursorBlink: opts.cursorBlink ?? true,
     ...(opts.disableStdin ? { disableStdin: true } : {}),
+    ...(opts.size && opts.size.cols > 0 && opts.size.rows > 0 ? { cols: opts.size.cols, rows: opts.size.rows } : {}),
     scrollback: appearance.scrollback,
     allowProposedApi: true,
     theme: terminalTheme(appearance, scheme),
@@ -384,11 +385,19 @@ export class VisibilityReporter {
   }
 }
 
+/**
+ * A pane's xterm exists only while it serves someone: the slot is live (starting or running), the pane is in view, or its
+ * body is lent to the peek card. A parked pane (ended, hibernated, suspended, in error, unconfirmed, agent unavailable)
+ * releases it when it leaves the view, never in front of the person, and mounts a new one when it shows again: the
+ * scrollback comes back from tetherd's ring through the same `attach` (selection and scroll position are not kept).
+ * `syncMount()` is the one place that decides; render(), the visibility report and lend/takeBack call it.
+ */
 export class TerminalPanel implements IContentRenderer {
   readonly element: HTMLElement
-  readonly term: Terminal
+  /** The xterm while mounted; undefined for a parked pane out of view. Readers that need the buffer use `terminal()`. */
+  term: Terminal | undefined
   slotId = ''
-  private readonly fit = new FitAddon()
+  private fit: FitAddon | undefined
   private readonly head: { status: HTMLElement; bell: HTMLElement; ronda: HTMLButtonElement; profile: HTMLElement; unsafe: HTMLElement; cwd: HTMLElement; openFolder: HTMLButtonElement; copyFolder: HTMLButtonElement; switchProfile: HTMLButtonElement }
   private readonly termHost: HTMLElement
   /** The link under the pointer right now (terminal-links.ts reports it), for the right-click menu and Alt+click. */
@@ -420,12 +429,21 @@ export class TerminalPanel implements IContentRenderer {
   /** While the body is lent: what stands in its place in the pane, and who hears if the pane goes away meanwhile. */
   private loan: { notice: HTMLElement; lost: () => void } | undefined
   private readonly host: PanelHost
-  /** WebGL and ligatures, in xterm's order (created once the xterm exists; started after `open()`). */
-  private readonly addons: TerminalAddons
-  /** Which renderer the terminal is on right now (WebGL until a lost context; DOM before `open()`). */
-  get renderer(): TerminalRenderer { return this.addons.renderer }
+  /** WebGL and ligatures, in xterm's order (created with each xterm; started after `open()`). */
+  private addons: TerminalAddons | undefined
+  /** Which renderer the terminal is on right now (WebGL until a lost context; DOM before `open()` or without an xterm). */
+  get renderer(): TerminalRenderer { return this.addons?.renderer ?? 'dom' }
   /** Whether the ligatures addon is loaded on this terminal. */
-  get ligaturesActive(): boolean { return this.addons.ligaturesActive }
+  get ligaturesActive(): boolean { return this.addons?.ligaturesActive ?? false }
+  /** Fonts loaded and the daemon ready: from here on `syncMount()` mounts and releases the xterm. */
+  private booted = false
+  /** The last visibility report (false until the first one: a parked pane mounts only once it is seen). */
+  private inView = false
+  /** The slot is starting or running (what the last render() saw). */
+  private live = false
+  /** Bumped on every unmount and reattach: an `attach` reply of an older generation is dropped. */
+  private gen = 0
+  private api: Pick<ActivePanelApi, 'isActive'> | undefined
 
   constructor(host: PanelHost) {
     this.host = host
@@ -498,15 +516,6 @@ export class TerminalPanel implements IContentRenderer {
     this.element.append(details, body)
     this.setDetails(false)
 
-    this.term = createTerminal(host.getAppearance(), host.getScheme())
-    this.addons = new TerminalAddons(this.term)
-    this.term.loadAddon(this.fit)
-    // Ctrl+click on a URL or on a path that exists (relative ones read against the folder this pane was opened in): the app's links.
-    this.term.registerLinkProvider(terminalLinkProvider(this.term, {
-      openingCwd: () => this.host.getSlot(this.slotId)?.cwd ?? this.hint?.cwd,
-      open: target => this.host.onOpenLink(this.slotId, target),
-      hovered: target => { this.hoveredLink = target },
-    }))
     // Right-click on a link opens the link's menu (link-menu.ts); Alt+click on a link to a pane peeks at it (xterm would take
     // the Alt+click to move the cursor, so it never sees that press). Anywhere else both are left to the terminal as before.
     this.termHost.addEventListener('contextmenu', ev => {
@@ -520,20 +529,27 @@ export class TerminalPanel implements IContentRenderer {
       ev.preventDefault(); ev.stopPropagation()
       openLink(target, { slotId: this.slotId, peek: true })
     }, true)
+  }
+
+  /** What every new xterm of this pane hears: links, input, the pane's keys, OSC 52 (all go with it on dispose). */
+  private wireTerm(term: Terminal): void {
+    // Ctrl+click on a URL or on a path that exists (relative ones read against the folder this pane was opened in): the app's links.
+    term.registerLinkProvider(terminalLinkProvider(term, {
+      openingCwd: () => this.host.getSlot(this.slotId)?.cwd ?? this.hint?.cwd,
+      open: target => this.host.onOpenLink(this.slotId, target),
+      hovered: target => { this.hoveredLink = target },
+    }))
     // OSC 8 hyperlinks (the ones agents print, e.g. Claude Code): without a handler xterm falls back to a native
     // window.confirm ("This link could potentially be dangerous"). They follow the same path as every other link:
     // underlined with the pane's tip, followed only by Ctrl (Cmd) + click, opened by the app — no dialog.
-    {
-      const term = this.term
-      const tip = (text: string | undefined): void => { if (text) term.element?.setAttribute('title', text); else term.element?.removeAttribute('title') }
-      term.options.linkHandler = {
-        activate: (event, text) => { if (isModifierDown(event)) this.host.onOpenLink(this.slotId, linkTargetOfUrl(text)) },
-        hover: (_event, text) => { this.hoveredLink = linkTargetOfUrl(text); tip(FOLLOW_LINK_TIP) },
-        leave: () => { this.hoveredLink = undefined; tip(undefined) },
-        allowNonHttpProtocols: true,
-      }
+    const tip = (text: string | undefined): void => { if (text) term.element?.setAttribute('title', text); else term.element?.removeAttribute('title') }
+    term.options.linkHandler = {
+      activate: (event, text) => { if (isModifierDown(event)) this.host.onOpenLink(this.slotId, linkTargetOfUrl(text)) },
+      hover: (_event, text) => { this.hoveredLink = linkTargetOfUrl(text); tip(FOLLOW_LINK_TIP) },
+      leave: () => { this.hoveredLink = undefined; tip(undefined) },
+      allowNonHttpProtocols: true,
     }
-    this.term.onData(data => {
+    term.onData(data => {
       if (!this.slotId) return
       // Mouse movement with no button (a program with mouse mode on gets one report per pointer move) is not use of the
       // pane: it never resumes a suspended pane, is dropped while suspended or resuming (it must not reach the agent when it
@@ -551,9 +567,9 @@ export class TerminalPanel implements IContentRenderer {
     // What is handled here is also prevented, so Chromium's own copy/paste on the textarea never runs on top
     // of it (a native paste would reach xterm's `paste` listener and paste twice; a native copy would overwrite
     // the clipboard with the selection xterm has just cleared).
-    this.term.attachCustomKeyEventHandler(ev => {
+    term.attachCustomKeyEventHandler(ev => {
       if (ev.type !== 'keydown') return true
-      const command = paneShortcutOf(ev, this.term.hasSelection())
+      const command = paneShortcutOf(ev, term.hasSelection())
       if (command) {
         ev.preventDefault()
         if (command === 'copy') this.copy()
@@ -565,7 +581,7 @@ export class TerminalPanel implements IContentRenderer {
       return !handled
     })
     // OSC 52 from the program (Claude, tmux, neovim's clipboard provider): straight to the Windows clipboard.
-    this.term.parser.registerOscHandler(52, data => {
+    term.parser.registerOscHandler(52, data => {
       const text = decodeOsc52(data)
       if (text !== undefined) window.tether.writeClipboard(text)
       return true
@@ -583,8 +599,9 @@ export class TerminalPanel implements IContentRenderer {
     this.render()
     // Keyboard focus follows the active panel. dockview may activate the panel before this init runs,
     // so the current state is applied too (deferred: the element is not laid out yet).
-    followActive(params.api, () => this.term.focus())
-    void this.boot(params.api)
+    this.api = params.api
+    followActive(params.api, () => this.focus())
+    void this.boot()
   }
 
   /** The tab title and the hint the layout file carried (the header before the daemon answers). */
@@ -592,29 +609,87 @@ export class TerminalPanel implements IContentRenderer {
   private hint: PaneHint | undefined
 
   /**
-   * The xterm opens once the font is loaded (so it measures the real glyphs), then attaches once the daemon
-   * is ready — even when the panel is a hidden tab (zero size): the scrollback must land and `data` must flow
-   * whether or not the panel is visible. Fits only send `resize` afterwards.
+   * The observers watch the terminal's host (it outlives every xterm) once the font is loaded; once the daemon is ready
+   * the pane is booted and `syncMount()` decides. A live pane mounts and attaches even as a hidden tab (zero size): its
+   * scrollback must land and `data` must flow whether or not it is visible. Fits only send `resize` afterwards.
    */
-  private async boot(api: Pick<ActivePanelApi, 'isActive'>): Promise<void> {
+  private async boot(): Promise<void> {
     await this.host.fontsReady()
     if (this.disposed) return
-    this.term.open(this.termHost)
-    this.opened = true
-    this.addons.setVisible(false) // WebGL waits for the first "in view" report below
-    this.loadRenderer()
-    this.ensureFont()
     this.observer = new ResizeObserver(() => this.scheduleFit())
     this.observer.observe(this.termHost)
     this.visibility = new VisibilityReporter(this.termHost, visible => {
-      this.addons.setVisible(visible)
+      this.inView = visible
+      this.syncMount()
+      this.addons?.setVisible(visible)
       window.tether.panelVisible?.(this.slotId, visible)
     })
-    this.scheduleFit()
-    if (api.isActive) focusIfStillActive(api, () => this.term.focus())
     await this.host.daemonReady()
     if (this.disposed) return
+    this.booted = true
+    this.syncMount()
+  }
+
+  /** Mounts or releases the xterm by the rule in the class comment; nothing before boot or after dispose. */
+  private syncMount(): void {
+    if (!this.booted || this.disposed) return
+    const want = this.live || this.inView || this.loan !== undefined
+    if (want && !this.term) this.mountTerm()
+    else if (!want && this.term) this.unmountTerm()
+  }
+
+  /**
+   * The xterm for a reader that needs the buffer (test hooks, a paste), mounted now if it was released; the next
+   * `syncMount()` releases it again when the pane is still parked and out of view. Undefined before boot and once disposed.
+   */
+  terminal(): Terminal | undefined {
+    if (!this.term && this.booted && !this.disposed) this.mountTerm()
+    return this.term
+  }
+
+  /**
+   * A new xterm with the current appearance at the pty's last size (so the scrollback does not repaint at 80 columns
+   * when the host is not measured yet), opened in the host and attached: tetherd sends the ring back.
+   */
+  private mountTerm(): void {
+    const term = createTerminal(this.host.getAppearance(), this.host.getScheme(), { size: this.lastSize })
+    this.term = term
+    this.addons = new TerminalAddons(term)
+    this.fit = new FitAddon()
+    term.loadAddon(this.fit)
+    this.wireTerm(term)
+    term.open(this.termHost)
+    this.opened = true
+    this.addons.setVisible(this.inView) // out of view, WebGL waits for the "in view" report
+    this.loadRenderer()
+    this.ensureFont()
+    this.scheduleFit()
+    const api = this.api
+    if (api?.isActive) focusIfStillActive(api, () => this.focus())
     void this.attach()
+  }
+
+  /**
+   * Releases the xterm and its addons; the pane detaches in tetherd (no output is owed to it now: the next mount's
+   * attach brings the whole ring). An attach in flight is detached too and its reply is dropped by the generation.
+   */
+  private unmountTerm(): void {
+    const term = this.term
+    if (!term) return
+    this.gen++
+    if (this.graceTimer) { clearTimeout(this.graceTimer); this.graceTimer = undefined }
+    if ((this.attached || this.attaching) && this.slotId) void window.tether.request({ t: 'detach', slotId: this.slotId })
+    this.attaching = undefined
+    this.attached = false
+    this.ready = false
+    this.opened = false
+    this.hoveredLink = undefined
+    this.addons?.dispose()
+    term.dispose()
+    this.term = undefined
+    this.addons = undefined
+    this.fit = undefined
+    this.renderLoading()
   }
 
   /**
@@ -644,6 +719,8 @@ export class TerminalPanel implements IContentRenderer {
         this.showOverlay(UNKNOWN)
       }
       this.renderLoading()
+      this.live = false
+      this.syncMount()
       return
     }
     const startError = this.host.getStartError(this.slotId)
@@ -708,6 +785,8 @@ export class TerminalPanel implements IContentRenderer {
     const label = resuming ? RESUMING_LABEL : SUSPENDED_LABEL
     if (signText.textContent !== label) signText.textContent = label
     this.renderLoading()
+    this.live = !isAgentUnavailable(s.kind) && (status === 'starting' || status === 'running' || !!s.restarting)
+    this.syncMount()
   }
 
   /** The status bar from the layout's hint, before the daemon answers: folder, profile, unsafe. */
@@ -803,16 +882,22 @@ export class TerminalPanel implements IContentRenderer {
     this.overlay.hidden = false
   }
 
+  /**
+   * Live output. Without an xterm (or before the attach reply) it is dropped: the next mount's attach brings the whole
+   * ring, and output only reaches a pane after its attach reply, so the ring and the live stream never overlap.
+   */
   write(data: string): void {
-    if (!this.attached) return
-    this.term.write(data)
+    const term = this.term
+    if (!this.attached || !term) return
+    term.write(data)
     if (!this.ready && data.length > 0) this.markReady()
   }
 
-  focus(): void { this.term.focus() }
+  /** Focuses the xterm when there is one; a pane that mounts while active takes the focus then (mountTerm). */
+  focus(): void { this.term?.focus() }
 
   private loadRenderer(): void {
-    this.addons.start(this.host.getAppearance())
+    this.addons?.start(this.host.getAppearance())
   }
 
   /**
@@ -824,18 +909,23 @@ export class TerminalPanel implements IContentRenderer {
     const appearance = this.host.getAppearance()
     if (terminalFontsLoaded(appearance)) return
     void loadTerminalFonts(appearance).then(() => {
-      if (this.term.element === undefined) return
+      if (this.term?.element === undefined) return
       this.setAppearance(this.host.getAppearance(), this.host.getScheme(), { remeasure: true })
     })
   }
 
-  /** Repaints the terminal with the appearance's palette for the scheme and its font; refits (scrollback kept). */
+  /**
+   * Repaints the terminal with the appearance's palette for the scheme and its font; refits (scrollback kept). A pane
+   * without an xterm is skipped: the next mount reads the appearance in force.
+   */
   setAppearance(appearance: TerminalAppearance, scheme: ColorScheme, opts: { remeasure?: boolean } = {}): void {
+    const term = this.term
+    if (!term) return
     // xterm only measures again when a font option changes: a font that loaded after `open()` needs the nudge.
-    if (opts.remeasure) this.term.options.fontFamily = 'monospace'
-    applyAppearance(this.term, appearance, scheme)
-    this.addons.update(appearance)
-    this.term.refresh(0, this.term.rows - 1)
+    if (opts.remeasure) term.options.fontFamily = 'monospace'
+    applyAppearance(term, appearance, scheme)
+    this.addons?.update(appearance)
+    term.refresh(0, term.rows - 1)
     this.scheduleFit()
   }
 
@@ -847,7 +937,7 @@ export class TerminalPanel implements IContentRenderer {
    */
   async paste(rawWhenEmpty = false): Promise<void> {
     const text = await window.tether.readClipboard()
-    if (text) this.term.paste(text)
+    if (text) this.terminal()?.paste(text)
     else if (rawWhenEmpty && this.slotId && !this.host.takeInput?.(this.slotId, IMAGE_PASTE_KEY)) window.tether.notice({ t: 'input', slotId: this.slotId, data: IMAGE_PASTE_KEY })
   }
 
@@ -858,18 +948,27 @@ export class TerminalPanel implements IContentRenderer {
 
   /** Copies the selection to the clipboard and clears it; nothing without a selection. */
   copy(): void {
-    if (!this.term.hasSelection()) return
-    window.tether.writeClipboard(this.term.getSelection())
-    this.term.clearSelection()
+    // A released xterm has no selection, and a new one would not either: nothing to copy without one.
+    const term = this.term
+    if (!term?.hasSelection()) return
+    window.tether.writeClipboard(term.getSelection())
+    term.clearSelection()
   }
 
-  /** Re-attach after a daemon reconnect: replaces the screen by the daemon's scrollback. */
+  /**
+   * Re-attach after a daemon reconnect: replaces the screen by the daemon's scrollback (an empty ring after tetherd
+   * restarted leaves an empty screen). Without an xterm there is nothing to do: the next mount attaches.
+   */
   async reattach(): Promise<void> {
-    if (!this.opened) return // boot() attaches once the font is in
+    const term = this.term
+    if (!this.opened || !term) return // the next mount (or boot) attaches
+    this.gen++
+    this.attaching = undefined
     this.attached = false
     this.ready = false
-    this.term.reset()
+    term.reset()
     this.render()
+    if (this.term !== term) return // render() released it (parked, out of view)
     await this.attach()
   }
 
@@ -879,10 +978,11 @@ export class TerminalPanel implements IContentRenderer {
   }
 
   private applyFit(): void {
-    if (!this.termHost.isConnected || this.termHost.clientHeight === 0) return
+    const term = this.term
+    if (!term || !this.fit || !this.termHost.isConnected || this.termHost.clientHeight === 0) return
     this.fit.fit()
     if (!this.attached) return // attach() in flight: it schedules a fit when done
-    const { cols, rows } = this.term
+    const { cols, rows } = term
     if (!this.forceResize && cols === this.lastSize.cols && rows === this.lastSize.rows) return
     this.forceResize = false
     this.lastSize = { cols, rows }
@@ -901,6 +1001,7 @@ export class TerminalPanel implements IContentRenderer {
   lend(notice: HTMLElement, lost: () => void): HTMLElement {
     if (this.loan) throw new Error(`terminal ${this.slotId} is already lent`)
     this.loan = { notice, lost }
+    this.syncMount() // a parked pane out of view mounts for the card
     this.body.replaceWith(notice)
     this.afterMove()
     return this.body
@@ -919,6 +1020,7 @@ export class TerminalPanel implements IContentRenderer {
     else this.element.append(this.body)
     this.forceResize = true
     this.afterMove()
+    this.syncMount() // kept while the last report says in view; released when the pane is reported out of view
   }
 
   /** The body moved in the DOM: fit to the new place and say again whether it is on screen. */
@@ -930,18 +1032,23 @@ export class TerminalPanel implements IContentRenderer {
 
   private attach(): Promise<void> {
     if (this.attaching) return this.attaching
-    const { cols, rows } = this.term
+    const term = this.term
+    if (!term) return Promise.resolve()
+    const gen = this.gen
+    const { cols, rows } = term
     this.lastSize = { cols, rows }
     this.visibility?.resend() // the main forgets visibility on a reload or reconnect: it must know before the attach
     this.attaching = window.tether.request({ t: 'attach', slotId: this.slotId, cols, rows }).then(reply => {
+      // A reply for a released xterm (or one before a reattach) is dropped; the unmount already detached it.
+      if (gen !== this.gen || this.term !== term || this.disposed) return
       this.attaching = undefined
       if (reply.t === 'error') {
-        this.term.writeln(`\x1b[31mNão foi possível anexar ao slot: ${reply.message}\x1b[0m`)
+        term.writeln(`\x1b[31mNão foi possível anexar ao slot: ${reply.message}\x1b[0m`)
         this.markReady()
         return
       }
       this.attached = true
-      if (reply.scrollback) { this.term.write(reply.scrollback); this.markReady() }
+      if (reply.scrollback) { term.write(reply.scrollback); this.markReady() }
       else {
         // An empty scrollback: wait for the first output; a running process that stays silent shows its terminal anyway.
         this.graceTimer = setTimeout(() => {
@@ -967,7 +1074,13 @@ export class TerminalPanel implements IContentRenderer {
     if (this.fadeTimer) clearTimeout(this.fadeTimer)
     if (this.attached && this.slotId && opts.detach !== false) void window.tether.request({ t: 'detach', slotId: this.slotId })
     this.attached = false
-    this.term.dispose()
+    this.attaching = undefined
+    this.gen++
+    this.addons?.dispose()
+    this.term?.dispose()
+    this.term = undefined
+    this.addons = undefined
+    this.fit = undefined
     // Disposed while lent: the borrower drops the body (it closes); there is nothing left to give back.
     const loan = this.loan
     this.loan = undefined
