@@ -212,16 +212,14 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-card:focus-visible, .ef-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 
 /* The effort's pane: the document on the left, the channel on the right */
-.ef-shell { height: 100%; min-width: 0; }
+.ef-shell { height: 100%; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; }
 .ef-ep { flex-direction: row; overflow: hidden; }
-.ef-ep-main { flex: 1; min-width: 0; overflow: auto; padding: 16px 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+.ef-ep-main { flex: 1; min-width: 0; overflow-x: hidden; overflow-y: auto; padding: 16px 20px 24px; display: flex; flex-direction: column; gap: 14px; }
 .ef-ep-side { flex: none; width: min(380px, 38%); min-width: 260px; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--bg-2); }
 .ef-ep-side.folded { width: 40px; min-width: 40px; }
-.ef-ep-side.folded .ef-ep-side-b, .ef-ep-side.folded .ef-ep-side-n, .ef-ep-side.folded .ef-ep-side-st { display: none; }
-.ef-ep-side-h { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.ef-ep-side.folded .ef-ep-side-b { display: none; }
+.ef-ep-side-h { flex: none; display: flex; align-items: center; justify-content: flex-end; padding: 2px 4px; }
 .ef-ep-side.folded .ef-ep-side-h { flex-direction: column; padding: 8px 4px; }
-.ef-ep-side-n { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ef-ep-side-st { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--fg-dim); white-space: nowrap; }
 .ef-ep-fold { margin-left: auto; display: inline-flex; padding: 4px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
 .ef-ep-side.folded .ef-ep-fold { margin-left: 0; }
 .ef-ep-fold:hover { background: var(--bg-hover); color: var(--fg); }
@@ -252,7 +250,9 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-ep-dec-h { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .ef-ep-dec-k { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--fg-dim); }
 .ef-ep-dec-q { margin: 0; font-weight: 600; }
-.ef-ep-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ef-ep-opts { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+/* A long option wraps inside the column instead of pushing the pane (the button is nowrap by default). */
+.ef-ep-opt { height: auto; min-height: 26px; max-width: 100%; min-width: 0; padding-top: 4px; padding-bottom: 4px; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .ef-ep-ans { display: flex; gap: 6px; }
 .ef-ep-ans .ef-input { flex: 1; min-width: 0; }
 
@@ -279,7 +279,9 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-pr-member { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; }
 
 /* Narrow (the quick view, a small window): the channel goes under the document, the table in one column */
-.ef-ep { container-type: inline-size; }
+/* The container is the shell, not .ef-ep: a container query cannot restyle its own container, so with the container on .ef-ep the
+   column layout never applied and the unbounded document pushed the channel out of the pane. */
+.ef-shell { container-type: inline-size; }
 @container (max-width: 760px) {
   .ef-ep { flex-direction: column; overflow: auto; }
   .ef-ep-main { flex: none; overflow: visible; }
