@@ -126,8 +126,12 @@ export interface DoorSeams {
   forgotten(slotId: string): void | Promise<void>
   /** Resumes the slot when the app suspended its pane (door/suspend.ts); false when it is not suspended. */
   resumeSuspended?(slotId: string, why: string): boolean
-  /** The pipe's `create` with a `desk` (id or name): the `paneRequest` to write, or a `DoorError` when the desk is unknown or asleep. Absent: the desk is taken as asked. */
-  deskRequest?(ref: string, asker?: { slotId: string; key?: string }): { deskId: string }
+  /**
+   * The pipe's `create` from the CLI: where the pane goes. `ref` (id or name) is the desk pointed at, a `DoorError` when it is
+   * unknown, ambiguous or a system desk; without it `auto` asks the affinity rule. `undefined`: no desk (the pane is born as before).
+   * Absent: a pointed desk is taken as asked. `opened` runs once the pane is born.
+   */
+  deskRequest?(ref: string | undefined, asker?: { slotId: string; key?: string }, auto?: boolean): { paneRequest: { deskId: string }; opened?: () => void } | undefined
   /** A typist of an extension reserved the slot's window (DoorDelivery.claim), or it is settling after one: the ronda waits. */
   claimed?(slotId: string): boolean
 }
