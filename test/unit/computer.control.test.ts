@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import {
   ComputerControl, GATED_TOOLS, REFUSAL_PAUSED, REFUSAL_PERSON, refusalTurn, TURN_HOLD_MS, TURN_WAIT_MS, type ComputerLastAction, type ComputerState,
 } from '../../extensions/computer/control.ts'
-import { EVENT_ACTION, EVENT_STATE, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS, wireControl } from '../../extensions/computer/daemon.ts'
+import { EVENT_ACTION, EVENT_STATE, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS, wireControl } from '../../extensions/computer/daemon.ts'
 import type { DisplaysResult, ScreenshotArgs, ScreenshotResult } from '../../extensions/computer/executor-protocol.ts'
 import { ShotRegistry } from '../../extensions/computer/geometry.ts'
 import { briefArgs, ComputerJournal, EXPORT_KEEP, exportDirOf, logFileOf, rotatedLogOf, shotDirOf, THUMB_SIDE, type LogPage } from '../../extensions/computer/journal.ts'
@@ -337,7 +337,7 @@ describe('computer control: events and requests for the app', () => {
       const journal = new ComputerJournal({ home: h, io: fsIo })
       const t = setup({ journal })
       const subs = wireControl(api as never, t.control, journal)
-      assert.deepEqual([...handlers.keys()].sort(), [REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS].sort())
+      assert.deepEqual([...handlers.keys()].sort(), [REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS].sort())
       const ask = (name: string, args?: unknown) => handlers.get(name)!(args, { client: 'app' })
 
       await t.mcp.call('A', 'ComputerClick', { x: 1, y: 1 })
