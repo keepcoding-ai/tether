@@ -33,6 +33,7 @@ type Hooks = {
   frameIds(): string[]
   text(id: string): string
   connection(): { connected: boolean; pid?: number } | undefined
+  runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
   activate(id: string): void
   activeId(): string | undefined
   desks(): { id: string; name: string; color: string }[]
