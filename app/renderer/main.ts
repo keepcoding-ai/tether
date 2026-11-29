@@ -48,6 +48,7 @@ import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { bulkCloseSituation, forgetEndedSituation, stopHeldSituation, turnState } from './sessions-rules.ts'
 import { closedSessionsOf, closedSignature, type ClosedSession } from './closed-sessions-rules.ts'
 import { createSessionsMenu, type SessionsMenu } from './sessions-menu.ts'
+import { createQuickMenu, type QuickMenu } from './quick-menu.ts'
 import { setupToolbarOverflow } from './toolbar-overflow.ts'
 import { CLOSE_LABEL, LINK_LABEL, isCloseLabel, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
 import type { SearchTab } from './session-search-rules.ts'
@@ -1785,7 +1786,7 @@ async function quickShell(): Promise<void> {
 function escBlocked(): boolean {
   return dialogOpen() || manager.open || themeDialog.open
     || document.querySelector('dialog[open], #ctx-menu, #desk-colors, input.desk-rename') !== null
-    || !$('app-menu').hidden || (sessionsMenu?.isOpen() ?? false)
+    || !$('app-menu').hidden || (sessionsMenu?.isOpen() ?? false) || (quickMenu?.isOpen() ?? false)
 }
 
 /**
@@ -2851,6 +2852,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
       panels.get(ev.slotId)?.write(ev.data)
       break
     case 'profiles': setProfiles(ev.profiles, undefined); break
+    case 'sessions-changed': quickMenu?.onSessionsChanged(); break
     case 'pause': pauseBatch = ev.batch; refreshSessions(); refreshSessionsDialog(); break
     case 'proc': case 'proc-removed': case 'proc-data': procsStore.onEvent(ev); break
     case 'desks': door.desksEvent(ev.map); break
@@ -3160,6 +3162,8 @@ let pauseBatch: PauseBatch | null = null
 /** The background processes (tether proc): the core keeps the list, the processes extension draws it (TetherUi.procs). */
 const procsStore = new ProcsStore(body => window.tether.request(body))
 let sessionsMenu: SessionsMenu | undefined
+/** The Sessões button's menu: reads the daemon's summary (the old menu above stays for the palette and the pause flow). */
+let quickMenu: QuickMenu | undefined
 
 /** What extensions say makes a session worth keeping (TetherUi.sessions.hold). */
 const sessionHolds = new Set<(slotId: string) => string | undefined>()
@@ -3238,6 +3242,13 @@ function setupSessionsMenu(): void {
     dialogOpen,
   })
   sessionsMenu.refresh()
+  quickMenu = createQuickMenu({
+    request: body => window.tether.request(body),
+    openSlot: slotId => openSlot(slotId, true, true),
+    peekSlot: id => peek(id, $('btn-sessions')),
+    openFollow: openPauseDialog,
+    openPause: openPauseDialog,
+  })
 }
 
 /** The "Sessões" popup ("Acompanhar…" in the menu, or the palette): everything running, the pause, the resume. */
