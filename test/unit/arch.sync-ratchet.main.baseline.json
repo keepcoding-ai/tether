@@ -16,7 +16,7 @@
     "extensions/browser/gate.ts": 2,
     "extensions/browser/local-network.ts": 4,
     "extensions/browser/main.ts": 1,
-    "extensions/browser/private-dir.ts": 9,
+    "src/core/private-dir.ts": 9,
     "extensions/browser/process-host.ts": 2,
     "extensions/context/providers.ts": 2,
     "extensions/context/service.ts": 1,

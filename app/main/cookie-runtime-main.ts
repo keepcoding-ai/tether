@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { cookieRuntimeDir, handoffArgs, hashTree, type HashFs, RUNTIME_MANIFEST, runtimeExe, runtimeVerdict, wantsHandoff } from '../shared/cookie-runtime.ts'
-import { isPrivateDir } from '../../extensions/browser/private-dir.ts'
+import { isPrivateDir } from '../../src/core/private-dir.ts'
 
 // Electron's `fs` without the asar shim: `node:fs` reads `resources/default_app.asar` as a folder and the walk fails.
 // `original-fs` exists only inside Electron, hence the require.
