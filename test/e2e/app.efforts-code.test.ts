@@ -147,7 +147,8 @@ test('efforts code: the section, the sign on the card, the reminder, delivered a
     }
     const showWorkbench = async (): Promise<void> => {
       // The Workbench is a fixed tab of the Regency's desk: the command reveals it there, once that desk is the one in view.
-      await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), 'regency.main')
+      // An effort opened from the Workbench keeps the Regency in view: the command (a toggle) is only for when it is not.
+      if (await page.evaluate(() => window.__tether.activeDesk()) !== 'regency.main') await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), 'regency.main')
       await page.waitForFunction(d => window.__tether.activeDesk() === d, 'regency.main')
       await page.waitForFunction(() => window.__tether.systemDesks().some(d => d.id === 'regency.main' && d.panes.includes('efforts:workbench')))
       await page.evaluate(() => window.__tether.ext.efforts.open())

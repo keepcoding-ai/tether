@@ -8,7 +8,7 @@ import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import {
-  activityOf, addCode, answerDecision, askDecision, attachFile, authorOf, closeEffort, codeMany, codeOf, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
+  activityOf, addCode, answerDecision, askDecision, attachAny, authorOf, closeEffort, codeMany, codeOf, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
   pathOfEffort, readEffort, removeCode, removeLabel, renameAttachment, reopenEffort, saveLabel, setCode, setEffort, setOwner, tagEffort, writeBody, type EffortsCtx,
 } from './ops.ts'
 import { repoArg } from './verbs/code.ts'
@@ -50,7 +50,7 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
     ...defined({ id: optString(a, 'id'), icon: optString(a, 'icon') }), ...(optFlag(a, 'pinned') ? { pinned: true } : {}),
   })],
   ['unlabel', (c, by, a) => removeLabel(c, by, wantString(a, 'id'))],
-  ['attach', (c, by, a) => attachFile(c, by, wantString(a, 'effort'), wantString(a, 'path'), optString(a, 'name'))],
+  ['attach', (c, by, a) => attachAny(c, by, wantString(a, 'effort'), defined({ path: optString(a, 'path'), name: optString(a, 'name'), content: optString(a, 'content') }))],
   ['rename_attachment', (c, by, a) => renameAttachment(c, by, wantString(a, 'effort'), wantString(a, 'from'), wantString(a, 'to'))],
   ['path', (c, _by, a) => pathOfEffort(c, wantString(a, 'effort'), optString(a, 'attachment'))],
   ['detach', async (c, by, a) => { await detachFile(c, by, wantString(a, 'effort'), wantString(a, 'name')); return { ok: true } }],

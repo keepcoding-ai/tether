@@ -4,6 +4,7 @@
 // daemon's own requests (`attach`, `rename_attachment`, `detach`, `path`): the screen holds no file, only main's small thumbnails.
 import type { AttachmentLook, PickedFile } from '../ipc.ts'
 import { attachmentPathOf, attachRefusal, attachSummary, iconOf, renameTo, sizeLabel, typeLabel, usablePaths, type AttachmentItem } from './attachment-rules.ts'
+import { ATTACH_MAX_BYTES, contentName, isImageType } from '../paste-rules.ts'
 import { el, reconcile } from './dom.ts'
 import type { EffortActs, EffortRead } from './effort-rules.ts'
 import { createSection, type Section } from './effort-section.ts'
@@ -41,6 +42,16 @@ export interface Attachments {
   take(files: readonly File[]): boolean
   snapshot(): AttachmentsSnapshot
   dispose(): void
+}
+
+/** The bytes of a File as base64 (through a data: URL, so a big picture does not blow the call stack). */
+function base64Of(f: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onerror = () => reject(r.error ?? new Error('read failed'))
+    r.onload = () => { const s = String(r.result); resolve(s.slice(s.indexOf(',') + 1)) }
+    r.readAsDataURL(f)
+  })
 }
 
 /** Thumbnails kept in memory (small data: URLs); the oldest goes first. */
@@ -117,14 +128,34 @@ export function createAttachments(deps: AttachmentsDeps): Attachments {
     })()
   })
 
-  const take = (files: readonly File[]): boolean => {
-    const paths = usablePaths(files.map(f => deps.system.pathOf(f)))
-    if (paths.length === 0) {
-      if (files.length > 0) say('Esse arquivo não tem lugar no disco (uma captura colada, por exemplo): salve-o e anexe o arquivo.')
-      return files.length > 0
+  /** Images with no file behind them (a print pasted, one dragged out of a browser): their bytes go to the daemon as content. */
+  const attachContents = async (files: readonly File[]): Promise<void> => {
+    if (!cur) return
+    const effort = cur.effort.id
+    const refused: string[] = []
+    let done = 0
+    for (const f of files) {
+      const name = contentName(f, new Date())
+      if (f.size > ATTACH_MAX_BYTES) { refused.push(`${name}: passa do limite de ${sizeLabel(ATTACH_MAX_BYTES)} por arquivo.`); continue }
+      try { await deps.acts.request('attach', { effort, name, content: await base64Of(f) }); done++ } catch (e) { refused.push(`${name}: ${attachRefusal(e as { code?: string; message?: string })}`) }
     }
-    void deps.system.inspect(paths).then(attachAll)
-    return true
+    say(attachSummary(done, refused))
+  }
+
+  const take = (files: readonly File[]): boolean => {
+    const withPath: File[] = []
+    const pasted: File[] = []
+    const lost: File[] = []
+    for (const f of files) {
+      if (deps.system.pathOf(f) !== '') withPath.push(f)
+      else if (isImageType(f.type)) pasted.push(f)
+      else lost.push(f)
+    }
+    const paths = usablePaths(withPath.map(f => deps.system.pathOf(f)))
+    if (paths.length > 0) void deps.system.inspect(paths).then(attachAll)
+    if (pasted.length > 0) void attachContents(pasted)
+    if (lost.length > 0 && paths.length === 0 && pasted.length === 0) say('Esse arquivo não tem lugar no disco: salve-o e anexe o arquivo. (Só imagens coladas ou arrastadas entram sem arquivo.)')
+    return files.length > 0
   }
 
   // The section is the drop target; the pane's root takes the paste.

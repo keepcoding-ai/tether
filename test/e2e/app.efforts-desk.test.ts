@@ -163,11 +163,8 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
 
     // ---- 2. the seal on the Regency's tree ----
     console.log('step 2')
-    // The card's click opened the effort on a queue desk, which came forward (a system desk takes no stranger): back to the Regency's desk.
-    if (await page.evaluate(() => window.__tether.activeDesk()) !== DESK) {
-      await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
-      await page.waitForFunction(d => window.__tether.activeDesk() === d, DESK)
-    }
+    // The card's click opened the effort's tab on the Regency's desk, which stays in front.
+    assert.equal(await page.evaluate(() => window.__tether.activeDesk()), DESK, 'the effort opened on the Regency desk')
     await page.locator('.dv-tab:has(.tether-tab.regency)').click()
     // The Regency's pane is narrow beside the effort's tab: the tree sits in its "Mesas" place.
     if (await page.locator('.rg-tab[data-tab="tether"]').isVisible()) await page.locator('.rg-tab[data-tab="tether"]').click()
@@ -184,10 +181,8 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     // ---- 3. the desk is gone ----
     console.log('step 3')
     await page.evaluate(d => window.__tether.closeDesk(d), deskId)
-    // The effort's tab was born on this desk (the person's click brought it there): closing asks, and the tab moves to the neighbour.
-    const dlg = page.locator('dialog.ask[data-dialog="close-desk"][open]')
-    await dlg.waitFor()
-    await dlg.locator('button.choice[data-choice="move"]').click()
+    // The effort's tab lives on the Regency's desk (opened from the Workbench), not on "Obra": the empty desk closes without asking.
+    assert.equal(await page.locator('dialog.ask[data-dialog="close-desk"][open]').count(), 0, 'nothing to ask: the tab is not on the closed desk')
     await until('the daemon lost the desk', async () => doorApi.desks.map()?.desks.some(d => d.id === deskId) !== true)
     await until('the property says mesa apagada', async () => (await sel.evaluate((s: HTMLSelectElement) => s.selectedOptions[0]?.textContent ?? '(none)')) === 'mesa apagada').catch(async e => {
       console.error(await sel.evaluate((s: HTMLSelectElement) => `${s.outerHTML} idx=${s.selectedIndex} focus=${document.activeElement === s}`))
