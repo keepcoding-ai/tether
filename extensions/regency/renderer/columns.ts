@@ -28,6 +28,8 @@ export interface ColumnsContext {
   closedOpen: boolean
   /** "Esperam você" folded to its title and count (absent: it does not fold). */
   waitingFolded?: boolean | undefined
+  /** "Canais" folded to its title (wide panes; kept in the layout's efforts folds). */
+  channelsFolded?: boolean
   /** The channels' list has not come yet. */
   loading: boolean
   /** On the phone the list sits over the conversation and folds: whether it is open (absent: it does not fold). */
@@ -338,7 +340,7 @@ export function paintEfforts(host: HTMLElement, model: RegencyModel): void {
       out.push(gt)
       for (const e of g.rows) {
         const r = row('rg-ef', e.target, `${e.title}, ${g.label}, de ${e.ownerName || 'ninguém'}${e.decisions > 0 ? ', decisão sua' : ''}`)
-        r.title = `${e.title} · ${e.ownerName || 'sem dono'}\nClique abre · Alt+clique espia · Ctrl+clique espia ampliado`
+        r.title = `${e.title} · ${e.ownerName || 'sem dono'}\nClique abre o canal · Alt espia · Ctrl espia ampliado`
         r.append(ownerInitial(e.ownerName, e.owner), el('span', 'rg-t', e.title))
         if (e.decisions > 0) {
           const q = el('span', 'rg-qm', '?')
@@ -391,7 +393,8 @@ function reasonsOf(c: ConvRow): string {
 export function paintConversations(host: HTMLElement, model: RegencyModel, ctx: ColumnsContext): void {
   const { open, closed } = model.conversations
   if (ctx.convsOpen !== undefined && !ctx.convsOpen) { host.replaceChildren(convsToggle(model, ctx)); return }
-  const out: HTMLElement[] = [ctx.convsOpen !== undefined ? convsToggle(model, ctx) : heading('Canais')]
+  const out: HTMLElement[] = [ctx.convsOpen !== undefined ? convsToggle(model, ctx) : channelsToggle(model, ctx)]
+  if (ctx.convsOpen === undefined && ctx.channelsFolded === true) { host.replaceChildren(...out); return }
   if (ctx.loading && open.length === 0 && closed.length === 0) out.push(el('p', 'rg-empty', 'Carregando…'))
   else if (open.length === 0) out.push(el('p', 'rg-empty', 'Nenhum canal aberto'))
   for (const c of open) out.push(convRow(c, ctx))
@@ -405,6 +408,31 @@ export function paintConversations(host: HTMLElement, model: RegencyModel, ctx: 
     if (ctx.closedOpen) for (const c of closed) out.push(convRow(c, ctx))
   }
   host.replaceChildren(...out)
+}
+
+/** The head of "Canais" on a wide pane: it folds the list (the section's fold is kept with the efforts' ones); folded, it sums the unread. */
+function channelsToggle(model: RegencyModel, ctx: ColumnsContext): HTMLElement {
+  const folded = ctx.channelsFolded === true
+  const tg = el('button', 'rg-tg rg-chan-tg')
+  tg.type = 'button'
+  tg.dataset.action = 'efforts-fold:channels'
+  tg.setAttribute('aria-expanded', String(!folded))
+  tg.append(glyph(folded ? 'caret-right' : 'caret-down', folded ? 'Mostrar' : 'Recolher'), el('span', 'rg-hd-t', 'Canais'))
+  if (folded) {
+    const open = model.conversations.open
+    const unread = open.reduce((n, c) => n + c.marks.unread, 0)
+    if (open.some(c => c.marks.toMe + c.marks.asks + c.marks.owed > 0)) {
+      const t = el('span', 'rg-tome', 'para você')
+      t.title = 'Há canal com algo para você'
+      tg.append(t)
+    }
+    if (unread > 0) {
+      const n = el('span', 'cnt dim', String(unread))
+      n.title = unread === 1 ? '1 fala não lida' : `${unread} falas não lidas`
+      tg.append(n)
+    }
+  }
+  return tg
 }
 
 /** The phone's head of "Conversas": it folds the list over the conversation; folded, it names the conversation shown. */
