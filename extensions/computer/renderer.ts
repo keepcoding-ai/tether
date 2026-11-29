@@ -11,7 +11,7 @@ import type { ComputerChannels } from './ipc.ts'
 import { PAD_ID } from './manifest.ts'
 import { ComputerPads } from './pad.ts'
 import { EMBLEM_TOOLTIP, emblemPanes, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL } from './rules.ts'
-import { SERVE_COMMAND_OFF, SERVE_COMMAND_ON, SERVE_OFF_TITLE, SERVE_ON_TITLE, serveCommandShown, serveMenuItem, type ServePane } from './serve-toggle.ts'
+import { SERVE_COMMAND_OFF, SERVE_COMMAND_ON, SERVE_OFF_TITLE, SERVE_ON_TITLE, serveCommandShown, serveFailedNotice, serveMenuItem, type ServePane } from './serve-toggle.ts'
 import { EVENT_ACTION, EVENT_STATE, REQUEST_PAUSE, REQUEST_SET_SERVE, REQUEST_STATUS } from './wire.ts'
 
 export { manifest } from './manifest.ts'
@@ -77,6 +77,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       await ui.daemon.request(REQUEST_SET_SERVE, { slotId, on })
     } catch (e) {
       console.error(`computer: setServe: ${(e as Error).message}`)
+      void ui.dialogs.ask(serveFailedNotice())
     }
   }
   const activePane = (): { id: string; pane: ServePane } | undefined => {
