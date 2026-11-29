@@ -5,7 +5,7 @@ import { audBytes, audFromBytes } from './aud.ts'
 import {
   ascii, b64url, concat, fail, fromB64url, lp16, lp8, Reader, u16, u32, u64, u8, utf8, utf8Decode, type Bytes,
 } from './bytes.ts'
-import { CLOSE, DEVICE_NAME_MAX, MAX_RECORD_CONTENT, PAIR_CODE_DIGITS, PRESENCE, type Presence } from './constants.ts'
+import { CLOSE, DEVICE_NAME_MAX, MAX_RECORD_CONTENT, PAIR_CODE_DIGITS, PAIR_CODE_R_DIGITS, PRESENCE, type Presence } from './constants.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Record plaintext: ctype(1) ‖ u32(clen) ‖ content(clen) ‖ padding(zeros)
@@ -269,14 +269,16 @@ export function sanitizeDeclaredName(name: string): string {
 // The two accesses of a pairing ticket (spec 3.2)
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The typed code: R (6 digits) followed by S (6 digits). Spaces and hyphens are dropped; anything else is refused. */
+const TYPED_CODE = new RegExp(`^[0-9]{${PAIR_CODE_DIGITS}}$`)
+
+/** The typed code: R (9 digits) followed by S (6 digits). Spaces and hyphens are dropped; anything else is refused. */
 export function parseTypedCode(input: string): { R: Bytes; S: Bytes } {
   const digits = input.replace(/[ -]/g, '')
-  if (!new RegExp(`^[0-9]{${2 * PAIR_CODE_DIGITS}}$`).test(digits)) fail('malformed', 'the code is 12 digits')
-  return { R: ascii(digits.slice(0, PAIR_CODE_DIGITS)), S: ascii(digits.slice(PAIR_CODE_DIGITS)) }
+  if (!TYPED_CODE.test(digits)) fail('malformed', `the code is ${PAIR_CODE_DIGITS} digits`)
+  return { R: ascii(digits.slice(0, PAIR_CODE_R_DIGITS)), S: ascii(digits.slice(PAIR_CODE_R_DIGITS)) }
 }
 
-/** The code as the machine shows it: `123 456 789 012`. */
+/** The code as the machine shows it, in groups of three: `123 456 789 012 345`. */
 export function formatTypedCode(R: Uint8Array, S: Uint8Array): string {
   let d = ''
   for (const b of [...R, ...S]) d += String.fromCharCode(b)

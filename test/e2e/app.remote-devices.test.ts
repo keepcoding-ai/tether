@@ -131,7 +131,7 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     /** Pairs one test device through the screen: the code read from the card, the device's SAS typed on the machine. */
     const pairOne = async (name: string, width: number, web?: string): Promise<{ id: string; session: DeviceSession; device: TestDevice }> => {
       await head('pair').click()
-      await until('the card with the QR and the code', async () => { const p = (await snap()).pair; return p?.phase === 'code' && p.qr && /^\d{12}$/.test(p.code) })
+      await until('the card with the QR and the code', async () => { const p = (await snap()).pair; return p?.phase === 'code' && p.qr && /^\d{15}$/.test(p.code) })
       const p = (await snap()).pair!
       assert.match(p.clock, /^(2:00|1:5\d)$/, `the 2-minute clock (${p.clock})`)
       if (web) {

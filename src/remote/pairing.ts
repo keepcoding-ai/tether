@@ -11,7 +11,7 @@ import {
   ascii, concat, ctEqual, equal, fail, lp16, Reader, Serial, wipe, WireError, type Bytes,
 } from './bytes.ts'
 import {
-  CLOSE, HS_DEADLINE_MS, PAIR_ACK_WAIT_MS, PAIR_CODE_DIGITS, PAIR_LOCKOUT_BLOCK_MS, PAIR_LOCKOUT_FAILURES,
+  CLOSE, HS_DEADLINE_MS, PAIR_ACK_WAIT_MS, PAIR_CODE_R_DIGITS, PAIR_CODE_S_DIGITS, PAIR_LOCKOUT_BLOCK_MS, PAIR_LOCKOUT_FAILURES,
   PAIR_LOCKOUT_WINDOW_MS, PAIR_SAS_TRIES, PAIR_SAS_WINDOW_MS, PAIR_TTL_MS, SUITE, SUPPORTED_VERSIONS,
 } from './constants.ts'
 import {
@@ -35,7 +35,7 @@ const highestSupported = (): number => Math.max(...SUPPORTED_VERSIONS)
 // ---------------------------------------------------------------------------------------------------------------
 
 export type PairAccess =
-  /** Typed code: R and S are the ASCII bytes of their six digits. */
+  /** Typed code: R and S are the ASCII bytes of their digits (9 and 6). */
   | { kind: 'code'; R: Bytes; S: Bytes; rv: Bytes }
   /** QR: R and S are 16 random bytes; the blob also pins the house and says which relay and version to use. */
   | { kind: 'qr'; R: Bytes; S: Bytes; rv: Bytes; houseId: Bytes; relayHost: string; maxVer: number }
@@ -285,7 +285,10 @@ export class DevicePairing {
 // House side
 // ---------------------------------------------------------------------------------------------------------------
 
-/** PAIR_LOCKOUT: five failed ceremonies within 60 minutes block new pairings for 60 minutes. */
+/**
+ * PAIR_LOCKOUT: five failed ceremonies within 60 minutes block new pairings for 60 minutes. A ceremony counts only when
+ * it failed after the ct3 of P3 opened (E-16).
+ */
 export class PairLockout {
   #failures: number[] = []
   #blockedUntilMs = 0
@@ -330,8 +333,11 @@ export type HousePairEffect =
   | { t: 'sas-wrong'; triesLeft: number }
   /** The SAS matched. Write the device to the registry, issue its first admission ticket, then call `confirm`. */
   | { t: 'sas-ok'; device: PairedDevice }
-  /** The ticket is dead. `eraseDeviceId` names a device already handed out by `sas-ok` that must be erased. */
-  | { t: 'burned'; reason: BurnReason; countsForLockout: boolean; eraseDeviceId?: Bytes }
+  /**
+   * The ticket is dead. `afterReveal`: P2 had gone out (the machine shows a notice). `countsForLockout`: the ct3 of P3
+   * had opened (E-16). `eraseDeviceId` names a device already handed out by `sas-ok` that must be erased.
+   */
+  | { t: 'burned'; reason: BurnReason; afterReveal: boolean; countsForLockout: boolean; eraseDeviceId?: Bytes }
   /** PAIR_ACK arrived. The route now belongs to `session`, a normal session marked `freshPair`. */
   | { t: 'done'; route: number; session: Session; deviceId: Bytes }
 
@@ -376,6 +382,8 @@ export class HousePairing {
   #qrS: Bytes | undefined
   #state: PairState = 'open'
   #p2Sent = false
+  /** The ct3 of P3 opened: from here a failure counts for PAIR_LOCKOUT (E-16). */
+  #p3Opened = false
   #active: Active | undefined
   #doneRoute: number | undefined
   #sas: Bytes | undefined
@@ -402,8 +410,8 @@ export class HousePairing {
     if (init.lockout.blockedUntil(init.nowMs) !== undefined) fail('locked', 'pairing is blocked by PAIR_LOCKOUT')
     const entropy = init.entropy ?? systemEntropy
     const pairId = entropy.random(16)
-    const codeR = randomDigits(PAIR_CODE_DIGITS, entropy)
-    const codeS = randomDigits(PAIR_CODE_DIGITS, entropy)
+    const codeR = randomDigits(PAIR_CODE_R_DIGITS, entropy)
+    const codeS = randomDigits(PAIR_CODE_S_DIGITS, entropy)
     const qrR = entropy.random(16)
     const qrS = entropy.random(16)
     return new HousePairing(init, { pairId, codeR, codeS, qrR, qrS, rvCode: await TH.rv(codeR), rvQr: await TH.rv(qrR) })
@@ -412,7 +420,7 @@ export class HousePairing {
   get state(): PairState { return this.#state }
   get expiresAtMs(): number { return this.#createdMs + PAIR_TTL_MS }
 
-  /** The 12 digits the machine shows, `123 456 789 012`. Secret: it goes only to the screen that asked for it. */
+  /** The 15 digits the machine shows, `123 456 789 012 345`. Secret: it goes only to the screen that asked for it. */
   code(): string {
     if (this.#state !== 'open' || !this.#codeS) fail('bad-state', 'the code is shown only while the ticket is open')
     return formatTypedCode(this.#codeR, this.#codeS)
@@ -538,7 +546,11 @@ export class HousePairing {
     return [{ t: 'send', route, frame: HS_FAIL_FRAME() }, { t: 'close', route, reason }]
   }
 
-  /** Every ceremony that fails after P2 counts for PAIR_LOCKOUT (spec 3.4). */
+  /**
+   * Every ceremony that fails after P2 is noticed on the machine; only one that fails after the ct3 of P3 opened
+   * counts for PAIR_LOCKOUT (spec 3.4, E-16). Before that, the one who failed holds at most the public meeting point:
+   * a stranger who reached it must not block the pairing of the house (those failures are the relay's, per IP).
+   */
   #burn(reason: BurnReason, nowMs: number, routeGone = false): HousePairEffect[] {
     const out: HousePairEffect[] = []
     const a = this.#active
@@ -552,9 +564,11 @@ export class HousePairing {
     this.#wipeSecrets()
     this.#active = undefined
     this.#state = 'burned'
-    const countsForLockout = this.#p2Sent
+    const afterReveal = this.#p2Sent
+    const countsForLockout = this.#p3Opened
     if (countsForLockout) this.#init.lockout.recordFailure(nowMs)
-    out.push(eraseDeviceId ? { t: 'burned', reason, countsForLockout, eraseDeviceId } : { t: 'burned', reason, countsForLockout })
+    const burned = { t: 'burned', reason, afterReveal, countsForLockout } as const
+    out.push(eraseDeviceId ? { ...burned, eraseDeviceId } : burned)
     return out
   }
 
@@ -602,6 +616,7 @@ export class HousePairing {
     const kD2h = new OneShotKey(await z.aesKey(t3, 'k-hs-d2h', 'decrypt'))
     const kH2d = new OneShotKey(await z.aesKey(t3, 'k-hs-h2d', 'encrypt'))
     const r = new Reader(await kD2h.open(t3, f.ct3))
+    this.#p3Opened = true
     const helloBytes = r.lp16()
     const sigD = r.take(64)
     r.end()

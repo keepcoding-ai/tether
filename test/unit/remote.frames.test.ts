@@ -341,12 +341,18 @@ describe('remote record plaintext and contents', () => {
     assert.equal(sanitizeDeclaredName('‮‏'), '')
   })
 
-  test('V-10 shape: the typed code is R then S, 12 digits, spaces and hyphens dropped', () => {
-    const c = parseTypedCode('123 456-789 012')
-    assert.equal(toHex(c.R), toHex(ascii('123456')))
-    assert.equal(toHex(c.S), toHex(ascii('789012')))
-    assert.equal(formatTypedCode(c.R, c.S), '123 456 789 012')
-    for (const bad of ['12345678901', '1234567890123', '12345678901a', '１２３４５６７８９０１２', '123\t456789012', ''])
+  test('V-10 shape (E-16): the typed code is R (9) then S (6), 15 digits, with or without spaces and hyphens', () => {
+    const c = parseTypedCode('123 456-789 012 345')
+    assert.equal(toHex(c.R), toHex(ascii('123456789')))
+    assert.equal(toHex(c.S), toHex(ascii('012345')))
+    assert.equal(formatTypedCode(c.R, c.S), '123 456 789 012 345')
+    // Every way a person may type it reads the same code: grouped as shown, run together, with hyphens, spaced around.
+    for (const typed of ['123456789012345', '123-456-789-012-345', ' 123 456 789 012 345 ', '123  456789-012 345', '123456789 012345']) {
+      const p = parseTypedCode(typed)
+      assert.equal(formatTypedCode(p.R, p.S), '123 456 789 012 345', JSON.stringify(typed))
+    }
+    for (const bad of ['12345678901234', '1234567890123456', '12345678901234a', '１２３４５６７８９０１２３４５', '123\t456789012345',
+      '123 456 789 012', '123.456.789.012.345', ''])
       assert.equal(code(() => parseTypedCode(bad)), 'malformed', JSON.stringify(bad))
   })
 

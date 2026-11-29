@@ -6,7 +6,7 @@
 // only), so the same file of vectors runs on Node 24 and in a browser against the same module.
 import { buildDeviceAdmit, buildHouseAuth, verifyDeviceAdmit, verifyHouseAuth } from './admission.ts'
 import { b64url, concat, equal, fail, fromHex, lp16, lp8, toHex, utf8, type Bytes } from './bytes.ts'
-import { LABEL_NAMES, LBL, SUITE, type LabelName } from './constants.ts'
+import { LABEL_NAMES, LBL, PAIR_CODE_R_DIGITS, PAIR_CODE_S_DIGITS, SUITE, type LabelName } from './constants.ts'
 import {
   decodeQrBlob, encodeDeviceHello, encodeHsDone, encodePing, encodeQrBlob, padPlaintext, paddedSize, parseTypedCode,
   qrFragment,
@@ -174,8 +174,10 @@ interface PairInputs {
 
 async function pairSetup(i: PairInputs) {
   const pubH = fromHex(i.kH.pub)
-  const digits = (pool: string): Bytes => Uint8Array.from(fromHex(pool).subarray(0, 6), b => 0x30 + (b % 10))
-  const [R, S] = i.access === 'code' ? [digits(i.codeRPool), digits(i.codeSPool)] : [fromHex(i.qrR), fromHex(i.qrS)]
+  const digits = (pool: string, n: number): Bytes => Uint8Array.from(fromHex(pool).subarray(0, n), b => 0x30 + (b % 10))
+  const [R, S] = i.access === 'code'
+    ? [digits(i.codeRPool, PAIR_CODE_R_DIGITS), digits(i.codeSPool, PAIR_CODE_S_DIGITS)]
+    : [fromHex(i.qrR), fromHex(i.qrS)]
   const hello = encodeDeviceHello({ pubD: fromHex(i.kD.pub), pubA: fromHex(i.kA.pub), caps: 1, name: i.name })
   return { pubH, R, S, rv: await PTH.rv(R), hello, houseId: await houseIdOf(pubH) }
 }
@@ -416,7 +418,7 @@ export async function generateVectors(): Promise<Vectors> {
     }
     const inputs: PairInputs = {
       ...keys, access: variant === 'typed code' ? 'code' : 'qr', name: 'Aparelho dos vetores', aud, nowMs,
-      pairId: toHex(pattern(16, 3)), codeRPool: toHex(pattern(12, 4)), codeSPool: toHex(pattern(12, 5)), qrR: toHex(pattern(16, 6)),
+      pairId: toHex(pattern(16, 3)), codeRPool: toHex(pattern(2 * PAIR_CODE_R_DIGITS, 4)), codeSPool: toHex(pattern(2 * PAIR_CODE_S_DIGITS, 5)), qrR: toHex(pattern(16, 6)),
       qrS: toHex(pattern(16, 7)), nH: toHex(pattern(32, 8)), nD: toHex(pattern(32, 9)), ticketId: toHex(pattern(16, 10)), sigs: {},
     }
     if (variant !== 'typed code') {
@@ -459,7 +461,7 @@ export async function generateVectors(): Promise<Vectors> {
     sessionId: v4.computed.sessionId, deviceId: v4.computed.deviceId, pubD: sKeys.kD.pub, uvCtr: 3, op: 0x0601, actId: toHex(pattern(16, 16)),
     body: toHex(utf8('{"deviceId":"00112233445566778899aabbccddeeff"}')),
   }
-  const typedInput = '314 159-265 358'
+  const typedInput = '314 159-265 358 979'
   const typed = parseTypedCode(typedInput)
   const qr = { maxVer: 1, relayHost: aud, houseId: await houseIdOf(fromHex(sKeys.kH.pub)), R: pattern(16, 17), S: pattern(16, 18) }
   const recordKey = toHex(pattern(32, 19))

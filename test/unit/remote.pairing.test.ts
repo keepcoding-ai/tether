@@ -5,8 +5,8 @@ import assert from 'node:assert/strict'
 import { inspect } from 'node:util'
 import { ascii, concat, lp16, lp8, randomBytes, toHex, u8, utf8, WireError, type Bytes } from '../../src/remote/bytes.ts'
 import {
-  CLOSE, HB_INTERVAL_MS, HS_DEADLINE_MS, KEYCERT_TTL_T_S, PAIR_ACK_WAIT_MS, PAIR_LOCKOUT_BLOCK_MS, PAIR_SAS_WINDOW_MS,
-  PAIR_TTL_MS, SUITE,
+  CLOSE, HB_INTERVAL_MS, HS_DEADLINE_MS, KEYCERT_TTL_T_S, PAIR_ACK_WAIT_MS, PAIR_CODE_DIGITS, PAIR_CODE_R_DIGITS,
+  PAIR_CODE_S_DIGITS, PAIR_LOCKOUT_BLOCK_MS, PAIR_LOCKOUT_FAILURES, PAIR_SAS_WINDOW_MS, PAIR_TTL_MS, SUITE,
 } from '../../src/remote/constants.ts'
 import { encodeDeviceHello, encodePairDone, formatTypedCode, parseTypedCode } from '../../src/remote/content.ts'
 import {
@@ -181,7 +181,7 @@ describe('remote pairing: the ceremony', () => {
       assert.deepEqual([c.p1.length, c.p2.length, c.p4.length], [51, 163, 81])
       assert.ok(c.p3.length <= 378)
       assert.match(c.sas, /^[0-9]{6}$/)
-      assert.match(c.code, /^\d{3} \d{3} \d{3} \d{3}$/)
+      assert.match(c.code, /^\d{3} \d{3} \d{3} \d{3} \d{3}$/)
       assert.equal(c.ticket.state, 'waiting-sas')
       assert.equal(c.device.state, 'await-done')
       assert.deepEqual(c.awaitSas.device, { deviceId: await deviceIdOf(c.keys.kD.pub), declaredName: 'Celular do Guga', caps: 1, access: via })
@@ -220,8 +220,28 @@ describe('remote pairing: the ceremony', () => {
     assert.equal(String.fromCharCode(...sasFromBits(Uint8Array.of(0, 0, 0, 42))), '000042')
     assert.equal(String.fromCharCode(...sasFromBits(Uint8Array.of(0xff, 0xff, 0xff, 0xff))), '967295')
     assert.equal(String.fromCharCode(...sasFromBits(Uint8Array.of(0, 0x0f, 0x42, 0x40))), '000000')
-    const { R, S } = parseTypedCode('000 001 999 998')
-    assert.equal(formatTypedCode(R, S), '000 001 999 998')
+    const { R, S } = parseTypedCode('000 001 999 998 765')
+    assert.equal(formatTypedCode(R, S), '000 001 999 998 765')
+  })
+
+  test('E-16: the typed code is 15 digits, R of 9 and S of 6, uniform, shown in groups of three', async () => {
+    assert.deepEqual([PAIR_CODE_R_DIGITS, PAIR_CODE_S_DIGITS, PAIR_CODE_DIGITS], [9, 6, 15])
+    const h = await house()
+    const counts = Array.from({ length: PAIR_CODE_DIGITS }, () => new Array<number>(10).fill(0))
+    const N = 400
+    for (let i = 0; i < N; i++) {
+      const ticket = await HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: NOW })
+      const shown = ticket.code()
+      assert.match(shown, /^\d{3}( \d{3}){4}$/, 'five groups of three')
+      const access = await accessFromCode(shown)
+      assert.equal(access.kind, 'code')
+      assert.deepEqual([access.R.length, access.S.length], [9, 6], 'the meeting point carries 10^9 values, S 10^6')
+      assert.equal(toHex(access.rv), toHex(ticket.rvCode))
+      shown.replace(/ /g, '').split('').forEach((d, at) => { counts[at]![Number(d)]!++ })
+    }
+    // Every digit of every position shows up: a position stuck at a few values would shrink the space of R or S.
+    // With N = 400 a digit is missing from one position with probability about 10 × 0.9^400 ≈ 5 × 10^-18.
+    for (const [at, c] of counts.entries()) assert.equal(c.every(n => n > 0), true, `position ${at}: ${c.join(',')}`)
   })
 
   test('the meeting point is H(pair-rv ‖ R)[0..16], different for the code and for the QR of one ticket', async () => {
@@ -232,7 +252,7 @@ describe('remote pairing: the ceremony', () => {
     assert.equal(toHex(byCode.rv), toHex(ticket.rvCode))
     assert.equal(toHex(byQr.rv), toHex(ticket.rvQr))
     assert.notEqual(toHex(ticket.rvCode), toHex(ticket.rvQr))
-    assert.equal(byCode.R.length, 6)
+    assert.equal(byCode.R.length, PAIR_CODE_R_DIGITS)
     assert.equal(byQr.R.length, 16)
     assert.equal(byQr.kind === 'qr' && toHex(byQr.houseId), toHex(await houseIdOf(h.kH.pub)))
     assert.equal(ticket.pairId.length, 16)
@@ -302,7 +322,7 @@ describe('remote pairing: what must fail', () => {
     // (c) Nor does the house move the SAS of the device by re-signing: 256 different P4 show the same digits.
     const shown = new Set<string>()
     const p4Seen = new Set<string>()
-    const access = await accessFromCode('123456 654321')
+    const access = await accessFromCode('123456789 654321')
     const devEntropy: Entropy = { random: () => devNonce, ephemeral: async () => devEph }
     const mh = await manualHouse(h.kH, { eph: fixedEph, nH: new Uint8Array(32).fill(7) })
     for (let i = 0; i < N; i++) {
@@ -316,7 +336,7 @@ describe('remote pairing: what must fail', () => {
     assert.equal(p4Seen.size, N)
   })
 
-  test('16: a reveal that does not open the commitment burns the ticket and counts for the lockout', async () => {
+  test('16: a reveal that does not open the commitment burns the ticket and counts for the lockout (its ct3 opened)', async () => {
     const h = await house()
     const ticket = await HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: NOW })
     const keys = await deviceKeys()
@@ -325,7 +345,7 @@ describe('remote pairing: what must fail', () => {
     const out = await ticket.onFrame(ROUTE, (await m.p3(p2, { nD: randomBytes(32) })).frame, NOW)
     assert.deepEqual(out, [
       { t: 'send', route: ROUTE, frame: HS_FAIL_FRAME() }, { t: 'close', route: ROUTE, reason: 'pairing burned: reveal-mismatch' },
-      { t: 'burned', reason: 'reveal-mismatch', countsForLockout: true },
+      { t: 'burned', reason: 'reveal-mismatch', afterReveal: true, countsForLockout: true },
     ])
     assert.equal(ticket.state, 'burned')
     assert.equal(h.lockout.recentFailures, 1)
@@ -343,9 +363,10 @@ describe('remote pairing: what must fail', () => {
     assert.deepEqual(out, [
       { t: 'send', route: 2, frame: HS_FAIL_FRAME() }, { t: 'close', route: 2, reason: 'collision' },
       { t: 'send', route: 1, frame: HS_FAIL_FRAME() }, { t: 'close', route: 1, reason: 'pairing burned: collision' },
-      { t: 'burned', reason: 'collision', countsForLockout: true },
+      { t: 'burned', reason: 'collision', afterReveal: true, countsForLockout: false },
     ])
     assert.equal(ticket.state, 'burned')
+    assert.equal(h.lockout.recentFailures, 0, 'no P3 had opened: a stranger at the meeting point does not count (E-16)')
   })
 
   test('18: a second P1 after P2 was sent gets HS_FAIL; the house never sends a second P2', async () => {
@@ -373,7 +394,8 @@ describe('remote pairing: what must fail', () => {
     assert.deepEqual(await c.ticket.onFrame(9, m.p1, NOW + 9000), [{ t: 'send', route: 9, frame: HS_FAIL_FRAME() }, { t: 'close', route: 9, reason: 'ticket not open' }])
     assert.equal(c.ticket.state, 'done')
     const dump = JSON.stringify(c.ticket) + inspect(c.ticket, { depth: 5, showHidden: true })
-    for (const digit6 of [c.code.replace(/ /g, '').slice(0, 6), c.code.replace(/ /g, '').slice(6), c.sas]) assert.equal(dump.includes(digit6), false)
+    const digits = c.code.replace(/ /g, '')
+    for (const part of [digits.slice(0, PAIR_CODE_R_DIGITS), digits.slice(PAIR_CODE_R_DIGITS), c.sas]) assert.equal(dump.includes(part), false)
     assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(c.ticket))).sort(), ['pairId', 'rvCode', 'rvQr'], 'only public fields exist outside the object')
   })
 
@@ -384,7 +406,7 @@ describe('remote pairing: what must fail', () => {
     assert.deepEqual(await c.ticket.submitSas(wrong, NOW), [{ t: 'sas-wrong', triesLeft: 2 }])
     assert.deepEqual(await c.ticket.submitSas('12345', NOW), [{ t: 'sas-wrong', triesLeft: 1 }], 'a malformed entry is a wrong entry')
     const third = await c.ticket.submitSas(wrong, NOW)
-    assert.deepEqual(third, [{ t: 'close', route: ROUTE, reason: 'pairing burned: sas-wrong' }, { t: 'burned', reason: 'sas-wrong', countsForLockout: true }])
+    assert.deepEqual(third, [{ t: 'close', route: ROUTE, reason: 'pairing burned: sas-wrong' }, { t: 'burned', reason: 'sas-wrong', afterReveal: true, countsForLockout: true }])
     assert.equal(await rejects(c.ticket.submitSas(c.sas, NOW)), 'bad-state', 'the right SAS no longer helps')
     assert.deepEqual(await c.device.routeClosed(), [{ t: 'failed', reason: 'route-closed' }])
 
@@ -422,7 +444,7 @@ describe('remote pairing: what must fail', () => {
     const other = await house()
     for (const variant of ['good', 'other-S', 'other-pubA', 'other-house-ticket', 'other-device'] as const) {
       const keys2 = await deviceKeys()
-      const access = await accessFromCode('111111 222222')
+      const access = await accessFromCode('111111111 222222')
       const mh = await manualHouse(h.kH)
       const d2 = await DevicePairing.start({ access, ...keys2, name: 'x', nowMs: NOW })
       const p4 = await mh.p4(one(await d2.pairing.onFrame(await mh.p2(one(d2.effects)), NOW)))
@@ -463,12 +485,12 @@ describe('remote pairing: what must fail', () => {
       const e4 = await ticket.onFrame(ROUTE, p3.frame, NOW)
       const ch = await p3.channel(one(e4))
       const out = await ticket.onFrame(ROUTE, (await ch.seal(ctype, new Uint8Array(0))).frame, NOW)
-      assert.deepEqual(out, [{ t: 'close', route: ROUTE, reason: 'pairing burned: protocol' }, { t: 'burned', reason: 'protocol', countsForLockout: true }], `${ctype} from the device`)
+      assert.deepEqual(out, [{ t: 'close', route: ROUTE, reason: 'pairing burned: protocol' }, { t: 'burned', reason: 'protocol', afterReveal: true, countsForLockout: true }], `${ctype} from the device`)
     }
     for (const ctype of ['RES', 'EVT', 'BIN', 'HS_DONE'] as const) {
       const h = await house()
       const mh = await manualHouse(h.kH)
-      const d = await DevicePairing.start({ access: await accessFromCode('111111 222222'), ...await deviceKeys(), name: 'x', nowMs: NOW })
+      const d = await DevicePairing.start({ access: await accessFromCode('111111111 222222'), ...await deviceKeys(), name: 'x', nowMs: NOW })
       const p4 = await mh.p4(one(await d.pairing.onFrame(await mh.p2(one(d.effects)), NOW)))
       assert.deepEqual(kinds(await d.pairing.onFrame(p4.frame, NOW)), ['show-sas'])
       assert.deepEqual(await d.pairing.onFrame((await p4.channel.seal(ctype, new Uint8Array(0))).frame, NOW), [{ t: 'failed', reason: 'protocol' }], `${ctype} from the house`)
@@ -476,7 +498,7 @@ describe('remote pairing: what must fail', () => {
     // CLOSE is accepted in the gap, and ends the ceremony.
     const h = await house()
     const mh = await manualHouse(h.kH)
-    const d = await DevicePairing.start({ access: await accessFromCode('111111 222222'), ...await deviceKeys(), name: 'x', nowMs: NOW })
+    const d = await DevicePairing.start({ access: await accessFromCode('111111111 222222'), ...await deviceKeys(), name: 'x', nowMs: NOW })
     const p4 = await mh.p4(one(await d.pairing.onFrame(await mh.p2(one(d.effects)), NOW)))
     await d.pairing.onFrame(p4.frame, NOW)
     assert.deepEqual(await d.pairing.onFrame((await p4.channel.seal('CLOSE', u8(CLOSE.normal))).frame, NOW), [{ t: 'failed', reason: 'closed' }])
@@ -504,7 +526,7 @@ describe('remote pairing: what must fail', () => {
       assert.deepEqual(await d.pairing.onFrame(p2, NOW), [], `${name}: the same P2 again does nothing`)
       assert.deepEqual(await d.pairing.tick(NOW + 1), [])
     }
-    const signedByOther = await DevicePairing.start({ access: await accessFromCode('111111 222222'), ...await deviceKeys(), name: 'x', nowMs: NOW })
+    const signedByOther = await DevicePairing.start({ access: await accessFromCode('111111111 222222'), ...await deviceKeys(), name: 'x', nowMs: NOW })
     const mh = await manualHouse(h.kH)
     const p3 = one(await signedByOther.pairing.onFrame(await mh.p2(one(signedByOther.effects)), NOW))
     const forged = await mh.p4(p3, (await generateRoleKey('house')).key)
@@ -525,16 +547,71 @@ describe('remote pairing: what must fail', () => {
     for (const frame of c.wire) assert.equal(toHex(frame).includes(toHex(ascii(c.sas))), false)
   })
 
+  test('26 / E-16: failures before the ct3 of P3 opened burn the ticket and are noticed, but never count, Q9 included', async () => {
+    const h = await house()
+    const beforeP3: [string, (t: HousePairing, m: Awaited<ReturnType<typeof manualDevice>>, p2: Bytes) => Promise<HousePairEffect[]>][] = [
+      ['HS_DEADLINE between P1 and P3 (Q9)', t => t.tick(NOW + HS_DEADLINE_MS)],
+      ['a P3 whose ct3 does not open', async (t, m, p2) => { const f = (await m.p3(p2)).frame; f[f.length - 1] = f[f.length - 1]! ^ 1; return t.onFrame(ROUTE, f, NOW) }],
+      ['an e_D off the curve', t => t.onFrame(ROUTE, concat(u8(0x13), SELF_TEST_POINTS.offCurve(), randomBytes(32), lp16(randomBytes(230))), NOW)],
+      ['P1 again instead of P3', (t, m) => t.onFrame(ROUTE, m.p1, NOW)],
+      ['a second P1 on another route', (t, m) => t.onFrame(ROUTE + 1, m.p1, NOW)],
+      ['the route closed', t => t.routeClosed(ROUTE, NOW)],
+      ['cancelled on the machine', t => t.cancel(NOW)],
+    ]
+    // Twice each, fourteen in all: far over PAIR_LOCKOUT_FAILURES, and pairing is never blocked.
+    for (const [name, breakIt] of [...beforeP3, ...beforeP3]) {
+      const ticket = await HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: NOW })
+      const m = await manualDevice(await accessFromCode(ticket.code()), await deviceKeys())
+      const p2 = one(await ticket.onFrame(ROUTE, m.p1, NOW))
+      const b = burnedOf(await breakIt(ticket, m, p2))
+      assert.deepEqual([ticket.state, b.afterReveal, b.countsForLockout], ['burned', true, false], name)
+    }
+    assert.equal(h.lockout.recentFailures, 0)
+    assert.equal(h.lockout.blockedUntil(NOW + HS_DEADLINE_MS), undefined)
+    assert.equal(await rejects(HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: NOW + HS_DEADLINE_MS })), 'no-error')
+  })
+
+  test('26 / E-16: five ceremonies that fail after the ct3 of P3 opened block pairing for 60 minutes', async () => {
+    const h = await house()
+    const afterP3: [string, () => Promise<HousePairEffect[]>][] = [
+      ['a reveal that does not open the commitment', async () => {
+        const ticket = await HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: NOW })
+        const m = await manualDevice(await accessFromCode(ticket.code()), await deviceKeys())
+        const p2 = one(await ticket.onFrame(ROUTE, m.p1, NOW))
+        return ticket.onFrame(ROUTE, (await m.p3(p2, { nD: randomBytes(32) })).frame, NOW)
+      }],
+      ['three wrong SAS', async () => {
+        const c = await untilSas(h)
+        for (let i = 0; i < 2; i++) await c.ticket.submitSas(otherDigits(c.sas), NOW)
+        return c.ticket.submitSas(otherDigits(c.sas), NOW)
+      }],
+      ['PAIR_SAS_WINDOW passed', async () => (await untilSas(h)).ticket.tick(NOW + PAIR_SAS_WINDOW_MS + 1)],
+      ['the route closed while the SAS is awaited', async () => (await untilSas(h)).ticket.routeClosed(ROUTE, NOW)],
+      ['cancelled while the SAS is awaited', async () => (await untilSas(h)).ticket.cancel(NOW)],
+    ]
+    for (const [i, [name, fail]] of afterP3.entries()) {
+      assert.equal(h.lockout.blockedUntil(NOW + PAIR_SAS_WINDOW_MS + 1), undefined, `still open before failure ${i + 1}`)
+      const b = burnedOf(await fail())
+      assert.deepEqual([b.afterReveal, b.countsForLockout], [true, true], name)
+      assert.equal(h.lockout.recentFailures, i + 1)
+    }
+    assert.equal(afterP3.length, PAIR_LOCKOUT_FAILURES)
+    const fifth = NOW + PAIR_SAS_WINDOW_MS + 1
+    assert.equal(h.lockout.blockedUntil(fifth) !== undefined, true, 'the fifth blocks')
+    assert.equal(await rejects(HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: fifth })), 'locked')
+  })
+
   test('26: five failed ceremonies block pairing for 60 minutes', async () => {
     const h = await house()
     for (let i = 0; i < 5; i++) {
       assert.equal(h.lockout.blockedUntil(NOW + i), undefined)
       const ticket = await HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: NOW + i })
       const m = await manualDevice(await accessFromCode(ticket.code()), await deviceKeys())
-      await ticket.onFrame(ROUTE, m.p1, NOW + i)
-      assert.equal(burnedOf(await ticket.tick(NOW + i + HS_DEADLINE_MS)).countsForLockout, true)
+      const p2 = one(await ticket.onFrame(ROUTE, m.p1, NOW + i))
+      const out = await ticket.onFrame(ROUTE, (await m.p3(p2, { nD: randomBytes(32) })).frame, NOW + i + HS_DEADLINE_MS - 1)
+      assert.equal(burnedOf(out).countsForLockout, true)
     }
-    const fifth = NOW + 4 + HS_DEADLINE_MS
+    const fifth = NOW + 4 + HS_DEADLINE_MS - 1
     assert.equal(h.lockout.blockedUntil(fifth), fifth + PAIR_LOCKOUT_BLOCK_MS)
     assert.equal(await rejects(HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: fifth + 1 })), 'locked')
     assert.equal(await rejects(HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: fifth + PAIR_LOCKOUT_BLOCK_MS - 1 })), 'locked')
@@ -544,9 +621,9 @@ describe('remote pairing: what must fail', () => {
     const quiet = await house()
     const expired = await HousePairing.create({ kH: quiet.kH, lockout: quiet.lockout, nowMs: NOW })
     assert.deepEqual(await expired.tick(NOW + PAIR_TTL_MS), [])
-    assert.deepEqual(await expired.tick(NOW + PAIR_TTL_MS + 1), [{ t: 'burned', reason: 'expired', countsForLockout: false }])
+    assert.deepEqual(await expired.tick(NOW + PAIR_TTL_MS + 1), [{ t: 'burned', reason: 'expired', afterReveal: false, countsForLockout: false }])
     const cancelled = await HousePairing.create({ kH: quiet.kH, lockout: quiet.lockout, nowMs: NOW })
-    assert.deepEqual(await cancelled.cancel(NOW), [{ t: 'burned', reason: 'cancelled', countsForLockout: false }])
+    assert.deepEqual(await cancelled.cancel(NOW), [{ t: 'burned', reason: 'cancelled', afterReveal: false, countsForLockout: false }])
     assert.equal(quiet.lockout.recentFailures, 0)
     // Four failures spread over more than an hour never block.
     const slow = new PairLockout()
@@ -564,8 +641,8 @@ describe('remote pairing: what must fail', () => {
     assert.equal(burnedOf(out).reason, 'key-reuse')
     assert.equal(ticket.state, 'burned')
     const sameKeyAsAdmission = { ...keys.kD, role: 'admission' as const }
-    assert.equal(await rejects(DevicePairing.start({ access: await accessFromCode('111111 222222'), kD: keys.kD, kA: sameKeyAsAdmission, name: 'x', nowMs: NOW })), 'bad-label')
-    assert.equal(await rejects(DevicePairing.start({ access: await accessFromCode('111111 222222'), kD: keys.kA, kA: keys.kD, name: 'x', nowMs: NOW })), 'bad-label', 'keys in the wrong roles')
+    assert.equal(await rejects(DevicePairing.start({ access: await accessFromCode('111111111 222222'), kD: keys.kD, kA: sameKeyAsAdmission, name: 'x', nowMs: NOW })), 'bad-label')
+    assert.equal(await rejects(DevicePairing.start({ access: await accessFromCode('111111111 222222'), kD: keys.kA, kA: keys.kD, name: 'x', nowMs: NOW })), 'bad-label', 'keys in the wrong roles')
   })
 
   test('64 / 1: a name above 64 bytes, an invalid pub_D or an invalid ephemeral refuses the P3; a hostile name is shown sanitised', async () => {
@@ -627,7 +704,7 @@ describe('remote pairing: what must fail', () => {
     const m = await manualDevice(await accessFromCode(late.code()), await deviceKeys())
     assert.deepEqual(await late.onFrame(ROUTE, m.p1, NOW + PAIR_TTL_MS + 1), [
       { t: 'send', route: ROUTE, frame: HS_FAIL_FRAME() }, { t: 'close', route: ROUTE, reason: 'ticket expired' },
-      { t: 'burned', reason: 'expired', countsForLockout: false },
+      { t: 'burned', reason: 'expired', afterReveal: false, countsForLockout: false },
     ])
 
     const stalled = await HousePairing.create({ kH: h.kH, lockout: h.lockout, nowMs: NOW })
@@ -636,8 +713,9 @@ describe('remote pairing: what must fail', () => {
     assert.deepEqual(await stalled.tick(NOW + 1000 + HS_DEADLINE_MS - 1), [])
     assert.deepEqual(await stalled.tick(NOW + 1000 + HS_DEADLINE_MS), [
       { t: 'send', route: ROUTE, frame: HS_FAIL_FRAME() }, { t: 'close', route: ROUTE, reason: 'pairing burned: p3-timeout' },
-      { t: 'burned', reason: 'p3-timeout', countsForLockout: true },
+      { t: 'burned', reason: 'p3-timeout', afterReveal: true, countsForLockout: false },
     ])
+    assert.equal(h.lockout.recentFailures, 0, 'Q9 under E-16: HS_DEADLINE between P1 and P3 burns the ticket and does not count')
 
     const c = await untilSas(h)
     const ok = pick(await c.ticket.submitSas(c.sas, NOW), 'sas-ok').device
@@ -645,7 +723,7 @@ describe('remote pairing: what must fail', () => {
     assert.equal(await rejects(c.ticket.confirm({ admitTicket: await admitFor(h, ok.pubA), houseName: 'x', nowMs: NOW + 1000 })), 'bad-state', 'PAIR_DONE is sent once')
     assert.deepEqual(kinds(await c.ticket.tick(NOW + 1000 + PAIR_ACK_WAIT_MS - 1)), ['send'], 'only the heartbeat')
     const noAck = await c.ticket.tick(NOW + 1000 + PAIR_ACK_WAIT_MS)
-    assert.deepEqual(burnedOf(noAck), { t: 'burned', reason: 'no-ack', countsForLockout: true, eraseDeviceId: ok.deviceId }, 'the device just written must be erased')
+    assert.deepEqual(burnedOf(noAck), { t: 'burned', reason: 'no-ack', afterReveal: true, countsForLockout: true, eraseDeviceId: ok.deviceId }, 'the device just written must be erased')
   })
 
   test('Q10: a P1 for a ticket already confirmed gets HS_FAIL and does not undo the pairing', async () => {
@@ -667,7 +745,7 @@ describe('remote pairing: what must fail', () => {
     assert.deepEqual(kinds(out), ['send', 'failed'])
     assert.deepEqual(pick(out, 'failed'), { t: 'failed', reason: 'version-downgrade' })
     const atHouse = await c.ticket.onFrame(ROUTE, one(out), NOW)
-    assert.deepEqual(burnedOf(atHouse), { t: 'burned', reason: 'route-closed', countsForLockout: true, eraseDeviceId: ok.deviceId })
+    assert.deepEqual(burnedOf(atHouse), { t: 'burned', reason: 'route-closed', afterReveal: true, countsForLockout: true, eraseDeviceId: ok.deviceId })
   })
 
   test('12: the spy on the relay sees pub_H and the meeting point, and nothing of the device or of S', async () => {
@@ -677,8 +755,8 @@ describe('remote pairing: what must fail', () => {
     const digits = c.code.replace(/ /g, '')
     const hidden: [string, Uint8Array][] = [
       ['pub_D', c.keys.kD.pub], ['X of pub_D', c.keys.kD.pub.subarray(1, 33)], ['pub_A', c.keys.kA.pub],
-      ['deviceId', await deviceIdOf(c.keys.kD.pub)], ['name', utf8('CANARY-device-name')], ['S', ascii(digits.slice(6))],
-      ['R', ascii(digits.slice(0, 6))], ['house name', utf8('Casa de teste')], ['SAS', ascii(c.sas)],
+      ['deviceId', await deviceIdOf(c.keys.kD.pub)], ['name', utf8('CANARY-device-name')], ['S', ascii(digits.slice(PAIR_CODE_R_DIGITS))],
+      ['R', ascii(digits.slice(0, PAIR_CODE_R_DIGITS))], ['house name', utf8('Casa de teste')], ['SAS', ascii(c.sas)],
     ]
     const all = toHex(concat(...c.wire))
     for (const [name, bytes] of hidden) assert.equal(all.includes(toHex(bytes)), false, `${name} in clear`)

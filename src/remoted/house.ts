@@ -2051,7 +2051,8 @@ export class House {
             this.#d.note({ note: 'erase', deviceId: id })
           }
           this.#audit('pair.refused', e.reason, e.eraseDeviceId ? toHex(e.eraseDeviceId) : undefined)
-          if (e.countsForLockout || e.reason === 'collision') {
+          // Every failure after P2 is noticed, also those that do not count for the lockout (E-16).
+          if (e.afterReveal || e.reason === 'collision') {
             this.#d.notice(e.reason === 'collision'
               ? 'Duas tentativas de pareamento ao mesmo tempo: o código foi anulado. Gere outro.'
               : 'Um pareamento de aparelho falhou neste computador e o código foi anulado.')

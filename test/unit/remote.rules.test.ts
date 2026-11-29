@@ -116,7 +116,7 @@ describe('the devices', () => {
 })
 
 describe('the pairing card', () => {
-  const begun = { pairId: 'ab'.repeat(16), state: 'open' as const, expiresAt: NOW + PAIR_TTL_MS, code: '123 456 789 012', qr: '#pair=AQ', fingerprint: 'abcd' }
+  const begun = { pairId: 'ab'.repeat(16), state: 'open' as const, expiresAt: NOW + PAIR_TTL_MS, code: '123 456 789 012 345', qr: '#pair=AQ', fingerprint: 'abcd' }
 
   test('open: the code and the 2-minute clock; cancel always; no field yet', () => {
     const s = pairScreen(begun, NOW)
@@ -168,7 +168,8 @@ describe('the pairing card', () => {
     assert.deepEqual(sasDigits('123 456'), { digits: '123456', complete: true })
     assert.deepEqual(sasDigits('1234567'), { digits: '123456', complete: true })
     assert.deepEqual(sasDigits('abc'), { digits: '', complete: false })
-    assert.deepEqual(codeGroups('123 456 789 012'), ['123', '456', '789', '012'])
+    assert.deepEqual(codeGroups('123 456 789 012 345'), ['123', '456', '789', '012', '345'])
+    assert.deepEqual(codeGroups('123456789012345'), ['123', '456', '789', '012', '345'], 'a raw code is grouped too')
     assert.equal(clockWords(-5), '0:00')
     assert.equal(clockWords(61_000), '1:01')
   })

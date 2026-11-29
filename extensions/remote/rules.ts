@@ -582,7 +582,7 @@ export function qrPayload(qr: string, webUrl?: string): string {
   return `${webUrl.replace(/#.*$/, '').replace(/\/?$/, '/')}${qr}`
 }
 
-/** "123 456 789 012" in three-digit groups (the portal already spaces it; a raw one is grouped here). */
+/** "123 456 789 012 345" in three-digit groups (the portal already spaces it; a raw one is grouped here). */
 export function codeGroups(code: string): string[] {
   const d = code.replace(/\D/g, '')
   const out: string[] = []

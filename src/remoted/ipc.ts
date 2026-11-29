@@ -140,7 +140,7 @@ export interface PairView {
 
 /** The answer of `pair.begin`: secret, for the connection that asked only. */
 export interface PairBegun extends PairView {
-  /** `123 456 789 012`. */
+  /** `123 456 789 012 345`. */
   code: string
   /** `#pair=<base64url>` for the PWA's URL fragment. */
   qr: string

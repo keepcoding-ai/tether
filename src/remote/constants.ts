@@ -34,7 +34,14 @@ export const PAIR_ACK_WAIT_MS = 30_000
 export const PAIR_LOCKOUT_FAILURES = 5
 export const PAIR_LOCKOUT_WINDOW_MS = 60 * 60 * 1000
 export const PAIR_LOCKOUT_BLOCK_MS = 60 * 60 * 1000
-export const PAIR_CODE_DIGITS = 6
+/**
+ * The typed code is R then S (spec 3.2, E-16). R decides only who may ask, but anyone who reaches its meeting point can
+ * burn the ticket, so on a public relay it has 9 digits: guessing it is out of reach of the relay's per-IP ceiling.
+ * S proves the house to the device and stays at 6. One size everywhere: the bench, an own relay and the Keep's.
+ */
+export const PAIR_CODE_R_DIGITS = 9
+export const PAIR_CODE_S_DIGITS = 6
+export const PAIR_CODE_DIGITS = PAIR_CODE_R_DIGITS + PAIR_CODE_S_DIGITS
 export const DEVICE_NAME_MAX = 64
 
 const DAY_S = 86_400

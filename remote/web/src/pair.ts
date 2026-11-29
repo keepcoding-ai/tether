@@ -1,4 +1,4 @@
-// Pairing from the device (fio-spec 3.4): the person types on the device the 12 digits the machine shows (or opens the
+// Pairing from the device (fio-spec 3.4): the person types on the device the 15 digits the machine shows (or opens the
 // QR link), the device shows the six digits (SAS) the person types ON THE MACHINE, and only a PAIR_DONE that proves the
 // machine knew S is kept. K_D and K_A are born here, non-extractable, and reach the IndexedDB only at step 13.
 // Rule of step 9: once P1 is sent, any failure kills the code on this device. It never retries by itself and never
@@ -16,7 +16,7 @@ export type PairOutcome =
   | { ok: false; kind: PairFailKind }
 
 export type PairFailKind =
-  /** The code is not 12 digits (nothing was sent). */
+  /** The code is not 15 digits (nothing was sent). */
   | 'bad-code'
   /** This code already went to the machine from this page: it is dead (step 9). */
   | 'used-code'
@@ -58,7 +58,7 @@ function failKind(reason: DevicePairFailure, sasShown: boolean): PairFailKind {
 }
 
 export interface PairInput {
-  /** The typed code (12 digits, spaces and hyphens allowed), or a `#pair=` fragment from the QR. */
+  /** The typed code (15 digits, spaces and hyphens allowed), or a `#pair=` fragment from the QR. */
   code?: string
   qrFragment?: string
   /** The relay of this origin; a QR must name the same host (spec 3.2). */

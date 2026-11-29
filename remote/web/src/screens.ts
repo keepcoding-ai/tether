@@ -8,7 +8,7 @@ import type { PresenceFail } from './presence.ts'
 export type PairNotice = 'bad-code' | 'used-code' | 'unreachable' | 'not-accepted' | 'revoked' | 'pending-failed'
 
 const PAIR_NOTICE: Record<PairNotice, { tone: 'warn' | 'err'; text: string }> = {
-  'bad-code': { tone: 'warn', text: 'O código tem 12 dígitos. Confira e digite de novo.' },
+  'bad-code': { tone: 'warn', text: 'O código tem 15 dígitos. Confira e digite de novo.' },
   'used-code': { tone: 'warn', text: 'Este código já foi usado. Peça um código novo na máquina.' },
   unreachable: { tone: 'warn', text: 'Não consegui chegar ao serviço de conexão. Confira a internet e tente de novo.' },
   'not-accepted': { tone: 'warn', text: 'A máquina não reconheceu este código: ele pode estar errado ou ter expirado, ou a máquina pode estar offline.' },
@@ -49,11 +49,11 @@ function button(label: string, onClick: () => void, kind: 'primary' | 'quiet' = 
 export function pairScreen(o: { notice?: PairNotice; value?: string; onSubmit: (code: string) => void }): HTMLElement {
   const input = h('input', {
     id: 'pair-code', name: 'code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', autocapitalize: 'off',
-    spellcheck: 'false', enterkeyhint: 'go', maxlength: '40', placeholder: '000 000 000 000', 'aria-describedby': 'pair-help',
+    spellcheck: 'false', enterkeyhint: 'go', maxlength: '40', placeholder: '000 000 000 000 000', 'aria-describedby': 'pair-help',
   })
   if (o.value) input.value = o.value
   const form = h('form', { class: 'stack', 'aria-label': 'Código de pareamento' },
-    h('label', { for: 'pair-code', class: 'field-label' }, 'Código de 12 dígitos'),
+    h('label', { for: 'pair-code', class: 'field-label' }, 'Código de 15 dígitos'),
     input,
     h('button', { type: 'submit', class: 'btn btn--primary' }, 'Continuar'),
   )
@@ -62,7 +62,7 @@ export function pairScreen(o: { notice?: PairNotice; value?: string; onSubmit: (
   return screen('pair',
     head('Parear este aparelho'),
     n && notice(n.tone, n.text),
-    h('p', { class: 'lead', id: 'pair-help' }, 'Na máquina, peça no tether um código de pareamento e digite aqui os 12 dígitos que aparecem.'),
+    h('p', { class: 'lead', id: 'pair-help' }, 'Na máquina, peça no tether um código de pareamento e digite aqui os 15 dígitos que aparecem, com ou sem os espaços.'),
     form,
   )
 }
