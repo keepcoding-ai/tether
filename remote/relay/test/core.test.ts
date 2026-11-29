@@ -1482,6 +1482,23 @@ describe('relay core: the process-wide ceilings are shared, not taken (T8R-1)', 
   })
 })
 
+describe('relay core: where the refusals come from (T8R-8)', () => {
+  test('the prefixes with the most refusals in the period: /24 or /48 and a count, never an address nor a houseId; the period starts again', async () => {
+    const t = timed()
+    const h = await makeHome()
+    const offline = await makeDevice(h, AUD)
+    for (const ip of ['198.51.100.1', '198.51.100.2', '198.51.100.3', '203.0.113.5', v6(0xd0, 1), v6(0xd0, 2)]) {
+      await attempt(t, 'device', nR => deviceAdmit(offline, nR, AUD), ip)
+    }
+    t.core.noteRefusal('198.51.100.77')
+    const top = t.core.takeRefusedPrefixes(2)
+    assert.equal(top, '198.51.100.0/24=4,2001:db8:d0::/48=2')
+    for (const bait of ['198.51.100.1', '203.0.113.5', toHex(h.houseId)]) assert.equal(top.includes(bait), false)
+    assert.equal(t.core.takeRefusedPrefixes(5), '', 'a new period')
+    t.core.shutdown()
+  })
+})
+
 describe('relay core: what the new limits log', () => {
   test('rate, deny rhythm, verify cap and bans log no houseId and no IP', async () => {
     const t = timed({ routeFramesBurst: 1, violationsToBan: 2, verifiesPerIpPerMinute: 1, denyBurst: 1, controlBurst: 1 })

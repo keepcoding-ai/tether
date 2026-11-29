@@ -37,17 +37,29 @@ describe('foldedLog', () => {
     assert.deepEqual(s.lines, [{ event: 'route.discard', n: 2 }, { event: 'limit.buffered-shed', n: 1 }])
   })
 
-  test('start, stop, stats, the ban file, bans and a defect of the core go out as they come, with their fields', () => {
+  test('start, stop, stats, the operator files, what the operator did to bans and a defect of the core go out as they come', () => {
     const s = sink()
     const f = foldedLog(s.log, 0)
     f.log('relay.listening', { port: 1 })
     f.log('bans.loaded', { size: 2, skipped: 0 })
-    f.log('ban.auto', { strikes: 1, ms: 60_000 })
+    f.log('prefixes.loaded', { size: 3, skipped: 0 })
+    f.log('ban.operator', { ms: 'forever', size: 1 })
     f.log('core.error', { error: 'TypeError' })
     assert.deepEqual(s.lines, [
       { event: 'relay.listening', port: 1 }, { event: 'bans.loaded', size: 2, skipped: 0 },
-      { event: 'ban.auto', strikes: 1, ms: 60_000 }, { event: 'core.error', error: 'TypeError' },
+      { event: 'prefixes.loaded', size: 3, skipped: 0 }, { event: 'ban.operator', ms: 'forever', size: 1 },
+      { event: 'core.error', error: 'TypeError' },
     ])
+  })
+
+  test('automatic bans and their evictions are folded: disposable houses can get banned on purpose (T8R-8)', () => {
+    const s = sink()
+    const f = foldedLog(s.log, 0)
+    for (let i = 0; i < 120; i++) f.log('ban.auto', { strikes: 1, ms: 60_000 })
+    for (let i = 0; i < 30; i++) f.log('ban.evict', {})
+    assert.equal(s.lines.length, 0)
+    f.flush()
+    assert.deepEqual(s.lines, [{ event: 'ban.auto', n: 120 }, { event: 'ban.evict', n: 30 }])
   })
 
   test('the kinds kept are bounded: past the ceiling a kind folds into its bare event', () => {

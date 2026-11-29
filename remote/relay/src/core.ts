@@ -20,7 +20,7 @@ import {
   type Bytes, type Leg, type OuterFrame, type RelayHouse,
 } from '../../../src/remote/index.ts'
 import { RELAY_LIMITS, WS_CLOSE, type RelayLimits } from './limits.ts'
-import { isV4Key, wideKey } from './net.ts'
+import { isV4Key, refusalPrefix, wideKey } from './net.ts'
 
 type Frame<T extends OuterFrame['type']> = Extract<OuterFrame, { type: T }>
 
@@ -219,6 +219,8 @@ const HOUSE_ID_HEX = /^[0-9a-f]{64}$/
  * the end. Past it the oldest goes anyway: the eviction is O(1), whatever an attacker holds open.
  */
 const RATE_EVICT_SCAN = 64
+/** Prefixes whose refusals are counted in one period of `relay.stats`; more fold into one count of others. */
+const MAX_REFUSED_PREFIXES = 4_096
 /** Spec 3.3 rule 3: an rv takes at most this many D_PAIR; one more and the relay discards the listen. */
 const PAIR_ENTRIES_PER_RV = 3
 
@@ -349,6 +351,9 @@ export class RelayCore {
   readonly #deniedTickets = new Map<string, number>()
   /** `${ip} ${houseId}` → d2h overflows in the window, in order of window start. At most `maxRateIps`. */
   readonly #floods = new Map<string, PairFails>()
+  /** /24 or /48 → refusals since the last `takeRefusedPrefixes`. At most MAX_REFUSED_PREFIXES; past it, `#refusedOther`. */
+  readonly #refused = new Map<string, number>()
+  #refusedOther = 0
   /** houseId → what it used, in order of last use. At most `maxAccounts`. */
   readonly #accounts = new Map<string, Account>()
   /** The operator's list: houseId → end of the ban (Infinity until `unban`). At most `maxOperatorBans`. */
@@ -402,7 +407,7 @@ export class RelayCore {
 
   /** A WebSocket opened on `leg`. Returns undefined, with the socket already closed, when it does not fit. */
   attach(conn: Conn, leg: Leg, ip: string): Peer | undefined {
-    if (!this.canAccept(ip, leg)) { conn.close(WS_CLOSE.policy); this.#log('limit.conns', { leg }); return undefined }
+    if (!this.canAccept(ip, leg)) { conn.close(WS_CLOSE.policy); this.#log('limit.conns', { leg }); this.noteRefusal(ip); return undefined }
     if (this.#peers.size >= this.limits.maxConns) {
       const victim = this.#connVictim(ip)
       if (victim) { this.#log('limit.conns-evict', { leg: victim.leg }); this.#drop(victim, WS_CLOSE.policy) }
@@ -457,6 +462,8 @@ export class RelayCore {
     this.#pairFails.clear()
     this.#deniedTickets.clear()
     this.#floods.clear()
+    this.#refused.clear()
+    this.#refusedOther = 0
     this.#accounts.clear()
     this.#operatorBans.clear()
     this.#autoBans.clear()
@@ -476,6 +483,31 @@ export class RelayCore {
       banned, accounts: this.#accounts.size, violations: this.#violations, pairFailIps: this.#pairFails.size,
       deniedTickets: this.#deniedTickets.size,
     }
+  }
+
+  /**
+   * One refusal of a client from the IP key `ip`, counted under its /24 or /48 for the operator (T8R-8). The core
+   * counts its own (a socket over a ceiling, every uniform refusal); the shell calls this for the upgrades it refuses.
+   */
+  noteRefusal(ip: string): void {
+    const prefix = refusalPrefix(ip)
+    const n = this.#refused.get(prefix)
+    if (n !== undefined) this.#refused.set(prefix, n + 1)
+    else if (this.#refused.size < MAX_REFUSED_PREFIXES) this.#refused.set(prefix, 1)
+    else this.#refusedOther++
+  }
+
+  /**
+   * The `n` prefixes with the most refusals since the last call, as `prefix=count` joined by commas (and `other=N` for
+   * what did not fit the table), then the period starts again. Only blocks and counts: never a houseId, never an address.
+   * O(prefixes), once per stats period.
+   */
+  takeRefusedPrefixes(n: number): string {
+    const top = [...this.#refused].sort((a, b) => b[1] - a[1]).slice(0, Math.max(0, n)).map(([p, c]) => `${p}=${c}`)
+    if (this.#refusedOther > 0) top.push(`other=${this.#refusedOther}`)
+    this.#refused.clear()
+    this.#refusedOther = 0
+    return top.join(',')
   }
 
   // -------------------------------------------------------------------------------------------------------------
@@ -583,6 +615,7 @@ export class RelayCore {
       return
     }
     peer.conn.send(encodeOuter({ type: 'R_FAIL' }))
+    this.noteRefusal(peer.ip)
     this.#drop(peer, WS_CLOSE.normal)
   }
 
@@ -849,6 +882,7 @@ export class RelayCore {
 
   #refuseHouse(peer: Peer): void {
     peer.conn.send(encodeOuter({ type: 'R_AUTH_FAIL', code: R_AUTH_FAIL_CODE }))
+    this.noteRefusal(peer.ip)
     this.#drop(peer, WS_CLOSE.normal)
   }
 

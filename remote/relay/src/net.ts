@@ -208,6 +208,44 @@ export function wideKey(key: string): string | undefined {
   return `${g[0]}:${g[1]}:${g[2]}::/48`
 }
 
+/**
+ * The prefix a refusal is counted under for the operator (T8R-8): the /24 of an IPv4 key, the /48 of an IPv6 one. A
+ * block, never an address; and never written beside a houseId.
+ */
+export function refusalPrefix(key: string): string {
+  if (isV4Key(key)) return `${key.slice(0, key.lastIndexOf('.'))}.0/24`
+  return wideKey(key) ?? 'unknown'
+}
+
+export interface PrefixesText { cidrs: Cidr[]; skipped: number }
+
+/** Entries of the prefix file the relay keeps; each upgrade is checked against all of them. */
+export const MAX_DENY_PREFIXES = 10_000
+
+/**
+ * The operator's file of refused prefixes: one CIDR (or bare address) per line, IPv4 or IPv6; `#` starts a comment;
+ * empty lines are ignored. A line that is not one, or one past MAX_DENY_PREFIXES, is skipped and counted; its text goes
+ * nowhere.
+ */
+export function parsePrefixesText(text: string): PrefixesText {
+  const cidrs: Cidr[] = []
+  let skipped = 0
+  for (const line of text.replace(/^﻿/, '').split(/\r?\n/)) {
+    const hash = line.indexOf('#')
+    const body = (hash < 0 ? line : line.slice(0, hash)).trim()
+    if (body === '') continue
+    const c = parseCidr(body)
+    if (c && cidrs.length < MAX_DENY_PREFIXES) cidrs.push(c)
+    else skipped++
+  }
+  return { cidrs, skipped }
+}
+
+/** Whether `a` is inside any of `list`. */
+export function inAnyCidr(a: Addr, list: readonly Cidr[]): boolean {
+  return inAny(a, list)
+}
+
 /** Whether `key` (of `ipKey`) is an IPv4 address: the shared resource of a NAT, with ceilings of its own. */
 export function isV4Key(key: string): boolean {
   return /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/.test(key)

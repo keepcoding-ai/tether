@@ -1,5 +1,6 @@
 // Entry of the relay: `node remote/relay/src/main.ts serve [--port N] [--host H] [--aud A] [--origins a,b]
-// [--trust-proxy CIDR,CIDR] [--bans FILE]`. Each flag falls back to an environment variable (RELAY_PORT, RELAY_HOST,
+// [--trust-proxy CIDR,CIDR] [--bans FILE] [--deny-prefixes FILE]`. Each flag falls back to an environment variable
+// (RELAY_DENY_PREFIXES for the last; RELAY_PORT, RELAY_HOST,
 // RELAY_AUD, RELAY_ORIGINS, RELAY_TRUST_PROXY, RELAY_BANS). Every operational limit can be raised or lowered with
 // `RELAY_LIMIT_<NAME>` (RELAY_LIMIT_CONNS_PER_IP), a positive integer inside its range (`LIMIT_RANGES`); a value out of
 // it, an unknown name or a constant of the wire (`WIRE_LIMITS`) refuses to start.
@@ -12,6 +13,9 @@ import { assertLimitRelations, LIMIT_RANGES, RELAY_LIMITS, WIRE_LIMITS, type Rel
 import { foldedLog } from './logs.ts'
 import { parseLimitEnv, startupWarnings } from './net.ts'
 import { startRelay } from './shell.ts'
+
+/** Prefixes with the most refusals written in each `relay.stats`. */
+const STATS_TOP_PREFIXES = 5
 
 function flag(args: readonly string[], name: string): string | undefined {
   const i = args.indexOf(`--${name}`)
@@ -42,14 +46,18 @@ async function serve(args: readonly string[]): Promise<void> {
   const trustRaw = flag(args, 'trust-proxy') ?? process.env.RELAY_TRUST_PROXY
   const trustProxy = trustRaw?.trim() ? trustRaw.split(',').map(s => s.trim()).filter(Boolean) : undefined
   const bansFile = flag(args, 'bans') ?? (process.env.RELAY_BANS?.trim() || undefined)
+  const denyPrefixesFile = flag(args, 'deny-prefixes') ?? (process.env.RELAY_DENY_PREFIXES?.trim() || undefined)
   const limits: Partial<RelayLimits> = parseLimitEnv(process.env, LIMIT_RANGES, WIRE_LIMITS)
   assertLimitRelations({ ...RELAY_LIMITS, ...limits })
   const everyMs = statsPeriod(process.env.RELAY_STATS_MS)
 
   // Refusals and limits leave folded, one line a second per kind: a flood of strangers must not fill the disk (T8-8).
   const relayLog = foldedLog(log)
-  const relay = await startRelay({ port, host, aud, origins, limits, trustProxy, bansFile, log: relayLog.log })
-  log('relay.listening', { port: relay.port, aud: relay.aud, origins: origins ? origins.length : 'any', proxies: trustProxy ? trustProxy.length : 0, bans: bansFile ? 'file' : 'none' })
+  const relay = await startRelay({ port, host, aud, origins, limits, trustProxy, bansFile, denyPrefixesFile, log: relayLog.log })
+  log('relay.listening', {
+    port: relay.port, aud: relay.aud, origins: origins ? origins.length : 'any', proxies: trustProxy ? trustProxy.length : 0,
+    bans: bansFile ? 'file' : 'none', denyPrefixes: denyPrefixesFile ? 'file' : 'none',
+  })
   // Only what was overridden: the defaults are in the code, what differs is what the operator must be able to audit.
   if (Object.keys(limits).length > 0) log('relay.limits', limits as Record<string, number>)
   for (const reason of startupWarnings({ trustProxy, origins })) {
@@ -59,17 +67,19 @@ async function serve(args: readonly string[]): Promise<void> {
   const timer = everyMs > 0
     ? setInterval(() => {
       const { rss, heapUsed } = process.memoryUsage()
-      log('relay.stats', { ...relay.stats(), rss, heapUsed })
+      // The /24s and /48s with the most refusals in the period: blocks and counts only, never beside a houseId (M-10).
+      log('relay.stats', { ...relay.stats(), refusedTop: relay.core.takeRefusedPrefixes(STATS_TOP_PREFIXES), rss, heapUsed })
     }, everyMs)
     : undefined
   timer?.unref()
 
   // Only with a ban file: a SIGHUP handler would otherwise keep the process alive through a closed terminal. On Windows
   // there is no SIGHUP to deliver, and registering one is harmless; the handler never throws.
-  if (bansFile) {
+  if (bansFile || denyPrefixesFile) {
     try {
       process.on('SIGHUP', () => {
         try { relay.reloadBans() } catch { log('bans.reload-failed', { reason: 'error' }) }
+        try { relay.reloadPrefixes() } catch { log('prefixes.reload-failed', { reason: 'error' }) }
       })
     } catch { /* the platform has no SIGHUP */ }
   }
@@ -94,6 +104,6 @@ const [command, ...rest] = process.argv.slice(2)
 if (command === 'serve') {
   serve(rest).catch(e => { log('relay.failed', { error: e instanceof Error ? e.message : String(e) }); process.exit(1) })
 } else {
-  process.stderr.write('uso: node remote/relay/src/main.ts serve [--port N] [--host H] [--aud A] [--origins a,b] [--trust-proxy CIDR,CIDR] [--bans FILE]\n')
+  process.stderr.write('uso: node remote/relay/src/main.ts serve [--port N] [--host H] [--aud A] [--origins a,b] [--trust-proxy CIDR,CIDR] [--bans FILE] [--deny-prefixes FILE]\n')
   process.exit(2)
 }

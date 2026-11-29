@@ -9,7 +9,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { WS_SUBPROTOCOL, type Leg } from '../../../src/remote/index.ts'
 import { RelayCore, type Clock, type Conn, type RelayLog, type RelayStats, type Timers } from './core.ts'
 import { RELAY_LIMITS, type RelayLimits } from './limits.ts'
-import { clientKey, parseBansText, parseCidrList } from './net.ts'
+import { clientAddr, inAnyCidr, ipKey, parseBansText, parseCidrList, parsePrefixesText, type Cidr } from './net.ts'
 
 export interface RelayServerOptions {
   /** Port to listen on; 0 picks a free one. */
@@ -35,6 +35,11 @@ export interface RelayServerOptions {
    * throws; `reloadBans()` reads it again. Undefined: no file, `reloadBans()` does nothing.
    */
   bansFile?: string
+  /**
+   * The operator's file of refused prefixes (one CIDR per line, T8R-8): an upgrade from inside one of them gets 403
+   * before anything else. Read before the port opens (missing or unreadable throws); `reloadPrefixes()` reads it again.
+   */
+  denyPrefixesFile?: string
   clock?: Clock
   timers?: Timers
   log?: RelayLog
@@ -49,6 +54,8 @@ export interface RelayServer {
   readonly core: RelayCore
   /** Reads the ban file again and replaces the operator's list; on a missing or unreadable file the list stays. */
   reloadBans(): BansReload
+  /** Reads the prefix file again and replaces the refused prefixes; on a missing or unreadable file the list stays. */
+  reloadPrefixes(): BansReload
   stats(): RelayStats
   /** Closes every socket, empties the core and stops listening. */
   close(): Promise<void>
@@ -68,10 +75,25 @@ const MAX_BANS_FILE_BYTES = 8 * 1024 * 1024
 type BansRead = { ok: true; ids: string[]; skipped: number } | { ok: false; reason: string }
 
 function readBansFile(path: string): BansRead {
+  const r = readSmall(path)
+  if (!r.ok) return r
+  const { ids, skipped } = parseBansText(r.text)
+  return { ok: true, ids, skipped }
+}
+
+type PrefixesRead = { ok: true; cidrs: Cidr[]; skipped: number } | { ok: false; reason: string }
+
+function readPrefixesFile(path: string): PrefixesRead {
+  const r = readSmall(path)
+  if (!r.ok) return r
+  const { cidrs, skipped } = parsePrefixesText(r.text)
+  return { ok: true, cidrs, skipped }
+}
+
+function readSmall(path: string): { ok: true; text: string } | { ok: false; reason: string } {
   try {
     if (statSync(path).size > MAX_BANS_FILE_BYTES) return { ok: false, reason: 'too-big' }
-    const { ids, skipped } = parseBansText(readFileSync(path, 'utf8'))
-    return { ok: true, ids, skipped }
+    return { ok: true, text: readFileSync(path, 'utf8') }
   } catch (e) {
     const code = (e as { code?: unknown }).code
     return { ok: false, reason: typeof code === 'string' ? code : 'unreadable' }
@@ -83,6 +105,10 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
   const bansFile = o.bansFile
   const firstBans = bansFile === undefined ? undefined : readBansFile(bansFile)
   if (firstBans && !firstBans.ok) throw new Error(`lista de banimento ilegível (${firstBans.reason})`)
+  const prefixesFile = o.denyPrefixesFile
+  const firstPrefixes = prefixesFile === undefined ? undefined : readPrefixesFile(prefixesFile)
+  if (firstPrefixes && !firstPrefixes.ok) throw new Error(`lista de prefixos recusados ilegível (${firstPrefixes.reason})`)
+  let denied: readonly Cidr[] = firstPrefixes?.ok ? firstPrefixes.cidrs : []
   const http: Server = createServer((req, res) => {
     // The orchestrator's health check. Nothing else is served over plain HTTP.
     if (req.method === 'GET' && req.url === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('ok'); return }
@@ -112,6 +138,18 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
     o.log?.('bans.loaded', { size: read.ids.length, skipped: read.skipped })
     return { ok: true, kept: false, size: read.ids.length, skipped: read.skipped }
   }
+  if (firstPrefixes?.ok) o.log?.('prefixes.loaded', { size: firstPrefixes.cidrs.length, skipped: firstPrefixes.skipped })
+  const reloadPrefixes = (): BansReload => {
+    if (prefixesFile === undefined) return { ok: false, kept: true, size: 0, skipped: 0 }
+    const read = readPrefixesFile(prefixesFile)
+    if (!read.ok) {
+      o.log?.('prefixes.reload-failed', { reason: read.reason })
+      return { ok: false, kept: true, size: 0, skipped: 0 }
+    }
+    denied = read.cidrs
+    o.log?.('prefixes.loaded', { size: read.cidrs.length, skipped: read.skipped })
+    return { ok: true, kept: false, size: read.cidrs.length, skipped: read.skipped }
+  }
   const wss = new WebSocketServer({
     noServer: true,
     perMessageDeflate: false,
@@ -125,11 +163,14 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
     const leg = PATHS[new URL(req.url ?? '/', 'http://relay').pathname]
     // Behind a proxy every socket comes from the proxy: the client is read from the header it sets, and counted by
     // /64 for IPv6, so the per-IP limits of the core measure one subscriber and not the whole service.
-    const ip = clientKey(req.socket.remoteAddress, req.headers['x-forwarded-for'], trusted)
+    const addr = clientAddr(req.socket.remoteAddress, req.headers['x-forwarded-for'], trusted)
+    const ip = ipKey(addr)
     if (!leg) return reject(socket, 404)
+    // A prefix the operator refuses goes first, before any work: O(list), at most MAX_DENY_PREFIXES.
+    if (addr && denied.length > 0 && inAnyCidr(addr, denied)) { o.log?.('limit.prefix', { leg }); core.noteRefusal(ip); return reject(socket, 403) }
     if (!offers(req, WS_SUBPROTOCOL)) return reject(socket, 400)
     if (leg === 'device' && o.origins && !o.origins.includes(String(req.headers.origin ?? ''))) return reject(socket, 403)
-    if (!core.canAccept(ip, leg)) { o.log?.('limit.conns', { leg }); return reject(socket, 429) }
+    if (!core.canAccept(ip, leg)) { o.log?.('limit.conns', { leg }); core.noteRefusal(ip); return reject(socket, 429) }
     wss.handleUpgrade(req, socket, head, ws => {
       sockets.add(ws)
       const conn: Conn = {
@@ -168,7 +209,7 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
 
   let closing: Promise<void> | undefined
   return {
-    port, aud, core, reloadBans,
+    port, aud, core, reloadBans, reloadPrefixes,
     stats: () => core.stats(),
     close: () => (closing ??= (async () => {
       core.shutdown()

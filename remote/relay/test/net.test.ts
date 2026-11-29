@@ -3,7 +3,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   clientAddr, clientKey, inCidr, ipKey, limitEnvName, parseBansText, parseCidr, parseCidrList, parseIp, parseLimitEnv,
-  startupWarnings, wideKey,
+  startupWarnings, wideKey, refusalPrefix, parsePrefixesText, inAnyCidr, MAX_DENY_PREFIXES,
 } from '../src/net.ts'
 import { assertLimitRelations, limitConflicts, LIMIT_RANGES, RELAY_LIMITS, WIRE_LIMITS } from '../src/limits.ts'
 
@@ -194,6 +194,30 @@ describe('parseBansText', () => {
 
   test('the same id twice comes twice: the core deduplicates', () => {
     assert.deepEqual(parseBansText(`${A}\n${A}`), { ids: [A, A], skipped: 0 })
+  })
+})
+
+describe('refused prefixes (T8R-8)', () => {
+  test('refusalPrefix: the /24 of an IPv4 key, the /48 of an IPv6 one; never the address', () => {
+    assert.equal(refusalPrefix('198.51.100.7'), '198.51.100.0/24')
+    assert.equal(refusalPrefix(ipKey(parseIp('2001:db8:aa:bb::1'))), '2001:db8:aa::/48')
+    assert.equal(refusalPrefix('unknown'), 'unknown')
+  })
+
+  test('parsePrefixesText: CIDRs and bare addresses of both families, comments, blank lines; a bad line is skipped and counted, its text nowhere', () => {
+    const p = parsePrefixesText('﻿# ataque de 29/11\r\n198.51.100.0/24\n2001:db8::/32  # um LIR\n\n203.0.113.9\nnão é prefixo\n10.0.0.0/99\n')
+    assert.equal(p.cidrs.length, 3)
+    assert.equal(p.skipped, 2)
+    assert.equal(inAnyCidr(parseIp('198.51.100.200')!, p.cidrs), true)
+    assert.equal(inAnyCidr(parseIp('2001:db8:ffff::1')!, p.cidrs), true)
+    assert.equal(inAnyCidr(parseIp('203.0.113.9')!, p.cidrs), true)
+    assert.equal(inAnyCidr(parseIp('203.0.113.10')!, p.cidrs), false)
+  })
+
+  test('the list keeps at most MAX_DENY_PREFIXES; the rest is skipped and counted', () => {
+    const lines = Array.from({ length: MAX_DENY_PREFIXES + 3 }, (_, i) => `10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`)
+    const p = parsePrefixesText(lines.join('\n'))
+    assert.deepEqual([p.cidrs.length, p.skipped], [MAX_DENY_PREFIXES, 3])
   })
 })
 

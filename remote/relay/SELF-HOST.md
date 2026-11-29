@@ -44,6 +44,7 @@ Cada opção tem uma variável de ambiente equivalente. A opção de linha de co
 | `--origins a,b` | `RELAY_ORIGINS` | sem conferência | Origens aceitas no lado do aparelho, separadas por vírgula. Cada uma tem de ser idêntica ao cabeçalho `Origin` que o navegador manda, por exemplo `https://app.exemplo.com`. |
 | `--trust-proxy CIDR,CIDR` | `RELAY_TRUST_PROXY` | nenhum | Proxies em que o relay acredita para ler o `X-Forwarded-For`. Aceita endereços soltos ou faixas, IPv4 e IPv6. |
 | `--bans ARQUIVO` | `RELAY_BANS` | nenhum | Arquivo de banimento do operador (seção 5). |
+| `--deny-prefixes ARQUIVO` | `RELAY_DENY_PREFIXES` | nenhum | Arquivo de prefixos de IP recusados (seção 5). |
 | (sem opção) | `RELAY_LIMIT_<NOME>` | ver seção 4 | Ajusta um limite. |
 | (sem opção) | `RELAY_STATS_MS` | `60000` | Período da linha `relay.stats`, em milissegundos. `0` desliga. |
 
@@ -261,11 +262,30 @@ Para recarregar sem reiniciar, envie `SIGHUP` ao processo (`kill -HUP <pid>`). A
 
 **De onde vem o identificador:** o relay não escreve o identificador de nenhuma casa no log (de propósito). Não existe, neste pacote, ferramenta que o liste para o operador. Ele tem de chegar de fora, por exemplo da própria pessoa dona da casa.
 
+### Prefixos recusados
+
+Contra um ataque que vem de um bloco de endereços, o banimento por casa não basta: casas falsas não custam nada. Para isso há uma segunda lista, de prefixos de IP, em `--deny-prefixes ARQUIVO` (ou `RELAY_DENY_PREFIXES`):
+
+```text
+# ataque de 29/11, visto no refusedTop do relay.stats
+198.51.100.0/24
+2001:db8:aa::/48
+203.0.113.9
+```
+
+- Uma faixa (`CIDR`) ou um endereço solto por linha, IPv4 ou IPv6; `#` começa um comentário; linhas vazias são ignoradas.
+- Linha inválida é ignorada e contada em `skipped` na linha `prefixes.loaded` (o texto dela não vai para o log). O relay guarda até 10 000 entradas; o que passar também é contado em `skipped`.
+- Uma conexão de dentro de um prefixo da lista leva `403` antes de qualquer outro trabalho, e conta no `refusedTop`.
+- O arquivo é lido antes de a porta abrir; se não existir ou não puder ser lido, o relay não sobe. O `SIGHUP` relê este arquivo junto com o de banimento; se ele sumiu na recarga, a lista anterior fica e o log traz `prefixes.reload-failed`.
+- **Cuidado com blocos de operadora.** Um `/24` de CGNAT móvel pode ser de milhares de pessoas honestas. Prefira o bloco mais estreito que pega o ataque, e tire da lista quando ele passar.
+
+Para achar o bloco: o campo `refusedTop` de cada `relay.stats` (seção 6).
+
 ## 6. Observação
 
 Os logs saem no stdout, um objeto JSON por linha, sempre com `t` (horário em ISO) e `event`. Redirecione para o seu sistema de logs (journald, Docker, arquivo com rotação).
 
-**As recusas e os limites saem agregados.** Um estranho consegue provocar milhares de recusas por segundo, e uma linha para cada uma encheria o disco. Por isso os eventos do núcleo saem uma vez por segundo por tipo, com a contagem em `n`: `{"event":"limit.verify","leg":"device","scope":"ip","n":412}`. O tipo é o evento com os campos de texto dele (`leg`, `scope`, `dir`, `reason`...); os campos numéricos de cada ocorrência não aparecem. Saem como acontecem, sem agregar, os eventos do processo (`relay.*`), do arquivo de banimento (`bans.*`), os banimentos (`ban.*`) e `core.error`.
+**As recusas e os limites saem agregados.** Um estranho consegue provocar milhares de recusas por segundo, e uma linha para cada uma encheria o disco. Por isso os eventos do núcleo saem uma vez por segundo por tipo, com a contagem em `n`: `{"event":"limit.verify","leg":"device","scope":"ip","n":412}`. O tipo é o evento com os campos de texto dele (`leg`, `scope`, `dir`, `reason`...); os campos numéricos de cada ocorrência não aparecem. Saem como acontecem, sem agregar, os eventos do processo (`relay.*`), dos dois arquivos do operador (`bans.*`, `prefixes.*`), o que o operador fez na lista de banimento (`ban.operator`, `ban.operator-full`, `ban.list`, `ban.lifted`, `ban.truncated`) e `core.error`. O banimento automático (`ban.auto`) e o despejo de registros (`ban.evict`) saem agregados: casas falsas descartáveis conseguem se fazer banir de propósito, muitas por segundo.
 
 **Configure a rotação, mesmo assim.** Com agregação, o volume fica pequeno, mas sem teto de disco ele cresce para sempre:
 
@@ -273,7 +293,7 @@ Os logs saem no stdout, um objeto JSON por linha, sempre com `t` (horário em IS
 - **Docker** (quando houver imagem): o driver `json-file` padrão não roda os arquivos. Suba com `--log-opt max-size=10m --log-opt max-file=5`, ou o equivalente `logging.options` no Compose.
 - **Arquivo:** `logrotate` com `size` e `rotate`.
 
-**Nunca aparecem nos logs:** endereço IP, identificador de casa, bilhete, nem prova. O relay guarda isso só na memória, enquanto precisa.
+**Nunca aparecem nos logs:** endereço IP, identificador de casa, bilhete, nem prova. O relay guarda isso só na memória, enquanto precisa. A única informação de origem que sai é o bloco: o `relay.stats` traz os blocos `/24` (IPv4) ou `/48` (IPv6) com mais recusas no período, com a contagem, e nunca junto de um identificador de casa.
 
 Linhas que o processo principal escreve:
 
@@ -287,6 +307,8 @@ Linhas que o processo principal escreve:
 | `relay.failed` | Quando não consegue subir | `error` |
 | `bans.loaded` | Ao carregar ou recarregar o arquivo | `size`, `skipped` |
 | `bans.reload-failed` | Recarga que não funcionou | `reason` |
+| `prefixes.loaded` | Ao carregar ou recarregar o arquivo de prefixos | `size`, `skipped` |
+| `prefixes.reload-failed` | Recarga do arquivo de prefixos que não funcionou | `reason` |
 
 Campos de `relay.stats`:
 
@@ -305,6 +327,7 @@ Campos de `relay.stats`:
 - `banned`: casas banidas agora (operador e automático).
 - `accounts`: contas de casa guardadas.
 - `violations`: violações contadas desde que o processo subiu.
+- `refusedTop`: os 5 blocos (`/24` IPv4 ou `/48` IPv6) com mais recusas desde a linha anterior, como `198.51.100.0/24=812,2001:db8:aa::/48=40` (e `other=N` se os blocos passaram de 4 096). É por aqui que se descobre de onde vem um ataque, para pôr o bloco na lista de prefixos recusados.
 - `rss` e `heapUsed`: memória do processo, em bytes.
 
 Eventos do núcleo, para diagnóstico, agregados como acima. Todos vêm com campos pequenos, nunca com identificadores: `limit.conns`, `limit.flood`, `limit.pair-entries`, `limit.house-buffered`, `limit.buffered-shed`, `limit.rate-evict`, `limit.ticket-evict`, `pair.rv-in-use`, `pair.fail`, `limit.rate`, `limit.deny-rate`, `limit.control`, `limit.deny`, `limit.listen`, `limit.pair-miss`, `limit.routes`, `limit.verify`, `limit.buffered`, `route.slow`, `route.discard`, `ban.auto`, `ban.operator`, `ban.operator-full`, `ban.lifted`, `ban.list`, `ban.truncated`, `ban.evict`, `account.evict`, `house.up`, `house.down`, `house.replaced`, `house.second-refused`, `house.refused`, `house.error`, `device.refused`, `device.error`, `auth.deadline`, `frame.text`, `frame.unexpected`, `frame.too-big`, `frame.malformed`, `core.error`.

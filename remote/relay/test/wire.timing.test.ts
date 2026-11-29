@@ -427,6 +427,22 @@ describe('relay over sockets: the entrance behind a proxy', () => {
     await r.close()
   })
 
+  test('T8R-8: a refused prefix gets 403 before anything else; a reload swaps the list; a missing file stops the start', async () => {
+    const file = join(tmpdir(), 'tether-relay-wire-prefixes.txt')
+    writeFileSync(file, '# ataque\n198.51.100.0/24\nlixo\n')
+    const { r, logs } = await relay({ trustProxy: LOOPBACK, denyPrefixesFile: file })
+    assert.equal(await openRaw(r.port, '198.51.100.7'), 403, 'inside the refused /24')
+    assert.equal(await openRaw(r.port, '203.0.113.7'), 101, 'outside it')
+    assert.ok(logs.some(l => l.includes('"prefixes.loaded"') && l.includes('"skipped":1')))
+    assert.ok(logs.some(l => l.includes('"limit.prefix"')))
+    assert.equal(r.core.takeRefusedPrefixes(5), '198.51.100.0/24=1', 'the refused upgrade is counted for relay.stats')
+    writeFileSync(file, '')
+    assert.deepEqual(r.reloadPrefixes(), { ok: true, kept: false, size: 0, skipped: 0 })
+    assert.equal(await openRaw(r.port, '198.51.100.7'), 101, 'an empty list lifts it')
+    await r.close()
+    await assert.rejects(startRelay({ port: 0, denyPrefixesFile: join(tmpdir(), 'tether-relay-no-such-prefixes.txt') }), /prefixos recusados/)
+  })
+
   test('a malformed trusted list stops the start before the port opens, without printing the entry', async () => {
     await assert.rejects(startRelay({ port: 0, trustProxy: ['127.0.0.1', '10.0.0.0/99'] }), (e: Error) => /proxy confiável/.test(e.message) && !e.message.includes('99'))
   })
