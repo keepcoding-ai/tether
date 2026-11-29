@@ -20,6 +20,8 @@ export const SCOPE_FAMILIES = [
 export type ScopeFamily = (typeof SCOPE_FAMILIES)[number]
 /** The scope the portal reads to say `person` in a photo's request (src/remote/peek-browser.ts ShotRequest). */
 export const PERSON_TAB_SCOPE: ScopeFamily = 'peek:browser:person'
+/** The scopes a device needs to read a photo of a tab (and its chunks): losing either ends the kept photo. */
+export const TAB_PHOTO_SCOPES: readonly ScopeFamily[] = ['peek:browser', PERSON_TAB_SCOPE]
 
 /** The scope of a line. `session` is the family every session has: what remains when the session is locked. */
 export type OpScope = 'session' | ScopeFamily

@@ -16,7 +16,7 @@ import {
   ActCache, ADMIT_TTL_S, CLOCK_SKEW_S, CLOSE, DENY_MAX, NOTICE, decodeOuter, decodeReq, encodeEvt, encodeOuter, encodeRes, fromB64url, fromHex,
   HousePairing, HouseHandshake, houseFingerprint, houseIdOf, issueAdmitTicket, keyIdOf, PairLockout, parseAdmitTicket,
   opByCode, opByName, parseJsonObject, parseKeyCert, PRESENCE, qrFragment, RES_STATUS, ROUTE_KIND,
-  admitRenewKeyAllowed, b64url, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, IDLE_LOCK_MS, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE,
+  admitRenewKeyAllowed, b64url, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, IDLE_LOCK_MS, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE, TAB_PHOTO_SCOPES,
   assertionChallenge, registrationChallenge, verifyAssertion, verifyRegistration, WEBAUTHN_LIMITS,
   type Bytes, type CloseCode, type DeviceRecord, type EvtLine, type EvtName, type HouseHsEffect, type HousePairEffect, type OpLine, type OuterFrame, type Req,
   type PresenceContext, type Presence, type RelyingParty, type ResStatus, type RoleKey, type Session, type SessionEffect,
@@ -600,7 +600,7 @@ export class House {
   upsertDevice(dv: PortalDevice): void {
     // A photo scope that left the device takes its kept photo at once (which tab it was of is not known here: the safe side).
     const before = this.#devices.get(dv.deviceId)?.scopes ?? []
-    for (const sc of ['peek:browser', PERSON_TAB_SCOPE]) if (before.includes(sc) && !(dv.scopes ?? []).includes(sc)) { this.#shots.drop(dv.deviceId); break }
+    for (const sc of TAB_PHOTO_SCOPES) if (before.includes(sc) && !(dv.scopes ?? []).includes(sc)) { this.#shots.drop(dv.deviceId); break }
     this.#devices.set(dv.deviceId, dv)
     this.#d.push?.set(dv.deviceId, dv.state === 'active' ? dv.push : undefined)
   }
