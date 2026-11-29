@@ -245,9 +245,9 @@ test('browser control: take, pause, shield, help request with the clean hand-off
     // ---- 3. the shield answers a click in the bar ----
     await win.evaluate(id => window.__tether.browserReveal(id), `web:${tabId}`)
     // The shield is a view of the browser's own process (c55772ab), not of the app's main.
-    await until('shield shown', async () => inBrowser(T, ({ webContents }) => webContents.getAllWebContents().some(w => w.getURL().startsWith('data:text/html'))))
+    await until('shield shown', async () => inBrowser(T, ({ webContents }: any) => webContents.getAllWebContents().some((w: any) => w.getURL().startsWith('data:text/html'))))
     await sleep(500)
-    await inBrowser(T, ({ webContents }) => {
+    await inBrowser(T, ({ webContents }: any) => {
       for (const w of webContents.getAllWebContents()) if (w.getURL().startsWith('data:text/html')) {
         w.sendInputEvent({ type: 'mouseDown', x: 30, y: 30, button: 'left', clickCount: 1 })
         w.sendInputEvent({ type: 'mouseUp', x: 30, y: 30, button: 'left', clickCount: 1 })
