@@ -72,7 +72,7 @@ describe('agent door slots (D1)', () => {
   })
 
   const comparable = (s: SlotState): Record<string, unknown> => {
-    const { slotId: _id, createdBy: _by, paneRequest: _pane, ...rest } = s
+    const { slotId: _id, createdBy: _by, paneRequest: _pane, createdAt: _at, creator: _creator, ...rest } = s
     return rest
   }
 

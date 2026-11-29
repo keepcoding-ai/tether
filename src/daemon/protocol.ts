@@ -2,7 +2,7 @@
 // Transport: a named pipe (Windows) / unix socket, newline-delimited JSON, one message per line.
 // Terminal bytes travel as UTF-8 strings (node-pty emits strings).
 
-import type { AgentName, Binding, SlotWant } from '../core/event.ts'
+import type { AgentName, Binding, SlotCreator, SlotWant } from '../core/event.ts'
 import type { PerfSnapshot } from '../core/perf.ts'
 import type { Probe } from '../core/perf-probe.ts'
 import type { Profile, ProfileInput } from '../core/profile.ts'
@@ -135,6 +135,16 @@ export interface SlotState {
   ronda?: Ronda & { due?: boolean; channel?: 'listening' | 'none' }
   /** The agent door: the extension (and the agent slot it acted for) that created this slot (SlotMeta.createdBy). */
   createdBy?: { ext: string; slotId?: string }
+  /** When the slot was created (SlotMeta.createdAt). Absent on older daemons. */
+  createdAt?: string
+  /** Who created it (SlotMeta.creator). Absent: not recorded (a slot from before the field). */
+  creator?: SlotCreator
+  /** When the person last typed into it (SlotMeta.lastPersonInputAt); coarse (a minute). Absent: not recorded. */
+  lastPersonInputAt?: string
+  /** First thing submitted to it, one line of at most 120 characters (SlotMeta.conversationStart). Never present for shell slots (what is typed there may be a secret). Absent: none yet, a shell, or not recorded. */
+  conversationStart?: string
+  /** Whether anything was ever submitted to it (SlotMeta.hadConversation). Absent: not recorded. The run's length is `endedAt` - `createdAt`. */
+  hadConversation?: boolean
   /** A terminal pane is asked for this slot in that desk (SlotMeta.paneRequest); cleared once a desk map shows the slot. */
   paneRequest?: { deskId: string }
   /** The pane is in an agent's hands (SlotMeta.held). Absent: with the user. */
@@ -349,10 +359,13 @@ export type Request =
    */
   | { t: 'ext-request'; id: number; ext: string; name: string; args?: unknown }
   /**
-   * Politely ask agents to stop at a safe point (one batch at a time; `pause-active` otherwise). `slotIds`: those
-   * slots; omitted = every slot whose agent is mid-turn (`turn === 'busy'`). Reply: `pause` (the new batch).
+   * Politely ask agents to stop at a safe point. One batch at a time: with one active, the slots not yet in it are added
+   * to it (`pause-active` only when none is). `slotIds`: those slots (unknown, shell, dead, asleep or suspended ones stay
+   * out; an idle agent enters already stopped); omitted = every agent slot mid-turn (`turn === 'busy'`). `deadlineMs`:
+   * how long each agent gets before the daemon interrupts it (default 5 min, capped at 60). `release`: hibernate the slot
+   * once stopped (carried in the entry). Reply: `pause` (the batch).
    */
-  | { t: 'pause-start'; id: number; slotIds?: string[] }
+  | { t: 'pause-start'; id: number; slotIds?: string[]; deadlineMs?: number; release?: boolean }
   /** The current batch (`pause: null` when none). */
   | { t: 'pause-get'; id: number }
   /** Take one slot out of the batch (state removed; its request is deleted). */

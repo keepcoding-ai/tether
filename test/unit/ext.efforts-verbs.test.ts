@@ -120,14 +120,14 @@ describe('efforts verbs and requests (M1 T2)', () => {
   const ask = (name: string, args: Record<string, unknown>, client = 'app'): Promise<any> => handlers.get(name)!(args, { client })
   const okd = (r: VerbResult): Record<string, any> => { assert.equal(r.isError, undefined, r.text); return data(r) }
 
-  const NAMES = ['create', 'list', 'read', 'set', 'write', 'owner', 'close', 'reopen', 'tag', 'ask', 'answer', 'note', 'activity', 'labels', 'label', 'unlabel', 'attach', 'rename-attachment', 'detach', 'path', 'code-add', 'code-set', 'code-remove', 'code', 'code-many']
+  const NAMES = ['create', 'list', 'read', 'set', 'write', 'owner', 'close', 'reopen', 'tag', 'ask', 'answer', 'unanswer', 'note', 'activity', 'labels', 'label', 'unlabel', 'attach', 'rename-attachment', 'detach', 'path', 'code-add', 'code-set', 'code-remove', 'code', 'code-many', 'code-probe']
   /** The requests carry the same names, `rename_attachment` with an underscore (a request's name has no hyphen rule). */
   const REQUESTS = NAMES.map((n) => n.replace(/-/g, '_'))
   let A: string, B: string
   let id: string
   let room: string
 
-  test('the table: 25 verbs on both exits, the requests of the same names, and the paragraph of the instructions', async () => {
+  test('the table: 27 verbs on both exits, the requests of the same names, and the paragraph of the instructions', async () => {
     A = await running('efforts-a')
     B = await running('efforts-b')
     assert.deepEqual(EFFORT_VERBS.map((v) => v.name), NAMES)
@@ -196,6 +196,23 @@ describe('efforts verbs and requests (M1 T2)', () => {
     assert.equal(codeOf(await call(A, 'answer', { effort: id, decision: 'd1', answer: 'outra' })), 'already-answered')
     assert.equal(codeOf(await call(A, 'set', { effort: id, status: 'nada' })), 'bad-status')
     assert.equal(codeOf(await call(A, 'read', { effort: 'e_nenhum' })), 'no-effort')
+  })
+
+  test('unanswer: answer, take it back, answer again; the Activity keeps both answers', async () => {
+    const q = okd(await call(A, 'ask', { effort: id, question: 'Reabrir?', options: ['sim', 'não'] })).decision.id
+    assert.equal(codeOf(await call(A, 'unanswer', { effort: id, decision: q })), 'not-answered')
+    okd(await call(A, 'answer', { effort: id, decision: q, choice: 0 }))
+    const open = (await ask('unanswer', { effort: id, decision: q }))
+    assert.equal(open.answer, undefined)
+    assert.equal(open.answeredAt, undefined)
+    assert.equal(open.answeredBy, undefined)
+    assert.equal(open.choice, undefined)
+    assert.equal((await ctx.store.get(id))!.decisions.find((d) => d.id === q)!.answeredAt, undefined, 'open again on disk')
+    okd(await call(B, 'answer', { effort: id, decision: q, choice: 1 }))
+    const texts = okd(await call(B, 'activity', { effort: id, limit: 20 })).entries.map((e: { field?: string; from?: string; to?: string }) => `${e.field}|${e.from ?? ''}|${e.to ?? ''}`)
+    assert.ok(texts.includes(`decision|${q}: Reabrir?|${q}: sim`) || texts.some((t: string) => t === `decision|${q}: Reabrir?|${q}: sim`) || texts.some((t: string) => t.startsWith('decision|') && t.endsWith(`${q}: sim`)), 'first answer kept')
+    assert.ok(texts.includes(`decision-reopen|${q}: sim|${q}: Reabrir?`), 'the reopening keeps the old answer')
+    assert.ok(texts.some((t: string) => t.startsWith('decision|') && t.endsWith(`${q}: não`)), 'second answer kept')
   })
 
   test('changing the owner changes the channel owner (the old one stays); renaming the effort renames the channel', async () => {

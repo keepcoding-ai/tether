@@ -849,6 +849,8 @@ export interface TetherUi {
   links: {
     /** Follows a link the way Ctrl+click does (`peek`: a link to a pane peeks at it; `side`: a file or note opens beside). */
     follow(target: LinkTarget, origin?: LinkOrigin): void
+    /** Whether an absolute path written in a text exists (the terminal's resolver, no base folder): its real path, or null. Never rejects. */
+    resolvePath(candidate: string): Promise<{ path: string; isDirectory: boolean } | null>
     /** The right-click menu of a link at page coordinates; false when the link has none (an anchor, an ignored one). */
     showMenu(x: number, y: number, target: LinkTarget, origin?: LinkOrigin): boolean
     /**

@@ -2,7 +2,7 @@
 // undoes). A save is a `set` (or a `tag` for labels) as the person. A cell being edited is never repainted by an event.
 import type { Label } from '../rules.ts'
 import { labelChip } from './card.ts'
-import { DESK_RULE_TEXT, deskOptions, deskView } from './desk-rules.ts'
+import { DESK_RULE_TEXT, NEW_DESK_RETRY, NEW_DESK_VALUE, deskOptions, isUnknownDeskRefusal, deskView, newDeskName } from './desk-rules.ts'
 import { el } from './dom.ts'
 import { channelEmbeds } from '../../channels/renderer/embed.ts'
 import { linkHref, speechOrigin, TEXT_PROPS, textChange, type EffortActs, type EffortRead, type TextProp } from './effort-rules.ts'
@@ -17,6 +17,8 @@ export interface PropsDeps {
   /** "ver como arquivo": opens the effort's EFFORT.md. */
   openAsFile(): void
   desks(): readonly DeskRef[]
+  /** Makes a desk with this name, at the end of the row and out of sight; its id. Absent: no "Nova mesa" option. */
+  createDesk?(name: string): string
   labels(): readonly Label[]
 }
 
@@ -76,7 +78,19 @@ export function createProps(deps: PropsDeps): Props {
     const was = cur.effort.desk ?? ''
     deskErr.hidden = true
     // The refusal (a system desk, a repeated name) is worded here, beside the field, with no dialog.
-    deps.acts.request('set', { effort: cur.effort.id, desk: deskSel.value }).catch((e: unknown) => {
+    // "Nova mesa para este effort": the desk is born with the effort's title, then given to it by the same `set`.
+    const fresh = deskSel.value === NEW_DESK_VALUE && deps.createDesk !== undefined
+    const desk = fresh ? deps.createDesk!(newDeskName(cur.effort)) : deskSel.value
+    const effort = cur.effort.id
+    const give = async (): Promise<void> => {
+      for (let n = 1; ; n++) {
+        try { await deps.acts.request('set', { effort, desk, ...(fresh ? { deskCreated: true } : {}) }); return } catch (e) {
+          if (!fresh || n >= NEW_DESK_RETRY.tries || !isUnknownDeskRefusal((e as Error).message)) throw e
+          await new Promise(r => setTimeout(r, NEW_DESK_RETRY.waitMs))
+        }
+      }
+    }
+    give().catch((e: unknown) => {
       deskSel.value = was
       deskErr.textContent = (e as Error).message || 'Não foi possível trocar a mesa.'
       deskErr.hidden = false
@@ -188,7 +202,7 @@ export function createProps(deps: PropsDeps): Props {
       for (const p of TEXT_PROPS) paintText(p.key, r)
       if (document.activeElement !== deskSel) {
         const known = deps.desks()
-        deskSel.replaceChildren(...deskOptions(known).map(o => new Option(o.text, o.value)))
+        deskSel.replaceChildren(...deskOptions(known, deps.createDesk !== undefined).map(o => new Option(o.text, o.value)))
         const view = deskView(e, new Map(known.map(d => [d.id, d.name])))
         if (view?.gone) {
           // A desk that is gone is not offered, only shown: grey, with its id in the tooltip.
