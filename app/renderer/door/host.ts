@@ -12,6 +12,7 @@ import { DeskMapSender, deskMapOf } from './desk-map.ts'
 import { deskSeals } from './desk-seal-rules.ts'
 import { collect } from './menus.ts'
 import { ObjectMirrors, rendererAsk, type DaemonAsk, type ObjectEventBody } from './objects.ts'
+import { AgentDesks } from './agent-desks.ts'
 import { ExtRequests, type ExtDaemon, type ExtEventBody } from './ext-requests.ts'
 import { Picker } from './picker.ts'
 import { AttentionStamps, slotFactsOf } from './slot-facts.ts'
@@ -67,6 +68,8 @@ export class DoorHost {
   private readonly objects: ObjectMirrors
   /** The extensions' requests to their daemon half and the listeners of its events. */
   private readonly extRequests: ExtRequests
+  /** Asks tetherd where what an agent opens in the app is born (`place-for-agent`), and tells it once it was (`agent-opened`). */
+  readonly agentDesks: AgentDesks
   /**
    * Slots whose pane entered asleep (a hibernated desk) and whose process is still coming up: the core wakes a pane when its
    * process goes stopped -> starting, and here the process is meant to run, so the sleep is set again until it is running.
@@ -77,6 +80,7 @@ export class DoorHost {
     this.port = port
     this.objects = new ObjectMirrors(ask)
     this.extRequests = new ExtRequests(ask)
+    this.agentDesks = new AgentDesks(ask)
     this.emblems = new TabEmblemBoard(paneId => { this.emblemPainter.repaint(paneId); this.marksChanged(paneId) })
     this.emblemPainter = new TabEmblemPainter(this.emblems)
     this.heads = new HeadItemBoard(paneId => { this.headPainter.repaint(paneId); this.marksChanged(paneId) })

@@ -130,10 +130,15 @@ test('door pane: a pane the daemon asks for', { timeout: 300_000 }, async () => 
       assert.equal(await page.evaluate(() => window.__tether.activeDesk()), 'desk-1', 'the visible desk did not change')
       assert.deepEqual(await page.evaluate(() => ({ active: window.__tether.activeId(), current: window.__tether.currentPane() })), activeNow, 'the active pane did not change')
       await waitUntil(() => !slotState(made.slotId)?.paneRequest, 20_000, 'the daemon cleared the remote request')
-      // A desk that sleeps is refused with a reason, and no slot is born.
+      // A desk that sleeps takes the pane asleep: the slot is born, the desk keeps sleeping and the visible desk does not move.
       const count = slots.list().length
-      await assert.rejects(remote.request({ t: 'create', kind: 'shell', cwd, desk: 'desk-3' }), /hibernando/)
-      assert.equal(slots.list().length, count)
+      const slept = (await remote.request({ t: 'create', kind: 'shell', cwd, desk: 'desk-3' })).slot!
+      assert.equal(slots.list().length, count + 1)
+      await page.waitForFunction(id => window.__tether.panelIds().includes(id), slept.slotId)
+      assert.equal(await deskOf(page, slept.slotId), 'desk-3')
+      await page.waitForFunction(id => (window.__tether.layout().asleepPanes ?? []).includes(id) && (window.__tether.layout().deskSleptPanes ?? []).includes(id), slept.slotId)
+      assert.equal(await page.evaluate(() => window.__tether.activeDesk()), 'desk-1', 'the visible desk did not change')
+      assert.deepEqual(await page.evaluate(() => ({ active: window.__tether.activeId(), current: window.__tether.currentPane() })), activeNow, 'the active pane did not change')
     } finally {
       remote.close()
     }

@@ -23,6 +23,8 @@
     "app/preload",
     "app/shared",
     "app/renderer/svg.d.ts",
+    "app/renderer/monaco-json.d.ts",
+    "app/renderer/monaco-actions.d.ts",
     "extensions/types.ts",
     "extensions/index.main.ts",
     "extensions/index.daemon.ts"

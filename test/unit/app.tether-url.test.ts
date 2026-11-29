@@ -1,7 +1,7 @@
 // The tether:// link (app/shared/tether-url.ts): build, parse, refuse what is unsafe.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { isSyncNowUrl, noteUrl, parseTetherUrl, SYNC_NOW_URL, tabUrl, tetherUrlInArgv } from '../../app/shared/tether-url.ts'
+import { channelUrl, isSyncNowUrl, noteUrl, parseTetherUrl, SYNC_NOW_URL, tabUrl, tetherUrlInArgv } from '../../app/shared/tether-url.ts'
 import { SYNC_LINK } from '../../src/cli/sync.ts'
 
 describe('tether:// links', () => {
@@ -58,9 +58,17 @@ describe('tether:// note links into a pad', () => {
     assert.deepEqual(parseTetherUrl(noteUrl(p)), { kind: 'note', path: p })
   })
 
-  test('refused: an unknown scope, an unsafe slot, a slot with no pad', () => {
+  test('the asking agent: a slot with no pad on a note, a slot on a channel', () => {
+    assert.deepEqual(parseTetherUrl(noteUrl(p, undefined, '1a2b3c4d')), { kind: 'note', path: p, slot: '1a2b3c4d' })
+    assert.deepEqual(parseTetherUrl(channelUrl('c_abc1234', '1a2b3c4d')), { kind: 'channel', id: 'c_abc1234', slot: '1a2b3c4d' })
+    assert.deepEqual(parseTetherUrl(channelUrl('c_abc1234')), { kind: 'channel', id: 'c_abc1234' })
+    assert.equal(channelUrl('c_abc1234'), 'tether://channel/c_abc1234')
+  })
+
+  test('refused: an unknown scope, an unsafe slot, an unsafe slot with no pad', () => {
     assert.equal(parseTetherUrl(`${noteUrl(p)}&pad=drawer`), undefined)
     assert.equal(parseTetherUrl(`${noteUrl(p)}&pad=panel&slot=..%2Fx`), undefined)
-    assert.equal(parseTetherUrl(`${noteUrl(p)}&slot=1a2b3c4d`), undefined)
+    assert.equal(parseTetherUrl(`${noteUrl(p)}&slot=..%2Fx`), undefined)
+    assert.equal(parseTetherUrl('tether://channel/c_abc1234?slot=..%2Fx'), undefined)
   })
 })

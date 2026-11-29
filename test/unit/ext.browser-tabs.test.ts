@@ -2,7 +2,7 @@
 // layout.json may keep, where a new tab goes among its owner's, and the cookie-encryption fuse read from the wire.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cookieEncryptionOn, FUSE_SENTINEL, fuseWireAt, insertIndex, isNavigable, isWebUrl, makeTab, PERSON_OWNER, savedOf, savedTabOf, storableUrl, TYPED_URL_MAX, typedUrl } from '../../extensions/browser/tab-rules.ts'
+import { cookieEncryptionOn, FUSE_SENTINEL, fuseWireAt, insertIndex, isNavigable, isWebUrl, makeTab, PERSON_OWNER, savedOf, savedTabOf, storableUrl, tabPlaceBesideOwner, TYPED_URL_MAX, typedUrl } from '../../extensions/browser/tab-rules.ts'
 import { ownerLabel } from '../../extensions/browser/rules.ts'
 
 describe('browser: tab rules', () => {
@@ -90,4 +90,17 @@ test('typed address (go): http/https only, https:// added without a scheme, noth
   assert.equal(savedOf({ tabId: 't', ownerSlotId: PERSON_OWNER, url: 'https://a.test/?token=x', title: '' }).url, undefined)
   // The person's own tab is a tab like any other in layout.json (its owner is a valid id).
   assert.deepEqual(savedTabOf({ tabId: 't', ownerSlotId: PERSON_OWNER, url: 'https://a.test/', title: 'A' }), { tabId: 't', ownerSlotId: PERSON_OWNER, url: 'https://a.test/', title: 'A' })
+})
+
+describe('an agent\'s new tab in a desk of its own', () => {
+  const group = (...owners: (string | undefined)[]) => ({ ids: owners.map((_, i) => `p${i}`), owners })
+  test('right after its last tab in the group that holds one', () => {
+    assert.deepEqual(tabPlaceBesideOwner([group('x', 'a', 'a', 'b')], 'a'), { reference: 'p0', index: 3 })
+    assert.deepEqual(tabPlaceBesideOwner([group('x'), group('a', 'b')], 'a'), { reference: 'p0', index: 1 })
+  })
+  test('a pane that is no tab does not count; no tab of its own there: the desk\'s active group takes it', () => {
+    assert.deepEqual(tabPlaceBesideOwner([group(undefined, 'a')], 'a'), { reference: 'p0', index: 2 })
+    assert.equal(tabPlaceBesideOwner([group('b', undefined)], 'a'), undefined)
+    assert.equal(tabPlaceBesideOwner([], 'a'), undefined)
+  })
 })

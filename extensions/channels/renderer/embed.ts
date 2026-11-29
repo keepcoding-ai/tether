@@ -53,6 +53,7 @@ export interface ChannelEmbedSource extends ChannelEmbedActs {
   /** The directory or the marks changed. */
   onDidChange(listener: () => void): { dispose(): void }
   mount(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel | undefined
+  openSpeech?(channel: string, seq: number): boolean
 }
 
 export interface ChannelEmbedFeed extends ChannelEmbedActs {
@@ -65,6 +66,8 @@ export interface ChannelEmbedFeed extends ChannelEmbedActs {
   onDidChange(listener: () => void): { dispose(): void }
   /** Mounts the channel's view in `host`; `undefined` while the feed is inactive. */
   mount(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel | undefined
+  /** Goes to speech `seq` of a channel (id `c_…` or name); false when the feed is off or the channel is unknown. */
+  openSpeech(channel: string, seq: number): boolean
 }
 
 export interface ChannelEmbedPublisher extends ChannelEmbedFeed {
@@ -96,6 +99,7 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
       return { dispose: () => { listeners.delete(listener) } }
     },
     mount: (host, channelId, opts) => source?.mount(host, channelId, opts),
+    openSpeech: (channel, seq) => source?.openSpeech?.(channel, seq) ?? false,
     create: async name => source ? source.create(name) : OFF,
     join: async (channelId, agent) => source ? source.join(channelId, agent) : OFF,
     openOn: (channelId, deskId) => source ? source.openOn(channelId, deskId) : OFF,

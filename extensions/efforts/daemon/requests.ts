@@ -9,7 +9,7 @@ import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import {
   activityOf, answerDecision, askDecision, attachFile, authorOf, closeEffort, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
-  readEffort, removeLabel, renameAttachment, reopenEffort, saveLabel, setEffort, setOwner, tagEffort, writeBody, type EffortsCtx,
+  pathOfEffort, readEffort, removeLabel, renameAttachment, reopenEffort, saveLabel, setEffort, setOwner, tagEffort, writeBody, type EffortsCtx,
 } from './ops.ts'
 import { clearable, clearableList, optFlag, optInt, optString, optStrings, refuse, wantString } from './verbs/common.ts'
 import { USER, type Author } from '../rules.ts'
@@ -51,6 +51,7 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['unlabel', (c, by, a) => removeLabel(c, by, wantString(a, 'id'))],
   ['attach', (c, by, a) => attachFile(c, by, wantString(a, 'effort'), wantString(a, 'path'), optString(a, 'name'))],
   ['rename_attachment', (c, by, a) => renameAttachment(c, by, wantString(a, 'effort'), wantString(a, 'from'), wantString(a, 'to'))],
+  ['path', (c, _by, a) => pathOfEffort(c, wantString(a, 'effort'), optString(a, 'attachment'))],
   ['detach', async (c, by, a) => { await detachFile(c, by, wantString(a, 'effort'), wantString(a, 'name')); return { ok: true } }],
 ]
 

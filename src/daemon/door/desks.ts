@@ -223,6 +223,29 @@ export class DeskService implements DoorDesks {
     return {}
   }
 
+  /**
+   * The pipe's `place-for-agent`: the app asks where what an agent opens there is born (`placeForAgent`). An unknown slot, or no
+   * ordinary desk, answers `null` and the app does what it did before. Changes nothing: the app tells `agent-opened` once it was born.
+   */
+  readonly handlePlace: DoorRequestHandler = async (req): Promise<DoorReplyBody> => {
+    const slotId = req.slotId
+    if (typeof slotId !== 'string' || !slotId) throw new DoorError('bad-request', 'place-for-agent precisa de slotId')
+    const port = this.live()
+    await this.ready
+    const placed = port.stateOf(slotId) ? this.placeForAgent(slotId) : undefined
+    return { placement: placed ? { deskId: placed.deskId, why: placed.why } : null }
+  }
+
+  /** The pipe's `agent-opened`: what the agent asked was born in the desk, which becomes its last used. An unknown slot or desk changes nothing. */
+  readonly handleOpened: DoorRequestHandler = async (req): Promise<DoorReplyBody> => {
+    const { slotId, deskId } = req
+    if (typeof slotId !== 'string' || !slotId || typeof deskId !== 'string' || !deskId) throw new DoorError('bad-request', 'agent-opened precisa de slotId e deskId')
+    const port = this.live()
+    await this.ready
+    if (port.stateOf(slotId) && this.current?.desks.some((d) => d.id === deskId)) this.agentOpened(slotId, deskId)
+    return {}
+  }
+
   /** A slot shown in a desk loses its request; a request for a desk the map no longer has is dropped with a log line. */
   private async settleRequests(port: SlotPort, map: DeskMap): Promise<void> {
     for (const state of port.list()) {

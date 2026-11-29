@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { noteUrl, PAD_SCOPES, parseTetherUrl, type PadScopeName } from '../../app/shared/tether-url.ts'
+import { channelUrl, noteUrl, PAD_SCOPES, parseTetherUrl, type PadScopeName } from '../../app/shared/tether-url.ts'
 import { ENV_SLOT } from '../agents/types.ts'
 import { ENV_OPEN_CWD, ENV_TAB_URL } from '../core/tab-env.ts'
 import { UsageError } from './args.ts'
@@ -55,14 +55,27 @@ export function parseFocusArgs(argv: string[]): FocusArgs {
 /** The link `tether focus` follows for these arguments: `focusTarget`, or with `--pad` the note opened inside that pad. */
 export function focusLink(args: FocusArgs, env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): string {
   const link = focusTarget(args.target, env, cwd)
-  if (!args.pad) return link
   const parsed = parseTetherUrl(link)
+  if (!args.pad) return withAsker(link, parsed, env)
   if (!args.target || parsed?.kind !== 'note') throw new FocusError('--pad vale para um arquivo: tether focus <arquivo> --pad')
   const slot = args.slot?.trim() || env[ENV_SLOT]?.trim() || undefined
   if (args.pad === 'panel' && !slot) throw new FocusError('não sei de qual painel é a prancheta: rode dentro de um painel do tether (TETHER_SLOT_ID) ou use --slot <id>')
   const pad = { scope: args.pad, ...(slot ? { slot } : {}) }
   if (!parseTetherUrl(noteUrl(parsed.path, pad))) throw new FocusError(`id de painel inválido: ${slot}`)
   return noteUrl(parsed.path, pad)
+}
+
+/**
+ * A note or a channel link carries the agent that asked (this terminal's TETHER_SLOT_ID), so the app can ask the daemon where that
+ * agent's panes are born. Outside a pane, with a link that already names a slot (or a pad) or an id the link refuses, it stays as it is.
+ */
+function withAsker(link: string, parsed: ReturnType<typeof parseTetherUrl>, env: NodeJS.ProcessEnv): string {
+  const slot = env[ENV_SLOT]?.trim()
+  if (!slot || !parsed) return link
+  const next = parsed.kind === 'note' && !parsed.pad && !parsed.slot ? noteUrl(parsed.path, undefined, slot)
+    : parsed.kind === 'channel' && !parsed.slot ? channelUrl(parsed.id, slot)
+    : undefined
+  return next && parseTetherUrl(next) ? next : link
 }
 
 /** This pane's link; an error outside a tether pane. */

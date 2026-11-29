@@ -255,6 +255,11 @@ export async function renameAttachment(ctx: EffortsCtx, by: Author, ref: string,
   return ctx.store.renameAttachment(await effortIdOf(ctx, ref), from, to, by)
 }
 
+/** Where the effort's EFFORT.md (or one of its attachments) is on this machine, worked out now and never stored. */
+export async function pathOfEffort(ctx: EffortsCtx, ref: string, attachment?: string): Promise<{ path: string }> {
+  return { path: await ctx.store.pathOf(await effortIdOf(ctx, ref), attachment) }
+}
+
 export async function detachFile(ctx: EffortsCtx, by: Author, ref: string, name: string): Promise<void> {
   await ctx.store.detach(await effortIdOf(ctx, ref), name, by)
 }

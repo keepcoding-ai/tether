@@ -2,11 +2,18 @@
 // The one screen so far; the effort's own pane and the label editor come in the next steps (`openEffort` below is where they plug).
 import type { GroupPanelPartInitParameters, IContentRenderer, ITabRenderer } from 'dockview-core'
 import type { Disposable, TetherUi, TreePane } from '../../app/renderer/ext-api.ts'
-import { CMD, WORKBENCH_COMPONENT, WORKBENCH_LAYOUT, WORKBENCH_PANE_ID, WORKBENCH_TAB, WORKBENCH_TITLE } from './manifest.ts'
+import { quickAbilities, type QuickFrame } from '../../app/renderer/quick-card-rules.ts'
+import { channelEmbeds } from '../channels/renderer/embed.ts'
+import { tierOf } from '../regency/renderer/layout-rules.ts'
+import {
+  CMD, EFFORT_COMPONENT, EFFORT_LAYOUT, EFFORT_TAB, EFFORT_TYPE, WORKBENCH_COMPONENT, WORKBENCH_LAYOUT, WORKBENCH_PANE_ID, WORKBENCH_TAB, WORKBENCH_TITLE,
+} from './manifest.ts'
 import { EffortsClient } from './renderer/client.ts'
 import { el } from './renderer/dom.ts'
+import { EffortPane } from './renderer/effort-pane.ts'
+import { effortIdOf, effortPaneId, effortParams, gestureOf, paneTitle, peekSize, type PeekSize } from './renderer/effort-rules.ts'
 import { glyph } from './renderer/glyphs.ts'
-import type { OpenHow, WorkbenchHost } from './renderer/host.ts'
+import type { EffortHost, OpenHow, WorkbenchHost } from './renderer/host.ts'
 import { WorkbenchPane } from './renderer/workbench-pane.ts'
 import { defaultState, stateParams } from './renderer/workbench-rules.ts'
 
@@ -35,6 +42,55 @@ class WorkbenchTab implements ITabRenderer {
   dispose(): void {}
 }
 
+/** The effort's tab: the flag, the effort's title (it follows the pane's title) and the close button. */
+class EffortTab implements ITabRenderer {
+  readonly element = el('div', 'ef-tab')
+  private readonly title = el('span', 'ef-tab-title')
+  private readonly close = el('button', 'close')
+  private readonly onClose: (paneId: string) => void
+
+  constructor(onClose: (paneId: string) => void) { this.onClose = onClose }
+
+  init(p: GroupPanelPartInitParameters): void {
+    const paneId = p.api.id
+    this.close.title = 'Fechar painel'
+    this.close.setAttribute('aria-label', 'Fechar painel')
+    this.close.append(glyph('x'))
+    this.close.addEventListener('pointerdown', ev => { ev.stopPropagation() })
+    this.close.addEventListener('click', ev => { ev.stopPropagation(); this.onClose(paneId) })
+    this.title.textContent = p.api.title ?? p.title ?? 'Effort'
+    p.api.onDidTitleChange(() => { this.title.textContent = p.api.title ?? '' })
+    this.element.append(glyph('flag'), this.title, this.close)
+  }
+
+  dispose(): void {}
+}
+
+/** The content the core creates before it knows the pane: it builds the effort's pane once `init` names the effort. */
+class EffortPaneShell implements IContentRenderer {
+  readonly element = el('div', 'ef-shell')
+  private pane: EffortPane | undefined
+  private readonly host: EffortHost
+  private readonly live: Set<EffortPane>
+
+  constructor(host: EffortHost, live: Set<EffortPane>) { this.host = host; this.live = live }
+
+  init(p: GroupPanelPartInitParameters): void {
+    const id = effortIdOf(p.params, p.api.id)
+    if (!id) return
+    this.pane = new EffortPane(this.host, id)
+    this.live.add(this.pane)
+    this.element.append(this.pane.element)
+    this.pane.init(p)
+  }
+
+  dispose(): void {
+    if (this.pane) { this.live.delete(this.pane); this.pane.dispose() }
+    this.pane = undefined
+    this.element.remove()
+  }
+}
+
 export function activate(ui: TetherUi): Disposable[] {
   const client = new EffortsClient(ui.daemon)
   let live: WorkbenchPane | undefined
@@ -49,10 +105,32 @@ export function activate(ui: TetherUi): Disposable[] {
     return map
   }
 
-  /** The entry point of "open this effort": for now it only records the id (the effort's own pane is the next step). */
-  const openEffort = (id: string, _how?: OpenHow): void => {
+  const effortPanes = new Set<EffortPane>()
+  let lastPeek: PeekSize = 'docked'
+
+  /**
+   * The entry point of "open this effort": a click opens its tab on the current desk (one per effort: it is revealed again);
+   * Alt peeks it over the card, Ctrl asks for the large peek, Space reuses the last size.
+   */
+  const openEffort = (id: string, how?: OpenHow): void => {
     opened.push(id)
     if (opened.length > OPENED_MAX) opened.shift()
+    const paneId = effortPaneId(id)
+    const g = gestureOf(how)
+    if (g === 'open') {
+      if (ui.panes.find(paneId)) { ui.panes.reveal(paneId); return }
+      ui.panes.open({ id: paneId, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB, title: paneTitle(client.get(id)?.title), params: effortParams(id) })
+      return
+    }
+    lastPeek = peekSize(g, lastPeek)
+    const area = how?.over
+    // The card grows over the board's area, as far as the tier allows (the Regency's rule); the size the person picks with the card's button is remembered.
+    const quick: QuickFrame | undefined = area ? { area, abilities: () => quickAbilities(tierOf(area.getBoundingClientRect().width), false) } : undefined
+    ui.panes.peekNew(EFFORT_TYPE, {
+      id: paneId, title: paneTitle(client.get(id)?.title), params: effortParams(id),
+      ...(area ? { over: area } : {}),
+      ...(quick ? { quick, size: lastPeek, onSize: (s: PeekSize) => { lastPeek = s } } : {}),
+    })
   }
 
   const host: WorkbenchHost = {
@@ -95,6 +173,13 @@ export function activate(ui: TetherUi): Disposable[] {
   ui.test.expose('opened', () => [...opened])
   ui.test.expose('request', (name: string, args?: unknown) => client.request(name, args))
   ui.test.expose('openEffort', openEffort)
+  ui.test.expose('effort', (id: string) => [...effortPanes].find(p => p.effortId === id)?.snapshot())
+  ui.test.expose('peekSize', () => lastPeek)
+  const effortHost: EffortHost = {
+    client: host.client, agents: host.agents, agentState: host.agentState, desks: host.desks, onDidChangeWorld: host.onDidChangeWorld,
+    mountChannel: (div, channelId, opts) => channelEmbeds.mount(div, channelId, opts),
+    openFile: p => ui.openers.open(p, {}),
+  }
 
   return [
     watch,
@@ -110,6 +195,15 @@ export function activate(ui: TetherUi): Disposable[] {
       },
       createTab: () => new WorkbenchTab(id => { ui.panes.close(id) }) as unknown as ITabRenderer,
       has: id => id === WORKBENCH_PANE_ID && live !== undefined,
+    }),
+    ui.panes.register({
+      ...EFFORT_LAYOUT, hasSlot: false, icon: 'clipboard-text', peek: 'fresh',
+      create: () => {
+        client.start()
+        return new EffortPaneShell(effortHost, effortPanes) as unknown as IContentRenderer
+      },
+      createTab: () => new EffortTab(id => { ui.panes.close(id) }) as unknown as ITabRenderer,
+      has: id => [...effortPanes].some(p => effortPaneId(p.effortId) === id),
     }),
   ]
 }

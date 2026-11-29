@@ -130,7 +130,7 @@ describe('workbench rules', () => {
     assert.deepEqual(s.filter, { owner: 'a1', status: 'review', labels: ['l1'], decisions: true })
     assert.deepEqual(s.sort, { key: 'title', dir: 'asc' })
     assert.equal(s.allDone, true)
-    const bad = readState({ wb: { view: 'mural', desk: 7, filter: { status: 'nope', labels: [1, 'x'] }, sort: { key: 'zzz', dir: 'sideways' } } })
+    const bad = readState({ wb: { view: 'gallery', desk: 7, filter: { status: 'nope', labels: [1, 'x'] }, sort: { key: 'zzz', dir: 'sideways' } } })
     assert.equal(bad.view, 'kanban')
     assert.equal(bad.desk, '')
     assert.equal(bad.filter.status, '')

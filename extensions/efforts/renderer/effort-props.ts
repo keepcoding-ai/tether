@@ -1,0 +1,231 @@
+// The effort's properties: a two-column table, each value edited in place (a click turns it into a field; Enter saves, Esc
+// undoes). A save is a `set` (or a `tag` for labels) as the person. A cell being edited is never repainted by an event.
+import type { Label } from '../rules.ts'
+import { labelChip } from './card.ts'
+import { el } from './dom.ts'
+import { channelEmbeds } from '../../channels/renderer/embed.ts'
+import { linkHref, speechOrigin, TEXT_PROPS, textChange, type EffortActs, type EffortRead, type TextProp } from './effort-rules.ts'
+import { openPopover } from './effort-ui.ts'
+import { glyph } from './glyphs.ts'
+import type { DeskRef, MountedChannel } from './host.ts'
+import { openLabelEditor } from './label-editor.ts'
+import { hueOf } from './workbench-rules.ts'
+
+export interface PropsDeps {
+  acts: EffortActs
+  /** "ver como arquivo": opens the effort's EFFORT.md. */
+  openAsFile(): void
+  desks(): readonly DeskRef[]
+  labels(): readonly Label[]
+}
+
+export interface Props {
+  element: HTMLElement
+  update(r: EffortRead): void
+  /** The channel's members, as the embedded view reports them. */
+  setParticipants(members: ReturnType<MountedChannel['members']>): void
+}
+
+const when = (iso: string): string => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+}
+
+export function createProps(deps: PropsDeps): Props {
+  const element = el('section', 'ef-ep-sec ef-ep-props')
+  const head = el('div', 'ef-ep-sec-h')
+  const asFile = el('button', 'ef-btn ef-ep-asfile')
+  asFile.type = 'button'
+  asFile.title = 'Abrir o EFFORT.md como arquivo'
+  asFile.addEventListener('click', () => { deps.openAsFile() })
+  asFile.append(glyph('file-text'), document.createTextNode('ver como arquivo'))
+  head.append(el('h2', 'ef-ep-sec-t', 'Propriedades'), asFile)
+  const grid = el('div', 'ef-pr')
+  element.append(head, grid)
+  let cur: EffortRead | undefined
+
+  const row = (key: string, label: string, wide: boolean): { k: HTMLElement; v: HTMLElement } => {
+    const k = el('div', 'ef-pr-k', label)
+    const v = el('div', `ef-pr-v${wide ? ' wide' : ''}`)
+    v.dataset.prop = key
+    grid.append(k, v)
+    return { k, v }
+  }
+
+  // ---- text cells (Agora, Próximo, Issue)
+  const textCells = new Map<TextProp, { view: HTMLElement; input: HTMLInputElement }>()
+  const cells: Record<string, { k: HTMLElement; v: HTMLElement }> = {}
+  const place = (key: string, label: string, wide: boolean): { k: HTMLElement; v: HTMLElement } => (cells[key] = row(key, label, wide))
+  for (const p of TEXT_PROPS) {
+    if (p.key === 'link') continue
+    const { v } = place(p.key, p.label, true)
+    buildText(v, p)
+  }
+  // Mesa and Issue share a line.
+  const mesa = place('desk', 'Mesa', false)
+  const deskSel = el('select', 'ef-sel')
+  deskSel.setAttribute('aria-label', 'Mesa')
+  mesa.v.append(deskSel)
+  deskSel.addEventListener('change', () => {
+    if (!cur) return
+    const was = cur.effort.desk ?? ''
+    void deps.acts.act('set', { effort: cur.effort.id, desk: deskSel.value }).then(ok => { if (!ok) deskSel.value = was })
+  })
+  const issue = place('link', 'Issue', false)
+  buildText(issue.v, TEXT_PROPS[2])
+
+  function buildText(v: HTMLElement, p: (typeof TEXT_PROPS)[number]): void {
+    const view = el('div', 'ef-pr-view')
+    view.tabIndex = 0
+    view.setAttribute('role', 'button')
+    view.title = `Editar: ${p.label.toLowerCase()}`
+    const input = el('input', 'ef-input ef-pr-input')
+    input.type = 'text'
+    input.placeholder = p.placeholder
+    input.setAttribute('aria-label', p.label)
+    input.hidden = true
+    v.append(view, input)
+    textCells.set(p.key, { view, input })
+    const open = (): void => {
+      if (!cur) return
+      input.value = (cur.effort[p.key] as string | undefined) ?? ''
+      view.hidden = true
+      input.hidden = false
+      input.focus()
+      input.select()
+    }
+    const done = (): void => { input.hidden = true; view.hidden = false; if (cur) paintText(p.key, cur) }
+    view.addEventListener('click', ev => { if ((ev.target as HTMLElement).closest('a')) return; open() })
+    view.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target === view) { ev.preventDefault(); open() } })
+    let cancelled = false
+    input.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter') { ev.preventDefault(); input.blur() }
+      else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelled = true; input.blur() }
+    })
+    input.addEventListener('blur', () => {
+      const r = cur
+      const cancel = cancelled
+      cancelled = false
+      if (!r || input.hidden) return
+      const change = cancel ? undefined : textChange(input.value, r.effort[p.key] as string | undefined)
+      done()
+      if (change !== undefined) void deps.acts.act('set', { effort: r.effort.id, [p.key]: change })
+    })
+  }
+
+  function paintText(key: TextProp, r: EffortRead): void {
+    const c = textCells.get(key)
+    if (!c || !c.input.hidden) return
+    const value = r.effort[key] as string | undefined
+    c.view.replaceChildren()
+    c.view.classList.toggle('ef-mut', !value)
+    if (!value) { c.view.textContent = TEXT_PROPS.find(p => p.key === key)!.placeholder; return }
+    const href = key === 'link' ? linkHref(value) : undefined
+    if (href) {
+      const a = el('a', 'ef-pr-link', value)
+      a.href = href
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
+      c.view.append(a)
+    } else c.view.textContent = value
+  }
+
+  // ---- labels
+  const lbl = place('labels', 'Labels', true)
+  const chips = el('div', 'ef-pr-chips')
+  const addWrap = el('span', 'ef-ep-wrap')
+  const add = el('button', 'ef-btn ef-pr-addlb')
+  add.type = 'button'
+  add.append(glyph('plus'), document.createTextNode('Label'))
+  addWrap.append(add)
+  lbl.v.append(chips, addWrap)
+  add.addEventListener('click', () => {
+    if (!cur) return
+    const r = cur
+    const have = new Set(r.effort.labels)
+    const rows = [
+      { key: '__new', text: 'nova label', node: el('span', 'ef-pr-newlb', 'Nova label…') },
+      ...deps.labels().filter(l => !have.has(l.id)).map(l => ({ key: l.id, text: l.text, node: labelChip(l) })),
+    ]
+    openPopover(add, rows, key => {
+      if (key !== '__new') { void deps.acts.act('tag', { effort: r.effort.id, add: [key] }); return }
+      void openLabelEditor(deps.acts.root, {
+        label: undefined, uses: 0,
+        submit: async v => {
+          try {
+            const made = await deps.acts.request('label', { text: v.text, fg: v.fg, bg: v.bg, ...(v.icon ? { icon: v.icon } : {}) }) as { label: Label }
+            await deps.acts.request('tag', { effort: r.effort.id, add: [made.label.id] })
+            return undefined
+          } catch (e) { return (e as Error).message || 'Não foi possível criar a label.' }
+        },
+        remove: async () => undefined,
+      }, add)
+    }, { search: true, empty: 'Nenhuma label livre.' })
+  })
+
+  // ---- request, participants, dates
+  const req = place('request', 'Pedido', true)
+  const part = place('participants', 'Participantes', true)
+  const created = place('created', 'Criado', false)
+  const touched = place('updated', 'Mexido', false)
+
+  return {
+    element,
+    update(r) {
+      cur = r
+      const e = r.effort
+      for (const p of TEXT_PROPS) paintText(p.key, r)
+      if (document.activeElement !== deskSel) {
+        const known = deps.desks()
+        deskSel.replaceChildren(new Option('sem mesa', ''), ...known.map(d => new Option(d.name, d.id)))
+        if (e.desk && !known.some(d => d.id === e.desk)) deskSel.append(new Option(e.desk, e.desk))
+        deskSel.value = e.desk ?? ''
+      }
+      const byId = new Map(deps.labels().map(l => [l.id, l]))
+      chips.replaceChildren(...e.labels.map(id => {
+        const l = byId.get(id)
+        const wrap = el('span', 'ef-pr-chip')
+        wrap.dataset.label = id
+        wrap.append(l ? labelChip(l) : el('span', 'ef-mut', id))
+        const x = el('button', 'ef-pr-x')
+        x.type = 'button'
+        x.title = 'Tirar a label'
+        x.setAttribute('aria-label', `Tirar a label ${l?.text ?? id}`)
+        x.append(glyph('x'))
+        x.addEventListener('click', () => { void deps.acts.act('tag', { effort: e.id, remove: [id] }) })
+        wrap.append(x)
+        return wrap
+      }))
+      req.k.hidden = req.v.hidden = !e.request
+      if (e.request) {
+        const q = el('blockquote', 'ef-pr-quote', e.request)
+        const origin = speechOrigin(e.requestFrom)
+        let from: HTMLElement[] = []
+        if (origin) {
+          const link = el('button', 'ef-btn ef-pr-origin', 'fala de origem')
+          link.type = 'button'
+          link.title = `Ir à fala ${origin.seq} de ${origin.channel}`
+          link.addEventListener('click', () => { channelEmbeds.openSpeech(origin.channel, origin.seq) })
+          from = [link]
+        } else if (e.requestFrom) from = [el('div', 'ef-mut', `pedido por ${e.requestFrom}`)]
+        req.v.replaceChildren(q, ...from)
+      }
+      created.v.textContent = `${when(e.created)} · ${e.createdByName}`
+      touched.v.textContent = `${when(e.updated)} · ${e.updatedByName}`
+    },
+    setParticipants(members) {
+      part.v.replaceChildren(...members.map(m => {
+        const w = el('span', 'ef-pr-member')
+        const aid = el('span', 'ef-aid', (m.name[0] ?? '?').toUpperCase())
+        const hue = hueOf(m.id || m.name)
+        aid.style.background = `var(--x-${hue})`
+        aid.style.color = `var(--x-${hue}-foreground)`
+        const sg = el('span', `ef-sg ${m.tone === 'off' ? 'ended' : 'live'}`)
+        sg.append(el('i'), document.createTextNode(m.tone === 'off' ? 'guia encerrada' : 'guia viva'))
+        w.append(aid, el('span', 'ef-who-nm', m.name), sg)
+        return w
+      }))
+      if (members.length === 0) part.v.replaceChildren(el('span', 'ef-mut', '—'))
+    },
+  }
+}

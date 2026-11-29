@@ -62,7 +62,8 @@ import { DESK_ID, NEW_TAB_COMMAND_ID, PAD_ID, WEB_COMPONENT, WEB_PANE_PREFIX, WE
 import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PAD_MINE, PERSON_NAME, PERSON_TITLE } from './rules.ts'
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
 import { browserEmbeds, type NewTabOutcome } from './renderer/embed.ts'
-import { insertIndex, isPersonOwned, savedOf, savedTabOf, type SavedTab, type TabInfo } from './tab-rules.ts'
+import { insertIndex, isPersonOwned, savedOf, savedTabOf, tabPlaceBesideOwner, type SavedTab, type TabGroup, type TabInfo } from './tab-rules.ts'
+import { browserTabDesk } from '../../app/renderer/door/agent-birth-rules.ts'
 import { PAGE_DIALOG_CANCEL, PAGE_DIALOG_FIELD, PAGE_DIALOG_OK, type PageDialogAsk, pageDialogHead } from './page-rules.ts'
 import {
   canGive, CLOSE_TAB, closeNeedsConfirm, closeTabDialog, giveFailedDialog, GIVE_PICK, GIVE_TAB, GIVE_TAB_ICON, giveItems, giveTabDialog, type TabAction, type TabActionId,
@@ -1395,13 +1396,50 @@ export function activate(ui: TetherUi): IDisposable[] {
       }, { target: { level: 'pane', placement: 'right' } as Target, reference: beside })
       return
     }
+    // An agent's tab is born where the daemon places that agent's panes (its own desk), else in the Browser desk.
+    if (info.ownerSlotId && !isPersonOwned(info.ownerSlotId)) { arrivingTab(info, info.ownerSlotId); return }
+    inBrowserDesk(info)
+  }
+
+  /** A tab in the Browser desk, behind, next to its owner's tabs (each agent's tabs together, in order of arrival). */
+  const inBrowserDesk = (info: TabInfo): void => {
     const inDesk = [...panels.keys()].map(id => ui.panes.find(id)).filter((p): p is IDockviewPanel => !!p && ui.panes.describe(p.id)?.place === 'Browser')
     const home = inDesk.find(p => ownerOfPanel(p) === info.ownerSlotId) ?? inDesk[0]
     const group = home?.group.panels
     const where = group && group.length > 0 ? { reference: group[0]!.id, index: insertIndex(group.map(ownerOfPanel), info.ownerSlotId) } : undefined
     ui.systemDesks.addPane(DESK_ID, {
-      id: paneId, component: WEB_COMPONENT, tabComponent: WEB_TAB, title: info.title || 'Guia', params: { ...savedOf(info) },
+      id: paneIdOf(info.tabId), component: WEB_COMPONENT, tabComponent: WEB_TAB, title: info.title || 'Guia', params: { ...savedOf(info) },
     }, where)
+  }
+
+  /** The tabs of agents waiting for the daemon's answer: pane id -> the latest word about the tab (an update meanwhile is kept); `closed` drops it. */
+  const arriving = new Map<string, TabInfo>()
+  const arrivingTab = (info: TabInfo, owner: string): void => {
+    const id = paneIdOf(info.tabId)
+    const waiting = arriving.has(id)
+    arriving.set(id, info)
+    if (waiting) return
+    void ui.desks.placeForAgent(owner).then(answer => {
+      const latest = arriving.get(id)
+      arriving.delete(id)
+      if (!latest || ui.panes.find(id)) return // closed meanwhile, or drawn by another way
+      const deskId = browserTabDesk(answer, ui.desks.list().map(d => d.id))
+      if (!deskId || !openOnAgentDesk(latest, owner, deskId)) inBrowserDesk(latest)
+    })
+  }
+  /** The tab behind in the agent's desk, beside that agent's tabs already there; false when the desk refused. */
+  const openOnAgentDesk = (info: TabInfo, owner: string, deskId: string): boolean => {
+    const groups = new Map<string, TabGroup>()
+    for (const pid of panels.keys()) {
+      const p = ui.panes.find(pid)
+      if (!p || ui.panes.deskOf(pid) !== deskId) continue
+      groups.set(p.group.id, { ids: p.group.panels.map(x => x.id), owners: p.group.panels.map(ownerOfPanel) })
+    }
+    const where = tabPlaceBesideOwner([...groups.values()], owner)
+    const options = { id: paneIdOf(info.tabId), component: WEB_COMPONENT, tabComponent: WEB_TAB, title: info.title || 'Guia', params: { ...savedOf(info) } }
+    if (!ui.panes.openOnDesk(options, deskId, where)) return false
+    ui.desks.agentOpened(owner, deskId)
+    return true
   }
 
   /**
@@ -1798,6 +1836,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       controls.delete(tabId)
       actions.delete(tabId)
       syncSeals({ tabId, control: 'agent', holder: 'agent', paused: false })
+      arriving.delete(id)
       panels.get(id)?.closed()
       if (ui.panes.find(id)) ui.panes.close(id)
     }),

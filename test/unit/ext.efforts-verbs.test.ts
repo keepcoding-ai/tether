@@ -4,7 +4,7 @@
 // the CLI exit is the pipe's `verb` request. The user's home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { after, before, describe, test } from 'node:test'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
@@ -117,14 +117,14 @@ describe('efforts verbs and requests (M1 T2)', () => {
   const ask = (name: string, args: Record<string, unknown>, client = 'app'): Promise<any> => handlers.get(name)!(args, { client })
   const okd = (r: VerbResult): Record<string, any> => { assert.equal(r.isError, undefined, r.text); return data(r) }
 
-  const NAMES = ['create', 'list', 'read', 'set', 'write', 'owner', 'close', 'reopen', 'tag', 'ask', 'answer', 'note', 'activity', 'labels', 'label', 'unlabel', 'attach', 'rename-attachment', 'detach']
+  const NAMES = ['create', 'list', 'read', 'set', 'write', 'owner', 'close', 'reopen', 'tag', 'ask', 'answer', 'note', 'activity', 'labels', 'label', 'unlabel', 'attach', 'rename-attachment', 'detach', 'path']
   /** The requests carry the same names, `rename_attachment` with an underscore (a request's name has no hyphen rule). */
   const REQUESTS = NAMES.map((n) => n.replace(/-/g, '_'))
   let A: string, B: string
   let id: string
   let room: string
 
-  test('the table: 19 verbs on both exits, the requests of the same names, and the paragraph of the instructions', async () => {
+  test('the table: 20 verbs on both exits, the requests of the same names, and the paragraph of the instructions', async () => {
     A = await running('efforts-a')
     B = await running('efforts-b')
     assert.deepEqual(EFFORT_VERBS.map((v) => v.name), NAMES)
@@ -232,6 +232,18 @@ describe('efforts verbs and requests (M1 T2)', () => {
     okd(await call(B, 'detach', { effort: id, name: 'planta-v1.txt' }))
     assert.deepEqual(okd(await call(B, 'read', { effort: id })).attachments, [])
     assert.equal(codeOf(await call(A, 'attach', { effort: id, path: join(home, '.env') })), 'secret-file')
+  })
+
+  test('path says where EFFORT.md and an attachment are, worked out now; an unknown attachment is refused', async () => {
+    const src = join(home, 'mapa.txt')
+    await writeFile(src, 'mapa')
+    await call(A, 'attach', { effort: id, path: src })
+    const doc = okd(await call(B, 'path', { effort: id })).path as string
+    assert.ok(isAbsolute(doc) && doc.endsWith('EFFORT.md') && doc.includes(id), doc)
+    const att = okd(await call(B, 'path', { effort: id, attachment: 'mapa.txt' })).path as string
+    assert.ok(isAbsolute(att) && att.endsWith('mapa.txt'), att)
+    assert.equal(codeOf(await call(B, 'path', { effort: id, attachment: 'nao-existe.txt' })), 'no-attachment')
+    assert.equal(codeOf(await call(B, 'path', { effort: id, attachment: '../EFFORT.md' })), 'no-attachment')
   })
 
   test('the channel failing does not undo the effort: it is born without one and the tether notes why', async () => {

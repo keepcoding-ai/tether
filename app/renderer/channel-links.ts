@@ -6,8 +6,12 @@ import { type ChannelRef, detectChannelRefs } from '../shared/links.ts'
 export interface ChannelSource {
   /** Every channel known now, open or closed. Synchronous: a cache. */
   list(): readonly ChannelRef[]
-  /** Opens the channel's pane, or brings the existing one forward. */
-  open(channelId: string): void
+  /**
+   * Opens the channel's pane, or brings the existing one forward. With `deskId` a new pane is born in that desk, behind (the visible
+   * desk and the keyboard stay); an existing one is brought forward as always. 'born': a new pane; 'revealed': the existing one;
+   * 'none': no such channel, or the desk refused.
+   */
+  open(channelId: string, opts?: { deskId?: string }): 'born' | 'revealed' | 'none'
 }
 
 let source: ChannelSource | undefined
@@ -23,11 +27,9 @@ export function channelRefs(): readonly ChannelRef[] {
   return source?.list() ?? []
 }
 
-/** Follows a channel link; false when no extension serves channels. */
-export function openChannelLink(channelId: string): boolean {
-  if (!source) return false
-  source.open(channelId)
-  return true
+/** Follows a channel link; `undefined` when no extension serves channels, else what the extension did (see `ChannelSource.open`). */
+export function openChannelLink(channelId: string, opts?: { deskId?: string }): 'born' | 'revealed' | 'none' | undefined {
+  return source?.open(channelId, opts)
 }
 
 const SKIP = new Set(['A', 'CODE', 'PRE', 'SCRIPT', 'STYLE', 'TEXTAREA'])
