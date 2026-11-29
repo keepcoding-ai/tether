@@ -130,6 +130,27 @@
 .ch-chanref { appearance: none; border: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; text-decoration: none; }
 .ch-chanref:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
 .ch-chanref:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A speech's address ("tether-dev#285") is the same button look as a "#channel" reference. */
+.ch-speechref { appearance: none; border: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; text-decoration: none; }
+.ch-speechref:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
+.ch-speechref:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The quote over a reply: one short dim line (icon, author in their colour, first words); a click goes to the speech. */
+.ch-quote { appearance: none; display: flex; align-items: center; gap: 5px; max-width: 100%; margin: 1px 0 2px; padding: 1px 6px 1px 4px; border: 0; border-left: 2px solid var(--border); border-radius: 0 4px 4px 0; background: none; font: 12px var(--ui); color: var(--fg-dim); text-align: left; cursor: pointer; }
+.ch-quote:hover { background: var(--bg-hover); color: var(--fg); }
+.ch-quote:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ch-quote svg.ph { flex: none; width: 12px; height: 12px; }
+.ch-quote-who { flex: none; font-weight: 600; color: var(--fg); }
+.ch-quote-who[style*="--oh"] { color: hsl(var(--oh) var(--mark-s) var(--mark-fg-l)); }
+.ch-quote-snip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The box's "respondendo a <autor> · <trecho>", with the x that gives up. */
+.ch-reply { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 4px 3px 8px; border-left: 2px solid var(--accent); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--accent) 8%, transparent); font-size: 12px; color: var(--fg-dim); }
+.ch-reply[hidden] { display: none; }
+.ch-reply > svg.ph { flex: none; width: 13px; height: 13px; }
+.ch-reply-who { flex: none; font-weight: 600; color: var(--fg); }
+.ch-reply-snip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-reply-x { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
+.ch-reply-x:hover { background: var(--bg-hover); color: var(--fg); }
+.ch-reply-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-field:focus-visible, .ch-dsel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-say-error { font-size: 12px; color: var(--fg-dim); border-left: 3px solid var(--fg-dim); padding: 2px 8px; }
 .ch-say-error[hidden] { display: none; }
@@ -245,6 +266,8 @@ body.no-tab-close .ch-tab .close { display: none; }
 .ch-hb-sep { width: 1px; height: 16px; margin: 0 2px; background: var(--border); }
 .ch-toast { flex: none; margin: 0 14px 6px; padding: 6px 10px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--err, var(--x-alert)) 50%, var(--border)); background: color-mix(in srgb, var(--err, var(--x-alert)) 10%, var(--bg-2)); font-size: 12px; }
 .ch-toast[hidden] { display: none; }
+/* A calm confirmation (a copy), not a refusal: the neutral frame. */
+.ch-toast.ok { border-color: var(--border); background: var(--bg-2); color: var(--fg); }
 
 /* Reactions by keyboard (R4): the speech that holds the focus, the "+" and "+N" of the pills, the "⋯" of the narrow pane, the picker. */
 .ch-msg:focus { outline: none; }

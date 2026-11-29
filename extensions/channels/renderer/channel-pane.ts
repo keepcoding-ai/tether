@@ -41,6 +41,7 @@ import { agentHue } from '../../../app/shared/agent-color.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
+import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
 import { MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
 import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
 import {
@@ -63,6 +64,8 @@ const JOIN_FOCUS_MS = 60_000
 
 /** How long the short notice of a refused reaction stays. */
 const TOAST_MS = 6000
+/** The most older pages fetched to reach a speech named by an address or a quote (PAGE_SIZE lines each). */
+const REVEAL_PAGES_MAX = 40
 /** Reaction lines heard before the first page came (more than this are dropped: the page brings the sums). */
 const EARLY_REACTIONS_MAX = 200
 
@@ -190,6 +193,13 @@ export function createChannelViews(host: ChannelHost) {
   const manages = (): boolean => tabs || (!readOnly && host.manageAfar?.() !== undefined)
   /** The view attaches files: the app's, or a host that converses and brings its own files (`attachTalk`, the remote's). */
   const attaches = tabs || (!readOnly && host.attachTalk === true)
+  /**
+   * The view answers a speech ("Responder"): the app's, whose `say` carries `reply`. A remote host's speaking does not carry it yet,
+   * so its view leaves the gesture out rather than send a reply that would arrive as a plain speech.
+   */
+  const replies = tabs
+  /** A speech of another channel asked for (an address in a speech): the view of that channel shows it once it is there. */
+  let wanted: { channelId: string; seq: number } | undefined
   const marks = host.marks
   const channelList = (): readonly ChannelSummary[] => host.channels()
   /** The channels a "#" can name: the open ones (a closed channel is plain text). */
@@ -262,6 +272,8 @@ export function createChannelViews(host: ChannelHost) {
     private membersOpen = true
     private membersTouched = false
     private loadingOlder = false
+    /** A speech to bring into view as soon as the pane can (revealSeq asked before the first page or while hidden). */
+    private wantSeq: number | undefined
     /** The `seq` the separator "novas para você" was last drawn before. */
     private separatorAt: number | undefined
     private wasVisible = false
@@ -343,7 +355,7 @@ export function createChannelViews(host: ChannelHost) {
     /** When the keyboard last opened a member's menu (the `contextmenu` event it may raise too is ignored for a moment). */
     private keyMenuAt = 0
     private readonly composer = createComposer({
-      send: (text, to, files) => this.say(text, to, files),
+      send: (text, to, files, reply) => this.say(text, to, files, reply),
       ...(attaches ? { attach } : {}),
       ...(!tabs && attaches ? { clipNearPoll: true } : {}),
       poll: {
@@ -449,6 +461,7 @@ export function createChannelViews(host: ChannelHost) {
       else this.pendingScroll = 'end'
       try { this.recents = readRecents(localStorage.getItem(RECENTS_KEY)) } catch { this.recents = [] }
       live.add(this)
+      if (wanted?.channelId === channelId) { this.wantSeq = wanted.seq; wanted = undefined }
 
       this.newBar.type = 'button'
       this.newBar.addEventListener('click', () => this.onBar())
@@ -687,6 +700,7 @@ export function createChannelViews(host: ChannelHost) {
       if (this.loaded && this.stick && this.pendingScroll === undefined) this.scrollEnd()
       this.checkSeen()
       if (this.answer) this.membersChanged()
+      this.flushReveal()
     }
 
     private async refreshMembers(): Promise<void> {
@@ -1320,6 +1334,7 @@ export function createChannelViews(host: ChannelHost) {
         this.msgs.scrollTop = this.stick ? this.msgs.scrollHeight : this.lastTop
       } else if (this.stick) this.msgs.scrollTop = this.msgs.scrollHeight
       this.checkSeen()
+      this.flushReveal()
     }
 
     // ---------- paint ----------
@@ -1599,8 +1614,8 @@ export function createChannelViews(host: ChannelHost) {
       if (this.composerSlot.firstChild !== this.composer.element) this.composerSlot.replaceChildren(this.composer.element)
     }
 
-    private async say(text: string, to: string[], files?: FileSource[]): Promise<void> {
-      await this.ask('say', { text, ...(to.length > 0 ? { to } : {}), ...(files?.length ? { files } : {}) })
+    private async say(text: string, to: string[], files?: FileSource[], reply?: number): Promise<void> {
+      await this.ask('say', { text, ...(to.length > 0 ? { to } : {}), ...(files?.length ? { files } : {}), ...(reply !== undefined ? { reply } : {}) })
       this.toEnd()
     }
 
@@ -1766,6 +1781,7 @@ export function createChannelViews(host: ChannelHost) {
         who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), dest, el('time', '', r.time))
         e.append(who)
       } else e.title = r.time
+      if (r.quote) e.append(this.quoteEl(r.quote))
       if (r.body.trim() !== '' || !r.files?.length) e.append(this.speech(r.body, r.files?.length ?? 0))
       // The speech's files: thumbnails for the images, cards for the rest (A2).
       if (r.files?.length) e.append(fileViews.block(r.files))
@@ -1785,6 +1801,41 @@ export function createChannelViews(host: ChannelHost) {
       if (rx) e.append(rx)
       this.nameMsg(e, r.seq)
       return e
+    }
+
+    /**
+     * The short line over a reply: the author (in their colour) and the first words of the speech it answers, or only its number
+     * when the pane does not hold it. A click goes to that speech (fetching older pages when it must).
+     */
+    private quoteEl(q: Quote & { hue?: number }): HTMLElement {
+      const b = el('button', 'ch-quote')
+      b.type = 'button'
+      b.dataset.replyTo = String(q.seq)
+      b.title = REF_TEXT.goTo(q.seq)
+      b.append(glyph('arrow-u-up-left'))
+      if (q.held) {
+        const who = el('span', `ch-quote-who${q.mine ? ' mod' : ''}`, q.who)
+        hueStyle(who, q.hue)
+        b.append(who)
+        if (q.snippet !== '') b.append(el('span', 'ch-quote-snip', q.snippet))
+        b.setAttribute('aria-label', `${REF_TEXT.quoteAria(q.who, q.snippet)}. ${REF_TEXT.goTo(q.seq)}`)
+      } else {
+        b.append(el('span', 'ch-quote-snip', REF_TEXT.earlier(q.seq)))
+        b.setAttribute('aria-label', REF_TEXT.goTo(q.seq))
+      }
+      b.addEventListener('click', ev => { ev.stopPropagation(); void this.revealSeq(q.seq) })
+      return b
+    }
+
+    /**
+     * Goes to speech `seq` of a channel: this one's is brought into view; another's opens (or comes forward) and shows it there.
+     */
+    private goToSpeech(channelId: string, seq: number): void {
+      if (channelId === this.channelId) { void this.revealSeq(seq); return }
+      wanted = { channelId, seq }
+      host.follow({ kind: 'channel', id: channelId })
+      const there = paneOf(channelId)
+      if (there) { wanted = undefined; void there.revealSeq(seq) }
     }
 
     /** What leads an author's name: the person's own mark ("Você"), or the agent's engine icon and emblem or letter. */
@@ -1931,11 +1982,13 @@ export function createChannelViews(host: ChannelHost) {
       }
     }
 
-    private toast(text: string): void {
+    /** The pane's short notice: a refusal by default; `ok` is a calm confirmation (a copy) that goes sooner. */
+    private toast(text: string, kind?: 'ok'): void {
       this.toastEl.textContent = text
       this.toastEl.hidden = false
+      this.toastEl.classList.toggle('ok', kind === 'ok')
       if (this.toastTimer) clearTimeout(this.toastTimer)
-      this.toastTimer = setTimeout(() => { this.toastEl.hidden = true }, TOAST_MS)
+      this.toastTimer = setTimeout(() => { this.toastEl.hidden = true }, kind === 'ok' ? COPIED_MS : TOAST_MS)
     }
 
     // The hover bar: the five agreed reactions and the "⋯" that opens the speech's menu. One bar moves onto the message under the mouse.
@@ -1954,12 +2007,15 @@ export function createChannelViews(host: ChannelHost) {
       this.hb.append(el('span', 'ch-hb-sep'))
       const face = this.actionBtn('ch-hb-b ch-hb-face', 'Outro emoji…', 'smiley', () => this.openPicker(Number(this.hb.dataset.seq)))
       face.setAttribute('aria-haspopup', 'dialog')
+      // One click each, no menu: answer this speech here, or copy its address to cite it anywhere.
+      const reply = this.actionBtn('ch-hb-b ch-hb-reply', REF_TEXT.reply, 'arrow-u-up-left', () => this.replyTo(Number(this.hb.dataset.seq)))
+      const ref = this.actionBtn('ch-hb-b ch-hb-ref', REF_TEXT.copyRef, 'link', () => this.copyRef(Number(this.hb.dataset.seq)))
       const more = this.actionBtn('ch-hb-b ch-hb-more', 'Mais ações da fala', 'dots-three', () => {
         const r = more.getBoundingClientRect()
         this.openMsgMenu(Number(this.hb.dataset.seq), r.left, r.bottom)
       })
       more.setAttribute('aria-haspopup', 'menu')
-      this.hb.append(face, more)
+      this.hb.append(face, el('span', 'ch-hb-sep'), ...(replies ? [reply] : []), ref, more)
       // The keys do all of this from the speech itself (1-5, R, the menu key): the bar's buttons are for the pointer, not Tab stops.
       for (const b of this.hb.querySelectorAll<HTMLElement>('button')) b.tabIndex = -1
     }
@@ -1985,6 +2041,55 @@ export function createChannelViews(host: ChannelHost) {
 
     private copy(text: string): void { void navigator.clipboard?.writeText(text).catch(() => {}) }
 
+    /** The address of a speech of this channel (`<name>#<seq>`). */
+    private refOf(seq: number): string { return speechRef(this.answer?.channel.name ?? this.channelId, seq) }
+
+    /** Copies a speech's address and says so for a moment (the pane's notice, read by a screen reader too). */
+    private copyRef(seq: number): void {
+      if (!Number.isSafeInteger(seq) || seq <= 0) return
+      const ref = this.refOf(seq)
+      host.writeClipboard(ref)
+      this.toast(REF_TEXT.copied(ref), 'ok')
+    }
+
+    /** The box answers speech `seq`: "respondendo a" over the field, the focus in it; the next speech goes as its reply. */
+    replyTo(seq: number): void {
+      const line = this.timeline.lines.find(l => l.seq === seq)
+      if (!line || !replies || this.inert()) return
+      if (!this.composerSlot.contains(this.composer.element) || !this.composer.reply(replyDraft(line))) this.toast(REF_TEXT.replyOff)
+    }
+
+    /**
+     * Brings speech `seq` of this channel into view, marks it for a moment and gives it the focus. A speech older than what is held
+     * is fetched by the older pages (at most REVEAL_PAGES_MAX of them); one the channel does not have says so. Before the first page,
+     * or while the pane is hidden, it waits and is done when the pane can (flushReveal).
+     */
+    async revealSeq(seq: number): Promise<void> {
+      this.wantSeq = seq
+      if (!this.loaded || !this.visible()) return
+      this.wantSeq = undefined
+      const holds = (): boolean => this.timeline.lines.some(l => l.seq === seq)
+      for (let i = 0; i < REVEAL_PAGES_MAX && !holds() && seq < (this.timeline.lines[0]?.seq ?? Infinity); i++) {
+        const before = olderCursor(this.timeline, this.floor)
+        if (before === undefined || this.loadingOlder) break
+        await this.loadOlder()
+        if (this.disposed) return
+        if (olderCursor(this.timeline, this.floor) === before) break
+      }
+      const row = this.msgs.querySelector<HTMLElement>(`.ch-msg[data-seq="${seq}"], .ch-prow[data-seq="${seq}"]`)
+      if (!row) { this.toast(REF_TEXT.notFound(seq)); return }
+      row.scrollIntoView({ block: 'center' })
+      row.classList.add('ch-flash')
+      setTimeout(() => row.classList.remove('ch-flash'), REF_FLASH_MS)
+      row.focus({ preventScroll: true })
+      this.onScroll()
+    }
+
+    /** A speech asked for before the pane could show it: shown now, once the page is in and the pane has a size. */
+    private flushReveal(): void {
+      if (this.wantSeq !== undefined && this.loaded && this.visible()) void this.revealSeq(this.wantSeq)
+    }
+
     /** The menu of a speech (right click, or the bar's "⋯"): the reactions with their meaning, then copy. A closed channel keeps only copy. */
     private openMsgMenu(seq: number, x: number, y: number): void {
       const line = this.timeline.lines.find(l => l.seq === seq)
@@ -1999,9 +2104,11 @@ export function createChannelViews(host: ChannelHost) {
         for (const f of FIVE) rows.push({ icon: '', label: `${f.emoji}  ${f.label}`, checked: mine.has(reactionKey(f.emoji)), run: () => this.reactTo(seq, f.emoji) })
         rows.push({ icon: '', label: '🙂  Outro emoji…', hint: this.reactKeyLabel(), run: () => this.openPicker(seq) })
         rows.push('sep')
+        // The narrow composition has no hover bar: its "Responder" is here too.
+        if (replies) rows.push({ icon: 'arrow-u-up-left', label: REF_TEXT.reply, run: () => this.replyTo(seq) })
       }
       rows.push({ icon: 'clipboard-text', label: 'Copiar texto', run: () => this.copy(line.body) })
-      rows.push({ icon: 'clipboard-text', label: 'Copiar referência', hint: `${this.answer?.channel.name ?? this.channelId}#${seq}`, run: () => this.copy(`${this.answer?.channel.name ?? this.channelId}#${seq}`) })
+      rows.push({ icon: 'clipboard-text', label: REF_TEXT.copyRef, hint: this.refOf(seq), run: () => this.copyRef(seq) })
       host.menu(x, y, rows as ContextMenuEntry[])
     }
 
@@ -2355,10 +2462,15 @@ export function createChannelViews(host: ChannelHost) {
     private plainSpeech(p: HTMLElement, text: string, files = 0): void {
       const members = this.answer?.members ?? []
       const channels = openChannels()
-      const spans: Array<{ start: number; end: number; name: string; channel?: ChannelSummary; file?: number }> = [
+      // A speech's address (`<name>#<seq>`) names any known channel, open or closed (a closed one opens to be read). Another
+      // channel's only where the host can open it (the app); this one's only up to its last line.
+      const known = channelList().filter(c => c.id === this.channelId || tabs)
+      const spans: Array<{ start: number; end: number; name: string; channel?: ChannelSummary; file?: number; speech?: { channel: ChannelSummary; seq: number } }> = [
         ...(members.length === 0 ? [] : mentionSpans(text, members.map(m => m.name))),
         ...channelSpans(text, channels.map(c => c.name)).map(s => ({ ...s, channel: channels.find(c => c.name === s.name)! })),
         ...refSpans(text, files).map(s => ({ start: s.start, end: s.end, name: '', file: s.n })),
+        ...speechRefSpans(text, known.map(c => c.name), (name, seq) => name !== this.answer?.channel.name || mayExist(seq, this.timeline.last))
+          .map(s => ({ start: s.start, end: s.end, name: '', speech: { channel: known.find(c => c.name === s.name)!, seq: s.seq } })),
       ].sort((x, y) => x.start - y.start)
       let at = 0
       for (const s of spans) {
@@ -2366,6 +2478,11 @@ export function createChannelViews(host: ChannelHost) {
         if (s.start > at) p.append(text.slice(at, s.start))
         if (s.file !== undefined) {
           p.append(this.fileRefButton(text.slice(s.start, s.end), s.file))
+          at = s.end
+          continue
+        }
+        if (s.speech) {
+          p.append(this.speechRefButton(text.slice(s.start, s.end), s.speech.channel, s.speech.seq))
           at = s.end
           continue
         }
@@ -2388,6 +2505,16 @@ export function createChannelViews(host: ChannelHost) {
         at = s.end
       }
       if (at < text.length) p.append(text.slice(at))
+    }
+
+    /** A speech's address in a text (`tether-dev#285`): a click goes to that speech, here or in its channel. */
+    private speechRefButton(text: string, ch: ChannelSummary, seq: number): HTMLButtonElement {
+      const b = el('button', 'ch-mention ch-speechref', text)
+      b.type = 'button'
+      b.title = ch.id === this.channelId ? REF_TEXT.goTo(seq) : REF_TEXT.goToIn(ch.name, seq)
+      b.dataset.speechRef = `${ch.id}#${seq}`
+      b.addEventListener('click', ev => { ev.stopPropagation(); this.goToSpeech(ch.id, seq) })
+      return b
     }
 
     /** A reference to the speech's n-th file: a click brings that file's card into view, focuses it and marks it for a moment. */
