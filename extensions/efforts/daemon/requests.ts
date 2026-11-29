@@ -31,6 +31,8 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['set', (c, by, a) => setEffort(c, by, wantString(a, 'effort'), defined({
     title: clearable(a, 'title'), status: clearable(a, 'status'), now: clearable(a, 'now'), next: clearable(a, 'next'), link: clearable(a, 'link'),
     desk: clearable(a, 'desk'), labels: clearableList(a, 'labels'), request: clearable(a, 'request'), requestFrom: clearable(a, 'request_from'),
+    // Only the screen's request carries this (the verbs of the agents do not read it).
+    deskCreated: a.deskCreated === true ? true : undefined,
   }))],
   ['write', (c, by, a) => {
     if (typeof a.body !== 'string') refuse('bad-request', 'body: texto obrigatório (pode ser vazio)')
@@ -72,7 +74,7 @@ const asRecord = (args: unknown): Record<string, unknown> => {
 /** Registers the requests; each waits for `ready` (the record opens once tetherd owns its pipe). */
 export function registerEffortRequests(api: Pick<TetherDaemon, 'requests'>, ready: Promise<EffortsCtx>): IDisposable[] {
   const person = (ctx: ExtRequestContext): void => {
-    if (ctx.client !== 'app' && ctx.client !== 'remote') throw new DoorError('not-moderator' as ErrorCode, 'só a pessoa (no app ou de longe) faz pedidos de efforts')
+    if (ctx.client !== 'app' && ctx.client !== 'remote') throw new DoorError('not-moderator' as ErrorCode, 'só a pessoa (no app ou de longe) faz pedidos de frentes')
   }
   return EFFORT_REQUESTS.map(([name, fn]) => api.requests.handle<unknown>(name, async (args, rctx) => {
     person(rctx)

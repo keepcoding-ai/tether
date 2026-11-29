@@ -19,10 +19,10 @@ test('deskOptions: "Sem mesa" first, then the desks that exist', () => {
   assert.deepEqual(deskOptions([{ id: 'a', name: 'A' }]), [{ value: '', text: 'Sem mesa' }, { value: 'a', text: 'A' }])
 })
 
-test('deskOptions: "Nova mesa para este effort" comes last, only when the host can make a desk', () => {
+test('deskOptions: "Nova mesa para esta frente" comes last, only when the host can make a desk', () => {
   const known = [{ id: 'a', name: 'A' }]
   assert.deepEqual(deskOptions(known, true).at(-1), { value: NEW_DESK_VALUE, text: NEW_DESK_TEXT })
-  assert.equal(NEW_DESK_TEXT, 'Nova mesa para este effort')
+  assert.equal(NEW_DESK_TEXT, 'Nova mesa para esta frente')
   assert.equal(deskOptions(known, true).length, 3)
   assert.equal(deskOptions(known, false).some(o => o.value === NEW_DESK_VALUE), false)
   assert.equal(known.some(d => d.id === NEW_DESK_VALUE), false)
@@ -56,7 +56,7 @@ test('a desk-owner change is recognised by its field, whatever its text', () => 
 })
 
 test('legacy: the daemon words on a desk are changes: kept by "Mudanças", out of "Anotações"', () => {
-  const desk = item(1, { text: 'a mesa Obra passou de ana para bia (pelo effort)' })
+  const desk = item(1, { text: 'a mesa Obra passou de ana para bia (pela frente)' })
   const plain = item(2, { byName: 'ana', by: 's1', text: 'a mesa ficou boa' })
   const change = item(3, { kind: 'change', field: 'status', to: 'doing', by: 's1', byName: 'ana' })
   assert.equal(isDeskEntry(desk), true)

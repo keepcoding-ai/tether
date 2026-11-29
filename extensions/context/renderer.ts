@@ -8,7 +8,7 @@ import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { ContextCategory, ContextReport } from '../../src/context/context-report.ts'
 import type { ContextChannels, InventoryView, LiveView, MeasuredView, MeasureReply, SnapshotReply, TranscriptView } from './ipc.ts'
 import {
-  agentLabel, baseName, compositionSegments, curveGeometry, diffSections, estimateNote, estimatedCategories, fmtPct, measuredInventory, fmtTokens, fmtUsd, mcpByServer, memoryTitle, nextSort,
+  agentLabel, baseName, categoryLabel, compositionSegments, curveGeometry, diffSections, estimateNote, estimatedCategories, fmtPct, measuredInventory, fmtTokens, fmtUsd, mcpByServer, memoryTitle, nextSort,
   nextTarget, sameTarget, sectionSigs, skillSortValue, sortRows, topConsumers, turnLabel, usageLevel, type Section, type SortState, type Target,
 } from './rules.ts'
 import { manifest, OPEN_COMMAND, PAD_ID } from './manifest.ts'
@@ -270,20 +270,20 @@ export function activate(ui: TetherUi): IDisposable[] {
         const segs = compositionSegments(cats, max)
         const stack = el('div', 'cx-stack')
         stack.setAttribute('role', 'img')
-        stack.setAttribute('aria-label', segs.map(s => `${s.name} ${fmtPct(s.pct)}`).join(', '))
+        stack.setAttribute('aria-label', segs.map(s => `${categoryLabel(s.name)} ${fmtPct(s.pct)}`).join(', '))
         const list = el('ul', 'cx-legend')
         segs.forEach((s, i) => {
           const seg = el('span', 'cx-seg')
           seg.dataset.kind = s.kind
           seg.dataset.i = String(i % 8)
           seg.style.flexGrow = String(Math.max(s.pct, 0.4))
-          seg.title = `${s.name}: ${fmtTokens(s.tokens)} (${fmtPct(s.pct)})`
+          seg.title = `${categoryLabel(s.name)}: ${fmtTokens(s.tokens)} (${fmtPct(s.pct)})`
           stack.append(seg)
           const li = el('li', '')
           const dot = el('span', 'cx-dot')
           dot.dataset.kind = s.kind
           dot.dataset.i = String(i % 8)
-          li.append(dot, el('span', 'cx-legend-name', s.name), el('span', 'cx-num', fmtTokens(s.tokens)), el('span', 'cx-dim cx-num', fmtPct(s.pct)))
+          li.append(dot, el('span', 'cx-legend-name', categoryLabel(s.name)), el('span', 'cx-num', fmtTokens(s.tokens)), el('span', 'cx-dim cx-num', fmtPct(s.pct)))
           list.append(li)
         })
         kids.push(stack, list, el('div', 'cx-note', note))
@@ -343,7 +343,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       kids.push(this.group('MCP por servidor', inv.mcpServers.length, 'mcp', [{ key: 'name', label: 'Servidor' }, { key: 'transport', label: 'Transporte' }, { key: 'tokens', label: byServer ? 'Tokens' : this.canMeasure ? 'Tokens (meça)' : 'Tokens', num: true }],
         inv.mcpServers.map(s => ({ name: s.name, transport: s.transport, tokens: byServer?.get(s.name) ?? 0, title: '' }))))
       if (tools?.length) {
-        kids.push(this.group('MCP por tool', tools.length, 'tools', [{ key: 'name', label: 'Tool' }, { key: 'tokens', label: 'Tokens', num: true }],
+        kids.push(this.group('MCP por ferramenta', tools.length, 'tools', [{ key: 'name', label: 'Ferramenta' }, { key: 'tokens', label: 'Tokens', num: true }],
           tools.map(t => ({ name: t.name.replace(/^mcp__/, ''), tokens: t.tokens, title: t.source }))))
       }
       if (inv.hooks.length) {

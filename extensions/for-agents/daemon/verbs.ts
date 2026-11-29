@@ -29,6 +29,7 @@ import { lastAnswerVerb } from './verbs/last-answer.ts'
 import { listVerb } from './verbs/list.ts'
 import { openVerb } from './verbs/open.ts'
 import { readScreenVerb } from './verbs/read-screen.ts'
+import { computerVerb } from './verbs/computer.ts'
 import { restartVerb } from './verbs/restart.ts'
 import { revokeVerb } from './verbs/revoke.ts'
 import { sendVerb } from './verbs/send.ts'
@@ -38,10 +39,10 @@ import { wakeVerb } from './verbs/wake.ts'
 /** What the verbs need of the extension's wiring (the `store` and `gate` of `wire`). */
 export interface VerbsWiring { store: OwnershipStore; gate: WriteGate }
 
-/** The contract's table 3.1, in order; hibernate and wake after restart. */
+/** The contract's table 3.1, in order; computer after restart; hibernate and wake after it. */
 export const AGENT_VERBS: readonly VerbDef[] = [
   listVerb, openVerb, sendVerb, interruptVerb, readScreenVerb, lastAnswerVerb, answerVerb, commandVerb,
-  typeVerb, keysVerb, closeVerb, restartVerb, hibernateVerb, suspendVerb, wakeVerb, giveVerb, revokeVerb,
+  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, giveVerb, revokeVerb,
 ]
 
 export const INSTRUCTIONS = [

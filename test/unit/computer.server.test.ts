@@ -76,7 +76,7 @@ const textOf = (r: { content: Array<Record<string, unknown>> }): Record<string, 
 describe('tether-computer: the tools', () => {
   test('the list: every M5 tool, each with a description and an object schema', () => {
     const names = TOOLS.map(t => t.name)
-    assert.deepEqual(names, ['ComputerScreenshot', 'ComputerZoom', 'ComputerDisplays', 'ComputerCursor', 'ComputerClick', 'ComputerMove', 'ComputerDrag', 'ComputerMouseDown', 'ComputerMouseUp', 'ComputerScroll', 'ComputerType', 'ComputerKey', 'ComputerWait', 'ComputerElements', 'ComputerAct', 'ComputerWindows', 'ComputerFocus', 'ComputerOpen', 'ComputerClipboard', 'ComputerBatch'])
+    assert.deepEqual(names, ['ComputerScreenshot', 'ComputerZoom', 'ComputerDisplays', 'ComputerCursor', 'ComputerClick', 'ComputerMove', 'ComputerDrag', 'ComputerMouseDown', 'ComputerMouseUp', 'ComputerScroll', 'ComputerType', 'ComputerKey', 'ComputerWait', 'ComputerElements', 'ComputerAct', 'ComputerWindows', 'ComputerFocus', 'ComputerOpen', 'ComputerClipboard', 'ComputerControl', 'ComputerLog', 'ComputerBatch'])
     for (const t of TOOLS) {
       assert.ok(typeof t.description === 'string' && (t.description as string).length > 30, `${String(t.name)} has a description`)
       assert.equal((t.inputSchema as { type: string }).type, 'object')
@@ -165,6 +165,33 @@ describe('tether-computer: the tools', () => {
     const t = setup()
     await t.mcp.call('a1', 'ComputerScreenshot', {})
     assert.deepEqual(textOf(await t.mcp.call('a1', 'ComputerCursor', {})), { screen: { x: 1920, y: 1080 }, inShot: { shot: 's1', x: 715, y: 402 } })
+  })
+
+  test('key with window focuses it first, asks the executor to expect it, and returns the foreground window', async () => {
+    const t = setup()
+    t.ex.answer.key = { keys: 2, repeat: 1, hold: 0, foreground: { hwnd: 4242, title: 'Untitled - Notepad' } }
+    const r = textOf(await t.mcp.call('a1', 'ComputerKey', { keys: 'alt+f4', window: 4242 }))
+    assert.deepEqual(t.ex.calls.map(c => c.op), ['focus', 'key'])
+    assert.deepEqual(t.ex.of('focus'), [{ hwnd: 4242 }])
+    assert.deepEqual(t.ex.of('key'), [{ keys: 'alt+f4', expect: 4242 }])
+    assert.deepEqual(r, { pressed: 'alt+f4', foreground: { hwnd: 4242, title: 'Untitled - Notepad' } })
+  })
+
+  test('key without window reports what was in front and does not focus or expect anything', async () => {
+    const t = setup()
+    t.ex.answer.key = { keys: 1, foreground: { hwnd: 7, title: 'Other' } }
+    const r = textOf(await t.mcp.call('a1', 'ComputerKey', { keys: 'enter' }))
+    assert.deepEqual(t.ex.of('key'), [{ keys: 'enter' }])
+    assert.deepEqual(r, { pressed: 'enter', foreground: { hwnd: 7, title: 'Other' } })
+  })
+
+  test('key refused because another window is in front is a tool error that says which one', async () => {
+    const t = setup()
+    t.ex.fail.key = new ExecutorError('failed', 'refused: foreground window is not the expected one (in front: hwnd 9 "Chat")')
+    const res = await t.mcp.call('a1', 'ComputerKey', { keys: 'alt+f4', window: 4242 })
+    assert.equal(res.isError, true)
+    assert.match(JSON.stringify(res), /in front: hwnd 9/)
+    assert.equal((await t.mcp.call('a1', 'ComputerKey', { keys: 'a', window: -1 })).isError, true)
   })
 
   test('scroll, type, key, drag and wait reach the executor (wait without it)', async () => {

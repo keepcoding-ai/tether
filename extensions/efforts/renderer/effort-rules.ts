@@ -33,6 +33,14 @@ export function effortIdOf(params: unknown, paneId: string): string | undefined 
 }
 export const effortParams = (effortId: string): Record<string, unknown> => ({ effortId })
 
+/**
+ * The cut (px) between a wide and a narrow pane: a channel of at least ~300 px plus a document of at least ~420 px.
+ * What counts is the pane's own width (a ResizeObserver entry of its element), never the window's. Nothing uses it on screen yet.
+ */
+export const PANE_CUT = 720
+/** True when a pane of this width (px) is narrow; an unmeasured pane (0 or less) is not. */
+export const isNarrow = (paneWidth: number, cut: number = PANE_CUT): boolean => paneWidth > 0 && paneWidth < cut
+
 /** The properties edited as plain text in their cell (what a save sends is the verb's own key). */
 export const TEXT_PROPS = [
   { key: 'now', label: 'Agora', placeholder: 'o que está acontecendo agora' },
@@ -114,7 +122,7 @@ export const showReview = (status: Status): boolean => status === 'review'
 export const ownerStateText = (state: OwnerState): string => OWNER_STATE_LABEL[state]
 
 /** The tab's title: the effort's own. */
-export const paneTitle = (title: string | undefined): string => (title && title !== '' ? title : 'Effort')
+export const paneTitle = (title: string | undefined): string => (title && title !== '' ? title : 'Frente')
 
 /** The class of the places of the pane's document, in order (code sits between the attachments and the activity). */
 export const PLACES = { body: 'ef-place-body', attachments: 'ef-place-attachments', code: 'ef-place-code', activity: 'ef-place-activity' } as const
