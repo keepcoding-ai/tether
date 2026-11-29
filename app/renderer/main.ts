@@ -48,6 +48,7 @@ import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { bulkCloseSituation, forgetEndedSituation, stopHeldSituation, turnState } from './sessions-rules.ts'
 import { closedSessionsOf, closedSignature, type ClosedSession } from './closed-sessions-rules.ts'
 import { createSessionsMenu, type SessionsMenu } from './sessions-menu.ts'
+import { createQuickMenu, type QuickMenu } from './quick-menu.ts'
 import { setupToolbarOverflow } from './toolbar-overflow.ts'
 import { CLOSE_LABEL, LINK_LABEL, isCloseLabel, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
 import type { SearchTab } from './session-search-rules.ts'
@@ -92,7 +93,8 @@ import { monaco, setSettingsSchema } from './monaco.ts'
 import { installMonacoLinks } from './monaco-links.ts'
 import { channelPaneOf, openChannelLink, setChannelSource } from './channel-links.ts'
 import { linkBirth, type LinkBirth } from './door/agent-birth-rules.ts'
-import { IS_MAC, openLink, setLinkHandler, type LinkOrigin } from './link-open.ts'
+import { IS_MAC, howOf, openLink, setLinkHandler, type LinkOrigin } from './link-open.ts'
+import { linkElement } from './link-element.ts'
 import { bridgeOpener, type LinkMenuAct, setBridgeOpener, setBrowserOpener, setLinkMenuHandler, setLinkMenuRowsProvider, showLinkMenu, tetherBrowserOpener } from './link-menu.ts'
 import { type LinkMenuAction, type LinkMenuFacts, linkCopyText, isPeekClick, linkMenuPlan, paneOfLink, peekKey, relativeCopyText } from './link-menu-rules.ts'
 import type { LinkTarget } from '../shared/links.ts'
@@ -1784,7 +1786,7 @@ async function quickShell(): Promise<void> {
 function escBlocked(): boolean {
   return dialogOpen() || manager.open || themeDialog.open
     || document.querySelector('dialog[open], #ctx-menu, #desk-colors, input.desk-rename') !== null
-    || !$('app-menu').hidden || (sessionsMenu?.isOpen() ?? false)
+    || !$('app-menu').hidden || (sessionsMenu?.isOpen() ?? false) || (quickMenu?.isOpen() ?? false)
 }
 
 /**
@@ -2850,6 +2852,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
       panels.get(ev.slotId)?.write(ev.data)
       break
     case 'profiles': setProfiles(ev.profiles, undefined); break
+    case 'sessions-changed': quickMenu?.onSessionsChanged(); break
     case 'pause': pauseBatch = ev.batch; refreshSessions(); refreshSessionsDialog(); break
     case 'proc': case 'proc-removed': case 'proc-data': procsStore.onEvent(ev); break
     case 'desks': door.desksEvent(ev.map); break
@@ -3159,6 +3162,8 @@ let pauseBatch: PauseBatch | null = null
 /** The background processes (tether proc): the core keeps the list, the processes extension draws it (TetherUi.procs). */
 const procsStore = new ProcsStore(body => window.tether.request(body))
 let sessionsMenu: SessionsMenu | undefined
+/** The Sessões button's menu: reads the daemon's summary (the old menu above stays for the palette and the pause flow). */
+let quickMenu: QuickMenu | undefined
 
 /** What extensions say makes a session worth keeping (TetherUi.sessions.hold). */
 const sessionHolds = new Set<(slotId: string) => string | undefined>()
@@ -3237,6 +3242,13 @@ function setupSessionsMenu(): void {
     dialogOpen,
   })
   sessionsMenu.refresh()
+  quickMenu = createQuickMenu({
+    request: body => window.tether.request(body),
+    openSlot: slotId => openSlot(slotId, true, true),
+    peekSlot: id => peek(id, $('btn-sessions')),
+    openFollow: openPauseDialog,
+    openPause: openPauseDialog,
+  })
 }
 
 /** The "Sessões" popup ("Acompanhar…" in the menu, or the palette): everything running, the pause, the resume. */
@@ -4278,9 +4290,13 @@ const emptyHost: EmptyHost = {
  * terminal in the Foco de Mesa), at the line and column the link names.
  */
 function followLink(target: LinkTarget, origin: LinkOrigin): void {
+  const how = howOf(origin)
+  if (how === 'external') { openOutside(target); return }
   if (target.kind === 'external') { window.tether.openExternal(target.url); return }
   if (target.kind === 'tether') {
-    const pane = origin.peek ? paneOfLink(target) : undefined
+    // `peek` and `view` show a pane in the quick view. A link peeks in the modal card, which has one size (the large one), so
+    // both look the same today; any other target the quick view cannot show yet opens in a tab.
+    const pane = how === 'peek' || how === 'view' ? paneOfLink(target) : undefined
     if (pane && slots.has(pane)) { peek(pane); return }
     if (pane && findPanel(pane)) { peekPane(pane); return } // a pane of any other type: the same card
     void followTetherLink(target.url, origin.side === true)
@@ -4298,6 +4314,16 @@ function followLink(target: LinkTarget, origin: LinkOrigin): void {
   void openFile(fileOpenHost, target.path, { side: origin.side === true, root, ...(reference ? { reference } : {}), ...(target.position ? { position: target.position } : {}) })
 }
 setLinkHandler(followLink)
+
+/**
+ * "Abrir fora do tether" (the middle button): an address in the system's browser, a file in the system's default program, a
+ * folder in the system's file manager. A pane, a channel or a note has no outside: nothing happens.
+ */
+function openOutside(target: LinkTarget): void {
+  if (target.kind === 'external') { window.tether.openExternal(target.url); return }
+  if (target.kind !== 'file') return
+  void window.tether.openPath(target.path).then(r => { if (!r.ok) void askDialog(fileOpenFailedSituation(r.message)) })
+}
 
 /** The context menu of a link (link-menu-rules.ts has the rows; each one calls the same opener Ctrl+click calls). */
 function linkMenuEntries(target: LinkTarget, origin: LinkOrigin): MenuEntry[] {
@@ -4337,7 +4363,8 @@ function runLinkRow(action: LinkMenuAction, target: LinkTarget, origin: LinkOrig
     void window.tether.showInFolder(target.path).then(r => { if (!r.ok) void askDialog(fileOpenFailedSituation(r.message)) })
     return
   }
-  openLink(target, { ...origin, ...(action === 'follow-side' ? { side: true } : {}), ...(action === 'peek' ? { peek: true } : {}) })
+  const how = action === 'peek' || action === 'view' || action === 'external' ? action : 'open'
+  openLink(target, { ...origin, ...(action === 'follow-side' ? { side: true } : {}), how })
 }
 
 /** The same rows for a surface with a menu of its own (the note editor's Monaco menu): link-menu.ts linkMenuRows. */
@@ -5954,6 +5981,7 @@ function activateRendererExtensions(): void {
       },
       links: {
         follow: (target, origin) => openLink(target, origin),
+        element: (target, opts) => linkElement(target, opts),
         resolvePath: candidate => window.tether.resolveTerminalLink(undefined, [candidate]).catch(() => null),
         showMenu: (x, y, target, origin) => showLinkMenu(x, y, target, origin),
         provideChannels: source => add(toDisposable(setChannelSource(source).dispose)),

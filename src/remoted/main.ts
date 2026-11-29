@@ -203,6 +203,7 @@ async function main(): Promise<void> {
       ? { noticeGapsMs: { ...(channelsGap !== undefined ? { channels: channelsGap } : {}), ...(regencyGap !== undefined ? { regency: regencyGap } : {}) } }
       : {}),
     send: (f) => link?.send(f),
+    buffered: () => link?.buffered ?? 0,
     note: (n) => send({ t: 'note', ...n }),
     notice: makeNotice(bench ? process.env : {}, log),
     ...(idleMs !== undefined ? { idleMs } : {}),

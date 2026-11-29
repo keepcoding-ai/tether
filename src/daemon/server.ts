@@ -35,6 +35,8 @@ import { encode, guessId, LineParser } from './ndjson.ts'
 import { forBroadcast } from './env-names.ts'
 import { clientProof, daemonProof, discardKeyFile, fillKeyFile, folderIsPrivate, isNonce, newNonce, pipeKeyPath, prepareKeyFile, sameProof, servedHome, servePipeHome, unservePipeHome } from './pipe-key.ts'
 import { isPortalCredential } from './handshake.ts'
+import { SessionsIndex } from './sessions-index.ts'
+import { runQuery } from './sessions-query.ts'
 import { LAST_ANSWER_REQUEST } from '../remote/peek.ts'
 import { PIPE_REACH, remoteMayAct, remoteMayObserve, remoteMayRequest, remoteMaySend } from '../remoted/reach.ts'
 import {
@@ -106,6 +108,8 @@ export function defaultAgentArgs(agent: AgentName, env: NodeJS.ProcessEnv = proc
   const raw = env[name]?.trim()
   return raw ? raw.split(/\s+/) : []
 }
+/** The "summary changed" push goes out at most this often (trailing). */
+const SESSIONS_PUSH_MS = 1_000
 const WATCH_DEBOUNCE_MS = 100
 /** Boot: slots whose files load at once (each read is async; the sync fold of one slot is well under a millisecond). */
 /** Pause between listening and the first slot load, so the clients that reconnect at once hear the loads as state broadcasts. */
@@ -497,6 +501,14 @@ class DaemonImpl implements Daemon {
   /** Slots waiting for a 'starting' seat, in request order. */
   private readonly queue: Slot[] = []
   private closing = false
+  /** The sessions index: one entry per slot, updated where a slot's state is built (load, broadcastState, forget); never rebuilt by a scan. */
+  private readonly sessions = new SessionsIndex()
+  /** The last state indexed per slot: what the sessions query reads (kept, so the query's per-object search cache holds). */
+  private readonly sessionStates = new Map<string, SlotState>()
+  /** The one timer of the "summary changed" push: set only while a push is pending. */
+  private sessionsTimer: NodeJS.Timeout | undefined
+  private sessionsPushedV = 0
+  private sessionsPushedAt = 0
   /** The pause batch (<home>/pause.json); a closed one is kept on disk but not here. */
   private batch: PauseBatch | undefined
   /** This process' OS start time: goes into every run file so a later tetherd can tell this one is gone. */
@@ -662,6 +674,7 @@ class DaemonImpl implements Daemon {
       },
       broadcastState: (slotId) => this.broadcastState(this.slot(slotId)),
       broadcast: (event) => this.broadcast(event),
+      paused: (slotId) => this.pauseHolds(slotId),
     }
   }
 
@@ -978,6 +991,7 @@ class DaemonImpl implements Daemon {
       if (!slot.meta.profileId) continue
       const state = this.stateOf(slot, profiles)
       this.broadcast({ t: 'state', slot: state })
+      this.indexSlot(state)
       this.door.stateChanged(state)
     }
   }
@@ -1245,6 +1259,7 @@ class DaemonImpl implements Daemon {
     perf.stop()
     if (this.memoryTimer) clearInterval(this.memoryTimer)
     if (this.memoryKick) clearTimeout(this.memoryKick)
+    if (this.sessionsTimer) { clearTimeout(this.sessionsTimer); this.sessionsTimer = undefined }
     if (this.pauseTimer) { clearTimeout(this.pauseTimer); this.pauseTimer = undefined }
     for (const s of this.slotMap.values()) { if (s.rondaTimer) clearTimeout(s.rondaTimer); this.afarBurstClose(s) }
     this.queue.length = 0
@@ -1326,7 +1341,34 @@ class DaemonImpl implements Daemon {
       rows: DEFAULT_ROWS,
     }
     this.slotMap.set(meta.slotId, slot)
+    this.indexSlot(this.stateOf(slot))
     return slot
+  }
+
+  /** Puts a slot's state in the sessions index and schedules the push when the summary may have changed. */
+  private indexSlot(state: SlotState): void {
+    this.sessions.upsert(state)
+    this.sessionStates.set(state.slotId, state)
+    this.noteSessionsChanged()
+  }
+
+  /**
+   * Tells the clients the summary changed: at most once a second, trailing (the last change always goes out). The single
+   * timer exists only while a push is pending; the flush compares versions, so a change that left the summary as it was sends nothing.
+   */
+  private noteSessionsChanged(): void {
+    if (this.sessionsTimer || this.closing) return
+    const wait = Math.max(0, SESSIONS_PUSH_MS - (Date.now() - this.sessionsPushedAt))
+    this.sessionsTimer = setTimeout(() => {
+      this.sessionsTimer = undefined
+      if (this.closing) return
+      const v = this.sessions.summaryVersion
+      if (v === this.sessionsPushedV) return
+      this.sessionsPushedV = v
+      this.sessionsPushedAt = Date.now()
+      this.broadcast({ t: 'sessions-changed', v })
+    }, wait)
+    this.sessionsTimer.unref()
   }
 
   /**
@@ -2305,6 +2347,7 @@ class DaemonImpl implements Daemon {
   private broadcastState(slot: Slot): void {
     const state = this.stateOf(slot)
     this.broadcast({ t: 'state', slot: state })
+    this.indexSlot(state)
     this.noteTabTitle(slot, state)
     this.door.stateChanged(state)
     // A due ronda goes as soon as the agent turns idle, not at the next retry.
@@ -2440,6 +2483,10 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, hello: { v: PROTOCOL_VERSION, pid: this.pid, version: DAEMON_VERSION, exec: process.execPath, ...(client.kind ? { client: client.kind } : {}) } }
       case 'list':
         return { t: 'ok', id, slots: this.slots() }
+      case 'sessions-summary':
+        return { t: 'ok', id, summary: this.sessions.summary() }
+      case 'sessions-query':
+        return { t: 'ok', id, sessions: runQuery({ index: this.sessions, slot: (s) => this.sessionStates.get(s), slots: () => this.sessionStates.values() }, req.query ?? {}, Date.now()) }
       case 'perf':
         return { t: 'ok', id, perf: perf.snapshot(typeof req.since === 'number' ? req.since : 0) }
       case 'debug-block': {
@@ -2820,6 +2867,9 @@ class DaemonImpl implements Daemon {
     await this.stopSlot(slot)
     this.afarBurstClose(slot)
     this.slotMap.delete(slot.meta.slotId)
+    this.sessions.remove(slot.meta.slotId)
+    this.sessionStates.delete(slot.meta.slotId)
+    this.noteSessionsChanged()
     this.bgMarkers.delete(slot.meta.slotId)
     this.dropInput(slot)
     this.rondaChannel.revoke(slot.meta.slotId)
@@ -3144,8 +3194,7 @@ class DaemonImpl implements Daemon {
     if (slot.attention.turn === 'busy') return 'busy'
     // An extension reserved the window for a command of its own (the delivery's claim): the nudge waits for it and its settle.
     if (this.door.claimed?.(slot.meta.slotId)) return 'claimed'
-    const pause = this.batch?.entries.find((e) => e.slotId === slot.meta.slotId)
-    if (this.batch && this.batch.state !== 'closed' && pause && pause.state !== 'removed' && pause.state !== 'resumed' && pause.state !== 'resume-skipped') return 'paused'
+    if (this.pauseHolds(slot.meta.slotId)) return 'paused'
     return undefined
   }
 
@@ -3172,7 +3221,7 @@ class DaemonImpl implements Daemon {
     if (!slot.rondaDue && Date.now() < Date.parse(ronda.nextAt)) { this.armRonda(slot); return }
     const blocker = this.rondaBlocker(slot)
     // A pane the app suspended to save resources is resumed for its ronda; the nudge goes once the agent is up and listening.
-    if (blocker === 'not-running') this.door.resumeSuspended?.(slot.meta.slotId, 'ronda')
+    if (blocker === 'not-running' && !this.pauseHolds(slot.meta.slotId)) this.door.resumeSuspended?.(slot.meta.slotId, 'ronda')
     if (blocker !== undefined || !this.rondaChannel.send(slot.meta.slotId, buildChannelText(ronda))) {
       if (!slot.rondaDue) { slot.rondaDue = true; this.log(`slot ${slot.meta.slotId}: ronda due, waiting (${blocker ?? 'no-channel'})`); this.broadcastState(slot) }
       this.armRonda(slot)
@@ -3203,6 +3252,21 @@ class DaemonImpl implements Daemon {
 
   /** Entries that are over: a new pause-start over their slot replaces them with a fresh entry. */
   private static readonly PAUSE_REPLACEABLE: ReadonlySet<string> = new Set(['removed', 'resumed', 'resume-skipped'])
+
+  /**
+   * The active batch holds the slot: nothing reaches it (the door's delivery and the ronda) until the pause lets go. An entry
+   * holds until it is removed, resumed or resume-skipped; a general pause (`scope: 'all'`) also holds every agent slot without
+   * an entry, including one born during the pause. Asked at every delivery: one lookup in the batch's entries, no disk.
+   */
+  private pauseHolds(slotId: string): boolean {
+    const batch = this.batch
+    if (!batch || batch.state === 'closed') return false
+    const entry = batch.entries.find((e) => e.slotId === slotId)
+    if (entry) return !DaemonImpl.PAUSE_REPLACEABLE.has(entry.state)
+    if (batch.scope !== 'all') return false
+    const slot = this.slotMap.get(slotId)
+    return slot !== undefined && slot.meta.agent !== 'shell'
+  }
 
   /**
    * Starts a batch, or adds to the active one the slots not yet in it (each with its own deadline counted from now).
@@ -3274,6 +3338,7 @@ class DaemonImpl implements Daemon {
     const closed = this.closeIfSpent(batch)
     this.savePause()
     if (closed) this.batch = undefined
+    this.door.pauseReleased?.(closed ? undefined : [entry.slotId])
     return batch
   }
 
@@ -3284,6 +3349,7 @@ class DaemonImpl implements Daemon {
     batch.state = 'closed'
     this.savePause()
     this.batch = undefined
+    this.door.pauseReleased?.()
     this.log(`pause ${batch.id}: cancelled`)
     return batch
   }
@@ -3333,7 +3399,7 @@ class DaemonImpl implements Daemon {
         // Entries added while resuming may still be awaited: then the batch is pausing again.
         if (!closed && batch.state === 'resuming' && this.resuming.size === 0) batch.state = batch.entries.some((e) => DaemonImpl.PAUSE_LIVE.has(e.state)) ? 'pausing' : 'paused'
         this.savePause()
-        if (closed) this.batch = undefined
+        if (closed) { this.batch = undefined; this.door.pauseReleased?.() }
       }
     }
   }
@@ -3352,22 +3418,33 @@ class DaemonImpl implements Daemon {
     if (skip || !slot) {
       batch.entries[idx] = transition(entry, 'resume-skipped', now(), { skipReason: skip ?? 'slot indisponível' })
       this.savePause()
+      this.door.pauseReleased?.([slotId])
       return
     }
     // Typed as the engine types (door/typing.ts: text and Enter in separate chunks, the engine's wait between them), and told
     // to the door at each write: the delivery's interlock sees it, so a delivery never lands between the text and the Enter.
-    const agent = slot.meta.agent === 'shell' ? undefined : agentRegistry.get(slot.meta.agent)
-    const chunks = typingOf(agent).submit(buildResumeText(entry.note))
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i]!
-      if (chunk.waitMs && chunk.waitMs > 0) await sleep(chunk.waitMs)
-      if (i > 0 && !isAlive(slot)) break
-      slot.pty?.write(chunk.data)
-      if (i > 0 && slot.attention.input(chunk.data)) this.broadcastState(slot)
-      this.door.input(slotId, chunk.data, 'agent')
+    // Under a claim of the slot's window: the entry stops holding the slot once resumed, and what waited for it starts only
+    // after the claim's settle, so the note is the first thing the agent gets.
+    const claim = this.door.claim?.(slotId, 'retomada da pausa')
+    let typed = false
+    try {
+      const agent = slot.meta.agent === 'shell' ? undefined : agentRegistry.get(slot.meta.agent)
+      const chunks = typingOf(agent).submit(buildResumeText(entry.note))
+      for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i]!
+        if (chunk.waitMs && chunk.waitMs > 0) await sleep(chunk.waitMs)
+        if (i > 0 && !isAlive(slot)) break
+        slot.pty?.write(chunk.data)
+        typed = true
+        if (i > 0 && slot.attention.input(chunk.data)) this.broadcastState(slot)
+        this.door.input(slotId, chunk.data, 'agent')
+      }
+      batch.entries[idx] = transition(batch.entries[idx]!, 'resumed', now())
+      this.savePause()
+    } finally {
+      claim?.release(typed)
     }
-    batch.entries[idx] = transition(batch.entries[idx]!, 'resumed', now())
-    this.savePause()
+    this.door.pauseReleased?.([slotId])
   }
 
   /** Atomic (temp + rename): the hook may read the file at any moment. */

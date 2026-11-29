@@ -1,0 +1,17 @@
+(* MUTANT, not the protocol: the house skips the check of the commitment of P1 against the reveal of P3
+   (spec 3.4 step 8, C-1.1). Expected: G1 is FALSE, with the attack of the short SAS: the intermediary sees the SAS
+   of the device's leg and only then picks, offline, the declared name whose SAS on the house's leg is the same.
+   It shows the model sees why the commitment is there. proverif -lib tether-remote pairing-sem-compromisso.pv *)
+
+set preciseActions = true.
+
+free skH: skey [private].
+free skT: skey [private].
+
+query hH: pkey, kD: pkey, kA: pkey, t: bitstring;
+  inj-event(HouseRegisters(hH, kD, kA, t)) ==> inj-event(DeviceShowsSas(hH, kD, kA, t)).
+
+process
+  out(c, pk(skH));
+  (* One ticket and one device are enough for the attack, and let ProVerif rebuild the trace. *)
+  ( PairHouse(skH, skT, false) | PairDevice )
