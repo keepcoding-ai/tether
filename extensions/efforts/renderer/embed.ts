@@ -34,6 +34,8 @@ export interface WorkbenchPaneSpec { id: string; component: string; tabComponent
 export interface WorkbenchDock {
   /** Brings the Workbench forward in its home (making it there when missing); false when it could not. */
   reveal(): boolean
+  /** Opens an effort's tab in the home, pointed at it, and brings it forward; false when it could not. */
+  openEffort(spec: WorkbenchPaneSpec): boolean
 }
 
 export interface EffortEmbedSource {
