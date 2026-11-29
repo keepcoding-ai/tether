@@ -1,7 +1,7 @@
 // The tether:// link (app/shared/tether-url.ts): build, parse, refuse what is unsafe.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { channelUrl, isSyncNowUrl, noteUrl, parseTetherUrl, SYNC_NOW_URL, tabUrl, tetherUrlInArgv } from '../../app/shared/tether-url.ts'
+import { askerOf, channelUrl, isSyncNowUrl, linkBringsWindow, linkManner, noteUrl, parseTetherUrl, SYNC_NOW_URL, tabUrl, tetherUrlInArgv } from '../../app/shared/tether-url.ts'
 import { SYNC_LINK } from '../../src/cli/sync.ts'
 
 describe('tether:// links', () => {
@@ -70,5 +70,44 @@ describe('tether:// note links into a pad', () => {
     assert.equal(parseTetherUrl(`${noteUrl(p)}&pad=panel&slot=..%2Fx`), undefined)
     assert.equal(parseTetherUrl(`${noteUrl(p)}&slot=..%2Fx`), undefined)
     assert.equal(parseTetherUrl('tether://channel/c_abc1234?slot=..%2Fx'), undefined)
+  })
+})
+
+describe('tether:// links: front, and what an agent opens quietly', () => {
+  const p = String.raw`D:\work\.tether\notes\todo.md`
+  test('front=1 round-trips on a note, a pad note and a channel; without it the link has no front', () => {
+    assert.deepEqual(parseTetherUrl(noteUrl(p, undefined, '1a2b3c4d', true)), { kind: 'note', path: p, slot: '1a2b3c4d', front: true })
+    assert.deepEqual(parseTetherUrl(noteUrl(p, { scope: 'desk', slot: '1a2b3c4d' }, undefined, true)), { kind: 'note', path: p, pad: { scope: 'desk', slot: '1a2b3c4d' }, front: true })
+    assert.deepEqual(parseTetherUrl(channelUrl('c_abc1234', '1a2b3c4d', true)), { kind: 'channel', id: 'c_abc1234', slot: '1a2b3c4d', front: true })
+    assert.deepEqual(parseTetherUrl(channelUrl('c_abc1234', undefined, true)), { kind: 'channel', id: 'c_abc1234', front: true })
+    assert.deepEqual(parseTetherUrl(noteUrl(p, undefined, '1a2b3c4d')), { kind: 'note', path: p, slot: '1a2b3c4d' })
+    assert.deepEqual(parseTetherUrl(`${noteUrl(p)}&front=0`), { kind: 'note', path: p })
+  })
+  test('linkManner: quiet only for an agent (a slot) that did not ask for the front', () => {
+    assert.equal(linkManner('1a2b3c4d', false), 'quiet')
+    assert.equal(linkManner('1a2b3c4d', undefined), 'quiet')
+    assert.equal(linkManner('1a2b3c4d', true), 'front')
+    assert.equal(linkManner(undefined, false), 'front')
+    assert.equal(linkManner(undefined, true), 'front')
+  })
+  test('askerOf: the note\'s slot, the pad\'s own slot with a pad, the channel\'s; a tab has none', () => {
+    assert.equal(askerOf(parseTetherUrl(noteUrl(p, undefined, 'a1'))!), 'a1')
+    assert.equal(askerOf(parseTetherUrl(noteUrl(p, { scope: 'panel', slot: 'b2' }))!), 'b2')
+    assert.equal(askerOf(parseTetherUrl(noteUrl(p, { scope: 'global' }))!), undefined)
+    assert.equal(askerOf(parseTetherUrl(channelUrl('c_abc1234', 'c3'))!), 'c3')
+    assert.equal(askerOf(parseTetherUrl(tabUrl('1a2b3c4d'))!), undefined)
+  })
+  test('linkBringsWindow (main process): not for an agent\'s link without front; yes with front, with no slot, for a tab or anything else', () => {
+    assert.equal(linkBringsWindow(noteUrl(p, undefined, '1a2b3c4d')), false)
+    assert.equal(linkBringsWindow(noteUrl(p, { scope: 'panel', slot: '1a2b3c4d' })), false)
+    assert.equal(linkBringsWindow(channelUrl('c_abc1234', '1a2b3c4d')), false)
+    assert.equal(linkBringsWindow(noteUrl(p, undefined, '1a2b3c4d', true)), true)
+    assert.equal(linkBringsWindow(noteUrl(p, { scope: 'panel', slot: '1a2b3c4d' }, undefined, true)), true)
+    assert.equal(linkBringsWindow(channelUrl('c_abc1234', '1a2b3c4d', true)), true)
+    assert.equal(linkBringsWindow(noteUrl(p)), true)
+    assert.equal(linkBringsWindow(noteUrl(p, { scope: 'global' })), true)
+    assert.equal(linkBringsWindow(channelUrl('c_abc1234')), true)
+    assert.equal(linkBringsWindow(tabUrl('1a2b3c4d')), true)
+    assert.equal(linkBringsWindow('tether://nonsense'), true)
   })
 })

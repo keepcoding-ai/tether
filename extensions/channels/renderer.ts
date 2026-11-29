@@ -32,12 +32,15 @@ export function activate(ui: TetherUi): Disposable[] {
     open: (id, opts) => {
       const c = directory.list().find(x => x.id === id)
       if (!c) { void ui.dialogs.ask(failedDialog('Abrir canal', 'unknown-channel')).catch(() => undefined); return 'none' }
-      // Already open anywhere: brought forward as always. New with a desk (an agent's link): born there, behind.
+      // Already open anywhere: brought forward as always, unless the link is an agent's quiet one (it is only signed by the caller).
+      // New with a desk (an agent's link): born there, behind.
       const exists = ui.panes.find(channelPaneId(c.id)) !== undefined
+      if (exists && opts?.quiet) return 'revealed'
       if (!exists && opts?.deskId) return panes.openOn(c.id, opts.deskId, c.name) ? 'born' : 'none'
       panes.open(c.id, c.name)
       return exists ? 'revealed' : 'born'
     },
+    paneOf: id => (ui.panes.find(channelPaneId(id)) ? channelPaneId(id) : undefined),
   })
   // Feed C: what the Regency reads of the channels (the directory, the marks as counts) and the channel's view it embeds.
   // The marks notify after each directory refresh too (their sync asks the directory), so one subscription covers both.
@@ -74,7 +77,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ...directory.disposables, ...marks.disposables, ...panes.disposables,
     ...createStatus(ui, marks, directory.list),
     ...createCommands(ui, { open: panes.open, directory }),
-    ...createMenus(ui, directory, panes.open),
+    ...createMenus(ui, directory, panes.open, panes.openAtDesk),
     ...holds(ui, directory.memberIds),
   ]
 }

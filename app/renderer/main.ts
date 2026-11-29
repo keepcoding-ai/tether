@@ -28,6 +28,8 @@ import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-
 import type { PaletteMode } from './palette-rules.ts'
 import { beginPaneDrag, type Desk, type DeskHost, transferFrame, transferPanel } from './desk.ts'
 import { DeskSet } from './desk-set.ts'
+import { personBirth, rememberedDesk } from './person-desk-rules.ts'
+import type { DeskInfo as AffinityDesk } from '../../src/core/desk-affinity.ts'
 import { SurfaceHosts, type FreezeTiming } from './surface-host.ts'
 import { DeskSwitch, sealNode, type DeskAttention } from './desk-switch.ts'
 import type { OverflowSeal } from './desk-switch-rules.ts'
@@ -86,7 +88,7 @@ import { CORE_SETTINGS } from '../shared/core-settings.ts'
 import { generateSettingsSchema } from '../shared/settings-schema.ts'
 import { monaco, setSettingsSchema } from './monaco.ts'
 import { installMonacoLinks } from './monaco-links.ts'
-import { openChannelLink, setChannelSource } from './channel-links.ts'
+import { channelPaneOf, openChannelLink, setChannelSource } from './channel-links.ts'
 import { linkBirth, type LinkBirth } from './door/agent-birth-rules.ts'
 import { IS_MAC, openLink, setLinkHandler, type LinkOrigin } from './link-open.ts'
 import { bridgeOpener, type LinkMenuAct, setBridgeOpener, setBrowserOpener, setLinkMenuHandler, setLinkMenuRowsProvider, showLinkMenu, tetherBrowserOpener } from './link-menu.ts'
@@ -119,7 +121,7 @@ import { effectiveStatus, KIND_LABEL, SlotTab, STATUS_LABEL, TerminalPanel, pane
 import { defaultOf, ProfileManager } from './profiles.ts'
 import { chordOn, contributeKeybindings, formatKeys, keybindingEntries, keyTable, KeyTable, PANE_SHORTCUTS, setKeyTable, shortcutHint, TERMINAL_INPUTS, terminalInputOf, type Keybinding } from './shortcuts.ts'
 import { associateLinksFailedSituation, associateLinksSituation, closedTabSituation, linksAssociatedSituation, missingTabSituation } from './situations.ts'
-import { noteUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
+import { askerOf, linkManner, noteUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
 import { markKeyboardTab, pulseTab, tabCell } from './tab-marks.ts'
 import { closeDeskSituation, closePanelSituation, hibernateSituation, suspendSituation, folderName, moveFailedSituation, NO_PROFILE, restartFailedSituation, quitAllSituation, relaunchFailedSituation, reloadAllSituation, switchProfileFailedSituation, switchProfileSituation, switchProfileUnconfirmedSituation, unseenFailedSituation } from './situations.ts'
 import { choiceToRemember, rememberedClose } from '../shared/dialog.ts'
@@ -889,16 +891,20 @@ function addPaneOptions(options: AddPanelOptions, target?: Target, reference?: s
   if (deskOnly(options.id, options.component) && (reference ? framePadOf(reference) : !drawer.isOpen && padInFocus())) {
     reference = fileTargetDesk().activePanel?.id
     if (!reference) target = undefined
-    const dest = drawer.isOpen ? drawer.desk : desks
-    const panel = dest.addPanel(options, reference ? target : undefined, reference)
+    const born = drawer.isOpen ? { dest: drawer.desk, reference, target } as BirthOnDesks : birthOnDesks(reference, target)
+    const panel = born.dest.addPanel(options, born.reference ? born.target : undefined, born.reference)
     panel.api.setActive()
+    if (born.go) desks.switchTo(born.go)
     return panel
   }
   // No reference: the focused pad's frames, when a pad has the focus (and the drawer is closed) — except for a file being
   // opened, which goes to the Foco de Mesa (fileTargetDesk).
   const pad = into === 'drawer' ? undefined : reference ? framePadOf(reference) : !drawer.isOpen && !openingFile ? padInFocus() : undefined
   const useDrawer = into === 'drawer' || (reference ? inDrawer(reference) : drawer.isOpen)
-  const dest = pad ? pad.desk : useDrawer ? drawer.desk : desks
+  // Among the desks, the affinity rule picks which one (a pad and the drawer are places, not desks: they decide as before).
+  const born = pad || useDrawer ? undefined : birthOnDesks(reference, target)
+  const dest: Desk | DeskSet = pad ? pad.desk : useDrawer ? drawer.desk : born!.dest
+  if (born) { reference = born.reference; target = born.target }
   // A blank pane is a place kept for what comes next: opening something there (as a tab of it, or with no place named at
   // all) takes its place instead of sitting beside it, so a new desk and then Ctrl+N leave no "Vazio" tab behind. A split
   // beside it, or another empty pane, leaves it alone.
@@ -906,7 +912,43 @@ function addPaneOptions(options: AddPanelOptions, target?: Target, reference?: s
   const blankId = asTab && options.component !== EMPTY_COMPONENT ? (reference ?? dest.activePanel?.id) : undefined
   const panel = (blankId && empties.get(blankId)?.blank ? dest.replacePanel(blankId, options) : undefined) ?? dest.addPanel(options, target, reference)
   panel.api.setActive()
+  if (born?.go) desks.switchTo(born.go)
   return panel
+}
+
+/** The desks as the affinity rule sees them: the queue and the declared system desks. */
+function deskInfos(): AffinityDesk[] {
+  return [
+    ...desks.desks.map(d => ({ id: d.id, kind: 'queue' as const, ...(d.asleep ? { asleep: true } : {}) })),
+    ...desks.systemDesks.map(d => ({ id: d.id, kind: 'system' as const })),
+  ]
+}
+
+/** A pane that comes back (reopening): set around the reopen, so the pane born meanwhile asks the rule with origin `return`. */
+let returning: { from?: string } | undefined
+
+/** The desk each closed pane left, for the way back (Ctrl+Shift+T, the bell, the sessions list). */
+const closedFrom = new Map<string, string>()
+
+interface BirthOnDesks { dest: Desk | DeskSet; reference?: string | undefined; target?: Target | undefined; go?: string }
+
+/**
+ * The desk a pane the person opens is born in (`personBirth`): `reference` counts as pointing at its desk. Gives back the desk
+ * to add to, the reference and target when they still make sense there, and `go`: the desk to bring forward (she asked to see it).
+ */
+function birthOnDesks(reference: string | undefined, target: Target | undefined): BirthOnDesks {
+  const refDesk = reference ? desks.deskOf(reference) : undefined
+  const birth = personBirth({
+    here: desks.activeDeskId,
+    desks: deskInfos(),
+    lastQueue: desks.returnDeskId,
+    ...(refDesk ? { reference: refDesk } : {}),
+    ...(returning ? { returning } : {}),
+  })
+  const desk = birth ? desks.desk(birth.deskId) : undefined
+  if (!birth || !desk) return { dest: desks, reference, target }
+  const keep = reference !== undefined && refDesk === birth.deskId
+  return { dest: desk, reference: keep ? reference : undefined, target: keep ? target : undefined, ...(birth.goThere ? { go: birth.deskId } : {}) }
 }
 
 /** The pane's opening folder: a terminal's cwd, a note's repository, an empty pane's suggestion; undefined for none. */
@@ -3160,7 +3202,7 @@ function openPauseDialog(): void {
     placeOf,
     titleOf: slotId => { const s = slots.get(slotId); return s ? panelTitle(s) : undefined },
     request: async body => { const r = await window.tether.request(body); return r.t === 'error' ? r.message : undefined },
-    openSlot,
+    openSlot: slotId => openSlot(slotId, true, true),
   })
 }
 
@@ -3172,7 +3214,7 @@ function placeOf(slotId: string): string | undefined {
 }
 
 /** Opens a panel for a slot the daemon knows; an exited slot is started (an unconfirmed one shows the choice). */
-function openSlot(slotId: string, start = true): void {
+function openSlot(slotId: string, start = true, back = false): void {
   const s = slots.get(slotId)
   if (!s) return
   // A pane of the drawer opens the drawer; any other brings the user back to the desks (and to the pane's desk).
@@ -3205,9 +3247,17 @@ function openSlot(slotId: string, start = true): void {
   setFocusedPad(undefined)
   const deskId = desks.deskOf(slotId)
   if (deskId && deskId !== desks.activeDeskId) desks.switchTo(deskId)
-  const panel = desks.getPanel(slotId) ?? addPanel(s)
+  const panel = desks.getPanel(slotId) ?? (back ? reopenBackPanel(slotId, s) : addPanel(s))
   if (start && effectiveStatus(s) === 'exited') void startSlot(s.slotId)
   panel.api.setActive()
+}
+
+/** A slot's pane that comes back to the desk it left (see `reopenBack`); the pane is born there and the person goes there. */
+function reopenBackPanel(slotId: string, s: SlotState): IDockviewPanel {
+  const from = closedFrom.get(slotId)
+  const was = returning
+  returning = from ? { from } : {}
+  try { return addPanel(s) } finally { returning = was }
 }
 
 /**
@@ -3340,6 +3390,17 @@ function drawAttention(id: string): void {
   requestAnimationFrame(() => pulseTab(tabCellOf(id)))
 }
 
+/**
+ * The sign of something an agent opened quietly (a tether:// link without `--front`): the tab pulses and carries an attention seal,
+ * which also counts on its desk's pill (the extensions' seal, seal-rules.ts). It goes out when the pane is seen. Nothing else moves.
+ */
+function signAgentOpened(paneId: string, slot: string | undefined): void {
+  const who = slot ? slots.get(slot)?.name : undefined
+  seals.raise('core', paneId, who ? `Aberto por ${who}` : 'Aberto por um agente')
+  markSeenIfWatched()
+  drawAttention(paneId)
+}
+
 // ---------- tether:// links (app/shared/tether-url.ts) ----------
 
 /** The link of a pane: a note's names its file (it survives closing the note and reopens it), any other pane its id. */
@@ -3364,33 +3425,46 @@ async function followTetherLink(url: string, side = false): Promise<void> {
   if (!link) return
   if (link.kind === 'note') {
     const root = link.path.replace(/[\\/][^\\/]*$/, '')
-    const pad = link.pad ? openPadForLink(link.pad) : undefined
+    // The agent that asked and how: its link without `front` opens in the background and only signs (linkManner); the person's own
+    // link (no slot), or `--front`, brings everything forward as ever.
+    const slot = askerOf(link)
+    const quiet = linkManner(slot, link.front) === 'quiet'
+    const pad = link.pad ? openPadForLink(link.pad, quiet) : undefined
     if (link.pad && !pad) return // said to the person already
+    const open = panelOfFile(link.path)
     // A note asked into a pad while open somewhere else (a desk, another pad, the drawer) MOVES there: the pad is where it lives now.
-    if (pad) {
-      const open = panelOfFile(link.path)
-      if (open && !pad.desk.getPanel(open)) {
-        if (await movePaneIntoPad(open, pad)) drawAttention(open)
-        return
-      }
+    if (pad && open && !pad.desk.getPanel(open)) {
+      if (await movePaneIntoPad(open, pad)) { if (quiet) signAgentOpened(open, slot); else drawAttention(open) }
+      return
     }
-    // An agent's link (it names the slot, no pad): a note already open anywhere is revealed as always; a new one is born where
-    // the daemon places that agent's panes: behind in another desk, or as today when that is the desk on the screen.
-    const asked = !pad && link.slot && !panelOfFile(link.path) ? await agentLinkBirth(link.slot) : AS_TODAY
+    // A note already open (anywhere, the pad asked included): an agent's quiet link reveals nothing, it only signs its tab.
+    if (quiet && open) { signAgentOpened(open, slot); return }
+    // An agent's link (no pad): a new note is born where the daemon places that agent's panes (behind, see `linkBirth`).
+    const asked = !pad && slot ? await agentLinkBirth(slot, link.front === true) : AS_TODAY
     const deskId = asked.at === 'background' ? asked.deskId : undefined
     // In a pad: the file opens next to the pad's active pane (a blank one is replaced). A note already open anywhere is only revealed.
     const reference = pad?.desk.activePanel?.id
-    void openFile(fileOpenHost, link.path, { side, root, ...(reference ? { reference } : {}), ...(deskId ? { deskId } : {}) }).then(() => {
+    void openFile(fileOpenHost, link.path, { side, root, ...(reference ? { reference } : {}), ...(deskId ? { deskId } : {}), ...(quiet && pad ? { quiet: true } : {}) }).then(() => {
       const id = pad || deskId ? panelOfFile(link.path) : currentDesk().activePanel?.id
-      if (id) drawAttention(id)
-      if (id && link.slot && !pad) rememberAgentBirth(link.slot, asked)
+      if (!id) return
+      if (slot && !pad) rememberAgentBirth(slot, asked)
+      if (quiet && (pad || deskId)) { signAgentOpened(id, slot); return }
+      // `--front` for a pane born behind in another desk: now it comes forward, the desk with it.
+      if (asked.at === 'background' && asked.front) revealPane(id)
+      drawAttention(id)
     })
     return
   }
   if (link.kind === 'channel') {
-    const asked = link.slot ? await agentLinkBirth(link.slot) : AS_TODAY
-    const done = openChannelLink(link.id, asked.at === 'background' ? { deskId: asked.deskId } : undefined)
+    const quiet = linkManner(link.slot, link.front) === 'quiet'
+    const asked = link.slot ? await agentLinkBirth(link.slot, link.front === true) : AS_TODAY
+    const deskId = asked.at === 'background' ? asked.deskId : undefined
+    const done = openChannelLink(link.id, { ...(deskId ? { deskId } : {}), ...(quiet ? { quiet: true } : {}) })
     if (done === 'born' && link.slot) rememberAgentBirth(link.slot, asked)
+    const paneId = done === 'born' || done === 'revealed' ? channelPaneOf(link.id) : undefined
+    if (!paneId) return
+    if (quiet && (done === 'revealed' || deskId)) signAgentOpened(paneId, link.slot)
+    else if (done === 'born' && asked.at === 'background' && asked.front) { revealPane(paneId); drawAttention(paneId) }
     return
   }
   if (findPanel(link.id)) { revealPane(link.id); drawAttention(link.id); return }
@@ -3407,9 +3481,9 @@ async function followTetherLink(url: string, side = false): Promise<void> {
 const AS_TODAY: LinkBirth = { at: 'as-today' }
 
 /** Where the daemon places what this agent opens, as the link rules read it (see `linkBirth`). */
-async function agentLinkBirth(slot: string): Promise<LinkBirth> {
+async function agentLinkBirth(slot: string, front: boolean): Promise<LinkBirth> {
   const answer = await door.agentDesks.placeForAgent(slot)
-  return linkBirth(slot, answer, desks.activeDeskId, desks.desks.map(d => d.id))
+  return linkBirth(slot, answer, desks.activeDeskId, desks.desks.map(d => d.id), front)
 }
 
 /** A pane the agent asked for was born (behind in its desk, or on the screen's desk): tetherd remembers that desk as the agent's last used. */
@@ -3445,13 +3519,18 @@ function panelOfFile(path: string): string | undefined {
 /**
  * A note link with `&pad=` (`tether focus <file> --pad`): brings the pad's owner forward (the panel of a panel pad, the desk of a
  * desk pad), opens the pad on its side bar and returns its frames — the person's own gesture, done for them. Undefined (and
- * said so) when there is no such pad.
+ * said so) when there is no such pad. `quiet` (an agent's link without `--front`): the pad's frames are returned as they are, mounted
+ * but not shown: no desk switch, no side bar, no keyboard, no drawer closed.
  */
-function openPadForLink(want: { scope: 'panel' | 'desk' | 'global'; slot?: string }): FramesPad | undefined {
+function openPadForLink(want: { scope: 'panel' | 'desk' | 'global'; slot?: string }, quiet = false): FramesPad | undefined {
   const fail = (message: string): undefined => { void askDialog(fileOpenFailedSituation(message)); return undefined }
   const plan = planPadLink(want, { deskOf: id => desks.deskOf(id), activeDeskId: desks.activeDeskId, focusablePanelId: focusablePanelId() })
   if (!plan.ok) return fail(plan.message)
   if (!padRegistry.get(plan.padId) || !sidebars) return fail('A prancheta pedida não está disponível: a extensão Pranchetas está desligada.')
+  if (quiet) {
+    sidebars.viewOf(plan.padId, plan.deskId ?? plan.panelId) // mounts the pad's frames when it never showed; nothing is shown
+    return framePadFor(plan.padId, plan.deskId ? { deskId: plan.deskId } : plan.panelId ? { panelId: plan.panelId } : {}) ?? fail('Não consegui abrir a prancheta.')
+  }
   if (drawer.isOpen) setDrawerOpen(false)
   setFocusedPad(undefined)
   if (plan.deskId && plan.deskId !== desks.activeDeskId) desks.switchTo(plan.deskId)
@@ -4264,19 +4343,31 @@ function closeSlotless(id: string): void {
 // reopening RESUMES it, as the closed-slots menu does) or what another pane type keeps (a note's file). Reopening takes
 // the newest that still makes sense (the slot still exists and has no pane; the note is not open).
 // Each pane type says what it leaves (PaneType.closedEntry).
-const closedPanes: ClosedEntry[] = []
+const closedPanes: Array<ClosedEntry & { paneId: string }> = []
 
 function rememberClosed(id: string): void {
+  const from = rememberedDesk(desks.deskOf(id), deskInfos())
+  if (from) { closedFrom.delete(id); closedFrom.set(id, from); if (closedFrom.size > 200) closedFrom.delete(closedFrom.keys().next().value!) }
   const entry = liveTypeOf(paneTypes, id)?.closedEntry?.(id)
   if (!entry) return
   const i = closedPanes.findIndex(c => c.key === entry.key)
   if (i !== -1) closedPanes.splice(i, 1)
-  closedPanes.push(entry)
+  closedPanes.push({ ...entry, paneId: id })
   if (closedPanes.length > 50) closedPanes.shift()
 }
 
 function reopenClosed(): void {
-  while (closedPanes.length) if (closedPanes.pop()!.reopen()) return
+  while (closedPanes.length) {
+    const entry = closedPanes.pop()!
+    if (reopenBack(entry.paneId, () => entry.reopen())) return
+  }
+}
+
+/** Runs a reopen as a pane that comes back: it is born in the desk it left, and the person goes there. */
+function reopenBack(paneId: string, reopen: () => boolean): boolean {
+  const from = closedFrom.get(paneId)
+  returning = from ? { from } : {}
+  try { return reopen() } finally { returning = undefined }
 }
 
 // ---------- profiles ----------
@@ -4892,7 +4983,7 @@ function setupUi(): void {
   })
   setupToolbarOverflow($('toolbar'))
   bell = setupBell({
-    openSlot: slotId => openSlot(slotId),
+    openSlot: slotId => openSlot(slotId, true, true),
     showSettings: key => { if (settingsRevealer) settingsRevealer(key); else void commands.run('settings.show', 'menu') },
     closeOthers: () => { statusBar?.close(); $('conn-wrap').classList.remove('pinned'); $('theme-menu').hidden = true; $('btn-theme').setAttribute('aria-expanded', 'false') },
   })
