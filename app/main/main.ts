@@ -88,8 +88,11 @@ app.setName(BRAND.name)
 const layoutPath = join(home, 'layout.json')
 const recentPath = join(home, 'recent-folders.json')
 const RECENT_LIMIT = 12
-/** Max wait for a freshly spawned tetherd to answer on the pipe. */
-const DAEMON_START_TIMEOUT_MS = 15_000
+/** Max wait for a freshly spawned tetherd to answer on the pipe (TETHER_DAEMON_START_TIMEOUT_MS, in ms, for slow machines in E2E). */
+const DAEMON_START_TIMEOUT_MS = ((): number => {
+  const n = Number(process.env.TETHER_DAEMON_START_TIMEOUT_MS)
+  return Number.isFinite(n) && n > 0 ? n : 15_000
+})()
 /** E2E runs set this so the test windows never show up on the user's screen. */
 const hidden = process.env.TETHER_E2E_HIDDEN === '1'
 /** E2E only: the device scale of the offscreen window (default 1), to render the app at a display's scale (e.g. 1.25 = 125 %). */
