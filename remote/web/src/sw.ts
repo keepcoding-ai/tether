@@ -4,14 +4,16 @@
 // cache per version; the file is never cached by name of a path the build did not list, and nothing of a session or of the
 // house passes through here.
 //
-// Update: a new worker installs in the background, waits (no skipWaiting) and takes over when the page is next opened with
-// no tab on the old one. A screen in use is never swapped under the person.
+// Update: a new worker installs in the background and waits (no skipWaiting at install). It takes over when the page is next
+// opened with no tab on the old one, or when the person taps "Há uma versão nova. Recarregar" (a message from a window of
+// the scope, update-rules.ts). A screen in use is never swapped under the person.
 //
 // Notices (RR4 step 4.4): a push from the house arrives here already opened by the browser (it holds the subscription's
 // keys; this file never sees one). What passes parsePushNotice is shown, and nothing is kept: no key of a session, no
 // record of the house, no cache write. A tap opens (or brings forward) the app at the place the notice names, by its query.
 import { cacheName, CACHE_PREFIX, shellKey } from './shell-cache.ts'
 import { loadShell } from './release.ts'
+import { isSkipWaiting, mayAskUpdate } from './update-rules.ts'
 import { parsePushNotice, PUSH_TITLE } from '../../../src/remote/webpush.ts'
 
 declare const __SHELL_FILES__: readonly string[]
@@ -23,6 +25,7 @@ declare const __RELEASE_KEY__: string
 interface Wait { waitUntil(p: Promise<unknown>): void }
 interface FetchEv extends Wait { request: Request; respondWith(r: Promise<Response>): void }
 interface PushEv extends Wait { data: { json(): unknown } | null }
+interface MsgEv extends Wait { data: unknown; source: { url?: unknown } | null }
 interface ShownNotice { data: unknown; close(): void }
 interface ClickEv extends Wait { notification: ShownNotice }
 interface WindowClient { url: string; focus(): Promise<unknown>; navigate(url: string): Promise<unknown> }
@@ -31,6 +34,8 @@ interface Scope {
   clients: { matchAll(o: { type: 'window'; includeUncontrolled: boolean }): Promise<readonly WindowClient[]>; openWindow(url: string): Promise<unknown> }
   addEventListener(type: 'install' | 'activate', fn: (e: Wait) => void): void
   addEventListener(type: 'fetch', fn: (e: FetchEv) => void): void
+  skipWaiting(): Promise<void>
+  addEventListener(type: 'message', fn: (e: MsgEv) => void): void
   addEventListener(type: 'push', fn: (e: PushEv) => void): void
   addEventListener(type: 'notificationclick', fn: (e: ClickEv) => void): void
 }
@@ -75,6 +80,13 @@ sw.addEventListener('activate', e => {
   e.waitUntil((async () => {
     for (const name of await caches.keys()) if (name.startsWith(CACHE_PREFIX) && name !== NAME) await caches.delete(name)
   })())
+})
+
+// The one way a waiting version takes over: the person tapped "Recarregar" on a window of this scope and the page said so
+// (update-rules.ts). Nothing else starts it, so a screen in use is never swapped by itself.
+sw.addEventListener('message', e => {
+  if (!isSkipWaiting(e.data) || !mayAskUpdate(e.source?.url, sw.registration.scope)) return
+  e.waitUntil(sw.skipWaiting())
 })
 
 sw.addEventListener('fetch', e => {
