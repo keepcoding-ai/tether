@@ -34,6 +34,7 @@ type Hooks = {
   activate(id: string): void
   openSlot(id: string): void
   applyState(slot: SlotState): void
+  chooser(): { busy: boolean; error?: string; highlight?: string; folder: string; effectiveFolder: string } | undefined
 }
 declare const window: {
   __tether: Hooks
@@ -94,7 +95,12 @@ async function createPanel(page: Page, kind: 'claude' | 'soul' | 'shell', cwd: s
   if (shot) await page.screenshot({ path: join(artifacts, shot) })
   await page.click(`#dlg-new .ch-item[data-id="${{ claude: 'claude', soul: 'soul', shell: 'powershell' }[kind]}"]`)
   await page.click('#dlg-new .btn.primary.go') // two steps: the click selects, the button opens
-  await page.locator('#dlg-new[open]').waitFor({ state: 'hidden' })
+  // A dialog that stays open says why: the chooser's own error or its busy state travels with the failure.
+  await page.locator('#dlg-new[open]').waitFor({ state: 'hidden' }).catch(async e => {
+    const snap = await page.evaluate(() => window.__tether.chooser()).catch(() => undefined)
+    throw new Error(`${e.message}
+--- chooser: ${JSON.stringify(snap)}`)
+  })
   await page.waitForFunction(n => document.querySelectorAll('.tether-tab').length === n, before + 1)
 }
 
