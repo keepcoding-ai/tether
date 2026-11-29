@@ -79,7 +79,7 @@ export class DevicesView {
   private readonly host: DevicesHost
   private readonly head = el('div', 'rr-head')
   /** The relay section: the options and the two fields are built once (typing never redraws them); `relayDyn` follows the draft. */
-  private readonly relay = el('section', 'rr-head rr-relay')
+  private readonly relay = el('section', 'rr-relay')
   private readonly relayOpts = el('div', 'rr-relay-opts')
   private readonly relayFields = el('div', 'rr-relay-fields')
   private readonly relayUrlIn = el('input')
@@ -135,7 +135,7 @@ export class DevicesView {
 
   private buildRelay(): void {
     this.relay.setAttribute('aria-label', 'Relay')
-    const hd = el('div', 'rr-state')
+    const hd = el('div', 'rr-relay-hd')
     hd.append(glyph('plugs','Por onde os aparelhos alcançam este tether quando estão fora daqui'), el('b', '', 'Relay'))
     this.relayOpts.setAttribute('role', 'radiogroup')
     this.relayOpts.setAttribute('aria-label', 'Relay da remota')
@@ -151,7 +151,7 @@ export class DevicesView {
       this.relayOpts.append(row)
     }
     const field = (input: HTMLInputElement, key: string, label: string, placeholder: string, tip: string): HTMLElement => {
-      const wrap = el('label', 'rr-sas')
+      const wrap = el('label', 'rr-relay-field')
       const head = el('span', '', label)
       head.append(glyph('info', tip))
       const box = el('span', 'rg-cr-in')
@@ -193,14 +193,14 @@ export class DevicesView {
     if (sig === this.relaySig) return
     this.relaySig = sig
     const parts: HTMLElement[] = []
-    if (p.notice) { const n = el('p', 'rr-warn', p.notice); n.setAttribute('role', 'status'); parts.push(n) }
+    if (p.notice) { const n = el('p', 'rr-relay-note', p.notice); n.setAttribute('role', 'status'); parts.push(n) }
     if (p.terms) {
-      const t = el('blockquote', 'rr-warn rr-terms', p.terms)
+      const t = el('blockquote', 'rr-relay-note rr-terms', p.terms)
       t.dataset.role = 'terms'
       parts.push(t)
     }
-    if (p.trust) parts.push(el('p', 'rr-fp', p.trust))
-    if (p.error) { const e = el('p', 'rr-step dim', p.error); e.dataset.role = 'relay-why'; parts.push(e) }
+    if (p.trust) parts.push(el('p', 'rr-trust', p.trust))
+    if (p.error) { const e = el('p', 'rr-relay-why', p.error); e.dataset.role = 'relay-why'; parts.push(e) }
     if (this.relayError) { const e = el('p', 'rg-sr-err', this.relayError); e.setAttribute('role', 'alert'); parts.push(e) }
     if (this.relayAsk && p.warn) {
       const x = el('div', 'rg-sr-x ask')

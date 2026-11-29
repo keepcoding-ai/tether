@@ -14,16 +14,23 @@
 
 /* The relay (RR8): the options are the Regency's radio rows (.rg-cr-opt), the fields its input box (.rg-cr-in); the hint of
    each option is an icon with a tooltip. Buttons keep their own width: nothing here stretches them. */
+/* Classes of its own (never the head's), so a selector of the head or its fingerprint never matches this section. */
+.rr-relay { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
 .rr-relay[hidden], .rr-relay-fields[hidden] { display: none; }
+.rr-relay-hd { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; }
+.rr-relay-hd > .rg-ic { margin-top: 1px; }
 .rr-relay-opts { display: flex; flex-direction: column; gap: 2px; }
 .rr-relay-opts .rg-cr-opt > .rg-ic { margin-left: auto; color: var(--fg-dim); }
 .rr-relay-fields { display: flex; flex-direction: column; gap: 8px; }
-.rr-relay-fields .rr-sas { font-size: 12px; }
-.rr-relay-fields .rr-sas > span:first-child { display: inline-flex; align-items: center; gap: 4px; }
+.rr-relay-field { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 12px; }
+.rr-relay-field > span:first-child { display: inline-flex; align-items: center; gap: 4px; }
 .rr-relay-dyn { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .rr-relay-dyn:empty { display: none; }
 .rr-relay-dyn > :is(p, blockquote, .rg-sr-x) { align-self: stretch; }
-.rr-terms { margin: 0; }
+.rr-relay-note { margin: 0; padding: 6px 8px; border-radius: 6px; font-size: 11.5px; line-height: 1.4;
+  color: var(--fg); background: color-mix(in srgb, var(--warn) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border)); }
+.rr-trust { margin: 0; font-size: 11px; color: var(--fg-dim); }
+.rr-relay-why { margin: 0; line-height: 1.4; color: var(--fg-dim); font-size: 11.5px; }
 .rr-ask { padding-top: 8px; }
 .rr-list { display: flex; flex-direction: column; }
 .rr-foot { margin-top: auto; flex-direction: column; align-items: flex-start; }
