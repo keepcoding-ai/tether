@@ -657,12 +657,12 @@ export class RegencyPane {
     this.keepFocus(() => {
       // A short answer being typed in a decision card survives the repaint (its text, and the keyboard).
       const drafts = new Map<string, { value: string; focused: boolean }>()
-      for (const inp of this.waitHost.querySelectorAll<HTMLInputElement>('.rg-dec-in')) {
+      for (const inp of this.waitHost.querySelectorAll<HTMLTextAreaElement>('.rg-dec-in')) {
         const id = inp.closest<HTMLElement>('[data-decision]')?.dataset.decision
         if (id && (inp.value !== '' || inp === document.activeElement)) drafts.set(id, { value: inp.value, focused: inp === document.activeElement })
       }
       paintWaiting(this.waitHost, model, ctx)
-      for (const inp of this.waitHost.querySelectorAll<HTMLInputElement>('.rg-dec-in')) {
+      for (const inp of this.waitHost.querySelectorAll<HTMLTextAreaElement>('.rg-dec-in')) {
         const d = drafts.get(inp.closest<HTMLElement>('[data-decision]')?.dataset.decision ?? '')
         if (!d) continue
         inp.value = d.value
@@ -1360,7 +1360,7 @@ export class RegencyPane {
     if (t === this.searchInput) { this.onSearchKey(ev); return }
     if (t.dataset.key && this.treeHost.contains(t)) { this.onTreeKey(ev, t); return }
     if (t.matches('.rg-dec-in')) {
-      if (ev.key !== 'Enter') return
+      if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return
       ev.preventDefault()
       const send = t.parentElement?.querySelector<HTMLElement>('[data-action="ef-answer"]')
       if (send) this.effortAct('ef-answer', send)
@@ -1468,7 +1468,7 @@ export class RegencyPane {
     if (!decision) return
     if (action === 'ef-choice') acts.answer(target.id, decision, { choice: Number(button.dataset.choice) })
     else if (action === 'ef-answer') {
-      const input = card.querySelector<HTMLInputElement>('.rg-dec-in')
+      const input = card.querySelector<HTMLTextAreaElement>('.rg-dec-in')
       const text = input?.value.trim() ?? ''
       if (text === '') { input?.focus(); return }
       acts.answer(target.id, decision, { answer: text })

@@ -86,7 +86,7 @@ export function changeWords(e: ActivityEntry, w: ActivityWords = {}, pairedOwner
     case 'decision': {
       if (from === undefined) { const d = decisionTail(to); return `abriu a decisão ${d.id}: ${short(d.text)}` }
       const d = decisionTail(to)
-      return `respondeu a decisão ${d.id}: ${short(d.text)}`
+      return `respondeu a decisão ${d.id}: ${d.text}`
     }
     case 'decision-reopen': {
       const was = decisionTail(from)
