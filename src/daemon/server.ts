@@ -35,6 +35,7 @@ import { encode, guessId, LineParser } from './ndjson.ts'
 import { forBroadcast } from './env-names.ts'
 import { clientProof, daemonProof, discardKeyFile, fillKeyFile, folderIsPrivate, isNonce, newNonce, pipeKeyPath, prepareKeyFile, sameProof, servedHome, servePipeHome, unservePipeHome } from './pipe-key.ts'
 import { isPortalCredential } from './handshake.ts'
+import { SessionsIndex } from './sessions-index.ts'
 import { LAST_ANSWER_REQUEST } from '../remote/peek.ts'
 import { PIPE_REACH, remoteMayAct, remoteMayObserve, remoteMayRequest, remoteMaySend } from '../remoted/reach.ts'
 import {
@@ -106,6 +107,8 @@ export function defaultAgentArgs(agent: AgentName, env: NodeJS.ProcessEnv = proc
   const raw = env[name]?.trim()
   return raw ? raw.split(/\s+/) : []
 }
+/** The "summary changed" push goes out at most this often (trailing). */
+const SESSIONS_PUSH_MS = 1_000
 const WATCH_DEBOUNCE_MS = 100
 /** Boot: slots whose files load at once (each read is async; the sync fold of one slot is well under a millisecond). */
 /** Pause between listening and the first slot load, so the clients that reconnect at once hear the loads as state broadcasts. */
@@ -497,6 +500,12 @@ class DaemonImpl implements Daemon {
   /** Slots waiting for a 'starting' seat, in request order. */
   private readonly queue: Slot[] = []
   private closing = false
+  /** The sessions index: one entry per slot, updated where a slot's state is built (load, broadcastState, forget); never rebuilt by a scan. */
+  private readonly sessions = new SessionsIndex()
+  /** The one timer of the "summary changed" push: set only while a push is pending. */
+  private sessionsTimer: NodeJS.Timeout | undefined
+  private sessionsPushedV = 0
+  private sessionsPushedAt = 0
   /** The pause batch (<home>/pause.json); a closed one is kept on disk but not here. */
   private batch: PauseBatch | undefined
   /** This process' OS start time: goes into every run file so a later tetherd can tell this one is gone. */
@@ -978,6 +987,7 @@ class DaemonImpl implements Daemon {
       if (!slot.meta.profileId) continue
       const state = this.stateOf(slot, profiles)
       this.broadcast({ t: 'state', slot: state })
+      this.indexSlot(state)
       this.door.stateChanged(state)
     }
   }
@@ -1245,6 +1255,7 @@ class DaemonImpl implements Daemon {
     perf.stop()
     if (this.memoryTimer) clearInterval(this.memoryTimer)
     if (this.memoryKick) clearTimeout(this.memoryKick)
+    if (this.sessionsTimer) { clearTimeout(this.sessionsTimer); this.sessionsTimer = undefined }
     if (this.pauseTimer) { clearTimeout(this.pauseTimer); this.pauseTimer = undefined }
     for (const s of this.slotMap.values()) { if (s.rondaTimer) clearTimeout(s.rondaTimer); this.afarBurstClose(s) }
     this.queue.length = 0
@@ -1326,7 +1337,33 @@ class DaemonImpl implements Daemon {
       rows: DEFAULT_ROWS,
     }
     this.slotMap.set(meta.slotId, slot)
+    this.indexSlot(this.stateOf(slot))
     return slot
+  }
+
+  /** Puts a slot's state in the sessions index and schedules the push when the summary may have changed. */
+  private indexSlot(state: SlotState): void {
+    this.sessions.upsert(state)
+    this.noteSessionsChanged()
+  }
+
+  /**
+   * Tells the clients the summary changed: at most once a second, trailing (the last change always goes out). The single
+   * timer exists only while a push is pending; the flush compares versions, so a change that left the summary as it was sends nothing.
+   */
+  private noteSessionsChanged(): void {
+    if (this.sessionsTimer || this.closing) return
+    const wait = Math.max(0, SESSIONS_PUSH_MS - (Date.now() - this.sessionsPushedAt))
+    this.sessionsTimer = setTimeout(() => {
+      this.sessionsTimer = undefined
+      if (this.closing) return
+      const v = this.sessions.summaryVersion
+      if (v === this.sessionsPushedV) return
+      this.sessionsPushedV = v
+      this.sessionsPushedAt = Date.now()
+      this.broadcast({ t: 'sessions-changed', v })
+    }, wait)
+    this.sessionsTimer.unref()
   }
 
   /**
@@ -2305,6 +2342,7 @@ class DaemonImpl implements Daemon {
   private broadcastState(slot: Slot): void {
     const state = this.stateOf(slot)
     this.broadcast({ t: 'state', slot: state })
+    this.indexSlot(state)
     this.noteTabTitle(slot, state)
     this.door.stateChanged(state)
     // A due ronda goes as soon as the agent turns idle, not at the next retry.
@@ -2440,6 +2478,8 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, hello: { v: PROTOCOL_VERSION, pid: this.pid, version: DAEMON_VERSION, exec: process.execPath, ...(client.kind ? { client: client.kind } : {}) } }
       case 'list':
         return { t: 'ok', id, slots: this.slots() }
+      case 'sessions-summary':
+        return { t: 'ok', id, summary: this.sessions.summary() }
       case 'perf':
         return { t: 'ok', id, perf: perf.snapshot(typeof req.since === 'number' ? req.since : 0) }
       case 'debug-block': {
@@ -2820,6 +2860,8 @@ class DaemonImpl implements Daemon {
     await this.stopSlot(slot)
     this.afarBurstClose(slot)
     this.slotMap.delete(slot.meta.slotId)
+    this.sessions.remove(slot.meta.slotId)
+    this.noteSessionsChanged()
     this.bgMarkers.delete(slot.meta.slotId)
     this.dropInput(slot)
     this.rondaChannel.revoke(slot.meta.slotId)
