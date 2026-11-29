@@ -1,7 +1,8 @@
 /* The efforts' Workbench. Classes carry the prefix ef-; colours come from the theme's tokens (light and dark) and the palette's --x-{hue}. */
 .ef-wb { height: 100%; display: flex; flex-direction: column; min-width: 0; background: var(--bg); color: var(--fg); font: 13px var(--ui); position: relative; }
 .ef-wb [hidden] { display: none !important; }
-.ef-wb button, .ef-wb select, .ef-wb input { font: inherit; color: inherit; }
+/* A default for the Workbench's own controls. The mounted channel (.ch-pane and its members column, moved into .ef-ep-members) is left out so its classes (.ch-send...) keep their font and colour; :where() keeps the specificity at (0,1,1). */
+.ef-wb :is(button, select, input):where(:not(.ch-pane *, .ef-ep-members *)) { font: inherit; color: inherit; }
 .ef-wb svg.ph { width: 1em; height: 1em; flex: none; fill: currentColor; }
 .ef-mut { color: var(--fg-dim); }
 
