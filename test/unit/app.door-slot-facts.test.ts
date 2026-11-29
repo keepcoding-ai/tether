@@ -11,6 +11,18 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 const slot = (slotId: string, extra: Partial<SlotState> = {}): SlotState => ({ slotId, ...extra }) as SlotState
 const names: Record<string, string> = { A: 'Atrium' }
 
+describe('afar in the slot facts', () => {
+  test('the facts carry the slot afar state, a copy, and nothing when absent', () => {
+    const stamps = new AttentionStamps()
+    const s = slot('c1', { afar: { typedAt: 5 } })
+    const facts = slotFactsOf(s, stamps, () => undefined)
+    assert.deepEqual(facts?.afar, { typedAt: 5 })
+    assert.notEqual(facts?.afar, s.afar)
+    assert.deepEqual(slotFactsOf(slot('c1', { afar: {} }), stamps, () => undefined)?.afar, {})
+    assert.equal(slotFactsOf(slot('c1'), stamps, () => undefined)?.afar, undefined)
+  })
+})
+
 describe('attention stamps', () => {
   test('the time is the first sight of each attention, and a new attention gets a new time', () => {
     let t = 0

@@ -129,6 +129,8 @@ function marks(m: ChannelMarksInput): ChannelMarksInput {
 
 function agent(a: AgentRef): AgentRef {
   const out: AgentRef = { id: str(a?.id, ID_MAX), kind: str(a?.kind, 32), name: str(a?.name, NAME_MAX) }
+  const folderLabel = optStr(a?.folderLabel, NAME_MAX)
+  if (folderLabel !== undefined) out.folderLabel = folderLabel
   const e = a?.emblem
   if (e && typeof e === 'object') out.emblem = { name: str(e.name, NAME_MAX), color: str(e.color, 32), icon: str(e.icon, 32) }
   return out

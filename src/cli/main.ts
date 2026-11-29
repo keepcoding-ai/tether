@@ -400,7 +400,7 @@ async function cmdNew(args: string[]): Promise<number> {
     if (!existsSync(cwd)) throw new Error(`a pasta não existe: ${cwd}`)
     const name = p.options.name
     if (client) {
-      const reply = await client.request({ t: 'create', kind, cwd, ...(name ? { name } : {}), args: p.rest, start: true, ...(profile ? { profileId: profile.id } : {}), ...(desk ? { desk, ...askerOf(process.env) } : {}) })
+      const reply = await client.request({ t: 'create', kind, cwd, ...(name ? { name } : {}), args: p.rest, start: true, ...(profile ? { profileId: profile.id } : {}), ...(desk ? { desk } : {}), ...askerOf(process.env) })
       out(slotCreatedLine(reply.slot!))
       return 0
     }

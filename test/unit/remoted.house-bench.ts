@@ -15,6 +15,7 @@ import type { PipeWrites } from '../../src/remoted/writes.ts'
 import type { PipeActs } from '../../src/remoted/acts.ts'
 import type { PortalFiles } from '../../src/remoted/files.ts'
 import type { PresenceClock } from '../../src/remoted/uv.ts'
+import type { PeekPipe } from '../../src/remoted/terminal.ts'
 import { ensureKeys } from '../../extensions/remote/daemon/keys.ts'
 import { FakeRelay, TestDevice, until, type DeviceSession } from './remoted.helpers.ts'
 
@@ -51,6 +52,8 @@ export interface HouseBenchOptions {
   attention?: AttentionView
   /** The house's log (a canary test reads it); absent, dropped. */
   log?: (m: string) => void
+  /** Peeking at a terminal (src/remoted/terminal.ts): the pipe's three messages; absent, the terminal lines answer not-implemented. */
+  peek?: PeekPipe
 }
 
 export interface PairedDevice { device: TestDevice; fresh: DeviceSession }
@@ -174,6 +177,7 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
       ...(o.acts ? { acts: o.acts } : {}), ...(o.actTimeoutMs ? { actTimeoutMs: o.actTimeoutMs } : {}),
       ...(o.appActs ? { appActs: o.appActs } : {}), ...(o.appActTimeoutMs ? { appActTimeoutMs: o.appActTimeoutMs } : {}),
       ...(o.files ? { files: o.files } : {}),
+      ...(o.peek ? { peek: o.peek } : {}),
     })
     await house.init(devices, [])
     current = house

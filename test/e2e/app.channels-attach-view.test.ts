@@ -220,7 +220,9 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     for (const s of await row(mine.seq).locator('.ch-shot-cp > span:last-child').allInnerTexts()) assert.match(s, /^\d+ (bytes|KB)$/)
     const cards = row(mine.seq).locator('.ch-fcard')
     assert.equal(await cards.count(), 2)
-    assert.deepEqual(await cards.allInnerTexts(), ['contrato-v3.pdf\nPDF · 14 bytes', 'pagamentos-api.ts\nCódigo · 19 bytes'])
+    // Each attachment is cited by its number in the channel's file list: the two images are 1 and 2, so the cards are 3 and 4.
+    assert.deepEqual(await cards.locator('.ch-fnum').allInnerTexts(), ['3', '4'])
+    assert.deepEqual(await cards.allInnerTexts(), ['3\ncontrato-v3.pdf\nPDF · 14 bytes', '4\npagamentos-api.ts\nCódigo · 19 bytes'])
     assert.equal(await cards.first().locator('svg').count(), 1, 'a card has its icon')
     await pane.screenshot({ path: join(SHOTS, '5-fala-com-anexos.png') })
     await cards.first().click()
@@ -263,7 +265,7 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     assert.ok(theirs.files!.every(f => existsSync(f.path)))
     await row(theirs.seq).locator('.ch-fcard[data-name="relatorio.pdf"]').waitFor()
     await row(theirs.seq).locator('.ch-shot[data-name="grafico (2).png"] img').waitFor()
-    assert.equal(await row(theirs.seq).locator('.ch-fcard').first().innerText(), 'relatorio.pdf\nPDF · 18 bytes')
+    assert.equal(await row(theirs.seq).locator('.ch-fcard').first().innerText(), '1\nrelatorio.pdf\nPDF · 18 bytes')
     await pane.screenshot({ path: join(SHOTS, '8-fala-de-agente.png') })
 
     // ---- 5. files deleted by hand: dimmed cards that say so, after a reload ----
@@ -278,7 +280,7 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     await waitView('pane again', x => x.loaded)
     await row(theirs.seq).locator('.ch-fcard.gone[data-name="relatorio.pdf"]').waitFor()
     await row(mine.seq).locator('.ch-fcard.gone[data-name="outro.png"]').waitFor()
-    assert.equal(await row(theirs.seq).locator('.ch-fcard.gone').first().innerText(), `relatorio.pdf\n${GONE_TEXT}`)
+    assert.equal(await row(theirs.seq).locator('.ch-fcard.gone').first().innerText(), `1\nrelatorio.pdf\n${GONE_TEXT}`)
     assert.equal(await row(mine.seq).locator('.ch-shot').count(), 1, 'the image that is still there keeps its thumbnail')
     await row(mine.seq).locator('.ch-shot img').waitFor()
     await row(theirs.seq).locator('.ch-fcard.gone').first().click()

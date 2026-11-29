@@ -101,6 +101,7 @@ export class DoorHost {
   /** A slot's state was applied (the daemon's `state` event), after the pane and the strip were updated. */
   stateApplied(slot: SlotState): void {
     if (this.stamps.observe(slot)) this.marksChanged(slot.slotId)
+    if (this.afarChanged(slot)) this.marksChanged(slot.slotId)
     const port = this.port
     if (!port) return
     applyPaneRequests([slot], this.requestPort(port))
@@ -123,10 +124,22 @@ export class DoorHost {
     }
   }
 
+  /** The slots that are seen from afar now, with the last `typedAt` seen (so the views repaint when it moves). */
+  private readonly afarSeen = new Map<string, number | null>()
+
+  /** Takes the slot's `afar` in; returns whether it changed (appeared, went, or typed again). */
+  private afarChanged(slot: SlotState): boolean {
+    if (!slot.afar) return this.afarSeen.delete(slot.slotId)
+    const typed = slot.afar.typedAt ?? null
+    if (this.afarSeen.has(slot.slotId) && this.afarSeen.get(slot.slotId) === typed) return false
+    this.afarSeen.set(slot.slotId, typed)
+    return true
+  }
+
   /** The slot list was read again (`list`: at start and on every reconnection). */
   slotsListed(slots: readonly SlotState[]): void {
     this.mapSender?.reconnected()
-    for (const s of slots) this.stamps.observe(s)
+    for (const s of slots) { this.stamps.observe(s); this.afarChanged(s) }
     void this.objects.reload()
     this.restored(slots)
   }

@@ -105,14 +105,20 @@ export class DoorHost implements DoorSeams {
 
   stateChanged(state: SlotState): void { this.suspend.stateChanged(state); this.attentionService.stateChanged(state); this.slotsService.stateChanged(state); this.delivery.stateChanged(state) }
 
+  userFree(slotId: string): boolean { return this.delivery.presence.isFree(slotId, Date.now(), 'user') }
+
   resumeSuspended(slotId: string, why: string): boolean { return this.suspend.resume(slotId, why) }
 
-  /** `asker`: the slot's identity the request came with; it must prove itself (its key), and then only its own desks are asked into. */
-  deskRequest(ref: string, asker?: { slotId: string; key?: string }): { deskId: string } {
+  /**
+   * Where a pane born through the pipe's `create` goes: `ref` is the desk pointed at; without it, `auto` lets the affinity rule
+   * decide (the agent's own, or the person's screen). `asker`: the slot's identity the request came with; it must prove itself
+   * (its key). A shell pane is the person's own terminal inside the tether (it carries the same environment): she counts as the person.
+   * `opened` runs once the pane is born.
+   */
+  deskRequest(ref: string | undefined, asker?: { slotId: string; key?: string }, auto = false): { paneRequest: { deskId: string }; opened?: () => void } | undefined {
     if (asker && !this.slotKeys.verify(asker.slotId, asker.key)) throw new DoorError('door-denied', 'a identidade do painel não confere')
-    // A shell pane is the person's own terminal inside the tether (it carries the same environment): she is not held to ownership there.
     const agentSlot = asker && this.portRef?.stateOf(asker.slotId)?.kind !== 'shell' ? asker.slotId : undefined
-    return this.desks.requestForTarget(ref, agentSlot)
+    return this.desks.requestForTarget(ref, agentSlot, auto)
   }
 
   input(slotId: string, data: string, origin: InputOrigin, mark?: InputMark): void { this.delivery.input(slotId, data, origin, mark);this.slotsService.input(slotId, data, origin) }
@@ -171,9 +177,13 @@ export class DoorHost implements DoorSeams {
     const desks: DoorDesks = {
       map: () => this.desks.map(),
       deskOf: (paneId) => this.desks.deskOf(paneId),
+      onScreen: () => this.desks.onScreen(),
       onDidChange: (listener) => own.add(this.desks.onDidChange(listener)),
       requestPane: (slotId, deskId) => this.desks.requestPane(slotId, deskId),
-      useOwnership: (check) => own.add(this.desks.useOwnership(check)),
+      placeForAgent: (slotId, pointed) => this.desks.placeForAgent(slotId, pointed),
+      pointed: (ref) => this.desks.pointed(ref),
+      agentOpened: (slotId, deskId) => this.desks.agentOpened(slotId, deskId),
+      useAgentDesks: (provider) => own.add(this.desks.useAgentDesks(provider)),
       get ready() { return desksService.ready },
     }
     const verbs: DoorVerbs = {

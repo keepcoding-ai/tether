@@ -3,6 +3,7 @@
 // per-device rates and the strike count are new. Pure: no node:*.
 import { ADMIT_TTL_S, ROUTES_PER_HOUSE, SESSIONS_PER_DEVICE } from '../remote/index.ts'
 import { FILE_CHUNKS_PER_DEVICE_PER_MIN } from '../remote/files.ts'
+import { PEEK_FRAME_MAX_BYTES, PEEK_RING_MAX_BYTES, PEEK_WINDOW_BYTES } from '../remote/peek.ts'
 
 export interface Limits {
   /** Routes the relay may hold open on the house's socket (admissions, pairing and sessions together). */
@@ -84,6 +85,54 @@ export interface Limits {
   denyRevokeReserve: number
   /** The native notice of a refused deny list (R_NOTICE 0x02) at most once in this long; the audit gets every one. */
   relayNoticeEveryS: number
+
+  // ---- peeking at a terminal (RR6 6.2, fio-spec 19; src/remoted/terminal.ts) ----------------------------------------
+  /**
+   * Terminals one device peeks at, all its sessions together. A phone shows one; two leave room for a second tab or the
+   * moment of a reconnection. Over it, the open is refused (`too-many`).
+   */
+  peekPerDevice: number
+  /** Terminals peeked at by every device of the house together: each one is an observer's work at tetherd and memory here. */
+  peekPerHouse: number
+  /** How long output waits to leave with what follows it (one frame per burst, not one per write of the PTY). */
+  peekFlushMs: number
+  /** Bytes written on one stream and not acknowledged by the device (the wire's PEEK_WINDOW_BYTES): the house writes no more until an acknowledgement. */
+  peekWindowBytes: number
+  /** The most one BIN frame carries (the wire's PEEK_FRAME_MAX_BYTES). */
+  peekFrameBytes: number
+  /**
+   * The HARD ceiling of what waits at the house for one stream's window to open, the cost of each piece included. Over it
+   * the whole of it is dropped and the stream waits for a new screen: memory per stream never passes this plus the window.
+   */
+  peekPendingBytesMax: number
+  /** The same ceiling for every stream of the house together; over it, the stream that holds the most is the one dropped. */
+  peekHousePendingBytesMax: number
+  /** The tail of the pane's ring a screen starts from (the wire's PEEK_RING_MAX_BYTES; never above `peekPendingBytesMax`). */
+  peekRingBytes: number
+  /**
+   * A pane's ring is asked of tetherd again at most this often for streams that were dropped (a first screen never waits):
+   * each asking makes tetherd join and write up to its whole ring, so a flood with a slow device costs it one ring per gap.
+   */
+  peekResyncGapMs: number
+  /** A stream with bytes written and no acknowledgement for this long is closed (`stalled`): nobody is drawing it. */
+  peekStallMs: number
+  /** How long tetherd may take to answer an observer's attach before the open fails (`timeout`). */
+  peekAttachTimeoutMs: number
+  /** Acknowledgements of one stream in a second; over it the stream is closed (`protocol`): an honest device sends a handful. */
+  peekAcksPerSec: number
+  /**
+   * Messages of keys (peek.terminal.input) per minute per device, counted here and NOT against the requests' nor the
+   * gestures' rate: the screen joins the keys of 100 ms into one message, so a person typing sends ten a second at most.
+   * Over it, `limit` with `slow-down`, a strike like the others.
+   */
+  typingPerDevicePerMin: number
+  /** Bytes of keys per minute per device: a long paste, never a file. Over it, `limit` with `slow-down`. */
+  typingBytesPerDevicePerMin: number
+  /** Terminal sessions of one device whose count of keys is remembered across a reconnection, and for how long without use. */
+  typingLanesPerDevice: number
+  typingLaneTtlMs: number
+  /** While keys keep coming, the audit says how many bytes of them a terminal session took at most this often (and when it ends). */
+  typingAuditEveryMs: number
 }
 
 export const LIMITS: Readonly<Limits> = Object.freeze({
@@ -109,6 +158,23 @@ export const LIMITS: Readonly<Limits> = Object.freeze({
   rateDenyMax: 256,
   denyRevokeReserve: 256,
   relayNoticeEveryS: 3600,
+  peekPerDevice: 2,
+  peekPerHouse: 8,
+  peekFlushMs: 50,
+  peekWindowBytes: PEEK_WINDOW_BYTES,
+  peekFrameBytes: PEEK_FRAME_MAX_BYTES,
+  peekPendingBytesMax: 256 * 1024,
+  peekHousePendingBytesMax: 1024 * 1024,
+  peekRingBytes: PEEK_RING_MAX_BYTES,
+  peekResyncGapMs: 2_000,
+  peekStallMs: 30_000,
+  peekAttachTimeoutMs: 10_000,
+  peekAcksPerSec: 64,
+  typingPerDevicePerMin: 600,
+  typingBytesPerDevicePerMin: 256 * 1024,
+  typingLanesPerDevice: 4,
+  typingLaneTtlMs: 15 * 60_000,
+  typingAuditEveryMs: 10_000,
 })
 
 const WINDOW_MS = 60_000
@@ -121,7 +187,7 @@ export type LimitVerdict = 'ok' | 'limit' | 'close'
  * instants per list), so a device cannot grow it. A refused request does not count against the window (the device
  * recovers when it stops) but is a strike; the strikes also slide over a minute.
  */
-type LimiterLimits = Pick<Limits, 'reqPerDevicePerMin' | 'gesturesPerDevicePerMin' | 'strikesMax'> & Partial<Pick<Limits, 'speechPerDevicePerMin' | 'fileChunksPerDevicePerMin'>>
+type LimiterLimits = Pick<Limits, 'reqPerDevicePerMin' | 'gesturesPerDevicePerMin' | 'strikesMax'> & Partial<Pick<Limits, 'speechPerDevicePerMin' | 'fileChunksPerDevicePerMin' | 'typingPerDevicePerMin'>>
 
 export class DeviceLimiter {
   readonly #lim: LimiterLimits
@@ -129,6 +195,7 @@ export class DeviceLimiter {
   readonly #gestures: number[] = []
   readonly #speech: number[] = []
   readonly #files: number[] = []
+  readonly #typing: number[] = []
   readonly #strikes: number[] = []
 
   constructor(lim: LimiterLimits = LIMITS) { this.#lim = lim }
@@ -144,6 +211,9 @@ export class DeviceLimiter {
 
   /** A chunk request of a file (in place of `request`): the device's bytes of files a minute, by whole chunks. */
   fileChunk(nowMs: number): LimitVerdict { return this.#take(this.#files, this.#lim.fileChunksPerDevicePerMin ?? LIMITS.fileChunksPerDevicePerMin, nowMs) }
+
+  /** A message of keys into a terminal (in place of `request` and of `gesture`): the device's own rate of typing. */
+  typing(nowMs: number): LimitVerdict { return this.#take(this.#typing, this.#lim.typingPerDevicePerMin ?? LIMITS.typingPerDevicePerMin, nowMs) }
 
   #take(list: number[], max: number, nowMs: number): LimitVerdict {
     prune(list, nowMs)

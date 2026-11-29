@@ -12,6 +12,7 @@ import { fromHex, opByName, randomBytes, type Bytes, type UvProof } from '../../
 import type { RemoteProc, RemoteRonda } from '../../../src/remote/projection.ts'
 import type { OpName } from '../../../src/remote/scopes.ts'
 import { ACT_DEADLINE_MS, actStepOf, capsOf, NO_CAPS, PROOF_TRIES, type Caps, type Reply } from './manage-rules.ts'
+import { NO_PEEK, peekCapsOf, type PeekCaps } from './peek-rules.ts'
 import type { PresenceOutcome } from './presence.ts'
 
 /** What the manager needs of a session: requests with an actId and a proof, whether it ended, and its id (proofs bind it). */
@@ -39,6 +40,10 @@ export interface ActOptions {
 export interface Manager {
   /** What this device may do (from `session.info`); no session yet, or no credential: nothing. */
   readonly caps: Caps
+  /** Whether it may peek at a terminal and type in it (RR6; the same reading of `session.info`). */
+  readonly peek: PeekCaps
+  /** The elevation window (the biometrics), over the session held now: typing in a peeked terminal asks for it. */
+  window(): Promise<PresenceOutcome>
   attach(s: ManageSession): void
   detach(): void
   /** One act of the table, by its name. */
@@ -76,6 +81,7 @@ export function createManager(d: ManagerDeps): Manager {
   const later = d.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms))
   let session: ManageSession | undefined
   let caps: Caps = NO_CAPS
+  let peek: PeekCaps = NO_PEEK
   let deviceId: Bytes | undefined
   let disposed = false
   let procList: RemoteProc[] | undefined
@@ -100,7 +106,15 @@ export function createManager(d: ManagerDeps): Manager {
 
   const m: Manager = {
     get caps() { return caps },
+    get peek() { return peek },
     onChange: () => {},
+
+    async window() {
+      const s = live()
+      if (!s) return { ok: false, fail: 'cut' }
+      if (!deviceId) return { ok: false, fail: 'no-credential' }
+      return d.prover.window(s, deviceId)
+    },
     onLocked: () => {},
 
     attach(s) {
@@ -110,6 +124,7 @@ export function createManager(d: ManagerDeps): Manager {
         if (session !== s || r.status !== 0) return
         const scopes = Array.isArray(r.body.scopes) ? r.body.scopes : []
         caps = capsOf(scopes, d.credential)
+        peek = peekCapsOf(scopes, d.credential)
         const hex = typeof r.body.deviceId === 'string' && /^[0-9a-f]{32}$/.test(r.body.deviceId) ? r.body.deviceId : undefined
         deviceId = hex ? fromHex(hex) : undefined
         m.onChange()

@@ -455,6 +455,18 @@ describe('the reads of an extension, by allow list', () => {
     assert.equal(JSON.stringify(t).includes('guga'), false, JSON.stringify(t))
   })
 
+  test('an agent carries the label of its folder, never the path', () => {
+    const agents = [
+      { id: 'a', kind: 'claude', name: 'Ana', folderLabel: 'api' },
+      { id: 'b', kind: 'claude', name: 'Bia', folderLabel: 'C:\\Users\\zed\\code\\web' },
+      { id: 'c', kind: 'claude', name: 'Cid' },
+    ]
+    const view = { input: { desks: { desks: [] }, owners: { desk: {}, pane: {} }, channels: [], channelMarks: {}, agents, since: {}, collapsed: [] }, live: true }
+    const got = regencyTree({ view, channels: true }).input.agents
+    assert.deepEqual(got.map(a => a.folderLabel), ['api', 'web', undefined])
+    assert.equal(JSON.stringify(got).includes('zed'), false)
+  })
+
   test('the thin notices: ids only, capped, and the tree by signature, time and liveness', () => {
     assert.deepEqual(channelsChanged({ channels: ['c_1', 'bad id', 'c_1', 'c_2', 7 as never] }), { channels: ['c_1', 'c_2'] })
     assert.deepEqual(channelsChanged({ channels: Array.from({ length: CHANGED_IDS_MAX + 1 }, (_, i) => `c_${i}`) }), { channels: [], all: true })

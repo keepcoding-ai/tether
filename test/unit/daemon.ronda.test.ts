@@ -4,7 +4,10 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { DaemonClient } from '../../src/daemon/client.ts'
+import { setPortalCredential } from '../../src/daemon/handshake.ts'
 import { after, describe, test } from 'node:test'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import { withMcpConfigFlag } from '../../src/agents/mcp.ts'
@@ -56,6 +59,25 @@ describe('ronda: model', () => {
     const d = applyChange(c.ronda, { criterion: '' }, t0)
     assert.equal(d.ronda.criterion, undefined)
     assert.equal(d.ronda.nudge, 'linha nova')
+  })
+
+  test('RR6 B-2: the channel text says in a line of its own what came from afar; local text carries no line', () => {
+    const t0 = Date.parse('2026-11-10T10:00:00.000Z')
+    const remote = applyChange(undefined, { nudge: 'X', criterion: 'Y' }, t0, false, 'remote').ronda
+    assert.deepEqual(remote.setBy, { nudge: 'remote', criterion: 'remote' })
+    const [line, ...rest] = buildChannelText(remote).split('\n')
+    assert.match(line!, /^\[de longe\] o cutucão extra e o critério de parada abaixo foram postos de longe, pela pessoa/)
+    assert.equal(rest.join('\n'), `${RONDA_DEFAULT_NUDGE} X Critério de parada: Y`)
+    const local = applyChange(undefined, { nudge: 'X' }, t0).ronda
+    assert.equal(local.setBy, undefined)
+    assert.equal(buildChannelText(local), `${RONDA_DEFAULT_NUDGE} X`)
+    // the agent rewrites the nudge: its mark goes, the criterion from afar keeps its own
+    const mixed = applyChange(remote, { nudge: 'Z' }, t0 + 1)
+    assert.deepEqual(mixed.ronda.setBy, { criterion: 'remote' })
+    assert.match(buildChannelText(mixed.ronda), /^\[de longe\] o critério de parada abaixo foi posto de longe/)
+    // clearing a remote text leaves no mark; an interval alone from afar marks nothing
+    assert.equal(applyChange(remote, { nudge: '', criterion: '' }, t0 + 1).ronda.setBy, undefined)
+    assert.equal(applyChange(local, { interval: '10m' }, t0 + 1, false, 'remote').ronda.setBy, undefined)
   })
 
   test('nudge text = default + extra; stimulus names the criterion; status text', () => {
@@ -306,5 +328,23 @@ describe('ronda: daemon clock, through the channel', () => {
     assert.equal(JSON.parse(readFileSync(slotRondaPath(home, id), 'utf8')).intervalMs, 30 * 60_000)
     assert.equal((await rec.client.request({ t: 'ronda-off', slotId: id })).rondaOutcome, 'off')
     rec.close()
+  })
+
+  test('RR6 B-2: a nudge put from afar is marked on the stored ronda and in the status; a local text clears its own mark', async () => {
+    const { home, daemon, rec } = await boot()
+    const cred = randomBytes(32)
+    setPortalCredential(home, cred)
+    const remote = await DaemonClient.open(daemon.pipe,'remote', { home, cred: cred.toString('hex') })
+    try {
+      const id = (await rec.client.request({ t: 'create', kind: 'claude', cwd: home })).slot!.slotId
+      const afar = await remote.request({ t: 'ronda-set', slotId: id, interval: '30m', nudge: 'X de longe' })
+      assert.deepEqual(afar.ronda?.setBy, { nudge: 'remote' })
+      assert.deepEqual(JSON.parse(readFileSync(slotRondaPath(home, id), 'utf8')).setBy, { nudge: 'remote' }, 'persisted with the ronda')
+      assert.match(describeRonda(afar.ronda), /Cutucão extra: X de longe \(posto de longe, pela pessoa\)/)
+      const local = await rec.client.request({ t: 'ronda-set', slotId: id, criterion: 'critério local' })
+      assert.deepEqual(local.ronda?.setBy, { nudge: 'remote' }, 'a local criterion does not clear the remote nudge')
+      const cleared = await rec.client.request({ t: 'ronda-set', slotId: id, nudge: 'texto local' })
+      assert.equal(cleared.ronda?.setBy, undefined)
+    } finally { remote.close(); setPortalCredential(home, undefined); rec.close() }
   })
 })

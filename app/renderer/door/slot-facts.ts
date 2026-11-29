@@ -7,7 +7,7 @@ import { routedAttention } from '../seal-rules.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
 
 /** The part of a slot the facts read. */
-export type FactsSlot = Pick<SlotState, 'slotId' | 'attention' | 'attentionFor' | 'createdBy'>
+export type FactsSlot = Pick<SlotState, 'slotId' | 'attention' | 'attentionFor' | 'createdBy' | 'afar'>
 
 /** The identity of an attention (its kind and who it waits for), so a new one gets a new time. */
 function keyOf(s: FactsSlot): string {
@@ -48,6 +48,7 @@ export function slotFactsOf(s: FactsSlot | undefined, stamps: AttentionStamps, o
   return {
     ...(s.createdBy ? { createdBy: { ...s.createdBy } } : {}),
     ...(s.attention ? { attention: { value: s.attention, since } } : {}),
+    ...(s.afar ? { afar: { ...s.afar } } : {}),
     ...(routed && s.attentionFor ? { routed: { owner: s.attentionFor.slotId, value: routed.value, since, hue: routed.hue, tooltip: routed.tooltip } } : {}),
   }
 }

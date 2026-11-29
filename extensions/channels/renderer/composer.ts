@@ -13,12 +13,13 @@ import { MENTION_TEXT } from './texts.ts'
 import type { FileSource } from '../attachments.ts'
 import { CLIP_TITLE, createAttachBox, type AttachDeps, type AttachSnapshot } from './attach-box.ts'
 import { dropRef, insertRefs } from './file-refs.ts'
+import { REF_TEXT, type ReplyDraft } from './speech-refs.ts'
 
 export interface ComposerOptions {
   /** Opening a poll from the box (E4): the members the form may call, and the daemon's `poll`. Absent: no button, `/enquete` is a speech. */
   poll?: { members(): readonly PollMember[]; open(args: PollArgs): Promise<void> }
-  /** Asks the daemon's `say` (with the files that went in, when any); rejects with the daemon's error. */
-  send(text: string, to: string[], files?: FileSource[]): Promise<void>
+  /** Asks the daemon's `say` (with the files that went in, and the speech it answers, when any); rejects with the daemon's error. */
+  send(text: string, to: string[], files?: FileSource[], reply?: number): Promise<void>
   /** Attaching files (A1): the clip and pasting. Absent: neither. */
   attach?: AttachDeps
   /** The clip sits beside "Enquete" instead of at the start of the row. */
@@ -46,6 +47,8 @@ export interface ComposerSnapshot {
   poll: PollFormSnapshot
   /** The files on the speech (A1): chips, the reasons a file did not go in, the room's warning; whether the clip is there. */
   attach: AttachSnapshot & { clip: boolean }
+  /** The speech the box answers ("respondendo a"): its number and the line as drawn; null when it answers none. */
+  reply: { seq: number; text: string; snippet: string } | null
 }
 
 /** The field's placeholder while the speech has a file: the text is optional then. */
@@ -86,6 +89,13 @@ export interface Composer {
   openPoll(question?: string): void
   /** Files dropped on the pane (A3): chips by the paste's road; 'off' while nobody hears (the box is off), 'no-file' when nothing dropped is a file on disk. */
   drop(dt: DataTransfer): 'added' | 'off' | 'no-file'
+  /**
+   * The box answers a speech: "respondendo a <autor> · <trecho>" over the field, with an x (and Esc) to give up, and the focus in
+   * the field; the next speech sent goes as its reply. False while the box is off (nobody hears).
+   */
+  reply(draft: ReplyDraft): boolean
+  /** Gives up answering (the draft in the field stays). */
+  cancelReply(): void
 }
 
 let composerSeq = 0
@@ -216,7 +226,19 @@ export function createComposer(opts: ComposerOptions): Composer {
   // Shown, it freezes the native pages (app/renderer/overlay-freeze.ts FREEZES_ATTR): over the docked card it would sit under one.
   list.dataset.freezes = ''
   field.setAttribute('aria-autocomplete', 'list')
-  element.append(...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), head, field, note, error, row, list)
+  // "respondendo a <autor> · <trecho>": over the head while the box answers a speech; the x (and Esc in the field) gives up.
+  const replyBar = el('div', 'ch-reply')
+  replyBar.hidden = true
+  replyBar.setAttribute('role', 'status')
+  const replyWho = el('span', 'ch-reply-who')
+  const replySnip = el('span', 'ch-reply-snip')
+  const replyX = el('button', 'ch-reply-x')
+  replyX.type = 'button'
+  replyX.title = REF_TEXT.cancelReply
+  replyX.setAttribute('aria-label', REF_TEXT.cancelReply)
+  replyX.append(glyph('x'))
+  replyBar.append(glyph('arrow-u-up-left'), replyWho, replySnip, replyX)
+  element.append(...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, head, field, note, error, row, list)
 
   let names: readonly string[] = []
   let marks: ReadonlyMap<string, string> = new Map()
@@ -228,6 +250,22 @@ export function createComposer(opts: ComposerOptions): Composer {
   let dismissedAt = -1
   let busy = false
   let enabled = true
+  /** The speech the box answers, until it is sent or given up. */
+  let replying: ReplyDraft | undefined
+
+  const paintReply = (): void => {
+    replyBar.hidden = replying === undefined
+    replyWho.textContent = replying ? REF_TEXT.replying(replying.who) : ''
+    replySnip.textContent = replying && replying.snippet !== '' ? ` · ${replying.snippet}` : ''
+    replyBar.title = replying ? REF_TEXT.replyingAria(replying) : ''
+    if (replying) replyBar.dataset.seq = String(replying.seq)
+    else delete replyBar.dataset.seq
+  }
+  const cancelReply = (): void => {
+    if (!replying) return
+    replying = undefined
+    paintReply()
+  }
 
   const paintEnabled = (): void => {
     field.disabled = !enabled
@@ -235,7 +273,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     sendBtn.disabled = !enabled || busy
     pollBtn.disabled = !enabled
     clipBtn.disabled = !enabled
-    if (!enabled) form.hide()
+    if (!enabled) { form.hide(); cancelReply() }
     field.placeholder = !enabled ? SAY_PLACEHOLDER.off : box && box.count() > 0 ? SAY_PLACEHOLDER_FILES : SAY_PLACEHOLDER.on
     field.setAttribute('aria-label', enabled ? SAY_LABEL.on : SAY_LABEL.off)
     note.textContent = enabled ? '' : SAY_OFF_NOTE
@@ -264,11 +302,14 @@ export function createComposer(opts: ComposerOptions): Composer {
     busy = true
     sendBtn.disabled = true
     error.hidden = true
+    // The speech answered is the one shown when Enter was pressed (a click on another "Responder" meanwhile is the next one's).
+    const answering = replying
     try {
-      await opts.send(text, addresseesOf(pick.value, text, names), ...(files.length ? [files] : []))
+      await opts.send(text, addresseesOf(pick.value, text, names), files.length ? files : undefined, answering?.seq)
       field.value = ''
       pick.value = ''
       box?.sent()
+      if (replying === answering) cancelReply()
     } catch (e) {
       error.textContent = `Não consegui enviar: ${(e as Error).message}`
       error.hidden = false
@@ -365,10 +406,12 @@ export function createComposer(opts: ComposerOptions): Composer {
       if ((ev.key === 'Enter' && !ev.shiftKey) || ev.key === 'Tab') { ev.preventDefault(); choose(active); return }
       if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); dismissedAt = trigger?.start ?? -1; close(); return }
     }
+    if (ev.key === 'Escape' && replying && !ev.isComposing) { ev.preventDefault(); ev.stopPropagation(); cancelReply(); return }
     if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return
     ev.preventDefault()
     void submit()
   })
+  replyX.addEventListener('click', () => { cancelReply(); if (enabled) field.focus() })
   field.addEventListener('input', () => { error.hidden = true; refresh() })
   field.addEventListener('keyup', ev => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) refresh() })
   field.addEventListener('click', refresh)
@@ -405,7 +448,17 @@ export function createComposer(opts: ComposerOptions): Composer {
       },
       poll: form.snapshot(),
       attach: { ...(box?.snapshot() ?? { chips: [], notes: [], room: '' }), clip: box !== undefined },
+      reply: replying ? { seq: replying.seq, text: replyBar.textContent ?? '', snippet: replying.snippet } : null,
     }),
+    reply(draft) {
+      if (!enabled) return false
+      replying = draft
+      paintReply()
+      error.hidden = true
+      field.focus()
+      return true
+    },
+    cancelReply,
     openPoll(question) { if (enabled && opts.poll) form.show(question) },
     drop(dt) {
       if (!enabled || !box) return 'off'

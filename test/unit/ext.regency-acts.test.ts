@@ -198,6 +198,17 @@ describe('the bridge of acts: what tetherd confers alone', () => {
     assert.deepEqual(b.events, [])
   })
 
+  test('RR6 B-4: closing a desk with "stop" confers each pane of the slots; "move" does not stop anything, so it goes on', async () => {
+    const b = bench({ typing: ['s_1'] })
+    await assert.rejects(b.bridge.act({ act: 'desks.close', deskId: 'desk-1', seen: 'Obra', panes: 'stop' }, REMOTE), code('with-user'))
+    assert.deepEqual(b.events, [])
+    await assert.rejects(b.bridge.act({ act: 'desks.close', deskId: 'desk-1', seen: 'Obra', panes: 'move' }, REMOTE), code('no-app'), 'conferred, sent to the app')
+    assert.equal(b.events.length, 1)
+    const free = bench()
+    await assert.rejects(free.bridge.act({ act: 'desks.close', deskId: 'desk-1', seen: 'Obra', panes: 'stop' }, REMOTE), code('no-app'), 'nobody typing: it reaches the app')
+    assert.equal(free.events.length, 1)
+  })
+
   test('one act at a time per target, and a ceiling of acts waiting', async () => {
     const b = bench({ ackMs: 400 })
     const first = b.bridge.act({ act: 'panes.hibernate', deskId: 'desk-1', paneId: 's_1' }, REMOTE)

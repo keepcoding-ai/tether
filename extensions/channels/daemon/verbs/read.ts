@@ -49,7 +49,8 @@ async function pollStates(store: ChannelStore, ch: Channel, shown: readonly Line
 /** `57 atrium → nic, bancada: [enquete · aberta · fecha 10:42] Posso…?  [ok 2: nic, Guga · não ok 1: bancada · faltam: conferência]` */
 function pollRow(l: Line, s: PollState | undefined): string {
   const p = l.poll!
-  const head = `${l.seq} ${l.from.name} → ${p.to.map((t) => t.name).join(', ')}:`
+  // "de longe" after the author when the person opened the poll from a device (RR6): the mark her speeches carry in this read.
+  const head = `${l.seq} ${l.from.name}${l.afar === true ? ' (de longe)' : ''} → ${p.to.map((t) => t.name).join(', ')}:`
   if (s?.state === 'open') {
     const parts = [votersText(s.tally), s.waiting.length ? `faltam: ${s.waiting.join(', ')}` : ''].filter(Boolean)
     return `${head} [enquete · aberta · fecha ${hhmm(p.closesAt)} · ${p.options.map((o, i) => `${i + 1} ${o}`).join(', ')}] ${p.question}${parts.length ? `  [${parts.join(' · ')}]` : ''}`
@@ -62,7 +63,7 @@ function pollRow(l: Line, s: PollState | undefined): string {
 
 export const readVerb: VerbDef = {
   name: 'read',
-  description: 'Read the lines of a channel, member or not. Without `since`: the latest `limit` lines (default 50), and `more` says older ones exist. With `since` (a seq): the lines after it, and `more` says newer ones exist. `end` is the seq of the last line returned: pass it as `since` to go on. A message that got reactions shows them in brackets (and as `reactions`); a reaction takes a seq of its own, so message numbers may skip. With `since`, `earlier` lists the new reactions to messages before the stretch. A poll shows its votes now, or its result once closed; `owed` lists the open polls waiting for your vote.',
+  description: 'Read the lines of a channel, member or not. Without `since`: the latest `limit` lines (default 50), and `more` says older ones exist. With `since` (a seq): the lines after it, and `more` says newer ones exist. `end` is the seq of the last line returned: pass it as `since` to go on. A reply says which line it answers (`(em resposta a N)`, and `replyTo`). A message that got reactions shows them in brackets (and as `reactions`); a reaction takes a seq of its own, so message numbers may skip. With `since`, `earlier` lists the new reactions to messages before the stretch. A poll shows its votes now, or its result once closed; `owed` lists the open polls waiting for your vote.',
   help: 'Lê as linhas de um canal (--since N, --limit N).',
   input: {
     type: 'object',
@@ -100,7 +101,9 @@ export const readVerb: VerbDef = {
       // The person's line says her role, and "de longe" when she said it from a device (RR5 B-1): the same marks the live
       // delivery's header carries, so a speech read later is never taken for one typed on the machine, nor for an agent's.
       const marks = l.kind !== 'notice' && l.from.id === 'user' ? [PERSON_ROLE, ...(l.afar === true ? ['de longe'] : [])] : []
-      const head = l.kind === 'notice' ? '·' : `${l.from.name}${marks.length ? ` (${marks.join(', ')})` : ''}${l.to?.length ? ` → ${l.to.join(', ')}` : ''}:`
+      // A reply says which speech it answers (the live delivery's `inReplyTo`), as the person's screen quotes it over the text.
+      const answers = l.kind === 'message' && l.replyTo !== undefined ? ` (em resposta a ${l.replyTo})` : ''
+      const head = l.kind === 'notice' ? '·' : `${l.from.name}${marks.length ? ` (${marks.join(', ')})` : ''}${l.to?.length ? ` → ${l.to.join(', ')}` : ''}${answers}:`
       const tallies = l.kind === 'message' ? sums.get(l.seq) : undefined
       // A speech's files: the same block the agents got (`anexos:` and one absolute path per line), under the speech's line.
       const [first = '', ...rest] = withFiles(l.body, l.files).split('\n')

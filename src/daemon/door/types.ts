@@ -3,6 +3,7 @@
 // DoorHost (host.ts), which in a satellite (CLI, Electron main) and before a slice turns a service on rejects every act
 // with `door-unavailable` while registrations still work.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { Placement } from '../../core/desk-affinity.ts'
 import type { DeskMap, DeskMapDesk, ObjectKind, ScreenRead, SlotHold, SlotKind, SlotState } from '../protocol.ts'
 
 export type { DeskMap, DeskMapDesk, ObjectKind, ScreenRead, SlotHold }
@@ -76,18 +77,39 @@ export interface DoorSlots {
 
 // ---- 2. desks --------------------------------------------------------------------------------
 
+/** What the extension that gives desks to agents tells the core, so the placement rule can ask it. */
+export interface DoorAgentDesks {
+  /** The desks the slot commands: those given to it as a live owner (and, later, those of the efforts it owns). */
+  commands(slotId: string): string[]
+  /** The last desk the slot opened something in, if it is still remembered. */
+  lastUsed(slotId: string): string | undefined
+  /** The slot made a pane be born in the desk. */
+  opened(slotId: string, deskId: string): void
+  /** Whether the desk lets an agent open and close panes in it. */
+  mayOpen(deskId: string): boolean
+}
+
 export interface DoorDesks {
   /** The last map the app sent (from disk when the app is closed). `undefined` before the first one. */
   map(): DeskMap | undefined
   deskOf(paneId: string): DeskMapDesk | undefined
+  /** The desk on the app's screen, as the last map said; `undefined` before one that says it. */
+  onScreen(): string | undefined
   onDidChange(listener: (map: DeskMap) => void): IDisposable
   /** Asks for a terminal pane for an existing slot (`create` with `desk` does this itself). */
   requestPane(slotId: string, deskId: string): Promise<void>
   /**
-   * Registers the rule of desk ownership: whether the slot owns the desk (live owner, the same rule `agents open` applies). The
-   * pipe's `create { desk }` from an agent's pane asks it; with none registered, no agent owns a desk. One at a time.
+   * The one answer to "in which desk is born what this agent opens": the affinity rule (`core/desk-affinity`) fed with the desks
+   * the agent commands, the desk of its own pane, the last desk it opened something in, the desk on the screen and the map.
+   * `pointed` is a desk id the caller chose on purpose. `undefined` only when there is no ordinary desk at all.
    */
-  useOwnership(check: (slotId: string, deskId: string) => boolean): IDisposable
+  placeForAgent(slotId: string, pointed?: string): Placement
+  /** The desk named by `ref` (id, or a name only one desk has); a `DoorError` (`bad-request`) when there is none or several, listing the ids. */
+  pointed(ref: string): DeskMapDesk
+  /** A pane was born in the desk by the agent: remembered as the agent's `lastUsed`. */
+  agentOpened(slotId: string, deskId: string): void
+  /** Registers what the agent extension knows about desks (see `DoorAgentDesks`). One at a time. */
+  useAgentDesks(provider: DoorAgentDesks): IDisposable
   /** Resolves once <home>/desks.json was read (at once in a satellite); `map()` before it may be undefined. */
   readonly ready: Promise<void>
 }

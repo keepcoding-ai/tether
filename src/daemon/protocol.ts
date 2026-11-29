@@ -94,6 +94,12 @@ export interface SlotState {
    * the slot or by `seen`. Absent on daemons older than 0.3.0.
    */
   attention?: 'done' | 'waiting'
+  /**
+   * A device watches this pane from afar now (the remote portal observes the slot, RR6): present only then, so the pane can
+   * wear the mark. `typedAt` (epoch ms): when keys last came from afar during this watch; while they keep coming the state is
+   * sent again at most every 2 s, and whoever shows "typing from afar" lets the instant age by its own clock.
+   */
+  afar?: { typedAt?: number }
   /** `attention` stands until resolved (a pending request, or the person's unread mark): focus does not clear it. Present only then. */
   attentionHeld?: true
   /** A turn is in progress (Claude: prompt submitted and not yet Stop; soul: Enter and output not yet quiet). Absent = idle. */
@@ -177,6 +183,8 @@ export interface DeskMap {
   desks: DeskMapDesk[]
   /** The drawer, which is not a desk. */
   drawer: DeskMapPane[]
+  /** The desk on the app's screen (a queue desk or a system one); absent when the app did not say. */
+  onScreen?: string
 }
 
 /** The objects an extension keeps data on (agent door, objects). */
@@ -205,6 +213,7 @@ export type ErrorCode =
   | 'proc-in-use'       // stop/restart/forget refused: others declared a use (message = the board: who, until when, what for, options)
   | 'port-busy'         // proc-start refused: a declared port listens already, or another live process declares it (message: who)
   | 'proc-exists'       // proc-start with a recipe from the remote portal for a name that has a process already (RR5 B-3)
+  | 'with-user'         // stop/restart/forget from the remote portal refused: the person is typing in that slot (RR6 B-4)
   | 'too-many'          // a creation from afar over its ceiling (RR5 M-2, afar-caps.ts): per device or house, hourly or live
   | 'door-unavailable'  // the agent door is not live in this process (a satellite), or the owning extension left
   | 'door-no-pty'       // a door write to a slot with no process
@@ -254,8 +263,14 @@ export type Request =
   /**
    * Subscribe to the slot's output. Reply carries the scrollback; then `data` events stream. A `direct` client attaching a
    * hosted pane gets neither (no `scrollback` field): it reads the pane from the host.
+   *
+   * `observe: true` (RR6 6.1): watch without being the one who is looking. The connection gets the scrollback and the
+   * live `data` like an attached one, plus a `resized` event whenever the PTY changes size, but it NEVER resizes the PTY
+   * (`cols`/`rows` are not needed and are ignored; a `resize` from a connection that only observes the slot is refused),
+   * and it is not "attached" for anything else tetherd does. The reply carries the PTY's current `cols`/`rows`. A `remote`
+   * client may attach only this way (src/remoted/reach.ts).
    */
-  | { t: 'attach'; id: number; slotId: string; cols: number; rows: number }
+  | { t: 'attach'; id: number; slotId: string; cols?: number; rows?: number; observe?: boolean }
   | { t: 'detach'; id: number; slotId: string }
   /** Agent door: reads the slot's screen without attaching or resizing. Reply: `screen`. */
   | { t: 'read-screen'; id: number; slotId: string; since?: number }
@@ -381,6 +396,8 @@ export type Request =
 /**
  * Fire-and-forget (no reply): keystrokes. `probe` (optional) times the key->echo path: the client's stamps so far
  * (epoch ms with fraction, see core/perf-probe.ts); tetherd appends arrive + write and hangs it on the slot's next `data`.
+ * From a `remote` client (the person typing from afar, RR6) an `input` is taken only for a slot that same connection
+ * observes, with the slot and the keys alone (src/remoted/reach.ts); it counts as the person's, like the app's.
  */
 export type Notice =
   | { t: 'input'; slotId: string; data: string; probe?: Probe }
@@ -433,6 +450,9 @@ export type Reply =
       released?: boolean
       /** proc-host: null when no host answers. */
       host?: { pid: number; version: string; startedAt: string; live: number } | null
+      /** attach with `observe`: the PTY's size now (what the observer draws at; it never sets it). */
+      cols?: number
+      rows?: number
       /** read-screen. */
       screen?: ScreenRead
       /** verb-list. */
@@ -452,6 +472,8 @@ export type Event =
    * (arrive, write, out); a newer probe replaces a pending one, and one pending for over 5 s is dropped.
    */
   | { t: 'data'; slotId: string; data: string; probe?: Probe }
+  /** The PTY of a slot changed size (any client's attach/resize). Sent only to the connections observing that slot (attach `observe`). */
+  | { t: 'resized'; slotId: string; cols: number; rows: number }
   /** Any change of a slot (status, binding, title, pid). Sent to every client. */
   | { t: 'state'; slot: SlotState }
   | { t: 'removed'; slotId: string }

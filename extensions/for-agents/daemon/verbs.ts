@@ -10,7 +10,9 @@
 // Wiring in daemon.ts, one line after `wire` builds the pieces:   `disposables.push(...registerVerbs(api, { store, gate }))`
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/ext-api.ts'
+import { LAST_ANSWER_REQUEST } from '../../../src/remote/peek.ts'
 import { VERB_NS } from '../manifest.ts'
+import { readLastAnswer } from './last-answer-read.ts'
 import { createScreenReaders } from '../screen/index.ts'
 import type { WriteGate } from './guard.ts'
 import type { OwnershipStore } from './ownership.ts'
@@ -85,6 +87,8 @@ export function registerVerbs(api: VerbApi & Pick<TetherDaemon, 'verbs' | 'onSlo
       },
     }))
   }
+  // The last answer as a read of the portal (RR6 6.4): one request beside the verbs, reached only through EXT_READS.
+  out.push(api.requests.handle(LAST_ANSWER_REQUEST, (args) => readLastAnswer(deps, args)))
   out.push(api.verbs.instructions(INSTRUCTIONS))
   return out
 }

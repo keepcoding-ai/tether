@@ -66,6 +66,24 @@ describe('the web bundle of the Regency', () => {
     assert.ok(has(bench, 'extensions/regency/renderer/pane.ts'))
   })
 
+  test('the terminal of "Espiar" (RR6) is a script of its own: it alone holds xterm, rewritten for the CSP; app.js never does', async () => {
+    const make2 = bundle as (entry: string, outfile?: string, define?: unknown, o?: { terminal?: boolean }) => Promise<Bundled>
+    const term = await make2(join(dir, 'src', 'peek-term.ts'), undefined, undefined, { terminal: true })
+    assert.equal(term.refusal, undefined)
+    assert.ok(has(term, 'node_modules/@xterm/xterm/lib/xterm.mjs'), 'the app\'s own xterm.js')
+    assert.deepEqual(term.inputs.filter(p => /node_modules/.test(p)).map(p => p.replaceAll('\\', '/').replace(/^.*node_modules\//, '')), ['@xterm/xterm/lib/xterm.mjs'], 'and no other package')
+    // No <style> element and no style attribute: the sheets go adopted (src/peek-term.ts), the contrast rule by the CSSOM.
+    assert.doesNotMatch(term.js, /createElement\(\s*["']style["']\s*\)/)
+    assert.doesNotMatch(term.js, /setAttribute\(\s*["']style["']/)
+    assert.match(term.js, /tether-xterm-style/)
+    // Bundled without the terminal's allowance, the same entry is refused: the ratchet of origins holds for every other bundle.
+    const plain = await make(join(dir, 'src', 'peek-term.ts'))
+    assert.match(plain.refusal ?? '', /pacote que não é do navegador|xterm/)
+    const app = await make(join(dir, 'src', 'main.ts'))
+    assert.ok(!app.inputs.some(p => /node_modules[\\/]@xterm[\\/]/.test(p)), 'app.js loads it only when a peek opens')
+    assert.ok(has(app, 'remote/web/src/peek-view.ts') && has(app, 'remote/web/src/peek.ts'))
+  })
+
   test('the pages keep the strict CSP: no inline script or style, Trusted Types enforced', () => {
     for (const page of [join(dir, 'index.html'), join(dir, 'bench', 'bench.html')]) {
       const html = readFileSync(page, 'utf8')

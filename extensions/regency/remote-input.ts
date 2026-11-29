@@ -83,7 +83,10 @@ export function remoteInputOf(state: RemoteState = {}): RegencyInput {
   // Every slot that is not a plain shell is an agent: the model then says "agent waiting" rather than a seal.
   const agents: AgentRef[] = [...bySlot.values()]
     .filter(s => s.kind !== 'shell')
-    .map(s => ({ id: s.slotId, kind: String(s.kind), name: titleOf(s) }))
+    .map((s): AgentRef => {
+      const label = (s.folder ?? s.cwd ?? '').split(/[\\/]/).filter(Boolean).pop()
+      return { id: s.slotId, kind: String(s.kind), name: titleOf(s), ...(label ? { folderLabel: label } : {}) }
+    })
 
   return { desks: { desks }, owners: { desk: {}, pane: {} }, channels: [], channelMarks: {}, agents, since: {}, collapsed: [] }
 }

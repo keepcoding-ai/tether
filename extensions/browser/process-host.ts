@@ -140,6 +140,8 @@ export function activateRemote(main: TetherMain, opts: { idleMs?: number; quitGr
     agents: () => main.agents.list().map(a => ({ slotId: a.slotId, name: a.name, alive: a.alive })),
     downloads: async () => (downloadStore ??= new DownloadStore(join(main.home, 'browser'), log)).list(),
     uploadOpen: () => [],
+    // A photo from afar never starts the browser: without the process no tab is live (RR6, fio-spec 21).
+    shot: () => ({ ok: false, why: 'not-shown' }),
     // The history is a file: readable without the process (never written here: the process owns that).
     closedList: async () => {
       let raw: unknown

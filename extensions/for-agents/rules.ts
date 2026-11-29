@@ -19,6 +19,8 @@ export const OBJECT_KEYS = {
   inventory: 'inventory',
   last: 'last',
   frozen: 'frozen',
+  /** On a pane object: the desk where this agent last opened a pane (the affinity rule's `lastUsed`). */
+  lastDesk: 'last-desk',
 } as const
 
 /** Key 'owner' on a desk or pane object. Absent: no declared owner. */

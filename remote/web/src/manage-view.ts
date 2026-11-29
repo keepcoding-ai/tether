@@ -18,7 +18,7 @@ import type { OpName } from '../../../src/remote/scopes.ts'
 import type { RemoteHouse } from './host.ts'
 import type { ActOptions, ActOutcome, Manager } from './manage.ts'
 import {
-  ALREADY, closeDeskQuestion, closedMenu, closePaneQuestion, deskMenu, deskNameCheck, forgetClosedQuestion, forgetInUseQuestion,
+  agentChoices, ALREADY, closeDeskQuestion, closedMenu, closePaneQuestion, deskMenu, deskNameCheck, forgetClosedQuestion, forgetInUseQuestion,
   forgetProcQuestion, hibernateQuestion, isDeskColor, neighbourOf, paneMenu, PROVING, rondaCheck, refusalWords, slotNameCheck,
   stopAgentQuestion, type DeskFacts, type ManageAct, type MenuLine, type PaneFacts,
 } from './manage-rules.ts'
@@ -26,6 +26,7 @@ import type { WebMenu } from './menu.ts'
 import type { CreateFixed } from '../../../extensions/regency/create-rules.ts'
 import { CreateAfar } from './create-afar.ts'
 import { NewProcAfar } from './new-proc-afar.ts'
+import { showLastAnswer } from './last-answer.ts'
 import { ask, deskForm, pick, watchFocus } from './sheet.ts'
 import { el } from './ui-lite.ts'
 
@@ -45,6 +46,8 @@ export interface ManageUiDeps {
   pane(): RegencyPane | undefined
   /** The reading card of a pane ("Espiar"). */
   quick(target: Target): void
+  /** "Espiar o registro" of a process: its record, live and read only (peek.ts, fio-spec 20). Absent: the casing has no peek. */
+  peekProc?(name: string): void
   /** Paint the casing again (the "fazendo…" lines, "Sistema"). */
   schedule(): void
   now(): number
@@ -144,7 +147,7 @@ export class ManageUi {
     } else if (target.kind === 'pane' || target.kind === 'agent') {
       const at2 = this.paneAt(target.id)
       if (!at2) return
-      lines = paneMenu(this.paneFacts(at2.pane, at2.desk), caps, agents)
+      lines = paneMenu(this.paneFacts(at2.pane, at2.desk), caps, agents, this.d.manager.peek.read)
       run = a => { void this.paneAct(a, at2.pane, at2.desk, key, target) }
     } else if (target.kind === 'session') {
       const c = this.input().closed?.find(s => s.slotId === target.id)
@@ -226,6 +229,7 @@ export class ManageUi {
     const name = this.nameOf(pane.id)
     switch (a) {
       case 'pane.peek': this.d.quick(target); return
+      case 'agent.last-answer': this.lastAnswer(pane.id); return
       case 'pane.rename': {
         this.d.pane()?.startRename(key, async typed => {
           const n = slotNameCheck(typed)
@@ -286,7 +290,12 @@ export class ManageUi {
   /** "Dar … a…": the agents of the house (the pane's own included: the app gives a pane to the agent that runs in it too). */
   private pickAgent(title: string): Promise<string | undefined> {
     const agents = this.input().agents
-    return pick(this.d.tier(), title, agents.map(a => ({ value: a.id, label: a.name, detail: engineOf(a.kind).label })), {
+    // The tree carries the folder's label only (never the path).
+    const where = (id: string) => {
+      const at = this.paneAt(id)
+      return at ? { desk: at.desk.name, folder: agents.find(a => a.id === id)?.folderLabel } : undefined
+    }
+    return pick(this.d.tier(), title, agentChoices(agents, k => engineOf(k).label, where), {
       note: 'Dar poder a um agente pode pedir a biometria deste aparelho.', empty: 'Nenhum agente na casa',
     })
   }
@@ -357,10 +366,20 @@ export class ManageUi {
   /** The "⋯" of a process (the view's own lists the record, which lives on the machine): "Esquecer…" from afar. */
   procMenu(name: string, anchor: HTMLElement): void {
     const r = anchor.getBoundingClientRect()
-    const rows: ContextMenuEntry[] = [{ icon: 'eye', label: 'O registro se vê na máquina', disabled: true, run: () => {} }]
+    const rows: ContextMenuEntry[] = this.canPeekProc()
+      ? [{ icon: 'eye', label: 'Espiar o registro', run: () => { this.d.peekProc!(name) } }]
+      : [{ icon: 'eye', label: 'O registro se vê na máquina', disabled: true, run: () => {} }]
     if (this.d.manager.caps.destructive) rows.push('sep', { icon: 'trash', label: 'Esquecer…', danger: true, run: () => { void this.forgetProc(name) } })
     this.d.menu.open(Math.round(r.left), Math.round(r.bottom + 2), rows)
   }
+
+  /** "Última resposta" of the agent in `slotId` (RR6 6.4): a reading, in the web's box. */
+  lastAnswer(slotId: string): void {
+    void showLastAnswer({ manager: this.d.manager, tier: this.d.tier }, slotId, this.nameOf(slotId))
+  }
+
+  /** A device that may look at terminals may look at a process's record (the same read scope), when the casing has a peek. */
+  private canPeekProc(): boolean { return this.d.peekProc !== undefined && this.d.manager.peek.read }
 
   private async forgetProc(name: string): Promise<void> {
     if (!(await ask(this.d.tier(), forgetProcQuestion(name)))) return
@@ -471,8 +490,12 @@ export class ManageUi {
       procsActive: () => this.d.manager.caps.procs,
       identity: paneId => { const a = this.agentOf(paneId); return a ? { kind: a.kind, name: a.name, seed: a.id } : undefined },
       proc: (act, name, opts) => this.proc(act, name, opts?.force !== undefined ? { force: opts.force } : undefined) as ReturnType<SystemViewHost['proc']>,
-      // The record lives on the machine: a click on a process' head does nothing from afar (its button is not drawn).
-      peekLog: () => ({ ok: true }),
+      // "Espiar o registro" (RR6 6.4): the button, a click on the head and the menu open the record, live and read only.
+      peekLog: name => {
+        if (!this.canPeekProc()) return { refusal: 'Este aparelho não tem permissão para espiar.' }
+        this.d.peekProc!(name)
+        return { ok: true }
+      },
       logOnDesk: async () => undefined,
       seen: () => {},
       setRonda: (id, change) => this.setRonda(id, change),

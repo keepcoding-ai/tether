@@ -7,8 +7,9 @@
 //   tetherd does not keep that tree (it restarted, or another tree came meanwhile).
 // - `tree.read {}`: the view a remote screen draws (publish-rules.ts regencyViewOf): `{ input, live, asOf?, sig? }`.
 // - `act`, `act.take`, `act.done`: the bridge of the app's gestures asked from afar (RR5 5.1, ActBridge below).
+// - `shot`: a photo of a browser tab asked from afar (RR6, fio-spec 21), over the same bridge (event `shot`).
 // Event `tree.changed { sig?, at?, live }`: a new tree was kept, or its lease ran out (the app left). It carries no tree.
-// Event `act { ask, act, until }`: an act for the app to claim and do.
+// Event `act { ask, act, until }`: an act for the app to claim and do. Event `shot { ask, shot, until }`: a photo to take.
 //
 // How tetherd knows the app left: the lease. The open app renews it every LEASE_MS; a tree not renewed for STALE_MS is
 // the app's last (the app closed, crashed or hangs). No connection hook is needed, and a reload simply publishes again.
@@ -29,6 +30,7 @@ import {
   CREATE_DESKS_MAX, CREATE_OPTIONS_REQUEST, CREATE_PROFILES_MAX, CREATE_REQUEST, createSlotAnswer, knownFolders, parseCreateSlot,
   type CreateCode, type CreateOptionsAnswer, type CreateSlotAnswer, type KnownFolder,
 } from '../../src/remote/create.ts'
+import { peekShotArgs, SHOT_APP_CODES, SHOT_BRIDGE_MS, SHOT_EVENT, SHOT_REQUEST, shotOf, type ShotCode, type ShotEvent } from '../../src/remote/peek-browser.ts'
 import { join } from 'node:path'
 import type { RegencyInput } from './model.ts'
 import {
@@ -147,6 +149,7 @@ export class TreeKeeper {
 export const ACT_ACK_MS = 2_000
 const LIVE_STATUS: ReadonlySet<string> = new Set(['running', 'starting', 'queued'])
 const refuseAct = (code: AppActCode | 'bad-request' | 'door-denied', message: string): never => { throw new DoorError(code as ErrorCode, message) }
+const refuseShot = (code: ShotCode, message: string): never => { throw new DoorError(code as ErrorCode, message) }
 
 export interface ActBridgeDeps {
   /** tetherd's own knowledge: the desk map the app last sent, and the slots. */
@@ -158,6 +161,8 @@ export interface ActBridgeDeps {
   now?: () => number
   ackMs?: number
   bridgeMs?: number
+  /** How long a photo waits for the app once claimed (SHOT_BRIDGE_MS). */
+  shotBridgeMs?: number
   /** The bench: a `test` connection may ask and answer too. */
   bench?: boolean
   /** The map changed (api.desks.onDidChange): an act's answer waits for the map to show what it made. */
@@ -170,7 +175,7 @@ export interface ActBridgeDeps {
 /** How long an answer waits for tetherd's map to show what the act made. */
 export const MAP_WAIT_MS = 3_000
 
-interface Waiting { target: string; claimed: boolean; done: (a: Record<string, unknown> | AppActCode) => void; timer: ReturnType<typeof setTimeout> }
+interface Waiting { target: string; claimed: boolean; bridgeMs: number; done: (a: Record<string, unknown> | AppActCode) => void; timer: ReturnType<typeof setTimeout> }
 
 export class ActBridge {
   readonly #d: ActBridgeDeps
@@ -203,7 +208,7 @@ export class ActBridge {
     if (a.act === 'create.note' && !(await this.#d.folderKnown?.(a.folder))) refuseAct('unknown-folder', 'essa pasta não está entre as conhecidas')
     const target = appActTarget(a)
     if (this.#waiting.size >= APP_ACTS_PENDING_MAX || (target !== '' && this.#targets.has(target))) refuseAct('busy', 'outro ato espera o app')
-    const answer = await this.#ask(a, target)
+    const answer = await this.#ask(APP_ACT_EVENT, { act: a }, target, this.#d.bridgeMs ?? APP_ACT_BRIDGE_MS)
     if (typeof answer === 'string') refuseAct(answer, 'o app não fez o ato')
     const r = answer as Record<string, unknown>
     if (r.ok !== true) refuseAct((APP_ANSWER_CODES as readonly unknown[]).includes(r.code) ? (r.code as AppActCode) : 'refused', 'o app recusou o ato')
@@ -238,8 +243,36 @@ export class ActBridge {
     if (w.claimed) refuseAct('bad-request', 'ato já tomado')
     w.claimed = true
     clearTimeout(w.timer)
-    w.timer = setTimeout(() => this.#settle(String((args as { ask: unknown }).ask), 'no-answer'), this.#d.bridgeMs ?? APP_ACT_BRIDGE_MS)
+    w.timer = setTimeout(() => this.#settle(String((args as { ask: unknown }).ask), 'no-answer'), w.bridgeMs)
     return { go: true }
+  }
+
+  /**
+   * `shot { deskId, paneId }` (RR6, fio-spec 21): a photo of a browser tab, from the portal (`remote`) only. tetherd confers on
+   * its own map that the tab is a browser tab of that desk and that neither the tab nor the desk sleeps (a photo never wakes
+   * anything: `not-shown`), refuses `no-app` at once without the app, and hands it to the app as an act is handed (the same
+   * claim `act.take` and answer `act.done`, under the event `shot`). One photo at a time per tab (`busy`), apart from the acts
+   * on it. Only the image goes back, checked on its bytes (src/remote/peek-browser.ts shotOf), never logged.
+   */
+  async shot(args: unknown, ctx: ExtRequestContext): Promise<{ jpeg: string }> {
+    if (!(ctx.client === 'remote' || (this.#d.bench && ctx.client === 'test'))) refuseAct('door-denied', 'só o portal pede uma foto de longe')
+    const a = peekShotArgs((args && typeof args === 'object' ? args : {}) as Record<string, unknown>)
+    if (typeof a === 'string' || Object.keys(args as object).some((k) => k !== 'deskId' && k !== 'paneId')) refuseAct('bad-request', 'foto fora da forma')
+    const { deskId, paneId } = a as { deskId: string; paneId: string }
+    const map = this.#d.map()
+    if (!this.#d.app().live || !map) refuseAct('no-app', 'o app não está aberto')
+    const desk = this.#desk(map, deskId)
+    const pane = desk.panes.find((p) => p.id === paneId) ?? refuseAct('unknown-pane', 'essa guia não está nessa mesa')
+    if (desk.asleep || pane.asleep || pane.suspended) refuseShot('not-shown', 'a guia não está à vista na máquina')
+    const target = `shot:${paneId}`
+    if (this.#waiting.size >= APP_ACTS_PENDING_MAX || this.#targets.has(target)) refuseAct('busy', 'outra foto desta guia está a caminho')
+    const answer = await this.#ask(SHOT_EVENT, { shot: { deskId, paneId } }, target, this.#d.shotBridgeMs ?? SHOT_BRIDGE_MS)
+    if (typeof answer === 'string') refuseShot(answer === 'no-answer' || answer === 'no-app' ? answer : 'refused', 'o app não tirou a foto')
+    const r = answer as Record<string, unknown>
+    if (r.ok !== true) refuseShot((SHOT_APP_CODES as readonly unknown[]).includes(r.code) ? (r.code as ShotCode) : 'refused', 'o app recusou a foto')
+    const shot = shotOf(r)
+    if (typeof shot === 'string') refuseShot(shot, 'a foto do app não passou')
+    return { jpeg: r.jpeg as string }
   }
 
   /** `act.done { ask, ok, state?, deskId?, code? }`: the app's answer to an act it claimed. */
@@ -267,14 +300,15 @@ export class ActBridge {
     return w ?? refuseAct('bad-request', 'nenhum ato com esse ask')
   }
 
-  #ask(act: AppAct, target: string): Promise<Record<string, unknown> | AppActCode> {
+  /** Hands one ask to the app: an act (`act { ask, act, until }`) or a photo (`shot { ask, shot, until }`). */
+  #ask(event: string, what: Pick<AppActEvent, 'act'> | Pick<ShotEvent, 'shot'>, target: string, bridgeMs: number): Promise<Record<string, unknown> | AppActCode> {
     const ask = `a${++this.#seq}`
     const now = (this.#d.now ?? Date.now)()
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.#settle(ask, 'no-app'), this.#d.ackMs ?? ACT_ACK_MS)
-      this.#waiting.set(ask, { target, claimed: false, done: resolve, timer })
+      this.#waiting.set(ask, { target, claimed: false, bridgeMs, done: resolve, timer })
       if (target !== '') this.#targets.add(target)
-      this.#d.emit(APP_ACT_EVENT, { ask, act, until: now + (this.#d.ackMs ?? ACT_ACK_MS) } satisfies AppActEvent)
+      this.#d.emit(event, { ask, ...what, until: now + (this.#d.ackMs ?? ACT_ACK_MS) } satisfies AppActEvent | ShotEvent)
     })
   }
 
@@ -311,8 +345,12 @@ export class ActBridge {
     if ('seen' in a && !seenMatches(a, this.#desk(map, a.deskId).name)) refuseAct('stale', 'a mesa mudou desde que o aparelho a viu')
     switch (a.act) {
       case 'desks.create': return
-      case 'desks.hibernate': case 'desks.wake': case 'desks.rename': case 'desks.color': case 'desks.close':
+      case 'desks.hibernate': case 'desks.wake': case 'desks.rename': case 'desks.color':
         this.#desk(map, a.deskId)
+        return
+      // Closing with "stop" ends the processes of the desk: the person typing in any of its panes is not cut off (RR6 B-4).
+      case 'desks.close':
+        for (const p of this.#desk(map, a.deskId).panes) if (a.panes === 'stop') this.#handsOff(p.id)
         return
       case 'panes.hibernate': case 'panes.suspend':
         this.#paneOf(map, a.deskId, a.paneId)
@@ -552,6 +590,7 @@ export function activateWith(
     api.requests.handle(APP_ACT_REQUEST, (args, ctx) => acts.act(args, ctx)),
     api.requests.handle(ACT_TAKE, (args, ctx) => acts.take(args, ctx)),
     api.requests.handle(APP_ACT_DONE, (args, ctx) => acts.done(args, ctx)),
+    api.requests.handle(SHOT_REQUEST, (args, ctx) => acts.shot(args, ctx)),
     api.requests.handle(CREATE_OPTIONS_REQUEST, () => creator.options()),
     api.requests.handle(CREATE_REQUEST, (args, ctx) => creator.create(args, ctx)),
     toDisposable(() => keeper.dispose()),

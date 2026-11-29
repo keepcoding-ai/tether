@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DeskMap, DeskMapDesk, DeskMapPane } from '../protocol.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
-import type { DoorDesks } from './types.ts'
+import type { DoorAgentDesks, DoorDesks } from './types.ts'
+import { placeFor, type DeskInfo, type Origin, type Placement } from '../../core/desk-affinity.ts'
 
 export interface DeskServiceOptions {
   log: (msg: string) => void
@@ -36,7 +37,19 @@ export function parseDeskMap(raw: unknown): DeskMap | undefined {
     if (!Array.isArray(x.panes) || !x.panes.every(isPane)) return undefined
     desks.push({ id: x.id, name: x.name, kind: x.kind, ...(x.asleep === true ? { asleep: true as const } : {}), panes: x.panes.map(paneOf) })
   }
-  return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf) }
+  const onScreen = (r as { onScreen?: unknown }).onScreen
+  return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf), ...(typeof onScreen === 'string' && onScreen ? { onScreen } : {}) }
+}
+
+/** A desk named by the caller (id first, else a name): the desk, or why none (`ids`: the desks that share the name). */
+export type DeskLookup = { desk: DeskMapDesk } | { error: 'unknown' | 'ambiguous'; ids: string[] }
+
+export function findDesk(map: DeskMap | undefined, ref: string): DeskLookup {
+  const found = map?.desks.find((d) => d.id === ref)
+  if (found) return { desk: found }
+  const byName = map?.desks.filter((d) => d.name === ref) ?? []
+  if (byName.length === 1) return { desk: byName[0]! }
+  return byName.length > 1 ? { error: 'ambiguous', ids: byName.map((d) => d.id) } : { error: 'unknown', ids: [] }
 }
 
 export class DeskService implements DoorDesks {
@@ -44,11 +57,15 @@ export class DeskService implements DoorDesks {
   private port: SlotPort | undefined
   private current: DeskMap | undefined
   private currentText: string | undefined
+  /** The map's text without `onScreen`: what decides whether the map changed. */
+  private bodyText: string | undefined
   private byPane = new Map<string, DeskMapDesk>()
   /** The slots whose terminal pane sits in a desk. */
   private shownSlots = new Set<string>()
   /** The panes the app suspended to save resources (map `suspended`), in desks or in the drawer. */
   private suspendedPanes = new Set<string>()
+  /** The last ordinary desk that was on the screen: where a result that would land on a system desk goes instead. */
+  private lastQueue: string | undefined
   private readonly listeners = new Set<(map: DeskMap) => void>()
   private writing: Promise<void> = Promise.resolve()
 
@@ -83,6 +100,9 @@ export class DeskService implements DoorDesks {
 
   deskOf(paneId: string): DeskMapDesk | undefined { return this.byPane.get(paneId) }
 
+  /** The desk on the app's screen, as the last map said (machine state, never synced); undefined when it did not say. */
+  onScreen(): string | undefined { return this.current?.onScreen }
+
   /** The app suspended this pane to save resources (map `suspended`): anything that needs it resumes it first. */
   isSuspended(paneId: string): boolean { return this.suspendedPanes.has(paneId) }
 
@@ -115,35 +135,76 @@ export class DeskService implements DoorDesks {
   }
 
   /**
-   * The `paneRequest` for a remote `create { desk }`: `ref` is a desk id, or else a desk name that only one desk has. Stricter
-   * than `paneRequestFor`: the person is not at the app, so a sleeping desk is refused too. With no map yet, taken as asked.
+   * The desk a pane born through the pipe's `create` goes to, and what to do once it is born.
+   * `ref` (id or unique name) is the desk pointed at: it must exist, and a system desk takes no pane from the pipe.
+   * Without `ref`, `auto` asks the affinity rule: an agent asking (`asker`) is placed by `placeForAgent`, the person (no asker)
+   * by her screen; without `auto` nothing is asked. With no map yet a pointed desk is taken as asked for the person and refused
+   * for an agent; the rule with no map answers nothing (the pane is born as before).
+   * An agent's pane also needs the desk's "open and close" capability, and once born it is remembered as the agent's `lastUsed`.
    */
-  requestForTarget(ref: string, asker?: string): { deskId: string } {
-    const map = this.current
-    if (!map) {
-      if (asker !== undefined) throw new DoorError('bad-request', `a mesa ${ref} não existe`)
-      return { deskId: ref }
+  requestForTarget(ref: string | undefined, asker?: string, auto = false): { paneRequest: { deskId: string }; opened?: () => void } | undefined {
+    if (ref === undefined && !auto) return undefined
+    let deskId: string
+    if (ref !== undefined) {
+      if (!this.current) {
+        if (asker !== undefined) throw new DoorError('bad-request', `a mesa ${ref} não existe`)
+        return { paneRequest: { deskId: ref } }
+      }
+      const desk = this.pointed(ref)
+      if (desk.kind === 'system') throw new DoorError('bad-request', `a mesa "${desk.name}" é de sistema`)
+      deskId = desk.id
+    } else {
+      const placed = asker !== undefined ? this.placeForAgent(asker) : this.placeForPerson()
+      if (!placed) return undefined
+      deskId = placed.deskId
     }
-    const found = map.desks.find((d) => d.id === ref)
-    const byName = found ? [] : map.desks.filter((d) => d.name === ref)
-    if (byName.length > 1) throw new DoorError('bad-request', `há mais de uma mesa chamada "${ref}": use o id`)
-    const desk = found ?? byName[0]
-    if (!desk) throw new DoorError('bad-request', `a mesa ${ref} não existe`)
-    // A system desk takes no pane from the pipe. An agent asking (its pane's identity came with the request) gets only a desk
-    // that is its own, by the same rule `agents open` applies; the person (no asker) gets any ordinary desk.
-    if (desk.kind === 'system') throw new DoorError('bad-request', `a mesa "${desk.name}" é de sistema`)
-    if (asker !== undefined && !(this.ownership?.(asker, desk.id) ?? false)) throw new DoorError('door-denied', `a mesa ${desk.name} não é sua`)
-    if (desk.asleep) throw new DoorError('bad-request', `a mesa "${desk.name}" está hibernando`)
-    return { deskId: desk.id }
+    if (asker === undefined) return { paneRequest: { deskId } }
+    if (!(this.agents?.mayOpen(deskId) ?? true)) throw new DoorError('door-denied', `abrir e fechar guias está desligado na mesa ${this.nameOf(deskId)}`)
+    return { paneRequest: { deskId }, opened: () => this.agentOpened(asker, deskId) }
   }
 
-  /** The ownership rule an extension registered (`DoorDesks.useOwnership`). */
-  private ownership: ((slotId: string, deskId: string) => boolean) | undefined
+  /** The desk the caller pointed at (id or unique name); a `DoorError` when there is none, or several (it says their ids). */
+  pointed(ref: string): DeskMapDesk {
+    const found = findDesk(this.current, ref)
+    if ('desk' in found) return found.desk
+    throw new DoorError('bad-request', found.error === 'ambiguous' ? `há mais de uma mesa chamada "${ref}": use o id (${found.ids.join(', ')})` : `a mesa ${ref} não existe`)
+  }
 
-  useOwnership(check: (slotId: string, deskId: string) => boolean): IDisposable {
-    if (this.ownership) throw new Error('a regra de posse de mesa já tem quem responda')
-    this.ownership = check
-    return toDisposable(() => { if (this.ownership === check) this.ownership = undefined })
+  private nameOf(deskId: string): string { return this.current?.desks.find((d) => d.id === deskId)?.name ?? deskId }
+
+  /** The desks as the rule sees them; empty before the first map. */
+  private infos(): DeskInfo[] {
+    return (this.current?.desks ?? []).map((d) => ({ id: d.id, kind: d.kind, ...(d.asleep ? { asleep: true } : {}) }))
+  }
+
+  /** The one answer to "in which desk is born what this agent opens": the rule, fed with what the agent has right now. */
+  placeForAgent(slotId: string, pointed?: string): Placement {
+    const own = this.deskOf(slotId)?.id
+    const last = this.agents?.lastUsed(slotId)
+    const screen = this.onScreen()
+    const origin: Origin = {
+      by: 'agent', commands: this.agents?.commands(slotId) ?? [],
+      ...(pointed !== undefined ? { pointed } : {}), ...(own ? { ownPane: own } : {}), ...(last ? { lastUsed: last } : {}), ...(screen ? { onScreen: screen } : {}),
+    }
+    return placeFor(origin, this.infos(), this.lastQueue)
+  }
+
+  /** Where the person's pane is born when she points at nothing: the desk on her screen. */
+  placeForPerson(pointed?: string): Placement {
+    const here = this.onScreen()
+    return placeFor({ by: 'person', ...(pointed !== undefined ? { pointed } : {}), ...(here ? { here } : {}) }, this.infos(), this.lastQueue)
+  }
+
+  /** A pane was born in the desk by the agent: it is where the agent's next one goes by default (when it commands several). */
+  agentOpened(slotId: string, deskId: string): void { this.agents?.opened(slotId, deskId) }
+
+  /** What the agent extension registered (`DoorDesks.useAgentDesks`). */
+  private agents: DoorAgentDesks | undefined
+
+  useAgentDesks(provider: DoorAgentDesks): IDisposable {
+    if (this.agents) throw new Error('as mesas dos agentes já têm quem responda')
+    this.agents = provider
+    return toDisposable(() => { if (this.agents === provider) this.agents = undefined })
   }
 
   // ---- the pipe's `desk-map` ---------------------------------------------------------------------
@@ -184,10 +245,20 @@ export class DeskService implements DoorDesks {
     return this.port
   }
 
-  /** Takes the map as the current one; false when it is the same as before. */
+  /**
+   * Takes the map as the current one; false when it is the same as before. A map that differs only in `onScreen` (the person
+   * switched desks) is kept for `onScreen()` and reported as unchanged: nothing is persisted, broadcast or heard.
+   */
   private adopt(map: DeskMap): boolean {
+    const { onScreen: screen, ...body } = map
+    if (screen && map.desks.some((d) => d.id === screen && d.kind === 'queue')) this.lastQueue = screen
+    const bodyText = JSON.stringify(body)
+    if (bodyText === this.bodyText) {
+      this.current = map
+      return false
+    }
     const text = JSON.stringify(map)
-    if (text === this.currentText) return false
+    this.bodyText = bodyText
     this.current = map
     this.currentText = text
     this.byPane = new Map()
