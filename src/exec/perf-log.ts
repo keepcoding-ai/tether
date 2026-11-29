@@ -11,7 +11,17 @@ export function perfLogPath(home: string): string {
   return join(home, 'perf', 'tetherd.jsonl')
 }
 
+export interface MemoryMB { rss: number; heapUsed: number; heapTotal: number; external: number; arrayBuffers: number }
+
+/** process.memoryUsage() in whole MB (cheap: no child process). */
+export function memoryMB(usage: NodeJS.MemoryUsage = process.memoryUsage()): MemoryMB {
+  const mb = (n: number): number => Math.round(n / 1048576)
+  return { rss: mb(usage.rss), heapUsed: mb(usage.heapUsed), heapTotal: mb(usage.heapTotal), external: mb(usage.external), arrayBuffers: mb(usage.arrayBuffers) }
+}
+
 export interface PerfLogOptions {
+  /** Extra fields merged into every line (the owner of the numbers, e.g. the slot counts). Must be cheap and synchronous. */
+  sample?: () => Record<string, unknown>
   everyMs?: number
   maxBytes?: number
   onError?: (e: Error) => void
@@ -23,6 +33,7 @@ export class PerfLog {
   private readonly ex: Executor
   private readonly perf: Perf
   private readonly path: string
+  private readonly sampleExtra: (() => Record<string, unknown>) | undefined
   private readonly everyMs: number
   private readonly maxBytes: number
   private timer: NodeJS.Timeout | undefined
@@ -36,6 +47,7 @@ export class PerfLog {
     this.ex = ex
     this.perf = perf
     this.path = perfLogPath(home)
+    this.sampleExtra = opts.sample
     this.everyMs = opts.everyMs ?? 60_000
     this.maxBytes = opts.maxBytes ?? 5 * 1024 * 1024
     this.batch = new AppendBatch(ex, this.path, { onError: opts.onError, emergency: opts.emergency })
@@ -70,8 +82,10 @@ export class PerfLog {
       const sig = `${v.n}/${v.totalMs}`
       if (this.lastLabels.get(k) !== sig) { labels[k] = v; this.lastLabels.set(k, sig) }
     }
-    if (!snap.samples.length && !snap.incidents.length && !Object.keys(labels).length) return
-    const line = JSON.stringify({ t: snap.now, samples: snap.samples, incidents: snap.incidents, dropped: snap.dropped, labels }) + '\n'
+    // Every line carries the memory, so a calm daemon still leaves its trend.
+    let extra: Record<string, unknown> = {}
+    try { extra = this.sampleExtra?.() ?? {} } catch { /* a failing sampler must not lose the line */ }
+    const line = JSON.stringify({ t: snap.now, samples: snap.samples, incidents: snap.incidents, dropped: snap.dropped, labels, mem: memoryMB(), ...extra }) + '\n'
     await this.prepare()
     if (this.bytes > 0 && this.bytes + line.length > this.maxBytes) {
       await this.batch.flush()
