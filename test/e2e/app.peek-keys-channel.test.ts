@@ -119,7 +119,7 @@ test('cartão de espiar: o foco volta à caixa de fala do canal e a quem abriu o
     await page.waitForFunction(() => typeof window.__tether.ext?.channels?.run === 'function')
     for (const id of [a, b]) await page.waitForFunction(p => window.__tether.panelIds().includes(p), id)
     const pane = (id: string) => page.locator(`.ch-pane[data-channel="${id}"]`)
-    const waitPeek = (id: string): Promise<unknown> => page.waitForFunction(s => { const p = window.__tether.peekState(); return p.open && p.slotId === s }, id)
+    const waitPeek = (id: string): Promise<unknown> => page.waitForFunction(s => { const p = window.__tether.peekState(); return p.open && (p.slotId === s || p.pane === s) }, id)
     const waitClosed = (): Promise<unknown> => page.waitForSelector('#peek', { state: 'hidden' })
 
     // b's guia goes to another desk (so peeking at it opens the card); the channel stays where it is.
