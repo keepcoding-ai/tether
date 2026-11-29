@@ -16,6 +16,7 @@ import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { pickOption } from './select-kit.ts'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
@@ -179,7 +180,7 @@ test('efforts effort pane: open by click, title, status, decision, owner, channe
     // ---- 3. the status selector moves the card ----
     console.log('step 3')
     await page.locator(`.ef-card[data-effort="${e1}"]`).click()
-    await page.locator('.ef-ep-status').selectOption('doing')
+    await pickOption(page, page.locator('.ef-ep-status'), 'Andando')
     await waitEffort(e1, 'status', x => x.status === 'doing')
     await showWorkbench()
     await wb('card in Andando', x => col(x, 'doing').includes(e1))

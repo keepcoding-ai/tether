@@ -16,6 +16,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { pickOption } from './select-kit.ts'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
@@ -162,7 +163,7 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     console.log('step 3')
     await page.locator('.rg-ef-new').click()
     await page.locator('.ef-dialog .ef-input[type="text"]').fill('Pintar a fachada')
-    await page.locator('.ef-dialog select').first().selectOption(ana)
+    await pickOption(page, page.locator('.ef-dialog .tsel').first(), 'ana')
     await page.locator('.ef-dialog .ef-btn.solid').click()
     await until('the dialog closed', async () => (await page.locator('.ef-dialog').count()) === 0)
     await until('the new effort in the section', async () => (await model()).efforts?.groups.find(g => g.status === 'queued')?.count === 2)

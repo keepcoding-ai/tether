@@ -16,6 +16,7 @@ import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { pickOption } from './select-kit.ts'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
@@ -189,7 +190,7 @@ test('efforts views: the Mural orders and follows live, the Panel counts and lea
     console.log('step 3')
     const card6 = page.locator(`.ef-mc[data-effort="${e6}"]`)
     await card6.hover()
-    await card6.locator('select.ef-mc-sel').selectOption('review')
+    await pickOption(page, card6.locator('.ef-mc-sel'), 'Para conferir')
     s = await waitSnap('e6 in Para conferir', x => x.mural.join() === [e1, e2, e6, e3, e4, e5].join())
     assert.equal(await page.locator(`.ef-mc[data-effort="${e6}"]`).getAttribute('data-status'), 'review')
     await page.locator(`.ef-mc[data-effort="${e2}"]`).click({ position: { x: 40, y: 60 } })

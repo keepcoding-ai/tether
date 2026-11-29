@@ -101,10 +101,12 @@ export function createSelect(init: SelectInit): SelectButton {
     const nodeOf = new Map<SelectRow, HTMLElement>()
     rows.forEach((r, i) => { const n = items[i]; if (n && r !== 'sep') nodeOf.set(r, n) })
     const onKey = (ev: KeyboardEvent): void => {
-      if (!menu.isConnected) { document.removeEventListener('keydown', onKey, true); return }
+      if (!menu.isConnected) { window.removeEventListener('keydown', onKey, true); return }
       const q = nextQuery(query, ev)
       if (q === undefined) return
+      // Before the menu's own handler (on document): a space typed into the filter must not pick the focused row.
       ev.preventDefault()
+      ev.stopPropagation()
       query = q
       const kept = filterRows(rows, query)
       line.textContent = filterLine(query, optionsOf(kept).length)
@@ -116,7 +118,7 @@ export function createSelect(init: SelectInit): SelectButton {
       menu.replaceChildren(line, ...drawn)
       rowsOf(drawn).find(li => li.getAttribute('aria-disabled') !== 'true')?.focus()
     }
-    document.addEventListener('keydown', onKey, true)
+    window.addEventListener('keydown', onKey, true)
   }
 
   function pick(next: string): void {

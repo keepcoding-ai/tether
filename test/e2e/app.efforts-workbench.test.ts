@@ -17,6 +17,7 @@ import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { pickOption } from './select-kit.ts'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
@@ -201,7 +202,7 @@ test('efforts workbench: cards in columns, live moves, filter, list, new effort'
 
     // ---- 5. the status filter ----
     console.log('step 5')
-    await page.locator('.ef-fbar select[aria-label="Estado"]').selectOption('review')
+    await pickOption(page, page.locator('.ef-fbar .tsel[aria-label="Estado"]'), 'Para conferir')
     s = await waitSnap('only Para conferir', x => x.filter.status === 'review' && col(x, 'doing').length === 0)
     assert.deepEqual(col(s, 'review'), [e3])
     assert.equal(s.count.replace(/\s+/g, ' '), '1 de 3')
@@ -231,7 +232,7 @@ test('efforts workbench: cards in columns, live moves, filter, list, new effort'
     await page.evaluate(() => window.__tether.ext.efforts.open())
     await page.getByRole('button', { name: 'Nova frente' }).click()
     await page.locator('.ef-dialog .ef-input[type="text"]').fill('Pintar a fachada')
-    await page.locator('.ef-dialog select').first().selectOption(ana)
+    await pickOption(page, page.locator('.ef-dialog .tsel').first(), 'ana')
     await page.locator('.ef-dialog .ef-btn.solid').click()
     s = await waitSnap('the new effort in Na fila', x => x.columns.find(c => c.status === 'queued')!.ids.length === 1)
     assert.equal(s.count.replace(/\s+/g, ' '), '4 de 4')
