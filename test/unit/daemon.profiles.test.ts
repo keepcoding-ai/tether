@@ -12,6 +12,9 @@ import { DaemonClient, DaemonError } from '../../src/daemon/client.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
+// The person's own TETHER_CLAUDE_ARGS (e.g. a bypass flag) would make every claude slot "unsafe": the test runs without it.
+const ownClaudeArgs = process.env.TETHER_CLAUDE_ARGS
+delete process.env.TETHER_CLAUDE_ARGS
 let home: string
 let daemon: Daemon
 let cwd: string
@@ -23,6 +26,7 @@ before(async () => {
   daemon = await startDaemon({ home, pipe: uniquePipe(home) })
 })
 after(async () => {
+  if (ownClaudeArgs !== undefined) process.env.TETHER_CLAUDE_ARGS = ownClaudeArgs
   await daemon.close()
   await removeHome(home)
 })
