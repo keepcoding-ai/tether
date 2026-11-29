@@ -45,6 +45,8 @@ export interface PauseEntry {
   background?: number
   /** Once stopped, hibernate the slot. */
   release?: boolean
+  /** ISO time the daemon hibernated the slot for `release` (the entry stays stopped and keeps the note). */
+  releasedAt?: string
 }
 
 export interface PauseBatch {
