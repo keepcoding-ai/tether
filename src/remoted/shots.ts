@@ -61,7 +61,10 @@ export class ShotKeeper {
     this.#flying.set(paneId, '')
     return true
   }
-  land(paneId: string): void { this.#flying.delete(paneId) }
+  /** The device's photo of the tab landed: only that photo's own slot is freed, never another device's on the same tab. */
+  land(paneId: string, deviceId = ''): void {
+    if (this.#flying.get(paneId) === deviceId) this.#flying.delete(paneId)
+  }
 
   /**
    * After the device's pace: the tab's own photo and the house ceilings together (at most SHOT_HOUSE_FLYING on their way and
@@ -95,13 +98,13 @@ export class ShotKeeper {
     return b64url(k.jpeg.subarray(offset, offset + SHOT_CHUNK_BYTES))
   }
 
-  /** The device locked: its photo goes (its pace stays, so locking never resets it). */
-  drop(deviceId: string): void { this.#kept.delete(deviceId); this.#unfly(deviceId) }
+  /** The device locked or lost a photo scope: its kept photo goes (its pace stays; a photo still on its way keeps its slot until `land`). */
+  drop(deviceId: string): void { this.#kept.delete(deviceId) }
 
   /** The device was revoked or forgotten: nothing of it stays. */
   forget(deviceId: string): void { this.#kept.delete(deviceId); this.#asked.delete(deviceId); this.#unfly(deviceId) }
 
-  /** The device's photo on its way no longer holds a slot (its own `land` later is a no-op or frees a tab already free). */
+  /** A forgotten device holds no slot; its late `land` finds the tab free or another device's and changes nothing. */
   #unfly(deviceId: string): void {
     for (const [p, d] of this.#flying) if (d === deviceId) this.#flying.delete(p)
   }

@@ -10,7 +10,7 @@ function ask(k: ShotKeeper, device: string, pane: string, hold = false): 'ok' | 
   if (!k.pace(device)) return 'slow-down'
   const full = k.admit(pane, device)
   if (full) return full
-  if (!hold) k.land(pane)
+  if (!hold) k.land(pane, device)
   return 'ok'
 }
 
@@ -27,9 +27,9 @@ describe('house ceiling of photos', () => {
         const r = ask(k, d, pane, true)
         if (r === 'ok') { accepted++; flying.add(pane); maxFlying = Math.max(maxFlying, flying.size) }
         // the photo lands before the next ask of the same instant batch only for the first device, to stress both ceilings
-        if (r === 'ok' && i === 0) { k.land(pane); flying.delete(pane) }
+        if (r === 'ok' && i === 0) { k.land(pane, d); flying.delete(pane) }
       }
-      for (const p of flying) { k.land(p); flying.delete(p) }
+      for (const p of flying) { k.land(p, 'abc'[Number(p.slice(4))]); flying.delete(p) }
     }
     assert.equal(accepted, 60)
     assert.ok(maxFlying <= 2, `flying ${maxFlying}`)
@@ -41,10 +41,10 @@ describe('house ceiling of photos', () => {
     assert.equal(ask(k, 'a', 'web:1', true), 'ok')
     assert.equal(ask(k, 'b', 'web:2', true), 'ok')
     assert.equal(ask(k, 'c', 'web:3', true), 'busy')
-    k.land('web:1')
+    k.land('web:1', 'a')
     t += SHOT_GAP_MS
     assert.equal(ask(k, 'c', 'web:3', true), 'ok')
-    k.land('web:2'); k.land('web:3')
+    k.land('web:2', 'b'); k.land('web:3', 'c')
   })
 
   test('one photo on its way per device: another tab of it is busy, another device is accepted, land frees it', () => {
@@ -54,23 +54,40 @@ describe('house ceiling of photos', () => {
     t += SHOT_GAP_MS
     assert.equal(ask(k, 'a', 'web:2', true), 'busy')
     assert.equal(ask(k, 'b', 'web:3', true), 'ok')
-    k.land('web:1')
+    k.land('web:1', 'a')
     t += SHOT_GAP_MS
     assert.equal(ask(k, 'a', 'web:2', true), 'ok')
-    k.land('web:2'); k.land('web:3')
+    k.land('web:2', 'a'); k.land('web:3', 'b')
   })
 
-  test('a forgotten or locked device with a photo on its way leaves no slot held', () => {
+  test('a forgotten device with a photo on its way leaves no slot held; its late land frees nobody else', () => {
     let t = 0
     const k = new ShotKeeper({ now: () => t })
     assert.equal(ask(k, 'a', 'web:1', true), 'ok')
-    assert.equal(ask(k, 'b', 'web:2', true), 'ok')
     k.forget('a')
-    k.drop('b')
-    assert.equal(ask(k, 'c', 'web:3', true), 'ok')
+    assert.equal(ask(k, 'b', 'web:1', true), 'ok')
+    k.land('web:1', 'a')
     t += SHOT_GAP_MS
-    assert.equal(ask(k, 'a', 'web:4', true), 'ok')
-    k.land('web:3'); k.land('web:4')
+    assert.equal(ask(k, 'c', 'web:1', true), 'busy', "b's slot survived a's late land")
+    k.land('web:1', 'b')
+  })
+
+  test('lock and unlock with a photo on its way opens no second slot; only its own land frees it', () => {
+    let t = 0
+    const k = new ShotKeeper({ now: () => t })
+    assert.equal(ask(k, 'a', 'web:1', true), 'ok')
+    k.keep('a', new Uint8Array(10) as never)
+    k.drop('a')
+    assert.equal(k.keptCount, 0)
+    t += SHOT_GAP_MS
+    assert.equal(ask(k, 'a', 'web:2', true), 'busy')
+    k.land('web:1', 'b')
+    t += SHOT_GAP_MS
+    assert.equal(ask(k, 'a', 'web:2', true), 'busy', "another device's land frees nothing of a")
+    k.land('web:1', 'a')
+    t += SHOT_GAP_MS
+    assert.equal(ask(k, 'a', 'web:2', true), 'ok')
+    k.land('web:2', 'a')
   })
 
   test('the minute ceiling is slow-down, and the window walks: 60 accepted, then refused, then accepted again', () => {

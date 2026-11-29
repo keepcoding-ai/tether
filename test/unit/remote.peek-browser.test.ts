@@ -315,6 +315,21 @@ describe('a photo through a real House', () => {
     assert.equal((await s.request(PART, { shot: '0123456789abcdef', offset: SHOT_CHUNK_BYTES })).status, RES_STATUS.notFound)
   })
 
+  test('a photo scope taken from the device forgets its kept photo: its chunks are gone even if the scope returns', async () => {
+    later()
+    const all = bench.registry.get(deviceId())!.scopes
+    for (const gone of ['peek:browser:person', 'peek:browser']) {
+      later()
+      const r = await s.request(SHOT, { deskId: 'desk-1', paneId: 'web:t1' })
+      assert.equal(r.status, RES_STATUS.ok)
+      const id = (r.body as { shot: string }).shot
+      assert.equal((await s.request(PART, { shot: id, offset: SHOT_CHUNK_BYTES })).status, RES_STATUS.ok)
+      scopes(all.filter((x) => x !== gone))
+      scopes(all)
+      assert.equal((await s.request(PART, { shot: id, offset: SHOT_CHUNK_BYTES })).status, RES_STATUS.notFound, gone)
+    }
+  })
+
   test('the pace: a second photo within 2 s is 0x07 slow-down, audited; after it, again', async () => {
     later()
     assert.equal((await s.request(SHOT, { deskId: 'desk-1', paneId: 'web:t1' })).status, RES_STATUS.ok)

@@ -311,7 +311,7 @@ export class House {
       if (e.why === 'refused' && isShotCode(e.code)) return no(e.code)
       if (e.why === 'refused' && e.code === 'door-denied') return no('refused')
       return no('no-answer', e.why === 'timeout' ? 'timeout' : 'no-answer')
-    } finally { this.#shots.land(a.paneId) }
+    } finally { this.#shots.land(a.paneId, s.deviceId) }
     const shot = shotOf(answer)
     if (typeof shot === 'string') return no(shot)
     const kept = this.#shots.keep(s.deviceId, shot.jpeg)
@@ -598,6 +598,9 @@ export class House {
   // ---- registry (from the extension) -------------------------------------------------------------------------
 
   upsertDevice(dv: PortalDevice): void {
+    // A photo scope that left the device takes its kept photo at once (which tab it was of is not known here: the safe side).
+    const before = this.#devices.get(dv.deviceId)?.scopes ?? []
+    for (const sc of ['peek:browser', PERSON_TAB_SCOPE]) if (before.includes(sc) && !(dv.scopes ?? []).includes(sc)) { this.#shots.drop(dv.deviceId); break }
     this.#devices.set(dv.deviceId, dv)
     this.#d.push?.set(dv.deviceId, dv.state === 'active' ? dv.push : undefined)
   }
