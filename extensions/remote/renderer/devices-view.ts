@@ -10,6 +10,7 @@ import {
   type PairViewInput, type RemoteStatusInput,
 } from '../rules.ts'
 import { encodeQr, qrPath } from './qr.ts'
+import { scopeSection, scopesAfterFlip } from './scopes-rules.ts'
 
 export interface DevicesHost {
   status(): RemoteStatusInput | undefined
@@ -85,6 +86,10 @@ export class DevicesView {
   /** The confirmation open under the head ('off') or under a device's row. */
   private asking: { act: 'off' | 'revoke' | 'end'; device?: string } | undefined
   private busy = new Set<string>()
+  /** Devices whose "O que este aparelho pode" is open: lives only in this view, never saved. */
+  private openScopes = new Set<string>()
+  /** The daemon's sentence for the last refused change of a device's scopes. */
+  private scopeErrors = new Map<string, string>()
   private headError = ''
   private clock: ReturnType<typeof setInterval> | undefined
   private poll: ReturnType<typeof setTimeout> | undefined
@@ -117,7 +122,7 @@ export class DevicesView {
   paint(): void {
     const m = devicesModel(this.host.status(), this.host.now())
     this.model = m
-    const sig = JSON.stringify([m, this.asking, [...this.busy], this.headError, this.pairing !== undefined])
+    const sig = JSON.stringify([m, this.asking, [...this.busy], [...this.openScopes], [...this.scopeErrors], this.headError, this.pairing !== undefined])
     if (sig === this.signature) return
     this.signature = sig
     this.paints++
@@ -218,12 +223,82 @@ export class DevicesView {
       if (r.can.revoke) { const b = button('revoke', 'prohibit', `Revogar ${r.name}: ele perde o acesso de vez`, undefined, true); b.dataset.key = `device:${r.id}:revoke`; b.disabled = off; acts.append(b) }
       h.append(glyph('device-mobile', r.live ? 'Aparelho ligado agora' : 'Aparelho pareado'), main, acts)
       row.append(h)
+      const scopes = this.scopesBlock(r)
+      if (scopes) row.append(scopes)
       const a = this.asking
       if (a && a.device === r.id && (a.act === 'revoke' || a.act === 'end')) row.append(this.confirmPanel(a.act, r))
       rows.push(row)
     }
     if (m.empty) rows.push(el('p', 'rg-empty rg-sys-empty', m.empty))
     this.list.replaceChildren(...rows)
+  }
+
+  /** "O que este aparelho pode": a closed section with one switch per scope; nothing when the daemon did not say them. */
+  private scopesBlock(r: DeviceRow): HTMLElement | undefined {
+    const s = scopeSection(r)
+    if (!s) return undefined
+    const open = this.openScopes.has(r.id)
+    const bodyId = `rr-can-${r.id}`
+    const box = el('div', 'rr-can')
+    box.dataset.can = r.id
+    const tg = el('button', 'rg-tg rr-can-tg')
+    tg.type = 'button'
+    tg.dataset.rr = 'scopes-toggle'
+    tg.dataset.key = `device:${r.id}:scopes`
+    tg.setAttribute('aria-expanded', String(open))
+    tg.setAttribute('aria-controls', bodyId)
+    tg.append(glyph(open ? 'caret-down' : 'caret-right'), el('span', 'rr-can-t', s.title), el('span', 'rr-can-sum', s.summary))
+    box.append(tg)
+    const body = el('div', 'rr-can-body')
+    body.id = bodyId
+    body.hidden = !open
+    if (open) {
+      const busy = this.busy.has(`scopes:${r.id}`)
+      body.setAttribute('aria-busy', String(busy))
+      const ul = el('ul', 'rr-can-list')
+      for (const l of s.lines) {
+        const li = el('li', 'rr-can-i')
+        const sw = el('button', 'rr-sw')
+        sw.type = 'button'
+        sw.setAttribute('role', 'switch')
+        sw.setAttribute('aria-checked', String(l.on))
+        sw.setAttribute('aria-label', l.words)
+        sw.dataset.rr = 'scope'
+        sw.dataset.scope = l.id
+        sw.dataset.key = `device:${r.id}:scope:${l.id}`
+        sw.disabled = l.disabled
+        sw.append(el('span', 'rr-sw-track'), el('span', 'rr-sw-t', l.words))
+        if (l.hint) {
+          const hint = el('span', 'rr-sw-hint', l.hint)
+          hint.id = `rr-can-${r.id}-${l.id.replace(/[^\w-]/g, '-')}-why`
+          sw.setAttribute('aria-describedby', hint.id)
+          li.append(sw, hint)
+        } else li.append(sw)
+        ul.append(li)
+      }
+      body.append(ul)
+      const err = this.scopeErrors.get(r.id)
+      if (err) { const e = el('p', 'rg-sr-err', err); e.setAttribute('role', 'alert'); body.append(e) }
+    }
+    box.append(body)
+    return box
+  }
+
+  /** Flips one switch: the list goes to the daemon, the row follows the answer; a refusal leaves the switch where it was. */
+  private async flipScope(device: string, scope: string): Promise<void> {
+    const key = `scopes:${device}`
+    const row = this.model?.rows.find(r => r.id === device)
+    if (!row || this.busy.has(key)) return
+    const scopes = scopesAfterFlip(row, scope)
+    if (!scopes) return
+    this.scopeErrors.delete(device)
+    this.busy.add(key)
+    this.paint()
+    try { await this.host.request('device.scopes', { device, scopes }) } catch (e) { this.scopeErrors.set(device, errText(e)) } finally {
+      this.busy.delete(key)
+      await this.host.refresh().catch(() => undefined)
+      this.paint()
+    }
   }
 
   // ---------------------------------------------------------------- the pairing card
@@ -494,6 +569,8 @@ export class DevicesView {
       case 'pair-cancel': void this.cancelPair(); return
       case 'pair-close': this.closePair(); return
       case 'sas-go': void this.sendSas(); return
+      case 'scopes-toggle': if (device) { if (!this.openScopes.delete(device)) this.openScopes.add(device); this.paint() } return
+      case 'scope': if (device && b.dataset.scope) void this.flipScope(device, b.dataset.scope); return
       case 'on': void this.act('on', () => this.host.request('remote.on')); return
       case 'off': this.asking = { act: 'off' }; this.paint(); this.focusAsk('off'); return
       case 'revoke': case 'end': this.asking = { act: id, device: device! }; this.paint(); this.focusAsk(id); return

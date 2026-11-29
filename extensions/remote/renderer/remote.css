@@ -16,6 +16,27 @@
 .rr-foot { margin-top: auto; flex-direction: column; align-items: flex-start; }
 .rg-sr.device .rg-sr-h { cursor: default; }
 .rg-sr.device.live .rg-sr-h > .rg-ic { color: color-mix(in srgb, var(--ok) 80%, var(--fg)); }
+/* "O que este aparelho pode": a closed section under each row, one switch per scope (role="switch", the words are its name). */
+.rr-can { margin: 0 10px 8px 38px; min-width: 0; }
+.rr-can-tg { width: auto; max-width: 100%; margin: 0; min-height: 36px; text-transform: none; letter-spacing: normal; font-size: 12px; font-weight: 600; flex-wrap: wrap; }
+.rr-can-t { color: var(--fg); }
+.rr-can-sum { font-weight: 400; color: var(--fg-dim); }
+.rr-can-tg:focus-visible, .rr-sw:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rr-can-body[hidden] { display: none; }
+.rr-can-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.rr-can-i { display: flex; flex-direction: column; min-width: 0; }
+.rr-sw { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 4px 6px; border: 0; border-radius: 6px; background: none; color: var(--fg); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.rr-sw:hover:not(:disabled) { background: var(--bg-hover); }
+.rr-sw:disabled { cursor: not-allowed; color: var(--fg-dim); }
+.rr-sw-t { min-width: 0; overflow-wrap: anywhere; }
+.rr-sw-track { position: relative; flex: none; width: 30px; height: 18px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-2); transition: background .12s, border-color .12s; }
+.rr-sw-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--fg-dim); transition: transform .12s, background .12s; }
+.rr-sw[aria-checked="true"] .rr-sw-track { background: var(--accent); border-color: var(--accent); }
+.rr-sw[aria-checked="true"] .rr-sw-track::after { transform: translateX(12px); background: var(--bg); }
+.rr-sw:disabled .rr-sw-track { opacity: .5; }
+.rr-sw-hint { margin: -4px 6px 4px 46px; font-size: 11px; color: var(--fg-dim); }
+.rr-can-body[aria-busy="true"] .rr-sw { cursor: progress; }
+@media (prefers-reduced-motion: reduce) { .rr-sw-track, .rr-sw-track::after { transition: none; } }
 .rr-pop { margin: 0; padding: 8px 10px; max-width: 280px; font-size: 12px; line-height: 1.4; }
 
 /* The pairing card: above the list, never modal (the list stays reachable behind it). */

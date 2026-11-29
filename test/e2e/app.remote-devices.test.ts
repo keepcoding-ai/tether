@@ -280,6 +280,43 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     sessions.push(one.session)
     await until('its row says on again', async () => { await refresh(); return /Ligado agora/.test((await row(one.id))?.text ?? '') })
 
+    // ---- 6b. "O que este aparelho pode": a closed section per device, one switch per scope, the dependent follows its mother ----
+    console.log('step 6b')
+    const heldScopes = (id: string): string[] =>
+      (JSON.parse(readFileSync(join(home, 'remote', 'devices.json'), 'utf8')) as { devices: { deviceId: string; scopes: string[] }[] }).devices.find(d => d.deviceId === id)!.scopes
+    const can = page.locator(`.rr-can[data-can="${two.id}"]`)
+    const canToggle = can.locator('button[data-rr="scopes-toggle"]')
+    const sw = (name: string) => can.getByRole('switch', { name, exact: true })
+    const PERSON = 'ver a sua guia do navegador'
+    const AGENTS_TABS = 'ver as guias do navegador dos agentes'
+    assert.equal(await canToggle.getAttribute('aria-expanded'), 'false', 'the section starts closed')
+    assert.equal(await can.getByRole('switch').count(), 0, 'closed: no switch on the page')
+    assert.ok(heldScopes(two.id).includes('peek:browser:person'))
+    await canToggle.click()
+    await until('the section open with its switches', async () => (await canToggle.getAttribute('aria-expanded')) === 'true' && await sw(PERSON).isVisible())
+    assert.equal(await sw(PERSON).getAttribute('aria-checked'), 'true')
+    await shot('escopos-1440')
+    await sw(PERSON).click()
+    await until('the switch is off', async () => (await sw(PERSON).getAttribute('aria-checked')) === 'false')
+    assert.ok(!heldScopes(two.id).includes('peek:browser:person'), 'the registry follows the switch')
+    assert.ok(heldScopes(two.id).includes('peek:browser'), 'the mother stays')
+    await sw(AGENTS_TABS).click()
+    await until('the dependent is off and disabled, saying what it needs', async () =>
+      (await sw(AGENTS_TABS).getAttribute('aria-checked')) === 'false' && await sw(PERSON).isDisabled())
+    assert.match(await can.innerText(), /depende de: ver as guias do navegador dos agentes/)
+    assert.ok(!heldScopes(two.id).includes('peek:browser'))
+    await sw(AGENTS_TABS).click()
+    await until('the mother is back and the dependent can be switched', async () => (await sw(AGENTS_TABS).getAttribute('aria-checked')) === 'true' && !(await sw(PERSON).isDisabled()))
+    assert.equal(await sw(PERSON).getAttribute('aria-checked'), 'false', 'the dependent does not come back by itself')
+    await sw(PERSON).focus()
+    await page.keyboard.press('Space')
+    await until('the keyboard switches it on', async () => (await sw(PERSON).getAttribute('aria-checked')) === 'true')
+    assert.ok(heldScopes(two.id).includes('peek:browser:person'))
+    await until('the audit line says it, in bits', async () => readFileSync(join(home, 'remote', 'audit.jsonl'), 'utf8').split('\n').filter(Boolean)
+      .map(l => JSON.parse(l) as { act: string; result: string; device?: string })
+      .some(l => l.act === 'device.scopes' && l.result === 'by:app' && l.device === two.id))
+    assert.equal(await page.locator(`.rr-can[data-can="${one.id}"] button[data-rr="scopes-toggle"]`).getAttribute('aria-expanded'), 'false', 'another device\'s section stays closed')
+
     // ---- 7. revoke, with the question first ----
     console.log('step 7')
     await rowAct(one.id, 'revoke').click()
