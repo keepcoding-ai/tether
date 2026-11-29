@@ -12,7 +12,7 @@ export const VERB_NS = 'agents'
 export const manifest: ExtensionManifest = {
   id: EXT_ID,
   version: '0.1.0',
-  displayName: 'Tether for agents',
+  displayName: 'Tether para agentes',
   description: 'Dar uma guia ou uma mesa a um agente: ele passa a comandar o que está nela, como você comandaria.',
   hosts: ['renderer', 'daemon'],
   optional: true,
