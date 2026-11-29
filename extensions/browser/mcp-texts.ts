@@ -20,7 +20,7 @@ export interface McpTextsOptions {
 }
 
 /** What to do when a call fails: keep its id, look with WebDiagnose and `tether trace`, ask for the debug mode. */
-export const FAILED_CALL = 'When a call fails, keep the call id that ends the first line of the error ("(call <id>, ..."), run WebDiagnose, and run `node "$TETHER_CLI" trace <id>` in your shell: it prints the whole timeline of that call from the logs. If that is not enough and the debug mode is off, ask the person to turn on "Modo de depuração" in the tether\'s Settings (Browser > Depuração): it takes effect at once, with no restart, and the next failure is recorded step by step.'
+export const FAILED_CALL = 'When a call fails, keep the call id that ends the first line of the error ("(call <id>, ..."), run WebDiagnose, and run `node "$TETHER_CLI" trace <id>` in your shell: it prints the whole timeline of that call from the logs. If that is not enough and the debug mode is off, ask the person to turn on "Modo de depuração" in the tether\'s Settings (Navegador > Depuração): it takes effect at once, with no restart, and the next failure is recorded step by step.'
 
 /** The tabs the agent opens are its own to close: closing is safe, the person opens them again from the closed history. */
 export const OWN_TABS = "The tabs you open are yours to look after: close each one with WebCloseTab when you finish what you opened it for. Leave a tab open for the person only when she needs it, and say why in the conversation. Closing is safe: she can open a closed tab again from the tether's history of closed tabs."

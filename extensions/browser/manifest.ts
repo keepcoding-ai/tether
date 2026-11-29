@@ -6,6 +6,8 @@
 import type { ExtensionManifest } from '../types.ts'
 
 export const DESK_ID = 'browser.desk'
+/** What the person reads on the desk's pill; `ui.panes.describe(..).place` of a tab in it is this text, so the renderer compares with it. */
+export const DESK_TITLE = 'Navegador'
 export const PAD_ID = 'browser.tabs'
 export const WEB_PANE_PREFIX = 'web:'
 export const WEB_COMPONENT = 'browser-web'
@@ -16,7 +18,7 @@ export const NEW_TAB_COMMAND_ID = 'browser.new-tab'
 export const manifest: ExtensionManifest = {
   id: 'browser',
   version: '0.1.0',
-  displayName: 'Browser',
+  displayName: DESK_TITLE,
   description: 'O navegador do Tether: as guias que os agentes abrem, numa mesa própria, com a pessoa sempre podendo assistir e assumir.',
   hosts: ['renderer', 'main', 'daemon'],
   optional: true,
@@ -63,7 +65,7 @@ export const manifest: ExtensionManifest = {
         description: 'Quanto o agente espera para ler o conteúdo da página antes de desistir. Só vale com o modo de depuração ligado. 0 = sem prazo. "Redefinir" volta ao prazo normal.',
       },
     },
-    systemDesks: [{ id: DESK_ID, title: 'Browser', icon: 'app-window', color: 'blue' }],
+    systemDesks: [{ id: DESK_ID, title: DESK_TITLE, icon: 'app-window', color: 'blue' }],
     // Below the explorer (order 10) on the left bar.
     pads: [{ id: PAD_ID, title: 'Guias', icon: 'globe-simple', defaultSide: 'left', scope: 'global', order: 20 }],
   },
