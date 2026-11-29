@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ElectronApplication, Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { DESK_TITLE } from '../../extensions/browser/manifest.ts'
 import { killElectron } from './electron.ts'
 import { daemonMain, inBrowser, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
 
@@ -169,7 +170,7 @@ test('menu de link http: duas linhas do navegador do tether, abrem guia da pesso
     const firstPane = await until('her first pane', async () => (await panes()).find(p => p.tabId === first.tabId))
     assert.equal(firstPane.owner, 'person')
     assert.equal(firstPane.controlText, 'Você')
-    assert.equal(firstPane.place, 'Browser')
+    assert.equal(firstPane.place, DESK_TITLE)
     assert.equal(firstPane.front, true, 'brought to the front')
     assert.deepEqual(await dialogs(), [], 'a local address from her gesture opens with no question')
     await until('the page was served', async () => pages.hits['/n2/primeira'] === 1)
@@ -183,8 +184,8 @@ test('menu de link http: duas linhas do navegador do tether, abrem guia da pesso
     const second = await until('her second tab', async () => (await tabs()).find(t => t.ownerSlotId === 'person' && t.url.includes('/n2/segunda')))
     const secondPane = await until('her second pane', async () => (await panes()).find(p => p.tabId === second.tabId))
     assert.equal(secondPane.owner, 'person')
-    assert.notEqual(secondPane.place, 'Browser', 'it is in the terminal\'s desk, not in the Browser desk')
-    assert.equal((await panes()).filter(p => p.place === 'Browser').length, 1, 'the Browser desk keeps only the first tab')
+    assert.notEqual(secondPane.place, DESK_TITLE, 'it is in the terminal\'s desk, not in the Browser desk')
+    assert.equal((await panes()).filter(p => p.place === DESK_TITLE).length, 1, 'the Browser desk keeps only the first tab')
     await until('the second page was served', async () => pages.hits['/n2/segunda'] === 1)
     await win.screenshot({ path: join(shots, 'beside.png') })
 
