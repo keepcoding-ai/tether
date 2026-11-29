@@ -7,7 +7,20 @@ export interface AgentRef { id: string; name: string }
 export interface DeskRef { id: string; name: string }
 
 /** The way a click asked to open an effort (the later marks give the gestures their meaning). */
-export interface OpenHow { alt: boolean; ctrl: boolean }
+export interface OpenHow { alt: boolean; ctrl: boolean; space?: boolean; /** The card or row clicked: the quick view docks on it. */ over?: HTMLElement }
+
+/** A channel's view mounted in the effort pane (the part of `EmbeddedChannel` the pane uses). */
+export interface MountedChannel {
+  members(): readonly { id: string; name: string; hue: number; role: 'dono' | ''; tone: 'on' | 'wait' | 'off' }[]
+  onDidChangeMembers(listener: () => void): IDisposable
+  dispose(): void
+}
+
+/** What the effort's pane asks of where it runs (the Workbench's host, plus the channel beside the document). */
+export interface EffortHost extends Pick<WorkbenchHost, 'client' | 'agents' | 'agentState' | 'desks' | 'onDidChangeWorld'> {
+  /** Mounts the channel's view; undefined while channels is off. */
+  mountChannel(host: HTMLElement, channelId: string, opts: { membersHost: HTMLElement }): MountedChannel | undefined
+}
 
 export interface WorkbenchHost {
   client: EffortsClient

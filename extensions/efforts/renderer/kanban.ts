@@ -5,6 +5,7 @@ import { card, drawSig, fitLabelRows, howOf, type DrawCtx } from './card.ts'
 import { el, reconcile } from './dom.ts'
 import { glyph } from './glyphs.ts'
 import type { OpenHow } from './host.ts'
+import { neighbourCard } from './effort-rules.ts'
 import { columnCount, type Column } from './workbench-rules.ts'
 
 export interface KanbanView {
@@ -40,9 +41,20 @@ export function createKanban(open: (id: string, how: OpenHow) => void, toggleAll
   const byId = (target: EventTarget | null): string | undefined => (target as HTMLElement | null)?.closest<HTMLElement>('.ef-card')?.dataset.effort
   element.addEventListener('click', ev => { const id = byId(ev.target); if (id) open(id, howOf(ev)) })
   element.addEventListener('keydown', ev => {
-    if (ev.key !== 'Enter' || ev.target !== (ev.target as HTMLElement).closest('.ef-card')) return
+    if (ev.target !== (ev.target as HTMLElement).closest('.ef-card')) return
     const id = byId(ev.target)
-    if (id) { ev.preventDefault(); open(id, howOf(ev)) }
+    if (!id) return
+    if (ev.key === 'Enter') { ev.preventDefault(); open(id, howOf(ev)) }
+    else if (ev.key === ' ') { ev.preventDefault(); open(id, howOf(ev, true)) }
+    else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      // Within the column: the cards in the order drawn.
+      const ids = Array.from((ev.target as HTMLElement).parentElement?.querySelectorAll<HTMLElement>(':scope > .ef-card') ?? []).map(c => c.dataset.effort ?? '')
+      const next = neighbourCard(ids, id, ev.key)
+      if (next && next !== id) {
+        ev.preventDefault()
+        element.querySelector<HTMLElement>(`.ef-card[data-effort="${CSS.escape(next)}"]`)?.focus()
+      }
+    }
   })
 
   function update(columns: readonly Column[], narrowed: boolean, onlyDecisions: boolean, ctx: DrawCtx, allDone: boolean): void {

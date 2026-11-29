@@ -1,0 +1,101 @@
+// The effort pane's pure rules (extensions/efforts/renderer/effort-rules.ts): what is editable, the order of the open decisions,
+// the arguments of each request, the words of the owner's state and what a click or Space on a card means.
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import type { Decision } from '../../extensions/efforts/rules.ts'
+import {
+  answerArgs, askArgs, closeVerb, effortIdOf, effortPaneId, gestureOf, linkHref, neighbourCard, openDecisions, ownerStateText, paneTitle, parseOptions,
+  peekSize, sendBackText, showReview, STATUS_CHOICES, textChange, titleChange,
+} from '../../extensions/efforts/renderer/effort-rules.ts'
+
+const dec = (id: string, askedAt: string, extra: Partial<Decision> = {}): Decision => ({ id, question: `q ${id}`, askedBy: 'a1', askedByName: 'Ana', askedAt, ...extra })
+
+describe('effort pane rules', () => {
+  test('the pane id and the effort id go both ways; params win', () => {
+    assert.equal(effortPaneId('e_1'), 'effort:e_1')
+    assert.equal(effortIdOf(undefined, 'effort:e_1'), 'e_1')
+    assert.equal(effortIdOf({ effortId: 'e_2' }, 'effort:e_1'), 'e_2')
+    assert.equal(effortIdOf({}, 'efforts:workbench'), undefined)
+  })
+
+  test('the text cells save only a real change; blank clears', () => {
+    assert.equal(textChange('  same  ', 'same'), undefined)
+    assert.equal(textChange('novo\ntexto', 'velho'), 'novo texto')
+    assert.equal(textChange('  ', 'algo'), '')
+    assert.equal(textChange('', undefined), undefined)
+  })
+
+  test('the title never goes empty: blank reverts, same does nothing', () => {
+    assert.deepEqual(titleChange('   ', 'A'), { revert: true })
+    assert.equal(titleChange(' A ', 'A'), undefined)
+    assert.deepEqual(titleChange('B  c', 'A'), { save: 'B c' })
+  })
+
+  test('only http(s) addresses become links', () => {
+    assert.equal(linkHref('https://x.dev/a'), 'https://x.dev/a')
+    assert.equal(linkHref('javascript:alert(1)'), undefined)
+    assert.equal(linkHref('x'), undefined)
+    assert.equal(linkHref(undefined), undefined)
+  })
+
+  test('the five statuses are all choices; Concluir becomes Reabrir at done; Conferir only at review', () => {
+    assert.deepEqual(STATUS_CHOICES.map(s => s.value), ['queued', 'doing', 'stalled', 'review', 'done'])
+    assert.equal(closeVerb('doing'), 'close')
+    assert.equal(closeVerb('done'), 'reopen')
+    assert.equal(showReview('review'), true)
+    assert.equal(showReview('doing'), false)
+  })
+
+  test('the open decisions stand oldest first; the answered ones leave', () => {
+    const list = [dec('b', '2026-11-29T10:00:00Z'), dec('a', '2026-11-29T09:00:00Z'), dec('c', '2026-11-29T08:00:00Z', { answeredAt: '2026-11-29T08:30:00Z', answer: 'x' })]
+    assert.deepEqual(openDecisions(list).map(d => d.id), ['a', 'b'])
+  })
+
+  test('options are one per line, no blanks and no repeats', () => {
+    assert.deepEqual(parseOptions(' sim \n\nnão\r\nsim\n'), ['sim', 'não'])
+    assert.deepEqual(parseOptions(''), [])
+  })
+
+  test('ask needs a question; options ride only when there are some', () => {
+    assert.equal(askArgs('e', '  ', 'a'), undefined)
+    assert.deepEqual(askArgs('e', ' Qual? ', ''), { effort: 'e', question: 'Qual?' })
+    assert.deepEqual(askArgs('e', 'Qual?', 'a\nb'), { effort: 'e', question: 'Qual?', options: ['a', 'b'] })
+  })
+
+  test('an answer is a choice (index 0 included) or a non-empty text', () => {
+    assert.deepEqual(answerArgs('e', 'd', { choice: 0 }), { effort: 'e', decision: 'd', choice: 0 })
+    assert.deepEqual(answerArgs('e', 'd', { text: ' ok ' }), { effort: 'e', decision: 'd', answer: 'ok' })
+    assert.equal(answerArgs('e', 'd', { text: ' ' }), undefined)
+    assert.equal(sendBackText('  '), undefined)
+    assert.equal(sendBackText(' falta X '), 'falta X')
+  })
+
+  test('the owner state and the tab title have their words', () => {
+    assert.equal(ownerStateText('live'), 'guia viva')
+    assert.equal(ownerStateText('ended'), 'guia encerrada')
+    assert.equal(ownerStateText('working'), 'trabalhando')
+    assert.equal(paneTitle('Carta'), 'Carta')
+    assert.equal(paneTitle(undefined), 'Effort')
+  })
+
+  test('gestures: click opens, Alt peeks, Ctrl peeks large, Space reuses the last size', () => {
+    assert.equal(gestureOf(undefined), 'open')
+    assert.equal(gestureOf({ alt: false, ctrl: false }), 'open')
+    assert.equal(gestureOf({ alt: true, ctrl: false }), 'peek')
+    assert.equal(gestureOf({ alt: false, ctrl: true }), 'peek-large')
+    assert.equal(gestureOf({ alt: false, ctrl: false, space: true }), 'peek-last')
+    assert.equal(peekSize('peek', 'large'), 'docked')
+    assert.equal(peekSize('peek-large', 'docked'), 'large')
+    assert.equal(peekSize('peek-last', 'large'), 'large')
+  })
+
+  test('arrow keys walk the column and stop at its ends', () => {
+    const ids = ['a', 'b', 'c']
+    assert.equal(neighbourCard(ids, 'a', 'ArrowDown'), 'b')
+    assert.equal(neighbourCard(ids, 'c', 'ArrowDown'), 'c')
+    assert.equal(neighbourCard(ids, 'b', 'ArrowUp'), 'a')
+    assert.equal(neighbourCard(ids, 'a', 'ArrowUp'), 'a')
+    assert.equal(neighbourCard(ids, 'a', 'x'), undefined)
+    assert.equal(neighbourCard([], undefined, 'ArrowDown'), undefined)
+  })
+})

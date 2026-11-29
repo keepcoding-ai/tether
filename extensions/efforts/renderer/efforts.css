@@ -192,3 +192,75 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-btn.dng.solid { background: var(--err); border-color: var(--err); color: var(--on-accent); }
 .ef-led .ef-actions { align-items: center; }
 .ef-led .ef-actions .ef-btn.dng:not(.solid) { margin-right: auto; }
+
+/* Workbench footer: the gestures */
+.ef-hints { flex: none; display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; padding: 5px 12px; border-top: 1px solid var(--border); background: var(--bg-2); color: var(--fg-dim); font-size: 12px; }
+.ef-kbd { display: inline-block; padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); font: 11px var(--ui); }
+.ef-card:focus-visible, .ef-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+/* The effort's pane: the document on the left, the channel on the right */
+.ef-shell { height: 100%; min-width: 0; }
+.ef-ep { flex-direction: row; overflow: hidden; }
+.ef-ep-main { flex: 1; min-width: 0; overflow: auto; padding: 16px 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+.ef-ep-side { flex: none; width: min(380px, 38%); min-width: 260px; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--bg-2); }
+.ef-ep-side.folded { width: 40px; min-width: 40px; }
+.ef-ep-side.folded .ef-ep-side-b, .ef-ep-side.folded .ef-ep-side-n, .ef-ep-side.folded .ef-ep-side-st { display: none; }
+.ef-ep-side-h { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.ef-ep-side.folded .ef-ep-side-h { flex-direction: column; padding: 8px 4px; }
+.ef-ep-side-n { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ef-ep-side-st { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--fg-dim); white-space: nowrap; }
+.ef-ep-fold { margin-left: auto; display: inline-flex; padding: 4px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
+.ef-ep-side.folded .ef-ep-fold { margin-left: 0; }
+.ef-ep-fold:hover { background: var(--bg-hover); color: var(--fg); }
+.ef-ep-side-b { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ef-ep-chan { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ef-ep-nochan { margin: 24px 16px; color: var(--fg-dim); text-align: center; }
+.ef-ep-members { display: none; }
+.ef-ep-toast { position: absolute; z-index: 40; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: 70%; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--err); background: var(--bg-2); color: var(--fg); box-shadow: var(--shadow); }
+
+.ef-ep-head { display: flex; flex-direction: column; gap: 8px; }
+.ef-ep-crumb { display: flex; align-items: center; gap: 6px; color: var(--fg-dim); font-size: 12px; }
+.ef-ep-title { width: 100%; padding: 2px 4px; margin: 0 -4px; border: 1px solid transparent; border-radius: 6px; background: none; font: 700 22px var(--ui); color: var(--fg); }
+.ef-ep-title:hover { border-color: var(--border); }
+.ef-ep-title:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--bg); }
+.ef-ep-cmds { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ef-ep-status { height: 28px; font-weight: 600; }
+.ef-ep-owner { display: inline-flex; align-items: center; }
+.ef-ep-owner .ef-who { gap: 7px; }
+.ef-ep-tag { font-size: 10.5px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--fg-dim); }
+.ef-ep-wrap { position: relative; display: inline-block; }
+.ef-ep-pop { min-width: 220px; }
+.ef-ep-poplist { display: flex; flex-direction: column; gap: 2px; }
+
+.ef-ep-decs { display: flex; flex-direction: column; gap: 10px; }
+.ef-ep-declist { display: flex; flex-direction: column; gap: 10px; }
+.ef-ep-dec, .ef-ep-review { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--x-alert) 55%, var(--border)); background: color-mix(in srgb, var(--x-alert) 9%, transparent); }
+.ef-ep-review { border-color: var(--border); background: var(--bg-2); }
+.ef-ep-dec-h { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.ef-ep-dec-k { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--fg-dim); }
+.ef-ep-dec-q { margin: 0; font-weight: 600; }
+.ef-ep-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ef-ep-ans { display: flex; gap: 6px; }
+.ef-ep-ans .ef-input { flex: 1; min-width: 0; }
+
+.ef-ep-sec { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.ef-ep-sec-h { display: flex; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+.ef-ep-sec-t { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
+.ef-ep-sec:not(.ef-ep-props) { padding: 8px 12px; min-height: 36px; }
+.ef-ep-places { display: flex; flex-direction: column; gap: 10px; }
+.ef-ep-asfile { margin-left: auto; }
+.ef-pr { display: grid; grid-template-columns: 110px minmax(0, 1fr) 90px minmax(0, 1fr); }
+.ef-pr-k { padding: 8px 12px; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--fg-dim); border-top: 1px solid var(--border); }
+.ef-pr-v { padding: 6px 8px; border-top: 1px solid var(--border); min-width: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ef-pr-v.wide { grid-column: span 3; }
+.ef-pr > :nth-child(-n+2) { border-top: 0; }
+.ef-pr-view { flex: 1; min-width: 0; padding: 3px 4px; border-radius: 4px; cursor: text; overflow-wrap: anywhere; }
+.ef-pr-view:hover { background: var(--bg-hover); }
+.ef-pr-input { flex: 1; min-width: 0; }
+.ef-pr-link { color: var(--accent); }
+.ef-pr-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.ef-pr-chip { display: inline-flex; align-items: center; gap: 1px; }
+.ef-pr-x { display: inline-flex; padding: 2px; border: 0; border-radius: 4px; background: none; color: var(--fg-dim); cursor: pointer; }
+.ef-pr-x:hover { background: var(--bg-hover); color: var(--fg); }
+.ef-pr-quote { margin: 0; padding: 2px 10px; border-left: 3px solid var(--border); }
+.ef-pr-member { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; }

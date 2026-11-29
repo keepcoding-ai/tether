@@ -8,6 +8,7 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DrawCtx } from './card.ts'
 import { openCreateDialog } from './create-dialog.ts'
 import { el } from './dom.ts'
+import { WORKBENCH_HINTS } from './effort-rules.ts'
 import { createFilterBar } from './filter-bar.ts'
 import { glyph } from './glyphs.ts'
 import type { WorkbenchHost } from './host.ts'
@@ -70,7 +71,7 @@ export class WorkbenchPane implements IContentRenderer {
     this.api = p.api
     this.state = readState(p.params)
     this.buildHeader()
-    this.element.append(this.bar.element, this.main)
+    this.element.append(this.bar.element, this.main, this.hints())
     this.main.append(this.notice, this.kanban.element, this.list.element)
     this.subs.push(
       this.host.client.onDidChange(() => { this.schedule() }),
@@ -167,6 +168,21 @@ export class WorkbenchPane implements IContentRenderer {
   private schedule(): void {
     if (this.frame) return
     this.frame = requestAnimationFrame(() => { this.frame = 0; this.render() })
+  }
+
+  /** The footer's strip of gestures (what a click, Alt, Ctrl, Space and Esc do on a card). */
+  private hints(): HTMLElement {
+    const foot = el('div', 'ef-hints')
+    for (const h of WORKBENCH_HINTS) {
+      const item = el('span', 'ef-hint')
+      h.keys.forEach((k, i) => {
+        if (i > 0) item.append(document.createTextNode(' + '))
+        item.append(el('kbd', 'ef-kbd', k))
+      })
+      item.append(document.createTextNode(` ${h.text}`))
+      foot.append(item)
+    }
+    return foot
   }
 
   // ---- header ------------------------------------------------------------------------------------

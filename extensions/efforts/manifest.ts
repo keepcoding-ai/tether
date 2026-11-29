@@ -15,6 +15,12 @@ export const WORKBENCH_COMPONENT = 'efforts-workbench'
 export const WORKBENCH_TAB = 'efforts-workbench-tab'
 export const WORKBENCH_TITLE = 'Workbench'
 
+/** The effort's own pane: id `effort:<id>`, one per effort. Saved in layout.json: the names never change. */
+export const EFFORT_PREFIX = 'effort:'
+export const EFFORT_TYPE = 'efforts-effort'
+export const EFFORT_COMPONENT = 'efforts-effort'
+export const EFFORT_TAB = 'efforts-effort-tab'
+
 /** The commands' ids. Ids never change: keybindings.json names them. */
 export const CMD = { openWorkbench: 'efforts.open-workbench' } as const
 
@@ -22,6 +28,12 @@ export const CMD = { openWorkbench: 'efforts.open-workbench' } as const
 export const WORKBENCH_LAYOUT: PaneTypeContribution = {
   id: 'efforts-workbench', affinity: 'desk', idPrefix: WORKBENCH_PREFIX, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB,
   optionsOf: p => ({ id: p.id, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB, title: WORKBENCH_TITLE, params: p.params ?? {} }),
+}
+
+/** The effort's tab as layout.json knows it; everything is rebuilt from the params `{effortId}` (the title is read again on load). */
+export const EFFORT_LAYOUT: PaneTypeContribution = {
+  id: EFFORT_TYPE, affinity: 'desk', idPrefix: EFFORT_PREFIX, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB,
+  optionsOf: p => ({ id: p.id, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB, title: p.title ?? 'Effort', params: p.params ?? {} }),
 }
 
 export const manifest: ExtensionManifest = {
@@ -33,7 +45,7 @@ export const manifest: ExtensionManifest = {
   optional: true,
   requires: ['channels'],
   contributes: {
-    paneTypes: [WORKBENCH_LAYOUT],
+    paneTypes: [WORKBENCH_LAYOUT, EFFORT_LAYOUT],
     commands: [{ command: CMD.openWorkbench, title: 'Abrir a Workbench', category: 'Efforts', icon: 'squares-four' }],
   },
 }

@@ -105,7 +105,10 @@ export function drawSig(s: Summary, ctx: DrawCtx): string {
   return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, s.desk ? ctx.deskName(s.desk) : '', ctx.ownerState(s), s.question?.text ?? '', labels].join('\u0001')
 }
 
-export const howOf = (ev: { altKey: boolean; ctrlKey: boolean; metaKey: boolean }): OpenHow => ({ alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey })
+export function howOf(ev: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; target: EventTarget | null }, space = false): OpenHow {
+  const over = (ev.target as HTMLElement | null)?.closest?.<HTMLElement>('.ef-card, tr.ef-row') ?? undefined
+  return { alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey, ...(space ? { space: true } : {}), ...(over ? { over } : {}) }
+}
 
 export function card(s: Summary, ctx: DrawCtx): HTMLElement {
   const c = el('div', 'ef-card')
