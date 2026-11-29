@@ -1,0 +1,49 @@
+(* The same as admission.pv, with the house leg inside a WSS session with the real relay (spec 0.3 rule 4): each
+   house talks to the relay on a channel the attacker can neither read nor write. The device leg stays public, and
+   the attacker still opens house sockets of its own (with its own keys) on `c`.
+   proverif -lib tether-remote admission-tls.pv *)
+
+free skHA, skRA, skTA: skey [private].
+free skHB, skRB, skTB1, skTB2: skey [private].
+free skArevA, skArevB: skey [private].
+free tidRevA, tidRevB: bitstring [private].
+free legA0, legA1, legB0, legB1: channel [private].
+
+query tid: bitstring, kA: pkey, nR: bitstring, ph: bitstring, ph2: bitstring;
+  event(RelayAdmits(H((L_houseid, pk(skHA))), tid, kA, nR, ph)) ==> event(HouseIssued(H((L_houseid, pk(skHA))), tid, kA, ph2)).
+query tid: bitstring, kA: pkey, nR: bitstring, ph: bitstring, ph2: bitstring;
+  event(RelayAdmits(H((L_houseid, pk(skHB))), tid, kA, nR, ph)) ==> event(HouseIssued(H((L_houseid, pk(skHB))), tid, kA, ph2)).
+query hid: bitstring, tid: bitstring, kA: pkey, nR: bitstring, ph: bitstring;
+  inj-event(RelayAdmits(hid, tid, kA, nR, ph)) ==> inj-event(DeviceProves(hid, tid, kA, nR)) || event(Stolen(kA)).
+query nR: bitstring; event(RelayAdmits(H((L_houseid, pk(skHA))), tidRevA, pk(skArevA), nR, PH1)).
+query tid: bitstring, nR: bitstring; event(RelayAdmits(H((L_houseid, pk(skHB))), tid, pk(skArevB), nR, PH1)).
+query tid: bitstring, kA: pkey, nR: bitstring; event(RelayAdmits(H((L_houseid, pk(skHB))), tid, kA, nR, PH1)).
+query tid: bitstring, kA: pkey, nR: bitstring; event(RelayAdmits(H((L_houseid, pk(skHA))), tid, kA, nR, PH1)).
+
+process
+  out(c, (pk(skHA), pk(skHB)));
+  (* Conservative: every key-cert ever issued is public, the old K_T of B included. *)
+  out(c, (keyCert(skHA, ROLE_R, pk(skRA)), keyCert(skHA, ROLE_T, pk(skTA))));
+  out(c, (keyCert(skHB, ROLE_R, pk(skRB)), keyCert(skHB, ROLE_T, pk(skTB1)), keyCert(skHB, ROLE_T, pk(skTB2))));
+  let hidA = H((L_houseid, pk(skHA))) in
+  let hidB = H((L_houseid, pk(skHB))) in
+  event HouseIssued(hidA, tidRevA, pk(skArevA), PH0);
+  event Stolen(pk(skArevA));
+  out(c, (skArevA, ticketOf(skTA, hidA, tidRevA, pk(skArevA))));
+  event HouseIssued(hidB, tidRevB, pk(skArevB), PH0);
+  event Stolen(pk(skArevB));
+  out(c, (skArevB, ticketOf(skTB1, hidB, tidRevB, pk(skArevB))));
+  (
+    RelaySocket(legA0, PH0) | HouseLink(legA0, skHA, skRA, skTA, NODENY)
+  | RelaySocket(legB0, PH0) | HouseLink(legB0, skHB, skRB, skTB1, NODENY)
+  | ! RelaySocket(c, PH0)
+  | ! IssueTicket(skHA, skTA, PH0)
+  | ! IssueTicket(skHB, skTB1, PH0)
+  | phase 1; (
+      RelaySocket(legA1, PH1) | HouseLink(legA1, skHA, skRA, skTA, tidRevA)
+    | RelaySocket(legB1, PH1) | HouseLink(legB1, skHB, skRB, skTB2, NODENY)
+    | ! RelaySocket(c, PH1)
+    | ! IssueTicket(skHA, skTA, PH1)
+    | ! IssueTicket(skHB, skTB2, PH1)
+    )
+  )
