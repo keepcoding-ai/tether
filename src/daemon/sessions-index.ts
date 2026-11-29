@@ -66,7 +66,7 @@ export interface SessionsSummary {
   loose: { count: number; memoryMB: number }
   /** The oldest calls first, at most CALLING_MAX; the full count is `byState.calling`. */
   calling: CallingItem[]
-  /** The sessions the person touched last, most recent first, at most RECENT_MAX, none of the `calling` shown. */
+  /** The sessions the person touched last, most recent first, at most RECENT_MAX, none of the `calling` shown and never an ended one (asleep, suspended and interrupted may appear: the person can go back to them). */
   recent: RecentItem[]
 }
 
@@ -221,7 +221,9 @@ export class SessionsIndex {
     const deskKey = deskBucketOf(slot)
     const live = isLiveState(state)
     const activityAt = Math.min(lastActivityOf(slot), this.clock())
-    const touchAt = personTouchOf(slot)
+    // The menu's Recentes lists only what the person can go back to: an ended session never sits in `byTouch` (the preview's
+    // `recentEligible`: everything but ended/archived), so the head of the list is the answer, with no skipping at read time.
+    const touchAt = state === 'ended' ? undefined : personTouchOf(slot)
     const reason = callReasonOf(slot)
     const e: Entry = {
       id, state, deskKey,

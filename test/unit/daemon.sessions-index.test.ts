@@ -142,6 +142,19 @@ describe('SessionsIndex: the summary', () => {
     assert.deepEqual(s.recent.map((x) => x.slotId), ['r0', 'r1', 'r2', 'r3', 'r4', 'r5'])
   })
 
+  test('recent never holds an ended session; asleep still can; one that ends leaves', () => {
+    clock.t = NOW
+    const index = newIndex()
+    index.upsert(live('a', { lastPersonInputAt: iso(NOW - 60_000) }))
+    index.upsert({ slotId: 'z', kind: 'claude', cwd: '/w', status: 'exited', want: 'ended', lastPersonInputAt: iso(NOW - 1000) })
+    index.upsert({ slotId: 'sl', kind: 'claude', cwd: '/w', status: 'exited', want: 'asleep', lastPersonInputAt: iso(NOW - 120_000) })
+    assert.deepEqual(index.summary().recent.map((x) => x.slotId), ['a', 'sl'])
+    index.upsert(live('b', { lastPersonInputAt: iso(NOW - 500) }))
+    assert.deepEqual(index.summary().recent.map((x) => x.slotId), ['b', 'a', 'sl'])
+    index.upsert({ slotId: 'b', kind: 'claude', cwd: '/w', status: 'exited', want: 'ended', lastPersonInputAt: iso(NOW - 500) })
+    assert.deepEqual(index.summary().recent.map((x) => x.slotId), ['a', 'sl'])
+  })
+
   test('loose: live sessions in no desk, with their weight', () => {
     clock.t = NOW
     const index = newIndex()
