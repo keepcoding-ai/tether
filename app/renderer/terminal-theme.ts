@@ -6,8 +6,9 @@
 import { Terminal } from '@xterm/xterm'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { LigaturesAddon } from '@xterm/addon-ligatures'
+import { WebglSlot, type WebglLoader } from './webgl-slot.ts'
 import {
-  DEFAULT_APPEARANCE, FONT_SIZE_RANGE, FONT_WEIGHT_STEP, fontLoadSpecs, fontOf, LINE_HEIGHT_RANGE, normalizeAppearance,
+  DEFAULT_APPEARANCE, FONT_SIZE_RANGE, FONT_WEIGHT_STEP, fontLoadSpecs, fontOf, LINE_HEIGHT_RANGE, normalizeAppearance, SCROLLBACK_RANGE,
   TERMINAL_FONTS, TERMINAL_PRESETS, terminalFontOptions, terminalTheme, weightLabel, type TerminalAppearance, type TerminalFontId,
 } from '../shared/terminal-theme.ts'
 import type { ColorScheme } from '../shared/theme.ts'
@@ -31,34 +32,39 @@ export type TerminalRenderer = 'webgl' | 'dom'
  */
 export class TerminalAddons {
   private readonly term: Terminal
-  private webgl: WebglAddon | undefined
+  private readonly webgl: WebglSlot
   private ligatures: LigaturesAddon | undefined
   private ligatureFont: TerminalFontId | undefined
-  /** The WebGL context was lost once: the terminal stays on the DOM renderer from then on. */
-  private lost = false
 
-  constructor(term: Terminal) { this.term = term }
+  constructor(term: Terminal) {
+    this.term = term
+    this.webgl = new WebglSlot(term, loadWebglRenderer)
+  }
 
-  get renderer(): TerminalRenderer { return this.webgl ? 'webgl' : 'dom' }
+  get renderer(): TerminalRenderer { return this.webgl.active ? 'webgl' : 'dom' }
   /** True while the ligatures addon is loaded (the state the terminal really is in). */
   get ligaturesActive(): boolean { return this.ligatures !== undefined }
 
-  /** After `term.open()`: the ligatures the appearance asks for, then the renderer. */
+  /** After `term.open()`: the ligatures the appearance asks for, then the renderer (not while out of view). */
   start(appearance: TerminalAppearance): void {
     this.setLigatures(appearance)
-    this.loadWebgl()
+    this.webgl.start()
   }
+
+  /**
+   * In view: WebGL. Out of view: the WebGL addon is released (its context goes back to the browser) and the DOM
+   * renderer carries on. Releasing is ours, so it never counts as a lost context (see WebglSlot).
+   */
+  setVisible(visible: boolean): void { this.webgl.setVisible(visible) }
 
   /** An appearance change: when the ligatures change (on/off, or another font's list), WebGL is reloaded after them. */
   update(appearance: TerminalAppearance): void {
     if (!this.term.element) return
     const want = wantsLigatures(appearance)
     if (want === this.ligaturesActive && (!want || appearance.font === this.ligatureFont)) return
-    const hadWebgl = this.webgl !== undefined
-    this.webgl?.dispose()
-    this.webgl = undefined
+    const hadWebgl = this.webgl.drop()
     this.setLigatures(appearance)
-    if (hadWebgl) this.loadWebgl()
+    if (hadWebgl) this.webgl.load()
   }
 
   private setLigatures(appearance: TerminalAppearance): void {
@@ -76,27 +82,20 @@ export class TerminalAddons {
     this.term.element?.classList.toggle('ligatures', want)
   }
 
-  private loadWebgl(): void {
-    if (this.lost) return
-    const webgl = loadWebglRenderer(this.term, () => {
-      if (this.webgl === webgl) this.webgl = undefined
-      this.lost = true
-    })
-    this.webgl = webgl
-  }
 }
 
 /**
  * Loads the WebGL renderer on an opened xterm; undefined when the GPU is not there (the DOM renderer stays).
- * On a lost context the addon is disposed (xterm falls back to DOM) and `onLost` runs.
+ * On a lost context the addon is disposed (xterm falls back to DOM) and `onLost` runs. The returned handle
+ * detaches the loss listener before disposing, so releasing the addon never reads as a loss.
  */
-function loadWebglRenderer(term: Terminal, onLost: () => void): WebglAddon | undefined {
+const loadWebglRenderer: WebglLoader = (term, onLost) => {
   try {
     // preserveDrawingBuffer: the canvas keeps its last frame, so a window capture (E2E screenshots) sees it.
     const webgl = new WebglAddon(true)
-    webgl.onContextLoss(() => { webgl.dispose(); onLost() })
+    const sub = webgl.onContextLoss(() => { webgl.dispose(); onLost() })
     term.loadAddon(webgl)
-    return webgl
+    return { dispose: () => { sub.dispose(); webgl.dispose() } }
   } catch {
     return undefined
   }
@@ -130,6 +129,7 @@ export function applyAppearance(term: Terminal, appearance: TerminalAppearance, 
   term.options.lineHeight = font.lineHeight
   term.options.letterSpacing = font.letterSpacing
   term.options.minimumContrastRatio = font.minimumContrastRatio
+  term.options.scrollback = appearance.scrollback
 }
 
 export interface TerminalThemeHost {
@@ -167,6 +167,7 @@ export class TerminalThemeDialog {
   private readonly size: HTMLInputElement
   private readonly lineHeight: HTMLInputElement
   private readonly lineHeightLabel: HTMLElement
+  private readonly scrollback: HTMLInputElement
   private readonly ligatures: HTMLInputElement
   private readonly sampleHost: HTMLElement
   private sample: Terminal | undefined
@@ -191,6 +192,7 @@ export class TerminalThemeDialog {
     this.size = $('term-size')
     this.lineHeight = $('term-line-height')
     this.lineHeightLabel = $('term-line-height-label')
+    this.scrollback = $('term-scrollback')
     this.sampleHost = $('term-sample')
     this.ligatures = $('term-ligatures')
 
@@ -204,6 +206,7 @@ export class TerminalThemeDialog {
     }
     this.size.min = String(FONT_SIZE_RANGE.min); this.size.max = String(FONT_SIZE_RANGE.max); this.size.step = '1'
     this.lineHeight.min = String(LINE_HEIGHT_RANGE.min); this.lineHeight.max = String(LINE_HEIGHT_RANGE.max); this.lineHeight.step = String(LINE_HEIGHT_RANGE.step)
+    this.scrollback.min = String(SCROLLBACK_RANGE.min); this.scrollback.max = String(SCROLLBACK_RANGE.max); this.scrollback.step = String(SCROLLBACK_RANGE.step)
     this.weight.step = String(FONT_WEIGHT_STEP)
 
     this.presets.addEventListener('change', ev => {
@@ -221,6 +224,7 @@ export class TerminalThemeDialog {
     this.size.addEventListener('change', () => this.change({ fontSize: Number(this.size.value) }))
     this.lineHeight.addEventListener('input', () => { this.lineHeightLabel.textContent = Number(this.lineHeight.value).toFixed(2) })
     this.lineHeight.addEventListener('change', () => this.change({ lineHeight: Number(this.lineHeight.value) }))
+    this.scrollback.addEventListener('change', () => this.change({ scrollback: Number(this.scrollback.value) }))
     $('btn-term-theme-reset').addEventListener('click', () => this.change(DEFAULT_APPEARANCE))
     $('btn-term-theme-close').addEventListener('click', () => this.dlg.close())
     $('btn-term-theme-done').addEventListener('click', () => this.dlg.close())
@@ -263,6 +267,7 @@ export class TerminalThemeDialog {
     this.size.value = String(a.fontSize)
     this.lineHeight.value = String(a.lineHeight)
     this.lineHeightLabel.textContent = a.lineHeight.toFixed(2)
+    this.scrollback.value = String(a.scrollback)
     this.ligatures.checked = a.ligatures
     this.ligatures.disabled = !font.hasLigatures
     if (this.sample) {

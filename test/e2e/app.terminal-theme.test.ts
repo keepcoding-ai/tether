@@ -368,7 +368,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     await hooks.clickMenu(app, `theme-${other}`)
     await page.waitForFunction(s => window.__tether.theme().scheme === s, other)
     await page.waitForFunction(([id, red]) => window.__tether.termTheme(id!)?.red === red, [first, presetOf('catppuccin')[other].red])
-    await assertPanes(page, ids, { preset: 'catppuccin', font: 'cascadia-mono', fontWeight: 500, fontSize: 16, lineHeight: 1, ligatures: false }, 'Cascadia Mono Bundled')
+    await assertPanes(page, ids, { preset: 'catppuccin', font: 'cascadia-mono', fontWeight: 500, fontSize: 16, lineHeight: 1, ligatures: false, scrollback: 1000 }, 'Cascadia Mono Bundled')
     await sleep(300)
     const box2 = (await page.locator('#dlg-term-theme').boundingBox())!
     await page.screenshot({ path: join(artifacts, `terminal-theme-dialog-${other}.png`), clip: box2 })
@@ -400,7 +400,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     await setInput(page, '#term-weight', '300')
     await waitAppearance(page, { preset: 'tokyo-night', font: 'ubuntu-sans-mono', fontWeight: 300 })
     await page.keyboard.press('Escape')
-    const chosen: TerminalAppearance = { preset: 'tokyo-night', font: 'ubuntu-sans-mono', fontWeight: 300, fontSize: 14, lineHeight: 1.2, ligatures: false }
+    const chosen: TerminalAppearance = { preset: 'tokyo-night', font: 'ubuntu-sans-mono', fontWeight: 300, fontSize: 14, lineHeight: 1.2, ligatures: false, scrollback: 1000 }
     assert.deepEqual(saved(home), chosen)
     await assertPanes(page, ids, chosen, 'Ubuntu Sans Mono')
     await killElectron(app, root)

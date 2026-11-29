@@ -51,7 +51,12 @@ async function main(): Promise<void> {
   const logBatch = new AppendBatch(executor, daemonLogPath(home), { emergency })
   const log = (msg: string): void => logBatch.write(`${new Date().toISOString()} [${process.pid}] ${msg}\n`)
   setExeLogSink((line) => logBatch.write(line))
-  const perfLog = new PerfLog(executor, perf, home, { everyMs: Number(process.env.TETHER_PERF_PERSIST_MS) || 60_000, emergency })
+  let daemonRef: Daemon | undefined // set once the server is up; the ruler's slot counts come from it
+  const perfLog = new PerfLog(executor, perf, home, {
+    everyMs: Number(process.env.TETHER_PERF_PERSIST_MS) || 60_000,
+    emergency,
+    sample: () => (daemonRef ? { slots: daemonRef.slotCounts() } : {}),
+  })
   // Flushes both batches and stops the workers, never waiting more than 2 s (a stuck disk must not hold the exit).
   const finish = async (code: number): Promise<never> => {
     await Promise.race([
@@ -116,6 +121,7 @@ async function main(): Promise<void> {
     process.stderr.write(`tetherd: ${err.message}\n`)
     return void await finish(2)
   }
+  daemonRef = daemon
   writeFileSync(pidFilePath(home), `${process.pid}\n`)
   log(`started pid ${process.pid}, home ${home}, executor ${executor.mode}`)
   log(`extensions: ${extHost.activated.length} active${extHost.failed.length ? `, ${extHost.failed.length} failed` : ''}`)

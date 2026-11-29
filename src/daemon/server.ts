@@ -210,6 +210,8 @@ export interface Daemon {
   readonly pipe: string
   readonly pid: number
   slots(): SlotState[]
+  /** Cheap counts for the persisted ruler: slots with a live process, and slots known (no state is built). */
+  slotCounts(): { live: number; total: number }
   /** The server still accepts connections and is not closing (the state can be trusted). */
   listening(): boolean
   /** Settles when every slot known at boot has its events, binding, title and ronda loaded (a slot is also loaded on demand, ahead of this, when a request needs it). */
@@ -736,6 +738,12 @@ class DaemonImpl implements Daemon {
 
   hydrated(): Promise<void> {
     return this.booting
+  }
+
+  slotCounts(): { live: number; total: number } {
+    let live = 0
+    for (const s of this.slotMap.values()) if (isAlive(s)) live++
+    return { live, total: this.slotMap.size }
   }
 
   slots(): SlotState[] {

@@ -88,9 +88,9 @@ describe('persisted ruler', () => {
     try {
       const home = join(dir, `home-${n++}`)
       const perf = new Perf({ intervalMs: 1_000_000 })
-      const log = new PerfLog(ex, perf, home, { maxBytes: 600 })
+      const log = new PerfLog(ex, perf, home, { maxBytes: 1200 }) // a line carries the memory now (~350 bytes)
       log.start()
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 10; i++) {
         perf.sample()
         perf.incident(`kind${i}`, { i })
         await log.tick()
@@ -104,6 +104,21 @@ describe('persisted ruler', () => {
       const kinds = all.flatMap((l) => l.incidents.map((x: { kind: string }) => x.kind))
       assert.equal(new Set(kinds).size, kinds.length) // no incident written twice
       assert.ok(old.length > 0 && main.length > 0)
+    } finally { await ex.close() }
+  })
+
+  test('every line carries the memory and what the sampler returns, even when calm', async () => {
+    const ex = createExecutor({ mode: 'inline' })
+    try {
+      const home = join(dir, `home-${n++}`)
+      const log = new PerfLog(ex, new Perf({ intervalMs: 1_000_000 }), home, { sample: () => ({ slots: { live: 2, total: 5 } }) })
+      await log.tick()
+      await log.stop()
+      const lines = readFileSync(join(home, 'perf', 'tetherd.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+      assert.ok(lines.length >= 1)
+      assert.deepEqual(lines[0].slots, { live: 2, total: 5 })
+      for (const k of ['rss', 'heapUsed', 'heapTotal', 'external', 'arrayBuffers']) assert.equal(Number.isInteger(lines[0].mem[k]), true, k)
+      assert.ok(lines[0].mem.rss > 0)
     } finally { await ex.close() }
   })
 })

@@ -38,6 +38,7 @@ import { KEYBINDINGS_FILE, type KeybindingsFileState } from '../shared/keybindin
 import type { AskRequest, Confirmations, DialogAnswer, MainSituation } from '../shared/dialog.ts'
 import { normalizeWindowState, resolveWindowState, type WindowState } from '../shared/window-state.ts'
 import { startPriorityKeeper } from './priority.ts'
+import { startAppMemLog } from './mem-log.ts'
 import { normalizeUi, type UiSettings } from '../shared/ui-settings.ts'
 import { isValidSetting, readExtensionsSettings, settingPath, valueAt, writeExtensionsSettings } from '../shared/vscode-configuration-registry.ts'
 import { EXTENSION_STATE_KEY } from '../shared/ext-migrations.ts'
@@ -1471,6 +1472,7 @@ async function start(): Promise<void> {
   await syncRunner.atOpen() // at most 8 s; a sync still running then reloads the window if it brings another arrangement
   if (!win) createWindow() // a second launch during that wait may have opened it already
   startPriorities()
+  startAppMemLog({ home, getMetrics: () => app.getAppMetrics() })
   setupTray()
   closeStandalone?.() // only now: with the main window up, closing it does not quit the app
   // The window of a relaunch must be the one in front, as the one it replaces was: a process started by another
