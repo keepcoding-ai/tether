@@ -901,7 +901,8 @@ describe('relay core: token buckets, violations and the automatic ban', () => {
   })
 
   test('the byte bucket of the house direction drops the target route; the device direction is metered apart', async () => {
-    const t = timed({ routeBytesBurst: 1_000, routeBytesPerSecond: 1 })
+    // A route's own d2h bucket is the whole house's here, so the device direction is the house's bucket alone.
+    const t = timed({ routeBytesBurst: 1_000, routeBytesPerSecond: 1, deviceFlowPercent: 100 })
     const { core } = t
     const h = await makeHome()
     const H = await house(core, h)
@@ -966,6 +967,37 @@ describe('relay core: token buckets, violations and the automatic ban', () => {
     assert.deepEqual(capped, offline)
     assert.ok(logs.some(l => l.includes('"limit.flood"')))
     assert.equal((await device(core, fresh)).reply, 'R_OK', 'the same ticket from another IP')
+    core.shutdown()
+  })
+
+  test('T8R-3: devices that drain the house bucket without overflowing their own: another device keeps its route and its ticket', async () => {
+    const t = timed({ routeFramesBurst: 10, routeFramesPerSecond: 1, deviceFlowPercent: 60 })
+    const { core, logs } = t
+    const h = await makeHome()
+    const H = await house(core, h)
+    const [a, b] = [await device(core, await makeDevice(h, AUD)), await device(core, await makeDevice(h, AUD))]
+    const honestDev = await makeDevice(h, AUD)
+    const c = await device(core, honestDev)
+    // Each thief stays inside its own bucket (6 of the house's 10); together they leave the house none.
+    for (let i = 0; i < 6; i++) core.message(a.peer, data(Uint8Array.of(0x20, i)), true)
+    for (let i = 0; i < 4; i++) core.message(b.peer, data(Uint8Array.of(0x20, i)), true)
+    assert.equal(a.conn.closedWith, undefined)
+    assert.equal(b.conn.closedWith, undefined)
+    core.message(c.peer, data(Uint8Array.of(0x20, 0x99)), true)
+    assert.equal(c.conn.closedWith, undefined, 'the device that found the house bucket dry keeps its route')
+    assert.equal(a.conn.closedWith, 'terminate', 'the route that spent the most in this second goes')
+    assert.equal(core.stats().deniedTickets, 0, 'and no ticket is refused')
+    assert.ok(logs.some(l => l.includes('"scope":"house"')))
+    assert.equal((await device(core, honestDev)).reply, 'R_OK', 'the other device still enters')
+    // Its own bucket overflowing is still the device's fault: route, ticket and IP.
+    t.time.advance(20_000)
+    const d = await device(core, await makeDevice(h, AUD))
+    for (let i = 0; i < 8 && d.conn.closedWith === undefined; i++) core.message(d.peer, data(Uint8Array.of(0x20, i)), true)
+    assert.equal(d.conn.closedWith, 'terminate')
+    assert.equal(core.stats().deniedTickets, 1)
+    assert.equal(H.conn.closedWith, undefined)
+    assert.equal(core.stats().violations, 0)
+    assert.equal(RELAY_LIMITS.deviceFlowPercent, 50)
     core.shutdown()
   })
 

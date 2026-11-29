@@ -110,6 +110,13 @@ export const RELAY_LIMITS = {
   // The uplink is the devices' traffic, not the house's: an overflow costs the ticket and the IP that sent it, never
   // the house account, so a stolen device cannot get its own house banned (and with it, the revocation kept out).
 
+  /**
+   * Each route has a d2h bucket of its own, this percent of the house's (rates and bursts). Only its own overflowing
+   * is the device's fault and costs its ticket and its IP; one device alone cannot empty the house's bucket, so it
+   * cannot make another device of the house pay (T8R-3). When the house's bucket does run dry (several devices at
+   * once), the route that spent the most in the last second goes, and no ticket is refused.
+   */
+  deviceFlowPercent: 50,
   /** A ticket whose route overflowed d2h is refused by the relay for this long, as the ticket of an offline house. */
   ticketDenyMs: 600_000,
   /** Tickets so refused, kept at once; a full table forgets the oldest first. */
@@ -246,6 +253,7 @@ export const LIMIT_RANGES: Readonly<Record<TunableLimit, readonly [number, numbe
   routeFramesBurst: [1, 10_000_000],
   routeBytesPerSecond: [KIB, GIB],
   routeBytesBurst: [MAX_OUTER, 4 * GIB],
+  deviceFlowPercent: [10, 100],
   ticketDenyMs: [1_000, DAY],
   maxDeniedTickets: [100, 10_000_000],
   floodsPerIp: [1, 1_000],

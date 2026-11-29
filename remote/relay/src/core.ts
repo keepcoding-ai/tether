@@ -89,6 +89,10 @@ export class Peer {
   owner: HouseEntry | undefined
   /** Device leg on a pair route the house has not sent a P4 on yet: if the route ends so, it counts for this IP. */
   pairPending = false
+  /** Device leg, once routed: its own d2h bucket (deviceFlowPercent of the house's), and the bytes of this second. */
+  flow: Flow | undefined
+  spentSec = 0
+  spent = 0
 
   constructor(leg: Leg, ip: string, conn: Conn, nonce: Bytes, now: number) {
     this.leg = leg
@@ -763,6 +767,8 @@ export class RelayCore {
     peer.house = house
     peer.routeId = id
     this.#own(peer, house)
+    const share = this.limits.deviceFlowPercent / 100
+    peer.flow = { frames: this.limits.routeFramesBurst * share, bytes: this.limits.routeBytesBurst * share, at: this.#clock.mono() }
     this.#settle(peer)
     this.#send(house.peer, encodeOuter({ type: 'ROUTE_OPEN', routeId: id, kind, hint }))
     this.#send(peer, encodeOuter({ type: 'R_OK' }))
@@ -869,12 +875,12 @@ export class RelayCore {
    * cost the relay its reading. An overflow drops the route, as a full queue does. Who pays is who wrote: an h2d
    * overflow is a violation of the house; a d2h overflow is the device's, and costs its ticket and its IP (`#flood`).
    */
-  #flow(flow: Flow, size: number, now: number): boolean {
+  #flow(flow: Flow, size: number, now: number, share = 1): boolean {
     const dt = Math.max(0, now - flow.at)
     flow.at = now
     const l = this.limits
-    flow.frames = Math.min(l.routeFramesBurst, flow.frames + dt * l.routeFramesPerSecond / 1000)
-    flow.bytes = Math.min(l.routeBytesBurst, flow.bytes + dt * l.routeBytesPerSecond / 1000)
+    flow.frames = Math.min(l.routeFramesBurst * share, flow.frames + dt * l.routeFramesPerSecond * share / 1000)
+    flow.bytes = Math.min(l.routeBytesBurst * share, flow.bytes + dt * l.routeBytesPerSecond * share / 1000)
     if (flow.frames < 1 || flow.bytes < size) return false
     flow.frames -= 1
     flow.bytes -= size
@@ -883,13 +889,26 @@ export class RelayCore {
 
   #fromDevice(peer: Peer, f: OuterFrame, size: number, now: number): void {
     const house = peer.house
-    if (f.type !== 'DATA' || !house) { this.#log('frame.unexpected', { leg: 'device' }); return this.#drop(peer, WS_CLOSE.policy) }
+    if (f.type !== 'DATA' || !house || !peer.flow) { this.#log('frame.unexpected', { leg: 'device' }); return this.#drop(peer, WS_CLOSE.policy) }
     const account = house.account
     this.#touch(account, now)
-    if (!this.#flow(account.d2h, size, now)) {
-      this.#log('limit.rate', { dir: 'd2h' })
+    // The route's own bucket: overflowing it is this device's doing, and only this costs its ticket and its IP.
+    if (!this.#flow(peer.flow, size, now, this.limits.deviceFlowPercent / 100)) {
+      this.#log('limit.rate', { dir: 'd2h', scope: 'route' })
       this.#flood(peer, now)
       return this.#drop(peer, 'terminate')
+    }
+    const sec = Math.floor(now / 1000)
+    if (peer.spentSec !== sec) { peer.spentSec = sec; peer.spent = 0 }
+    peer.spent += size
+    // The house's bucket ran dry with every route inside its own: several devices at once. Nobody is punished: the
+    // frame is dropped, and so is the route that spent the most in this second (at most ROUTES_PER_HOUSE looked at).
+    if (!this.#flow(account.d2h, size, now)) {
+      this.#log('limit.rate', { dir: 'd2h', scope: 'house' })
+      let top: Peer | undefined
+      for (const d of house.routes.values()) if (d.spentSec === sec && (!top || d.spent > top.spent)) top = d
+      if (top) this.#slow(top)
+      return
     }
     const frame = encodeOuter({ type: 'ROUTE_DATA', routeId: peer.routeId, inner: f.inner })
     // The house queue is full: the route writing into it goes, the relay does not hold its bytes (5.7).

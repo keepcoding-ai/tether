@@ -177,6 +177,7 @@ Os limites ajustáveis:
 | `routeFramesBurst` | 4 000 | Quadros de uma vez por sentido (4 s na taxa cheia). | `RELAY_LIMIT_ROUTE_FRAMES_BURST` |
 | `routeBytesPerSecond` | 4 194 304 | Bytes repassados por segundo, por casa e por sentido. | `RELAY_LIMIT_ROUTE_BYTES_PER_SECOND` |
 | `routeBytesBurst` | 41 943 040 | Bytes de uma vez por sentido. | `RELAY_LIMIT_ROUTE_BYTES_BURST` |
+| `deviceFlowPercent` | 50 | Cada aparelho tem o próprio limite de taxa no sentido aparelho para casa, esta porcentagem do da casa. Só estourar o próprio custa o bilhete e o IP; um aparelho sozinho não esvazia o da casa. Se vários juntos esvaziam o da casa, cai a rota que mais gastou no último segundo, sem recusar bilhete nenhum. | `RELAY_LIMIT_DEVICE_FLOW_PERCENT` |
 | `ticketDenyMs` | 600 000 | Por quanto tempo o relay recusa o bilhete de um aparelho que estourou o limite de taxa no sentido aparelho para casa. | `RELAY_LIMIT_TICKET_DENY_MS` |
 | `maxDeniedTickets` | 10 000 | Bilhetes recusados assim guardados ao mesmo tempo (o mais antigo sai primeiro). | `RELAY_LIMIT_MAX_DENIED_TICKETS` |
 | `floodsPerIp` | 5 | Estouros no sentido aparelho para casa de um IP, na janela abaixo. Acima disso, toda admissão desse IP leva a recusa uniforme sem verificar. | `RELAY_LIMIT_FLOODS_PER_IP` |
@@ -217,7 +218,7 @@ O relay bane uma casa pelo identificador dela (64 dígitos hexadecimais). Para a
 
 ### Automático
 
-Só conta contra a casa o que a própria casa escreve: cada excesso de um limite de taxa no sentido casa para aparelho (quadros, bytes), nos quadros de revogação e nos de controle, o teto de quadros descartados e o corte por ocupar o teto global de buffer. O excesso no sentido aparelho para casa é do aparelho: a rota cai, o bilhete dele é recusado pelo relay por 10 minutos (como o de uma casa offline) e o IP dele conta um excesso (`floodsPerIp`). Assim um aparelho roubado não consegue banir a própria casa e impedir que a revogação chegue ao relay. As regras, todas ajustáveis na seção 4:
+Só conta contra a casa o que a própria casa escreve: cada excesso de um limite de taxa no sentido casa para aparelho (quadros, bytes), nos quadros de revogação e nos de controle, o teto de quadros descartados e o corte por ocupar o teto global de buffer. O excesso no sentido aparelho para casa é do aparelho quando ele estoura o próprio limite (`deviceFlowPercent`): a rota cai, o bilhete dele é recusado pelo relay por 10 minutos (como o de uma casa offline) e o IP dele conta um excesso (`floodsPerIp`). Assim um aparelho roubado não consegue banir a própria casa e impedir que a revogação chegue ao relay. As regras, todas ajustáveis na seção 4:
 
 - Excessos da mesma casa com menos de 1 s entre eles contam como uma violação só.
 - 5 violações em 10 minutos banem a casa.
