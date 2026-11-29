@@ -13,7 +13,7 @@ import { DEFAULT_APPEARANCE, terminalTheme } from '../../../app/shared/terminal-
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import type { Peeker, PeekRun, PeekSink, PeekSource } from './peek.ts'
 import {
-  ANSWER_TEXT, anchoredScroll, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, secretAfterSend, secretLineType, STRIP, toggleSecretLine, VIEW_TEXT, viewsDiffer, withoutTerminalReports, type InputForm, type PhoneView,
+  ANSWER_TEXT, anchoredScroll, clearsOnSecretOff, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, secretAfterSend, secretLineType, STRIP, toggleSecretLine, VIEW_TEXT, viewsDiffer, withoutTerminalReports, type InputForm, type PhoneView,
 } from './peek-rules.ts'
 import type { TermView } from './peek-term.ts'
 import { el } from './ui-lite.ts'
@@ -179,7 +179,9 @@ export class PeekView {
     this.secretBtn.setAttribute('aria-label', `${PEEK_TEXT.secret}: ${PEEK_TEXT.secretTip}`)
     this.secretBtn.addEventListener('pointerdown', ev => ev.preventDefault())
     this.secretBtn.addEventListener('click', () => {
-      this.secret = toggleSecretLine(this.secret)
+      const before = this.secret
+      this.secret = toggleSecretLine(before)
+      if (clearsOnSecretOff(before, this.secret)) this.field.value = ''
       this.paintSecret()
       this.field.focus({ preventScroll: true })
     })

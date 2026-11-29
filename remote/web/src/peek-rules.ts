@@ -333,6 +333,9 @@ export const secretLineType = (secret: boolean): 'text' | 'password' => (secret 
 /** What the switch is after the person touches it. */
 export const toggleSecretLine = (secret: boolean): boolean => !secret
 
+/** Whether the field must be emptied when the switch changes: leaving password mode (other than by a send) would show the secret in clear. */
+export const clearsOnSecretOff = (before: boolean, after: boolean): boolean => before && !after
+
 /** What the switch is after a send: a line that went ends the secret; a line the run refused keeps it, for another try. */
 export const secretAfterSend = (secret: boolean, sent: boolean): boolean => (sent ? false : secret)
 

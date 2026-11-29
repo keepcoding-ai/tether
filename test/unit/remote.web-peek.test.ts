@@ -12,7 +12,7 @@ import { decodePeekAck, LAST_ANSWER_MAX_CHARS, PEEK_ACK_EVERY_BYTES, PEEK_INPUT_
 import { EVT, opByName, RES_STATUS, toHex, type Bytes } from '../../src/remote/index.ts'
 import { createPeeker, type PeekReply, type PeekSession, type PeekSink, type PeekState } from '../../remote/web/src/peek.ts'
 import {
-  ACK_GAP_MS, ANSWER_TEXT, answerView, AckMeter, anchoredScroll, PEEK_TEXT, READ_ROW_PX, VIEW_TEXT, viewsDiffer, closedWords, cutUtf8, droppedWords, fitScale, inputFormOf, KEY_GAP_MS, keyBytes, KeyQueue, lineBytes,
+  ACK_GAP_MS, ANSWER_TEXT, answerView, AckMeter, anchoredScroll, clearsOnSecretOff, PEEK_TEXT, READ_ROW_PX, VIEW_TEXT, viewsDiffer, closedWords, cutUtf8, droppedWords, fitScale, inputFormOf, KEY_GAP_MS, keyBytes, KeyQueue, lineBytes,
   NO_PEEK, offersTerminal, openRefusal, PASTE_MAX_BYTES, pasteSlices, peekCapsOf, pinchZoom, RESEND_FRESH_MS, secretAfterSend, secretLineType, STRIP, toggleSecretLine, wellFormed, withoutTerminalReports, ZOOM_MAX,
 } from '../../remote/web/src/peek-rules.ts'
 
@@ -210,6 +210,8 @@ describe('the keys (fio-spec 19 V8)', () => {
     assert.equal(secret, false)
     assert.equal(secretLineType(secret), 'text')
     assert.equal(toggleSecretLine(toggleSecretLine(false)), false, 'touching twice is off again')
+    assert.equal(clearsOnSecretOff(true, toggleSecretLine(true)), true, 'switching off clears the field')
+    assert.equal(clearsOnSecretOff(false, toggleSecretLine(false)), false, 'switching on keeps the text')
   })
 })
 
