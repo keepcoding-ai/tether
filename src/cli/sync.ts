@@ -190,6 +190,7 @@ export function describeReport(r: SyncReport, home: string, profileNames: Readon
   if (r.applied.slots) got.push('terminais')
   if (r.applied.settings) got.push('preferências')
   if (r.applied.keybindings) got.push('atalhos')
+  if (r.applied.habits) got.push('hábitos das mesas')
   lines.push(got.length ? `Chegou: ${got.join(', ')}.` : 'Nada novo chegou.')
   const sent = r.written.length + r.removed.length
   lines.push(r.pushed ? `Enviado: ${plural(sent, 'item', 'itens')}.` : sent > 0 ? 'Nada foi enviado ainda (veja acima).' : 'Nada a enviar.')
@@ -203,6 +204,7 @@ export function describeReport(r: SyncReport, home: string, profileNames: Readon
   if (r.skipped.includes('layout')) lines.push('As mesas não foram sincronizadas: esta máquina ainda não tem um arranjo salvo (abra o app uma vez).')
   const others = r.skipped.filter((s) => s !== 'layout')
   if (others.length) lines.push(`Ignorados: ${others.join(', ')}.`)
+  if (r.localHabits?.length) lines.push('Algumas pastas recentes de mesa não são caminhos absolutos e ficaram só nesta máquina.')
   if (r.leaks.length) lines.push(`Atenção: caminhos desta máquina apareceram em ${plural(r.leaks.length, 'lugar', 'lugares')} enviados.`)
   return lines.join('\n') + '\n'
 }

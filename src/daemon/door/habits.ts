@@ -1,23 +1,27 @@
 // The habits of the desks: which folders and launch profiles were opened lately, per desk and overall. One keeper, the only
 // writer of two files in the home:
-//   desk-habits.json    { desks: { [deskId]: { folders, profiles } }, profiles }   (the per-desk habits and the overall profiles)
+//   desk-habits.json    { desks: { [deskId]: { folders, profiles, pendingFolders? } }, profiles }   (the per-desk habits and the overall profiles)
 //   recent-folders.json [folder, ...]                                              (the overall folders; the app and the Regency read it)
-// Whoever opens (the person in the app, an agent, the CLI, a device) tells it through `note`; nobody else writes the files.
+// Whoever opens (the person in the app, an agent, the CLI, a device) tells it through `note`; the sync brings a desk's habit through
+// `apply`; nobody else writes the files (with the service down the sync writes desk-habits.json itself, as it does the profiles).
 // Folders are canonical and unique ignoring case, the newest first.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { canonicalDir } from '../../core/paths-sync.ts'
 import type { DeskMap } from '../protocol.ts'
+import { HABIT_FOLDERS_MAX, HABIT_PROFILES_MAX, habitsWorkOf, pendingOf, type HabitsWork } from '../../core/sync/codecs/habits.ts'
+import type { PlaceRef } from '../../core/sync/places-core.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler } from './port.ts'
 
-export const HABIT_FOLDERS_MAX = 12
-export const HABIT_PROFILES_MAX = 3
+export { HABIT_FOLDERS_MAX, HABIT_PROFILES_MAX }
 
 /** What a desk (or the whole) remembers: the folders and the launch profile ids opened lately, newest first. */
 export interface Habit { folders: string[]; profiles: string[] }
 export interface Habits { desk: Habit; global: Habit }
 
-interface HabitsFile { desks: Record<string, Habit>; profiles: string[] }
+/** What the file keeps of a desk: its habit and the folders the sync brought whose place has no map on this machine (never suggested). */
+interface StoredHabit extends Habit { pendingFolders?: PlaceRef[] }
+interface HabitsFile { desks: Record<string, StoredHabit>; profiles: string[] }
 
 export const habitsPath = (home: string): string => join(home, 'desk-habits.json')
 export const recentFoldersPath = (home: string): string => join(home, 'recent-folders.json')
@@ -40,12 +44,13 @@ function foldersOf(raw: unknown, canonical: (p: string) => string): string[] {
   return out.slice(0, HABIT_FOLDERS_MAX)
 }
 
-const habitOf = (raw: unknown, canonical: (p: string) => string): Habit => {
-  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as { folders?: unknown; profiles?: unknown }
-  return { folders: foldersOf(r.folders, canonical), profiles: strings(r.profiles).slice(0, HABIT_PROFILES_MAX) }
+const habitOf = (raw: unknown, canonical: (p: string) => string): StoredHabit => {
+  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as { folders?: unknown; profiles?: unknown; pendingFolders?: unknown }
+  const pending = pendingOf(r.pendingFolders)
+  return { folders: foldersOf(r.folders, canonical), profiles: strings(r.profiles).slice(0, HABIT_PROFILES_MAX), ...(pending.length ? { pendingFolders: pending } : {}) }
 }
 
-const clone = (h: Habit): Habit => ({ folders: [...h.folders], profiles: [...h.profiles] })
+const clone = (h: Habit): Habit => ({ folders: [...h.folders], profiles: [...h.profiles] }) // the pending folders are not a habit
 
 export interface HabitKeeperOptions {
   log: (msg: string) => void
@@ -59,6 +64,8 @@ export class HabitKeeper {
   private readonly canonical: (path: string) => string
   private file: HabitsFile = { desks: {}, profiles: [] }
   private folders: string[] = []
+  /** Desks whose habit arrived by sync and that no desk map has named yet: `prune` spares them (the window reloads after the sync). */
+  private readonly arriving = new Set<string>()
   private loaded: Promise<void> | undefined
   private writing: Promise<void> = Promise.resolve()
 
@@ -102,11 +109,24 @@ export class HabitKeeper {
     await this.writing
   }
 
+  /** The sync brought these desks' habits (local desk id → the whole habit): each replaces the desk's own; the other desks and the overall habits stay. */
+  async apply(desks: HabitsWork): Promise<void> {
+    await this.load()
+    for (const [id, h] of Object.entries(desks)) {
+      const next = habitOf(h, this.canonical)
+      this.file.desks[id] = next
+      this.arriving.add(id)
+    }
+    this.persist(false)
+    await this.writing
+  }
+
   /** A desk that is not in the map is forgotten (the map is the truth about which desks exist). */
   async prune(map: DeskMap): Promise<void> {
     await this.load()
     const alive = new Set(map.desks.map((d) => d.id))
-    const gone = Object.keys(this.file.desks).filter((id) => !alive.has(id))
+    for (const id of alive) this.arriving.delete(id)
+    const gone = Object.keys(this.file.desks).filter((id) => !alive.has(id) && !this.arriving.has(id))
     if (!gone.length) return
     for (const id of gone) delete this.file.desks[id]
     this.persist(false)
@@ -123,6 +143,14 @@ export class HabitKeeper {
     if (deskId !== undefined && typeof deskId !== 'string') throw new DoorError('bad-request', 'habits: deskId precisa ser texto')
     this.need()
     return { habits: await this.habits(deskId) }
+  }
+
+  readonly handleHabitsApply: DoorRequestHandler = async (req): Promise<DoorReplyBody> => {
+    const { desks } = req as { desks?: unknown }
+    if (typeof desks !== 'object' || desks === null || Array.isArray(desks)) throw new DoorError('bad-request', 'habits-apply: desks precisa ser um mapa')
+    this.need()
+    await this.apply(habitsWorkOf({ desks }))
+    return {}
   }
 
   readonly handleHabit: DoorRequestHandler = async (req): Promise<DoorReplyBody> => {

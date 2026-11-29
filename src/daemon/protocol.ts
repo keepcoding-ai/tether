@@ -331,6 +331,8 @@ export type Request =
    * desk's habit (when `deskId`) and to the overall one. `profiles` migrates the app's old list of recent profiles (newest first).
    */
   | { t: 'habit'; id: number; deskId?: string; folder?: string; profileId?: string; profiles?: string[] }
+  /** The sync brought the habits of these desks (local desk id → `{ folders, profiles, pendingFolders? }`): each replaces the desk's own habit. */
+  | { t: 'habits-apply'; id: number; desks: Record<string, { folders: string[]; profiles: string[]; pendingFolders?: { place: string; rel: string }[] }> }
   /** Agent door: a pane the agent asked for was born in the desk (answered by `place-for-agent`): remembered as its last desk used. */
   | { t: 'agent-opened'; id: number; slotId: string; deskId: string }
   /** Agent door: the contributed verbs. Reply: `verbs`. */

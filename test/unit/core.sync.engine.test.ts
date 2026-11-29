@@ -285,7 +285,7 @@ describe('sync engine (in-memory provider)', () => {
     await a.engine.connect()
     const rb = await b.engine.connect()
     assert.equal(rb.connect?.remoteEmpty, false)
-    assert.deepEqual(rb.applied, { profiles: true, layout: true, slots: true, settings: true, keybindings: false })
+    assert.deepEqual(rb.applied, { profiles: true, layout: true, slots: true, settings: true, keybindings: false, habits: false })
     assert.deepEqual(deskNames(b), ['Mesa A'])
     assert.deepEqual(rb.arrivedDesks, ['desk-1'])
     assert.equal(b.work.profiles[0]?.cwd, at(b, 'work'))
@@ -299,7 +299,7 @@ describe('sync engine (in-memory provider)', () => {
     const ra = await a.engine.sync()
     assert.deepEqual(ra.pulled, ['desks/a1.json'])
     assert.deepEqual(deskNames(a), ['Mesa B'])
-    assert.deepEqual(ra.applied, { profiles: false, layout: true, slots: false, settings: false, keybindings: false })
+    assert.deepEqual(ra.applied, { profiles: false, layout: true, slots: false, settings: false, keybindings: false, habits: false })
     assert.equal((a.work.layout.desks as { id: string }[])[0]!.id, 'desk-1', 'the local id stays')
   })
 

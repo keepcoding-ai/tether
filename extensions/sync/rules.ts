@@ -97,7 +97,7 @@ export function titleOf(v: SyncView, now: number): string {
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
-const APPLIED_WORDS: readonly [string, string][] = [['profiles', 'perfis'], ['layout', 'mesas'], ['slots', 'terminais'], ['settings', 'preferências'], ['keybindings', 'atalhos']]
+const APPLIED_WORDS: readonly [string, string][] = [['profiles', 'perfis'], ['layout', 'mesas'], ['slots', 'terminais'], ['settings', 'preferências'], ['keybindings', 'atalhos'], ['habits', 'hábitos das mesas']]
 
 /** "Chegou: perfis, mesas (2 novas) · Subiram 3 itens" in one line. */
 export function headlineOf(r: SyncReportShape): string {
