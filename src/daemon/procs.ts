@@ -157,6 +157,12 @@ export interface ProcState {
   uses?: UseView[]
   /** Runs outside tether and was adopted (`pid` is the adopted one; no run, no log, no exit code). */
   external?: boolean
+  /**
+   * A device watches this process' output from afar now (a `remote` connection attached to it, RR6 B-2): present only then,
+   * like `SlotState.afar`, so the board can wear the mark. Always derived by tetherd from its connections, never set by a
+   * client. No `typedAt`: a process takes no keys.
+   */
+  afar?: Record<string, never>
 }
 
 // ---- validation ---------------------------------------------------------------------------------

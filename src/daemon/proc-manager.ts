@@ -100,6 +100,8 @@ export interface ProcManagerOptions {
   sampleSoon?: () => void
   /** Output of a process whose output someone watches (attachOutput). */
   onData?: (name: string, data: string) => void
+  /** Does a `remote` connection watch this process' output now? (tetherd's connections decide; the state's `afar`). */
+  watchedFromAfar?: (name: string) => boolean
 }
 
 interface Entry {
@@ -144,6 +146,7 @@ export class ProcManager {
   private readonly sampleSoon: (() => void) | undefined
   private readonly onData: ((name: string, data: string) => void) | undefined
   private readonly protectedPids: (() => number[]) | undefined
+  private readonly watchedFromAfar: ((name: string) => boolean) | undefined
   private readonly afarCaps: AfarCaps
   /** Names whose output tetherd is attached to in the host (a new host connection attaches them again). */
   private readonly watched = new Set<string>()
@@ -171,6 +174,7 @@ export class ProcManager {
     this.sampleSoon = opts.sampleSoon
     this.onData = opts.onData
     this.protectedPids = opts.protectedPids
+    this.watchedFromAfar = opts.watchedFromAfar
     this.afarCaps = opts.afarCaps ?? new AfarCaps()
   }
 
@@ -240,6 +244,12 @@ export class ProcManager {
       if (err instanceof HostRequestError && err.code === 'unknown-run') return undefined
       throw err
     }
+  }
+
+  /** The process began or stopped being watched from afar: its state goes out again (the `afar` it carries changed). */
+  afarChanged(name: string): void {
+    const e = this.entries.get(name)
+    if (e) this.emit(e)
   }
 
   /** Stops relaying the process' output (the last watcher left). */
@@ -531,6 +541,7 @@ export class ProcManager {
     if (e.memoryMB !== undefined && (s.status === 'running' || s.status === 'stopping')) s.memoryMB = e.memoryMB
     const uses = liveUses(e.uses)
     if (uses.length) s.uses = uses.map(useView)
+    if (this.watchedFromAfar?.(e.card.name)) s.afar = {}
     return s
   }
 

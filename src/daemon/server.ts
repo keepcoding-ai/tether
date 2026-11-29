@@ -548,7 +548,12 @@ class DaemonImpl implements Daemon {
       exec: this.executor,
       store: this.store,
       log: this.log,
-      broadcast: (msg) => this.broadcast(msg),
+      broadcast: (msg) => {
+        // A forgotten process takes its watchers with it: a later process of the same name is not watched (nor "seen from
+        // afar") by whoever watched the old one.
+        if (msg.t === 'proc-removed') this.dropProcWatchers(msg.name)
+        this.broadcast(msg)
+      },
       author: (by, client) => this.procAuthor(by, client),
       connectHost: opts.connectProcHost ?? ((launch) => launch
         ? HostClient.ensure({ home: opts.home, keyHome: hostHome(procdPipe), pipe: procdPipe, node: process.env.TETHER_NODE?.trim() || process.execPath, env: process.env, log: this.log })
@@ -564,6 +569,7 @@ class DaemonImpl implements Daemon {
       },
       sampleSoon: () => this.kickMemory(),
       onData: (name, data) => { for (const c of this.procWatchers.get(name) ?? []) this.send(c, { t: 'proc-data', name, data }) },
+      watchedFromAfar: (name) => this.procWatchedFromAfar(name),
     })
     this.door = opts.door ?? new DoorHost({ log: this.log })
     this.door.attach(this.slotPort())
@@ -2162,9 +2168,32 @@ class DaemonImpl implements Daemon {
   private unwatchProc(client: Client, name: string): void {
     client.procsWatched.delete(name)
     const set = this.procWatchers.get(name)
-    if (!set?.delete(client) || set.size) return
+    const afar = this.procWatchedFromAfar(name)
+    if (!set?.delete(client)) return
+    this.procAfarChanged(name, afar)
+    if (set.size) return
     this.procWatchers.delete(name)
     this.procs.detachOutput(name)
+  }
+
+  /** The process is gone from the board: nobody watches its name any more (the host already forgot its run). */
+  private dropProcWatchers(name: string): void {
+    const set = this.procWatchers.get(name)
+    if (!set) return
+    for (const c of set) c.procsWatched.delete(name)
+    this.procWatchers.delete(name)
+    this.procs.detachOutput(name)
+  }
+
+  /** A `remote` connection (the portal, on a device's behalf) watches the process' output now: the state's `afar`. */
+  private procWatchedFromAfar(name: string): boolean {
+    for (const c of this.procWatchers.get(name) ?? []) if (c.kind === 'remote') return true
+    return false
+  }
+
+  /** The process began or stopped being watched from afar: its state goes out again (the `proc` event), and only then. */
+  private procAfarChanged(name: string, before: boolean): void {
+    if (this.procWatchedFromAfar(name) !== before) this.procs.afarChanged(name)
   }
 
   private send(client: Client, msg: DaemonMessage): void {
@@ -2563,9 +2592,11 @@ class DaemonImpl implements Daemon {
         const name = String(req.name)
         const known = client.procsWatched.has(name)
         client.procsWatched.add(name)
+        const afar = this.procWatchedFromAfar(name)
         let set = this.procWatchers.get(name)
         if (!set) this.procWatchers.set(name, set = new Set())
         set.add(client)
+        this.procAfarChanged(name, afar)
         let scrollback: string | undefined
         try {
           scrollback = await this.procAct(() => this.procs.attachOutput(name))
