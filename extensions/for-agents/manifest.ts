@@ -32,5 +32,19 @@ export const manifest: ExtensionManifest = {
     // The inventory: a pad of the right bar that draws its own header ("O que Atrium pode · kai-aware"); one view, which follows
     // the desk on screen or the desk or pane a command pointed it at.
     pads: [{ id: 'for-agents.inventory', title: 'O que o agente pode', icon: 'sliders-horizontal', defaultSide: 'right', scope: 'global', absorbsHeader: true, order: 50 }],
+    // The refusal of permission cards (read live: server.ts `denyPermissionPromptsEnabled`, daemon/deny-on-screen.ts). Both default on.
+    // The old keys `agents.claude.denyPermissionPrompts` / `agents.denyPermissionPromptsOnScreen` still count when the new one is unset.
+    settings: {
+      denyPermissionPrompts: {
+        type: 'boolean', default: true, order: 1,
+        title: 'Recusar sozinho as perguntas de permissão do Claude',
+        description: 'Com as permissões liberadas, a pergunta de comando perigoso vira um "não" com a ordem de repensar, em vez de prender o agente esperando alguém.',
+      },
+      denyPermissionPromptsOnScreen: {
+        type: 'boolean', default: true, order: 2,
+        title: 'Recusar na tela as perguntas de permissão de Soul e Codex',
+        description: 'Em guia sem dono e com as permissões liberadas, o tether responde "não" ao cartão e avisa o agente.',
+      },
+    },
   },
 }

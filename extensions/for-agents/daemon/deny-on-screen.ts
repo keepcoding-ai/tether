@@ -30,8 +30,10 @@ export const DENY_MESSAGE =
   'Não reescreva o mesmo comando de outro jeito. Repense o passo na direção da segurança: por que isto precisava ser feito? ' +
   'Na dúvida, deixe como está e relate.'
 
-/** `agents.denyPermissionPromptsOnScreen` in settings.json; read at every edge. Default on: only `false` turns it off. */
-export const SETTING_KEY = 'agents.denyPermissionPromptsOnScreen'
+/** `extensions.for-agents.denyPermissionPromptsOnScreen` in settings.json (declared in the manifest); read at every edge. Default on: only `false` turns it off. */
+export const SETTING_KEY = 'extensions.for-agents.denyPermissionPromptsOnScreen'
+/** The key before the manifest declared it: still honoured when the new one is unset. */
+export const LEGACY_SETTING_KEY = 'agents.denyPermissionPromptsOnScreen'
 /** The engines this covers. */
 const KINDS: readonly string[] = ['soul', 'codex']
 /** After "no", how long the card has to leave the screen before the message is delivered, and how often it is checked. */
@@ -113,7 +115,7 @@ export class ScreenDenier {
   /** The pane's own conditions: live, an engine covered, unsafe, waiting for the person and commanded by no one. */
   private qualifies(s: SlotState | undefined): s is SlotState {
     if (!s || !slotIsLive(s) || !s.unsafe || !KINDS.includes(s.kind) || s.attention !== 'waiting' || s.attentionFor) return false
-    if (this.api.settings.get<unknown>(SETTING_KEY) === false) return false
+    if ((this.api.settings.get<unknown>(SETTING_KEY) ?? this.api.settings.get<unknown>(LEGACY_SETTING_KEY)) === false) return false
     return this.store.effectiveOf(s.slotId).commander === undefined
   }
 
