@@ -1,6 +1,6 @@
 // E2E of the right-click menu of a link in the note editor (app/renderer/monaco-links.ts installNoteLinkMenu): against the real
 // tetherd on a private home/pipe, hidden window, one PowerShell pane:
-//   1. a right click on a tether://tab link shows "Ir para a guia" / "Espiar" / "Copiar link" (with their key hints) on top, a
+//   1. a right click on a tether://tab link shows "Abrir em guia" / "Espiar" / "Visualizar" / "Copiar link" (with their key hints) on top, a
 //      separator, and under it exactly the rows of the editor's own menu (read from a right click on plain text);
 //   2. a right click on an http link shows the rows of http; "Copiar link" fills the clipboard (the text that was there is saved
 //      first and put back at the end);
@@ -160,7 +160,7 @@ test('menu de link no editor de notas: linhas do link no topo do menu do editor;
 
     // A tether://tab link.
     const guide = await rightClickAt(page, await pointOf(page, noteId, `tab/${slot.slice(0, 8)}`))
-    const top = ['Ir para a guia [Ctrl+clique]', 'Espiar [Alt+clique]', '-', 'Copiar link']
+    const top = ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-', 'Copiar link']
     assert.deepEqual(guide.slice(0, top.length), top)
     assert.deepEqual(guide.slice(top.length), ['-', ...plain], 'under the link rows, a separator and the editor menu as it is')
     await page.screenshot({ path: join(shots, 'l3-menu-note.png') })
@@ -168,7 +168,7 @@ test('menu de link no editor de notas: linhas do link no topo do menu do editor;
 
     // An http link; "Copiar link" copies it.
     const web = await rightClickAt(page, await pointOf(page, noteId, 'localhost:9'))
-    const webTop = ['Abrir no navegador do sistema [Ctrl+clique]', 'Abrir no navegador do tether', 'Abrir ao lado', '-', 'Copiar link']
+    const webTop = ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Copiar link']
     assert.deepEqual(web.slice(0, webTop.length), webTop)
     assert.deepEqual(web.slice(webTop.length), ['-', ...plain])
     await page.locator('.monaco-menu .action-label', { hasText: 'Copiar link' }).first().click()

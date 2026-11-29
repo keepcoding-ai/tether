@@ -177,9 +177,11 @@ describe('daemon: switch off', () => {
     }
   })
 
-  test('agents.claude.denyPermissionPrompts: default on, off only when false', () => {
+  test('extensions.for-agents.denyPermissionPrompts: default on, off only when false (the old agents.claude key too)', () => {
     assert.equal(denyPermissionPromptsEnabled({}), true)
     assert.equal(denyPermissionPromptsEnabled({ agents: { claude: { denyPermissionPrompts: true } } }), true)
     assert.equal(denyPermissionPromptsEnabled({ agents: { claude: { denyPermissionPrompts: false } } }), false)
+    assert.equal(denyPermissionPromptsEnabled({ extensions: { 'for-agents': { denyPermissionPrompts: false } } }), false)
+    assert.equal(denyPermissionPromptsEnabled({ extensions: { 'for-agents': { denyPermissionPrompts: true } }, agents: { claude: { denyPermissionPrompts: false } } }), true, 'the new key wins')
   })
 })

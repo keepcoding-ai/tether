@@ -1,17 +1,21 @@
 // The rows of the context menu of a link, by kind of link (pure, unit-tested in test/unit/app.link-menu-rules.test.ts).
-// One menu for every surface (terminal, markdown preview, channel): right-click on a link opens it; Ctrl+click still follows
-// the link, and Alt+click on a link to a pane peeks at it. The hint on the right of a row names the gesture that does the same.
+// One menu for every surface (terminal, markdown preview, channel): right-click on a link opens it. The rows that a gesture
+// also does carry that gesture as the hint on their right (link-gesture-rules.ts: Ctrl is the link key).
 import type { LinkTarget } from '../shared/links.ts'
 import { channelUrl, parseTetherUrl } from '../shared/tether-url.ts'
+import { EXTERNAL_HINT, openHint, peekHint, viewHint } from './link-gesture-rules.ts'
 
-/** What a row does. `follow` is what Ctrl+click does; `follow-side` opens it beside; `peek` is Alt+click on a pane link. */
-export type LinkMenuAction = 'follow' | 'follow-side' | 'peek' | 'copy' | 'reveal' | 'show-in-folder' | 'copy-relative' | 'bridge' | 'browser' | 'browser-side'
+/**
+ * What a row does. `follow` is what Ctrl+click does ("Abrir em guia"); `follow-side` opens it beside; `peek` / `view` are
+ * Ctrl+Alt+click / Ctrl+Shift+click on a link with a quick view (the small / large card); `external` is the middle button.
+ */
+export type LinkMenuAction = 'follow' | 'follow-side' | 'peek' | 'view' | 'external' | 'copy' | 'reveal' | 'show-in-folder' | 'copy-relative' | 'bridge' | 'browser' | 'browser-side'
 
 export interface LinkMenuRow { action: LinkMenuAction; label: string; icon: string; hint?: string }
 export type LinkMenuLine = LinkMenuRow | 'sep'
 
 export interface LinkMenuFacts {
-  /** The link names a pane the app has live, of any type (only then can it be peeked at). */
+  /** The link has a quick view (link-preview-rules.ts linkPreviewOf): it then gets "Espiar" and "Visualizar". */
   peekable: boolean
   mac: boolean
   /** The folders the explorer shows (agents' and pinned ones); undefined when the explorer is off. Only a file under one can be shown in its tree. */
@@ -25,13 +29,16 @@ export interface LinkMenuFacts {
    * daemon is down or no browser is connected. Only then does an http(s) link get "Abrir no <nome> pelo Bridge".
    */
   bridgeBrowser?: string
-  /** The browser extension is on and publishes its opener: an http(s) link then gets the two rows for the tether's own browser. */
+  /**
+   * The browser extension is on and publishes its opener: an http(s) link then opens in a tab of the tether's own browser
+   * ("Abrir em guia", Ctrl+click) and beside ("Abrir ao lado").
+   */
   tetherBrowser?: boolean
 }
 
-/** The follow modifier as the person reads it. */
-export const followKey = (mac: boolean): string => (mac ? 'Cmd+clique' : 'Ctrl+clique')
-/** The peek modifier as the person reads it. */
+/** The follow gesture of a link as the person reads it (link-gesture-rules.ts openHint). */
+export const followKey = openHint
+/** The peek gesture of a TAB's header (Alt+click on the tab, isPeekClick), as the person reads it. Links peek with peekHint. */
 export const peekKey = (mac: boolean): string => (mac ? 'Opção+clique' : 'Alt+clique')
 
 /**
@@ -86,54 +93,52 @@ export function explorerCanReveal(target: LinkTarget, facts: Pick<LinkMenuFacts,
 
 /** The rows of a link's menu; empty for what is not followed (an anchor, an ignored link). */
 export function linkMenuPlan(target: LinkTarget, facts: LinkMenuFacts): LinkMenuLine[] {
-  const follow = followKey(facts.mac)
+  const open: LinkMenuRow = { action: 'follow', label: 'Abrir em guia', icon: 'arrow-square-out', hint: openHint(facts.mac) }
+  // Only a link with a quick view (link-preview-rules.ts) gets "Espiar" and "Visualizar", right after "Abrir em guia".
+  const peeks: LinkMenuRow[] = facts.peekable ? [
+    { action: 'peek', label: 'Espiar', icon: 'eye', hint: peekHint(facts.mac) },
+    { action: 'view', label: 'Visualizar', icon: 'arrows-out', hint: viewHint(facts.mac) },
+  ] : []
+  const outside: LinkMenuRow = { action: 'external', label: 'Abrir fora do tether', icon: 'arrow-square-out', hint: EXTERNAL_HINT }
   switch (target.kind) {
     case 'tether': {
       const link = parseTetherUrl(target.url)
       if (!link) return []
-      if (link.kind === 'tab') {
-        return [
-          { action: 'follow', label: 'Ir para a guia', icon: 'arrow-square-out', hint: follow },
-          ...(facts.peekable ? [{ action: 'peek', label: 'Espiar', icon: 'eye', hint: peekKey(facts.mac) } satisfies LinkMenuRow] : []),
-          'sep',
-          { action: 'copy', label: 'Copiar link', icon: 'copy' },
-        ]
-      }
+      if (link.kind === 'tab') return [open, ...peeks, 'sep', { action: 'copy', label: 'Copiar link', icon: 'copy' }]
       return [
-        { action: 'follow', label: 'Abrir nota', icon: 'arrow-square-out', hint: follow },
+        open,
+        ...peeks,
         { action: 'follow-side', label: 'Abrir ao lado', icon: 'columns' },
         'sep',
         { action: 'copy', label: 'Copiar link', icon: 'copy' },
       ]
     }
     case 'channel':
-      return [
-        { action: 'follow', label: 'Abrir canal', icon: 'arrow-square-out', hint: follow },
-        'sep',
-        { action: 'copy', label: 'Copiar link', icon: 'copy' },
-      ]
+      return [open, ...peeks, 'sep', { action: 'copy', label: 'Copiar link', icon: 'copy' }]
     case 'external':
+      // With the tether's browser an address opens in a tab of it (Ctrl+click) and outside with the middle button; without it,
+      // it opens outside even on Ctrl+click (the system's browser): one row, the outside one.
       return [
-        { action: 'follow', label: 'Abrir no navegador do sistema', icon: 'arrow-square-out', hint: follow },
         ...(facts.tetherBrowser ? [
-          { action: 'browser', label: 'Abrir no navegador do tether', icon: 'globe-simple' } satisfies LinkMenuRow,
+          { ...open, icon: 'globe-simple' } satisfies LinkMenuRow,
+          ...peeks,
           { action: 'browser-side', label: 'Abrir ao lado', icon: 'columns' } satisfies LinkMenuRow,
         ] : []),
+        outside,
         ...(facts.bridgeBrowser ? [{ action: 'bridge', label: `Abrir no ${facts.bridgeBrowser} pelo Bridge`, icon: 'globe-simple' } satisfies LinkMenuRow] : []),
         'sep',
         { action: 'copy', label: 'Copiar link', icon: 'copy' },
       ]
     case 'file':
       if (target.isDirectory) {
-        return [
-          { action: 'follow', label: 'Abrir pasta', icon: 'folder-open', hint: follow },
-          'sep',
-          { action: 'copy', label: 'Copiar caminho', icon: 'copy' },
-        ]
+        // A folder opens in the system's file manager even on Ctrl+click: one row, the outside one.
+        return [{ ...outside, icon: 'folder-open' }, 'sep', { action: 'copy', label: 'Copiar caminho', icon: 'copy' }]
       }
       return [
-        { action: 'follow', label: 'Abrir', icon: 'file', hint: follow },
+        { ...open, icon: 'file' },
+        ...peeks,
         { action: 'follow-side', label: 'Abrir ao lado', icon: 'columns' },
+        outside,
         'sep',
         ...(explorerCanReveal(target, facts) ? [{ action: 'reveal', label: 'Mostrar no explorador do tether', icon: 'target' } satisfies LinkMenuRow] : []),
         { action: 'show-in-folder', label: 'Mostrar na pasta do sistema', icon: 'arrow-square-out' },

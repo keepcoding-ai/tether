@@ -90,8 +90,8 @@ export function initialKeyOf(keys: readonly string[]): string | undefined {
   return keys.find(k => k.startsWith('wait:')) ?? keys.find(k => k.startsWith('conv:')) ?? keys.find(k => !isGesture(k)) ?? keys[0]
 }
 
-/** The gestures of the casing ("Trancar", "+ Novo", the channel's bar): never the first focus while there is content. */
-const isGesture = (k: string): boolean => k.startsWith('lock:') || k.startsWith('new:') || k.startsWith('bar:')
+/** The gestures of the casing ("Trancar", "+ Novo", the channel's bar, the fold headers): never the first focus while there is content. */
+const isGesture = (k: string): boolean => k.startsWith('lock:') || k.startsWith('new:') || k.startsWith('bar:') || k.startsWith('toggle:')
 
 /** The casing's own items: there from the first paint, they are not the house's content and never take the first focus. */
 const isCasing = (k: string): boolean => k.startsWith('chip:') || isGesture(k)

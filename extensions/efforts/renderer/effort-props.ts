@@ -2,7 +2,7 @@
 // undoes). A save is a `set` (or a `tag` for labels) as the person. A cell being edited is never repainted by an event.
 import type { Label } from '../rules.ts'
 import { labelChip } from './card.ts'
-import { DESK_RULE_TEXT, deskOptions, deskView } from './desk-rules.ts'
+import { DESK_RULE_TEXT, NEW_DESK_RETRY, NEW_DESK_VALUE, deskOptions, isUnknownDeskRefusal, deskView, newDeskName } from './desk-rules.ts'
 import { el } from './dom.ts'
 import { channelEmbeds } from '../../channels/renderer/embed.ts'
 import { linkHref, speechOrigin, TEXT_PROPS, textChange, type EffortActs, type EffortRead, type TextProp } from './effort-rules.ts'
@@ -17,6 +17,8 @@ export interface PropsDeps {
   /** "ver como arquivo": opens the effort's EFFORT.md. */
   openAsFile(): void
   desks(): readonly DeskRef[]
+  /** Makes a desk with this name, at the end of the row and out of sight; its id. Absent: no "Nova mesa" option. */
+  createDesk?(name: string): string
   labels(): readonly Label[]
 }
 
@@ -76,7 +78,19 @@ export function createProps(deps: PropsDeps): Props {
     const was = cur.effort.desk ?? ''
     deskErr.hidden = true
     // The refusal (a system desk, a repeated name) is worded here, beside the field, with no dialog.
-    deps.acts.request('set', { effort: cur.effort.id, desk: deskSel.value }).catch((e: unknown) => {
+    // "Nova mesa para este effort": the desk is born with the effort's title, then given to it by the same `set`.
+    const fresh = deskSel.value === NEW_DESK_VALUE && deps.createDesk !== undefined
+    const desk = fresh ? deps.createDesk!(newDeskName(cur.effort)) : deskSel.value
+    const effort = cur.effort.id
+    const give = async (): Promise<void> => {
+      for (let n = 1; ; n++) {
+        try { await deps.acts.request('set', { effort, desk, ...(fresh ? { deskCreated: true } : {}) }); return } catch (e) {
+          if (!fresh || n >= NEW_DESK_RETRY.tries || !isUnknownDeskRefusal((e as Error).message)) throw e
+          await new Promise(r => setTimeout(r, NEW_DESK_RETRY.waitMs))
+        }
+      }
+    }
+    give().catch((e: unknown) => {
       deskSel.value = was
       deskErr.textContent = (e as Error).message || 'Não foi possível trocar a mesa.'
       deskErr.hidden = false
@@ -142,12 +156,12 @@ export function createProps(deps: PropsDeps): Props {
   }
 
   // ---- labels
-  const lbl = place('labels', 'Labels', true)
+  const lbl = place('labels', 'Etiquetas', true)
   const chips = el('div', 'ef-pr-chips')
   const addWrap = el('span', 'ef-ep-wrap')
   const add = el('button', 'ef-btn ef-pr-addlb')
   add.type = 'button'
-  add.append(glyph('plus'), document.createTextNode('Label'))
+  add.append(glyph('plus'), document.createTextNode('Etiqueta'))
   addWrap.append(add)
   lbl.v.append(chips, addWrap)
   add.addEventListener('click', () => {
@@ -155,7 +169,7 @@ export function createProps(deps: PropsDeps): Props {
     const r = cur
     const have = new Set(r.effort.labels)
     const rows = [
-      { key: '__new', text: 'nova label', node: el('span', 'ef-pr-newlb', 'Nova label…') },
+      { key: '__new', text: 'nova etiqueta', node: el('span', 'ef-pr-newlb', 'Nova etiqueta…') },
       ...deps.labels().filter(l => !have.has(l.id)).map(l => ({ key: l.id, text: l.text, node: labelChip(l) })),
     ]
     openPopover(add, rows, key => {
@@ -167,11 +181,11 @@ export function createProps(deps: PropsDeps): Props {
             const made = await deps.acts.request('label', { text: v.text, fg: v.fg, bg: v.bg, ...(v.icon ? { icon: v.icon } : {}) }) as { label: Label }
             await deps.acts.request('tag', { effort: r.effort.id, add: [made.label.id] })
             return undefined
-          } catch (e) { return (e as Error).message || 'Não foi possível criar a label.' }
+          } catch (e) { return (e as Error).message || 'Não foi possível criar a etiqueta.' }
         },
         remove: async () => undefined,
       }, add)
-    }, { search: true, empty: 'Nenhuma label livre.' })
+    }, { search: true, empty: 'Nenhuma etiqueta livre.' })
   })
 
   // ---- request, participants, dates
@@ -188,7 +202,7 @@ export function createProps(deps: PropsDeps): Props {
       for (const p of TEXT_PROPS) paintText(p.key, r)
       if (document.activeElement !== deskSel) {
         const known = deps.desks()
-        deskSel.replaceChildren(...deskOptions(known).map(o => new Option(o.text, o.value)))
+        deskSel.replaceChildren(...deskOptions(known, deps.createDesk !== undefined).map(o => new Option(o.text, o.value)))
         const view = deskView(e, new Map(known.map(d => [d.id, d.name])))
         if (view?.gone) {
           // A desk that is gone is not offered, only shown: grey, with its id in the tooltip.
@@ -209,8 +223,8 @@ export function createProps(deps: PropsDeps): Props {
         wrap.append(l ? labelChip(l) : el('span', 'ef-mut', id))
         const x = el('button', 'ef-pr-x')
         x.type = 'button'
-        x.title = 'Tirar a label'
-        x.setAttribute('aria-label', `Tirar a label ${l?.text ?? id}`)
+        x.title = 'Tirar a etiqueta'
+        x.setAttribute('aria-label', `Tirar a etiqueta ${l?.text ?? id}`)
         x.append(glyph('x'))
         x.addEventListener('click', () => { void deps.acts.act('tag', { effort: e.id, remove: [id] }) })
         wrap.append(x)

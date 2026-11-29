@@ -61,10 +61,17 @@ export interface ComputerLastAction {
   summary: string
 }
 
+/** Who flipped the switch: the person (the pad, the frame, the shortcut) or an agent through ComputerControl. */
+export type ControlActor = { kind: 'person' } | { kind: 'agent'; slotId: string; name: string }
+
 /** The control as the app sees it (event `state`, request `status`). Times are epoch ms. */
 export interface ComputerState {
   control: ComputerControlMode
   pausedAt: number | null
+  /** Who paused (while paused) and who resumed last (until the next pause); null when nobody did yet. */
+  pausedBy?: ControlActor | null
+  resumedBy?: ControlActor | null
+  resumedAt?: number | null
   /** `at`: the last physical input known (from the last gated action's check); `hook` as the executor said it. */
   person: { active: boolean; at: number | null; hook: string | null }
   /** Null when nobody holds the turn (or it lapsed). */
@@ -106,6 +113,9 @@ export class ComputerControl {
   private readonly lastCap: number
   private mode: ComputerControlMode = 'agent'
   private pausedAt: number | null = null
+  private pausedBy: ControlActor | null = null
+  private resumedBy: ControlActor | null = null
+  private resumedAt: number | null = null
   private personAt: number | null = null
   private hook: string | null = null
   private held: Held | undefined
@@ -128,19 +138,33 @@ export class ComputerControl {
 
   get control(): ComputerControlMode { return this.mode }
 
-  /** Every agent's mouse and keyboard actions are refused from now on. False when it was paused already. */
-  pause(): boolean {
+  /** The name of a slot as the person sees it. */
+  name(slotId: string): string { return this.nameOf(slotId) }
+
+  private actor(slotId: string | undefined): ControlActor {
+    return slotId === undefined ? { kind: 'person' } : { kind: 'agent', slotId, name: this.nameOf(slotId) }
+  }
+
+  /** Every agent's mouse and keyboard actions are refused from now on. `bySlot`: the agent that paused (absent: the person). False when it was paused already. */
+  pause(bySlot?: string): boolean {
     if (this.mode === 'paused') return false
     this.mode = 'paused'
     this.pausedAt = this.now()
+    this.pausedBy = this.actor(bySlot)
+    this.resumedBy = null
+    this.resumedAt = null
     this.changed()
     return true
   }
 
-  resume(): boolean {
+  /** `bySlot`: the agent that resumed (absent: the person). False when it was not paused. */
+  resume(bySlot?: string): boolean {
     if (this.mode === 'agent') return false
     this.mode = 'agent'
     this.pausedAt = null
+    this.pausedBy = null
+    this.resumedBy = this.actor(bySlot)
+    this.resumedAt = this.now()
     this.changed()
     return true
   }
@@ -215,6 +239,9 @@ export class ComputerControl {
     return {
       control: this.mode,
       pausedAt: this.pausedAt,
+      pausedBy: this.pausedBy,
+      resumedBy: this.resumedBy,
+      resumedAt: this.resumedAt,
       person: { active: this.personActive(), at: this.personAt, hook: this.hook },
       turn: h ? { slotId: h.slotId, name: h.name, since: h.since, until: h.batch > 0 ? null : h.until } : null,
       now: t,

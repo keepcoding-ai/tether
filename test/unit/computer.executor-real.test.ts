@@ -89,4 +89,33 @@ describe('executor.ps1, ops without screen and without input', { skip: process.p
     assert.equal(r.ok, false)
     assert.match(String(r.error), /outside the virtual screen/)
   })
+
+  // `dry` builds the event list and returns it before any SendInput: nothing reaches the keyboard.
+  type Ev = { vk: number; scan: number; flags: number }
+  const plan = async (keys: string, extra: Record<string, unknown> = {}) => {
+    const r = await ask('key', { keys, dry: true, ...extra })
+    assert.equal(r.ok, true, r.error)
+    return (r.result as { events: Ev[] }).events
+  }
+  const shape = (ev: Ev[]) => ev.map(e => `${e.vk.toString(16)}${e.flags & 2 ? '^' : 'v'}`)
+
+  test('key plans one chord as a single ordered batch: modifiers down, main down, main up, modifiers up reversed', async () => {
+    const f4 = await plan('alt+f4')
+    assert.deepEqual(shape(f4), ['12v', '73v', '73^', '12^'])
+    assert.ok(f4.every(e => e.scan !== 0), 'scan codes are filled')
+    assert.deepEqual(shape(await plan('ctrl+shift+s')), ['11v', '10v', '53v', '53^', '10^', '11^'])
+    assert.deepEqual(shape(await plan('ctrl+shift+s', { repeat: 2 })), ['11v', '10v', '53v', '53^', '53v', '53^', '10^', '11^'])
+  })
+
+  test('key marks the extended keys with KEYEVENTF_EXTENDEDKEY and plans modifier-only presses', async () => {
+    assert.deepEqual((await plan('delete')).map(e => e.flags), [1, 3])
+    assert.deepEqual((await plan('a')).map(e => e.flags), [0, 2])
+    assert.deepEqual(shape(await plan('ctrl+shift')), ['11v', '10v', '10^', '11^'])
+  })
+
+  test('key with expect refuses, before pressing anything, when that window is not in front, and says which one is', async () => {
+    const r = await ask('key', { keys: 'alt+f4', expect: 1, dry: true })
+    assert.equal(r.ok, false)
+    assert.match(String(r.error), /foreground window is not the expected one \(in front: hwnd \d+ ".*"\)/)
+  })
 })

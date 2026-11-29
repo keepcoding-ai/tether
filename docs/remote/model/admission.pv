@@ -1,0 +1,64 @@
+(* Admission at an honest relay, revocation by H_DENY and the change of K_T (spec 5.1 to 5.5, 6.1, 6.3; E-6).
+   proverif -lib tether-remote admission.pv
+
+   Here the house leg (portal ↔ relay) is protected ONLY by what the protocol itself signs: the network between
+   the portal and the relay is the attacker. admission-tls.pv is the same model with that leg inside a WSS session
+   with the real relay.
+
+   Two houses, each with a device stolen in phase 0 (its K_A and its ticket are the attacker's from the start):
+   - house A revokes it by H_DENY (6.1): in phase 1 its link sends the ticketId of the stolen device;
+   - house B changes K_T (6.1, E-6): in phase 1 its portal starts again with only the new key, every device revoked,
+     and new tickets only for devices paired again (fresh K_A). *)
+
+free skHA, skRA, skTA: skey [private].
+free skHB, skRB, skTB1, skTB2: skey [private].
+free skArevA, skArevB: skey [private].
+free tidRevA, tidRevB: bitstring [private].
+
+(* Only a ticket the house issued opens a route (A and B). *)
+query tid: bitstring, kA: pkey, nR: bitstring, ph: bitstring, ph2: bitstring;
+  event(RelayAdmits(H((L_houseid, pk(skHA))), tid, kA, nR, ph)) ==> event(HouseIssued(H((L_houseid, pk(skHA))), tid, kA, ph2)).
+query tid: bitstring, kA: pkey, nR: bitstring, ph: bitstring, ph2: bitstring;
+  event(RelayAdmits(H((L_houseid, pk(skHB))), tid, kA, nR, ph)) ==> event(HouseIssued(H((L_houseid, pk(skHB))), tid, kA, ph2)).
+
+(* The ticket is not a bearer token: each admission matches one proof of possession of K_A over that fresh n_R,
+   unless K_A is stolen (for the two honest houses; a house of the attacker admits devices of the attacker). *)
+query tid: bitstring, kA: pkey, nR: bitstring, ph: bitstring;
+  inj-event(RelayAdmits(H((L_houseid, pk(skHA))), tid, kA, nR, ph)) ==> inj-event(DeviceProves(H((L_houseid, pk(skHA))), tid, kA, nR)) || event(Stolen(kA)).
+query tid: bitstring, kA: pkey, nR: bitstring, ph: bitstring;
+  inj-event(RelayAdmits(H((L_houseid, pk(skHB))), tid, kA, nR, ph)) ==> inj-event(DeviceProves(H((L_houseid, pk(skHB))), tid, kA, nR)) || event(Stolen(kA)).
+
+(* Revocation by H_DENY: in phase 1 the stolen device of A is not admitted. *)
+query nR: bitstring; event(RelayAdmits(H((L_houseid, pk(skHA))), tidRevA, pk(skArevA), nR, PH1)).
+
+(* Change of K_T: in phase 1 the stolen device of B is not admitted with its old ticket. *)
+query tid: bitstring, nR: bitstring; event(RelayAdmits(H((L_houseid, pk(skHB))), tid, pk(skArevB), nR, PH1)).
+
+(* Sanity (expected false = reachable): the new tickets of B and the live tickets of A are admitted in phase 1. *)
+query tid: bitstring, kA: pkey, nR: bitstring; event(RelayAdmits(H((L_houseid, pk(skHB))), tid, kA, nR, PH1)).
+query tid: bitstring, kA: pkey, nR: bitstring; event(RelayAdmits(H((L_houseid, pk(skHA))), tid, kA, nR, PH1)).
+
+process
+  out(c, (pk(skHA), pk(skHB)));
+  let hidA = H((L_houseid, pk(skHA))) in
+  let hidB = H((L_houseid, pk(skHB))) in
+  event HouseIssued(hidA, tidRevA, pk(skArevA), PH0);
+  event Stolen(pk(skArevA));
+  out(c, (skArevA, ticketOf(skTA, hidA, tidRevA, pk(skArevA))));
+  event HouseIssued(hidB, tidRevB, pk(skArevB), PH0);
+  event Stolen(pk(skArevB));
+  out(c, (skArevB, ticketOf(skTB1, hidB, tidRevB, pk(skArevB))));
+  (
+    RelaySocket(c, PH0) | HouseLink(c, skHA, skRA, skTA, NODENY)
+  | RelaySocket(c, PH0) | HouseLink(c, skHB, skRB, skTB1, NODENY)
+  | ! RelaySocket(c, PH0)
+  | ! IssueTicket(skHA, skTA, PH0)
+  | ! IssueTicket(skHB, skTB1, PH0)
+  | phase 1; (
+      RelaySocket(c, PH1) | HouseLink(c, skHA, skRA, skTA, tidRevA)
+    | RelaySocket(c, PH1) | HouseLink(c, skHB, skRB, skTB2, NODENY)
+    | ! RelaySocket(c, PH1)
+    | ! IssueTicket(skHA, skTA, PH1)
+    | ! IssueTicket(skHB, skTB2, PH1)
+    )
+  )

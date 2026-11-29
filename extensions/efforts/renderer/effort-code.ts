@@ -134,7 +134,7 @@ export function createCode(deps: CodeDeps): Code {
     const box = el('form', 'ef-cd-edit')
     const b = field('Ramo do trabalho', c.branch, 'agent/…', 'branch')
     const d = field('Ramo de entrega', c.delivery ?? '', 'vazio = o padrão do repositório', 'delivery')
-    const p = field('Pedido de merge', c.pr ?? '', 'endereço (opcional)', 'pr')
+    const p = field('Pedido de mesclagem', c.pr ?? '', 'endereço (opcional)', 'pr')
     const save = el('button', 'ef-btn solid', 'Salvar')
     save.type = 'submit'
     const cancel = el('button', 'ef-btn', 'Cancelar')
@@ -248,8 +248,22 @@ export function createCode(deps: CodeDeps): Code {
     acts.append(cancel, ok)
     form.replaceChildren(row, branch.wrap, delivery.wrap, err, acts)
     const fail = (t: string): void => { err.textContent = t; err.hidden = false }
+    // The folder tells the branch it is on: it fills the field unless the person has typed there. Not a repository: nothing, no error.
+    let typed = false
+    let probing = 0
+    branch.input.addEventListener('input', () => { typed = true })
+    const suggest = (): void => {
+      const path = folder.input.value.trim()
+      const mine = ++probing
+      if (path === '') return
+      deps.acts.request('code_probe', { path }).then(x => {
+        const r = x as { repo: boolean; branch?: string }
+        if (mine === probing && !typed && r.branch && branch.input.value === '') branch.input.value = r.branch
+      }, () => { /* a suggestion only: no answer, no branch */ })
+    }
+    folder.input.addEventListener('change', suggest)
     pick.addEventListener('click', () => {
-      void deps.pickFolder?.().then(p => { if (p) { folder.input.value = p; branch.input.focus() } }, (e: unknown) => { fail(words(e)) })
+      void deps.pickFolder?.().then(p => { if (p) { folder.input.value = p; suggest(); branch.input.focus() } }, (e: unknown) => { fail(words(e)) })
     })
     cancel.addEventListener('click', closeForm)
     form.onkeydown = ev => { if (ev.key === 'Escape') { ev.stopPropagation(); closeForm() } }

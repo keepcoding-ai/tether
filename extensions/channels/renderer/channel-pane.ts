@@ -11,7 +11,8 @@
 import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ChannelFrame, ChannelHost, ChannelTabApi, HostDisposable } from './host.ts'
-import { detectUrlLinks, linkTargetOfUrl } from '../../../app/shared/links.ts'
+import { detectUrlLinks, linkTargetOfUrl, type LinkTarget } from '../../../app/shared/links.ts'
+import { cachedPathResolver, candidateOnDisk, MAX_PATHS_PER_SPEECH, pathCandidates, pathTarget } from './speech-paths.ts'
 import { linkDisguise, linkTip, markdownNodes, markdownPlain } from './speech-markdown.ts'
 import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent } from '../daemon/fanout.ts'
@@ -203,6 +204,11 @@ export function createChannelViews(host: ChannelHost) {
   const marks = host.marks
   const channelList = (): readonly ChannelSummary[] => host.channels()
   /** The channels a "#" can name: the open ones (a closed channel is plain text). */
+  /** A path of a speech waiting for the resolver: its placeholder span and the text it shows. */
+  interface PendingPath { slot: HTMLElement; text: string }
+  const pathOs = /Windows/.test(navigator.userAgent) ? 'windows' : 'posix'
+  // One memory per host: a path asked about in one speech is not asked again by the next while its answer is fresh.
+  const resolveSpeechPath = cachedPathResolver(c => host.resolvePath ? host.resolvePath(c) : Promise.resolve(null))
   const openChannels = (): ChannelSummary[] => channelList().filter(c => c.closed === undefined)
   const live = new Set<ChannelPane>()
   const kept = new Map<string, Kept>()
@@ -1439,7 +1445,7 @@ export function createChannelViews(host: ChannelHost) {
         : !this.isClosed() ? 'join'
         : this.answer!.channel.desk === undefined ? 'reopen' : 'none'
       const labeled = primary === 'reopen' || (primary === 'join' && !this.isNarrow() && !this.noMembers())
-      return { primary, labeled, more: true, toEnd: !this.isNarrow() }
+      return { primary, labeled, more: true, toEnd: true }
     }
 
     private paintBar(): void {
@@ -1470,10 +1476,10 @@ export function createChannelViews(host: ChannelHost) {
         sub.append(lead)
       }
       sub.append(owner)
-      if (h.closed) sub.append(' · encerrado')
+      if (h.closed) sub.append(el('span', 'ch-sub-closed', ' · encerrado'))
       this.titleBox.append(glyph(h.closed ? 'lock' : 'chats-circle'), el('span', 'ch-name-title', h.title), sub)
       if (h.closed) {
-        // The narrow header drops the subtitle: the state stays as a chip (the wide one says it in the subtitle).
+        // The narrow header keeps the subtitle as a second line; the state also rides beside the name as a chip (the wide one says it in the subtitle).
         const chip = el('span', 'ch-role ch-closed-chip')
         chip.append(glyph('lock'), 'encerrado')
         this.titleBox.append(chip)
@@ -2403,53 +2409,96 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /**
-     * The text of a speech as nodes (never innerHTML): the http(s) and tether:// links in it are links of the app. A plain click
-     * follows (Alt+click on a pane link peeks at it) and the right button opens the link's menu. `files`: how many files the
+     * The text of a speech as nodes (never innerHTML): the http(s) and tether:// links in it are links of the app (targetAnchor),
+     * with every gesture of a link and a plain click that opens too. `files`: how many files the
      * speech carries, the numbers its `[imagem N]` / `[anexo N]` may point at.
      */
     private speech(body: string, files = 0): HTMLElement {
       const box = el('div', 'ch-speech')
+      const paths: PendingPath[] = []
       box.append(markdownNodes(body, {
         leaf: (text, parent) => {
           // markdown-it's linkify does not know tether://, and a text already inside a link must not nest another (nor a reference's button).
           if (parent.closest('a')) { this.plainSpeech(parent, text); return }
           let at = 0
           for (const l of detectUrlLinks(text)) {
-            if (l.start > at) this.plainSpeech(parent, text.slice(at, l.start), files)
+            if (l.start > at) this.pathSpeech(parent, text.slice(at, l.start), paths, t => this.plainSpeech(parent, t, files))
             parent.append(this.linkAnchor(l.url, l.url))
             at = l.end
           }
-          if (at < text.length) this.plainSpeech(parent, text.slice(at), files)
+          if (at < text.length) this.pathSpeech(parent, text.slice(at), paths, t => this.plainSpeech(parent, t, files))
         },
+        // Code stays literal text; only the path in it may become a link (a URL in code stays text, and wins over a path inside it).
+        code: (text, parent) => this.pathSpeech(parent, text, paths, t => { parent.append(t) }, detectUrlLinks(text)),
         link: (href, parent, text) => {
           const a = this.linkAnchor(href, undefined, text)
           parent.append(a)
           return a
         },
       }))
+      this.resolvePaths(paths)
       return box
     }
 
     /**
-     * The app link for a URL: a plain click follows, Alt+click peeks, the right button opens the link's menu. `shows`: the text a
+     * `text` into `parent`: each absolute path in it that the app may confirm is a placeholder (a span with the very same text)
+     * queued in `paths`; the rest goes through `emit`. Where the host cannot resolve (the web, no disk) everything is `emit`.
+     */
+    private pathSpeech(parent: HTMLElement, text: string, paths: PendingPath[], emit: (text: string) => void, skip: ReadonlyArray<{ start: number; end: number }> = []): void {
+      if (!host.resolvePath) { emit(text); return }
+      const found = pathCandidates(text, pathOs, skip).slice(0, Math.max(0, MAX_PATHS_PER_SPEECH - paths.length))
+      let at = 0
+      for (const c of found) {
+        if (c.start > at) emit(text.slice(at, c.start))
+        const slot = el('span', 'ch-path', c.text)
+        parent.append(slot)
+        paths.push({ slot, text: c.text })
+        at = c.end
+      }
+      if (at < text.length) emit(text.slice(at))
+    }
+
+    /** Asks about the queued paths (cached per path) and turns each existing one into its link, in place: no re-render. */
+    private resolvePaths(paths: PendingPath[]): void {
+      for (const p of paths) {
+        void resolveSpeechPath(candidateOnDisk(p.text)).then(hit => {
+          if (!hit || this.disposed || !p.slot.parentNode) return
+          p.slot.replaceWith(this.targetAnchor(pathTarget(p.text, hit), p.text))
+        })
+      }
+    }
+
+    /**
+     * The app link for a URL (targetAnchor). `shows`: the text a
      * markdown link shows; when it is not the address itself the tip tells the real one, and when it spells ANOTHER address
      * (linkDisguise) the click asks first.
      */
     private linkAnchor(url: string, text?: string, shows?: string): HTMLAnchorElement {
-      const target = linkTargetOfUrl(url)
-      const a = el('a', 'ch-link', text)
-      a.href = '#'
-      const tip = shows === undefined ? undefined : linkTip(shows, url)
-      if (tip) a.title = tip
-      const disguise = shows === undefined ? undefined : linkDisguise(shows, url)
+      return this.targetAnchor(linkTargetOfUrl(url), text, url, shows)
+    }
+
+    /**
+     * The anchor of a ready target (a file found in a speech, or the target of a URL). In the app it is the app's link element
+     * (every gesture of a link; a plain click opens too, the speech being text to read), with the disguise asked before it opens.
+     * The remote web client has no such element: there a plain click follows and the right button asks the host's link menu.
+     */
+    private targetAnchor(target: LinkTarget, text?: string, url?: string, shows?: string): HTMLAnchorElement {
+      const tip = shows === undefined || url === undefined ? undefined : linkTip(shows, url)
+      const disguise = shows === undefined || url === undefined ? undefined : linkDisguise(shows, url)
+      const confirm = async (): Promise<boolean> =>
+        !disguise || (await host.ask(disguisedLinkDialog(disguise)).catch(() => undefined))?.choice === 'follow'
+      let a: HTMLAnchorElement
+      if (host.linkElement) {
+        // No text: a markdown link's own nodes go inside it afterwards (speech-markdown.ts), never the address on top.
+        a = host.linkElement(target, { text: text ?? '', plainOpens: true, className: 'ch-link', ...(tip ? { title: tip } : {}), ...(disguise ? { before: confirm } : {}) })
+      } else {
+        a = el('a', 'ch-link', text)
+        a.href = '#'
+        if (tip) a.title = tip
+        a.addEventListener('click', ev => { ev.preventDefault(); void confirm().then(ok => { if (ok) host.follow(target) }) })
+        a.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); host.linkMenu(ev.clientX, ev.clientY, target) })
+      }
       if (disguise) a.dataset.disguised = ''
-      a.addEventListener('click', ev => {
-        ev.preventDefault()
-        const opts = ev.altKey && !ev.ctrlKey && !ev.metaKey ? { peek: true } : {}
-        if (!disguise) { host.follow(target, opts); return }
-        void host.ask(disguisedLinkDialog(disguise)).catch(() => undefined).then(r => { if (r?.choice === 'follow') host.follow(target, opts) })
-      })
-      a.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); host.linkMenu(ev.clientX, ev.clientY, target) })
       return a
     }
 

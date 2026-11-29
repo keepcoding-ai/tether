@@ -59,14 +59,17 @@
 .ch-pane.narrow .ch-dot[data-tone="on"] { background: var(--ok); }
 .ch-pane.narrow .ch-dot[data-tone="wait"] { background: var(--warn); }
 .ch-pane.narrow .ch-l1 .ch-mmore { order: 2; margin-left: auto; }
-/* The narrow header is one line: the name (cut with an ellipsis), the state chip and the bar; dono and count live in the strip and the menu. */
+/* The narrow header: the name (cut with an ellipsis), the state chip and the bar on the first line; the count and the owner on a second, short line. */
 .ch-pane.narrow .ch-head { flex-wrap: nowrap; }
 .ch-pane.narrow .ch-title { flex: 1 1 auto; }
-.ch-pane.narrow .ch-sub { display: none; }
+.ch-pane.narrow .ch-title { flex-wrap: wrap; row-gap: 0; }
+.ch-pane.narrow .ch-sub { order: 3; flex: 1 0 100%; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; line-height: 15px; }
+.ch-pane.narrow .ch-sub-closed { display: none; }
+.ch-pane.narrow .ch-closed-chip { order: 2; }
 .ch-pane.narrow .ch-name-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ch-pane.narrow .ch-role.ch-closed-chip { display: inline-flex; }
 .ch-pane.narrow .ch-bar { flex: none; }
-.ch-msgs { font-size: var(--channels-font-size, 13px); flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
+.ch-msgs { font-size: calc(13px * var(--ch-text-scale, 1)); flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
 
 .ch-day { display: flex; align-items: center; gap: 10px; font-size: .846em; font-weight: 600; color: var(--fg-dim); }
 .ch-day::before, .ch-day::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
@@ -109,7 +112,7 @@
 .ch-say { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--frame-bg); }
 .ch-say-to { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--fg-dim); }
 .ch-dsel { height: 24px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: 12px var(--ui); max-width: 100%; }
-.ch-field { box-sizing: border-box; width: 100%; min-height: 52px; max-height: 160px; resize: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: var(--channels-font-size, 13px)/1.45 var(--ui); }
+.ch-field { box-sizing: border-box; width: 100%; min-height: 52px; max-height: 160px; resize: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: calc(13px * var(--ch-text-scale, 1))/1.45 var(--ui); }
 /* The "@" list floats over the box, above the caret's line. A mark ("calado", "não ouve agora") is dim, like the member list's. */
 .ch-say { position: relative; }
 .ch-mention-list { position: absolute; z-index: 5; margin: 0; padding: 4px; list-style: none; min-width: 180px; max-width: min(320px, calc(100% - 16px)); max-height: 200px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2); box-shadow: 0 6px 20px rgb(0 0 0 / .25); font: 12.5px var(--ui); color: var(--fg); }
@@ -277,7 +280,17 @@ body.no-tab-close .ch-tab .close { display: none; }
 .ch-pill-add { width: 26px; padding: 0; justify-content: center; }
 .ch-msg-more { display: none; }
 .ch-pane.narrow .ch-msg-more { display: inline-grid; place-items: center; position: absolute; top: 2px; right: 4px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
-.ch-pane.narrow .ch-hb { display: none !important; }
+/* The narrow pane keeps the hover bar for a mouse (compact, icons with hints); a touch has the "⋯" only (a wide pane on a touch too). */
+.ch-pane.narrow .ch-hb { right: 36px; top: -12px; gap: 0; padding: 1px; max-width: calc(100% - 8px); }
+.ch-pane.narrow .ch-hb-b { width: 24px; height: 22px; font-size: 13px; }
+.ch-pane.narrow .ch-msg:not(:hover) > .ch-hb { display: none; }
+@media (hover: none), (pointer: coarse) {
+  .ch-pane.narrow .ch-hb { display: none !important; }
+  .ch-pane:not(.narrow) .ch-msg-more { display: inline-grid; place-items: center; position: absolute; top: 2px; right: 4px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
+}
+/* The "⋯" stays where it is (above the header of the speech); the bar sits at its left and leaves its own "⋯" out. */
+.ch-pane.narrow .ch-msg-more { z-index: 3; }
+.ch-pane.narrow .ch-hb .ch-hb-more { display: none; }
 .ch-pane.narrow .ch-rx { gap: 6px; }
 .ch-pane.narrow .ch-pill { height: 28px; }
 .ch-pane.narrow .ch-pill-add { width: 32px; }
@@ -353,8 +366,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-reason.ask .ch-pr-in { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .ch-reason small { color: var(--fg-dim); font-size: 10.5px; white-space: nowrap; }
 .ch-pkind { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.ch-pane.narrow .ch-pkind { display: none; }
-.ch-pane.narrow .ch-opt .faces { display: none; }
+.ch-pane.narrow .ch-opt .faces { gap: 1px; max-width: 45%; overflow: hidden; flex-wrap: nowrap; }
+.ch-pane.narrow .ch-face { width: 14px; height: 14px; font-size: 8px; }
 .ch-pane.narrow .ch-opt { min-height: 40px; }
 .ch-pane.narrow .ch-poll { max-width: none; }
 .ch-pane.narrow .ch-pmore { width: 32px; height: 32px; }
