@@ -1431,6 +1431,29 @@ describe('relay core: the process-wide ceilings are shared, not taken (T8R-1)', 
     core.shutdown()
   })
 
+  test('T8S-2: with both ceilings full, the work to choose who makes room does not grow with the number of keys', async () => {
+    const perUpgrade = (keys: number): number => {
+      const { core } = relay({ maxConns: 5 * keys, maxPending: 5 * keys })
+      for (let i = 0; i < keys; i++) for (let k = 0; k < 5; k++) core.attach(new FakeConn(), 'device', `10.7.${i >> 8}.${i & 255}`)
+      assert.equal(core.stats().peers, 5 * keys)
+      const before = core.victimSteps
+      for (let i = 0; i < 50; i++) {
+        const ip = `10.6.${i >> 8}.${i & 255}`
+        const plan = core.plan(ip, 'device')
+        assert.ok(plan?.conn, 'a full maxConns names who makes room')
+        assert.ok(core.attach(new FakeConn(), 'device', ip, plan))
+      }
+      const steps = (core.victimSteps - before) / 50
+      assert.equal(core.stats().peers, 5 * keys)
+      core.shutdown()
+      return steps
+    }
+    const small = perUpgrade(100)
+    const large = perUpgrade(4_000)
+    assert.equal(large, small, `steps per upgrade: ${small} with 100 keys, ${large} with 4 000`)
+    assert.ok(small <= 12, `${small} steps per upgrade`)
+  })
+
   test('T8R-2: maxConns full of fake houses and their devices from one key: a socket from another key takes the place of one of them', async () => {
     const { core, logs } = relay({ maxConns: 12 })
     const ipA = nextIp()
@@ -1445,7 +1468,11 @@ describe('relay core: the process-wide ceilings are shared, not taken (T8R-1)', 
       fakeConns.push(conn)
     }
     const devConns: FakeConn[] = []
-    for (const h of fakes) devConns.push((await device(core, await makeDevice(h, AUD), { ip: ipA })).conn)
+    for (const h of fakes) {
+      const d = await device(core, await makeDevice(h, AUD), { ip: ipA })
+      assert.equal(d.reply, 'R_OK', `fake device ${devConns.length + 1}`)
+      devConns.push(d.conn)
+    }
     assert.equal(core.stats().peers, 12)
     assert.equal(core.stats().pending, 0, 'every socket of the attacker is admitted')
     const honest = await makeHome()

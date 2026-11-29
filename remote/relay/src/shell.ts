@@ -170,7 +170,9 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
     if (addr && denied.length > 0 && inAnyCidr(addr, denied)) { o.log?.('limit.prefix', { leg }); core.noteRefusal(ip); return reject(socket, 403) }
     if (!offers(req, WS_SUBPROTOCOL)) return reject(socket, 400)
     if (leg === 'device' && o.origins && !o.origins.includes(String(req.headers.origin ?? ''))) return reject(socket, 403)
-    if (!core.canAccept(ip, leg)) { o.log?.('limit.conns', { leg }); core.noteRefusal(ip); return reject(socket, 429) }
+    // Who makes room under a full ceiling is found once, here, and handed to attach (T8S-2).
+    const plan = core.plan(ip, leg)
+    if (!plan) { o.log?.('limit.conns', { leg }); core.noteRefusal(ip); return reject(socket, 429) }
     wss.handleUpgrade(req, socket, head, ws => {
       sockets.add(ws)
       const conn: Conn = {
@@ -179,7 +181,7 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
         close: code => ws.close(code),
         terminate: () => ws.terminate(),
       }
-      const peer = core.attach(conn, leg, ip)
+      const peer = core.attach(conn, leg, ip, plan)
       ws.on('close', () => { sockets.delete(ws); if (peer) core.closed(peer) })
       ws.on('error', () => ws.terminate())
       if (!peer) return
