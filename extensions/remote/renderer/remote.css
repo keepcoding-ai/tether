@@ -21,6 +21,8 @@
 .rr-relay-hd > .rg-ic { margin-top: 1px; }
 .rr-relay-opts { display: flex; flex-direction: column; gap: 2px; }
 .rr-relay-opts .rg-cr-opt > .rg-ic { margin-left: auto; color: var(--fg-dim); }
+.rr-relay-opts .rg-cr-opt[aria-disabled="true"] { cursor: default; color: var(--fg-dim); }
+.rr-relay-opts .rg-cr-opt[aria-disabled="true"]:hover { background: none; }
 .rr-relay-fields { display: flex; flex-direction: column; gap: 8px; }
 .rr-relay-field { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 12px; }
 .rr-relay-field > span:first-child { display: inline-flex; align-items: center; gap: 4px; }

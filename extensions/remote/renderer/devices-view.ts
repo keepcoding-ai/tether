@@ -147,7 +147,10 @@ export class DevicesView {
       r.name = 'rr-relay'
       r.value = o.id
       r.dataset.field = 'relay-choice'
-      row.append(r, el('span', '', o.label), glyph('info', o.hint))
+      const why = el('span', 'rr-relay-why')
+      why.dataset.role = 'opt-why'
+      why.hidden = true
+      row.append(r, el('span', '', o.label), why, glyph('info', o.hint))
       this.relayOpts.append(row)
     }
     const field = (input: HTMLInputElement, key: string, label: string, placeholder: string, tip: string): HTMLElement => {
@@ -177,13 +180,25 @@ export class DevicesView {
   private paintRelay(): void {
     const s = this.host.status()
     this.relay.hidden = s === undefined
-    const d = this.currentDraft()
-    const p = relayPanel(s, d)
+    let d = this.currentDraft()
+    let p = relayPanel(s, d)
+    // Nothing pending (the draft says what is in force, or picks what cannot be picked): the section follows the status again.
+    if (this.draft !== undefined && p.action === 'none' && !this.relayAsk) {
+      this.draft = undefined
+      d = this.currentDraft()
+      p = relayPanel(s, d)
+    }
     this.relayPanelNow = p
     for (const r of this.relayOpts.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
+      const o = p.options.find(x => x.id === r.value)
       r.checked = r.value === d.choice
-      r.disabled = this.busy.has('relay')
-      r.closest('label')?.classList.toggle('on', r.checked)
+      r.disabled = this.busy.has('relay') || o?.disabled === true
+      const row = r.closest('label')
+      row?.classList.toggle('on', r.checked)
+      if (o?.disabled) row?.setAttribute('aria-disabled', 'true')
+      else row?.removeAttribute('aria-disabled')
+      const why = row?.querySelector<HTMLElement>('[data-role="opt-why"]')
+      if (why) { why.textContent = o?.why ?? ''; why.hidden = !o?.why }
     }
     this.relayFields.hidden = d.choice !== 'own'
     this.relayUrlIn.placeholder = p.ownRelay ? `wss://… (agora: ${p.ownRelay})` : 'wss://…'

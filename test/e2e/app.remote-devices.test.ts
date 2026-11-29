@@ -9,9 +9,10 @@
 //      the code has to be typed and the QR carries the fragment alone; the device arrives, the card shows its declared
 //      name, what it may do and the field; wrong digits count (the portal refuses), the right ones pair it; its row says
 //      "Ligado agora há…" with "Encerrar sessão", and the icon counts it;
-//   3b. "Relay da Keep" with a device paired: the Keep's text and "Aceitar e ligar"; going ahead opens the warning that the
-//      paired devices will not get in any more, with "Trocar de relay"; "Cancelar" changes nothing (nothing accepted, the
-//      device still active, the own relay still served). The Keep's relay is never reached;
+//   3b. "Relay da Keep" is not up yet: its option disabled with "Ainda não disponível.", no text to accept, no button. With a
+//      device paired, another own relay (another localhost port) opens the warning that the paired devices will not get in
+//      any more, with "Trocar de relay"; "Cancelar" changes nothing (the device still active and connected, the own relay
+//      still served). No other relay is ever reached;
 //   4. pairing at 390 px (phone tier), with the phone app's address configured: the QR carries `<webUrl>#pair=…`; the same
 //      card, 44 px targets, no horizontal scroll, the "Aparelhos" tab whole; the icon counts DEVICES (one has 2 sessions);
 //   5. cancel: a code begun and cancelled closes the card;
@@ -34,7 +35,7 @@ import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { activateWith } from '../../extensions/remote/daemon.ts'
 import { manifest } from '../../extensions/remote/manifest.ts'
-import { KEEP_TERMS, RELAY_CHANGE_WARNING } from '../../extensions/remote/rules.ts'
+import { KEEP_RELAY, RELAY_CHANGE_WARNING } from '../../extensions/remote/rules.ts'
 import { removeHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { benchHome, FakeRelay, TestDevice, until as untilSync, type DeviceSession } from '../unit/remoted.helpers.ts'
 import { killElectron } from './electron.ts'
@@ -232,13 +233,19 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     assert.equal(await page.locator('.status-wrap[data-status="remote.status"] .status-badge').innerText(), '1')
     assert.ok(Array.isArray((await ext(cli, 'remote.status')).live), 'the status says the live devices')
 
-    // ---- 3b. the Keep's relay asks its text; with a device paired, the change warns first; cancel changes nothing ----
+    // ---- 3b. the Keep's relay is not up yet: its option is disabled with the sentence, and nothing happens. With a device
+    // paired, another own relay (another localhost port, never reached) warns first; "Cancelar" changes nothing ----
     console.log('step 3b')
-    await relayOpt('keep').check()
-    await until('the Keep\'s text and "Aceitar e ligar"', async () => { const r = (await snap()).relay; return r.choice === 'keep' && r.text.includes(KEEP_TERMS.text) && r.acts.join() === 'relay-go' })
-    assert.match(await relayBtn('relay-go').innerText(), /Aceitar e ligar/)
-    assert.equal((await snap()).relay.fields, false, 'the Keep\'s relay brings its own addresses')
+    assert.equal(KEEP_RELAY.available, false, 'this step proves the state of today; it changes when the Keep\'s relay is up')
+    assert.equal(await relayOpt('keep').isDisabled(), true, '"Relay da Keep" cannot be picked')
+    assert.match(await page.locator('.rr-relay [data-opt="keep"]').innerText(), /Relay da Keep\s*Ainda não disponível\./)
+    assert.equal(await relayOpt('own').isChecked(), true)
+    assert.doesNotMatch((await snap()).relay.text, /cifrado de ponta a ponta|Aceitar e ligar/, 'no text to accept, no button')
     await shot('relay-keep-1440')
+    const other = `ws://localhost:${Number(new URL(relay.url).port) + 1}/v1/house`
+    await page.fill('.rr-relay input[data-field="relay-url"]', other)
+    await until('"Salvar" for the other relay', async () => (await snap()).relay.acts.join() === 'relay-go')
+    assert.match(await relayBtn('relay-go').innerText(), /Salvar/)
     await relayBtn('relay-go').click()
     await until('the warning before the change', async () => { const r = (await snap()).relay; return r.text.includes(RELAY_CHANGE_WARNING) && r.acts.join() === 'relay-confirm,relay-cancel' })
     assert.match(await relayBtn('relay-confirm').innerText(), /Trocar de relay/)
@@ -246,11 +253,11 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     await relayBtn('relay-cancel').click()
     await until('the warning closed', async () => !(await snap()).relay.text.includes(RELAY_CHANGE_WARNING))
     const still = await ext(cli, 'remote.status')
-    assert.deepEqual([still.mode, still.accepted], ['own', undefined], 'nothing accepted, the own relay still served')
+    assert.deepEqual([still.mode, still.relay, still.accepted], ['own', new URL(relay.url).host, undefined], 'the own relay still served, nothing accepted')
     assert.equal(regDevices().find(d => d.deviceId === one.id)!.state, 'active', 'the device still paired')
     assert.equal(one.session.closed, undefined, 'and still connected')
-    await relayOpt('own').check()
-    await until('back to the relay in force: nothing to do', async () => { const r = (await snap()).relay; return r.choice === 'own' && r.acts.length === 0 && !r.text.includes('inválido') })
+    await page.fill('.rr-relay input[data-field="relay-url"]', '')
+    await until('back to the relay in force: nothing to do', async () => { const r = (await snap()).relay; return r.choice === 'own' && r.acts.length === 0 })
 
     // ---- 4. pairing at 390 (the phone tier), with the phone app's address configured ----
     console.log('step 4')
