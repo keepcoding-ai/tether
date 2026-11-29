@@ -421,6 +421,43 @@ describe('relay core: pairing rendezvous', () => {
   })
 })
 
+describe('relay core: H_PAIR_LISTEN is no oracle of rvs in use (T8-5)', () => {
+  test('six H_PAIR_LISTEN on an rv in use from one IP in a minute: the sixth gets R_NOTICE 0x02, and a D_PAIR of that IP is refused', async () => {
+    const { core, logs } = relay()
+    const A = await house(core, await makeHome())
+    const rv = randomBytes(16)
+    core.message(A.peer, listen(rv), true)
+    const B = await house(core, await makeHome())
+    for (let i = 0; i < 5; i++) {
+      core.message(B.peer, listen(rv), true)
+      assert.deepEqual(B.conn.last('house'), { type: 'R_PAIR_STATE', code: 0x01 }, `guess ${i + 1}`)
+    }
+    core.message(B.peer, listen(rv), true)
+    assert.deepEqual(B.conn.last('house'), { type: 'R_NOTICE', code: 0x02 }, 'the sixth: the budget of guesses is spent')
+    core.message(B.peer, listen(randomBytes(16)), true)
+    assert.deepEqual(B.conn.last('house'), { type: 'R_NOTICE', code: 0x02 }, 'for any rv: the refusal tells nothing')
+    const conn = new FakeConn()
+    core.message(core.attach(conn, 'device', B.peer.ip)!, dPair(rv), true)
+    await until(() => conn.sent.length >= 2, 1000)
+    assert.deepEqual(conn.types('device'), ['R_HELLO', 'R_FAIL'], 'a D_PAIR of that IP, even on the live rv')
+    assert.ok(logs.some(l => l.includes('"pair.rv-in-use"')))
+    core.shutdown()
+  })
+
+  test('each rv in use spends a listen of the account', async () => {
+    const { core } = relay({ listensPerHour: 2 })
+    const A = await house(core, await makeHome())
+    const rv = randomBytes(16)
+    core.message(A.peer, listen(rv), true)
+    const B = await house(core, await makeHome())
+    core.message(B.peer, listen(rv), true)
+    core.message(B.peer, listen(rv), true)
+    core.message(B.peer, listen(randomBytes(16)), true)
+    assert.deepEqual(B.conn.last('house'), { type: 'R_NOTICE', code: 0x02 }, 'two guesses spent the two listens of the hour')
+    core.shutdown()
+  })
+})
+
 describe('relay core: ceilings, idleness and shutdown', () => {
   test('per IP: 20 sockets, 5 pending; the relay as a whole: maxConns', async () => {
     const { core } = relay({ maxConns: 30 })
