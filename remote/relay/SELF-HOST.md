@@ -50,7 +50,7 @@ Cada opção tem uma variável de ambiente equivalente. A opção de linha de co
 Detalhes que valem saber:
 
 - Sem `--origins`, o relay não confere a `Origin`. O código descreve isso como "para bancada e testes". Em produção, sempre informe. A conferência vale só para o lado do aparelho (`/v1/device`); o lado da casa (`/v1/house`) não passa por ela.
-- Um valor inválido em qualquer opção, uma entrada malformada em `--trust-proxy`, um arquivo `--bans` ilegível ou uma variável `RELAY_LIMIT_*` com nome desconhecido impedem o relay de subir. Isso é de propósito: um erro de digitação não pode deixar um limite diferente do que você acredita ter configurado.
+- Um valor inválido em qualquer opção, uma entrada malformada em `--trust-proxy`, um arquivo `--bans` ilegível ou uma variável `RELAY_LIMIT_*` com nome desconhecido, com valor fora da faixa ou que tenta mudar uma constante do fio impedem o relay de subir. Isso é de propósito: um erro de digitação não pode deixar um limite diferente do que você acredita ter configurado.
 - Existe `npm run serve` dentro de `remote/relay`, que roda `node src/main.ts serve` sem opções (só variáveis de ambiente).
 
 ### Rotas
@@ -131,12 +131,22 @@ O `aud` é o nome pelo qual o relay se identifica. A casa e os aparelhos assinam
 
 Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20 conectados espiando terminais). Para mudar um, defina a variável `RELAY_LIMIT_<NOME>`, com um inteiro positivo. O nome é o do limite em maiúsculas, com `_` antes de cada maiúscula (`connsPerIp` vira `RELAY_LIMIT_CONNS_PER_IP`). Os limites que você mudar aparecem no log na linha `relay.limits`.
 
+**Cada limite tem uma faixa.** Um valor fora dela impede o relay de subir, e a mensagem diz a faixa (`limite fora da faixa: RELAY_LIMIT_CONNS_PER_IP aceita de 1 a 1000`). O piso evita que um limite vire queda de serviço (uma fila de rota menor que um quadro máximo derrubaria toda foto); o teto evita que ele deixe de limitar. As faixas estão em `LIMIT_RANGES`, em `remote/relay/src/limits.ts`.
+
+**Constantes do fio: não mudam.** Cinco valores são da especificação, o que casas e aparelhos esperam de qualquer relay, e nenhuma variável os muda (`RELAY_LIMIT_MAX_OUTER`, por exemplo, impede o relay de subir):
+
+| Constante | Valor | O que é |
+|---|---|---|
+| `maxPreAuth` | 4096 bytes | Maior quadro antes de a conexão provar quem é. Os bytes de uma conexão pendente são contados conforme chegam: passou disso (com folga para o cabeçalho), ela cai na hora, sem esperar o quadro terminar. |
+| `maxOuter` | 262 152 bytes | Maior quadro depois de autenticado; é também o `maxPayload` do WebSocket. |
+| `authDeadlineMs` | 10 000 | Tempo que uma conexão tem para se autenticar. |
+| `failDelayMs` | 500 | Atraso das recusas uniformes (todas parecem iguais e saem no mesmo tempo). Baixar isso desligaria o freio da recusa. |
+| `routesPerHouse` | 32 | Aparelhos conectados ao mesmo tempo em uma casa. |
+
+Os limites ajustáveis:
+
 | Limite | Padrão | O que protege | Variável |
 |---|---|---|---|
-| `maxPreAuth` | 4096 bytes | Maior quadro antes de a conexão provar quem é. Os bytes de uma conexão pendente são contados conforme chegam: passou disso (com folga para o cabeçalho), ela cai na hora, sem esperar o quadro terminar. | `RELAY_LIMIT_MAX_PRE_AUTH` |
-| `maxOuter` | 262 152 bytes | Maior quadro depois de autenticado; é também o `maxPayload` do WebSocket. | `RELAY_LIMIT_MAX_OUTER` |
-| `authDeadlineMs` | 10 000 | Tempo que uma conexão tem para se autenticar. | `RELAY_LIMIT_AUTH_DEADLINE_MS` |
-| `failDelayMs` | 500 | Atraso das recusas uniformes (todas parecem iguais e saem no mesmo tempo). | `RELAY_LIMIT_FAIL_DELAY_MS` |
 | `idleMs` | 90 000 | Conexão sem nenhum quadro por esse tempo é fechada. | `RELAY_LIMIT_IDLE_MS` |
 | `secondHousePingMs` | 5 000 | Tempo que a primeira casa tem para responder quando uma segunda prova a mesma chave. | `RELAY_LIMIT_SECOND_HOUSE_PING_MS` |
 | `connsPerIp` | 20 | Conexões simultâneas por IP. | `RELAY_LIMIT_CONNS_PER_IP` |
@@ -146,7 +156,6 @@ Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20
 | `pendingPer48` | 50 | Conexões ainda não autenticadas por bloco IPv6 `/48`. | `RELAY_LIMIT_PENDING_PER48` |
 | `housesPer48` | 60 | Conexões de casa por bloco IPv6 `/48`. | `RELAY_LIMIT_HOUSES_PER48` |
 | `verifiesPer48PerMinute` | 600 | Verificações de assinatura por bloco IPv6 `/48` por minuto. Acima disso, a recusa uniforme sai sem verificar. | `RELAY_LIMIT_VERIFIES_PER48_PER_MINUTE` |
-| `routesPerHouse` | 32 | Aparelhos conectados ao mesmo tempo em uma casa. | `RELAY_LIMIT_ROUTES_PER_HOUSE` |
 | `pairMissPerIp` | 5 | Tentativas de pareamento sem ninguém escutando, por IP, na janela abaixo; uma casa que pede para escutar um código já em uso por outra conta aqui também, e gasta uma das escutas da hora. Acima disso, todo pareamento desse IP é recusado, dos dois lados. | `RELAY_LIMIT_PAIR_MISS_PER_IP` |
 | `pairMissWindowMs` | 60 000 | Janela do limite anterior. | `RELAY_LIMIT_PAIR_MISS_WINDOW_MS` |
 | `pairFailPerIp` | 10 | Pareamentos de um IP que acabaram antes de a máquina se provar ao aparelho, na janela abaixo. Acima disso, todo pareamento desse IP é recusado até a janela acabar. A casa não é afetada, e um pareamento que a própria casa encerra não conta para o IP (um vizinho de NAT com uma casa falsa não trava o IP de todos). Cada código de pareamento aceita no máximo 3 entradas; na quarta, o relay descarta a escuta. | `RELAY_LIMIT_PAIR_FAIL_PER_IP` |

@@ -5,7 +5,7 @@ import {
   clientAddr, clientKey, inCidr, ipKey, limitEnvName, parseBansText, parseCidr, parseCidrList, parseIp, parseLimitEnv,
   wideKey,
 } from '../src/net.ts'
-import { RELAY_LIMITS } from '../src/limits.ts'
+import { LIMIT_RANGES, RELAY_LIMITS, WIRE_LIMITS } from '../src/limits.ts'
 
 const text = (a: ReturnType<typeof parseIp>): string | undefined => (a ? `${a.v}:${Buffer.from(a.b).toString('hex')}` : undefined)
 
@@ -199,6 +199,7 @@ describe('parseBansText', () => {
 
 describe('parseLimitEnv', () => {
   const keys = Object.keys(RELAY_LIMITS)
+  const parse = (env: Record<string, string>): Partial<Record<string, number>> => parseLimitEnv(env, LIMIT_RANGES, WIRE_LIMITS)
 
   test('names', () => {
     assert.equal(limitEnvName('connsPerIp'), 'RELAY_LIMIT_CONNS_PER_IP')
@@ -207,25 +208,49 @@ describe('parseLimitEnv', () => {
     assert.equal(new Set(keys.map(limitEnvName)).size, keys.length, 'every limit has its own variable')
   })
 
+  test('every limit is either a constant of the wire or has a range holding its default', () => {
+    const ranged = Object.keys(LIMIT_RANGES)
+    assert.deepEqual([...ranged, ...WIRE_LIMITS].sort(), [...keys].sort())
+    for (const [k, [min, max]] of Object.entries(LIMIT_RANGES)) {
+      const v = RELAY_LIMITS[k as keyof typeof RELAY_LIMITS]
+      assert.ok(min >= 1 && min <= v && v <= max, `${k}: ${v} in [${min}, ${max}]`)
+    }
+  })
+
   test('overrides only what is set, and ignores every other variable', () => {
-    assert.deepEqual(parseLimitEnv({}, keys), {})
-    assert.deepEqual(parseLimitEnv({ PATH: '/bin', RELAY_PORT: '1', RELAY_LIMITS: 'x' }, keys), {})
-    assert.deepEqual(parseLimitEnv({ RELAY_LIMIT_CONNS_PER_IP: '50', RELAY_LIMIT_IDLE_MS: ' 120000 ' }, keys), { connsPerIp: 50, idleMs: 120_000 })
+    assert.deepEqual(parse({}), {})
+    assert.deepEqual(parse({ PATH: '/bin', RELAY_PORT: '1', RELAY_LIMITS: 'x' }), {})
+    assert.deepEqual(parse({ RELAY_LIMIT_CONNS_PER_IP: '50', RELAY_LIMIT_IDLE_MS: ' 120000 ' }), { connsPerIp: 50, idleMs: 120_000 })
+    assert.deepEqual(parse({ RELAY_LIMIT_CONNS_PER_IP: '1000', RELAY_LIMIT_BUFFERED_SHED_PERCENT: '1' }), { connsPerIp: 1_000, bufferedShedPercent: 1 }, 'the ends of a range')
   })
 
   test('a value that is not a positive integer refuses, naming the variable and not the value', () => {
     for (const bad of ['', ' ', '0', '-1', '1.5', '1e3', '0x10', 'abc', '10 20', '+5', '9007199254740993']) {
       assert.throws(
-        () => parseLimitEnv({ RELAY_LIMIT_CONNS_PER_IP: bad }, keys),
+        () => parse({ RELAY_LIMIT_CONNS_PER_IP: bad }),
         (e: Error) => e.message.includes('RELAY_LIMIT_CONNS_PER_IP') && (bad.trim() === '' || !e.message.includes(bad)),
         JSON.stringify(bad),
       )
     }
   })
 
+  test('a value outside its range refuses, naming the variable and the range, not the value', () => {
+    assert.throws(() => parse({ RELAY_LIMIT_CONNS_PER_IP: '5000' }), (e: Error) => /fora da faixa: RELAY_LIMIT_CONNS_PER_IP aceita de 1 a 1000/.test(e.message) && !e.message.includes('5000'))
+    assert.throws(() => parse({ RELAY_LIMIT_ROUTE_QUEUE_BYTES: '1024' }), /RELAY_LIMIT_ROUTE_QUEUE_BYTES aceita de/, 'below one MAX_OUTER frame')
+    assert.throws(() => parse({ RELAY_LIMIT_BUFFERED_SHED_PERCENT: '100' }), /fora da faixa/)
+  })
+
+  test('a constant of the wire cannot be set from the environment', () => {
+    for (const k of WIRE_LIMITS) {
+      const name = limitEnvName(k)
+      assert.throws(() => parse({ [name]: '1' }), (e: Error) => e.message.includes(name) && /constante do fio/.test(e.message), name)
+    }
+    assert.deepEqual([...WIRE_LIMITS], ['maxPreAuth', 'maxOuter', 'authDeadlineMs', 'failDelayMs', 'routesPerHouse'])
+  })
+
   test('an unknown name with the prefix refuses', () => {
-    assert.throws(() => parseLimitEnv({ RELAY_LIMIT_CONNS_PER_IPP: '5' }, keys), /RELAY_LIMIT_CONNS_PER_IPP/)
-    assert.throws(() => parseLimitEnv({ RELAY_LIMIT_: '5' }, keys), /RELAY_LIMIT_/)
-    assert.throws(() => parseLimitEnv({ RELAY_LIMIT_CONNSPERIP: '5' }, keys))
+    assert.throws(() => parse({ RELAY_LIMIT_CONNS_PER_IPP: '5' }), /RELAY_LIMIT_CONNS_PER_IPP/)
+    assert.throws(() => parse({ RELAY_LIMIT_: '5' }), /RELAY_LIMIT_/)
+    assert.throws(() => parse({ RELAY_LIMIT_CONNSPERIP: '5' }))
   })
 })

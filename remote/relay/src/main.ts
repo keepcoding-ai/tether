@@ -1,13 +1,14 @@
 // Entry of the relay: `node remote/relay/src/main.ts serve [--port N] [--host H] [--aud A] [--origins a,b]
 // [--trust-proxy CIDR,CIDR] [--bans FILE]`. Each flag falls back to an environment variable (RELAY_PORT, RELAY_HOST,
-// RELAY_AUD, RELAY_ORIGINS, RELAY_TRUST_PROXY, RELAY_BANS). Any limit of `RELAY_LIMITS` can be raised or lowered with
-// `RELAY_LIMIT_<NAME>` (RELAY_LIMIT_CONNS_PER_IP), a positive integer; a bad value or an unknown name refuses to start.
+// RELAY_AUD, RELAY_ORIGINS, RELAY_TRUST_PROXY, RELAY_BANS). Every operational limit can be raised or lowered with
+// `RELAY_LIMIT_<NAME>` (RELAY_LIMIT_CONNS_PER_IP), a positive integer inside its range (`LIMIT_RANGES`); a value out of
+// it, an unknown name or a constant of the wire (`WIRE_LIMITS`) refuses to start.
 // RELAY_STATS_MS is the period of the `relay.stats` log line (60000; 0 turns it off). Logs are one JSON object per line
 // on stdout, and none carries an address, a houseId, a ticket or a proof; refusals and limits come folded, one line a
 // second per kind with its count `n` (logs.ts). SIGHUP reloads the ban file; SIGINT and
 // SIGTERM close every socket and empty the maps before exiting.
 import { isValidAudBytes } from '../../../src/remote/index.ts'
-import { RELAY_LIMITS, type RelayLimits } from './limits.ts'
+import { LIMIT_RANGES, WIRE_LIMITS, type RelayLimits } from './limits.ts'
 import { foldedLog } from './logs.ts'
 import { parseLimitEnv } from './net.ts'
 import { startRelay } from './shell.ts'
@@ -41,7 +42,7 @@ async function serve(args: readonly string[]): Promise<void> {
   const trustRaw = flag(args, 'trust-proxy') ?? process.env.RELAY_TRUST_PROXY
   const trustProxy = trustRaw?.trim() ? trustRaw.split(',').map(s => s.trim()).filter(Boolean) : undefined
   const bansFile = flag(args, 'bans') ?? (process.env.RELAY_BANS?.trim() || undefined)
-  const limits: Partial<RelayLimits> = parseLimitEnv(process.env, Object.keys(RELAY_LIMITS) as (keyof RelayLimits)[])
+  const limits: Partial<RelayLimits> = parseLimitEnv(process.env, LIMIT_RANGES, WIRE_LIMITS)
   const everyMs = statsPeriod(process.env.RELAY_STATS_MS)
 
   // Refusals and limits leave folded, one line a second per kind: a flood of strangers must not fill the disk (T8-8).

@@ -183,6 +183,79 @@ export const RELAY_LIMITS = {
 
 export type RelayLimits = { -readonly [K in keyof typeof RELAY_LIMITS]: number }
 
+/**
+ * Constants of the wire (spec 0.2): what a house and a device expect of any relay. Code may pass them (the tests do);
+ * the environment may not, so a value copied from a forum cannot turn off the uniform refusal (`failDelayMs`) or make
+ * every pending socket hold 100 MB (`maxOuter`).
+ */
+export const WIRE_LIMITS = ['maxPreAuth', 'maxOuter', 'authDeadlineMs', 'failDelayMs', 'routesPerHouse'] as const
+
+export type TunableLimit = Exclude<keyof RelayLimits, (typeof WIRE_LIMITS)[number]>
+
+const KIB = 1024
+const MIB = 1024 * KIB
+const GIB = 1024 * MIB
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+
+/**
+ * What each operational limit may be set to through `RELAY_LIMIT_<NAME>`, [min, max]. Outside it the relay refuses to
+ * start. The floors keep a limit from turning into an outage (a route queue below one MAX_OUTER frame drops every
+ * photo); the ceilings keep it from turning into no limit at all.
+ */
+export const LIMIT_RANGES: Readonly<Record<TunableLimit, readonly [number, number]>> = {
+  idleMs: [10_000, HOUR],
+  secondHousePingMs: [1_000, MINUTE],
+  connsPerIp: [1, 1_000],
+  pendingPerIp: [1, 1_000],
+  housesPerIp: [1, 1_000],
+  pairMissPerIp: [1, 1_000],
+  pairMissWindowMs: [1_000, HOUR],
+  pairFailPerIp: [1, 1_000],
+  pairFailWindowMs: [MINUTE, DAY],
+  maxPairFailIps: [100, 10_000_000],
+  routeQueueBytes: [MAX_OUTER, 64 * MIB],
+  houseQueueBytes: [MAX_OUTER, 256 * MIB],
+  houseBufferedBytes: [MAX_OUTER, GIB],
+  listensPerHour: [1, 1_000],
+  houseDiscards: [1, 1_000],
+  maxConns: [1, 1_000_000],
+  maxPending: [1, 1_000_000],
+  maxRateIps: [100, 10_000_000],
+  connsPer48: [1, 100_000],
+  pendingPer48: [1, 100_000],
+  housesPer48: [1, 100_000],
+  verifiesPer48PerMinute: [1, 1_000_000],
+  maxAccounts: [100, 10_000_000],
+  accountTtlMs: [MINUTE, DAY],
+  routeFramesPerSecond: [1, 1_000_000],
+  routeFramesBurst: [1, 10_000_000],
+  routeBytesPerSecond: [KIB, GIB],
+  routeBytesBurst: [MAX_OUTER, 4 * GIB],
+  ticketDenyMs: [1_000, DAY],
+  maxDeniedTickets: [100, 10_000_000],
+  floodsPerIp: [1, 1_000],
+  floodWindowMs: [1_000, DAY],
+  denyPerMinute: [1, 10_000],
+  // The house sends its whole list, up to four frames, when its link comes up.
+  denyBurst: [4, 10_000],
+  controlPerSecond: [1, 10_000],
+  controlBurst: [1, 100_000],
+  violationsToBan: [1, 1_000],
+  violationWindowMs: [1_000, DAY],
+  violationGapMs: [1, MINUTE],
+  banBaseMs: [1_000, DAY],
+  banMaxMs: [1_000, 7 * DAY],
+  banMemoryMs: [1, 30 * DAY],
+  maxAutoBans: [100, 10_000_000],
+  maxOperatorBans: [100, 10_000_000],
+  maxBufferedBytes: [16 * MIB, 64 * GIB],
+  bufferedShedPercent: [1, 99],
+  verifiesPerIpPerMinute: [1, 100_000],
+  verifiesPerSecond: [1, 1_000_000],
+}
+
 /** WebSocket close codes the relay uses. A uniform refusal is always 1000 with no reason (5.3). */
 export const WS_CLOSE = {
   normal: 1000,

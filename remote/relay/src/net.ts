@@ -242,21 +242,31 @@ export function limitEnvName(key: string): string {
 const LIMIT_PREFIX = 'RELAY_LIMIT_'
 
 /**
- * Limits overridden through the environment, keyed by the limit's own name. Only positive integers. Anything else, and
- * any `RELAY_LIMIT_*` variable that names no limit, throws: a typo must stop the process, not leave a limit at a value
- * the operator believes they changed. The message names the variable, never its value.
+ * Limits overridden through the environment, keyed by the limit's own name: only those of `ranges`, each a positive
+ * integer inside its [min, max]. Anything else throws: a value outside its range, a constant of the wire (`fixed`),
+ * and any `RELAY_LIMIT_*` variable that names no limit. A typo must stop the process, not leave a limit at a value the
+ * operator believes they changed. The message names the variable and the range, never the value.
  */
-export function parseLimitEnv<K extends string>(env: Readonly<Record<string, string | undefined>>, keys: readonly K[]): Partial<Record<K, number>> {
+export function parseLimitEnv<K extends string>(
+  env: Readonly<Record<string, string | undefined>>,
+  ranges: Readonly<Record<K, readonly [number, number]>>,
+  fixed: readonly string[] = [],
+): Partial<Record<K, number>> {
+  const keys = Object.keys(ranges) as K[]
   const byName = new Map<string, K>(keys.map(k => [limitEnvName(k), k]))
+  const wire = new Set(fixed.map(limitEnvName))
   const out: Partial<Record<K, number>> = {}
   for (const name of Object.keys(env)) {
     if (!name.startsWith(LIMIT_PREFIX)) continue
+    if (wire.has(name)) throw new Error(`limite fixo: ${name} é uma constante do fio (spec 0.2) e não muda por variável`)
     const key = byName.get(name)
     if (key === undefined) throw new Error(`limite desconhecido: ${name}`)
     const raw = env[name]
     if (raw === undefined) continue
     const n = Number(raw.trim())
     if (!/^[1-9][0-9]*$/.test(raw.trim()) || !Number.isSafeInteger(n)) throw new Error(`limite inválido: ${name} pede um inteiro positivo`)
+    const [min, max] = ranges[key]
+    if (n < min || n > max) throw new Error(`limite fora da faixa: ${name} aceita de ${min} a ${max}`)
     out[key] = n
   }
   return out
