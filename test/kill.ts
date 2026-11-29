@@ -91,11 +91,12 @@ export async function stillOurs(p: Owned): Promise<boolean> {
  * creation time. 'gone' when nothing has that pid; 'not-ours' when the pid now belongs to another process
  * (nothing is killed). A claim with an unknown creation time is never acted on.
  */
-export async function killOwned(p: Owned, opts: { tree?: boolean } = {}): Promise<KillOutcome> {
+export async function killOwned(p: Owned, opts: { tree?: boolean; keepPtyd?: boolean } = {}): Promise<KillOutcome> {
   const outcome = await killOwnedProcess(p, opts)
   // A tetherd of a test home leaves its terminal-pane host (tether-ptyd) behind on purpose (it outlives the daemon
-  // in real use); a test that ends the daemon ends that host too, found by the home in its command line.
-  if (outcome !== 'not-ours') { const home = testHomeOfDaemon(p); if (home) await killTestPtyd(home) }
+  // in real use); a test that ends the daemon ends that host too, found by the home in its command line, unless it
+  // asks to `keepPtyd` (a test of exactly that: the hosted panes outliving a killed tetherd).
+  if (outcome !== 'not-ours' && !opts.keepPtyd) { const home = testHomeOfDaemon(p); if (home) await killTestPtyd(home) }
   return outcome
 }
 

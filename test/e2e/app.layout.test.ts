@@ -192,7 +192,7 @@ test('app + tetherd: 4 shell panels survive a window kill (same PIDs) and a daem
     // ---- 3. kill the daemon by PID: the next launch spawns a new one (adopts the hosted shells, or restarts the panels) ----
     await killElectron(app, root)
     app = undefined
-    assert.equal(await killOwned(daemons[0]!), 'killed', 'tetherd killed by identity')
+    assert.equal(await killOwned(daemons[0]!, { keepPtyd: true }), 'killed', 'tetherd killed by identity')
     await waitUntil(() => !pidAlive(daemonPid), 10_000, 'tetherd to die')
     const hosted = panelHostOn(home)
     if (hosted) for (const [id, pid] of pidsBefore) assert.ok(pidAlive(pid), `hosted shell of ${id} (pid ${pid}) survived the tetherd kill`)
