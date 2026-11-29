@@ -13,6 +13,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 
@@ -73,7 +74,8 @@ async function expectShown(page: Page, shown: boolean[], what: string): Promise<
     .catch(async () => { throw new Error(`${what}: ${JSON.stringify(await state(page))}`) })
   return state(page)
 }
-const savedSetting = (home: string): unknown => JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')).extensions?.note?.minimap
+// The product writes flat dotted keys and reads both forms; read the file the way the product does (settings.json is flat since f5104fd3).
+const savedSetting = (home: string): unknown => (parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value as { extensions?: { note?: Record<string, unknown> } }).extensions?.note?.minimap
 async function settingIs(home: string, want: unknown): Promise<void> {
   for (let i = 0; i < 50 && savedSetting(home) !== want; i++) await sleep(100)
   assert.equal(savedSetting(home), want, 'settings.json extensions.note.minimap')
