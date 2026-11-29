@@ -72,8 +72,8 @@ describe('agent door seams (D0)', () => {
     const decorated = door.decorated
     const { slot } = await client.request({ t: 'create', kind: 'shell', cwd: home, name: 'plain' })
     assert.ok(slot)
-    assert.deepEqual(Object.keys(slot).sort(), ['cwd', 'folder', 'kind', 'name', 'slotId', 'status'])
-    assert.deepEqual(slot, { slotId: slot.slotId, kind: 'shell', cwd: slot.cwd, folder: slot.cwd, status: slot.status, name: 'plain' })
+    assert.deepEqual(Object.keys(slot).sort(), ['createdAt', 'creator', 'cwd', 'folder', 'hadConversation', 'kind', 'name', 'slotId', 'status'])
+    assert.deepEqual(slot, { slotId: slot.slotId, kind: 'shell', cwd: slot.cwd, folder: slot.cwd, status: slot.status, name: 'plain', createdAt: slot.createdAt, creator: slot.creator, hadConversation: false })
     assert.ok(['exited', 'unconfirmed'].includes(slot.status))
     assert.deepEqual(daemon.slots().find((s) => s.slotId === slot.slotId), slot)
     assert.ok(door.decorated > decorated, 'stateOf calls decorate')
