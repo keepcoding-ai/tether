@@ -48,10 +48,20 @@ describe('tether link / focus', () => {
     assert.throws(() => parseFocusArgs(['--nope']), /desconhecida/)
   })
 
+  test('focus: a channel link carries the asking agent too; a link that already names one, or an unsafe slot, stays', () => {
+    const withSlot = { ...env, TETHER_SLOT_ID: '1a2b3c4d' }
+    assert.equal(focusLink(parseFocusArgs(['tether://channel/c_abc1234']), withSlot), 'tether://channel/c_abc1234?slot=1a2b3c4d')
+    assert.equal(focusLink(parseFocusArgs(['tether://channel/c_abc1234']), env), 'tether://channel/c_abc1234')
+    assert.equal(focusLink(parseFocusArgs(['tether://channel/c_abc1234?slot=ffff0000']), withSlot), 'tether://channel/c_abc1234?slot=ffff0000')
+    assert.equal(focusLink(parseFocusArgs(['tether://tab/ffff0000']), withSlot), 'tether://tab/ffff0000')
+    assert.equal(focusLink(parseFocusArgs(['tether://channel/c_abc1234']), { ...env, TETHER_SLOT_ID: '../x' }), 'tether://channel/c_abc1234')
+  })
+
   test('focus --pad: the link names the pad and this terminal\'s slot', () => {
     const file = join(dir, 'open', '.tether', 'notes', 'todo.md')
     const withSlot = { ...env, TETHER_SLOT_ID: '1a2b3c4d' }
-    assert.equal(focusLink(parseFocusArgs([file]), withSlot), noteUrl(file))
+    assert.equal(focusLink(parseFocusArgs([file]), withSlot), noteUrl(file, undefined, '1a2b3c4d'), 'without --pad the link still says which agent asked')
+    assert.equal(focusLink(parseFocusArgs([file]), env), noteUrl(file), 'from the person shell (no slot): as before')
     assert.deepEqual(parseTetherUrl(focusLink(parseFocusArgs([file, '--pad']), withSlot)), { kind: 'note', path: file, pad: { scope: 'panel', slot: '1a2b3c4d' } })
     assert.deepEqual(parseTetherUrl(focusLink(parseFocusArgs([file, '--pad', '--slot', 'ffff0000']), withSlot)), { kind: 'note', path: file, pad: { scope: 'panel', slot: 'ffff0000' } })
     assert.deepEqual(parseTetherUrl(focusLink(parseFocusArgs([file, '--pad=desk']), withSlot)), { kind: 'note', path: file, pad: { scope: 'desk', slot: '1a2b3c4d' } })

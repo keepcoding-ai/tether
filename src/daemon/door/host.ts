@@ -57,6 +57,8 @@ export class DoorHost implements DoorSeams {
     this.requests.register('read-screen', this.slotsService.handleReadScreen)
     this.desks = new DeskService({ log: (msg) => this.log(msg) })
     this.requests.register('desk-map', this.desks.handleMap)
+    this.requests.register('place-for-agent', this.desks.handlePlace)
+    this.requests.register('agent-opened', this.desks.handleOpened)
     this.attentionService = new AttentionRouteService(() => this.portRef, (msg) => this.log(msg))
     this.objects = new ObjectService({ log: (msg) => this.log(msg) })
     this.requests.register('object-get', this.objects.handleGet)

@@ -319,6 +319,13 @@ export type Request =
    * kept in <home>/desks.json. A slot that shows in any desk loses its `paneRequest`.
    */
   | { t: 'desk-map'; id: number; map: DeskMap }
+  /**
+   * Agent door: in which desk is born what this agent opens in the app (a note, a channel, a browser tab). `slotId` is the agent's
+   * pane. Reply: `placement` (null when the slot is unknown or there is no ordinary desk). Changes nothing: see `agent-opened`.
+   */
+  | { t: 'place-for-agent'; id: number; slotId: string }
+  /** Agent door: a pane the agent asked for was born in the desk (answered by `place-for-agent`): remembered as its last desk used. */
+  | { t: 'agent-opened'; id: number; slotId: string; deskId: string }
   /** Agent door: the contributed verbs. Reply: `verbs`. */
   | { t: 'verb-list'; id: number }
   /** Agent door: runs a contributed verb for a slot. `key`: the slot's key (TETHER_SLOT_KEY), which proves the identity. Reply: `verb`. */
@@ -463,6 +470,8 @@ export type Reply =
       objects?: { desk: Record<string, Record<string, unknown>>; pane: Record<string, Record<string, unknown>> }
       /** ext-request: what the extension's handler returned (any JSON). */
       result?: unknown
+      /** place-for-agent: the desk and why (`core/desk-affinity`'s `PlacementWhy`); null when there is none. */
+      placement?: { deskId: string; why: string } | null
     }
   | { t: 'error'; id: number; code: ErrorCode; message: string }
 
