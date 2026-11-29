@@ -24,7 +24,14 @@ export { addressOf, linkDisguise } from './link-disguise.ts'
 
 /** The tip of a markdown link: the real destination whenever the text is not the address itself. */
 export function linkTip(text: string, href: string): string | undefined {
-  return text.trim() === href.trim() ? undefined : `Leva a ${href.trim()}`
+  const raw = href.trim()
+  let shown = raw
+  try {
+    const url = new URL(raw)
+    // The userinfo is how a link poses as another site: the tip shows only the real destination.
+    if (url.username || url.password) { url.username = ''; url.password = ''; shown = url.href }
+  } catch { /* not a URL: show as is */ }
+  return text.trim() === raw && shown === raw ? undefined : `Leva a ${shown}`
 }
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false })
