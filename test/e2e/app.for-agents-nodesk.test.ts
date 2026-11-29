@@ -114,8 +114,9 @@ test('for-agents: an agent with no guia owns a desk (picker "Sem mesa", name as 
     const askDialog = (situation: string) => page.locator(`dialog.ask[data-dialog="${situation}"]`)
     const pill = page.locator(`#desk-switch .seg[data-desk="${D1}"]`)
     const openPill = async (): Promise<string[]> => { await pill.click({ button: 'right' }); await page.waitForSelector('#ctx-menu li'); return rowsOf(page) }
+    // A row may lead with the agent's identity mark, whose letter is text content (e131e82e, fe90c4fd): one optional glyph is allowed.
     const choose = async (label: string): Promise<void> => {
-      await page.locator('#ctx-menu > li', { hasText: new RegExp(`^\\s*${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) }).click()
+      await page.locator('#ctx-menu > li', { hasText: new RegExp(`^\\s*(?:\\S\\s*)?${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) }).click()
     }
 
     // ---- 1. the picker offers the agent with no guia, under "Sem mesa" ----
@@ -186,6 +187,7 @@ test('for-agents: an agent with no guia owns a desk (picker "Sem mesa", name as 
     throw e
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
+    await door.mcp.close().catch(() => {})
     await daemon.close()
     await removeHome(home)
   }

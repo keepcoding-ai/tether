@@ -142,7 +142,7 @@ test('for-agents gestures: menus by state, giving with the picker and the dialog
     /** Clicks a row of the open menu by its exact text. The gesture must change neither the active pane nor the visible desk. */
     const choose = async (label: string, keepsView = true): Promise<void> => {
       const before = await state()
-      await page.locator('#ctx-menu > li', { hasText: new RegExp(`^\\s*${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) }).click()
+      await page.locator('#ctx-menu > li', { hasText: new RegExp(`^\\s*(?:\\S\\s*)?${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) }).click()
       if (keepsView) { await page.waitForTimeout(150); assert.deepEqual(await state(), before, `"${label}" did not activate a pane nor change the desk`) }
     }
     const pillStrip = '#desk-switch'
