@@ -11,6 +11,8 @@ import { el } from './dom.ts'
 import { createFilterBar } from './filter-bar.ts'
 import { glyph } from './glyphs.ts'
 import type { WorkbenchHost } from './host.ts'
+import { openLabelEditor } from './label-editor.ts'
+import { usesByLabel } from './label-rules.ts'
 import { createKanban } from './kanban.ts'
 import { createList } from './list-view.ts'
 import {
@@ -53,7 +55,11 @@ export class WorkbenchPane implements IContentRenderer {
   private readonly notice = el('div', 'ef-notice')
   private readonly kanban = createKanban((id, how) => { this.host.openEffort(id, how) }, () => { this.set({ allDone: !this.state.allDone }) })
   private readonly list = createList((id, how) => { this.host.openEffort(id, how) }, key => { this.sortBy(key) })
-  private readonly bar = createFilterBar(filter => { this.set({ filter }) })
+  private readonly bar = createFilterBar(filter => { this.set({ filter }) }, {
+    create: opener => { void this.openLabelEditor(undefined, opener) },
+    edit: (id, opener) => { void this.openLabelEditor(id, opener) },
+    pin: (id, pinned) => { void this.pinLabel(id, pinned) },
+  })
   private deskSig = ''
 
   private readonly onDispose: (() => void) | undefined
@@ -116,6 +122,37 @@ export class WorkbenchPane implements IContentRenderer {
         } catch (e) { return (e as Error).message || 'Não foi possível criar o effort.' }
       },
     }, opener ?? this.newBtn)
+  }
+
+  /** Opens the label editor: a new label (no id) or the one to edit. Saving and removing are the daemon's requests, as the person. */
+  openLabelEditor(id: string | undefined, opener?: HTMLElement): Promise<void> {
+    const c = this.host.client
+    const label = id === undefined ? undefined : c.label(id)
+    if (id !== undefined && !label) return Promise.resolve()
+    const uses = label ? (usesByLabel(c.list()).get(label.id) ?? 0) : 0
+    const attempt = async (run: () => Promise<unknown>, fallback: string): Promise<string | undefined> => {
+      try { await run(); return undefined } catch (e) { return (e as Error).message || fallback }
+    }
+    return openLabelEditor(this.element, {
+      label, uses,
+      submit: v => attempt(() => c.request('label', {
+        ...(label ? { id: label.id } : {}), text: v.text, fg: v.fg, bg: v.bg,
+        ...(v.icon ? { icon: v.icon } : {}), ...(label?.pinned ? { pinned: true } : {}),
+      }), 'Não foi possível salvar a label.'),
+      remove: () => attempt(async () => {
+        await c.request('unlabel', { id: label!.id })
+        // The label is gone from the bar's filter too.
+        if (this.state.filter.labels.includes(label!.id)) this.set({ filter: { ...this.state.filter, labels: this.state.filter.labels.filter(x => x !== label!.id) } })
+      }, 'Não foi possível remover a label.'),
+    }, opener ?? this.element)
+  }
+
+  private async pinLabel(id: string, pinned: boolean): Promise<void> {
+    const l = this.host.client.label(id)
+    if (!l) return
+    try {
+      await this.host.client.request('label', { id, text: l.text, fg: l.fg, bg: l.bg, ...(l.icon ? { icon: l.icon } : {}), ...(pinned ? { pinned: true } : {}) })
+    } catch { /* the event of the next change shows the truth; nothing to undo here */ }
   }
 
   // ---- state -------------------------------------------------------------------------------------
@@ -185,7 +222,6 @@ export class WorkbenchPane implements IContentRenderer {
       labelOf: id => c.label(id),
       ownerState: s => ownerState(this.host.agentState(s.owner), s.status),
       deskName: id => desks.get(id) ?? id,
-      question: id => c.question(id),
     }
   }
 
@@ -216,7 +252,7 @@ export class WorkbenchPane implements IContentRenderer {
 
     const { base, shown } = visible(all, this.state)
     this.sub.textContent = effortsLabel(base.length)
-    this.bar.update(this.state.filter, ownerOptions(all, this.host.agents()), c.labels(), shown.length, base.length)
+    this.bar.update(this.state.filter, ownerOptions(all, this.host.agents()), c.labels(), shown.length, base.length, usesByLabel(all))
 
     const n = decisionCount(all, this.state.desk)
     const on = this.state.filter.decisions

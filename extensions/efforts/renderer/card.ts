@@ -11,7 +11,6 @@ export interface DrawCtx {
   labelOf(id: string): Label | undefined
   ownerState(s: Summary): OwnerState
   deskName(id: string): string
-  question(id: string): string | undefined
 }
 
 /** A label as a chip: its colours, its icon (when it has one) and always its text. */
@@ -73,9 +72,9 @@ export function ownerBlock(s: Summary, ctx: Pick<DrawCtx, 'ownerState'>, withSta
 }
 
 /** The open decision as an orange mark with "?" and the question in one line; "+N" when there are more. */
-export function decisionMark(s: Summary, ctx: Pick<DrawCtx, 'question'>): HTMLElement | undefined {
+export function decisionMark(s: Summary): HTMLElement | undefined {
   if (s.openDecisions === 0) return undefined
-  const q = ctx.question(s.id)
+  const q = s.question?.text
   const dm = el('div', 'ef-dm')
   dm.title = `Decisão sua: ${q ?? `${s.openDecisions} ${decisionsLabel(s.openDecisions)}`}`
   const mark = el('span', 'ef-qm', '?')
@@ -103,7 +102,7 @@ export function clip(s: Summary): HTMLElement | undefined {
 /** What a card or row looks like, as one string: a node is rebuilt only when this changes. */
 export function drawSig(s: Summary, ctx: DrawCtx): string {
   const labels = s.labels.map(id => { const l = ctx.labelOf(id); return l ? `${l.text}|${l.icon ?? ''}|${l.fg}|${l.bg}` : id }).join(',')
-  return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, s.desk ? ctx.deskName(s.desk) : '', ctx.ownerState(s), ctx.question(s.id) ?? '', labels].join('\u0001')
+  return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, s.desk ? ctx.deskName(s.desk) : '', ctx.ownerState(s), s.question?.text ?? '', labels].join('\u0001')
 }
 
 export const howOf = (ev: { altKey: boolean; ctrlKey: boolean; metaKey: boolean }): OpenHow => ({ alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey })
@@ -116,7 +115,7 @@ export function card(s: Summary, ctx: DrawCtx): HTMLElement {
   c.dataset.status = s.status
   c.setAttribute('aria-label', `${s.title}${s.openDecisions > 0 ? ', decisão sua' : ''}`)
   c.append(el('div', 'ef-card-t', s.title), ownerBlock(s, ctx))
-  const dm = decisionMark(s, ctx)
+  const dm = decisionMark(s)
   if (dm) c.append(dm)
   else if (s.now) c.append(el('div', 'ef-ln', s.now))
   const lr = labelRow(s.labels, ctx)

@@ -67,7 +67,7 @@ export function createList(open: (id: string, how: OpenHow) => void, sortBy: (ke
       cell('ef-c-title', el('span', 'ef-c-title-tx', s.title), clip(s)),
       cell('ef-c-owner', ownerBlock(s, ctx)),
       cell('ef-c-status', el('span', 'ef-badge', STATUS_LABEL[s.status])),
-      cell('ef-c-dec', decisionMark(s, ctx) ?? (s.now ? el('span', 'ef-c-now', s.now) : el('span', 'ef-mut', '—'))),
+      cell('ef-c-dec', decisionMark(s) ?? (s.now ? el('span', 'ef-c-now', s.now) : el('span', 'ef-mut', '—'))),
       cell('ef-c-labels', labelRow(s.labels, ctx) ?? el('span', 'ef-mut', '—')),
       cell('ef-c-desk', deskTag(s, ctx)),
       ago,
