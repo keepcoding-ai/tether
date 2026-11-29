@@ -27,6 +27,8 @@ export interface EmptyHost extends ChooserHost {
   expand(panel: EmptyPanel, state: ChooserState): void
   /** The folder to suggest when the chooser takes the place of the blank view (a panel pad: its target panel's folder), asked at that moment. */
   suggestFolder?(panel: EmptyPanel): string | undefined
+  /** The desk the pane lives in, whose habits suggest its folder and profile (undefined in the drawer or a pad). */
+  deskOf?(panel: EmptyPanel): string | undefined
   /** The pane left the blank state (its action was used): persist it with the layout. */
   onUnblank(panel: EmptyPanel): void
   /** The pane's suggested folder changed (the person typed one): persist it with the layout. */
@@ -100,6 +102,7 @@ export class EmptyPanel implements IContentRenderer {
     this.chooser = new Chooser(this.host, {
       mode: 'pane',
       origin: this.origin,
+      deskId: () => this.host.deskOf?.(this),
       state,
       onOpen: (choice, cwd, _where, destination) => this.host.fill(this, choice, cwd, destination),
       onCancel: () => this.host.cancel(this, this.origin),

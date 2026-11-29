@@ -276,7 +276,7 @@ export function readFacts(ui: TetherUi): MenuFacts {
     deskOwner: map<Ownership>('desk', OBJECT_KEYS.owner),
     deskHand: map<Hand>('desk', OBJECT_KEYS.hand),
     frozen: map<Frozen>('pane', OBJECT_KEYS.frozen),
-    nameOf: id => ui.agents.get(id)?.name ?? id,
+    nameOf: id => ui.agents.nameOf(id),
     waiting: id => waitingOf(ui, facts, id),
     openedBy: (owner, deskId) => openedPanes(ui, facts, owner, deskId).length,
   }

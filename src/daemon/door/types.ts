@@ -108,6 +108,10 @@ export interface DoorDesks {
   pointed(ref: string): DeskMapDesk
   /** A pane was born in the desk by the agent: remembered as the agent's `lastUsed`. */
   agentOpened(slotId: string, deskId: string): void
+  /** Something was opened in the desk where the pane was born (`deskId` absent: only the overall habit): folder and launch profile are remembered. Never throws. */
+  noteHabit(deskId: string | undefined, what: { folder?: string; profileId?: string }): void
+  /** The habits of the desk (`deskId` absent: its part is empty) and the overall ones (`core/desk-habits` is the rule that reads them). Empty when unreadable; never throws. */
+  habitsOf(deskId?: string): Promise<{ desk: { folders: string[]; profiles: string[] }; global: { folders: string[]; profiles: string[] } }>
   /** Registers what the agent extension knows about desks (see `DoorAgentDesks`). One at a time. */
   useAgentDesks(provider: DoorAgentDesks): IDisposable
   /** Resolves once <home>/desks.json was read (at once in a satellite); `map()` before it may be undefined. */

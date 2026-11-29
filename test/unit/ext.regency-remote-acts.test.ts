@@ -47,7 +47,7 @@ function fakeApp() {
       reopen: (slotId, deskId) => { calls.push(['reopen', slotId, deskId]); return true },
       forget: async (slotId) => { calls.push(['forget', slotId]); return undefined },
     },
-    agents: { get: (id) => (id === 'a_1' ? ({ slotId: 'a_1', name: 'conferente', alive: true }) as never : undefined) },
+    agents: { get: (id) => (id === 'a_1' ? ({ slotId: 'a_1', name: 'conferente', alive: true }) as never : undefined), nameOf: (id) => (id === 'a_1' ? 'conferente' : id) },
     commands: {
       run: async (id, arg) => {
         calls.push(['command', id, arg])

@@ -58,6 +58,8 @@ export class DoorHost implements DoorSeams {
     this.desks = new DeskService({ log: (msg) => this.log(msg) })
     this.requests.register('desk-map', this.desks.handleMap)
     this.requests.register('place-for-agent', this.desks.handlePlace)
+    this.requests.register('habits', this.desks.habits.handleHabits)
+    this.requests.register('habit', this.desks.habits.handleHabit)
     this.requests.register('agent-opened', this.desks.handleOpened)
     this.attentionService = new AttentionRouteService(() => this.portRef, (msg) => this.log(msg))
     this.objects = new ObjectService({ log: (msg) => this.log(msg) })
@@ -123,6 +125,8 @@ export class DoorHost implements DoorSeams {
     return this.desks.requestForTarget(ref, agentSlot, auto)
   }
 
+  noteHabit(deskId: string, what: { folder?: string; profileId?: string }): void { this.desks.noteHabit(deskId, what) }
+
   input(slotId: string, data: string, origin: InputOrigin, mark?: InputMark): void { this.delivery.input(slotId, data, origin, mark);this.slotsService.input(slotId, data, origin) }
 
   /**
@@ -185,6 +189,8 @@ export class DoorHost implements DoorSeams {
       placeForAgent: (slotId, pointed) => this.desks.placeForAgent(slotId, pointed),
       pointed: (ref) => this.desks.pointed(ref),
       agentOpened: (slotId, deskId) => this.desks.agentOpened(slotId, deskId),
+      noteHabit: (deskId, what) => this.desks.noteHabit(deskId, what),
+      habitsOf: (deskId) => this.desks.habitsOf(deskId),
       useAgentDesks: (provider) => own.add(this.desks.useAgentDesks(provider)),
       get ready() { return desksService.ready },
     }

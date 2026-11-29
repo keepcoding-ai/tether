@@ -11,6 +11,7 @@ import { OwnershipStore, takesByTyping } from './daemon/ownership.ts'
 import { Reconciler } from './daemon/reconcile.ts'
 import { WriteGate } from './daemon/guard.ts'
 import { bindDeskOwners } from './desk-owners.ts'
+import type { Ownership } from './rules.ts'
 import { registerDenyOnScreen } from './daemon/deny-on-screen.ts'
 import { registerNotices } from './daemon/notices.ts'
 import { registerVerbs } from './daemon/verbs.ts'
@@ -63,6 +64,33 @@ export function wire(api: TetherDaemon): { forAgents: ForAgentsDaemon; disposabl
   return { forAgents: { store, reconciler, gate, idle: () => reconciler.idle() }, disposables }
 }
 
+/**
+ * What another extension that keeps a desk (the efforts) may do with desk ownership: a real ownership whose `givenBy` names
+ * the keeper. The person's gesture and the agents' verbs are unchanged (only the person gives a desk through them).
+ */
+export interface DeskPort {
+  /** Gives the desk to `slotId`; refuses (`OwnershipRefusal`: `unknown-desk`, `system-desk`). `previous` is the ownership it had. */
+  giveDesk(deskId: string, slotId: string, givenBy: string): Promise<{ value: Ownership; previous?: Ownership }>
+  /** Takes the desk back only if `givenBy` is still the one who gave it; false when it did nothing. */
+  revokeDesk(deskId: string, givenBy: string): Promise<boolean>
+  /** The ownership stored on the desk now, when it has one. */
+  ownerOf(deskId: string): Ownership | undefined
+}
+
+let port: DeskPort | undefined
+
+/** The door for another daemon extension: the desk port while for-agents is active in this process, else undefined. */
+export function deskPort(): DeskPort | undefined {
+  return port
+}
+
 export function activate(api: TetherDaemon): IDisposable[] {
-  return wire(api).disposables
+  const { forAgents, disposables } = wire(api)
+  const mine: DeskPort = {
+    giveDesk: (deskId, slotId, givenBy) => forAgents.store.giveDeskFor(deskId, slotId, givenBy),
+    revokeDesk: (deskId, givenBy) => forAgents.store.revokeDeskFor(deskId, givenBy),
+    ownerOf: (deskId) => forAgents.store.deskOwnership(deskId),
+  }
+  port = mine
+  return [...disposables, toDisposable(() => { if (port === mine) port = undefined })]
 }

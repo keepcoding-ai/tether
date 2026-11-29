@@ -23,7 +23,7 @@ export interface RemoteActsUi {
   desks: Pick<TetherUi['desks'], 'list' | 'activeId' | 'tree' | 'hibernate' | 'wake' | 'create' | 'rename' | 'recolor' | 'close'>
   panes: Pick<TetherUi['panes'], 'find' | 'describe' | 'hibernate' | 'suspend' | 'moveToDesk' | 'closeGuide'>
   sessions: Pick<TetherUi['sessions'], 'closed' | 'reopen' | 'forget'>
-  agents: Pick<TetherUi['agents'], 'get'>
+  agents: Pick<TetherUi['agents'], 'get' | 'nameOf'>
   commands: Pick<TetherUi['commands'], 'run'>
   daemon: Pick<TetherUi['daemon'], 'request' | 'onEvent'>
 }
@@ -65,7 +65,7 @@ export function remoteActRunner(ui: RemoteActsUi, deps: RemoteActsDeps): (a: App
   const inDesk = (deskId: string, paneId: string): boolean =>
     ui.desks.tree().desks.some(d => d.id === deskId && d.kind === 'queue' && d.panes.some(p => p.id === paneId))
   const title = (paneId: string): string => ui.desks.tree().desks.flatMap(d => d.panes).find(p => p.id === paneId)?.title ?? paneId
-  const agentName = (slotId: string): string => ui.agents.get(slotId)?.name ?? slotId
+  const agentName = (slotId: string): string => ui.agents.nameOf(slotId)
   const waitBoard = (ok: () => boolean): Promise<boolean> => new Promise(resolve => {
     if (ok()) { resolve(true); return }
     const sub = deps.owners.onDidChange(() => { if (ok()) { clearTimeout(timer); sub.dispose(); resolve(true) } })

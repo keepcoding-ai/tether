@@ -23,7 +23,7 @@ export type PipeReach = 'op' | 'ext-read' | 'observe' | 'portal' | 'never'
 export const PIPE_REACH = {
   // The portal's own client: its handshake and the list that feeds the attention view.
   'auth': 'portal', 'hello': 'portal', 'list': 'portal',
-  'perf': 'never', 'debug-block': 'never',
+  'perf': 'never', 'debug-block': 'never', 'agent-names': 'never',
   // The management acts (RR5 5.2, class `op`): sent only as REMOTE_ACT_ARGS (below) lets each one be built.
   'start': 'op', 'stop': 'op', 'forget': 'op', 'rename-slot': 'op', 'restart': 'op',
   'create': 'never', 'read-screen': 'never', 'resize': 'never',
@@ -32,7 +32,7 @@ export const PIPE_REACH = {
   'attach': 'observe', 'detach': 'observe',
   'set-want': 'never', 'shutdown': 'never',
   'profiles-list': 'never', 'profile-save': 'never', 'profile-delete': 'never', 'set-profile': 'never',
-  'seen': 'never', 'unseen': 'never', 'desk-map': 'never', 'place-for-agent': 'never', 'agent-opened': 'never',
+  'seen': 'never', 'unseen': 'never', 'desk-map': 'never', 'place-for-agent': 'never', 'habits': 'never', 'habit': 'never', 'agent-opened': 'never',
   // Tunnels (rule 4): a remote op never carries another type inside its body. An extension request that is exposed gets its
   // own op, and `ext-request` reaches tetherd only as one pair of the reach (below): every other one stays without a path.
   'ext-request': 'ext-read',

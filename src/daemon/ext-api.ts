@@ -62,6 +62,11 @@ export interface TetherDaemon extends DoorApi {
     register(agent: AgentContribution): IDisposable
     /** The contribution registered under `name` (any extension's), undefined for 'shell' or an unknown agent. */
     get(name: string): AgentContribution | undefined
+    /**
+     * The name to show for an agent slot id: its current name when it exists, else the last name seen, else the id itself
+     * (src/core/agent-names.ts). Synchronous and cheap: memory only.
+     */
+    nameOf(slotId: string): string
   }
   /**
    * Runs `listener` once tetherd owns its pipe and pid file (after every extension activated): the place for side effects
@@ -88,6 +93,8 @@ export interface TetherDaemon extends DoorApi {
     get(id: string): Profile | undefined
     /** The launch profile marked default for an engine (what opening a pane of that engine from the app uses). */
     defaultFor(agent: string): Profile | undefined
+    /** Every launch profile, in the file's order. */
+    list(): Profile[]
   }
   /** The disk facade: the only way a daemon extension reads or writes files. */
   io: DaemonIo

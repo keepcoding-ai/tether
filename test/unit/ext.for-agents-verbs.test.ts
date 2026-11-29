@@ -572,15 +572,23 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     assert.equal(pointed.isError, undefined, pointed.text)
     assert.deepEqual(slots.get(String(data(pointed).pane))!.paneRequest, { deskId: 'casa' })
     assert.deepEqual(slots.get(String(data(pointed).pane))!.createdBy, { ext: EXT_ID, slotId: A })
+    // Whoever opens remembers it in the desk where the pane was born (and overall): `cena` for the first, `casa` for the pointed one.
+    await waitUntil(() => {
+      try { const h = JSON.parse(readFileSync(join(home, 'desk-habits.json'), 'utf8')) as { desks: Record<string, { folders: string[] }> }; return h.desks.cena?.folders.length === 1 && h.desks.casa?.folders.length === 1 } catch { return false }
+    }, 5000, 'the habits of cena and casa on disk')
     await call(A, 'close', { guia: String(data(pointed).pane) }).catch(() => undefined)
     // An agent with no desk of its own is placed by the rule: the desk of its own pane (K sits in `casa`).
     const loose = await call(K, 'open', { kind: 'soul', cwd: home, name: 'solta' })
     assert.equal(loose.isError, undefined, loose.text)
     assert.deepEqual(slots.get(String(data(loose).pane))!.paneRequest, { deskId: 'casa' })
     await call(K, 'close', { guia: String(data(loose).pane) }).catch(() => undefined)
+    // No `cwd`: the folder is the pointed one (the agent's own pane), and no engine profile is asked: the rule picks one.
+    const noCwd = await call(K, 'open', { kind: 'soul', name: 'sem-pasta' })
+    assert.equal(noCwd.isError, undefined, noCwd.text)
+    assert.equal(slots.get(String(data(noCwd).pane))!.cwd, slots.get(K)!.cwd, 'the agent pane folder is the pointed one')
+    await call(K, 'close', { guia: String(data(noCwd).pane) }).catch(() => undefined)
     assert.equal(codeOf(await call(A, 'open', { kind: 'zzz', cwd: home })), 'agent-unavailable')
     assert.equal(codeOf(await call(A, 'open', { kind: 'shell', cwd: home, model: 'x' })), 'bad-request')
-    assert.equal(codeOf(await call(A, 'open', { kind: 'soul' })), 'bad-request')
     // Two desks of its own and none named: the one of its own pane, else the last one it opened something in (remembered on the pane object).
     await appSet('desk', 'casa', 'owner', { owner: A, since: new Date().toISOString(), givenBy: 'user' } satisfies Ownership)
     const two = await call(A, 'open', { kind: 'soul', cwd: home, name: 'dupla' })

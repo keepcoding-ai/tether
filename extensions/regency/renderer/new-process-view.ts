@@ -23,7 +23,7 @@ export interface NewProcessHost {
   recentFolders(): Promise<string[]>
   pickFolder(initial?: string): Promise<string | null>
   pickList<T>(spec: PickSpec<T>): Promise<T | undefined>
-  defaultFolder(): string | undefined
+  defaultFolder(): string | undefined | Promise<string | undefined>
   /** The tier the Regency is drawn in ('mobile': the whole screen). */
   tier(): string
   create(request: NewProcRequest): Promise<ProcCreate>
@@ -71,7 +71,9 @@ export class NewProcessCard {
     if (this.dialog) this.close(false)
     this.phase = 'edit'
     this.error = undefined
-    this.cwd = this.host.defaultFolder() ?? ''
+    const first = this.host.defaultFolder()
+    this.cwd = typeof first === 'string' ? first : ''
+    if (first !== undefined && typeof first !== 'string') void first.then(v => { if (v && this.dialog && this.cwd === '') { this.cwd = v; this.paintFolder() } }, () => undefined)
     this.restore = restore
     const d = el('dialog', 'rg-cr rg-np')
     d.setAttribute('aria-modal', 'true')

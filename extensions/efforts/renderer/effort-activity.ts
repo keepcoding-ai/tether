@@ -10,6 +10,7 @@ import {
 import { el, reconcile } from './dom.ts'
 import type { EffortActs, EffortRead } from './effort-rules.ts'
 import { createSection, type Section } from './effort-section.ts'
+import { glyph } from './glyphs.ts'
 import { hueOf } from './workbench-rules.ts'
 
 export interface ActivityDeps {
@@ -91,8 +92,10 @@ export function createActivity(deps: ActivityDeps): Activity {
     const line = el('div', 'ef-ac-item ef-ac-line')
     line.dataset.kind = 'change'
     const text = el('span', 'ef-ac-lt')
-    text.append(el('b', 'ef-ac-who', r.who), document.createTextNode(` ${r.text}`))
-    line.append(el('i', 'ef-ac-dot'), text, el('span', 'ef-ac-when', whenText(r.at)))
+    // What the tether tells of a desk's ownership speaks for itself: the desk's icon, then the sentence.
+    if (r.desk) { line.dataset.desk = 'true'; text.append(document.createTextNode(r.text)) } else text.append(el('b', 'ef-ac-who', r.who), document.createTextNode(` ${r.text}`))
+    line.append(r.desk ? el('i', 'ef-ac-dot ef-ac-deskic', '') : el('i', 'ef-ac-dot'), text, el('span', 'ef-ac-when', whenText(r.at)))
+    if (r.desk) line.querySelector('.ef-ac-deskic')?.append(glyph('desktop'))
     return line
   }
 
@@ -100,7 +103,7 @@ export function createActivity(deps: ActivityDeps): Activity {
     for (const [f, b] of filterBtns) { b.classList.toggle('on', f === filter); b.setAttribute('aria-selected', String(f === filter)) }
     section.setCount(activityTotal(items))
     const rows = activityRows(items, filter, words)
-    reconcile(list, rows, r => String(r.n), r => `${r.kind}|${r.who}|${r.at}|${r.text}`, buildRow)
+    reconcile(list, rows, r => String(r.n), r => `${r.kind}|${r.desk ? 'desk' : ''}|${r.who}|${r.at}|${r.text}`, buildRow)
     empty.hidden = rows.length > 0
     const cursor = olderCursor(items)
     moreBtn.hidden = cursor === undefined || items.length >= ACTIVITY_KEEP

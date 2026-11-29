@@ -19,6 +19,8 @@ export interface HeaderDeps {
 export interface Header {
   element: HTMLElement
   update(r: EffortRead): void
+  /** The words of what is left when the effort is concluded (undefined: nothing). */
+  setReminder(text: string | undefined): void
 }
 
 export function createHeader(deps: HeaderDeps): Header {
@@ -48,7 +50,12 @@ export function createHeader(deps: HeaderDeps): Header {
   const right = el('div', 'ef-head-r')
   right.append(ask, close)
   cmds.append(status, ownerBox, swapWrap, right)
-  element.append(crumb, title, cmds)
+  // What the code leaves behind, beside the button that concludes (it never stops the click).
+  const reminderLine = el('p', 'ef-ep-sobrou')
+  reminderLine.hidden = true
+  reminderLine.setAttribute('role', 'status')
+  element.append(crumb, title, cmds, reminderLine)
+  let reminderText: string | undefined
 
   let cur: EffortRead | undefined
 
@@ -101,10 +108,19 @@ export function createHeader(deps: HeaderDeps): Header {
     }, ask)
   })
 
+  const paintReminder = (): void => {
+    const show = reminderText !== undefined && cur !== undefined && closeVerb(cur.effort.status) === 'close'
+    reminderLine.hidden = !show
+    reminderLine.textContent = show ? reminderText! : ''
+    close.title = show ? reminderText! : ''
+  }
+
   return {
     element,
+    setReminder(text) { reminderText = text; paintReminder() },
     update(r) {
       cur = r
+      paintReminder()
       const e = r.effort
       crumbRoom.textContent = r.room ? ` #${r.room}` : ''
       crumbRoom.hidden = !r.room

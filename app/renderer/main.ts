@@ -29,6 +29,7 @@ import type { PaletteMode } from './palette-rules.ts'
 import { beginPaneDrag, type Desk, type DeskHost, transferFrame, transferPanel } from './desk.ts'
 import { DeskSet } from './desk-set.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
+import { mergeFolders, mergeProfiles, suggestFolder, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { DeskInfo as AffinityDesk } from '../../src/core/desk-affinity.ts'
 import { SurfaceHosts, type FreezeTiming } from './surface-host.ts'
 import { DeskSwitch, sealNode, type DeskAttention } from './desk-switch.ts'
@@ -109,6 +110,7 @@ import { identityOf, markOf } from './agent-identity.ts'
 import { letterOf } from './agent-identity-rules.ts'
 import { extensionRows } from './extensions-list.ts'
 import { agentPaneChanges, agentPaneOf, loosePaneOf, rondaAnswerOf, rondaSetRequest, type AgentPane } from './agent-panes.ts'
+import { AgentNamesView } from './agent-names.ts'
 import { profileViewsOf } from './profile-views.ts'
 import { trackedTab } from './tab-tracking.ts'
 import { PROBE } from './panel.ts'
@@ -136,6 +138,8 @@ const TAB = TERMINAL_TAB
 const SAVE_DEBOUNCE_MS = 300
 
 const slots = new Map<string, SlotState>()
+/** Agent names the screen saw, plus the daemon's last-seen registry (asked at boot): `ui.agents.nameOf`. */
+const agentNames = new AgentNamesView()
 const panels = new Map<string, TerminalPanel>()
 const tabs = new Map<string, SlotTab>()
 /** Badges the extensions put on their pads' icons and system desks' pills (seal-rules.ts). */
@@ -294,10 +298,40 @@ const RECENT_PROFILES_KEY = 'tether.chooser.recent'
 function loadRecentProfiles(): string[] {
   try { const v = JSON.parse(localStorage.getItem(RECENT_PROFILES_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [] } catch { return [] }
 }
+/** The overall recent profiles: tetherd keeps them (`habits`); until it answers, what the old `localStorage` list held. */
 let recentProfiles: string[] = loadRecentProfiles()
-function noteRecentProfile(id: string): void {
-  recentProfiles = rememberProfile(recentProfiles, id)
-  try { localStorage.setItem(RECENT_PROFILES_KEY, JSON.stringify(recentProfiles)) } catch { /* storage unavailable: recents live for the session */ }
+/** What the person opened in `deskId`: the folder (and the profile, when there is one) are told to tetherd. */
+function noteHabit(deskId: string | undefined, folder: string | undefined, profileId?: string): Promise<boolean> {
+  return door.habits.note({ ...(deskId ? { deskId } : {}), ...(folder ? { folder } : {}), ...(profileId ? { profileId } : {}) }).then(ok => {
+    if (deskId) { deskHabits.delete(deskId); void habitsFor(deskId).then(notifyCreateItems) }
+    return ok
+  })
+}
+/** The habits of the desks as tetherd last answered (for the reads that cannot wait: the "+ Novo" rows). */
+const deskHabits = new Map<string, HabitSet>()
+const NO_DESK_HABIT = { folders: [], profiles: [] }
+/**
+ * The habits a new pane of `deskId` is suggested from (core/desk-habits): the desk's and the overall ones. `deskId` absent (a drawer, a
+ * pad): only the overall ones. Without an answer from tetherd: the folders main keeps and the profiles this window remembers.
+ */
+async function habitsFor(deskId?: string): Promise<HabitSet> {
+  const h = await door.habits.habits(deskId)
+  if (!h) return { desk: NO_DESK_HABIT, global: { folders: await window.tether.recentFolders(), profiles: recentProfiles } }
+  if (deskId) deskHabits.set(deskId, h)
+  return h
+}
+/** The same, without waiting: what is known now (the desk's part asked in the background when it is not). */
+function habitsNow(deskId?: string): HabitSet {
+  if (deskId && !deskHabits.has(deskId)) void habitsFor(deskId).then(notifyCreateItems)
+  return { desk: (deskId ? deskHabits.get(deskId)?.desk : undefined) ?? NO_DESK_HABIT, global: { folders: [], profiles: recentProfiles } }
+}
+/** On connecting: the old `localStorage` list of profiles goes to tetherd once (then it is dropped), and the overall list is read back. */
+async function syncHabits(): Promise<void> {
+  const legacy = loadRecentProfiles()
+  if (legacy.length && await door.habits.migrate(legacy)) { try { localStorage.removeItem(RECENT_PROFILES_KEY) } catch { /* nothing to drop */ } }
+  const h = await door.habits.habits()
+  if (!h) return
+  recentProfiles = h.global.profiles
   notifyCreateItems()
 }
 /** The panes activated last (most recent first, a few): where the keyboard goes back to when a laid-out empty pane is left with Esc. */
@@ -932,19 +966,24 @@ const closedFrom = new Map<string, string>()
 
 interface BirthOnDesks { dest: Desk | DeskSet; reference?: string | undefined; target?: Target | undefined; go?: string }
 
-/**
- * The desk a pane the person opens is born in (`personBirth`): `reference` counts as pointing at its desk. Gives back the desk
- * to add to, the reference and target when they still make sense there, and `go`: the desk to bring forward (she asked to see it).
- */
-function birthOnDesks(reference: string | undefined, target: Target | undefined): BirthOnDesks {
-  const refDesk = reference ? desks.deskOf(reference) : undefined
-  const birth = personBirth({
+/** The funnel of the person's births (`personBirth`): the desk of the reference counts as pointed. */
+function personBirthOf(refDesk: string | undefined): ReturnType<typeof personBirth> {
+  return personBirth({
     here: desks.activeDeskId,
     desks: deskInfos(),
     lastQueue: desks.returnDeskId,
     ...(refDesk ? { reference: refDesk } : {}),
     ...(returning ? { returning } : {}),
   })
+}
+
+/**
+ * The desk a pane the person opens is born in (`personBirth`): `reference` counts as pointing at its desk. Gives back the desk
+ * to add to, the reference and target when they still make sense there, and `go`: the desk to bring forward (she asked to see it).
+ */
+function birthOnDesks(reference: string | undefined, target: Target | undefined): BirthOnDesks {
+  const refDesk = reference ? desks.deskOf(reference) : undefined
+  const birth = personBirthOf(refDesk)
   const desk = birth ? desks.desk(birth.deskId) : undefined
   if (!birth || !desk) return { dest: desks, reference, target }
   const keep = reference !== undefined && refDesk === birth.deskId
@@ -1725,8 +1764,8 @@ async function quickShell(): Promise<void> {
   try {
     if (profiles.length === 0) await loadProfiles()
     const profile = defaultOf(profiles, 'shell')
-    const recent = await window.tether.recentFolders()
-    const cwd = quickCwd({ paneCwd: slots.get(drawerState.returnTo ?? '')?.cwd, profileCwd: profile?.cwd, recent: recent[0] })
+    const paneCwd = slots.get(drawerState.returnTo ?? '')?.cwd
+    const cwd = quickCwd({ ...(paneCwd ? { paneCwd } : {}), ...(profile?.cwd ? { profileCwd: profile.cwd } : {}), habits: await habitsFor() })
     if (!drawer.isOpen || drawer.desk.panels.length > 0) return // closed or filled meanwhile
     if (!profile || !cwd) { void openNewDialog({ kind: 'shell' }); return }
     const reply = await window.tether.request({ t: 'create', kind: 'shell', cwd, start: true, profileId: profile.id })
@@ -2748,7 +2787,7 @@ async function moveToFolder(slotId: string): Promise<void> {
     renderSlot(slotId)
     return
   }
-  await window.tether.rememberFolder(folder)
+  await noteHabit(desks.deskOf(slotId), folder)
   addPanel(reply.slot, { level: 'pane', placement: 'within' }, slotId)
   removeAnyPanel(panel)
   await window.tether.request({ t: 'forget', slotId })
@@ -2759,6 +2798,7 @@ async function moveToFolder(slotId: string): Promise<void> {
 function applyState(slot: SlotState): void {
   const before = slots.get(slot.slotId)
   slots.set(slot.slotId, slot)
+  agentNames.learn(slot)
   queue.update(slot.slotId, slot.status === 'queued')
   if (slot.status === 'running' || slot.status === 'starting' || slot.status === 'queued') {
     startErrors.delete(slot.slotId)
@@ -2832,8 +2872,10 @@ async function refreshSlots(): Promise<void> {
   if (reply.t === 'error') throw new Error(reply.message)
   slots.clear()
   queue.clear()
-  for (const s of reply.slots ?? []) { slots.set(s.slotId, s); queue.update(s.slotId, s.status === 'queued') }
+  for (const s of reply.slots ?? []) { slots.set(s.slotId, s); agentNames.learn(s); queue.update(s.slotId, s.status === 'queued') }
   door.slotsListed(reply.slots ?? [])
+  // The names of agents that are gone (one request; a daemon that does not know it answers an error, which is just no history).
+  void window.tether.request({ t: 'agent-names' }).then((r) => { if (r.t !== 'error') agentNames.merge(r.agentNames) }).catch(() => {})
 }
 
 /** Shows or hides a pane's header details; the state is a layout param, saved with the layout. */
@@ -2964,6 +3006,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
   conn.className = 'ib conn on'
   $('overlay').hidden = true
   startErrors.clear()
+  void syncHabits()
   void procsStore.refresh(layoutRestored)
   await refreshSlots()
   if (!layoutRestored) {
@@ -4077,24 +4120,25 @@ function createBlankDesk(side: 'before' | 'after', relativeTo?: string, opts?: {
  * what an extension's item resolves into (a note file prepared or picked). `undefined` when nothing is to be added (a file dialog cancelled, a note
  * already open and now focused); `{ error }` with the message to show in the chooser.
  */
-async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserDestination, name?: string, ext?: SlotCreateExt): Promise<{ options: AddPanelOptions; after?: () => Promise<void> } | { error: string } | undefined> {
+async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserDestination, name?: string, ext?: SlotCreateExt, deskId?: string): Promise<{ options: AddPanelOptions; after?: () => Promise<void> } | { error: string } | undefined> {
   if (choice.profile) {
     const reply = await window.tether.request({ t: 'create', kind: choice.profile.agent, cwd, start: true, profileId: choice.profile.id, ...(name ? { name } : {}), ...(ext ? { ext } : {}) })
     if (reply.t === 'error' || !reply.slot) return { error: reply.t === 'error' ? reply.message : 'o daemon não devolveu o slot' }
-    await window.tether.rememberFolder(cwd)
-    noteRecentProfile(choice.profile.id)
+    await noteHabit(deskId, cwd, choice.profile.id)
+    recentProfiles = rememberProfile(recentProfiles, choice.profile.id)
+    notifyCreateItems()
     slots.set(reply.slot.slotId, reply.slot)
     return { options: slotPanelOptions(reply.slot) }
   }
   if (choice.kind === 'empty') {
-    if (cwd) await window.tether.rememberFolder(cwd)
+    if (cwd) await noteHabit(deskId, cwd)
     return { options: emptyPanelOptions(cwd || undefined) }
   }
   // An item an extension contributes (the note's "Nova nota", "Abrir nota…"): its own resolver.
   const resolve = chooserResolvers.get(choice.kind)
   if (!resolve) return { error: 'Este item vem de uma extensão que não está ligada.' }
   const r = await resolve(cwd, destination)
-  if (r && !('error' in r) && cwd) await window.tether.rememberFolder(cwd)
+  if (r && !('error' in r) && cwd) await noteHabit(deskId, cwd)
   return r
 }
 
@@ -4128,15 +4172,17 @@ function placeCreated(r: { options: AddPanelOptions; after?: () => Promise<void>
 async function createSlotOn(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean; ext?: SlotCreateExt }): Promise<CreateResult | { error: string }> {
   const refused = createTargetRefusal(spec.deskId)
   if (refused) return { error: refused }
+  // No profile asked: the one the desk's habits suggest (core/desk-habits: its habit, the overall one, the engine's default, its first).
+  const suggested = spec.profileId ? undefined : suggestProfile({ habits: await habitsFor(spec.deskId), profiles, engine: spec.kind })
   const profile = spec.profileId
     ? profiles.find(p => p.id === spec.profileId)
-    : profiles.find(p => p.agent === spec.kind && p.default) ?? profiles.find(p => p.agent === spec.kind)
+    : profiles.find(p => p.id === suggested)
   if (!profile) return { error: spec.profileId ? 'Esse perfil não existe mais.' : `Nenhum perfil de ${spec.kind}.` }
   if (profile.agent !== spec.kind) return { error: 'O perfil é de outro motor.' }
   const choice = choiceOf(profile.id, profiles)
   if (!choice) return { error: 'Esse perfil não existe mais.' }
   const name = spec.name?.trim()
-  const r = await resolveChoice(choice, spec.cwd, undefined, name || undefined, spec.ext)
+  const r = await resolveChoice(choice, spec.cwd, undefined, name || undefined, spec.ext, spec.deskId)
   if (!r) return { error: 'o daemon não devolveu o slot' }
   if ('error' in r) return r
   return placeCreated(r, spec.deskId, spec.front)
@@ -4147,7 +4193,7 @@ async function createItemOn(spec: { deskId: string; itemId: string; cwd: string;
   if (refused) return { error: refused }
   const choice = choiceOf(`${CHOICE_PREFIX}${spec.itemId}`, profiles)
   if (!choice || choice.profile) return { error: 'Este item vem de uma extensão que não está ligada.' }
-  const r = await resolveChoice(choice, spec.cwd, spec.destination)
+  const r = await resolveChoice(choice, spec.cwd, spec.destination, undefined, undefined, spec.deskId)
   if (!r) return undefined
   if ('error' in r) return r
   return placeCreated(r, spec.deskId, spec.front)
@@ -4166,7 +4212,7 @@ function createDeskStaying(spec?: { after?: string; name?: string; color?: strin
 const chooserHost: ChooserHost = {
   profiles: () => profiles,
   recentProfiles: () => recentProfiles,
-  recentFolders: () => window.tether.recentFolders(),
+  habits: deskId => habitsFor(deskId),
   pickFolder: initial => window.tether.pickFolder(initial),
   openProfiles: id => openProfiles(id),
   destinations: kind => chooserDestinations.get(kind),
@@ -4175,8 +4221,9 @@ const chooserHost: ChooserHost = {
 /** What the empty panes need from the renderer. */
 const emptyHost: EmptyHost = {
   ...chooserHost,
+  deskOf: panel => desks.deskOf(panel.id),
   fill: async (panel, choice, cwd, destination) => {
-    const r = await resolveChoice(choice, cwd, destination)
+    const r = await resolveChoice(choice, cwd, destination, undefined, undefined, desks.deskOf(panel.id))
     if (!r) return undefined
     if ('error' in r) return r.error
     const old = findPanel(panel.id)
@@ -4444,12 +4491,14 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
   // person chose "where" looking at this one.
   const reference = ctx ? undefined : opts.reference && findPanel(opts.reference) ? opts.reference : currentDesk().activePanel?.id
   const wanted = opts.profileId ? profiles.find(p => p.id === opts.profileId) : undefined
-  const recent = await window.tether.recentFolders()
-  const folder = ctx ? ctx.state.folder : opts.cwd ?? paneCwdOf(reference) ?? recent[0] ?? ''
+  // The folder pointed at (the one of the tab it came from, the asked one); the habits of the desk the pane will be born in come after it.
+  const folder = ctx ? ctx.state.folder : opts.cwd ?? paneCwdOf(reference) ?? ''
+  const bornIn = ctx ? desks.deskOf(ctx.panel.id) : drawer.isOpen || (reference && framePadOf(reference)) ? undefined : personBirthOf(reference ? desks.deskOf(reference) : undefined)?.deskId
   const chooser = new Chooser(chooserHost, {
     mode: 'popup',
     origin: 'add',
     folder,
+    ...(bornIn ? { deskId: bornIn } : {}),
     ...(!ctx && reference ? { where: { refName: paneDisplayName(reference), initial: opts.target ?? { level: 'pane', placement: 'within' } } } : {}),
     offerEmpty: !ctx,
     state: ctx ? ctx.state : { ...(wanted ? { highlight: wanted.id } : {}), touched: !!opts.cwd },
@@ -4460,7 +4509,7 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
         closeNewDialog()
         return undefined
       }
-      const r = await resolveChoice(choice, cwd, destination)
+      const r = await resolveChoice(choice, cwd, destination, undefined, undefined, reference ? desks.deskOf(reference) : desks.activeDeskId)
       if (!r) return undefined // a file dialog cancelled (the chooser stays), or a note already open (now focused)
       if ('error' in r) return r.error
       closeNewDialog()
@@ -5800,7 +5849,7 @@ function activateRendererExtensions(): void {
         },
       },
       create: {
-        items: () => createItemsOf(chooserItems(profiles, { empty: true }), recentProfiles),
+        items: deskId => createItemsOf(chooserItems(profiles, { empty: true }), mergeProfiles(habitsNow(deskId))),
         onDidChange: listener => { createItemListeners.add(listener); return add(toDisposable(() => { createItemListeners.delete(listener) })) },
         slot: spec => createSlotOn(spec),
         item: spec => createItemOn(spec),
@@ -5824,9 +5873,10 @@ function activateRendererExtensions(): void {
         folderOf: absPath => folderOf(projectFolders, absPath, CASE_INSENSITIVE),
       },
       folders: {
-        recent: () => window.tether.recentFolders(),
+        recent: deskId => habitsFor(deskId).then(mergeFolders),
+        suggest: spec => habitsFor(spec?.deskId).then(habits => suggestFolder({ habits, ...(spec?.pointed ? { pointed: spec.pointed } : {}) })),
         pickFolder: initial => window.tether.pickFolder(initial),
-        remember: path => { void window.tether.rememberFolder(path) },
+        remember: path => { void noteHabit(undefined, path) },
       },
       commands: {
         register: (...list) => add(toDisposable(commands.register(...list))),
@@ -5904,6 +5954,7 @@ function activateRendererExtensions(): void {
         register: ui => add(registerAgentUi(ui)),
         list: () => agentPanes(),
         get: slotId => agentPanes().find(p => p.slotId === slotId),
+        nameOf: slotId => agentNames.nameOf(slotId),
         onDidChange: listener => { agentPaneListeners.add(listener); return add(toDisposable(() => { agentPaneListeners.delete(listener) })) },
         focus: slotId => focusAgentPane(slotId),
         tabMenu: provider => { agentTabMenuProviders.add(provider); return add(toDisposable(() => { agentTabMenuProviders.delete(provider) })) },

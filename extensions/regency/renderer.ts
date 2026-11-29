@@ -64,7 +64,7 @@ export function activate(ui: TetherUi): Disposable[] {
   let frame = 0
 
   const visible = (): boolean => ui.systemDesks.isActive(DESK_ID)
-  const nameOf = (slotId: string): string => ui.agents.get(slotId)?.name ?? slotId
+  const nameOf = (slotId: string): string => ui.agents.nameOf(slotId)
   const ownerOf = (o: Ownership | undefined): OwnerRef | undefined =>
     o && !o.ended ? { id: o.owner, name: nameOf(o.owner) } : undefined
 
@@ -536,7 +536,7 @@ export function activate(ui: TetherUi): Disposable[] {
   }
 
   const cardHost: CreateViewHost = {
-    items: () => ui.create.items(),
+    items: deskId => ui.create.items(deskId),
     profileExtensions: id => ui.profiles.list().find(p => p.id === id)?.extensions,
     desks: () => ui.desks.tree(),
     owners: () => {
@@ -548,9 +548,13 @@ export function activate(ui: TetherUi): Disposable[] {
     channels: () => channelEmbeds.list(),
     agents: () => ui.agents.list().filter(a => a.placed !== false && a.alive).map(a => ({ id: a.paneId, kind: a.kind, name: a.name })),
     projects: () => ui.workspace.folders().filter(f => !f.missing).map(f => ({ path: f.path, name: f.name, pinned: f.pinned })),
-    recentFolders: () => ui.folders.recent(),
+    recentFolders: deskId => ui.folders.recent(deskId),
     pickFolder: initial => ui.folders.pickFolder(initial),
-    defaultFolder: () => ui.workspace.current() ?? ui.workspace.folders().find(f => !f.missing)?.path,
+    // The current project is the folder pointed at; then the habits of the desk (the overall ones with no desk); the first project is the last resort.
+    defaultFolder: async deskId => {
+      const current = ui.workspace.current()
+      return await ui.folders.suggest({ ...(deskId ? { deskId } : {}), ...(current ? { pointed: current } : {}) }) ?? ui.workspace.folders().find(f => !f.missing)?.path
+    },
     pickList: spec => ui.pick.list(spec),
     pickMany: spec => ui.pick.many(spec),
     tier: () => livePane()?.tier ?? 'desktop',

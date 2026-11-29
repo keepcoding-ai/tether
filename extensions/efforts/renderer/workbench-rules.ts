@@ -102,9 +102,9 @@ export function deskChoices(all: readonly Summary[], known: readonly { id: strin
 }
 
 /** The owners the bar offers: those that own an effort and the live agents (a live agent's tab name wins), by name. */
-export function ownerOptions(all: readonly Summary[], live: readonly { id: string; name: string }[]): { id: string; name: string }[] {
+export function ownerOptions(all: readonly Summary[], live: readonly { id: string; name: string }[], nameOf?: (id: string) => string): { id: string; name: string }[] {
   const out = new Map<string, string>()
-  for (const e of all) if (e.owner !== '') out.set(e.owner, e.ownerName || e.owner)
+  for (const e of all) if (e.owner !== '') out.set(e.owner, e.ownerName || nameOf?.(e.owner) || e.owner)
   for (const a of live) out.set(a.id, a.name)
   return [...out].map(([id, name]) => ({ id, name })).sort((a, b) => collator.compare(a.name, b.name))
 }
