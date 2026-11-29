@@ -16,7 +16,8 @@ import '../agents/load.ts'
 import { agentChoices, agentRegistry, isAgentName } from '../agents/registry.ts'
 import { shellAdapter } from '../agents/shell.ts'
 import type { AgentAdapter, LaunchPlan } from '../agents/types.ts'
-import type { AgentName, Binding, RunInfo, SlotMeta, SlotWant, TetherEvent } from '../core/event.ts'
+import type { AgentName, Binding, RunInfo, SlotCreator, SlotMeta, SlotWant, TetherEvent } from '../core/event.ts'
+import { typedLineStep } from '../core/session-facts.ts'
 import { isSameProcess, pidExists, processStartTime } from '../core/liveness.ts'
 import { canonicalDir, pausePath, slotAnswerPath, slotAttentionPath, slotEventsPath, slotMetaPath, slotPauseReportPath, slotPauseRequestPath, slotRondaPath, slotRunPath, slotsDir } from '../core/paths.ts'
 import { cliScript } from '../core/tab-env.ts'
@@ -67,6 +68,9 @@ import { ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from './procs.ts
 import { DoorHost } from './door/host.ts'
 import { typingOf } from './door/typing.ts'
 import { DoorError, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
+
+/** The person's typing is written to the slot's meta at most this often. */
+const PERSON_INPUT_SAVE_MS = 60_000
 
 export const DAEMON_VERSION = '0.3.8'
 
@@ -365,6 +369,10 @@ interface Slot {
   afarSaidAt?: number
   /** The open burst of keys from afar (AFAR_BURST_GAP_MS): present only while one is open; its line is written when it closes. */
   afarBurst?: { from: number; to: number; bytes: number }
+  /** Text typed and not yet submitted while the slot has no conversation start (capped; dropped at the first submission). */
+  pendingLine?: string
+  /** Epoch ms of the last write of `meta.lastPersonInputAt` to disk: the person's typing is saved at most once per PERSON_INPUT_SAVE_MS. */
+  personSavedAt?: number
   cols: number
   rows: number
 }
@@ -846,6 +854,11 @@ class DaemonImpl implements Daemon {
     if (slot.ronda) s.ronda = { ...slot.ronda, ...(slot.rondaDue ? { due: true } : {}), channel: this.rondaChannel.connected(slot.meta.slotId) ? 'listening' : 'none' }
     // The agent door's meta fields, mirrored only when set: a slot the door never touched reads exactly as before.
     if (slot.meta.createdBy) s.createdBy = slot.meta.createdBy
+    s.createdAt = slot.meta.createdAt
+    if (slot.meta.creator) s.creator = slot.meta.creator
+    if (slot.meta.lastPersonInputAt) s.lastPersonInputAt = slot.meta.lastPersonInputAt
+    if (slot.meta.conversationStart) s.conversationStart = slot.meta.conversationStart
+    if (slot.meta.hadConversation !== undefined) s.hadConversation = slot.meta.hadConversation
     if (slot.meta.paneRequest) s.paneRequest = slot.meta.paneRequest
     if (slot.meta.held) s.held = slot.meta.held
     if (slot.meta.want) s.want = slot.meta.want
@@ -2154,8 +2167,31 @@ class DaemonImpl implements Daemon {
   /** Keystrokes for the slot: to its pty (writeInput), to its attention, and to the agent door with who typed them. */
   private typeInto(slot: Slot, data: string, probe: unknown, arrive: number, origin: InputOrigin, mark?: InputMark): void {
     this.writeInput(slot, data, probe, arrive)
+    if (!mark?.answer) this.noteSubmission(slot, data)
     if (slot.attention.input(data)) this.broadcastState(slot)
     this.door.input(slot.meta.slotId, data, origin, mark)
+  }
+
+  /** Keys typed by a person's client: the slot's last-person-input moves in memory at once, to disk (and the clients) at most once a minute. */
+  private notePersonInput(slot: Slot): void {
+    const now = Date.now()
+    slot.meta.lastPersonInputAt = new Date(now).toISOString()
+    if (slot.personSavedAt !== undefined && now - slot.personSavedAt < PERSON_INPUT_SAVE_MS) return
+    slot.personSavedAt = now
+    this.saveMeta(slot.meta)
+    this.broadcastState(slot)
+  }
+
+  /** The first line submitted to a slot (by anyone) is its conversation start; later input costs nothing. */
+  private noteSubmission(slot: Slot, data: string): void {
+    if (slot.meta.hadConversation === true) return
+    const step = typedLineStep(slot.pendingLine ?? '', data)
+    if (step.submitted === undefined) { slot.pendingLine = step.pending || undefined; return }
+    slot.pendingLine = undefined
+    slot.meta.hadConversation = true
+    slot.meta.conversationStart = step.submitted
+    this.saveMeta(slot.meta)
+    this.broadcastState(slot)
   }
 
   private queueInput(slot: Slot, data: string, probe: unknown, arrive: number): void {
@@ -2283,6 +2319,7 @@ class DaemonImpl implements Daemon {
         // Keys from afar are the person's (origin `user`, like the app's); the slot's state says when they last came.
         const afar = client.kind === 'remote'
         if (afar) { slot.afarTypedAt = Date.now(); this.afarBurstAdd(slot, Buffer.byteLength(msg.data, 'utf8'), slot.afarTypedAt) }
+        this.notePersonInput(slot)
         this.typeInto(slot, msg.data, msg.probe, arrive, 'user')
         if (afar) this.afarTyped(slot)
       }
@@ -2292,6 +2329,8 @@ class DaemonImpl implements Daemon {
       // Already written to the pane in the host by a direct client: only the attention hears it, the PTY is not touched.
       const slot = typeof msg.slotId === 'string' ? this.slotMap.get(msg.slotId) : undefined
       if (slot && typeof msg.data === 'string') {
+        this.notePersonInput(slot)
+        this.noteSubmission(slot, msg.data)
         if (slot.attention.input(msg.data)) this.broadcastState(slot)
         this.door.input(slot.meta.slotId, msg.data, 'user')
       }
@@ -2681,7 +2720,7 @@ class DaemonImpl implements Daemon {
   // ---- slot operations: one body for the pipe's requests and the agent door's SlotPort ------------
 
   /** `door`: the agent door's meta fields, passed by its SlotPort only (never read from a pipe request). */
-  private async createSlot(req: Omit<SlotCreateInput, 'kind' | 'meta'> & { kind: unknown }, door?: SlotCreateInput['meta']): Promise<Slot> {
+  private async createSlot(req: Omit<SlotCreateInput, 'kind' | 'meta'> & { kind: unknown; slotId?: unknown }, door?: SlotCreateInput['meta']): Promise<Slot> {
     if (!isKind(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${String(req.kind)}`)
     if (req.kind !== 'shell' && !this.adapterOf(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${req.kind} (use ${agentChoices()})`)
     if (typeof req.cwd !== 'string' || !req.cwd) throw new RequestError('bad-request', 'cwd obrigatório')
@@ -2697,6 +2736,8 @@ class DaemonImpl implements Daemon {
       cwd,
       args: Array.isArray(req.args) ? req.args.filter((a): a is string => typeof a === 'string') : [],
       createdAt: new Date().toISOString(),
+      creator: this.creatorOf(req.slotId, door),
+      hadConversation: false,
     }
     if (typeof req.name === 'string' && req.name) meta.name = req.name
     if (ext) meta.ext = ext.ext
@@ -2714,6 +2755,20 @@ class DaemonImpl implements Daemon {
     await this.store.flush(slotMetaPath(this.home, meta.slotId)) // barrier: on disk before the reply (and before any launch)
     if (req.start) await this.startSlot(slot, undefined)
     return slot
+  }
+
+  /**
+   * Who is creating a slot. The agent door (`door.createdBy`) is an agent: its extension, the slot it acted for and that slot's
+   * name. A pipe request is the person (app, portal, CLI) unless it names, as `slotId`, a live agent slot of ours (the CLI run
+   * from an agent's shell): then that agent.
+   */
+  private creatorOf(askerId: unknown, door: SlotCreateInput['meta']): SlotCreator {
+    const acting = door?.createdBy
+    const id = acting ? acting.slotId : typeof askerId === 'string' ? askerId : undefined
+    const asker = id ? this.slotMap.get(id) : undefined
+    if (acting) return { kind: 'agent', ext: acting.ext, ...(id ? { slotId: id } : {}), ...(asker?.meta.name ? { name: asker.meta.name } : {}) }
+    if (asker && asker.meta.agent !== 'shell') return { kind: 'agent', ext: 'cli', slotId: asker.meta.slotId, ...(asker.meta.name ? { name: asker.meta.name } : {}) }
+    return { kind: 'person' }
   }
 
   /** A stop asked by a client or the door: the intent `why` leaves is on disk before the kill (a crash meanwhile keeps it). */
