@@ -3,7 +3,8 @@
 import type { Label } from '../rules.ts'
 import { labelChip } from './card.ts'
 import { el } from './dom.ts'
-import { linkHref, TEXT_PROPS, textChange, type EffortActs, type EffortRead, type TextProp } from './effort-rules.ts'
+import { channelEmbeds } from '../../channels/renderer/embed.ts'
+import { linkHref, speechOrigin, TEXT_PROPS, textChange, type EffortActs, type EffortRead, type TextProp } from './effort-rules.ts'
 import { openPopover } from './effort-ui.ts'
 import { glyph } from './glyphs.ts'
 import type { DeskRef, MountedChannel } from './host.ts'
@@ -196,7 +197,16 @@ export function createProps(deps: PropsDeps): Props {
       req.k.hidden = req.v.hidden = !e.request
       if (e.request) {
         const q = el('blockquote', 'ef-pr-quote', e.request)
-        req.v.replaceChildren(q, ...(e.requestFrom ? [el('div', 'ef-mut', `pedido por ${e.requestFrom}`)] : []))
+        const origin = speechOrigin(e.requestFrom)
+        let from: HTMLElement[] = []
+        if (origin) {
+          const link = el('button', 'ef-btn ef-pr-origin', 'fala de origem')
+          link.type = 'button'
+          link.title = `Ir à fala ${origin.seq} de ${origin.channel}`
+          link.addEventListener('click', () => { channelEmbeds.openSpeech(origin.channel, origin.seq) })
+          from = [link]
+        } else if (e.requestFrom) from = [el('div', 'ef-mut', `pedido por ${e.requestFrom}`)]
+        req.v.replaceChildren(q, ...from)
       }
       created.v.textContent = `${when(e.created)} · ${e.createdByName}`
       touched.v.textContent = `${when(e.updated)} · ${e.updatedByName}`

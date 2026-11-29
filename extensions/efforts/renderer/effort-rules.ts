@@ -153,3 +153,9 @@ export function neighbourCard(ids: readonly string[], current: string | undefine
   if (key === 'ArrowUp') return i <= 0 ? ids[0] : ids[i - 1]
   return undefined
 }
+
+/** `<channel>#<number>` (a channel's id `c_…` or its name, then a speech's number): where a request came from. Anything else is not an address. */
+export function speechOrigin(requestFrom: string | undefined): { channel: string; seq: number } | undefined {
+  const m = /^([\p{L}\p{N}_](?:[\p{L}\p{N}_-]*[\p{L}\p{N}_])?)#([1-9][0-9]{0,8})$/u.exec((requestFrom ?? '').trim())
+  return m ? { channel: m[1]!, seq: Number(m[2]) } : undefined
+}

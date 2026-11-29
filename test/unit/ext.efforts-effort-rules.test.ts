@@ -99,3 +99,16 @@ describe('effort pane rules', () => {
     assert.equal(neighbourCard([], undefined, 'ArrowDown'), undefined)
   })
 })
+
+import { speechOrigin } from '../../extensions/efforts/renderer/effort-rules.ts'
+describe('speechOrigin', () => {
+  test('reads <channel>#<number>, by id or name, and nothing else', () => {
+    assert.deepEqual(speechOrigin('c_ab12#7'), { channel: 'c_ab12', seq: 7 })
+    assert.deepEqual(speechOrigin('geral-1#12'), { channel: 'geral-1', seq: 12 })
+    assert.equal(speechOrigin('Guga'), undefined)
+    assert.equal(speechOrigin('#12'), undefined)
+    assert.equal(speechOrigin('geral#0'), undefined)
+    assert.equal(speechOrigin('a b#3'), undefined)
+    assert.equal(speechOrigin(undefined), undefined)
+  })
+})
