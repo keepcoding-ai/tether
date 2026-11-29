@@ -526,6 +526,8 @@ tether-xterm-style { display: none; }
 .rr-peek-send { flex: none; }
 .rr-peek-secret { flex: none; min-width: 44px; padding: 0 .8em; }
 .rr-peek-secret[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 26%, transparent); border-color: var(--accent); }
+/* The screen reads as a password prompt (peek-rules.ts looksLikeSecretPrompt): the switch stands out; the person decides. */
+.rr-peek-secret.hint:not([aria-pressed="true"]) { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 
 /* ---------- "Espiar" a browser tab (RR6, fio-spec 21): a photo of the page, only an image (shot-view.ts) ----------
    It wears the terminal peek's head and cover. Phone: the whole casing, the photo fitted to the width, "Ampliar" (and a pinch)

@@ -13,7 +13,7 @@ import { DEFAULT_APPEARANCE, terminalTheme } from '../../../app/shared/terminal-
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import type { Peeker, PeekRun, PeekSink, PeekSource } from './peek.ts'
 import {
-  ANSWER_TEXT, anchoredScroll, clearsOnSecretOff, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, secretAfterSend, secretLineType, STRIP, toggleSecretLine, VIEW_TEXT, viewsDiffer, withoutTerminalReports, type InputForm, type PhoneView,
+  ANSWER_TEXT, anchoredScroll, clearsOnSecretOff, fitScale, inputFormOf, keyBytes, lineBytes, looksLikeSecretPrompt, PEEK_TEXT, pinchZoom, secretAfterSend, secretLineType, SecretKeys, STRIP, toggleSecretLine, typeStraightIn, VIEW_TEXT, viewsDiffer, withoutTerminalReports, type InputForm, type PhoneView,
 } from './peek-rules.ts'
 import type { TermView } from './peek-term.ts'
 import { el } from './ui-lite.ts'
@@ -94,8 +94,12 @@ export class PeekView {
   private readonly line = el('form', 'rr-peek-line')
   private readonly field = el('input', 'rr-peek-field')
   private readonly secretBtn = button('rr-btn rr-peek-secret', PEEK_TEXT.secret, 'lock')
-  /** The line is a password for its next send (peek-rules.ts secretLineType). */
+  /** "Senha" typing straight in: in the band, beside "Parar de digitar" (the line's own switch is hidden there). */
+  private readonly bandSecretBtn = button('rr-btn rr-peek-secret', PEEK_TEXT.secret, 'lock')
+  /** The line is a password for its next send (peek-rules.ts secretLineType); typing straight in, the keys are held until Enter. */
   private secret = false
+  /** The keys held while "Senha" is on, typing straight in (peek-rules.ts SecretKeys): only in memory. */
+  private readonly held = new SecretKeys()
   private run: PeekRun | undefined
   private term: TermView | undefined
   /** What came before the terminal's script did: drawn, in order, once it is loaded. */
@@ -137,7 +141,17 @@ export class PeekView {
     })
     this.head.append(back, this.title, el('span', 'rr-sp'), this.size, this.answerBtn, this.viewBtn, this.typeBtn)
     this.band.setAttribute('role', 'status')
-    this.band.append(glyph('shield-warning'), this.bandText, el('span', 'rr-sp'), this.stopBtn)
+    this.bandSecretBtn.title = PEEK_TEXT.secretDirectTip
+    this.bandSecretBtn.setAttribute('aria-label', `${PEEK_TEXT.secret}: ${PEEK_TEXT.secretDirectTip}`)
+    this.bandSecretBtn.hidden = true
+    this.bandSecretBtn.addEventListener('pointerdown', ev => ev.preventDefault())
+    this.bandSecretBtn.addEventListener('click', () => {
+      this.secret = toggleSecretLine(this.secret)
+      if (!this.secret) this.held.clear()
+      this.paintSecret()
+      this.term?.focus()
+    })
+    this.band.append(glyph('shield-warning'), this.bandText, el('span', 'rr-sp'), this.bandSecretBtn, this.stopBtn)
     this.note.setAttribute('role', 'status')
     this.note.hidden = true
     this.stage.tabIndex = 0
@@ -248,7 +262,7 @@ export class PeekView {
         t.resize(cols, rows)
         this.refit()
       }),
-      write: (data, drawn) => this.draw(t => t.write(data, () => { drawn(); this.follow() })),
+      write: (data, drawn) => this.draw(t => t.write(data, () => { drawn(); this.follow(); this.paintSecretHint() })),
       changed: () => this.paint(),
     }
     this.run = this.d.peeker.open(slotId, sink, source)
@@ -317,15 +331,37 @@ export class PeekView {
     this.early = []
     this.wasOn = false
     this.secret = false
+    this.held.clear()
     this.field.value = ''
     this.paintSecret()
   }
 
-  /** The field and its switch follow `secret`. */
+  /** The field, both switches and the band's words follow `secret`. The band never says how much is held. */
   private paintSecret(): void {
     this.field.type = secretLineType(this.secret)
     this.field.autocomplete = 'off'
     this.secretBtn.setAttribute('aria-pressed', String(this.secret))
+    this.bandSecretBtn.setAttribute('aria-pressed', String(this.secret))
+    const words = this.secret && this.form() === 'direct' ? PEEK_TEXT.secretHolding : PEEK_TEXT.typing
+    if (this.bandText.textContent !== words) this.bandText.textContent = words
+  }
+
+  /** The last line of the screen reads as a password prompt: "Senha" stands out (a hint only; the mode never changes by itself). */
+  private paintSecretHint(): void {
+    const lit = this.run?.typing === 'on' && this.term !== undefined && looksLikeSecretPrompt(this.term.lastLine())
+    this.secretBtn.classList.toggle('hint', lit)
+    this.bandSecretBtn.classList.toggle('hint', lit)
+  }
+
+  /**
+   * Keys typed straight in. Without "Senha" each batch goes as it comes (~100 ms): the residue is that whoever sees the
+   * relay or the network sees the rhythm of the keys, their count and the missing echo. With "Senha" they are held and go
+   * in one request on Enter (peek-rules.ts SecretKeys); a secret longer than one request holds goes as any long input does.
+   */
+  private typeDirect(keys: string): void {
+    const before = this.secret
+    this.secret = typeStraightIn(keys, this.secret, this.held, k => this.run?.type(k) === true)
+    if (this.secret !== before) this.paintSecret()
   }
 
   private draw(f: (t: TermView) => void): void {
@@ -349,7 +385,7 @@ export class PeekView {
     this.term.onData(data => {
       if (this.form() !== 'direct') return
       const keys = withoutTerminalReports(data)
-      if (keys) this.run?.type(keys)
+      if (keys) this.typeDirect(keys)
     })
     const early = this.early
     this.early = []
@@ -463,6 +499,11 @@ export class PeekView {
     if (!on && this.wasOn && this.element.contains(document.activeElement) && document.activeElement !== this.stage) this.stage.focus({ preventScroll: true })
     // Typing off (or the terminal gone): the switch does not wait for the next time.
     if (!on && this.secret) { this.secret = false; this.field.value = ''; this.paintSecret() }
+    // Held keys belong to typing straight in: any other form (or none) drops them.
+    if (!direct) this.held.clear()
+    this.bandSecretBtn.hidden = !direct
+    this.paintSecret()
+    this.paintSecretHint()
     this.wasOn = on
     // The cover: opening, waiting for the connection, or closed (with the sentence and, when it makes sense, "Espiar de novo").
     const s = r.state

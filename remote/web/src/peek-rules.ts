@@ -339,11 +339,95 @@ export const clearsOnSecretOff = (before: boolean, after: boolean): boolean => b
 /** What the switch is after a send: a line that went ends the secret; a line the run refused keeps it, for another try. */
 export const secretAfterSend = (secret: boolean, sent: boolean): boolean => (sent ? false : secret)
 
+/** What one chunk of keys typed straight in does while "Senha" holds them (`SecretKeys.feed`). */
+export interface SecretFeed {
+  /** Still holding; the Enter came (`send` is the whole secret and its Enter, for one request); or dropped (Esc, Ctrl+C). */
+  end: 'holding' | 'enter' | 'dropped'
+  send?: string
+  /** The keys after the end, typed as usual. */
+  rest: string
+}
+
+/**
+ * "Senha" typing straight into the terminal (a physical keyboard): the keys stay on the device until Enter and then go in
+ * ONE request, so whoever sees the relay or the network sees neither the count of keys nor the gaps between them (the
+ * classic keystroke-timing attack, Song/Wagner/Tian 2001). The secret lives only in this private field: never in the DOM,
+ * a log, storage or an attribute. Backspace drops the last character; Esc drops it all; Ctrl+C drops it all and goes on
+ * to the terminal (the program's own way out). Arrows and other escapes are not part of a secret and are ignored; a
+ * bracketed paste adds its text (without line breaks); other control keys are ignored.
+ */
+export class SecretKeys {
+  #held = ''
+
+  feed(data: string): SecretFeed {
+    let i = 0
+    while (i < data.length) {
+      const c = data[i]!
+      if (c === '\r') return { end: 'enter', send: `${this.#held}\r`, rest: data.slice(i + 1) }
+      if (c === '\x03') return { end: 'dropped', rest: data.slice(i) }
+      if (c === '\x7f' || c === '\b') { this.#held = Array.from(this.#held).slice(0, -1).join(''); i++; continue }
+      if (c === '\x1b') {
+        if (data.startsWith('\x1b[200~', i)) {
+          const close = data.indexOf('\x1b[201~', i + 6)
+          const stop = close < 0 ? data.length : close
+          this.#held += data.slice(i + 6, stop).replace(/[\r\n]/g, '')
+          i = close < 0 ? data.length : close + 6
+          continue
+        }
+        const n = data[i + 1]
+        if (n === undefined) return { end: 'dropped', rest: '' }
+        if (n === '[') {
+          let j = i + 2
+          while (j < data.length && !(data.charCodeAt(j) >= 0x40 && data.charCodeAt(j) <= 0x7e)) j++
+          i = j + 1
+        } else if (n === 'O') i += 3
+        else i += 1 + (data.codePointAt(i + 1)! > 0xffff ? 2 : 1)
+        continue
+      }
+      const cp = data.codePointAt(i)!
+      const w = cp > 0xffff ? 2 : 1
+      if (cp >= 0x20) this.#held += data.slice(i, i + w)
+      i += w
+    }
+    return { end: 'holding', rest: '' }
+  }
+
+  /** Forget the secret (sent, dropped, or the typing ended). */
+  clear(): void { this.#held = '' }
+}
+
+/**
+ * Keys typed straight into the terminal, through "Senha" when it is on: off, they go as they come; on, they are held and
+ * the Enter sends the secret and its Enter in one `type`. A send ends "Senha" (as the line's does); a refused one keeps it
+ * and the secret, for another Enter, and drops what came after. Esc or Ctrl+C end it with nothing sent. Returns the switch.
+ */
+export function typeStraightIn(keys: string, secret: boolean, held: SecretKeys, type: (bytes: string) => boolean): boolean {
+  if (!secret) { if (keys) type(keys); return false }
+  const f = held.feed(keys)
+  if (f.end === 'holding') return true
+  if (f.end === 'enter') {
+    const sent = type(f.send!)
+    if (!sent) return secretAfterSend(true, false)
+    held.clear()
+  } else held.clear()
+  return typeStraightIn(f.rest, false, held, type)
+}
+
+/**
+ * The last line of the screen reads as a password prompt: it ends in `:` (and maybe spaces) after a word such as
+ * password, passphrase, senha, PIN or `[sudo]`, in any case. Only a hint (the "Senha" button stands out); the person decides.
+ */
+const SECRET_PROMPT = /(?:\b(?:password|passphrase|senha|pin)\b|\[sudo\]).*:\s*$/iu
+export const looksLikeSecretPrompt = (line: string): boolean => SECRET_PROMPT.test(line)
+
 // ---------------------------------------------------------------- the person's words
 
 export const PEEK_TEXT = {
   secret: 'Senha',
   secretTip: 'Digitar uma senha: o texto não aparece e o teclado não a aprende. Vale para um envio.',
+  secretDirectTip: 'Digitar uma senha: as teclas ficam neste aparelho e vão juntas no Enter. Esc desiste.',
+  /** While "Senha" holds the keys typed straight in: no length, no dot per character. */
+  secretHolding: 'Digitando a senha… Enter envia, Esc desiste.',
   back: 'Voltar',
   type: 'Digitar',
   typeTip: 'Digitar nesta guia de longe: pede a biometria deste aparelho',

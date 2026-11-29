@@ -67,6 +67,8 @@ export interface TermView {
   scrollPages(n: number): void
   /** The terminal's arrows are in application mode (the bytes of the phone's arrows follow it). */
   appCursor(): boolean
+  /** The last line of the screen (not the history) that is not blank, as text ('' when there is none). */
+  lastLine(): string
   dispose(): void
 }
 
@@ -132,6 +134,14 @@ export function createTerm(host: HTMLElement, o: TermOptions): TermView {
     scrollLines: n => term.scrollLines(n),
     scrollPages: n => term.scrollPages(n),
     appCursor: () => term.modes.applicationCursorKeysMode,
+    lastLine: () => {
+      const b = term.buffer.active
+      for (let y = b.baseY + term.rows - 1; y >= b.baseY; y--) {
+        const text = b.getLine(y)?.translateToString(true) ?? ''
+        if (text.trim() !== '') return text
+      }
+      return ''
+    },
     dispose: () => term.dispose(),
   }
 }
