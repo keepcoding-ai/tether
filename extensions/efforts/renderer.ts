@@ -215,6 +215,13 @@ export function activate(ui: TetherUi): Disposable[] {
     client: host.client, agents: host.agents, agentState: host.agentState, desks: host.desks, onDidChangeWorld: host.onDidChangeWorld,
     mountChannel: (div, channelId, opts) => channelEmbeds.mount(div, channelId, opts),
     openFile: p => ui.openers.open(p, { side: false, root: p.replace(/[\\/][^\\/]*$/, '') }),
+    openTerminal: async cwd => {
+      const r = await ui.create.slot({ deskId: ui.desks.activeId(), kind: 'shell', cwd, front: true })
+      return 'error' in r ? r.error : undefined
+    },
+    copy: text => { ui.shell.writeClipboard(text) },
+    openExternal: url => { ui.shell.openExternal(url) },
+    pickFolder: () => ui.folders.pickFolder(),
   }
 
   return [

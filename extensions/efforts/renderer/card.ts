@@ -1,6 +1,7 @@
 // The pieces both views draw: the label chip, the owner (initial in a coloured square, name, the state of the tab), the open
 // decision's mark, the desk tag, the clip, and the card of the board.
 import type { Label, Summary } from '../rules.ts'
+import { signalKey, type CodeSignal } from './code-rules.ts'
 import { DESK_GONE_TEXT, NO_DESK_TEXT, type DeskView } from './desk-rules.ts'
 import { el } from './dom.ts'
 import { glyph, labelGlyph } from './glyphs.ts'
@@ -13,6 +14,20 @@ export interface DrawCtx {
   ownerState(s: Summary): OwnerState
   /** How the effort's desk reads (its name, or "mesa apagada"); undefined for an effort with no desk. */
   deskOf(s: Summary): DeskView | undefined
+  /** What the code of the effort says at a glance (undefined: nothing to say, or not read yet). */
+  codeSignalOf?(s: Summary): CodeSignal | undefined
+}
+
+/** The small sign of the code on a card: an icon with the words in its title and label (the details are the line's own). */
+export function codeMark(g: CodeSignal | undefined): HTMLElement | undefined {
+  if (!g) return undefined
+  const m = el('span', 'ef-code-mark')
+  m.dataset.signal = g.kind
+  m.title = `${g.text}\n${g.detail}`
+  m.setAttribute('aria-label', g.text)
+  m.setAttribute('role', 'img')
+  m.append(glyph(g.kind === 'ready' ? 'git-branch' : 'cloud-slash'))
+  return m
 }
 
 /** A label as a chip: its colours, its icon (when it has one) and always its text. */
@@ -105,7 +120,7 @@ export function clip(s: Summary): HTMLElement | undefined {
 /** What a card or row looks like, as one string: a node is rebuilt only when this changes. */
 export function drawSig(s: Summary, ctx: DrawCtx): string {
   const labels = s.labels.map(id => { const l = ctx.labelOf(id); return l ? `${l.text}|${l.icon ?? ''}|${l.fg}|${l.bg}` : id }).join(',')
-  return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, ctx.deskOf(s)?.text ?? '', ctx.ownerState(s), s.question?.text ?? '', labels].join('\u0001')
+  return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, ctx.deskOf(s)?.text ?? '', ctx.ownerState(s), s.question?.text ?? '', labels, signalKey(ctx.codeSignalOf?.(s))].join('\u0001')
 }
 
 export function howOf(ev: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; target: EventTarget | null }, space = false): OpenHow {
@@ -130,6 +145,8 @@ export function card(s: Summary, ctx: DrawCtx): HTMLElement {
   const ev = el('div', 'ef-ev')
   const cl = clip(s)
   if (cl) ev.append(cl)
+  const cm = codeMark(ctx.codeSignalOf?.(s))
+  if (cm) ev.append(cm)
   ev.append(deskTag(s, ctx))
   c.append(ev)
   return c

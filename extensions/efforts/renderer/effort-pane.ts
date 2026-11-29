@@ -8,7 +8,9 @@ import { STATUS_LABEL } from '../rules.ts'
 import type { EffortsIpc } from '../ipc.ts'
 import { createActivity, type ActivitySnapshot } from './effort-activity.ts'
 import { createAttachments, type AttachmentsSnapshot, type AttachSystem } from './effort-attachments.ts'
+import { concludeReminder } from './code-rules.ts'
 import { createBody, type BodySnapshot } from './effort-body.ts'
+import { createCode, type CodeSnapshot } from './effort-code.ts'
 import { createDecisions } from './effort-decisions.ts'
 import { createHeader } from './effort-header.ts'
 import { createProps } from './effort-props.ts'
@@ -32,6 +34,9 @@ export interface EffortSnapshot {
   places: string[]
   body: BodySnapshot
   attachments: AttachmentsSnapshot
+  code: CodeSnapshot
+  /** The line beside "Concluir" ('' when hidden). */
+  reminder: string
   activity: ActivitySnapshot
   loaded: boolean
   error: string | undefined
@@ -81,6 +86,7 @@ export class EffortPane implements IContentRenderer {
   private readonly props: ReturnType<typeof createProps>
   private readonly body: ReturnType<typeof createBody>
   private readonly attachments: ReturnType<typeof createAttachments>
+  private readonly code: ReturnType<typeof createCode>
   private readonly activity: ReturnType<typeof createActivity>
 
   constructor(host: EffortHost, effortId: string) {
@@ -98,9 +104,18 @@ export class EffortPane implements IContentRenderer {
     this.props = createProps({ acts: this.acts, desks: () => host.desks(), labels: () => host.client.labels(), openAsFile: () => { void this.openEffortFile() } })
     this.body = createBody({ acts: this.acts })
     this.attachments = createAttachments({ acts: this.acts, system: windowSystem(), open: path => { void this.openPath(path) } })
+    this.code = createCode({
+      acts: this.acts,
+      read: (id, fresh) => host.client.readCode(id, fresh),
+      ...(host.openTerminal ? { openTerminal: cwd => host.openTerminal!(cwd) } : {}),
+      copy: text => { if (host.copy) host.copy(text); else void navigator.clipboard?.writeText(text) },
+      ...(host.openExternal ? { openExternal: url => { host.openExternal!(url) } } : {}),
+      pickFolder: () => (host.pickFolder ? host.pickFolder() : window.tether.pickFolder()),
+      onStates: states => { this.header.setReminder(concludeReminder(states)) },
+    })
     this.activity = createActivity({ acts: this.acts, labelName: id => host.client.label(id)?.text })
     this.sections = el('div', 'ef-ep-places')
-    this.sections.append(this.body.section.element, this.attachments.section.element, this.activity.section.element)
+    this.sections.append(this.body.section.element, this.attachments.section.element, this.code.section.element, this.activity.section.element)
   }
 
   /** A file of this machine: in a tab of the tether when the host can, else the system's program. */
@@ -141,6 +156,8 @@ export class EffortPane implements IContentRenderer {
     this.subs.push(
       this.host.client.onDidChange(c => {
         if (c.kind === 'effort' && c.id !== this.effortId) return
+        // What git said is the Código section's own (it asked, it repaints); the effort itself did not change.
+        if (c.kind === 'code') return
         this.schedule()
       }),
       this.host.onDidChangeWorld(() => { this.schedule() }),
@@ -155,6 +172,7 @@ export class EffortPane implements IContentRenderer {
     for (const s of this.subs) s.dispose()
     this.body.dispose()
     this.attachments.dispose()
+    this.code.dispose()
     this.activity.dispose()
     this.unmount()
     this.element.remove()
@@ -176,6 +194,8 @@ export class EffortPane implements IContentRenderer {
       places: Array.from(this.sections.children).map(c => (c as HTMLElement).dataset.place ?? ''),
       body: this.body.snapshot(),
       attachments: this.attachments.snapshot(),
+      code: this.code.snapshot(),
+      reminder: this.element.querySelector<HTMLElement>('.ef-ep-sobrou')?.hidden === false ? this.element.querySelector('.ef-ep-sobrou')!.textContent ?? '' : '',
       activity: this.activity.snapshot(),
       loaded: this.read !== undefined,
       error: this.error,
@@ -225,6 +245,7 @@ export class EffortPane implements IContentRenderer {
     this.props.update(r)
     this.body.update(r)
     this.attachments.update(r)
+    this.code.update(r)
     this.activity.update(r)
     this.paintSide(r)
   }

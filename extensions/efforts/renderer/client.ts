@@ -2,6 +2,7 @@
 // `labels`); the question of an open decision rides in the summary. The cache holds at most MAX_EFFORTS summaries. No timer here.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Label, Summary } from '../rules.ts'
+import { CODE_BATCH, type CodeState } from './code-rules.ts'
 
 /** What the client needs of the app: `TetherUi.daemon`. */
 export interface EffortsDaemon {
@@ -13,10 +14,14 @@ export interface EffortsDaemon {
 export const MAX_EFFORTS = 2000
 const PAGE = 500
 
+/** The most efforts whose code the client keeps (the oldest answer goes first). */
+export const MAX_CODE = 300
+
 export type Change =
   | { kind: 'all' }
   | { kind: 'effort'; id: string }
   | { kind: 'labels' }
+  | { kind: 'code' }
 
 export class EffortsClient {
   private readonly daemon: EffortsDaemon
@@ -28,8 +33,52 @@ export class EffortsClient {
   private loading: Promise<void> | undefined
   private done = false
   private failure: string | undefined
+  // What git said of the efforts in view (kept by id, small). An effort's event makes its entry stale: the old answer stays on
+  // the card until the new one comes, so the sign does not blink.
+  private readonly codeById = new Map<string, CodeState[]>()
+  private readonly codeStale = new Set<string>()
+  private readonly codeAsking = new Set<string>()
+  private codeOff = false
 
   constructor(daemon: EffortsDaemon) { this.daemon = daemon }
+
+  /** What git last said of the effort's repositories; undefined = not asked yet. */
+  codeStates(id: string): readonly CodeState[] | undefined { return this.codeById.get(id) }
+
+  /**
+   * Asks for the code of the efforts in view that have no answer (or a stale one): one `code_many` for at most CODE_BATCH of
+   * them; the rest is asked on the repaint the answer causes. No timer.
+   */
+  wantCode(ids: readonly string[]): void {
+    if (this.codeOff) return
+    const need = ids.filter(id => (!this.codeById.has(id) || this.codeStale.has(id)) && !this.codeAsking.has(id)).slice(0, CODE_BATCH)
+    if (need.length === 0) return
+    for (const id of need) this.codeAsking.add(id)
+    void this.daemon.request<{ efforts: { id: string; code: CodeState[] }[] }>('code_many', { efforts: need }).then(r => {
+      for (const e of r.efforts) this.keepCode(e.id, e.code.map(s => ({ ...s, subjects: [] })))
+      for (const id of need) if (!r.efforts.some(e => e.id === id)) this.keepCode(id, [])
+    }, (e: unknown) => {
+      if ((e as { code?: string }).code === 'code-off') this.codeOff = true
+      for (const id of need) this.keepCode(id, this.codeById.get(id) ?? [])
+    }).finally(() => {
+      for (const id of need) this.codeAsking.delete(id)
+      this.emit({ kind: 'code' })
+    })
+  }
+
+  /** The code of one effort as git says it now (`fresh`: read again); the cards share the answer. A refusal throws. */
+  async readCode(id: string, fresh: boolean): Promise<CodeState[]> {
+    const r = await this.daemon.request<{ code: CodeState[] }>('code', { effort: id, ...(fresh ? { fresh: true } : {}) })
+    if (this.byId.has(id)) { this.keepCode(id, r.code); this.emit({ kind: 'code' }) }
+    return r.code
+  }
+
+  private keepCode(id: string, states: CodeState[]): void {
+    this.codeStale.delete(id)
+    this.codeById.delete(id)
+    this.codeById.set(id, states)
+    while (this.codeById.size > MAX_CODE) this.codeById.delete(this.codeById.keys().next().value as string)
+  }
 
   get loaded(): boolean { return this.done }
   /** The words of the last failure to load (the screen shows them with a retry); undefined when fine. */
@@ -94,8 +143,8 @@ export class EffortsClient {
 
   private apply(e: { id: string; summary?: Summary }): void {
     this.touched.add(e.id)
-    if (e.summary) this.byId.set(e.id, e.summary)
-    else this.byId.delete(e.id)
+    if (e.summary) { this.byId.set(e.id, e.summary); if (this.codeById.has(e.id)) this.codeStale.add(e.id) }
+    else { this.byId.delete(e.id); this.codeById.delete(e.id); this.codeStale.delete(e.id) }
     this.emit({ kind: 'effort', id: e.id })
   }
 

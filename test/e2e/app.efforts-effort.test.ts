@@ -162,7 +162,7 @@ test('efforts effort pane: open by click, title, status, decision, owner, channe
     assert.equal(s.title, 'Levantar a planta')
     assert.equal(s.tabTitle, 'Levantar a planta')
     assert.equal(s.owner, 'ana')
-    assert.deepEqual(s.places.length, 3, 'the three empty places are there')
+    assert.deepEqual(s.places, ['ef-place-body', 'ef-place-attachments', 'ef-place-code', 'ef-place-activity'], 'the document\'s places are there, in order')
     s = await waitEffort(e1, 'channel mounted', x => x.channel.mounted)
     assert.ok(await page.locator('.ef-ep .ef-ep-side-n').innerText().then(t => t.startsWith('#')), 'the channel name tops the side')
     await page.screenshot({ path: join(SHOTS, 'effort-pane.png') })

@@ -13,6 +13,7 @@ import { createFilterBar } from './filter-bar.ts'
 import { glyph } from './glyphs.ts'
 import type { WorkbenchHost } from './host.ts'
 import { DESK_GONE_TEXT, deskView } from './desk-rules.ts'
+import { signalOf } from './code-rules.ts'
 import { openLabelEditor } from './label-editor.ts'
 import { usesByLabel } from './label-rules.ts'
 import { createKanban } from './kanban.ts'
@@ -258,6 +259,7 @@ export class WorkbenchPane implements IContentRenderer {
       labelOf: id => c.label(id),
       ownerState: s => ownerState(this.host.agentState(s.owner), s.status),
       deskOf: s => deskView(s, desks),
+      codeSignalOf: s => signalOf(c.codeStates(s.id)),
     }
   }
 
@@ -317,15 +319,20 @@ export class WorkbenchPane implements IContentRenderer {
     this.notice.hidden = !waiting
     if (waiting) this.drawNotice(c.error)
     if (kanban) {
-      this.kanban.update(boardColumns(all, this.state, now), anyFilter(this.state.filter), on && !barOn(this.state.filter), ctx, this.state.allDone)
+      const columns = boardColumns(all, this.state, now)
+      this.kanban.update(columns, anyFilter(this.state.filter), on && !barOn(this.state.filter), ctx, this.state.allDone)
+      c.wantCode(columns.flatMap(col => col.cards.map(s => s.id)))
     } else if (view === 'mural') {
-      this.mural.update(muralOrder(shown), ctx, all.length === 0 ? 'Nenhum effort ainda.' : 'Nenhum effort com esse filtro', now)
+      const cards = muralOrder(shown)
+      this.mural.update(cards, ctx, all.length === 0 ? 'Nenhum effort ainda.' : 'Nenhum effort com esse filtro', now)
+      c.wantCode(cards.map(s => s.id))
     } else if (view === 'panel') {
       this.panel.update(panelData(base), ctx, now)
     } else {
       const names = { desk: (id: string | undefined) => (id ? deskView({ desk: id }, deskMap)?.text ?? '' : ''), label: (id: string) => c.label(id)?.text ?? '' }
       const rows = sortList(shown, this.state.sort, names)
       this.list.update(rows, this.state.sort, ctx, all.length === 0 ? 'Nenhum effort ainda.' : 'Nenhum effort com esse filtro', now)
+      c.wantCode(rows.map(s => s.id))
     }
   }
 
