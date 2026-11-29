@@ -1152,6 +1152,25 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     await page.waitForSelector(`.rr[data-tier="${tier}"]`, { timeout: 10_000 })
     await toTree()
   }
+  // The bench has only the agents' folder (the two agents live in `home`): the person's projects and recent folders come
+  // from the app's files in the shared home, so a case that wants a default folder pins a project there (layout.json).
+  const homeName = home.split(/[\\/]/).filter(Boolean).pop()!
+  const pinProjects = (paths: string[]): void => writeFileSync(join(home, 'layout.json'), JSON.stringify({ workspace: { pinned: paths.map((path) => ({ path })) } }))
+  /** The form's folder button, and the picker it opens: the folder of the bench's agents, chosen as the person does. */
+  const chooseAgentFolder = async (form: string): Promise<void> => {
+    const btn = `${form} [data-do="folder"]`
+    // The default is never an agent's folder: with no project of hers, the button asks.
+    assert.match(await text(btn), /Escolher pasta…/, 'before choosing, the button asks for the folder')
+    await page.click(btn)
+    await page.waitForSelector(`${box} .rr-ask-o`, { timeout: 10_000 })
+    const groups = await page.locator(`${box} .rr-ask-g`).allTextContents()
+    assert.ok(groups.some((g) => /^Pasta de \S+/.test(g)), `the picker shows the origin: ${groups.join(' | ')}`)
+    await page.locator(`${box} .rr-ask-o`, { hasText: homeName }).first().click()
+    await eventually(async () => (await page.locator(`${box} .rr-ask-o`).count()) === 0 || undefined, 5_000, 'the picker closed')
+    const shown = await text(btn)
+    assert.ok(shown.includes(homeName) && /pasta de \S+/.test(shown), `the button shows the folder and whose it is: ${shown}`)
+    assert.doesNotMatch(shown, /[\\/]/, 'never a path')
+  }
   /** A channel of the bench in the centre (its row in "Canais"; on the phone, the "Canal" place). */
   const openChannel = async (id: string): Promise<string> => {
     if (await page.isVisible('.rg-tab[data-tab="conversation"]')) await page.click('.rg-tab[data-tab="conversation"]')
@@ -1203,10 +1222,9 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     await rr5shot('novo-390-onde')
     await page.click(`${card} [data-do="next"]`)
     await page.waitForSelector(`${card}[data-step="details"]`, { timeout: 5_000 })
-    // The folder is one of the tether's list, by its label; nothing of the machine's screen ("Ir até a guia", an address).
-    const folder = await text(`${card} [data-do="folder"]`)
-    assert.ok(folder.includes(home.split(/[\\/]/).filter(Boolean).pop()!), `the folder's label: ${folder}`)
-    assert.doesNotMatch(folder, /[\\/]/, 'never a path')
+    // The folder is one of the tether's list, by its label and its origin; nothing of the machine's screen ("Ir até a guia", an address).
+    // Only agents' folders exist on the bench, and an agent's folder is never the default: the person chooses it.
+    await chooseAgentFolder(card)
     assert.equal(await page.locator(`${card} input[data-f="go"], ${card} input[data-f="url"]`).count(), 0)
     await rr5shot('novo-390-detalhes')
     await page.click(`${card} [data-do="next"]`)
@@ -1333,6 +1351,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     await page.fill(`${npForm} input[data-f="name"]`, NAME)
     await page.fill(`${npForm} input[data-f="command"]`, 'node -e "setInterval(() => {}, 1000)"')
     await page.fill(`${npForm} input[data-f="description"]`, 'de longe')
+    await chooseAgentFolder(npForm)
     await page.click(`${npForm} [data-do="env-add"]`)
     await page.fill(`${npForm} input[data-f="env-name"]`, 'BENCH_MODE')
     await page.fill(`${npForm} input[data-f="env-value"]`, MARK)
@@ -1363,12 +1382,19 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     await cli.request({ t: 'proc-stop', name: NAME, force: 'fim do passo' } as never).catch(() => undefined)
   })
 
-  test('RR5 processo 2. a 390: um nome com cara de segredo é barrado antes de enviar, com a sugestão do dotenvx e sem "mesmo assim"', async () => {
+  test('RR5 processo 2. a 390: um nome com cara de segredo é barrado antes de enviar, com a sugestão do dotenvx e sem "mesmo assim"', async (t) => {
+    // A project of the person is the form's default folder (the case of the default; the one above chose an agent's folder).
+    const project = join(home, 'projeto-rr5')
+    mkdirSync(project, { recursive: true })
+    pinProjects([project])
+    t.after(() => pinProjects([]))
     await startAt(390, 844, 'mobile')
     await page.click('.rg-sys-open')
     await page.waitForSelector('[data-sys="proc-new"]', { state: 'visible', timeout: 15_000 })
     await page.click('[data-sys="proc-new"]')
     await page.waitForSelector(`${npForm} input[data-f="name"]`, { timeout: 15_000 })
+    await eventually(async () => /projeto-rr5/.test(await text(`${npForm} [data-do="folder"]`)) || undefined, 10_000, 'the project is the default folder')
+    assert.doesNotMatch(await text(`${npForm} [data-do="folder"]`), /pasta de/i, 'a project of hers is not "pasta de <agente>"')
     await page.fill(`${npForm} input[data-f="name"]`, 'bench-segredo')
     await page.fill(`${npForm} input[data-f="command"]`, 'node -e "1"')
     await page.click(`${npForm} [data-do="env-add"]`)
@@ -1785,7 +1811,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
       // ---- a new photo by itself every ~3 s; the URL before is revoked ----
       const n0 = shotsAsked.length
       await eventually(async () => (shotsAsked.length >= n0 + 2 || undefined), 12_000, 'two photos more by themselves')
-      assert.deepEqual(shotsAsked.at(-1), { deskId: 'desk-obra', paneId: webPane }, 'only the two ids reach the app')
+      assert.deepEqual(shotsAsked.at(-1), { deskId: 'desk-obra', paneId: webPane, person: true }, 'only the two ids and `person: true` (the device may see the person\'s tab) reach the app')
       // "Atualizar": one more at once (past the portal's 2 s).
       await sleep(2_100)
       const n1 = shotsAsked.length
