@@ -11,6 +11,7 @@ import type { OkReply, RequestBody } from '../../daemon/client.ts'
 import type { Profile } from '../profile.ts'
 import { readProfiles, writeProfiles } from '../profile-sync.ts'
 import { createSlot, listSlots, writeSlotMeta } from '../store-sync.ts'
+import { habitsWorkOf, type HabitsWork } from './codecs/habits.ts'
 import type { ApplyPlan, SyncPorts, Working } from './engine.ts'
 
 /** The part of a daemon client the ports use. */
@@ -40,9 +41,15 @@ function writeAtomic(file: string, text: string): void {
   renameSync(tmp, file)
 }
 
+export const habitsPath = (home: string): string => join(home, 'desk-habits.json')
 export const layoutPath = (home: string): string => join(home, 'layout.json')
 export const settingsPath = (userDir: string): string => join(userDir, 'settings.json')
 export const keybindingsPath = (userDir: string): string => join(userDir, 'keybindings.json')
+
+/** desk-habits.json as the keeper wrote it (read-only here: with the service up the keeper is the one writer). */
+export function readHabitsFile(home: string): HabitsWork {
+  return habitsWorkOf(parseJsonFile(readText(habitsPath(home))))
+}
 
 function parseJsonFile(text: string | undefined): unknown {
   if (text === undefined || text.trim() === '') return undefined
@@ -119,6 +126,22 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
     }
   }
 
+  /** Through the keeper when tetherd is up; with no service the file is written here, the other desks and the overall habits kept. */
+  async function applyHabits(desks: HabitsWork): Promise<void> {
+    if (opts.daemon) { await opts.daemon.request({ t: 'habits-apply', desks }); return }
+    const doc = parseJsonFile(readText(habitsPath(home)))
+    const file: Record<string, unknown> = isObject(doc) ? { ...doc } : {}
+    const had = isObject(file.desks) ? file.desks : {}
+    const merged: Record<string, unknown> = { ...had }
+    for (const [id, h] of Object.entries(desks)) {
+      const note = isObject(had[id]) ? (had[id] as Record<string, unknown>).note : undefined // the note destination stays on the machine
+      merged[id] = note === undefined ? h : { ...h, note }
+    }
+    file.desks = merged
+    if (!Array.isArray(file.profiles)) file.profiles = []
+    writeAtomic(habitsPath(home), JSON.stringify(file, null, 2) + '\n')
+  }
+
   return {
     async read(): Promise<Working> {
       const settings = parseSettings(readText(settingsPath(userDir)) ?? '').value
@@ -128,6 +151,7 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
         slots: listSlots(home),
         settings,
         keybindings: readKeybindings(readText(keybindingsPath(userDir))),
+        habits: readHabitsFile(home),
       }
     },
 
@@ -140,6 +164,7 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
       }
       if (plan.keybindings !== undefined) writeAtomic(keybindingsPath(userDir), JSON.stringify(plan.keybindings, null, 2) + '\n')
       if (plan.layout) writeLayoutFile(home, plan.layout)
+      if (plan.habits) await applyHabits(plan.habits)
     },
   }
 }

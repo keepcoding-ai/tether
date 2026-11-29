@@ -2,6 +2,7 @@
 // (src/daemon/door/habits.ts), the app only reports what the person opened, in the desk where the pane was born.
 // A daemon that errs or is not there is "no answer": nothing is thrown, the app goes on.
 import type { Reply } from '../../../src/daemon/protocol.ts'
+import type { NoteDestination } from '../../../src/core/desk-habits.ts'
 import type { RequestBody } from '../../shared/api.ts'
 
 type Ask = (body: RequestBody) => Promise<Reply>
@@ -11,8 +12,8 @@ export class HabitClient {
   private readonly ask: Ask
   constructor(ask: Ask) { this.ask = ask }
 
-  /** The folder and/or profile opened in the desk (`deskId` absent: only the overall habit). True when the service took it. */
-  async note(what: { deskId?: string; folder?: string; profileId?: string }): Promise<boolean> {
+  /** The folder, profile and/or note destination opened in the desk (`deskId` absent: only the overall habit). True when the service took it. */
+  async note(what: { deskId?: string; folder?: string; profileId?: string; note?: NoteDestination }): Promise<boolean> {
     try { return (await this.ask({ t: 'habit', ...what })).t === 'ok' } catch { return false }
   }
 

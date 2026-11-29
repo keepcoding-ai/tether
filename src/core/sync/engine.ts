@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import type { SlotMeta } from '../event.ts'
 import type { Profile } from '../profile.ts'
 import { createEntityStore, serializeEntity } from '../storage/entity-store.ts'
+import { exportHabits, HABITS_COLLECTION, importHabits, type HabitMode, type HabitsWork } from './codecs/habits.ts'
 import { exportLayout, importLayout, type DeskIds, type LayoutCodecOpts, type LayoutJson } from './codecs/layout.ts'
 import { exportProfiles, importProfiles } from './codecs/profiles.ts'
 import { exportSettings, importSettings } from './codecs/settings.ts'
@@ -34,6 +35,8 @@ export interface Working {
   settings: Record<string, unknown>
   /** The parsed keybindings.json; undefined when there is none. */
   keybindings: unknown
+  /** desk-habits.json by local desk id. Absent: the habits are neither exported nor imported. */
+  habits?: HabitsWork
 }
 
 /** What an import changed. Only the keys that changed are present; an empty plan is never sent. */
@@ -48,6 +51,8 @@ export interface ApplyPlan {
   settings?: Record<string, unknown>
   /** The whole new keybindings.json (present only when it changed). */
   keybindings?: unknown
+  /** The desks whose habit changed (local desk id → the whole new habit); the others stay as they are. */
+  habits?: HabitsWork
 }
 
 export interface SyncPorts {
@@ -71,7 +76,7 @@ export interface SyncEngineDeps {
   opts?: SyncEngineOpts
 }
 
-export interface Applied { profiles: boolean; layout: boolean; slots: boolean; settings: boolean; keybindings: boolean }
+export interface Applied { profiles: boolean; layout: boolean; slots: boolean; settings: boolean; keybindings: boolean; habits: boolean }
 
 export interface ExportReport {
   /** Entity files written or rewritten (`<collection>/<id>`). */
@@ -84,6 +89,8 @@ export interface ExportReport {
   leaks: string[]
   /** Pads that stayed on the machine because they hold a path (`<deskId>/<padId>`). */
   localPads: string[]
+  /** Desks (local ids) with a habit folder that stayed on the machine because it is not an absolute path. */
+  localHabits: string[]
 }
 
 export interface ImportReport {
@@ -122,8 +129,8 @@ export interface SyncEngine {
 }
 
 /** The collections the codecs own; nothing else in the folder is ever touched. */
-export const OWNED_COLLECTIONS: readonly string[] = ['profiles', 'profiles.meta', 'desks', 'layout', 'slots', 'settings']
-const LAYOUT_COLLECTIONS = ['desks', 'layout', 'slots'] // the slots that travel come from the desks
+export const OWNED_COLLECTIONS: readonly string[] = ['profiles', 'profiles.meta', 'desks', 'layout', 'slots', HABITS_COLLECTION, 'settings']
+const LAYOUT_COLLECTIONS = ['desks', 'layout', 'slots', HABITS_COLLECTION] // the slots that travel come from the desks
 export const BEHIND_RETRIES = 3
 export const DESK_IDS_FILE = 'desk-ids.json'
 export const STATE_FILE = 'sync-state.json'
@@ -197,6 +204,7 @@ interface Projection {
   skipped: string[]
   leaks: string[]
   localPads: string[]
+  localHabits: string[]
 }
 
 /** This machine's working files as entities (the four exports), with the maps they grew. */
@@ -205,6 +213,7 @@ function project(work: Working, places: PlaceMap, ids: DeskIds, opts: SyncEngine
   const l = exportLayout(work.layout, p.map, ids, opts)
   const layoutOk = !l.skipped.includes('layout')
   const entities: SyncEntities = { ...p.entities }
+  let localHabits: string[] = []
   const skipped = p.skipped.map((id) => `profiles/${id}`)
   const leaks: string[] = [...l.leaks]
   let map = l.map
@@ -215,13 +224,19 @@ function project(work: Working, places: PlaceMap, ids: DeskIds, opts: SyncEngine
     Object.assign(entities, s.entities)
     skipped.push(...s.skipped.map((id) => `slots/${id}`))
     leaks.push(...s.leaks)
+    if (work.habits) {
+      const h = exportHabits(work.habits, l.ids, map, opts)
+      map = h.map
+      Object.assign(entities, h.entities)
+      localHabits = h.localFolders
+    }
   }
   skipped.push(...l.skipped)
   const st = exportSettings(work.settings, work.keybindings, opts.localSettings)
   Object.assign(entities, st.entities)
   leaks.push(...st.leaks)
-  const covered = new Set(OWNED_COLLECTIONS.filter((c) => layoutOk || !LAYOUT_COLLECTIONS.includes(c)))
-  return { entities, covered, places: map, ids: layoutOk ? l.ids : ids, skipped, leaks, localPads: l.localPads }
+  const covered = new Set(OWNED_COLLECTIONS.filter((c) => (layoutOk || !LAYOUT_COLLECTIONS.includes(c)) && (c !== HABITS_COLLECTION || work.habits !== undefined)))
+  return { entities, covered, places: map, ids: layoutOk ? l.ids : ids, skipped, leaks, localPads: l.localPads, localHabits }
 }
 
 /** The base this projection stands for; collections it does not cover keep their old entries. */
@@ -234,7 +249,7 @@ function baseOf(proj: Projection, old: Record<string, string>): Record<string, s
   return base
 }
 
-const noneApplied = (): Applied => ({ profiles: false, layout: false, slots: false, settings: false, keybindings: false })
+const noneApplied = (): Applied => ({ profiles: false, layout: false, slots: false, settings: false, keybindings: false, habits: false })
 
 export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   const { dir, home, provider, ports } = deps
@@ -275,7 +290,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       if (store.delete(collection, key.slice(collection.length + 1))) removed.push(key)
     }
     writeState(home, { ...state, base: baseOf(proj, state.base) })
-    return { written: written.sort(), removed: removed.sort(), skipped: proj.skipped, leaks: proj.leaks, localPads: proj.localPads }
+    return { written: written.sort(), removed: removed.sort(), skipped: proj.skipped, leaks: proj.leaks, localPads: proj.localPads, localHabits: proj.localHabits }
   }
 
   function readFolder(): { entities: SyncEntities; skipped: string[] } {
@@ -316,10 +331,24 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     for (const id of keepLocal) delete folderSettings[id]
     const se = importSettings({ ...entities, settings: folderSettings }, { settings: work.settings, keybindings: work.keybindings }, opts.localSettings)
 
+    // A desk's habit edited here after the last export is newer than the folder's copy: it stays (and goes out next export).
+    // One this machine never synced is merged with the incoming one; any other takes the incoming one.
+    const modes = new Map<string, HabitMode>()
+    if (work.habits) {
+      const localHabitProj = exportHabits(work.habits, ids, places, opts).entities[HABITS_COLLECTION] ?? {}
+      for (const uid of new Set(Object.values(ids))) {
+        const old = baseBefore[`${HABITS_COLLECTION}/${uid}`]
+        const mine = localHabitProj[uid]
+        modes.set(uid, old === undefined ? (mine === undefined ? 'replace' : 'merge') : mine !== undefined && old !== sha(serializeEntity(mine)) ? 'keep' : 'replace')
+      }
+    }
+    const hr = work.habits && lr ? importHabits(entities, work.habits, lr.ids, places, modes, opts) : work.habits ? importHabits(entities, work.habits, ids, places, modes, opts) : undefined
+
     const plan: ApplyPlan = {}
     if (!same(pr.profiles, work.profiles)) plan.profiles = pr.profiles
     if (lr && !same(lr.layout, work.layout)) plan.layout = lr.layout
     if (sr.create.length > 0 || sr.rename.length > 0) plan.slots = { create: sr.create, rename: sr.rename }
+    if (hr && Object.keys(hr.habits).length > 0) plan.habits = hr.habits
     if (se.changed.settings) plan.settings = se.settings
     if (se.changed.keybindings) plan.keybindings = se.keybindings
     if (Object.keys(plan).length > 0) await ports.apply(plan)
@@ -338,15 +367,17 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       slots: [...slots, ...sr.create],
       settings: plan.settings ?? work.settings,
       keybindings: se.changed.keybindings ? se.keybindings : work.keybindings,
+      ...(work.habits ? { habits: { ...work.habits, ...plan.habits } } : {}),
     }
     const state = readState(home)
     const proj = project(next, places, lr ? lr.ids : ids, opts)
     persistMaps(proj)
     const newBase = baseOf(proj, state.base)
     for (const id of keepLocal) newBase[`settings/${id}`] = baseBefore[`settings/${id}`]!
+    for (const [uid, mode] of modes) if (mode === 'keep') newBase[`${HABITS_COLLECTION}/${uid}`] = baseBefore[`${HABITS_COLLECTION}/${uid}`]!
     writeState(home, { base: newBase, needsImport: false })
 
-    const skipped = [...unreadable, ...pr.skipped.map((id) => `profiles/${id}`), ...(lr?.skipped ?? []), ...sr.skipped.map((id) => `slots/${id}`)]
+    const skipped = [...unreadable, ...(hr?.skipped ?? []).map((id) => `${HABITS_COLLECTION}/${id}`), ...pr.skipped.map((id) => `profiles/${id}`), ...(lr?.skipped ?? []), ...sr.skipped.map((id) => `slots/${id}`)]
     if (!layoutOk) skipped.push('layout')
     return {
       applied: {
@@ -355,10 +386,11 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
         slots: plan.slots !== undefined,
         settings: plan.settings !== undefined,
         keybindings: se.changed.keybindings,
+        habits: plan.habits !== undefined,
       },
       pending: sr.pending,
       missingEnv: pr.missingEnv,
-      unmappedPlaces: uniqSorted([...pr.unmappedPlaces, ...(lr?.unmappedPlaces ?? [])]),
+      unmappedPlaces: uniqSorted([...pr.unmappedPlaces, ...(lr?.unmappedPlaces ?? []), ...(hr?.unmappedPlaces ?? [])]),
       skipped: uniqSorted(skipped),
       arrivedDesks: lr?.arrived ?? [],
       removedDesks: lr?.removed ?? [],
@@ -368,7 +400,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   async function cycle(connecting: boolean): Promise<SyncReport> {
     const report: SyncReport = {
       pulled: [], conflicts: [], pushed: false, behind: false,
-      written: [], removed: [], skipped: [], leaks: [], localPads: [],
+      written: [], removed: [], skipped: [], leaks: [], localPads: [], localHabits: [],
       applied: noneApplied(), pending: [], missingEnv: {}, unmappedPlaces: [], arrivedDesks: [], removedDesks: [],
     }
     if (connecting) report.connect = await provider.connect()

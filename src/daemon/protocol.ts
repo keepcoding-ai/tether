@@ -330,7 +330,9 @@ export type Request =
    * Agent door: something was opened (by the person or an agent) in the desk where the pane was born: its folder and profile go to the
    * desk's habit (when `deskId`) and to the overall one. `profiles` migrates the app's old list of recent profiles (newest first).
    */
-  | { t: 'habit'; id: number; deskId?: string; folder?: string; profileId?: string; profiles?: string[] }
+  | { t: 'habit'; id: number; deskId?: string; folder?: string; profileId?: string; profiles?: string[]; note?: { id: 'project' | 'home' | 'other'; folder?: string } }
+  /** The sync brought the habits of these desks (local desk id → `{ folders, profiles, pendingFolders? }`): each replaces the desk's own habit. */
+  | { t: 'habits-apply'; id: number; desks: Record<string, { folders: string[]; profiles: string[]; pendingFolders?: { place: string; rel: string }[] }> }
   /** Agent door: a pane the agent asked for was born in the desk (answered by `place-for-agent`): remembered as its last desk used. */
   | { t: 'agent-opened'; id: number; slotId: string; deskId: string }
   /** Agent door: the contributed verbs. Reply: `verbs`. */
@@ -484,7 +486,7 @@ export type Reply =
       /** place-for-agent: the desk and why (`core/desk-affinity`'s `PlacementWhy`); null when there is none. */
       placement?: { deskId: string; why: string } | null
       /** habits: the habit of the asked desk and the overall one (`src/daemon/door/habits.ts`). */
-      habits?: { desk: { folders: string[]; profiles: string[] }; global: { folders: string[]; profiles: string[] } }
+      habits?: { desk: { folders: string[]; profiles: string[]; note?: { id: 'project' | 'home' | 'other'; folder?: string } }; global: { folders: string[]; profiles: string[]; note?: { id: 'project' | 'home' | 'other'; folder?: string } } }
     }
   | { t: 'error'; id: number; code: ErrorCode; message: string }
 

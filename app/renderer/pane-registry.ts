@@ -34,10 +34,9 @@ export interface PaneLayout {
   tabComponent: string
   /** A slot in tetherd sits behind it: false ⇒ never an orphan for the restore, never pruned. */
   hasSlot: boolean
-  /**
-   * Where a pane of this type may live. 'desk': always the general area (a desk or the drawer), never a pad: opening it
-   * from a pad lands on the Foco de Mesa, and "Mover…" offers no pad. Screens like the settings have it. Default: anywhere.
-   */
+  /** Lives only in a desk's main area: never in a pad or the drawer. Default: anywhere. */
+  placement?: 'main-area'
+  /** @deprecated use `placement: 'main-area'`. Still read from outside extensions: the registry normalizes it on register. */
   affinity?: 'desk'
   /** Among types sharing a prefix, whether this one owns the saved pane (the previews tell md from html by their params). */
   owns?(pane: SavedPane): boolean
@@ -100,6 +99,7 @@ export class PaneRegistry<T extends PaneLayout = PaneType> {
 
   register(type: T): Disposable {
     if (this.types.some(t => t.id === type.id)) throw new Error(`tipo de painel duplicado: ${type.id}`)
+    if (type.affinity === 'desk' && !type.placement) type.placement = 'main-area'
     this.types.push(type)
     return toDisposable(() => { const i = this.types.indexOf(type); if (i !== -1) this.types.splice(i, 1) })
   }

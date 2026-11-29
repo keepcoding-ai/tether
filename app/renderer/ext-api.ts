@@ -5,6 +5,7 @@
 // registration returns a disposable (app/shared/vscode-lifecycle.ts).
 import type { AddPanelOptions, IDockviewPanel } from 'dockview-core'
 import type { ChannelMap, UiIpc } from '../shared/ext-ipc.ts'
+import type { NoteDestination } from '../../src/core/desk-habits.ts'
 import type { SettingValue } from '../shared/vscode-configuration-registry.ts'
 import type { SettingsError } from '../shared/settings-file.ts'
 import type { ExtObjects, SettingsFileState, SettingsList, SettingWriteResult } from '../shared/api.ts'
@@ -270,8 +271,8 @@ export interface ChooserDestinationOption {
  */
 export interface ChooserDestinations {
   options: readonly ChooserDestinationOption[]
-  /** What comes selected (the last one used), a folder for the field (a remembered `edit` folder), and a warning when the last one could not be kept. */
-  initial(): Promise<{ id: string; folder?: string; warning?: string }>
+  /** What comes selected (the last one used in the desk where the item will be born, else overall), a folder for the field (a remembered `edit` folder), and a warning when the last one could not be kept. */
+  initial(spec?: { deskId?: string }): Promise<{ id: string; folder?: string; warning?: string }>
   /** The folder a `fixed` option shows. */
   fixedFolder(id: string): Promise<string>
   /** The folder button of a `fixed` option. */
@@ -788,6 +789,15 @@ export interface TetherUi {
     /** Puts a folder at the top of the recent ones. */
     remember(path: string): void
   }
+  /** The habits the tether keeps per desk and overall (core/desk-habits): what an extension reads to start where the person last worked. */
+  habits: {
+    /** Where the last new note was written: the desk's (when `deskId`), else the overall one. Unvalidated: the folder may be gone. */
+    noteDestination(deskId?: string): Promise<NoteDestination | undefined>
+    /** A note was written at `destination` in the desk `deskId` (absent: only the overall habit). True when the service took it. */
+    rememberNoteDestination(destination: NoteDestination, deskId?: string): Promise<boolean>
+    /** The overall destination, only when none is kept yet (the old per-extension state handed over once). True when it is kept now. */
+    adoptNoteDestination(destination: NoteDestination): Promise<boolean>
+  }
   commands: {
     /** Commands with everything in code (an editor's own actions, registered while it has the focus). */
     register(...commands: Command[]): IDisposable
@@ -997,7 +1007,7 @@ export interface TetherUi {
   }
   chooser: {
     /** Resolves the manifest's chooser item `itemId` (`contributes.chooser.items`) once the person picks it. */
-    resolve(itemId: string, fn: (cwd: string, destination?: ChooserDestination) => Promise<ChoiceResolution>): IDisposable
+    resolve(itemId: string, fn: (cwd: string, destination?: ChooserDestination, spec?: { deskId?: string }) => Promise<ChoiceResolution>): IDisposable
     /** The destination choices of the item `itemId` (the chooser shows them while it is highlighted). */
     destinations(itemId: string, destinations: ChooserDestinations): IDisposable
   }

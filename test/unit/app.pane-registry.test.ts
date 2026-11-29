@@ -147,4 +147,14 @@ describe('vscode-lifecycle port', () => {
     const two = [toDisposable(() => { throw new Error('x') }), toDisposable(() => { throw new Error('y') })]
     assert.throws(() => dispose(two), AggregateError)
   })
+  test('the old `affinity: desk` is normalized to `placement: main-area` on register', () => {
+    const base = { idPrefix: 'old-', component: 'old', tabComponent: 'old-tab', hasSlot: false, optionsOf: () => ({}) } as unknown as PaneLayout
+    const r = new PaneRegistry<PaneLayout>()
+    r.register({ ...base, id: 'old', affinity: 'desk' })
+    r.register({ ...base, id: 'new', placement: 'main-area' })
+    r.register({ ...base, id: 'free' })
+    assert.equal(r.get('old')?.placement, 'main-area')
+    assert.equal(r.get('new')?.placement, 'main-area')
+    assert.equal(r.get('free')?.placement, undefined)
+  })
 })

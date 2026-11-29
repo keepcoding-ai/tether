@@ -1,7 +1,7 @@
 // The one rule of "what a new pane is suggested": the folder, the profile and the merged recents, by the desk's habits then the overall ones.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mergeFolders, mergeProfiles, NO_HABITS, suggestFolder, suggestProfile, type HabitSet, type ProfileInfo } from '../../src/core/desk-habits.ts'
+import { isNoteDestination, mergeFolders, mergeProfiles, NO_HABITS, suggestFolder, suggestNoteDestination, suggestProfile, type HabitSet, type ProfileInfo } from '../../src/core/desk-habits.ts'
 
 const habits = (desk: { folders?: string[]; profiles?: string[] }, global: { folders?: string[]; profiles?: string[] } = {}): HabitSet => ({
   desk: { folders: desk.folders ?? [], profiles: desk.profiles ?? [] },
@@ -56,5 +56,19 @@ describe('merged recents', () => {
   })
   test('profiles: the desk first, no repeat, at most 3', () => {
     assert.deepEqual(mergeProfiles(habits({ profiles: ['b', 'a'] }, { profiles: ['a', 'c', 'd'] })), ['b', 'a', 'c'])
+  })
+})
+
+describe('suggestNoteDestination', () => {
+  const none = { folders: [], profiles: [] }
+  test('the desk\'s last destination, then the overall one, then nothing (the caller falls to the project)', () => {
+    assert.deepEqual(suggestNoteDestination({ desk: { ...none, note: { id: 'home' } }, global: { ...none, note: { id: 'other', folder: 'C:/x' } } }), { id: 'home' })
+    assert.deepEqual(suggestNoteDestination({ desk: none, global: { ...none, note: { id: 'other', folder: 'C:/x' } } }), { id: 'other', folder: 'C:/x' })
+    assert.equal(suggestNoteDestination(NO_HABITS), undefined)
+  })
+  test('the shape check', () => {
+    assert.equal(isNoteDestination({ id: 'other', folder: 'C:/x' }), true)
+    assert.equal(isNoteDestination({ id: 'project' }), true)
+    for (const bad of [null, 'home', { id: 'x' }, { id: 'other', folder: '' }, { id: 'home', folder: 4 }]) assert.equal(isNoteDestination(bad), false)
   })
 })

@@ -3,8 +3,17 @@
 // and the overall ones, as tetherd keeps them: newest first) and what it knows; the answer is the folder or the profile.
 // Desk-less callers (the drawer, a pad) hand an empty desk habit: only the overall one counts.
 
-/** What a desk (or the whole) remembers: the folders and the launch profile ids opened lately, newest first. */
-export interface HabitList { folders: readonly string[]; profiles: readonly string[] }
+/** Where the last new note was written: the project's notes, "Minhas notas", or `folder` ("Outro"). It stays on the machine (an "Outro" folder is absolute). */
+export interface NoteDestination { id: 'project' | 'home' | 'other'; folder?: string }
+
+export const isNoteDestination = (x: unknown): x is NoteDestination => {
+  if (typeof x !== 'object' || x === null) return false
+  const { id, folder } = x as { id?: unknown; folder?: unknown }
+  return (id === 'project' || id === 'home' || id === 'other') && (folder === undefined || (typeof folder === 'string' && folder !== ''))
+}
+
+/** What a desk (or the whole) remembers: the folders and the launch profile ids opened lately, newest first, and the last note destination. */
+export interface HabitList { folders: readonly string[]; profiles: readonly string[]; note?: NoteDestination | undefined }
 
 /** The habits a path reads: the desk where the pane will be born, and the overall ones. */
 export interface HabitSet { desk: HabitList; global: HabitList }
@@ -29,6 +38,11 @@ export function suggestFolder(input: { pointed?: string; habits: HabitSet; profi
 /** The folders of the "Recentes" list: the desk's first, then the overall ones, once each (ignoring case). */
 export function mergeFolders(habits: HabitSet): string[] {
   return mergeUnique([...habits.desk.folders, ...habits.global.folders], true)
+}
+
+/** Where a new note starts: the desk's last destination → the overall one → undefined (the caller falls to the project's notes). */
+export function suggestNoteDestination(habits: HabitSet): NoteDestination | undefined {
+  return habits.desk.note ?? habits.global.note
 }
 
 /** The recent profile ids of a chooser's "Recentes" group: the desk's first, then the overall ones, once each, at most `max`. */
