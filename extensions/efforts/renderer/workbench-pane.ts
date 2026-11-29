@@ -7,6 +7,7 @@ import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-co
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DrawCtx } from './card.ts'
 import { openCreateDialog } from './create-dialog.ts'
+import { tierOf } from '../../regency/renderer/layout-rules.ts'
 import { el } from './dom.ts'
 import { WORKBENCH_HINTS } from './effort-rules.ts'
 import { createFilterBar } from './filter-bar.ts'
@@ -92,7 +93,7 @@ export class WorkbenchPane implements IContentRenderer {
       this.host.client.onDidChange(() => { this.schedule() }),
       this.host.onDidChangeWorld(() => { this.schedule() }),
     )
-    this.resize = new ResizeObserver(() => { if (this.element.clientWidth > 0) { this.kanban.refit(); this.list.refit(); this.mural.refit() } })
+    this.resize = new ResizeObserver(() => { if (this.element.clientWidth > 0) { this.element.dataset.tier = tierOf(this.element.clientWidth); this.kanban.refit(); this.list.refit(); this.mural.refit() } })
     this.resize.observe(this.main)
     this.clock = setInterval(() => {
       if (this.element.offsetParent === null || document.hidden) return
