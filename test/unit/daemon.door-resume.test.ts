@@ -40,8 +40,16 @@ describe('pause resume through the agent door (D6b)', () => {
   const receipts: DeliveryReceipt[] = []
   const events: PauseBatch[] = []
 
+  /** What the daemon wrote for the agent, told to the door at each write, with the time of the write (not of its arrival). */
+  const writes: { slotId: string; t: number; d: string }[] = []
+
   const echoLog = (slotId: string): string => join(home, `echo-${slotId}.log`)
   const chunks = (slotId: string): Chunk[] => readLines<Chunk>(echoLog(slotId))
+  /**
+   * What the agent read after `mark`, as one stream cut at each Enter. The terminal may join or split writes on the way (a
+   * slow reader gets the text and the Enter in one read), so the order is checked on the stream, never on the chunks.
+   */
+  const lines = (slotId: string, mark: number): string[] => chunks(slotId).slice(mark).map((c) => c.d).join('').split('\r')
   const fakeOf = (name: string): AgentAdapter => ({
     name,
     plan: (input): LaunchPlan => {
@@ -66,6 +74,11 @@ describe('pause resume through the agent door (D6b)', () => {
     home = tempHome()
     writeFileSync(join(home, 'fake-agent.cjs'), FAKE_AGENT)
     door = new DoorHost({ log: () => {} })
+    const input = door.input.bind(door)
+    door.input = (slotId, data, origin, mark) => {
+      if (origin === 'agent') writes.push({ slotId, t: Date.now(), d: data })
+      input(slotId, data, origin, mark)
+    }
     own = new DisposableStore()
     daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, adapters: { claude: fakeOf('claude'), codex: fakeOf('codex') }, channelOf: () => undefined, door, log: () => {} })
     rec = await Recorder.connect(daemon.pipe)
@@ -119,15 +132,14 @@ describe('pause resume through the agent door (D6b)', () => {
     const r = await delivery.deliver(id, msg('no meio'))
     assert.equal(r.state, 'queued', 'the resume typing holds the terminal')
     await resumed()
-    await waitUntil(() => chunks(id).slice(mark).some((c) => c.d === '\r'), 5_000, 'the resume Enter')
+    await waitUntil(() => lines(id, mark).length >= 2, 5_000, 'the resume Enter')
     await sleep(1_000)
     assert.equal(receipts.find((x) => x.id === r.id), undefined, 'still waiting after the resume Enter (the interlock quiet)')
     await waitUntil(() => receipts.find((x) => x.id === r.id)?.state === 'typed', USER_QUIET_MS + 10_000, 'typed after the quiet')
-    await waitUntil(() => chunks(id).slice(mark).filter((c) => c.d === '\r').length === 2, 5_000, 'the delivery Enter')
-    const typed = chunks(id).slice(mark).map((c) => c.d)
-    const firstEnter = typed.indexOf('\r')
-    assert.match(typed.slice(0, firstEnter).join(''), /^\[tether\] Retomando a pausa\. Sua nota: "nota"\. Continue de onde parou\.$/, 'only the resume text before its Enter')
-    assert.match(typed.slice(firstEnter + 1, -1).join(''), /no meio/, 'the delivery after it')
+    await waitUntil(() => lines(id, mark).length >= 3, 5_000, 'the delivery Enter')
+    const [first, second] = lines(id, mark)
+    assert.match(first!, /^\[tether\] Retomando a pausa\. Sua nota: "nota"\. Continue de onde parou\.$/, 'only the resume text before its Enter')
+    assert.match(second!, /no meio/, 'the delivery after it')
     await slots.forget(id)
   })
 
@@ -135,13 +147,16 @@ describe('pause resume through the agent door (D6b)', () => {
     const id = await running('codex', 'codex')
     await paused(id)
     const mark = chunks(id).length
+    const sent = writes.length
     await rec.client.request({ t: 'pause-resume' })
     await resumed()
-    await waitUntil(() => chunks(id).slice(mark).some((c) => c.d === '\r'), 5_000, 'the resume Enter')
-    const got = chunks(id).slice(mark)
-    const enter = got.findIndex((c) => c.d === '\r')
-    assert.ok(enter > 0, 'text before the Enter')
-    const gap = got[enter]!.t - got[enter - 1]!.t
+    await waitUntil(() => lines(id, mark).length >= 2, 5_000, 'the resume Enter')
+    assert.match(lines(id, mark)[0]!, /^\[tether\] Retomando a pausa\./, 'the text reached the agent before the Enter')
+    // The gap is the daemon's (the time of each write): the arrival times carry the terminal's and the reader's delays.
+    const mine = writes.slice(sent).filter((w) => w.slotId === id)
+    const enter = mine.findIndex((w) => w.d === '\r')
+    assert.ok(enter > 0, 'the text written before the Enter, as its own write')
+    const gap = mine[enter]!.t - mine[enter - 1]!.t
     assert.ok(gap >= 280, `Enter ${gap} ms after the text`)
     await slots.forget(id)
   })
