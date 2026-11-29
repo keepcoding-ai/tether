@@ -5942,6 +5942,7 @@ function activateRendererExtensions(): void {
       },
       links: {
         follow: (target, origin) => openLink(target, origin),
+        resolvePath: candidate => window.tether.resolveTerminalLink(undefined, [candidate]).catch(() => null),
         showMenu: (x, y, target, origin) => showLinkMenu(x, y, target, origin),
         provideChannels: source => add(toDisposable(setChannelSource(source).dispose)),
         provideBridge: source => add(toDisposable(setBridgeOpener(source).dispose)),
