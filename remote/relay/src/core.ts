@@ -159,7 +159,12 @@ interface ConnCount { conns: number; pending: number; houses: number }
  * The rate counters of one IP key or /48, kept apart from its sockets: a socket is never refused because this table
  * is full. `used` is the last instant a counter moved, and the table is in that order (the oldest first).
  */
-interface Rates { missCount: number; missStart: number; verifies: number; verifyStart: number; used: number }
+interface Rates {
+  missCount: number; missStart: number; verifies: number; verifyStart: number
+  /** d2h overflows of routes from this IP, in the window that started at `floodStart`. */
+  floods: number; floodStart: number
+  used: number
+}
 
 /** Pair failures of one IP in the window that started at `start` (monotonic). */
 interface PairFails { count: number; start: number }
@@ -188,6 +193,8 @@ export interface RelayStats {
   violations: number
   /** IPs with pair failures kept (pairFailPerIp). */
   pairFailIps: number
+  /** Tickets the relay refuses for a d2h overflow (maxDeniedTickets). */
+  deniedTickets: number
 }
 
 const HOUR_MS = 3_600_000
@@ -320,6 +327,11 @@ export class RelayCore {
   readonly #verifyBudget: Bucket
   /** IP → pair routes that ended before a P4, in order of the start of their window. At most `maxPairFailIps`. */
   readonly #pairFails = new Map<string, PairFails>()
+  /**
+   * ticketId (hex) → end of its refusal, for tickets whose route overflowed d2h. One TTL for all, so insertion order
+   * is expiry order: the sweep stops at the first live one, a full table drops the first. At most `maxDeniedTickets`.
+   */
+  readonly #deniedTickets = new Map<string, number>()
   /** houseId → what it used, in order of last use. At most `maxAccounts`. */
   readonly #accounts = new Map<string, Account>()
   /** The operator's list: houseId → end of the ban (Infinity until `unban`). At most `maxOperatorBans`. */
@@ -413,6 +425,7 @@ export class RelayCore {
     this.#rates.clear()
     this.#pending = 0
     this.#pairFails.clear()
+    this.#deniedTickets.clear()
     this.#accounts.clear()
     this.#operatorBans.clear()
     this.#autoBans.clear()
@@ -430,6 +443,7 @@ export class RelayCore {
       peers: this.#peers.size, houses: this.#houses.size, routes, listens: this.#listens.size, ips: this.#conns.size,
       rateIps: this.#rates.size, pending: this.#pending, buffered: this.#buffered, queued: this.#deadlines.length + this.#refusals.length, peakBuffered: this.#peakBuffered,
       banned, accounts: this.#accounts.size, violations: this.#violations, pairFailIps: this.#pairFails.size,
+      deniedTickets: this.#deniedTickets.size,
     }
   }
 
@@ -572,6 +586,7 @@ export class RelayCore {
 
   #deviceAdmit(peer: Peer, f: Frame<'D_ADMIT'>, arrival: number): void {
     this.#refuseLater(peer, arrival)
+    if (this.#flooded(peer.ip, arrival)) { this.#log('limit.flood', {}); return }
     const capped = this.#chargeVerify(peer, arrival)
     if (capped) { this.#log('limit.verify', { leg: 'device', scope: capped }); return }
     const id = toHex(f.houseId)
@@ -588,6 +603,7 @@ export class RelayCore {
           return
         }
         if (house.deny.has(v.ticketId)) { this.#log('device.refused', { reasons: 'not-denied' }); return }
+        if (this.#ticketDenied(v.ticketId)) { this.#log('device.refused', { reasons: 'ticket-flood' }); return }
         peer.ticketId = v.ticketId
         if (!this.#openRoute(peer, house, ROUTE_KIND.admit, v.ticketId)) this.#log('limit.routes', {})
       })
@@ -617,6 +633,35 @@ export class RelayCore {
       else this.#log('limit.routes', {})
     }
     if (!live) this.#log('device.refused', { reasons: 'no-listen' })
+  }
+
+  // ---- A device that overflows d2h (T8-4): its ticket and its IP pay, never the house ----------------------------
+
+  /** The route of `peer` overflowed d2h: its ticket is refused for `ticketDenyMs`, and its IP counts one flood. */
+  #flood(peer: Peer, now: number): void {
+    if (peer.ticketId) {
+      const id = toHex(peer.ticketId)
+      this.#deniedTickets.delete(id)
+      if (this.#deniedTickets.size >= this.limits.maxDeniedTickets) {
+        const oldest = this.#deniedTickets.keys().next()
+        if (!oldest.done) { this.#deniedTickets.delete(oldest.value); this.#log('limit.ticket-evict', {}) }
+      }
+      this.#deniedTickets.set(id, now + this.limits.ticketDenyMs)
+    }
+    const r = this.#rate(peer.ip, now)
+    if (r.floods === 0 || now - r.floodStart >= this.limits.floodWindowMs) { r.floods = 0; r.floodStart = now }
+    r.floods++
+  }
+
+  #ticketDenied(ticketId: Bytes): boolean {
+    const until = this.#deniedTickets.get(toHex(ticketId))
+    return until !== undefined && until > this.#clock.mono()
+  }
+
+  /** Whether `ip` used up its d2h overflows in the current window (floodsPerIp). */
+  #flooded(ip: string, now: number): boolean {
+    const r = this.#rates.get(ip)
+    return r !== undefined && now - r.floodStart < this.limits.floodWindowMs && r.floods >= this.limits.floodsPerIp
   }
 
   /** Whether `ip` used up its pair failures in the current window (pairFailPerIp, E-16). */
@@ -741,7 +786,8 @@ export class RelayCore {
    * house-to-device (every ROUTE_DATA of the house). Per direction and not summed, so that a noisy device can starve
    * only the other devices' uplink, never the house's own frames, and so that an overflow is charged to the side that
    * wrote. Each frame costs its size as received, before the route is looked up: a frame to a closed route still
-   * cost the relay its reading. An overflow drops the route that wrote, as a full queue does, and counts a violation.
+   * cost the relay its reading. An overflow drops the route, as a full queue does. Who pays is who wrote: an h2d
+   * overflow is a violation of the house; a d2h overflow is the device's, and costs its ticket and its IP (`#flood`).
    */
   #flow(flow: Flow, size: number, now: number): boolean {
     const dt = Math.max(0, now - flow.at)
@@ -762,8 +808,8 @@ export class RelayCore {
     this.#touch(account, now)
     if (!this.#flow(account.d2h, size, now)) {
       this.#log('limit.rate', { dir: 'd2h' })
-      this.#drop(peer, 'terminate')
-      return this.#violation(account, now)
+      this.#flood(peer, now)
+      return this.#drop(peer, 'terminate')
     }
     const frame = encodeOuter({ type: 'ROUTE_DATA', routeId: peer.routeId, inner: f.inner })
     // The house queue is full: the route writing into it goes, the relay does not hold its bytes (5.7).
@@ -1111,7 +1157,7 @@ export class RelayCore {
     if (r) this.#rates.delete(key)
     else {
       if (this.#rates.size >= this.limits.maxRateIps) this.#evictRate()
-      r = { missCount: 0, missStart: now, verifies: 0, verifyStart: now, used: now }
+      r = { missCount: 0, missStart: now, verifies: 0, verifyStart: now, floods: 0, floodStart: now, used: now }
     }
     r.used = now
     this.#rates.set(key, r)
@@ -1199,7 +1245,7 @@ export class RelayCore {
       this.#requeue(p, p.conn.buffered())
     }
     // In order of last use, and every window starts at or before it: the first one used within a window ends the pass.
-    const rateTtl = Math.max(this.limits.pairMissWindowMs, MINUTE_MS)
+    const rateTtl = Math.max(this.limits.pairMissWindowMs, MINUTE_MS, this.limits.floodWindowMs)
     for (const [key, r] of this.#rates) {
       if (now - r.used < rateTtl) break
       this.#rates.delete(key)
@@ -1208,6 +1254,10 @@ export class RelayCore {
     for (const [ip, e] of this.#pairFails) {
       if (now - e.start < this.limits.pairFailWindowMs) break
       this.#pairFails.delete(ip)
+    }
+    for (const [id, until] of this.#deniedTickets) {
+      if (until > now) break
+      this.#deniedTickets.delete(id)
     }
     // In order of last use: the first live account ends the pass. One online is kept and moves to the end.
     const ttl = Math.max(1, this.limits.accountTtlMs)

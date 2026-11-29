@@ -105,6 +105,18 @@ export const RELAY_LIMITS = {
    */
   routeBytesBurst: 40 * 1024 * 1024,
 
+  // ---- A device that overflows the uplink (d2h) -----------------------------------------------------------------
+  // The uplink is the devices' traffic, not the house's: an overflow costs the ticket and the IP that sent it, never
+  // the house account, so a stolen device cannot get its own house banned (and with it, the revocation kept out).
+
+  /** A ticket whose route overflowed d2h is refused by the relay for this long, as the ticket of an offline house. */
+  ticketDenyMs: 600_000,
+  /** Tickets so refused, kept at once; a full table forgets the oldest first. */
+  maxDeniedTickets: 10_000,
+  /** d2h overflows of one IP in `floodWindowMs`; beyond it every D_ADMIT of that IP is refused with no check. */
+  floodsPerIp: 5,
+  floodWindowMs: 600_000,
+
   // ---- The house's own frames ---------------------------------------------------------------------------------
 
   /**

@@ -466,7 +466,7 @@ describe('relay core: ceilings, idleness and shutdown', () => {
     core.shutdown()
     assert.deepEqual(core.stats(), {
       peers: 0, houses: 0, routes: 0, listens: 0, ips: 0, rateIps: 0, pending: 0, buffered: 0, queued: 0, peakBuffered: 0, banned: 0,
-      accounts: 0, violations: 0, pairFailIps: 0,
+      accounts: 0, violations: 0, pairFailIps: 0, deniedTickets: 0,
     })
     assert.equal(H.conn.closedWith, 1001)
     assert.equal(d.conn.closedWith, 1001)
@@ -787,20 +787,22 @@ describe('relay core: a banned house is an offline house', () => {
 })
 
 describe('relay core: token buckets, violations and the automatic ban', () => {
-  test('a burst passes; the overflow drops the route that wrote and counts; N violations ban; the ban expires and grows', async () => {
+  test('a burst passes; the house overflow drops the route it wrote to and counts; N violations ban; the ban expires and grows', async () => {
     const t = timed({ routeFramesBurst: 4, routeFramesPerSecond: 1, violationsToBan: 3, banBaseMs: 10_000, banMaxMs: 60_000 })
     const { core, logs } = t
     const h = await makeHome()
     const id = toHex(h.houseId)
     let H = await house(core, h)
+    // What the house itself writes (h2d) is what counts against it.
     const flood = async (): Promise<FakeConn> => {
       const d = await device(core, await makeDevice(h, AUD))
-      for (let i = 0; i < 10 && d.conn.closedWith === undefined; i++) core.message(d.peer, data(Uint8Array.of(0x20, i)), true)
+      const routeId = routeOpens(H.conn).at(-1)!.routeId
+      for (let i = 0; i < 10 && d.conn.closedWith === undefined; i++) core.message(H.peer, routeData(routeId, Uint8Array.of(0x20, i)), true)
       return d.conn
     }
     const first = await flood()
-    assert.equal(H.conn.types('house').filter(x => x === 'ROUTE_DATA').length, 4, 'the burst passes')
-    assert.equal(first.closedWith, 'terminate', 'the fifth frame drops the route that wrote it')
+    assert.equal(first.types('device').filter(x => x === 'DATA').length, 4, 'the burst passes')
+    assert.equal(first.closedWith, 'terminate', 'the fifth frame drops the route it was for')
     assert.equal(H.conn.closedWith, undefined, 'the house stays')
     assert.equal(core.stats().violations, 1)
     // Within the gap a second overflow sheds traffic but is not counted again.
@@ -841,6 +843,57 @@ describe('relay core: token buckets, violations and the automatic ban', () => {
     assert.equal(d1.conn.closedWith, undefined)
     core.message(d1.peer, data(new Uint8Array(600).fill(0x20)), true)
     assert.equal(H.conn.last('house')?.type, 'ROUTE_DATA', 'the uplink of the devices has its own budget')
+    core.shutdown()
+  })
+
+  test('T8-4: a device that overflows d2h 10 times in a minute: the house stays online and uncharged; the ticket is refused like an offline house', async () => {
+    const TICKET_MS = 20_000
+    const t = timed({ routeFramesBurst: 4, routeFramesPerSecond: 1, ticketDenyMs: TICKET_MS, idleMs: 600_000 })
+    const { core, logs } = t
+    const h = await makeHome()
+    const H = await house(core, h)
+    let last: Device | undefined
+    for (let i = 0; i < 10; i++) {
+      t.time.advance(4_800)
+      const dev = await makeDevice(h, AUD)
+      last = dev
+      const d = await device(core, dev)
+      assert.equal(d.reply, 'R_OK')
+      for (let k = 0; k < 10 && d.conn.closedWith === undefined; k++) core.message(d.peer, data(Uint8Array.of(0x20, k)), true)
+      assert.equal(d.conn.closedWith, 'terminate', `flood ${i}: the route goes`)
+      const again = await attempt(t, 'device', nR => deviceAdmit(dev, nR, AUD))
+      const offline = await attempt(t, 'device', async nR => deviceAdmit(await makeDevice(await makeHome(), AUD), nR, AUD))
+      assert.deepEqual(again, offline, `flood ${i}: the ticket is refused as the ticket of an offline house`)
+    }
+    assert.equal(H.conn.closedWith, undefined, 'the house stays online')
+    assert.equal(core.isBanned(toHex(h.houseId)), false)
+    assert.equal(core.stats().violations, 0, 'the uplink of a device is never a violation of its house')
+    // A refusal lasts TICKET_MS and a flood came every 6 s: the last three are still in force, the older ones forgotten.
+    assert.ok(core.stats().deniedTickets >= 3 && core.stats().deniedTickets <= 4, `denied ${core.stats().deniedTickets}`)
+    assert.ok(logs.some(l => l.includes('"ticket-flood"')))
+    t.time.advance(TICKET_MS + 1)
+    assert.equal((await device(core, last!)).reply, 'R_OK', 'the refusal of a ticket ends')
+    assert.deepEqual([RELAY_LIMITS.ticketDenyMs, RELAY_LIMITS.floodsPerIp], [600_000, 5])
+    core.shutdown()
+  })
+
+  test('T8-4: floodsPerIp d2h overflows from one IP: its next D_ADMIT gets the uniform refusal with no check; another IP is admitted', async () => {
+    const t = timed({ routeFramesBurst: 2, routeFramesPerSecond: 1, floodsPerIp: 2 })
+    const { core, logs } = t
+    const h = await makeHome()
+    await house(core, h)
+    const ip = nextIp()
+    for (let i = 0; i < 2; i++) {
+      const d = await device(core, await makeDevice(h, AUD), { ip })
+      for (let k = 0; k < 4 && d.conn.closedWith === undefined; k++) core.message(d.peer, data(Uint8Array.of(0x20, k)), true)
+      assert.equal(d.conn.closedWith, 'terminate')
+    }
+    const fresh = await makeDevice(h, AUD)
+    const capped = await attempt(t, 'device', nR => deviceAdmit(fresh, nR, AUD), ip)
+    const offline = await attempt(t, 'device', async nR => deviceAdmit(await makeDevice(await makeHome(), AUD), nR, AUD))
+    assert.deepEqual(capped, offline)
+    assert.ok(logs.some(l => l.includes('"limit.flood"')))
+    assert.equal((await device(core, fresh)).reply, 'R_OK', 'the same ticket from another IP')
     core.shutdown()
   })
 
@@ -1154,9 +1207,10 @@ describe('relay core: what the new limits log', () => {
     core.message(H.peer, encodeOuter({ type: 'LINK_PING', echo: randomBytes(8) }), true)
     t.time.advance(1_500)
     const dev = await makeDevice(h, AUD)
-    const d = await device(core, dev, { ip })
-    core.message(d.peer, data(Uint8Array.of(0x20, 1)), true)
-    core.message(d.peer, data(Uint8Array.of(0x20, 2)), true)
+    await device(core, dev, { ip })
+    const routeId = routeOpens(H.conn).at(-1)!.routeId
+    core.message(H.peer, routeData(routeId, Uint8Array.of(0x20, 1)), true)
+    core.message(H.peer, routeData(routeId, Uint8Array.of(0x20, 2)), true)
     assert.equal(core.isBanned(id), true)
     await attempt(t, 'device', nR => deviceAdmit(dev, nR, AUD), ip)
     await attempt(t, 'house', r => houseAuth(h, r, AUD))
