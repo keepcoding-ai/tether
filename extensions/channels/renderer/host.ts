@@ -89,6 +89,8 @@ export interface ChannelHost {
   readonly files: ChannelHostFiles
   /** Follows a link the way the app does. */
   follow(target: LinkTarget, opts?: FollowOptions): void
+  /** Whether an absolute path written in a speech exists (its real path, or null). Absent where there is no disk (the web): the path stays text. */
+  resolvePath?(candidate: string): Promise<{ path: string; isDirectory: boolean } | null>
   /** The right-click menu of a link at page coordinates. */
   linkMenu(x: number, y: number, target: LinkTarget): void
   /** A floating context menu at page coordinates. */
