@@ -8,9 +8,10 @@ import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import {
-  activityOf, answerDecision, askDecision, attachFile, authorOf, closeEffort, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
-  pathOfEffort, readEffort, removeLabel, renameAttachment, reopenEffort, saveLabel, setEffort, setOwner, tagEffort, writeBody, type EffortsCtx,
+  activityOf, addCode, answerDecision, askDecision, attachFile, authorOf, closeEffort, codeMany, codeOf, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
+  pathOfEffort, readEffort, removeCode, removeLabel, renameAttachment, reopenEffort, saveLabel, setCode, setEffort, setOwner, tagEffort, writeBody, type EffortsCtx,
 } from './ops.ts'
+import { repoArg } from './verbs/code.ts'
 import { clearable, clearableList, optFlag, optInt, optString, optStrings, refuse, wantString } from './verbs/common.ts'
 import { USER, type Author } from '../rules.ts'
 
@@ -53,6 +54,11 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['rename_attachment', (c, by, a) => renameAttachment(c, by, wantString(a, 'effort'), wantString(a, 'from'), wantString(a, 'to'))],
   ['path', (c, _by, a) => pathOfEffort(c, wantString(a, 'effort'), optString(a, 'attachment'))],
   ['detach', async (c, by, a) => { await detachFile(c, by, wantString(a, 'effort'), wantString(a, 'name')); return { ok: true } }],
+  ['code_add', (c, by, a) => addCode(c, by, wantString(a, 'effort'), { repo: repoArg(a), branch: wantString(a, 'branch'), ...defined({ delivery: optString(a, 'delivery'), pr: optString(a, 'pr') }) })],
+  ['code_set', (c, by, a) => setCode(c, by, wantString(a, 'effort'), { repo: repoArg(a), ...defined({ branch: optString(a, 'branch'), delivery: clearable(a, 'delivery'), pr: clearable(a, 'pr') }) })],
+  ['code_remove', (c, by, a) => removeCode(c, by, wantString(a, 'effort'), repoArg(a))],
+  ['code', (c, _by, a) => codeOf(c, wantString(a, 'effort'), optFlag(a, 'fresh'))],
+  ['code_many', (c, _by, a) => codeMany(c, optStrings(a, 'efforts') ?? [], optFlag(a, 'fresh'))],
 ]
 
 const asRecord = (args: unknown): Record<string, unknown> => {

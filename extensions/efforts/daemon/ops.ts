@@ -8,6 +8,10 @@ import type { SlotState } from '../../../src/daemon/protocol.ts'
 import { isSecretName } from '../../channels/attachments.ts'
 import { refuse } from '../../channels/daemon/verbs/common.ts'
 import type { DeskPort } from '../../for-agents/daemon.ts'
+import type { PlaceRef } from '../../../src/core/sync/places-core.ts'
+import { CODE_MAX, codeLabel, isBranchName, sameRepo, type CodeRef } from '../code-rules.ts'
+import type { CodeKit } from './code.ts'
+import type { CodeState } from './git.ts'
 import { giveDeskToOwner, releaseDesk, resolveDesk, withDesk, type DeskInfo } from './desk.ts'
 import { channelOfRoom, followOwner, followTitle, openChannel, roomOfChannel, type ChannelTie } from './channel.ts'
 import { LIST_MAX, type ActivityRead, type Attachment, type ListQuery, type Patch } from './store.ts'
@@ -24,6 +28,8 @@ export interface EffortsCtx extends ChannelTie {
   deskPort?: () => DeskPort | undefined
   /** The name to show for an agent slot id (the tether's rule: current name, else last seen, else the id). Absent: the id. */
   nameOf?: (id: string) => string
+  /** The code of efforts: places and what git says. Absent: the code verbs refuse with `code-off` and nothing else changes. */
+  code?: CodeKit
 }
 
 // ---- who ---------------------------------------------------------------------------------------
@@ -276,6 +282,96 @@ export async function renameAttachment(ctx: EffortsCtx, by: Author, ref: string,
 /** Where the effort's EFFORT.md (or one of its attachments) is on this machine, worked out now and never stored. */
 export async function pathOfEffort(ctx: EffortsCtx, ref: string, attachment?: string): Promise<{ path: string }> {
   return { path: await ctx.store.pathOf(await effortIdOf(ctx, ref), attachment) }
+}
+
+// ---- the code of an effort ----------------------------------------------------------------------
+
+/** How many efforts one `code-many` answers. */
+export const CODE_MANY_MAX = 50
+
+const kitOf = (ctx: EffortsCtx): CodeKit => ctx.code ?? refuse('code-off', 'a leitura de código não está disponível neste tether')
+
+function wantBranch(v: string, what: string): string {
+  if (!isBranchName(v)) refuse('bad-branch', `${what}: nome de ramo inválido (${JSON.stringify(v)})`)
+  return v
+}
+
+async function codeOfStored(ctx: EffortsCtx, id: string): Promise<CodeRef[]> {
+  const got = await ctx.store.get(id)
+  if (!got) refuse('no-effort', `o effort ${id} não existe`)
+  return got.effort.code ?? []
+}
+
+/** The repository of the effort that `repo` names (a folder of it, or its place); `no-code` when the effort does not have it. */
+async function repoOfEffort(kit: CodeKit, cur: readonly CodeRef[], repo: string | PlaceRef): Promise<CodeRef> {
+  const ref = await kit.refOf(repo, false)
+  const hit = ref ? cur.find((c) => sameRepo(c.repo, ref)) : undefined
+  if (!hit) refuse('no-code', `esse repositório não está no effort. Repositórios: ${cur.map((c) => codeLabel(c)).join(' | ') || 'nenhum'}`)
+  return hit
+}
+
+export interface CodeAddArgs { repo: string | PlaceRef; branch: string; delivery?: string; pr?: string }
+
+/** The effort takes a repository, as the place it is kept as (a folder outside every place gets one of its own). */
+export async function addCode(ctx: EffortsCtx, by: Author, ref: string, a: CodeAddArgs): Promise<Effort> {
+  const kit = kitOf(ctx)
+  const id = await effortIdOf(ctx, ref)
+  wantBranch(a.branch, 'branch')
+  if (a.delivery) wantBranch(a.delivery, 'delivery')
+  const repo = (await kit.refOf(a.repo, true))!
+  const cur = await codeOfStored(ctx, id)
+  if (cur.some((c) => sameRepo(c.repo, repo))) refuse('code-exists', 'o effort já tem esse repositório: use code-set para mudar o ramo, a entrega ou o pedido de merge')
+  if (cur.length >= CODE_MAX) refuse('too-many', `um effort guarda no máximo ${CODE_MAX} repositórios`)
+  const added: CodeRef = { repo, branch: a.branch, ...(a.delivery ? { delivery: a.delivery } : {}), ...(a.pr ? { pr: a.pr } : {}) }
+  return change(ctx, by, id, { code: [...cur, added] })
+}
+
+/** `null` clears `delivery` (back to the repository's default) or `pr`. */
+export interface CodeSetArgs { repo: string | PlaceRef; branch?: string; delivery?: string | null; pr?: string | null }
+
+export async function setCode(ctx: EffortsCtx, by: Author, ref: string, a: CodeSetArgs): Promise<Effort> {
+  const kit = kitOf(ctx)
+  const id = await effortIdOf(ctx, ref)
+  if (a.branch === undefined && a.delivery === undefined && a.pr === undefined) refuse('bad-request', 'nada a mudar: diga branch, delivery ou pr')
+  if (a.branch !== undefined) wantBranch(a.branch, 'branch')
+  if (a.delivery) wantBranch(a.delivery, 'delivery')
+  const cur = await codeOfStored(ctx, id)
+  const old = await repoOfEffort(kit, cur, a.repo)
+  const next: CodeRef = { repo: old.repo, branch: a.branch ?? old.branch }
+  const delivery = a.delivery === undefined ? old.delivery : a.delivery ?? undefined
+  const pr = a.pr === undefined ? old.pr : a.pr ?? undefined
+  if (delivery) next.delivery = delivery
+  if (pr) next.pr = pr
+  return change(ctx, by, id, { code: cur.map((c) => (c === old ? next : c)) })
+}
+
+export async function removeCode(ctx: EffortsCtx, by: Author, ref: string, repo: string | PlaceRef): Promise<Effort> {
+  const kit = kitOf(ctx)
+  const id = await effortIdOf(ctx, ref)
+  const cur = await codeOfStored(ctx, id)
+  const old = await repoOfEffort(kit, cur, repo)
+  return change(ctx, by, id, { code: cur.filter((c) => c !== old) })
+}
+
+/** The code of one effort as git says it now (cached a short while; `fresh` asks again). */
+export async function codeOf(ctx: EffortsCtx, ref: string, fresh = false): Promise<{ effort: string; code: CodeState[] }> {
+  const kit = kitOf(ctx)
+  const id = await effortIdOf(ctx, ref)
+  return { effort: id, code: await kit.states(await codeOfStored(ctx, id), fresh) }
+}
+
+/** The code of several efforts at once (the cards in view), by id; an id that is not an effort is told in `unknown`. */
+export async function codeMany(ctx: EffortsCtx, ids: readonly string[], fresh = false): Promise<{ efforts: Array<{ id: string; code: CodeState[] }>; unknown?: string[] }> {
+  const kit = kitOf(ctx)
+  const want = [...new Set(ids)]
+  if (want.length > CODE_MANY_MAX) refuse('too-many', `code-many responde por no máximo ${CODE_MANY_MAX} efforts de uma vez`)
+  const found = await Promise.all(want.map(async (id) => {
+    const got = isSafeId(id) ? await ctx.store.get(id) : undefined
+    return { id, ...(got ? { code: await kit.states(got.effort.code ?? [], fresh) } : {}) }
+  }))
+  const efforts = found.filter((e): e is { id: string; code: CodeState[] } => e.code !== undefined)
+  const unknown = found.filter((e) => e.code === undefined).map((e) => e.id)
+  return { efforts, ...(unknown.length ? { unknown } : {}) }
 }
 
 export async function detachFile(ctx: EffortsCtx, by: Author, ref: string, name: string): Promise<void> {

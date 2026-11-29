@@ -5,9 +5,11 @@
 // the catalog. Nothing here runs when the module loads.
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
+import { agentExecutor } from '../../src/agents/agent-exec.ts'
 import { channelsReady } from '../channels/daemon.ts'
 import { deskPort } from '../for-agents/daemon.ts'
 import { deskOwnerFeed, type DeskOwnerFeed } from '../for-agents/desk-owners.ts'
+import { createCodeKit } from './daemon/code.ts'
 import { reconcileDesks, watchDeskOwners, withDesk, type DeskInfo } from './daemon/desk.ts'
 import type { EffortsCtx } from './daemon/ops.ts'
 import { registerEffortRequests } from './daemon/requests.ts'
@@ -51,8 +53,10 @@ export function activate(api: TetherDaemon): IDisposable[] {
     api.onStarted(() => {
       if (disposed) return
       const store = openEffortsStore({ io: api.io, home: api.home })
+      // Git runs on the executor's workers (never a process of the loop); the places are read through the daemon's io.
+      const code = createCodeKit({ run: (cwd, args) => agentExecutor().run('gitRun', [cwd, args]), io: api.io, home: api.home })
       const ctx: EffortsCtx = {
-        store, slots: api.slots, channels: channelsReady, desks: api.desks, deskPort, log: (m) => api.log(m), nameOf: (id) => api.agents.nameOf(id),
+        store, slots: api.slots, channels: channelsReady, desks: api.desks, deskPort, log: (m) => api.log(m), nameOf: (id) => api.agents.nameOf(id), code,
       }
       stop = emitChanges(api, ctx)
       store.ready.then(() => { resolve(ctx); return followDesks(api, ctx, deskOwnerFeed) }, (e: unknown) => api.log(`o registro dos efforts não abriu: ${(e as Error).message}`))

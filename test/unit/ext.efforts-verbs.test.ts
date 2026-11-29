@@ -119,14 +119,14 @@ describe('efforts verbs and requests (M1 T2)', () => {
   const ask = (name: string, args: Record<string, unknown>, client = 'app'): Promise<any> => handlers.get(name)!(args, { client })
   const okd = (r: VerbResult): Record<string, any> => { assert.equal(r.isError, undefined, r.text); return data(r) }
 
-  const NAMES = ['create', 'list', 'read', 'set', 'write', 'owner', 'close', 'reopen', 'tag', 'ask', 'answer', 'note', 'activity', 'labels', 'label', 'unlabel', 'attach', 'rename-attachment', 'detach', 'path']
+  const NAMES = ['create', 'list', 'read', 'set', 'write', 'owner', 'close', 'reopen', 'tag', 'ask', 'answer', 'note', 'activity', 'labels', 'label', 'unlabel', 'attach', 'rename-attachment', 'detach', 'path', 'code-add', 'code-set', 'code-remove', 'code', 'code-many']
   /** The requests carry the same names, `rename_attachment` with an underscore (a request's name has no hyphen rule). */
   const REQUESTS = NAMES.map((n) => n.replace(/-/g, '_'))
   let A: string, B: string
   let id: string
   let room: string
 
-  test('the table: 20 verbs on both exits, the requests of the same names, and the paragraph of the instructions', async () => {
+  test('the table: 25 verbs on both exits, the requests of the same names, and the paragraph of the instructions', async () => {
     A = await running('efforts-a')
     B = await running('efforts-b')
     assert.deepEqual(EFFORT_VERBS.map((v) => v.name), NAMES)
