@@ -149,6 +149,8 @@ function reasonText(item: WaitingItem, ctx: ColumnsContext): string {
     case 'to-you': return n === 1 ? '1 fala para você' : `${n} falas para você`
     case 'reaction-asks': return n === 1 ? 'reação pede você' : `${n} reações pedem você`
     case 'poll-owed': return n === 1 ? 'enquete espera seu voto' : `${n} enquetes esperam seu voto`
+    case 'decision': return item.decision?.question ?? 'decisão sua'
+    case 'review': return 'Conferir'
   }
 }
 

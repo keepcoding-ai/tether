@@ -6,8 +6,9 @@
 import type { DeskTree } from '../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../channels/daemon/requests.ts'
 import { paneStateOf, type PaneMark, type PaneState } from '../../app/shared/pane-state.ts'
+import { STATUSES, STATUS_LABEL, type Status } from '../efforts/rules.ts'
 
-export type TargetKind = 'desk' | 'pane' | 'channel' | 'agent' | 'session'
+export type TargetKind = 'desk' | 'pane' | 'channel' | 'agent' | 'session' | 'effort'
 export interface Target { kind: TargetKind; id: string }
 
 /**
@@ -78,9 +79,53 @@ export interface RegencyInput {
   filter?: TreeFilter
   /** Search text over the tree (default none). Not kept in the layout. */
   query?: string
+  /** The efforts, while the efforts extension is on and answering (absent: the Regency is as it was before efforts). */
+  efforts?: EffortsInput
 }
 
-export type WaitingReason = 'agent-waiting' | 'seal' | 'to-you' | 'reaction-asks' | 'poll-owed'
+/** An effort as the Regency reads it (the part of the efforts' Summary it shows). */
+export interface EffortInput {
+  id: string
+  title: string
+  status: Status
+  /** The owner's slotId ('' for none) and the last name seen for it. */
+  owner: string
+  ownerName: string
+  openDecisions: number
+  /** The effort's channel id, when it has one. */
+  channel?: string
+  /** ISO time of the last change. */
+  updated: string
+}
+
+/** An open decision of an effort, asked of the person. */
+export interface DecisionInput {
+  effortId: string
+  id: string
+  question: string
+  options?: string[]
+  askedByName: string
+  /** ISO time it was asked. */
+  askedAt?: string
+}
+
+export interface EffortsInput {
+  efforts: EffortInput[]
+  decisions: DecisionInput[]
+  /** Epoch ms of the person's local midnight today: "Concluído" shows the efforts done since then. */
+  todayStart: number
+  /**
+   * The section's folds: `EFFORTS_FOLD` folds the whole section, a status folds its group. "Concluído" starts folded, so for it
+   * the fold kept is the opposite (`EFFORTS_DONE_OPEN` means open).
+   */
+  folds: string[]
+}
+
+/** The fold ids of the "Efforts" section (`EffortsInput.folds`). */
+export const EFFORTS_FOLD = 'efforts'
+export const EFFORTS_DONE_OPEN = 'done:open'
+
+export type WaitingReason = 'agent-waiting' | 'seal' | 'to-you' | 'reaction-asks' | 'poll-owed' | 'decision' | 'review'
 
 export interface WaitingItem {
   /** Unique in the list: `"<kind>:<id>:<reason>"`. */
@@ -96,7 +141,28 @@ export interface WaitingItem {
   since?: number
   /** The desk of a pane. */
   desk?: Target
+  /** The decision asked (reason `decision`): its id, the question, the options (none: a short answer) and who asked. */
+  decision?: { id: string; question: string; options?: string[]; askedByName: string }
+  /** The effort's owner, by name (reasons `decision` and `review`). */
+  ownerName?: string
 }
+
+/** A line of the "Efforts" section. */
+export interface EffortRow {
+  target: Target
+  title: string
+  status: Status
+  owner: string
+  ownerName: string
+  /** Open decisions (the orange "?" when more than zero). */
+  decisions: number
+}
+
+/** A status group of the section; "Concluído" holds only today's. `rows` is empty when folded. */
+export interface EffortGroup { status: Status; label: string; count: number; collapsed: boolean; rows: EffortRow[] }
+
+/** The "Efforts" section: the count of the open ones (not done) and the five groups, in the board's order. */
+export interface EffortSection { open: number; collapsed: boolean; groups: EffortGroup[] }
 
 export interface ConvRow {
   target: Target
@@ -108,6 +174,8 @@ export interface ConvRow {
   owner: string
   members: number
   marks: ChannelMarksInput
+  /** The channel is an effort's: the effort's status, worn as a seal beside the name. */
+  effort?: { id: string; status: Status; label: string }
 }
 
 export interface Identity { kind: string; name: string; emblem?: AgentRef['emblem'] }
@@ -189,6 +257,13 @@ export interface ShelfDesk { target: Target; name: string; kind: 'system' | 'dra
 
 export interface RegencyModel {
   waiting: WaitingItem[]
+  /**
+   * With efforts on: the agents' panes that only stopped (no question written for the person), out of `waiting` and into the
+   * grey line "N guias paradas". Absent with efforts off.
+   */
+  stalled?: WaitingItem[]
+  /** With efforts on: the "Efforts" section. */
+  efforts?: EffortSection
   conversations: { open: ConvRow[]; closed: ConvRow[] }
   /** "Por mesa" (the empty system desks and the drawer are in `shelf`). */
   tree: TreeDeskRow[]
@@ -239,6 +314,11 @@ function cleanNames(input: RegencyInput): RegencyInput {
       owner: c.owner.kind === 'agent' ? { ...c.owner, name: shown(c.owner.name) } : c.owner,
     })),
     agents: input.agents.map(a => ({ ...a, name: shown(a.name), ...(a.emblem ? { emblem: { ...a.emblem, name: shown(a.emblem.name) } } : {}) })),
+    ...(input.efforts ? { efforts: {
+      ...input.efforts,
+      efforts: input.efforts.efforts.map(e => ({ ...e, title: shown(e.title), ownerName: shown(e.ownerName) })),
+      decisions: input.efforts.decisions.map(d => ({ ...d, askedByName: shown(d.askedByName) })),
+    } } : {}),
     ...(input.closed ? { closed: input.closed.map(c => ({ ...c, name: shown(c.name), ...(c.title !== undefined ? { title: shownOpt(c.title) } : {}) })) } : {}),
   }
 }
@@ -291,7 +371,74 @@ export function waitingOf(input: RegencyInput): WaitingItem[] {
     add('reaction-asks', marks.asks)
     add('poll-owed', marks.owed)
   }
-  // Array.prototype.sort is stable: equal and untimed items keep the order they came.
+  // With efforts on, an agent that only stopped is no call to the person: it goes to the grey line (stalledOf).
+  const kept = input.efforts ? items.filter(i => i.reason !== 'agent-waiting') : items
+  const sorted = byWait(kept)
+  if (!input.efforts) return sorted
+  // The decisions come first, the oldest asked first; the efforts to look at ("Conferir"), calmer, close the list.
+  return [...decisionItems(input.efforts), ...sorted, ...reviewItems(input.efforts)]
+}
+
+/** The agents' panes that only stopped, with efforts on (the line "N guias paradas"); undefined with efforts off. */
+export function stalledOf(input: RegencyInput): WaitingItem[] | undefined {
+  if (!input.efforts) return undefined
+  const noEfforts: RegencyInput = { ...input }
+  delete noEfforts.efforts
+  return waitingOf(noEfforts).filter(i => i.reason === 'agent-waiting')
+}
+
+const timeOf = (iso: string | undefined): number | undefined => {
+  const t = iso === undefined ? NaN : Date.parse(iso)
+  return Number.isFinite(t) ? t : undefined
+}
+
+function decisionItems(ef: EffortsInput): WaitingItem[] {
+  const byId = new Map(ef.efforts.map(e => [e.id, e]))
+  const items: WaitingItem[] = []
+  for (const d of ef.decisions) {
+    const e = byId.get(d.effortId)
+    if (!e) continue
+    const since = timeOf(d.askedAt)
+    items.push({
+      key: `effort:${e.id}:decision:${d.id}`, target: { kind: 'effort', id: e.id }, reason: 'decision', label: e.title, said: d.question,
+      ...(since !== undefined ? { since } : {}),
+      decision: { id: d.id, question: d.question, ...(d.options && d.options.length > 0 ? { options: [...d.options] } : {}), askedByName: d.askedByName },
+      ownerName: e.ownerName,
+    })
+  }
+  return byWait(items)
+}
+
+function reviewItems(ef: EffortsInput): WaitingItem[] {
+  return byWait(ef.efforts.filter(e => e.status === 'review').map((e): WaitingItem => {
+    const since = timeOf(e.updated)
+    return {
+      key: `effort:${e.id}:review`, target: { kind: 'effort', id: e.id }, reason: 'review', label: e.title,
+      ...(since !== undefined ? { since } : {}), ownerName: e.ownerName,
+    }
+  }))
+}
+
+/** The "Efforts" section: the five status groups in order; "Concluído" only today's and folded unless opened. */
+export function effortsOf(input: RegencyInput): EffortSection | undefined {
+  const ef = input.efforts
+  if (!ef) return undefined
+  const folds = new Set(ef.folds)
+  const collapsed = folds.has(EFFORTS_FOLD)
+  const open = ef.efforts.filter(e => e.status !== 'done').length
+  const groups: EffortGroup[] = STATUSES.map(status => {
+    const all = ef.efforts.filter(e => e.status === status && (status !== 'done' || (timeOf(e.updated) ?? 0) >= ef.todayStart))
+    const folded = status === 'done' ? !folds.has(EFFORTS_DONE_OPEN) : folds.has(status)
+    const rows: EffortRow[] = folded ? [] : all.map(e => ({
+      target: { kind: 'effort' as const, id: e.id }, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, decisions: e.openDecisions,
+    }))
+    return { status, label: STATUS_LABEL[status], count: all.length, collapsed: folded, rows }
+  })
+  return { open, collapsed, groups: collapsed ? groups.map(g => ({ ...g, rows: [] })) : groups }
+}
+
+/** The one who waits longest first; untimed after the timed, in the order they came (Array.prototype.sort is stable). */
+function byWait(items: WaitingItem[]): WaitingItem[] {
   return items
     .map((item, order) => ({ item, order }))
     .sort((a, b) => {
@@ -308,12 +455,16 @@ export function waitingOf(input: RegencyInput): WaitingItem[] {
 export function conversationsOf(input: RegencyInput): { open: ConvRow[]; closed: ConvRow[] } {
   const open: ConvRow[] = []
   const closed: ConvRow[] = []
+  const effortOf = new Map<string, EffortInput>()
+  for (const e of input.efforts?.efforts ?? []) if (e.channel) effortOf.set(e.channel, e)
   for (const ch of input.channels) {
+    const e = effortOf.get(ch.id)
     const row: ConvRow = {
       target: { kind: 'channel', id: ch.id }, name: ch.name, title: ch.title, closed: !!ch.closed,
       ...(ch.desk !== undefined ? { desk: { kind: 'desk' as const, id: ch.desk } } : {}),
       owner: ch.owner.kind === 'agent' ? ch.owner.name : YOU_NAME,
       members: ch.members, marks: { ...(input.channelMarks[ch.id] ?? NO_MARKS) },
+      ...(e ? { effort: { id: e.id, status: e.status, label: STATUS_LABEL[e.status] } } : {}),
     }
     ;(ch.closed ? closed : open).push(row)
   }
@@ -499,8 +650,10 @@ export function shelfOf(input: RegencyInput): ShelfDesk[] {
 
 export function regencyModelOf(raw: RegencyInput): RegencyModel {
   const input = cleanNames(raw)
+  const stalled = stalledOf(input)
+  const efforts = effortsOf(input)
   return {
-    waiting: waitingOf(input), conversations: conversationsOf(input), tree: treeOf(input), shelf: shelfOf(input), byAgent: agentTreeOf(input),
+    waiting: waitingOf(input), ...(stalled ? { stalled } : {}), ...(efforts ? { efforts } : {}), conversations: conversationsOf(input), tree: treeOf(input), shelf: shelfOf(input), byAgent: agentTreeOf(input),
     closed: closedOf(input),
   }
 }
