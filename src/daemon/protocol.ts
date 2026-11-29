@@ -324,6 +324,13 @@ export type Request =
    * pane. Reply: `placement` (null when the slot is unknown or there is no ordinary desk). Changes nothing: see `agent-opened`.
    */
   | { t: 'place-for-agent'; id: number; slotId: string }
+  /** Agent door: the habits of a desk (folders and profiles opened lately) and the overall ones. `deskId` absent: the desk's part is empty. Reply: `habits`. */
+  | { t: 'habits'; id: number; deskId?: string }
+  /**
+   * Agent door: something was opened (by the person or an agent) in the desk where the pane was born: its folder and profile go to the
+   * desk's habit (when `deskId`) and to the overall one. `profiles` migrates the app's old list of recent profiles (newest first).
+   */
+  | { t: 'habit'; id: number; deskId?: string; folder?: string; profileId?: string; profiles?: string[] }
   /** Agent door: a pane the agent asked for was born in the desk (answered by `place-for-agent`): remembered as its last desk used. */
   | { t: 'agent-opened'; id: number; slotId: string; deskId: string }
   /** Agent door: the contributed verbs. Reply: `verbs`. */
@@ -476,6 +483,8 @@ export type Reply =
       result?: unknown
       /** place-for-agent: the desk and why (`core/desk-affinity`'s `PlacementWhy`); null when there is none. */
       placement?: { deskId: string; why: string } | null
+      /** habits: the habit of the asked desk and the overall one (`src/daemon/door/habits.ts`). */
+      habits?: { desk: { folders: string[]; profiles: string[] }; global: { folders: string[]; profiles: string[] } }
     }
   | { t: 'error'; id: number; code: ErrorCode; message: string }
 

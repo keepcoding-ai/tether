@@ -131,6 +131,8 @@ export interface DoorSeams {
    * unknown, ambiguous or a system desk; without it `auto` asks the affinity rule. `undefined`: no desk (the pane is born as before).
    * Absent: a pointed desk is taken as asked. `opened` runs once the pane is born.
    */
+  /** A pane was born in `deskId` (the desk it was asked into): its folder and profile are remembered as that desk's habit and the overall one. */
+  noteHabit?(deskId: string, what: { folder?: string; profileId?: string }): void
   deskRequest?(ref: string | undefined, asker?: { slotId: string; key?: string }, auto?: boolean): { paneRequest: { deskId: string }; opened?: () => void } | undefined
   /** A typist of an extension reserved the slot's window (DoorDelivery.claim), or it is settling after one: the ronda waits. */
   claimed?(slotId: string): boolean

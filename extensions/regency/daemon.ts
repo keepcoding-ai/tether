@@ -405,6 +405,8 @@ const refuseCreate = (code: CreateCode | 'bad-request' | 'door-denied', message:
 export interface CreateDeps {
   map: () => DeskMap | undefined
   slots: Pick<DoorSlots, 'list' | 'create'>
+  /** What was opened from afar goes to the desk's habits (api.desks.noteHabit). */
+  noteHabit?: (deskId: string, what: { folder?: string; profileId?: string }) => void
   /** The engines registered now (`claude`, `codex`…), without `shell`. */
   engines: () => Promise<readonly string[]>
   /**
@@ -517,6 +519,7 @@ export class Creator {
       const code = (e as { code?: unknown }).code
       refuseCreate(code === 'bad-request' ? 'unknown-desk' : 'spawn-failed', 'o tether não criou')
     }
+    this.#d.noteHabit?.(a.deskId, { folder: cwd, ...(profileId ? { profileId } : {}) })
     return createSlotAnswer({ slotId: slot!.slotId })
   }
 }
@@ -564,6 +567,7 @@ export function activateWith(
   const creator = new Creator({
     map: () => api.desks.map(),
     slots: api.slots,
+    noteHabit: (deskId, what) => api.desks.noteHabit(deskId, what),
     // Loaded when asked, as profilesOf: the registry loads the agents, which load the extensions (a cycle at import).
     engines: async () => (await import('../../src/agents/registry.ts')).agentRegistry.names(),
     profiles: () => profilesOf(api.io, api.home),

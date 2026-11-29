@@ -297,10 +297,19 @@ const RECENT_PROFILES_KEY = 'tether.chooser.recent'
 function loadRecentProfiles(): string[] {
   try { const v = JSON.parse(localStorage.getItem(RECENT_PROFILES_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [] } catch { return [] }
 }
+/** The overall recent profiles: tetherd keeps them (`habits`); until it answers, what the old `localStorage` list held. */
 let recentProfiles: string[] = loadRecentProfiles()
-function noteRecentProfile(id: string): void {
-  recentProfiles = rememberProfile(recentProfiles, id)
-  try { localStorage.setItem(RECENT_PROFILES_KEY, JSON.stringify(recentProfiles)) } catch { /* storage unavailable: recents live for the session */ }
+/** What the person opened in `deskId`: the folder (and the profile, when there is one) are told to tetherd. */
+function noteHabit(deskId: string | undefined, folder: string | undefined, profileId?: string): Promise<boolean> {
+  return door.habits.note({ ...(deskId ? { deskId } : {}), ...(folder ? { folder } : {}), ...(profileId ? { profileId } : {}) })
+}
+/** On connecting: the old `localStorage` list of profiles goes to tetherd once (then it is dropped), and the overall list is read back. */
+async function syncHabits(): Promise<void> {
+  const legacy = loadRecentProfiles()
+  if (legacy.length && await door.habits.migrate(legacy)) { try { localStorage.removeItem(RECENT_PROFILES_KEY) } catch { /* nothing to drop */ } }
+  const h = await door.habits.habits()
+  if (!h) return
+  recentProfiles = h.global.profiles
   notifyCreateItems()
 }
 /** The panes activated last (most recent first, a few): where the keyboard goes back to when a laid-out empty pane is left with Esc. */
@@ -2751,7 +2760,7 @@ async function moveToFolder(slotId: string): Promise<void> {
     renderSlot(slotId)
     return
   }
-  await window.tether.rememberFolder(folder)
+  await noteHabit(desks.deskOf(slotId), folder)
   addPanel(reply.slot, { level: 'pane', placement: 'within' }, slotId)
   removeAnyPanel(panel)
   await window.tether.request({ t: 'forget', slotId })
@@ -2970,6 +2979,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
   conn.className = 'ib conn on'
   $('overlay').hidden = true
   startErrors.clear()
+  void syncHabits()
   void procsStore.refresh(layoutRestored)
   await refreshSlots()
   if (!layoutRestored) {
@@ -4083,24 +4093,25 @@ function createBlankDesk(side: 'before' | 'after', relativeTo?: string, opts?: {
  * what an extension's item resolves into (a note file prepared or picked). `undefined` when nothing is to be added (a file dialog cancelled, a note
  * already open and now focused); `{ error }` with the message to show in the chooser.
  */
-async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserDestination, name?: string, ext?: SlotCreateExt): Promise<{ options: AddPanelOptions; after?: () => Promise<void> } | { error: string } | undefined> {
+async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserDestination, name?: string, ext?: SlotCreateExt, deskId?: string): Promise<{ options: AddPanelOptions; after?: () => Promise<void> } | { error: string } | undefined> {
   if (choice.profile) {
     const reply = await window.tether.request({ t: 'create', kind: choice.profile.agent, cwd, start: true, profileId: choice.profile.id, ...(name ? { name } : {}), ...(ext ? { ext } : {}) })
     if (reply.t === 'error' || !reply.slot) return { error: reply.t === 'error' ? reply.message : 'o daemon não devolveu o slot' }
-    await window.tether.rememberFolder(cwd)
-    noteRecentProfile(choice.profile.id)
+    await noteHabit(deskId, cwd, choice.profile.id)
+    recentProfiles = rememberProfile(recentProfiles, choice.profile.id)
+    notifyCreateItems()
     slots.set(reply.slot.slotId, reply.slot)
     return { options: slotPanelOptions(reply.slot) }
   }
   if (choice.kind === 'empty') {
-    if (cwd) await window.tether.rememberFolder(cwd)
+    if (cwd) await noteHabit(deskId, cwd)
     return { options: emptyPanelOptions(cwd || undefined) }
   }
   // An item an extension contributes (the note's "Nova nota", "Abrir nota…"): its own resolver.
   const resolve = chooserResolvers.get(choice.kind)
   if (!resolve) return { error: 'Este item vem de uma extensão que não está ligada.' }
   const r = await resolve(cwd, destination)
-  if (r && !('error' in r) && cwd) await window.tether.rememberFolder(cwd)
+  if (r && !('error' in r) && cwd) await noteHabit(deskId, cwd)
   return r
 }
 
@@ -4142,7 +4153,7 @@ async function createSlotOn(spec: { deskId: string; kind: string; cwd: string; p
   const choice = choiceOf(profile.id, profiles)
   if (!choice) return { error: 'Esse perfil não existe mais.' }
   const name = spec.name?.trim()
-  const r = await resolveChoice(choice, spec.cwd, undefined, name || undefined, spec.ext)
+  const r = await resolveChoice(choice, spec.cwd, undefined, name || undefined, spec.ext, spec.deskId)
   if (!r) return { error: 'o daemon não devolveu o slot' }
   if ('error' in r) return r
   return placeCreated(r, spec.deskId, spec.front)
@@ -4153,7 +4164,7 @@ async function createItemOn(spec: { deskId: string; itemId: string; cwd: string;
   if (refused) return { error: refused }
   const choice = choiceOf(`${CHOICE_PREFIX}${spec.itemId}`, profiles)
   if (!choice || choice.profile) return { error: 'Este item vem de uma extensão que não está ligada.' }
-  const r = await resolveChoice(choice, spec.cwd, spec.destination)
+  const r = await resolveChoice(choice, spec.cwd, spec.destination, undefined, undefined, spec.deskId)
   if (!r) return undefined
   if ('error' in r) return r
   return placeCreated(r, spec.deskId, spec.front)
@@ -4182,7 +4193,7 @@ const chooserHost: ChooserHost = {
 const emptyHost: EmptyHost = {
   ...chooserHost,
   fill: async (panel, choice, cwd, destination) => {
-    const r = await resolveChoice(choice, cwd, destination)
+    const r = await resolveChoice(choice, cwd, destination, undefined, undefined, desks.deskOf(panel.id))
     if (!r) return undefined
     if ('error' in r) return r.error
     const old = findPanel(panel.id)
@@ -4466,7 +4477,7 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
         closeNewDialog()
         return undefined
       }
-      const r = await resolveChoice(choice, cwd, destination)
+      const r = await resolveChoice(choice, cwd, destination, undefined, undefined, reference ? desks.deskOf(reference) : desks.activeDeskId)
       if (!r) return undefined // a file dialog cancelled (the chooser stays), or a note already open (now focused)
       if ('error' in r) return r.error
       closeNewDialog()
@@ -5832,7 +5843,7 @@ function activateRendererExtensions(): void {
       folders: {
         recent: () => window.tether.recentFolders(),
         pickFolder: initial => window.tether.pickFolder(initial),
-        remember: path => { void window.tether.rememberFolder(path) },
+        remember: path => { void noteHabit(undefined, path) },
       },
       commands: {
         register: (...list) => add(toDisposable(commands.register(...list))),
