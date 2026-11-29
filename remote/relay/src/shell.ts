@@ -2,12 +2,14 @@
 // What lives here is what needs a socket: the upgrade (path, subprotocol, Origin, per-IP limits), `permessage-deflate`
 // off, `maxPayload`, and the mapping of `ws` events to the core. TLS is not here: in production `wss://` ends at the
 // proxy in front; `ws://` is for localhost only (fio-spec 0.3 rule 4).
+import { readFileSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { WS_SUBPROTOCOL, type Leg } from '../../../src/remote/index.ts'
 import { RelayCore, type Clock, type Conn, type RelayLog, type RelayStats, type Timers } from './core.ts'
 import { RELAY_LIMITS, type RelayLimits } from './limits.ts'
+import { clientKey, parseBansText, parseCidrList } from './net.ts'
 
 export interface RelayServerOptions {
   /** Port to listen on; 0 picks a free one. */
@@ -22,15 +24,31 @@ export interface RelayServerOptions {
    */
   origins?: readonly string[]
   limits?: Partial<RelayLimits>
+  /**
+   * Proxies whose `X-Forwarded-For` is believed: CIDRs or bare addresses (IPv4 and IPv6). Only a socket that comes from
+   * one of them has its client read from the header; with none, the header is never read. A malformed entry throws
+   * before the port opens.
+   */
+  trustProxy?: readonly string[]
+  /**
+   * The operator's ban file (one houseId per line). Read before the port opens, and a missing or unreadable file
+   * throws; `reloadBans()` reads it again. Undefined: no file, `reloadBans()` does nothing.
+   */
+  bansFile?: string
   clock?: Clock
   timers?: Timers
   log?: RelayLog
 }
 
+/** What a reload of the ban file did. `kept` is true when the previous list stayed (no file, or one that could not be used); `size` is then 0. */
+export interface BansReload { ok: boolean; kept: boolean; size: number; skipped: number }
+
 export interface RelayServer {
   readonly port: number
   readonly aud: string
   readonly core: RelayCore
+  /** Reads the ban file again and replaces the operator's list; on a missing or unreadable file the list stays. */
+  reloadBans(): BansReload
   stats(): RelayStats
   /** Closes every socket, empties the core and stops listening. */
   close(): Promise<void>
@@ -38,7 +56,27 @@ export interface RelayServer {
 
 const PATHS: Record<string, Leg> = { '/v1/house': 'house', '/v1/device': 'device' }
 
+/** A ban file bigger than this is not read: the core keeps `maxOperatorBans` ids (~65 bytes a line), the rest is noise. */
+const MAX_BANS_FILE_BYTES = 8 * 1024 * 1024
+
+type BansRead = { ok: true; ids: string[]; skipped: number } | { ok: false; reason: string }
+
+function readBansFile(path: string): BansRead {
+  try {
+    if (statSync(path).size > MAX_BANS_FILE_BYTES) return { ok: false, reason: 'too-big' }
+    const { ids, skipped } = parseBansText(readFileSync(path, 'utf8'))
+    return { ok: true, ids, skipped }
+  } catch (e) {
+    const code = (e as { code?: unknown }).code
+    return { ok: false, reason: typeof code === 'string' ? code : 'unreadable' }
+  }
+}
+
 export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
+  const trusted = parseCidrList(o.trustProxy?.join(','))
+  const bansFile = o.bansFile
+  const firstBans = bansFile === undefined ? undefined : readBansFile(bansFile)
+  if (firstBans && !firstBans.ok) throw new Error(`lista de banimento ilegível (${firstBans.reason})`)
   const http: Server = createServer((req, res) => {
     // The orchestrator's health check. Nothing else is served over plain HTTP.
     if (req.method === 'GET' && req.url === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('ok'); return }
@@ -53,6 +91,21 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
   const aud = o.aud ?? `localhost:${port}`
   const limits = { ...RELAY_LIMITS, ...o.limits }
   const core = new RelayCore({ aud, limits, clock: o.clock, timers: o.timers, log: o.log })
+  if (firstBans?.ok) {
+    core.setBans(firstBans.ids)
+    o.log?.('bans.loaded', { size: firstBans.ids.length, skipped: firstBans.skipped })
+  }
+  const reloadBans = (): BansReload => {
+    if (bansFile === undefined) return { ok: false, kept: true, size: 0, skipped: 0 }
+    const read = readBansFile(bansFile)
+    if (!read.ok) {
+      o.log?.('bans.reload-failed', { reason: read.reason })
+      return { ok: false, kept: true, size: 0, skipped: 0 }
+    }
+    core.setBans(read.ids)
+    o.log?.('bans.loaded', { size: read.ids.length, skipped: read.skipped })
+    return { ok: true, kept: false, size: read.ids.length, skipped: read.skipped }
+  }
   const wss = new WebSocketServer({
     noServer: true,
     perMessageDeflate: false,
@@ -64,7 +117,9 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
 
   http.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const leg = PATHS[new URL(req.url ?? '/', 'http://relay').pathname]
-    const ip = req.socket.remoteAddress ?? 'unknown'
+    // Behind a proxy every socket comes from the proxy: the client is read from the header it sets, and counted by
+    // /64 for IPv6, so the per-IP limits of the core measure one subscriber and not the whole service.
+    const ip = clientKey(req.socket.remoteAddress, req.headers['x-forwarded-for'], trusted)
     if (!leg) return reject(socket, 404)
     if (!offers(req, WS_SUBPROTOCOL)) return reject(socket, 400)
     if (leg === 'device' && o.origins && !o.origins.includes(String(req.headers.origin ?? ''))) return reject(socket, 403)
@@ -91,7 +146,7 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
 
   let closing: Promise<void> | undefined
   return {
-    port, aud, core,
+    port, aud, core, reloadBans,
     stats: () => core.stats(),
     close: () => (closing ??= (async () => {
       core.shutdown()

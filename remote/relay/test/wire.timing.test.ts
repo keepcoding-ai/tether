@@ -3,6 +3,10 @@
 // concurrency 1.
 import { afterEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { WebSocket } from 'ws'
 import {
   encodeOuter, FAIL_DELAY_MS, MAX_OUTER, randomBytes, toHex, WS_SUBPROTOCOL, b64url,
   type Bytes, type OuterFrame,
@@ -16,8 +20,10 @@ import {
 
 // A failed assertion skips the test's own close: the hook closes what is left, so the file never hangs.
 const relays: RelayServer[] = []
+const rawSockets: WebSocket[] = []
 afterEach(async () => {
   terminateClients()
+  for (const ws of rawSockets.splice(0)) ws.terminate()
   await Promise.all(relays.splice(0).map(r => r.close()))
 })
 
@@ -329,5 +335,106 @@ describe('relay over sockets: what the log keeps', () => {
     assert.ok(logs.length >= 4, `the battery did log (${logs.length} lines)`)
     const joined = logs.join('\n').toLowerCase()
     for (const b of baits) assert.equal(joined.includes(b.toLowerCase()), false, `bait ${b.slice(0, 12)}… found in the log`)
+  })
+})
+
+/** A raw socket on the device leg with the header a proxy would set; resolves with the status of the upgrade. */
+function openRaw(port: number, xff?: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://localhost:${port}/v1/device`, [WS_SUBPROTOCOL], {
+      perMessageDeflate: false, headers: xff === undefined ? {} : { 'x-forwarded-for': xff },
+    })
+    rawSockets.push(ws)
+    ws.on('open', () => resolve(101))
+    ws.on('unexpected-response', (_req, res) => { res.resume(); resolve(res.statusCode ?? 0) })
+    ws.on('error', reject)
+  })
+}
+
+const LOOPBACK = ['127.0.0.0/8', '::1']
+
+describe('relay over sockets: the entrance behind a proxy', () => {
+  test('with the loopback trusted, clients with different X-Forwarded-For do not share the per-IP limit', async () => {
+    const { r } = await relay({ limits: { connsPerIp: 2 }, trustProxy: LOOPBACK })
+    assert.deepEqual(
+      [await openRaw(r.port, '198.51.100.1'), await openRaw(r.port, '198.51.100.1'), await openRaw(r.port, '198.51.100.2'), await openRaw(r.port, '198.51.100.2')],
+      [101, 101, 101, 101],
+    )
+    assert.equal(r.stats().ips, 2)
+    assert.equal(await openRaw(r.port, '198.51.100.1'), 429, 'the third of one client is over the limit')
+    assert.equal(await openRaw(r.port, '203.0.113.99, 198.51.100.1'), 429, 'what the client wrote on the left does not buy a new count')
+    assert.equal(await openRaw(r.port, '198.51.100.2, 127.0.0.2'), 429, 'a trusted hop on the right is skipped')
+    assert.equal(await openRaw(r.port, '198.51.100.3'), 101, 'another client is not affected')
+    assert.equal(r.stats().ips, 3)
+    await r.close()
+  })
+
+  test('without trustProxy, or when the socket is not a trusted proxy, the header is ignored', async () => {
+    for (const trustProxy of [undefined, ['10.0.0.0/8']]) {
+      const { r } = await relay({ limits: { connsPerIp: 2 }, trustProxy })
+      assert.deepEqual([await openRaw(r.port, '198.51.100.1'), await openRaw(r.port, '198.51.100.2')], [101, 101])
+      assert.equal(await openRaw(r.port, '198.51.100.3'), 429, 'all three are the one socket address')
+      assert.equal(await openRaw(r.port), 429)
+      assert.equal(r.stats().ips, 1)
+      await r.close()
+    }
+  })
+
+  test('an IPv6 client counts by its /64: its other addresses do not open a new count', async () => {
+    const { r } = await relay({ limits: { connsPerIp: 2 }, trustProxy: LOOPBACK })
+    assert.deepEqual([await openRaw(r.port, '2001:db8:1:2::1'), await openRaw(r.port, '2001:db8:1:2:ffff::2')], [101, 101])
+    assert.equal(await openRaw(r.port, '2001:db8:1:2::3'), 429)
+    assert.equal(await openRaw(r.port, '2001:db8:1:3::1'), 101, 'the next /64 is another client')
+    assert.equal(r.stats().ips, 2)
+    await r.close()
+  })
+
+  test('a malformed trusted list stops the start before the port opens, without printing the entry', async () => {
+    await assert.rejects(startRelay({ port: 0, trustProxy: ['127.0.0.1', '10.0.0.0/99'] }), (e: Error) => /proxy confiável/.test(e.message) && !e.message.includes('99'))
+  })
+})
+
+describe('relay over sockets: the ban file', () => {
+  const file = join(tmpdir(), 'tether-relay-wire-bans.txt')
+
+  test('a reload swaps the list: the house online drops, its next H_AUTH is refused; an unusable file keeps the list; an empty one lifts it', async () => {
+    writeFileSync(file, '# nobody yet\n')
+    const { r, logs } = await relay({ bansFile: file })
+    const h = await makeHome()
+    const id = toHex(h.houseId)
+    const H = await houseOnline(r.port, h, r.aud)
+    assert.equal(r.core.isBanned(id), false)
+
+    writeFileSync(file, `# the operator\n${id}\nnot-an-id\n`)
+    assert.deepEqual(r.reloadBans(), { ok: true, kept: false, size: 1, skipped: 1 })
+    assert.equal((await H.closed).code, 1008, 'the socket of the house goes with the reload')
+    assert.equal(r.core.isBanned(id), true)
+    assert.equal(r.stats().banned, 1)
+    const second = await connect(r.port, 'house')
+    const ch = await second.frame() as Frame<'R_CHALLENGE'>
+    second.send(await houseAuth(h, ch.r, r.aud))
+    assert.deepEqual(await second.frame(6000), { type: 'R_AUTH_FAIL', code: 0 })
+
+    writeFileSync(file, Buffer.alloc(9 * 1024 * 1024, 0x23))
+    assert.deepEqual(r.reloadBans(), { ok: false, kept: true, size: 0, skipped: 0 }, 'a file over the ceiling is not read')
+    assert.equal(r.core.isBanned(id), true, 'and the list of before stays')
+
+    writeFileSync(file, '')
+    assert.deepEqual(r.reloadBans(), { ok: true, kept: false, size: 0, skipped: 0 })
+    assert.equal(r.core.isBanned(id), false)
+    await houseOnline(r.port, h, r.aud)
+
+    const joined = logs.join('\n').toLowerCase()
+    assert.ok(logs.some(l => l.includes('bans.loaded')) && logs.some(l => l.includes('bans.reload-failed')), 'the reloads are logged')
+    for (const bait of [id, 'not-an-id', file]) assert.equal(joined.includes(bait.toLowerCase()), false, 'no id, line or path in the log')
+    await r.close()
+  })
+
+  test('a file that is missing at the start stops the start; a relay with no file reloads nothing', async () => {
+    const missing = join(tmpdir(), `tether-relay-wire-bans-${toHex(randomBytes(8))}.txt`)
+    await assert.rejects(startRelay({ port: 0, bansFile: missing }), (e: Error) => /banimento/.test(e.message) && !e.message.includes(missing))
+    const { r } = await relay()
+    assert.deepEqual(r.reloadBans(), { ok: false, kept: true, size: 0, skipped: 0 })
+    await r.close()
   })
 })

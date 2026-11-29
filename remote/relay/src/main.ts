@@ -1,16 +1,31 @@
-// Entry of the relay: `node remote/relay/src/main.ts serve [--port N] [--host H] [--aud A] [--origins a,b]`.
-// Each flag falls back to an environment variable (RELAY_PORT, RELAY_HOST, RELAY_AUD, RELAY_ORIGINS). Logs are one
-// JSON object per line on stdout. SIGINT and SIGTERM close every socket and empty the maps before exiting.
+// Entry of the relay: `node remote/relay/src/main.ts serve [--port N] [--host H] [--aud A] [--origins a,b]
+// [--trust-proxy CIDR,CIDR] [--bans FILE]`. Each flag falls back to an environment variable (RELAY_PORT, RELAY_HOST,
+// RELAY_AUD, RELAY_ORIGINS, RELAY_TRUST_PROXY, RELAY_BANS). Any limit of `RELAY_LIMITS` can be raised or lowered with
+// `RELAY_LIMIT_<NAME>` (RELAY_LIMIT_CONNS_PER_IP), a positive integer; a bad value or an unknown name refuses to start.
+// RELAY_STATS_MS is the period of the `relay.stats` log line (60000; 0 turns it off). Logs are one JSON object per line
+// on stdout, and none carries an address, a houseId, a ticket or a proof. SIGHUP reloads the ban file; SIGINT and
+// SIGTERM close every socket and empty the maps before exiting.
 import { isValidAudBytes } from '../../../src/remote/index.ts'
+import { RELAY_LIMITS, type RelayLimits } from './limits.ts'
+import { parseLimitEnv } from './net.ts'
 import { startRelay } from './shell.ts'
 
 function flag(args: readonly string[], name: string): string | undefined {
   const i = args.indexOf(`--${name}`)
-  return i >= 0 ? args[i + 1] : undefined
+  if (i < 0) return undefined
+  const value = args[i + 1]
+  if (value === undefined || value.startsWith('--')) throw new Error(`--${name} pede um valor`)
+  return value
 }
 
 function log(event: string, fields: Record<string, string | number> = {}): void {
   process.stdout.write(`${JSON.stringify({ t: new Date().toISOString(), event, ...fields })}\n`)
+}
+
+function statsPeriod(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') return 60_000
+  if (!/^[0-9]+$/.test(raw.trim()) || !Number.isSafeInteger(Number(raw))) throw new Error('RELAY_STATS_MS pede um inteiro, em milissegundos (0 desliga)')
+  return Number(raw)
 }
 
 async function serve(args: readonly string[]): Promise<void> {
@@ -21,12 +36,40 @@ async function serve(args: readonly string[]): Promise<void> {
   if (aud !== undefined && !isValidAudBytes(new TextEncoder().encode(aud))) throw new Error('aud inválido: 1 a 253 bytes ASCII visíveis, sem maiúsculas')
   const originsRaw = flag(args, 'origins') ?? process.env.RELAY_ORIGINS
   const origins = originsRaw ? originsRaw.split(',').map(s => s.trim()).filter(Boolean) : undefined
-  const relay = await startRelay({ port, host, aud, origins, log })
-  log('relay.listening', { port: relay.port, aud: relay.aud, origins: origins ? origins.length : 'any' })
+  const trustRaw = flag(args, 'trust-proxy') ?? process.env.RELAY_TRUST_PROXY
+  const trustProxy = trustRaw?.trim() ? trustRaw.split(',').map(s => s.trim()).filter(Boolean) : undefined
+  const bansFile = flag(args, 'bans') ?? (process.env.RELAY_BANS?.trim() || undefined)
+  const limits: Partial<RelayLimits> = parseLimitEnv(process.env, Object.keys(RELAY_LIMITS) as (keyof RelayLimits)[])
+  const everyMs = statsPeriod(process.env.RELAY_STATS_MS)
+
+  const relay = await startRelay({ port, host, aud, origins, limits, trustProxy, bansFile, log })
+  log('relay.listening', { port: relay.port, aud: relay.aud, origins: origins ? origins.length : 'any', proxies: trustProxy ? trustProxy.length : 0, bans: bansFile ? 'file' : 'none' })
+  // Only what was overridden: the defaults are in the code, what differs is what the operator must be able to audit.
+  if (Object.keys(limits).length > 0) log('relay.limits', limits as Record<string, number>)
+
+  const timer = everyMs > 0
+    ? setInterval(() => {
+      const { rss, heapUsed } = process.memoryUsage()
+      log('relay.stats', { ...relay.stats(), rss, heapUsed })
+    }, everyMs)
+    : undefined
+  timer?.unref()
+
+  // Only with a ban file: a SIGHUP handler would otherwise keep the process alive through a closed terminal. On Windows
+  // there is no SIGHUP to deliver, and registering one is harmless; the handler never throws.
+  if (bansFile) {
+    try {
+      process.on('SIGHUP', () => {
+        try { relay.reloadBans() } catch { log('bans.reload-failed', { reason: 'error' }) }
+      })
+    } catch { /* the platform has no SIGHUP */ }
+  }
+
   let stopping = false
   const stop = (signal: string): void => {
     if (stopping) return
     stopping = true
+    if (timer) clearInterval(timer)
     void relay.close().then(() => {
       const s = relay.stats()
       log('relay.stopped', { signal, peers: s.peers, houses: s.houses, routes: s.routes, listens: s.listens, ips: s.ips })
@@ -41,6 +84,6 @@ const [command, ...rest] = process.argv.slice(2)
 if (command === 'serve') {
   serve(rest).catch(e => { log('relay.failed', { error: e instanceof Error ? e.message : String(e) }); process.exit(1) })
 } else {
-  process.stderr.write('uso: node remote/relay/src/main.ts serve [--port N] [--host H] [--aud A] [--origins a,b]\n')
+  process.stderr.write('uso: node remote/relay/src/main.ts serve [--port N] [--host H] [--aud A] [--origins a,b] [--trust-proxy CIDR,CIDR] [--bans FILE]\n')
   process.exit(2)
 }
