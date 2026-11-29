@@ -228,6 +228,12 @@ export interface LinkedGestures {
    * taken one with the first free suffix) with one `rename` line to every member but `by`. `changed: false` when both were so.
    */
   retitle(id: ChannelId, title: string, name: string, by: Who): Promise<Outcome<{ channel: Channel; changed: boolean; was: string; line?: Line }>>
+  /**
+   * One line spoken by the tether itself (from `tether`, role `system`, a `message`), addressed to `to` and delivered to it alone
+   * (the line is in the channel's record for everyone who reads it). `to` must be a member ('not-member'); a closed channel:
+   * 'closed'. `by` is who did the act in the record (not shown; the body names them).
+   */
+  say(id: ChannelId, input: { body: string; to: AgentId; by: Who }): Promise<Outcome<{ line: Line; receipt: LineReceipt }>>
 }
 
 /**
@@ -916,6 +922,19 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         emitChannel(ch)
         if (line) await fanout(ch, line, by === USER ? undefined : by)
         return { ok: true as const, channel: ch, changed: true, was, ...(line ? { line } : {}) }
+      })
+    },
+
+    say(id, input) {
+      return lane(id, async () => {
+        const ch = linkedChannel(id)
+        if (refused(ch)) return ch
+        if (ch.closed) return fail('closed')
+        if (typeof input.body !== 'string' || input.body.trim() === '') return fail('bad-request')
+        if (!isMember(ch, input.to)) return fail('not-member')
+        const line = await append(ch, { kind: 'message', from: { id: 'tether', name: 'tether', role: 'system' }, body: input.body, to: [nameOf(input.to)] })
+        const receipt = await deliverLine(input.to, ch, line)
+        return { ok: true as const, line, receipt }
       })
     },
   }
