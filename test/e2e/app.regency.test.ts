@@ -574,7 +574,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     const counts0 = (await shown()).counts
     assert.ok(counts0.waiting >= 2, `a and b wait (${JSON.stringify(counts0)})`)
     assert.equal(counts0.waiting + counts0.busy + counts0.idle + counts0.asleep, counts0.all, 'the four chips cover every pane, each once')
-    assert.deepEqual(await page.locator('.rg-chip .rg-chip-t').allTextContents(), ['Todos', 'Esperam você', 'Trabalhando', 'Livre', 'Hibernando'])
+    assert.deepEqual(await page.locator('.rg-chip .rg-chip-t').allTextContents(), ['Acordadas', 'Todos', 'Esperam você', 'Trabalhando', 'Livre', 'Hibernando'])
     assert.match((await page.locator('.rg-chip[data-filter="waiting"]').getAttribute('class')) ?? '', /\bal\b/, 'orange: someone waits')
     assert.doesNotMatch((await page.locator('.rg-chip[data-filter="busy"]').getAttribute('class')) ?? '', /\bal\b/, 'the orange only on "Esperam você"')
     await page.click('.rg-chip[data-filter="waiting"]')
@@ -622,8 +622,8 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     assert.equal((await layout())?.filter, 'waiting', 'the filter still stays')
     await page.locator('.rg-tree [data-key][tabindex="0"]').focus()
     await page.keyboard.press('Escape')
-    await until('the filter back to "Todos"', async () => (await layout())?.filter === 'all')
-    assert.equal(await page.locator('.rg-chip[data-filter="all"]').getAttribute('aria-checked'), 'true')
+    await until('the filter back to "Acordadas"', async () => (await layout())?.filter === 'awake')
+    assert.equal(await page.locator('.rg-chip[data-filter="awake"]').getAttribute('aria-checked'), 'true')
     // A desk's name shows all its panes.
     await page.evaluate(q => window.__tether.ext.regency.search(q), desk2Name)
     await until('the desk by its name', async () => {
