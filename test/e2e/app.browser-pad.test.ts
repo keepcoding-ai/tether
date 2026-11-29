@@ -163,7 +163,7 @@ test('browser pad: list by agent, filter, taken on top, moved tab, pause, reopen
     const port = new URL(site.base).port
     assert.equal(r1.address, `localhost:${port}/a1`)
     assert.equal(r1.state, 'sem ação agora')
-    assert.equal(r1.place, '', 'a tab in the Browser desk says no place')
+    assert.equal(r1.place, 'Em Mesa 1', "the agent's tab is born on the agent's desk (afinidade de mesa, e09dd458), not in the Browser desk")
     assert.equal(v.groups[2]!.rows[0]!.state, '', 'an ended section has no state sentence')
     const endedBtns = win.locator(`${PAD} [data-ended="true"] .br-pad-row .br-pad-foot .ab-act[data-label]`)
     assert.deepEqual(await endedBtns.evaluateAll(els => els.map(e => (e as HTMLElement).dataset.label)), ['Fechar guia'], 'the ended row pins only the close')
