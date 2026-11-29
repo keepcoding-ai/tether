@@ -2,7 +2,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  compositionSegments, curveGeometry, diffSections, estimateNote, fmtPct, fmtTokens, inventoryForWire, mcpByServer, nextSort, nextTarget, readersToDrop,
+  categoryLabel, compositionSegments, curveGeometry, diffSections, estimateNote, fmtPct, fmtTokens, inventoryForWire, mcpByServer, nextSort, nextTarget, readersToDrop,
   sameTarget, sectionSigs, sortRows, topConsumers, usageLevel,
 } from '../../extensions/context/rules.ts'
 import type { InventoryView, SnapshotReply, TurnRow } from '../../extensions/context/ipc.ts'
@@ -74,6 +74,12 @@ describe('composition', () => {
       { name: 'Skills', tokens: 0, percent: 0, approx: false },
     ], 1000)
     assert.deepEqual(segs.map(s => [s.name, s.kind, s.pct]), [['Messages', 'used', 10], ['Free space', 'free', 80], ['Autocompact buffer', 'buffer', 10]])
+  })
+  test('category labels: known names in Portuguese, case-insensitive, unknown as they came', () => {
+    assert.equal(categoryLabel('Free space'), 'Espaço livre')
+    assert.equal(categoryLabel('MEMORY FILES'), 'Arquivos de memória')
+    assert.equal(categoryLabel('Skills'), 'Skills')
+    assert.equal(categoryLabel('Deferred stuff'), 'Deferred stuff')
   })
   test('without a window the sum is the whole', () => {
     const segs = compositionSegments([{ name: 'A', tokens: 1, percent: undefined, approx: true }, { name: 'B', tokens: 3, percent: undefined, approx: true }], undefined)

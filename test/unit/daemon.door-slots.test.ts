@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
-import { slotEventsPath } from '../../src/core/paths.ts'
+import { slotEventsPath, slotMetaPath } from '../../src/core/paths.ts'
 import { DaemonError } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { DoorSlots } from '../../src/daemon/door/types.ts'
@@ -72,7 +72,7 @@ describe('agent door slots (D1)', () => {
   })
 
   const comparable = (s: SlotState): Record<string, unknown> => {
-    const { slotId: _id, createdBy: _by, paneRequest: _pane, ...rest } = s
+    const { slotId: _id, createdBy: _by, paneRequest: _pane, createdAt: _at, creator: _creator, ...rest } = s
     return rest
   }
 
@@ -171,9 +171,30 @@ describe('agent door slots (D1)', () => {
     await slots.forget(s.slotId)
   })
 
+  test('ext: create carries it, setExt replaces the options of one extension, keeps the others, tells the listeners, and refuses a bad one', async () => {
+    const s = await slots.create({ kind: 'soul', cwd: home, ext: { computer: { serve: true }, other: { n: 1 } } })
+    assert.deepEqual(slots.get(s.slotId)!.ext, { computer: { serve: true }, other: { n: 1 } })
+    const seen: SlotState[] = []
+    const sub = slots.onState((st) => seen.push(st))
+    const r = await slots.setExt(s.slotId, { computer: { serve: false } })
+    assert.deepEqual(r.ext, { computer: { serve: false }, other: { n: 1 } })
+    assert.deepEqual(slots.get(s.slotId)!.ext, { computer: { serve: false }, other: { n: 1 } })
+    await waitUntil(() => seen.some((x) => x.slotId === s.slotId && x.ext?.computer?.serve === false), 10_000, 'the state with the new ext')
+    const meta = JSON.parse(readFileSync(slotMetaPath(home, s.slotId), 'utf8')) as { ext?: unknown }
+    assert.deepEqual(meta.ext, { computer: { serve: false }, other: { n: 1 } }, 'on disk before the reply')
+    await assert.rejects(slots.setExt(s.slotId, { computer: 'sim' }), (e: unknown) => codeOf(e) === 'bad-request')
+    await assert.rejects(slots.setExt(s.slotId, [1]), (e: unknown) => codeOf(e) === 'bad-request')
+    await assert.rejects(slots.setExt('nao-existe', { computer: { serve: true } }), (e: unknown) => codeOf(e) === 'unknown-slot')
+    assert.deepEqual(slots.get(s.slotId)!.ext, { computer: { serve: false }, other: { n: 1 } }, 'a refusal changes nothing')
+    await assert.rejects(slots.create({ kind: 'soul', cwd: home, ext: 'x' }), (e: unknown) => codeOf(e) === 'bad-request')
+    sub.dispose()
+    await slots.forget(s.slotId)
+  })
+
   test('a satellite door (no port) rejects every act with door-unavailable, and onState still registers', async () => {
     const inert = new DoorHost({ log: () => {} }).apiFor('x', new DisposableStore()).slots
     await assert.rejects(inert.create({ kind: 'shell', cwd: home }), (e: unknown) => codeOf(e) === 'door-unavailable')
+    await assert.rejects(inert.setExt('a', {}), (e: unknown) => codeOf(e) === 'door-unavailable')
     await assert.rejects(inert.write('a', 'b'), (e: unknown) => codeOf(e) === 'door-unavailable')
     assert.throws(() => inert.readScreen('a'), (e: unknown) => codeOf(e) === 'door-unavailable')
     assert.equal(inert.get('a'), undefined)

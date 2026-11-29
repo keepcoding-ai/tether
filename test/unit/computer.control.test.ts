@@ -9,10 +9,10 @@ import { join } from 'node:path'
 import {
   ComputerControl, GATED_TOOLS, REFUSAL_PAUSED, REFUSAL_PERSON, refusalTurn, TURN_HOLD_MS, TURN_WAIT_MS, type ComputerLastAction, type ComputerState,
 } from '../../extensions/computer/control.ts'
-import { EVENT_ACTION, EVENT_STATE, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS, wireControl } from '../../extensions/computer/daemon.ts'
+import { EVENT_ACTION, EVENT_STATE, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS, wireControl } from '../../extensions/computer/daemon.ts'
 import type { DisplaysResult, ScreenshotArgs, ScreenshotResult } from '../../extensions/computer/executor-protocol.ts'
 import { ShotRegistry } from '../../extensions/computer/geometry.ts'
-import { briefArgs, ComputerJournal, logFileOf, rotatedLogOf, shotDirOf, THUMB_SIDE, type LogPage } from '../../extensions/computer/journal.ts'
+import { briefArgs, ComputerJournal, EXPORT_KEEP, exportDirOf, logFileOf, rotatedLogOf, shotDirOf, THUMB_SIDE, type LogPage } from '../../extensions/computer/journal.ts'
 import { ComputerMcp, type ComputerExecutor, type ToolResult } from '../../extensions/computer/server.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
@@ -337,7 +337,7 @@ describe('computer control: events and requests for the app', () => {
       const journal = new ComputerJournal({ home: h, io: fsIo })
       const t = setup({ journal })
       const subs = wireControl(api as never, t.control, journal)
-      assert.deepEqual([...handlers.keys()].sort(), [REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS].sort())
+      assert.deepEqual([...handlers.keys()].sort(), [REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS].sort())
       const ask = (name: string, args?: unknown) => handlers.get(name)!(args, { client: 'app' })
 
       await t.mcp.call('A', 'ComputerClick', { x: 1, y: 1 })
@@ -365,6 +365,99 @@ describe('computer control: events and requests for the app', () => {
       assert.equal(await ask(REQUEST_SHOT, { slotId: 'A', name: 'nope.jpg' }), null)
       await assert.rejects(async () => ask(REQUEST_LOG, {}), /slotId/)
       for (const s of subs) s.dispose()
+    } finally { await removeHome(h) }
+  })
+})
+
+describe('computer control: ComputerControl, ComputerLog and the export', () => {
+  const data = (r: ToolResult): Record<string, any> => JSON.parse(textOf(r))
+
+  test('ComputerControl: status, pause and resume by an agent, with who did it, recorded in its log', async () => {
+    const h = tempHome()
+    try {
+      const journal = new ComputerJournal({ home: h, io: fsIo })
+      const t = setup({ journal })
+      const s0 = data(await t.mcp.call('A', 'ComputerControl', { action: 'status' }))
+      assert.deepEqual([s0.control, s0.personActive, s0.turn], ['agent', false, null])
+      const p = data(await t.mcp.call('A', 'ComputerControl', { action: 'pause' }))
+      assert.deepEqual([p.changed, p.control, p.pausedBy], [true, 'paused', { kind: 'agent', name: 'agente A', you: true }])
+      assert.equal(t.control.state().pausedBy?.kind, 'agent')
+      const seenByB = data(await t.mcp.call('B', 'ComputerControl', { action: 'status' }))
+      assert.deepEqual(seenByB.pausedBy, { kind: 'agent', name: 'agente A', you: false })
+      assert.equal((await t.mcp.call('B', 'ComputerKey', { keys: 'a' })).isError, true)
+      assert.equal(data(await t.mcp.call('B', 'ComputerControl', { action: 'pause' })).changed, false)
+      const r = data(await t.mcp.call('B', 'ComputerControl', { action: 'resume' }))
+      assert.deepEqual([r.changed, r.control, r.resumedBy], [true, 'agent', { kind: 'agent', name: 'agente B', you: true }])
+      assert.equal(t.control.state().pausedBy, null)
+      assert.equal(t.control.pause(), true)
+      assert.deepEqual(t.control.state().pausedBy, { kind: 'person' })
+      assert.equal((await t.mcp.call('A', 'ComputerControl', { action: 'nope' })).isError, true)
+      const log = await journal.read('A')
+      assert.deepEqual(log.entries.filter(e => e.tool === 'ComputerControl').map(e => (e.args as { action: string }).action).reverse(), ['status', 'pause', 'nope'])
+    } finally { await removeHome(h) }
+  })
+
+  test('ComputerLog: only the own record of the slot, paged; a thumbnail as an image; the export path', async () => {
+    const h = tempHome()
+    try {
+      const journal = new ComputerJournal({ home: h, io: fsIo })
+      const t = setup({ journal })
+      await t.mcp.call('A', 'ComputerScreenshot', {})
+      await t.mcp.call('A', 'ComputerClick', { x: 1, y: 1 })
+      await t.mcp.call('B', 'ComputerClick', { x: 2, y: 2 })
+      const page = data(await t.mcp.call('A', 'ComputerLog', { limit: 1 }))
+      assert.deepEqual([page.total, page.entries.length, page.next, page.entries[0].tool], [2, 1, 1, 'ComputerClick'])
+      assert.match(page.entries[0].time, /^\d{4}-\d\d-\d\dT/)
+      const all = data(await t.mcp.call('A', 'ComputerLog', {}))
+      assert.deepEqual(all.entries.map((e: { tool: string }) => e.tool), ['ComputerLog', 'ComputerClick', 'ComputerScreenshot'], 'the log call itself is recorded too')
+      const name = all.entries[2].shots[0] as string
+      const img = await t.mcp.call('A', 'ComputerLog', { shot: name })
+      assert.deepEqual(img.content[0], { type: 'image', data: THUMB, mimeType: 'image/jpeg' })
+      assert.equal((await t.mcp.call('B', 'ComputerLog', { shot: name })).isError, true, 'another slot cannot read it')
+      const ex = data(await t.mcp.call('A', 'ComputerLog', { export: true }))
+      assert.equal(ex.exported, true)
+      assert.equal(ex.shots, 1)
+      assert.ok(existsSync(ex.path))
+      assert.ok(ex.path.startsWith(exportDirOf(h)))
+      assert.equal((await t.mcp.call('A', 'ComputerLog', { limit: 0 })).isError, true)
+    } finally { await removeHome(h) }
+  })
+
+  test('the export: one self-contained page, oldest first, escaped, thumbnails embedded; the folder keeps the newest few', async () => {
+    const h = tempHome()
+    try {
+      const journal = new ComputerJournal({ home: h, io: fsIo })
+      journal.record('A', { at: 1_700_000_000_000, tool: 'ComputerScreenshot', args: {}, ok: true, result: 'ok', ms: 5, control: 'agent' }, [THUMB])
+      journal.record('A', { at: 1_700_000_001_000, tool: 'ComputerType', args: { text: '<b>oi</b>' }, ok: false, result: 'falhou <x>', ms: 1500, control: 'agent' })
+      journal.record('A', { at: 1_700_000_002_000, tool: 'ComputerClick', args: { x: 1 }, ok: false, refused: 'paused', result: 'paused', ms: 1, control: 'paused' })
+      const r = await journal.exportSession('A', 'Sonda <1>', 1_700_000_100_000)
+      assert.deepEqual([r.entries, r.shots], [3, 1])
+      const html = readFileSync(r.path, 'utf8')
+      assert.match(html, /^<!doctype html>/)
+      assert.ok(!/<script|src="http|href="http/.test(html), 'nothing loaded from outside')
+      assert.ok(html.includes(`data:image/jpeg;base64,${THUMB}`))
+      assert.ok(html.includes('Sessão de Sonda &lt;1&gt; no computador'))
+      assert.ok(html.includes('&lt;b&gt;oi&lt;/b&gt;') && !html.includes('<b>'))
+      assert.ok(html.includes('Falhou: falhou &lt;x&gt;') && html.includes('Recusada: estava pausado'))
+      assert.ok(html.indexOf('Captura da tela') < html.indexOf('Digitar') && html.indexOf('Digitar') < html.indexOf('Clique'))
+      await assert.rejects(journal.exportSession('../x'), /slot/)
+      for (let i = 1; i <= EXPORT_KEEP + 2; i++) await journal.exportSession('A', 'Sonda', 1_700_000_100_000 + i * 1000)
+      assert.equal(readdirSync(exportDirOf(h)).filter(f => f.startsWith('A-')).length, EXPORT_KEEP)
+    } finally { await removeHome(h) }
+  })
+
+  test('request export writes the page', async () => {
+    const h = tempHome()
+    try {
+      const handlers = new Map<string, (args: unknown, ctx: { client: string | undefined }) => unknown>()
+      const api = { events: { emit: () => {} }, requests: { handle: (n: string, fn: (a: unknown, c: { client: string | undefined }) => unknown) => { handlers.set(n, fn); return { dispose: () => {} } } } }
+      const journal = new ComputerJournal({ home: h, io: fsIo })
+      const t = setup({ journal })
+      wireControl(api as never, t.control, journal)
+      await t.mcp.call('A', 'ComputerScreenshot', {})
+      const r = await handlers.get(REQUEST_EXPORT)!({ slotId: 'A' }, { client: 'app' }) as { path: string; entries: number }
+      assert.equal(r.entries, 1)
+      assert.ok(readFileSync(r.path, 'utf8').includes('Sessão de agente A'))
     } finally { await removeHome(h) }
   })
 })

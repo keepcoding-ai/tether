@@ -6,6 +6,8 @@ import { suggestFolder, suggestProfile } from '../../../../src/core/desk-habits.
 import { slotTitle } from '../../../../app/shared/agent-info.ts'
 import type { DeskMapDesk, SlotKind, SlotState } from '../../../../src/daemon/protocol.ts'
 import { conductorRegistry, type ConductorTarget } from '../../conductor-api.ts'
+import { EXT_ID as COMPUTER_EXT } from '../../../computer/manifest.ts'
+import { PROFILE_OPTION as COMPUTER_OPTION } from '../../../computer/rules.ts'
 import { buildContext } from '../context.ts'
 import { capabilityOn, OBJECT_KEYS, type Inventory } from '../../rules.ts'
 import { ok, optString, refuse, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
@@ -32,6 +34,7 @@ export const openVerb: VerbDef = {
       effort: { type: 'string' },
       args: { type: 'array', items: { type: 'string' }, description: 'Extra launch arguments.' },
       brief: { type: 'string', description: 'The first message for the agent.' },
+      computer: { type: 'boolean', description: "Computer use for this agent (the screen, the mouse and the keyboard of the person's computer): true or false overrides the profile's choice. Absent: what the profile says." },
     },
     required: ['kind'],
   },
@@ -46,6 +49,8 @@ export const openVerb: VerbDef = {
     const effort = optString(args, 'effort')
     const brief = optString(args, 'brief')
     const extra = args.args
+    const computer = args.computer
+    if (computer !== undefined && typeof computer !== 'boolean') refuse('bad-request', 'computer: esperava verdadeiro ou falso')
     if (extra !== undefined && !(Array.isArray(extra) && extra.every((x) => typeof x === 'string'))) refuse('bad-request', 'args: esperava uma lista de textos')
     if (kind !== 'shell' && !deps.api.agents.get(kind)) refuse('agent-unavailable', `o motor ${kind} não está disponível`)
     if (kind === 'shell' && (model || effort || brief)) refuse('bad-request', 'um shell não leva model, effort nem brief')
@@ -90,6 +95,7 @@ export const openVerb: VerbDef = {
     const slot = await deps.api.slots.create({
       kind: kind as SlotKind, cwd, desk: deskId, onBehalfOf: owner,
       ...(name ? { name } : {}), ...(profile ? { profileId: profile } : {}), ...(all.length ? { args: all } : {}),
+      ...(computer !== undefined ? { ext: { [COMPUTER_EXT]: { [COMPUTER_OPTION]: computer } } } : {}),
     })
     const paneId = slot.slotId
     deps.api.desks.agentOpened(owner, deskId)

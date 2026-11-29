@@ -1,17 +1,17 @@
-// The desk of an effort. An effort may have one desk; while it has, the effort's owner owns the desk for real (for-agents'
-// ownership, `givenBy` = `effort:<id>`), so what the agent opens is born there and `agents list`, hibernation and the desk's
-// channel follow. Changing the effort's owner passes the desk along; taking the desk off the effort takes the ownership only
-// when it is still the one this effort gave. Nothing here locks anything: what is done, or could not be, goes into Activity.
+// The desk of an effort. An effort may be linked to a desk; the link alone never changes who owns the desk. Only the desk made
+// for the effort ("Nova mesa para esta frente") follows the effort's owner, through for-agents' ownership (`givenBy` =
+// `effort:<id>`). Taking the desk off the effort gives the ownership back to who held it before, never leaving it without an
+// owner. Nothing here locks anything: what is done, or could not be, goes into Activity.
 // The desk map is read from the daemon's `desks`, the ownership through for-agents' port (undefined with it off), the changes
 // made from outside through `deskOwnerFeed` (no timer).
 import { slotTitle } from '../../../app/shared/agent-info.ts'
 import type { DeskMapDesk } from '../../../src/daemon/protocol.ts'
 import { refuse } from '../../channels/daemon/verbs/common.ts'
 import type { DeskOwnerFeed } from '../../for-agents/desk-owners.ts'
-import type { Ownership } from '../../for-agents/rules.ts'
+import { deskAcceptsOwner, type Ownership } from '../../for-agents/rules.ts'
 import { TETHER_AUTHOR } from './channel.ts'
 import type { EffortsCtx } from './ops.ts'
-import { LIST_MAX } from './store.ts'
+import { LIST_MAX, type DeskLink } from './store.ts'
 import type { Effort, Summary } from '../rules.ts'
 
 /** What the desk of an effort reads as now: its name, or that it is gone. Absent while the desk map is unknown. */
@@ -68,19 +68,27 @@ async function withInflight<T>(deskId: string, fn: () => Promise<T>): Promise<T>
   try { return await fn() } finally { inflight.delete(deskId) }
 }
 
+/** The system desks take no owner: a link to one is refused with the port's own words. */
+export function refuseSystemDesk(ctx: EffortsCtx, deskId: string): void {
+  const d = mapOf(ctx)?.find((x) => x.id === deskId)
+  if (d && !deskAcceptsOwner(d.kind)) refuse('system-desk', `a mesa ${d.name} é de sistema: não recebe dono`)
+}
+
 /**
- * Gives the desk to the effort's owner. `strict` (the `set` that names the desk): a refusal of the port is the refusal of the
- * `set`. Otherwise a refusal, or a port that is off, only goes into Activity and the link stays. The transfers it makes are
- * told in Activity (the effort and, when it took the desk from another effort, that one too).
+ * Gives the desk made for this effort to its owner (`link.created`); a desk only linked is never given. `strict` (the `set`
+ * that names the desk): a refusal of the port is the refusal of the `set`. Otherwise a refusal, or a port that is off, only
+ * goes into Activity and the link stays. What it took from another owner is kept in the link, to be given back on release.
  */
-export async function giveDeskToOwner(ctx: EffortsCtx, effort: Pick<Effort, 'id' | 'owner' | 'ownerName'>, deskId: string, strict: boolean): Promise<void> {
+export async function giveDeskToOwner(ctx: EffortsCtx, effort: Pick<Effort, 'id' | 'owner' | 'ownerName'>, deskId: string, strict: boolean, link?: DeskLink): Promise<void> {
   if (!effort.owner) return
+  const rec = link ?? await ctx.store.deskLink(effort.id)
+  if (!rec?.created || rec.desk !== deskId) return
   const port = ctx.deskPort?.()
   const desk = nameOfDesk(ctx, deskId)
-  if (!port) { await say(ctx, effort.id, `a posse da mesa ${desk} não foi dada: a extensão de agentes está desligada`); return }
+  if (!port) { await say(ctx, effort.id, `a posse da mesa ${desk} não foi dada: a extensão de agentes está desligada`); await ctx.store.setDeskLink(effort.id, rec); return }
   const keeper = keeperOf(effort.id)
   const now = port.ownerOf(deskId)
-  if (now && now.owner === effort.owner && !now.ended && now.givenBy === keeper) return
+  if (now && now.owner === effort.owner && !now.ended && now.givenBy === keeper) { await ctx.store.setDeskLink(effort.id, rec); return }
   let previous: Ownership | undefined
   try {
     previous = (await withInflight(deskId, () => port.giveDesk(deskId, effort.owner, keeper))).previous
@@ -89,21 +97,42 @@ export async function giveDeskToOwner(ctx: EffortsCtx, effort: Pick<Effort, 'id'
     const msg = (e as Error).message
     if (strict && typeof code === 'string') refuse(code, msg)
     await say(ctx, effort.id, `a posse da mesa ${desk} não foi dada: ${msg}`)
+    await ctx.store.setDeskLink(effort.id, rec)
     return
   }
+  const prior = previous && !previous.ended && previous.givenBy !== keeper ? { owner: previous.owner, givenBy: previous.givenBy } : undefined
+  await ctx.store.setDeskLink(effort.id, { ...rec, gave: true, ...(rec.previous ?? prior ? { previous: (rec.previous ?? prior)! } : {}) })
   if (!previous || (previous.owner === effort.owner && !previous.ended)) return
   const to = effort.ownerName || effort.owner
-  await say(ctx, effort.id, `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to} (pelo effort)`, { from: nameOfOwner(ctx, previous), to })
+  await say(ctx, effort.id, `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to} (pela frente)`, { from: nameOfOwner(ctx, previous), to })
   if (previous.givenBy.startsWith(KEEPER_PREFIX) && previous.givenBy !== keeper) {
-    await say(ctx, previous.givenBy.slice(KEEPER_PREFIX.length), `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to}, tomada por outro effort (${effort.id}); este mantém o vínculo`, { from: nameOfOwner(ctx, previous), to })
+    await say(ctx, previous.givenBy.slice(KEEPER_PREFIX.length), `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to}, tomada por outra frente (${effort.id}); este mantém o vínculo`, { from: nameOfOwner(ctx, previous), to })
   }
 }
 
-/** The effort lets go of a desk: its ownership goes only if this effort is still who gave it. */
-export async function releaseDesk(ctx: EffortsCtx, effortId: string, deskId: string): Promise<void> {
+/** The `givenBy` of an ownership given back: the port refuses `'user'`, so that one comes back under the efforts' own mark. */
+const RESTORE_KEEPER = 'efforts:restore'
+
+/**
+ * The effort lets go of a desk. Never leaves it without an owner: if this effort wrote the ownership (and it is still its own),
+ * whoever held the desk before gets it back; with nobody before (a desk made for the effort) the ownership stays as it is.
+ * A desk the effort did not give is not touched.
+ */
+export async function releaseDesk(ctx: EffortsCtx, effortId: string, deskId: string, link?: DeskLink): Promise<void> {
+  const rec = link ?? await ctx.store.deskLink(effortId)
+  if (!rec || rec.desk !== deskId || !rec.gave || !rec.previous) return
   const port = ctx.deskPort?.()
   if (!port) return
-  try { await withInflight(deskId, () => port.revokeDesk(deskId, keeperOf(effortId))) } catch (e) { await say(ctx, effortId, `a posse da mesa ${nameOfDesk(ctx, deskId)} não foi tirada: ${(e as Error).message}`) }
+  const cur = port.ownerOf(deskId)
+  if (!cur || cur.givenBy !== keeperOf(effortId)) return
+  const back = rec.previous
+  const desk = nameOfDesk(ctx, deskId)
+  if (!ctx.slots.get(back.owner)) { await say(ctx, effortId, `a mesa ${desk} fica com ${nameOfOwner(ctx, cur)}: quem a tinha antes não existe mais`); return }
+  try {
+    await withInflight(deskId, () => port.giveDesk(deskId, back.owner, back.givenBy === 'user' ? RESTORE_KEEPER : back.givenBy))
+    const to = nameOfOwner(ctx, { owner: back.owner, since: '', givenBy: back.givenBy })
+    await say(ctx, effortId, `a mesa ${desk} voltou para ${to}`, { from: nameOfOwner(ctx, cur), to })
+  } catch (e) { await say(ctx, effortId, `a posse da mesa ${desk} não foi devolvida: ${(e as Error).message}`) }
 }
 
 // ---- what happens outside the efforts ------------------------------------------------------------
@@ -132,9 +161,11 @@ export async function reconcileDesks(ctx: EffortsCtx): Promise<void> {
     const desk = s.desk!
     if (!desks.some((d) => d.id === desk)) continue
     const cur = port.ownerOf(desk)
+    const link = await ctx.store.deskLink(s.id)
+    if (!link?.created || link.desk !== desk) continue
     const right = cur !== undefined && cur.owner === s.owner && !cur.ended
     const mine = cur === undefined || cur.givenBy === keeperOf(s.id)
-    if (!right && mine) await giveDeskToOwner(ctx, s, desk, false)
+    if (!right && mine) await giveDeskToOwner(ctx, s, desk, false, link)
   }
 }
 
@@ -142,10 +173,13 @@ export async function reconcileDesks(ctx: EffortsCtx): Promise<void> {
 async function changedFromOutside(ctx: EffortsCtx, deskId: string, ownerNow: string | undefined, name: string | undefined): Promise<void> {
   const desk = nameOfDesk(ctx, deskId)
   for (const s of await openWithDesk(ctx, deskId)) {
+    // Only a desk made for the effort follows its owner; for the others a change of owner is not the effort's business.
+    const link = await ctx.store.deskLink(s.id)
+    if (!link?.created || link.desk !== deskId) continue
     if (ownerNow === s.owner) continue
     const text = ownerNow === undefined
-      ? `a mesa ${desk} ficou sem dono, por fora do effort; ele mantém o vínculo`
-      : `o dono da mesa ${desk} mudou por fora do effort (de ${s.ownerName || s.owner} para ${name ?? ownerNow}); ele mantém o vínculo e a posse volta a seguir o dono do effort na próxima troca`
+      ? `a mesa ${desk} ficou sem dono, por fora da frente; ele mantém o vínculo`
+      : `o dono da mesa ${desk} mudou por fora da frente (de ${s.ownerName || s.owner} para ${name ?? ownerNow}); ele mantém o vínculo e a posse volta a seguir o dono da frente na próxima troca`
     await say(ctx, s.id, text, { from: s.ownerName || s.owner, ...(ownerNow !== undefined ? { to: name ?? ownerNow } : {}) })
   }
 }

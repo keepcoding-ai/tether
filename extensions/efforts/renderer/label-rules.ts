@@ -62,7 +62,7 @@ export function usesByLabel(efforts: readonly Pick<Summary, 'labels'>[]): Map<st
 }
 
 /** "3 efforts" / "1 effort" / "nenhum effort". */
-export const effortsCount = (n: number): string => (n === 0 ? 'nenhum effort' : n === 1 ? '1 effort' : `${n} efforts`)
+export const effortsCount = (n: number): string => (n === 0 ? 'nenhuma frente' : n === 1 ? '1 frente' : `${n} frentes`)
 
 /** The question the removal asks: it says in how many efforts the label is and that it leaves the bar. */
 export function removeQuestion(text: string, uses: number, pinned: boolean): string {

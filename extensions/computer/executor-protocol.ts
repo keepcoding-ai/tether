@@ -161,7 +161,7 @@ export interface ExecOps {
   mouse_up: { args: { x?: number; y?: number; button?: MouseButton; guard?: Guard }; result: { pressed: false } }
   scroll: { args: { x?: number; y?: number; dx?: number; dy?: number; modifiers?: Modifier[]; guard?: Guard }; result: { dx: number; dy: number } }
   type: { args: { text: string; delayMs?: number; expect?: number }; result: { chars: number } }
-  key: { args: { keys: string; repeat?: number; hold?: number; down?: boolean; up?: boolean }; result: { keys?: number } }
+  key: { args: { keys: string; repeat?: number; hold?: number; down?: boolean; up?: boolean; expect?: number; dry?: boolean }; result: { keys?: number; down?: number; up?: number; foreground?: { hwnd: number; title: string }; events?: Array<{ vk: number; scan: number; flags: number }> } }
   windows: { args: { all?: boolean; title?: string }; result: { windows: WindowInfo[]; count: number } }
   elements: { args: { hwnd?: number; id?: string; maxDepth?: number; maxNodes?: number; timeoutMs?: number }; result: { root: ElementNode; hwnd: number; count: number; truncated: boolean } }
   find: { args: { hwnd?: number; name?: string; role?: string; timeoutMs?: number }; result: { found: boolean; hwnd: number; checked: number; element?: ElementNode } }

@@ -30,11 +30,30 @@ export function deskView(e: { desk?: string } & DeskInfo, known: ReadonlyMap<str
 }
 
 /** The small line under the Mesa property: who rules the desk because of the effort. */
-export const DESK_RULE_TEXT = 'o dono do effort manda nesta mesa'
+export const DESK_RULE_TEXT = 'o dono da frente manda nesta mesa'
 
-/** The options of the property's selector: "Sem mesa" first, then the desks that exist (a gone desk is not offered). */
-export function deskOptions(known: readonly { id: string; name: string }[]): { value: string; text: string }[] {
-  return [{ value: '', text: 'Sem mesa' }, ...known.map(d => ({ value: d.id, text: d.name }))]
+/** The value of the selector's "new desk" option: never a desk id (ids are `desk-N`). */
+export const NEW_DESK_VALUE = '__new-desk__'
+/** The words of that option. */
+export const NEW_DESK_TEXT = 'Nova mesa para esta frente'
+
+/**
+ * Whether a refusal of `set` says the daemon does not know the desk (yet): a desk just made in the app reaches the daemon's map
+ * a moment later, so the `set` that follows its creation tries again for a short while.
+ */
+export const isUnknownDeskRefusal = (message: string): boolean => /nenhuma mesa tem o id ou o nome/.test(message)
+/** The tries and the wait between them (ms) for that case. */
+export const NEW_DESK_RETRY = { tries: 25, waitMs: 120 } as const
+
+/** The name of the desk made for an effort: its title (trimmed), or its id when the title is empty. */
+export const newDeskName = (e: { title?: string; id: string }): string => e.title?.trim() || e.id
+
+/**
+ * The options of the property's selector: "Sem mesa" first, then the desks that exist (a gone desk is not offered), then, when
+ * the host can make a desk (`canCreate`), "Nova mesa para este effort".
+ */
+export function deskOptions(known: readonly { id: string; name: string }[], canCreate = false): { value: string; text: string }[] {
+  return [{ value: '', text: 'Sem mesa' }, ...known.map(d => ({ value: d.id, text: d.name })), ...(canCreate ? [{ value: NEW_DESK_VALUE, text: NEW_DESK_TEXT }] : [])]
 }
 
 /** The author the daemon uses for what it tells on its own. */

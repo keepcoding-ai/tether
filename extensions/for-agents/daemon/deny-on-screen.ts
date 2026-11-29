@@ -1,4 +1,4 @@
-// The refusal of a permission card on the screen of an unsafe guia nobody commands (Soul and Codex; Claude has its own hook).
+// The refusal of a permission card on the screen of an unsafe guia nobody commands (Soul, Hands and Codex; Claude has its own hook).
 //
 // A guia launched with its permissions released (`SlotState.unsafe`) that still shows a permission card is a card that would wait
 // for a person for good (the engine only asks about what it judges dangerous). With no owner to answer it, the tether answers
@@ -30,10 +30,12 @@ export const DENY_MESSAGE =
   'Não reescreva o mesmo comando de outro jeito. Repense o passo na direção da segurança: por que isto precisava ser feito? ' +
   'Na dúvida, deixe como está e relate.'
 
-/** `agents.denyPermissionPromptsOnScreen` in settings.json; read at every edge. Default on: only `false` turns it off. */
-export const SETTING_KEY = 'agents.denyPermissionPromptsOnScreen'
+/** `extensions.for-agents.denyPermissionPromptsOnScreen` in settings.json (declared in the manifest); read at every edge. Default on: only `false` turns it off. */
+export const SETTING_KEY = 'extensions.for-agents.denyPermissionPromptsOnScreen'
+/** The key before the manifest declared it: still honoured when the new one is unset. */
+export const LEGACY_SETTING_KEY = 'agents.denyPermissionPromptsOnScreen'
 /** The engines this covers. */
-const KINDS: readonly string[] = ['soul', 'codex']
+const KINDS: readonly string[] = ['soul', 'hands', 'codex']
 /** After "no", how long the card has to leave the screen before the message is delivered, and how often it is checked. */
 export const GONE_WAIT_MS = 4000
 export const GONE_POLL_MS = 150
@@ -113,7 +115,7 @@ export class ScreenDenier {
   /** The pane's own conditions: live, an engine covered, unsafe, waiting for the person and commanded by no one. */
   private qualifies(s: SlotState | undefined): s is SlotState {
     if (!s || !slotIsLive(s) || !s.unsafe || !KINDS.includes(s.kind) || s.attention !== 'waiting' || s.attentionFor) return false
-    if (this.api.settings.get<unknown>(SETTING_KEY) === false) return false
+    if ((this.api.settings.get<unknown>(SETTING_KEY) ?? this.api.settings.get<unknown>(LEGACY_SETTING_KEY)) === false) return false
     return this.store.effectiveOf(s.slotId).commander === undefined
   }
 
