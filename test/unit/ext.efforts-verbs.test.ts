@@ -3,6 +3,7 @@
 // (test/fixtures/channels/agent.cjs, no LLM); the person is the requests' `app` client. The MCP exit is the door's verb registry;
 // the CLI exit is the pipe's `verb` request. The user's home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -234,6 +235,20 @@ describe('efforts verbs and requests (M1 T2)', () => {
     okd(await call(B, 'detach', { effort: id, name: 'planta-v1.txt' }))
     assert.deepEqual(okd(await call(B, 'read', { effort: id })).attachments, [])
     assert.equal(codeOf(await call(A, 'attach', { effort: id, path: join(home, '.env') })), 'secret-file')
+  })
+
+  test('attach takes content (base64 with a name): written in, never over another, refused when secret, empty, broken or too large', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+    assert.equal(okd(await call(A, 'attach', { effort: id, name: 'print.png', content: png.toString('base64') })).name, 'print.png')
+    assert.equal(okd(await call(A, 'attach', { effort: id, name: 'print.png', content: png.toString('base64') })).name, 'print (2).png')
+    assert.deepEqual(readFileSync(join(home, 'efforts', id, 'attachments', 'print.png')), png)
+    assert.equal(codeOf(await call(A, 'attach', { effort: id, name: '.env', content: 'WA==' })), 'secret-file')
+    assert.equal(codeOf(await call(A, 'attach', { effort: id, content: 'WA==' })), 'bad-request')
+    assert.equal(codeOf(await call(A, 'attach', { effort: id, name: 'x.png', content: '=' })), 'empty-content')
+    assert.equal(codeOf(await call(A, 'attach', { effort: id, name: 'x.png', content: '%%%' })), 'bad-content')
+    assert.equal(codeOf(await call(A, 'attach', { effort: id, name: 'x.png', content: Buffer.alloc(20 * 1024 * 1024 + 1).toString('base64') })), 'too-large')
+    assert.equal(codeOf(await call(A, 'attach', { effort: id })), 'bad-request')
+    for (const n of ['print.png', 'print (2).png']) okd(await call(B, 'detach', { effort: id, name: n }))
   })
 
   test('path says where EFFORT.md and an attachment are, worked out now; an unknown attachment is refused', async () => {

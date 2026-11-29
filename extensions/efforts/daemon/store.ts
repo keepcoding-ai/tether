@@ -1,5 +1,5 @@
 // The efforts' record on disk and in memory. All text goes through `io` (asynchronous, no node:fs here: the sync ratchet counts
-// it); only the copy of an attachment uses node's own copyFile (exclusive, so a repeated name never overwrites).
+// it); only the copy (or the write of pasted bytes) of an attachment uses node's own exclusive calls, so a repeated name never overwrites.
 //
 //   <home>/efforts/index.json            { version: 1, efforts: Summary[] }   rebuilt from the folders when missing or corrupt
 //   <home>/efforts/labels.json           { version: 1, labels: Label[] }
@@ -11,7 +11,7 @@
 // Memory is bounded by the number of efforts (one summary each). No timer lives here: writes of one effort run one after
 // another through a per-id promise chain that forgets the id when it drains. No lock: whoever acts is only recorded.
 import { constants } from 'node:fs'
-import { copyFile } from 'node:fs/promises'
+import { copyFile, writeFile } from 'node:fs/promises'
 import { join, resolve as resolvePath } from 'node:path'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { codeLabel, normalizeCodeRef, repoKey, CODE_MAX, type CodeRef } from '../code-rules.ts'
@@ -74,7 +74,8 @@ export interface EffortsStore {
   labels(): Promise<Label[]>
   saveLabel(input: LabelInput, who: Author): Promise<Label>
   removeLabel(id: string, who: Author): Promise<void>
-  attach(id: string, sourcePath: string, opts: { name?: string } | undefined, who: Author): Promise<{ name: string }>
+  /** Attaches a file of this machine (copied in) or, with `opts.bytes`, content held in memory (written under `opts.name`; `sourcePath` unused). */
+  attach(id: string, sourcePath: string, opts: { name?: string; bytes?: Uint8Array } | undefined, who: Author): Promise<{ name: string }>
   renameAttachment(id: string, from: string, to: string, who: Author): Promise<{ name: string }>
   detach(id: string, name: string, who: Author): Promise<void>
   attachments(id: string): Promise<Attachment[]>
@@ -491,15 +492,22 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
 
     attach(id, sourcePath, o, who) {
       return mutate(id, who, async (cur) => {
+        const bytes = o?.bytes
         const wanted = safeAttachmentName(o?.name ?? sourcePath)
         if (!wanted) throw new EffortError('bad-name')
-        const src = await io.stat(sourcePath).catch(() => undefined)
-        if (!src || !src.isFile) throw new EffortError('no-source')
+        if (bytes === undefined) {
+          const src = await io.stat(sourcePath).catch(() => undefined)
+          if (!src || !src.isFile) throw new EffortError('no-source')
+        }
         await io.mkdirp(file(id, 'attachments'))
         let name: string | undefined
         for (let n = 1; n <= NAME_TRIES && name === undefined; n++) {
           const cand = numberedName(wanted, n)
-          try { await copyFile(sourcePath, file(id, `attachments/${cand}`), constants.COPYFILE_EXCL); name = cand } catch (e) {
+          try {
+            if (bytes !== undefined) await writeFile(file(id, `attachments/${cand}`), bytes, { flag: 'wx' })
+            else await copyFile(sourcePath, file(id, `attachments/${cand}`), constants.COPYFILE_EXCL)
+            name = cand
+          } catch (e) {
             if ((e as { code?: string }).code !== 'EEXIST') throw e
           }
         }
