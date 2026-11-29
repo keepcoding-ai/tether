@@ -21,6 +21,8 @@ export interface ChannelPanes {
   open(channelId: string, name?: string): void
   /** Opens the channel as a tab on a desk out of view, without switching desks or taking the keyboard; false when refused (desk unknown, or the channel already has a tab). */
   openOn(channelId: string, deskId: string, name?: string): boolean
+  /** "Abrir o canal da mesa X": born in X (here when X is gone) and the person goes there; an open channel is brought forward. */
+  openAtDesk(channelId: string, deskId: string, name?: string): void
   snapshot(channelId: string): PaneSnapshot | undefined
   /** The channel's view outside the dockview (the Regency's centre): the same view as the tab, with no tab of its own. */
   mountEmbed(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel
@@ -133,6 +135,12 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
     return ui.panes.openOnDesk(paneOptions(channelId, name), deskId) !== undefined
   }
 
+  const openAtDesk = (channelId: string, deskId: string, name?: string): void => {
+    const id = channelPaneId(channelId)
+    if (!ui.panes.find(id) && !ui.panes.openOnDesk(paneOptions(channelId, name), deskId, { front: true })) ui.panes.open(paneOptions(channelId, name))
+    ui.panes.reveal(id)
+  }
+
   // The palette's rows to react to the focused speech (what has a key has a menu): they act on the channel pane that is active.
   const activeChannelPane = (): ChannelView | undefined => {
     const id = ui.panes.activeId()
@@ -181,5 +189,5 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
   ui.test.expose('scrollTo', (channelId: string, top: number): void => paneOf(channelId)?.scrollTo(top))
   ui.test.expose('loadOlder', (channelId: string): Promise<void> => paneOf(channelId)?.olderNow() ?? Promise.resolve())
 
-  return { disposables, open, openOn, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech }
+  return { disposables, open, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech }
 }

@@ -147,6 +147,7 @@ export function activate(ui: TetherUi): IDisposable[] {
    */
   function openTextFile(path: string, opts: OpenFileOptions): void {
     const existing = noteByPath(path)
+    if (existing && opts.quiet) return
     if (existing) {
       // Wherever the tab is (another desk, a pad, the drawer): its place comes to the front.
       ui.panes.reveal(existing.id)
@@ -163,7 +164,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     const panel = ui.panes.open(options, { ...(opts.side ? { target: { level: 'pane', placement: 'right' } as Target } : {}), ...(reference ? { reference } : {}) })
     ui.layout.scheduleSave()
     if (opts.position) notes.get(panel.id)?.reveal(opts.position)
-    requestAnimationFrame(() => ui.panes.focus(panel.id))
+    if (!opts.quiet) requestAnimationFrame(() => ui.panes.focus(panel.id))
   }
 
   /** "Salvar nota como…": the OS save dialog; the note moves to the chosen file (the old one stays as it was). */
@@ -247,12 +248,13 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
 
   /** The preview of `path`, in the group of `reference` or beside it; an existing one is brought forward instead. */
-  function showPreview(path: string, opts: { side: boolean; reference?: string; deskId?: string }): IDockviewPanel | undefined {
+  function showPreview(path: string, opts: { side: boolean; reference?: string; deskId?: string; quiet?: boolean }): IDockviewPanel | undefined {
     const kind = isHtmlPath(path) ? 'html' : isImagePath(path) ? 'image' : 'md'
     const key = path.toLowerCase()
     const existing = [...previews.values()].find(p => p.kind === kind && p.path.toLowerCase() === key)
     if (existing) {
       const panel = ui.panes.find(existing.id)
+      if (opts.quiet) return panel
       panel?.api.setActive()
       requestAnimationFrame(() => existing.focus())
       return panel
@@ -266,7 +268,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
     const panel = ui.panes.open(options, { ...(opts.side ? { target: { level: 'pane', placement: 'right' } as Target } : {}), reference: opts.reference! })
     ui.layout.scheduleSave()
-    // In its own group the preview takes the keyboard; beside the editor the person keeps typing.
+    // In its own group the preview takes the keyboard; beside the editor the person keeps typing; a quiet open takes none.
+    if (opts.quiet) return panel
     if (opts.side) { setActive(opts.reference); requestAnimationFrame(() => ui.panes.focus(opts.reference)) }
     else requestAnimationFrame(() => ui.panes.focus(panel.id))
     return panel
@@ -277,7 +280,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (opts.deskId) { showPreview(path, { side: opts.side, deskId: opts.deskId }); return }
     const reference = opts.reference ?? activeId()
     if (!reference) { addNotePanel(path); return } // no pane at all: nothing to put a tab next to
-    showPreview(path, { side: opts.side, reference })
+    showPreview(path, { side: opts.side, reference, ...(opts.quiet ? { quiet: true } : {}) })
   }
 
   /** From a preview back to its file: the open editor is brought forward (at the preview's line), else the file is opened in the preview's group. */

@@ -6,7 +6,7 @@ import { CHANNEL_PANE_PREFIX, CMD } from '../manifest.ts'
 import type { Directory } from './commands.ts'
 import { ICON, MENU } from './texts.ts'
 
-export function createMenus(ui: TetherUi, dir: Directory, open: (channelId: string, name?: string) => void): Disposable[] {
+export function createMenus(ui: TetherUi, dir: Directory, open: (channelId: string, name?: string) => void, openAtDesk: (channelId: string, deskId: string, name?: string) => void): Disposable[] {
   const anyOpen = (): boolean => dir.list().some(c => !c.closed)
 
   const tab = ui.panes.tabMenu(pane => {
@@ -20,7 +20,7 @@ export function createMenus(ui: TetherUi, dir: Directory, open: (channelId: stri
   const pill = ui.desks.menu((deskId): ContextMenuRow[] => {
     const rows: ContextMenuRow[] = []
     const here = dir.list().find(c => c.desk === deskId && !c.closed)
-    if (here) rows.push({ icon: ICON.channel, label: MENU.openDesk(here.name), run: () => open(here.id, here.name) })
+    if (here) rows.push({ icon: ICON.channel, label: MENU.openDesk(here.name), run: () => openAtDesk(here.id, deskId, here.name) })
     if (dir.list().length > 0) rows.push({ icon: ICON.channel, label: MENU.openAny, run: () => { void ui.commands.run(CMD.open) } })
     return rows
   })

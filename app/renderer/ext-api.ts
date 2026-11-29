@@ -842,7 +842,7 @@ export interface TetherUi {
      * The channels extension tells the core which channels exist (a synchronous cache, open and closed) and how to open one:
      * `#name` of an existing channel becomes a link on every surface, and tether://channel/<id> opens its pane.
      */
-    provideChannels(source: { list(): readonly { id: string; name: string; closed?: boolean }[]; open(channelId: string, opts?: { deskId?: string }): 'born' | 'revealed' | 'none' }): IDisposable
+    provideChannels(source: { list(): readonly { id: string; name: string; closed?: boolean }[]; open(channelId: string, opts?: { deskId?: string; quiet?: boolean }): 'born' | 'revealed' | 'none'; paneOf(channelId: string): string | undefined }): IDisposable
     /**
      * The web-bridge extension tells the core how to open an http(s) link in the browser the Bridge has connected:
      * `browser()` names it, synchronously (undefined while none is connected: the menu row then stays out).

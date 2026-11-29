@@ -68,6 +68,21 @@ describe('tether link / focus', () => {
     assert.deepEqual(parseTetherUrl(focusLink(parseFocusArgs([file, '--pad=global']), env)), { kind: 'note', path: file, pad: { scope: 'global' } })
   })
 
+  test('focus --front: the link asks for the front, for a note, a channel and a pad; without it the link says nothing', () => {
+    const file = join(dir, 'open', '.tether', 'notes', 'todo.md')
+    const withSlot = { ...env, TETHER_SLOT_ID: '1a2b3c4d' }
+    assert.deepEqual(parseFocusArgs([file, '--front']), { target: file, front: true })
+    assert.throws(() => parseFocusArgs([file, '--front=1']), /não leva valor/)
+    assert.deepEqual(parseTetherUrl(focusLink(parseFocusArgs([file, '--front']), withSlot)), { kind: 'note', path: file, slot: '1a2b3c4d', front: true })
+    assert.deepEqual(parseTetherUrl(focusLink(parseFocusArgs([file]), withSlot)), { kind: 'note', path: file, slot: '1a2b3c4d' })
+    assert.equal(focusLink(parseFocusArgs(['tether://channel/c_abc1234', '--front']), withSlot), 'tether://channel/c_abc1234?slot=1a2b3c4d&front=1')
+    assert.equal(focusLink(parseFocusArgs(['tether://channel/c_abc1234', '--front']), env), 'tether://channel/c_abc1234?front=1')
+    assert.equal(focusLink(parseFocusArgs(['tether://channel/c_abc1234?slot=ffff0000', '--front']), withSlot), 'tether://channel/c_abc1234?slot=ffff0000&front=1')
+    assert.deepEqual(parseTetherUrl(focusLink(parseFocusArgs([file, '--pad', '--front']), withSlot)), { kind: 'note', path: file, pad: { scope: 'panel', slot: '1a2b3c4d' }, front: true })
+    assert.deepEqual(parseTetherUrl(focusLink(parseFocusArgs([file, '--pad']), withSlot)), { kind: 'note', path: file, pad: { scope: 'panel', slot: '1a2b3c4d' } })
+    assert.equal(focusLink(parseFocusArgs(['tether://tab/ffff0000', '--front']), withSlot), 'tether://tab/ffff0000')
+  })
+
   test('focus --pad: the panel pad needs a slot; only a file goes into a pad', () => {
     const file = join(dir, 'open', '.tether', 'notes', 'todo.md')
     assert.throws(() => focusLink(parseFocusArgs([file, '--pad']), env), /de qual painel/)
