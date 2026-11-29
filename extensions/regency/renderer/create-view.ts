@@ -25,7 +25,8 @@ export interface CreateAgent { id: string; kind: string; name: string }
 export interface CreateRunEnd { ok: boolean; text?: string; after(): void }
 
 export interface CreateViewHost {
-  items(): readonly CreateItem[]
+  /** The rows of "+ Novo"; `deskId`: the desk whose habit orders the recent profiles. */
+  items(deskId?: string): readonly CreateItem[]
   desks(): DeskTree
   owners(): RegencyInput['owners']
   /** Every channel the app knows (open and closed). */
@@ -33,10 +34,10 @@ export interface CreateViewHost {
   agents(): readonly CreateAgent[]
   /** The window's projects. */
   projects(): readonly { path: string; name: string; pinned: boolean }[]
-  recentFolders(): Promise<string[]>
+  recentFolders(deskId?: string): Promise<string[]>
   pickFolder(initial?: string): Promise<string | null>
-  /** The folder a new pane starts in when nothing else says. */
-  defaultFolder(): string | undefined
+  /** The folder a new pane starts in when nothing else says (the habit of the desk, when there is one). */
+  defaultFolder(deskId?: string): string | undefined | Promise<string | undefined>
   pickList<T>(spec: PickSpec<T>): Promise<T | undefined>
   pickMany<T>(spec: PickManySpec<T>): Promise<T[] | undefined>
   /** The tier the Regency is drawn in ('mobile' makes the card a sheet). */
@@ -216,12 +217,19 @@ export class CreateCard {
     this.set(prev)
   }
 
+  /** The desk the new pane goes to, when it is an existing one: its habits suggest the folder and the recent profiles. */
+  private deskForHabit(): string | undefined {
+    const id = this.state.draft.deskId
+    return id !== undefined && id !== NEW_DESK ? id : undefined
+  }
+
   /** What the next step shows without asking: the folder, the new desk's colour. */
   private fillDefaults(): void {
     const d = this.state.draft
     if ((d.what === 'agent' || d.what === 'terminal' || d.what === 'note') && (d.cwd ?? '') === '') {
-      const f = this.host.defaultFolder()
-      if (f) this.patch({ cwd: f })
+      const f = this.host.defaultFolder(this.deskForHabit())
+      if (typeof f === 'string') this.patch({ cwd: f })
+      else if (f) void f.then(v => { if (v && this.dialog && (this.state.draft.cwd ?? '') === '') this.patch({ cwd: v }) }, () => undefined)
     }
     if ((d.what === 'desk' || d.deskId === NEW_DESK) && d.newDesk === undefined) this.patch({ newDesk: { name: '', color: 'blue' } })
   }
@@ -263,7 +271,7 @@ export class CreateCard {
 
   /** The Agent tile: the profile by engine (the same rows as "Novo painel…"), then on. */
   private async chooseAgent(): Promise<void> {
-    const items = this.host.items().filter(isAgentItem)
+    const items = this.host.items(this.deskForHabit()).filter(isAgentItem)
     const id = await this.picked(this.host.pickList<string>({
       title: 'Novo agente: qual agente', placeholder: 'Nome do perfil ou do motor', emptyText: 'Nenhum perfil de agente', items: items.map(i => this.profileRow(i)),
     }))
@@ -278,7 +286,7 @@ export class CreateCard {
   }
 
   private async chooseShell(): Promise<void> {
-    const items = this.host.items().filter(isShellItem)
+    const items = this.host.items(this.deskForHabit()).filter(isShellItem)
     const id = await this.picked(this.host.pickList<string>({ title: 'Terminal: o shell', placeholder: 'Nome do perfil', emptyText: 'Nenhum perfil de terminal', items: items.map(i => this.profileRow(i)) }))
     if (id === undefined || !this.dialog) return
     this.patch({ kind: 'shell', profileId: id })
@@ -291,7 +299,7 @@ export class CreateCard {
     if (this.host.afar) { await this.chooseKnownFolder(this.host.afar); return }
     const PICK = '\u0000pick'
     const projects = this.host.projects()
-    const recent = await this.host.recentFolders().catch(() => [] as string[])
+    const recent = await this.host.recentFolders(this.deskForHabit()).catch(() => [] as string[])
     const seen = new Set(projects.map(p => p.path.toLowerCase()))
     const rows: PickItem<string>[] = [
       ...projects.map(p => ({ value: p.path, label: p.name, detail: p.path, icon: p.pinned ? 'push-pin' : 'folder', group: 'Projetos' })),

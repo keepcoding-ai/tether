@@ -2,6 +2,7 @@
 //   - the open/closed state and where the focus returns to;
 //   - the Esc rule: who owns an Esc key inside the drawer;
 //   - which shell the drawer opens when it is empty.
+import { suggestFolder, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { SlotKind } from '../../src/daemon/protocol.ts'
 
 // ---------- open / closed, and the focus to give back ----------
@@ -74,12 +75,12 @@ export function escAction(input: EscInput): EscAction {
 // ---------- the shell an empty drawer opens ----------
 
 /**
- * The folder for the drawer's default shell: where the user is working (the pane in focus), else the shell
- * profile's folder, else the most recent folder. Undefined when none is known (the chooser opens instead).
+ * The folder for the drawer's default shell (core/desk-habits): where the user is working (the pane in focus), else the most
+ * recent folder (the drawer has no desk: only the overall habit), else the shell profile's folder. Undefined when none is known
+ * (the chooser opens instead).
  */
-export function quickCwd(sources: { paneCwd?: string; profileCwd?: string; recent?: string }): string | undefined {
-  for (const c of [sources.paneCwd, sources.profileCwd, sources.recent]) if (c && c.trim()) return c
-  return undefined
+export function quickCwd(sources: { paneCwd?: string; profileCwd?: string; habits: HabitSet }): string | undefined {
+  return suggestFolder({ habits: sources.habits, ...(sources.paneCwd ? { pointed: sources.paneCwd } : {}), ...(sources.profileCwd ? { profileCwd: sources.profileCwd } : {}) })
 }
 
 // ---------- attention ----------

@@ -74,11 +74,14 @@ describe('Esc inside the drawer', () => {
 })
 
 describe('the default shell of an empty drawer', () => {
-  test('folder: the pane you came from, else the profile\'s, else the most recent one', () => {
-    assert.equal(quickCwd({ paneCwd: 'D:\\a', profileCwd: 'D:\\b', recent: 'D:\\c' }), 'D:\\a')
-    assert.equal(quickCwd({ profileCwd: 'D:\\b', recent: 'D:\\c' }), 'D:\\b')
-    assert.equal(quickCwd({ paneCwd: '  ', profileCwd: '', recent: 'D:\\c' }), 'D:\\c')
-    assert.equal(quickCwd({}), undefined)
+  test("folder: the pane you came from, else the most recent one, else the profile's", () => {
+    const habits = { desk: { folders: [], profiles: [] }, global: { folders: ['D:/c'], profiles: [] } }
+    const none = { desk: { folders: [], profiles: [] }, global: { folders: [], profiles: [] } }
+    assert.equal(quickCwd({ paneCwd: 'D:/a', profileCwd: 'D:/b', habits }), 'D:/a')
+    assert.equal(quickCwd({ profileCwd: 'D:/b', habits }), 'D:/c')
+    assert.equal(quickCwd({ profileCwd: 'D:/b', habits: none }), 'D:/b')
+    assert.equal(quickCwd({ paneCwd: '  ', profileCwd: '', habits }), 'D:/c')
+    assert.equal(quickCwd({ habits: none }), undefined)
   })
 })
 

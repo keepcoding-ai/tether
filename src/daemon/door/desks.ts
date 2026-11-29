@@ -8,7 +8,7 @@ import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifec
 import type { DeskMap, DeskMapDesk, DeskMapPane } from '../protocol.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
 import type { DoorAgentDesks, DoorDesks } from './types.ts'
-import { HabitKeeper } from './habits.ts'
+import { HabitKeeper, type Habits } from './habits.ts'
 import { placeFor, type DeskInfo, type Origin, type Placement } from '../../core/desk-affinity.ts'
 
 export interface DeskServiceOptions {
@@ -209,6 +209,14 @@ export class DeskService implements DoorDesks {
   /** Remembers what was opened (folder, profile) in the desk where the pane was born and overall; a failure is logged, never thrown. */
   noteHabit(deskId: string | undefined, what: { folder?: string; profileId?: string }): void {
     this.habits.note({ ...(deskId !== undefined ? { deskId } : {}), ...what }).catch((e: unknown) => this.log(`door: hábito não gravado: ${(e as Error).message}`))
+  }
+
+  /** The habits of the desk and the overall ones; empty (and logged) when they cannot be read. */
+  async habitsOf(deskId?: string): Promise<Habits> {
+    try { return await this.habits.habits(deskId) } catch (e) {
+      this.log(`door: hábitos não lidos: ${(e as Error).message}`)
+      return { desk: { folders: [], profiles: [] }, global: { folders: [], profiles: [] } }
+    }
   }
 
   /** What the agent extension registered (`DoorDesks.useAgentDesks`). */
