@@ -134,4 +134,24 @@ describe('the desk on the screen', () => {
     await svc.flush()
     assert.equal(svc.onScreen(), 'd2')
   })
+  test('a map that differs only in onScreen updates it and tells nobody; a changed pane does', async () => {
+    const svc = new DeskService({ log: () => {} })
+    const port = { home: mkdtempSync(join(tmpdir(), 'desk-onscreen-')), broadcast: () => { broadcasts++ }, list: () => [], meta: () => undefined } as never
+    let broadcasts = 0
+    let heard = 0
+    ;(svc as unknown as { port: unknown }).port = port
+    ;(svc as unknown as { resolveReady(): void }).resolveReady()
+    svc.onDidChange(() => { heard++ })
+    const send = (layout: Layout) => svc.handleMap({ t: 'desk-map', map: deskMapOf(layout, typeOf) } as never, undefined as never)
+    const two = [desk('d1', 'A', { f: { p1: 'terminal' } }), desk('d2', 'B', {})]
+    await send(layoutOf(two, { activeDesk: 'd1' }))
+    assert.deepEqual([heard, broadcasts], [1, 1])
+    await send(layoutOf(two, { activeDesk: 'd2' }))
+    assert.equal(svc.onScreen(), 'd2')
+    assert.deepEqual([heard, broadcasts], [1, 1])
+    await send(layoutOf([desk('d1', 'A', { f: { p1: 'terminal', p2: 'terminal' } }), two[1]!], { activeDesk: 'd2' }))
+    assert.deepEqual([heard, broadcasts], [2, 2])
+    assert.equal(svc.onScreen(), 'd2')
+    await svc.flush()
+  })
 })

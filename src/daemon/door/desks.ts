@@ -45,6 +45,8 @@ export class DeskService implements DoorDesks {
   private port: SlotPort | undefined
   private current: DeskMap | undefined
   private currentText: string | undefined
+  /** The map's text without `onScreen`: what decides whether the map changed. */
+  private bodyText: string | undefined
   private byPane = new Map<string, DeskMapDesk>()
   /** The slots whose terminal pane sits in a desk. */
   private shownSlots = new Set<string>()
@@ -188,10 +190,19 @@ export class DeskService implements DoorDesks {
     return this.port
   }
 
-  /** Takes the map as the current one; false when it is the same as before. */
+  /**
+   * Takes the map as the current one; false when it is the same as before. A map that differs only in `onScreen` (the person
+   * switched desks) is kept for `onScreen()` and reported as unchanged: nothing is persisted, broadcast or heard.
+   */
   private adopt(map: DeskMap): boolean {
+    const { onScreen: _screen, ...body } = map
+    const bodyText = JSON.stringify(body)
+    if (bodyText === this.bodyText) {
+      this.current = map
+      return false
+    }
     const text = JSON.stringify(map)
-    if (text === this.currentText) return false
+    this.bodyText = bodyText
     this.current = map
     this.currentText = text
     this.byPane = new Map()
