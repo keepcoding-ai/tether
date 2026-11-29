@@ -106,7 +106,7 @@ describe('remote portal on the bench (RR1.3)', () => {
   test('pairing: begun on the app (a native notice), the device shows the SAS, a wrong entry counts, the right one pairs and persists', async () => {
     const begun = await ext(app, 'pair.begin')
     pairCode = String(begun.code)
-    assert.match(pairCode, /^\d{3} \d{3} \d{3} \d{3}$/)
+    assert.match(pairCode, /^\d{3} \d{3} \d{3} \d{3} \d{3}$/)
     assert.match(String(begun.qr), /^#pair=[A-Za-z0-9_-]+$/)
     assert.equal(begun.state, 'open')
     await until(() => existsSync(noticeFile) && /pareamento de aparelho foi iniciado/.test(readFileSync(noticeFile, 'utf8')), 5_000, 'the native notice of pair.begin')
