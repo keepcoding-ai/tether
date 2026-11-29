@@ -6,9 +6,12 @@
 //   file      a file path, or tether://note?path=…            the pane "Abrir em guia" would open for it (the file openers')
 //   channel   tether://channel/<id>, or a #name link          the channel's pane (the channels extension on)
 //   url       http(s)                                         a tab of the tether's browser (the browser extension on)
+//   pane      an agent (its slot id), while live              its tab, or its own card when it has none
+//   channel   a speech (`name#N`)                             the channel's pane, at that speech
+//   registered an effort, with its extension's preview        whatever the extension shows (link-kinds.ts)
 //   none      a folder, an unknown pane, an address without the browser, a channel without its extension
 import type { LineColumn } from '../shared/file-open.ts'
-import type { LinkTarget } from '../shared/links.ts'
+import { type LinkTarget, registeredKindOf } from '../shared/links.ts'
 import { parseTetherUrl } from '../shared/tether-url.ts'
 import type { LinkHow } from './link-gesture-rules.ts'
 import type { QuickSize } from './quick-card-rules.ts'
@@ -16,8 +19,11 @@ import type { QuickSize } from './quick-card-rules.ts'
 export type LinkPreview =
   | { kind: 'pane'; paneId: string }
   | { kind: 'file'; path: string; position?: LineColumn }
-  | { kind: 'channel'; channelId: string }
+  /** `seq`: the speech the card shows (a speech link); absent, the channel where it was. */
+  | { kind: 'channel'; channelId: string; seq?: number }
   | { kind: 'url'; url: string }
+  /** A target an extension serves (link-kinds.ts): its own preview. */
+  | { kind: 'registered'; linkKind: string; id: string }
 
 export interface LinkPreviewFacts {
   /** Whether the app has a live pane (a tab of any type, or a live agent) with this id. */
@@ -26,11 +32,19 @@ export interface LinkPreviewFacts {
   channels: boolean
   /** The browser extension is on and publishes its opener. */
   tetherBrowser: boolean
+  /** Whether an extension serves this kind of target with a preview (link-kinds.ts). Absent: none does. */
+  kindPreview?(kind: string): boolean
 }
 
 /** The preview of a link; undefined when it has none (the gesture then opens it in a tab). */
 export function linkPreviewOf(target: LinkTarget, facts: LinkPreviewFacts): LinkPreview | undefined {
+  const registered = registeredKindOf(target)
+  if (registered) return facts.kindPreview?.(registered.kind) ? { kind: 'registered', linkKind: registered.kind, id: registered.id } : undefined
   switch (target.kind) {
+    case 'agent':
+      return facts.paneLive(target.id) ? { kind: 'pane', paneId: target.id } : undefined
+    case 'speech':
+      return facts.channels ? { kind: 'channel', channelId: target.channel, seq: target.seq } : undefined
     case 'file':
       if (target.isDirectory) return undefined
       return { kind: 'file', path: target.path, ...(target.position ? { position: target.position } : {}) }

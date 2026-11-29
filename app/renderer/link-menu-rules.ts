@@ -2,7 +2,7 @@
 // One menu for every surface (terminal, markdown preview, channel): right-click on a link opens it. The rows that a gesture
 // also does carry that gesture as the hint on their right (link-gesture-rules.ts: Ctrl is the link key).
 import type { LinkTarget } from '../shared/links.ts'
-import { channelUrl, parseTetherUrl } from '../shared/tether-url.ts'
+import { channelUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
 import { EXTERNAL_HINT, openHint, peekHint, viewHint } from './link-gesture-rules.ts'
 
 /**
@@ -34,6 +34,8 @@ export interface LinkMenuFacts {
    * ("Abrir em guia", Ctrl+click) and beside ("Abrir ao lado").
    */
   tetherBrowser?: boolean
+  /** An extension serves the target's kind (link-kinds.ts: an effort): without one such a target has no menu. */
+  registered?: boolean
 }
 
 /** The follow gesture of a link as the person reads it (link-gesture-rules.ts openHint). */
@@ -56,11 +58,17 @@ export function paneOfLink(target: LinkTarget): string | undefined {
   return link?.kind === 'tab' ? link.id : undefined
 }
 
-/** What "copy" puts in the clipboard: the link, or the path of a file. */
+/**
+ * What "copy" puts in the clipboard: the link, the path of a file, an agent's tether://tab link, a speech's reference
+ * (`name#N`; the channel's link when its name is not known), an effort's id (its extension may copy something else, link-kinds.ts).
+ */
 export function linkCopyText(target: LinkTarget): string | undefined {
   if (target.kind === 'external' || target.kind === 'tether') return target.url
   if (target.kind === 'channel') return channelUrl(target.id)
   if (target.kind === 'file') return target.path
+  if (target.kind === 'agent') return tabUrl(target.id)
+  if (target.kind === 'speech') return target.name ? `${target.name}#${target.seq}` : channelUrl(target.channel)
+  if (target.kind === 'effort') return target.id
   return undefined
 }
 
@@ -114,7 +122,12 @@ export function linkMenuPlan(target: LinkTarget, facts: LinkMenuFacts): LinkMenu
       ]
     }
     case 'channel':
+    case 'agent':
       return [open, ...peeks, 'sep', { action: 'copy', label: 'Copiar link', icon: 'copy' }]
+    case 'speech':
+      return [open, ...peeks, 'sep', { action: 'copy', label: 'Copiar referência', icon: 'copy' }]
+    case 'effort':
+      return facts.registered ? [open, ...peeks, 'sep', { action: 'copy', label: 'Copiar link', icon: 'copy' }] : []
     case 'external':
       // With the tether's browser an address opens in a tab of it (Ctrl+click) and outside with the middle button; without it,
       // it opens outside even on Ctrl+click (the system's browser): one row, the outside one.

@@ -15,7 +15,31 @@ export type LinkTarget =
   | { kind: 'tether'; url: string }
   /** A channel by its id (tether://channel/<id>, or a `#name` that names an existing channel): its pane opens. */
   | { kind: 'channel'; id: string }
+  /**
+   * An agent by its slot id: "Abrir em guia" goes to its tab (a live agent with no tab: its own card), "Espiar" / "Visualizar"
+   * show it in the quick view. It has no outside. Copied as its tether://tab link.
+   */
+  | { kind: 'agent'; id: string }
+  /**
+   * A speech of a channel (`<name>#<seq>`): `channel` is the channel's id, `name` its name as written (what "Copiar referência"
+   * copies). It opens the channel at that speech; its quick view is the channel's, at that speech.
+   */
+  | { kind: 'speech'; channel: string; seq: number; name?: string }
+  /**
+   * A front of work (an effort, `e_…`): the core does not know efforts. An extension declares how it opens and previews
+   * (link-kinds.ts registerLinkKind('effort', …)); with none registered the link is plain text.
+   */
+  | { kind: 'effort'; id: string }
   | { kind: 'ignore' }
+
+/** The kinds of target an extension serves (link-kinds.ts): the core opens them only through what the extension registered. */
+export type RegisteredLinkKind = 'effort'
+export const REGISTERED_LINK_KINDS: readonly RegisteredLinkKind[] = ['effort']
+
+/** The kind and id of a target an extension serves; undefined for the core's own kinds. */
+export function registeredKindOf(target: LinkTarget): { kind: RegisteredLinkKind; id: string } | undefined {
+  return target.kind === 'effort' ? { kind: target.kind, id: target.id } : undefined
+}
 
 /** Whether a URL may leave the app for the system browser: http(s) only (javascript:, file:, mailto:… never). */
 export function isExternalUrl(url: string): boolean {

@@ -91,7 +91,7 @@ import { CORE_SETTINGS } from '../shared/core-settings.ts'
 import { generateSettingsSchema } from '../shared/settings-schema.ts'
 import { monaco, setSettingsSchema } from './monaco.ts'
 import { installMonacoLinks } from './monaco-links.ts'
-import { channelPaneOf, channelRefs, openChannelLink, setChannelSource } from './channel-links.ts'
+import { channelPaneOf, channelRefs, openChannelLink, openSpeechLink, setChannelSource, showSpeechNext } from './channel-links.ts'
 import { type LinkPreview, type LinkPreviewFacts, linkPreviewOf, previewSizeOf } from './link-preview-rules.ts'
 import { type QuickFrame, type QuickSize, quickAbilities } from './quick-card-rules.ts'
 import { isImagePath } from '../shared/preview.ts'
@@ -99,9 +99,12 @@ import type { LineColumn } from '../shared/file-open.ts'
 import { linkBirth, type LinkBirth } from './door/agent-birth-rules.ts'
 import { IS_MAC, howOf, openLink, setLinkHandler, type LinkOrigin } from './link-open.ts'
 import { linkElement } from './link-element.ts'
+import { linkKindHandler, registerLinkKind } from './link-kinds.ts'
+import { createLinkify } from './linkify-dom.ts'
+import { cachedPathResolver } from '../shared/text-paths.ts'
 import { bridgeOpener, type LinkMenuAct, setBridgeOpener, setBrowserOpener, setLinkMenuHandler, setLinkMenuRowsProvider, showLinkMenu, tetherBrowserOpener } from './link-menu.ts'
 import { type LinkMenuAction, type LinkMenuFacts, linkCopyText, isPeekClick, linkMenuPlan, peekKey, relativeCopyText } from './link-menu-rules.ts'
-import type { LinkTarget } from '../shared/links.ts'
+import { type LinkTarget, registeredKindOf } from '../shared/links.ts'
 import { ConfigurationRegistry, readExtensionsSettings, withSetting, writeExtensionsSettings, type ExtensionsSettings, type SettingValue } from '../shared/vscode-configuration-registry.ts'
 import { MenuId, flatItems, type MenuItem as RegistryMenuItem } from '../shared/vscode-menu-registry.ts'
 import { appMenuHtml, coreMenuRegistry, menuItemOf } from './app-menu.ts'
@@ -4323,6 +4326,11 @@ function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
   }
   if (target.kind === 'tether') { void followTetherLink(target.url, origin.side === true); return }
   if (target.kind === 'channel') { openChannelLink(target.id); return }
+  // An agent: its tab (a live one with no tab, its own card); a slot the app does not have live goes the tether://tab way (its dialogs).
+  if (target.kind === 'agent') { if (!focusAgentPane(target.id)) void followTetherLink(tabUrl(target.id)); return }
+  if (target.kind === 'speech') { openSpeechLink(target.channel, target.seq); return }
+  const registered = registeredKindOf(target)
+  if (registered) { linkKindHandler(registered.kind)?.open(registered.id, origin); return }
   if (target.kind !== 'file') return
   if (target.isDirectory) {
     void window.tether.openPath(target.path).then(r => { if (!r.ok) void askDialog(fileOpenFailedSituation(r.message)) })
@@ -4348,6 +4356,7 @@ function linkPreviewFacts(): LinkPreviewFacts {
     paneLive: id => slots.has(id) || !!findPanel(id),
     channels: paneTypes.get(CHANNEL_PANE_TYPE) !== undefined,
     tetherBrowser: tetherBrowserOpener()?.peek !== undefined,
+    kindPreview: kind => linkKindHandler(kind)?.preview !== undefined,
   }
 }
 
@@ -4373,10 +4382,13 @@ function showLinkPreview(preview: LinkPreview, target: LinkTarget, origin: LinkO
       const channel = channelRefs().find(c => c.id === preview.channelId)
       // A channel the extension does not know: opening says so.
       if (!type || !channel) { openLinkInTab(target, origin); return }
+      // A speech link: the view the card lends or builds shows that speech.
+      if (preview.seq !== undefined) showSpeechNext(channel.id, preview.seq)
       quickScreen(CHANNEL_PANE_TYPE, { id: `${type.idPrefix ?? ''}${channel.id}`, title: `#${channel.name}` }, dock, size)
       return
     }
-    case 'file': void quickFile(preview.path, preview.position, target, origin, dock, size)
+    case 'file': void quickFile(preview.path, preview.position, target, origin, dock, size); return
+    case 'registered': linkKindHandler(preview.linkKind)?.preview?.(preview.id, { size, ...(dock ? { over: dock.over } : {}) })
   }
 }
 
@@ -4440,6 +4452,7 @@ function linkMenuFacts(target: LinkTarget, origin: LinkOrigin): LinkMenuFacts {
   return {
     ...(bridgeBrowser ? { bridgeBrowser } : {}),
     ...(target.kind === 'external' && tetherBrowserOpener() ? { tetherBrowser: true } : {}),
+    ...(registeredKindOf(target) && linkKindHandler(registeredKindOf(target)!.kind) ? { registered: true } : {}),
     peekable: linkPreviewOf(target, linkPreviewFacts()) !== undefined, mac: IS_MAC, caseInsensitive: CASE_INSENSITIVE,
     ...(commands.all().some(c => c.id === 'explorer.reveal') ? { explorerRoots: projectFolders.map(f => f.path) } : {}),
     ...(baseDir ? { baseDir } : {}),
@@ -4447,7 +4460,13 @@ function linkMenuFacts(target: LinkTarget, origin: LinkOrigin): LinkMenuFacts {
 }
 
 function runLinkRow(action: LinkMenuAction, target: LinkTarget, origin: LinkOrigin): void {
-  if (action === 'copy') { const text = linkCopyText(target); if (text !== undefined) window.tether.writeClipboard(text); return }
+  if (action === 'copy') {
+    const registered = registeredKindOf(target)
+    const own = registered ? linkKindHandler(registered.kind)?.copy?.(registered.id) : undefined
+    const text = own ?? linkCopyText(target)
+    if (text !== undefined) window.tether.writeClipboard(text)
+    return
+  }
   if (action === 'copy-relative') { const text = relativeCopyText(target, linkMenuFacts(target, origin)); if (text !== undefined) window.tether.writeClipboard(text); return }
   if (target.kind === 'external' && action === 'bridge') { bridgeOpener()?.open(target.url); return }
   if (target.kind === 'external' && (action === 'browser' || action === 'browser-side')) {
@@ -4470,12 +4489,22 @@ setLinkMenuRowsProvider((target, origin) => {
     line === 'sep' ? 'sep' : { label: line.label, ...(line.hint ? { hint: line.hint } : {}), run: () => runLinkRow(line.action, target, origin) })
 })
 
-function showLinkMenuAt(x: number, y: number, target: LinkTarget, origin: LinkOrigin): void {
-  const entries = linkMenuEntries(target, origin)
+function showLinkMenuAt(x: number, y: number, target: LinkTarget, origin: LinkOrigin, extra?: readonly ContextMenuRow[]): void {
+  const own = linkMenuEntries(target, origin)
+  const more = extra?.length ? fromExtMenu(extra) : []
+  const entries = own.length && more.length ? [...own, SEP, ...more] : [...own, ...more]
   if (entries.length) showContextMenu(x, y, entries)
 }
 setLinkMenuHandler(showLinkMenuAt)
 installMonacoLinks()
+
+/** `ui.links.linkify`: links in a text to read, over the one link element; paths asked once per text while fresh (linkify-dom.ts). */
+const linkifyText = createLinkify({
+  element: linkElement,
+  resolve: cachedPathResolver(candidate => window.tether.resolveTerminalLink(undefined, [candidate]).catch(() => null)),
+  channels: () => channelRefs(),
+  os: /Windows/.test(navigator.userAgent) ? 'windows' : 'posix',
+})
 
 // ---------- opening a file ----------
 // Ctrl+P (the quick-open extension), a terminal link and the extensions' "abrir o arquivo-fonte" open a file through the
@@ -6082,6 +6111,8 @@ function activateRendererExtensions(): void {
         resolvePath: candidate => window.tether.resolveTerminalLink(undefined, [candidate]).catch(() => null),
         showMenu: (x, y, target, origin) => showLinkMenu(x, y, target, origin),
         provideChannels: source => add(toDisposable(setChannelSource(source).dispose)),
+        linkify: (text, opts) => linkifyText(text, opts),
+        registerKind: (kind, handler) => add(toDisposable(registerLinkKind(kind, handler).dispose)),
         provideBridge: source => add(toDisposable(setBridgeOpener(source).dispose)),
         provideBrowser: source => add(toDisposable(setBrowserOpener(source).dispose)),
       },

@@ -14,6 +14,10 @@ export interface ChannelSource {
   open(channelId: string, opts?: { deskId?: string; quiet?: boolean }): 'born' | 'revealed' | 'none'
   /** The id of the channel's open pane (to sign it), when it has one. */
   paneOf(channelId: string): string | undefined
+  /** Opens the channel at speech `seq` (or brings it forward and shows it there). Absent: a speech link opens the channel. */
+  openSpeech?(channelId: string, seq: number): boolean
+  /** The next view of the channel to appear shows speech `seq` (a live one shows it now): said before its quick view is built. */
+  showSpeech?(channelId: string, seq: number): void
 }
 
 let source: ChannelSource | undefined
@@ -32,6 +36,17 @@ export function channelRefs(): readonly ChannelRef[] {
 /** Follows a channel link; `undefined` when no extension serves channels, else what the extension did (see `ChannelSource.open`). */
 export function openChannelLink(channelId: string, opts?: { deskId?: string; quiet?: boolean }): 'born' | 'revealed' | 'none' | undefined {
   return source?.open(channelId, opts)
+}
+
+/** Follows a speech link: the channel at that speech; the channel alone when the extension cannot go to a speech. */
+export function openSpeechLink(channelId: string, seq: number): void {
+  if (source?.openSpeech) { source.openSpeech(channelId, seq); return }
+  openChannelLink(channelId)
+}
+
+/** Asks the channel's next view (or the live one) to show speech `seq`; nothing when the extension cannot. */
+export function showSpeechNext(channelId: string, seq: number): void {
+  source?.showSpeech?.(channelId, seq)
 }
 
 /** The open pane of a channel, when the extension serves channels and the channel has one. */
