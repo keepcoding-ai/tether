@@ -15,7 +15,7 @@ import { createKanban } from './kanban.ts'
 import { createList } from './list-view.ts'
 import {
   anyFilter, barOn, boardColumns, decisionCount, decisionsLabel, deskChoices, effortsLabel, nextSort, NO_DESK, ownerOptions, ownerState, readState, sortList,
-  stateParams, visible, type Filter, type SortKey, type ViewKey, type WbState,
+  stateParams, visible, type Filter, type Sort, type SortKey, type ViewKey, type WbState,
 } from './workbench-rules.ts'
 
 /** What the test reads of a pane (the E2E's hook): the text of the screen and the order of its nodes. */
@@ -24,6 +24,7 @@ export interface WorkbenchSnapshot {
   desk: string
   title: string
   filter: Filter
+  sort: Sort
   pill: string | undefined
   count: string
   columns: { status: string; count: string; ids: string[]; narrow: boolean }[]
@@ -96,7 +97,7 @@ export class WorkbenchPane implements IContentRenderer {
       narrow: c.classList.contains('empty'),
     }))
     return {
-      view: this.state.view, desk: this.state.desk, title: this.element.querySelector('.ef-wb-title')?.textContent ?? '', filter: this.state.filter,
+      view: this.state.view, desk: this.state.desk, title: this.element.querySelector('.ef-wb-title')?.textContent ?? '', filter: this.state.filter, sort: this.state.sort,
       pill: this.pill.hidden ? undefined : this.pill.textContent ?? '', count: this.element.querySelector('.ef-fcount')?.textContent ?? '',
       columns: cols, rows: Array.from(this.list.element.querySelectorAll<HTMLElement>('tr.ef-row')).map(x => x.dataset.effort ?? ''), loaded: this.host.client.loaded,
     }
