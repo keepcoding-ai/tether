@@ -82,10 +82,12 @@ export function canMove(from: Visibility, to: Visibility, hasRect: boolean): Mov
 /**
  * Whether a photo asked from afar may capture the surface. A capture in flight makes Electron report the page as visible
  * (unless `stayHidden`), so a hidden surface is never captured from afar: the page would see itself on screen. A shown or
- * parked surface is already in the window, and a plain capture changes nothing the page perceives.
+ * parked surface is already in the window, and a plain capture changes nothing the page perceives. A minimized window draws
+ * nothing, so its pages are hidden to themselves too: no photo from afar then (the capture itself also stays hidden). The
+ * window's `isVisible()` is not part of the rule: the E2E window is offscreen and never shown.
  */
-export function remoteShotAllowed(visibility: Visibility): boolean {
-  return visibility !== 'hidden'
+export function remoteShotAllowed(visibility: Visibility, windowMinimized = false): boolean {
+  return visibility !== 'hidden' && !windowMinimized
 }
 
 /** Whether the shield (when on) is visible: only over a shown surface. */

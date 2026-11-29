@@ -63,6 +63,12 @@ test('remoteShotAllowed: a photo from afar never captures a hidden surface (a ca
   assert.equal(remoteShotAllowed('parked'), true)
 })
 
+test('remoteShotAllowed: a minimized window is never photographed from afar, shown or parked', () => {
+  assert.equal(remoteShotAllowed('shown', true), false)
+  assert.equal(remoteShotAllowed('parked', true), false)
+  assert.equal(remoteShotAllowed('shown', false), true)
+})
+
 test('focusOnPress: only a press by the person on a shown page with the shield down', () => {
   assert.equal(focusOnPress('mouseDown', 'shown', false), true)
   assert.equal(focusOnPress('mouseDown', 'shown', true), false, 'the agent holds the page: the keyboard stays with the interface')

@@ -145,9 +145,12 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     const surface = registry.surface(tabId)
     const wc = surface?.webContents
     if (!surface || !wc || wc.isDestroyed() || wc.isCrashed()) return { ok: false, why: 'not-shown' }
-    if (!remoteShotAllowed(surface.state().visibility)) return { ok: false, why: 'not-shown' }
+    const win = main.window.current()
+    const minimized = !!win && !win.isDestroyed() && win.isMinimized()
+    if (!remoteShotAllowed(surface.state().visibility, minimized)) return { ok: false, why: 'not-shown' }
     const timeout = new Promise<undefined>(r => setTimeout(() => r(undefined), 3000))
-    const img = await Promise.race([wc.capturePage().catch(() => undefined), timeout])
+    // `stayHidden`: a page its window does not show (covered, screen locked) must not be made visible by the capture (Temper RR7, N-1).
+    const img = await Promise.race([wc.capturePage(undefined, { stayHidden: true }).catch(() => undefined), timeout])
     if (!img || img.isEmpty()) return { ok: false, why: 'not-shown' }
     const size = img.getSize()
     for (const t of SHOT_TRIES) {
