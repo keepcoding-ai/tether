@@ -11,11 +11,11 @@ import type { IdentityInput } from '../../../app/renderer/agent-identity.ts'
 import type { ChannelSummary } from '../../channels/daemon/requests.ts'
 import type { EmbeddedChannel, EmbedOptions } from '../../channels/renderer/embed.ts'
 import type { RegencyModel, StateCounts, Target, TreeFilter } from '../model.ts'
-import { CLOSED_ID, TREE_FILTERS, modelSignature, safeName } from '../model.ts'
+import { CLOSED_ID, DEFAULT_FILTER, TREE_FILTERS, modelSignature, narrows, safeName } from '../model.ts'
 import type { CreateFixed } from '../create-rules.ts'
 import {
   DEFAULT_LAYOUT, backToTether, layoutOnTier, layoutParams, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel,
-  setFilter, setNarrowTab, setSystemSection, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierStep,
+  resetFilter, setFilter, setNarrowTab, setSystemSection, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierStep,
   tierPlan, toggleCollapsed, toggleMembers, toggleMode, toggleWaitingFolded, treeColumnOf, type NarrowTab, type RegencyLayout, type RegencyMode, type RegencyView,
   type TabletSide, type Tier,
 } from './layout-rules.ts'
@@ -352,6 +352,13 @@ export class RegencyPane {
     this.repaint()
   }
 
+  /** Back to the default filter: not a choice, so nothing is marked as chosen. */
+  resetFilter(): void {
+    if (this.state.filter === DEFAULT_FILTER) return
+    this.setLayout(resetFilter(this.state))
+    this.repaint()
+  }
+
   /** The tree's search (not kept). The field is the same element before and after: its caret is untouched. */
   setQuery(query: string): void {
     if (this.searchInput.value !== query) this.searchInput.value = query
@@ -613,7 +620,7 @@ export class RegencyPane {
     this.paints++
     this.waitingCount = model.waiting.length
     this.paintCounts()
-    const narrowed = this.state.filter !== 'all' || this.query.trim() !== ''
+    const narrowed = narrows(this.state.filter) ||this.query.trim() !== ''
     // A name being typed in a row keeps its row: the tree waits (the next paint after the rename draws it whole).
     const holdTree = this.renaming !== undefined
     if (holdTree) this.signature = ''
@@ -664,10 +671,10 @@ export class RegencyPane {
 
   private freshen(targets: readonly string[], focus: boolean): void {
     // Made by "+ Novo": a search or a filter that would hide the new row goes (the person asked to see it).
-    if (focus && (this.query !== '' || this.state.filter !== 'all')) {
+    if (focus && (this.query !== '' || narrows(this.state.filter))) {
       this.query = ''
       this.searchInput.value = ''
-      if (this.state.filter !== 'all') this.setLayout(setFilter(this.state, 'all'))
+      if (narrows(this.state.filter)) this.setLayout(resetFilter(this.state))
     }
     this.fresh = { targets, until: Date.now() + FRESH_WAIT_MS, focus }
     this.repaint()
@@ -853,10 +860,10 @@ export class RegencyPane {
     if (next.collapsed.includes(paneId)) next = toggleCollapsed(next, paneId)
     if (next !== this.state) this.setLayout(next)
     this.repaint()
-    if (!this.rowEl(key) && (this.query !== '' || this.state.filter !== 'all')) {
+    if (!this.rowEl(key) && (this.query !== '' || narrows(this.state.filter))) {
       this.query = ''
       this.searchInput.value = ''
-      if (this.state.filter !== 'all') this.setLayout(setFilter(this.state, 'all'))
+      if (narrows(this.state.filter)) this.setLayout(resetFilter(this.state))
       this.repaint()
     }
     this.revealTree()
@@ -1289,7 +1296,7 @@ export class RegencyPane {
       case 'go': this.afterPick(row); this.host.go(step.target); break
       case 'menu': this.openMenu(step.target, row); break
       case 'clear-search': this.setQuery(''); break
-      case 'clear-filter': this.setFilter('all'); break
+      case 'clear-filter': this.resetFilter(); break
       case 'search': this.openSearch(); break
     }
   }
@@ -1315,7 +1322,7 @@ export class RegencyPane {
     if (ev.key === 'Escape') {
       if (this.query !== '') this.setQuery('')
       else if (this.searchOpen) this.closeSearch()
-      else if (this.state.filter !== 'all') this.setFilter('all')
+      else if (narrows(this.state.filter)) this.resetFilter()
       else return
       ev.preventDefault()
       ev.stopPropagation()
@@ -1387,7 +1394,7 @@ export class RegencyPane {
       this.searchInput.focus({ preventScroll: true })
       this.query = ''
       this.searchInput.value = ''
-      this.setLayout(setFilter(this.state, 'all'))
+      this.setLayout(resetFilter(this.state))
       this.repaint()
       return
     }

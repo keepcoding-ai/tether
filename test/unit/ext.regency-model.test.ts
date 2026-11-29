@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  agentTreeOf, CLOSED_ID, CLOSED_LIMIT, closedOf, conversationsOf, filterModel, foldText, modelSignature, regencyModelOf, stateCounts, treeOf,
+  agentTreeOf, CLOSED_ID, CLOSED_LIMIT, closedOf, conversationsOf, filterModel, foldText, modelSignature, narrows, regencyModelOf, stateCounts, treeOf,
   waitingOf, YOU_ID, NAME_SHOWN_MAX, safeName, TREE_FILTERS,
   type RegencyInput,
 } from '../../extensions/regency/model.ts'
@@ -338,6 +338,18 @@ describe('the core\'s empty pane and the empty desks', () => {
     const row = treeOf(input({ desks: d })).find(x => x.target.id === 'd3')!
     assert.deepEqual([row.paneCount, row.panes], [0, []])
     assert.equal(stateCounts(input({ desks: d })).all, 5)
+  })
+
+  test('"awake" is the default and does not narrow: folds stand, the shelf and "Fechadas" show as under "all"', () => {
+    assert.deepEqual([narrows('awake'), narrows('all'), narrows('busy')], [false, false, true])
+    assert.equal(treeOf(input({ collapsed: ['d1'], filter: 'awake' }))[0]!.collapsed, true)
+    const d = tree()
+    d.desks.push({ id: 'browser', name: 'Browser', color: 'blue', kind: 'system', asleep: false, icon: 'globe', panes: [] })
+    d.desks[3]!.panes = []
+    assert.deepEqual(regencyModelOf(input({ desks: d, filter: 'awake' })).shelf, regencyModelOf(input({ desks: d, filter: 'all' })).shelf)
+    assert.ok(regencyModelOf(input({ desks: d, filter: 'awake' })).shelf.length > 0)
+    const closed = [{ slotId: 's1', name: 'x', kind: 'claude', endedAt: 1 }] as unknown as RegencyInput['closed']
+    assert.equal(closedOf(input({ closed, filter: 'awake' })).count, 1)
   })
 
   test('an empty Browser or drawer goes to the shelf (not a desk row) unless a filter or a search narrows the tree', () => {

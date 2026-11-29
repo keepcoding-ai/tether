@@ -1,6 +1,6 @@
 // The Regency's layout, pure: what the pane keeps in its parameters (chosen channel, mode, folded desks...) and the ruler of
 // the four tiers by the pane's width. No DOM. The search text is not kept here: it lives only in the open pane.
-import { TREE_FILTERS, type TreeFilter } from '../model.ts'
+import { DEFAULT_FILTER, TREE_FILTERS, type TreeFilter } from '../model.ts'
 import { DEFAULT_SYSTEM_SECTION, isSystemSection, type SystemSection } from '../system-rules.ts'
 
 export type RegencyMode = 'manage' | 'immersion'
@@ -119,6 +119,9 @@ export function openingTab(saved: NarrowTab, waiting: number): NarrowTab {
 export const setView = (l: RegencyLayout, view: RegencyView): RegencyLayout => ({ ...l, view })
 
 export const setFilter = (l: RegencyLayout, filter: TreeFilter): RegencyLayout => ({ ...l, filter, filterChosen: true })
+
+/** Back to the default filter: not a choice, so the `filterChosen` mark stays as it was. */
+export const resetFilter = (l: RegencyLayout): RegencyLayout => ({ ...l, filter: DEFAULT_FILTER })
 
 /** Which column the right side shows. */
 export const rightColumnOf = (l: RegencyLayout): 'tether' | 'system' => (l.column === 'system' ? 'system' : 'tether')

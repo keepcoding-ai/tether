@@ -124,6 +124,7 @@ describe('acting', () => {
   test('Esc clears the search, then the filter, then nothing', () => {
     assert.deepEqual(step(rows, 'desk:d1', 'Escape', {}, { query: 'ob', filter: 'busy' }), { type: 'clear-search' })
     assert.deepEqual(step(rows, 'desk:d1', 'Escape', {}, { query: '  ', filter: 'busy' }), { type: 'clear-filter' })
+    assert.equal(step(rows, 'desk:d1', 'Escape', {}, { query: '', filter: 'awake' }), undefined)
     assert.equal(step(rows, 'desk:d1', 'Escape'), undefined)
     assert.deepEqual(step([], undefined, 'Escape', {}, { query: 'x', filter: 'all' }), { type: 'clear-search' })
   })

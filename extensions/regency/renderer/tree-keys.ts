@@ -1,6 +1,6 @@
 // The tree's rows as a flat list with stable focus keys, and its keyboard as a pure function: given the focused row and the
 // key, the next focus or the action to run. No DOM; everything in and out is JSON.
-import { CLOSED_ID, type RegencyModel, type Target, type TreeFilter } from '../model.ts'
+import { CLOSED_ID, narrows, type RegencyModel, type Target, type TreeFilter } from '../model.ts'
 
 /** `agent` is an agent's group in the by-agent view: the agent's own pane line, that also folds what it has. */
 export type RowKind = 'desk' | 'group' | 'agent' | 'pane' | 'closed-head' | 'closed'
@@ -84,7 +84,7 @@ export function treeKeyStep(rows: readonly FlatRow[], focused: string | undefine
   if (ev.ctrlKey || ev.altKey || ev.metaKey) return undefined
   if (key === 'Escape') {
     if (state.query.trim() !== '') return { type: 'clear-search' }
-    if (state.filter !== 'all') return { type: 'clear-filter' }
+    if (narrows(state.filter)) return { type: 'clear-filter' }
     return undefined
   }
   if (rows.length === 0) return undefined

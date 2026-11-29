@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  DEFAULT_LAYOUT, layoutOnTier, layoutParams, openSystem, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel, setFilter,
+  DEFAULT_LAYOUT, resetFilter, layoutOnTier, layoutParams, openSystem, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel, setFilter,
   setNarrowTab, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierPlan, tierStep, toggleCollapsed, toggleMembers,
   toggleMode, toggleWaitingFolded, treeColumnOf, waitingSectionOf, type RegencyLayout,
 } from '../../extensions/regency/renderer/layout-rules.ts'
@@ -40,6 +40,12 @@ describe('readLayout', () => {
     // the mark is kept with any pick, and a layout never picked carries none
     assert.equal(readLayout({ filter: 'busy', filterChosen: true }).filterChosen, true)
     assert.equal('filterChosen' in readLayout({}), false)
+  })
+
+  test('resetFilter goes back to "awake" without writing the mark', () => {
+    const r = resetFilter({ ...DEFAULT_LAYOUT, filter: 'busy' })
+    assert.equal(r.filter, 'awake')
+    assert.equal('filterChosen' in r, false)
   })
 
   test('the default does not alias: a read never shares the default array', () => {
