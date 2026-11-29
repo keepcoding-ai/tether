@@ -27,7 +27,7 @@ describe('relay image', { skip: SKIP }, () => {
     const build = docker('build', '-f', 'remote/relay/Dockerfile', '-t', TAG, '.')
     assert.equal(build.status, 0, `docker build failed:\n${build.stderr}`)
     const run = docker('run', '-d', '--name', NAME, '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-      '--health-interval', '2s', '--health-start-period', '1s', '-p', '8787', TAG)
+      '--health-interval', '2s', '--health-start-period', '1s', '-p', '127.0.0.1::8787', TAG)
     assert.equal(run.status, 0, `docker run failed:\n${run.stderr}`)
     const mapped = docker('port', NAME, '8787/tcp').stdout.trim().split('\n')[0] ?? ''
     port = Number(mapped.slice(mapped.lastIndexOf(':') + 1))
