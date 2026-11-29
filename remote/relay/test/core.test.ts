@@ -17,7 +17,9 @@ type Frame<T extends OuterFrame['type']> = Extract<OuterFrame, { type: T }>
 
 function relay(limits: Partial<RelayLimits> = {}): { core: RelayCore; logs: string[] } {
   const logs: string[] = []
-  const core = new RelayCore({ aud: AUD, limits: { failDelayMs: 30, ...limits }, log: (e, f) => logs.push(JSON.stringify({ e, ...f })) })
+  // The uniform refusal goes at arrival + failDelayMs even for a verdict not ready yet: on a busy machine the real
+  // signatures of a valid D_ADMIT can take tens of milliseconds, so the margin is a few times that.
+  const core = new RelayCore({ aud: AUD, limits: { failDelayMs: 150, ...limits }, log: (e, f) => logs.push(JSON.stringify({ e, ...f })) })
   return { core, logs }
 }
 
