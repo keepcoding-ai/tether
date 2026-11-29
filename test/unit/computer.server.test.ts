@@ -76,7 +76,7 @@ const textOf = (r: { content: Array<Record<string, unknown>> }): Record<string, 
 describe('tether-computer: the tools', () => {
   test('the list: every M5 tool, each with a description and an object schema', () => {
     const names = TOOLS.map(t => t.name)
-    assert.deepEqual(names, ['ComputerScreenshot', 'ComputerZoom', 'ComputerDisplays', 'ComputerCursor', 'ComputerClick', 'ComputerMove', 'ComputerDrag', 'ComputerMouseDown', 'ComputerMouseUp', 'ComputerScroll', 'ComputerType', 'ComputerKey', 'ComputerWait', 'ComputerElements', 'ComputerAct', 'ComputerWindows', 'ComputerFocus', 'ComputerOpen', 'ComputerClipboard', 'ComputerBatch'])
+    assert.deepEqual(names, ['ComputerScreenshot', 'ComputerZoom', 'ComputerDisplays', 'ComputerCursor', 'ComputerClick', 'ComputerMove', 'ComputerDrag', 'ComputerMouseDown', 'ComputerMouseUp', 'ComputerScroll', 'ComputerType', 'ComputerKey', 'ComputerWait', 'ComputerElements', 'ComputerAct', 'ComputerWindows', 'ComputerFocus', 'ComputerOpen', 'ComputerClipboard', 'ComputerControl', 'ComputerLog', 'ComputerBatch'])
     for (const t of TOOLS) {
       assert.ok(typeof t.description === 'string' && (t.description as string).length > 30, `${String(t.name)} has a description`)
       assert.equal((t.inputSchema as { type: string }).type, 'object')

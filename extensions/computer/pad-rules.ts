@@ -13,6 +13,12 @@ export const PAD_RESUME = 'Retomar'
 export const PAD_MORE = 'Mostrar mais antigas'
 export const PAD_EMPTY = 'Nenhum agente usou o computador ainda. Quando um agente com a opção "Computer use" agir, as ações dele aparecem aqui.'
 export const PAD_LOADING = 'Carregando…'
+export const PAD_EXPORT = 'Exportar sessão'
+export const PAD_EXPORTING = 'Exportando…'
+
+/** The line under an agent after "Exportar sessão": where the page went (`opened`: the system opened it). */
+export const exportedText = (path: string, opened: boolean): string => (opened ? `Sessão exportada e aberta: ${path}` : `Sessão exportada em ${path}`)
+export const exportFailedText = (message: string): string => `Não foi possível exportar a sessão: ${message}`
 
 export type PadMode = 'agent' | 'paused' | 'person' | 'offline'
 
@@ -41,8 +47,10 @@ export function whenText(at: number, now: number): string {
 export function padStatus(state: ComputerState | null, receivedAt: number, now: number): PadStatus {
   if (!state) return { mode: 'offline', label: 'Sem conexão com o tether', detail: 'O estado do computer use volta quando o app reconectar.', canPause: false, canResume: false, refreshAt: null }
   if (state.control === 'paused') {
-    const since = state.pausedAt !== null ? ` Pausado às ${whenText(state.pausedAt + (receivedAt - state.now), now)}.` : ''
-    return { mode: 'paused', label: 'Pausado', detail: `Nenhum agente usa o mouse nem o teclado até você retomar.${since}`, canPause: false, canResume: true, refreshAt: null }
+    const at = state.pausedAt !== null ? whenText(state.pausedAt + (receivedAt - state.now), now) : null
+    const byAgent = state.pausedBy?.kind === 'agent' ? state.pausedBy.name : null
+    const since = at !== null ? (byAgent ? ` Pausado por ${byAgent} às ${at}.` : ` Pausado às ${at}.`) : (byAgent ? ` Pausado por ${byAgent}.` : '')
+    return { mode: 'paused', label: 'Pausado', detail: `Nenhum agente usa o mouse nem o teclado até ${byAgent ? 'alguém' : 'você'} retomar.${since}`, canPause: false, canResume: true, refreshAt: null }
   }
   const v = frameView(state, receivedAt, now)
   if (state.person.active) return { mode: 'person', label: 'Você está usando', detail: 'Os agentes esperam você parar de mexer no mouse e no teclado.', canPause: true, canResume: false, refreshAt: v.show ? v.hideAt : null }

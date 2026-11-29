@@ -13,9 +13,9 @@
 // With a `journal` (journal.ts), every call is recorded with the thumbnails of the captures it took.
 import type { McpBackend, McpTransport } from '../../src/daemon/mcp-http.ts'
 import { LEGACY_REVISIONS } from '../../src/daemon/ronda-channel.ts'
-import { ControlRefusal, isGated, type ComputerControl, type InputProbe, type RefusalReason } from './control.ts'
+import { ControlRefusal, isGated, type ComputerControl, type ComputerState, type ControlActor, type InputProbe, type RefusalReason } from './control.ts'
 import { ExecutorError, type ExecutorHost } from './executor-host.ts'
-import { briefArgs, briefText, THUMB_SIDE, type ComputerJournal } from './journal.ts'
+import { briefArgs, briefText, LOG_PAGE_MAX, THUMB_SIDE, type ComputerJournal } from './journal.ts'
 import type { ActAction, DisplaysResult, ElementNode, Guard, Mark, Modifier, MouseButton, Rect, ScreenshotArgs, WindowInfo } from './executor-protocol.ts'
 import { captureSize, GeometryError, imageToScreen, type Point, type ShotGeometry } from './geometry.ts'
 
@@ -156,6 +156,9 @@ export const MAX_MARKS = 150
 export const MAX_CLIPBOARD_CHARS = 100_000
 /** How often ComputerWait looks for its element. */
 const WAIT_POLL_MS = 500
+
+/** What ComputerControl does. */
+export const CONTROL_ACTIONS = ['status', 'pause', 'resume'] as const
 
 export const TOOLS: readonly Json[] = [
   {
@@ -310,6 +313,24 @@ export const TOOLS: readonly Json[] = [
       type: 'object',
       properties: { mode: { type: 'string', enum: ['read', 'write'] }, text: { type: 'string', description: 'The text to put on the clipboard (mode write).' } },
       required: ['mode'],
+    },
+  },
+  {
+    name: 'ComputerControl',
+    description: 'The switch of computer use for every agent of this computer, the same one the person has on the "Computador" pad: `status` says whether the mouse and keyboard are open to agents or paused, who paused or resumed it (the person or an agent), which agent holds the turn of the cursor and whether the person is using the mouse or keyboard now; `pause` refuses every agent\'s mouse and keyboard actions (this one\'s too) until someone resumes; `resume` opens them again. Pausing and resuming are recorded in your log.',
+    inputSchema: { type: 'object', properties: { action: { type: 'string', enum: CONTROL_ACTIONS } }, required: ['action'] },
+  },
+  {
+    name: 'ComputerLog',
+    description: `Read your own record of what you did with the computer (only yours): one entry per tool call with time, tool, arguments, result, duration and refusal, most recent first, paged with \`offset\` and \`limit\` (default 50, up to ${LOG_PAGE_MAX}; the answer's \`next\` is the offset of the following page). Entries name their thumbnails in \`shots\`; \`shot\` with one of those names returns that thumbnail as an image. With \`export\` true, writes the whole session as one self-contained HTML page (with the thumbnails in order) and returns its path.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        offset: { type: 'integer', minimum: 0, description: 'Entries to skip, from the newest. Default 0.' },
+        limit: { type: 'integer', minimum: 1, maximum: LOG_PAGE_MAX, description: 'Entries to return. Default 50.' },
+        shot: { type: 'string', description: 'The name of one of your thumbnails (from an entry\'s `shots`): returns it as an image.' },
+        export: { type: 'boolean', description: 'Write the session as an HTML page and return its path.' },
+      },
     },
   },
   {
@@ -502,6 +523,8 @@ export class ComputerMcp {
         return { data: { pressed: keys, ...(down ? { held: true } : {}), ...(up ? { released: true } : {}), ...(r.foreground ? { foreground: r.foreground } : {}) } }
       }
       case 'ComputerWait': return this.wait(slotId, a)
+      case 'ComputerControl': return this.controlTool(slotId, a)
+      case 'ComputerLog': return this.logTool(slotId, a)
       case 'ComputerElements': return this.elements(slotId, a)
       case 'ComputerAct': {
         const id = elementIdOf(a)
@@ -552,6 +575,35 @@ export class ComputerMcp {
       }
       default: throw new ToolInputError(`unknown tool: ${name}`)
     }
+  }
+
+  /** ComputerControl: the person's switch, as the pad has it. Pausing and resuming are the agent's too (no lock). */
+  private async controlTool(slotId: string, a: Json): Promise<Outcome> {
+    const control = this.o.control
+    if (!control) throw new ToolInputError('the control of computer use is not available here')
+    const action = str(a, 'action')!
+    if (!(CONTROL_ACTIONS as readonly string[]).includes(action)) throw new ToolInputError(`"action" must be one of ${CONTROL_ACTIONS.join(', ')}`)
+    const changed = action === 'pause' ? control.pause(slotId) : action === 'resume' ? control.resume(slotId) : undefined
+    return { data: { action, ...(changed !== undefined ? { changed } : {}), ...controlView(slotId, control.state()) } }
+  }
+
+  /** ComputerLog: the slot's own record (a page, one thumbnail, or the HTML export). */
+  private async logTool(slotId: string, a: Json): Promise<Outcome> {
+    const journal = this.o.journal
+    if (!journal) throw new ToolInputError('the record of computer use is not available here')
+    if (a.export === true) {
+      const r = await journal.exportSession(slotId, this.o.control?.name(slotId))
+      return { data: { exported: true, path: r.path, entries: r.entries, shots: r.shots } }
+    }
+    const shot = str(a, 'shot', true)
+    if (shot !== undefined) {
+      const base64 = await journal.shot(slotId, shot)
+      if (base64 === undefined) throw new ToolInputError(`no thumbnail named "${shot}" of yours (names come from an entry's \`shots\`; the oldest are removed to save disk)`)
+      return { data: { shot }, image: { base64, mime: 'image/jpeg' } }
+    }
+    const offset = opt(a, 'offset', { min: 0 }), limit = opt(a, 'limit', { min: 1, max: LOG_PAGE_MAX })
+    const page = await journal.read(slotId, { offset, limit })
+    return { data: { total: page.total, ...(page.next !== undefined ? { next: page.next } : {}), entries: page.entries.map(e => ({ time: new Date(e.at).toISOString(), ...e })) } }
   }
 
   private async screenshot(slotId: string, a: Json): Promise<Outcome> {
@@ -901,6 +953,20 @@ function windowBrief(w: WindowInfo, all: boolean): Json {
     hwnd: w.hwnd, title: w.title, process: w.process, pid: w.pid, rect: w.rect,
     ...(w.minimized ? { minimized: true } : {}), ...(w.foreground ? { foreground: true } : {}),
     ...(all ? { class: w.class, visible: w.visible, ...(w.cloaked ? { cloaked: true } : {}) } : {}),
+  }
+}
+
+const actorView = (who: ControlActor | null | undefined, slotId: string): Json | null =>
+  !who ? null : who.kind === 'person' ? { kind: 'person' } : { kind: 'agent', name: who.name, you: who.slotId === slotId }
+
+/** The control's state as an agent reads it (ISO times; `you` marks the agent itself). */
+export function controlView(slotId: string, s: ComputerState): Json {
+  const iso = (t: number | null | undefined): string | null => (typeof t === 'number' ? new Date(t).toISOString() : null)
+  return {
+    control: s.control,
+    ...(s.control === 'paused' ? { pausedBy: actorView(s.pausedBy, slotId), pausedAt: iso(s.pausedAt) } : { resumedBy: actorView(s.resumedBy, slotId), resumedAt: iso(s.resumedAt) }),
+    personActive: s.person.active,
+    turn: s.turn ? { holder: s.turn.name, you: s.turn.slotId === slotId, ...(s.turn.until !== null ? { freeInMs: Math.max(0, s.turn.until - s.now) } : { holdsUntilBatchEnds: true }) } : null,
   }
 }
 

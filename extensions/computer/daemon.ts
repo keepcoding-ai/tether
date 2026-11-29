@@ -25,8 +25,8 @@ export { manifest } from './manifest.ts'
 
 // What the app (the renderer, which relays main) gets of the control, under ext 'computer': the events and requests named in
 // wire.ts (pure, shared with the renderer).
-import { EVENT_ACTION, EVENT_STATE, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
-export { EVENT_ACTION, EVENT_STATE, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
+import { EVENT_ACTION, EVENT_STATE, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
+export { EVENT_ACTION, EVENT_STATE, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
 
 const asRecord = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : {})
 const slotIdArg = (a: Record<string, unknown>): string => {
@@ -46,6 +46,11 @@ export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests'>, cont
     api.requests.handle(REQUEST_LOG, args => {
       const a = asRecord(args)
       return journal.read(slotIdArg(a), { offset: numArg(a.offset), limit: numArg(a.limit) })
+    }),
+    api.requests.handle(REQUEST_EXPORT, args => {
+      const a = asRecord(args)
+      const id = slotIdArg(a)
+      return journal.exportSession(id, typeof a.name === 'string' && a.name ? a.name : control.name(id))
     }),
     api.requests.handle(REQUEST_SHOT, async args => {
       const a = asRecord(args)
