@@ -97,7 +97,7 @@ export function createPanel(open: (id: string, how: OpenHow) => void, goStatus: 
     const recent = box('Mexidos por último', data.recent.length)
     recent.root.classList.add('ef-p-recent')
     for (const e of data.recent) recent.body.append(row(e, ctx, now, 'status'))
-    if (data.recent.length === 0) recent.body.append(el('div', 'ef-pnone', 'Nenhum effort ainda'))
+    if (data.recent.length === 0) recent.body.append(el('div', 'ef-pnone', 'Nenhuma frente ainda'))
 
     const owners = box('Por agente', data.byOwner.length, true)
     owners.root.classList.add('ef-p-owners')

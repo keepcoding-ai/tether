@@ -78,7 +78,7 @@ export async function effortIdOf(ctx: EffortsCtx, ref: string): Promise<string> 
       cursor = page.next
     } while (cursor)
   }
-  refuse('no-effort', `nenhum effort tem o id ou o canal ${JSON.stringify(ref)}`)
+  refuse('no-effort', `nenhuma frente tem o id ou o canal ${JSON.stringify(ref)}`)
 }
 
 const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
@@ -88,7 +88,7 @@ export async function labelIdsOf(ctx: EffortsCtx, refs: readonly string[]): Prom
   const all = await ctx.store.labels()
   return refs.map((ref) => {
     const hit = all.find((l) => l.id === ref) ?? all.find((l) => fold(l.text) === fold(ref))
-    if (!hit) refuse('no-label', `não há label com o id ou o texto ${JSON.stringify(ref)}`)
+    if (!hit) refuse('no-label', `não há etiqueta com o id ou o texto ${JSON.stringify(ref)}`)
     return hit.id
   })
 }
@@ -112,7 +112,7 @@ export async function createEffort(ctx: EffortsCtx, by: Author, a: CreateArgs): 
   let owner: { id: string; name: string }
   if (a.owner !== undefined) owner = resolveAgent(ctx, a.owner)
   else if (by.id !== USER) owner = { id: by.id, name: by.name }
-  else refuse('no-owner', 'todo effort tem um agente dono: diga quem (owner)')
+  else refuse('no-owner', 'toda frente tem um agente dono: diga quem (owner)')
   const labels = a.labels ? await labelIdsOf(ctx, a.labels) : undefined
   const desk = a.desk ? resolveDesk(ctx, a.desk) : a.desk
   const effort = await ctx.store.create({
@@ -154,7 +154,7 @@ export interface EffortView {
 export async function readEffort(ctx: EffortsCtx, ref: string): Promise<EffortView> {
   const id = await effortIdOf(ctx, ref)
   const got = await ctx.store.get(id)
-  if (!got) refuse('no-effort', `o effort ${id} não existe`)
+  if (!got) refuse('no-effort', `a frente ${id} não existe`)
   const [attachments, activity, room] = await Promise.all([ctx.store.attachments(id), ctx.store.activity(id, { limit: READ_ACTIVITY }), roomOfChannel(ctx, got.effort.channel)])
   return { ...got, effort: withDesk(ctx, got.effort), attachments, activity, ...(room !== undefined ? { room } : {}) }
 }
@@ -180,7 +180,7 @@ export interface SetArgs {
  */
 async function change(ctx: EffortsCtx, by: Author, id: string, patch: Patch, deskCreated = false): Promise<Effort> {
   const cur = await ctx.store.get(id)
-  if (!cur) refuse('no-effort', `o effort ${id} não existe`)
+  if (!cur) refuse('no-effort', `a frente ${id} não existe`)
   const name = ownerNameNow(ctx, patch.owner ?? cur.effort.owner)
   const full: Patch = name !== undefined && patch.ownerName === undefined && name !== cur.effort.ownerName ? { ...patch, ownerName: name } : patch
   // Linking a desk never changes its owner; only a desk made for this effort follows it. A refusal (a system desk) is the `set`'s.
@@ -235,7 +235,7 @@ export async function reopenEffort(ctx: EffortsCtx, by: Author, ref: string): Pr
 export async function tagEffort(ctx: EffortsCtx, by: Author, ref: string, add: readonly string[], remove: readonly string[]): Promise<Effort> {
   const id = await effortIdOf(ctx, ref)
   const cur = await ctx.store.get(id)
-  if (!cur) refuse('no-effort', `o effort ${id} não existe`)
+  if (!cur) refuse('no-effort', `a frente ${id} não existe`)
   const plus = await labelIdsOf(ctx, add)
   const minus = new Set(await labelIdsOf(ctx, remove))
   const labels = [...new Set([...cur.effort.labels, ...plus])].filter((l) => !minus.has(l))
@@ -335,7 +335,7 @@ function wantBranch(v: string, what: string): string {
 
 async function codeOfStored(ctx: EffortsCtx, id: string): Promise<CodeRef[]> {
   const got = await ctx.store.get(id)
-  if (!got) refuse('no-effort', `o effort ${id} não existe`)
+  if (!got) refuse('no-effort', `a frente ${id} não existe`)
   return got.effort.code ?? []
 }
 
@@ -343,7 +343,7 @@ async function codeOfStored(ctx: EffortsCtx, id: string): Promise<CodeRef[]> {
 async function repoOfEffort(kit: CodeKit, cur: readonly CodeRef[], repo: string | PlaceRef): Promise<CodeRef> {
   const ref = await kit.refOf(repo, false)
   const hit = ref ? cur.find((c) => sameRepo(c.repo, ref)) : undefined
-  if (!hit) refuse('no-code', `esse repositório não está no effort. Repositórios: ${cur.map((c) => codeLabel(c)).join(' | ') || 'nenhum'}`)
+  if (!hit) refuse('no-code', `esse repositório não está na frente. Repositórios: ${cur.map((c) => codeLabel(c)).join(' | ') || 'nenhum'}`)
   return hit
 }
 
@@ -357,8 +357,8 @@ export async function addCode(ctx: EffortsCtx, by: Author, ref: string, a: CodeA
   if (a.delivery) wantBranch(a.delivery, 'delivery')
   const repo = (await kit.refOf(a.repo, true))!
   const cur = await codeOfStored(ctx, id)
-  if (cur.some((c) => sameRepo(c.repo, repo))) refuse('code-exists', 'o effort já tem esse repositório: use code-set para mudar o ramo, a entrega ou o pedido de merge')
-  if (cur.length >= CODE_MAX) refuse('too-many', `um effort guarda no máximo ${CODE_MAX} repositórios`)
+  if (cur.some((c) => sameRepo(c.repo, repo))) refuse('code-exists', 'a frente já tem esse repositório: use code-set para mudar o ramo, a entrega ou o pedido de mesclagem')
+  if (cur.length >= CODE_MAX) refuse('too-many', `uma frente guarda no máximo ${CODE_MAX} repositórios`)
   const added: CodeRef = { repo, branch: a.branch, ...(a.delivery ? { delivery: a.delivery } : {}), ...(a.pr ? { pr: a.pr } : {}) }
   return change(ctx, by, id, { code: [...cur, added] })
 }
@@ -406,7 +406,7 @@ export async function codeProbe(ctx: EffortsCtx, path: string): Promise<{ repo: 
 export async function codeMany(ctx: EffortsCtx, ids: readonly string[], fresh = false): Promise<{ efforts: Array<{ id: string; code: CodeState[] }>; unknown?: string[] }> {
   const kit = kitOf(ctx)
   const want = [...new Set(ids)]
-  if (want.length > CODE_MANY_MAX) refuse('too-many', `code-many responde por no máximo ${CODE_MANY_MAX} efforts de uma vez`)
+  if (want.length > CODE_MANY_MAX) refuse('too-many', `code-many responde por no máximo ${CODE_MANY_MAX} frentes de uma vez`)
   const found = await Promise.all(want.map(async (id) => {
     const got = isSafeId(id) ? await ctx.store.get(id) : undefined
     return { id, ...(got ? { code: await kit.states(got.effort.code ?? [], fresh) } : {}) }

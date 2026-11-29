@@ -84,7 +84,7 @@ export interface EffortEmbedPublisher extends EffortEmbedFeed {
   publish(source: EffortEmbedSource): { dispose(): void }
 }
 
-const OFF: EffortAct = { refusal: 'Os efforts estão desligados.' }
+const OFF: EffortAct = { refusal: 'As frentes estão desligadas.' }
 
 export function createEffortEmbeds(): EffortEmbedPublisher {
   const listeners = new Set<() => void>()
