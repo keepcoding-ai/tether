@@ -69,11 +69,11 @@ test('middleware: shells and agents without skills are untouched', async () => {
   assert.equal((await mw(p, { agent: 'claude', slotId: 'x' } as SlotMeta)).args[0], '--plugin-dir')
 })
 
-test('for-agents: only the soul engine receives it; the others keep the rest', async () => {
+test('for-agents: only the soul and hands engines receive it; the others keep the rest', async () => {
   const skills = loadSkills(libraryDir())
   const fa = skills.find(s => s.name === 'for-agents')
   assert.ok(fa)
-  assert.deepEqual(fa.agents, ['soul'])
+  assert.deepEqual(fa.agents, ['soul', 'hands'])
   assert.match(fa.description, /\[tether · for-agents/)
   assert.equal(parseFrontmatter('---\nname: x\n---\n')?.agents, undefined)
   const home = mkdtempSync(join(tmpdir(), 'home-'))
@@ -92,11 +92,11 @@ test('for-agents: only the soul engine receives it; the others keep the rest', a
   assert.match(text, /node "\$TETHER_CLI" agents list/)
 })
 
-test('channels: only the soul engine receives it; header, roles, CLI and muted are there', async () => {
+test('channels: only the soul and hands engines receive it; header, roles, CLI and muted are there', async () => {
   const skills = loadSkills(libraryDir())
   const ch = skills.find(s => s.name === 'channels')
   assert.ok(ch)
-  assert.deepEqual(ch.agents, ['soul'])
+  assert.deepEqual(ch.agents, ['soul', 'hands'])
   assert.match(ch.description, /\[tether · channels/)
   const home = mkdtempSync(join(tmpdir(), 'home-'))
   const soulDir = (await soulSkills.inject(plan(), bundleOf(home))).env[SOUL_SHARED_FOLDERS_ENV]!
