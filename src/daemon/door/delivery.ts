@@ -10,6 +10,10 @@
 //    A slot whose pane the app suspended (suspend.ts) is resumed then, and its queue goes once the agent is up.
 // A claim (DoorDelivery.claim) reserves the slot's window for an extension's own typist: nothing starts by any path until it
 // is released, and then, if the claimer typed, until the settle; the ronda reads it too (DoorSeams.claimed).
+// A slot in a polite pause (SlotPort.paused, the daemon's batch) gets nothing by any path: every delivery waits in its queue,
+// in order, and the wait does not resume a suspended pane. Only the pause's own notice (`pass`, set for the `pause` extension
+// alone) goes, inside, ahead of what waits; expired items still drop. When the pause lets go (DoorSeams.pauseReleased) the
+// queue is looked at again; on a resume the daemon types its note under a claim, so the queue goes after the note settled.
 // The tether never types over the user: no `held`, no terminal path, ever.
 //
 // The queue is looked at again only at edges that already exist, with no timer per slot: a slot's state went out
@@ -25,6 +29,7 @@ import { join } from 'node:path'
 import { toDisposable, type DisposableStore, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { agentRegistry } from '../../agents/registry.ts'
 import { slotsDir } from '../../core/paths.ts'
+import { PAUSE_EXT } from '../pause.ts'
 import type { SlotState } from '../protocol.ts'
 import { deliveryMeta } from './channel-meta.ts'
 import { DoorError, doorUnavailable, type InputMark, type InputOrigin, type SlotPort } from './port.ts'
@@ -51,6 +56,8 @@ interface QueuedItem {
   at: string
   /** Still queued at this time (ISO): dropped, never delivered late. */
   until?: string
+  /** The polite pause's own notice: it goes inside while the slot is paused. Only ever set for the `pause` extension. */
+  pass?: true
 }
 
 /** What the delivery needs of the MCP server (DoorMcp): the stream state, the channel, the stream edges. */
@@ -137,7 +144,10 @@ function parseItem(line: string, slotId: string): QueuedItem | undefined {
   try {
     const x = JSON.parse(line) as Partial<QueuedItem>
     if (!isStr(x.id) || !isStr(x.ext) || x.slotId !== slotId || !isStr(x.at)) return undefined
-    return { id: x.id, ext: x.ext, slotId, msg: checkMessage(x.msg), ...(x.paths ? { paths: checkPaths(x.paths) } : {}), at: x.at, ...(x.until ? { until: checkUntil(x.until) } : {}) }
+    return {
+      id: x.id, ext: x.ext, slotId, msg: checkMessage(x.msg), ...(x.paths ? { paths: checkPaths(x.paths) } : {}), at: x.at, ...(x.until ? { until: checkUntil(x.until) } : {}),
+      ...(x.pass === true && x.ext === PAUSE_EXT ? { pass: true as const } : {}),
+    }
   } catch {
     return undefined
   }
@@ -231,7 +241,8 @@ export class DeliveryService {
   /** Extension `ext`'s delivery, without `enable` (the host adds it: it is the MCP server's switch). */
   apiFor(ext: string, own: DisposableStore): Omit<DoorDelivery, 'enable'> {
     return {
-      deliver: (slotId, msg, opts) => this.deliver(ext, slotId, msg, opts?.paths, opts?.until),
+      // The pass through a pause is the pause extension's alone: from any other it is ignored (the delivery waits like the rest).
+      deliver: (slotId, msg, opts) => this.deliver(ext, slotId, msg, opts?.paths, opts?.until, ext === PAUSE_EXT && opts?.pausePass === true),
       pending: (slotId) => (this.queues.get(slotId) ?? []).filter((i) => i.ext === ext).map((i) => this.receipt(i, 'queued', i.at)),
       cancel: (id) => this.cancel(ext, id),
       onDidDeliver: (fn) => {
@@ -260,9 +271,20 @@ export class DeliveryService {
   /** How a slot receives now. */
   pathOf(slotId: string): 'inside' | 'terminal' | 'wait' {
     const port = this.opts.port()
-    if (!port) return 'wait'
+    if (!port || this.paused(slotId)) return 'wait'
     if (this.opts.mcp.wakes(slotId)) return 'inside'
     return this.terminalReady(port, slotId) ? 'terminal' : 'wait'
+  }
+
+  /** The daemon's polite pause holds the slot (SlotPort.paused). */
+  private paused(slotId: string): boolean {
+    return this.opts.port()?.paused?.(slotId) === true
+  }
+
+  /** The pause let go of these slots (all, without a list): what waits for them is looked at again. */
+  pauseReleased(slotIds?: readonly string[]): void {
+    for (const slotId of slotIds ?? [...this.queues.keys()]) if (this.queues.has(slotId)) void this.kick(slotId)
+    this.armTimer()
   }
 
   /**
@@ -272,6 +294,7 @@ export class DeliveryService {
   waitReason(slotId: string): string | undefined {
     const port = this.opts.port()
     if (!port) return 'porta indisponível'
+    if (this.paused(slotId)) return 'agente em pausa gentil'
     const claims = this.claims.get(slotId)
     if (claims) return `guia reservada (${[...new Set(claims.values())].join(', ')})`
     const claimSettle = this.claimSettleAt.get(slotId) ?? 0
@@ -364,7 +387,7 @@ export class DeliveryService {
 
   // ---- delivery --------------------------------------------------------------------------------
 
-  private async deliver(ext: string, slotId: string, rawMsg: DeliveryMessage, rawPaths: unknown, rawUntil?: unknown): Promise<DeliveryReceipt> {
+  private async deliver(ext: string, slotId: string, rawMsg: DeliveryMessage, rawPaths: unknown, rawUntil?: unknown, pass = false): Promise<DeliveryReceipt> {
     const port = this.opts.port()
     if (!port) throw doorUnavailable(`delivery.deliver, extensão ${ext}`)
     const msg = checkMessage(rawMsg)
@@ -374,7 +397,7 @@ export class DeliveryService {
     if (!port.meta(slotId)) throw new DoorError('unknown-slot', `slot desconhecido: ${slotId}`)
     const item: QueuedItem = {
       id: `m_${Date.now().toString(36)}${randomBytes(5).toString('hex')}`, ext, slotId, msg, ...(paths ? { paths } : {}), at: new Date().toISOString(),
-      ...(until ? { until } : {}),
+      ...(until ? { until } : {}), ...(pass ? { pass: true as const } : {}),
     }
     let result: DeliveryReceipt | undefined
     const listen = { ext: '', fn: (r: DeliveryReceipt): void => { if (r.id === item.id) result = r } }
@@ -389,7 +412,8 @@ export class DeliveryService {
     // Still waiting: it goes to disk before the answer, so a restart does not lose it.
     this.opts.log(`door: entrega ${item.id} (${ext}) enfileirada para ${slotId}: ${this.waitReason(slotId) ?? (paths ? `paths ${paths.join('+')} sem caminho aberto` : 'o digitador não escreveu (fica na fila)')}`)
     await this.persist(slotId)
-    this.opts.wake?.(slotId)
+    // A paused slot is left asleep: its queue goes when the pause lets go of it, not before.
+    if (!this.paused(slotId)) this.opts.wake?.(slotId)
     return this.receipt(item, 'queued', item.at)
   }
 
@@ -429,7 +453,8 @@ export class DeliveryService {
     const port = this.opts.port()
     if (!port) return
     let delivered = false
-    for (;;) {
+    if (this.paused(slotId)) delivered = this.pumpPaused(slotId)
+    else for (;;) {
       const item = this.queues.get(slotId)?.[0]
       if (!item) break
       if (item.until !== undefined && Date.parse(item.until) <= this.now()) {
@@ -452,6 +477,25 @@ export class DeliveryService {
     }
     if (delivered && this.filed.has(slotId)) await this.persist(slotId)
     this.armTimer()
+  }
+
+  /**
+   * A paused slot's queue: expired items drop and the pause's own notices go inside (a claim still holds them back); every
+   * other item stays where it is, so the order holds for when the pause lets go. True when the queue changed.
+   */
+  private pumpPaused(slotId: string): boolean {
+    let changed = false
+    for (const item of [...(this.queues.get(slotId) ?? [])]) {
+      if (item.until !== undefined && Date.parse(item.until) <= this.now()) {
+        this.shift(item, 'dropped')
+        changed = true
+      } else if (item.pass && (!item.paths || item.paths.includes('inside')) && !this.claimed(slotId) && this.opts.mcp.wakes(slotId)
+        && this.opts.mcp.sendChannel(slotId, item.msg.body, deliveryMeta(item.msg, item.ext, item.id))) {
+        this.shift(item, 'inside')
+        changed = true
+      }
+    }
+    return changed
   }
 
   /** The static part of the terminal path: the pane is held by an agent and its process is alive (shared by `terminalReady` and `routeOf`). */
@@ -542,6 +586,7 @@ export class DeliveryService {
   private shift(item: QueuedItem, state: DeliveryState, unsent = false): void {
     const q = this.queues.get(item.slotId)
     if (q?.[0] === item) q.shift()
+    else if (q) { const i = q.indexOf(item); if (i >= 0) q.splice(i, 1) } // a paused slot's notice or expired item, past the head
     if (q && q.length === 0) this.queues.delete(item.slotId)
     this.emit(item, state, unsent)
   }
@@ -568,7 +613,8 @@ export class DeliveryService {
     const now = this.now()
     let next = Infinity
     for (const slotId of this.queues.keys()) {
-      const at = Math.max(this.presence.freeAt(slotId) ?? 0, this.settleAt.get(slotId) ?? 0)
+      if (this.paused(slotId)) continue // time frees nothing there: the pause's release does
+      const at =Math.max(this.presence.freeAt(slotId) ?? 0, this.settleAt.get(slotId) ?? 0)
       if (at > now && at < next) next = at
     }
     if (next === this.timerAt) return

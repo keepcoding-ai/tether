@@ -266,9 +266,11 @@ export interface DoorDelivery {
   useTypist(agent: string, typist: Typist): IDisposable
   /**
    * Never rejects for lack of a path: answers 'queued' and delivers when it can. `until` (ISO): a queued delivery still waiting
-   * at that time is `dropped` instead of delivered late (a restart keeps it, on disk).
+   * at that time is `dropped` instead of delivered late (a restart keeps it, on disk). A slot in a polite pause (`SlotPort.paused`)
+   * receives nothing: the delivery waits in its queue, in order, until the pause lets go of the slot. `pausePass`: the pause's own
+   * notice, which goes inside even then; honored only for the `pause` extension, ignored for any other.
    */
-  deliver(slotId: string, msg: DeliveryMessage, opts?: { paths?: readonly ('inside' | 'terminal')[]; until?: string }): Promise<DeliveryReceipt>
+  deliver(slotId: string, msg: DeliveryMessage, opts?: { paths?: readonly ('inside' | 'terminal')[]; until?: string; pausePass?: boolean }): Promise<DeliveryReceipt>
   /** What waits for a slot (this extension's). */
   pending(slotId: string): DeliveryReceipt[]
   /** Takes out of the queue what still waits. */
