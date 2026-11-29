@@ -17,10 +17,10 @@ const card = (name: string, extra: Partial<ProcCard> = {}): ProcCard => ({
 const proc = (name: string, extra: Partial<ProcState> = {}): ProcState => ({ name, card: card(name), status: 'running', ...extra })
 const NOW = Date.parse('2026-11-11T12:00:00.000Z')
 
-test('afar: `{}` wears "vista de longe" (the word of every pane), absent wears nothing; no clock involved', () => {
+test('afar: `{}` wears "visto de longe" (the record\'s word), absent wears nothing; no clock involved', () => {
   assert.equal(procAfarBadge(proc('web')), undefined)
   const b = procAfarBadge(proc('web', { afar: {} }))!
-  assert.deepEqual([b.kind, b.text], ['watched', 'vista de longe'])
+  assert.deepEqual([b.kind, b.text], ['watched', 'visto de longe'])
   assert.match(b.tip, /^O registro deste processo está sendo lido de longe/)
 })
 

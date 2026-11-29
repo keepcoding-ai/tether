@@ -58,7 +58,7 @@ describe('Processos', () => {
   test('row: the mark of a record read from afar lights with `afar` and goes out without it', () => {
     const rows = systemModelOf(input({ procs: [proc('web', { afar: {} }), proc('api')] })).processes
     const web = rows.find(r => r.name === 'web')!, api = rows.find(r => r.name === 'api')!
-    assert.equal(web.afar?.text, 'vista de longe')
+    assert.equal(web.afar?.text, 'visto de longe')
     assert.match(web.afar?.tip ?? '', /lido de longe/)
     assert.equal(api.afar, undefined)
   })

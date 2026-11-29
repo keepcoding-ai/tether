@@ -254,7 +254,7 @@ test('remote afar: the tab and the Regency say a pane is seen and typed into fro
 })
 
 // RR7: the record of a background process read from afar (`ProcState.afar`, derived from a `remote` connection's
-// proc-attach) lights "vista de longe" on the process' row in the pad "Processos" and puts it out on proc-detach. A tetherd
+// proc-attach) lights "visto de longe" on the process' row in the pad "Processos" and puts it out on proc-detach. A tetherd
 // of the bench with an in-process host, no relay and no device: the `remote` connection is opened on the pipe with the
 // portal credential, as tetherd's own unit test does. Needs the app built with TETHER_TEST_EXTENSIONS=1 (the pad's hooks).
 test('remote afar: a process row in the board says its record is read from afar, and stops saying it', { timeout: 300_000 }, async () => {
@@ -299,7 +299,7 @@ test('remote afar: a process row in the board says its record is read from afar,
     // a device attaches to the process: the row wears the mark, its sentence is the accessible name
     remote = await DaemonClient.open(pipe, 'remote', { home, cred: cred.toString('hex') })
     await remote.request({ t: 'proc-attach', name: 'web' })
-    await until('the row says "vista de longe"', async () => { const m = await marks(); return m.length === 1 && m[0]!.text === 'vista de longe' && /de longe/.test(m[0]!.label) })
+    await until('the row says "visto de longe"', async () => { const m = await marks(); return m.length === 1 && m[0]!.text === 'visto de longe' && /de longe/.test(m[0]!.label) })
     // it detaches: the mark goes
     await remote.request({ t: 'proc-detach', name: 'web' })
     await until('the row has no mark', async () => (await marks()).length === 0)
