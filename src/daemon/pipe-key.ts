@@ -114,7 +114,8 @@ const ENV_TEST_ACL_FAIL = 'TETHER_TEST_KEY_ACL_FAIL'
 
 /**
  * The key file's DACL becomes the user and SYSTEM, no inheritance, the user as owner, read back and checked (an open home
- * gives the file nothing); 0600 elsewhere. Throws when the file does not end up private.
+ * gives the file nothing); 0600 elsewhere. Throws when the file does not end up private. Windows: two icacls and the
+ * read-back, no whoami (restrictKeyFileWin in src/exec/ops-os.ts).
  */
 async function restrictKeyFile(path: string): Promise<void> {
   if (process.env[ENV_TEST_ACL_FAIL] === '1') throw new Error(`falha simulada (${ENV_TEST_ACL_FAIL}=1)`)
