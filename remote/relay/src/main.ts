@@ -8,7 +8,7 @@
 // second per kind with its count `n` (logs.ts). SIGHUP reloads the ban file; SIGINT and
 // SIGTERM close every socket and empty the maps before exiting.
 import { isValidAudBytes } from '../../../src/remote/index.ts'
-import { LIMIT_RANGES, WIRE_LIMITS, type RelayLimits } from './limits.ts'
+import { assertLimitRelations, LIMIT_RANGES, RELAY_LIMITS, WIRE_LIMITS, type RelayLimits } from './limits.ts'
 import { foldedLog } from './logs.ts'
 import { parseLimitEnv, startupWarnings } from './net.ts'
 import { startRelay } from './shell.ts'
@@ -43,6 +43,7 @@ async function serve(args: readonly string[]): Promise<void> {
   const trustProxy = trustRaw?.trim() ? trustRaw.split(',').map(s => s.trim()).filter(Boolean) : undefined
   const bansFile = flag(args, 'bans') ?? (process.env.RELAY_BANS?.trim() || undefined)
   const limits: Partial<RelayLimits> = parseLimitEnv(process.env, LIMIT_RANGES, WIRE_LIMITS)
+  assertLimitRelations({ ...RELAY_LIMITS, ...limits })
   const everyMs = statsPeriod(process.env.RELAY_STATS_MS)
 
   // Refusals and limits leave folded, one line a second per kind: a flood of strangers must not fill the disk (T8-8).

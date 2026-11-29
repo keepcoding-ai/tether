@@ -301,6 +301,9 @@ function benchLimits(o: Options, totalSockets: number): Partial<RelayLimits> {
   raise('pendingPerIp', o.nat)
   // Three verifications per socket an address may hold per minute, as the default is sized.
   raise('verifiesPerIpPerMinute', 3 * o.nat)
+  // A key must not be allowed more than its /48 (the start checks it): the /48 ceilings follow, though the bench is IPv4.
+  raise('pendingPer48', o.nat)
+  raise('verifiesPer48PerMinute', 3 * o.nat)
   // The ramp and every reconnection go through `--ramp` new sockets a second, each one verification, at most
   // MAX_HANDSHAKES of them pending at once.
   raise('verifiesPerSecond', 2 * o.ramp)

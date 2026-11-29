@@ -5,7 +5,7 @@ import {
   clientAddr, clientKey, inCidr, ipKey, limitEnvName, parseBansText, parseCidr, parseCidrList, parseIp, parseLimitEnv,
   startupWarnings, wideKey,
 } from '../src/net.ts'
-import { LIMIT_RANGES, RELAY_LIMITS, WIRE_LIMITS } from '../src/limits.ts'
+import { assertLimitRelations, limitConflicts, LIMIT_RANGES, RELAY_LIMITS, WIRE_LIMITS } from '../src/limits.ts'
 
 const text = (a: ReturnType<typeof parseIp>): string | undefined => (a ? `${a.v}:${Buffer.from(a.b).toString('hex')}` : undefined)
 
@@ -231,7 +231,7 @@ describe('parseLimitEnv', () => {
     assert.deepEqual(parse({}), {})
     assert.deepEqual(parse({ PATH: '/bin', RELAY_PORT: '1', RELAY_LIMITS: 'x' }), {})
     assert.deepEqual(parse({ RELAY_LIMIT_CONNS_PER_IP: '50', RELAY_LIMIT_IDLE_MS: ' 120000 ' }), { connsPerIp: 50, idleMs: 120_000 })
-    assert.deepEqual(parse({ RELAY_LIMIT_CONNS_PER_IP: '1000', RELAY_LIMIT_BUFFERED_SHED_PERCENT: '1' }), { connsPerIp: 1_000, bufferedShedPercent: 1 }, 'the ends of a range')
+    assert.deepEqual(parse({ RELAY_LIMIT_CONNS_PER_IP: '1000', RELAY_LIMIT_BUFFERED_SHED_PERCENT: '25' }), { connsPerIp: 1_000, bufferedShedPercent: 25 }, 'the ends of a range')
   })
 
   test('a value that is not a positive integer refuses, naming the variable and not the value', () => {
@@ -248,6 +248,33 @@ describe('parseLimitEnv', () => {
     assert.throws(() => parse({ RELAY_LIMIT_CONNS_PER_IP: '5000' }), (e: Error) => /fora da faixa: RELAY_LIMIT_CONNS_PER_IP aceita de 1 a 1000/.test(e.message) && !e.message.includes('5000'))
     assert.throws(() => parse({ RELAY_LIMIT_ROUTE_QUEUE_BYTES: '1024' }), /RELAY_LIMIT_ROUTE_QUEUE_BYTES aceita de/, 'below one MAX_OUTER frame')
     assert.throws(() => parse({ RELAY_LIMIT_BUFFERED_SHED_PERCENT: '100' }), /fora da faixa/)
+  })
+
+  test('ranges that would turn a defence off are closed (T8R-7)', () => {
+    for (const [name, bad] of [
+      ['RELAY_LIMIT_PAIR_MISS_PER_IP', '21'], ['RELAY_LIMIT_PAIR_MISS_WINDOW_MS', '1000'], ['RELAY_LIMIT_BUFFERED_SHED_PERCENT', '1'],
+      ['RELAY_LIMIT_BUFFERED_SHED_PERCENT', '99'], ['RELAY_LIMIT_MAX_BUFFERED_BYTES', String(64 * 1024 ** 3)],
+      ['RELAY_LIMIT_HOUSE_BUFFERED_BYTES', String(1024 ** 3)], ['RELAY_LIMIT_VERIFIES_PER_SECOND', '1000000'], ['RELAY_LIMIT_BAN_MEMORY_MS', '1'],
+    ] as const) assert.throws(() => parse({ [name]: bad }), /fora da faixa/, `${name}=${bad}`)
+  })
+
+  test('relations among limits: the defaults hold; a pair that does not refuses, naming both and no value', () => {
+    assert.deepEqual(limitConflicts({ ...RELAY_LIMITS }), [])
+    assert.doesNotThrow(() => assertLimitRelations({ ...RELAY_LIMITS }))
+    const cases: [Partial<Record<keyof typeof RELAY_LIMITS, number>>, string, string][] = [
+      [{ maxPending: 20_000 }, 'RELAY_LIMIT_MAX_PENDING', 'RELAY_LIMIT_MAX_CONNS'],
+      [{ houseBufferedBytes: 512 * 1024 ** 2 }, 'RELAY_LIMIT_HOUSE_BUFFERED_BYTES', 'RELAY_LIMIT_MAX_BUFFERED_BYTES'],
+      [{ verifiesPerIpPerMinute: 1_000 }, 'RELAY_LIMIT_VERIFIES_PER_IP_PER_MINUTE', 'RELAY_LIMIT_VERIFIES_PER48_PER_MINUTE'],
+      [{ banBaseMs: 7_200_000 }, 'RELAY_LIMIT_BAN_BASE_MS', 'RELAY_LIMIT_BAN_MAX_MS'],
+      [{ connsPerIp: 500 }, 'RELAY_LIMIT_CONNS_PER_IP', 'RELAY_LIMIT_CONNS_PER48'],
+    ]
+    for (const [over, a, b] of cases) {
+      assert.throws(
+        () => assertLimitRelations({ ...RELAY_LIMITS, ...over }),
+        (e: Error) => e.message.includes(a) && e.message.includes(b) && !Object.values(over).some(v => e.message.includes(String(v))),
+        a,
+      )
+    }
   })
 
   test('a constant of the wire cannot be set from the environment', () => {

@@ -4,7 +4,7 @@
 // log event), `snapshot` (a V8 heap snapshot to the path given) and `stop` (closes the relay and exits). It exits too when the channel goes, so it never outlives the bench.
 import { getHeapSpaceStatistics, writeHeapSnapshot } from 'node:v8'
 import { startRelay } from '../src/shell.ts'
-import { LIMIT_RANGES, WIRE_LIMITS } from '../src/limits.ts'
+import { assertLimitRelations, LIMIT_RANGES, RELAY_LIMITS, WIRE_LIMITS } from '../src/limits.ts'
 import { parseLimitEnv } from '../src/net.ts'
 
 interface ChildConfig { trustProxy?: string[] }
@@ -18,12 +18,14 @@ if (!gc || !process.send) {
 }
 
 const config = JSON.parse(process.argv[2] ?? '{}') as ChildConfig
+const limits = parseLimitEnv(process.env, LIMIT_RANGES, WIRE_LIMITS)
+assertLimitRelations({ ...RELAY_LIMITS, ...limits })
 /** Count of each log event: the names are a fixed set in the core, so the map stays small. */
 const counts: Record<string, number> = {}
 const relay = await startRelay({
   port: 0,
   host: 'localhost',
-  limits: parseLimitEnv(process.env, LIMIT_RANGES, WIRE_LIMITS),
+  limits,
   trustProxy: config.trustProxy,
   log: event => { counts[event] = (counts[event] ?? 0) + 1 },
 })

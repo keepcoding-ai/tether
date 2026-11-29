@@ -3,6 +3,7 @@
 import {
   AUTH_DEADLINE_MS, FAIL_DELAY_MS, MAX_OUTER, MAX_PRE_AUTH, ROUTES_PER_HOUSE,
 } from '../../../src/remote/index.ts'
+import { limitEnvName } from './net.ts'
 
 export const RELAY_LIMITS = {
   /** Biggest frame before the socket is admitted or authenticated (5.7). */
@@ -247,15 +248,16 @@ export const LIMIT_RANGES: Readonly<Record<TunableLimit, readonly [number, numbe
   housesPerIp: [1, 1_000],
   connsPerIp4: [1, 10_000],
   housesPerIp4: [1, 10_000],
-  pairMissPerIp: [1, 1_000],
-  pairMissPer48: [1, 10_000],
-  pairMissWindowMs: [1_000, HOUR],
+  // These three hold up E-16 (the 10^9 codes against the pace of the search): a constant of security, nearly.
+  pairMissPerIp: [1, 20],
+  pairMissPer48: [1, 200],
+  pairMissWindowMs: [MINUTE, HOUR],
   pairFailPerIp: [1, 1_000],
   pairFailWindowMs: [MINUTE, DAY],
   maxPairFailIps: [100, 10_000_000],
   routeQueueBytes: [MAX_OUTER, 64 * MIB],
   houseQueueBytes: [MAX_OUTER, 256 * MIB],
-  houseBufferedBytes: [MAX_OUTER, GIB],
+  houseBufferedBytes: [MAX_OUTER, 64 * MIB],
   listensPerHour: [1, 1_000],
   houseDiscards: [1, 1_000],
   maxConns: [1, 1_000_000],
@@ -286,14 +288,18 @@ export const LIMIT_RANGES: Readonly<Record<TunableLimit, readonly [number, numbe
   violationGapMs: [1, MINUTE],
   banBaseMs: [1_000, DAY],
   banMaxMs: [1_000, 7 * DAY],
-  banMemoryMs: [1, 30 * DAY],
+  // Below an hour the escalation of bans forgets too soon to escalate.
+  banMemoryMs: [HOUR, 30 * DAY],
   maxAutoBans: [100, 10_000_000],
   maxOperatorBans: [100, 10_000_000],
-  maxBufferedBytes: [16 * MIB, 64 * GIB],
-  bufferedShedPercent: [1, 99],
+  // A ceiling past what a host holds is no ceiling; 4 GiB is a large host's quarter.
+  maxBufferedBytes: [16 * MIB, 4 * GIB],
+  // Each shed walks every socket: freeing less than a quarter of the ceiling would make it run on almost every write.
+  bufferedShedPercent: [25, 75],
   verifiesPerIpPerMinute: [1, 100_000],
-  verifiesPerSecond: [1, 1_000_000],
-  verifiesKnownPerSecond: [1, 100_000],
+  // What a libuv pool verifies in a second, about; past it the budget no longer protects the pool.
+  verifiesPerSecond: [1, 20_000],
+  verifiesKnownPerSecond: [1, 5_000],
   verifiesPerIpPerSecondShort: [1, 1_000],
   verifiesPer48PerSecondShort: [1, 10_000],
 }
@@ -306,3 +312,40 @@ export const WS_CLOSE = {
   policy: 1008,
   tooBig: 1009,
 } as const
+
+/**
+ * Pairs of limits where the first must not pass the second (T8R-7). Each range alone can hold a value that makes the
+ * other limit dead or contradicts it: a pending ceiling above the socket ceiling, a house's buffer above the relay's,
+ * a key allowed more than its /48, a first ban longer than the longest.
+ */
+const LIMIT_ORDER: readonly (readonly [keyof RelayLimits, keyof RelayLimits])[] = [
+  ['maxPending', 'maxConns'],
+  ['connsPerIp4', 'maxConns'],
+  ['connsPer48', 'maxConns'],
+  ['housesPerIp', 'connsPerIp'],
+  ['housesPerIp4', 'connsPerIp4'],
+  ['connsPerIp', 'connsPer48'],
+  ['pendingPerIp', 'pendingPer48'],
+  ['housesPerIp', 'housesPer48'],
+  ['pairMissPerIp', 'pairMissPer48'],
+  ['verifiesPerIpPerMinute', 'verifiesPer48PerMinute'],
+  ['verifiesPerIpPerSecondShort', 'verifiesPer48PerSecondShort'],
+  ['verifiesKnownPerSecond', 'verifiesPerSecond'],
+  ['routeQueueBytes', 'houseBufferedBytes'],
+  ['houseBufferedBytes', 'maxBufferedBytes'],
+  ['banBaseMs', 'banMaxMs'],
+]
+
+/**
+ * The relations among `l` that do not hold, as `[a, b]` (a passes b). The start refuses on any of them, naming both;
+ * the tests that inject limits straight into the core are not checked.
+ */
+export function limitConflicts(l: RelayLimits): (readonly [keyof RelayLimits, keyof RelayLimits])[] {
+  return LIMIT_ORDER.filter(([a, b]) => l[a] > l[b])
+}
+
+/** Throws on the first relation that does not hold, naming the two variables, never their values. */
+export function assertLimitRelations(l: RelayLimits): void {
+  const c = limitConflicts(l)[0]
+  if (c) throw new Error(`limites em conflito: ${limitEnvName(c[0])} não pode passar de ${limitEnvName(c[1])}`)
+}
