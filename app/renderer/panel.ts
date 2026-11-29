@@ -54,7 +54,7 @@ export function createTerminal(appearance: TerminalAppearance, scheme: ColorSche
     ...terminalFontOptions(appearance),
     cursorBlink: opts.cursorBlink ?? true,
     ...(opts.disableStdin ? { disableStdin: true } : {}),
-    scrollback: 5000,
+    scrollback: appearance.scrollback,
     allowProposedApi: true,
     theme: terminalTheme(appearance, scheme),
   })

@@ -7,7 +7,7 @@ import { Terminal } from '@xterm/xterm'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { LigaturesAddon } from '@xterm/addon-ligatures'
 import {
-  DEFAULT_APPEARANCE, FONT_SIZE_RANGE, FONT_WEIGHT_STEP, fontLoadSpecs, fontOf, LINE_HEIGHT_RANGE, normalizeAppearance,
+  DEFAULT_APPEARANCE, FONT_SIZE_RANGE, FONT_WEIGHT_STEP, fontLoadSpecs, fontOf, LINE_HEIGHT_RANGE, normalizeAppearance, SCROLLBACK_RANGE,
   TERMINAL_FONTS, TERMINAL_PRESETS, terminalFontOptions, terminalTheme, weightLabel, type TerminalAppearance, type TerminalFontId,
 } from '../shared/terminal-theme.ts'
 import type { ColorScheme } from '../shared/theme.ts'
@@ -130,6 +130,7 @@ export function applyAppearance(term: Terminal, appearance: TerminalAppearance, 
   term.options.lineHeight = font.lineHeight
   term.options.letterSpacing = font.letterSpacing
   term.options.minimumContrastRatio = font.minimumContrastRatio
+  term.options.scrollback = appearance.scrollback
 }
 
 export interface TerminalThemeHost {
@@ -167,6 +168,7 @@ export class TerminalThemeDialog {
   private readonly size: HTMLInputElement
   private readonly lineHeight: HTMLInputElement
   private readonly lineHeightLabel: HTMLElement
+  private readonly scrollback: HTMLInputElement
   private readonly ligatures: HTMLInputElement
   private readonly sampleHost: HTMLElement
   private sample: Terminal | undefined
@@ -191,6 +193,7 @@ export class TerminalThemeDialog {
     this.size = $('term-size')
     this.lineHeight = $('term-line-height')
     this.lineHeightLabel = $('term-line-height-label')
+    this.scrollback = $('term-scrollback')
     this.sampleHost = $('term-sample')
     this.ligatures = $('term-ligatures')
 
@@ -204,6 +207,7 @@ export class TerminalThemeDialog {
     }
     this.size.min = String(FONT_SIZE_RANGE.min); this.size.max = String(FONT_SIZE_RANGE.max); this.size.step = '1'
     this.lineHeight.min = String(LINE_HEIGHT_RANGE.min); this.lineHeight.max = String(LINE_HEIGHT_RANGE.max); this.lineHeight.step = String(LINE_HEIGHT_RANGE.step)
+    this.scrollback.min = String(SCROLLBACK_RANGE.min); this.scrollback.max = String(SCROLLBACK_RANGE.max); this.scrollback.step = String(SCROLLBACK_RANGE.step)
     this.weight.step = String(FONT_WEIGHT_STEP)
 
     this.presets.addEventListener('change', ev => {
@@ -221,6 +225,7 @@ export class TerminalThemeDialog {
     this.size.addEventListener('change', () => this.change({ fontSize: Number(this.size.value) }))
     this.lineHeight.addEventListener('input', () => { this.lineHeightLabel.textContent = Number(this.lineHeight.value).toFixed(2) })
     this.lineHeight.addEventListener('change', () => this.change({ lineHeight: Number(this.lineHeight.value) }))
+    this.scrollback.addEventListener('change', () => this.change({ scrollback: Number(this.scrollback.value) }))
     $('btn-term-theme-reset').addEventListener('click', () => this.change(DEFAULT_APPEARANCE))
     $('btn-term-theme-close').addEventListener('click', () => this.dlg.close())
     $('btn-term-theme-done').addEventListener('click', () => this.dlg.close())
@@ -263,6 +268,7 @@ export class TerminalThemeDialog {
     this.size.value = String(a.fontSize)
     this.lineHeight.value = String(a.lineHeight)
     this.lineHeightLabel.textContent = a.lineHeight.toFixed(2)
+    this.scrollback.value = String(a.scrollback)
     this.ligatures.checked = a.ligatures
     this.ligatures.disabled = !font.hasLigatures
     if (this.sample) {

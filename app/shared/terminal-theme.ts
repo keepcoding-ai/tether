@@ -174,13 +174,16 @@ export interface TerminalAppearance {
   lineHeight: number
   /** Programming ligatures on (only ever true for a font that has them). */
   ligatures: boolean
+  /** Lines each terminal keeps to scroll back (xterm costs ~12 bytes per column per line). */
+  scrollback: number
 }
 
-export const DEFAULT_APPEARANCE: TerminalAppearance = { preset: DEFAULT_PRESET_ID, font: DEFAULT_FONT_ID, fontWeight: 350, fontSize: 14, lineHeight: 1.2, ligatures: false }
+export const DEFAULT_APPEARANCE: TerminalAppearance = { preset: DEFAULT_PRESET_ID, font: DEFAULT_FONT_ID, fontWeight: 350, fontSize: 14, lineHeight: 1.2, ligatures: false, scrollback: 1000 }
 
 /** Ranges the dialog offers; anything outside (an edited settings.json) is clamped, never refused. */
 export const FONT_SIZE_RANGE = { min: 9, max: 28 } as const
 export const LINE_HEIGHT_RANGE = { min: 1, max: 1.8, step: 0.05 } as const
+export const SCROLLBACK_RANGE = { min: 500, max: 10000, step: 500 } as const
 export const FONT_WEIGHT_STEP = 25
 
 /** Bold text: clearly heavier than the regular weight, within what the font has (350 → 600, 500 → 700). */
@@ -208,7 +211,8 @@ export function normalizeAppearance(value: unknown): TerminalAppearance {
   const fontSize = clamp(Math.round(num(raw.fontSize) ?? DEFAULT_APPEARANCE.fontSize), FONT_SIZE_RANGE.min, FONT_SIZE_RANGE.max)
   const lineHeight = clamp(Number(round(num(raw.lineHeight) ?? DEFAULT_APPEARANCE.lineHeight, LINE_HEIGHT_RANGE.step).toFixed(2)), LINE_HEIGHT_RANGE.min, LINE_HEIGHT_RANGE.max)
   const ligatures = font.hasLigatures && (typeof raw.ligatures === 'boolean' ? raw.ligatures : font.ligaturesByDefault)
-  return { preset, font: font.id, fontWeight, fontSize, lineHeight, ligatures }
+  const scrollback = clamp(round(num(raw.scrollback) ?? DEFAULT_APPEARANCE.scrollback, SCROLLBACK_RANGE.step), SCROLLBACK_RANGE.min, SCROLLBACK_RANGE.max)
+  return { preset, font: font.id, fontWeight, fontSize, lineHeight, ligatures, scrollback }
 }
 
 /** The xterm `theme` for a scheme: the preset's colours over the window's own background. Every key set (a missing one would fall back to xterm's dark defaults). */

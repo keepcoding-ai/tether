@@ -97,7 +97,12 @@ test('normalizeAppearance: missing, corrupt or unknown → defaults; numbers cla
   assert.deepEqual(normalizeAppearance(undefined), DEFAULT_APPEARANCE)
   assert.deepEqual(normalizeAppearance('dark'), DEFAULT_APPEARANCE)
   assert.deepEqual(normalizeAppearance({ preset: 'solarized', font: 'fira' }), DEFAULT_APPEARANCE)
-  assert.deepEqual(normalizeAppearance({ preset: 'one', font: 'ibm-plex-mono', fontWeight: 300, fontSize: 13, lineHeight: 1.1 }), { preset: 'one', font: 'ibm-plex-mono', fontWeight: 300, fontSize: 13, lineHeight: 1.1, ligatures: false })
+  assert.deepEqual(normalizeAppearance({ preset: 'one', font: 'ibm-plex-mono', fontWeight: 300, fontSize: 13, lineHeight: 1.1 }), { preset: 'one', font: 'ibm-plex-mono', fontWeight: 300, fontSize: 13, lineHeight: 1.1, ligatures: false, scrollback: 1000 })
+  assert.equal(normalizeAppearance({}).scrollback, 1000)
+  assert.equal(normalizeAppearance({ scrollback: 10 }).scrollback, 500)
+  assert.equal(normalizeAppearance({ scrollback: 99999 }).scrollback, 10000)
+  assert.equal(normalizeAppearance({ scrollback: 1234 }).scrollback, 1000)
+  assert.equal(normalizeAppearance({ scrollback: 'lots' }).scrollback, 1000)
   // Cascadia's axis starts at 200: a lighter saved weight is lifted; a weight past the axis is lowered.
   assert.equal(normalizeAppearance({ font: 'cascadia-mono', fontWeight: 100 }).fontWeight, 200)
   assert.equal(normalizeAppearance({ font: 'fira-code', fontWeight: 100 }).fontWeight, 300) // the Fira Code axis starts at 300
