@@ -334,7 +334,7 @@ test('frame pads in the focus (F10b-2): one focused frame, new panes, Ctrl+K, Mo
   const home = mkdtempSync(join(tmpBase, 'tether-padfocus-'))
   // A folder of its own: the note the test creates lands in <cwd>/.tether/notes, never in the repo.
   const work = mkdtempSync(join(tmpBase, 'tether-padfocus-work-'))
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser'] }, theme: 'light', ui: { deskLine: true, tabBorder: true, dimUnfocused: true, dimLevel: 'medium' } }))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser', 'computer', 'processes', 'context', 'for-agents'] }, theme: 'light', ui: { deskLine: true, tabBorder: true, dimUnfocused: true, dimLevel: 'medium' } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   const frames = (page: Page) => page.evaluate(() => window.__tether.padFrames())
