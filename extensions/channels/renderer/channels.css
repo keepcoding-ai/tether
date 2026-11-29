@@ -66,7 +66,7 @@
 .ch-pane.narrow .ch-name-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ch-pane.narrow .ch-role.ch-closed-chip { display: inline-flex; }
 .ch-pane.narrow .ch-bar { flex: none; }
-.ch-msgs { font-size: var(--channels-font-size, 13px); flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
+.ch-msgs { font-size: calc(13px * var(--ch-text-scale, 1)); flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
 
 .ch-day { display: flex; align-items: center; gap: 10px; font-size: .846em; font-weight: 600; color: var(--fg-dim); }
 .ch-day::before, .ch-day::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
@@ -109,7 +109,7 @@
 .ch-say { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--frame-bg); }
 .ch-say-to { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--fg-dim); }
 .ch-dsel { height: 24px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: 12px var(--ui); max-width: 100%; }
-.ch-field { box-sizing: border-box; width: 100%; min-height: 52px; max-height: 160px; resize: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: var(--channels-font-size, 13px)/1.45 var(--ui); }
+.ch-field { box-sizing: border-box; width: 100%; min-height: 52px; max-height: 160px; resize: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: calc(13px * var(--ch-text-scale, 1))/1.45 var(--ui); }
 /* The "@" list floats over the box, above the caret's line. A mark ("calado", "não ouve agora") is dim, like the member list's. */
 .ch-say { position: relative; }
 .ch-mention-list { position: absolute; z-index: 5; margin: 0; padding: 4px; list-style: none; min-width: 180px; max-width: min(320px, calc(100% - 16px)); max-height: 200px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2); box-shadow: 0 6px 20px rgb(0 0 0 / .25); font: 12.5px var(--ui); color: var(--fg); }
