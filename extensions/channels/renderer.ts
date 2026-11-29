@@ -73,7 +73,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ...directory.disposables, ...marks.disposables, ...panes.disposables,
     ...createStatus(ui, marks, directory.list),
     ...createCommands(ui, { open: panes.open, directory }),
-    ...createMenus(ui, directory, panes.open),
+    ...createMenus(ui, directory, panes.open, panes.openAtDesk),
     ...holds(ui, directory.memberIds),
   ]
 }
