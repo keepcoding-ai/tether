@@ -123,6 +123,24 @@ test('format characters and fullwidth forms in the text do not hide a disguise',
   assert.equal(linkDisguise('o site​', evil), undefined, 'plain words stay plain')
 })
 
+test('variation selectors and odd spaces do not hide a disguise (P-1)', () => {
+  const evil = 'https://evil.example/'
+  assert.ok(linkDisguise('login.microsoft️online.com', evil), 'VS16 inside a bare host')
+  assert.ok(linkDisguise('login.microsoft͏online.com', evil), 'CGJ')
+  assert.ok(linkDisguise('login.microsoftㅤonline.com', evil), 'hangul filler')
+  assert.ok(linkDisguise('login.microsoft online.com', evil), 'hair space (NFKC would make it a plain space)')
+  assert.ok(linkDisguise('login.microsoft online.com', evil), 'thin space')
+  assert.ok(linkDisguise('login.microsoft online.com', evil), 'no-break space')
+  assert.equal(linkDisguise('bom dia \u{1F44D}️', evil), undefined, 'emoji with a selector is no address')
+  assert.equal(linkDisguise('leia mais em banco.example', evil), undefined, 'a plain-space sentence stays plain')
+})
+
+test('a destination with a name before the host is a disguise even when the text equals it (P-6)', () => {
+  const href = 'https://login.microsoftonline.com@evil.example/'
+  assert.ok(linkDisguise(href, href))
+  assert.equal(linkDisguise('o site', href), undefined, 'plain words: only the tip')
+})
+
 test('the tip of a markdown link names the real destination unless the text is the address', () => {
   assert.equal(linkTip('o site', 'https://a.b/c'), 'Leva a https://a.b/c')
   assert.equal(linkTip('https://a.b/c', 'https://a.b/c'), undefined)

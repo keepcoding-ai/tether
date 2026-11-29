@@ -2,7 +2,14 @@
 // destination are its own to choose, so a touch never opens it: it asks first, in a sheet that names the real host. Here
 // the decision, pure: the destination and the text it shows in, what the sheet says and whether it may open at all.
 // The disguise rule is the channel's (speech-markdown.ts linkDisguise): the text spells an address of another host.
-import { linkDisguise } from '../../../extensions/channels/renderer/link-disguise.ts'
+import { addressOf, linkDisguise } from '../../../extensions/channels/renderer/link-disguise.ts'
+
+/** The name before "@" only when it reads as an address (the disguise); otherwise it may be a token and stays out of the sheet. */
+function nameAsAddress(name: string): string {
+  let plain: string
+  try { plain = decodeURIComponent(name) } catch { return '' }
+  return addressOf(plain) ? plain : ''
+}
 
 export interface LinkVerdict {
   /** The destination may be opened (after the second touch): an address of the web, as it was before. */
@@ -13,8 +20,8 @@ export interface LinkVerdict {
   host: string
   /** The visible text spells an address of another host than where the link leads. */
   disguised?: { shown: string; real: string }
-  /** The link carried a name (and maybe a password) before the host; `address` already leaves it out. Only the name is kept
-   *  (empty when there was only a password): a password or token there must never reach the sheet. */
+  /** The link carried a name (and maybe a password) before the host; `address` already leaves it out. The name is kept only
+   *  when it reads as an address (empty otherwise): a password or token there must never reach the sheet. */
   userinfo?: string
 }
 
@@ -29,7 +36,7 @@ export function linkVerdict(uri: string, visible: string): LinkVerdict {
   // A name before "@" (`https://login.microsoftonline.com@evil.example`) is dressing for the real host: the address shown and
   // opened drops it, and the sheet warns.
   const userinfo = url.username !== '' || url.password !== ''
-  const said = url.username
+  const said = nameAsAddress(url.username)
   if (userinfo) { url.username = ''; url.password = '' }
   const disguised = linkDisguise(visible, url.href)
   return {
