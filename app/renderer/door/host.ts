@@ -48,6 +48,11 @@ export interface DoorPort extends Omit<PaneRequestPort, 'resendMap'> {
    * is in the window; 'unsaved' when its content could not be saved (it stays open). Absent: 'no-pane'.
    */
   closeSlotless?(paneId: string): Promise<SlotlessClose>
+  /**
+   * Moves a pane of desk `from` to desk `to`, nothing brought forward and nothing woken: a pane its desk put to sleep stays
+   * hibernated on its own. Absent: 'no-pane'.
+   */
+  moveQuiet?(paneId: string, from: string, to: string): Promise<PaneMove>
   /** "Suspender guia" with no question (an owner asked through the door). Absent: 'no-pane'. */
   suspend?(slotId: string): Promise<PaneSuspend>
   /**
@@ -61,6 +66,7 @@ export interface DoorPort extends Omit<PaneRequestPort, 'resendMap'> {
 
 export type DeskSleep = 'asleep' | 'partial' | 'already' | 'last-desk' | 'in-view' | 'no-desk'
 export type SlotlessClose = 'closed' | 'no-pane' | 'unsaved'
+export type PaneMove = 'moved' | 'already' | 'no-pane' | 'no-desk' | 'desk-asleep' | 'in-pad' | 'unsaved' | 'cannot'
 export type DeskWake = 'woke' | 'already' | 'no-desk'
 
 /** What hibernating a pane from an extension did. */
@@ -291,6 +297,11 @@ export class DoorHost {
   /** Closes a pane with no slot, its content saved first (an owner asked through the door). */
   closeSlotless(paneId: string): Promise<SlotlessClose> {
     return this.port?.closeSlotless ? this.port.closeSlotless(paneId) : Promise.resolve('no-pane')
+  }
+
+  /** Moves a pane to another desk, nothing brought forward and nothing woken (an owner asked through the door). */
+  moveQuiet(paneId: string, from: string, to: string): Promise<PaneMove> {
+    return this.port?.moveQuiet ? this.port.moveQuiet(paneId, from, to) : Promise.resolve('no-pane')
   }
 
   /** Suspends the pane of a slot with no question (an owner asked through the door). */

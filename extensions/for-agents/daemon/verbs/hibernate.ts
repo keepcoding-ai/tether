@@ -80,7 +80,7 @@ export class SleepBridge {
 /** The app's answer, or `no-app` when there was none. */
 export async function askApp(deps: VerbDeps, event: string, payload: Record<string, unknown>): Promise<SleepReply> {
   const r = await deps.sleep.ask(event, payload)
-  if (r === undefined) refuse('no-app', 'o app não respondeu: sem o app aberto não há quem faça a guia dormir, acordar ou fechar; nada foi feito')
+  if (r === undefined) refuse('no-app', 'o app não respondeu: sem o app aberto não há quem faça a guia dormir, acordar, fechar ou mudar de mesa; nada foi feito')
   return r
 }
 

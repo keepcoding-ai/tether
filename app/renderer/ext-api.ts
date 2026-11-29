@@ -666,6 +666,13 @@ export interface TetherUi {
      */
     closeSlotless(paneId: string): Promise<'closed' | 'no-pane' | 'unsaved'>
     /**
+     * Moves a pane of desk `from` to desk `to`, as an extension acting for an owner: with its own pad, or from a desk pad to
+     * the other desk's same pad. Nothing comes forward and nothing starts: a pane put to sleep with its desk stays hibernated
+     * and waking a desk no longer wakes it. Resolves with 'moved', 'already' (in `to`), 'no-pane' (not in `from`), 'no-desk',
+     * 'desk-asleep' (`to` is hibernated), 'in-pad' (it lives in another pane's pad), 'unsaved' or 'cannot' (it stays put).
+     */
+    moveQuiet(paneId: string, from: string, to: string): Promise<'moved' | 'already' | 'no-pane' | 'no-desk' | 'desk-asleep' | 'in-pad' | 'unsaved' | 'cannot'>
+    /**
      * "Hibernar guia" for the pane of a slot, as an extension acting for an owner, with no question and without bringing it
      * forward: its process stops and the pane sleeps (not started on launch) until a `start` wakes it. Resolves with
      * 'asleep', 'already' (it slept already) or 'no-pane' (no pane of that slot in the window).

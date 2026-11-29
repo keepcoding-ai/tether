@@ -1,11 +1,11 @@
 // The app's half of `agents hibernate`, `agents suspend` and `agents wake` (daemon/verbs/hibernate.ts, wake.ts): the sleep of panes and desks
 // lives in the app, so the daemon asks here with an event (`hibernate { ask, pane }`, `hibernate-desk { ask, desk, spare }`,
-// `wake-desk { ask, desk, spare }`, and `close-pane { ask, pane }` for `agents close` of a pane with no process); this does it as "Hibernar guia" / "Hibernar mesa" / waking a desk do, with no dialog and
+// `wake-desk { ask, desk, spare }`, `close-pane { ask, pane }` for `agents close` of a pane with no process, `move-pane { ask, pane, from, desk }` for `agents move`); this does it as "Hibernar guia" / "Hibernar mesa" / waking a desk do, with no dialog and
 // nothing brought forward, and answers with the request `hibernated { ask, state, panes? }`. The daemon already checked the
 // ownership and chose what to spare.
 import type { TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import { CLOSE_PANE_EVENT, HIBERNATE_DESK_EVENT, HIBERNATE_EVENT, HIBERNATED_REQUEST, SUSPEND_EVENT, WAKE_DESK_EVENT, type ClosePaneEvent, type DeskSleepEvent, type HibernatedArgs, type HibernateEvent, type SuspendEvent } from '../sleep-names.ts'
+import { CLOSE_PANE_EVENT, HIBERNATE_DESK_EVENT, HIBERNATE_EVENT, HIBERNATED_REQUEST, MOVE_PANE_EVENT, SUSPEND_EVENT, WAKE_DESK_EVENT, type ClosePaneEvent, type DeskSleepEvent, type HibernatedArgs, type HibernateEvent, type MovePaneEvent, type SuspendEvent } from '../sleep-names.ts'
 
 export function sleepBridge(ui: TetherUi): IDisposable[] {
   const answer = (ask: string, what: string, work: () => Promise<{ state: string; panes?: string[] }>): void => {
@@ -27,6 +27,10 @@ export function sleepBridge(ui: TetherUi): IDisposable[] {
     ui.daemon.onEvent<ClosePaneEvent>(CLOSE_PANE_EVENT, (ev) => {
       if (typeof ev?.ask !== 'string' || typeof ev.pane !== 'string') return
       answer(ev.ask, `fechar ${ev.pane}`, async () => ({ state: await ui.panes.closeSlotless(ev.pane) }))
+    }),
+    ui.daemon.onEvent<MovePaneEvent>(MOVE_PANE_EVENT, (ev) => {
+      if (typeof ev?.ask !== 'string' || typeof ev.pane !== 'string' || typeof ev.from !== 'string' || typeof ev.desk !== 'string') return
+      answer(ev.ask, `mover ${ev.pane}`, async () => ({ state: await ui.panes.moveQuiet(ev.pane, ev.from, ev.desk) }))
     }),
     ui.daemon.onEvent<DeskSleepEvent>(HIBERNATE_DESK_EVENT, (ev) => {
       if (!deskEvent(ev)) return

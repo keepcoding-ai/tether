@@ -110,7 +110,7 @@ import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange
 import type { CreateResult, DeskTree, DeskView, PaneInfo, PeekNewSpec, PickItem } from './ext-api.ts'
 import { deskTreeOf, type TreePaneFacts } from './desk-tree-rules.ts'
 import type { DeskInfo } from './desks.ts'
-import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep } from './door/host.ts'
+import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep, type PaneMove } from './door/host.ts'
 import { ExtensionsPanel, ExtensionsTab, type ExtensionsHost } from './extensions-panel.ts'
 import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, personEmblemOf } from './tab-emblems.ts'
 import { identityOf, markOf } from './agent-identity.ts'
@@ -178,6 +178,7 @@ const door = new DoorHost({
   ownerName: slotId => { const o = slots.get(slotId); return o ? panelTitle(o) : undefined },
   closeGuide: (paneId, process) => closeGuideQuiet(paneId, process),
   closeSlotless: paneId => closeSlotlessSettled(paneId),
+  moveQuiet: (paneId, from, to) => movePaneQuiet(paneId, from, to),
   hibernate: async slotId => {
     const s = slots.get(slotId)
     if (!s || !findPanel(slotId)) return 'no-pane'
@@ -1525,10 +1526,63 @@ function deskTree(): DeskTree {
 /** Where the extensions' group goes in a desk pill's menu: before the first of these that is there. */
 const DESK_MENU_ANCHORS = ['Hibernar mesa', 'Fechar mesa…']
 
-function movePaneToDesk(slotId: string, to: string): boolean {
-  if (!desks.movePanel(slotId, to)) return false
+function movePaneToDesk(slotId: string, to: string, opts?: { inactive?: boolean }): boolean {
+  if (!desks.movePanel(slotId, to, opts)) return false
   refreshSessions(); renderStrip()
   return true
+}
+
+/**
+ * Moving a pane for an owner (the door): what is typed in it is saved first, nothing comes forward and nothing starts. The
+ * mark of having slept with its desk goes, from the panes of its pad too: hibernated stays hibernated, and waking the new
+ * desk does not wake it.
+ */
+async function movePaneQuiet(id: string, from: string, to: string): Promise<PaneMove> {
+  /** Why the pane cannot go; asked again after the save, since the person may have changed something meanwhile. */
+  const refusal = (): PaneMove | undefined => {
+    if (!desks.desk(to) || desks.isSystem(to)) return 'no-desk'
+    if (desks.desks.find(d => d.id === to)?.asleep) return 'desk-asleep'
+    const pad = framePadOf(id)
+    // A frame whose view was never mounted is always a panel pad's (frameOwnerOf), so its panes are another pane's.
+    if (pad?.panelId !== undefined || (!findPanel(id) && savedFrameTabs().some(p => p.id === id))) return 'in-pad'
+    const at = pad ? pad.deskId : desks.deskOf(id)
+    return at === to ? 'already' : at === from ? undefined : 'no-pane'
+  }
+  const first = refusal()
+  if (first) return first
+  if (!(await settledContent(id))) return 'unsaved'
+  const now = refusal()
+  if (now) return now
+  const travelers = [id, ...[...framePads].filter(p => p.panelId === id).flatMap(p => p.desk.panels.map(x => x.id))]
+  const pad = framePadOf(id)
+  const panel = pad?.desk.getPanel(id)
+  const keepView = viewKeeper(id)
+  let moved = false
+  if (pad && panel) {
+    const target = scopePad(padScope(pad.padId, to))
+    if (target) moved = transferPanel(pad.desk, target.desk, id, { ...desks.paneOptions(panel), ...(target.desk.panels.length ? { inactive: true } : {}) } as AddPanelOptions)
+    if (moved) { refreshSessions(); renderStrip() }
+  } else moved = movePaneToDesk(id, to, { inactive: desks.desk(to)!.panels.length > 0 })
+  if (moved) for (const t of travelers) deskSleptPanes.delete(t)
+  keepView()
+  scheduleSave()
+  return moved ? 'moved' : 'cannot'
+}
+
+/**
+ * The focused frame and the keyboard as they are before pane `leaving` goes. The function puts them back if its removal gave
+ * them to the tab that took its place, once now and once after that tab's own focus (focus-follow.ts: the next frame).
+ */
+function viewKeeper(leaving: string): () => void {
+  const desk = currentDesk()
+  const active = desk.activePanel?.id
+  const el = document.activeElement
+  const restore = (): void => {
+    const frame = active !== undefined && active !== leaving ? desk.frameOf(active) : undefined
+    if (frame && desk.activeFrame !== frame) desk.focusFrame(frame.id)
+    if (el instanceof HTMLElement && el !== document.body && el.isConnected && document.activeElement !== el) el.focus()
+  }
+  return () => { restore(); requestAnimationFrame(restore) }
 }
 
 function moveFrameToDesk(slotId: string, to: string): void {
@@ -4517,6 +4571,15 @@ function closeSlotless(id: string): void {
 /** How long a pane's content has to be saved; shorter than the daemon's wait (SLEEP_ANSWER_MS), so no pane closes after 'no-app'. */
 const SETTLE_MS = 5_000
 
+/** Whether what is typed in a pane is safe now (saved in time, or nothing to lose). */
+async function settledContent(id: string): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), SETTLE_MS) })
+  const safe = await Promise.race([liveTypeOf(paneTypes, id)?.settle?.(id) ?? true, late])
+  clearTimeout(timer)
+  return safe
+}
+
 /** `closeSlotless` for an owner (the door): the pane's content is saved first, and the pane stays open when it cannot be. */
 async function closeSlotlessSettled(id: string): Promise<'closed' | 'no-pane' | 'unsaved'> {
   if (slots.has(id)) return 'no-pane'
@@ -4525,11 +4588,7 @@ async function closeSlotlessSettled(id: string): Promise<'closed' | 'no-pane' | 
     const saved = savedFrameTabs().find(p => p.id === id)
     if (!saved || !mountFrame(saved.key) || !findPanel(id)) return 'no-pane'
   }
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), SETTLE_MS) })
-  const safe = await Promise.race([liveTypeOf(paneTypes, id)?.settle?.(id) ?? true, late])
-  clearTimeout(timer)
-  if (!safe) return 'unsaved'
+  if (!(await settledContent(id))) return 'unsaved'
   if (!findPanel(id)) return 'no-pane'
   closeSlotless(id)
   return 'closed'
@@ -5974,6 +6033,7 @@ function activateRendererExtensions(): void {
         rename: (paneId, name) => renamePaneTo(paneId, name),
         closeGuide: (paneId, opts) => door.closeGuide(paneId, opts?.process),
         closeSlotless: paneId => door.closeSlotless(paneId),
+        moveQuiet: (paneId, from, to) => door.moveQuiet(paneId, from, to),
         hibernate: paneId => door.hibernate(paneId),
         suspend: paneId => door.suspend(paneId),
         tabMenu: (provider, opts) => add(door.paneMenu(id, provider, opts)),
