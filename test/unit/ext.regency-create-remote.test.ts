@@ -13,7 +13,9 @@ import { describe, test } from 'node:test'
 import { ActBridge, Creator, type CreateDeps } from '../../extensions/regency/daemon.ts'
 import { remoteActRunner, type RemoteActsUi } from '../../extensions/regency/renderer/remote-acts.ts'
 import { appActArgs, parseAppAct } from '../../src/remote/app-acts.ts'
-import { createOptionsView, createSlotArgs, folderId, knownFolders, parseCreateSlot } from '../../src/remote/create.ts'
+import { createHash } from 'node:crypto'
+import { createOptionsView, createSlotArgs, FOLDER_ID_RE, parseCreateSlot } from '../../src/remote/create.ts'
+import { folderId, knownFolders, sha256Hex } from '../../src/remote/folders.ts'
 
 const MARKER = 'canaryCreate7f3a'
 const code = (c: string) => (e: unknown): boolean => (e as { code?: string }).code === c
@@ -22,15 +24,54 @@ const remote = { client: 'remote' }
 describe('folders by id, never by path', () => {
   test('one id per folder: the same for another spelling on a case-insensitive disk, different where case counts', () => {
     const a = folderId('C:\\Projetos\\Obra', true)
-    assert.match(a, /^[0-9a-f]{16}$/)
+    assert.match(a, /^[0-9a-f]{32}$/)
+    assert.equal(folderId('C:\\Projetos\\Obra', true), a, 'stable for the same path')
     assert.equal(folderId('c:/projetos/obra/', true), a)
     assert.notEqual(folderId('/home/x/Obra', false), folderId('/home/x/obra', false))
     assert.notEqual(folderId('C:\\Projetos\\Obra2', true), a)
   })
 
-  test('projects first (pinned, then of the agents), then the recent ones, once each, labelled by the last segment', () => {
-    const f = knownFolders({ pinned: ['C:\\p\\obra'], agents: ['c:/p/obra', 'C:\\p\\casa'], recent: ['C:\\p\\CASA', 'D:\\velho\\'] }, true)
-    assert.deepEqual(f.map((x) => [x.label, x.kind]), [['obra', 'project'], ['casa', 'project'], ['velho', 'recent']])
+  test('the id is the first 16 bytes of the SHA-256 of the key (the written-out hash agrees with node:crypto)', () => {
+    for (const s of ['', 'abc', 'c:/projetos/obra', 'pasta/ação/ü'.repeat(20), 'x'.repeat(55), 'x'.repeat(56), 'x'.repeat(64)]) {
+      assert.equal(sha256Hex(s), createHash('sha256').update(s).digest('hex'), s.slice(0, 20))
+    }
+    assert.equal(folderId('/a/b', false), createHash('sha256').update('/a/b').digest('hex').slice(0, 32))
+  })
+
+  test('an id of the old form (16 digits, FNV) passes the wire\'s syntax gate and is in no list tetherd builds', () => {
+    assert.ok(FOLDER_ID_RE.test('0123456789abcdef'))
+    assert.ok(FOLDER_ID_RE.test(folderId('C:\\p\\obra', true)))
+    const f = knownFolders({ pinned: ['C:\\p\\obra'], agents: [], recent: [] }, true)
+    assert.ok(f.every((x) => x.id.length === 32))
+  })
+
+  test('the person\'s folders first (pinned, then recent), the agents\' last, once each', () => {
+    const f = knownFolders({ pinned: ['C:\\p\\obra'], agents: [{ path: 'c:/p/obra', agent: 'Ana' }, { path: 'C:\\p\\casa', agent: 'Ana' }], recent: ['C:\\p\\CASA', 'D:\\velho\\'] }, true)
+    assert.deepEqual(f.map((x) => [x.label, x.kind]), [['obra', 'project'], ['CASA', 'recent'], ['velho', 'recent']])
+  })
+
+  test('the same last segment: each shows more of its path, and an agent\'s entry says whose it is', () => {
+    const f = knownFolders({
+      pinned: ['C:\\proj\\app'], recent: ['D:\\velho\\app'], agents: [{ path: 'C:\\tmp\\x\\app', agent: 'Ana' }, { path: 'C:\\tmp\\y\\lib', agent: 'Bia' }],
+    }, true)
+    assert.deepEqual(f.map((x) => [x.label, x.kind, x.agent]), [
+      ['proj/app', 'project', undefined], ['velho/app', 'recent', undefined], ['x/app', 'agent', 'Ana'], ['lib', 'agent', 'Bia'],
+    ])
+    // As many segments as it takes, the whole path at the last.
+    const g = knownFolders({ pinned: ['/a/b/app'], recent: [], agents: [{ path: '/b/app', agent: 'Ana' }, { path: '/app', agent: 'Ana' }] }, false)
+    assert.deepEqual(g.map((x) => x.label), ['a/b/app', 'b/app', 'app'])
+    const h = knownFolders({ pinned: ['/x/app'], recent: [], agents: [{ path: '/x/app/', agent: 'Ana' }, { path: '/X/app', agent: 'Ana' }] }, false)
+    assert.deepEqual(h.map((x) => x.label), ['x/app', 'X/app'], 'a path that differs only by case shows apart')
+  })
+
+  test('an agent never hides the person\'s folder: a repeated id keeps the person\'s, whatever the order of the sources', () => {
+    const f = knownFolders({ pinned: [], recent: ['D:\\velho\\app'], agents: [{ path: 'd:/velho/app/', agent: 'Ana' }] }, true)
+    assert.deepEqual(f.map((x) => [x.kind, x.agent]), [['recent', undefined]])
+    // The ceiling too: the agents fill what the person leaves.
+    const many = Array.from({ length: 70 }, (_, i) => ({ path: `/agent/${i}`, agent: 'Ana' }))
+    const k = knownFolders({ pinned: ['/p/obra'], recent: ['/r/velho'], agents: many }, false)
+    assert.equal(k.length, 64)
+    assert.deepEqual(k.slice(0, 2).map((x) => x.kind), ['project', 'recent'])
   })
 })
 
@@ -108,7 +149,7 @@ describe("tetherd's Creator", () => {
       { name: 'Codex', engine: 'codex', default: true },
     ])
     assert.deepEqual(o.desks, [{ deskId: 'desk-1', name: 'Obra' }, { deskId: 'desk-2', name: 'Dorme', asleep: true }])
-    assert.deepEqual(o.folders.map((f) => [f.label, f.kind, f.path]), [['obra', 'project', 'C:\\p\\obra'], ['agente', 'project', 'C:\\p\\agente'], ['recente', 'recent', 'C:\\p\\recente']])
+    assert.deepEqual(o.folders.map((f) => [f.label, f.kind, f.path]), [['obra', 'project', 'C:\\p\\obra'], ['recente', 'recent', 'C:\\p\\recente'], ['agente', 'agent', 'C:\\p\\agente']])
     assert.equal(JSON.stringify(o).includes(MARKER), false)
     const view = createOptionsView(o)
     assert.equal(JSON.stringify(view).includes('C:'), false, 'the device view has no path')

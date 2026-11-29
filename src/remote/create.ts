@@ -9,6 +9,10 @@
 // the app knows how to make (the bridge of acts, src/remote/app-acts.ts). The app's card offers no first prompt for an agent,
 // so none goes from afar either. Pure: no node:*, no DOM; tetherd, the portal and the app read the same rules.
 import { RES_STATUS, sanitizeDeclaredName, type ResStatus } from './content.ts'
+// Types only: the id is a hash and the list is built where it is computed (folders.ts), never in the web bundle.
+import type { FolderOrigin, KnownFolder } from './folders.ts'
+
+export type { FolderOrigin, KnownFolder }
 
 /** The Regency's requests (ext `regency`): the choices, and the creation tetherd does alone. */
 export const CREATE_OPTIONS_REQUEST = 'create.options'
@@ -24,50 +28,12 @@ export const CREATE_NAME_MAX = 64
 /** An engine as the registry names them (`claude`, `codex`, `soul`, an extension's); `shell` is the terminal's. */
 const ENGINE_RE = /^[a-z][a-z0-9-]{0,31}$/
 const ID_RE = /^[\w.:-]{1,64}$/
-/** A folder's id: 16 hex digits. */
-export const FOLDER_ID_RE = /^[0-9a-f]{16}$/
-
-/** The comparison key of a folder: one kind of separator, no trailing one, case folded where the file system ignores it. */
-export function folderKey(path: string, caseInsensitive: boolean): string {
-  const p = path.replace(/\\/g, '/').replace(/\/+$/, '')
-  return caseInsensitive ? p.toLowerCase() : p
-}
-
-/** FNV-1a 32 of `s` from the basis `h` (no BigInt: the PWA runs on old TV browsers). */
-const fnv32 = (s: string, h: number): string => {
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193)
-  return (h >>> 0).toString(16).padStart(8, '0')
-}
-
 /**
- * The opaque id of a folder (two FNV-1a 32 of its key, from two bases): the same on tetherd and in the app, never a path on
- * the wire. Not a secret: what makes it safe is that tetherd resolves only an id of its own list.
+ * A folder's id as the wire takes it: 32 hex digits (src/remote/folders.ts folderId, a SHA-256 cut). The 16 digits of the old
+ * id (FNV) pass this gate too, so a screen still in cache asks and is answered `unknown-folder`, which it understands,
+ * instead of `bad-request`; no list tetherd builds holds one.
  */
-export function folderId(path: string, caseInsensitive: boolean): string {
-  const key = folderKey(path, caseInsensitive)
-  return fnv32(key, 0x811c9dc5) + fnv32(key, 0x2f1d3b57)
-}
-
-/** A folder of the list: where it came from (a project, pinned or of an agent, or a recent one), its label, its path. */
-export interface KnownFolder { id: string; label: string; kind: 'project' | 'recent'; path: string }
-
-/** The folders tetherd knows, in order (projects first), once each by key, at most CREATE_FOLDERS_MAX. */
-export function knownFolders(src: { pinned: readonly string[]; agents: readonly string[]; recent: readonly string[] }, caseInsensitive: boolean): KnownFolder[] {
-  const out: KnownFolder[] = []
-  const seen = new Set<string>()
-  const add = (path: unknown, kind: KnownFolder['kind']): void => {
-    if (typeof path !== 'string' || path === '' || out.length >= CREATE_FOLDERS_MAX) return
-    const id = folderId(path, caseInsensitive)
-    if (seen.has(id)) return
-    seen.add(id)
-    const base = folderKey(path, false).split('/').filter(Boolean).at(-1) ?? path
-    out.push({ id, label: sanitizeDeclaredName(base).slice(0, CREATE_NAME_MAX) || '/', kind, path })
-  }
-  for (const p of src.pinned) add(p, 'project')
-  for (const p of src.agents) add(p, 'project')
-  for (const p of src.recent) add(p, 'recent')
-  return out
-}
+export const FOLDER_ID_RE = /^(?:[0-9a-f]{32}|[0-9a-f]{16})$/
 
 /**
  * A profile as the choices name it: its name within its engine, whether it is the engine's default, and (RR5 M-3) whether
@@ -89,7 +55,7 @@ export interface CreateOptions {
   engines: string[]
   profiles: CreateProfile[]
   desks: { deskId: string; name: string; asleep?: true }[]
-  folders: { id: string; label: string; kind: 'project' | 'recent' }[]
+  folders: { id: string; label: string; kind: FolderOrigin; agent?: string }[]
 }
 
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
@@ -117,10 +83,14 @@ export function createOptionsView(v: unknown): CreateOptions {
       const name = nameOf(d.name)
       return typeof d.deskId === 'string' && ID_RE.test(d.deskId) && name ? [{ deskId: d.deskId, name, ...(d.asleep === true ? { asleep: true as const } : {}) }] : []
     }),
-    folders: list(a.folders, CREATE_FOLDERS_MAX).flatMap((f0) => {
+    folders: list(a.folders, CREATE_FOLDERS_MAX).flatMap((f0): CreateOptions['folders'] => {
       const f = rec(f0)
       const label = nameOf(f.label)
-      return typeof f.id === 'string' && FOLDER_ID_RE.test(f.id) && label && (f.kind === 'project' || f.kind === 'recent') ? [{ id: f.id, label, kind: f.kind }] : []
+      const agent = nameOf(f.agent)
+      if (typeof f.id !== 'string' || !FOLDER_ID_RE.test(f.id) || !label) return []
+      if (f.kind === 'project' || f.kind === 'recent') return [{ id: f.id, label, kind: f.kind }]
+      // An agent's folder always shows whose it is: without a name it is not offered.
+      return f.kind === 'agent' && agent ? [{ id: f.id, label, kind: 'agent' as const, agent }] : []
     }),
   }
 }

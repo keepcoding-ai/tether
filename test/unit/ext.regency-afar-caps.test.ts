@@ -7,7 +7,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { Creator, type CreateDeps } from '../../extensions/regency/daemon.ts'
 import { AFAR_CAPS, AFAR_HOUR_MS, AfarCaps, afarDevice } from '../../src/daemon/afar-caps.ts'
-import { CREATE_REFUSALS, folderId, parseCreateSlot } from '../../src/remote/create.ts'
+import { CREATE_REFUSALS, parseCreateSlot } from '../../src/remote/create.ts'
+import { folderId } from '../../src/remote/folders.ts'
 import { RES_STATUS } from '../../src/remote/index.ts'
 
 const A = 'a'.repeat(32)

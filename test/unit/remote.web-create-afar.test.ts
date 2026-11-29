@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { advance, NEW_DESK, patchDraft, planOf, startCreate, stepsOf, type CreateAct, type CreateState } from '../../extensions/regency/create-rules.ts'
-import { callsOf, callsWith, createsAny, defaultFolderOf, foldersOf, itemsOf, profileIdOf, profileOfId, tilesOf, unsafeChoice } from '../../remote/web/src/create-afar-rules.ts'
+import { callsOf, callsWith, createsAny, defaultFolderOf, folderShown, foldersOf, itemsOf, profileIdOf, profileOfId, tilesOf, unsafeChoice } from '../../remote/web/src/create-afar-rules.ts'
 import { capsOf, NO_CAPS, refusalWords, unrestrictedAgentQuestion } from '../../remote/web/src/manage-rules.ts'
 import type { CreateOptions } from '../../src/remote/create.ts'
 
@@ -35,8 +35,18 @@ describe('the choices of create.options as the card reads them', () => {
     assert.deepEqual(items.map(i => [i.name, i.engine, i.default === true]), [['Claude', 'claude', true], ['pwsh', 'shell', true]])
     assert.deepEqual(profileOfId(items[0]!.id), { engine: 'claude', name: 'Claude' })
     assert.equal(profileOfId('nada'), undefined)
-    assert.deepEqual(foldersOf(options), [{ value: F1, label: 'obra', recent: false }, { value: F2, label: 'antiga', recent: true }])
+    assert.deepEqual(foldersOf(options), [{ value: F1, label: 'obra', recent: false, origin: 'Projetos' }, { value: F2, label: 'antiga', recent: true, origin: 'Recentes' }])
     assert.equal(defaultFolderOf(options), F1)
+  })
+
+  test('an agent\'s folder comes after the person\'s, says whose it is, and the default is never an agent\'s', () => {
+    const F3 = '00112233445566778899aabbccddeeff'
+    const o: CreateOptions = { ...options, folders: [{ id: F3, label: 'x/obra', kind: 'agent', agent: 'Ana' }, ...options.folders] }
+    assert.deepEqual(foldersOf(o).map(f => [f.label, f.origin]), [['obra', 'Projetos'], ['antiga', 'Recentes'], ['x/obra', 'Pasta de Ana']])
+    assert.equal(defaultFolderOf(o), F1)
+    assert.equal(folderShown(o, F3), 'x/obra (pasta de Ana)')
+    assert.equal(folderShown(o, F1), 'obra')
+    assert.equal(folderShown(o, 'nada'), undefined)
   })
 })
 

@@ -11,7 +11,7 @@ import { CreateCard, type CreateRunEnd, type CreateViewHost } from '../../../ext
 import type { RegencyPane } from '../../../extensions/regency/renderer/pane.ts'
 import { createOptionsView, type CreateOptions } from '../../../src/remote/create.ts'
 import { walkBoxByArrows } from './box-keys.ts'
-import { callsWith, defaultFolderOf, foldersOf, itemsOf, tilesOf } from './create-afar-rules.ts'
+import { callsWith, defaultFolderOf, folderShown, foldersOf, itemsOf, tilesOf } from './create-afar-rules.ts'
 import type { RemoteHouse } from './host.ts'
 import type { Manager } from './manage.ts'
 import { refusalWords, unrestrictedAgentQuestion } from './manage-rules.ts'
@@ -89,7 +89,7 @@ export class CreateAfar {
         get newDesk(): boolean { return m.caps.desks },
         get joinChannel(): boolean { return m.caps.channels },
         folders: async () => foldersOf(o()),
-        folderLabel: value => o().folders.find(f => f.id === value)?.label,
+        folderLabel: value => folderShown(o(), value),
       },
     }
   }

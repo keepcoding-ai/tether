@@ -14,7 +14,7 @@ import { DaemonError } from '../../src/daemon/client.ts'
 import { assertionChallenge, OP_CODES, RES_STATUS, toHex } from '../../src/remote/index.ts'
 import { ERROR_CODES } from '../../src/remote/projection.ts'
 import { ENV_MAX, PROC_COMMAND_MAX, PROC_NEW_ERROR_CODES } from '../../src/remote/procs-new.ts'
-import { folderId } from '../../src/remote/create.ts'
+import { folderId } from '../../src/remote/folders.ts'
 import { pipeActs } from '../../src/remoted/acts.ts'
 import { remoteMayAct } from '../../src/remoted/reach.ts'
 import { procNewArgs, remoteRecipeOk } from '../../src/remoted/recipe.ts'
@@ -157,6 +157,8 @@ describe('"Novo processo" through a real House', () => {
     const before = sent.filter((m) => m.t === 'proc-start').length
     assert.deepEqual(await act(s, auth, OP_CODES['procs.new'], { ...BODY, name: 'taken' }), { status: RES_STATUS.failed, body: { error: 'proc-exists' } })
     assert.deepEqual(await act(s, auth, OP_CODES['procs.new'], { ...BODY, name: 'outro', folder: folderId('C:\\Windows', true) }), { status: RES_STATUS.notFound, body: { error: 'unknown-folder' } })
+    // A screen in cache still sends the old id (16 digits, FNV): the same answer the screen understands, nothing falls.
+    assert.deepEqual(await act(s, auth, OP_CODES['procs.new'], { ...BODY, name: 'outro', folder: '0123456789abcdef' }), { status: RES_STATUS.notFound, body: { error: 'unknown-folder' } })
     const secret = await act(s, auth, OP_CODES['procs.new'], { ...BODY, name: 'outro', env: [{ name: 'API_TOKEN', value: MARKER }] })
     assert.deepEqual(secret, { status: RES_STATUS.failed, body: { error: 'secret-env', names: ['API_TOKEN'] } })
     assert.deepEqual(await act(s, auth, OP_CODES['procs.new'], { ...BODY, name: 'outro', command: `app --api-key ${MARKER}` }), { status: RES_STATUS.failed, body: { error: 'secret-command' } })

@@ -170,7 +170,7 @@
 .rr-ask-o { display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-height: 44px; padding: 6px 12px; border-radius: 8px; border: 1px solid transparent;
   background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .rr-ask-o:hover { background: var(--bg-hover); }
-.rr-ask-ol { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rr-ask-ol { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 .rr-ask-od { flex: none; font-size: .86em; color: var(--rr-ask-dim); }
 .rr-ask-hues { display: grid; grid-template-columns: repeat(6, 36px); gap: 8px; }
 .rr-ask-hue { width: 36px; height: 36px; padding: 0; border-radius: 8px; border: 2px solid transparent; background: var(--rr-desk); cursor: pointer; }

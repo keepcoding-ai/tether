@@ -58,7 +58,7 @@ export interface CreateAfar {
   newDesk: boolean
   /** "Entrar num canal" for a new agent. */
   joinChannel: boolean
-  folders(): Promise<readonly { value: string; label: string; recent: boolean }[]>
+  folders(): Promise<readonly { value: string; label: string; recent: boolean; origin: string }[]>
   folderLabel(value: string): string | undefined
 }
 
@@ -313,7 +313,7 @@ export class CreateCard {
   /** From afar: the folders the tether knows, projects then recent ones, by their label. */
   private async chooseKnownFolder(afar: CreateAfar): Promise<void> {
     const known = await afar.folders().catch(() => [])
-    const rows: PickItem<string>[] = known.map(f => ({ value: f.value, label: f.label, icon: f.recent ? 'clock-counter-clockwise' : 'folder', group: f.recent ? 'Recentes' : 'Projetos' }))
+    const rows: PickItem<string>[] = known.map(f => ({ value: f.value, label: f.label, icon: f.recent ? 'clock-counter-clockwise' : 'folder', group: f.origin }))
     const got = await this.picked(this.host.pickList<string>({ title: 'Pasta de trabalho', placeholder: 'Nome do projeto', emptyText: 'O tether não conhece nenhuma pasta ainda', items: rows }))
     if (!this.dialog) return
     if (got !== undefined) this.patch({ cwd: got })

@@ -15,7 +15,7 @@ import type { Ownership } from '../../for-agents/rules.ts'
 import {
   ACT_TAKE, APP_ACT_DONE, APP_ACT_EVENT, parseAppAct, seenMatches, type AppAct, type AppActCode, type AppActDoneArgs, type AppActEvent,
 } from '../../../src/remote/app-acts.ts'
-import { folderId } from '../../../src/remote/create.ts'
+import { folderId } from '../../../src/remote/folders.ts'
 import { peekShotArgs, SHOT_EVENT, type ShotDoneArgs, type ShotEvent } from '../../../src/remote/peek-browser.ts'
 
 /** The seams of the app this half uses (a subset of TetherUi, so a test can hand a fake one). */

@@ -14,7 +14,7 @@ import { el, glyph } from '../../../extensions/regency/renderer/columns.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import { createOptionsView, type CreateOptions } from '../../../src/remote/create.ts'
 import { walkBoxByArrows } from './box-keys.ts'
-import { foldersOf, defaultFolderOf } from './create-afar-rules.ts'
+import { foldersOf, defaultFolderOf, folderShown } from './create-afar-rules.ts'
 import type { Manager } from './manage.ts'
 import { PROOF_LINE, PROVING, refusalWords } from './manage-rules.ts'
 import { afarProcRefusal, checkAfarProc, ENV_WARNING, runLine, type AfarProcField } from './new-proc-afar-rules.ts'
@@ -205,7 +205,7 @@ export class NewProcAfar {
     return wrap
   }
 
-  private folderLabel(): string | undefined { return this.options?.folders.find(f => f.id === this.folder)?.label }
+  private folderLabel(): string | undefined { return this.options ? folderShown(this.options, this.folder) : undefined }
 
   private folderButton(): HTMLButtonElement {
     const b = el('button', 'rg-cr-val')
@@ -309,7 +309,7 @@ export class NewProcAfar {
 
   private async chooseFolder(): Promise<void> {
     const rows = foldersOf(this.options ?? { engines: [], profiles: [], desks: [], folders: [] })
-      .map(f => ({ value: f.value, label: f.label, icon: f.recent ? 'clock-counter-clockwise' : 'folder', group: f.recent ? 'Recentes' : 'Projetos' }))
+      .map(f => ({ value: f.value, label: f.label, icon: f.recent ? 'clock-counter-clockwise' : 'folder', group: f.origin }))
     this.picking = true
     let got: string | undefined
     try {

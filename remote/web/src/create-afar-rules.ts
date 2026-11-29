@@ -47,9 +47,22 @@ export function unsafeChoice(o: CreateOptions, engine: string, profile: string |
   return p?.unsafe === true
 }
 
-/** The folders the tether knows, projects first, as the card's list (the value is the tether's id; never a path). */
-export function foldersOf(o: CreateOptions): { value: string; label: string; recent: boolean }[] {
-  return [...o.folders.filter(f => f.kind === 'project'), ...o.folders.filter(f => f.kind === 'recent')].map(f => ({ value: f.id, label: f.label, recent: f.kind === 'recent' }))
+/**
+ * The folders the tether knows as the card's list: the person's projects, her recent folders, then the agents' (the value is
+ * the tether's id; never a path). `origin` says where each came from, in the person's words, so two folders with the same
+ * name never pass for one another.
+ */
+export function foldersOf(o: CreateOptions): { value: string; label: string; recent: boolean; origin: string }[] {
+  const origin = (f: CreateOptions['folders'][number]): string => (f.kind === 'agent' ? `Pasta de ${f.agent}` : f.kind === 'recent' ? 'Recentes' : 'Projetos')
+  return (['project', 'recent', 'agent'] as const)
+    .flatMap(k => o.folders.filter(f => f.kind === k))
+    .map(f => ({ value: f.id, label: f.label, recent: f.kind === 'recent', origin: origin(f) }))
+}
+
+/** A chosen folder as the form's button shows it: its label, and whose it is when it is an agent's. */
+export function folderShown(o: CreateOptions, id: string | undefined): string | undefined {
+  const f = o.folders.find(x => x.id === id)
+  return f && (f.kind === 'agent' ? `${f.label} (pasta de ${f.agent})` : f.label)
 }
 
 /** The folder a new pane starts in when the person chose none: the first project the tether knows. */
