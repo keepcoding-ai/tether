@@ -177,8 +177,24 @@ export function activate(ui: TetherUi): Disposable[] {
     id: WORKBENCH_PANE_ID, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB, title: WORKBENCH_TITLE, params: stateParams(defaultState()),
   })
   // With a home given (the Regency's desk), "Abrir a Workbench" reveals it there; else one on the current desk.
+  let waitingHome: { dispose(): void } | undefined
   const open = (): void => {
-    if (effortEmbeds.docked()?.reveal()) return
+    const home = effortEmbeds.docked()
+    if (home) {
+      if (home.reveal()) return
+      // The Regency only takes the pane once the daemon answered: the person's act waits for that instead of
+      // opening a loose pane (which, born without pointing, would be born behind on a queue desk).
+      if (waitingHome) return
+      client.start()
+      const sub = client.onDidChange(() => {
+        if (!client.loaded) return
+        sub.dispose()
+        waitingHome = undefined
+        if (!effortEmbeds.docked()?.reveal()) ui.panes.open(workbenchSpec())
+      })
+      waitingHome = sub
+      return
+    }
     if (ui.panes.find(WORKBENCH_PANE_ID)) { ui.panes.reveal(WORKBENCH_PANE_ID); return }
     ui.panes.open(workbenchSpec())
   }
