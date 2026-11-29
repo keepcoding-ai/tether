@@ -1,7 +1,8 @@
 // The service worker: the shell only (index.html, app.js, app.css, the manifest, the icons), so the installed app opens with no
-// network and says "seu tether está offline" itself. The build writes two constants into this file: the list of files it
-// produced and a version (the hash of their bytes). One cache per version; the file is never cached by name of a path the
-// build did not list, and nothing of a session or of the house passes through here.
+// network and says "seu tether está offline" itself. The build writes three constants into this file: the list of files it
+// produced, a version (the hash of their bytes) and the release key's public half (empty when the build is not signed). One
+// cache per version; the file is never cached by name of a path the build did not list, and nothing of a session or of the
+// house passes through here.
 //
 // Update: a new worker installs in the background, waits (no skipWaiting) and takes over when the page is next opened with
 // no tab on the old one. A screen in use is never swapped under the person.
@@ -10,10 +11,13 @@
 // keys; this file never sees one). What passes parsePushNotice is shown, and nothing is kept: no key of a session, no
 // record of the house, no cache write. A tap opens (or brings forward) the app at the place the notice names, by its query.
 import { cacheName, CACHE_PREFIX, shellKey } from './shell-cache.ts'
+import { loadShell } from './release.ts'
 import { parsePushNotice, PUSH_TITLE } from '../../../src/remote/webpush.ts'
 
 declare const __SHELL_FILES__: readonly string[]
 declare const __SHELL_VERSION__: string
+/** The release key's public half (base64url), or '' for a build with no release key, whose install verifies nothing. */
+declare const __RELEASE_KEY__: string
 
 /** The few members of the worker's scope this file uses (the page's DOM types are the ones the program has). */
 interface Wait { waitUntil(p: Promise<unknown>): void }
@@ -35,15 +39,35 @@ const sw = self as unknown as Scope
 const NAME = cacheName(__SHELL_VERSION__)
 const at = (file: string): string => new URL(file, sw.registration.scope).href
 
+/** One published file as fetched for the install: its bytes (what the manifest proves) and the headers it came with. */
+interface Got { bytes: Uint8Array<ArrayBuffer>; headers: Headers }
+
+async function fetchFile(file: string): Promise<Got> {
+  // `reload`: the copy is the one the server has now, not one the browser's HTTP cache kept from another version.
+  const res = await fetch(new Request(at(file), { cache: 'reload' }))
+  if (!res.ok) throw new Error(`${file}: ${res.status}`)
+  // The origin's headers stay with the kept copy (the page's COOP and policies come with index.html); the body is already
+  // decoded, so its encoding and length no longer describe it.
+  const headers = new Headers(res.headers)
+  headers.delete('content-encoding')
+  headers.delete('content-length')
+  return { bytes: new Uint8Array(await res.arrayBuffer()), headers }
+}
+
+// With a release key (a signed build), every file is proven against the signed manifest before anything is kept (release.ts);
+// one failure and the install rejects, so the browser drops this worker and the version in use keeps serving. Nothing is
+// written to the cache until every file has passed.
 sw.addEventListener('install', e => {
   e.waitUntil((async () => {
-    const cache = await caches.open(NAME)
-    for (const file of __SHELL_FILES__) {
-      // `reload`: the copy is the one the server has now, not one the browser's HTTP cache kept from another version.
-      const res = await fetch(new Request(at(file), { cache: 'reload' }))
-      if (!res.ok) throw new Error(`${file}: ${res.status}`)
-      await cache.put(at(file), res)
+    let shell: [string, Got][]
+    try {
+      shell = await loadShell({ key: __RELEASE_KEY__, version: __SHELL_VERSION__, files: __SHELL_FILES__, get: fetchFile })
+    } catch (err) {
+      console.error(`tether: a versão ${__SHELL_VERSION__} do aplicativo foi recusada (${err instanceof Error ? err.message : String(err)}); a versão anterior segue servindo`)
+      throw err
     }
+    const cache = await caches.open(NAME)
+    for (const [file, got] of shell) await cache.put(at(file), new Response(got.bytes, { headers: got.headers }))
   })())
 })
 
