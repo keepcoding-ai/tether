@@ -6,7 +6,8 @@ import type { Terminal } from '@xterm/xterm'
 import { EchoTracker, RAF_STALL_INCIDENT_MS, SUMMARY_EVERY_MS, WindowStats, type PaneKind, type RendererReport } from '../shared/perf-renderer.ts'
 
 /** What the collector needs of a terminal pane (TerminalPanel satisfies it). */
-export interface PanelLike { readonly term: Terminal; readonly renderer: string }
+/** `term` is undefined while a parked pane out of view has released its xterm (panel.ts): nothing to measure then. */
+export interface PanelLike { readonly term: Terminal | undefined; readonly renderer: string }
 
 export interface CollectorDeps {
   panels: () => Iterable<[string, PanelLike]>
@@ -98,6 +99,7 @@ export function installPerfCollector(deps: CollectorDeps): () => void {
     for (const [slotId, p] of deps.panels()) {
       const term = p.term
       seen.add(slotId)
+      if (!term) continue
       try {
         if (!renders.has(term)) { renders.set(term, now); term.onRender(() => renders.set(term, performance.now())) }
         const web = p.renderer === 'webgl'

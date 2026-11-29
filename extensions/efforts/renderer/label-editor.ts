@@ -36,7 +36,7 @@ export function openLabelEditor(host: HTMLElement, input: LabelEditorInput, open
     const box = el('form', 'ef-dialog ef-led')
     box.setAttribute('role', 'dialog')
     box.setAttribute('aria-modal', 'true')
-    box.setAttribute('aria-label', editing ? 'Editar label' : 'Nova label')
+    box.setAttribute('aria-label', editing ? 'Editar etiqueta' : 'Nova etiqueta')
     box.noValidate = true
 
     // ---- the preview and the warning
@@ -50,7 +50,7 @@ export function openLabelEditor(host: HTMLElement, input: LabelEditorInput, open
     const text = el('input', 'ef-input')
     text.type = 'text'
     text.maxLength = MAX_TEXT
-    text.placeholder = 'Obrigatório: a label sempre tem texto'
+    text.placeholder = 'Obrigatório: a etiqueta sempre tem texto'
     text.value = draft.text
     text.setAttribute('aria-required', 'true')
     text.setAttribute('autocomplete', 'off')
@@ -159,9 +159,9 @@ export function openLabelEditor(host: HTMLElement, input: LabelEditorInput, open
     const foot = el('div', 'ef-actions')
     const cancel = el('button', 'ef-btn', 'Cancelar')
     cancel.type = 'button'
-    const save = el('button', 'ef-btn solid', editing ? 'Salvar' : 'Criar label')
+    const save = el('button', 'ef-btn solid', editing ? 'Salvar' : 'Criar etiqueta')
     save.type = 'submit'
-    const del = el('button', 'ef-btn dng', 'Remover label')
+    const del = el('button', 'ef-btn dng', 'Remover etiqueta')
     del.type = 'button'
     const ask = el('span', 'ef-led-ask')
     const no = el('button', 'ef-btn', 'Não')
@@ -186,7 +186,7 @@ export function openLabelEditor(host: HTMLElement, input: LabelEditorInput, open
     fieldText.append(el('span', 'ef-field-k', 'Texto'), text)
     const fieldIcon = el('div', 'ef-field')
     fieldIcon.append(el('span', 'ef-field-k', 'Ícone'), iconSearch, iconGrid)
-    box.append(el('h2', 'ef-dialog-t', editing ? 'Editar label' : 'Nova label'), preview, fieldText, fieldIcon, bgField, fgField, warn, err, foot)
+    box.append(el('h2', 'ef-dialog-t', editing ? 'Editar etiqueta' : 'Nova etiqueta'), preview, fieldText, fieldIcon, bgField, fgField, warn, err, foot)
     veil.append(box)
     host.append(veil)
 
@@ -244,7 +244,7 @@ export function openLabelEditor(host: HTMLElement, input: LabelEditorInput, open
     box.addEventListener('submit', ev => {
       ev.preventDefault()
       const t = draft.text.trim()
-      if (t === '') { say(draft.icon ? 'Só o ícone não basta: a label precisa de texto.' : 'A label precisa de texto.'); text.focus(); return }
+      if (t === '') { say(draft.icon ? 'Só o ícone não basta: a etiqueta precisa de texto.' : 'A etiqueta precisa de texto.'); text.focus(); return }
       run(() => input.submit({ text: t, icon: draft.icon, fg: draft.fg, bg: draft.bg }))
     })
     del.addEventListener('click', () => { footer(true); yes.focus() })

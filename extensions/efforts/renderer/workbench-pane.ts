@@ -147,7 +147,7 @@ export class WorkbenchPane implements IContentRenderer {
         try {
           await c.request('create', { title: v.title, owner: v.owner, ...(v.desk ? { desk: v.desk } : {}), ...(v.labels.length > 0 ? { labels: v.labels } : {}) })
           return undefined
-        } catch (e) { return (e as Error).message || 'Não foi possível criar o effort.' }
+        } catch (e) { return (e as Error).message || 'Não foi possível criar a frente.' }
       },
     }, opener ?? this.newBtn)
   }
@@ -166,12 +166,12 @@ export class WorkbenchPane implements IContentRenderer {
       submit: v => attempt(() => c.request('label', {
         ...(label ? { id: label.id } : {}), text: v.text, fg: v.fg, bg: v.bg,
         ...(v.icon ? { icon: v.icon } : {}), ...(label?.pinned ? { pinned: true } : {}),
-      }), 'Não foi possível salvar a label.'),
+      }), 'Não foi possível salvar a etiqueta.'),
       remove: () => attempt(async () => {
         await c.request('unlabel', { id: label!.id })
         // The label is gone from the bar's filter too.
         if (this.state.filter.labels.includes(label!.id)) this.set({ filter: { ...this.state.filter, labels: this.state.filter.labels.filter(x => x !== label!.id) } })
-      }, 'Não foi possível remover a label.'),
+      }, 'Não foi possível remover a etiqueta.'),
     }, opener ?? this.element)
   }
 
@@ -217,9 +217,9 @@ export class WorkbenchPane implements IContentRenderer {
   private buildHeader(): void {
     const head = el('div', 'ef-head')
     const title = el('div', 'ef-wb-title')
-    title.append(glyph('kanban'), document.createTextNode('Workbench'), this.sub)
+    title.append(glyph('kanban'), document.createTextNode('Bancada'), this.sub)
     this.deskSel.setAttribute('aria-label', 'Mesa')
-    this.deskSel.title = 'Ver a workbench de uma mesa'
+    this.deskSel.title = 'Ver a bancada de uma mesa'
     this.deskSel.addEventListener('change', () => { this.set({ desk: this.deskSel.value }) })
     const seg = el('div', 'ef-seg')
     seg.setAttribute('role', 'group')
@@ -241,7 +241,7 @@ export class WorkbenchPane implements IContentRenderer {
     this.pill.hidden = true
     this.pill.addEventListener('click', () => { this.set({ filter: { ...this.state.filter, decisions: !this.state.filter.decisions } }) })
     this.newBtn.type = 'button'
-    this.newBtn.append(glyph('plus'), document.createTextNode('Novo effort'))
+    this.newBtn.append(glyph('plus'), document.createTextNode('Nova frente'))
     this.newBtn.addEventListener('click', () => { void this.openCreate(this.newBtn) })
     const right = el('div', 'ef-head-r')
     right.append(this.pill, this.newBtn)
@@ -301,7 +301,7 @@ export class WorkbenchPane implements IContentRenderer {
     const on = this.state.filter.decisions
     this.pill.hidden = n === 0 && !on
     this.pill.setAttribute('aria-pressed', String(on))
-    this.pill.title = on ? 'Mostrar todos os efforts' : 'Mostrar só os efforts com decisão sua'
+    this.pill.title = on ? 'Mostrar todas as frentes' : 'Mostrar só as frentes com decisão sua'
     this.pill.replaceChildren(el('span', 'ef-pill-n', String(n)), document.createTextNode(decisionsLabel(n)))
 
     for (const [key, b] of this.viewBtns) b.setAttribute('aria-pressed', String(this.state.view === key))
@@ -324,24 +324,24 @@ export class WorkbenchPane implements IContentRenderer {
       c.wantCode(columns.flatMap(col => col.cards.map(s => s.id)))
     } else if (view === 'mural') {
       const cards = muralOrder(shown)
-      this.mural.update(cards, ctx, all.length === 0 ? 'Nenhum effort ainda.' : 'Nenhum effort com esse filtro', now)
+      this.mural.update(cards, ctx, all.length === 0 ? 'Nenhuma frente ainda.' : 'Nenhuma frente com esse filtro', now)
       c.wantCode(cards.map(s => s.id))
     } else if (view === 'panel') {
       this.panel.update(panelData(base), ctx, now)
     } else {
       const names = { desk: (id: string | undefined) => (id ? deskView({ desk: id }, deskMap)?.text ?? '' : ''), label: (id: string) => c.label(id)?.text ?? '' }
       const rows = sortList(shown, this.state.sort, names)
-      this.list.update(rows, this.state.sort, ctx, all.length === 0 ? 'Nenhum effort ainda.' : 'Nenhum effort com esse filtro', now)
+      this.list.update(rows, this.state.sort, ctx, all.length === 0 ? 'Nenhuma frente ainda.' : 'Nenhuma frente com esse filtro', now)
       c.wantCode(rows.map(s => s.id))
     }
   }
 
   private drawNotice(error: string | undefined): void {
     this.notice.replaceChildren()
-    if (error === undefined) { this.notice.append(el('p', '', 'Lendo os efforts…')); return }
+    if (error === undefined) { this.notice.append(el('p', '', 'Lendo as frentes…')); return }
     const retry = el('button', 'ef-btn', 'Tentar de novo')
     retry.type = 'button'
     retry.addEventListener('click', () => { void this.host.client.load() })
-    this.notice.append(el('p', '', `Não foi possível ler os efforts: ${error}`), retry)
+    this.notice.append(el('p', '', `Não foi possível ler as frentes: ${error}`), retry)
   }
 }

@@ -211,6 +211,21 @@ test('efforts effort pane: open by click, title, status, decision, owner, channe
     await page.waitForFunction(() => /reabriu a decisão d1; a resposta era Laje/.test(document.querySelector('.ef-ep')?.textContent ?? ''))
     await page.locator('.ef-ep-opt[data-choice="1"]').click()
     await waitEffort(e1, 'decision answered again', x => x.decisions.length === 0)
+    // "Outra resposta": a decision with options is answered by free text too (the person disagrees with all of them).
+    await request('ask', { effort: e1, question: 'Qual cor?', options: ['Azul', 'Verde'] })
+    await page.waitForSelector('.ef-ep-dec[data-decision="d2"] .ef-ep-free')
+    const free = page.locator('.ef-ep-dec[data-decision="d2"] .ef-ep-free')
+    assert.equal(await free.getAttribute('placeholder'), 'Outra resposta')
+    await free.fill('Nenhuma das duas')
+    await free.press('Shift+Enter')
+    await free.pressSequentially('um cinza grafite')
+    await free.press('Enter')
+    await waitEffort(e1, 'free answer closed it', x => x.decisions.length === 0)
+    const freeRead = await request('read', { effort: e1 })
+    assert.equal(freeRead.decisions[1].answer, 'Nenhuma das duas\num cinza grafite')
+    assert.equal(freeRead.decisions[1].choice, undefined)
+    await page.waitForFunction(() => /Nenhuma das duas\s*um cinza grafite/.test(document.querySelector('.ef-ep-done')?.parentElement?.textContent ?? ''))
+    await page.waitForFunction(() => /respondeu a decisão d2: Nenhuma das duas\s*um cinza grafite/.test(document.querySelector('.ef-ep')?.textContent ?? ''))
     await showWorkbench()
 
     // ---- 5. the owner ----
