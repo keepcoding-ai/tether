@@ -1,6 +1,6 @@
 // E2E of the empty pane (F5): against the real tetherd on a private home/pipe, hidden window.
 //   1. the chooser ("Novo painel…") offers "Vazio" and "Nota" on top of the profiles;
-//   2. Ctrl+Shift+→ from inside a PowerShell pane makes an empty pane beside it (its chooser suggests the pane's
+//   2. The palette command "Dividir à direita (vazio)" (no default chord) on a PowerShell pane makes an empty pane beside it (its chooser suggests the pane's
 //      folder and gets the keyboard); the palette command "Dividir abaixo (vazio)" makes another; the dialog's
 //      "Vazio" with "nesta aba" makes one as the second tab of the shell's group; "Novo quadro vazio à direita"
 //      opens a frame with one;
@@ -130,8 +130,8 @@ test('app empty: chooser offers Vazio/Nota, empty panes by chord/command/dialog,
     await focusShell(page, shell!)
     const shellPlace = await place(page, shell!)
 
-    // 2a. Ctrl+Shift+→ from inside the terminal: an empty pane beside it, suggesting the pane's folder, with the keyboard.
-    await page.keyboard.press('Control+Shift+ArrowRight')
+    // 2a. The command (no default chord): an empty pane beside the shell, suggesting the pane's folder, with the keyboard.
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('pane.split-empty.pane.right')), 'ran')
     await page.waitForFunction(() => window.__tether.empties().length === 1)
     let [e1] = await empties(page)
     assert.ok(e1!.id.startsWith('empty:'), e1!.id)
@@ -140,7 +140,7 @@ test('app empty: chooser offers Vazio/Nota, empty panes by chord/command/dialog,
     assert.notEqual(await page.evaluate(id => window.__tether.groupOf(id), e1!.id), shellPlace.group, 'a group of its own, to the right')
     await page.waitForFunction(id => window.__tether.empty(id)?.focused === true, e1!.id)
     assert.equal(await page.locator('.tether-tab.empty .text').first().innerText(), 'Vazio')
-    assert.equal(e1!.origin, 'add', 'Ctrl+Shift+Arrow is a request: Esc would close it')
+    assert.equal(e1!.origin, 'layout', 'from the palette the split is a layout act, not a key request (only a key source gives "add")')
     assert.equal(await page.locator(`.empty-panel[data-empty-id="${e1!.id}"] .ch-item[data-kind="note-new"]`).count(), 1, 'the notes are offered inside the pane')
     assert.equal(await page.locator(`.empty-panel[data-empty-id="${e1!.id}"] .ch-item[data-kind="empty"]`).count(), 0, 'no "Vazio" inside a Vazio')
 
@@ -209,7 +209,7 @@ test('app empty: chooser offers Vazio/Nota, empty panes by chord/command/dialog,
       assert.equal(now.index, was.index, `${id}: same tab index`)
       assert.equal((await page.evaluate(id => window.__tether.empty(id), id))!.cwd, was.cwd, `${id}: same suggested folder`)
     }
-    assert.equal((await page.evaluate(id => window.__tether.empty(id), e1!.id))!.origin, 'add', 'the origin survived the restart')
+    assert.equal((await page.evaluate(id => window.__tether.empty(id), e1!.id))!.origin, 'layout', 'the origin survived the restart')
     assert.equal((await page.evaluate(id => window.__tether.empty(id), e3.id))!.origin, 'layout')
     assert.equal(await page.evaluate(id => window.__tether.groupOf(id), e3.id), await page.evaluate(id => window.__tether.groupOf(id), shell!), 'still the shell\'s group')
 
