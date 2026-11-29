@@ -1456,6 +1456,21 @@ describe('relay core: the process-wide ceilings are shared, not taken (T8R-1)', 
     assert.ok(small <= 12, `${small} steps per upgrade`)
   })
 
+  test('T8S-3: with maxConns full, a CGNAT IPv4 with many sockets but under its share is not the first to lose', async () => {
+    // Pending sockets stand in for admitted ones: the per-key pending ceilings are opened so that only maxConns binds.
+    const { core } = relay({ maxConns: 65, maxPending: 1_000, pendingPerIp: 100, pendingPer48: 1_000 })
+    const cgnat: FakeConn[] = []
+    for (let i = 0; i < 25; i++) { const c = new FakeConn(); core.attach(c, 'device', '100.64.0.1'); cgnat.push(c) }
+    const stranger: FakeConn[] = []
+    // Five /64s, each in a /48 of its own, with 8 sockets each: 40 % of connsPerIp, 4 % of connsPer48.
+    for (let k = 0; k < 5; k++) for (let i = 0; i < 8; i++) { const c = new FakeConn(); core.attach(c, 'device', v6(0xe0 + k, 1)); stranger.push(c) }
+    assert.equal(core.stats().peers, 65)
+    for (let i = 0; i < 10; i++) assert.ok(core.attach(new FakeConn(), 'device', nextIp()), `newcomer ${i + 1}`)
+    assert.equal(cgnat.filter(c => c.closedWith !== undefined).length, 0, 'the CGNAT holds 25 % of its ceiling: it keeps all 25')
+    assert.equal(stranger.filter(c => c.closedWith !== undefined).length, 10, 'the /64s at 40 % of theirs made the room')
+    core.shutdown()
+  })
+
   test('T8R-2: maxConns full of fake houses and their devices from one key: a socket from another key takes the place of one of them', async () => {
     const { core, logs } = relay({ maxConns: 12 })
     const ipA = nextIp()

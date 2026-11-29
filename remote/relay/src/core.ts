@@ -1468,18 +1468,20 @@ export class RelayCore {
   }
 
   /**
-   * Of the groups (IPv4 keys, IPv6 keys, /48s), the count that holds the most, by more than one over the asker's own
-   * in that group: the top of each group's index, O(1) each. `groups` is [index, the asker's own, the ceiling].
+   * Of the groups (IPv4 keys, IPv6 keys, /48s), the count that holds the most of its own ceiling, if it holds more
+   * than one over the asker's own in that group: the top of each group's index, O(1) each. `groups` is [index, the
+   * asker's own, the ceiling of that level]. In fractions, not in sockets (T8S-3): an IPv4 address is shared by a whole
+   * CGNAT and has a ceiling five times a /64's, so 60 sockets there are less of a share than 8 on one /64.
    */
   #heaviestOf(measure: (c: ConnCount) => number, groups: readonly (readonly [CountIndex, number, number])[]): ConnCount | undefined {
     let best: ConnCount | undefined
-    let bestMargin = 1
-    for (const [idx, own] of groups) {
+    let bestShare = 0
+    for (const [idx, own, ceiling] of groups) {
       this.victimSteps++
       const top = idx.top()
-      if (!top) continue
-      const margin = measure(top) - own
-      if (margin > bestMargin) { best = top; bestMargin = margin }
+      if (!top || measure(top) - own <= 1) continue
+      const share = measure(top) / Math.max(1, ceiling)
+      if (share > bestShare) { best = top; bestShare = share }
     }
     return best
   }
