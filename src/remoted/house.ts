@@ -214,6 +214,9 @@ interface SessionRoute {
   /** The counter of the last presence challenge of this session, and the one pending (spec 7.4 point 6). */
   uvCtr: number
   uvPending?: PendingChallenge
+  /** BINs of this session for a stream that is not open, in the current second: the bucket of ./terminal.ts `ack`, for what it drops. */
+  strayWindowMs: number
+  strays: number
 }
 interface PairingEntry { p: HousePairing; view: PairView; waitState?: (code: number) => void }
 
@@ -371,8 +374,12 @@ export class House {
       void s.session.close(CLOSE.protocol, this.#d.now()).then((x) => this.#sessionEffects(s, x))
       return
     }
-    // A frame for a stream that is not open crossed its close on the way: dropped.
-    this.#peek.ack(s, stream, total)
+    // A frame for a stream that is not open may have crossed its close on the way: dropped, but counted per session, with the
+    // same ceiling as the acknowledgements of one stream (a few late frames are normal; a flood is not).
+    if (this.#peek.ack(s, stream, total)) return
+    const now = this.#d.now()
+    if (now - s.strayWindowMs >= 1_000) { s.strayWindowMs = now; s.strays = 0 }
+    if (++s.strays === this.#lim.peekAcksPerSec + 1) void s.session.close(CLOSE.protocol, now).then((x) => this.#sessionEffects(s, x))
   }
 
   /** `peek.terminal.open`: the stream, the pane's size and the count of this terminal session's keys; the screen follows the answer. */
@@ -831,7 +838,7 @@ export class House {
 
   #adopt(route: number, session: Session, deviceId: string, freshPair: boolean): void {
     const nowMs = this.#d.now()
-    const s: SessionRoute = { kind: 'session', route, session, deviceId, freshPair, openedMs: nowMs, lastReqMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false }, uvCtr: 0 }
+    const s: SessionRoute = { kind: 'session', route, session, deviceId, freshPair, openedMs: nowMs, lastReqMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false }, uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
     this.#routes.set(route, s)
     this.#memOf(deviceId).sessions.add(s)
     this.#noteSessions()
