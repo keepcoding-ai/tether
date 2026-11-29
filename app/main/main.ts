@@ -1132,12 +1132,6 @@ async function recentFolders(): Promise<string[]> {
   return out
 }
 ipcMain.handle('recent:list', () => recentFolders())
-ipcMain.handle('recent:remember', async (_e, folder: string) => {
-  const dir = canonicalDir(folder)
-  const list = (await recentFolders()).filter(f => f.toLowerCase() !== dir.toLowerCase())
-  list.unshift(dir)
-  await writeJson(recentPath, list.slice(0, RECENT_LIMIT))
-})
 
 ipcMain.handle('folder:pick', async (_e, initial?: string) => {
   if (!win) return null
