@@ -101,7 +101,7 @@ export class EffortPane implements IContentRenderer {
     }
     this.header = createHeader({ acts: this.acts, agents: () => host.agents(), agentState: id => host.agentState(id) })
     this.decisions = createDecisions(this.acts)
-    this.props = createProps({ acts: this.acts, desks: () => host.desks(), labels: () => host.client.labels(), openAsFile: () => { void this.openEffortFile() } })
+    this.props = createProps({ acts: this.acts, desks: () => host.desks(), ...(host.createDesk ? { createDesk: (name: string) => host.createDesk!(name) } : {}), labels: () => host.client.labels(), openAsFile: () => { void this.openEffortFile() } })
     this.body = createBody({ acts: this.acts })
     this.attachments = createAttachments({ acts: this.acts, system: windowSystem(), open: path => { void this.openPath(path) } })
     this.code = createCode({
