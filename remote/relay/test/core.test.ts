@@ -3,6 +3,8 @@
 // options, real backpressure) are in wire.timing.test.ts.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { DENY_MAX, encodeOuter, randomBytes, toHex, type OuterFrame } from '../../../src/remote/index.ts'
 import { RelayCore, type Clock, type Peer, type Timers } from '../src/core.ts'
 import { RELAY_LIMITS, type RelayLimits } from '../src/limits.ts'
@@ -847,5 +849,46 @@ describe('relay core: what the new limits log', () => {
     }
     for (const bait of [id, ip]) assert.equal(joined.includes(bait), false, `bait ${bait.slice(0, 12)} found in the log`)
     core.shutdown()
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// The shared timer queues hold a socket only until it fires: a closed one must be collectable at once, not kept with
+// its WebSocket and buffers until the queue is next sliced. Observed from outside, by WeakRef and a forced GC.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A device socket that never authenticates: the auth deadline closes it. Its own frame, so nothing local keeps it. */
+function silentPeer(t: ReturnType<typeof timed>): WeakRef<Peer> {
+  return new WeakRef(t.core.attach(new FakeConn(), 'device', nextIp())!)
+}
+
+/** A device socket whose D_ADMIT names a house that is offline: the uniform refusal closes it. */
+async function refusedPeer(t: ReturnType<typeof timed>, dev: Device): Promise<WeakRef<Peer>> {
+  const conn = new FakeConn()
+  const peer = t.core.attach(conn, 'device', nextIp())!
+  const nR = (conn.frames('device')[0] as Frame<'R_HELLO'>).nR
+  const n = t.logs.length
+  t.core.message(peer, await deviceAdmit(dev, nR, AUD), true)
+  await until(() => t.logs.length > n, 3000, 'the verdict')
+  return new WeakRef(peer)
+}
+
+describe('relay core: timer queues', () => {
+  test('a socket closed by the auth deadline or by the uniform refusal is not kept by the queues', async () => {
+    setFlagsFromString('--expose-gc')
+    const gc = runInNewContext('gc') as () => void
+    const t = timed()
+    const dev = await makeDevice(await makeHome(), AUD)
+    const refs: WeakRef<Peer>[] = []
+    for (let i = 0; i < 40; i++) refs.push(silentPeer(t))
+    for (let i = 0; i < 40; i++) refs.push(await refusedPeer(t, dev))
+    t.time.advance(RELAY_LIMITS.authDeadlineMs + FAIL_MS)
+    assert.equal(t.core.stats().peers, 0)
+    assert.equal(t.core.stats().queued, 0)
+    // A WeakRef keeps its target until the job that made it ends: collect in a later one.
+    await sleep(0)
+    gc()
+    assert.equal(refs.filter(r => r.deref() !== undefined).length, 0, 'closed sockets still reachable from the relay')
+    t.core.shutdown()
   })
 })

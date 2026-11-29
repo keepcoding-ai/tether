@@ -181,7 +181,12 @@ class FifoTimer<T> {
   readonly #timers: Timers
   readonly #fire: (item: T) => void
   #at: number[] = []
-  #items: T[] = []
+  /**
+   * Slots before `#head` already fired and are cleared at once (undefined): the queue must not keep alive what it no
+   * longer holds, such as a closed socket with its WebSocket and buffers, until the next slice. From `#head` on every
+   * slot holds an item.
+   */
+  #items: (T | undefined)[] = []
   #head = 0
   #handle: unknown
 
@@ -204,7 +209,8 @@ class FifoTimer<T> {
     const at: number[] = []
     const items: T[] = []
     for (let i = this.#head; i < this.#items.length; i++) {
-      if (live(this.#items[i]!)) { at.push(this.#at[i]!); items.push(this.#items[i]!) }
+      const item = this.#items[i] as T
+      if (live(item)) { at.push(this.#at[i]!); items.push(item) }
     }
     this.#at = at
     this.#items = items
@@ -230,7 +236,8 @@ class FifoTimer<T> {
     this.#handle = undefined
     const now = this.#clock.mono()
     while (this.#head < this.#items.length && this.#at[this.#head]! <= now) {
-      const item = this.#items[this.#head]!
+      const item = this.#items[this.#head] as T
+      this.#items[this.#head] = undefined
       this.#head++
       this.#fire(item)
     }
