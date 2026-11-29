@@ -17,20 +17,31 @@ import type { CreateFixed } from '../create-rules.ts'
 import {
   DEFAULT_LAYOUT, backToTether, layoutOnTier, layoutParams, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel,
   resetFilter, setFilter, setNarrowTab, setSystemSection, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierStep,
-  foldAll, foldableIds, modeActionLabel, unfoldAll, toggleGroup, toggleOneOpen, tierPlan, toggleCollapsed, toggleMembers, toggleMode, toggleWaitingFolded, treeColumnOf, type NarrowTab, type RegencyLayout, type RegencyMode, type RegencyView,
+  foldAll, foldableIds, modeActionLabel, toggleEffortFold, unfoldAll, toggleGroup, toggleOneOpen, tierPlan, toggleCollapsed, toggleMembers, toggleMode, toggleWaitingFolded, treeColumnOf, type NarrowTab, type RegencyLayout, type RegencyMode, type RegencyView,
   type TabletSide, type Tier,
 } from './layout-rules.ts'
 import { systemSummary } from '../system-rules.ts'
 import { paintSummary } from './summary-view.ts'
 import {
-  el, glyph, paintConversations, paintFaces, paintTree, paintWaiting, targetOf, type ColumnsContext,
+  el, glyph, paintConversations, paintEfforts, paintFaces, paintTree, paintWaiting, targetOf, type ColumnsContext,
 } from './columns.ts'
 import { flatRows, paneRowKey, treeKeyStep, type FlatRow } from './tree-keys.ts'
 import { SystemView, type SystemViewHost } from './system-view.ts'
 import type { SystemSection } from '../system-rules.ts'
 
 /** What the tree is narrowed by: the folds, the state filter and the search. */
-export interface TreeQuery { collapsed: readonly string[]; filter: TreeFilter; query: string }
+export interface TreeQuery { collapsed: readonly string[]; filter: TreeFilter; query: string; /** The "Efforts" section's folds. */ effortFolds?: readonly string[] }
+
+/** The efforts' acts the pane asks (absent: the host has no efforts, as the remote's). */
+export interface RegencyEffortActs {
+  /** A click opens the effort's tab; Alt peeks it; Ctrl peeks it large. */
+  open(effortId: string, how: { alt: boolean; ctrl: boolean }): void
+  /** Space on a row: the quick view, in the last size. */
+  peek(effortId: string): void
+  create(opener: HTMLElement | undefined): void
+  answer(effortId: string, decisionId: string, a: { choice?: number; answer?: string }): void
+  accept(effortId: string): void
+}
 
 /**
  * The frame the pane is the content of, as much as the pane uses of it: its id and where its layout is kept (dockview's panel
@@ -110,6 +121,8 @@ export interface RegencyHost {
   create(fixed: CreateFixed, restore: () => void, what?: 'channel'): void
   /** "Sistema": its model and its acts. */
   system: SystemViewHost
+  /** The efforts' acts (the "Efforts" section, the decisions and "Conferir" of "Esperam você"). */
+  efforts?: RegencyEffortActs
 }
 
 const SYSTEM_TIP = 'Sistema: processos, ronda, perfis, projetos e ajustes'
@@ -222,6 +235,10 @@ export class RegencyPane {
   private embed: EmbeddedChannel | undefined
   private embedSub: { dispose(): void } | undefined
   private closedOpen = false
+  /** "N guias paradas" open (a moment's look: not kept). */
+  private stalledOpen = false
+  /** The "Efforts" section, between "Esperam você" and "Canais" (hidden with efforts off). */
+  private readonly efHost = el('div', 'rg-efforts')
   /**
    * A row just made (a session reopened from "Fechadas", a pane or a desk of "+ Novo"): it gets a brief highlight once the
    * tree draws it, by its targets (`agent:<id>`, `pane:<id>`, `desk:<id>`); `focus`: and the keyboard.
@@ -270,7 +287,8 @@ export class RegencyPane {
     if (p.keepTab === true) this.opened = true
     this.setShown(this.host.visible())
     this.left.setAttribute('aria-label', 'Esperam você e canais')
-    this.left.append(this.waitHost, this.convHost)
+    this.efHost.hidden = true
+    this.left.append(this.waitHost, this.efHost, this.convHost)
     this.center.setAttribute('aria-label', 'Canal')
     this.embedHost.hidden = true
     this.closedBar.hidden = true
@@ -614,7 +632,7 @@ export class RegencyPane {
     if (this.disposed || !this.api) return
     this.syncCenter()
     this.paintSystem()
-    const { model, counts } = this.host.view({ collapsed: this.modelFolds, filter: this.state.filter, query: this.query })
+    const { model, counts } = this.host.view({ collapsed: this.modelFolds, filter: this.state.filter, query: this.query, effortFolds: this.state.effortFolds ?? [] })
     this.foldable = foldableIds(model, this.state.view)
     const ctx = this.context()
     if (!this.opened && !ctx.loading) {
@@ -626,7 +644,7 @@ export class RegencyPane {
     const view = this.state.view
     // The minute is in the signature while "Fechadas" shows lines: their "há 5 min" ages.
     const minute = model.closed.rows.length > 0 ? Math.floor(Date.now() / 60_000) : 0
-    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${this.closedOpen}|${ctx.waitingFolded}|${ctx.loading}|${view}|${minute}|${this.host.afarKey?.() ?? ''}`
+    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${this.closedOpen}|${this.stalledOpen}|${ctx.waitingFolded}|${ctx.loading}|${view}|${minute}|${this.host.afarKey?.() ?? ''}`
     if (sig === this.signature) return
     this.signature = sig
     this.paints++
@@ -637,7 +655,20 @@ export class RegencyPane {
     const holdTree = this.renaming !== undefined
     if (holdTree) this.signature = ''
     this.keepFocus(() => {
+      // A short answer being typed in a decision card survives the repaint (its text, and the keyboard).
+      const drafts = new Map<string, { value: string; focused: boolean }>()
+      for (const inp of this.waitHost.querySelectorAll<HTMLInputElement>('.rg-dec-in')) {
+        const id = inp.closest<HTMLElement>('[data-decision]')?.dataset.decision
+        if (id && (inp.value !== '' || inp === document.activeElement)) drafts.set(id, { value: inp.value, focused: inp === document.activeElement })
+      }
       paintWaiting(this.waitHost, model, ctx)
+      for (const inp of this.waitHost.querySelectorAll<HTMLInputElement>('.rg-dec-in')) {
+        const d = drafts.get(inp.closest<HTMLElement>('[data-decision]')?.dataset.decision ?? '')
+        if (!d) continue
+        inp.value = d.value
+        if (d.focused) inp.focus({ preventScroll: true })
+      }
+      paintEfforts(this.efHost, model)
       paintConversations(this.convHost, model, ctx)
       if (holdTree) return
       paintTree(this.treeHost, model, { ...ctx, view, narrowed })
@@ -1179,6 +1210,7 @@ export class RegencyPane {
       ...(this.tier !== 'mobile' ? { waitingFolded: this.state.waitingFolded === true } : {}),
       loading: this.host.loading(),
       ...(this.tier === 'mobile' ? { convsOpen: this.convsOpen || !this.state.channelId } : {}),
+      stalledOpen: this.stalledOpen,
     }
   }
 
@@ -1189,7 +1221,7 @@ export class RegencyPane {
   private placeConversations(): void {
     const phone = this.tier === 'mobile'
     if (phone && this.convHost.parentElement !== this.center) this.center.prepend(this.convHost)
-    else if (!phone && this.convHost.parentElement !== this.left) this.waitHost.after(this.convHost)
+    else if (!phone && this.convHost.parentElement !== this.left) this.efHost.after(this.convHost)
     else return
     this.repaint()
   }
@@ -1273,7 +1305,7 @@ export class RegencyPane {
     const within = active instanceof HTMLElement && this.element.contains(active) ? active : undefined
     // A row's button with the keyboard counts as its row (the row is what comes back).
     const inside = within?.closest<HTMLElement>('.rg-tree [data-key]') ?? within
-    const list = inside ? [this.waitHost, this.convHost, this.treeHost].find(h => h.contains(inside)) : undefined
+    const list = inside ? [this.waitHost, this.efHost, this.convHost, this.treeHost].find(h => h.contains(inside)) : undefined
     const key = inside?.dataset.key
     const target = inside?.dataset.target
     const at = list === this.treeHost && key ? [...this.treeHost.querySelectorAll('[data-key]')].indexOf(inside!) : -1
@@ -1309,8 +1341,14 @@ export class RegencyPane {
       this.host.rowMenu({ kind: 'desk', id: action.slice(6) }, button, { x: Math.round(r.left), y: Math.round(r.bottom + 2) })
       return
     }
+    if (button && action?.startsWith('ef-')) { this.effortAct(action, button); return }
+    if (action === 'efforts-new') { this.host.efforts?.create(button ?? undefined); return }
     if (action) { this.act(action); return }
+    // The short answer's field is the card's own: typing there opens nothing.
+    if (t.closest('.rg-dec-ans')) return
     const row = t.closest<HTMLElement>('[data-target]')
+    const effort = targetOf(row?.dataset.target)
+    if (effort?.kind === 'effort') { this.host.efforts?.open(effort.id, { alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey }); return }
     // The second click of a double click is the dblclick's (it goes to the tab): it must not close the card the first opened.
     if (row && ev.detail > 1 && row.matches(QUICK_ROWS) && !t.closest('.rg-caret')) return
     if (row) this.activate(row, t.closest('.rg-caret') !== null)
@@ -1321,8 +1359,22 @@ export class RegencyPane {
     if (!t || t.closest('.rg-center') && !t.closest('.rg-convs')) return
     if (t === this.searchInput) { this.onSearchKey(ev); return }
     if (t.dataset.key && this.treeHost.contains(t)) { this.onTreeKey(ev, t); return }
+    if (t.matches('.rg-dec-in')) {
+      if (ev.key !== 'Enter') return
+      ev.preventDefault()
+      const send = t.parentElement?.querySelector<HTMLElement>('[data-action="ef-answer"]')
+      if (send) this.effortAct('ef-answer', send)
+      return
+    }
     if (ev.key !== 'Enter' && ev.key !== ' ') return
     if (!t.dataset.target) return
+    const effort = targetOf(t.dataset.target)
+    if (effort?.kind === 'effort') {
+      ev.preventDefault()
+      if (ev.key === ' ') this.host.efforts?.peek(effort.id)
+      else this.host.efforts?.open(effort.id, { alt: false, ctrl: false })
+      return
+    }
     ev.preventDefault()
     this.activate(t, false, ev.key === 'Enter')
   }
@@ -1405,7 +1457,33 @@ export class RegencyPane {
     })
   }
 
+  /** A button of a decision card or of "Conferir": answers by option or by text, or accepts the effort. */
+  private effortAct(action: string, button: HTMLElement): void {
+    const card = button.closest<HTMLElement>('[data-target]')
+    const target = targetOf(card?.dataset.target)
+    const acts = this.host.efforts
+    if (!card || target?.kind !== 'effort' || !acts) return
+    if (action === 'ef-accept') { acts.accept(target.id); return }
+    const decision = card.dataset.decision
+    if (!decision) return
+    if (action === 'ef-choice') acts.answer(target.id, decision, { choice: Number(button.dataset.choice) })
+    else if (action === 'ef-answer') {
+      const input = card.querySelector<HTMLInputElement>('.rg-dec-in')
+      const text = input?.value.trim() ?? ''
+      if (text === '') { input?.focus(); return }
+      acts.answer(target.id, decision, { answer: text })
+    }
+  }
+
   private act(action: string): void {
+    if (action === 'stalled-fold') { this.stalledOpen = !this.stalledOpen; this.signature = ''; this.paint(); return }
+    if (action.startsWith('efforts-fold:')) {
+      this.setLayout(toggleEffortFold(this.state, action.slice('efforts-fold:'.length)))
+      this.signature = ''
+      this.paint()
+      this.efHost.querySelector<HTMLElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true })
+      return
+    }
     if (action === 'new') { this.openCreate({}); return }
     if (action === 'fold-menu') { this.openFoldMenu(); return }
     if (action.startsWith('new-in:')) { this.openCreate({ deskId: action.slice(7) }); return }

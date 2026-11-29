@@ -11,7 +11,7 @@ export const MAX_DECIDING = 100
 
 export interface EffortSourceDeps {
   client: EffortsClient
-  open(effortId: string, how?: EffortOpenHow & { over?: HTMLElement }): void
+  open(effortId: string, how?: EffortOpenHow): void
   create(opener?: HTMLElement): Promise<void>
   workbench(): WorkbenchPaneSpec
 }

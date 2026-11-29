@@ -21,8 +21,8 @@ export type EffortAct = { ok: true } | { refusal: string }
 /** The answer to a decision: one of its options (by index) or a short text. */
 export interface EffortAnswer { choice?: number; answer?: string }
 
-/** How a row asked to open an effort: a click opens its tab; Alt peeks, Ctrl peeks large. */
-export interface EffortOpenHow { alt: boolean; ctrl: boolean }
+/** How a row asked to open an effort: a click opens its tab; Alt peeks, Ctrl peeks large, Space peeks in the last size (on `over`). */
+export interface EffortOpenHow { alt: boolean; ctrl: boolean; space?: boolean; over?: HTMLElement }
 
 /** The Workbench's pane, as a desk's `addPane` takes it. */
 export interface WorkbenchPaneSpec { id: string; component: string; tabComponent: string; title: string; params: Record<string, unknown> }
