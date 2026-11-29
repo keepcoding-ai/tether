@@ -614,7 +614,7 @@ export class DeliveryService {
     let next = Infinity
     for (const slotId of this.queues.keys()) {
       if (this.paused(slotId)) continue // time frees nothing there: the pause's release does
-      const at =Math.max(this.presence.freeAt(slotId) ?? 0, this.settleAt.get(slotId) ?? 0)
+      const at = Math.max(this.presence.freeAt(slotId) ?? 0, this.settleAt.get(slotId) ?? 0)
       if (at > now && at < next) next = at
     }
     if (next === this.timerAt) return
