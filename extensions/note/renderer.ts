@@ -153,8 +153,13 @@ export function activate(ui: TetherUi): IDisposable[] {
       if (opts.position) existing.reveal(opts.position)
       return
     }
-    const reference = opts.reference ?? activeId()
     const options = { ...notePanelOptions(path), params: withNote(undefined, { path, ...(opts.root ? { cwd: opts.root } : {}) }) }
+    // An agent's link for another desk: the tab is born there, behind; the visible desk and the keyboard stay.
+    if (opts.deskId) {
+      if (ui.panes.openOnDesk(options, opts.deskId)) ui.layout.scheduleSave()
+      return
+    }
+    const reference = opts.reference ?? activeId()
     const panel = ui.panes.open(options, { ...(opts.side ? { target: { level: 'pane', placement: 'right' } as Target } : {}), ...(reference ? { reference } : {}) })
     ui.layout.scheduleSave()
     if (opts.position) notes.get(panel.id)?.reveal(opts.position)
@@ -242,7 +247,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
 
   /** The preview of `path`, in the group of `reference` or beside it; an existing one is brought forward instead. */
-  function showPreview(path: string, opts: { side: boolean; reference: string }): IDockviewPanel | undefined {
+  function showPreview(path: string, opts: { side: boolean; reference?: string; deskId?: string }): IDockviewPanel | undefined {
     const kind = isHtmlPath(path) ? 'html' : isImagePath(path) ? 'image' : 'md'
     const key = path.toLowerCase()
     const existing = [...previews.values()].find(p => p.kind === kind && p.path.toLowerCase() === key)
@@ -252,7 +257,14 @@ export function activate(ui: TetherUi): IDisposable[] {
       requestAnimationFrame(() => existing.focus())
       return panel
     }
-    const panel = ui.panes.open(previewPaneOptions(newPreviewPanelId(), path, kind, undefined), { ...(opts.side ? { target: { level: 'pane', placement: 'right' } as Target } : {}), reference: opts.reference })
+    const options = previewPaneOptions(newPreviewPanelId(), path, kind, undefined)
+    // An agent's link for another desk: born there, behind, with no keyboard taken.
+    if (opts.deskId) {
+      const born = ui.panes.openOnDesk(options, opts.deskId)
+      if (born) ui.layout.scheduleSave()
+      return born
+    }
+    const panel = ui.panes.open(options, { ...(opts.side ? { target: { level: 'pane', placement: 'right' } as Target } : {}), reference: opts.reference! })
     ui.layout.scheduleSave()
     // In its own group the preview takes the keyboard; beside the editor the person keeps typing.
     if (opts.side) { setActive(opts.reference); requestAnimationFrame(() => ui.panes.focus(opts.reference)) }
@@ -262,6 +274,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   /** Ctrl+P / Ctrl+click on an .html or an image: its preview or viewer, in the group of the pane that asked (or beside it). */
   function openPreviewFile(path: string, opts: OpenFileOptions): void {
+    if (opts.deskId) { showPreview(path, { side: opts.side, deskId: opts.deskId }); return }
     const reference = opts.reference ?? activeId()
     if (!reference) { addNotePanel(path); return } // no pane at all: nothing to put a tab next to
     showPreview(path, { side: opts.side, reference })
