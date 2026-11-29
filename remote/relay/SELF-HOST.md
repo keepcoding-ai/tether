@@ -169,7 +169,7 @@ Os limites ajustáveis:
 | `listensPerHour` | 10 | Pareamentos abertos por casa por hora (um ativo por vez). | `RELAY_LIMIT_LISTENS_PER_HOUR` |
 | `houseDiscards` | 3 | Quadros de uma casa para rotas que nunca existiram antes de a conexão dela ser fechada. | `RELAY_LIMIT_HOUSE_DISCARDS` |
 | `maxConns` | 10 000 | Conexões no processo inteiro. | `RELAY_LIMIT_MAX_CONNS` |
-| `maxPending` | 2 000 | Conexões ainda não autenticadas no processo inteiro (20 % de `maxConns`; se mudar `maxConns`, mude este na mesma proporção). | `RELAY_LIMIT_MAX_PENDING` |
+| `maxPending` | 2 000 | Conexões ainda não autenticadas no processo inteiro (20 % de `maxConns`; se mudar `maxConns`, mude este na mesma proporção). Cheio, ele não recusa a conexão nova: derruba a pendente mais antiga do IP (ou `/48`) que tem mais pendentes, de preferência uma que ainda não mandou nada. | `RELAY_LIMIT_MAX_PENDING` |
 | `maxRateIps` | 20 000 | IPs (e blocos `/48`) com contadores de taxa guardados ao mesmo tempo. Cheia, a tabela esquece o mais antigo, de preferência um sem conexão aberta; ela nunca recusa um IP novo. | `RELAY_LIMIT_MAX_RATE_IPS` |
 | `maxAccounts` | 20 000 | Contas de casa (o que cada casa usou) guardadas ao mesmo tempo. | `RELAY_LIMIT_MAX_ACCOUNTS` |
 | `accountTtlMs` | 3 600 000 | Uma conta sem uso por esse tempo é esquecida. | `RELAY_LIMIT_ACCOUNT_TTL_MS` |
@@ -197,6 +197,9 @@ Os limites ajustáveis:
 | `bufferedShedPercent` | 50 | Depois de estourar `maxBufferedBytes`, o relay corta filas até ficar com esta porcentagem do teto. | `RELAY_LIMIT_BUFFERED_SHED_PERCENT` |
 | `verifiesPerIpPerMinute` | 60 | Verificações de assinatura por IP por minuto. Acima disso, a recusa uniforme sai sem verificar. | `RELAY_LIMIT_VERIFIES_PER_IP_PER_MINUTE` |
 | `verifiesPerSecond` | 1 000 | Verificações de assinatura por segundo no processo inteiro. Acima disso, a recusa uniforme sai sem verificar, e o aparelho ou a casa tenta de novo. | `RELAY_LIMIT_VERIFIES_PER_SECOND` |
+| `verifiesKnownPerSecond` | 200 | Faixa à parte, além da anterior, para casas que o relay já conhece (conta vista na última hora e nenhuma violação nos últimos 10 minutos) e para os aparelhos de uma casa assim que está online. Com o orçamento do processo tomado por estranhos, quem é de casa ainda entra. | `RELAY_LIMIT_VERIFIES_KNOWN_PER_SECOND` |
+| `verifiesPerIpPerSecondShort` | 1 | Com o orçamento do processo abaixo da metade, cada IP verifica no máximo isso por segundo: o que sobra é dividido, não tomado por quem pede mais rápido. | `RELAY_LIMIT_VERIFIES_PER_IP_PER_SECOND_SHORT` |
+| `verifiesPer48PerSecondShort` | 10 | O mesmo, por bloco IPv6 `/48`. | `RELAY_LIMIT_VERIFIES_PER48_PER_SECOND_SHORT` |
 
 ### Muitos aparelhos atrás de um IP (CGNAT, NAT, redes de empresa)
 

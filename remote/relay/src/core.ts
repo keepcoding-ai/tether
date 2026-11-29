@@ -15,7 +15,7 @@
 // reconnecting does not reset it. A banned house is, to every device and to its own H_AUTH, a house that is offline:
 // the same bytes at the same instant (arrival + failDelayMs).
 import {
-  decodeOuter, DenyList, encodeOuter, equal, ITYPE, NOTICE, PAIR_STATE, R_AUTH_FAIL_CODE, randomBytes, ROUTE_KIND, toHex,
+  decodeOuter, DenyList, encodeOuter, equal, houseIdOf, ITYPE, NOTICE, PAIR_STATE, R_AUTH_FAIL_CODE, randomBytes, ROUTE_KIND, toHex,
   verifyDeviceAdmit, verifyHouseAuth, WireError,
   type Bytes, type Leg, type OuterFrame, type RelayHouse,
 } from '../../../src/remote/index.ts'
@@ -156,8 +156,11 @@ interface Account {
 /** An automatic ban: in force until `until`, remembered until `forget` so that the next one is longer. */
 interface AutoBan { until: number; strikes: number; forget: number }
 
-/** The sockets of one IP key, or of one IPv6 /48, open now. The entry goes with the last socket. */
-interface ConnCount { conns: number; pending: number; houses: number }
+/**
+ * The sockets of one IP key, or of one IPv6 /48, open now. The entry goes with the last socket. `peers` is in order of
+ * arrival, the oldest first: when a process-wide ceiling makes room, the socket that goes is picked from it.
+ */
+interface ConnCount { conns: number; pending: number; houses: number; readonly peers: Set<Peer> }
 
 /**
  * The rate counters of one IP key or /48, kept apart from its sockets: a socket is never refused because this table
@@ -167,6 +170,8 @@ interface Rates {
   missCount: number; missStart: number; verifies: number; verifyStart: number
   /** d2h overflows of routes from this IP, in the window that started at `floodStart`. */
   floods: number; floodStart: number
+  /** Verifications in the second `sec` (Math.floor of mono / 1000), for the share while the budget is short. */
+  sec: number; secVerifies: number
   used: number
 }
 
@@ -331,6 +336,8 @@ export class RelayCore {
   #pending = 0
   /** The process-wide budget of signature verifications. */
   readonly #verifyBudget: Bucket
+  /** The band of the houses the relay knows (verifiesKnownPerSecond). */
+  readonly #knownBudget: Bucket
   /** IP → pair routes that ended before a P4, in order of the start of their window. At most `maxPairFailIps`. */
   readonly #pairFails = new Map<string, PairFails>()
   /**
@@ -360,6 +367,7 @@ export class RelayCore {
     this.#timers = o.timers ?? systemTimers
     this.#log = o.log ?? (() => {})
     this.#verifyBudget = { tokens: this.limits.verifiesPerSecond, at: this.#clock.mono() }
+    this.#knownBudget = { tokens: this.limits.verifiesKnownPerSecond, at: this.#clock.mono() }
     this.#deadlines = new FifoTimer(this.#clock, this.#timers, p => {
       if (p.state === 'awaiting') { this.#log('auth.deadline', { leg: p.leg }); this.#drop(p, WS_CLOSE.policy) }
     })
@@ -378,21 +386,27 @@ export class RelayCore {
    */
   canAccept(ip: string, leg?: Leg): boolean {
     const l = this.limits
-    if (this.#stopped || this.#peers.size >= l.maxConns || this.#pending >= l.maxPending) return false
+    if (this.#stopped || this.#peers.size >= l.maxConns) return false
     if (!fitsCount(this.#conns.get(ip), leg, l.connsPerIp, l.pendingPerIp, l.housesPerIp)) return false
     const wide = wideKey(ip)
-    return wide === undefined || fitsCount(this.#wideConns.get(wide), leg, l.connsPer48, l.pendingPer48, l.housesPer48)
+    if (wide !== undefined && !fitsCount(this.#wideConns.get(wide), leg, l.connsPer48, l.pendingPer48, l.housesPer48)) return false
+    // A full pending ceiling makes room, at the expense of whoever holds the most of it (T8R-1).
+    return this.#pending < l.maxPending || this.#pendingVictim(ip) !== undefined
   }
 
   /** A WebSocket opened on `leg`. Returns undefined, with the socket already closed, when it does not fit. */
   attach(conn: Conn, leg: Leg, ip: string): Peer | undefined {
     if (!this.canAccept(ip, leg)) { conn.close(WS_CLOSE.policy); this.#log('limit.conns', { leg }); return undefined }
+    if (this.#pending >= this.limits.maxPending) {
+      const victim = this.#pendingVictim(ip)
+      if (victim) { this.#log('limit.pending-evict', { leg: victim.leg }); this.#drop(victim, WS_CLOSE.policy) }
+    }
     const now = this.#clock.mono()
     const peer = new Peer(leg, ip, conn, randomBytes(32), now)
     this.#peers.add(peer)
     this.#pending++
-    countIn(this.#conns, ip, leg)
-    if (peer.wide !== undefined) countIn(this.#wideConns, peer.wide, leg)
+    countIn(this.#conns, ip, peer)
+    if (peer.wide !== undefined) countIn(this.#wideConns, peer.wide, peer)
     this.#deadlines.push(now + this.limits.authDeadlineMs, peer)
     if (this.#deadlines.length > 2 * this.#peers.size + 1024) this.#deadlines.compact(p => p.state === 'awaiting')
     conn.send(encodeOuter(leg === 'house' ? { type: 'R_CHALLENGE', r: peer.nonce } : { type: 'R_HELLO', nR: peer.nonce }))
@@ -573,8 +587,12 @@ export class RelayCore {
    * under `verifiesPer48PerMinute` and the process under `verifiesPerSecond`. Undefined when it may go; otherwise the
    * cap that stopped it, and the caller refuses with no check: the refusal is the uniform one, at the same instant, so
    * no cap is visible. Nothing is charged for a refused one, so an IP over its cap does not spend the process budget.
+   *
+   * While the process budget is under half, a key gets `verifiesPerIpPerSecondShort` a second and a /48
+   * `verifiesPer48PerSecondShort` ('share'): what is left is shared. With the process budget spent, `known` (a house
+   * the relay knows and that behaved) still verifies in the band of its own, `verifiesKnownPerSecond` (T8R-1).
    */
-  #chargeVerify(peer: Peer, now: number): 'ip' | '48' | 'process' | undefined {
+  #chargeVerify(peer: Peer, now: number, known: boolean): 'ip' | '48' | 'share' | 'process' | undefined {
     const l = this.limits
     const own = this.#rate(peer.ip, now)
     rollVerifies(own, now)
@@ -584,18 +602,36 @@ export class RelayCore {
       rollVerifies(wide, now)
       if (wide.verifies >= l.verifiesPer48PerMinute) return '48'
     }
-    if (!take(this.#verifyBudget, now, l.verifiesPerSecond / 1000, l.verifiesPerSecond)) return 'process'
+    const sec = Math.floor(now / 1000)
+    for (const r of wide ? [own, wide] : [own]) if (r.sec !== sec) { r.sec = sec; r.secVerifies = 0 }
+    const budget = this.#verifyBudget
+    budget.tokens = Math.min(l.verifiesPerSecond, budget.tokens + Math.max(0, now - budget.at) * l.verifiesPerSecond / 1000)
+    budget.at = now
+    if (budget.tokens < l.verifiesPerSecond / 2) {
+      if (own.secVerifies >= l.verifiesPerIpPerSecondShort) return 'share'
+      if (wide && wide.secVerifies >= l.verifiesPer48PerSecondShort) return 'share'
+    }
+    if (budget.tokens >= 1) budget.tokens -= 1
+    else if (!known || !take(this.#knownBudget, now, l.verifiesKnownPerSecond / 1000, l.verifiesKnownPerSecond)) return 'process'
     own.verifies++
-    if (wide) wide.verifies++
+    own.secVerifies++
+    if (wide) { wide.verifies++; wide.secVerifies++ }
     return undefined
+  }
+
+  /** A house the relay knows and that behaved: an account kept (seen within accountTtlMs), no violation in the window. */
+  #knownHouse(id: string, now: number): boolean {
+    const a = this.#accounts.get(id)
+    return a !== undefined && now - a.lastViolation >= this.limits.violationWindowMs && !this.isBanned(id)
   }
 
   #deviceAdmit(peer: Peer, f: Frame<'D_ADMIT'>, arrival: number): void {
     this.#refuseLater(peer, arrival)
     if (this.#flooded(peer.ip, arrival)) { this.#log('limit.flood', {}); return }
-    const capped = this.#chargeVerify(peer, arrival)
-    if (capped) { this.#log('limit.verify', { leg: 'device', scope: capped }); return }
     const id = toHex(f.houseId)
+    // A device of a house online that behaved has the band of known houses: reaching home is what the relay is for.
+    const capped = this.#chargeVerify(peer, arrival, this.#houses.has(id) && this.#knownHouse(id, arrival))
+    if (capped) { this.#log('limit.verify', { leg: 'device', scope: capped }); return }
     const entry = this.#houses.get(id)
     // A banned house is never online (its socket goes with the ban); the check only covers a ban in this instant.
     const house = entry && entry.peer.state === 'open' && !this.isBanned(id) ? entry : undefined
@@ -735,8 +771,26 @@ export class RelayCore {
 
   #houseAuth(peer: Peer, f: Frame<'H_AUTH'>, arrival: number): void {
     this.#refuseLater(peer, arrival)
-    const capped = this.#chargeVerify(peer, arrival)
+    const capped = this.#chargeVerify(peer, arrival, false)
+    if (capped === 'process') {
+      // The process budget is spent: a house the relay knows still has its band. Which house it claims to be is one
+      // hash of its key, far cheaper than the signatures, and the claim is checked by the verification that follows.
+      houseIdOf(f.pubH)
+        .then(raw => {
+          if (peer.state !== 'verifying') return
+          const now = this.#clock.mono()
+          const again = this.#knownHouse(toHex(raw), now) ? this.#chargeVerify(peer, now, true) : 'process'
+          if (again) { this.#log('limit.verify', { leg: 'house', scope: again }); return this.#failHouse(peer) }
+          this.#verifyHouse(peer, f)
+        })
+        .catch(() => { this.#log('house.refused', { reason: 'bad-key' }); this.#failHouse(peer) })
+      return
+    }
     if (capped) { this.#log('limit.verify', { leg: 'house', scope: capped }); return this.#failHouse(peer) }
+    this.#verifyHouse(peer, f)
+  }
+
+  #verifyHouse(peer: Peer, f: Frame<'H_AUTH'>): void {
     verifyHouseAuth({ auth: f, r: peer.nonce, aud: this.aud, nowS: this.#clock.wallS() })
       .then(v => {
         if (peer.state !== 'verifying') return
@@ -1192,6 +1246,30 @@ export class RelayCore {
     if (w) w.pending--
   }
 
+  /**
+   * The pending socket that makes room under a full `maxPending` for one more from `ip`: the oldest of the key, or of
+   * the /48, that holds the most pending sockets, by more than one over the asker's own at the same level. One still
+   * waiting for its first frame goes before one already verifying: an honest client sends its one frame in a round trip,
+   * so a socket that sat silent is the stranger's. Undefined when nobody holds more than the asker: then it is refused.
+   */
+  #pendingVictim(ip: string): Peer | undefined {
+    const byPending = (c: ConnCount): number => c.pending
+    const wide = wideKey(ip)
+    const ownKey = this.#conns.get(ip)?.pending ?? 0
+    const ownWide = wide === undefined ? 0 : this.#wideConns.get(wide)?.pending ?? 0
+    const key = heaviest(this.#conns, byPending, ownKey)
+    const wideC = heaviest(this.#wideConns, byPending, ownWide)
+    const pick = key && wideC ? (key.pending - ownKey >= wideC.pending - ownWide ? key : wideC) : key ?? wideC
+    if (!pick) return undefined
+    let first: Peer | undefined
+    for (const p of pick.peers) {
+      if (!p.pending) continue
+      if (p.state === 'awaiting') return p
+      first ??= p
+    }
+    return first
+  }
+
   // ---- Per-IP rate counters -------------------------------------------------------------------------------------
 
   /** The rate counters of `key`, made if there are none, moved to the end of the table (last use). */
@@ -1200,7 +1278,7 @@ export class RelayCore {
     if (r) this.#rates.delete(key)
     else {
       if (this.#rates.size >= this.limits.maxRateIps) this.#evictRate()
-      r = { missCount: 0, missStart: now, verifies: 0, verifyStart: now, floods: 0, floodStart: now, used: now }
+      r = { missCount: 0, missStart: now, verifies: 0, verifyStart: now, floods: 0, floodStart: now, sec: 0, secVerifies: 0, used: now }
     }
     r.used = now
     this.#rates.set(key, r)
@@ -1314,12 +1392,28 @@ export class RelayCore {
   }
 }
 
-function countIn(counts: Map<string, ConnCount>, key: string, leg: Leg): void {
-  const c = counts.get(key) ?? { conns: 0, pending: 0, houses: 0 }
+function countIn(counts: Map<string, ConnCount>, key: string, peer: Peer): void {
+  const c = counts.get(key) ?? { conns: 0, pending: 0, houses: 0, peers: new Set<Peer>() }
   c.conns++
   c.pending++
-  if (leg === 'house') c.houses++
+  if (peer.leg === 'house') c.houses++
+  c.peers.add(peer)
   counts.set(key, c)
+}
+
+/**
+ * Of the counts in `counts`, the one whose `measure` passes `own` by the most, if by more than one: who holds the
+ * most of a full process-wide ceiling, against the key (or /48) that asks for room. O(keys), and run only while that
+ * ceiling is full.
+ */
+function heaviest(counts: Map<string, ConnCount>, measure: (c: ConnCount) => number, own: number): ConnCount | undefined {
+  let best: ConnCount | undefined
+  let margin = 1
+  for (const c of counts.values()) {
+    const m = measure(c) - own
+    if (m > margin) { best = c; margin = m }
+  }
+  return best
 }
 
 /** `peer` leaves the counts of `key`; called before `peer.pending` is cleared. */
@@ -1329,6 +1423,7 @@ function countOut(counts: Map<string, ConnCount>, key: string, peer: Peer): void
   c.conns--
   if (peer.pending) c.pending--
   if (peer.leg === 'house') c.houses--
+  c.peers.delete(peer)
   if (c.conns <= 0) counts.delete(key)
 }
 

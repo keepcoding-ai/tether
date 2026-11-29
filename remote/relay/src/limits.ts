@@ -57,7 +57,8 @@ export const RELAY_LIMITS = {
   maxConns: 10_000,
   /**
    * Sockets not yet admitted or authenticated, in the whole process: 20 % of `maxConns`. Lower it with `maxConns`.
-   * Pending sockets are what an attacker gets for free; admitted ones cost a ticket or a house key.
+   * Pending sockets are what an attacker gets for free; admitted ones cost a ticket or a house key. When it is full a
+   * new socket is not refused: the oldest pending socket of the key (or /48) that holds the most goes instead (T8R-1).
    */
   maxPending: 2_000,
   /**
@@ -179,6 +180,18 @@ export const RELAY_LIMITS = {
    * it the uniform refusal goes with no check, as with the per-IP cap.
    */
   verifiesPerSecond: 1_000,
+  /**
+   * A band of its own, beside `verifiesPerSecond`, for the houses the relay already knows: an account seen within
+   * `accountTtlMs` and no violation in `violationWindowMs`. The house that reconnects, and a device of a house online,
+   * still verify while strangers hold the process budget (T8R-1).
+   */
+  verifiesKnownPerSecond: 200,
+  /**
+   * While the process budget is under half, each IP key verifies at most this many a second, and each IPv6 /48 the
+   * second number: the budget left is shared, not taken by whoever asks fastest.
+   */
+  verifiesPerIpPerSecondShort: 1,
+  verifiesPer48PerSecondShort: 10,
 } as const
 
 export type RelayLimits = { -readonly [K in keyof typeof RELAY_LIMITS]: number }
@@ -254,6 +267,9 @@ export const LIMIT_RANGES: Readonly<Record<TunableLimit, readonly [number, numbe
   bufferedShedPercent: [1, 99],
   verifiesPerIpPerMinute: [1, 100_000],
   verifiesPerSecond: [1, 1_000_000],
+  verifiesKnownPerSecond: [1, 100_000],
+  verifiesPerIpPerSecondShort: [1, 1_000],
+  verifiesPer48PerSecondShort: [1, 10_000],
 }
 
 /** WebSocket close codes the relay uses. A uniform refusal is always 1000 with no reason (5.3). */

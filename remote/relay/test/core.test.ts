@@ -1168,13 +1168,15 @@ describe('relay core: the entrance under a stranger with many addresses (T8-1)',
   })
 
   test('over the process budget of verifications, or the /48 cap: the uniform refusal with no check, the same bytes and instant', async () => {
-    const t = timed({ verifiesPerSecond: 3 })
+    const t = timed({ verifiesPerSecond: 3, verifiesKnownPerSecond: 1 })
     const h = await makeHome()
     await house(t.core, h)
     const good = await makeDevice(h, AUD)
     assert.equal((await device(t.core, good)).reply, 'R_OK')
     assert.equal((await device(t.core, good)).reply, 'R_OK')
-    // Three verifications in this instant: the house and two devices. A fourth, from a fresh IP, finds the budget spent.
+    // Three verifications in this instant: the house and two devices. A fourth, from a fresh IP, finds the budget spent
+    // and goes in the band of known houses (its house is online and behaved); a fifth finds that band spent too.
+    assert.equal((await device(t.core, good)).reply, 'R_OK', 'the band of known houses')
     const capped = await attempt(t, 'device', nR => deviceAdmit(good, nR, AUD))
     const offline = await attempt(t, 'device', async nR => deviceAdmit(await makeDevice(await makeHome(), AUD), nR, AUD))
     assert.deepEqual(capped, offline, 'a valid ticket over the process budget is refused like an offline house')
@@ -1262,6 +1264,57 @@ describe('relay core: the relay-wide buffer under houses that never read (T8-2)'
     assert.equal(core.stats().violations, 160, 'each cut is a violation of the house that held the bytes')
     assert.ok(homes.every(h => core.isBanned(toHex(h.houseId))), 'the fifth bans every holder')
     assert.equal(core.isBanned(toHex(honest.houseId)), false)
+    core.shutdown()
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// T8R-1: the process-wide ceilings of pending sockets and of verifications are no lever to stop the entrance.
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('relay core: the process-wide ceilings are shared, not taken (T8R-1)', () => {
+  test('400 keys with 5 silent pending sockets each fill maxPending; an honest house still authenticates', async () => {
+    const { core, logs } = relay()
+    const silent: FakeConn[] = []
+    for (let i = 0; i < 400; i++) {
+      for (let k = 0; k < 5; k++) {
+        const conn = new FakeConn()
+        assert.ok(core.attach(conn, 'device', `10.9.${i >> 8}.${i & 255}`), `key ${i} socket ${k}`)
+        silent.push(conn)
+      }
+    }
+    assert.equal(core.stats().pending, RELAY_LIMITS.maxPending)
+    assert.equal(core.canAccept('10.9.0.0', 'device'), false, 'a key at the top makes no room for itself')
+    const h = await makeHome()
+    const H = await house(core, h)
+    assert.equal(H.conn.last('house')?.type, 'R_AUTH_OK', 'the honest house is in')
+    assert.equal(silent.filter(c => c.closedWith === 1008).length, 1, 'one silent socket made the room')
+    assert.ok(silent[0]!.closedWith === 1008, 'the oldest of a key that held the most')
+    assert.ok(logs.some(l => l.includes('"limit.pending-evict"')))
+    assert.ok(core.stats().pending <= RELAY_LIMITS.maxPending)
+    core.shutdown()
+  })
+
+  test('1 000 keys at the verification ceiling: a house the relay knows still authenticates; an unknown one does not', async () => {
+    const t = timed({ verifiesPerSecond: 50, verifiesKnownPerSecond: 5 })
+    const { core, logs } = t
+    const h = await makeHome()
+    const first = await house(core, h)
+    core.closed(first.peer)
+    // One D_ADMIT, well formed, for a house that is not there; each socket sends it for another nonce.
+    const bogus = await deviceAdmit(await makeDevice(await makeHome(), AUD), randomBytes(32), AUD)
+    for (let i = 0; i < 1_000; i++) {
+      const peer = core.attach(new FakeConn(), 'device', `10.8.${i >> 8}.${i & 255}`)!
+      core.message(peer, bogus, true)
+    }
+    assert.ok(logs.some(l => l.includes('"limit.verify"') && l.includes('"scope":"process"')), 'the budget is spent')
+    const again = await house(core, h)
+    assert.equal(again.conn.last('house')?.type, 'R_AUTH_OK', 'the known house verified in its band')
+    const stranger = await attempt(t, 'house', async r => houseAuth(await makeHome(), r, AUD))
+    const wrong = await attempt(t, 'house', async () => houseAuth(await makeHome(), randomBytes(32), AUD))
+    assert.deepEqual(stranger, wrong, 'an unknown house gets the uniform R_AUTH_FAIL, as a wrong signature does')
+    assert.equal(stranger.frames.length, 1)
+    assert.deepEqual([RELAY_LIMITS.verifiesKnownPerSecond, RELAY_LIMITS.verifiesPerIpPerSecondShort, RELAY_LIMITS.verifiesPer48PerSecondShort], [200, 1, 10])
     core.shutdown()
   })
 })
