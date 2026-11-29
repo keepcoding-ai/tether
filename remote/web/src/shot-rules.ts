@@ -31,6 +31,7 @@ export function shotWords(code: string): string | undefined {
     case 'no-app': return 'O tether não está aberto na máquina.'
     case 'not-shown': return 'A guia não está à vista na máquina.'
     case 'unknown-pane': case 'unknown-desk': return 'Esta guia mudou de mesa ou fechou na máquina.'
+    case 'no-scope': return 'Este aparelho não tem permissão para ver a sua guia do navegador.'
     case 'too-large': return 'A página é grande demais para uma foto agora.'
     case 'locked': return 'O aparelho trancou. Destranque para espiar de novo.'
     case 'cut': case 'timeout': return 'Sem conexão com a máquina agora.'

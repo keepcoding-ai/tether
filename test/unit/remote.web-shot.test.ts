@@ -29,6 +29,14 @@ describe('which tab offers a photo, and what the person reads', () => {
     assert.equal(shotWords('slow-down'), undefined)
     for (const c of ['unknown-pane', 'too-large', 'locked', 'cut', 'no-answer', 'x-y']) assert.ok(shotWords(c) && !shotWords(c)!.includes(c), `${c}: a sentence, never the code`)
   })
+
+  test('no-scope: its own sentence, and a refusal with a sentence stops the automatic refresh', () => {
+    const words = shotWords('no-scope')
+    assert.equal(words, 'Este aparelho não tem permissão para ver a sua guia do navegador.')
+    assert.notEqual(words, shotWords('x-y'))
+    const stopped = words !== undefined
+    assert.equal(refreshDue({ open: true, visible: true, locked: false, flying: false, stopped, lastAt: 0, now: SHOT_REFRESH_MS }), false)
+  })
 })
 
 describe('when it refreshes by itself, and its four sizes', () => {
