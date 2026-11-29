@@ -20,6 +20,11 @@ export interface MountedChannel {
 export interface EffortHost extends Pick<WorkbenchHost, 'client' | 'agents' | 'agentState' | 'desks' | 'onDidChangeWorld'> {
   /** Mounts the channel's view; undefined while channels is off. */
   mountChannel(host: HTMLElement, channelId: string, opts: { membersHost: HTMLElement }): MountedChannel | undefined
+  /**
+   * Opens a file of this machine in a tab of the tether (as Ctrl+P does). Absent: the pane asks the system's program.
+   * The app's host is `ui.openers.open(path, {})`.
+   */
+  openFile?(path: string): void | Promise<void>
 }
 
 export interface WorkbenchHost {

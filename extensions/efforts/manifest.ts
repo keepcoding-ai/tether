@@ -41,7 +41,7 @@ export const manifest: ExtensionManifest = {
   version: '0.1.0',
   displayName: 'Efforts',
   description: 'Frentes de trabalho que agentes e você tocam juntos: cada uma com dono, estado, agora e próximo, decisões, anexos, atividades e um canal próprio.',
-  hosts: ['daemon', 'renderer'],
+  hosts: ['daemon', 'renderer', 'main'],
   optional: true,
   requires: ['channels'],
   contributes: {

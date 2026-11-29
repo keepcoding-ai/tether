@@ -60,7 +60,7 @@ describe('activity rules', () => {
     const rows = activityRows([item({ field: 'body', by: 'user', byName: 'Guga' }), item({ field: 'status', to: 'doing' })], 'all')
     assert.deepEqual(rows.map(r => r.who), ['bia', 'você'])
     assert.equal(rows[0]!.initial, 'B')
-    assert.equal(rows[1]!.initial, 'G')
+    assert.equal(rows[1]!.initial, 'V')
   })
 
   test('newest first, and the filters', () => {

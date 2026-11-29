@@ -114,7 +114,7 @@ export function activityRows(items: readonly ActivityItem[], filter: ActivityFil
     const text = changeWords(e, w, paired)
     if (text === undefined) continue
     const who = actorName(e)
-    out.push({ n: e.n, kind: e.kind, who, initial: initialOf(who === 'você' ? e.byName || 'você' : who), whoId: e.by, at: e.at, text })
+    out.push({ n: e.n, kind: e.kind, who, initial: initialOf(who), whoId: e.by, at: e.at, text })
   }
   return out
 }
