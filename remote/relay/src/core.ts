@@ -1084,7 +1084,17 @@ export class RelayCore {
     const house = target.owner
     if (house && house.queued + size > l.houseBufferedBytes) {
       this.#refreshHouse(house)
-      if (house.queued + size > l.houseBufferedBytes) { this.#log('limit.house-buffered', {}); return false }
+      // Over the house's sum, its biggest queue goes, not the route that writes (T8R-4): a slow device must not cost
+      // a fast one its route. When the biggest is the house socket (the house does not read), the frame does not go and
+      // the caller drops the route involved, as with a full house queue. At most ROUTES_PER_HOUSE + 1 looked at.
+      while (house.queued + size > l.houseBufferedBytes) {
+        let top: Peer = house.peer
+        for (const d of house.routes.values()) if (d.queued > top.queued) top = d
+        this.#log('limit.house-buffered', {})
+        if (top === house.peer || top.queued === 0) return false
+        this.#slow(top)
+        if (top === target) return false
+      }
     }
     if (this.#buffered + size > l.maxBufferedBytes) {
       this.#shed(size)
@@ -1115,10 +1125,12 @@ export class RelayCore {
   /**
    * The relay-wide ceiling is reached (T8-2): the bytes are held by whoever does not read, never by the route that
    * writes now. So the houses that hold the most lose their biggest queues (a route, or the house socket with every
-   * route), until the relay holds `bufferedShedPercent` of the ceiling; each house cut counts one violation, and a
-   * house that keeps doing it is banned. Walks every socket once to refresh the sum and sorts the houses that hold
-   * bytes: O(sockets), but only at the instant of an overflow, and each run frees half the ceiling, which an attacker
-   * must fill again against its buckets and its bans before the next.
+   * route), until the relay holds `bufferedShedPercent` of the ceiling. Who did not read pays: a route whose device
+   * does not read goes as a slow route, with no charge to its house (a stolen device must not get its house banned,
+   * T8R-4); only the house socket itself, bytes for the house that the house does not read, counts a violation of the
+   * house, and a house that keeps doing it is banned. Walks every socket once to refresh the sum and sorts the houses
+   * that hold bytes: O(sockets), but only at the instant of an overflow, and each run frees half the ceiling, which an
+   * attacker must fill again against its buckets and its bans before the next.
    */
   #shed(need: number): void {
     const l = this.limits
@@ -1139,15 +1151,18 @@ export class RelayCore {
       if (this.#buffered + need <= goal) break
       if (h.peer.state === 'closed') continue
       const queues = [h.peer, ...h.routes.values()].filter(p => p.queued > 0).sort((a, b) => b.queued - a.queued)
+      let houseCut = false
       for (const p of queues) {
         if (this.#buffered + need <= goal) break
+        if (p !== h.peer) { if (p.state !== 'closed') { this.#slow(p); sockets++ } continue }
         // The house socket goes with every route: the routes that hold bytes are terminated too, not closed politely,
         // or their bytes would stay in memory for the closing handshake.
-        if (p === h.peer) for (const d of [...h.routes.values()]) if (d.queued > 0) cut(d)
+        for (const d of [...h.routes.values()]) if (d.queued > 0) cut(d)
         cut(p)
+        houseCut = true
       }
       houses++
-      this.#violation(h.account, now)
+      if (houseCut) this.#violation(h.account, now)
     }
     this.#log('limit.buffered-shed', { houses, sockets })
   }

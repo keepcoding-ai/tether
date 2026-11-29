@@ -1053,11 +1053,12 @@ describe('relay core: process-wide ceilings', () => {
     assert.ok(logs.some(l => l.includes('"limit.buffered-shed"') && l.includes('"houses":1') && l.includes('"sockets":1')))
     assert.equal(A.conn.closedWith, undefined, 'only its biggest queue was needed')
     assert.equal(B.conn.closedWith, undefined)
-    assert.equal(core.stats().violations, 1, 'counted against the house that held the bytes')
+    assert.ok(logs.some(l => l.includes('"route.slow"')), 'a device that does not read goes as a slow route')
+    assert.equal(core.stats().violations, 0, 'and its house is not charged: the device held the bytes, not the house')
     core.shutdown()
   })
 
-  test('houseBufferedBytes: the queues of one house together; over it the route involved goes, inside that house only', async () => {
+  test('houseBufferedBytes: the queues of one house together; over it the biggest queue of that house goes, not the writer', async () => {
     const { core, logs } = relay({ houseBufferedBytes: 3_000 })
     const [h, other] = [await makeHome(), await makeHome()]
     const H = await house(core, h)
@@ -1070,13 +1071,16 @@ describe('relay core: process-wide ceilings', () => {
     core.message(H.peer, routeData(r1!, new Uint8Array(200).fill(0x20)), true)
     assert.equal(d1.conn.last('device')?.type, 'DATA', '2 500 + 202 fits')
     core.message(H.peer, routeData(r2!, new Uint8Array(600).fill(0x20)), true)
-    assert.equal(d2.conn.closedWith, 'terminate', 'its own queue is empty, but the house holds 2 500 already')
+    assert.equal(d2.conn.last('device')?.type, 'DATA', 'the fast device gets its frame')
+    assert.equal(d1.conn.closedWith, 'terminate', 'the slow device, the biggest queue of the house, goes')
     assert.ok(logs.some(l => l.includes('"limit.house-buffered"')))
-    // The other direction: a device writing into a house whose queues are full goes, as with a full house queue.
+    // When the biggest queue is the house socket itself (the house does not read), the device writing into it goes,
+    // as with a full house queue.
     const d3 = await device(core, await makeDevice(h, AUD))
+    H.conn.bufferedBytes = 2_900
     core.message(d3.peer, data(new Uint8Array(600).fill(0x20)), true)
     assert.equal(d3.conn.closedWith, 'terminate')
-    assert.equal(d1.conn.closedWith, undefined)
+    assert.equal(d2.conn.closedWith, undefined)
     assert.equal(H.conn.closedWith, undefined)
     const rO = routeOpens(O.conn)[0]!.routeId
     core.message(O.peer, routeData(rO, new Uint8Array(600).fill(0x20)), true)
@@ -1296,6 +1300,46 @@ describe('relay core: the relay-wide buffer under houses that never read (T8-2)'
     assert.equal(core.stats().violations, 160, 'each cut is a violation of the house that held the bytes')
     assert.ok(homes.every(h => core.isBanned(toHex(h.houseId))), 'the fifth bans every holder')
     assert.equal(core.isBanned(toHex(honest.houseId)), false)
+    core.shutdown()
+  })
+})
+
+describe('relay core: a device that does not read cannot get its house banned (T8R-4)', () => {
+  test('many fake houses below an honest house with a mute device at the top: after 5 cuts the honest house is not banned', async () => {
+    const MAX = 200_000
+    // Shed down to 1 % (injected into the core; the environment's range does not apply here), so every holder goes.
+    const t = timed({ maxBufferedBytes: MAX, bufferedShedPercent: 1 })
+    const { core } = t
+    const honest = await makeHome()
+    const H = await house(core, honest)
+    const live = await device(core, await makeDevice(honest, AUD))
+    const liveRoute = routeOpens(H.conn)[0]!.routeId
+    const homes = await Promise.all(Array.from({ length: 20 }, () => makeHome()))
+    const tickets = await Promise.all(homes.map(x => makeDevice(x, AUD)))
+    const muteTicket = await makeDevice(honest, AUD)
+    const chunk = new Uint8Array(1_000).fill(0x20)
+    for (let round = 1; round <= 5; round++) {
+      if (round > 1) t.time.advance(10_100)
+      // The stolen device of the honest house stops reading: its route is the biggest queue of the relay.
+      const conn = new StuckConn()
+      const peer = core.attach(conn, 'device', nextIp())!
+      core.message(peer, await deviceAdmit(muteTicket, (conn.frames('device')[0] as Frame<'R_HELLO'>).nR, AUD), true)
+      await until(() => conn.sent.length >= 2, 3000, 'mute device admitted')
+      const muteRoute = routeOpens(H.conn).at(-1)!.routeId
+      for (let i = 0; i < 12; i++) core.message(H.peer, routeData(muteRoute, chunk), true)
+      // Fake houses that never read fill the rest, round-robin, each ending below the mute route.
+      const fakes: { A: { conn: StuckConn }; d: { peer: Peer } }[] = []
+      for (let i = 0; i < 20; i++) fakes.push({ A: await stuckHouse(core, homes[i]!), d: await device(core, tickets[i]!) })
+      for (let k = 0; core.stats().buffered + 1_006 <= MAX; k++) core.message(fakes[k % 20]!.d.peer, data(chunk), true)
+      assert.ok(fakes.every(f => f.A.conn.closedWith === undefined && f.A.conn.bufferedBytes < conn.bufferedBytes))
+      // The honest house writes to its live device: a frame bigger than the room left meets the ceiling.
+      for (let i = 0; i < 20; i++) core.message(H.peer, routeData(liveRoute, new Uint8Array(2_000).fill(0x20)), true)
+      assert.equal(conn.closedWith, 'terminate', `round ${round}: the mute route was cut`)
+    }
+    assert.equal(core.isBanned(toHex(honest.houseId)), false, 'the honest house is not banned')
+    assert.equal(H.conn.closedWith, undefined)
+    assert.equal(live.conn.closedWith, undefined)
+    assert.ok(homes.some(x => core.isBanned(toHex(x.houseId))), 'the fake houses that held bytes for themselves are')
     core.shutdown()
   })
 })

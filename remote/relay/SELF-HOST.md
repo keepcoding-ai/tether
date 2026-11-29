@@ -165,7 +165,7 @@ Os limites ajustáveis:
 | `maxPairFailIps` | 10 000 | IPs com pareamentos falhos guardados ao mesmo tempo (o mais antigo sai primeiro). | `RELAY_LIMIT_MAX_PAIR_FAIL_IPS` |
 | `routeQueueBytes` | 1 048 576 | Bytes na fila para um aparelho. Acima disso, a rota dele cai. | `RELAY_LIMIT_ROUTE_QUEUE_BYTES` |
 | `houseQueueBytes` | 8 388 608 | Bytes na fila para uma casa. Acima disso, a rota que escreve cai. | `RELAY_LIMIT_HOUSE_QUEUE_BYTES` |
-| `houseBufferedBytes` | 4 194 304 | Bytes em todas as filas de uma casa juntas (a conexão dela e as rotas dos aparelhos). Acima disso, cai a rota envolvida, só naquela casa. Enquanto for menor que `houseQueueBytes`, é também o teto da fila da casa. | `RELAY_LIMIT_HOUSE_BUFFERED_BYTES` |
+| `houseBufferedBytes` | 4 194 304 | Bytes em todas as filas de uma casa juntas (a conexão dela e as rotas dos aparelhos). Acima disso cai a maior fila daquela casa (o aparelho lento, não o rápido que recebe); se a maior é a da própria casa, cai a rota que escreve nela. Enquanto for menor que `houseQueueBytes`, é também o teto da fila da casa. | `RELAY_LIMIT_HOUSE_BUFFERED_BYTES` |
 | `listensPerHour` | 10 | Pareamentos abertos por casa por hora (um ativo por vez). | `RELAY_LIMIT_LISTENS_PER_HOUR` |
 | `houseDiscards` | 3 | Quadros de uma casa para rotas que nunca existiram antes de a conexão dela ser fechada. | `RELAY_LIMIT_HOUSE_DISCARDS` |
 | `maxConns` | 10 000 | Conexões no processo inteiro. | `RELAY_LIMIT_MAX_CONNS` |
@@ -194,7 +194,7 @@ Os limites ajustáveis:
 | `banMemoryMs` | 86 400 000 | Por quanto tempo, depois de um banimento acabar, o relay lembra dele para o próximo ser mais longo. | `RELAY_LIMIT_BAN_MEMORY_MS` |
 | `maxAutoBans` | 10 000 | Registros de banimento automático guardados (o mais antigo sai primeiro). | `RELAY_LIMIT_MAX_AUTO_BANS` |
 | `maxOperatorBans` | 10 000 | Entradas da lista do operador. O que passar é cortado, e o corte vai para o log. | `RELAY_LIMIT_MAX_OPERATOR_BANS` |
-| `maxBufferedBytes` | 268 435 456 | Bytes esperando em todos os sockets juntos. Acima disso, nunca cai quem escreve: as casas que mais ocupam perdem as maiores filas, e cada casa cortada leva uma violação. | `RELAY_LIMIT_MAX_BUFFERED_BYTES` |
+| `maxBufferedBytes` | 268 435 456 | Bytes esperando em todos os sockets juntos. Acima disso, nunca cai quem escreve: as casas que mais ocupam perdem as maiores filas. A fila de um aparelho que não lê cai como rota lenta, sem custo para a casa; só quando o cortado é o socket da própria casa (bytes para a casa que ela não lê) a casa leva uma violação. | `RELAY_LIMIT_MAX_BUFFERED_BYTES` |
 | `bufferedShedPercent` | 50 | Depois de estourar `maxBufferedBytes`, o relay corta filas até ficar com esta porcentagem do teto. | `RELAY_LIMIT_BUFFERED_SHED_PERCENT` |
 | `verifiesPerIpPerMinute` | 60 | Verificações de assinatura por IP por minuto. Acima disso, a recusa uniforme sai sem verificar. | `RELAY_LIMIT_VERIFIES_PER_IP_PER_MINUTE` |
 | `verifiesPerSecond` | 1 000 | Verificações de assinatura por segundo no processo inteiro. Acima disso, a recusa uniforme sai sem verificar, e o aparelho ou a casa tenta de novo. | `RELAY_LIMIT_VERIFIES_PER_SECOND` |
@@ -218,7 +218,7 @@ O relay bane uma casa pelo identificador dela (64 dígitos hexadecimais). Para a
 
 ### Automático
 
-Só conta contra a casa o que a própria casa escreve: cada excesso de um limite de taxa no sentido casa para aparelho (quadros, bytes), nos quadros de revogação e nos de controle, o teto de quadros descartados e o corte por ocupar o teto global de buffer. O excesso no sentido aparelho para casa é do aparelho quando ele estoura o próprio limite (`deviceFlowPercent`): a rota cai, o bilhete dele é recusado pelo relay por 10 minutos (como o de uma casa offline) e o IP dele conta um excesso (`floodsPerIp`). Assim um aparelho roubado não consegue banir a própria casa e impedir que a revogação chegue ao relay. As regras, todas ajustáveis na seção 4:
+Só conta contra a casa o que a própria casa escreve: cada excesso de um limite de taxa no sentido casa para aparelho (quadros, bytes), nos quadros de revogação e nos de controle, o teto de quadros descartados e o corte do socket da própria casa quando ela segura o teto global de buffer sem ler. O excesso no sentido aparelho para casa é do aparelho quando ele estoura o próprio limite (`deviceFlowPercent`): a rota cai, o bilhete dele é recusado pelo relay por 10 minutos (como o de uma casa offline) e o IP dele conta um excesso (`floodsPerIp`). Assim um aparelho roubado não consegue banir a própria casa e impedir que a revogação chegue ao relay. As regras, todas ajustáveis na seção 4:
 
 - Excessos da mesma casa com menos de 1 s entre eles contam como uma violação só.
 - 5 violações em 10 minutos banem a casa.
