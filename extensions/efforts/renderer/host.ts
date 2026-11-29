@@ -1,0 +1,26 @@
+// What the Workbench asks of where it runs. The views below are DOM over this host and nothing else: the app's `TetherUi` is
+// wrapped once, in renderer.ts.
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { EffortsClient } from './client.ts'
+
+export interface AgentRef { id: string; name: string }
+export interface DeskRef { id: string; name: string }
+
+/** The way a click asked to open an effort (the later marks give the gestures their meaning). */
+export interface OpenHow { alt: boolean; ctrl: boolean }
+
+export interface WorkbenchHost {
+  client: EffortsClient
+  /** The live agents of the tether (the owners one may give an effort to). */
+  agents(): readonly AgentRef[]
+  /** The owner's tab: alive or not, and whether it is working now; undefined when the tether has no such agent. */
+  agentState(slotId: string): { alive: boolean; busy: boolean } | undefined
+  /** The queue desks, in order. */
+  desks(): readonly DeskRef[]
+  /** The desk the person is on. */
+  currentDesk(): string
+  /** An agent, a tab or a desk changed (what the cards say of the owner and the desk). */
+  onDidChangeWorld(listener: () => void): IDisposable
+  /** The entry point of "open this effort" (the card's and the row's click). */
+  openEffort(id: string, how?: OpenHow): void
+}

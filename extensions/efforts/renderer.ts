@@ -1,0 +1,115 @@
+// The efforts extension in the app: the Workbench pane (extensions/efforts/renderer/), drawn from the daemon's requests and events.
+// The one screen so far; the effort's own pane and the label editor come in the next steps (`openEffort` below is where they plug).
+import type { GroupPanelPartInitParameters, IContentRenderer, ITabRenderer } from 'dockview-core'
+import type { Disposable, TetherUi, TreePane } from '../../app/renderer/ext-api.ts'
+import { CMD, WORKBENCH_COMPONENT, WORKBENCH_LAYOUT, WORKBENCH_PANE_ID, WORKBENCH_TAB, WORKBENCH_TITLE } from './manifest.ts'
+import { EffortsClient } from './renderer/client.ts'
+import { el } from './renderer/dom.ts'
+import { glyph } from './renderer/glyphs.ts'
+import type { OpenHow, WorkbenchHost } from './renderer/host.ts'
+import { WorkbenchPane } from './renderer/workbench-pane.ts'
+import { defaultState, stateParams } from './renderer/workbench-rules.ts'
+
+export { manifest } from './manifest.ts'
+
+/** How many opens the test hook remembers. */
+const OPENED_MAX = 50
+
+class WorkbenchTab implements ITabRenderer {
+  readonly element = el('div', 'ef-tab')
+  private readonly close = el('button', 'close')
+  private readonly onClose: (paneId: string) => void
+
+  constructor(onClose: (paneId: string) => void) { this.onClose = onClose }
+
+  init(p: GroupPanelPartInitParameters): void {
+    const paneId = p.api.id
+    this.close.title = 'Fechar painel'
+    this.close.setAttribute('aria-label', 'Fechar painel')
+    this.close.append(glyph('x'))
+    this.close.addEventListener('pointerdown', ev => { ev.stopPropagation() })
+    this.close.addEventListener('click', ev => { ev.stopPropagation(); this.onClose(paneId) })
+    this.element.append(glyph('kanban'), el('span', 'ef-tab-title', WORKBENCH_TITLE), this.close)
+  }
+
+  dispose(): void {}
+}
+
+export function activate(ui: TetherUi): Disposable[] {
+  const client = new EffortsClient(ui.daemon)
+  let live: WorkbenchPane | undefined
+  const opened: string[] = []
+  // The tab and agent facts, read once per change of the world (a card asks for its owner on every paint).
+  let treeCache: Map<string, TreePane> | undefined
+  const tree = (): Map<string, TreePane> => {
+    if (treeCache) return treeCache
+    const map = new Map<string, TreePane>()
+    try { for (const d of ui.desks.tree().desks) for (const p of d.panes) map.set(p.id, p) } catch { /* the desks do not exist yet */ }
+    treeCache = map
+    return map
+  }
+
+  /** The entry point of "open this effort": for now it only records the id (the effort's own pane is the next step). */
+  const openEffort = (id: string, _how?: OpenHow): void => {
+    opened.push(id)
+    if (opened.length > OPENED_MAX) opened.shift()
+  }
+
+  const host: WorkbenchHost = {
+    client,
+    agents: () => ui.agents.list().filter(a => a.alive).map(a => ({ id: a.slotId, name: a.name })),
+    agentState: slotId => {
+      const a = ui.agents.get(slotId)
+      if (!a) return undefined
+      const p = tree().get(a.paneId)
+      return { alive: a.alive && p?.exited !== true, busy: p?.busy === true }
+    },
+    desks: () => ui.desks.list().map(d => ({ id: d.id, name: d.name })),
+    currentDesk: () => ui.desks.activeId(),
+    onDidChangeWorld: listener => {
+      const fire = (): void => { treeCache = undefined; listener() }
+      const subs = [ui.agents.onDidChange(fire), ui.desks.onDidChange(fire), ui.desks.onDidChangeTree(fire)]
+      return { dispose: () => { for (const s of subs) s.dispose() } }
+    },
+    openEffort,
+  }
+
+  let retries = 0
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  // The daemon may not be reachable the moment the pane is restored: a few tries, then the pane's own "Tentar de novo".
+  const watch = client.onDidChange(() => {
+    if (client.loaded || client.error === undefined || retries >= 3 || retryTimer !== undefined) return
+    retries++
+    retryTimer = setTimeout(() => { retryTimer = undefined; void client.load() }, 2000)
+  })
+
+  const open = (): void => {
+    if (ui.panes.find(WORKBENCH_PANE_ID)) { ui.panes.reveal(WORKBENCH_PANE_ID); return }
+    ui.panes.open({
+      id: WORKBENCH_PANE_ID, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB, title: WORKBENCH_TITLE, params: stateParams(defaultState()),
+    })
+  }
+
+  ui.test.expose('open', open)
+  ui.test.expose('snapshot', () => live?.snapshot())
+  ui.test.expose('opened', () => [...opened])
+  ui.test.expose('request', (name: string, args?: unknown) => client.request(name, args))
+  ui.test.expose('openEffort', openEffort)
+
+  return [
+    watch,
+    { dispose: () => { if (retryTimer !== undefined) clearTimeout(retryTimer); client.dispose() } },
+    ui.commands.registerCommand(CMD.openWorkbench, open),
+    ui.panes.register({
+      ...WORKBENCH_LAYOUT, hasSlot: false, icon: 'squares-four',
+      create: () => {
+        client.start()
+        const pane = new WorkbenchPane(host, () => { if (live === pane) live = undefined })
+        live = pane
+        return pane as unknown as IContentRenderer
+      },
+      createTab: () => new WorkbenchTab(id => { ui.panes.close(id) }) as unknown as ITabRenderer,
+      has: id => id === WORKBENCH_PANE_ID && live !== undefined,
+    }),
+  ]
+}
