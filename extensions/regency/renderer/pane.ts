@@ -186,9 +186,9 @@ export class RegencyPane {
   private readonly viewSeg = el('div', 'rg-seg')
   private readonly tools = el('div', 'rg-tools')
   /** The search lives behind an icon in the heading: the field shows while open or while it holds text. */
-  private readonly searchBtn = el('button', 'rg-search-open')
-  /** The button of the fold menu ("Recolher tudo", "Expandir tudo", "Uma de cada vez"). */
-  private readonly foldBtn = el('button', 'rg-search-open')
+  private readonly searchBtn = el('button', 'rg-hd-b rg-search-open')
+  /** The button of the fold menu ("Recolher tudo", "Expandir tudo", "Uma de cada vez"). `rg-hd-b` is the look the heading's buttons share; `rg-search-open` names the search's alone. */
+  private readonly foldBtn = el('button', 'rg-hd-b rg-fold-open')
   /** The ids of the groups of the view in use that hold panes, as the last paint saw them. */
   private foldable: readonly string[] = []
   private readonly searchBox = el('div', 'rg-search')
