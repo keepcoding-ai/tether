@@ -237,6 +237,14 @@ Para recarregar sem reiniciar, envie `SIGHUP` ao processo (`kill -HUP <pid>`). A
 
 Os logs saem no stdout, um objeto JSON por linha, sempre com `t` (horário em ISO) e `event`. Redirecione para o seu sistema de logs (journald, Docker, arquivo com rotação).
 
+**As recusas e os limites saem agregados.** Um estranho consegue provocar milhares de recusas por segundo, e uma linha para cada uma encheria o disco. Por isso os eventos do núcleo saem uma vez por segundo por tipo, com a contagem em `n`: `{"event":"limit.verify","leg":"device","scope":"ip","n":412}`. O tipo é o evento com os campos de texto dele (`leg`, `scope`, `dir`, `reason`...); os campos numéricos de cada ocorrência não aparecem. Saem como acontecem, sem agregar, os eventos do processo (`relay.*`), do arquivo de banimento (`bans.*`), os banimentos (`ban.*`) e `core.error`.
+
+**Configure a rotação, mesmo assim.** Com agregação, o volume fica pequeno, mas sem teto de disco ele cresce para sempre:
+
+- **journald:** em `/etc/systemd/journald.conf`, defina `SystemMaxUse=` (por exemplo `SystemMaxUse=1G`) e reinicie o `systemd-journald`.
+- **Docker** (quando houver imagem): o driver `json-file` padrão não roda os arquivos. Suba com `--log-opt max-size=10m --log-opt max-file=5`, ou o equivalente `logging.options` no Compose.
+- **Arquivo:** `logrotate` com `size` e `rotate`.
+
 **Nunca aparecem nos logs:** endereço IP, identificador de casa, bilhete, nem prova. O relay guarda isso só na memória, enquanto precisa.
 
 Linhas que o processo principal escreve:
@@ -257,7 +265,12 @@ Campos de `relay.stats`:
 - `houses`: casas online.
 - `routes`: aparelhos conectados (rotas abertas).
 - `listens`: pareamentos esperando.
-- `ips`: endereços (ou blocos) diferentes na tabela.
+- `ips`: endereços (ou blocos `/64`) com conexão aberta.
+- `rateIps`: endereços e blocos com contadores de taxa guardados (`maxRateIps`).
+- `pending`: conexões ainda não autenticadas (`maxPending`).
+- `buffered`: bytes esperando em todos os sockets, como vistos por último (`maxBufferedBytes`).
+- `pairFailIps`: endereços com pareamentos falhos guardados.
+- `deniedTickets`: bilhetes recusados por estouro no sentido aparelho para casa.
 - `queued`: itens esperando prazo (autenticação e recusas atrasadas).
 - `peakBuffered`: maior fila vista em um socket antes de escrever nele.
 - `banned`: casas banidas agora (operador e automático).
@@ -265,12 +278,12 @@ Campos de `relay.stats`:
 - `violations`: violações contadas desde que o processo subiu.
 - `rss` e `heapUsed`: memória do processo, em bytes.
 
-Eventos do núcleo, para diagnóstico. Todos vêm com campos pequenos, nunca com identificadores: `limit.conns`, `limit.rate`, `limit.deny-rate`, `limit.control`, `limit.deny`, `limit.listen`, `limit.pair-miss`, `limit.routes`, `limit.verify`, `limit.buffered`, `route.slow`, `route.discard`, `ban.auto`, `ban.operator`, `ban.operator-full`, `ban.lifted`, `ban.list`, `ban.truncated`, `ban.evict`, `account.evict`, `house.up`, `house.down`, `house.replaced`, `house.second-refused`, `house.refused`, `house.error`, `device.refused`, `device.error`, `auth.deadline`, `frame.text`, `frame.unexpected`, `frame.too-big`, `frame.malformed`, `core.error`.
+Eventos do núcleo, para diagnóstico, agregados como acima. Todos vêm com campos pequenos, nunca com identificadores: `limit.conns`, `limit.flood`, `limit.pair-entries`, `limit.house-buffered`, `limit.buffered-shed`, `limit.rate-evict`, `limit.ticket-evict`, `pair.rv-in-use`, `pair.fail`, `limit.rate`, `limit.deny-rate`, `limit.control`, `limit.deny`, `limit.listen`, `limit.pair-miss`, `limit.routes`, `limit.verify`, `limit.buffered`, `route.slow`, `route.discard`, `ban.auto`, `ban.operator`, `ban.operator-full`, `ban.lifted`, `ban.list`, `ban.truncated`, `ban.evict`, `account.evict`, `house.up`, `house.down`, `house.replaced`, `house.second-refused`, `house.refused`, `house.error`, `device.refused`, `device.error`, `auth.deadline`, `frame.text`, `frame.unexpected`, `frame.too-big`, `frame.malformed`, `core.error`.
 
 Sinais úteis:
 
 - `limit.conns` com frequência: conexões acima de `connsPerIp`, `housesPerIp`, dos limites por `/48`, de `maxPending` ou de `maxConns` (veja NAT na seção 4).
-- `limit.buffered-shed`: o teto global de buffer estourou e o relay cortou as filas de quem mais ocupava (`houses`, `sockets`). Uma vez ou outra sob carga alta, é o freio funcionando; seguido, com `ban.auto` logo depois, são casas que não leem segurando memória de propósito.
+- `limit.buffered-shed`: o teto global de buffer estourou e o relay cortou as filas de quem mais ocupava. Uma vez ou outra sob carga alta, é o freio funcionando; seguido, com `ban.auto` logo depois, são casas que não leem segurando memória de propósito.
 - `limit.verify` com `scope` `process`: o orçamento de verificações do processo (`verifiesPerSecond`) se esgotou. Em rajada curta (o relay acabou de subir e todas as casas voltam), é esperado; contínuo, é alguém forçando verificações.
 - `ban.auto`: uma casa passou dos limites (`strikes` e `ms` dizem quantas vezes e por quanto tempo).
 - `core.error`: um defeito no relay custou uma conexão. Guarde a linha e avise os mantenedores.

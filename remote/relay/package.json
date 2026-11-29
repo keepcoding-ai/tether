@@ -11,7 +11,7 @@
     "serve": "node src/main.ts serve",
     "check": "tsc -p .",
     "bench": "node bench/run.ts",
-    "test": "node --test --test-timeout=120000 test/net.test.ts && node --test --test-timeout=120000 test/core.test.ts &&node --test --test-concurrency=1 --test-timeout=120000 test/wire.timing.test.ts"
+    "test": "node --test --test-timeout=120000 test/net.test.ts test/logs.test.ts && node --test --test-timeout=120000 test/core.test.ts &&node --test --test-concurrency=1 --test-timeout=120000 test/wire.timing.test.ts"
   },
   "dependencies": {
     "ws": "8.22.2"

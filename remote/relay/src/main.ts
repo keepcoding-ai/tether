@@ -3,10 +3,12 @@
 // RELAY_AUD, RELAY_ORIGINS, RELAY_TRUST_PROXY, RELAY_BANS). Any limit of `RELAY_LIMITS` can be raised or lowered with
 // `RELAY_LIMIT_<NAME>` (RELAY_LIMIT_CONNS_PER_IP), a positive integer; a bad value or an unknown name refuses to start.
 // RELAY_STATS_MS is the period of the `relay.stats` log line (60000; 0 turns it off). Logs are one JSON object per line
-// on stdout, and none carries an address, a houseId, a ticket or a proof. SIGHUP reloads the ban file; SIGINT and
+// on stdout, and none carries an address, a houseId, a ticket or a proof; refusals and limits come folded, one line a
+// second per kind with its count `n` (logs.ts). SIGHUP reloads the ban file; SIGINT and
 // SIGTERM close every socket and empty the maps before exiting.
 import { isValidAudBytes } from '../../../src/remote/index.ts'
 import { RELAY_LIMITS, type RelayLimits } from './limits.ts'
+import { foldedLog } from './logs.ts'
 import { parseLimitEnv } from './net.ts'
 import { startRelay } from './shell.ts'
 
@@ -42,7 +44,9 @@ async function serve(args: readonly string[]): Promise<void> {
   const limits: Partial<RelayLimits> = parseLimitEnv(process.env, Object.keys(RELAY_LIMITS) as (keyof RelayLimits)[])
   const everyMs = statsPeriod(process.env.RELAY_STATS_MS)
 
-  const relay = await startRelay({ port, host, aud, origins, limits, trustProxy, bansFile, log })
+  // Refusals and limits leave folded, one line a second per kind: a flood of strangers must not fill the disk (T8-8).
+  const relayLog = foldedLog(log)
+  const relay = await startRelay({ port, host, aud, origins, limits, trustProxy, bansFile, log: relayLog.log })
   log('relay.listening', { port: relay.port, aud: relay.aud, origins: origins ? origins.length : 'any', proxies: trustProxy ? trustProxy.length : 0, bans: bansFile ? 'file' : 'none' })
   // Only what was overridden: the defaults are in the code, what differs is what the operator must be able to audit.
   if (Object.keys(limits).length > 0) log('relay.limits', limits as Record<string, number>)
@@ -71,6 +75,7 @@ async function serve(args: readonly string[]): Promise<void> {
     stopping = true
     if (timer) clearInterval(timer)
     void relay.close().then(() => {
+      relayLog.stop()
       const s = relay.stats()
       log('relay.stopped', { signal, peers: s.peers, houses: s.houses, routes: s.routes, listens: s.listens, ips: s.ips })
       process.exit(0)
