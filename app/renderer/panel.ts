@@ -5,6 +5,7 @@ import { agentTable, isAgentUnavailable } from './agent-ui.ts'
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
 import type { LinkTarget } from '../shared/links.ts'
 import { FOLLOW_LINK_TIP, terminalLinkProvider } from './terminal-links.ts'
 import { isModifierDown, isPeekModifier, openLink } from './link-open.ts'
@@ -52,7 +53,7 @@ const IMAGE_PASTE_KEY = IS_WINDOWS ? '\x1bv' : '\x16'
 
 /** An xterm with the appearance's font and palette for the scheme (every terminal pane: the agents' and a process' output). */
 export function createTerminal(appearance: TerminalAppearance, scheme: ColorScheme, opts: { cursorBlink?: boolean; disableStdin?: boolean } = {}): Terminal {
-  return new Terminal({
+  const term = new Terminal({
     ...terminalFontOptions(appearance),
     cursorBlink: opts.cursorBlink ?? true,
     ...(opts.disableStdin ? { disableStdin: true } : {}),
@@ -60,6 +61,10 @@ export function createTerminal(appearance: TerminalAppearance, scheme: ColorSche
     allowProposedApi: true,
     theme: terminalTheme(appearance, scheme),
   })
+  // Unicode 11 widths (emoji, symbols like ⏵), as Claude Code measures them; the default table is Unicode 6 and misplaces the cursor.
+  term.loadAddon(new Unicode11Addon())
+  term.unicode.activeVersion = '11'
+  return term
 }
 
 export const KIND_LABEL: Record<SlotKind, string> = agentTable('Shell', ui => ui.label, n => n)
