@@ -253,7 +253,8 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-ep-opts { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 /* A long option wraps inside the column instead of pushing the pane (the button is nowrap by default). */
 .ef-ep-opt { height: auto; min-height: 26px; max-width: 100%; min-width: 0; padding-top: 4px; padding-bottom: 4px; white-space: normal; text-align: left; overflow-wrap: anywhere; }
-.ef-ep-ans { display: flex; gap: 6px; }
+.ef-ep-ans { display: flex; gap: 6px; align-items: flex-start; }
+.ef-ep-free { height: auto; min-height: 28px; padding: 4px 8px; resize: vertical; font: inherit; color: var(--fg); }
 .ef-ep-ans .ef-input { flex: 1; min-width: 0; }
 
 .ef-ep-sec { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
@@ -382,3 +383,4 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-ep-donelist { display: flex; flex-direction: column; gap: 4px; }
 .ef-ep-done { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); font-size: 12px; }
 .ef-ep-done-q { font-weight: 600; }
+.ef-ep-done-tx { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

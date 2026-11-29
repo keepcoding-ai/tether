@@ -5,7 +5,8 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { DeskMap, DeskMapDesk, DeskMapPane } from '../protocol.ts'
+import type { SlotMeta } from '../../core/event.ts'
+import type { DeskMap, DeskMapDesk, DeskMapPane, SlotState } from '../protocol.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
 import type { DoorAgentDesks, DoorDesks } from './types.ts'
 import { HabitKeeper, type Habits } from './habits.ts'
@@ -65,6 +66,8 @@ export class DeskService implements DoorDesks {
   private byPane = new Map<string, DeskMapDesk>()
   /** The slots whose terminal pane sits in a desk. */
   private shownSlots = new Set<string>()
+  /** The terminal panes parked in the drawer. */
+  private drawerSlots = new Set<string>()
   /** The panes the app suspended to save resources (map `suspended`), in desks or in the drawer. */
   private suspendedPanes = new Set<string>()
   /** The last ordinary desk that was on the screen: where a result that would land on a system desk goes instead. */
@@ -235,11 +238,13 @@ export class DeskService implements DoorDesks {
     if (!map) throw new DoorError('bad-request', 'desk-map precisa de um mapa de mesas válido')
     const port = this.live()
     await this.ready
+    const before = this.snapshot()
     if (this.adopt(map)) {
       this.persist(port.home)
       this.habits.prune(map).catch((e: unknown) => this.log(`door: hábitos não podados: ${(e as Error).message}`))
       port.broadcast({ t: 'desks', map })
       for (const l of [...this.listeners]) l(map)
+      await this.noteDeskChanges(port, before)
     }
     await this.settleRequests(port, map)
     return {}
@@ -283,6 +288,54 @@ export class DeskService implements DoorDesks {
     }
   }
 
+  // ---- where a slot's pane is (SlotState.desk / noDesk / inDrawer / originDesk) -------------------
+
+  /** What `decorate` reads, kept by reference: `adopt` builds new ones, so a snapshot stays as it was. */
+  private snapshot() { return { known: this.current !== undefined, byPane: this.byPane, shown: this.shownSlots, drawer: this.drawerSlots } }
+
+  /** The slot's place as one comparable string: a desk (id and name), the drawer, none, or unknown (no map yet). */
+  private static place(s: ReturnType<DeskService['snapshot']>, slotId: string): string {
+    if (!s.known) return '?'
+    if (s.shown.has(slotId)) { const d = s.byPane.get(slotId); return d ? `d:${d.id}
+${d.name}` : 'n' }
+    return s.drawer.has(slotId) ? 'drawer' : 'n'
+  }
+
+  /** Mirrors the slot's place and origin desk into its state; one set lookup, whatever the number of slots. */
+  decorate(meta: SlotMeta, state: SlotState): void {
+    if (meta.originDesk) state.originDesk = meta.originDesk
+    if (!this.current) return
+    const desk = this.shownSlots.has(meta.slotId) ? this.byPane.get(meta.slotId) : undefined
+    if (desk) state.desk = { id: desk.id, name: desk.name }
+    else if (this.drawerSlots.has(meta.slotId)) state.inDrawer = true
+    else if (!meta.paneRequest) state.noDesk = true
+  }
+
+  /** The `originDesk` meta for a slot born now: the desk it asked for, or pending until a map shows it. */
+  originFor(deskId: string | undefined): Pick<SlotMeta, 'originDesk' | 'originPending'> {
+    const desk = deskId === undefined ? undefined : this.current?.desks.find((d) => d.id === deskId)
+    return desk ? { originDesk: { id: desk.id, name: desk.name } } : { originPending: true }
+  }
+
+  /** After a new map: records the origin of slots first seen in a desk, and sends the state of only the slots whose place changed. */
+  private async noteDeskChanges(port: SlotPort, before: ReturnType<DeskService['snapshot']>): Promise<void> {
+    const now = this.snapshot()
+    const changed = new Set<string>()
+    if (!before.known) for (const s of port.list()) changed.add(s.slotId)
+    else for (const id of new Set([...before.shown, ...before.drawer, ...now.shown, ...now.drawer])) if (DeskService.place(before, id) !== DeskService.place(now, id)) changed.add(id)
+    for (const id of this.shownSlots) {
+      const meta = port.meta(id)
+      const desk = this.byPane.get(id)
+      if (meta?.originPending && desk) {
+        delete meta.originPending
+        meta.originDesk = { id: desk.id, name: desk.name }
+        changed.add(id)
+        await port.saveMeta(id)
+      }
+    }
+    for (const id of changed) if (port.meta(id)) port.broadcastState(id)
+  }
+
   // ---- internals ---------------------------------------------------------------------------------
 
   private live(): SlotPort {
@@ -308,9 +361,10 @@ export class DeskService implements DoorDesks {
     this.currentText = text
     this.byPane = new Map()
     this.shownSlots = new Set()
+    this.drawerSlots = new Set()
     this.suspendedPanes = new Set()
     for (const d of map.desks) for (const p of d.panes) { this.byPane.set(p.id, d); if (p.type === 'terminal') this.shownSlots.add(p.id); if (p.suspended) this.suspendedPanes.add(p.id) }
-    for (const p of map.drawer) if (p.suspended) this.suspendedPanes.add(p.id)
+    for (const p of map.drawer) { if (p.type === 'terminal') this.drawerSlots.add(p.id); if (p.suspended) this.suspendedPanes.add(p.id) }
     return true
   }
 

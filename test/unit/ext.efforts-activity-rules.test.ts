@@ -26,6 +26,8 @@ describe('activity rules', () => {
     assert.equal(words({ field: 'attachments', from: 'a.txt' }), 'tirou o anexo a.txt')
     assert.equal(words({ field: 'decision', to: 'd1: Qual cor?' }), 'abriu a decisão d1: Qual cor?')
     assert.equal(words({ field: 'decision', from: 'd1: Qual cor?', to: 'd1: azul' }), 'respondeu a decisão d1: azul')
+    const whole = 'Nenhuma das duas, penso diferente: um cinza grafite com acabamento fosco e detalhes em madeira clara'
+    assert.equal(words({ field: 'decision', from: 'd1: Qual cor?', to: `d1: ${whole}` }), `respondeu a decisão d1: ${whole}`)
     assert.equal(words({ field: 'channel', to: 'c_1' }), 'ligou o canal')
     assert.equal(words({ field: 'desk', to: 'd2' }), 'trocou a mesa')
     assert.equal(words({ field: 'desk', from: 'd2' }), 'tirou o effort da mesa')
