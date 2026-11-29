@@ -46,7 +46,7 @@ type Hooks = {
   screenPos(id: string, needle: string): { row: number; col: number } | undefined
   cellSize(id: string): { width: number; height: number } | undefined
 }
-type El = { getAttribute(n: string): string | null; closest(s: string): El | null; getBoundingClientRect(): { x: number; y: number; width: number; height: number } }
+type El = { textContent: string | null; getAttribute(n: string): string | null; closest(s: string): El | null; getBoundingClientRect(): { x: number; y: number; width: number; height: number } }
 declare const window: { __tether: Hooks; tether: { notice(n: unknown): void; request(r: unknown): Promise<{ t: string; slot?: SlotState }> } }
 declare const document: { activeElement: El | null; querySelector(s: string): El | null; querySelectorAll(s: string): { length: number }; elementFromPoint(x: number, y: number): El | null }
 
