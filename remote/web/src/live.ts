@@ -3,7 +3,7 @@
 // queue, so frames reach the socket in the order their counters were sealed. The heartbeat is the session's own
 // (`tick` once a second lets PING and HB_TIMEOUT happen); nothing here asks the house for news: events are pushed.
 import {
-  buildDeviceAdmit, decodeEvt, decodeRes, DeviceHandshake, encodeReq, randomBytes, roleKey, WireError,
+  buildDeviceAdmit, decodeBin, decodeEvt, decodeRes, DeviceHandshake, encodeBin, encodeReq, randomBytes, roleKey, WireError,
   type Bytes, type CloseCode, type DeviceHsFailure, type UvProof, type HsDoneInfo, type Session, type SessionEffect,
 } from '../../../src/remote/index.ts'
 import { LinkClosed, RelayLink } from './link.ts'
@@ -39,6 +39,8 @@ export class Live {
   #chain: Promise<void> = Promise.resolve()
   #ended: Ended | undefined
   onEvent: (evt: number, body: Record<string, unknown>) => void = () => {}
+  /** A BIN frame of the house (fio-spec 19: a peeked terminal's output on its stream). */
+  onBin: (stream: number, data: Bytes) => void = () => {}
   onEnded: (e: Ended) => void = () => {}
 
   constructor(session: Session, link: RelayLink) {
@@ -78,6 +80,9 @@ export class Live {
         const v = decodeEvt(e.content)
         const body = parseBody(v.body)
         if (body) this.onEvent(v.evt, body)
+      } else if (e.ctype === 'BIN') {
+        const b = decodeBin(e.content)
+        this.onBin(b.stream, b.data)
       }
     }
   }
@@ -126,6 +131,13 @@ export class Live {
     })
     void this.#step(() => this.#session.send('REQ', content, Date.now()))
     return got
+  }
+
+  /** A BIN frame on `stream` (the one a device writes: the acknowledgement of a peeked terminal, fio-spec 19 V2). */
+  bin(stream: number, data: Uint8Array): void {
+    if (this.#ended) return
+    const content = encodeBin({ stream, data: new Uint8Array(data) as Bytes })
+    void this.#step(() => this.#session.send('BIN', content, Date.now()))
   }
 
   /** Clean close: CLOSE(code), then the socket. */

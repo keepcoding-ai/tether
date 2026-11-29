@@ -320,7 +320,7 @@ function filterField(placeholder: string, paint: (q: string) => void): HTMLEleme
   return label
 }
 
-export interface PickItem { value: string; label: string; detail?: string; color?: string }
+export interface PickItem { value: string; label: string; detail?: string; color?: string; title?: string }
 
 /** A list to choose one from (the desk a pane goes to, the desk a session reopens in); the cancel at its foot. */
 export function pick(tier: Tier, title: string, items: readonly PickItem[], o: { note?: string; empty: string; cancel?: string }): Promise<string | undefined> {
@@ -332,6 +332,7 @@ export function pick(tier: Tier, title: string, items: readonly PickItem[], o: {
     for (const it of items) {
       const b = button('rr-ask-o', '')
       b.dataset.value = it.value
+      if (it.title) b.title = it.title
       if (it.color) {
         const sw = el('span', 'rr-swatch')
         sw.style.setProperty('--rr-desk', `var(--x-${it.color}, var(--accent))`)

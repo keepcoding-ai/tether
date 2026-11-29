@@ -6,6 +6,7 @@ import { identityMark, identityOf, identityView, type IdentityInput } from '../.
 import type { MemberRow } from '../../channels/renderer/view-model.ts'
 import { formatAgo } from '../../../app/renderer/sessions-rules.ts'
 import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
+import { afarBadge, type AfarFact } from '../../../app/renderer/afar-rules.ts'
 import { PANE_MARK_TEXT, PANE_STATE_TEXT, stateShown } from '../../../app/shared/pane-state.ts'
 import { CLOSED_ID, type AgentGroupRow, type AgentPaneRow, type ClosedRow, type ConvRow, type RegencyModel, type Target, type TreeDeskRow, type TreePaneRow, type WaitingItem } from '../model.ts'
 import { waitingSectionOf } from './layout-rules.ts'
@@ -16,6 +17,8 @@ export interface ColumnsContext {
   identity(paneId: string): IdentityInput | undefined
   /** What a pane's seal says (the terminal's line and the extensions' messages). */
   lines(paneId: string): readonly string[] | undefined
+  /** The pane's `afar` state (seen or typed into from afar), if any. */
+  afar?(paneId: string): AfarFact | undefined
   /** The channel in the centre. */
   selected?: string | undefined
   /** "Encerrados" open. */
@@ -389,6 +392,13 @@ function paneRow(p: TreePaneRow | AgentPaneRow, ctx: ColumnsContext, group?: Age
     r.append(seal)
   }
   if (group && group.paneCount > 0) r.append(el('span', 'rg-n2', `${group.paneCount} guia${group.paneCount === 1 ? '' : 's'}`))
+  const far = afarBadge(ctx.afar?.(p.target.id), Date.now())
+  if (far) {
+    const b = el('span', `rg-afar ${far.kind}`, far.text)
+    b.title = far.tip
+    b.setAttribute('aria-label', far.tip)
+    r.append(b)
+  }
   r.append(el('span', 'rg-sp'))
   if (state) {
     const st = el('span', `rg-st ${state.cls}`, state.text)

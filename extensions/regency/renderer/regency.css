@@ -149,6 +149,8 @@
 .rg-st { flex: none; font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
 /* While the row's buttons show over its right end, its state steps aside (no half word under them). */
 .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) :is(.rg-pane, .rg-agent):is(:hover, :focus-within, :focus):has(> .rg-acts:not(:empty)) > .rg-st { visibility: hidden; }
+.rg-afar { flex: none; padding: 0 6px; border-radius: 999px; font-size: 10.5px; line-height: 15px; white-space: nowrap; color: var(--fg-dim); border: 1px solid var(--border); }
+.rg-afar.typing { color: var(--x-alert); font-weight: 600; border-color: color-mix(in srgb, var(--x-alert) 55%, var(--border)); background: color-mix(in srgb, var(--x-alert) 10%, transparent); }
 .rg-st.wait { color: var(--x-alert); font-weight: 600; }
 .rg-st.work { color: color-mix(in srgb, var(--ok) 70%, var(--fg)); }
 .rg-st.off { color: var(--fg-dim); font-style: italic; }

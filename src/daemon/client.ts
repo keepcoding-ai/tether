@@ -72,6 +72,8 @@ const FOREIGN_RETRY_MS = 300
 type Events = {
   state: [slot: SlotState]
   data: [slotId: string, data: string, probe?: Probe]
+  /** Only to a connection that attached with `observe`: the slot's PTY changed size. */
+  resized: [slotId: string, cols: number, rows: number]
   removed: [slotId: string]
   profiles: [profiles: Profile[]]
   pause: [batch: PauseBatch]
@@ -224,6 +226,9 @@ export class DaemonClient extends EventEmitter<Events> {
       case 'data':
         this.emit('data', msg.slotId, msg.data, msg.probe)
         return
+      case 'resized':
+        this.emit('resized', msg.slotId, msg.cols, msg.rows)
+        return
       case 'removed':
         this.emit('removed', msg.slotId)
         return
@@ -266,6 +271,19 @@ export class DaemonClient extends EventEmitter<Events> {
       this.waiting.set(id, { resolve, reject })
       this.socket.write(encode({ ...body, id }))
     })
+  }
+
+  /**
+   * A request whose answer is handled in the order of the wire: `done` runs synchronously as the reply is read, BEFORE any
+   * event tetherd wrote after it is emitted (a promise's continuation runs only after the whole chunk was dispatched, so
+   * events that followed the reply in the same chunk would be seen first). For a caller that must know which `data` came
+   * before its answer and which after: an observer taking the scrollback of an `attach`.
+   */
+  ask(body: RequestBody, done: (err: Error | undefined, reply?: OkReply) => void): void {
+    if (this.closed) { done(new Error('conexão com o tetherd fechada')); return }
+    const id = this.nextId++
+    this.waiting.set(id, { resolve: (r) => done(undefined, r), reject: (e) => done(e) })
+    this.socket.write(encode({ ...body, id }))
   }
 
   /** Keystrokes (no reply); `probe` times key->echo (see Notice). */

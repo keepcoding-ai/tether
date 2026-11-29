@@ -81,6 +81,10 @@ export interface RegencyHost {
   loading(): boolean
   identity(paneId: string): IdentityInput | undefined
   lines(paneId: string): readonly string[] | undefined
+  /** The pane is seen or typed into from afar (`slotFacts().afar`); the host arms the repaint that ends "typing". */
+  afar?(paneId: string): { typedAt?: number } | undefined
+  /** Which panes wear the mark now and which one (part of the paint signature, so a mark appearing or ending repaints). */
+  afarKey?(): string
   channel(id: string): ChannelSummary | undefined
   /** The open channels, for "Escolher conversa…". */
   openChannels(): readonly ChannelSummary[]
@@ -622,7 +626,7 @@ export class RegencyPane {
     const view = this.state.view
     // The minute is in the signature while "Fechadas" shows lines: their "há 5 min" ages.
     const minute = model.closed.rows.length > 0 ? Math.floor(Date.now() / 60_000) : 0
-    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${this.closedOpen}|${ctx.waitingFolded}|${ctx.loading}|${view}|${minute}`
+    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${this.closedOpen}|${ctx.waitingFolded}|${ctx.loading}|${view}|${minute}|${this.host.afarKey?.() ?? ''}`
     if (sig === this.signature) return
     this.signature = sig
     this.paints++
@@ -1169,6 +1173,7 @@ export class RegencyPane {
     return {
       identity: id => this.host.identity(id),
       lines: id => this.host.lines(id),
+      afar: id => this.host.afar?.(id),
       selected: this.state.channelId,
       closedOpen: this.closedOpen,
       ...(this.tier !== 'mobile' ? { waitingFolded: this.state.waitingFolded === true } : {}),

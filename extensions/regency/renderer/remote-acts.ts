@@ -16,6 +16,7 @@ import {
   ACT_TAKE, APP_ACT_DONE, APP_ACT_EVENT, parseAppAct, seenMatches, type AppAct, type AppActCode, type AppActDoneArgs, type AppActEvent,
 } from '../../../src/remote/app-acts.ts'
 import { folderId } from '../../../src/remote/create.ts'
+import { peekShotArgs, SHOT_EVENT, type ShotDoneArgs, type ShotEvent } from '../../../src/remote/peek-browser.ts'
 
 /** The seams of the app this half uses (a subset of TetherUi, so a test can hand a fake one). */
 export interface RemoteActsUi {
@@ -207,6 +208,39 @@ export function remoteActRunner(ui: RemoteActsUi, deps: RemoteActsDeps): (a: App
       }
     }
   }
+}
+
+/**
+ * Hears tetherd's photos of a browser tab asked from afar (RR6, fio-spec 21): claims each one while it may still be claimed
+ * (the same `act.take`/`act.done` as the acts), checks the tab is in that desk of the app's own tree, and answers with the
+ * image the browser took, or a code. No notice on the machine and nothing brought forward: a photo changes nothing. The image
+ * is never logged.
+ */
+export function remoteShots(ui: Pick<RemoteActsUi, 'desks' | 'daemon'>, deps: { shot(paneId: string): Promise<{ ok: true; jpeg: string } | { ok: false; why: string }>; now?: () => number; log?: (m: string) => void }): IDisposable {
+  const now = deps.now ?? Date.now
+  const log = deps.log ?? (m => console.warn(m))
+  const inDesk = (deskId: string, paneId: string): boolean =>
+    ui.desks.tree().desks.some(d => d.id === deskId && d.kind === 'queue' && d.panes.some(p => p.id === paneId))
+  return ui.daemon.onEvent<ShotEvent>(SHOT_EVENT, (ev) => {
+    const at = peekShotArgs((ev?.shot && typeof ev.shot === 'object' ? ev.shot : {}) as Record<string, unknown>)
+    if (typeof at === 'string' || typeof ev.ask !== 'string' || typeof ev.until !== 'number' || ev.until < now()) return
+    const ask = ev.ask
+    void (async () => {
+      try { await ui.daemon.request(ACT_TAKE, { ask }) } catch { return }
+      let answer: ShotDoneArgs
+      try {
+        if (!inDesk(at.deskId, at.paneId)) answer = { ask, ok: false, code: 'unknown-pane' }
+        else {
+          const r = await deps.shot(at.paneId)
+          answer = r.ok ? { ask, ok: true, jpeg: r.jpeg } : { ask, ok: false, code: r.why === 'not-shown' || r.why === 'too-large' ? r.why : 'cannot' }
+        }
+      } catch (e) {
+        log(`regência: foto de longe falhou: ${(e as Error).message}`)
+        answer = { ask, ok: false, code: 'refused' }
+      }
+      await ui.daemon.request(APP_ACT_DONE, answer).catch((e: unknown) => log(`regência: responder a foto de longe falhou: ${(e as Error).message}`))
+    })()
+  })
 }
 
 /** Hears tetherd's acts: claims each one while it may still be claimed, does it, answers, and tells the person. */

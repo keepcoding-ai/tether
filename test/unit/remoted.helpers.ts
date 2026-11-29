@@ -9,7 +9,7 @@ import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  accessFromCode, buildDeviceAdmit, decodeEvt, decodeOuter, decodeRes, DenyList, DeviceHandshake, DevicePairing, encodeOuter,
+  accessFromCode, buildDeviceAdmit, decodeBin, decodeEvt, decodeOuter, decodeRes, DenyList, DeviceHandshake, DevicePairing, encodeBin, encodeOuter,
   encodeReq, generateRoleKey, NOTICE, PAIR_STATE, R_AUTH_FAIL_CODE, ROUTE_KIND, toHex, verifyDeviceAdmit, verifyHouseAuth,
   WS_SUBPROTOCOL, type Bytes, type DeviceHsFailure, type DevicePairFailure, type HsDoneInfo, type PairResult, type RelayHouse,
   type RoleKey, type Session, type SessionEffect, type UvProof,
@@ -299,6 +299,11 @@ export class DeviceSession {
   readonly leg: DeviceLeg
   readonly info: HsDoneInfo | undefined
   readonly events: { evt: number; body: Record<string, unknown> }[] = []
+  /** The BIN frames the house wrote (a terminal's stream, fio-spec 19), and everything it wrote in the order it came. */
+  readonly bins: { stream: number; data: Bytes }[] = []
+  readonly wire: ({ t: 'res'; reqId: number; status: number } | { t: 'evt'; evt: number; body: Record<string, unknown> } | { t: 'bin'; stream: number; data: Bytes })[] = []
+  /** Called for each EVT and BIN as it comes, in order (a test's terminal draws from here). */
+  onWire: ((e: { t: 'evt'; evt: number; body: Record<string, unknown> } | { t: 'bin'; stream: number; data: Bytes }) => void) | undefined
   closed: { by: string; code?: number } | undefined
   #reqId = 1
   readonly #waiting = new Map<number, (r: DeviceReply) => void>()
@@ -326,13 +331,27 @@ export class DeviceSession {
       else if (e.t === 'closed') { this.closed = { by: e.by, ...(e.code !== undefined ? { code: e.code } : {}) }; this.leg.close() }
       else if (e.ctype === 'RES') {
         const r = decodeRes(e.content)
+        this.wire.push({ t: 'res', reqId: r.reqId, status: r.status })
         this.#waiting.get(r.reqId)?.({ status: r.status, body: JSON.parse(new TextDecoder().decode(r.body)) as Record<string, unknown> })
         this.#waiting.delete(r.reqId)
       } else if (e.ctype === 'EVT') {
         const v = decodeEvt(e.content)
-        this.events.push({ evt: v.evt, body: JSON.parse(new TextDecoder().decode(v.body)) as Record<string, unknown> })
+        const evt = { evt: v.evt, body: JSON.parse(new TextDecoder().decode(v.body)) as Record<string, unknown> }
+        this.events.push(evt)
+        this.wire.push({ t: 'evt', ...evt })
+        this.onWire?.({ t: 'evt', ...evt })
+      } else if (e.ctype === 'BIN') {
+        const b = decodeBin(e.content)
+        this.bins.push(b)
+        this.wire.push({ t: 'bin', ...b })
+        this.onWire?.({ t: 'bin', ...b })
       }
     }
+  }
+
+  /** A BIN frame of the device on a stream (the acknowledgement of a terminal's output, or whatever a test writes there). */
+  async bin(stream: number, data: Uint8Array): Promise<void> {
+    this.#apply(await this.session.send('BIN', encodeBin({ stream, data: new Uint8Array(data) }), Date.now()))
   }
 
   async request(op: number, body: Record<string, unknown> = {}, o: { actId?: Bytes; raw?: Bytes; uvProof?: UvProof } = {}): Promise<DeviceReply> {

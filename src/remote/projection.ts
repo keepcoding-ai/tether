@@ -17,6 +17,7 @@ import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
 import { noticeTag, PUSH_BODIES, PUSH_TITLE, type PushKind, type PushNotice } from './webpush.ts'
+import { LAST_ANSWER_MAX_CHARS, PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWhy } from './peek.ts'
 
 // ---- shapes a device receives ------------------------------------------------------------------------------------
 
@@ -112,6 +113,8 @@ export const TALK_ERROR_CODES = [
  * names nothing (`unknown-slot`, `unknown-proc`, status 0x06), and what tetherd refused to do and why, by its code alone
  * (src/remote/manage.ts ACT_REFUSALS gives each its status). Never tetherd's message: it carries agents' text and paths.
  */
+/** The refusals of peeking at a terminal that no other family already names (`unknown-slot`, `too-many`, `slow-down`, `timeout` are shared). */
+export const PEEK_ERROR_CODES = ['not-running', 'unknown-stream', 'out-of-order', 'read-only'] as const
 const MANAGE_ERROR_CODES_LIST = [
   'unknown-slot', 'unknown-proc', 'proc-in-use', 'proc-running', 'proc-not-stopped', 'port-busy', 'proc-host', 'unconfirmed',
   'ronda-unavailable', 'session-missing', 'cwd-missing', 'already-open', 'spawn-failed', 'agent-unavailable',
@@ -129,6 +132,12 @@ export const ERROR_CODES = [
   ...CREATE_ERROR_CODES,
   // "Novo processo" from afar (RR5 5.5, src/remote/procs-new.ts).
   ...PROC_NEW_ERROR_CODES,
+  // Peeking at a terminal (RR6 6.2, fio-spec 19): the pane has no process to watch, the stream is not one of this session,
+  // the keys came with a number that is not the next one.
+  ...PEEK_ERROR_CODES,
+  // A photo of a browser tab (RR6, fio-spec 21; src/remote/peek-browser.ts SHOT_CODES, the rest already named above): the tab
+  // is not live on the machine, the photo of a chunk is gone.
+  'not-shown', 'unknown-shot',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
 
@@ -801,7 +810,7 @@ export interface RemoteChannel {
   createdAt: string
 }
 export interface RemoteChannelMarks { unread: number; toMe: number; asks: number; owed: number; first?: { why: (typeof FIRST_WHY)[number]; text: string } }
-export interface RemoteAgent { id: string; kind: string; name: string; emblem?: { name: string; color: string; icon: string } }
+export interface RemoteAgent { id: string; kind: string; name: string; emblem?: { name: string; color: string; icon: string }; folderLabel?: string }
 export interface RemoteClosed { slotId: string; kind: string; name: string; title?: string; endedAt?: string }
 /** The entry of the Regency's model as a device gets it: the shape of RegencyInput (extensions/regency/model.ts), field by field. */
 export interface RemoteRegencyInput {
@@ -899,7 +908,11 @@ function remoteAgent(v: unknown, home: string | undefined): RemoteAgent {
   const e = rec(a.emblem)
   return opt<RemoteAgent>(
     { id: idOf(a.id), kind: short(a.kind), name: label(a.name, 64, home) },
-    { emblem: a.emblem ? { name: label(e.name, 128, home), color: short(e.color), icon: short(e.icon) } : undefined },
+    {
+      emblem: a.emblem ? { name: label(e.name, 128, home), color: short(e.color), icon: short(e.icon) } : undefined,
+      // Only the label: whatever arrives is cut to its last path segment, so no path leaves the machine.
+      folderLabel: typeof a.folderLabel === 'string' ? (label(a.folderLabel.split(/[\\/]/).filter(Boolean).pop() ?? '', 64, home) || undefined) : undefined,
+    },
   )
 }
 
@@ -1098,6 +1111,74 @@ export function inUseBody(uses: readonly unknown[]): Bytes {
   return encode(body)
 }
 
+// ---- peeking at a terminal (RR6 6.2, fio-spec 19) ------------------------------------------------------------------
+// Only numbers and a closed word leave here: the pane's bytes go as BIN frames on the stream, sealed for the device, and
+// never through a projector, a log or the audit.
+
+/** A terminal's size as a device may draw it (a PTY is never larger than this in either direction). */
+const PEEK_SIZE_MAX = 2000
+const sizeOf = (v: unknown, fallback: number): number => int(v, 1, PEEK_SIZE_MAX) ?? fallback
+const streamOf = (v: unknown): number => int(v, 1, 0xffff_ffff) ?? 0
+
+/** The answer of `peek.terminal.open`: the stream, the pane's size now, and the number of the last keys this terminal session had taken (0: none). */
+export interface PeekOpened { stream: number; cols: number; rows: number; seq: number }
+export interface PeekInputTaken { seq: number }
+/** `peek.terminal.screen`: the size; `reset` when a new screen follows on the stream. */
+export interface PeekScreen { stream: number; cols: number; rows: number; reset?: true }
+export interface PeekClosed { stream: number; why: PeekClosedWhy }
+
+function peekOpened(s: { stream: number; cols: number; rows: number; seq: number }): PeekOpened {
+  return { stream: streamOf(s.stream), cols: sizeOf(s.cols, 80), rows: sizeOf(s.rows, 24), seq: int(s.seq, 0, PEEK_SEQ_MAX) ?? 0 }
+}
+const peekInputTaken = (s: { seq: number }): PeekInputTaken => ({ seq: int(s.seq, 0, PEEK_SEQ_MAX) ?? 0 })
+function peekScreen(s: { stream: number; cols: number; rows: number; reset?: boolean }): PeekScreen {
+  return opt<PeekScreen>({ stream: streamOf(s.stream), cols: sizeOf(s.cols, 80), rows: sizeOf(s.rows, 24) }, { reset: s.reset === true ? true : undefined })
+}
+const peekClosed = (s: { stream: number; why: PeekClosedWhy }): PeekClosed => ({ stream: streamOf(s.stream), why: oneOf(s.why, PEEK_CLOSED_WHY) ?? 'gone' })
+
+/** The body of keys refused for their number: the one the house expects next, so the device sends from there. */
+export function outOfOrderBody(expect: number): Bytes {
+  return encode({ error: 'out-of-order', expect: int(expect, 1, PEEK_SEQ_MAX) ?? 1 })
+}
+
+/**
+ * The answer of `peek.agent.last-answer` (RR6 6.4): the text of the agent's last answer as PLAIN text (the device draws it
+ * with `textContent`, never as markup). It goes through the floor of every text of the house: no controls but the line
+ * breaks, no bidi marks nor zero-width characters (`multiline`), the machine's home folder as `~` (`pathsOut`), and a ceiling
+ * (`cut` says it was cut). `none`: the agent has no answer yet (or none that can be read).
+ */
+export interface LastAnswerBody { none?: true; text?: string; at?: string; source?: string; stale?: true; cut?: true }
+export interface LastAnswerSource { answer: unknown; home?: string }
+function lastAnswer(s: LastAnswerSource): LastAnswerBody {
+  const a = rec(s.answer)
+  const clean = typeof a.text === 'string' ? multiline(pathsOut(a.text, s.home)).replace(/\s+$/, '') : ''
+  if (a.none === true || clean.trim() === '') return { none: true }
+  const cut = clean.length > LAST_ANSWER_MAX_CHARS
+  let text = cut ? clean.slice(0, LAST_ANSWER_MAX_CHARS) : clean
+  // A cut in the middle of a pair would leave half of it, which has no UTF-8 of its own.
+  if (cut && /[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1)
+  return opt<LastAnswerBody>({ text }, { at: iso(a.at), source: line(a.source, 24) || undefined, stale: a.stale === true ? true : undefined, cut: cut ? true : undefined })
+}
+
+/**
+ * A photo of a browser tab (RR6, fio-spec 21): its id at the portal, the size its own JPEG header says, its bytes, and the
+ * first chunk (base64url); `more` when the rest comes by `peek.browser.part`. Nothing of the page but the image.
+ */
+export interface BrowserShotBody { shot: string; width: number; height: number; size: number; data: string; more?: true }
+export interface BrowserShotSource { shot: string; width: number; height: number; size: number; data: string; more: boolean }
+const SHOT_ID_BODY_RE = /^[0-9a-f]{16}$/
+function browserShot(s: BrowserShotSource): BrowserShotBody {
+  return opt<BrowserShotBody>(
+    { shot: SHOT_ID_BODY_RE.test(s.shot) ? s.shot : '', width: int(s.width) ?? 0, height: int(s.height) ?? 0, size: int(s.size) ?? 0, data: B64URL_BODY_RE.test(s.data) ? s.data : '' },
+    { more: s.more ? true : undefined },
+  )
+}
+/** One more chunk of a photo, from `offset`. */
+export interface BrowserPartBody { offset: number; data: string }
+function browserPart(s: BrowserPartBody): BrowserPartBody {
+  return { offset: int(s.offset) ?? 0, data: B64URL_BODY_RE.test(s.data) ? s.data : '' }
+}
+
 const empty = (_: Record<string, never>): Record<string, never> => ({})
 /** The projector of an op that has no handler yet: its source is `never`, so no result of it can be built. */
 const unbuilt = (src: never): never => src
@@ -1180,6 +1261,14 @@ export const RESULTS = {
   'create.terminal': slotCreated,
   'create.note': appActed,
   'create.browser': appActed,
+  'peek.terminal.open': peekOpened,
+  'peek.terminal.close': empty,
+  'peek.terminal.input': peekInputTaken,
+  'peek.proc.open': peekOpened,
+  'peek.proc.close': empty,
+  'peek.agent.last-answer': lastAnswer,
+  'peek.browser.shot': browserShot,
+  'peek.browser.part': browserPart,
   'device.list': unbuilt,
   'device.revoke': empty,
 } as const satisfies { readonly [K in OpName]: (src: never) => unknown }
@@ -1189,6 +1278,8 @@ export const EVENTS = {
   'attention.changed': attentionList,
   'channels.changed': channelsChanged,
   'regency.changed': regencyChanged,
+  'peek.terminal.screen': peekScreen,
+  'peek.terminal.closed': peekClosed,
 } as const satisfies { readonly [K in EvtName]: (src: never) => unknown }
 
 export type ResultSource<K extends OpName> = Parameters<(typeof RESULTS)[K]>[0]

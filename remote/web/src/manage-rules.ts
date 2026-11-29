@@ -38,7 +38,7 @@ export type ManageAct =
   | 'desk.rename' | 'desk.color' | 'desk.hibernate' | 'desk.wake' | 'desk.close'
   | 'desk.give' | 'desk.take' | 'desk.return' | 'desk.revoke'
   | 'pane.peek' | 'pane.rename' | 'pane.move' | 'pane.hibernate' | 'pane.wake' | 'pane.suspend' | 'pane.close'
-  | 'agent.restart' | 'agent.start' | 'agent.stop'
+  | 'agent.restart' | 'agent.start' | 'agent.stop' | 'agent.last-answer'
   | 'pane.give' | 'pane.take' | 'pane.return' | 'pane.revoke'
   | 'closed.reopen' | 'closed.forget'
 
@@ -93,6 +93,7 @@ export const LABEL = {
   wakeDesk: 'Despertar mesa',
   closeDesk: 'Fechar mesa…',
   peek: 'Espiar',
+  lastAnswer: 'Última resposta',
   move: 'Mover…',
   hibernatePane: 'Hibernar guia',
   wakePane: 'Despertar guia',
@@ -167,8 +168,10 @@ export function deskMenu(d: DeskFacts, caps: Caps, agents: number): MenuLine[] {
  * A pane's menu, in the app's blocks: "O agente <nome>" (restart, resume, end), "Esta guia" (see, name, place, sleep, close)
  * and "Quem manda aqui: <dono>" (ownership). Only what the device's scopes allow and what the pane's state makes sense of.
  */
-export function paneMenu(p: PaneFacts, caps: Caps, agents: number): MenuLine[] {
+export function paneMenu(p: PaneFacts, caps: Caps, agents: number, peekRead = false): MenuLine[] {
   const agent: MenuLine[] = []
+  // "Última resposta" (RR6 6.4) is a reading: the read scope of peeking is enough, asleep or ended included.
+  if (p.agent && peekRead) agent.push({ act: 'agent.last-answer', label: LABEL.lastAnswer, icon: 'file-text' })
   if (p.agent && caps.agents) {
     if (live(p)) agent.push({ act: 'agent.restart', label: LABEL.restart, icon: 'arrow-clockwise' }, { act: 'agent.stop', label: LABEL.stop, icon: 'stop-circle', danger: true })
     else if (p.exited && !p.asleep) agent.push({ act: 'agent.start', label: LABEL.start, icon: 'play' })
@@ -487,6 +490,34 @@ export function rondaCheck(change: { interval?: string; nudge?: string; criterio
 export function reasonCheck(reason: string): Checked<string> {
   const bad = forceReasonError(reason)
   return bad ? { ok: false, why: bad } : { ok: true, value: fold(reason) }
+}
+
+export interface AgentChoice { value: string; label: string; detail: string; title: string }
+
+/**
+ * The rows of "Dar … a…": agents sharing a name get " (n)" in the stable order of their ids (the first keeps the bare name),
+ * and each row says where the agent is: its desk and the last segment of its folder, the whole folder in `title`.
+ */
+export function agentChoices(
+  agents: readonly { id: string; name: string; kind: string }[],
+  engineLabel: (kind: string) => string,
+  where: (id: string) => { desk?: string; folder?: string } | undefined,
+): AgentChoice[] {
+  const rank = new Map<string, number>()
+  const seen = new Map<string, number>()
+  for (const a of [...agents].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))) {
+    const n = (seen.get(a.name) ?? 0) + 1
+    seen.set(a.name, n)
+    rank.set(a.id, n)
+  }
+  return agents.map(a => {
+    const n = rank.get(a.id) ?? 1
+    const w = where(a.id)
+    const folder = w?.folder?.trim()
+    const last = folder ? (folder.split(/[\\/]/).filter(Boolean).pop() ?? folder) : undefined
+    const detail = [engineLabel(a.kind), w?.desk, last].filter(Boolean).join(' · ')
+    return { value: a.id, label: n === 1 ? a.name : `${a.name} (${n})`, detail, title: [a.name, w?.desk, folder].filter(Boolean).join(' · ') }
+  })
 }
 
 /** The desk next to `id` in the queue (the one a closed desk's panes go to): the next, else the one before. */

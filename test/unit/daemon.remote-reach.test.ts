@@ -2,7 +2,8 @@
 // (src/remoted/reach.ts). Proved on a bench tetherd with a portal credential of its own (never the person's tether):
 // - an ext-request of a pair outside the reach is refused (`door-denied`), the handler never runs, the pipe stays up;
 // - every pair of the reach passes and reaches its handler as `remote`;
-// - every type PIPE_REACH marks `never` is refused to that client (a request with `door-denied`, a keystroke dropped);
+// - every type PIPE_REACH marks `never` is refused to that client (a request with `door-denied`, a keystroke dropped), and
+//   so is an `input` into a slot the connection does not observe (RR6 6.2; the observed case is in daemon.observe);
 // - `cli` and `app` keep the whole pipe;
 // - the log line of a refusal names the type alone, never the extension, the name nor the arguments;
 // - parity: the portal's own sender (pipeReads) through a real `remote` connection is never refused by tetherd.
@@ -31,7 +32,9 @@ const HANDLERS: Record<string, readonly string[]> = {
   // The reads, the person's speech and her managing a channel (RR5) of the reach, and beside them what stays outside it.
   channels: ['marks', 'history', 'say', 'react', 'vote', 'poll', 'seen', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'poll-close', 'leave', 'members', 'asks'],
   // RR5 5.1: `act` is the bridge of the app's gestures; RR5 5.3: the choices and the creation of "+ Novo".
-  regency: ['tree.read', 'tree.publish', 'act', 'act.take', 'create.options', 'create'],
+  regency: ['tree.read', 'tree.publish', 'act', 'act.take', 'create.options', 'create', 'shot'],
+  // RR6 6.4: an agent's last answer, one read beside the verbs of the same extension, which stay outside the reach.
+  'for-agents': ['last-answer'],
 }
 const NEVER = Object.entries(PIPE_REACH).filter(([, r]) => r === 'never').map(([t]) => t as PipeType)
 const KEYSTROKES: readonly PipeType[] = ['input', 'typed']
@@ -45,9 +48,11 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
   let daemon: Daemon
   let host: DaemonExtensionHost
   let remote: DaemonClient
+  let doorRef: DoorHost
 
   before(async () => {
     const door = new DoorHost({ log: () => {} })
+    doorRef = door
     const extensions = Object.entries(HANDLERS).map(([id, names]) => ({
       manifest: { id, version: '0.0.0', displayName: id, description: id, hosts: ['daemon'] },
       activate: (api: { requests: { handle: (name: string, fn: (args: unknown, ctx: { client?: string }) => unknown) => unknown } }) => {
@@ -84,6 +89,24 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
     assert.equal(lines.some((l) => l.includes(MARKER) || /leave|members|act\.take|tree\.publish|device\.revoke/.test(l)), false, 'the log names no extension, request nor argument')
   })
 
+  test("RR6 6.4 canaries: a process's record is read only; its two messages carry a name and nothing else, and no write type opens", async () => {
+    const from = logs.length
+    // By name alone they reach tetherd, which answers for the process (it knows none of this name): never `door-denied`.
+    await assert.rejects(remote.request({ t: 'proc-attach', name: 'nada' } as never), (e: unknown) => e instanceof DaemonError && e.code === 'unknown-proc')
+    await remote.request({ t: 'proc-detach', name: 'nada' } as never)
+    let refused = 0
+    for (const m of [
+      { t: 'proc-attach', name: 'nada', by: { kind: 'agent' } }, { t: 'proc-attach', name: 'nada', observe: true }, { t: 'proc-attach' },
+      { t: 'proc-attach', name: '../nada' }, { t: 'proc-attach', name: 'Nada' }, { t: 'proc-attach', name: 7 }, { t: 'proc-attach', name: 'x'.repeat(65) },
+      { t: 'proc-detach', name: 'nada', force: true }, { t: 'proc-detach' },
+    ]) { await assert.rejects(remote.request(m as never), denied, JSON.stringify(m)); refused++ }
+    // Nothing writes to a process, and no other process message is of the reach.
+    for (const t of ['proc-adopt', 'proc-ports', 'proc-seen', 'proc-host', 'proc-host-stop']) await assert.rejects(remote.request({ t, name: 'nada' } as never), denied, t)
+    const lines = logs.slice(from)
+    assert.equal(lines.filter((l) => l === 'remote client: a proc-attach outside its reach refused' || l === 'remote client: a proc-detach outside its reach refused').length, refused, lines.join('\n'))
+    assert.ok(Array.isArray((await remote.request({ t: 'list' })).slots), 'the pipe stays up')
+  })
+
   test('RR4 B-1: a second hello never relabels the portal; it is refused and logged, and the reach still holds', async () => {
     const from = logs.length
     calls.length = 0
@@ -118,6 +141,9 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
     await until(() => logs.slice(from).includes('remote client: a message of unknown type refused') || undefined, 5_000, 'the refusal of the unknown type')
     const lines = logs.slice(from)
     for (const t of NEVER) assert.ok(lines.includes(`remote client: ${t} refused`), `${t} logged`)
+    // RR6 6.2: `input` has a path, but only into a slot this connection observes; into any other it is dropped and logged.
+    assert.equal(NEVER.includes('input'), false)
+    assert.ok(lines.includes('remote client: a input outside its reach refused'), 'the keys into a slot the portal does not observe were dropped')
     assert.equal(lines.some((l) => l.includes(MARKER)), false, 'the log carries no content of the message')
     assert.ok(Array.isArray((await remote.request({ t: 'list' })).slots), 'tetherd is up and the connection answers')
   })
@@ -188,5 +214,24 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
     const lines = logs.slice(from)
     assert.equal(lines.filter((l) => /^remote client: a [\w-]+ outside its reach refused$/.test(l)).length, 7, lines.join('\n'))
     assert.equal(lines.some((l) => l.includes(MARKER)), false, 'the log names the type alone')
+  })
+
+  test('RR6 B-4: stop, restart and forget from the remote client answer with-user while the person types in the slot; free, they pass; other clients are not held', async () => {
+    const app = await DaemonClient.open(pipe, 'app', { home })
+    const realFree = doorRef.userFree
+    try {
+      const withUser = (e: unknown): boolean => e instanceof DaemonError && e.code === 'with-user'
+      const first = (await app.request({ t: 'create', kind: 'shell', cwd: home })).slot!.slotId
+      const second = (await app.request({ t: 'create', kind: 'shell', cwd: home })).slot!.slotId
+      doorRef.userFree = (slotId: string): boolean => slotId !== first
+      for (const m of [{ t: 'stop', slotId: first, why: 'end' }, { t: 'restart', slotId: first }, { t: 'forget', slotId: first }])
+        await assert.rejects(remote.request(m as never), withUser, m.t)
+      assert.ok(((await remote.request({ t: 'list' })).slots ?? []).some((s) => s.slotId === first), 'the slot is untouched')
+      await app.request({ t: 'stop', slotId: first, why: 'end' }) // the app and the CLI are not held by this interlock
+      await remote.request({ t: 'stop', slotId: second, why: 'end' })
+      await remote.request({ t: 'forget', slotId: second })
+      doorRef.userFree = (): boolean => true
+      await remote.request({ t: 'forget', slotId: first })
+    } finally { doorRef.userFree = realFree; app.close() }
   })
 })

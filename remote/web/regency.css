@@ -438,3 +438,104 @@ dialog.rg-cr[data-tier="wide"] { zoom: 1.6; }
 .rg-np-run code { font-family: var(--mono, monospace); overflow-wrap: anywhere; }
 .rg-np-run b { font-weight: 600; }
 .rg-cr[data-tier="mobile"] .rg-np-run { font-size: 14px; }
+
+/* ---------- "Espiar" (RR6): a live pane's terminal from afar, at the PTY's real size, drawn in scale (peek-view.ts) ----------
+   Phone: the whole casing, a head with "Voltar", the terminal fitted to the width (a pinch zooms, a finger moves and scrolls
+   the history), and while typing a strip of keys and a line at the foot, above the virtual keyboard. Tablet and desk: the
+   Regency's centre, the tree beside it. TV: the centre too, only seeing, its head grown for the sofa. */
+tether-xterm-style { display: none; }
+.rr-peek { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); color: var(--fg); }
+.rr-peek[data-form="full"] { position: absolute; z-index: 80; left: 0; right: 0; top: 0; height: var(--rr-vvh, 100%); padding-left: var(--sal); padding-right: var(--sar); font-size: 15px; }
+.rr-peek[data-form="center"] { position: absolute; z-index: 45; inset: 0; font-size: 13px; }
+/* The pane's parts are zoomed on the phone and the TV: the terminal measures its own cells, so it lives unzoomed. */
+.rr .rg[data-tier="mobile"] > .rg-center > .rr-peek { zoom: calc(1 / 1.2); }
+.rr .rg[data-tier="wide"] > .rg-center > .rr-peek { zoom: .625; font-size: 21px; }
+.rr-peek-h { display: flex; align-items: center; gap: .6em; min-width: 0; padding: .4em .6em; border-bottom: 1px solid var(--border); background: var(--bg-2); }
+.rr-peek[data-form="full"] .rr-peek-h { padding-top: calc(var(--sat) + .4em); }
+.rr-peek .rr-peek-back { width: 44px; height: 44px; }
+.rr-peek .rr-peek-back span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.rr-peek[data-tier="wide"] .rr-peek-back { width: 64px; height: 64px; }
+.rr-peek-back .ph, .rr-peek-t > .ph { width: 1.25em; height: 1.25em; }
+.rr-peek-t { display: inline-flex; align-items: center; gap: .55em; min-width: 0; }
+.rr-peek-t > .ph { flex: none; color: var(--fg-dim); }
+.rr-peek-tt { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.rr-peek-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.rr-peek-w { display: inline-flex; align-items: center; gap: .4em; color: var(--fg-dim); font-size: .85em; white-space: nowrap; }
+.rr-peek-size { flex: none; color: var(--fg-dim); font: .85em/1 var(--mono, monospace); }
+.rr-peek[data-form="full"] .rr-peek-size { display: none; }
+.rr-peek .rr-btn { min-height: 44px; }
+.rr-peek[data-tier="wide"] .rr-btn { min-height: 58px; }
+.rr-peek-type[disabled] { opacity: .7; cursor: default; }
+/* "Última resposta" in the head: the phone gives it only its icon (a target of 44 px, the word is its label). */
+.rr-peek-answer { flex: none; }
+.rr-peek[data-form="full"] .rr-peek-answer { width: 44px; padding: 0; justify-content: center; }
+.rr-peek[data-form="full"] .rr-peek-answer span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* The text of an agent's last answer (last-answer.ts): plain text that keeps its lines, scrolling inside its box. */
+.rr-ans { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.rr-ans-t { margin: 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg);
+  font: .92em/1.5 var(--mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 52vh; overflow: auto; user-select: text; }
+.rr-ans-s, .rr-ans-n { margin: 0; color: var(--rr-ask-dim, var(--fg-dim)); }
+.rr-ans-n { font-size: .88em; }
+/* While the keys go: a fixed, quiet line that says so, with the way out beside it. */
+.rr-peek-band { display: flex; align-items: center; gap: .55em; min-width: 0; padding: .3em .6em .3em .8em; border-bottom: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border));
+  background: color-mix(in srgb, var(--warn) 12%, var(--bg-2)); font-size: .92em; }
+.rr-peek-band > .ph { flex: none; width: 1.1em; height: 1.1em; color: var(--warn); }
+.rr-peek-band-t { min-width: 0; }
+.rr-peek-band .rr-btn { min-height: 44px; padding: 0 .9em; flex: none; }
+.rr-peek-note { padding: .45em .9em; border-bottom: 1px solid var(--border); background: var(--bg-3); font-size: .92em; }
+/* The terminal: its own size in scale, from the top left; the stage scrolls when the phone zooms past it. */
+.rr-peek-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 8px; background: var(--rr-term-bg, var(--bg)); outline: none; }
+.rr-peek-stage:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.rr-peek[data-tier="wide"] .rr-peek-stage:focus { box-shadow: inset 0 0 0 4px var(--accent); }
+.rr-peek[data-form="full"] .rr-peek-stage { overflow: auto; touch-action: none; overscroll-behavior: contain; }
+/* The phone anchors the terminal at the foot and the left, where the prompt is: a column whose first margin takes the room that is
+   left (and loses it, with the top still reachable, when the terminal is taller than the stage). `flex: none` keeps its size. */
+.rr-peek[data-form="full"] .rr-peek-stage { display: flex; flex-direction: column; }
+.rr-peek[data-form="full"] .rr-peek-fit { flex: none; margin-top: auto; }
+/* "Ver tudo" / "Ampliar": a target of 44 px with its words, only where the two views differ (peek-rules.ts viewsDiffer). */
+.rr-peek-view { flex: none; min-width: 44px; }
+/* The phone's head holds back, the title and up to three buttons: less room around each (the height stays 44 px), so the name reads. */
+.rr-peek[data-form="full"] .rr-peek-h { gap: .35em; padding-left: .35em; padding-right: .35em; }
+.rr-peek[data-form="full"] .rr-peek-h .rr-btn:not(.rr-peek-answer) { padding: 0 .6em; gap: .3em; font-size: .88em; }
+.rr-peek:not([data-form="full"]) .rr-peek-fit { margin: 0 auto; }
+.rr-peek-fit { position: relative; overflow: hidden; }
+.rr-peek-term { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+/* The terminal takes no pointer: drawn in scale, its own reading of a click would land on another cell (a program's mouse
+   mode, a selection). The stage takes the fingers, the wheel and the click that gives it the keyboard; a tap raises no
+   virtual keyboard. */
+.rr-peek-term .xterm { pointer-events: none; }
+.rr-peek-cover { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; top: 3.6em; display: flex; align-items: center; justify-content: center; padding: 1.2em;
+  background: color-mix(in srgb, var(--bg) 82%, transparent); }
+.rr-peek-cover-in { display: flex; flex-direction: column; align-items: center; gap: .9em; max-width: 26em; text-align: center; }
+.rr-peek-cover-t { margin: 0; line-height: 1.45; }
+/* The phone's line and strip of keys, at the foot; every target 44 px. */
+.rr-peek-kb { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px calc(6px + var(--sab)); border-top: 1px solid var(--border); background: var(--bg-2); }
+.rr-peek-keys { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.rr-peek-key { flex: none; min-width: 44px; min-height: 44px; padding: 0 .7em; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-3); color: var(--fg);
+  font: 600 14px/1 var(--mono, monospace); cursor: pointer; touch-action: manipulation; }
+.rr-peek-key:active { background: var(--bg-hover); }
+.rr-peek-line { display: flex; gap: 6px; margin: 0; }
+.rr-peek-field { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 .7em; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+  font: 16px/1.2 var(--mono, monospace); }
+.rr-peek-field:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rr-peek-send { flex: none; }
+
+/* ---------- "Espiar" a browser tab (RR6, fio-spec 21): a photo of the page, only an image (shot-view.ts) ----------
+   It wears the terminal peek's head and cover. Phone: the whole casing, the photo fitted to the width, "Ampliar" (and a pinch)
+   makes it wider and the stage scrolls with the finger. Tablet and desk: the Regency's centre, the photo whole. TV: the same,
+   only seeing (no "Atualizar"). */
+.rr-shot .rr-shot-stage { background: var(--bg-3); }
+.rr-shot-at { flex: none; color: var(--fg-dim); font-size: .85em; white-space: nowrap; }
+.rr-shot[data-form="full"] .rr-shot-at { display: none; }
+.rr-shot-zoom, .rr-shot-refresh { flex: none; min-width: 44px; }
+/* The phone: icon only (44 px target), so the tab's name keeps the header; the word stays for the screen reader through aria-label. */
+.rr-shot[data-buttons="icon"] .rr-peek-h .rr-shot-zoom, .rr-shot[data-buttons="icon"] .rr-peek-h .rr-shot-refresh { width: 44px; padding: 0; gap: 0; }
+.rr-shot[data-buttons="icon"] .rr-shot-zoom > span, .rr-shot[data-buttons="icon"] .rr-shot-refresh > span { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rr-shot-refresh[disabled] { opacity: .7; cursor: default; }
+.rr-shot-img { display: block; max-width: none; user-select: none; -webkit-user-drag: none; }
+.rr-shot-img:not([src]) { display: none; }
+.rr-shot:not([data-form="full"]) .rr-shot-stage { display: flex; align-items: center; justify-content: center; }
+.rr-shot:not([data-form="full"]) .rr-shot-img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.rr-shot[data-form="full"] .rr-shot-stage { overflow: auto; touch-action: pan-x pan-y; overscroll-behavior: contain; display: block; }
+.rr-shot[data-form="full"] .rr-shot-img { width: calc(100% * var(--rr-shot-zoom, 1)); height: auto; }
+.rr-shot[data-tier="wide"] .rr-shot-at { font-size: 1em; }

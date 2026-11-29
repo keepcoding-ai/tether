@@ -134,4 +134,6 @@ export interface DoorSeams {
   deskRequest?(ref: string | undefined, asker?: { slotId: string; key?: string }, auto?: boolean): { paneRequest: { deskId: string }; opened?: () => void } | undefined
   /** A typist of an extension reserved the slot's window (DoorDelivery.claim), or it is settling after one: the ronda waits. */
   claimed?(slotId: string): boolean
+  /** The person is not typing in the slot now (the delivery's user interlock, the same `slots.userFree` the extensions read). Absent: free. */
+  userFree?(slotId: string): boolean
 }

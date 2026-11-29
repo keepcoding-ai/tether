@@ -53,9 +53,15 @@ export function urlStateOf(l: Pick<RegencyLayout, 'channelId' | 'narrowTab' | 'v
   return { ...(l.channelId !== undefined ? { channelId: l.channelId } : {}), narrowTab: l.narrowTab, view: l.view, filter: l.filter }
 }
 
-/** The pane's parameters for a new visit: the defaults with what the address says over them. */
+/**
+ * The pane's parameters for a new visit: the defaults with what the address says over them. A filter in the address is a
+ * pick (`filterChosen`), else a "Todos" would read as the old default and fall back to the default filter.
+ */
 export function paramsOfUrlState(s: UrlState): Record<string, unknown> {
-  return { ...(s.channelId !== undefined ? { channelId: s.channelId } : {}), ...(s.narrowTab ? { narrowTab: s.narrowTab } : {}), ...(s.view ? { view: s.view } : {}), ...(s.filter ? { filter: s.filter } : {}) }
+  return {
+    ...(s.channelId !== undefined ? { channelId: s.channelId } : {}), ...(s.narrowTab ? { narrowTab: s.narrowTab } : {}), ...(s.view ? { view: s.view } : {}),
+    ...(s.filter ? { filter: s.filter, filterChosen: true } : {}),
+  }
 }
 
 /**

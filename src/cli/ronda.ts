@@ -28,8 +28,8 @@ export function describeRonda(r: (Ronda & { due?: boolean; channel?: 'listening'
   const lines = [
     `Ronda ligada: a cada ${formatInterval(r.intervalMs)}.`,
     r.due ? 'Próximo cutucão: já na hora, esperando o agente ficar ocioso.' : `Próximo cutucão: ${clock(r.nextAt)}.`,
-    `Cutucão extra: ${r.nudge ?? '(nenhum)'}`,
-    `Critério de parada: ${r.criterion ?? '(nenhum)'}`,
+    `Cutucão extra: ${r.nudge ?? '(nenhum)'}${r.nudge && r.setBy?.nudge ? ' (posto de longe, pela pessoa)' : ''}`,
+    `Critério de parada: ${r.criterion ?? '(nenhum)'}${r.criterion && r.setBy?.criterion ? ' (posto de longe, pela pessoa)' : ''}`,
   ]
   if (r.channel === 'listening') lines.push('Canal: ouvindo (o cutucão chega ao agente por dentro, sem tocar a caixa de texto).')
   else if (r.channel === 'none') lines.push('Canal: sem canal agora (o agente não está rodando ou ainda não conectou); a ronda espera o canal para cutucar.')

@@ -11,6 +11,8 @@ export interface Ronda {
   nudge?: string
   /** Stop criterion: with one, `off` asks the agent whether it was met before switching off (unless forced). */
   criterion?: string
+  /** Which of the two texts the person put from afar (the remote device), not the agent: the channel says so. A text set locally later clears its mark. */
+  setBy?: { nudge?: 'remote'; criterion?: 'remote' }
   createdAt: string
   /** ISO: when the next nudge is due. */
   nextAt: string
@@ -60,10 +62,19 @@ export function buildNudgeText(r: Pick<Ronda, 'nudge'>): string {
   return extra ? `${RONDA_DEFAULT_NUDGE} ${extra}` : RONDA_DEFAULT_NUDGE
 }
 
-/** What goes through the channel: the nudge, then the stop criterion when there is one. */
-export function buildChannelText(r: Pick<Ronda, 'nudge' | 'criterion'>): string {
+/** The line before the text when the person put the nudge or the criterion from afar; '' when nothing came from afar. */
+export function afarLine(r: Pick<Ronda, 'nudge' | 'criterion' | 'setBy'>): string {
+  const what = [r.nudge && r.setBy?.nudge ? 'o cutucão extra' : '', r.criterion && r.setBy?.criterion ? 'o critério de parada' : ''].filter(Boolean)
+  if (!what.length) return ''
+  return `[de longe] ${what.join(' e ')} abaixo ${what.length > 1 ? 'foram postos' : 'foi posto'} de longe, pela pessoa, do aparelho remoto; não ${what.length > 1 ? 'foram montados' : 'foi montado'} por você.`
+}
+
+/** What goes through the channel: the nudge, then the stop criterion when there is one; a line of its own first when it came from afar. */
+export function buildChannelText(r: Pick<Ronda, 'nudge' | 'criterion' | 'setBy'>): string {
   const criterion = flatText(r.criterion)
-  return criterion ? `${buildNudgeText(r)} Critério de parada: ${criterion}` : buildNudgeText(r)
+  const text = criterion ? `${buildNudgeText(r)} Critério de parada: ${criterion}` : buildNudgeText(r)
+  const line = afarLine(r)
+  return line ? `${line}\n${text}` : text
 }
 
 /** The stimulus `off` answers when the ronda has a criterion and the call was not forced. */
@@ -82,7 +93,7 @@ export interface RondaChange {
 export type RondaOutcome = 'created' | 'updated' | 'unchanged'
 
 /** Applies a `set` to the current ronda (or none). Throws RondaError on a bad interval. */
-export function applyChange(cur: Ronda | undefined, change: RondaChange, now: number, allowSeconds = false): { ronda: Ronda; outcome: RondaOutcome } {
+export function applyChange(cur: Ronda | undefined, change: RondaChange, now: number, allowSeconds = false, by?: 'remote'): { ronda: Ronda; outcome: RondaOutcome } {
   const intervalMs = change.interval !== undefined ? parseInterval(change.interval, allowSeconds) : cur?.intervalMs ?? parseInterval(RONDA_DEFAULT_INTERVAL)
   const iso = new Date(now).toISOString()
   const next: Ronda = cur ? { ...cur } : { v: 1, intervalMs, createdAt: iso, nextAt: new Date(now + intervalMs).toISOString() }
@@ -97,8 +108,13 @@ export function applyChange(cur: Ronda | undefined, change: RondaChange, now: nu
     if (v === undefined) continue
     const flat = flatText(v)
     if ((cur?.[key] ?? '') === flat) continue
+    const setBy = { ...next.setBy }
     if (flat) next[key] = flat
     else delete next[key]
+    if (flat && by === 'remote') setBy[key] = 'remote'
+    else delete setBy[key]
+    if (Object.keys(setBy).length) next.setBy = setBy
+    else delete next.setBy
     changed = true
   }
   return { ronda: next, outcome: !cur ? 'created' : changed ? 'updated' : 'unchanged' }
@@ -109,6 +125,7 @@ export function isRonda(x: unknown): x is Ronda {
   const r = x as Record<string, unknown>
   return r.v === 1 && typeof r.intervalMs === 'number' && r.intervalMs > 0 && typeof r.nextAt === 'string' && !Number.isNaN(Date.parse(r.nextAt))
     && typeof r.createdAt === 'string' && (r.nudge === undefined || typeof r.nudge === 'string') && (r.criterion === undefined || typeof r.criterion === 'string')
+    && (r.setBy === undefined || (!!r.setBy && typeof r.setBy === 'object' && !Array.isArray(r.setBy)))
 }
 
 /** A ronda file's text parsed; undefined when it is not one. The read itself goes through the executor (server.ts). */

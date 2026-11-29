@@ -164,6 +164,8 @@ export function mountSpatialFocus(shell: HTMLElement, deps: SpatialFocusDeps): S
     if (!shell.isConnected || !(nobody() || (t !== null && shell.contains(t)))) return
     // The big picture walks its own arrows (the image before and after) and closes on Back: the walk stays out of it.
     if (t instanceof Element && t.closest('.ch-viewer')) return
+    // So does the peeked terminal (RR6): its arrows scroll the history or go to the terminal itself (peek-view.ts).
+    if (t instanceof Element && t.closest('.rr-peek')) return
     cardAtKey = deps.cardShown()
     const inCard = t instanceof Element && t.closest('.rr-card') !== null
     const dir = DIRECTIONS[ev.key]

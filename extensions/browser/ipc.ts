@@ -21,6 +21,12 @@ export type GoOutcome = 'ok' | 'bad-url' | 'not-held' | 'no-tab'
 export type OpenForAgentOutcome = 'ok' | 'no-agent' | 'full' | 'failed'
 export type GiveOutcome ='ok' | 'no-tab' | 'not-hers' | 'no-agent' | 'full' | 'failed'
 
+/**
+ * What a photo from afar gave (RR6, fio-spec 21): the JPEG as base64url, or why not: the tab is not live (`not-shown`: never
+ * woken for a photo), not a tab id (`cannot`), or no try fit the ceiling (`too-large`).
+ */
+export type ShotOutcome = { ok: true; jpeg: string } | { ok: false; why: 'not-shown' | 'cannot' | 'too-large' }
+
 export interface BrowserChannels {
   invoke: {
     list: () => TabInfo[]
@@ -99,6 +105,8 @@ export interface BrowserChannels {
     pageDialogOpen: () => PageDialogAsk[]
     /** F3: her answer in the pane's band (OK: accept true; a prompt's text); ignored unless she still holds the tab. */
     pageDialogAnswer: (id: string, accept: boolean, text?: string) => void
+    /** A photo of a live tab, for the Regency's peek from afar (only the image; a tab that is not live is never woken). */
+    shot: (tabId: string) => ShotOutcome
   }
   events: {
     /** A tab was created or changed (title, address, loading). */
@@ -141,7 +149,7 @@ export const BROWSER_INVOKES = [
   'list', 'get', 'restore', 'close', 'reopen', 'status', 'localNetworkOpen', 'localNetworkAnswer', 'controls', 'take', 'giveBack', 'decline',
   'cleanReload', 'pause', 'resume', 'back', 'forward', 'reload', 'pauseTabs', 'resumeTabs', 'agents', 'logoutAll', 'downloads',
   'showDownload', 'uploadOpen', 'uploadAnswer', 'closedList', 'reopenClosed', 'clearClosed', 'openForPerson', 'openForAgent', 'go', 'give',
-  'pageDialogOpen', 'pageDialogAnswer',
+  'pageDialogOpen', 'pageDialogAnswer', 'shot',
 ] as const satisfies readonly (keyof BrowserChannels['invoke'])[]
 type Missing = Exclude<keyof BrowserChannels['invoke'], (typeof BROWSER_INVOKES)[number]>
 const whole: [Missing] extends [never] ? true : Missing = true

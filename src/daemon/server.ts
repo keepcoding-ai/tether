@@ -33,7 +33,7 @@ import { encode, guessId, LineParser } from './ndjson.ts'
 import { forBroadcast } from './env-names.ts'
 import { clientProof, daemonProof, discardKeyFile, fillKeyFile, folderIsPrivate, isNonce, newNonce, pipeKeyPath, prepareKeyFile, sameProof, servedHome, servePipeHome, unservePipeHome } from './pipe-key.ts'
 import { isPortalCredential } from './handshake.ts'
-import { PIPE_REACH, remoteMayAct, remoteMayRequest, remoteMaySend } from '../remoted/reach.ts'
+import { PIPE_REACH, remoteMayAct, remoteMayObserve, remoteMayRequest, remoteMaySend } from '../remoted/reach.ts'
 import {
   KILL_WAIT_CAP_MS,
   MIN_AGENT_AGE_MS,
@@ -81,6 +81,11 @@ export const MAX_BOOT_TRIES = 3
 export const BOOT_HEALTHY_MS = 60_000
 /** Keys held for a slot whose pty is not up yet (bytes); the excess is dropped and counted. */
 export const INPUT_QUEUE_MAX_BYTES = 64 * 1024
+/**
+ * While keys keep coming from afar, the slot's state carries their instant again at most this often (`SlotState.afar`): the
+ * app's mark "typing from afar" reads the instant and lets it age by its own clock, so each key is not an event to every client.
+ */
+export const AFAR_TYPED_REFRESH_MS = 2_000
 
 /** Args appended to every launch of an agent by this daemon, from `TETHER_CLAUDE_ARGS` / `TETHER_SOUL_ARGS`
  *  (whitespace-separated). The app's dialog has no args field; this is how a dev/E2E run pins `--model haiku`. */
@@ -255,6 +260,11 @@ class RequestError extends Error {
   }
 }
 
+/** Typing in a slot (as the app's gestures see it) blocks the remote client's stop, restart and forget of it (RR6 B-4); other clients are not held. */
+function refuseWithUser(door: DoorSeams, client: { kind?: string }, slotId: unknown): void {
+  if (client.kind === 'remote' && typeof slotId === 'string' && door.userFree?.(slotId) === false) throw new RequestError('with-user', 'a pessoa está usando esta guia agora')
+}
+
 interface Slot {
   /** The tail of the last `paneExit` (the final events read, then the verdict and the broadcast); a stop answers after it. */
   exitTail?: Promise<void>
@@ -331,6 +341,15 @@ interface Slot {
   /** Looking for the channel's start dialog: until it is answered once or the run reports its start. */
   confirmWatch?: { spec: ChannelConfirm; screen: string }
   attached: Set<Client>
+  /**
+   * Connections that only watch the slot (attach `observe`). Kept apart from `attached` on purpose: they get the output and
+   * the size, but nothing that reads `attached` ("is somebody looking at this pane") may ever count them.
+   */
+  observers: Set<Client>
+  /** When keys last came from a `remote` connection observing the slot (epoch ms); cleared when no such connection observes it. */
+  afarTypedAt?: number
+  /** The `afarTypedAt` the clients were last told (the state is broadcast again at most every AFAR_TYPED_REFRESH_MS of typing). */
+  afarSaidAt?: number
   cols: number
   rows: number
 }
@@ -363,6 +382,8 @@ interface Client {
   socket: Socket
   parser: LineParser
   attached: Set<string>
+  /** The slots this connection observes (attach `observe`); a slot is in `attached` or here, never both. */
+  observing: Set<string>
   /** Background processes whose output this client watches (proc-attach). */
   procsWatched: Set<string>
   /** From the hello: 'app' | 'cli' | 'test' | 'remote' ('remote' only with the portal's credential, else 'cli'). */
@@ -776,6 +797,7 @@ class DaemonImpl implements Daemon {
     if (slot.restarting) s.restarting = true
     if (slot.stopping) s.stopping = true
     if (this.adapterOf(slot.meta.agent)?.resumes && isAlive(slot) && this.reportedThisRun(slot) && !slot.restarting && !slot.stopping) s.canRestart = true
+    if (this.watchedFromAfar(slot)) s.afar = slot.afarTypedAt !== undefined ? { typedAt: slot.afarTypedAt } : {}
     if (slot.attention.value) s.attention = slot.attention.value
     if (slot.attention.pending) s.attentionHeld = true
     if (slot.attention.turn === 'busy') {
@@ -1246,6 +1268,7 @@ class DaemonImpl implements Daemon {
       scrollback: new Scrollback(),
       attention: new AttentionState(attentionOptions(meta.agent)),
       attached: new Set(),
+      observers: new Set(),
       cols: DEFAULT_COLS,
       rows: DEFAULT_ROWS,
     }
@@ -1783,9 +1806,11 @@ class DaemonImpl implements Daemon {
     if (slot.attention.output(data, Date.now())) this.broadcastState(slot)
     this.scheduleAttention(slot)
     const slotId = slot.meta.slotId
-    for (const c of slot.attached) {
-      if (hosted && c.direct) continue
-      this.send(c, probe ? { t: 'data', slotId, data, probe } : { t: 'data', slotId, data })
+    for (const set of [slot.attached, slot.observers]) {
+      for (const c of set) {
+        if (hosted && c.direct) continue
+        this.send(c, probe ? { t: 'data', slotId, data, probe } : { t: 'data', slotId, data })
+      }
     }
   }
 
@@ -2012,7 +2037,7 @@ class DaemonImpl implements Daemon {
   // ---- connections ---------------------------------------------------------------------------
 
   private onConnection(socket: Socket): void {
-    const client: Client = { socket, parser: new LineParser(), attached: new Set(), procsWatched: new Set(), conn: ++this.connSeq }
+    const client: Client = { socket, parser: new LineParser(), attached: new Set(), observing: new Set(), procsWatched: new Set(), conn: ++this.connSeq }
     this.clients.add(client)
     // The pipe can be opened by other accounts of the machine (Windows gives Everyone read on a named pipe Node creates):
     // a connection that never says hello is dropped. The check runs on the next turn of the loop, after the poll phase, so a
@@ -2032,8 +2057,37 @@ class DaemonImpl implements Daemon {
       clearTimeout(client.helloTimer)
       this.clients.delete(client)
       for (const id of client.attached) this.slotMap.get(id)?.attached.delete(client)
+      for (const id of client.observing) {
+        const slot = this.slotMap.get(id)
+        if (!slot) continue
+        const afar = this.watchedFromAfar(slot)
+        slot.observers.delete(client)
+        this.afarChanged(slot, afar)
+      }
       for (const name of client.procsWatched) this.unwatchProc(client, name)
     })
+  }
+
+  /** A `remote` connection (the portal, on a device's behalf) observes the slot now: what the pane's mark "seen from afar" reads. */
+  private watchedFromAfar(slot: Slot): boolean {
+    for (const c of slot.observers) if (c.kind === 'remote') return true
+    return false
+  }
+
+  /** The slot began or stopped being watched from afar: every client is told by the slot's state (`afar`), and only then. */
+  private afarChanged(slot: Slot, before: boolean): void {
+    const now = this.watchedFromAfar(slot)
+    if (now === before) return
+    if (!now) { slot.afarTypedAt = undefined; slot.afarSaidAt = undefined }
+    this.broadcastState(slot)
+  }
+
+  /** Keys came from afar: the state says it again only when the instant it carries is older than AFAR_TYPED_REFRESH_MS. */
+  private afarTyped(slot: Slot): void {
+    const at = slot.afarTypedAt
+    if (at === undefined || (slot.afarSaidAt !== undefined && at - slot.afarSaidAt < AFAR_TYPED_REFRESH_MS)) return
+    slot.afarSaidAt = at
+    this.broadcastState(slot)
   }
 
   /** The slot has no pty yet but is about to: reserved by a launch (host spawn in flight) or by the boot's adoption. */
@@ -2153,7 +2207,13 @@ class DaemonImpl implements Daemon {
     if (msg.t === 'input') {
       const arrive = msg.probe ? stamp() : 0 // line received: the first daemon stamp
       const slot = typeof msg.slotId === 'string' ? this.slotMap.get(msg.slotId) : undefined
-      if (slot && typeof msg.data === 'string') this.typeInto(slot, msg.data, msg.probe, arrive, 'user')
+      if (slot && typeof msg.data === 'string') {
+        // Keys from afar are the person's (origin `user`, like the app's); the slot's state says when they last came.
+        const afar = client.kind === 'remote'
+        if (afar) slot.afarTypedAt = Date.now()
+        this.typeInto(slot, msg.data, msg.probe, arrive, 'user')
+        if (afar) this.afarTyped(slot)
+      }
       return
     }
     if (msg.t === 'typed') {
@@ -2192,8 +2252,13 @@ class DaemonImpl implements Daemon {
     // An act (class `op`, RR5 5.2) only with the fields and values its rule lists: never `by` nor a wait, and a recipe only in
     // the form of "Novo processo" from afar (RR5 5.5, src/remoted/recipe.ts remoteRecipeOk: no secret-looking variable).
     const isAct = typeOk && PIPE_REACH[t as keyof typeof PIPE_REACH] === 'op'
-    if (typeOk && (t === 'ext-request' ? remoteMayRequest((msg as { ext?: unknown }).ext, (msg as { name?: unknown }).name) : !isAct || remoteMayAct(msg as Record<string, unknown>))) return true
-    const what = typeOk ? (isAct ? `a ${String(t)} outside its reach` : 'an ext-request outside its reach') : typeof t === 'string' && Object.hasOwn(PIPE_REACH, t) ? t : 'a message of unknown type'
+    // Peeking (RR6 6.1): `attach` only as an observer, `detach` as is; fields by REMOTE_OBSERVE_ARGS, so a device never sets a size.
+    const isObserve = typeOk && PIPE_REACH[t as keyof typeof PIPE_REACH] === 'observe'
+    // Typing from afar (RR6 6.2): `input` only into a slot THIS connection observes now, by the list tetherd keeps itself.
+    const observed = t !== 'input' || client.observing.has((msg as { slotId?: unknown }).slotId as string)
+    const fieldsOk = isAct ? remoteMayAct(msg as Record<string, unknown>) : isObserve ? remoteMayObserve(msg as Record<string, unknown>) && observed : true
+    if (typeOk && (t === 'ext-request' ? remoteMayRequest((msg as { ext?: unknown }).ext, (msg as { name?: unknown }).name) : fieldsOk)) return true
+    const what = typeOk ? (isAct || isObserve ? `a ${String(t)} outside its reach` : 'an ext-request outside its reach') : typeof t === 'string' && Object.hasOwn(PIPE_REACH, t) ? t : 'a message of unknown type'
     this.log(`remote client: ${what} refused`)
     const id = (msg as { id?: unknown }).id
     if (typeof id === 'number') this.send(client, { t: 'error', id, code: 'door-denied', message: 'fora do alcance do portal remoto' })
@@ -2283,12 +2348,28 @@ class DaemonImpl implements Daemon {
       }
       case 'attach': {
         const slot = this.slot(req.slotId)
-        client.attached.add(slot.meta.slotId)
-        slot.attached.add(client)
-        this.resize(slot, req.cols, req.rows)
+        const slotId = slot.meta.slotId
+        const observe = req.observe === true
+        const afar = this.watchedFromAfar(slot)
+        // One role per slot and connection: a second attach of the other kind moves the connection to it.
+        if (observe) {
+          client.attached.delete(slotId)
+          slot.attached.delete(client)
+          client.observing.add(slotId)
+          slot.observers.add(client)
+        } else {
+          client.observing.delete(slotId)
+          slot.observers.delete(client)
+          client.attached.add(slotId)
+          slot.attached.add(client)
+          this.resize(slot, req.cols, req.rows)
+        }
+        this.afarChanged(slot, afar)
+        // The observer reads the size the PTY has; it never sets it.
+        const size = observe ? { cols: slot.cols, rows: slot.rows } : {}
         // A direct client takes a hosted pane's scrollback from the host's ring, as it takes its output.
-        if (client.direct && slot.ptyHosted && slot.pty && !slot.pty.exit) return { t: 'ok', id, slot: this.stateOf(slot) }
-        return { t: 'ok', id, slot: this.stateOf(slot), scrollback: slot.scrollback.text() }
+        if (client.direct && slot.ptyHosted && slot.pty && !slot.pty.exit) return { t: 'ok', id, slot: this.stateOf(slot), ...size }
+        return { t: 'ok', id, slot: this.stateOf(slot), scrollback: slot.scrollback.text(), ...size }
       }
       case 'seen': {
         const slot = this.slot(req.slotId)
@@ -2305,16 +2386,23 @@ class DaemonImpl implements Daemon {
       }
       case 'detach': {
         const slot = this.slot(req.slotId)
+        const afar = this.watchedFromAfar(slot)
         client.attached.delete(slot.meta.slotId)
         slot.attached.delete(client)
+        client.observing.delete(slot.meta.slotId)
+        slot.observers.delete(client)
+        this.afarChanged(slot, afar)
         return { t: 'ok', id }
       }
       case 'resize': {
         const slot = this.slot(req.slotId)
+        // A connection that only observes the slot never sets its size (attach `observe`).
+        if (client.observing.has(slot.meta.slotId)) throw new RequestError('door-denied', 'esta conexão só observa a guia: não redimensiona')
         this.resize(slot, req.cols, req.rows)
         return { t: 'ok', id }
       }
       case 'stop':
+        refuseWithUser(this.door, client, req.slotId)
         return { t: 'ok', id, slot: await this.stopById(req.slotId, stopWhyOf(req.why)) }
       case 'set-want': {
         const slot = this.slot(req.slotId)
@@ -2326,6 +2414,7 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, slot: this.stateOf(slot) }
       }
       case 'forget':
+        refuseWithUser(this.door, client, req.slotId)
         await this.forgetById(req.slotId)
         return { t: 'ok', id }
       case 'rename-slot':
@@ -2383,7 +2472,7 @@ class DaemonImpl implements Daemon {
         }
         let r: ReturnType<typeof applyChange>
         try {
-          r = applyChange(slot.ronda, { ...(req.interval !== undefined ? { interval: req.interval } : {}), ...(req.nudge !== undefined ? { nudge: req.nudge } : {}), ...(req.criterion !== undefined ? { criterion: req.criterion } : {}) }, Date.now(), this.rondaAllowSeconds)
+          r = applyChange(slot.ronda, { ...(req.interval !== undefined ? { interval: req.interval } : {}), ...(req.nudge !== undefined ? { nudge: req.nudge } : {}), ...(req.criterion !== undefined ? { criterion: req.criterion } : {}) }, Date.now(), this.rondaAllowSeconds, client.kind === 'remote' ? 'remote' : undefined)
         } catch (e) {
           if (e instanceof RondaError) throw new RequestError('bad-request', e.message)
           throw e
@@ -2412,6 +2501,7 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, ronda: null, rondaOutcome: 'off' }
       }
       case 'restart':
+        refuseWithUser(this.door, client, req.slotId)
         return { t: 'ok', id, slot: await this.restartById(req.slotId) }
       case 'set-profile': {
         const slot = this.slot(req.slotId)
@@ -2585,6 +2675,7 @@ class DaemonImpl implements Daemon {
     if (slot.rondaTimer) clearTimeout(slot.rondaTimer)
     slot.ronda = undefined
     for (const c of slot.attached) c.attached.delete(slot.meta.slotId)
+    for (const c of slot.observers) c.observing.delete(slot.meta.slotId)
     await this.removeSlotFiles(slot.meta.slotId) // barrier: the files are gone before the reply
     // The slot is gone for good (its pane was closed): extensions drop what they kept with it.
     this.emitSlot('removed', slot)
@@ -2613,9 +2704,14 @@ class DaemonImpl implements Daemon {
 
   private resize(slot: Slot, cols: unknown, rows: unknown): void {
     if (typeof cols !== 'number' || typeof rows !== 'number' || cols < 1 || rows < 1) return
+    const before = { cols: slot.cols, rows: slot.rows }
     slot.cols = Math.floor(cols)
     slot.rows = Math.floor(rows)
     slot.pty?.resize(slot.cols, slot.rows)
+    // The observers learn the size the pane has now (only on a change: a repeated resize says nothing new).
+    if (slot.observers.size > 0 && (slot.cols !== before.cols || slot.rows !== before.rows)) {
+      for (const c of slot.observers) this.send(c, { t: 'resized', slotId: slot.meta.slotId, cols: slot.cols, rows: slot.rows })
+    }
   }
 
   // ---- watching the event files --------------------------------------------------------------
