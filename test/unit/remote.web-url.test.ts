@@ -2,7 +2,8 @@
 // (remote/web/src/url-state.ts): string <-> state, whatever the address holds read as hostile, nothing sensitive in it.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { readLayout } from '../../extensions/regency/renderer/layout-rules.ts'
+import { DEFAULT_FILTER, TREE_FILTERS } from '../../extensions/regency/model.ts'
+import { readLayout, setFilter } from '../../extensions/regency/renderer/layout-rules.ts'
 import { channelOnOpen, formatUrlState, paramsOfUrlState, parseUrlState, urlStateOf, writeUrlState, type UrlState } from '../../remote/web/src/url-state.ts'
 
 describe('the Regency\'s state in the address', () => {
@@ -18,7 +19,8 @@ describe('the Regency\'s state in the address', () => {
   })
 
   test('the defaults stay out of the address, and the keys come in a fixed order', () => {
-    assert.equal(formatUrlState({ narrowTab: 'waiting', view: 'desk', filter: 'all' }), '')
+    assert.equal(formatUrlState({ narrowTab: 'waiting', view: 'desk', filter: DEFAULT_FILTER }), '')
+    assert.equal(formatUrlState({ filter: 'all' }), '?filter=all', '"Todos" is a pick: it is written')
     assert.equal(formatUrlState({ filter: 'idle', channelId: 'c_a', view: 'agent', narrowTab: 'tether' }), '?c=c_a&tab=tether&view=agent&filter=idle')
   })
 
@@ -28,6 +30,16 @@ describe('the Regency\'s state in the address', () => {
     assert.deepEqual([back.channelId, back.narrowTab, back.view, back.filter], ['c_abc', 'tether', 'agent', 'waiting'])
     // What the address does not keep falls to the default (it is the pane's, not the address's).
     assert.deepEqual([back.collapsed, back.membersOpen], [[], false])
+  })
+
+  test('an address without a filter opens on "Acordadas"; "Todos" in the address stays "Todos"', () => {
+    assert.equal(readLayout(paramsOfUrlState(parseUrlState(''))).filter, DEFAULT_FILTER)
+    assert.equal(DEFAULT_FILTER, 'awake')
+    assert.equal(readLayout(paramsOfUrlState(parseUrlState('?filter=all'))).filter, 'all')
+    assert.equal(readLayout(paramsOfUrlState(parseUrlState('?filter=awake'))).filter, 'awake')
+    assert.equal(TREE_FILTERS[0], 'awake', 'the first chip')
+    const picked = setFilter(readLayout({}), 'all')
+    assert.equal(formatUrlState(urlStateOf(picked)), '?filter=all')
   })
 
   test('hostile values are dropped one by one, and what is valid still stands', () => {
@@ -42,7 +54,7 @@ describe('the Regency\'s state in the address', () => {
       assert.ok(s.channelId === undefined || /^[A-Za-z0-9_.:-]{1,80}$/.test(s.channelId), `${q}: ${s.channelId}`)
       assert.ok(s.narrowTab === undefined || ['waiting', 'conversation', 'tether'].includes(s.narrowTab), q)
       assert.ok(s.view === undefined || ['desk', 'agent'].includes(s.view), q)
-      assert.ok(s.filter === undefined || ['all', 'waiting', 'busy', 'idle', 'asleep'].includes(s.filter), q)
+      assert.ok(s.filter === undefined || TREE_FILTERS.includes(s.filter), q)
     }
     assert.deepEqual(parseUrlState('?c=<b>&tab=conversation&view=nope&filter=busy'), { narrowTab: 'conversation', filter: 'busy' })
     assert.deepEqual(parseUrlState('?tab=waiting&tab=tether'), { narrowTab: 'waiting' })
