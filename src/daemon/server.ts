@@ -86,6 +86,11 @@ export const INPUT_QUEUE_MAX_BYTES = 64 * 1024
  * app's mark "typing from afar" reads the instant and lets it age by its own clock, so each key is not an event to every client.
  */
 export const AFAR_TYPED_REFRESH_MS = 2_000
+/**
+ * Keys from afar into one slot with no pause longer than this form one burst: one line in tetherd.log per burst (byte count and
+ * first/last instant, never the keys), so the record tells what came from afar from what was typed at the machine. Closed lazily.
+ */
+export const AFAR_BURST_GAP_MS = 10_000
 
 /** Args appended to every launch of an agent by this daemon, from `TETHER_CLAUDE_ARGS` / `TETHER_SOUL_ARGS`
  *  (whitespace-separated). The app's dialog has no args field; this is how a dev/E2E run pins `--model haiku`. */
@@ -152,6 +157,8 @@ export interface DaemonOptions {
   readyFallbackMs?: number
   /** Overrides HELLO_TIMEOUT_MS (tests). */
   helloTimeoutMs?: number
+  /** Overrides AFAR_BURST_GAP_MS (tests). */
+  afarBurstGapMs?: number
   /** How often a running Claude slot's title is polled from its transcript (tests shorten it). */
   titlePollMs?: number
   /** Overrides MIN_AGENT_AGE_MS (tests); 0 disables the young-agent guard. */
@@ -350,6 +357,8 @@ interface Slot {
   afarTypedAt?: number
   /** The `afarTypedAt` the clients were last told (the state is broadcast again at most every AFAR_TYPED_REFRESH_MS of typing). */
   afarSaidAt?: number
+  /** The open burst of keys from afar (AFAR_BURST_GAP_MS): present only while one is open; its line is written when it closes. */
+  afarBurst?: { from: number; to: number; bytes: number }
   cols: number
   rows: number
 }
@@ -446,6 +455,7 @@ class DaemonImpl implements Daemon {
   private readonly onSlot: ((kind: SlotEventKind, slot: SlotState) => void) | undefined
   private readonly readyFallbackMs: number
   private readonly helloTimeoutMs: number
+  private readonly afarBurstGapMs: number
   /** The pipe key (pipe-key.ts), drawn and written once this daemon owns the pipe; `auth` waits for it. */
   private pipeKey: Promise<Buffer> = new Promise(() => {})
   private readonly minAgentAgeMs: number
@@ -503,6 +513,7 @@ class DaemonImpl implements Daemon {
     this.store = new SlotStore(this.executor, { log: this.log })
     this.readyFallbackMs = opts.readyFallbackMs ?? READY_FALLBACK_MS
     this.helloTimeoutMs = opts.helloTimeoutMs ?? HELLO_TIMEOUT_MS
+    this.afarBurstGapMs = opts.afarBurstGapMs ?? AFAR_BURST_GAP_MS
     this.minAgentAgeMs = opts.minAgentAgeMs ?? MIN_AGENT_AGE_MS
     this.killWaitCapMs = opts.killWaitCapMs ?? KILL_WAIT_CAP_MS
     this.titlePollMs = opts.titlePollMs
@@ -1202,7 +1213,7 @@ class DaemonImpl implements Daemon {
     perf.stop()
     if (this.memoryTimer) clearInterval(this.memoryTimer)
     if (this.memoryKick) clearTimeout(this.memoryKick)
-    for (const s of this.slotMap.values()) if (s.rondaTimer) clearTimeout(s.rondaTimer)
+    for (const s of this.slotMap.values()) { if (s.rondaTimer) clearTimeout(s.rondaTimer); this.afarBurstClose(s) }
     this.queue.length = 0
     // Background processes live in tether-procd and outlive this daemon: only the connection to it closes.
     this.procs.close()
@@ -1824,6 +1835,7 @@ class DaemonImpl implements Daemon {
   private paneExit(slot: Slot, exit: PtyExit): void {
     const { meta } = slot
     this.dropInput(slot)
+    this.afarBurstClose(slot)
     this.log(`slot ${meta.slotId}: exited (code ${exit.exitCode})`)
     this.forgetRun(meta.slotId)
     this.rondaChannel.revoke(meta.slotId)
@@ -2084,8 +2096,24 @@ class DaemonImpl implements Daemon {
   private afarChanged(slot: Slot, before: boolean): void {
     const now = this.watchedFromAfar(slot)
     if (now === before) return
-    if (!now) { slot.afarTypedAt = undefined; slot.afarSaidAt = undefined }
+    if (!now) { slot.afarTypedAt = undefined; slot.afarSaidAt = undefined; this.afarBurstClose(slot) }
     this.broadcastState(slot)
+  }
+
+  /** Counts keys from afar into the slot's burst; a pause longer than AFAR_BURST_GAP_MS closes the open one first (no timer). */
+  private afarBurstAdd(slot: Slot, bytes: number, now: number): void {
+    const b = slot.afarBurst
+    if (b && now - b.to > this.afarBurstGapMs) this.afarBurstClose(slot)
+    if (!slot.afarBurst) slot.afarBurst = { from: now, to: now, bytes }
+    else { slot.afarBurst.to = now; slot.afarBurst.bytes += bytes }
+  }
+
+  /** Writes the open burst's line (counts and instants only, never the keys) and forgets it. */
+  private afarBurstClose(slot: Slot): void {
+    const b = slot.afarBurst
+    if (!b) return
+    slot.afarBurst = undefined
+    this.log(`slot ${slot.meta.slotId}: afar typed: bytes=${b.bytes} from=${new Date(b.from).toISOString()} to=${new Date(b.to).toISOString()}`)
   }
 
   /** Keys came from afar: the state says it again only when the instant it carries is older than AFAR_TYPED_REFRESH_MS. */
@@ -2239,7 +2267,7 @@ class DaemonImpl implements Daemon {
       if (slot && typeof msg.data === 'string') {
         // Keys from afar are the person's (origin `user`, like the app's); the slot's state says when they last came.
         const afar = client.kind === 'remote'
-        if (afar) slot.afarTypedAt = Date.now()
+        if (afar) { slot.afarTypedAt = Date.now(); this.afarBurstAdd(slot, Buffer.byteLength(msg.data, 'utf8'), slot.afarTypedAt) }
         this.typeInto(slot, msg.data, msg.probe, arrive, 'user')
         if (afar) this.afarTyped(slot)
       }
@@ -2697,6 +2725,7 @@ class DaemonImpl implements Daemon {
   private async forgetById(slotId: unknown): Promise<void> {
     const slot = this.slot(slotId)
     await this.stopSlot(slot)
+    this.afarBurstClose(slot)
     this.slotMap.delete(slot.meta.slotId)
     this.bgMarkers.delete(slot.meta.slotId)
     this.dropInput(slot)
