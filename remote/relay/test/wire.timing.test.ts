@@ -392,7 +392,7 @@ const LOOPBACK = ['127.0.0.0/8', '::1']
 
 describe('relay over sockets: the entrance behind a proxy', () => {
   test('with the loopback trusted, clients with different X-Forwarded-For do not share the per-IP limit', async () => {
-    const { r } = await relay({ limits: { connsPerIp4: 2 }, trustProxy: LOOPBACK })
+    const { r } = await relay({ limits: { connsPerIp4: 2 }, trustProxy: LOOPBACK, allowAnyOrigin: true })
     assert.deepEqual(
       [await openRaw(r.port, '198.51.100.1'), await openRaw(r.port, '198.51.100.1'), await openRaw(r.port, '198.51.100.2'), await openRaw(r.port, '198.51.100.2')],
       [101, 101, 101, 101],
@@ -409,7 +409,7 @@ describe('relay over sockets: the entrance behind a proxy', () => {
   test('without trustProxy, or when the socket is not a trusted proxy, the header is ignored', async () => {
     for (const trustProxy of [undefined, ['10.0.0.0/8']]) {
       // The loopback may be ::1 or 127.0.0.1: the ceiling is the same for both families here.
-      const { r } = await relay({ limits: { connsPerIp: 2, connsPerIp4: 2 }, trustProxy })
+      const { r } = await relay({ limits: { connsPerIp: 2, connsPerIp4: 2 }, trustProxy, allowAnyOrigin: true })
       assert.deepEqual([await openRaw(r.port, '198.51.100.1'), await openRaw(r.port, '198.51.100.2')], [101, 101])
       assert.equal(await openRaw(r.port, '198.51.100.3'), 429, 'all three are the one socket address')
       assert.equal(await openRaw(r.port), 429)
@@ -419,7 +419,7 @@ describe('relay over sockets: the entrance behind a proxy', () => {
   })
 
   test('an IPv6 client counts by its /64: its other addresses do not open a new count', async () => {
-    const { r } = await relay({ limits: { connsPerIp: 2 }, trustProxy: LOOPBACK })
+    const { r } = await relay({ limits: { connsPerIp: 2 }, trustProxy: LOOPBACK, allowAnyOrigin: true })
     assert.deepEqual([await openRaw(r.port, '2001:db8:1:2::1'), await openRaw(r.port, '2001:db8:1:2:ffff::2')], [101, 101])
     assert.equal(await openRaw(r.port, '2001:db8:1:2::3'), 429)
     assert.equal(await openRaw(r.port, '2001:db8:1:3::1'), 101, 'the next /64 is another client')
@@ -430,7 +430,7 @@ describe('relay over sockets: the entrance behind a proxy', () => {
   test('T8R-8: a refused prefix gets 403 before anything else; a reload swaps the list; a missing file stops the start', async () => {
     const file = join(tmpdir(), 'tether-relay-wire-prefixes.txt')
     writeFileSync(file, '# ataque\n198.51.100.0/24\nlixo\n')
-    const { r, logs } = await relay({ trustProxy: LOOPBACK, denyPrefixesFile: file })
+    const { r, logs } = await relay({ trustProxy: LOOPBACK, allowAnyOrigin: true, denyPrefixesFile: file })
     assert.equal(await openRaw(r.port, '198.51.100.7'), 403, 'inside the refused /24')
     assert.equal(await openRaw(r.port, '203.0.113.7'), 101, 'outside it')
     assert.ok(logs.some(l => l.includes('"prefixes.loaded"') && l.includes('"skipped":1')))
@@ -441,6 +441,16 @@ describe('relay over sockets: the entrance behind a proxy', () => {
     assert.equal(await openRaw(r.port, '198.51.100.7'), 101, 'an empty list lifts it')
     await r.close()
     await assert.rejects(startRelay({ port: 0, denyPrefixesFile: join(tmpdir(), 'tether-relay-no-such-prefixes.txt') }), /prefixos recusados/)
+  })
+
+  test('O-4: behind a trusted proxy the start asks for --origins, unless --allow-any-origin says otherwise', async () => {
+    await assert.rejects(startRelay({ port: 0, trustProxy: LOOPBACK }), /pede --origins/)
+    const withOrigins = await relay({ trustProxy: LOOPBACK, origins: ['https://pwa.test'] })
+    assert.ok(withOrigins.r.port > 0)
+    await withOrigins.r.close()
+    const allowed = await relay({ trustProxy: LOOPBACK, allowAnyOrigin: true })
+    assert.ok(allowed.r.port > 0, 'explicitly allowed')
+    await allowed.r.close()
   })
 
   test('a malformed trusted list stops the start before the port opens, without printing the entry', async () => {
