@@ -141,7 +141,7 @@ export interface SlotState {
   creator?: SlotCreator
   /** When the person last typed into it (SlotMeta.lastPersonInputAt); coarse (a minute). Absent: not recorded. */
   lastPersonInputAt?: string
-  /** First thing submitted to it, one line of at most 120 characters (SlotMeta.conversationStart). Absent: none yet or not recorded. */
+  /** First thing submitted to it, one line of at most 120 characters (SlotMeta.conversationStart). Never present for shell slots (what is typed there may be a secret). Absent: none yet, a shell, or not recorded. */
   conversationStart?: string
   /** Whether anything was ever submitted to it (SlotMeta.hadConversation). Absent: not recorded. The run's length is `endedAt` - `createdAt`. */
   hadConversation?: boolean

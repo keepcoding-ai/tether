@@ -73,7 +73,7 @@ export interface SlotMeta {
   creator?: SlotCreator
   /** ISO time the person last typed into this slot (keys from a person's client; never agent sends nor output). Written at most once a minute. Absent: never recorded. */
   lastPersonInputAt?: string
-  /** The first thing submitted to the slot (Enter), as one trimmed line of at most 120 characters. Absent: nothing submitted yet, or the slot predates the field. */
+  /** The first thing submitted to the slot (Enter), as one trimmed line of at most 120 characters. Never set on shell slots (what is typed there may be a secret). Absent: nothing submitted yet, a shell, or the slot predates the field. */
   conversationStart?: string
   /** Whether anything was ever submitted to the slot: false at creation, true at the first submission. Absent on slots from before the field existed. */
   hadConversation?: boolean

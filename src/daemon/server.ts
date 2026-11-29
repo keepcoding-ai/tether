@@ -2182,14 +2182,19 @@ class DaemonImpl implements Daemon {
     this.broadcastState(slot)
   }
 
-  /** The first line submitted to a slot (by anyone) is its conversation start; later input costs nothing. */
+  /**
+   * The first line submitted to a slot (by anyone) is its conversation start; later input costs nothing. A shell slot only
+   * learns THAT something was submitted: what is typed there may be a secret, so no excerpt is kept, stored or sent (the pending
+   * line is held as a length of placeholders, only to tell an empty Enter from a real one).
+   */
   private noteSubmission(slot: Slot, data: string): void {
     if (slot.meta.hadConversation === true) return
+    const shell = slot.meta.agent === 'shell'
     const step = typedLineStep(slot.pendingLine ?? '', data)
-    if (step.submitted === undefined) { slot.pendingLine = step.pending || undefined; return }
+    if (step.submitted === undefined) { slot.pendingLine = step.pending ? (shell ? 'x'.repeat(step.pending.length) : step.pending) : undefined; return }
     slot.pendingLine = undefined
     slot.meta.hadConversation = true
-    slot.meta.conversationStart = step.submitted
+    if (!shell) slot.meta.conversationStart = step.submitted
     this.saveMeta(slot.meta)
     this.broadcastState(slot)
   }

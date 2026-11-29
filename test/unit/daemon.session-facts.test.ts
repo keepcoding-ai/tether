@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { excerptOf, typedLineStep } from '../../src/core/session-facts.ts'
 import { slotMetaPath } from '../../src/core/paths.ts'
@@ -12,6 +13,9 @@ import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { DoorSlots } from '../../src/daemon/door/types.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+
+// An agent slot whose process just prints READY and swallows input (no real agent).
+const IDLE = "process.stdin.on('data', () => {}); setInterval(() => {}, 1000); console.log('READY')"
 
 describe('conversation start (pure)', () => {
   test('a line is submitted by Enter; backspace edits; escapes and blanks are ignored', () => {
@@ -44,7 +48,19 @@ describe('session facts in a real tetherd', () => {
     home = tempHome()
     cwd = join(home, 'work')
     mkdirSync(cwd)
-    daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, door })
+    writeFileSync(join(home, 'idle.cjs'), IDLE)
+    const fake: AgentAdapter = {
+      name: 'soul',
+      plan: (input): LaunchPlan => {
+        const env: Record<string, string> = {}
+        for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v
+        delete env.NODE_TEST_CONTEXT
+        return { command: process.execPath, args: [join(home, 'idle.cjs')], cwd: input.resume?.cwd ?? input.slot.cwd, env }
+      },
+      sessionExists: async () => 'unknown',
+      title: async (b) => b.title,
+    }
+    daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, readyFallbackMs: 60_000, minAgentAgeMs: 0, adapters: { soul: fake }, door })
     rec = await Recorder.connect(daemon.pipe)
     slots = door.apiFor('probe', own).slots
   })
@@ -78,8 +94,8 @@ describe('session facts in a real tetherd', () => {
   })
 
   test('person input moves lastPersonInputAt; an agent send does not, but a submitted line starts the conversation', async () => {
-    const a = (await rec.client.request({ t: 'create', kind: 'shell', cwd, start: true })).slot!
-    await waitUntil(() => slots.readScreen(a.slotId).data.trim().length > 0, 30_000, 'prompt')
+    const a = (await rec.client.request({ t: 'create', kind: 'soul', cwd, start: true })).slot!
+    await waitUntil(() => slots.readScreen(a.slotId).data.includes('READY'), 30_000, 'READY')
     assert.equal(slots.get(a.slotId)!.lastPersonInputAt, undefined)
 
     await slots.write(a.slotId, '  echo   do-agente  ')
@@ -109,14 +125,30 @@ describe('session facts in a real tetherd', () => {
   })
 
   test('a slot where the person types first: the excerpt is hers, trimmed and capped', async () => {
-    const b = (await rec.client.request({ t: 'create', kind: 'shell', cwd, start: true })).slot!
-    await waitUntil(() => slots.readScreen(b.slotId).data.trim().length > 0, 30_000, 'prompt')
+    const b = (await rec.client.request({ t: 'create', kind: 'soul', cwd, start: true })).slot!
+    await waitUntil(() => slots.readScreen(b.slotId).data.includes('READY'), 30_000, 'READY')
     rec.client.input(b.slotId, `#${'z'.repeat(200)}\r`)
     const s = await rec.state(b.slotId, (x) => x.hadConversation === true)
     assert.equal(s.conversationStart!.length, 120)
     assert.equal(s.creator?.kind, 'person')
     await slots.stop(b.slotId)
     await slots.forget(b.slotId)
+  })
+
+  test('a shell slot learns only THAT a line was submitted: no excerpt on disk or in the state', async () => {
+    const sh = (await rec.client.request({ t: 'create', kind: 'shell', cwd, start: true })).slot!
+    await waitUntil(() => slots.readScreen(sh.slotId).data.trim().length > 0, 30_000, 'prompt')
+    rec.client.input(sh.slotId, '\r') // an empty Enter is not a conversation
+    await sleep(300)
+    assert.equal(slots.get(sh.slotId)!.hadConversation, false)
+    rec.client.input(sh.slotId, 'export TOKEN=segredo-nao-gravar\r')
+    const s = await rec.state(sh.slotId, (x) => x.hadConversation === true)
+    assert.equal(s.conversationStart, undefined)
+    await waitUntil(() => meta(sh.slotId).hadConversation === true, 10_000, 'on disk')
+    assert.equal(meta(sh.slotId).conversationStart, undefined)
+    assert.ok(!readFileSync(slotMetaPath(home, sh.slotId), 'utf8').includes('segredo'))
+    await slots.stop(sh.slotId)
+    await slots.forget(sh.slotId)
   })
 
   test('the run ends: endedAt is after createdAt, so the duration can be computed', async () => {
