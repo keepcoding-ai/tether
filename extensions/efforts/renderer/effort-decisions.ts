@@ -3,7 +3,7 @@
 // Blocks are reconciled by decision: an event leaves untouched the one the person is answering.
 import type { Decision } from '../rules.ts'
 import { el, reconcile } from './dom.ts'
-import { answerArgs, openDecisions, sendBackText, showReview, type EffortActs, type EffortRead } from './effort-rules.ts'
+import { answerArgs, answeredDecisions, openDecisions, sendBackText, showReview, type EffortActs, type EffortRead } from './effort-rules.ts'
 import { openForm } from './effort-ui.ts'
 import { glyph } from './glyphs.ts'
 
@@ -17,7 +17,9 @@ export function createDecisions(acts: EffortActs): Decisions {
   const list = el('div', 'ef-ep-declist')
   const review = el('section', 'ef-ep-review')
   review.hidden = true
-  element.append(list, review)
+  const done = el('div', 'ef-ep-donelist')
+  done.hidden = true
+  element.append(list, review, done)
   let effortId = ''
 
   const block = (d: Decision): HTMLElement => {
@@ -62,6 +64,20 @@ export function createDecisions(acts: EffortActs): Decisions {
     return b
   }
 
+  // An answered decision: the question and the answer, and "Reabrir" (anyone may; the old answer goes to the Activity).
+  const answered = (d: Decision): HTMLElement => {
+    const b = el('div', 'ef-ep-done')
+    b.dataset.answered = d.id
+    const txt = el('div', 'ef-ep-done-tx')
+    txt.append(el('span', 'ef-ep-done-q', d.question), el('span', 'ef-mut', ` → ${d.answer ?? ''}${d.answeredByName ? ` (${d.answeredByName})` : ''}`))
+    const re = el('button', 'ef-btn ef-ep-reopen', 'Reabrir')
+    re.type = 'button'
+    re.setAttribute('aria-label', `Reabrir a decisão: ${d.question}`)
+    re.addEventListener('click', () => { void acts.act('unanswer', { effort: effortId, decision: d.id }) })
+    b.append(txt, re)
+    return b
+  }
+
   // ---- "Conferir": the effort waits for the person to look at the work.
   const reviewNow = el('p', 'ef-ep-dec-q')
   const accept = el('button', 'ef-btn pri', 'Aceitar')
@@ -95,6 +111,9 @@ export function createDecisions(acts: EffortActs): Decisions {
       const open = openDecisions(r.decisions)
       reconcile<Decision>(list, open, d => d.id, d => `${d.question}\u0001${(d.options ?? []).join('\u0002')}\u0001${d.askedByName}`, block)
       list.hidden = open.length === 0
+      const closed = answeredDecisions(r.decisions)
+      reconcile<Decision>(done, closed, d => d.id, d => `${d.question}\u0001${d.answer ?? ''}\u0001${d.answeredAt ?? ''}`, answered)
+      done.hidden = closed.length === 0
       review.hidden = !showReview(r.effort.status)
       reviewNow.textContent = r.effort.now ?? 'O dono disse que terminou.'
     },

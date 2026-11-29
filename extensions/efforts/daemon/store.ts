@@ -67,6 +67,8 @@ export interface EffortsStore {
   writeBody(id: string, body: string, who: Author): Promise<Effort>
   ask(id: string, q: { question: string; options?: string[] }, who: Author): Promise<Decision>
   answer(id: string, decisionId: string, a: { answer?: string; choice?: number }, who: Author): Promise<Decision>
+  /** Takes an answer back: the decision is open again and the old answer goes to the Activity (`decision-reopen`, `from` = `d1: <answer>`). */
+  unanswer(id: string, decisionId: string, who: Author): Promise<Decision>
   note(id: string, text: string, who: Author): Promise<ActivityEntry>
   /** The daemon's word about the ownership of a desk: a change entry `field: 'desk-owner'` (`from`/`to` are owner names), with the readable `text`. */
   deskOwner(id: string, e: { text: string; from?: string; to?: string }, who: Author): Promise<ActivityEntry>
@@ -398,6 +400,23 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
         d.answeredAt = stamp()
         await writeDecisions(id, decisions)
         return { result: d, entries: [{ kind: 'change', field: 'decision', from: `${d.id}: ${d.question}`, to: `${d.id}: ${text}` }], effort: cur.effort }
+      })
+    },
+
+    unanswer(id, decisionId, who) {
+      return mutate(id, who, async (cur) => {
+        const decisions = await readDecisions(id)
+        const d = decisions.find((x) => x.id === decisionId)
+        if (!d) throw new EffortError('no-decision')
+        if (isOpen(d)) throw new EffortError('not-answered')
+        const was = d.answer ?? ''
+        delete d.answer
+        delete d.choice
+        delete d.answeredBy
+        delete d.answeredByName
+        delete d.answeredAt
+        await writeDecisions(id, decisions)
+        return { result: d, entries: [{ kind: 'change', field: 'decision-reopen', from: `${d.id}: ${was}`, to: `${d.id}: ${d.question}` }], effort: cur.effort }
       })
     },
 

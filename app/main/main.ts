@@ -602,7 +602,7 @@ function replaySettings(keys: readonly string[]): void {
   const roots = new Set(keys.map(k => k.split('.')[0]))
   if (roots.has('theme')) { const t = readThemeSetting(); nativeTheme.themeSource = t === 'auto' ? 'system' : t; applyTheme() }
   if (roots.has('terminal')) win?.webContents.send('tether:terminal', readTerminalAppearance())
-  if (roots.has('ui')) win?.webContents.send('tether:ui', normalizeUi(settings().ui))
+  if (roots.has('ui') || keys.includes('extensions.channels.fontSize')) broadcastUi()
   if (roots.has('confirmations')) win?.webContents.send('tether:confirmations', readConfirmations())
   if (roots.has('extensions')) extensionHost.settingsChangedOnDisk(keys)
   if (roots.has('performance')) panelRouter.refresh()
@@ -693,12 +693,31 @@ ipcMain.handle('terminal:get', (): TerminalAppearance => readTerminalAppearance(
 ipcMain.on('terminal:set', (_e, value: unknown) => setTerminalAppearance(value))
 
 /** Chrome preferences (`ui`): the renderer applies them, main keeps the file and echoes the normalized value. */
-ipcMain.handle('ui:get', (): UiSettings => normalizeUi(settings().ui))
+ipcMain.handle('ui:get', (): UiSettings => readUi())
 ipcMain.on('ui:set', (_e, value: unknown) => {
   const ui = normalizeUi(value)
   saveSetting('ui', ui)
-  win?.webContents.send('tether:ui', ui)
+  broadcastUi()
 })
+
+/** The chrome preferences in force; the chat text size of before the scale (`extensions.channels.fontSize`, px) is read once while the scale was never set. */
+function readUi(): UiSettings {
+  const legacy = (settings().extensions as { channels?: { fontSize?: unknown } } | undefined)?.channels?.fontSize
+  return normalizeUi(settings().ui, legacy)
+}
+
+/** Tells the renderer the chrome preferences and puts the window's zoom where they say (ui.zoom, a percent). */
+function broadcastUi(): void {
+  const ui = readUi()
+  applyZoom(ui.zoom)
+  win?.webContents.send('tether:ui', ui)
+}
+
+/** The whole window's zoom; a navigation of the page resets Chromium's, so the window load asks again. */
+function applyZoom(percent: number): void {
+  const wc = win?.webContents
+  if (wc && !wc.isDestroyed()) wc.setZoomFactor(percent / 100)
+}
 
 /** Remembered answers per situation ("não perguntar de novo"); anything malformed reads as none. */
 function readConfirmations(): Confirmations {
@@ -885,6 +904,7 @@ function createWindow(): void {
   })
   windowLoaded = new Promise(resolve => {
     created.webContents.once('did-finish-load', () => {
+      applyZoom(readUi().zoom)
       // A window recreated from the tray finds the daemon already connected: it only needs to be told.
       if (daemon) sendConnection(connectionState())
       else void connectDaemon()
