@@ -226,6 +226,16 @@ test('efforts M1: real Claudes: A creates, sets, asks and notes; B lists, reads 
   assert.ok(said.includes(QUESTION.toLowerCase().replace('?', '')), 'B reports the open question')
   assert.ok(said.includes('telhas medidas'), 'B reports the note')
 
+  // ---- the person answers: A, who asked, is told in the effort's channel (the line that wakes it) ----
+  const tAns = Date.now()
+  await rig.ask('answer', { effort: created.id, decision: open[0].id, choice: 0 })
+  const heard = await rig.waitFor('A hears the answer', async () => {
+    const raw = await rig.raw(A)
+    return raw.includes('respondeu a decisão') && raw.includes(OPT_1) ? true : undefined
+  }, 150_000)
+  assert.ok(heard)
+  note(`A heard the answer after ${Date.now() - tAns} ms`)
+
   const left = await rig.teardown()
   assert.deepEqual(left, [], 'no process left behind')
 })

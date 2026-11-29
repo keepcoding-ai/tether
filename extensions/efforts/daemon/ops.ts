@@ -14,9 +14,9 @@ import { CODE_MAX, codeLabel, isBranchName, sameRepo, type CodeRef } from '../co
 import type { CodeKit } from './code.ts'
 import type { CodeState } from './git.ts'
 import { giveDeskToOwner, refuseSystemDesk, releaseDesk, resolveDesk, withDesk, type DeskInfo } from './desk.ts'
-import { channelOfRoom, followOwner, followTitle, openChannel, roomOfChannel, type ChannelTie } from './channel.ts'
+import { channelOfRoom, followOwner, followTitle, openChannel, roomOfChannel, tellAsker, type ChannelTie } from './channel.ts'
 import { LIST_MAX, type ActivityRead, type Attachment, type DeskLink, type ListQuery, type Patch } from './store.ts'
-import { contrastWarning, isSafeId, isStatus, USER, type Author, type Decision, type Effort, type Label, type Status, type Summary } from '../rules.ts'
+import { answeredLine, contrastWarning, isSafeId, reopenedLine, isStatus, USER, type Author, type Decision, type Effort, type Label, type Status, type Summary } from '../rules.ts'
 
 /** How many entries of Activity `read` brings. */
 export const READ_ACTIVITY = 20
@@ -247,11 +247,23 @@ export async function askDecision(ctx: EffortsCtx, by: Author, ref: string, ques
 }
 
 export async function answerDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string, a: { answer?: string; choice?: number }): Promise<Decision> {
-  return ctx.store.answer(await effortIdOf(ctx, ref), decision, a, by)
+  const id = await effortIdOf(ctx, ref)
+  const d = await ctx.store.answer(id, decision, a, by)
+  await tellAskerOf(ctx, id, d, answeredLine(by.name, d.question, d.answer ?? ''))
+  return d
+}
+
+/** The tether tells whoever asked the decision, in the effort's channel (never fails the act). */
+async function tellAskerOf(ctx: EffortsCtx, id: string, d: Decision, body: string): Promise<void> {
+  const cur = await ctx.store.get(id).catch(() => undefined)
+  if (cur) await tellAsker(ctx, cur.effort, d.askedBy, body)
 }
 
 export async function unanswerDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string): Promise<Decision> {
-  return ctx.store.unanswer(await effortIdOf(ctx, ref), decision, by)
+  const id = await effortIdOf(ctx, ref)
+  const d = await ctx.store.unanswer(id, decision, by)
+  await tellAskerOf(ctx, id, d, reopenedLine(by.name, d.question))
+  return d
 }
 
 export async function noteEffort(ctx: EffortsCtx, by: Author, ref: string, text: string) {

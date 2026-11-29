@@ -5,7 +5,7 @@
 // implementations stay in app/renderer (note-panel.ts, preview-panel.ts, html-preview-panel.ts, monaco.ts); they get
 // their files through the bus `ext:note:*` (extensions/note/ipc.ts) injected in their hosts.
 import type { IDockviewPanel } from 'dockview-core'
-import type { ContextMenuEntry, TetherUi, PaneType } from '../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, FilePane, TetherUi, PaneType } from '../../app/renderer/ext-api.ts'
 import type { Target } from '../../app/renderer/create.ts'
 import { NotePanel, NoteTab, type NoteHost, type NoteIo } from '../../app/renderer/note-panel.ts'
 import { paneCwdOfNote } from '../../app/renderer/note-rules.ts'
@@ -561,10 +561,28 @@ export function activate(ui: TetherUi): IDisposable[] {
   // An .html file opens as its running page (not for "ver código", nor at a line), an image in the viewer (an SVG still
   // opens as code for "ver código"); every other text file as a note.
 
+  // `paneFor`: the same pane, for the quick view of a file link (an open one is lent; else the card builds a copy from the spec).
+  const previewPaneFor = (path: string): FilePane => {
+    const kind = isHtmlPath(path) ? 'html' : 'image'
+    const key = path.toLowerCase()
+    const existing = [...previews.values()].find(p => p.kind === kind && p.path.toLowerCase() === key)
+    const o = previewPaneOptions(newPreviewPanelId(), path, kind, undefined)
+    return { typeId: kind === 'html' ? htmlType.id : imageType.id, ...(existing ? { existing: existing.id } : {}), id: o.id, title: o.title, params: o.params }
+  }
+  const notePaneFor = (path: string, opts: OpenFileOptions): FilePane => {
+    const existing = noteByPath(path)
+    const o = notePanelOptions(path)
+    const position = opts.position
+    return {
+      typeId: noteType.id, ...(existing ? { existing: existing.id } : {}), id: o.id, title: o.title,
+      params: withNote(undefined, { path, ...(opts.root ? { cwd: opts.root } : {}) }),
+      ...(position ? { reveal: (id: string) => notes.get(id)?.reveal(position) } : {}),
+    }
+  }
   subs.push(
-    ui.openers.register({ id: 'note.image-preview', canOpen: (path, opts) => isImagePath(path) && !opts.source, open: openPreviewFile }),
-    ui.openers.register({ id: 'note.html-preview', canOpen: (path, opts) => isHtmlPath(path) && !opts.source && !opts.position, open: openPreviewFile }),
-    ui.openers.register({ id: 'note.editor', canOpen: () => true, open: openTextFile }),
+    ui.openers.register({ id: 'note.image-preview', canOpen: (path, opts) => isImagePath(path) && !opts.source, open: openPreviewFile, paneFor: previewPaneFor }),
+    ui.openers.register({ id: 'note.html-preview', canOpen: (path, opts) => isHtmlPath(path) && !opts.source && !opts.position, open: openPreviewFile, paneFor: previewPaneFor }),
+    ui.openers.register({ id: 'note.editor', canOpen: () => true, open: openTextFile, paneFor: notePaneFor }),
   )
 
   // ---------- the shortcuts screen: Monaco's own keybindings, read once from an editor ----------

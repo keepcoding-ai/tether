@@ -25,6 +25,14 @@ export interface LinkElementOptions {
   before?(how: LinkHow): boolean | Promise<boolean>
 }
 
+/**
+ * The body of the pane holding an element: the content area of its tab group (dockview's `.dv-content-container`, the same in
+ * a desk, a pad and the drawer). Undefined out of a tab (the quick view's card, a dialog): a preview from there is modal.
+ */
+export function paneAreaOf(el: Element): HTMLElement | undefined {
+  return el.closest<HTMLElement>('.dv-content-container') ?? undefined
+}
+
 /** The `<a>` of a link, ready: every gesture, Enter, the menu and the tip. */
 export function linkElement(target: LinkTarget, opts: LinkElementOptions = {}): HTMLAnchorElement {
   const a = document.createElement('a')
@@ -39,8 +47,11 @@ export function linkElement(target: LinkTarget, opts: LinkElementOptions = {}): 
   const gesture = { mac: IS_MAC, plainOpens: opts.plainOpens === true }
 
   const run = (act: LinkAct, x: number, y: number): void => {
-    if (act === 'menu') { showLinkMenu(x, y, target, origin); return }
-    const go = (): void => openLink(target, { ...origin, how: act })
+    // Read at the gesture: the element may have moved to another pane (a channel's view lent to the quick view) since it was made.
+    const over = paneAreaOf(a)
+    const here: LinkOrigin = over ? { ...origin, over } : origin
+    if (act === 'menu') { showLinkMenu(x, y, target, here); return }
+    const go = (): void => openLink(target, { ...here, how: act })
     if (!opts.before) { go(); return }
     void Promise.resolve(opts.before(act)).catch(() => false).then(ok => { if (ok) go() })
   }
