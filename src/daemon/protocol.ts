@@ -147,6 +147,18 @@ export interface SlotState {
   hadConversation?: boolean
   /** A terminal pane is asked for this slot in that desk (SlotMeta.paneRequest); cleared once a desk map shows the slot. */
   paneRequest?: { deskId: string }
+  /**
+   * Where the slot's pane is now, from the desk map the app last sent the daemon (no question to the app). Three present
+   * forms and one absence: `desk` (id and name): the pane sits in that desk; `inDrawer`: the pane is in the drawer, which is not a desk;
+   * `noDesk`: the map is known and the slot is in no desk and not in the drawer (e.g. its tab was closed; a slot that
+   * still waits for the pane it asked for in `paneRequest` is not flagged). None of the three: the daemon has no desk map yet ("unknown").
+   * An exited slot with no pane also reads `noDesk`: filter by `status` for "live and without a desk".
+   */
+  desk?: { id: string; name: string }
+  inDrawer?: true
+  noDesk?: true
+  /** The desk the slot was born on (SlotMeta.originDesk), fixed for its life. Absent: not recorded (older slots are never backfilled). */
+  originDesk?: { id: string; name: string }
   /** The pane is in an agent's hands (SlotMeta.held). Absent: with the user. */
   held?: SlotHold
   /** This slot's attention is rerouted to a live slot: `attention` is then ABSENT and its value lives here. */

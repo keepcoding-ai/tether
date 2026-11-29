@@ -114,6 +114,8 @@ export interface DoorSeams {
   requestHandler(t: string): DoorRequestHandler | undefined
   /** The end of `stateOf`: may edit the state being built (e.g. reroute `attention` into `attentionFor`). */
   decorate(meta: SlotMeta, state: SlotState): void
+  /** The origin-desk meta a slot born now records (`originDesk` when the desk is known, else `originPending`). */
+  originFor(deskId: string | undefined): Pick<SlotMeta, 'originDesk' | 'originPending'>
   /** A slot's state went to the clients. */
   stateChanged(state: SlotState): void
   /** Keystrokes reached the slot, with who typed them. */
