@@ -50,7 +50,7 @@ type Hooks = {
 type Rect = { left: number; top: number; right: number; bottom: number; width: number; height: number }
 declare const window: { __tether: Hooks; innerWidth: number; getComputedStyle(el: unknown, pseudo?: string): Record<string, string> & { getPropertyValue(n: string): string } }
 declare const document: {
-  querySelectorAll(selector: string): ArrayLike<{ getBoundingClientRect(): Rect }> & { length: number }
+  querySelectorAll(selector: string): ArrayLike<{ getBoundingClientRect(): Rect; querySelector(selector: string): unknown }> & { length: number }
   querySelector(selector: string): { getBoundingClientRect(): Rect } | null
   documentElement: unknown
 }

@@ -34,7 +34,7 @@ type Hooks = {
   switchDesk(id: string): void
   movePaneToDesk(slotId: string, deskId: string): void
   peek(slotId: string): void
-  peekState(): { open: boolean; slotId?: string; routed: boolean; lent: boolean }
+  peekState(): { open: boolean; slotId?: string; pane?: string; routed: boolean; lent: boolean }
   ext: { channels: { run(id: string, arg?: unknown): void } }
 }
 declare const window: { __tether: Hooks }
