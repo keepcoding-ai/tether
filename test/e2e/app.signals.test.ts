@@ -34,8 +34,8 @@ type Hooks = {
   connection(): { connected: boolean; pid?: number } | undefined
   drawer(): { open: boolean; panes: string[] }
 }
-declare const window: { __tether: Hooks; getComputedStyle(el: unknown, pseudo?: string): { boxShadow: string; opacity: string; backgroundColor: string; backgroundImage: string; content: string; borderTopWidth: string; borderLeftWidth: string; borderRightWidth: string; borderBottomWidth: string; borderTopColor: string; borderLeftColor: string; borderBottomColor: string } }
-declare const document: { querySelector(s: string): unknown; querySelectorAll(s: string): ArrayLike<unknown> & { length: number } }
+declare const window: { __tether: Hooks; getComputedStyle(el: unknown, pseudo?: string): { boxShadow: string; opacity: string; backgroundColor: string; color: string; backgroundImage: string; content: string; borderTopWidth: string; borderLeftWidth: string; borderRightWidth: string; borderBottomWidth: string; borderTopColor: string; borderLeftColor: string; borderBottomColor: string } }
+declare const document: { createElement(tag: string): { style: { color: string }; remove(): void }; querySelector(s: string): unknown; querySelectorAll(s: string): ArrayLike<unknown> & { length: number } }
 type Q = { querySelector(s: string): unknown }
 
 const require = createRequire(import.meta.url)
@@ -119,6 +119,18 @@ async function shot(app: ElectronApplication, name: string): Promise<string> {
   return file
 }
 
+/** The active desk's full colour (the segment itself is only a 22% tint of it, c2bbddc2): --seg-fill resolved through a probe. */
+function deskColour(page: Page): Promise<string> {
+  return page.locator('#desk-switch .seg.on').evaluate(el => {
+    const probe = document.createElement('i')
+    probe.style.color = 'var(--seg-fill)'
+    el.appendChild(probe as never)
+    const c = window.getComputedStyle(probe).color
+    probe.remove()
+    return c
+  })
+}
+
 /** What the signals paint on one frame of the visible desk, from computed styles. */
 function frameBorder(page: Page, frameIndex: number) {
   return page.evaluate(i => {
@@ -180,7 +192,7 @@ test('app signals: line, folder border and dim are independent and combinable (F
     // 1. Defaults.
     assert.equal(await page.evaluate(() => window.__tether.deskLine()), true, 'the line is on by default')
     assert.deepEqual(await page.evaluate(() => window.__tether.signals()), { tabBorder: false, dimUnfocused: false, dimLevel: 'medium' })
-    const fill = await page.locator('#desk-switch .seg.on').evaluate(el => window.getComputedStyle(el).backgroundColor)
+    const fill = await deskColour(page)
     const plain = await frameBorder(page, fCrowd)
     for (const k of ['strip', 'tab', 'content'] as const) assert.equal(plain[k], 'none', `no folder border by default (${k})`)
     assert.equal(plain.veil, '0', 'no veil by default')
@@ -207,7 +219,7 @@ test('app signals: line, folder border and dim are independent and combinable (F
     // ... and the desk colour.
     await page.evaluate(() => window.__tether.recolorDesk(window.__tether.desks()[0]!.id, 'orange'))
     await sleep(300)
-    const fill2 = await page.locator('#desk-switch .seg.on').evaluate(el => window.getComputedStyle(el).backgroundColor)
+    const fill2 = await deskColour(page)
     assert.notEqual(fill2, fill)
     assert.ok((await frameBorder(page, fCrowd)).tab.includes(fill2), 'the outline takes the new desk colour')
     await page.evaluate(() => window.__tether.recolorDesk(window.__tether.desks()[0]!.id, 'purple'))
