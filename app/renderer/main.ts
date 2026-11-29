@@ -61,6 +61,8 @@ import { StatusBar } from './status-bar.ts'
 import { setupBell } from './bell.ts'
 import { openMoveDialog } from './move-dialog.ts'
 import { openSessionsDialog, refreshSessionsDialog } from './sessions-dialog.ts'
+import { SessionsBoxPanel, SessionsBoxTab, newSessionsBoxId, sessionsBoxLayout, type SessionsBoxHost } from './sessions-box/view.ts'
+import type { ViewId } from '../../src/daemon/sessions-query.ts'
 import { buildTree, DRAWER_SCOPE, type FrameViewJSON, type MoveMode, type MoveOp, type ScopeModel } from './move-rules.ts'
 import { drawerOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orphanedPanels, planRestore, withSystemDesk } from './layout.ts'
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
@@ -202,6 +204,8 @@ const sealActivations = new Map<number, Set<() => void>>()
 const empties = new Map<string, EmptyPanel>()
 /** The "Atalhos de teclado" screens (F5, delivery 5; one is the rule, the map keeps the layout honest). */
 const extensionsPanels = new Map<string, ExtensionsPanel>()
+/** The sessions box ("Acompanhamento", sessions-box/view.ts): one tab at a time, the map keeps the layout honest. */
+const sessionsBoxes = new Map<string, SessionsBoxPanel>()
 /** Every kind of pane (F9): the registry main.ts and the extensions register into (see "pane types" below). */
 const paneTypes = new PaneRegistry<PaneType>()
 /** The shell around every dockview pane's content, by pane id (pane-shell.ts: what lends a pane to the quick view). */
@@ -1238,7 +1242,7 @@ function markSeenIfWatched(): void {
 
 /** The keyboard to a pane, whatever it is: a terminal or a note. */
 function focusPane(id: string): void {
-  const own = panels.get(id) ?? empties.get(id) ?? extensionsPanels.get(id)
+  const own = panels.get(id) ?? empties.get(id) ?? extensionsPanels.get(id) ?? sessionsBoxes.get(id)
   if (own) { own.focus(); return }
   liveTypeOf(paneTypes, id)?.focus?.(id)
 }
@@ -2852,7 +2856,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
       panels.get(ev.slotId)?.write(ev.data)
       break
     case 'profiles': setProfiles(ev.profiles, undefined); break
-    case 'sessions-changed': quickMenu?.onSessionsChanged(); break
+    case 'sessions-changed': quickMenu?.onSessionsChanged(); for (const b of sessionsBoxes.values()) b.onSessionsChanged(); break
     case 'pause': pauseBatch = ev.batch; refreshSessions(); refreshSessionsDialog(); break
     case 'proc': case 'proc-removed': case 'proc-data': procsStore.onEvent(ev); break
     case 'desks': door.desksEvent(ev.map); break
@@ -3246,9 +3250,34 @@ function setupSessionsMenu(): void {
     request: body => window.tether.request(body),
     openSlot: slotId => openSlot(slotId, true, true),
     peekSlot: id => peek(id, $('btn-sessions')),
-    openFollow: openPauseDialog,
+    openFollow: view => openSessionsBox(view),
     openPause: openPauseDialog,
   })
+}
+
+// ---------- the sessions box ("Acompanhamento", sessions-box/) ----------
+const sessionsBoxHost: SessionsBoxHost = {
+  request: body => window.tether.request(body),
+  openSlot: slotId => openSlot(slotId, true, true),
+  peekSlot: (slotId, from) => peek(slotId, from),
+  slot: slotId => slots.get(slotId),
+  onTabMenu: (id, ev) => showTabMenu(id, ev.clientX, ev.clientY),
+  onClose: id => { void closePanel(id) },
+}
+
+/** The sessions box as a system tab, one at a time: a live one comes forward (on `view` when given), else one is born in the active desk. */
+function openSessionsBox(view?: ViewId): void {
+  quickMenu?.setOpen(false)
+  if (peekCard?.isOpen) peekCard.close({ restoreFocus: false })
+  const tab = allPanels().find(p => sessionsBoxes.has(p.id))
+  if (tab) {
+    revealPane(tab.id)
+    if (view) sessionsBoxes.get(tab.id)?.setView(view)
+    return
+  }
+  if (drawer.isOpen) setDrawerOpen(false)
+  const panel = addPaneOptions(sessionsBoxLayout.optionsOf({ id: newSessionsBoxId(), params: view ? { view } : {} }))
+  requestAnimationFrame(() => focusPane(panel.id))
 }
 
 /** The "Sessões" popup ("Acompanhar…" in the menu, or the palette): everything running, the pause, the resume. */
@@ -4729,6 +4758,7 @@ const commandHost: CommandHost = {
   fontSize: command => runFontSizeCommand(command),
   openProfiles: () => openProfiles(),
   sessionsManage: () => openPauseDialog(),
+  sessionsBox: () => openSessionsBox(),
   sessionSearch: () => sessionSearch?.focus(),
   sessionsMenu: focusPause => { if (focusPause) sessionsMenu?.openOnPause(); else sessionsMenu?.setOpen(true) },
   restoreConfirmations: () => window.tether.command('restore-confirmations'),
@@ -5657,6 +5687,13 @@ function registerCorePaneTypes(): void {
     create: () => { const p: ExtensionsPanel = tracked(new ExtensionsPanel(extensionsHost), extensionsPanels, () => p.id); return p },
     createTab: () => new ExtensionsTab(extensionsHost),
     has: id => extensionsPanels.has(id),
+  }))
+  paneTypes.register(live(sessionsBoxLayout, {
+    icon: 'tray',
+    create: () => { const p: SessionsBoxPanel = tracked(new SessionsBoxPanel(sessionsBoxHost), sessionsBoxes, () => p.id); return p },
+    createTab: () => new SessionsBoxTab(sessionsBoxHost),
+    has: id => sessionsBoxes.has(id),
+    focus: id => sessionsBoxes.get(id)?.focus(),
   }))
   paneTypes.register(live(terminalLayout, {
     icon: 'terminal',

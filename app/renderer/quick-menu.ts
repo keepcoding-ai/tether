@@ -6,7 +6,7 @@
 // Invariant: opening and looking never have an effect; every effect is born from a button inside the menu.
 import type { Reply } from '../../src/daemon/protocol.ts'
 import type { SessionsSummary } from '../../src/daemon/sessions-index.ts'
-import type { SessionRow } from '../../src/daemon/sessions-query.ts'
+import type { SessionRow, ViewId } from '../../src/daemon/sessions-query.ts'
 import type { RequestBody } from '../shared/api.ts'
 import { QUICK_SEARCH_LIMIT, searchModel, standingModel, type QuickLine, type QuickModel } from './quick-menu-rules.ts'
 
@@ -16,8 +16,8 @@ export interface QuickMenuHost {
   openSlot(slotId: string): void
   /** The peek card on a live session; the menu closes first. */
   peekSlot(slotId: string): void
-  /** The full sessions screen ("Acompanhar…"). */
-  openFollow(): void
+  /** The sessions box ("Acompanhar…"), on a view when the line names one ("e mais N": Chamam você; the loose line: Sem mesa). */
+  openFollow(view?: ViewId): void
   /** The polite pause (its own preview of who receives the request, and its confirmation). */
   openPause(): void
 }
@@ -84,6 +84,7 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
       go.classList.add('qm-note')
       go.append(el('span', undefined, l.text))
       go.dataset.act = 'follow'
+      go.dataset.view = l.kind === 'more' ? 'calling' : 'loose'
       row.append(go)
       return row
     }
@@ -191,7 +192,7 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
     const slotId = target.dataset.slot
     if (act === 'follow' || act === 'pause') {
       close()
-      if (act === 'pause') host.openPause(); else host.openFollow()
+      if (act === 'pause') host.openPause(); else host.openFollow(target.dataset.view as ViewId | undefined)
       return
     }
     if (!slotId) return
@@ -205,7 +206,7 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
   panel.addEventListener('click', ev => {
     const t = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]')
     if (t && !(t as HTMLButtonElement).disabled) activate(t)
-    else if ((ev.target as HTMLElement).closest('.qm-sum')) { close(); host.openFollow() }
+    else if ((ev.target as HTMLElement).closest('.qm-sum')) { close(); host.openFollow('now') }
   })
   search.addEventListener('input', () => {
     text = search.value

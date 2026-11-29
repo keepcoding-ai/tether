@@ -89,6 +89,8 @@ export interface CommandHost {
   openProfiles(): void
   /** The "Sessões" popup: everything running, the polite pause and the resume. */
   sessionsManage(): void
+  /** The sessions box ("Acompanhamento"): a system tab, one at a time; views, filters, search and the windowed list. */
+  sessionsBox(): void
   /** Puts the caret in the toolbar's session search. */
   sessionSearch(): void
   /** "Sessões…" / "Pedir pausa…": opens the Sessões menu (the second one with the focus on the pause button); never pauses by itself. */
@@ -254,6 +256,7 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'sessions.menu', title: 'Sessões…', group: GROUP.app, icon: 'tray', run: () => host.sessionsMenu(false) },
     { id: 'pause.start', title: 'Pedir pausa aos agentes…', group: GROUP.app, icon: 'pause', run: () => host.sessionsMenu(true) },
     { id: 'sessions.manage', title: 'Sessões em andamento…', group: GROUP.app, icon: 'tray', run: () => host.sessionsManage() },
+    { id: 'sessions.box', title: 'Acompanhamento de sessões', group: GROUP.app, icon: 'tray', run: () => host.sessionsBox() },
     { id: 'sessions.search', title: 'Buscar guia…', group: GROUP.app, icon: 'magnifying-glass', run: () => host.sessionSearch() },
     { id: 'links.associate', title: 'Associar links tether:// a este Tether…', group: GROUP.app, icon: 'link', run: () => host.associateLinks() },
     { id: 'confirmations.restore', title: 'Voltar a perguntar antes de fechar painéis', group: GROUP.app, icon: 'arrow-clockwise', run: () => host.restoreConfirmations() },
