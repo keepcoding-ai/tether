@@ -19,17 +19,17 @@ import { DoorError } from '../../src/daemon/door/port.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import type { DeskMap, DeskMapDesk, DoorSlots, ExtRequestContext } from '../../src/daemon/door/types.ts'
 import type { ErrorCode, SlotState } from '../../src/daemon/protocol.ts'
-import { AfarCaps, afarDevice } from '../../src/daemon/afar-caps.ts'
+import { AfarCaps, afarDevice, slotFromAfar, slotLiveFromAfar } from '../../src/daemon/afar-caps.ts'
 import { isUnsafe } from '../../src/core/unsafe.ts'
-import { EXT_ID } from './manifest.ts'
 import {
   ACT_TAKE, APP_ACT_BRIDGE_MS, APP_ACT_DONE, APP_ACT_EVENT, APP_ACT_REQUEST, APP_ACTS_PENDING_MAX, APP_ANSWER_CODES, appActAnswer, appActTarget, parseAppAct, seenMatches,
   type AppAct, type AppActAnswer, type AppActCode, type AppActEvent,
 } from '../../src/remote/app-acts.ts'
 import {
-  CREATE_DESKS_MAX, CREATE_OPTIONS_REQUEST, CREATE_PROFILES_MAX, CREATE_REQUEST, createSlotAnswer, knownFolders, parseCreateSlot,
-  type CreateCode, type CreateOptionsAnswer, type CreateSlotAnswer, type KnownFolder,
+  CREATE_DESKS_MAX, CREATE_OPTIONS_REQUEST, CREATE_PROFILES_MAX, CREATE_REQUEST, createSlotAnswer, parseCreateSlot,
+  type CreateCode, type CreateOptionsAnswer, type CreateSlotAnswer,
 } from '../../src/remote/create.ts'
+import { knownFolders, type KnownFolder } from '../../src/remote/folders.ts'
 import { SHOT_APP_CODES, SHOT_BRIDGE_MS, SHOT_EVENT, SHOT_REQUEST, shotOf, shotRequestArgs, type ShotCode, type ShotEvent, type ShotRequest } from '../../src/remote/peek-browser.ts'
 import { join } from 'node:path'
 import type { RegencyInput } from './model.ts'
@@ -148,13 +148,17 @@ export class TreeKeeper {
 /** How long the app has to claim an act: past it, there is no app to do it (`no-app`). */
 export const ACT_ACK_MS = 2_000
 const LIVE_STATUS: ReadonlySet<string> = new Set(['running', 'starting', 'queued'])
-const refuseAct = (code: AppActCode | 'bad-request' | 'door-denied', message: string): never => { throw new DoorError(code as ErrorCode, message) }
+// `too-many`: the creation's own refusal (src/remote/create.ts CREATE_REFUSALS, which the portal maps for every act too).
+const refuseAct = (code: AppActCode | 'bad-request' | 'door-denied' | 'too-many', message: string): never => { throw new DoorError(code as ErrorCode, message) }
 const refuseShot = (code: ShotCode, message: string): never => { throw new DoorError(code as ErrorCode, message) }
 
 export interface ActBridgeDeps {
   /** tetherd's own knowledge: the desk map the app last sent, and the slots. */
   map: () => DeskMap | undefined
-  slots: Pick<DoorSlots, 'get' | 'userFree' | 'start'>
+  /** `list` counts the slots made from afar on a wake (tetherd always gives it; a bench without it counts none). */
+  slots: Pick<DoorSlots, 'get' | 'userFree' | 'start'> & Partial<Pick<DoorSlots, 'list'>>
+  /** The ceilings on what is made from afar (RR5 M-2): a wake of a slot made from afar holds the live one. Absent, AFAR_CAPS. */
+  caps?: AfarCaps
   /** Whether an app holds the tree's lease now, and its connection (an answer comes only from it). */
   app: () => { live: boolean; conn?: number }
   emit: (name: string, payload: unknown) => void
@@ -179,11 +183,25 @@ interface Waiting { target: string; claimed: boolean; bridgeMs: number; done: (a
 
 export class ActBridge {
   readonly #d: ActBridgeDeps
+  readonly #caps: AfarCaps
   readonly #waiting = new Map<string, Waiting>()
   readonly #targets = new Set<string>()
   #seq = 0
 
-  constructor(deps: ActBridgeDeps) { this.#d = deps }
+  constructor(deps: ActBridgeDeps) { this.#d = deps; this.#caps = deps.caps ?? new AfarCaps() }
+
+  /**
+   * RR5 M-2, on waking: every act here comes from the portal, so a slot made from afar that would run again must leave the
+   * house within the live ceiling of the slots made from afar (src/daemon/afar-caps.ts), with the creation's own refusal.
+   * `targets`: every slot the act would run again (a desk wakes all its sleeping panes at once); a slot not made from afar,
+   * or already counted, adds nothing. The slots are listed only when one made from afar would wake.
+   */
+  #roomToWake(targets: readonly (SlotState | undefined)[]): void {
+    const waking = targets.filter((s): s is SlotState => s !== undefined && slotFromAfar(s) && !slotLiveFromAfar(s)).length
+    if (waking === 0) return
+    const live = (this.#d.slots.list?.() ?? []).filter(slotLiveFromAfar).length
+    if (!this.#caps.room('slots', live + waking - 1)) refuseAct('too-many', 'agentes de longe demais rodando agora')
+  }
 
   get pending(): number { return this.#waiting.size }
 
@@ -199,6 +217,7 @@ export class ActBridge {
       const slot = this.#d.slots.get(a.paneId) ?? refuseAct('cannot', 'só guias com processo despertam')
       if (LIVE_STATUS.has(slot.status)) return { state: 'already' }
       if (slot.status === 'unconfirmed') refuseAct('unconfirmed', 'a sessão desta guia precisa de uma escolha na própria guia')
+      this.#roomToWake([slot])
       await this.#d.slots.start(a.paneId)
       return { state: 'done' }
     }
@@ -345,8 +364,12 @@ export class ActBridge {
     if ('seen' in a && !seenMatches(a, this.#desk(map, a.deskId).name)) refuseAct('stale', 'a mesa mudou desde que o aparelho a viu')
     switch (a.act) {
       case 'desks.create': return
-      case 'desks.hibernate': case 'desks.wake': case 'desks.rename': case 'desks.color':
+      case 'desks.hibernate': case 'desks.rename': case 'desks.color':
         this.#desk(map, a.deskId)
+        return
+      // Waking a desk runs again every pane of it that sleeps.
+      case 'desks.wake':
+        this.#roomToWake(this.#desk(map, a.deskId).panes.map((p) => this.#d.slots.get(p.id)).filter((s) => s?.want === 'asleep'))
         return
       // Closing with "stop" ends the processes of the desk: the person typing in any of its panes is not cut off (RR6 B-4).
       case 'desks.close':
@@ -371,6 +394,8 @@ export class ActBridge {
         this.#desk(map, a.deskId)
         if (!this.#d.slots.get(a.slotId)) refuseAct('unknown-slot', 'essa sessão não existe')
         if (inMap(a.slotId)) refuseAct('not-closed', 'essa sessão tem guia')
+        // A session reopened runs again in its new pane.
+        this.#roomToWake([this.#d.slots.get(a.slotId)])
         return
       case 'closed.forget':
         if (!this.#d.slots.get(a.slotId)) refuseAct('unknown-slot', 'essa sessão não existe')
@@ -429,8 +454,6 @@ export interface CreatorProfile { id: string; name: string; agent: string; args?
 /** A profile "sem restrições" as the app badges it: its own args skip the agent's permission prompts. */
 const unsafeProfile = (p: CreatorProfile | undefined): boolean => !!p && isUnsafe(p.args ?? [])
 
-/** A slot made from afar (this extension created it: Creator is its only creation) that runs or will run at the next start. */
-const liveFromAfar = (s: SlotState): boolean => s.createdBy?.ext === EXT_ID && (LIVE_STATUS.has(s.status) || s.want === 'run')
 
 export class Creator {
   readonly #d: CreateDeps
@@ -439,7 +462,7 @@ export class Creator {
 
   async folders(): Promise<KnownFolder[]> {
     const app = await this.#d.appFolders()
-    const agents = this.#d.slots.list().filter((s) => s.kind !== 'shell').map((s) => (s as { folder?: string }).folder ?? s.cwd)
+    const agents = this.#d.slots.list().filter((s) => s.kind !== 'shell').map((s) => ({ path: (s as { folder?: string }).folder ?? s.cwd, agent: s.name ?? s.kind }))
     return knownFolders({ pinned: app.pinned, agents, recent: app.recent }, this.#d.caseInsensitive)
   }
 
@@ -508,7 +531,7 @@ export class Creator {
     if (!(await this.#d.exists(cwd))) refuseCreate('cwd-missing', 'a pasta não existe mais')
     // The ceilings (RR5 M-2), last, with nothing awaited between the count and the create's start.
     const device = afarDevice((args as { device?: unknown }).device)
-    if (!this.#caps.take('slots', device, this.#d.slots.list().filter(liveFromAfar).length)) refuseCreate('too-many', 'criações de longe demais por agora')
+    if (!this.#caps.take('slots', device, this.#d.slots.list().filter(slotLiveFromAfar).length)) refuseCreate('too-many', 'criações de longe demais por agora')
     let slot
     try {
       slot = await this.#d.slots.create({ kind: a.engine, cwd, ...(profileId ? { profileId } : {}), ...(a.name ? { name: a.name } : {}), desk: a.deskId, start: true })

@@ -336,6 +336,7 @@ export class ProcManager {
       // The ceilings, after the last await before the card is written: the count and the take are one step.
       if (fields && !e && afar && !this.afarCaps.take('procs', afarDevice(device), this.liveFromAfar()))
         throw new ProcError('too-many', 'processos novos de longe demais por agora')
+      this.roomToWake(e, client)
       if (fields) {
         if (!e) {
           const card: ProcCard = { v: 1, name, ...fields, registeredBy: author, createdAt: new Date().toISOString(), ...(afar ? { fromAfar: true as const } : {}) }
@@ -357,6 +358,15 @@ export class ProcManager {
       await this.launch(e!, author)
       return this.state(e!)
     })
+  }
+
+  /**
+   * RR5 M-2, on waking: a process registered from afar, stopped, started again by the `remote` client must leave the house
+   * within the live ceiling of its creation. The person on the machine and the agents are never held by it.
+   */
+  private roomToWake(e: Entry | undefined, client: string | undefined): void {
+    if (client !== 'remote' || !e || e.card.fromAfar !== true || isLive(e)) return
+    if (!this.afarCaps.room('procs', this.liveFromAfar())) throw new ProcError('too-many', 'processos de longe demais rodando agora')
   }
 
   /** The processes registered from afar that run now (RR5 M-2: the house's live ceiling). */
@@ -388,6 +398,8 @@ export class ProcManager {
       const author = this.author(by, client)
       const over = await this.guard(e, 'restart', author, guard)
       const why = reason ?? guard.force
+      // A restart of a stopped process is its start: the same live ceiling from afar.
+      this.roomToWake(e, client)
       if (isLive(e)) {
         const run = replay(e.events).started!.run!
         this.append(e, { kind: 'restart-requested', by: author, run, ...(why ? { reason: why } : {}) })

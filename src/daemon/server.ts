@@ -61,6 +61,7 @@ import { ECHO_INCIDENT_MS, PROBE_TTL_MS, extendProbe, isSlow, parseProbe, stamp,
 import { busyWait, DEBUG_BLOCK_MAX_MS } from './debug-block.ts'
 import { procdPipePath, type HostRun } from '../procd/protocol.ts'
 import { osUser, ProcManager, type GuardOptions } from './proc-manager.ts'
+import { AfarCaps } from './afar-caps.ts'
 import { ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from './procs.ts'
 import { DoorHost } from './door/host.ts'
 import { typingOf } from './door/typing.ts'
@@ -207,6 +208,8 @@ export interface DaemonOptions {
   userSettings?: UserSettings
   /** The agent door (door/host.ts): the daemon attaches its SlotPort to it and calls its hooks. Default: a door of its own, inert. */
   door?: DoorSeams
+  /** The ceilings on what is made from afar (RR5 M-2, afar-caps.ts; tests lower them). Default: AFAR_CAPS. */
+  afarCaps?: AfarCaps
 }
 
 /** The disk reads `fsProbe` reports: the boot scan of slots/, an events file (whole or from an offset), a slot's marker listing and stats, a run file, the hook's attention and pause reports, a start's folder check. */
@@ -496,6 +499,8 @@ class DaemonImpl implements Daemon {
   private panelHostPid: number | undefined
   /** The agent door's hooks (door/port.ts); no-ops while no door service is on. */
   private readonly door: DoorSeams
+  /** The ceilings on what is made from afar: here, the live one on a `remote` client's start of a slot made from afar. */
+  private readonly afarCaps: AfarCaps
 
   constructor(opts: DaemonOptions) {
     this.home = opts.home
@@ -553,6 +558,7 @@ class DaemonImpl implements Daemon {
         : HostClient.tryOpen(pipe, 5_000, { home: keyHome })
     })
     this.server = createServer((socket) => this.onConnection(socket))
+    this.afarCaps = opts.afarCaps ?? new AfarCaps()
     const procdPipe = opts.procdPipe ?? procdPipePath(opts.pipe, opts.home)
     this.procs = new ProcManager({
       home: opts.home,
@@ -581,6 +587,7 @@ class DaemonImpl implements Daemon {
       sampleSoon: () => this.kickMemory(),
       onData: (name, data) => { for (const c of this.procWatchers.get(name) ?? []) this.send(c, { t: 'proc-data', name, data }) },
       watchedFromAfar: (name) => this.procWatchedFromAfar(name),
+      afarCaps: this.afarCaps,
     })
     this.door = opts.door ?? new DoorHost({ log: this.log })
     this.door.attach(this.slotPort())
@@ -2400,6 +2407,9 @@ class DaemonImpl implements Daemon {
       }
       case 'start': {
         const slot = this.slot(req.slotId)
+        // RR5 M-2: a slot made from afar started again from afar holds the live ceiling of its creation (afar-caps.ts).
+        if (client.kind === 'remote' && !this.afarCaps.wakeSlot(this.stateOf(slot), () => this.slots()))
+          throw new RequestError('too-many', 'agentes de longe demais rodando agora')
         await this.manualStart(slot, req.choice === 'new' || req.choice === 'resume' ? req.choice : undefined)
         return { t: 'ok', id, slot: this.stateOf(slot) }
       }

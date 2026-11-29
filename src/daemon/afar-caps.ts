@@ -8,6 +8,10 @@
 // - per house and per hour: every device together, so pairing a second phone does not double it;
 // - live in the house: how many of the kind created from afar exist and run (or will run at the next start), read by the
 //   caller from what tetherd keeps on disk (a slot's `createdBy`, a process's card), so it holds across restarts.
+// The live ceiling holds on waking too (`room`): a slot or a process made from afar, started again from afar (`agents.start`,
+// `panes.wake`, `desks.wake`, `closed.reopen`, `procs.start`, `procs.restart` of a stopped one), is refused when the house
+// already runs its ceiling, so stopping each one after creating it and waking them all later never passes it. The person
+// on the machine and the agents are never held by it: only the `remote` client's requests are counted.
 // The hourly windows live in memory (a restart of tetherd starts them again; the live ceiling still holds). Memory: one
 // list of at most `perDeviceHour` timestamps per device that created in the last hour, and one per kind for the house.
 
@@ -31,14 +35,26 @@ export const AFAR_HOUR_MS = 3_600_000
 const DEVICE_RE = /^[0-9a-f]{32}$/
 export const afarDevice = (v: unknown): string => (typeof v === 'string' && DEVICE_RE.test(v) ? v : '?')
 
+/** The extension whose creations are the slots made from afar: the Regency's Creator is its only creation of a slot. */
+export const AFAR_SLOT_EXT = 'regency'
+const LIVE_STATUS: ReadonlySet<string> = new Set(['running', 'starting', 'queued'])
+
+/** What a slot's state says of its origin and its run, enough to count it. */
+export interface AfarSlotLike { createdBy?: { ext: string }; status: string; want?: string }
+
+/** A slot made from afar ("+ Novo" on a device). */
+export const slotFromAfar = (s: AfarSlotLike): boolean => s.createdBy?.ext === AFAR_SLOT_EXT
+/** A slot made from afar that runs, or will run at the next start of tetherd: what the live ceiling counts. */
+export const slotLiveFromAfar = (s: AfarSlotLike): boolean => slotFromAfar(s) && (LIVE_STATUS.has(s.status) || s.want === 'run')
+
 export class AfarCaps {
   readonly #made = new Map<string, number[]>()
   readonly #now: () => number
   readonly #caps: Record<AfarKind, AfarCeiling>
 
-  constructor(opts: { now?: () => number; caps?: Record<AfarKind, AfarCeiling> } = {}) {
+  constructor(opts: { now?: () => number; caps?: Partial<Record<AfarKind, AfarCeiling>> } = {}) {
     this.#now = opts.now ?? Date.now
-    this.#caps = opts.caps ?? AFAR_CAPS
+    this.#caps = { ...AFAR_CAPS, ...opts.caps }
   }
 
   /**
@@ -57,6 +73,21 @@ export class AfarCaps {
     this.#made.set(`${kind}:${device}`, mine)
     this.#made.set(`${kind}:*`, house)
     return true
+  }
+
+  /** Whether one more of `kind` made from afar may run again (a wake, not a creation): `live` below the live ceiling. */
+  room(kind: AfarKind, live: number): boolean {
+    return live < this.#caps[kind].houseLive
+  }
+
+  /**
+   * Whether a wake from afar of this slot keeps the house within its live ceiling: a slot not made from afar, or already
+   * counted (it runs, or will), always passes; otherwise the slots made from afar that are live now must leave room.
+   * `all` is read only when it matters (a slot made from afar that is stopped).
+   */
+  wakeSlot(target: AfarSlotLike, all: () => readonly AfarSlotLike[]): boolean {
+    if (!slotFromAfar(target) || slotLiveFromAfar(target)) return true
+    return this.room('slots', all().filter(slotLiveFromAfar).length)
   }
 
   /** The creations of a key within the last hour; a key with none is dropped. */
