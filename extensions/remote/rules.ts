@@ -102,6 +102,8 @@ export function migrateScopes(devices: readonly DeviceEntry[]): { devices: Devic
 /** A scope that means nothing without another one: switching the other off takes it off too. */
 export const SCOPE_NEEDS: Readonly<Partial<Record<ScopeFamily, ScopeFamily>>> = {
   'peek:browser:person': 'peek:browser',
+  // Typing from afar without seeing what is typed into makes no sense.
+  'peek:terminal:write': 'peek:terminal:read',
 }
 
 /**

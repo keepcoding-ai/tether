@@ -293,6 +293,8 @@ describe('the registry: scope migrations, once per device, marked on the device 
     assert.deepEqual(chosenScopes(['peek:browser', 'attention', 'attention']), { scopes: ['attention', 'peek:browser'] })
     assert.deepEqual(chosenScopes(['attention', 'peek:browser:person']), { scopes: ['attention'] }, 'the "Você" tab goes with peek:browser')
     assert.deepEqual(chosenScopes(['peek:browser', 'peek:browser:person']), { scopes: ['peek:browser', 'peek:browser:person'] })
+    assert.deepEqual(chosenScopes(['attention', 'peek:terminal:write']), { scopes: ['attention'] }, 'typing goes with seeing the terminals')
+    assert.deepEqual(chosenScopes(['peek:terminal:read', 'peek:terminal:write']), { scopes: ['peek:terminal:read', 'peek:terminal:write'] })
     assert.deepEqual(chosenScopes([]), { scopes: [] })
     assert.deepEqual(chosenScopes(['attention', 'admin']), { refused: 'unknown' })
     for (const bad of [undefined, 'attention', [1], [null], Array(100).fill('attention')]) assert.deepEqual(chosenScopes(bad), { refused: 'shape' }, JSON.stringify(bad))
