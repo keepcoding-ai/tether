@@ -159,7 +159,8 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
 
   async function summarize(effort: Effort): Promise<Summary> {
     const [decisions, attachments] = await Promise.all([readDecisions(effort.id), listAttachments(effort.id)])
-    return summaryOf(effort, decisions.filter(isOpen).length, attachments.length)
+    const open = decisions.filter(isOpen).sort((a, b) => (a.askedAt < b.askedAt ? -1 : a.askedAt > b.askedAt ? 1 : 0))
+    return summaryOf(effort, open.length, attachments.length, open[0])
   }
 
   async function rebuild(): Promise<void> {

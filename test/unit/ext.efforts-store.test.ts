@@ -148,9 +148,11 @@ describe('decisions and notes', () => {
     const d2 = await s.ask(e.id, { question: 'Posso apagar?' }, ANA)
     assert.deepEqual([d1.id, d2.id, d1.options], ['d1', 'd2', ['A', 'B']])
     assert.equal((await s.list()).efforts[0]!.openDecisions, 2)
-    const a1 = await s.answer(e.id, 'd1', { choice: 1 }, GUGA)
+    assert.deepEqual((await s.list()).efforts[0]!.question, { id: 'd1', text: 'Qual caminho?', askedByName: ANA.name })
+    const a1= await s.answer(e.id, 'd1', { choice: 1 }, GUGA)
     assert.deepEqual([a1.answer, a1.choice, a1.answeredBy, a1.answeredByName], ['B', 1, 'user', 'Guga'])
     assert.ok(a1.answeredAt)
+    assert.equal((await s.list()).efforts[0]!.question?.id, 'd2')
     await assert.rejects(s.answer(e.id, 'd1', { answer: 'outra' }, GUGA), code('already-answered'))
     await assert.rejects(s.answer(e.id, 'd9', { answer: 'x' }, GUGA), code('no-decision'))
     await assert.rejects(s.answer(e.id, 'd2', {}, GUGA), code('bad-answer'))
@@ -158,7 +160,8 @@ describe('decisions and notes', () => {
     const a2 = await s.answer(e.id, 'd2', { answer: 'pode', choice: undefined }, GUGA)
     assert.equal(a2.answer, 'pode')
     assert.equal((await s.list()).efforts[0]!.openDecisions, 0)
-    const g = (await s.get(e.id))!
+    assert.equal((await s.list()).efforts[0]!.question, undefined)
+    const g= (await s.get(e.id))!
     assert.equal(g.effort.status, 'queued')
     assert.equal(g.decisions.length, 2)
     await assert.rejects(s.ask(e.id, { question: ' ' }, ANA), code('bad-question'))
