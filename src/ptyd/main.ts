@@ -10,6 +10,7 @@ import { pipePath } from '../daemon/protocol.ts'
 import { HostClient } from '../procd/client.ts'
 import { ProcHost, PROCD_IDLE_MS } from '../procd/host.ts'
 import { makePrioritySetter, prioritiesEnabled, PRIORITY_ABOVE_NORMAL } from '../procd/priority.ts'
+import { startPtydPerfLog } from './mem-log.ts'
 import { ptydLogPath, ptydPidPath, ptydPipePath } from './paths.ts'
 
 async function main(): Promise<void> {
@@ -51,6 +52,7 @@ async function main(): Promise<void> {
   makePrioritySetter({ enabled: prioritiesEnabled(), log })(process.pid, PRIORITY_ABOVE_NORMAL)
   await writeFile(ptydPidPath(home), `${process.pid}\n`)
   log(`started pid ${process.pid}, home ${home}`)
+  startPtydPerfLog({ home, runs: () => host.runCounts(), everyMs: Number(process.env.TETHER_PERF_PERSIST_MS) || 60_000 })
 
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) {
     process.on(sig, () => {

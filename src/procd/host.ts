@@ -154,6 +154,13 @@ export class ProcHost {
   private readonly server: Server
   private readonly clients = new Set<Socket>()
   private readonly runs = new Map<string, Run>()
+
+  /** Read-only counts for the persisted ruler: runs still alive and runs kept in the map. */
+  runCounts(): { live: number; total: number } {
+    let live = 0
+    for (const r of this.runs.values()) if (!r.exit) live++
+    return { live, total: this.runs.size }
+  }
   private idleTimer: NodeJS.Timeout | undefined
   private closing = false
   private readonly helloTimeoutMs: number
