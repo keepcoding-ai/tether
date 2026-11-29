@@ -376,3 +376,7 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-ep-sobrou { margin: 0; font-size: 12px; color: var(--warn, var(--fg-dim)); }
 .ef-code-mark { display: inline-flex; align-items: center; flex: none; font-size: 13px; color: var(--accent); }
 .ef-code-mark[data-signal="unsent"] { color: var(--warn, var(--fg-dim)); }
+
+.ef-ep-donelist { display: flex; flex-direction: column; gap: 4px; }
+.ef-ep-done { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); font-size: 12px; }
+.ef-ep-done-q { font-weight: 600; }

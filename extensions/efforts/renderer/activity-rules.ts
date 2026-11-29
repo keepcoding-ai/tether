@@ -88,6 +88,10 @@ export function changeWords(e: ActivityEntry, w: ActivityWords = {}, pairedOwner
       const d = decisionTail(to)
       return `respondeu a decisão ${d.id}: ${short(d.text)}`
     }
+    case 'decision-reopen': {
+      const was = decisionTail(from)
+      return `reabriu a decisão ${was.id}; a resposta era ${short(was.text)}`
+    }
     case 'attachments':
       if (from === undefined) return `adicionou o anexo ${to ?? ''}`
       if (to === undefined) return `tirou o anexo ${from}`
