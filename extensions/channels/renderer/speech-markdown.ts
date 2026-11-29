@@ -15,6 +15,8 @@ export type MdNode =
 
 export interface MarkdownHooks {
   leaf(text: string, parent: HTMLElement): void
+  /** Code text (inline or block): it stays literal and monospaced; the hook may append it with parts of it made links. Absent: appended whole. */
+  code?(text: string, parent: HTMLElement): void
   /** `text`: what the link shows (its plain text), to tell it apart from where it leads (linkDisguise). */
   link(href: string, parent: HTMLElement, text: string): HTMLElement | undefined
 }
@@ -98,7 +100,8 @@ export function markdownNodes(body: string, hooks: MarkdownHooks): DocumentFragm
   const build = (nodes: MdNode[], parent: HTMLElement | DocumentFragment): void => {
     for (const n of nodes) {
       if (n.t === 'text') {
-        if (n.code || !(parent instanceof HTMLElement)) parent.append(n.text)
+        if (n.code && parent instanceof HTMLElement && hooks.code) hooks.code(n.text, parent)
+        else if (n.code || !(parent instanceof HTMLElement)) parent.append(n.text)
         else hooks.leaf(n.text, parent)
       } else if (n.t === 'br') parent.append(document.createElement('br'))
       else if (n.t === 'hr') parent.append(document.createElement('hr'))

@@ -18,6 +18,7 @@ import { checkHands, checkHandsExe } from '../../src/doctor-hands.ts'
 import { HandsEventsReader } from '../../src/context/hands.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 import '../../extensions/index.daemon.ts'
+import { DEFAULT_ENTER_DELAY_MS, defaultTyping, typingOf } from '../../src/daemon/door/typing.ts'
 import { handsAgent } from '../../extensions/hands/daemon.ts'
 import { handsProvider } from '../../extensions/context/providers.ts'
 import { CONTEXT_AGENTS, agentLabel, memoryTitle } from '../../extensions/context/rules.ts'
@@ -182,6 +183,14 @@ describe('the hands extension', () => {
     assert.equal(handsAgent.mcp, undefined)
     assert.equal(handsAgent.channel, undefined)
     assert.equal(handsAgent.skills, handsSkills)
+  })
+
+  test('typing: a channel line is typed the way the soul cli takes it (text, 150 ms, Enter; several lines pasted), the core default', () => {
+    assert.ok(handsAgent.typing)
+    assert.equal(typingOf(handsAgent), handsAgent.typing)
+    assert.deepEqual(handsAgent.typing.submit('[tether · channels · #sala · de ana (user) · 7] oi'), [{ data: '[tether · channels · #sala · de ana (user) · 7] oi' }, { data: '\r', waitMs: 150 }])
+    assert.deepEqual(handsAgent.typing.submit('a\nb'), defaultTyping.submit('a\nb'))
+    assert.equal(handsAgent.typing.submit('x')[1]!.waitMs, DEFAULT_ENTER_DELAY_MS)
   })
 
   test('skills: one shared folder in HANDS_SHARED_FOLDERS, appended to what the env holds', async () => {

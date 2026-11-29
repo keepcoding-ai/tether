@@ -75,7 +75,7 @@ describe('effort pane rules', () => {
     assert.equal(ownerStateText('ended'), 'guia encerrada')
     assert.equal(ownerStateText('working'), 'trabalhando')
     assert.equal(paneTitle('Carta'), 'Carta')
-    assert.equal(paneTitle(undefined), 'Effort')
+    assert.equal(paneTitle(undefined), 'Frente')
   })
 
   test('gestures: click opens, Alt peeks, Ctrl peeks large, Space reuses the last size', () => {
@@ -110,5 +110,15 @@ describe('speechOrigin', () => {
     assert.equal(speechOrigin('geral#0'), undefined)
     assert.equal(speechOrigin('a b#3'), undefined)
     assert.equal(speechOrigin(undefined), undefined)
+  })
+})
+import { isNarrow, PANE_CUT } from '../../extensions/efforts/renderer/effort-rules.ts'
+describe('isNarrow', () => {
+  test('cuts at the pane width, and an unmeasured pane is not narrow', () => {
+    assert.equal(isNarrow(PANE_CUT - 1), true)
+    assert.equal(isNarrow(PANE_CUT), false)
+    assert.equal(isNarrow(1200), false)
+    assert.equal(isNarrow(0), false)
+    assert.equal(isNarrow(500, 400), false)
   })
 })

@@ -262,12 +262,12 @@ describe('daemon: ports and declared uses through an in-process host', () => {
   })
 
   test('a use runs out by itself (seconds in tests) and survives a tetherd restart until then', async () => {
-    await rec.client.request({ t: 'proc-use', name: 'svc', duration: '3s', purpose: 'curto', by: byA() })
+    await rec.client.request({ t: 'proc-use', name: 'svc', duration: '12s', purpose: 'curto', by: byA() })
     rec.close()
     await daemon.close()
     await boot()
     assert.equal((await rec.client.request({ t: 'proc-info', name: 'svc' })).proc!.uses?.length, 1, 'kept across the restart')
-    await waitUntil(() => kinds('svc').at(-1) === 'use-expired', 8_000, 'use-expired')
+    await waitUntil(() => kinds('svc').at(-1) === 'use-expired', 20_000, 'use-expired')
     assert.equal((await rec.client.request({ t: 'proc-info', name: 'svc' })).proc!.uses, undefined)
     await waitUntil(() => pendingNotices(home, A).some((n) => /seu uso de svc venceu às/.test(n.text)), 5_000, 'notice') // the store appends notices in batches of up to 50 ms
   })

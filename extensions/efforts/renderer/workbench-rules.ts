@@ -226,4 +226,4 @@ export function ownerState(agent: { alive: boolean; busy: boolean } | undefined,
 
 /** "1 decisão sua" / "N decisões suas". */
 export const decisionsLabel = (n: number): string => (n === 1 ? 'decisão sua' : 'decisões suas')
-export const effortsLabel = (n: number): string => `${n} effort${n === 1 ? '' : 's'}`
+export const effortsLabel = (n: number): string => `${n} ${n === 1 ? 'frente' : 'frentes'}`

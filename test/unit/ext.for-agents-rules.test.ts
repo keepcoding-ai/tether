@@ -219,7 +219,7 @@ describe('for-agents in both hosts', () => {
     assert.ok(rendererText.includes(`'./for-agents/renderer.ts'`))
     const fa = d.indexOf('for-agents')
     assert.ok(fa >= 0)
-    for (const id of ['conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-codex']) {
+    for (const id of ['conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-hands', 'conductor-codex']) {
       assert.ok(d.indexOf(id) > fa, id)
       assert.ok(!rendererText.includes(`'./${id}/`), id)
       assert.deepEqual(daemonIndex.find(e => e.manifest.id === id)!.manifest.requires, ['for-agents'])
@@ -228,7 +228,7 @@ describe('for-agents in both hosts', () => {
 })
 
 describe('for-agents and the conductors turned on and unused', () => {
-  const NEW = ['for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-codex']
+  const NEW = ['for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-hands', 'conductor-codex']
   const STAY = ["process.stdout.write('READY\\r\\n')", 'setInterval(() => {}, 1000)'].join('\n')
   /** The fields of a slot that differ between two runs by nature (ids, process, clock, the home's path). */
   const VOLATILE = new Set(['slotId', 'pid', 'cwd', 'folder', 'spawnedAt', 'idleSince', 'busySince', 'endedAt', 'memoryMB', 'createdAt', 'updatedAt', 'startedAt'])

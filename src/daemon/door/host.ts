@@ -106,7 +106,10 @@ export class DoorHost implements DoorSeams {
     return this.handlers.get(t)
   }
 
-  decorate(meta: SlotMeta, state: SlotState): void { this.attentionService.decorate(meta, state) }
+  decorate(meta: SlotMeta, state: SlotState): void { this.attentionService.decorate(meta, state); this.desks.decorate(meta, state) }
+
+  /** What a slot born now records as its origin (see DeskService.originFor). */
+  originFor(deskId: string | undefined): Pick<SlotMeta, 'originDesk' | 'originPending'> { return this.desks.originFor(deskId) }
 
   stateChanged(state: SlotState): void { this.suspend.stateChanged(state); this.attentionService.stateChanged(state); this.slotsService.stateChanged(state); this.delivery.stateChanged(state) }
 
