@@ -133,7 +133,7 @@ Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20
 
 | Limite | Padrão | O que protege | Variável |
 |---|---|---|---|
-| `maxPreAuth` | 4096 bytes | Maior quadro antes de a conexão provar quem é. | `RELAY_LIMIT_MAX_PRE_AUTH` |
+| `maxPreAuth` | 4096 bytes | Maior quadro antes de a conexão provar quem é. Os bytes de uma conexão pendente são contados conforme chegam: passou disso (com folga para o cabeçalho), ela cai na hora, sem esperar o quadro terminar. | `RELAY_LIMIT_MAX_PRE_AUTH` |
 | `maxOuter` | 262 152 bytes | Maior quadro depois de autenticado; é também o `maxPayload` do WebSocket. | `RELAY_LIMIT_MAX_OUTER` |
 | `authDeadlineMs` | 10 000 | Tempo que uma conexão tem para se autenticar. | `RELAY_LIMIT_AUTH_DEADLINE_MS` |
 | `failDelayMs` | 500 | Atraso das recusas uniformes (todas parecem iguais e saem no mesmo tempo). | `RELAY_LIMIT_FAIL_DELAY_MS` |

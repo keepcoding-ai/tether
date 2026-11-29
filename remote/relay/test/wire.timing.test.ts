@@ -4,6 +4,7 @@
 import { afterEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
+import { connect as tcpConnect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WebSocket } from 'ws'
@@ -211,6 +212,42 @@ describe('relay over sockets: transport limits', () => {
 
     await assert.rejects(connect(r.port, 'device', { protocol: null }), /400/)
     await assert.rejects(connect(r.port, 'device', { protocol: 'other' }), /400/)
+    await r.close()
+  })
+
+  test('T8-3: a pending socket that declares a 200 KB frame and sends it slowly is dropped before 8 KB arrive', async () => {
+    const { r, logs } = await relay()
+    // A raw TCP client: a WebSocket library would not let the test send half a frame.
+    const sock = tcpConnect({ host: 'localhost', port: r.port })
+    let got = Buffer.alloc(0)
+    let closed = false
+    sock.on('data', (b: Buffer) => { got = Buffer.concat([got, b]) })
+    sock.on('close', () => { closed = true })
+    sock.on('error', () => {}) // the reset of a terminated socket
+    await new Promise<void>((resolve, reject) => { sock.once('connect', () => resolve()); sock.once('error', reject) })
+    const key = Buffer.from(randomBytes(16)).toString('base64')
+    sock.write(`GET /v1/device HTTP/1.1\r\nHost: localhost:${r.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+      `Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: ${WS_SUBPROTOCOL}\r\n\r\n`)
+    await until(() => got.includes('\r\n\r\n'), 3000, 'the upgrade answer')
+    assert.match(got.toString('latin1'), /^HTTP\/1\.1 101 /)
+    // FIN, binary; masked, 64-bit length 200 000; a zero mask. Then the payload, 512 bytes every 20 ms.
+    const header = Buffer.alloc(14)
+    header[0] = 0x82
+    header[1] = 0x80 | 127
+    header.writeBigUInt64BE(200_000n, 2)
+    sock.write(header)
+    let sent = header.length
+    const chunk = Buffer.alloc(512, 0x20)
+    while (!closed && sent < 200_000) {
+      sock.write(chunk)
+      sent += chunk.length
+      await sleep(20)
+    }
+    assert.ok(closed, 'the socket was dropped')
+    assert.ok(sent < 8_192, `${sent} bytes sent before the drop`)
+    assert.ok(logs.some(l => l.includes('"frame.too-big"') && l.includes('"stage":"pre-auth"')))
+    await until(() => r.stats().peers === 0 && r.stats().pending === 0, 2000, 'the dropped socket leaves the core')
+    sock.destroy()
     await r.close()
   })
 

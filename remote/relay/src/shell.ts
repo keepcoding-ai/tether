@@ -56,6 +56,12 @@ export interface RelayServer {
 
 const PATHS: Record<string, Leg> = { '/v1/house': 'house', '/v1/device': 'device' }
 
+/**
+ * What a pending socket may send beyond `maxPreAuth`: the WebSocket header of its one frame (at most 14 bytes) and room
+ * for a control frame (a close or a ping, at most 131 bytes each).
+ */
+const PRE_AUTH_SLACK = 512
+
 /** A ban file bigger than this is not read: the core keeps `maxOperatorBans` ids (~65 bytes a line), the rest is noise. */
 const MAX_BANS_FILE_BYTES = 8 * 1024 * 1024
 
@@ -136,6 +142,22 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
       ws.on('close', () => { sockets.delete(ws); if (peer) core.closed(peer) })
       ws.on('error', () => ws.terminate())
       if (!peer) return
+      // Before admission the one frame may be `maxPreAuth`, but `ws` would buffer up to `maxPayload` (MAX_OUTER) of a
+      // frame that never ends, and the core sees a frame only once it is whole. So the bytes of a pending socket are
+      // counted as they come, on the raw socket, and past the one frame it may send the socket goes (T8-3). Once the
+      // peer is admitted or closed the meter takes itself off at the next chunk: an admitted socket costs nothing here.
+      let received = head.length
+      const cap = limits.maxPreAuth + PRE_AUTH_SLACK
+      const meter = (chunk: Buffer): void => {
+        if (!peer.pending) { socket.off('data', meter); return }
+        received += chunk.length
+        if (received <= cap) return
+        socket.off('data', meter)
+        o.log?.('frame.too-big', { leg, stage: 'pre-auth' })
+        core.closed(peer)
+        ws.terminate()
+      }
+      socket.on('data', meter)
       ws.on('message', (data, isBinary) => {
         // A defect in the core must cost one socket, never the process and every other house.
         try { core.message(peer, toBytes(data), isBinary) }
