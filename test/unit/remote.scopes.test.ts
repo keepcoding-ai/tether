@@ -403,7 +403,7 @@ describe("the class 'observe' (RR6 6.1, 6.2): peeking at a terminal without sett
     assert.deepEqual([line('peek.terminal.open').body, line('peek.terminal.open').pipe], [['slotId'], ['attach']])
     assert.deepEqual([line('peek.terminal.close').body, line('peek.terminal.close').pipe], [['stream'], ['detach']])
     const input = line('peek.terminal.input')
-    assert.deepEqual([input.scope, input.presence, input.mutates, input.gesture, input.body, input.pipe], ['peek:terminal:write', 'window', true, true, ['stream', 'seq', 'data'], ['input']])
+    assert.deepEqual([input.scope, input.presence, input.mutates, input.gesture, input.body, input.pipe], ['peek:terminal:write', 'window', true, true, ['stream', 'seq', 'data', 'pad'], ['input']])
     // RR6 6.4 (fio-spec 20): a process's record and an agent's last answer are READ lines: the read scope, no write scope, no
     // window, and no line of them emits `input` (the only line that does is the terminal's).
     for (const n of ['peek.proc.open', 'peek.proc.close', 'peek.agent.last-answer'] as const) {

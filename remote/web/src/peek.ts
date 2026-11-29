@@ -8,7 +8,7 @@
 // The screen's first frames may come before the open's answer is read (the session hands the answer to a promise and the
 // event after it at once): while an open is on its way, the frames of a stream not yet known wait, and those of the stream
 // the answer names are drawn as soon as it is read.
-import { encodePeekAck } from '../../../src/remote/peek.ts'
+import { encodePeekAck, peekInputBody } from '../../../src/remote/peek.ts'
 import { EVT, opByName, randomBytes, RES_STATUS, type Bytes } from '../../../src/remote/index.ts'
 import { refusalWords } from './manage-rules.ts'
 import {
@@ -307,7 +307,8 @@ export function createPeeker(d: PeekerDeps): Peeker {
       if (!b) return
       this.#sending = true
       this.#lastSendAt = now()
-      void s.request(INPUT, { stream, seq: b.seq, data: b.data }, { mutates: true }).then(r => this.#answered(s, stream, b.seq, r))
+      // Padded to one step while the keys fit (src/remote/peek.ts peekInputBody): the relay sees no length below it.
+      void s.request(INPUT, peekInputBody(stream, b.seq, b.data), { mutates: true }).then(r => this.#answered(s, stream, b.seq, r))
     }
 
     async #answered(s: PeekSession, stream: number, seq: number, r: PeekReply): Promise<void> {

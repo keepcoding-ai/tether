@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { CLOSE, EVT, OP_CODES, RES_STATUS, toHex, type Bytes } from '../../src/remote/index.ts'
-import { encodePeekAck, PEEK_INPUT_MAX_BYTES } from '../../src/remote/peek.ts'
+import { encodePeekAck, PEEK_INPUT_MAX_BYTES, PEEK_INPUT_PAD_MAX, peekInputBody } from '../../src/remote/peek.ts'
 import { DeviceLimiter } from '../../src/remoted/limits.ts'
 import { actId, ORIGIN, present, registerAndUnlock, type SoftAuthenticator } from './remoted.authenticator.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
@@ -111,6 +111,21 @@ describe('peeking at a terminal through the house', () => {
     assert.ok(term(stream).text.includes(`${CANARY}-vivo`), 'the ring as it is now')
   })
 
+  test('keys padded to one step (temper O-4): the house takes them, drops the pad and refuses a pad over its ceiling or of another type', async () => {
+    const auditsBefore = audits('peek.terminal.input').length
+    const padded = peekInputBody(stream, 3, 'pwd\r')
+    assert.equal(typeof padded.pad, 'string')
+    assert.deepEqual(await call(OP['peek.terminal.input'], padded), { status: RES_STATUS.ok, body: { seq: 3 } })
+    assert.deepEqual(await call(OP['peek.terminal.input'], { stream, seq: 4, data: 'cd\r', pad: '' }), { status: RES_STATUS.ok, body: { seq: 4 } })
+    assert.deepEqual(await call(OP['peek.terminal.input'], { stream, seq: 5, data: 'x', pad: '.'.repeat(PEEK_INPUT_PAD_MAX + 1) }), { status: RES_STATUS.badRequest, body: { error: 'bad-request' } })
+    assert.deepEqual(await call(OP['peek.terminal.input'], { stream, seq: 5, data: 'x', pad: 64 }), { status: RES_STATUS.badRequest, body: { error: 'bad-request' } })
+    assert.deepEqual(panes.typed.slice(-2), [{ slotId: 's1', data: 'pwd\r' }, { slotId: 's1', data: 'cd\r' }], 'the keys alone reach the pipe')
+    assert.equal(panes.typed.some((k) => k.data.includes('.'.repeat(8))), false)
+    const lines = bench.audits().filter((a) => a.act === 'peek.terminal.input').slice(auditsBefore)
+    assert.deepEqual(lines.map((a) => [a.result, a.target]), [['ok', 's1'], ['ok', 's1'], ['badRequest', undefined], ['badRequest', undefined]])
+    assert.equal(JSON.stringify(lines).includes('pad'), false, 'nor the audit')
+  })
+
   test('a second look at the same pane is a stream of its own on the one observer; closing one keeps the pane, closing both lets it go', async () => {
     const before = panes.detaches.length
     const other = await call(OP['peek.terminal.open'], { slotId: 's1' })
@@ -141,9 +156,10 @@ describe('peeking at a terminal through the house', () => {
     assert.deepEqual([panes.detaches.length, [...panes.attached], bench.house.peekLoad().streams], [before + 1, [], 0])
     assert.equal((await call(OP['peek.terminal.input'], { stream, seq: 3, data: 'x' })).status, RES_STATUS.presenceRequired)
     assert.equal((await call(OP['peek.terminal.open'], { slotId: 's1' })).status, RES_STATUS.locked)
-    assert.equal(panes.typed.length, 2)
+    assert.equal(panes.typed.length, 4)
     assert.deepEqual(audits('peek.terminal.end').at(-1), ['locked', 's1'])
-    assert.deepEqual(audits('peek.terminal.typed'), [[`bytes:${`echo ${CANARY}-tecla\r`.length}`, 's1'], ['bytes:3', 's1']], 'the bytes typed, said when each stream ended')
+    // The second stream typed 'ls\r', 'pwd\r' (padded) and 'cd\r': 10 bytes, the pads counted nowhere.
+    assert.deepEqual(audits('peek.terminal.typed'), [[`bytes:${`echo ${CANARY}-tecla\r`.length}`, 's1'], ['bytes:10', 's1']], 'the bytes typed, said when each stream ended')
   })
 
   test('a device without the write scope sees and does not type; without the read scope its peek ends and nothing more opens', async () => {

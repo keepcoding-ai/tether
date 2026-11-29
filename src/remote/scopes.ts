@@ -312,7 +312,7 @@ export const OP_TABLE = {
   // The person's keys into the pane she is peeking at: a scope of its own and the elevation window (7.3, "digitar em
   // terminal"), checked on EVERY message (rule 6). Numbered in the terminal session (`seq`): a repeat types nothing, a gap is
   // refused, so a reconnection neither repeats nor reorders keys. Its own rate (limits.ts), never the gestures' 30 a minute.
-  'peek.terminal.input': { scope: 'peek:terminal:write', presence: 'window', mutates: true, gesture: true, body: ['stream', 'seq', 'data'], pipe: ['input'] },
+  'peek.terminal.input': { scope: 'peek:terminal:write', presence: 'window', mutates: true, gesture: true, body: ['stream', 'seq', 'data', 'pad'], pipe: ['input'] },
   // A background process's record, read only (RR6 6.4; src/remote/peek.ts): the same flow as a terminal's, from tetherd's
   // `proc-attach`. The scope is the READ one and no line of the process's source takes keys, so a device that cannot type
   // still sees it and none types into it. The open's actId is the session's id, as `peek.terminal.open`.

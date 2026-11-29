@@ -100,13 +100,48 @@ function loneSurrogate(s: string): boolean {
   return false
 }
 
+// ---- the size the relay sees of the keys -----------------------------------------------------------------------------
+// The record pads every plaintext to a step (content.ts paddedSize: 64, 128, 256, ...), so the relay sees the step of each
+// `peek.terminal.input`, never its exact size. Below 128 that step would still tell one key from a short batch (a password
+// sent at once by the device's "Senha" button): the device fills the body with `pad` so that every message whose keys fit
+// lands on the step of PEEK_INPUT_FLOOR_BYTES; past it, the steps of the record hold. The house checks `pad` for its type
+// and ceiling and drops it: it reaches neither the pipe, the log, the audit, the ceiling of `data` nor the keys' byte bucket.
+// Residue, written: the relay still sees how many messages of keys go and when, so keys typed one by one on a keyboard
+// still show their count.
+
+/** The step every `peek.terminal.input` whose keys fit is padded to, in bytes of the record's plaintext. */
+export const PEEK_INPUT_FLOOR_BYTES = 128
+/** The longest `pad` the house takes (enough to reach the floor from the smallest body). */
+export const PEEK_INPUT_PAD_MAX = 64
+/** The one character a device pads with. */
+const PAD_CHAR = '.'
 /**
- * `peek.terminal.input { stream, seq, data }`: the keys as the terminal takes them (text and control characters alike: the
- * person's Enter, Ctrl+C and arrows are keys), 1 to PEEK_INPUT_MAX_BYTES of UTF-8, numbered from 1 in the terminal session.
- * `bytes` is what the audit counts; the keys themselves go nowhere but the pipe.
+ * What the plaintext of a `peek.terminal.input` holds besides its JSON body: the record's header (type and length, 5), the
+ * REQ's header (reqId, op, flags: 7) and the actId (16) every message of keys carries (content.ts padPlaintext, encodeReq).
+ */
+const INPUT_PLAINTEXT_OVERHEAD = 5 + 7 + 16
+/** `,"pad":""`: what the field adds to the JSON besides its characters. */
+const PAD_FIELD_BYTES = 9
+
+/**
+ * The body of `peek.terminal.input` as a device sends it (JSON): `pad` makes its record's plaintext exactly
+ * PEEK_INPUT_FLOOR_BYTES when the keys fit; a body that already fills the floor, or passes it, goes without `pad`.
+ */
+export function peekInputBody(stream: number, seq: number, data: string): { stream: number; seq: number; data: string; pad?: string } {
+  const body = { stream, seq, data }
+  const fill = PEEK_INPUT_FLOOR_BYTES - INPUT_PLAINTEXT_OVERHEAD - utf8Length(JSON.stringify(body)) - PAD_FIELD_BYTES
+  return fill >= 0 && fill <= PEEK_INPUT_PAD_MAX ? { ...body, pad: PAD_CHAR.repeat(fill) } : body
+}
+
+/**
+ * `peek.terminal.input { stream, seq, data, pad? }`: the keys as the terminal takes them (text and control characters alike:
+ * the person's Enter, Ctrl+C and arrows are keys), 1 to PEEK_INPUT_MAX_BYTES of UTF-8, numbered from 1 in the terminal
+ * session. `bytes` is what the audit counts; the keys themselves go nowhere but the pipe. `pad` (peekInputBody) is checked
+ * and dropped: it is not returned.
  */
 export function peekInputArgs(body: Readonly<Record<string, unknown>>): { stream: number; seq: number; data: string; bytes: number } | PeekRefusal {
-  const { stream, seq, data } = body
+  const { stream, seq, data, pad } = body
+  if (pad !== undefined && (typeof pad !== 'string' || pad.length > PEEK_INPUT_PAD_MAX)) return 'bad-request'
   if (!isStream(stream) || typeof seq !== 'number' || !Number.isInteger(seq) || seq < 1 || seq > PEEK_SEQ_MAX) return 'bad-request'
   if (typeof data !== 'string' || data === '' || loneSurrogate(data)) return 'bad-request'
   if (data.length > PEEK_INPUT_MAX_BYTES) return 'too-long'

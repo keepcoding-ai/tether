@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import { decodePeekAck, LAST_ANSWER_MAX_CHARS, PEEK_ACK_EVERY_BYTES, PEEK_INPUT_MAX_BYTES } from '../../src/remote/peek.ts'
+import { decodePeekAck, LAST_ANSWER_MAX_CHARS, PEEK_ACK_EVERY_BYTES, PEEK_INPUT_MAX_BYTES, peekInputBody } from '../../src/remote/peek.ts'
 import { EVT, opByName, RES_STATUS, toHex, type Bytes } from '../../src/remote/index.ts'
 import { createPeeker, type PeekReply, type PeekSession, type PeekSink, type PeekState } from '../../remote/web/src/peek.ts'
 import {
@@ -401,7 +401,8 @@ describe('the flow of a peek (peek.ts)', () => {
     assert.equal(windows.length, 1)
     run.type('echo a\r')
     const first = s.last(INPUT)
-    assert.deepEqual(first.body, { stream: 3, seq: 1, data: 'echo a\r' })
+    assert.deepEqual(first.body, peekInputBody(3, 1, 'echo a\r'))
+    assert.equal(typeof (first.body as { pad?: unknown }).pad, 'string', 'every message of keys goes padded')
     run.type('b')
     first.answer({ status: RES_STATUS.presenceRequired, body: {} })
     await settle()
@@ -409,18 +410,18 @@ describe('the flow of a peek (peek.ts)', () => {
     tick(KEY_GAP_MS)
     const again = s.last(INPUT)
     assert.notEqual(again, first)
-    assert.deepEqual(again.body, { stream: 3, seq: 1, data: 'echo a\r' }, 'the same message, the same number')
+    assert.deepEqual(again.body, peekInputBody(3, 1, 'echo a\r'), 'the same message, the same number')
     again.answer({ status: RES_STATUS.limit, body: { error: 'slow-down' } })
     await settle()
     const n = s.calls.length
     tick(500)
     assert.equal(s.calls.length, n, 'it waits')
     tick(1_000)
-    assert.deepEqual(s.last(INPUT).body, { stream: 3, seq: 1, data: 'echo a\r' })
+    assert.deepEqual(s.last(INPUT).body, peekInputBody(3, 1, 'echo a\r'))
     s.last(INPUT).answer({ status: RES_STATUS.ok, body: { seq: 1 } })
     await settle()
     tick(KEY_GAP_MS)
-    assert.deepEqual(s.last(INPUT).body, { stream: 3, seq: 2, data: 'b' }, 'what gathered goes next')
+    assert.deepEqual(s.last(INPUT).body, peekInputBody(3, 2, 'b'), 'what gathered goes next')
     s.last(INPUT).answer({ status: RES_STATUS.ok, body: { seq: 2 } })
     await settle()
     run.stopTyping()
@@ -468,7 +469,7 @@ describe('the flow of a peek (peek.ts)', () => {
     open2.answer({ status: RES_STATUS.ok, body: { stream: 2, cols: 80, rows: 24, seq: 1 } })
     await settle()
     tick(KEY_GAP_MS)
-    assert.deepEqual(s2.last(INPUT).body, { stream: 2, seq: 2, data: 'echo 2\r' }, 'the batch the house did not take, once, with its number')
+    assert.deepEqual(s2.last(INPUT).body, peekInputBody(2, 2, 'echo 2\r'), 'the batch the house did not take, once, with its number')
   })
 
   test('the house closes the peek: the sentence, "Espiar de novo" reopens with the same id; a closed stream of another is not this one', async () => {
