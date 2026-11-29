@@ -3,10 +3,9 @@
 // The launch arguments come from the engine's conductor (`model` and `effort` included). The first-open dialogs are the conductor's
 // `boot`, run in the background: the verb does not wait for the agent to come up. `brief` is a `send` queued right after.
 import { slotTitle } from '../../../../app/shared/agent-info.ts'
-import type { SlotKind, SlotState } from '../../../../src/daemon/protocol.ts'
+import type { DeskMapDesk, SlotKind, SlotState } from '../../../../src/daemon/protocol.ts'
 import { conductorRegistry, type ConductorTarget } from '../../conductor-api.ts'
 import { buildContext } from '../context.ts'
-import { ownsDesk } from '../ownership.ts'
 import { capabilityOn, OBJECT_KEYS, type Inventory } from '../../rules.ts'
 import { ok, optString, refuse, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
 import { deliverAsOwner } from './send.ts'
@@ -25,7 +24,7 @@ export const openVerb: VerbDef = {
     properties: {
       kind: { type: 'string', description: "The engine ('claude', 'soul', 'codex'...) or 'shell'." },
       cwd: { type: 'string', description: 'The working folder.' },
-      desk: { type: 'string', description: 'The desk (id or name). Absent: your only desk.' },
+      desk: { type: 'string', description: 'The desk (id or name). Absent: the one that fits you (a desk of yours, else the one of your own pane, else the one on the screen).' },
       name: { type: 'string' },
       profile: { type: 'string', description: 'Launch profile id.' },
       model: { type: 'string' },
@@ -53,19 +52,18 @@ export const openVerb: VerbDef = {
     // No profile asked: the engine's default one, as when the person opens a pane of that engine in the app (Soul: `-g`).
     const profile = asked ?? deps.api.profiles.defaultFor(kind)?.id
 
-    // The desk: the one asked for, else the only desk the caller owns.
-    const map = deps.api.desks.map()
-    const mine = deps.store.ownedDesks().filter(([, o]) => o.owner === owner && !o.ended).map(([id]) => id)
+    // The desk: the one pointed at (it must exist; no lock), else the one the placement rule gives this agent.
     const wanted = optString(args, 'desk')
     let deskId: string
     if (wanted) {
-      const d = map?.desks.find((x) => x.id === wanted) ?? map?.desks.find((x) => x.name === wanted)
-      if (!d) refuse('unknown-desk', `a mesa ${wanted} não existe`)
-      if (!ownsDesk(deps.store, owner, d.id)) refuse('not-owner', `a mesa ${d.name} não é sua`)
-      deskId = d.id
+      let desk: DeskMapDesk
+      try { desk = deps.api.desks.pointed(wanted) } catch (e) { refuse('unknown-desk', (e as Error).message) }
+      if (desk.kind === 'system') refuse('bad-request', `a mesa "${desk.name}" é de sistema`)
+      deskId = desk.id
     } else {
-      if (mine.length !== 1) refuse('no-desk', mine.length === 0 ? 'você não é dono de nenhuma mesa' : 'você tem mais de uma mesa: diga qual em `desk`')
-      deskId = mine[0]!
+      const placed = deps.api.desks.placeForAgent(owner)
+      if (!placed) refuse('no-desk', 'não há mesa comum onde abrir a guia')
+      deskId = placed.deskId
     }
     const inv = deps.api.objects.get<Inventory>('desk', deskId, OBJECT_KEYS.inventory)
     if (!capabilityOn('open-close', inv)) refuse('off', 'abrir e fechar guias está desligado nesta mesa')
@@ -88,6 +86,7 @@ export const openVerb: VerbDef = {
       ...(name ? { name } : {}), ...(profile ? { profileId: profile } : {}), ...(all.length ? { args: all } : {}),
     })
     const paneId = slot.slotId
+    deps.api.desks.agentOpened(owner, deskId)
     touch(deps, paneId, owner, 'open')
 
     // First-open dialogs: the conductor's, in the background (the agent is not up yet).

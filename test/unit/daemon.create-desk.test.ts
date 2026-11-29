@@ -62,11 +62,14 @@ describe('pipe create with a target desk (R4b)', () => {
     assert.deepEqual(after.find((s) => s.slotId === byName.slot!.slotId)?.paneRequest, { deskId: 'd5' })
   })
 
-  test('refused with a reason: unknown desk, sleeping desk, ambiguous name, bad value; no slot is born', async () => {
+  test('a sleeping desk is accepted: the pane is born asleep', async () => {
+    assert.deepEqual((await create({ desk: 'd2' })).slot?.paneRequest, { deskId: 'd2' })
+  })
+
+  test('refused with a reason: unknown desk, ambiguous name, bad value; no slot is born', async () => {
     const before = ((await rec.client.request({ t: 'list' })).slots ?? []).length
     await assert.rejects(create({ desk: 'nao-existe' }), (e: unknown) => refused(e) && /não existe/.test((e as Error).message))
-    await assert.rejects(create({ desk: 'd2' }), (e: unknown) => refused(e) && /hibernando/.test((e as Error).message))
-    await assert.rejects(create({ desk: 'Repetida' }), (e: unknown) => refused(e) && /mais de uma/.test((e as Error).message))
+    await assert.rejects(create({ desk: 'Repetida' }), (e: unknown) => refused(e) && /mais de uma/.test((e as Error).message) && /d3/.test((e as Error).message) && /d4/.test((e as Error).message))
     await assert.rejects(create({ desk: '' }), refused)
     await assert.rejects(create({ desk: 7 }), refused)
     assert.equal(((await rec.client.request({ t: 'list' })).slots ?? []).length, before)
