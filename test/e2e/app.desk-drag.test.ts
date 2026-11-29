@@ -58,7 +58,8 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   page.setDefaultTimeout(10_000)
   page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
   page.on('console', m => { if (m.type() === 'error') console.error(`renderer console: ${m.text()}`) })
-  await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  // The toolbar folds `#conn` into the menu when the capsule is wide (many desks, d58dbe54): attached, not visible.
+  await page.waitForSelector('#conn.on', { state: 'attached', timeout: 30_000 })
   return { app, page }
 }
 
