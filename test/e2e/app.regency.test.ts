@@ -758,7 +758,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     await page.click('.rg-tab[data-tab="tether"]')
     await until('on "Tether"', async () => (await tab()) === 'tether')
     const heights = (sel: string): Promise<number[]> => page.locator(sel).evaluateAll(es => es.map(e => (e as unknown as { getBoundingClientRect(): { height: number } }).getBoundingClientRect().height))
-    for (const sel of ['.rg-seg-b', '.rg-chip', '.rg-search-open', '.rg-tree .rg-act[data-action="row-menu"]']) {
+    for (const sel of ['.rg-seg-b', '.rg-chip', '.rg-hd-b', '.rg-tree .rg-act[data-action="row-menu"]']) {
       const boxes = await heights(sel)
       assert.ok(boxes.length > 0 && boxes.every(h => h >= 44), `${sel} is a 44 px target (${boxes.join(', ')})`)
     }
