@@ -83,8 +83,11 @@ export interface Limits {
    * 32 devices × deniedPerDevice (512) + rateDenyMax (256) + this (256) = DENY_MAX.
    */
   denyRevokeReserve: number
-  /** The native notice of a refused deny list (R_NOTICE 0x02) at most once in this long; the audit gets every one. */
-  relayNoticeEveryS: number
+  /**
+   * At most one change of K_T in this long for a full deny list (R_NOTICE 0x02 confirmed as `deny-full`, fio-spec 6.1 E-6):
+   * a second one inside the window is only audited, so a list that fills again never turns into a loop of changes.
+   */
+  ticketRotateEveryS: number
   /**
    * H_DENY frames the house sends, a token bucket: this many a minute, this many at once. The relay's own bucket per house
    * (30 a minute, burst 16, remote/relay/src/limits.ts) refuses what passes it with R_NOTICE 0x02 and counts a violation;
@@ -172,7 +175,7 @@ export const LIMITS: Readonly<Limits> = Object.freeze({
   usedKeyIdsPerDevice: 64,
   rateDenyMax: 256,
   denyRevokeReserve: 256,
-  relayNoticeEveryS: 3600,
+  ticketRotateEveryS: 3600,
   denyFramesPerMin: 20,
   denyFramesBurst: 8,
   denyRateHoldS: 60,

@@ -1,7 +1,8 @@
 // The house keys (fio-spec 1.2, 5.1, 6.2, 6.3), made by the only writer of <home>/remote/: K_H once; K_R with a 30-day
 // certificate, replaced 15 days before it ends; K_T with a 90-day certificate, a new one as soon as the newest has less
 // than ADMIT_TTL + 1 day left (so a ticket of 30 days always fits under a certificate), the previous one kept until its
-// certificate ends (the relay still admits the tickets it signed). K_V (VAPID, RR4 4.4): once, independent of K_H (a new
+// certificate ends (the relay still admits the tickets it signed), except in a change out of turn for a full deny list
+// (rotateTicketKey: the new one alone). K_V (VAPID, RR4 4.4): once, independent of K_H (a new
 // identity keeps it; it certifies nothing and nothing certifies it, M-11). The private halves are generated extractable
 // only to be written as PKCS#8; the portal re-imports them non-extractable (src/remoted/keyfiles.ts).
 import {
@@ -78,6 +79,20 @@ export async function ensureKeys(cur: KeyTexts, nowS: number): Promise<KeyTexts>
     out.ticket = JSON.stringify({ v: 1, role: 'ticket', keys: keys.slice(-2) } satisfies TicketKeyFile) + '\n'
   }
   return out
+}
+
+/**
+ * A K_T change out of turn (fio-spec 6.1 E-6, the relay's deny list full): a new key with a new 90-day certificate, and
+ * ONLY it in the file. The previous keys leave, so the next H_AUTH registers no certificate of theirs and every ticket
+ * they signed dies at the relay; nothing of them needs denying any more. Throws when K_H is not there to certify.
+ */
+export async function rotateTicketKey(houseText: string | undefined, nowS: number): Promise<string> {
+  const house = tryParse<HouseKeyFile>(houseText)
+  if (!house || house.v !== 1 || house.role !== 'house') throw new Error('house.key missing: no K_T change')
+  const kH = await importRoleKey('house', house)
+  const k = await fresh('ticket')
+  const cert = toHex(await issueKeyCert(kH, { role: CERT_ROLE_TICKET, pub: fromHex(k.pub), notBefore: nowS, notAfter: nowS + KEYCERT_TTL_T_S }))
+  return JSON.stringify({ v: 1, role: 'ticket', keys: [{ ...k, cert }] } satisfies TicketKeyFile) + '\n'
 }
 
 function safeNotAfter(certHex: string): number {

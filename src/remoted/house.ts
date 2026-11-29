@@ -246,8 +246,6 @@ export class House {
   readonly #rateDeny = new Map<string, number>()
   /** Old tickets of renewals whose denial is still due (RENEW_DENY_AFTER_MS): room of the list already promised. */
   #denyPending = 0
-  /** When the person last got the native notice of a refused deny list. */
-  #relayNoticeMs: number | undefined
   /** Entries waiting for an H_DENY (ticketId → exp, the largest exp of each), joined into frames by #flushDeny. */
   readonly #denyQueue = new Map<string, number>()
   /** The house's bucket of H_DENY frames (limits.ts `denyFramesPerMin`, `denyFramesBurst`): kept across links, as the relay's is. */
@@ -1884,7 +1882,8 @@ export class House {
    * - `deny-full`: what this link asked the relay to hold passes DENY_MAX, so an H_DENY was refused whole and what it
    *   carried (a revocation, a superseded ticket) is not refused there: the portal still refuses those devices, the relay
    *   no longer does. No H_DENY more on this link (each would be refused again); the next link sends the whole list. The
-   *   person gets a native notice at most once per `relayNoticeEveryS`.
+   *   extension is told (note `deny-full`): it changes K_T, so the old tickets die and the list empties (E-6), at most
+   *   once per `ticketRotateEveryS`; it gives the person the native notice.
    * - `deny-rate`: the list has room and an H_DENY went within DENY_IN_FLIGHT_MS: the relay's bucket ran out. The entries of
    *   the frames in flight wait in the queue again, and no H_DENY goes for a hold that doubles with each such refusal
    *   within ten minutes (limits.ts `denyRateHoldS`): never five violations in ten minutes, the relay's ban.
@@ -1903,9 +1902,7 @@ export class House {
       this.#relayFull = true
       this.#denyQueue.clear()
       this.#audit('relay.notice', 'deny-full')
-      if (this.#relayNoticeMs !== undefined && nowMs - this.#relayNoticeMs < this.#lim.relayNoticeEveryS * 1000) return
-      this.#relayNoticeMs = nowMs
-      this.#d.notice('O relay recusou a lista de bloqueio deste computador: um aparelho revogado ainda chega ao relay, mas não entra na máquina. Confira os aparelhos na tela do tether.')
+      this.#d.note({ note: 'deny-full' })
       return
     }
     if (this.#denyInFlight.length === 0) {

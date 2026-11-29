@@ -14,7 +14,8 @@
 // - The security lines (pairing, revocation, the registration and the accepted proofs of biometrics, the lockout, the
 //   notices of the relay, the remote turned on or off, the address of the phone's app and the credentials it voids, the
 //   relay chosen (`remote.relay`, `<keep|own>:<host>`), the Keep's terms accepted (`remote.accept`, `v:<version>`) and a
-//   relay change that revoked the paired devices (`remote.relay-change`, `revoked:<n>`)) also go to audit-security.jsonl, a
+//   relay change that revoked the paired devices (`remote.relay-change`, `revoked:<n>`), a change of K_T for a full deny
+//   list (`remote.ticket-rotate`, `by:deny-full` or `held:deny-full`)) also go to audit-security.jsonl, a
 //   rotation of their own that no common line touches, so a flood of refusals never pushes them off the disk.
 import { join } from 'node:path'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
@@ -62,7 +63,7 @@ export function auditField(v: string): string {
 }
 
 /** Acts that are security lines whatever their result: none of them can be repeated at will by a paired device. */
-const SECURITY_ACTS = /^(pair\.[\w.-]+|remote\.(on|off|web|relay|relay-change|accept)|relay\.notice|portal\.exit|uv\.lockout|uv\.sign-count|uv\.credential-stale|device\.revoke\.closed)$/
+const SECURITY_ACTS = /^(pair\.[\w.-]+|remote\.(on|off|web|relay|relay-change|accept|ticket-rotate)|relay\.notice|portal\.exit|uv\.lockout|uv\.sign-count|uv\.credential-stale|device\.revoke\.closed)$/
 /** Acts that are security lines when they happened (a device's refused attempts are common lines: it can repeat them). */
 const SECURITY_WHEN_DONE = /^(uv\.register|uv\.assert|device\.revoke|device\.revoke-self|device\.scopes)$/
 const DONE = /^(ok|by:)/

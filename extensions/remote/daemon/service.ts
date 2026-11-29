@@ -29,8 +29,9 @@ import {
   PAIR_ID_RE, pairedRelay, parseConfig, parseRegistry, pruneRegistry, relayAud, relayChangeVoids, relayOf, RELAY_CHANGE_WARNING, renewDevice, sanitizeLive, scopeBits,
   SCOPE_MIGRATION_IDS, servedRelay, serializeRegistry, toPortalDevice, webUrlAllowed, withScopes, type DeviceEntry, type RelayChoice, type RemoteConfig, type RemoteRequest,
 } from '../rules.ts'
+import { makeNotice } from '../../../src/remoted/notice.ts'
 import { AuditLog } from './audit.ts'
-import { ensureKeys } from './keys.ts'
+import { ensureKeys, rotateTicketKey } from './keys.ts'
 import { newPortalCredential, spawnPortal, type PortalChild, type SpawnPortal } from './portal.ts'
 
 /** The requests that only read: every other one of the pipe changes state or is a gesture, so it leaves a line even when refused. */
@@ -39,6 +40,8 @@ const CMD_TIMEOUT_MS = 15_000
 const PENDING_CMDS_MAX = 8
 const RESPAWN_FIRST_MS = 2_000
 const RESPAWN_MAX_MS = 5 * 60_000
+/** The native notice of a K_T change for a full deny list (fio-spec 6.1 E-6): what happened, and what the person does. */
+export const DENY_FULL_NOTICE = 'A lista de bloqueio deste computador no relay encheu, e por segurança todos os aparelhos foram revogados. Os aparelhos pareados precisam parear de novo.'
 
 export interface RemoteDeps {
   home: string
@@ -52,6 +55,8 @@ export interface RemoteDeps {
   keepTerms?: { version: number; text: string }
   /** Whether the Keep's relay is up (default KEEP_RELAY.available; a unit test passes `true` to walk its path). */
   keepAvailable?: boolean
+  /** The machine's native notice (default src/remoted/notice.ts makeNotice, the portal's own; a test passes a recorder). */
+  notice?: (text: string) => void
 }
 
 type PortalState = { kind: 'off' } | { kind: 'starting' } | { kind: 'up' } | { kind: 'refused'; reason: string } | { kind: 'down'; reason: string }
@@ -79,10 +84,14 @@ export class RemoteService {
   #chain: Promise<unknown> = Promise.resolve()
   /** `webUrl` changed while no portal was up: the next init says so (ToPortal `webChanged`). */
   #webChanged = false
+  /** When K_T was last changed for a full deny list (LIMITS.ticketRotateEveryS): in memory, so a tetherd restart opens the window. */
+  #ticketRotatedMs: number | undefined
+  readonly #notice: (text: string) => void
 
   constructor(deps: RemoteDeps) {
     this.#d = deps
     this.#dir = join(deps.home, 'remote')
+    this.#notice = deps.notice ?? makeNotice(remoteBenchOn(deps.env, deps.home) ? deps.env : {}, deps.log)
     this.#auditLog = new AuditLog({
       dir: this.#dir, io: deps.io, now: () => this.#now, log: deps.log,
       ensureDir: async () => { if (!(await deps.io.exists(this.#dir))) await deps.executor.run('ensurePrivateDir', [this.#dir]) },
@@ -361,6 +370,7 @@ export class RemoteService {
         if (d && d.state !== 'revoked' && target) await this.#revoke(target, `device:${n.deviceId}`)
         return
       }
+      case 'deny-full': await this.#denyFull(); return
       case 'link': this.#link = n.state; return
       case 'sessions': this.#sessions = n.count; this.#live = sanitizeLive(n.live); return
       case 'audit': this.#audit(n.act, n.result, n.deviceId, n.target); return
@@ -377,6 +387,37 @@ export class RemoteService {
     await this.#saveRegistry()
     this.#audit('device.revoke', `by:${by}`, d.deviceId)
     this.#portal?.send({ t: 'revoke', deviceId: d.deviceId, deny: d.tickets.map((t) => ({ ticketId: t.ticketId, exp: t.exp })) })
+  }
+
+  /**
+   * The relay's deny list is full by the portal's own count (fio-spec 6.1 E-6). In the registry's chain, at most once per
+   * LIMITS.ticketRotateEveryS (a second one inside the window is only audited: no loop of changes):
+   *   1. every paired device is revoked (`by:deny-full`), written first as every revocation (spec 6.1);
+   *   2. K_T is changed for a new one ALONE in ticket.key: every ticket of the old keys dies at the relay with them;
+   *   3. nothing of those tickets is denied any more: the registry's deny list (and the new portal's) is empty;
+   *   4. the security line and the person's native notice;
+   *   5. the portal starts again: it loads the new key and its link presents only the new certificate in H_AUTH.
+   * The new key is made before anything is written, so a house without K_H changes nothing.
+   */
+  async #denyFull(): Promise<void> {
+    const nowMs = this.#now
+    if (this.#ticketRotatedMs !== undefined && nowMs - this.#ticketRotatedMs < LIMITS.ticketRotateEveryS * 1000) {
+      this.#audit('remote.ticket-rotate', 'held:deny-full')
+      return
+    }
+    const ticket = await rotateTicketKey(await this.#d.io.tryReadText(join(this.#dir, KEY_FILES.house)), Math.floor(nowMs / 1000))
+    this.#ticketRotatedMs = nowMs
+    const kept = this.#devices.filter((d) => d.state !== 'revoked')
+    for (const d of kept) await this.#revoke(d, 'deny-full')
+    await this.#write(KEY_FILES.ticket, ticket)
+    for (const d of this.#devices) { d.tickets = []; d.denied = [] }
+    await this.#saveRegistry()
+    this.#audit('remote.ticket-rotate', 'by:deny-full', undefined, `revoked:${kept.length}`)
+    this.#notice(DENY_FULL_NOTICE)
+    if (this.#portal) {
+      await this.#stopPortal()
+      if (this.#on) await this.#startPortal()
+    }
   }
 
   #command(cmd: Record<string, unknown> & { cmd: string }): Promise<unknown> {

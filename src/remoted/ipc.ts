@@ -105,6 +105,11 @@ export type PortalNote =
   /** device.revoke with its proof checked: `deviceId` revokes `target` (spec 6.1, from another device). */
   | { note: 'revoke-device'; deviceId: string; target: string }
   | { note: 'link'; state: 'up' | 'down' }
+  /**
+   * The relay's deny list is full by the house's own count (an R_NOTICE 0x02 confirmed as `deny-full`, fio-spec 6.1 E-6):
+   * the extension, the only writer of the keys, changes K_T, revokes every device and starts a portal with the new key.
+   */
+  | { note: 'deny-full' }
   /** The sessions changed (opened, ended, or what one does): the count and the devices live now. */
   | { note: 'sessions'; count: number; live: LiveDevice[] }
   /** One audit line: the kind of act, the device by id, the target by id or operation name, the result. Never content (M-10). */

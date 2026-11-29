@@ -36,16 +36,19 @@ async function makeHouse(o: { limits?: Partial<Limits>; startMs?: number } = {})
   const frames: DenyFrame[] = []
   const audits: { act: string; result: string }[] = []
   const notices: string[] = []
+  /** The notes `deny-full` the extension got (it changes K_T on one; fio-spec 6.1 E-6). */
+  let denyFull = 0
   const house = new House({
     keys: { kH, kT, certT }, aud: 'localhost:9', houseName: 'Casa de teste', attention: new AttentionView(),
     send: (b) => { const f = decodeOuter('house', 'end', b); if (f.type === 'H_DENY') frames.push({ atMs: clock, ids: f.entries.map((e) => toHex(e.ticketId)) }) },
-    ask: async () => {}, note: (n: PortalNote) => { if (n.note === 'audit') audits.push({ act: n.act, result: n.result }) },
+    ask: async () => {}, note: (n: PortalNote) => { if (n.note === 'audit') audits.push({ act: n.act, result: n.result }); if (n.note === 'deny-full') denyFull++ },
     notice: (t) => notices.push(t), log: () => {}, now: () => clock,
     ...(o.limits ? { limits: o.limits } : {}),
   })
   return {
     house, frames, audits, notices,
     get now() { return clock },
+    get denyFull() { return denyFull },
     /** Moves the clock in steps of `stepMs`, ticking the house at each. */
     async run(ms: number, stepMs = 1_000): Promise<void> {
       for (let t = 0; t < ms; t += stepMs) { clock += stepMs; await house.tick() }
@@ -128,6 +131,7 @@ describe('R_NOTICE 0x02, told apart by the house\'s own count', () => {
     assert.ok(refusedAt.length >= 3, 'the entries were tried again')
     assert.deepEqual(new Set(h.relayNotices()), new Set(['deny-rate']))
     assert.deepEqual(h.notices, [], 'a rate refusal is not a full list: no native notice')
+    assert.equal(h.denyFull, 0, 'a rate refusal is not a full list: K_T stays')
     for (const t of refusedAt) {
       const inWindow = refusedAt.filter((u) => u >= t && u - t < RELAY.windowMs).length
       assert.ok(inWindow < RELAY.violationsToBan, `${inWindow} refusals in the ten minutes from +${t - refusedAt[0]!} ms`)
@@ -144,11 +148,22 @@ describe('R_NOTICE 0x02, told apart by the house\'s own count', () => {
     await h.run(30_000)
     h.notice()
     assert.deepEqual(h.relayNotices(), ['limit'])
+    assert.equal(h.denyFull, 0, 'a refusal of something else is not a full list: K_T stays')
     await h.house.revoke('dev2', rows(1, Math.floor(h.now / 1000) + 86_400, 7))
     assert.equal(h.frames.length, 2, 'the next denial goes at once: no hold')
   })
 
-  test('full by the house\'s own count: `deny-full`, one native notice an hour, no H_DENY more on the link; the next link sends the whole list again', async () => {
+  test('a list of DENY_MAX at the relay is not over it: a 0x02 then is `deny-rate`, never `deny-full`', async () => {
+    const h = await makeHouse()
+    await h.house.init([], [])
+    h.house.linkUp()
+    await h.house.revoke('dev', rows(DENY_MAX, Math.floor(h.now / 1000) + 86_400))
+    h.notice()
+    assert.deepEqual(h.relayNotices(), ['deny-rate'])
+    assert.equal(h.denyFull, 0)
+  })
+
+  test('full by the house\'s own count: `deny-full`, the extension told each time (it changes K_T, at most once a window), no notice of the portal, no H_DENY more on the link; the next link sends the whole list again', async () => {
     const h = await makeHouse()
     await h.house.init([], [])
     h.house.linkUp()
@@ -156,13 +171,14 @@ describe('R_NOTICE 0x02, told apart by the house\'s own count', () => {
     assert.deepEqual(h.frames.map((f) => f.ids.length), [256, 256, 256, 256, 1])
     h.notice() // the fifth frame passes DENY_MAX
     assert.deepEqual(h.relayNotices(), ['deny-full'])
-    assert.equal(h.notices.filter((n) => /lista de bloqueio/.test(n)).length, 1)
+    assert.equal(h.denyFull, 1)
+    assert.deepEqual(h.notices, [], 'the notice is the extension\'s, with the change of K_T')
     await h.house.revoke('dev2', rows(1, Math.floor(h.now / 1000) + 86_400, 9))
     await h.run(60_000)
     assert.equal(h.frames.length, 5, 'nothing more goes on this link')
     h.notice()
     assert.deepEqual(h.relayNotices(), ['deny-full', 'deny-full'])
-    assert.equal(h.notices.length, 1, 'one notice an hour')
+    assert.equal(h.denyFull, 2, 'the window is the extension\'s: it survives the portal it restarts')
     h.house.linkDown()
     h.house.linkUp()
     await h.run(60_000)

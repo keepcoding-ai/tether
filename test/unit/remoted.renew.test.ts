@@ -125,7 +125,7 @@ describe('M-1: R_NOTICE 0x02 from the relay', () => {
   before(async () => { ({ bench: b, id } = await bench()) })
   after(async () => { await b.stop() })
 
-  test('a revocation the relay refuses (its list full) is audited and the person gets one native notice per hour', async () => {
+  test('a revocation the relay refuses (its list full) is audited and the extension is told each time (it changes K_T, once a window, and gives the notice)', async () => {
     // The relay's list is the house's own (one per socket): it fills with what this house sent. The revocation carries
     // DENY_MAX entries more than the device's live ticket, so its last frame passes the ceiling.
     const nowS = Math.floor(Date.now() / 1000)
@@ -135,10 +135,11 @@ describe('M-1: R_NOTICE 0x02 from the relay', () => {
     await b.house.revoke(id, [...fill, ...d.tickets.map((t) => ({ ticketId: t.ticketId, exp: t.exp }))])
     await until(() => b.audits().some((a) => a.act === 'relay.notice') || undefined, 5_000, 'the notice audited')
     assert.deepEqual(b.audits().filter((a) => a.act === 'relay.notice').map((a) => a.result), ['deny-full'])
-    assert.equal(b.notices.filter((n) => /lista de bloqueio/.test(n)).length, 1)
-    // A second refusal within the hour: one more line, no second notice.
+    assert.equal(b.notes.filter((n) => n.note === 'deny-full').length, 1)
+    assert.deepEqual(b.notices.filter((n) => /lista de bloqueio/.test(n)), [], 'the notice is the extension\'s')
+    // A second refusal: one more line and one more note; the extension's window says whether K_T changes again.
     b.house.onFrame(encodeOuter({ type: 'R_NOTICE', code: NOTICE.limit }))
     assert.equal(b.audits().filter((a) => a.act === 'relay.notice').length, 2)
-    assert.equal(b.notices.filter((n) => /lista de bloqueio/.test(n)).length, 1)
+    assert.equal(b.notes.filter((n) => n.note === 'deny-full').length, 2)
   })
 })
