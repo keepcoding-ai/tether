@@ -26,7 +26,7 @@
 // does not take (`input` refuses them). A process's record has no ring: its scrollback is the run's output so far.
 //
 // Nothing of a pane is ever logged or audited here: the log and the audit carry ids, counts and closed words.
-import { PEEK_SEQ_MAX, procNameOf, ringTail, type PeekClosedWhy } from '../remote/peek.ts'
+import { PEEK_SEQ_MAX, procKey, procNameOf, ringTail, type PeekClosedWhy } from '../remote/peek.ts'
 import { LIMITS, type Limits } from './limits.ts'
 import { remoteMayObserve } from './reach.ts'
 
@@ -163,6 +163,8 @@ interface Watch<O extends object> {
   timer: unknown
   /** No viewer is left: the detach went, and an answer still to come is for nobody. */
   dead: boolean
+  /** Tetherd already dropped its observers of this key (a forgotten process): no detach is owed. */
+  released?: boolean
 }
 
 interface Viewer<O extends object> {
@@ -382,6 +384,20 @@ export class TerminalPeek<O extends object> {
     const w = this.#watches.get(slotId)
     if (!w) return
     for (const v of [...w.viewers]) this.#end(v, 'ended', true)
+  }
+
+  /**
+   * A background process was forgotten at tetherd (`proc-removed`): its record is gone, so every stream of it ends `ended`,
+   * the terminal sessions of it are forgotten, and no `proc-detach` is sent (tetherd dropped its observers with the name).
+   */
+  procRemoved(name: string): void {
+    const key = procKey(name)
+    const w = this.#watches.get(key)
+    if (w) {
+      w.released = true
+      for (const v of [...w.viewers]) this.#end(v, 'ended', true)
+    }
+    for (const [k, lane] of this.#lanes) if (lane.slotId === key) { this.#typedAudit(lane); this.#lanes.delete(k) }
   }
 
   // ---- what the house says ------------------------------------------------------------------------------------------
@@ -658,8 +674,8 @@ export class TerminalPeek<O extends object> {
     w.dead = true
     if (this.#watches.get(w.slotId) === w) this.#watches.delete(w.slotId)
     if (w.timer !== undefined) { this.#timers.clear(w.timer); w.timer = undefined }
-    // After the attach on the pipe, whatever its answer: tetherd is left with no observer of this pane.
-    this.#d.pipe.detach(w.slotId)
+    // After the attach on the pipe, whatever its answer: tetherd is left with no observer of this pane (unless it already let go: a forgotten process).
+    if (!w.released) this.#d.pipe.detach(w.slotId)
   }
 }
 

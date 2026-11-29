@@ -138,6 +138,7 @@ async function main(): Promise<void> {
   client.on('data', (slotId, data) => feed?.slotOutput(slotId, data))
   // The record of a process (RR6 6.4): the same flow, under the key `proc:<name>` (src/remote/peek.ts).
   client.on('proc-data', (name, data) => feed?.slotOutput(procKey(name), data))
+  client.on('proc-removed', (name) => feed?.procRemoved(name))
   client.on('resized', (slotId, cols, rows) => feed?.slotResized(slotId, cols, rows))
   client.on('ext-event', (e) => feed?.extEvent(e.ext, e.name, e.payload))
   attention.reset((await client.request({ t: 'list' })).slots ?? [])

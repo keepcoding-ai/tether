@@ -337,6 +337,8 @@ export class House {
   slotOutput(slotId: string, data: string): void { this.#peek?.output(slotId, data) }
   slotResized(slotId: string, cols: number, rows: number): void { this.#peek?.resized(slotId, cols, rows) }
   slotEnded(slotId: string): void { this.#peek?.slotEnded(slotId) }
+  /** Tetherd forgot a background process (`proc-removed`): the streams of its record end. */
+  procRemoved(name: string): void { this.#peek?.procRemoved(name) }
   /** Streams open and bytes waiting at the house for them (a test and the status read them). */
   peekLoad(): { streams: number; pendingBytes: number; watching: string[] } {
     return { streams: this.#peek?.streams ?? 0, pendingBytes: this.#peek?.pendingBytes ?? 0, watching: this.#peek?.watching ?? [] }
