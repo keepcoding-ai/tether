@@ -106,6 +106,20 @@ export function measuredInventory(m: MeasuredView): InventoryView {
 
 // ---------- composition ----------
 
+/** What the person reads for a category of the `/context` report. The report's names (the keys) stay in English; one we do not know shows as it came. */
+const CATEGORY_LABELS: Readonly<Record<string, string>> = {
+  'system prompt': 'Prompt do sistema',
+  'system tools': 'Ferramentas do sistema',
+  'mcp tools': 'Ferramentas MCP',
+  'memory files': 'Arquivos de memória',
+  'custom agents': 'Agentes próprios',
+  messages: 'Mensagens',
+  'free space': 'Espaço livre',
+  'autocompact buffer': 'Reserva da autocompactação',
+}
+
+export function categoryLabel(name: string): string { return CATEGORY_LABELS[name.trim().toLowerCase()] ?? name }
+
 export interface Segment { name: string; tokens: number; pct: number; kind: 'free' | 'buffer' | 'used' }
 
 /** The stacked bar's segments: each category's share of the window (`pct` 0..100); free space and the autocompact buffer are told apart. */
