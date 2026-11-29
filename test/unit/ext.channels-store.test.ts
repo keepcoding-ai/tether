@@ -213,6 +213,31 @@ describe('index and structure', () => {
     assert.deepEqual(await store.rename(other.id, 'obra-2'), { ok: false, error: 'name-taken' })
   })
 
+  test('nameBy: a desk channel is born with the desk\'s name (`desk`); a hand renaming marks `hand`, a suffix renaming leaves it; a common channel has none', async () => {
+    const home = await newHome()
+    const store = await openStore(fsIo, home, options)
+    const made = await store.create({ name: 'obra-desk', owner: { kind: 'user' }, createdBy: USER, desk: 'd1' })
+    assert.ok(made.ok)
+    const ch = made.channel
+    assert.equal(ch.nameBy, 'desk')
+    assert.equal((await indexOf(home)).channels[ch.id]!.nameBy, 'desk')
+    const suffix = await store.rename(ch.id, 'obra-desk-2')
+    assert.ok(suffix.ok && suffix.changed)
+    assert.equal(ch.nameBy, 'desk', 'no `by`: the marker stays')
+    const hand = await store.rename(ch.id, 'obra', 'hand')
+    assert.ok(hand.ok && hand.changed)
+    assert.equal((await indexOf(home)).channels[ch.id]!.nameBy, 'hand')
+    assert.deepEqual(await store.setNameBy(ch.id, 'hand'), { ok: true, channel: ch, changed: false })
+    const back = await store.setNameBy(ch.id, 'desk')
+    assert.ok(back.ok && back.changed)
+    assert.equal((await indexOf(home)).channels[ch.id]!.nameBy, 'desk')
+    const common = await agentChannel(store, 'comum')
+    assert.equal(common.nameBy, undefined)
+    assert.ok((await store.rename(common.id, 'comum-2', 'hand')).ok)
+    assert.equal(common.nameBy, undefined, 'only a desk channel carries it')
+    assert.deepEqual(await store.setNameBy(common.id, 'hand'), { ok: false, error: 'unknown-channel' })
+  })
+
   test('setOwner clears the abdication; setTitle; markSeen and flush', async () => {
     const home = await newHome()
     const store = await openStore(fsIo, home, options)

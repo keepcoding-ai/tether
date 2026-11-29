@@ -155,9 +155,9 @@ describe('the desk channel (F1)', () => {
     await sleep(100)
     assert.equal(channelOf('d1'), undefined, 'no owner, no channel')
     await give('d1', owner)
-    await said('#obra-nova nasceu com a mesa · owner: dono')
+    await said('#obra-nova-desk nasceu com a mesa · owner: dono')
     const c = channelOf('d1')!
-    assert.equal(c.name, 'obra-nova')
+    assert.equal(c.name, 'obra-nova-desk')
     assert.equal(c.title, 'Obra Nova')
     assert.equal(c.desk, 'd1')
     assert.equal(agentOwnerOf(c), owner)
@@ -167,7 +167,7 @@ describe('the desk channel (F1)', () => {
 
   test('the desk passes to another owner: the owner changes, the old one stays a member', async () => {
     await give('d1', other)
-    await said('#obra-nova agora é de outro')
+    await said('#obra-nova-desk agora é de outro')
     assert.equal(agentOwnerOf(channelOf('d1')!), other)
     assert.ok(isMember(channelOf('d1')!, owner))
   })
@@ -175,25 +175,25 @@ describe('the desk channel (F1)', () => {
   test('revoked: closed by the person and readable; given again (another owner) the same channel reopens with its history', async () => {
     const lines = (await bodies()).length
     await revoke('d1')
-    await said('#obra-nova foi encerrado: a mesa ficou sem dono')
+    await said('#obra-nova-desk foi encerrado: a mesa ficou sem dono')
     assert.equal(channelOf('d1')!.closed!.by, USER)
     assert.deepEqual(await ch.reopen(USER, deskChannelId('d1')), { ok: false, error: 'desk' }, 'not by hand (C17)')
     await give('d1', owner)
-    await said('#obra-nova foi reaberto: a mesa é de dono')
+    await said('#obra-nova-desk foi reaberto: a mesa é de dono')
     const c = channelOf('d1')!
     assert.equal(c.closed, undefined)
     assert.equal(agentOwnerOf(c), owner)
-    assert.equal(c.name, 'obra-nova')
+    assert.equal(c.name, 'obra-nova-desk')
     const now = await bodies()
     assert.ok(now.length > lines + 1, 'the history goes on')
-    assert.equal(now.at(-1), '#obra-nova foi reaberto: a mesa é de dono')
+    assert.equal(now.at(-1), '#obra-nova-desk foi reaberto: a mesa é de dono')
   })
 
   test('the desk renamed: the title follows, the name stays', async () => {
     desks.d1 = { ...desks.d1!, name: 'Obra Velha' }
     await sendMap()
     await until('title', (c) => c!.title === 'Obra Velha')
-    assert.equal(channelOf('d1')!.name, 'obra-nova')
+    assert.equal(channelOf('d1')!.name, 'obra-nova-desk')
   })
 
   test('the owner removed from the channel: it stays open, the person commands; the same owner given again joins and owns', async () => {
@@ -205,7 +205,7 @@ describe('the desk channel (F1)', () => {
     assert.ok(c.removed?.includes(owner))
     const from = await lastSeq()
     await give('d1', owner)
-    await said('#obra-nova agora é de dono', 'd1', from)
+    await said('#obra-nova-desk agora é de dono', 'd1', from)
     c = channelOf('d1')!
     assert.equal(agentOwnerOf(c), owner)
     assert.ok(isMember(c, owner))
@@ -230,26 +230,39 @@ describe('the desk channel (F1)', () => {
     assert.equal(channelOf('d2'), undefined, 'nothing is born while off')
     const from = await lastSeq()
     bind()
-    await said('#obra-nova foi encerrado: a mesa ficou sem dono', 'd1', from)
-    await said('#obra nasceu com a mesa · owner: outro', 'd2')
-    assert.equal(channelOf('d2')!.name, 'obra')
+    await said('#obra-nova-desk foi encerrado: a mesa ficou sem dono', 'd1', from)
+    await said('#obra-desk nasceu com a mesa · owner: outro', 'd2')
+    assert.equal(channelOf('d2')!.name, 'obra-desk')
   })
 
-  test('a name taken by a common channel gets the suffix (C14)', async () => {
+  test('a common channel of the same name does not collide: the desk room has its own (-desk)', async () => {
     const made = await ch.create(USER, { name: 'praca' })
     assert.ok(made.ok)
     desks.d3 = deskOf('d3', 'Praça', [pane])
     await sendMap()
     await give('d3', pane)
-    await said('#praca-2 nasceu com a mesa · owner: guia', 'd3')
-    assert.equal(channelOf('d3')!.name, 'praca-2')
+    await said('#praca-desk nasceu com a mesa · owner: guia', 'd3')
+    assert.equal(channelOf('d3')!.name, 'praca-desk')
     assert.equal(channelOf('d3')!.title, 'Praça')
+    assert.equal(channelOf('d3')!.nameBy, 'desk')
+  })
+
+  test('a name still taken (a common channel already called feira-desk) gets the suffix (C14)', async () => {
+    assert.ok((await ch.create(USER, { name: 'feira-desk' })).ok)
+    desks.d10 = deskOf('d10', 'Feira', [pane])
+    await sendMap()
+    await give('d10', pane)
+    await said('#feira-desk-2 nasceu com a mesa · owner: guia', 'd10')
+    assert.equal(channelOf('d10')!.name, 'feira-desk-2')
+    delete desks.d10
+    await sendMap()
+    await said('#feira-desk-2 foi encerrado: a mesa foi fechada', 'd10')
   })
 
   test('the desk closed (gone from the map): the channel is closed', async () => {
     delete desks.d3
     await sendMap()
-    await said('#praca-2 foi encerrado: a mesa foi fechada', 'd3')
+    await said('#praca-desk foi encerrado: a mesa foi fechada', 'd3')
     assert.equal(channelOf('d3')!.closed!.by, USER)
   })
 
@@ -258,11 +271,11 @@ describe('the desk channel (F1)', () => {
     desks.d4 = deskOf('d4', 'Quarta', [gone, other])
     await sendMap()
     await give('d4', gone)
-    await said('#quarta nasceu com a mesa · owner: esquecido', 'd4')
+    await said('#quarta-desk nasceu com a mesa · owner: esquecido', 'd4')
     // for-agents marks the ownership ended when the owner's pane is forgotten.
     await doorApi.slots.forget(gone)
     await forAgents.objects.set('desk', 'd4', 'owner', { owner: gone, since: new Date().toISOString(), givenBy: 'user', ended: { at: new Date().toISOString(), name: 'esquecido' } })
-    await said('#quarta foi encerrado: a guia dona da mesa foi fechada', 'd4')
+    await said('#quarta-desk foi encerrado: a guia dona da mesa foi fechada', 'd4')
     assert.equal(channelOf('d4')!.closed!.by, USER)
     assert.equal(channelOf('d4')!.ownerEnded?.why, 'forgotten')
   })
@@ -284,17 +297,17 @@ describe('the desk channel (F1)', () => {
     desks.d5 = deskOf('d5', 'Quinta', [a])
     await sendMap()
     await give('d5', outsider)
-    await said('#quinta nasceu com a mesa · owner: de-fora', 'd5')
+    await said('#quinta-desk nasceu com a mesa · owner: de-fora', 'd5')
     assert.deepEqual(Object.keys(channelOf('d5')!.members).sort(), [outsider, a].sort(), 'the owner from outside the desk joins too')
 
     desks.d5 = deskOf('d5', 'Quinta', [a, b])
     await sendMap()
-    await said('tirada entrou em #quinta', 'd5')
+    await said('tirada entrou em #quinta-desk', 'd5')
     assert.equal(channelOf('d5')!.members[b]!.by, 'desk')
 
     desks.d5 = deskOf('d5', 'Quinta', [b])
     await sendMap()
-    await said('movel saiu de #quinta', 'd5')
+    await said('movel saiu de #quinta-desk', 'd5')
     assert.ok(!isMember(channelOf('d5')!, a))
     assert.ok(isMember(channelOf('d5')!, outsider), 'the owner never leaves by the desk')
 
@@ -320,11 +333,11 @@ describe('the desk channel (F1)', () => {
     const from = await lastSeq('d5')
     desks.d5 = deskOf('d5', 'Quinta Feira', [b])
     await sendMap()
-    await said('tirada entrou em #quinta', 'd5', from)
+    await said('tirada entrou em #quinta-desk', 'd5', from)
 
     // Another owner: the old one, outside the desk, stays a member.
     await give('d5', b)
-    await said('#quinta agora é de tirada', 'd5')
+    await said('#quinta-desk agora é de tirada', 'd5')
     desks.d5 = deskOf('d5', 'Quinta Feira', [b, hand])
     await sendMap()
     await sleep(200)
@@ -338,23 +351,23 @@ describe('the desk channel (F1)', () => {
     assert.ok(!isMember(channelOf('d5')!, a), 'nothing follows while off')
     const off = await lastSeq('d5')
     bind()
-    await said('movel entrou em #quinta', 'd5', off)
+    await said('movel entrou em #quinta-desk', 'd5', off)
 
     // Closed, a pane leaves the desk; reopened, the members are the desk's then.
     await revoke('d5')
-    await said('#quinta foi encerrado: a mesa ficou sem dono', 'd5')
+    await said('#quinta-desk foi encerrado: a mesa ficou sem dono', 'd5')
     desks.d5 = deskOf('d5', 'Quinta Feira', [b, hand])
     await sendMap()
     const closed = await lastSeq('d5')
     await give('d5', b)
-    await said('#quinta foi reaberto: a mesa é de tirada', 'd5', closed)
-    await said('movel saiu de #quinta', 'd5', closed)
+    await said('#quinta-desk foi reaberto: a mesa é de tirada', 'd5', closed)
+    await said('movel saiu de #quinta-desk', 'd5', closed)
     assert.ok(isMember(channelOf('d5')!, b) && isMember(channelOf('d5')!, hand))
   })
 
   test('no sweep: only the channels of desks with an owner or an open desk channel are looked at, every channel listed once', async () => {
     const desksSeen = new Set([...asked].map((id) => id.replace(/^desk_/, '')))
-    for (const d of desksSeen) assert.ok(['d1', 'd2', 'd3', 'd4', 'd5', 'sys'].includes(d), d)
+    for (const d of desksSeen) assert.ok(['d1', 'd2', 'd3', 'd4', 'd5', 'd10', 'sys'].includes(d), d)
     assert.ok(![...asked].some((id) => id.startsWith('c_')), 'no common channel is looked at')
     assert.equal(listed, 1, 'every channel listed only at the start')
     // A desk with no owner and no channel: a map change does not look at it.
@@ -373,9 +386,9 @@ describe('the desk channel (F1)', () => {
     desks.d6 = deskOf('d6', 'Sexta', [p, q])
     await sendMap()
     await give('d6', outsider)
-    await said('#sexta nasceu com a mesa · owner: antigo', 'd6')
+    await said('#sexta-desk nasceu com a mesa · owner: antigo', 'd6')
     await give('d6', p)
-    await said('#sexta agora é de sexta-a', 'd6')
+    await said('#sexta-desk agora é de sexta-a', 'd6')
     assert.equal(channelOf('d6')!.members[outsider]?.by, 'desk', 'the old owner from outside stays a member by the desk')
     const from = await lastSeq('d6')
     rewire()
@@ -394,7 +407,7 @@ describe('the desk channel (F1)', () => {
     desks.d7 = deskOf('d7', 'Setima', [o])
     await sendMap()
     await give('d7', o)
-    await said('#setima nasceu com a mesa · owner: setima-a', 'd7')
+    await said('#setima-desk nasceu com a mesa · owner: setima-a', 'd7')
     const from = await lastSeq('d7')
     // A tetherd start whose feed is active and ready but has not delivered the owner yet.
     const late = createDeskOwnerFeed()
@@ -412,7 +425,7 @@ describe('the desk channel (F1)', () => {
     assert.deepEqual(lines.filter((e) => e.channelId === deskChannelId('d7') && e.line.seq > from).map((e) => e.line.body), [], 'no new line')
     // A real event taking the owner away closes it.
     late.publish('d7', undefined)
-    await said('#setima foi encerrado: a mesa ficou sem dono', 'd7', from)
+    await said('#setima-desk foi encerrado: a mesa ficou sem dono', 'd7', from)
     assert.equal(channelOf('d7')!.closed!.by, USER)
     rewire()
   })
@@ -423,13 +436,14 @@ describe('the desk channel (F1)', () => {
     desks.d9 = deskOf('d9', 'Nona', [a, b])
     await sendMap()
     await give('d9', a)
-    await said('#nona nasceu com a mesa · owner: nona-a', 'd9')
+    await said('#nona-desk nasceu com a mesa · owner: nona-a', 'd9')
     const id = deskChannelId('d9')
     assert.deepEqual(await ch.rename(b, id, 'nove'), { ok: false, error: 'not-owner' }, 'a member that is not the owner')
     const r = await ch.rename(a, id, 'nove')
-    assert.ok(r.ok && r.changed && r.was === 'nona')
-    await said('#nona agora é #nove, por nona-a', 'd9')
+    assert.ok(r.ok && r.changed && r.was === 'nona-desk')
+    await said('#nona-desk agora é #nove, por nona-a', 'd9')
     assert.equal(channelOf('d9')!.title, 'Nona', 'the title stays')
+    assert.equal(channelOf('d9')!.nameBy, 'hand', 'the name is no longer the desk\'s')
     const kept = (what: string): void => assert.equal(channelOf('d9')!.name, 'nove', what)
 
     desks.d9 = { ...desks.d9!, name: 'Nona Feira' }
@@ -479,7 +493,7 @@ describe('the desk channel (F1)', () => {
     assert.equal(channelOf('d6')!.closed, undefined, 'nothing follows while off')
     const from = await lastSeq('d6')
     bind()
-    await said('#sexta foi encerrado: a mesa ficou sem dono', 'd6', from)
+    await said('#sexta-desk foi encerrado: a mesa ficou sem dono', 'd6', from)
     assert.equal(channelOf('d6')!.closed!.by, USER)
   })
 })

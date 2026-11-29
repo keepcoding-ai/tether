@@ -3,7 +3,7 @@
 // desk map the app sends (`desks`), and the channel's record. This file only decides WHEN; the gestures themselves are the
 // fan-out's (`Channels.desk`), each in its channel's lane.
 //
-//   owner appears        -> born (name: slug of the desk's name, C14), or the same channel reopened with its history
+//   owner appears        -> born (name: slug of the desk's name and `-desk`, C14), or the same channel reopened with its history
 //   another owner        -> setOwner; the same owner given again after it gave the channel up (`since` after `ownerEnded.at`) too
 //   no owner / `ended`   -> closed by the person, readable
 //   desk gone from map   -> closed
@@ -19,7 +19,7 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { DeskMap, DeskMapDesk } from '../../../src/daemon/protocol.ts'
 import { deskOwnerFeed, type DeskOwnerFact, type DeskOwnerFeed } from '../../for-agents/desk-owners.ts'
-import { deskChannelId, isDeskChannel, joinsByDesk, slugOf, type AgentId, type Channel } from '../rules.ts'
+import { deskChannelId, deskRoomName, isDeskChannel, joinsByDesk, type AgentId, type Channel } from '../rules.ts'
 import type { Channels } from './fanout.ts'
 
 /** What the desk channel uses of the daemon API. */
@@ -83,7 +83,7 @@ export function wireDeskChannels(api: DeskChannelsApi, ready: Promise<Channels>,
     }
     if (!desk) return // no map yet: the desk's name is not known
     if (!ch || ch.closed) {
-      const r = await c.desk.open(deskId, { name: ch?.name ?? slugOf(desk.name, c.store.openNames()), title: desk.name, owner, panes: agentPanes(desk) })
+      const r = await c.desk.open(deskId, { name: ch?.name ?? deskRoomName(desk.name, c.store.openNames()), title: desk.name, owner, panes: agentPanes(desk) })
       if (refused(`abrir ${id}`, r)) return
       open.add(deskId)
     } else {

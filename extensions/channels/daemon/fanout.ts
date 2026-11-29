@@ -1084,7 +1084,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const refusal = renameRefusal(who, ch)
         if (refusal) return fail(refusal)
         const was = ch.name
-        const done = await store.rename(id, name)
+        const done = await store.rename(id, name, 'hand')
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false, was }
         const line = await notice(ch, renamedLine(was, ch.name, nameOf(who)), 'rename', undefined, who, opts)
