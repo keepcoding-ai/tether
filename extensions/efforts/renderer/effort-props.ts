@@ -84,7 +84,7 @@ export function createProps(deps: PropsDeps): Props {
     const effort = cur.effort.id
     const give = async (): Promise<void> => {
       for (let n = 1; ; n++) {
-        try { await deps.acts.request('set', { effort, desk }); return } catch (e) {
+        try { await deps.acts.request('set', { effort, desk, ...(fresh ? { deskCreated: true } : {}) }); return } catch (e) {
           if (!fresh || n >= NEW_DESK_RETRY.tries || !isUnknownDeskRefusal((e as Error).message)) throw e
           await new Promise(r => setTimeout(r, NEW_DESK_RETRY.waitMs))
         }

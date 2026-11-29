@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { DESK_TITLE } from '../../extensions/browser/manifest.ts'
 import { killElectron } from './electron.ts'
 import { inBrowser } from './browser-kit.ts'
 
@@ -111,7 +112,7 @@ test('browser tabs: born behind and grouped, real frame, popup, permissions, sch
     await until('three panes', () => panes(page), v => v.length === 3)
     assert.equal(await page.evaluate(() => window.__tether.activeDesk()), d1, 'no desk switch')
     const p = await panes(page)
-    for (const x of p) assert.equal(x.place, 'Browser')
+    for (const x of p) assert.equal(x.place, DESK_TITLE)
     assert.deepEqual((await byTab(page, a1)).group, [`web:${a1}`, `web:${a2}`, `web:${b1}`], 'owner-a\'s tabs together, owner-b after')
     assert.equal((await byTab(page, a1)).front, true, 'the first tab of an empty frame is its only tab')
     assert.equal((await byTab(page, a2)).front, false, 'a new tab enters behind')
