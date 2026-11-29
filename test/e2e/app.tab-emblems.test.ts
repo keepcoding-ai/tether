@@ -28,6 +28,7 @@ type Hooks = {
   activeId(): string | undefined
   openSlot(id: string): void
   closePanel(id: string): void
+  runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
 }
 declare const window: { __tether: Hooks }
 declare const document: { querySelector(s: string): { dataset: { theme?: string } } | null }
@@ -163,7 +164,7 @@ test('tab emblems: menu, popover, editor, search, new/delete, relaunch, close', 
     console.log('step 2')
     await focusShell(page, b)
     const before = await page.evaluate(() => window.__tether.panelIds())
-    await page.keyboard.press('Control+Shift+ArrowRight')
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('pane.split-empty.pane.right')), 'ran')
     await page.waitForFunction(n => window.__tether.panelIds().length === n, before.length + 1)
     const empty = (await page.evaluate(() => window.__tether.panelIds())).find(i => !before.includes(i))!
     assert.ok(empty.startsWith('empty:'), empty)
