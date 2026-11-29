@@ -9,7 +9,7 @@ import { join, normalize } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { createCodeKit } from '../../extensions/efforts/daemon/code.ts'
 import { createCodeReader, worktreesByBranch, type GitRunner } from '../../extensions/efforts/daemon/git.ts'
-import { addCode, codeMany, codeOf, createEffort, readEffort, removeCode, setCode, type EffortsCtx } from '../../extensions/efforts/daemon/ops.ts'
+import { addCode, codeMany, codeOf, codeProbe, createEffort, readEffort, removeCode, setCode, type EffortsCtx } from '../../extensions/efforts/daemon/ops.ts'
 import { EFFORT_REQUESTS } from '../../extensions/efforts/daemon/requests.ts'
 import { openEffortsStore } from '../../extensions/efforts/daemon/store.ts'
 import { EFFORT_VERBS } from '../../extensions/efforts/daemon/verbs.ts'
@@ -207,6 +207,26 @@ describe('efforts code, over real git', () => {
     assert.equal(left.code, undefined, 'the last repository goes: the effort has no code')
     assert.equal((await codeOf(ctx, e.id)).code.length, 0)
     await assert.rejects(codeOf({ ...ctx, code: undefined }, e.id), (er) => code(er) === 'code-off')
+  })
+
+  test('code-probe tells the branch of a folder, none for a detached HEAD, and repo:false for a loose folder', async () => {
+    const loose = join(base, 'loose')
+    await mkdir(loose, { recursive: true })
+    assert.deepEqual(await codeProbe(ctx, loose), { repo: false })
+    assert.deepEqual(await codeProbe(ctx, join(base, 'nope')), { repo: false })
+    assert.deepEqual(await codeProbe(ctx, wt), { repo: true, branch: 'agent/work' })
+    const fresh = join(base, 'fresh')
+    await mkdir(fresh, { recursive: true })
+    git(fresh, 'init', '-q', '-b', 'agent/novo')
+    assert.deepEqual(await codeProbe(ctx, fresh), { repo: true, branch: 'agent/novo' }, 'a repository with no commit yet')
+    const det = join(base, 'det')
+    git(repo, 'worktree', 'add', '-q', '--detach', det, 'develop')
+    assert.deepEqual(await codeProbe(ctx, det), { repo: true })
+    const caller = { slotId: 'a1', state: slot('a1', 'Ana'), proven: true, via: 'mcp' } as never
+    const v = await EFFORT_VERBS.find((x) => x.name === 'code-probe')!.run(ctx, caller, { path: wt })
+    assert.equal(data(v).branch, 'agent/work')
+    const viaScreen = (await EFFORT_REQUESTS.find(([n]) => n === 'code_probe')![1](ctx, GUGA, { path: loose })) as { repo: boolean }
+    assert.equal(viaScreen.repo, false)
   })
 
   test('code-many answers for several efforts, tells the unknown ones, and has a ceiling', async () => {

@@ -127,6 +127,15 @@ describe('for-agents: deny a permission card on the screen of an unsafe guia wit
     d.dispose()
   })
 
+  test('hands too', async () => {
+    w.add('h1', { kind: 'hands' }); w.show('h1', CARD)
+    w.wait('h1')
+    await waitFor(() => w.events.length >= 2)
+    assert.deepEqual(w.events, ['write:2:answer', 'deliver'])
+    assert.match(w.log.join('\n'), /recusa na tela: guia h1 \(hands · /)
+    d.dispose()
+  })
+
   test('codex too', async () => {
     w.add('c1', { kind: 'codex' }); w.show('c1', CARD)
     w.wait('c1')

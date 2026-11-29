@@ -74,6 +74,11 @@ export function openDecisions(all: readonly Decision[]): Decision[] {
   return all.filter(isOpen).sort((a, b) => (a.askedAt < b.askedAt ? -1 : a.askedAt > b.askedAt ? 1 : a.id < b.id ? -1 : 1))
 }
 
+/** The decisions already answered, oldest answer first (each can be reopened). */
+export function answeredDecisions(all: readonly Decision[]): Decision[] {
+  return all.filter(d => !isOpen(d)).sort((a, b) => ((a.answeredAt ?? '') < (b.answeredAt ?? '') ? -1 : 1))
+}
+
 /** One option per line, blanks and repeats dropped. */
 export function parseOptions(text: string): string[] {
   const seen = new Set<string>()

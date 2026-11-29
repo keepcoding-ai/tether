@@ -114,7 +114,7 @@ export type PatchField = (typeof PATCH_FIELDS)[number]
 
 export type EffortErrorCode =
   | 'bad-status' | 'bad-title' | 'no-effort' | 'bad-patch'
-  | 'no-decision' | 'already-answered' | 'bad-question' | 'bad-answer'
+  | 'no-decision' | 'already-answered' | 'not-answered' | 'bad-question' | 'bad-answer'
   | 'no-label' | 'bad-text' | 'bad-color'
   | 'bad-name' | 'name-taken' | 'no-source' | 'no-attachment'
 

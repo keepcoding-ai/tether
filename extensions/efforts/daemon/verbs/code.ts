@@ -2,7 +2,7 @@
 // about it now. The tether only shows: nothing here merges, pushes, deletes a worktree or switches a branch.
 import type { PlaceRef } from '../../../../src/core/sync/places-core.ts'
 import { codeLabel, placeText } from '../../code-rules.ts'
-import { addCode, codeMany, codeOf, CODE_MANY_MAX, removeCode, setCode } from '../ops.ts'
+import { addCode, codeMany, codeOf, codeProbe, CODE_MANY_MAX, removeCode, setCode } from '../ops.ts'
 import type { CodeState } from '../git.ts'
 import { authorOfCaller, clearable, EFFORT_PROP, ok, optFlag, optStrings, refuse, wantString, type EffortVerbDef } from './common.ts'
 
@@ -101,5 +101,17 @@ export const codeManyVerb: EffortVerbDef = {
     const r = await codeMany(ctx, ids, optFlag(args, 'fresh'))
     const text = r.efforts.map((e) => `${e.id}: ${e.code.length ? e.code.map(stateLine).join(' | ') : 'sem código'}`).join('\n')
     return ok(text || 'Nenhum effort.', r)
+  },
+}
+
+export const codeProbeVerb: EffortVerbDef = {
+  name: 'code-probe',
+  description: 'Ask git about a folder (`path`, absolute): is it inside a repository (`repo`) and which branch is it on now (`branch`, absent when HEAD is detached). A folder that is no repository answers `repo: false`, not an error. Reads only.',
+  help: 'Diz se uma pasta é repositório git e em que ramo ela está.',
+  input: { type: 'object', properties: { path: { type: 'string', description: 'An absolute folder of this machine.' } }, required: ['path'] },
+  positional: ['path'],
+  async run(ctx, _caller, args) {
+    const r = await codeProbe(ctx, wantString(args, 'path'))
+    return ok(r.repo ? (r.branch ? `Repositório, no ramo ${r.branch}.` : 'Repositório, sem ramo (HEAD solto).') : 'Não é um repositório git.', r)
   },
 }

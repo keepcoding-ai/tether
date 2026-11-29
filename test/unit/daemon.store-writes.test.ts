@@ -7,7 +7,10 @@ import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, test } from 'node:test'
-import { pausePath, slotMetaPath, slotPauseRequestPath, slotsDir } from '../../src/core/paths.ts'
+import '../../src/agents/load.ts'
+import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
+import type { AgentAdapter } from '../../src/agents/types.ts'
+import { pausePath, slotAttentionPath, slotMetaPath, slotPauseRequestPath, slotsDir } from '../../src/core/paths.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { pidAlive, Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
@@ -49,9 +52,19 @@ test('requests that write files make no synchronous fs write from server.ts, and
   const home = tempHome()
   homes.push(home)
   mkdirSync(join(home, 'work'))
+  // The pause takes only agent slots with a live process: a fake agent (node idling) stands in, with no channel flag in its plan.
+  const fake: AgentAdapter = {
+    name: 'claude',
+    plan: (input) => ({ command: process.execPath, args: ['-e', 'setInterval(() => {}, 60000)'], cwd: input.slot.cwd, env: Object.fromEntries(Object.entries(process.env).filter((kv): kv is [string, string] => kv[1] !== undefined && kv[0] !== 'NODE_TEST_CONTEXT')) }),
+    sessionExists: async () => 'unknown',
+    title: async (b) => b.title,
+  }
+  const contribution = agentRegistry.get('claude')! as { channels?: AgentContribution['channels'] }
+  const savedChannels = contribution.channels
+  contribution.channels = () => []
   const probe = countServerSyncWrites()
   try {
-    const daemon = await startDaemon({ home, pipe: uniquePipe(home), readyFallbackMs: 60_000, minAgentAgeMs: 0, memoryIntervalMs: 0 })
+    const daemon = await startDaemon({ home, pipe: uniquePipe(home), readyFallbackMs: 60_000, minAgentAgeMs: 0, memoryIntervalMs: 0, adapters: { claude: fake }, channelOf: () => undefined })
     daemons.push(daemon)
     const rec = await Recorder.connect(daemon.pipe)
     const create = async (name: string, start = false): Promise<string> =>
@@ -64,12 +77,18 @@ test('requests that write files make no synchronous fs write from server.ts, and
     await rec.client.request({ t: 'rename-slot', slotId: a, name: 'renamed' })
     assert.equal((JSON.parse(readFileSync(slotMetaPath(home, a), 'utf8')) as { name?: string }).name, 'renamed', 'rename: on disk at the reply')
 
-    const batch = (await rec.client.request({ t: 'pause-start', slotIds: [a, b] })).pause!
+    const c = (await rec.client.request({ t: 'create', kind: 'claude', cwd: join(home, 'work'), name: 'c', start: true })).slot!.slotId
+    // Spawned (its pid known) is enough: this daemon's ready fallback is long, so the slot may still say 'starting'.
+    await rec.state(c, (s) => s.pid !== undefined, 15_000)
+    fs.writeFileSync(slotAttentionPath(home, c), JSON.stringify({ ts: new Date().toISOString(), kind: 'start' }))
+    await rec.state(c, (s) => s.turn === 'busy', 10_000)
+    const batch = (await rec.client.request({ t: 'pause-start', slotIds: [a, b, c] })).pause!
     assert.equal((JSON.parse(readFileSync(pausePath(home), 'utf8')) as { id: string }).id, batch.id, 'pause-start: pause.json at the reply')
-    assert.ok(existsSync(slotPauseRequestPath(home, a)), 'pause-start: request file at the reply')
+    assert.ok(existsSync(slotPauseRequestPath(home, c)), 'pause-start: request file at the reply')
     await rec.client.request({ t: 'pause-cancel' })
-    assert.ok(!existsSync(slotPauseRequestPath(home, a)), 'pause-cancel: request file gone at the reply')
+    assert.ok(!existsSync(slotPauseRequestPath(home, c)), 'pause-cancel: request file gone at the reply')
 
+    await rec.client.request({ t: 'stop', slotId: c })
     await rec.client.request({ t: 'stop', slotId: b })
     await rec.client.request({ t: 'forget', slotId: a })
     assert.ok(!existsSync(slotMetaPath(home, a)), 'forget: the meta is gone at the reply')
@@ -83,6 +102,7 @@ test('requests that write files make no synchronous fs write from server.ts, and
     assert.deepEqual(probe.count(), [], 'no synchronous fs write from server.ts')
   } finally {
     probe.restore()
+    contribution.channels = savedChannels
   }
 })
 

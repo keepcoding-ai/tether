@@ -15,6 +15,7 @@ import * as forAgents from './for-agents/daemon.ts'
 import * as conductorTerminal from './conductor-terminal/daemon.ts'
 import * as conductorClaude from './conductor-claude/daemon.ts'
 import * as conductorSoul from './conductor-soul/daemon.ts'
+import * as conductorHands from './conductor-hands/daemon.ts'
 import * as conductorCodex from './conductor-codex/daemon.ts'
 import * as channels from './channels/daemon.ts'
 import * as efforts from './efforts/daemon.ts'
@@ -35,6 +36,7 @@ export const extensions: readonly ExtensionEntry<TetherDaemon>[] = [
   { manifest: conductorTerminal.manifest, activate: conductorTerminal.activate },
   { manifest: conductorClaude.manifest, activate: conductorClaude.activate },
   { manifest: conductorSoul.manifest, activate: conductorSoul.activate },
+  { manifest: conductorHands.manifest, activate: conductorHands.activate },
   { manifest: conductorCodex.manifest, activate: conductorCodex.activate },
   { manifest: channels.manifest, activate: channels.activate },
   { manifest: efforts.manifest, activate: efforts.activate },
