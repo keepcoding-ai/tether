@@ -2,7 +2,7 @@
 // destination are its own to choose, so a touch never opens it: it asks first, in a sheet that names the real host. Here
 // the decision, pure: the destination and the text it shows in, what the sheet says and whether it may open at all.
 // The disguise rule is the channel's (speech-markdown.ts linkDisguise): the text spells an address of another host.
-import { linkDisguise } from '../../../extensions/channels/renderer/speech-markdown.ts'
+import { linkDisguise } from '../../../extensions/channels/renderer/link-disguise.ts'
 
 export interface LinkVerdict {
   /** The destination may be opened (after the second touch): an address of the web, as it was before. */
