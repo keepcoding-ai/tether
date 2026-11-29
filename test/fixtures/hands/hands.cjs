@@ -46,5 +46,5 @@ process.stdin.on('data', (d) => {
     else if (ch >= ' ') line += ch
   }
 })
-
-
+process.stdout.write('HANDS-FAKE READY\r\n')
+setInterval(() => {}, 1000)
