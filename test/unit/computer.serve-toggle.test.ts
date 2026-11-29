@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { wireControl } from '../../extensions/computer/daemon.ts'
 import { computerOn, emblemPanes } from '../../extensions/computer/rules.ts'
-import { SERVE_COMMAND_OFF, SERVE_COMMAND_ON, SERVE_MENU_LABEL, parseSetServe, serveCommandShown, serveMenuItem, serveOn } from '../../extensions/computer/serve-toggle.ts'
+import { SERVE_COMMAND_OFF, SERVE_COMMAND_ON, SERVE_MENU_LABEL, parseSetServe, serveCommandShown, serveFailedNotice, SERVE_FAILED_LINE, serveMenuItem, serveOn } from '../../extensions/computer/serve-toggle.ts'
 import { REQUEST_SET_SERVE } from '../../extensions/computer/wire.ts'
 import { agentPaneChanges, agentPaneOf } from '../../app/renderer/agent-panes.ts'
 
@@ -24,6 +24,14 @@ describe('computer serve toggle: rules', () => {
   test('palette: one of the pair per pane', () => {
     assert.deepEqual([SERVE_COMMAND_ON, SERVE_COMMAND_OFF].map(id => serveCommandShown({}, id)), [true, false])
     assert.deepEqual([SERVE_COMMAND_ON, SERVE_COMMAND_OFF].map(id => serveCommandShown({ ext: { computer: { serve: true } } }, id)), [false, true])
+  })
+
+  test('the failure notice tells to restart the tether, once, with one button', () => {
+    const d = serveFailedNotice()
+    assert.equal(d.tone, 'info')
+    assert.equal(d.message, 'Não deu para mudar o uso do computador desta guia. Reinicie o tether para usar isto.')
+    assert.equal(d.message, SERVE_FAILED_LINE)
+    assert.deepEqual(d.choices.map(c => c.label), ['Entendi'])
   })
 
   test('request arguments', () => {

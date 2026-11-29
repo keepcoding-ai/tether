@@ -1,6 +1,10 @@
-// The Kanban: five columns in the order of the statuses. A column with nobody in the chosen desk is drawn narrow. `update`
+// The Kanban: five columns in the order of the statuses. A column with nobody in the chosen desk is drawn narrow. Each tier draws it
+// its own way (CSS by `data-tier`): mobile shows one column at a time under a tab per state; tablet wraps the columns with someone and
+// folds the empty ones into a thin rail; desktop shows the five; wide adds the effort's now and next to each card. `update`
 // reconciles the cards, so an event that moves one card touches that card only.
 import { STATUS_LABEL, STATUSES, type Status, type Summary } from '../rules.ts'
+import type { Tier } from '../../regency/renderer/layout-rules.ts'
+import { activeTab, kanbanUsesTabs } from './board-rules.ts'
 import { card, drawSig, fitLabelRows, howOf, type DrawCtx } from './card.ts'
 import { el, reconcile } from './dom.ts'
 import { glyph } from './glyphs.ts'
@@ -10,14 +14,30 @@ import { columnCount, type Column } from './workbench-rules.ts'
 
 export interface KanbanView {
   element: HTMLElement
-  update(columns: readonly Column[], narrowed: boolean, onlyDecisions: boolean, ctx: DrawCtx, allDone: boolean): void
+  update(columns: readonly Column[], narrowed: boolean, onlyDecisions: boolean, ctx: DrawCtx, allDone: boolean, view?: { tier: Tier; tab?: Status }): void
   refit(): void
 }
 
+interface Tab { btn: HTMLButtonElement; count: HTMLElement }
 interface Col { root: HTMLElement; count: HTMLElement; body: HTMLElement; none: HTMLElement; more: HTMLButtonElement }
 
-export function createKanban(open: (id: string, how: OpenHow) => void, toggleAllDone: () => void): KanbanView {
+export function createKanban(open: (id: string, how: OpenHow) => void, toggleAllDone: () => void, pickTab: (status: Status) => void = () => { /* no memory */ }): KanbanView {
   const element = el('div', 'ef-board')
+  const strip = el('div', 'ef-tabs')
+  strip.setAttribute('role', 'tablist')
+  const tabs = new Map<Status, Tab>()
+  for (const status of STATUSES) {
+    const btn = el('button', 'ef-tab')
+    btn.type = 'button'
+    btn.setAttribute('role', 'tab')
+    btn.dataset.status = status
+    const count = el('span', 'ef-tab-n')
+    btn.append(el('span', 'ef-tab-t', STATUS_LABEL[status]), count)
+    btn.addEventListener('click', () => { pickTab(status) })
+    strip.append(btn)
+    tabs.set(status, { btn, count })
+  }
+  element.append(strip)
   const cols = new Map<Status, Col>()
   for (const status of STATUSES) {
     const root = el('section', 'ef-col')
@@ -57,21 +77,37 @@ export function createKanban(open: (id: string, how: OpenHow) => void, toggleAll
     }
   })
 
-  function update(columns: readonly Column[], narrowed: boolean, onlyDecisions: boolean, ctx: DrawCtx, allDone: boolean): void {
-    element.style.gridTemplateColumns = columns.map(c => (c.empty ? '84px' : 'minmax(150px, 1fr)')).join(' ')
+  function update(columns: readonly Column[], narrowed: boolean, onlyDecisions: boolean, ctx: DrawCtx, allDone: boolean, view?: { tier: Tier; tab?: Status }): void {
+    const mobile = kanbanUsesTabs(view?.tier ?? 'desktop')
+    const open = activeTab(columns, view?.tab)
     for (const c of columns) {
       const v = cols.get(c.status)!
       v.root.classList.toggle('empty', c.empty)
+      v.root.classList.toggle('active', c.status === open)
+      const t = tabs.get(c.status)!
+      t.count.textContent = columnCount(c, narrowed)
+      t.btn.setAttribute('aria-selected', String(c.status === open))
+      t.btn.classList.toggle('empty', c.empty)
       v.count.textContent = columnCount(c, narrowed)
       v.count.title = narrowed && c.total > 0 ? `${c.filtered} de ${c.total} com o filtro` : ''
-      const built = reconcile<Summary>(v.body, c.cards, s => s.id, s => drawSig(s, ctx), s => card(s, ctx))
+      const built = reconcile<Summary>(v.body, c.cards, s => s.id, s => `${drawSig(s, ctx)}${s.next ?? ''}`, s => richCard(s, ctx))
       if (built.length > 0) fitLabelRows(v.body)
-      v.none.hidden = !(narrowed && c.total > 0 && c.filtered === 0)
-      v.none.textContent = onlyDecisions && c.filtered === 0 ? 'Nenhuma decisão aqui' : 'Nenhum com esse filtro'
+      const filteredOut = narrowed && c.total > 0 && c.filtered === 0
+      v.none.hidden = !(filteredOut || (mobile && c.status === open && c.cards.length === 0))
+      v.none.textContent = !filteredOut ? 'Nenhuma frente aqui' : onlyDecisions ? 'Nenhuma decisão aqui' : 'Nenhum com esse filtro'
       const showMore = c.status === 'done' && (c.hidden > 0 || (allDone && c.filtered > 0))
       v.more.hidden = !showMore
       if (showMore) v.more.replaceChildren(document.createTextNode(allDone ? 'Só os de hoje' : `Ver todos (${c.hidden} mais)`), glyph('caret-down'))
     }
+  }
+  /** The card of the other tiers plus what only the wide one shows: the effort's next step, and its now when a decision took that line. */
+  function richCard(s: Summary, ctx: DrawCtx): HTMLElement {
+    const c = card(s, ctx)
+    const extra = el('div', 'ef-wide-only')
+    if (s.openDecisions > 0 && s.now) extra.append(el('div', 'ef-ln', `Agora: ${s.now}`))
+    if (s.next) extra.append(el('div', 'ef-ln', `Próximo: ${s.next}`))
+    if (extra.childElementCount > 0) c.insertBefore(extra, c.querySelector('.ef-ev'))
+    return c
   }
   return { element, update, refit: () => { fitLabelRows(element) } }
 }
