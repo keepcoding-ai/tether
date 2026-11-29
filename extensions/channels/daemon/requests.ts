@@ -4,9 +4,11 @@
 // the speech (say, react, vote, poll, seen) is the person's, from the `app` or from afar (`remote`); managing the channel (create,
 // join, remove, mute, unmute, close, reopen, close a poll) too, since RR5, and from afar its system line carries the mark.
 // Any other client is refused with `not-moderator`.
-// Memory: one timer for every channel (`seen`), cleared on dispose.
+// Memory: one timer for every channel (`seen`), cleared on dispose; the ids of the channels made from afar, at most their
+// live ceiling (src/daemon/afar-caps.ts: a device creates at most so many an hour, and so many standing).
 import { slotIsLive } from '../../../app/shared/agent-info.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import { AfarCaps, afarDevice, AfarMade } from '../../../src/daemon/afar-caps.ts'
 import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
@@ -154,7 +156,9 @@ const names = (a: Record<string, unknown>, key: string): string[] | undefined =>
 }
 
 /** Registers the requests; they wait for `ready` (the record opens once tetherd owns its pipe). */
-export function registerChannelRequests(api: RequestsApi, ready: Promise<Channels>, delayMs = SEEN_DELAY_MS): IDisposable[] {
+export function registerChannelRequests(api: RequestsApi, ready: Promise<Channels>, delayMs = SEEN_DELAY_MS, afarCaps = new AfarCaps()): IDisposable[] {
+  /** The channels made from afar that still exist, for the live ceiling of `afarCaps` (memory: at most that ceiling of ids). */
+  const afarMade = new AfarMade()
   let timer: NodeJS.Timeout | undefined
   let channels: Channels | undefined
   void ready.then((c) => { channels = c }, () => {})
@@ -291,8 +295,20 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
     ['create', async (c, a, ctx) => {
       const afar = manager(ctx)
       const title = typeof a.title === 'string' && a.title !== '' ? a.title : undefined
-      const r = done(await c.create(USER, { name: text(a, 'name'), ...(title !== undefined ? { title } : {}), ...afar }))
-      return { channel: summaryOf(r.channel) }
+      const name = text(a, 'name')
+      // From afar (RR5 M-2): the ceilings of channels, the hour and the ones standing (src/daemon/afar-caps.ts), counted and
+      // taken with nothing awaited between; the person on the machine is never counted.
+      let end: ((id?: string) => void) | undefined
+      if (ctx.client === 'remote') {
+        if (!afarCaps.take('channels', afarDevice(a.device), afarMade.live((id) => c.store.get(id) !== undefined))) throw refuse('too-many', 'canais criados de longe demais por agora')
+        end = afarMade.begin()
+      }
+      let made: string | undefined
+      try {
+        const r = done(await c.create(USER, { name, ...(title !== undefined ? { title } : {}), ...afar }))
+        made = r.channel.id
+        return { channel: summaryOf(r.channel) }
+      } finally { end?.(made) }
     }],
 
     ['join', async (c, a, ctx) => {

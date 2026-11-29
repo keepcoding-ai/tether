@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { HUE_NAMES } from '../../app/shared/palette.ts'
 import { ActBridge, type ActBridgeDeps } from '../../extensions/regency/daemon.ts'
+import { AfarCaps } from '../../src/daemon/afar-caps.ts'
 import { APP_ACTS_PENDING_MAX, DESK_COLORS, type AppActEvent } from '../../src/remote/app-acts.ts'
 import type { DeskMap, ExtRequestContext } from '../../src/daemon/door/types.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
@@ -210,7 +211,8 @@ describe('the bridge of acts: what tetherd confers alone', () => {
   })
 
   test('one act at a time per target, and a ceiling of acts waiting', async () => {
-    const b = bench({ ackMs: 400 })
+    // The ceilings of desks made from afar (twelve an hour) are not what is proved here: wide enough for the creates below.
+    const b = bench({ ackMs: 400, caps: new AfarCaps({ caps: { desks: { perDeviceHour: 100, houseHour: 100, houseLive: 100 } } }) })
     const first = b.bridge.act({ act: 'panes.hibernate', deskId: 'desk-1', paneId: 's_1' }, REMOTE)
     await assert.rejects(b.bridge.act({ act: 'panes.close', deskId: 'desk-1', seen: 'Obra', paneId: 's_1', process: 'keep' }, REMOTE), code('busy'), 'the same pane')
     const other = b.bridge.act({ act: 'desks.hibernate', deskId: 'desk-2' }, REMOTE)

@@ -19,7 +19,7 @@ import { DoorError } from '../../src/daemon/door/port.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import type { DeskMap, DeskMapDesk, DoorSlots, ExtRequestContext } from '../../src/daemon/door/types.ts'
 import type { ErrorCode, SlotState } from '../../src/daemon/protocol.ts'
-import { AfarCaps, afarDevice, slotFromAfar, slotLiveFromAfar } from '../../src/daemon/afar-caps.ts'
+import { AfarCaps, afarDevice, AfarMade, slotFromAfar, slotLiveFromAfar } from '../../src/daemon/afar-caps.ts'
 import { isUnsafe } from '../../src/core/unsafe.ts'
 import {
   ACT_TAKE, APP_ACT_BRIDGE_MS, APP_ACT_DONE, APP_ACT_EVENT, APP_ACT_REQUEST, APP_ACTS_PENDING_MAX, APP_ANSWER_CODES, appActAnswer, appActTarget, parseAppAct, seenMatches,
@@ -184,6 +184,8 @@ interface Waiting { target: string; claimed: boolean; bridgeMs: number; done: (a
 export class ActBridge {
   readonly #d: ActBridgeDeps
   readonly #caps: AfarCaps
+  /** The desks made from afar that still stand in tetherd's map, and the creations of one on their way (RR5 M-2). */
+  readonly #desksMade = new AfarMade()
   readonly #waiting = new Map<string, Waiting>()
   readonly #targets = new Set<string>()
   #seq = 0
@@ -227,13 +229,26 @@ export class ActBridge {
     if (a.act === 'create.note' && !(await this.#d.folderKnown?.(a.folder))) refuseAct('unknown-folder', 'essa pasta não está entre as conhecidas')
     const target = appActTarget(a)
     if (this.#waiting.size >= APP_ACTS_PENDING_MAX || (target !== '' && this.#targets.has(target))) refuseAct('busy', 'outro ato espera o app')
-    const answer = await this.#ask(APP_ACT_EVENT, { act: a }, target, this.#d.bridgeMs ?? APP_ACT_BRIDGE_MS)
-    if (typeof answer === 'string') refuseAct(answer, 'o app não fez o ato')
-    const r = answer as Record<string, unknown>
-    if (r.ok !== true) refuseAct((APP_ANSWER_CODES as readonly unknown[]).includes(r.code) ? (r.code as AppActCode) : 'refused', 'o app recusou o ato')
-    const out = appActAnswer(r)
-    await this.#mapShows(a, out)
-    return out
+    // A new desk from afar: the ceilings of desks (RR5 M-2), the hour and the ones standing, with nothing awaited since the
+    // count; the desk counts from here, and by its id once the map shows it.
+    const made = a.act === 'desks.create' ? this.#takeDesk(args) : undefined
+    let deskId: string | undefined
+    try {
+      const answer = await this.#ask(APP_ACT_EVENT, { act: a }, target, this.#d.bridgeMs ?? APP_ACT_BRIDGE_MS)
+      if (typeof answer === 'string') refuseAct(answer, 'o app não fez o ato')
+      const r = answer as Record<string, unknown>
+      if (r.ok !== true) refuseAct((APP_ANSWER_CODES as readonly unknown[]).includes(r.code) ? (r.code as AppActCode) : 'refused', 'o app recusou o ato')
+      const out = appActAnswer(r)
+      await this.#mapShows(a, out)
+      deskId = out.deskId
+      return out
+    } finally { made?.(deskId) }
+  }
+
+  #takeDesk(args: unknown): (id?: string) => void {
+    const live = this.#desksMade.live((id) => this.#d.map()?.desks.some((d) => d.id === id) === true)
+    if (!this.#caps.take('desks', afarDevice((args as { device?: unknown }).device), live)) refuseAct('too-many', 'mesas criadas de longe demais por agora')
+    return this.#desksMade.begin()
   }
 
   /**

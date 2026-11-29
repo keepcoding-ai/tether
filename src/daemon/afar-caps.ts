@@ -22,10 +22,15 @@ export interface AfarCeiling { perDeviceHour: number; houseHour: number; houseLi
  * retry, and stops a loop at the seventh. Twelve an hour for the house: two devices at their own ceiling. Live: sixteen
  * agents or terminals made from afar is already more than a machine runs well side by side (each is a process of the
  * engine with its MCP); processes are servers that hold ports and memory, eight.
+ * Desks and channels hold no process, only a place in the layout or a folder on disk: twelve an hour for the house (the
+ * portal does not name the device of those acts, so the device's own hour is the house's), and twice the agents' live
+ * ceiling standing (32 desks, 32 channels): more than a person arranges from the phone, far from a flooded layout.
  */
 export const AFAR_CAPS = {
   slots: { perDeviceHour: 6, houseHour: 12, houseLive: 16 },
   procs: { perDeviceHour: 6, houseHour: 12, houseLive: 8 },
+  desks: { perDeviceHour: 12, houseHour: 12, houseLive: 32 },
+  channels: { perDeviceHour: 12, houseHour: 12, houseLive: 32 },
 } as const satisfies Record<string, AfarCeiling>
 export type AfarKind = keyof typeof AFAR_CAPS
 
@@ -95,5 +100,36 @@ export class AfarCaps {
     const kept = (this.#made.get(key) ?? []).filter((t) => now - t < AFAR_HOUR_MS)
     if (kept.length === 0) this.#made.delete(key)
     return kept
+  }
+}
+
+/**
+ * The desks or the channels made from afar that still exist, for their live ceiling. Neither carries a mark of origin on
+ * disk (a desk lives in the app's layout, a channel's index has no field for it), so tetherd keeps their ids here, from the
+ * answer of each creation, and drops an id once `exists` says it is gone (a closed channel still exists: reopening it adds
+ * nothing). Like the hourly windows, it starts again when tetherd restarts. A creation still on its way counts too
+ * (`begin` … its end), so two at once never both take the last place. Memory: at most the live ceiling of ids, plus the
+ * creations in flight.
+ */
+export class AfarMade {
+  readonly #ids = new Set<string>()
+  #pending = 0
+
+  /** How many exist now (the ids `exists` still knows) plus the creations in flight. */
+  live(exists: (id: string) => boolean): number {
+    for (const id of this.#ids) if (!exists(id)) this.#ids.delete(id)
+    return this.#ids.size + this.#pending
+  }
+
+  /** A creation starts: it counts until its end is called, with the id it made (none: it made nothing). Ends once. */
+  begin(): (id?: string) => void {
+    this.#pending++
+    let ended = false
+    return (id) => {
+      if (ended) return
+      ended = true
+      this.#pending--
+      if (id !== undefined) this.#ids.add(id)
+    }
   }
 }
