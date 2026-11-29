@@ -29,7 +29,7 @@ import type { PaletteMode } from './palette-rules.ts'
 import { beginPaneDrag, type Desk, type DeskHost, transferFrame, transferPanel } from './desk.ts'
 import { DeskSet } from './desk-set.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
-import { mergeFolders, mergeProfiles, suggestFolder, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
+import { mergeFolders, mergeProfiles, suggestFolder, suggestNoteDestination, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { DeskInfo as AffinityDesk } from '../../src/core/desk-affinity.ts'
 import { SurfaceHosts, type FreezeTiming } from './surface-host.ts'
 import { DeskSwitch, sealNode, type DeskAttention } from './desk-switch.ts'
@@ -207,7 +207,7 @@ const paneShells = new Map<string, PaneShell>()
 const themeListeners = new Set<(scheme: ThemeState['scheme']) => void>()
 const appearanceListeners = new Set<(a: TerminalAppearance) => void>()
 /** The chooser items extensions contribute, by item id: what picking one opens (TetherUi.chooser). */
-const chooserResolvers = new Map<string, (cwd: string, destination?: ChooserDestination) => Promise<ChoiceResolution>>()
+const chooserResolvers = new Map<string, (cwd: string, destination?: ChooserDestination, spec?: { deskId?: string }) => Promise<ChoiceResolution>>()
 const chooserDestinations = new Map<string, ChooserDestinations>()
 /** The settings page's "show this setting" (the settings-screen extension registers it). */
 let settingsRevealer: ((key: string) => void) | undefined
@@ -4137,7 +4137,7 @@ async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserD
   // An item an extension contributes (the note's "Nova nota", "Abrir nota…"): its own resolver.
   const resolve = chooserResolvers.get(choice.kind)
   if (!resolve) return { error: 'Este item vem de uma extensão que não está ligada.' }
-  const r = await resolve(cwd, destination)
+  const r = await resolve(cwd, destination, deskId !== undefined ? { deskId } : undefined)
   if (r && !('error' in r) && cwd) await noteHabit(deskId, cwd)
   return r
 }
@@ -5877,6 +5877,19 @@ function activateRendererExtensions(): void {
         suggest: spec => habitsFor(spec?.deskId).then(habits => suggestFolder({ habits, ...(spec?.pointed ? { pointed: spec.pointed } : {}) })),
         pickFolder: initial => window.tether.pickFolder(initial),
         remember: path => { void noteHabit(undefined, path) },
+      },
+      habits: {
+        noteDestination: deskId => habitsFor(deskId).then(suggestNoteDestination),
+        rememberNoteDestination: async (note, deskId) => {
+          const ok = await door.habits.note({ ...(deskId ? { deskId } : {}), note })
+          if (ok && deskId) deskHabits.delete(deskId)
+          return ok
+        },
+        adoptNoteDestination: async note => {
+          const kept = await door.habits.habits()
+          if (!kept) return false
+          return kept.global.note ? true : door.habits.note({ note })
+        },
       },
       commands: {
         register: (...list) => add(toDisposable(commands.register(...list))),

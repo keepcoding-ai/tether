@@ -98,6 +98,32 @@ export function activate(ui: TetherUi): IDisposable[] {
   /** The folder a new note belongs to: the active pane's opening folder, or none. */
   const paneCwdForNote = (): string | undefined => ui.panes.cwdOf(activeId())
 
+  /**
+   * The destination a new note starts on: the habit of the desk (else the overall one), checked by main (an "Outro" folder
+   * that is gone falls back to the project's). The old per-extension key is handed to the habits first, once.
+   */
+  async function destinationFor(deskId?: string): ReturnType<typeof ipc.invoke<'destination'>> {
+    await adoptLegacyDestination()
+    return await ipc.invoke('destination', await ui.habits.noteDestination(deskId))
+  }
+
+  /** A note was written at `destination`: the desk's habit and the overall one remember it (the "Outro" folder is `cwd`). */
+  function rememberDestination(destination: 'project' | 'home' | 'other', cwd: string | undefined, deskId?: string): void {
+    void ui.habits.rememberNoteDestination(destination === 'other' && cwd ? { id: destination, folder: cwd } : { id: destination }, deskId)
+  }
+
+  /** The destination main kept in its own state before the habits existed goes to the overall habit once, then the key is dropped. */
+  let legacyDone = false
+  async function adoptLegacyDestination(): Promise<void> {
+    if (legacyDone) return
+    try {
+      const legacy = await ipc.invoke('legacyDestination')
+      if (!legacy) { legacyDone = true; return }
+      if (await ui.habits.adoptNoteDestination(legacy)) { await ipc.invoke('dropLegacyDestination'); legacyDone = true }
+    } catch { /* the service is not there yet: the next read tries again */ }
+  }
+  void adoptLegacyDestination()
+
   /** Asks once per repository whether `.tether/` goes into its `.gitignore`. */
   async function askGitignore(repoRoot: string): Promise<void> {
     const answer = await ui.dialogs.ask(noteGitignoreSituation(repoRoot))
@@ -111,10 +137,12 @@ export function activate(ui: TetherUi): IDisposable[] {
    */
   async function newNote(): Promise<void> {
     const reference = activeId()
-    const last = await ipc.invoke('destination')
+    const deskId = reference ? ui.panes.deskOf(reference) : undefined
+    const last = await destinationFor(deskId)
     const paneCwd = paneCwdForNote()
     const cwd = last.id === 'other' ? last.folder : paneCwd ? stripTether(paneCwd) : undefined
     const prepared = await ipc.invoke('prepare', cwd, last.id)
+    rememberDestination(last.id, cwd, deskId)
     const panel = addNotePanel(prepared.path, reference)
     requestAnimationFrame(() => ui.panes.focus(panel.id))
     if (prepared.askGitignore) {
@@ -502,8 +530,10 @@ export function activate(ui: TetherUi): IDisposable[] {
   // ---------- chooser items ----------
 
   subs.push(
-    ui.chooser.resolve('note-new', async (cwd, destination) => {
-      const prepared = await ipc.invoke('prepare', cwd || undefined, destination === 'home' || destination === 'other' ? destination : 'project')
+    ui.chooser.resolve('note-new', async (cwd, destination, spec) => {
+      const chosen = destination === 'home' || destination === 'other' ? destination : 'project'
+      const prepared = await ipc.invoke('prepare', cwd || undefined, chosen)
+      rememberDestination(chosen, cwd || undefined, spec?.deskId)
       const repo = prepared.askGitignore
       return { options: notePanelOptions(prepared.path), ...(repo ? { after: () => askGitignore(repo) } : {}) }
     }),
@@ -514,7 +544,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         { id: 'home', label: 'Minhas notas', title: 'Na pasta das suas notas (Configurações)', folder: 'fixed', configureTitle: 'Configurar a pasta das minhas notas' },
         { id: 'other', label: 'Outro', title: 'Exatamente na pasta escolhida', folder: 'edit' },
       ],
-      initial: () => ipc.invoke('destination'),
+      initial: spec => destinationFor(spec?.deskId),
       fixedFolder: () => ipc.invoke('personalFolder'),
       configure: () => ui.configuration.reveal('extensions.note.personalFolder'),
     }),

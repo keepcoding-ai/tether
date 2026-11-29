@@ -97,11 +97,27 @@ describe('habit keeper: what the sync brings', () => {
     assert.deepEqual(JSON.parse(readFileSync(join(home, 'recent-folders.json'), 'utf8')), ['/y', '/global'], 'the overall ones keep their own list')
     assert.deepEqual((await keeper.habits('desk-1')).desk, { folders: ['/y', '/x'], profiles: ['p'] }, 'the pending folders are not a suggestion')
 
+    await keeper.note({ deskId: 'desk-1', note: { id: 'home' } })
+    await keeper.apply({ 'desk-1': { folders: ['/x2'], profiles: [] } })
+    assert.deepEqual((await keeper.habits('desk-1')).desk, { folders: ['/x2'], profiles: [], note: { id: 'home' } }, 'the note destination stays on the machine')
+    await keeper.apply({ 'desk-1': { folders: ['/y', '/x'], profiles: ['p'], pendingFolders: [{ place: 'far', rel: 'a' }] } })
     await keeper.prune({ desks: [{ id: 'desk-9' }] } as never)
     assert.ok(JSON.parse(readFileSync(join(home, 'desk-habits.json'), 'utf8')).desks['desk-1'], 'spared: no map named it yet')
     await keeper.prune({ desks: [{ id: 'desk-1' }] } as never)
     await keeper.prune({ desks: [] } as never)
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(home, 'desk-habits.json'), 'utf8')).desks), [])
+  })
+})
+
+describe('disk ports with no service', () => {
+  test('apply writes the desks it brings, keeps the other desks, the overall habits and the note destinations', async () => {
+    const home = join(root, `ports-${++seq}`)
+    mkdirSync(home, { recursive: true })
+    writeFileSync(join(home, 'desk-habits.json'), JSON.stringify({ desks: { 'desk-1': { folders: ['/old'], profiles: [], note: { id: 'home' } }, 'desk-9': { folders: ['/b'], profiles: ['o'] } }, profiles: ['g'], note: { id: 'project' } }))
+    await createDiskPorts({ home, userDir: home }).apply({ habits: { 'desk-1': { folders: ['/new'], profiles: ['p'] }, 'desk-2': { folders: ['/n2'], profiles: [] } } })
+    const file = JSON.parse(readFileSync(join(home, 'desk-habits.json'), 'utf8'))
+    assert.deepEqual(file.desks, { 'desk-1': { folders: ['/new'], profiles: ['p'], note: { id: 'home' } }, 'desk-9': { folders: ['/b'], profiles: ['o'] }, 'desk-2': { folders: ['/n2'], profiles: [] } })
+    assert.deepEqual([file.profiles, file.note], [['g'], { id: 'project' }])
   })
 })
 

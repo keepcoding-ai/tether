@@ -131,7 +131,13 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
     if (opts.daemon) { await opts.daemon.request({ t: 'habits-apply', desks }); return }
     const doc = parseJsonFile(readText(habitsPath(home)))
     const file: Record<string, unknown> = isObject(doc) ? { ...doc } : {}
-    file.desks = { ...(isObject(file.desks) ? file.desks : {}), ...desks }
+    const had = isObject(file.desks) ? file.desks : {}
+    const merged: Record<string, unknown> = { ...had }
+    for (const [id, h] of Object.entries(desks)) {
+      const note = isObject(had[id]) ? (had[id] as Record<string, unknown>).note : undefined // the note destination stays on the machine
+      merged[id] = note === undefined ? h : { ...h, note }
+    }
+    file.desks = merged
     if (!Array.isArray(file.profiles)) file.profiles = []
     writeAtomic(habitsPath(home), JSON.stringify(file, null, 2) + '\n')
   }

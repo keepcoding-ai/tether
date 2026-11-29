@@ -1,6 +1,6 @@
 // The habits of the desks: which folders and launch profiles were opened lately, per desk and overall. One keeper, the only
 // writer of two files in the home:
-//   desk-habits.json    { desks: { [deskId]: { folders, profiles, pendingFolders? } }, profiles }   (the per-desk habits and the overall profiles)
+//   desk-habits.json    { desks: { [deskId]: { folders, profiles, note?, pendingFolders? } }, profiles, note? }   (the per-desk habits and the overall profiles)
 //   recent-folders.json [folder, ...]                                              (the overall folders; the app and the Regency read it)
 // Whoever opens (the person in the app, an agent, the CLI, a device) tells it through `note`; the sync brings a desk's habit through
 // `apply`; nobody else writes the files (with the service down the sync writes desk-habits.json itself, as it does the profiles).
@@ -9,6 +9,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { canonicalDir } from '../../core/paths-sync.ts'
 import type { DeskMap } from '../protocol.ts'
+import { isNoteDestination, type NoteDestination } from '../../core/desk-habits.ts'
 import { HABIT_FOLDERS_MAX, HABIT_PROFILES_MAX, habitsWorkOf, pendingOf, type HabitsWork } from '../../core/sync/codecs/habits.ts'
 import type { PlaceRef } from '../../core/sync/places-core.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler } from './port.ts'
@@ -16,12 +17,12 @@ import { DoorError, type DoorReplyBody, type DoorRequestHandler } from './port.t
 export { HABIT_FOLDERS_MAX, HABIT_PROFILES_MAX }
 
 /** What a desk (or the whole) remembers: the folders and the launch profile ids opened lately, newest first. */
-export interface Habit { folders: string[]; profiles: string[] }
+export interface Habit { folders: string[]; profiles: string[]; note?: NoteDestination }
 export interface Habits { desk: Habit; global: Habit }
 
 /** What the file keeps of a desk: its habit and the folders the sync brought whose place has no map on this machine (never suggested). */
 interface StoredHabit extends Habit { pendingFolders?: PlaceRef[] }
-interface HabitsFile { desks: Record<string, StoredHabit>; profiles: string[] }
+interface HabitsFile { desks: Record<string, StoredHabit>; profiles: string[]; note?: NoteDestination }
 
 export const habitsPath = (home: string): string => join(home, 'desk-habits.json')
 export const recentFoldersPath = (home: string): string => join(home, 'recent-folders.json')
@@ -44,13 +45,18 @@ function foldersOf(raw: unknown, canonical: (p: string) => string): string[] {
   return out.slice(0, HABIT_FOLDERS_MAX)
 }
 
+/** The note destination as the file or a request holds it: a valid shape only, its folder canonical. */
+const noteOf = (raw: unknown, canonical: (p: string) => string): NoteDestination | undefined =>
+  isNoteDestination(raw) ? { id: raw.id, ...(raw.folder ? { folder: canonical(raw.folder) } : {}) } : undefined
+
 const habitOf = (raw: unknown, canonical: (p: string) => string): StoredHabit => {
-  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as { folders?: unknown; profiles?: unknown; pendingFolders?: unknown }
+  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as { folders?: unknown; profiles?: unknown; pendingFolders?: unknown; note?: unknown }
+  const note = noteOf(r.note, canonical)
   const pending = pendingOf(r.pendingFolders)
-  return { folders: foldersOf(r.folders, canonical), profiles: strings(r.profiles).slice(0, HABIT_PROFILES_MAX), ...(pending.length ? { pendingFolders: pending } : {}) }
+  return { folders: foldersOf(r.folders, canonical), profiles: strings(r.profiles).slice(0, HABIT_PROFILES_MAX), ...(note ? { note } : {}), ...(pending.length ? { pendingFolders: pending } : {}) }
 }
 
-const clone = (h: Habit): Habit => ({ folders: [...h.folders], profiles: [...h.profiles] }) // the pending folders are not a habit
+const clone = (h: Habit): Habit => ({ folders: [...h.folders], profiles: [...h.profiles], ...(h.note ? { note: { ...h.note } } : {}) }) // the pending folders are not a habit
 
 export interface HabitKeeperOptions {
   log: (msg: string) => void
@@ -81,14 +87,14 @@ export class HabitKeeper {
   async habits(deskId?: string): Promise<Habits> {
     await this.load()
     const d = deskId !== undefined ? this.file.desks[deskId] : undefined
-    return { desk: d ? clone(d) : { folders: [], profiles: [] }, global: { folders: [...this.folders], profiles: [...this.file.profiles] } }
+    return { desk: d ? clone(d) : { folders: [], profiles: [] }, global: { folders: [...this.folders], profiles: [...this.file.profiles], ...(this.file.note ? { note: { ...this.file.note } } : {}) } }
   }
 
   /**
    * Something was opened: the folder and/or the launch profile go to the desk's habit (when `deskId`) and to the overall one.
    * `profiles` is the migration of the app's old list (newest first): it goes after what is already there and changes no desk.
    */
-  async note(note: { deskId?: string; folder?: string; profileId?: string; profiles?: readonly string[] }): Promise<void> {
+  async note(note: { deskId?: string; folder?: string; profileId?: string; profiles?: readonly string[]; note?: NoteDestination }): Promise<void> {
     await this.load()
     const folder = note.folder ? this.canonical(note.folder) : undefined
     const d = note.deskId !== undefined ? (this.file.desks[note.deskId] ??= { folders: [], profiles: [] }) : undefined
@@ -99,6 +105,11 @@ export class HabitKeeper {
     if (note.profileId) {
       this.file.profiles = remember(this.file.profiles, note.profileId, HABIT_PROFILES_MAX)
       if (d) d.profiles = remember(d.profiles, note.profileId, HABIT_PROFILES_MAX)
+    }
+    const dest = noteOf(note.note, this.canonical)
+    if (dest) {
+      this.file.note = dest
+      if (d) d.note = dest
     }
     if (note.profiles) {
       const merged = [...this.file.profiles]
@@ -114,7 +125,8 @@ export class HabitKeeper {
     await this.load()
     for (const [id, h] of Object.entries(desks)) {
       const next = habitOf(h, this.canonical)
-      this.file.desks[id] = next
+      const kept = this.file.desks[id]?.note // the destination of a note stays on the machine: the sync neither brings nor takes it
+      this.file.desks[id] = kept ? { ...next, note: kept } : { folders: next.folders, profiles: next.profiles, ...(next.pendingFolders ? { pendingFolders: next.pendingFolders } : {}) }
       this.arriving.add(id)
     }
     this.persist(false)
@@ -154,13 +166,14 @@ export class HabitKeeper {
   }
 
   readonly handleHabit: DoorRequestHandler = async (req): Promise<DoorReplyBody> => {
-    const { deskId, folder, profileId, profiles } = req as { deskId?: unknown; folder?: unknown; profileId?: unknown; profiles?: unknown }
+    const { deskId, folder, profileId, profiles, note } = req as { deskId?: unknown; folder?: unknown; profileId?: unknown; profiles?: unknown; note?: unknown }
+    if (note !== undefined && !isNoteDestination(note)) throw new DoorError('bad-request', 'habit: note precisa ser { id: project|home|other, folder? }')
     for (const [k, v] of Object.entries({ deskId, folder, profileId })) if (v !== undefined && (typeof v !== 'string' || !v)) throw new DoorError('bad-request', `habit: ${k} precisa ser texto`)
     if (profiles !== undefined && (!Array.isArray(profiles) || !profiles.every((p) => typeof p === 'string'))) throw new DoorError('bad-request', 'habit: profiles precisa ser uma lista de textos')
     this.need()
     await this.note({
       ...(deskId !== undefined ? { deskId: deskId as string } : {}), ...(folder !== undefined ? { folder: folder as string } : {}),
-      ...(profileId !== undefined ? { profileId: profileId as string } : {}), ...(profiles ? { profiles: profiles as string[] } : {}),
+      ...(profileId !== undefined ? { profileId: profileId as string } : {}), ...(profiles ? { profiles: profiles as string[] } : {}), ...(note ? { note } : {}),
     })
     return {}
   }
@@ -184,7 +197,8 @@ export class HabitKeeper {
       const raw = (await read(habitsPath(home))) as { desks?: unknown; profiles?: unknown } | undefined
       const desks: Record<string, Habit> = {}
       if (raw && typeof raw.desks === 'object' && raw.desks !== null) for (const [id, h] of Object.entries(raw.desks)) desks[id] = habitOf(h, this.canonical)
-      this.file = { desks, profiles: strings(raw?.profiles).slice(0, HABIT_PROFILES_MAX) }
+      const note = noteOf((raw as { note?: unknown } | undefined)?.note, this.canonical)
+      this.file = { desks, profiles: strings(raw?.profiles).slice(0, HABIT_PROFILES_MAX), ...(note ? { note } : {}) }
       this.folders = foldersOf(await read(recentFoldersPath(home)), this.canonical)
     })()
   }

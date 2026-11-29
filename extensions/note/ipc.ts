@@ -7,12 +7,16 @@ export interface NoteChannels {
   invoke: {
     /**
      * Creates the empty file of a new note: without a destination, under the pane's folder (`<cwd>/.tether/notes/`) or
-     * the person's; with one, `project` (`<cwd>/.tether/notes/`), `home` ("Minhas notas") or `other` (`cwd` itself),
-     * remembered for the next time.
+     * the person's; with one, `project` (`<cwd>/.tether/notes/`), `home` ("Minhas notas") or `other` (`cwd` itself).
+     * Remembering it is the renderer's (the habits of the desk where the note is born).
      */
     prepare: (paneCwd?: string, destination?: 'project' | 'home' | 'other') => NotePrepared
-    /** The destination the chooser starts on (the last one used) and a warning when it could not be kept. */
-    destination: () => { id: 'project' | 'home' | 'other'; folder?: string; warning?: string }
+    /** The destination the chooser starts on: `last` (the habits' answer; absent: the project's) checked here, with a warning when its folder is gone. */
+    destination: (last?: { id: 'project' | 'home' | 'other'; folder?: string }) => { id: 'project' | 'home' | 'other'; folder?: string; warning?: string }
+    /** What this extension kept as its own "last destination" before the habits did (null when nothing); the renderer hands it over once. */
+    legacyDestination: () => { id: 'project' | 'home' | 'other'; folder?: string } | null
+    /** The old key is dropped (after the habits took it). */
+    dropLegacyDestination: () => void
     /** The folder of "Minhas notas" (the setting, or `~/.tether/notes`). */
     personalFolder: () => string
     read: (path: string) => NoteRead

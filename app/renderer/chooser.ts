@@ -460,7 +460,8 @@ export class Chooser {
     this.dest.hidden = !p
     if (p && !this.destByKind.has(p.kind) && !this.destLoading.has(p.kind)) {
       this.destLoading.add(p.kind)
-      void p.provider.initial().then(r => {
+      const deskId = typeof this.opts.deskId === 'function' ? this.opts.deskId() : this.opts.deskId
+      void p.provider.initial(deskId !== undefined ? { deskId } : undefined).then(r => {
         this.destLoading.delete(p.kind)
         if (this.disposed || this.destByKind.has(p.kind)) return
         this.destByKind.set(p.kind, { id: r.id, ...(r.warning ? { warning: r.warning } : {}) })

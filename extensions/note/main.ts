@@ -29,9 +29,11 @@ export function activate(main: TetherMain): IDisposable[] {
     return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []
   }
   const personal = (): string => personalNotesDir(main.settings.get<string>('personalFolder'))
-  /** The destination the chooser starts on: the last one used; a remembered "Outro" folder that is gone falls back to the project's, with a warning. */
-  const lastDestination = async (): Promise<{ id: NoteDestinationId; folder?: string; warning?: string }> => {
-    const last = main.state.get<{ id?: unknown; folder?: unknown }>('lastDestination')
+  /**
+   * The destination the chooser starts on: `last`, what the habits of the desk (else the overall ones) remember; a remembered
+   * "Outro" folder that is gone falls back to the project's, with a warning. The habits live in the service: the renderer reads them and hands the answer.
+   */
+  const lastDestination = async (last: { id?: unknown; folder?: unknown } | undefined): Promise<{ id: NoteDestinationId; folder?: string; warning?: string }> => {
     const id = isDestinationId(last?.id) ? last.id : 'project'
     if (id !== 'other') return { id }
     const folder = typeof last?.folder === 'string' ? last.folder : ''
@@ -40,18 +42,23 @@ export function activate(main: TetherMain): IDisposable[] {
     return exists ? { id, folder } : { id: 'project', warning: 'A pasta usada da última vez não foi encontrada.' }
   }
   return [
-    // A new note's file. With a destination (the chooser, "Nova nota" of the menu), the destination is remembered once
-    // the file exists: the chooser offers it next time.
+    // A new note's file. The destination is remembered by the renderer once the file exists (the habits of the desk).
     ipc.handle('prepare', async (paneCwd, destination) => {
       const cwd = isPath(paneCwd) ? canonicalDir(paneCwd) : undefined
       if (!isDestinationId(destination)) return await prepareNote(cwd, { declined: declined() })
       const prepared = destination === 'home' ? await prepareNote(undefined, { dir: personal() })
         : destination === 'other' ? await prepareNote(undefined, { dir: cwd ?? personal() })
         : await prepareNote(cwd, { declined: declined() })
-      main.state.update('lastDestination', destination === 'other' && cwd ? { id: destination, folder: cwd } : { id: destination })
       return prepared
     }),
-    ipc.handle('destination', () => lastDestination()),
+    ipc.handle('destination', last => lastDestination(typeof last === 'object' && last !== null ? last : undefined)),
+    // The destination this extension kept before the habits did (once handed over, dropped).
+    ipc.handle('legacyDestination', () => {
+      const old = main.state.get<{ id?: unknown; folder?: unknown }>('lastDestination')
+      if (!old || !isDestinationId(old.id)) return null
+      return old.id === 'other' ? (typeof old.folder === 'string' && old.folder ? { id: 'other', folder: old.folder } : null) : { id: old.id }
+    }),
+    ipc.handle('dropLegacyDestination', () => { main.state.update('lastDestination', undefined) }),
     ipc.handle('personalFolder', () => personal()),
     ipc.handle('read', path => isPath(path) ? readNote(path) : { ok: false, missing: false, message: 'Caminho inválido.' }),
     ipc.handle('readImage', path => isPath(path) && isImagePath(path) ? readImage(path) : { ok: false, missing: false, message: 'Só abro arquivos de imagem.' }),

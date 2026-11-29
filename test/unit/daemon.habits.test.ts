@@ -25,6 +25,30 @@ const json = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'))
 const map = (...ids: string[]): DeskMap => ({ desks: ids.map((id) => ({ id, name: id, kind: 'queue' as const, panes: [] })), drawer: [] })
 
 describe('HabitKeeper', () => {
+  test('the note destination: the desk and the overall one, the folder canonical, an invalid shape ignored, forgotten with the desk', async () => {
+    const home = fresh()
+    const k = keeperIn(home)
+    await k.note({ deskId: 'a', note: { id: 'other', folder: 'C:\Notes' } })
+    await k.note({ deskId: 'b', note: { id: 'home' } })
+    await k.note({ deskId: 'a', note: { id: 'bogus' } as never })
+    assert.deepEqual((await k.habits('a')).desk.note, { id: 'other', folder: 'C:\Notes' })
+    assert.deepEqual((await k.habits('b')).desk.note, { id: 'home' })
+    assert.deepEqual((await k.habits('c')).desk.note, undefined)
+    assert.deepEqual((await k.habits()).global.note, { id: 'home' }, 'the newest one overall')
+    const again = keeperIn(home)
+    assert.deepEqual((await again.habits('a')).desk.note, { id: 'other', folder: 'C:\Notes' }, 'it is in the file')
+    assert.deepEqual((await again.habits()).global.note, { id: 'home' })
+    await again.prune(map('b'))
+    assert.deepEqual((await again.habits('a')).desk.note, undefined)
+  })
+
+  test('the pipe `habit` takes a note and refuses a bad one', async () => {
+    const k = keeperIn(fresh())
+    await k.handleHabit({ t: 'habit', id: 1, deskId: 'a', note: { id: 'project' } } as never, {} as never)
+    assert.deepEqual((await k.habits('a')).desk.note, { id: 'project' })
+    await assert.rejects(async () => k.handleHabit({ t: 'habit', id: 2, note: { id: 'other', folder: 3 } } as never, {} as never), /note/)
+  })
+
   test('a note goes to the desk and to the overall habit, newest first, without repeating (ignoring case)', async () => {
     const home = fresh()
     const k = keeperIn(home)
