@@ -2,6 +2,7 @@
 // The one screen so far; the effort's own pane and the label editor come in the next steps (`openEffort` below is where they plug).
 import type { GroupPanelPartInitParameters, IContentRenderer, ITabRenderer } from 'dockview-core'
 import type { Disposable, TetherUi, TreePane } from '../../app/renderer/ext-api.ts'
+import { setSelectMenu } from '../../app/renderer/select-button.ts'
 import { quickAbilities, type QuickFrame } from '../../app/renderer/quick-card-rules.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { tierOf } from '../regency/renderer/layout-rules.ts'
@@ -117,6 +118,7 @@ class EffortPaneShell implements IContentRenderer {
 
 export function activate(ui: TetherUi): Disposable[] {
   const client = new EffortsClient(ui.daemon)
+  setSelectMenu((x, y, rows, opener) => { ui.menus.context(x, y, rows, opener) })
   let live: WorkbenchPane | undefined
   const opened: string[] = []
   // The tab and agent facts, read once per change of the world (a card asks for its owner on every paint).

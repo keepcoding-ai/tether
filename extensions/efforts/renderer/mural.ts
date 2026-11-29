@@ -2,6 +2,7 @@
 // of the tab), the title, the labels, the open question (orange) or `now`, and in the foot the status, how long ago it was
 // touched and a flag when the decision is the person's. A hover shows the quick acts. The cards are reconciled: a card that
 // changed is rebuilt and blinks once; the others keep their node. The times are rewritten by `tick`, with no redraw.
+import { createSelect } from '../../../app/renderer/select-button.ts'
 import { STATUS_LABEL, STATUSES, type Status, type Summary } from '../rules.ts'
 import { codeMark, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
 import { el, reconcile } from './dom.ts'
@@ -72,14 +73,16 @@ function muralCard(s: Summary, ctx: DrawCtx, now: Date, acts: MuralActs): HTMLEl
   peekBtn.type = 'button'
   peekBtn.dataset.act = 'peek'
   peekBtn.tabIndex = -1
-  const sel = el('select', 'ef-sel ef-mc-sel')
-  sel.dataset.act = 'status'
-  sel.tabIndex = -1
-  sel.title = 'Mudar o status'
-  sel.setAttribute('aria-label', 'Mudar o status')
-  for (const k of STATUSES) sel.append(new Option(STATUS_LABEL[k], k))
-  sel.value = s.status
-  quick.append(openBtn, peekBtn, sel)
+  const sel = createSelect({
+    label: 'Mudar o status', className: 'ef-sel ef-mc-sel', value: s.status,
+    rows: STATUSES.map(k => ({ value: k, label: STATUS_LABEL[k] })),
+    onChange: v => { acts.setStatus(s.id, v as Status) },
+  })
+  sel.element.dataset.act = 'status'
+  sel.element.tabIndex = -1
+  sel.element.dataset.keepTitle = '1'
+  sel.element.title = 'Mudar o status'
+  quick.append(openBtn, peekBtn, sel.element)
 
   c.append(top, t)
   const lr = labelRow(s.labels, ctx)
@@ -108,11 +111,6 @@ export function createMural(acts: MuralActs): MuralView {
     if (act === 'open') { acts.open(id, { alt: false, ctrl: false }); return }
     if (act === 'peek') { acts.open(id, { ...howOf(ev), alt: true }); return }
     acts.open(id, howOf(ev))
-  })
-  element.addEventListener('change', ev => {
-    const sel = ev.target as HTMLElement
-    const id = cardOf(sel)?.dataset.effort
-    if (id && sel instanceof HTMLSelectElement && sel.dataset.act === 'status') acts.setStatus(id, sel.value as Status)
   })
   element.addEventListener('keydown', ev => {
     const card = cardOf(ev.target)
