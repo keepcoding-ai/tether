@@ -214,6 +214,10 @@ export class PeekCard {
   private readonly qvClose = iconButton('ib peek-close qv-close', 'x', 'Fechar o cartão')
   /** "Ampliar" / "Reduzir" of the docked card (quick-card-rules.ts sizeButton); hidden where the tier has no large card. */
   private readonly qvSize = iconButton('ib qv-size', 'arrows-out-simple', 'Ampliar')
+  /** The same "Ampliar" / "Reduzir" in a screen's header (only a screen docked with a frame shows it). */
+  private readonly scSize = iconButton('ib peek-size', 'arrows-out-simple', 'Ampliar')
+  /** Told the size each time it changes while a docked screen with a frame is shown (the one that asked remembers it). */
+  private sizeListener: ((size: QuickSize) => void) | undefined
   /** The docked card's size and its displacement by a drag: neither outlives a close, a swap or a size change. */
   private size: QuickSize = 'docked'
   private offset: Offset = NO_OFFSET
@@ -303,7 +307,9 @@ export class PeekCard {
     this.closeBtn.setAttribute('aria-label', 'Fechar o cartão')
     this.closeBtn.append(icon('x'), Object.assign(el('span', 'label'), { textContent: 'Fechar' }))
     this.closeBtn.addEventListener('click', () => this.dismiss())
-    acts.append(split, this.menuBtn, this.closeBtn)
+    this.scSize.hidden = true
+    this.scSize.addEventListener('click', () => this.setSize(toggledSize(this.size)))
+    acts.append(split, this.scSize, this.menuBtn, this.closeBtn)
     head.append(this.backBtn, id, acts)
     this.body = el('div', 'peek-body')
     this.foot = el('footer', 'peek-foot')
@@ -506,6 +512,7 @@ export class PeekCard {
     const d = this.dock
     if (!d) return
     this.dock = undefined
+    this.sizeListener = undefined
     d.observer.disconnect()
     window.removeEventListener('resize', d.onResize)
     this.card.setAttribute('aria-modal', 'true')
@@ -566,15 +573,19 @@ export class PeekCard {
   /** The header's "Ampliar"/"Reduzir" and the marks CSS reads (`#peek[data-size]`, the card's `data-movable`); writes only on a change. */
   private paintSize(a: QuickAbilities): void {
     const pane = this.current?.kind === 'pane' && this.dock !== undefined
+    const sized = this.sizable()
     this.qvSize.hidden = !(pane && a.expand)
+    this.scSize.hidden = !(sized && !pane && a.expand)
     const b = sizeButton(this.size)
-    if (this.qvSize.title !== b.title) {
-      this.qvSize.title = b.title
-      this.qvSize.setAttribute('aria-label', b.label)
-      this.qvSize.replaceChildren(icon(b.icon))
-    }
     const pressed = String(this.size === 'large')
-    if (this.qvSize.getAttribute('aria-pressed') !== pressed) this.qvSize.setAttribute('aria-pressed', pressed)
+    for (const btn of [this.qvSize, this.scSize]) {
+      if (btn.title !== b.title) {
+        btn.title = b.title
+        btn.setAttribute('aria-label', b.label)
+        btn.replaceChildren(icon(b.icon))
+      }
+      if (btn.getAttribute('aria-pressed') !== pressed) btn.setAttribute('aria-pressed', pressed)
+    }
     if (this.dock && this.root.dataset.size !== this.size) this.root.dataset.size = this.size
     const movable = String(pane && this.size === 'docked' && a.move)
     if (this.card.dataset.movable !== movable) {
@@ -583,10 +594,19 @@ export class PeekCard {
     }
   }
 
+  /** Asks the shown docked card for a size (a card that cannot be sized, or a tier without "Ampliar", keeps docked). */
+  resize(size: QuickSize): void { if (this.sizable()) this.setSize(size) }
+
+  /** A docked pane, or a docked screen that came with a frame, can be large; every other card stays as it was. */
+  private sizable(): boolean {
+    return this.dock !== undefined && (this.current?.kind === 'pane' || (this.current?.kind === 'screen' && this.dock.frame !== undefined))
+  }
+
   /** "Ampliar" / "Reduzir": only the card's box changes (the pane's content stays where it is in the body); a drag is undone. */
   private setSize(size: QuickSize): void {
-    if (!this.dock || this.current?.kind !== 'pane') return
+    if (!this.sizable()) return
     this.size = shownSize(size, this.abilities())
+    this.sizeListener?.(this.size)
     this.offset = NO_OFFSET
     this.endDrag()
     this.placeDocked()
@@ -599,7 +619,7 @@ export class PeekCard {
       : target && this.card.contains(target) ? 'chrome'
       : target && this.opener && target === this.opener ? 'opener'
       : 'outside'
-    const size = this.current?.kind === 'pane' ? this.size : 'docked'
+    const size = this.sizable() ? this.size : 'docked'
     const act = quickEscAction(this.isModal, size, at)
     if (act === 'reduce') this.setSize('docked')
     else if (act === 'close') this.dismiss()
@@ -718,16 +738,26 @@ export class PeekCard {
    * Shows a system screen the host built. Over an agent it stacks one level (the agent stays under it, hidden at the same
    * size); over a screen it replaces it (the agent under stays). The same screen again only gets the keyboard.
    */
-  openScreen(screen: PeekScreen, from?: HTMLElement, over?: HTMLElement): void {
+  openScreen(screen: PeekScreen, from?: HTMLElement, over?: HTMLElement, quick?: { frame: QuickFrame; size?: QuickSize; onSize?: (size: QuickSize) => void }): void {
     if (this.current?.kind === 'pane') from ??= this.reset()
     // Docked (`over`, a screen the Regency asked for) or modal: a card in the other mode closes first.
     if (this.current && this.dock?.over !== over) from ??= this.reset()
-    if (this.current?.kind === 'screen' && this.current.screen.paneId === screen.paneId) { if (!over) this.focusContent(); return }
+    if (this.current?.kind === 'screen' && this.current.screen.paneId === screen.paneId) {
+      if (quick?.size && this.sizable()) this.setSize(quick.size)
+      if (!over) this.focusContent()
+      return
+    }
     const opening = !this.current
     if (opening) {
       this.rememberReturn(from)
       // A screen docked over the Regency neither grows nor moves (its header is the screen's, not the pane's).
-      if (over) this.startDock(over, undefined)
+      if (over) this.startDock(over, quick?.frame)
+    }
+    // A frame makes the docked screen's card sizable: it opens at the size asked for (a tier without "Ampliar" shows it docked).
+    if (over && quick && this.dock) {
+      this.dock.frame = quick.frame
+      this.sizeListener = quick.onSize
+      this.size = shownSize(quick.size ?? (opening ? 'docked' : this.size), this.abilities())
     }
     if (over) {
       this.opener = from ?? this.activeOutside()

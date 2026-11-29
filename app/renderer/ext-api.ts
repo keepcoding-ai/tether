@@ -31,7 +31,7 @@ import type { Brand } from '../shared/brand.ts'
 import type { HueName } from '../shared/palette.ts'
 import type { StatusHandle, StatusItem } from './status-rules.ts'
 import type { SurfaceBinding } from './surface-host.ts'
-import type { QuickFrame } from './quick-card-rules.ts'
+import type { QuickFrame, QuickSize } from './quick-card-rules.ts'
 import type { AgentPane, RondaAnswer, RondaChange } from './agent-panes.ts'
 import type { ProfileView } from './profile-views.ts'
 import type { StatusView } from './status-rules.ts'
@@ -134,6 +134,15 @@ export interface PeekNewSpec {
   params?: Record<string, unknown>
   /** Docks the card on that element (the Regency's conversation), as `PeekPaneRequest.over`; the keyboard stays where it is. */
   over?: HTMLElement
+  /**
+   * With `over`: the area the card may grow to and what the tier allows (as `PeekPaneRequest.quick`). Given, the docked card gets
+   * "Ampliar" / "Reduzir"; absent, it stays as it always was.
+   */
+  quick?: QuickFrame
+  /** With `quick`: the size the card opens at (default docked). */
+  size?: QuickSize
+  /** With `quick`: told the size each time the person changes it with the card's button. */
+  onSize?: (size: QuickSize) => void
 }
 
 /** Where an extension's rows go in a pane's menu: before its floor (the default) or as the menu's first group. */
