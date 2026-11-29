@@ -2,18 +2,38 @@
 // <home>/efforts/ (daemon/store.ts); each effort has an owner agent and a channel of its own (daemon/channel.ts). No lock:
 // anyone may do anything, and every change goes into the effort's Activity with who did it. The verbs' namespace is `efforts`
 // (the agent sees mcp__tether__efforts_create, runs `tether efforts create`). Ids never change.
-import type { ExtensionManifest } from '../types.ts'
+import type { ExtensionManifest, PaneTypeContribution } from '../types.ts'
 
 export const EXT_ID = 'efforts'
 /** The namespace of the verbs (VerbContribution.ns), distinct from the id. */
 export const VERB_NS = 'efforts'
+
+/** The Workbench's pane: id `efforts:workbench`, one instance. Saved in layout.json: the names never change. */
+export const WORKBENCH_PREFIX = 'efforts:'
+export const WORKBENCH_PANE_ID = 'efforts:workbench'
+export const WORKBENCH_COMPONENT = 'efforts-workbench'
+export const WORKBENCH_TAB = 'efforts-workbench-tab'
+export const WORKBENCH_TITLE = 'Workbench'
+
+/** The commands' ids. Ids never change: keybindings.json names them. */
+export const CMD = { openWorkbench: 'efforts.open-workbench' } as const
+
+/** The pane type as layout.json knows it (declared, so a saved Workbench keeps its place with the extension off). */
+export const WORKBENCH_LAYOUT: PaneTypeContribution = {
+  id: 'efforts-workbench', affinity: 'desk', idPrefix: WORKBENCH_PREFIX, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB,
+  optionsOf: p => ({ id: p.id, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB, title: WORKBENCH_TITLE, params: p.params ?? {} }),
+}
 
 export const manifest: ExtensionManifest = {
   id: EXT_ID,
   version: '0.1.0',
   displayName: 'Efforts',
   description: 'Frentes de trabalho que agentes e você tocam juntos: cada uma com dono, estado, agora e próximo, decisões, anexos, atividades e um canal próprio.',
-  hosts: ['daemon'],
+  hosts: ['daemon', 'renderer'],
   optional: true,
   requires: ['channels'],
+  contributes: {
+    paneTypes: [WORKBENCH_LAYOUT],
+    commands: [{ command: CMD.openWorkbench, title: 'Abrir a Workbench', category: 'Efforts', icon: 'squares-four' }],
+  },
 }

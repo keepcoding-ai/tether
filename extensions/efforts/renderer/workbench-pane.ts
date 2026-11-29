@@ -1,0 +1,253 @@
+// The Workbench's pane: the header (title and count, the desk selector, the view tabs, the pill of the person's decisions, "Novo
+// effort"), the filter bar and the view (Kanban or List). The state (view, desk, filter, sort) lives in the pane's params, so each
+// window keeps its own. Everything is drawn from the client's cache; an event repaints in the next frame by reconciling, so a
+// card that did not change keeps its node. One clock (30 s, only while the pane is on screen and the List is shown) rewrites the
+// relative times; there is no timer per effort.
+import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { DrawCtx } from './card.ts'
+import { openCreateDialog } from './create-dialog.ts'
+import { el } from './dom.ts'
+import { createFilterBar } from './filter-bar.ts'
+import { glyph } from './glyphs.ts'
+import type { WorkbenchHost } from './host.ts'
+import { createKanban } from './kanban.ts'
+import { createList } from './list-view.ts'
+import {
+  anyFilter, barOn, boardColumns, decisionCount, decisionsLabel, deskChoices, effortsLabel, nextSort, NO_DESK, ownerOptions, ownerState, readState, sortList,
+  stateParams, visible, type Filter, type SortKey, type ViewKey, type WbState,
+} from './workbench-rules.ts'
+
+/** What the test reads of a pane (the E2E's hook): the text of the screen and the order of its nodes. */
+export interface WorkbenchSnapshot {
+  view: ViewKey
+  desk: string
+  title: string
+  filter: Filter
+  pill: string | undefined
+  count: string
+  columns: { status: string; count: string; ids: string[]; narrow: boolean }[]
+  rows: string[]
+  loaded: boolean
+}
+
+const CLOCK_MS = 30_000
+
+export class WorkbenchPane implements IContentRenderer {
+  readonly element = el('div', 'ef-wb')
+  private readonly host: WorkbenchHost
+  private state: WbState = readState(undefined)
+  private api: GroupPanelPartInitParameters['api'] | undefined
+  private readonly subs: IDisposable[] = []
+  private frame = 0
+  private clock: ReturnType<typeof setInterval> | undefined
+  private resize: ResizeObserver | undefined
+
+  private readonly sub = el('span', 'ef-sub')
+  private readonly deskSel = el('select', 'ef-sel ef-desksel')
+  private readonly viewBtns = new Map<ViewKey, HTMLButtonElement>()
+  private readonly pill = el('button', 'ef-pill')
+  private readonly newBtn = el('button', 'ef-btn pri')
+  private readonly main = el('div', 'ef-main')
+  private readonly notice = el('div', 'ef-notice')
+  private readonly kanban = createKanban((id, how) => { this.host.openEffort(id, how) }, () => { this.set({ allDone: !this.state.allDone }) })
+  private readonly list = createList((id, how) => { this.host.openEffort(id, how) }, key => { this.sortBy(key) })
+  private readonly bar = createFilterBar(filter => { this.set({ filter }) })
+  private deskSig = ''
+
+  private readonly onDispose: (() => void) | undefined
+
+  constructor(host: WorkbenchHost, onDispose?: () => void) { this.host = host; this.onDispose = onDispose }
+
+  init(p: GroupPanelPartInitParameters): void {
+    this.api = p.api
+    this.state = readState(p.params)
+    this.buildHeader()
+    this.element.append(this.bar.element, this.main)
+    this.main.append(this.notice, this.kanban.element, this.list.element)
+    this.subs.push(
+      this.host.client.onDidChange(() => { this.schedule() }),
+      this.host.onDidChangeWorld(() => { this.schedule() }),
+    )
+    this.resize = new ResizeObserver(() => { if (this.element.clientWidth > 0) { this.kanban.refit(); this.list.refit() } })
+    this.resize.observe(this.main)
+    this.clock = setInterval(() => {
+      if (this.state.view === 'list' && this.element.offsetParent !== null && !document.hidden) this.list.tick(new Date())
+    }, CLOCK_MS)
+    this.render()
+  }
+
+  dispose(): void {
+    if (this.frame) cancelAnimationFrame(this.frame)
+    if (this.clock) clearInterval(this.clock)
+    this.resize?.disconnect()
+    for (const s of this.subs) s.dispose()
+    this.element.remove()
+    this.onDispose?.()
+  }
+
+  /** Reads the screen for the tests. */
+  snapshot(): WorkbenchSnapshot {
+    this.render()
+    const cols = Array.from(this.kanban.element.querySelectorAll<HTMLElement>('.ef-col')).map(c => ({
+      status: c.dataset.status ?? '',
+      count: c.querySelector('.ef-col-n')?.textContent ?? '',
+      ids: Array.from(c.querySelectorAll<HTMLElement>('.ef-card')).map(x => x.dataset.effort ?? ''),
+      narrow: c.classList.contains('empty'),
+    }))
+    return {
+      view: this.state.view, desk: this.state.desk, title: this.element.querySelector('.ef-wb-title')?.textContent ?? '', filter: this.state.filter,
+      pill: this.pill.hidden ? undefined : this.pill.textContent ?? '', count: this.element.querySelector('.ef-fcount')?.textContent ?? '',
+      columns: cols, rows: Array.from(this.list.element.querySelectorAll<HTMLElement>('tr.ef-row')).map(x => x.dataset.effort ?? ''), loaded: this.host.client.loaded,
+    }
+  }
+
+  /** Opens "Novo effort" (the header's button and the command do the same). */
+  openCreate(opener?: HTMLElement): Promise<void> {
+    const c = this.host.client
+    return openCreateDialog(this.element, {
+      agents: this.host.agents(), desks: this.host.desks(), labels: c.labels(),
+      desk: this.state.desk !== '' && this.state.desk !== NO_DESK ? this.state.desk : this.host.currentDesk(),
+      submit: async v => {
+        try {
+          await c.request('create', { title: v.title, owner: v.owner, ...(v.desk ? { desk: v.desk } : {}), ...(v.labels.length > 0 ? { labels: v.labels } : {}) })
+          return undefined
+        } catch (e) { return (e as Error).message || 'Não foi possível criar o effort.' }
+      },
+    }, opener ?? this.newBtn)
+  }
+
+  // ---- state -------------------------------------------------------------------------------------
+
+  private set(patch: Partial<WbState>): void {
+    this.state = { ...this.state, ...patch }
+    this.api?.updateParameters(stateParams(this.state))
+    this.schedule()
+  }
+  private sortBy(key: SortKey): void { this.set({ sort: nextSort(this.state.sort, key) }) }
+
+  private schedule(): void {
+    if (this.frame) return
+    this.frame = requestAnimationFrame(() => { this.frame = 0; this.render() })
+  }
+
+  // ---- header ------------------------------------------------------------------------------------
+
+  private buildHeader(): void {
+    const head = el('div', 'ef-head')
+    const title = el('div', 'ef-wb-title')
+    title.append(glyph('kanban'), document.createTextNode('Workbench'), this.sub)
+    this.deskSel.setAttribute('aria-label', 'Mesa')
+    this.deskSel.title = 'Ver a workbench de uma mesa'
+    this.deskSel.addEventListener('change', () => { this.set({ desk: this.deskSel.value }) })
+    const seg = el('div', 'ef-seg')
+    seg.setAttribute('role', 'group')
+    seg.setAttribute('aria-label', 'Vista')
+    const views: { key: ViewKey | undefined; text: string; icon: 'kanban' | 'rows' | 'wall' | 'squares-four' }[] = [
+      { key: 'kanban', text: 'Kanban', icon: 'kanban' }, { key: 'list', text: 'Lista', icon: 'rows' },
+      { key: undefined, text: 'Mural', icon: 'wall' }, { key: undefined, text: 'Painel', icon: 'squares-four' },
+    ]
+    for (const v of views) {
+      const b = el('button')
+      b.type = 'button'
+      b.append(glyph(v.icon), document.createTextNode(v.text))
+      if (v.key) {
+        b.dataset.view = v.key
+        b.addEventListener('click', () => { this.set({ view: v.key! }) })
+        this.viewBtns.set(v.key, b)
+      } else {
+        b.disabled = true
+        b.title = `${v.text}: em breve`
+        b.append(el('span', 'ef-soon', 'em breve'))
+      }
+      seg.append(b)
+    }
+    this.pill.type = 'button'
+    this.pill.hidden = true
+    this.pill.addEventListener('click', () => { this.set({ filter: { ...this.state.filter, decisions: !this.state.filter.decisions } }) })
+    this.newBtn.type = 'button'
+    this.newBtn.append(glyph('plus'), document.createTextNode('Novo effort'))
+    this.newBtn.addEventListener('click', () => { void this.openCreate(this.newBtn) })
+    const right = el('div', 'ef-head-r')
+    right.append(this.pill, this.newBtn)
+    head.append(title, this.deskSel, seg, right)
+    this.element.append(head)
+    this.notice.hidden = true
+  }
+
+  // ---- drawing -----------------------------------------------------------------------------------
+
+  private ctx(): DrawCtx {
+    const c = this.host.client
+    const desks = new Map(this.host.desks().map(d => [d.id, d.name]))
+    return {
+      labelOf: id => c.label(id),
+      ownerState: s => ownerState(this.host.agentState(s.owner), s.status),
+      deskName: id => desks.get(id) ?? id,
+      question: id => c.question(id),
+    }
+  }
+
+  private render(): void {
+    const c = this.host.client
+    const all = c.list()
+    const now = new Date()
+    const ctx = this.ctx()
+    const known = this.host.desks()
+
+    // The desk selector: its options are redrawn only when the names or counts changed.
+    const choices = deskChoices(all, known)
+    if (this.state.desk !== '' && this.state.desk !== NO_DESK && !choices.desks.some(d => d.id === this.state.desk)) {
+      this.state = { ...this.state, desk: '' }
+      this.api?.updateParameters(stateParams(this.state))
+    }
+    const sig = JSON.stringify(choices)
+    if (sig !== this.deskSig) {
+      this.deskSig = sig
+      this.deskSel.replaceChildren(
+        new Option(`Todas as mesas · ${choices.total}`, ''),
+        ...choices.desks.map(d => new Option(`${d.name} · ${d.count}`, d.id)),
+        new Option(`Sem mesa · ${choices.none}`, NO_DESK),
+      )
+    }
+    this.deskSel.value = this.state.desk
+    this.deskSel.classList.toggle('on', this.state.desk !== '')
+
+    const { base, shown } = visible(all, this.state)
+    this.sub.textContent = effortsLabel(base.length)
+    this.bar.update(this.state.filter, ownerOptions(all, this.host.agents()), c.labels(), shown.length, base.length)
+
+    const n = decisionCount(all, this.state.desk)
+    const on = this.state.filter.decisions
+    this.pill.hidden = n === 0 && !on
+    this.pill.setAttribute('aria-pressed', String(on))
+    this.pill.title = on ? 'Mostrar todos os efforts' : 'Mostrar só os efforts com decisão sua'
+    this.pill.replaceChildren(el('span', 'ef-pill-n', String(n)), document.createTextNode(decisionsLabel(n)))
+
+    for (const [key, b] of this.viewBtns) b.setAttribute('aria-pressed', String(this.state.view === key))
+    const kanban = this.state.view === 'kanban'
+    this.kanban.element.hidden = !kanban
+    this.list.element.hidden = kanban
+
+    // The notice stands in for the board while nothing was read, or when reading failed.
+    const waiting = !c.loaded
+    this.notice.hidden = !waiting
+    if (waiting) this.drawNotice(c.error)
+    if (kanban) {
+      this.kanban.update(boardColumns(all, this.state, now), anyFilter(this.state.filter), on && !barOn(this.state.filter), ctx, this.state.allDone)
+    } else {
+      const names = { desk: (id: string | undefined) => (id ? ctx.deskName(id) : ''), label: (id: string) => c.label(id)?.text ?? '' }
+      const rows = sortList(shown, this.state.sort, names)
+      this.list.update(rows, this.state.sort, ctx, all.length === 0 ? 'Nenhum effort ainda.' : 'Nenhum effort com esse filtro', now)
+    }
+  }
+
+  private drawNotice(error: string | undefined): void {
+    this.notice.replaceChildren()
+    if (error === undefined) { this.notice.append(el('p', '', 'Lendo os efforts…')); return }
+    const retry = el('button', 'ef-btn', 'Tentar de novo')
+    retry.type = 'button'
+    retry.addEventListener('click', () => { void this.host.client.load() })
+    this.notice.append(el('p', '', `Não foi possível ler os efforts: ${error}`), retry)
+  }
+}

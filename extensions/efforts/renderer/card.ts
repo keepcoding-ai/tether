@@ -1,0 +1,130 @@
+// The pieces both views draw: the label chip, the owner (initial in a coloured square, name, the state of the tab), the open
+// decision's mark, the desk tag, the clip, and the card of the board.
+import type { Label, Summary } from '../rules.ts'
+import { el } from './dom.ts'
+import { glyph, labelGlyph } from './glyphs.ts'
+import type { OpenHow } from './host.ts'
+import { decisionsLabel, hueOf, OWNER_STATE_LABEL, type OwnerState } from './workbench-rules.ts'
+
+/** What a card or a row needs besides the summary. */
+export interface DrawCtx {
+  labelOf(id: string): Label | undefined
+  ownerState(s: Summary): OwnerState
+  deskName(id: string): string
+  question(id: string): string | undefined
+}
+
+/** A label as a chip: its colours, its icon (when it has one) and always its text. */
+export function labelChip(l: Label, extra = ''): HTMLElement {
+  const chip = el('span', `ef-lb${extra ? ` ${extra}` : ''}`)
+  chip.style.setProperty('--lb-bg', l.bg)
+  chip.style.setProperty('--lb-fg', l.fg)
+  chip.title = `label: ${l.text}`
+  const g = l.icon ? labelGlyph(l.icon) : undefined
+  if (g) chip.append(g)
+  chip.append(el('span', 'ef-lb-t', l.text))
+  return chip
+}
+
+/** The labels on one line; what does not fit becomes "+N" (`fitLabelRows` measures after the paint). */
+export function labelRow(ids: readonly string[], ctx: Pick<DrawCtx, 'labelOf'>): HTMLElement | undefined {
+  const labels = ids.map(ctx.labelOf).filter((l): l is Label => l !== undefined)
+  if (labels.length === 0) return undefined
+  const row = el('div', 'ef-lrow')
+  row.dataset.fit = '1'
+  for (const l of labels) row.append(labelChip(l))
+  const more = el('span', 'ef-lmore')
+  more.hidden = true
+  row.append(more)
+  return row
+}
+
+export function fitLabelRows(root: ParentNode): void {
+  for (const row of Array.from(root.querySelectorAll<HTMLElement>('.ef-lrow[data-fit]'))) {
+    const kids = Array.from(row.querySelectorAll<HTMLElement>('.ef-lb'))
+    const more = row.querySelector<HTMLElement>('.ef-lmore')
+    if (!more) continue
+    for (const k of kids) k.hidden = false
+    more.hidden = true
+    if (row.clientWidth === 0 || row.scrollWidth <= row.clientWidth) continue
+    more.hidden = false
+    let hid = 0
+    for (let i = kids.length - 1; i > 0 && row.scrollWidth > row.clientWidth; i--) { kids[i]!.hidden = true; hid++; more.textContent = `+${hid}` }
+    more.title = kids.filter(k => k.hidden).map(k => k.textContent ?? '').join(', ')
+  }
+}
+
+export function ownerBlock(s: Summary, ctx: Pick<DrawCtx, 'ownerState'>, withState = true): HTMLElement {
+  const who = el('span', 'ef-who')
+  const name = s.ownerName || 'sem dono'
+  const aid = el('span', 'ef-aid', (name[0] ?? '?').toUpperCase())
+  const hue = hueOf(s.owner || name)
+  aid.style.background = `var(--x-${hue})`
+  aid.style.color = `var(--x-${hue}-foreground)`
+  aid.setAttribute('aria-hidden', 'true')
+  who.append(aid, el('span', 'ef-who-nm', name))
+  if (withState) {
+    const st = ctx.ownerState(s)
+    const sg = el('span', `ef-sg ${st}`)
+    sg.append(el('i'), document.createTextNode(OWNER_STATE_LABEL[st]))
+    who.append(sg)
+  }
+  return who
+}
+
+/** The open decision as an orange mark with "?" and the question in one line; "+N" when there are more. */
+export function decisionMark(s: Summary, ctx: Pick<DrawCtx, 'question'>): HTMLElement | undefined {
+  if (s.openDecisions === 0) return undefined
+  const q = ctx.question(s.id)
+  const dm = el('div', 'ef-dm')
+  dm.title = `Decisão sua: ${q ?? `${s.openDecisions} ${decisionsLabel(s.openDecisions)}`}`
+  const mark = el('span', 'ef-qm', '?')
+  mark.setAttribute('aria-hidden', 'true')
+  dm.append(mark, el('span', 'ef-dm-tx', q ?? 'Decisão aberta'))
+  if (s.openDecisions > 1) dm.append(el('span', 'ef-plusn', `+${s.openDecisions - 1}`))
+  return dm
+}
+
+export function deskTag(s: Summary, ctx: Pick<DrawCtx, 'deskName'>): HTMLElement {
+  const tag = el('span', `ef-desk${s.desk ? '' : ' none'}`)
+  tag.title = s.desk ? `mesa ${ctx.deskName(s.desk)}` : 'sem mesa'
+  tag.append(glyph('desktop'), el('span', 'ef-desk-nm', s.desk ? ctx.deskName(s.desk) : 'sem mesa'))
+  return tag
+}
+
+export function clip(s: Summary): HTMLElement | undefined {
+  if (s.attachments === 0) return undefined
+  const c = el('span', 'ef-clip')
+  c.title = `${s.attachments} anexo${s.attachments === 1 ? '' : 's'}`
+  c.append(glyph('paperclip'), document.createTextNode(String(s.attachments)))
+  return c
+}
+
+/** What a card or row looks like, as one string: a node is rebuilt only when this changes. */
+export function drawSig(s: Summary, ctx: DrawCtx): string {
+  const labels = s.labels.map(id => { const l = ctx.labelOf(id); return l ? `${l.text}|${l.icon ?? ''}|${l.fg}|${l.bg}` : id }).join(',')
+  return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, s.desk ? ctx.deskName(s.desk) : '', ctx.ownerState(s), ctx.question(s.id) ?? '', labels].join('\u0001')
+}
+
+export const howOf = (ev: { altKey: boolean; ctrlKey: boolean; metaKey: boolean }): OpenHow => ({ alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey })
+
+export function card(s: Summary, ctx: DrawCtx): HTMLElement {
+  const c = el('div', 'ef-card')
+  c.tabIndex = 0
+  c.setAttribute('role', 'button')
+  c.dataset.effort = s.id
+  c.dataset.status = s.status
+  c.setAttribute('aria-label', `${s.title}${s.openDecisions > 0 ? ', decisão sua' : ''}`)
+  c.append(el('div', 'ef-card-t', s.title), ownerBlock(s, ctx))
+  const dm = decisionMark(s, ctx)
+  if (dm) c.append(dm)
+  else if (s.now) c.append(el('div', 'ef-ln', s.now))
+  const lr = labelRow(s.labels, ctx)
+  if (lr) c.append(lr)
+  const ev = el('div', 'ef-ev')
+  const cl = clip(s)
+  if (cl) ev.append(cl)
+  ev.append(deskTag(s, ctx))
+  c.append(ev)
+  return c
+}
