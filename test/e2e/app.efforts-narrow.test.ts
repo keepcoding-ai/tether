@@ -177,7 +177,8 @@ test('efforts effort pane: the channel stays inside the pane at any width', { ti
       for (const e of Array.from(document.querySelectorAll<HTMLElement>('.ef-ep *'))) {
         const b = e.getBoundingClientRect()
         if (b.width === 0 || b.height === 0) continue
-        if (e.closest('[hidden]') || e.closest('.ef-ep-toast')) continue
+        // What is closed over the channel (the effort and the management on the phone) is out of sight: skipped.
+        if (e.closest('[hidden]') || e.closest('.ef-ep-toast') || e.closest('[aria-hidden="true"]') || getComputedStyle(e).visibility === 'hidden') continue
         if (b.right > pane.right + 1) out.push(`${e.className || e.tagName} right=${Math.round(b.right)} pane=${Math.round(pane.right)}`)
       }
       return out.slice(0, 8)
@@ -186,7 +187,7 @@ test('efforts effort pane: the channel stays inside the pane at any width', { ti
     // ---- wide: document and channel side by side, the channel inside the pane ----
     console.log('wide')
     await sizeShell(null)
-    const pane = await box('.ef-ep'); const side = await box('.ef-ep-side'); const main = await box('.ef-ep-main')
+    const pane = await box('.ef-ep'); const side = await box('.ef-ep-center'); const main = await box('.ef-ep-main')
     assert.ok(side.w >= 260 && side.h > 100, `the channel is shown (${JSON.stringify(side)})`)
     assert.ok(side.x >= pane.x - 1 && side.r <= pane.r + 1, `the channel is inside the pane (${JSON.stringify({ pane, side })})`)
     assert.ok(main.r <= side.x + 1, 'the document ends where the channel starts')
@@ -196,17 +197,17 @@ test('efforts effort pane: the channel stays inside the pane at any width', { ti
     // ---- a window-sized pane of 870 px (what the person had): still two columns ----
     console.log('870')
     await sizeShell(900)
-    const p870 = await box('.ef-ep'); const s870 = await box('.ef-ep-side')
+    const p870 = await box('.ef-ep'); const s870 = await box('.ef-ep-center')
     assert.ok(s870.r <= p870.r + 1 && s870.w >= 260, `at 870 px the channel is inside the pane (${JSON.stringify({ p870, s870 })})`)
     assert.deepEqual(await overflowing(), [], 'no field passes the pane\'s right edge (870)')
 
     // ---- the pane at half of the 1366 window (about 680 px): the channel is inside the pane and no field passes the edge ----
     console.log('half')
     await sizeShell(700)
-    const ph = await box('.ef-ep'); const sh = await box('.ef-ep-side')
+    const ph = await box('.ef-ep'); const sh = await box('.ef-ep-center')
     assert.ok(sh.x >= ph.x - 1 && sh.r <= ph.r + 1 && sh.w >= 260, `at half the channel is inside the pane (${JSON.stringify({ ph, sh })})`)
     assert.deepEqual(await overflowing(), [], 'no field passes the pane\'s right edge (half)')
-    await page.locator('.ef-ep-side').scrollIntoViewIfNeeded()
+    await page.locator('.ef-ep-center').scrollIntoViewIfNeeded()
     await page.screenshot({ path: join(SHOTS, 'half.png') })
     await sizeShell(null)
   } finally {
