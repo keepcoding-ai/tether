@@ -1,9 +1,14 @@
 // Link disguise rule: pure, no markdown parser and no DOM, so light bundles (the remote terminal) can import it.
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
 
+/** The text as the eye reads it: compatibility forms folded (fullwidth dot to ".") and invisible format characters dropped. */
+function seen(text: string): string {
+  return text.normalize('NFKC').replace(/\p{Cf}/gu, '').trim()
+}
+
 /** The address a link's text spells: its scheme (when written) and host; undefined when the text is no address. */
 export function addressOf(text: string): { scheme?: string; host: string } | undefined {
-  const t = text.trim()
+  const t = seen(text)
   if (t === '' || /\s/.test(t)) return undefined
   const withScheme = SCHEME.test(t)
   // Without a scheme only a host-like text counts (a dot between letters, an optional path): "banco.example/login", "www.x.com".
@@ -23,6 +28,8 @@ export function linkDisguise(text: string, href: string): { shown: string; real:
   const said = addressOf(text)
   if (!said) return undefined
   const out = { shown: text.trim(), real: href.trim() }
+  // Text that only reads as an address after folding (invisible or lookalike characters) is a trick in itself.
+  if (seen(text) !== text.trim()) return out
   let real: URL
   try { real = new URL(href.trim()) } catch { return out }
   if (said.host !== real.host.toLowerCase()) return out

@@ -115,6 +115,14 @@ test('a link whose text spells another address is told apart (tip and confirmati
   assert.equal(linkDisguise('leia mais em banco.example', evil), undefined, 'a sentence is no address')
 })
 
+test('format characters and fullwidth forms in the text do not hide a disguise', () => {
+  const evil = 'https://evil.example/x'
+  assert.ok(linkDisguise('https://banco.example/login​', evil), 'U+200B at the end')
+  assert.ok(linkDisguise('banco．example/login', evil), 'fullwidth dot U+FF0E')
+  assert.ok(linkDisguise('https://evil.example/x​', evil), 'same host but invisible characters')
+  assert.equal(linkDisguise('o site​', evil), undefined, 'plain words stay plain')
+})
+
 test('the tip of a markdown link names the real destination unless the text is the address', () => {
   assert.equal(linkTip('o site', 'https://a.b/c'), 'Leva a https://a.b/c')
   assert.equal(linkTip('https://a.b/c', 'https://a.b/c'), undefined)

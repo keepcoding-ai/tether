@@ -35,6 +35,22 @@ describe('the verdict of a link', () => {
     assert.ok(linkVerdict('https://evil.example/', 'banco.example/login').disguised)
   })
 
+  test('invisible or fullwidth characters in the text do not hide the disguise (N-4)', () => {
+    assert.ok(linkVerdict('https://evil.example/', 'https://login.microsoftonline.com​').disguised, 'U+200B at the end')
+    assert.ok(linkVerdict('https://evil.example/', 'banco．example/login').disguised, 'fullwidth dot U+FF0E')
+    assert.equal(linkVerdict('https://docs.example/a', 'docs.example').disguised, undefined)
+  })
+
+  test('a name before the host is reported and left out of the address (N-5)', () => {
+    const v = linkVerdict('https://login.microsoftonline.com@mau.example/x', 'entrar')
+    assert.equal(v.openable, true)
+    assert.equal(v.host, 'mau.example')
+    assert.equal(v.address, 'https://mau.example/x')
+    assert.equal(v.userinfo, 'login.microsoftonline.com')
+    assert.equal(linkVerdict('https://u:p@mau.example/', 'x').userinfo, 'u:p')
+    assert.equal(linkVerdict('https://mau.example/', 'x').userinfo, undefined)
+  })
+
   test('an IDN host shows as the browser reads it', () => {
     assert.equal(linkVerdict('https://xn--e1afmkfd.example/', 'x').host, 'xn--e1afmkfd.example')
     assert.match(linkVerdict('https://пример.example/', 'x').host, /^xn--/)

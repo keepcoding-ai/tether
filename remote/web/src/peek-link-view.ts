@@ -10,8 +10,11 @@ import { el } from './ui-lite.ts'
 export async function confirmLink(tier: Tier, v: LinkVerdict): Promise<boolean> {
   const answer = await openSheet<'open'>(tier, 'Abrir este link?', (body, done) => {
     body.dataset.situation = 'peek.link'
-    if (v.disguised) {
-      const warn = el('p', 'rr-link-warn', `O texto mostra "${v.disguised.shown}", mas o link leva a outro endereço.`)
+    if (v.disguised || v.userinfo !== undefined) {
+      const text = v.userinfo !== undefined
+        ? `O link traz "${v.userinfo}" antes do endereço para parecer outro site, mas leva a ${v.host}.`
+        : `O texto mostra "${v.disguised!.shown}", mas o link leva a outro endereço.`
+      const warn = el('p', 'rr-link-warn', text)
       warn.setAttribute('role', 'alert')
       body.append(warn)
     }
@@ -19,7 +22,7 @@ export async function confirmLink(tier: Tier, v: LinkVerdict): Promise<boolean> 
     const go = el('button', 'rr-ask-c')
     go.type = 'button'
     go.dataset.choice = 'open'
-    go.dataset.tone = v.disguised ? 'destructive' : 'neutral'
+    go.dataset.tone = v.disguised || v.userinfo !== undefined ?'destructive' : 'neutral'
     go.append(el('span', 'rr-ask-cl', 'Abrir'), el('span', 'rr-ask-cc', `Abre ${v.host} no navegador deste aparelho.`))
     go.addEventListener('click', () => done('open'))
     const cancel = el('button', 'rr-ask-x', 'Cancelar')

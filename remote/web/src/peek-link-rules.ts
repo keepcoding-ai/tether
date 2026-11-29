@@ -13,6 +13,8 @@ export interface LinkVerdict {
   host: string
   /** The visible text spells an address of another host than where the link leads. */
   disguised?: { shown: string; real: string }
+  /** The link carried a name (and maybe a password) before the host; `address` already leaves it out. */
+  userinfo?: string
 }
 
 const REFUSED: LinkVerdict = { openable: false, address: '', host: '' }
@@ -23,8 +25,17 @@ export function linkVerdict(uri: string, visible: string): LinkVerdict {
   try { url = new URL(uri.trim()) } catch { return REFUSED }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return REFUSED
   if (url.host === '') return REFUSED
+  // A name before "@" (`https://login.microsoftonline.com@evil.example`) is dressing for the real host: the address shown and
+  // opened drops it, and the sheet warns.
+  const userinfo = url.username !== '' || url.password !== ''
+  const said = url.username + (url.password !== '' ? `:${url.password}` : '')
+  if (userinfo) { url.username = ''; url.password = '' }
   const disguised = linkDisguise(visible, url.href)
-  return { openable: true, address: url.href, host: url.host, ...(disguised ? { disguised } : {}) }
+  return {
+    openable: true, address: url.href, host: url.host,
+    ...(userinfo ? { userinfo: said } : {}),
+    ...(disguised ? { disguised } : {}),
+  }
 }
 
 /** What the terminal draws between two buffer positions of one line (1-based, the end inclusive: xterm's range). */
