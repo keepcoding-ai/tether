@@ -23,6 +23,15 @@ test('the library ships use-todo with a valid frontmatter', () => {
   assert.equal(parseFrontmatter('---\nname: x\ndescription: >-\n  a\n  b\n---\n')?.description, 'a b')
 })
 
+test('the library ships efforts for every agent, and claude gets it as /tether:efforts', async () => {
+  const eff = loadSkills(libraryDir()).find(s => s.name === 'efforts')
+  assert.ok(eff)
+  assert.equal(eff.agents, undefined)
+  assert.match(eff.description, /frente/i)
+  const out = await claudeSkills.inject(plan(), bundleOf(mkdtempSync(join(tmpdir(), 'home-'))))
+  assert.ok(existsSync(join(out.args[1]!, 'skills', 'efforts', 'SKILL.md')))
+})
+
 test('a folder whose name differs from its frontmatter is skipped', () => {
   const lib = mkdtempSync(join(tmpdir(), 'skills-'))
   mkdirSync(join(lib, 'a')); writeFileSync(join(lib, 'a', 'SKILL.md'), '---\nname: b\n---\n')
