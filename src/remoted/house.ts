@@ -298,7 +298,8 @@ export class House {
       return { status: SHOT_STATUS[code], bytes: errorBody(code) }
     }
     if (!this.#shots.pace(s.deviceId)) return no('slow-down')
-    if (!this.#shots.fly(a.paneId)) return no('busy')
+    const full = this.#shots.admit(a.paneId)
+    if (full) return no(full)
     let answer: unknown
     try {
       answer = await reads.read('peek.browser.shot', { deskId: a.deskId, paneId: a.paneId })

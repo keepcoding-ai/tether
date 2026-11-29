@@ -6,7 +6,14 @@ import { SHOT_CHUNK_BYTES, SHOT_GAP_MS, SHOT_KEEP_MS, SHOTS_PER_MIN } from '../r
 
 const MINUTE_MS = 60_000
 
-export interface ShotsOptions { now?: () => number; gapMs?: number; perMin?: number; keepMs?: number }
+/** The house ceilings, every device together: photos on their way at once, and photos accepted in a sliding minute. */
+export const SHOT_HOUSE_FLYING = 2
+export const SHOT_HOUSE_PER_MIN = 60
+
+export interface ShotsOptions {
+  now?: () => number; gapMs?: number; perMin?: number; keepMs?: number
+  houseFlying?: number; housePerMin?: number
+}
 
 interface Kept { id: string; jpeg: Bytes; at: number }
 
@@ -18,8 +25,14 @@ export class ShotKeeper {
   readonly #asked = new Map<string, number[]>()
   readonly #kept = new Map<string, Kept>()
   readonly #flying = new Set<string>()
+  readonly #houseFlying: number
+  readonly #housePerMin: number
+  /** Instants of the photos the house accepted in the last minute (never more than #housePerMin: a refusal is not stored). */
+  #houseAsked: number[] = []
 
   constructor(o: ShotsOptions = {}) {
+    this.#houseFlying = o.houseFlying ?? SHOT_HOUSE_FLYING
+    this.#housePerMin = o.housePerMin ?? SHOT_HOUSE_PER_MIN
     this.#now = o.now ?? Date.now
     this.#gapMs = o.gapMs ?? SHOT_GAP_MS
     this.#perMin = o.perMin ?? SHOTS_PER_MIN
@@ -48,6 +61,21 @@ export class ShotKeeper {
     return true
   }
   land(paneId: string): void { this.#flying.delete(paneId) }
+
+  /**
+   * After the device's pace: the tab's own photo and the house ceilings together (at most SHOT_HOUSE_FLYING on their way and
+   * SHOT_HOUSE_PER_MIN accepted in the sliding minute, every device summed). Undefined when accepted (the photo is now on its
+   * way: `land` it); otherwise the refusal, `busy` or `slow-down`. A refused ask neither flies nor counts.
+   */
+  admit(paneId: string): 'busy' | 'slow-down' | undefined {
+    if (this.#flying.has(paneId) || this.#flying.size >= this.#houseFlying) return 'busy'
+    const now = this.#now()
+    this.#houseAsked = this.#houseAsked.filter((t) => now - t < MINUTE_MS)
+    if (this.#houseAsked.length >= this.#housePerMin) return 'slow-down'
+    this.#houseAsked.push(now)
+    this.#flying.add(paneId)
+    return undefined
+  }
 
   /** Keeps the device's new photo (the one before goes) and gives its id and first chunk. */
   keep(deviceId: string, jpeg: Bytes): { id: string; first: string; more: boolean } {
