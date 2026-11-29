@@ -126,6 +126,9 @@ export function layoutParams(layout: RegencyLayout): Record<string, unknown> {
   return { ...layout, collapsed: [...layout.collapsed] }
 }
 
+/** What the switch (and the guide's menu row) offers in a mode: immersion from "Gerir", the way back from immersion. */
+export const modeActionLabel = (mode: RegencyMode): string => mode === 'immersion' ? 'Voltar a Gerir' : 'Imersão: só a conversa'
+
 export const toggleMode = (l: RegencyLayout): RegencyLayout => ({ ...l, mode: l.mode === 'immersion' ? 'manage' : 'immersion' })
 
 export const toggleMembers = (l: RegencyLayout): RegencyLayout => ({ ...l, membersOpen: !l.membersOpen })

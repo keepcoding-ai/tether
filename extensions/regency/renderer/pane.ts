@@ -17,7 +17,7 @@ import type { CreateFixed } from '../create-rules.ts'
 import {
   DEFAULT_LAYOUT, backToTether, layoutOnTier, layoutParams, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel,
   resetFilter, setFilter, setNarrowTab, setSystemSection, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierStep,
-  foldAll, foldableIds, unfoldAll, toggleGroup, toggleOneOpen, tierPlan, toggleCollapsed, toggleMembers, toggleMode, toggleWaitingFolded, treeColumnOf, type NarrowTab, type RegencyLayout, type RegencyMode, type RegencyView,
+  foldAll, foldableIds, modeActionLabel, unfoldAll, toggleGroup, toggleOneOpen, tierPlan, toggleCollapsed, toggleMembers, toggleMode, toggleWaitingFolded, treeColumnOf, type NarrowTab, type RegencyLayout, type RegencyMode, type RegencyView,
   type TabletSide, type Tier,
 } from './layout-rules.ts'
 import { systemSummary } from '../system-rules.ts'
@@ -177,7 +177,7 @@ export class RegencyPane {
   private readonly edgeLeft = el('button', 'rg-edge rg-edge-l')
   private readonly edgeCount = el('span', 'rg-edge-cnt')
   private readonly edgeRight = el('div', 'rg-edge rg-edge-r')
-  /** The visible switch between "Gerir" and "Imersão" (it moves to the right edge in immersion). */
+  /** The visible switch between "Gerir" and "Imersão" (the pane's top right corner, in both modes). */
   private readonly modeBtn = el('button', 'rg-mode')
   private readonly treeHd = el('div', 'rg-hd')
   /** The phone's bottom bar: "Esperam você", "Conversa", "Tether". */
@@ -295,7 +295,7 @@ export class RegencyPane {
     this.buildTabBar()
     this.buildTiers()
     // The DOM order is the TV's columns' order; each tier shows and places what its design asks (regency.css).
-    this.element.append(this.left, this.edgeLeft, this.sideSeg, this.center, this.quickCol, this.right, this.sysRail, this.sheetRail, this.edgeRight, this.tabBar)
+    this.element.append(this.left, this.edgeLeft, this.sideSeg, this.center, this.quickCol, this.right, this.sysRail, this.sheetRail, this.edgeRight, this.modeBtn, this.tabBar)
     this.sysBtn.type = 'button'
     this.sysBtn.dataset.action = 'system'
     this.sysBtn.dataset.place = 'system'
@@ -1128,18 +1128,16 @@ export class RegencyPane {
     }
   }
 
-  /** The mode on the element, the switch's look and where it sits (the tree's heading, or the right edge in immersion). */
+  /** The mode on the element and the switch's look; the switch sits in the pane's top right corner in both modes (regency.css `.rg-mode`). */
   private paintMode(): void {
     const imm = this.state.mode === 'immersion'
     this.element.dataset.mode = this.state.mode
     const key = this.host.immersionKey()
-    const tip = imm ? 'Voltar a Gerir' : 'Imersão: só a conversa'
+    const tip = modeActionLabel(this.state.mode)
     this.modeBtn.title = key ? `${tip} (${key})` : tip
     this.modeBtn.setAttribute('aria-label', tip)
     this.modeBtn.setAttribute('aria-pressed', String(imm))
     this.modeBtn.replaceChildren(glyph(imm ? 'columns' : 'arrows-out-simple', tip))
-    if (imm) this.edgeRight.prepend(this.modeBtn)
-    else this.treeHd.append(this.modeBtn)
   }
 
   private paintTabs(): void {

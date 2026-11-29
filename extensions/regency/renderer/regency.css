@@ -28,7 +28,12 @@
 .rg-edge-l.lit .rg-edge-cnt { font-weight: 700; }
 .rg-edge-b, .rg-mode { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; flex: none; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
 .rg-edge-b:hover, .rg-mode:hover { background: var(--bg-hover); color: var(--fg); }
-.rg-mode { width: 24px; height: 24px; margin: -4px -2px -4px 0; }
+/* The mode's switch: the pane's top right corner, the same place in "Gerir" and "Imersão". What sits under the corner makes room. */
+.rg { position: relative; }
+.rg > .rg-mode { position: absolute; z-index: 26; top: 6px; right: 9px; width: 24px; height: 24px; }
+.rg[data-tier="desktop"] .rg-right .rg-members-tg { margin-right: 38px; }
+.rg[data-tier="desktop"] .rg-right > .rg-members[hidden] + .rg-hd { padding-right: 38px; }
+.rg[data-mode="immersion"] > .rg-edge-r { padding-top: 42px; }
 .rg .rg-mode .rg-ic, .rg .rg-edge-b .rg-ic { color: inherit; }
 .rg .rg-mode .rg-ic svg { width: 14px; height: 14px; }
 .rg-edge:focus-visible, .rg-edge-b:focus-visible, .rg-mode:focus-visible, .rg-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -630,7 +635,9 @@ dialog.rg-cr.rg-np[data-tier="mobile"] { width: 100vw; height: 100vh; height: 10
 .rg[data-tier="tablet"] .rg-hd { flex-wrap: wrap; row-gap: 6px; }
 .rg[data-tier="tablet"] .rg-hd > .rg-seg { order: 9; flex: 1 1 100%; }
 .rg[data-tier="tablet"] .rg-hd > .rg-seg > .rg-seg-b { flex: 1 1 0; justify-content: center; }
-.rg[data-tier="tablet"] .rg-mode { width: 44px; height: 44px; margin: -10px -6px -10px 0; }
+.rg[data-tier="tablet"] > .rg-mode { width: 44px; height: 44px; top: 6px; right: 2px; }
+.rg[data-tier="tablet"][data-mode="manage"] > .rg-trail, .rg[data-tier="tablet"][data-mode="immersion"] > .rg-edge-r { padding-top: 56px; }
+.rg[data-tier="wide"][data-mode="manage"] > .rg-srail { padding-top: 34px; }
 .rg[data-tier="tablet"] .rg-btn { height: 44px; padding: 0 16px; font-size: 13px; }
 /* Immersion on the tablet: the same edges, as touch targets. */
 .rg[data-tier="tablet"][data-mode="immersion"] { grid-template-columns: 48px minmax(0, 1fr) 48px; }

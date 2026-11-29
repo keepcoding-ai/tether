@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import {
   DEFAULT_LAYOUT, resetFilter, layoutOnTier, layoutParams, openSystem, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel, setFilter,
   setNarrowTab, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierPlan, tierStep, toggleCollapsed, toggleMembers,
-  foldAll, foldableIds, toggleGroup, toggleOneOpen, unfoldAll, toggleMode, toggleWaitingFolded, treeColumnOf, waitingSectionOf, type RegencyLayout,
+  foldAll, foldableIds, modeActionLabel, toggleGroup, toggleOneOpen, unfoldAll, toggleMode, toggleWaitingFolded, treeColumnOf, waitingSectionOf, type RegencyLayout,
 } from '../../extensions/regency/renderer/layout-rules.ts'
 
 describe('readLayout', () => {
@@ -125,6 +125,11 @@ describe('folding every group and "Uma de cada vez"', () => {
 })
 
 describe('toggles', () => {
+  test('the mode action says where a click goes', () => {
+    assert.equal(modeActionLabel('manage'), 'Imersão: só a conversa')
+    assert.equal(modeActionLabel('immersion'), 'Voltar a Gerir')
+  })
+
   test('mode, members and collapsed flip and flip back, without touching the input', () => {
     const l = readLayout({})
     assert.equal(toggleMode(l).mode, 'immersion')

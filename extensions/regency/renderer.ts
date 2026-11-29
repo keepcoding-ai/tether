@@ -27,7 +27,7 @@ import {
   CLOSED_ID, regencyModelOf, stateCounts, type AgentRef, type ClosedInput, type OwnerRef, type RegencyInput, type RegencyModel, type StateCounts, type Target,
   type TreeFilter,
 } from './model.ts'
-import { DEFAULT_LAYOUT, layoutParams, type RegencyLayout } from './renderer/layout-rules.ts'
+import { DEFAULT_LAYOUT, layoutParams, modeActionLabel, type RegencyLayout } from './renderer/layout-rules.ts'
 import { RegencyPane, type RegencyHost, type TreeQuery } from './renderer/pane.ts'
 import { RegencyTab } from './renderer/tab.ts'
 import { targetOf } from './renderer/columns.ts'
@@ -752,7 +752,15 @@ export function activate(ui: TetherUi): Disposable[] {
       createTab: () => new RegencyTab() as unknown as ITabRenderer,
       has: id => [...panes].some(p => p.id === id),
       focus: () => livePane()?.focus(),
-      tabMenu: (_id, x, y) => ui.menus.context(x, y, [{ icon: 'push-pin', label: 'A Regência é uma guia fixa', disabled: true, run: () => {} }]),
+      // The mode's row works on the live pane in or out of sight (the mode is only layout state, nothing comes to the front).
+      tabMenu: (_id, x, y) => {
+        const pane = livePane()
+        const mode = (pane?.state ?? lastLayout ?? DEFAULT_LAYOUT).mode
+        ui.menus.context(x, y, [
+          { icon: mode === 'immersion' ? 'columns' : 'arrows-out-simple', label: modeActionLabel(mode), run: () => { livePane()?.toggleMode() } },
+          { icon: 'push-pin', label: 'A Regência é uma guia fixa', disabled: true, run: () => {} },
+        ])
+      },
     }),
     ui.desks.onDidChangeTree(() => { sweepStrangers(); ensurePane(); schedule() }),
     ui.systemDesks.onDidChangeActive(e => {
