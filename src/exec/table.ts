@@ -14,6 +14,7 @@ const loaders = {
   ext: (() => import('./ops-ext.ts').then((m) => m.extOps)) as unknown as Loader,
   os: (() => import('./ops-os.ts').then((m) => m.osOps)) as unknown as Loader,
   hands: (() => import('./ops-hands.ts').then((m) => m.handsOps)) as unknown as Loader,
+  git: (() => import('./ops-git.ts').then((m) => m.gitOps)) as unknown as Loader,
 }
 
 /** The operations each lazy module exports (exec.table.test.ts checks the lists against the modules). */
@@ -21,6 +22,7 @@ export const lazyNames = {
   agents: ['resolveClaude', 'resolveCodex', 'ensureSettingsFile', 'userNotify', 'resolveShell', 'resolveSoul', 'soulLaunch', 'renamedNode', 'loadSkills', 'materializeSkills'],
   ext: ['writeTextAtomicDir'],
   hands: ['resolveHands', 'handsLaunch'],
+  git: ['gitRun'],
   os: ['killTree', 'sampleProcessTable', 'listListeners', 'startTime', 'startTimeInfo', 'stopStartTimeHelper', 'ensurePrivateDir', 'procPlan', 'identifyProcess', 'listeningOwner', 'restrictKeyFile', 'isPrivateFolder'],
 } as const
 
