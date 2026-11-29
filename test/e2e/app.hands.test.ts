@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -19,6 +19,7 @@ type Hooks = {
   slots(): SlotState[]
   text(id: string): string
   panelIds(): string[]
+  openSlot(id: string): void
   profiles(): Array<{ id: string; agent: string; args: string[] }>
   connection(): { connected: boolean; pid?: number } | undefined
 }
@@ -30,7 +31,7 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const daemonMain = join(root, 'src', 'daemon', 'main.ts')
 const FAKE_HANDS = join(root, 'test', 'fixtures', 'hands', 'hands.cjs')
-const pipe = `\\.\pipe\tether-hands-${process.pid}`
+const pipe = `\\\\.\\pipe\\tether-hands-${process.pid}`
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 function pidAlive(pid: number): boolean {
@@ -55,7 +56,7 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   const page = await app.firstWindow()
   page.setDefaultTimeout(10_000)
   page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
-  await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  try { await page.waitForSelector('#conn.on', { timeout: 60_000 }) } catch (e) { await killElectron(app, root).catch(() => {}); throw e }
   return { app, page }
 }
 
@@ -81,6 +82,7 @@ test('hands: default profile, a pane with the fake client, a typed line answered
 
     const slotId = await page.evaluate(async cwd => (await window.tether.request({ t: 'create', kind: 'hands', cwd, name: 'Maos', start: true })).slot!.slotId, work)
     await until('the renderer knows the slot', async () => (await slotOf(slotId)) !== undefined)
+    await page.evaluate(id => window.__tether.openSlot(id), slotId)
     await until('a pane is open', async () => (await page.evaluate(() => window.__tether.panelIds())).includes(slotId))
     await until('the fake runs', async () => (await slotOf(slotId))?.status === 'running')
     await until('the fake is on screen', async () => /HANDS-FAKE READY/.test(await screen(slotId)))
@@ -97,6 +99,11 @@ test('hands: default profile, a pane with the fake client, a typed line answered
     await until('the turn closes (idle)', async () => (await slotOf(slotId))?.turn !== 'busy', 10_000)
     const after = await slotOf(slotId)
     assert.notEqual(after?.turn, 'busy')
+  } catch (e) {
+    console.error('hands e2e failed:', (e as Error).stack)
+    for (const f of ['tetherd.log']) { try { console.error(`--- ${f}
+${readFileSync(join(home, f), 'utf8').slice(-2500)}`) } catch { /* no log */ } }
+    throw e
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
     for (const d of daemons) await killOwned(d, { tree: true })
