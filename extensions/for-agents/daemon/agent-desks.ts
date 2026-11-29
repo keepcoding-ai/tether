@@ -7,7 +7,7 @@ import type { OwnershipStore } from './ownership.ts'
 
 export function agentDesks(store: Pick<OwnershipStore, 'ownedDesks'>, objects: DoorObjects): DoorAgentDesks {
   return {
-    // The desks given to the agent that is still alive. Hook: the desks of the efforts it owns join here once they exist.
+    // The desks given to the agent that is still alive (an effort's desk is given to its owner for real, so it is here too).
     commands: (slotId) => store.ownedDesks().filter(([, o]) => o.owner === slotId && !o.ended).map(([id]) => id),
     // On the slot's pane object: it lives in <home>/objects, so it survives a restart of the tether, and dies with the slot.
     lastUsed: (slotId) => objects.get<string>('pane', slotId, OBJECT_KEYS.lastDesk),
