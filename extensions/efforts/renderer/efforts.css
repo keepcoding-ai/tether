@@ -128,6 +128,12 @@
 .ef-listnone { padding: 26px; text-align: center; color: var(--fg-dim); }
 
 /* "Novo effort" */
+/* Outside the Workbench (the Regency's "+"): the dialog's own layer over the window. */
+.ef-layer { position: fixed; inset: 0; z-index: 900; color: var(--fg); font: 13px var(--ui); }
+.ef-layer [hidden] { display: none !important; }
+.ef-layer button, .ef-layer select, .ef-layer input { font: inherit; color: inherit; }
+.ef-layer svg.ph { width: 1em; height: 1em; flex: none; fill: currentColor; }
+.ef-tab-pin { display: inline-flex; margin-left: auto; padding: 0 4px; color: var(--fg-dim); line-height: 0; }
 .ef-veil { position: absolute; inset: 0; z-index: 30; display: grid; place-items: start center; padding-top: 12vh; background: color-mix(in srgb, var(--bg) 55%, transparent); }
 .ef-dialog { width: min(440px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); box-shadow: var(--shadow); }
 .ef-dialog-t { margin: 0; font-size: 14px; }
