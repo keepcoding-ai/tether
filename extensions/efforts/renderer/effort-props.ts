@@ -13,6 +13,8 @@ import { hueOf } from './workbench-rules.ts'
 
 export interface PropsDeps {
   acts: EffortActs
+  /** "ver como arquivo": opens the effort's EFFORT.md. */
+  openAsFile(): void
   desks(): readonly DeskRef[]
   labels(): readonly Label[]
 }
@@ -34,8 +36,8 @@ export function createProps(deps: PropsDeps): Props {
   const head = el('div', 'ef-ep-sec-h')
   const asFile = el('button', 'ef-btn ef-ep-asfile')
   asFile.type = 'button'
-  asFile.disabled = true
-  asFile.title = 'ver como arquivo: em breve'
+  asFile.title = 'Abrir o EFFORT.md como arquivo'
+  asFile.addEventListener('click', () => { deps.openAsFile() })
   asFile.append(glyph('file-text'), document.createTextNode('ver como arquivo'))
   head.append(el('h2', 'ef-ep-sec-t', 'Propriedades'), asFile)
   const grid = el('div', 'ef-pr')

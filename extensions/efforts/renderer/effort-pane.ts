@@ -1,13 +1,18 @@
-// The effort's pane: a document (the top, the open decisions, the properties) with the effort's channel beside it. Three empty,
-// named places wait for the next step: the body (`ef-place-body`), the attachments and the Activity. The pane reads the effort
-// once and again on every `effort` event of its id (coalesced in a frame); the sections never repaint what the person is typing in.
+// The effort's pane: a document (the top, the open decisions, the properties, the body, the attachments and the Activity) with the
+// effort's channel beside it. The three last sections are the places `ef-place-body`, `ef-place-attachments` and `ef-place-activity`.
+// The pane reads the effort once and again on every `effort` event of its id (coalesced in a frame); the sections never repaint
+// what the person is typing in.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { STATUS_LABEL } from '../rules.ts'
+import type { EffortsIpc } from '../ipc.ts'
+import { createActivity, type ActivitySnapshot } from './effort-activity.ts'
+import { createAttachments, type AttachmentsSnapshot, type AttachSystem } from './effort-attachments.ts'
+import { createBody, type BodySnapshot } from './effort-body.ts'
 import { createDecisions } from './effort-decisions.ts'
 import { createHeader } from './effort-header.ts'
 import { createProps } from './effort-props.ts'
-import { effortIdOf, paneTitle, PLACES, type EffortActs, type EffortRead } from './effort-rules.ts'
+import { effortIdOf, paneTitle, type EffortActs, type EffortRead } from './effort-rules.ts'
 import { el } from './dom.ts'
 import { glyph } from './glyphs.ts'
 import type { EffortHost, MountedChannel } from './host.ts'
@@ -25,8 +30,23 @@ export interface EffortSnapshot {
   channel: { mounted: boolean; text: string }
   participants: string[]
   places: string[]
+  body: BodySnapshot
+  attachments: AttachmentsSnapshot
+  activity: ActivitySnapshot
   loaded: boolean
   error: string | undefined
+}
+
+/** The system side of the attachments, over the preload (`window.tether`) and the extension's main half. */
+function windowSystem(): AttachSystem {
+  const call = <K extends keyof EffortsIpc['invoke']>(channel: K, ...args: Parameters<EffortsIpc['invoke'][K]>): Promise<Awaited<ReturnType<EffortsIpc['invoke'][K]>>> =>
+    window.tether.ext.invoke('efforts', channel, ...args) as Promise<Awaited<ReturnType<EffortsIpc['invoke'][K]>>>
+  return {
+    pick: () => call('pick'),
+    inspect: paths => call('inspect', paths),
+    look: paths => call('look', paths),
+    pathOf: file => window.tether.pathForFile(file),
+  }
 }
 
 export class EffortPane implements IContentRenderer {
@@ -59,6 +79,9 @@ export class EffortPane implements IContentRenderer {
   private readonly header: ReturnType<typeof createHeader>
   private readonly decisions: ReturnType<typeof createDecisions>
   private readonly props: ReturnType<typeof createProps>
+  private readonly body: ReturnType<typeof createBody>
+  private readonly attachments: ReturnType<typeof createAttachments>
+  private readonly activity: ReturnType<typeof createActivity>
 
   constructor(host: EffortHost, effortId: string) {
     this.host = host
@@ -72,14 +95,28 @@ export class EffortPane implements IContentRenderer {
     }
     this.header = createHeader({ acts: this.acts, agents: () => host.agents(), agentState: id => host.agentState(id) })
     this.decisions = createDecisions(this.acts)
-    this.props = createProps({ acts: this.acts, desks: () => host.desks(), labels: () => host.client.labels() })
+    this.props = createProps({ acts: this.acts, desks: () => host.desks(), labels: () => host.client.labels(), openAsFile: () => { void this.openEffortFile() } })
+    this.body = createBody({ acts: this.acts })
+    this.attachments = createAttachments({ acts: this.acts, system: windowSystem(), open: path => { void this.openPath(path) } })
+    this.activity = createActivity({ acts: this.acts, labelName: id => host.client.label(id)?.text })
     this.sections = el('div', 'ef-ep-places')
-    for (const [place, title] of [[PLACES.body, 'Corpo'], [PLACES.attachments, 'Anexos'], [PLACES.activity, 'Atividades']] as const) {
-      const sec = el('section', `ef-ep-sec ${place}`)
-      sec.dataset.place = place
-      sec.append(el('h2', 'ef-ep-sec-t', title))
-      this.sections.append(sec)
-    }
+    this.sections.append(this.body.section.element, this.attachments.section.element, this.activity.section.element)
+  }
+
+  /** A file of this machine: in a tab of the tether when the host can, else the system's program. */
+  private async openPath(path: string): Promise<void> {
+    try {
+      if (this.host.openFile) { await this.host.openFile(path); return }
+      const r = await window.tether.openFileExternal(path)
+      if (!r.ok) this.say(r.message)
+    } catch (e) { this.say((e as Error).message || 'Não foi possível abrir o arquivo.') }
+  }
+
+  private async openEffortFile(): Promise<void> {
+    try {
+      const r = await this.host.client.request<{ path: string }>('path', { effort: this.effortId })
+      await this.openPath(r.path)
+    } catch (e) { this.say((e as Error).message || 'Não foi possível achar o arquivo.') }
   }
 
   init(p: GroupPanelPartInitParameters): void {
@@ -116,6 +153,9 @@ export class EffortPane implements IContentRenderer {
     if (this.frame) cancelAnimationFrame(this.frame)
     if (this.toastTimer) clearTimeout(this.toastTimer)
     for (const s of this.subs) s.dispose()
+    this.body.dispose()
+    this.attachments.dispose()
+    this.activity.dispose()
     this.unmount()
     this.element.remove()
   }
@@ -134,6 +174,9 @@ export class EffortPane implements IContentRenderer {
       channel: { mounted: this.mounted !== undefined, text: this.sideBody.querySelector('.ef-ep-nochan')?.textContent ?? '' },
       participants: Array.from(this.element.querySelectorAll('.ef-pr-member .ef-who-nm')).map(x => x.textContent ?? ''),
       places: Array.from(this.sections.children).map(c => (c as HTMLElement).dataset.place ?? ''),
+      body: this.body.snapshot(),
+      attachments: this.attachments.snapshot(),
+      activity: this.activity.snapshot(),
       loaded: this.read !== undefined,
       error: this.error,
     }
@@ -180,6 +223,9 @@ export class EffortPane implements IContentRenderer {
     this.header.update(r)
     this.decisions.update(r)
     this.props.update(r)
+    this.body.update(r)
+    this.attachments.update(r)
+    this.activity.update(r)
     this.paintSide(r)
   }
 
