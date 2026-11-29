@@ -18,10 +18,15 @@ export interface LinkOrigin {
   peek?: boolean
   /**
    * How it opens (link-gesture-rules.ts): `open` (the default) in a tab; `peek` / `view` in the small / large quick view when
-   * the quick view can show the target (a pane), else in a tab; `external` outside the tether (an address in the system's
+   * the target has one (link-preview-rules.ts), else in a tab; `external` outside the tether (an address in the system's
    * browser, a file in its default program, a folder in the file manager; a pane, channel or note has no outside: nothing).
    */
   how?: LinkHow
+  /**
+   * The pane area the link was clicked in (linkElement finds it): `peek` / `view` dock the card over it, small at its top right
+   * or large over its desk. Absent (a surface that does not know its pane), the card is the modal one.
+   */
+  over?: HTMLElement
 }
 
 /** The way an origin asks a link to open (`how`, else the older `peek`, else `open`). */

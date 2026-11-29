@@ -78,6 +78,13 @@ export function canResume(batch: PauseBatch | null | undefined): boolean {
 const STILL_FINISHING_MS = 5 * 60 * 1000
 
 export function entryLabel(e: PauseEntry, now: number): string {
+  // Same precedence as the daemon's derivedLabel: the interrupt, then the live-only notes, then the plain state.
+  if (e.state === 'stopped-silent' && e.interruptedAt !== undefined) return 'Interrompido no prazo'
+  if (e.state === 'listening' || e.state === 'delivered' || e.state === 'preparing') {
+    if (e.withUser) return 'Com você'
+    if (e.background !== undefined && e.background > 0) return 'Fechando agentes de fundo'
+    if (e.more) return 'Pediu mais tempo'
+  }
   switch (e.state) {
     case 'queued': return 'Na fila'
     case 'listening': return 'Pedido enviado'
@@ -231,4 +238,52 @@ export function batchElapsedText(batch: PauseBatch, now: number): string {
 /** Whether "Tirar da fila" makes sense for the entry. */
 export function canRemoveEntry(batch: PauseBatch, e: PauseEntry): boolean {
   return batch.state !== 'resuming' && e.state !== 'resumed' && e.state !== 'resume-skipped'
+}
+
+// ---------- per-agent state (Bancada card, session management) ----------
+
+// Local extension of the daemon entry with fields it is gaining now; this goes away once the daemon type has them.
+type PauseMore = NonNullable<PauseEntry['more']> & { answer?: 'accepted' | 'denied' }
+type PauseEntryExt = Omit<PauseEntry, 'more'> & { more?: PauseMore; wakingAt?: string; rewoken?: boolean }
+
+export type AgentPauseKind = 'none' | 'stopping' | 'asked-more' | 'stopped' | 'asleep' | 'waking'
+
+export interface AgentPauseState {
+  kind: AgentPauseKind
+  label: string
+  /** ISO deadline, live entries only. */
+  deadlineAt?: string
+  moreMinutes?: number
+  moreReason?: string
+  moreAnswer?: 'accepted' | 'denied'
+  note?: string
+}
+
+const OUT_OF_PAUSE = new Set(['removed', 'resumed', 'resume-skipped'])
+
+/** What one agent is doing in the polite pause, for screens that only paint. The first matching rule wins. */
+export function agentPauseState(batch: PauseBatch | null | undefined, slotId: string, now: number): AgentPauseState {
+  void now
+  const none: AgentPauseState = { kind: 'none', label: '' }
+  if (!batch || batch.state === 'closed') return none
+  const e = batch.entries.find(x => x.slotId === slotId) as PauseEntryExt | undefined
+  if (!e || OUT_OF_PAUSE.has(e.state)) return none
+  const out: AgentPauseState = { kind: 'stopping', label: '' }
+  if (e.more) {
+    out.moreMinutes = e.more.minutes
+    if (e.more.reason !== undefined) out.moreReason = e.more.reason
+    if (e.more.answer !== undefined) out.moreAnswer = e.more.answer
+  }
+  if (e.note) out.note = e.note
+  if (e.wakingAt) return { ...out, kind: 'waking', label: 'acordando…' }
+  if (STOPPED.has(e.state)) return e.releasedAt ? { ...out, kind: 'asleep', label: 'dormindo' } : { ...out, kind: 'stopped', label: 'parado' }
+  if (e.deadlineAt !== undefined) out.deadlineAt = e.deadlineAt
+  if (e.more && e.more.answer === undefined) return { ...out, kind: 'asked-more', label: `parando… pediu mais ${e.more.minutes} min` }
+  return { ...out, label: 'parando…' }
+}
+
+/** How many entries are in the pause for some agent (the "Em pausa" count). */
+export function pausedCount(batch: PauseBatch | null | undefined): number {
+  if (!batch) return 0
+  return batch.entries.filter(e => agentPauseState(batch, e.slotId, 0).kind !== 'none').length
 }
