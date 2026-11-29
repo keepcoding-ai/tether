@@ -8,6 +8,8 @@
 //   5. the status filter hides the other cards, the bar counts "1 de 3" and the filter is kept in the pane's params;
 //   6. the List shows the same efforts and the same count, sorted by clicking a header, and the filter holds across the views;
 //   7. a click on a card calls `openEffort` with its id; "Novo effort" creates one from the dialog and it appears in "Na fila".
+//   8. the gestures (mouse, configurable in Atalhos): Alt+click on a card asks for the peek; the person moves "espiar" to Shift+click in
+//      the Atalhos screen (the file keeps a `mouse` entry); then Alt+click does nothing and Shift+click peeks; a plain click still opens the tab.
 // Run alone: node --test test/e2e/app.efforts-workbench.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -38,6 +40,8 @@ import { killElectron } from './electron.ts'
 
 type Hooks = {
   panelIds(): string[]
+  openKeybindings(): void
+  keybindingsGestures(): { rows: { command: string; gesture: string | null; user: boolean }[]; dialog?: { gesture: string; conflict: string } }[]
   ext: { efforts: {
     open(): void
     snapshot(): WorkbenchSnapshot | undefined
@@ -53,6 +57,7 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
 const SHOTS = 'C:/atrium/.tmp/tether-efforts/m2'
+const M10 = 'C:/atrium/.tmp/tether-efforts/m10'
 
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = {}
@@ -236,6 +241,41 @@ test('efforts workbench: cards in columns, live moves, filter, list, new effort'
     s = await waitSnap('the new effort in Na fila', x => x.columns.find(c => c.status === 'queued')!.ids.length === 1)
     assert.equal(s.count.replace(/\s+/g, ' '), '4 de 4')
     assert.equal(await page.locator('.ef-dialog').count(), 0, 'the dialog closed')
+
+    // ---- 8. gestures: "espiar" moved to Shift+click in the Atalhos screen ----
+    console.log('step 8')
+    mkdirSync(M10, { recursive: true })
+    const openedNow = (): Promise<string[]> => page.evaluate(() => window.__tether.ext.efforts.opened())
+    const card2 = page.locator(`.ef-card[data-effort="${e2}"]`)
+    const peekCloses = async (): Promise<void> => { await page.keyboard.press('Escape'); await new Promise(r => setTimeout(r, 400)) }
+    let n = (await openedNow()).length
+    await card2.click({ modifiers: ['Alt'] })
+    assert.equal((await openedNow()).length, n + 1, 'by default Alt+click peeks (openEffort is asked)')
+    await peekCloses()
+    await card2.click({ modifiers: ['Shift'] })
+    assert.equal((await openedNow()).length, n + 1, 'by default Shift+click means nothing on a card')
+    await page.evaluate(() => window.__tether.openKeybindings())
+    await page.waitForSelector('#peek .kb-pane [data-keybindings="gestures"] tr[data-gesture="efforts.card.peek"]')
+    await page.click('#peek tr[data-gesture="efforts.card.peek"] button[data-a="edit"]')
+    await page.waitForSelector('.kb-veil [data-gesture-capture]')
+    await page.click('.kb-veil [data-gesture-capture]', { modifiers: ['Shift'] })
+    await page.waitForFunction(() => window.__tether.keybindingsGestures().some(g => g.dialog?.gesture === 'Shift+Click'))
+    await page.click('.kb-veil [data-x=ok]')
+    await page.waitForFunction(() => window.__tether.keybindingsGestures().some(g => g.rows.some(r => r.command === 'efforts.card.peek' && r.gesture === 'Shift+Click' && r.user)))
+    await peekCloses()
+    await page.evaluate(() => window.__tether.ext.efforts.open())
+    await page.waitForSelector(`.ef-card[data-effort="${e2}"]`)
+    n = (await openedNow()).length
+    await card2.click({ modifiers: ['Alt'] })
+    assert.equal((await openedNow()).length, n, 'Alt+click no longer peeks')
+    await card2.click({ modifiers: ['Shift'] })
+    assert.equal((await openedNow()).length, n + 1, 'Shift+click peeks now')
+    assert.equal((await openedNow()).at(-1), e2)
+    await page.screenshot({ path: join(M10, 'workbench-espiar-shift.png') })
+    await peekCloses()
+    await card2.click()
+    assert.equal((await openedNow()).length, n + 2, 'a plain click still opens the tab')
+    assert.ok((await page.evaluate(() => window.__tether.panelIds())).includes(`effort:${e2}`), 'the effort tab is there')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

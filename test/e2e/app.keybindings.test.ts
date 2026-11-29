@@ -9,6 +9,9 @@
 //   3. Ctrl+W inside the shell still passes to PSReadLine (erases the word; the pane stays), Ctrl+F4 asks to close (cancelled);
 //   4. a note closed with Ctrl+F4 comes back with Ctrl+Shift+T (the same file); Ctrl+W, now "Fechar mesa…", closes nothing with one desk;
 //   5. Ctrl+\ in the shell duplicates it to the right (a second PowerShell pane);
+//   2b. the "Gestos do mouse" section lists the efforts' six gestures; a click with Shift recorded in the capture area moves
+//      "espiar" (the conflict with another command on the same surface is told, not blocked); the file keeps the keys and gets
+//      the `mouse` entry; ↺ takes it away; 1366x768 screenshot in m10;
 //   6. the file edited by hand (an invalid one) shows the banner and keeps the defaults; fixed, the override applies again;
 //   7. the app is killed and relaunched: the override survives and the tab comes back;
 //   8. screenshots keybindings-{dark,light}.png.
@@ -36,6 +39,7 @@ type Hooks = {
   keybindings(): { id: string; query: string; rows: KbRow[]; selected?: string; dialog?: { command: string; keys: string; where: string[]; conflict: string; terminal: string }; banner?: string; overrides: number }[]
   pill(): { state: string; text: string; continuations: number }
   keyTable(): { keys: string; command: string; where: string[]; source: string }[]
+  keybindingsGestures(): { rows: { command: string; gesture: string | null; user: boolean; conflict: boolean }[]; dialog?: { command: string; gesture: string; conflict: string } }[]
   keybindingsFile(): { path: string; error?: { message: string; line?: number }; warnings: string[] }
   notes(): { id: string; path: string }[]
   newNote(): Promise<void>
@@ -48,6 +52,7 @@ declare const document: { activeElement: { closest(sel: string): unknown } | nul
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
 const artifacts = join(root, 'test', 'e2e', 'artifacts')
+const M10 = 'C:/atrium/.tmp/tether-efforts/m10'
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const pipe = `\\\\.\\pipe\\tether-kb-${process.pid}`
@@ -203,6 +208,46 @@ test('app keybindings: Ctrl+K Ctrl+S opens the screen, Ctrl+W recorded with its 
     assert.ok(rows.some(r => r.command === 'pane.close' && r.user), 'the one that lost the key is marked too (↺ gives it back)')
     assert.ok(!rows.some(r => r.conflict), 'no conflict left')
     assert.equal(await page.evaluate(() => window.__tether.commands().find(c => c.id === 'desk.close')?.hint), 'Ctrl+W', 'the hint follows the table')
+
+    // 2b. The mouse gestures: the section, a recorded click, the file keeps both kinds of entry.
+    const gestures = async (): Promise<Awaited<ReturnType<Hooks['keybindingsGestures']>>[number]> => (await page.evaluate(() => window.__tether.keybindingsGestures()))[0]!
+    const keyEntries = [{ key: 'ctrl+w', command: '-pane.close' }, { key: 'ctrl+k f', command: '-desk.close' }, { key: 'ctrl+w', command: 'desk.close' }]
+    const fileEntries = (): { key?: string; mouse?: string; command: string }[] => JSON.parse(readFileSync(file, 'utf8').split('\n').filter(l => !l.startsWith('//')).join('\n'))
+    const until = async (ok: () => boolean): Promise<void> => { const end = Date.now() + 10_000; while (!ok()) { if (Date.now() > end) throw new Error('timeout waiting for the file'); await sleep(100) } }
+    await page.waitForSelector('.kb-pane [data-keybindings="gestures"] tr[data-gesture]')
+    let gz = await gestures()
+    assert.deepEqual(gz.rows.map(r => [r.command, r.gesture]), [
+      ['efforts.card.open', 'Click'], ['efforts.card.peek', 'Alt+Click'], ['efforts.card.peek-large', 'Ctrl+Click'],
+      ['efforts.label-chip.toggle', 'Click'], ['efforts.label-chip.solo', 'Alt+Click'], ['efforts.label-chip.solo-middle', 'MiddleClick'],
+    ], 'the efforts declare six gestures with their defaults')
+    assert.ok(gz.rows.every(r => !r.user && !r.conflict))
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1366, 768))
+    await sleep(300)
+    mkdirSync(M10, { recursive: true })
+    await page.screenshot({ path: join(M10, 'atalhos-gestos.png') })
+    const capture = '.kb-veil [data-gesture-capture]'
+    await page.click('.kb-pane tr[data-gesture="efforts.card.peek"] button[data-a="edit"]')
+    await page.waitForSelector(capture)
+    await page.click(capture, { modifiers: ['Shift'] })
+    await page.waitForFunction(() => window.__tether.keybindingsGestures()[0]!.dialog?.gesture === 'Shift+Click')
+    await page.click(capture) // a plain click: it is the gesture of "Abrir o effort na guia" on the same surface
+    await page.waitForFunction(() => window.__tether.keybindingsGestures()[0]!.dialog?.gesture === 'Click')
+    assert.match((await gestures()).dialog!.conflict, /Abrir o effort na guia/, 'the same gesture on the same surface is told')
+    await page.click(capture, { modifiers: ['Shift'] })
+    await page.waitForFunction(() => window.__tether.keybindingsGestures()[0]!.dialog?.gesture === 'Shift+Click' && window.__tether.keybindingsGestures()[0]!.dialog?.conflict === '')
+    await page.screenshot({ path: join(M10, 'atalhos-gestos-gravando.png') })
+    await page.click('.kb-veil [data-x=ok]')
+    await page.waitForFunction(() => !window.__tether.keybindingsGestures()[0]!.dialog)
+    await page.waitForFunction(() => window.__tether.keybindingsGestures()[0]!.rows.some(r => r.command === 'efforts.card.peek' && r.gesture === 'Shift+Click' && r.user))
+    await until(() => fileEntries().length === 4)
+    assert.deepEqual(fileEntries(), [...keyEntries, { mouse: 'Shift+Click', command: 'efforts.card.peek' }], 'the keys stay and the gesture is one more entry')
+    assert.deepEqual(await keysOf(page, 'desk.close'), ['ctrl+w'], 'the keys are untouched')
+    await page.screenshot({ path: join(M10, 'atalhos-gestos-trocado.png') })
+    await page.click('.kb-pane tr[data-gesture="efforts.card.peek"] button[data-a="reset"]')
+    await page.waitForFunction(() => window.__tether.keybindingsGestures()[0]!.rows.every(r => !r.user))
+    await until(() => fileEntries().length === 3)
+    assert.deepEqual(fileEntries(), keyEntries, 'back to the default: the file has only the keys again')
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
 
     // 3. Ctrl+W inside the shell passes to PSReadLine (erases the word, the pane stays); Ctrl+F4 asks to close (cancelled).
     await focusShell(page, shell!)
