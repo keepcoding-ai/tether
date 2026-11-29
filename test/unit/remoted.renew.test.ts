@@ -126,10 +126,13 @@ describe('M-1: R_NOTICE 0x02 from the relay', () => {
   after(async () => { await b.stop() })
 
   test('a revocation the relay refuses (its list full) is audited and the person gets one native notice per hour', async () => {
+    // The relay's list is the house's own (one per socket): it fills with what this house sent. The revocation carries
+    // DENY_MAX entries more than the device's live ticket, so its last frame passes the ceiling.
     const nowS = Math.floor(Date.now() / 1000)
-    const fill = Array.from({ length: DENY_MAX }, () => ({ ticketId: new Uint8Array(randomBytes(16)), exp: nowS + 3600 }))
-    assert.deepEqual(b.relay.house!.deny.apply({ entries: fill, overflow: false }, nowS), { ok: true })
-    await revoke(b, id)
+    const fill = Array.from({ length: DENY_MAX }, () => ({ ticketId: toHex(new Uint8Array(randomBytes(16))), exp: nowS + 3600 }))
+    const d = b.registry.get(id)!
+    d.state = 'revoked'
+    await b.house.revoke(id, [...fill, ...d.tickets.map((t) => ({ ticketId: t.ticketId, exp: t.exp }))])
     await until(() => b.audits().some((a) => a.act === 'relay.notice') || undefined, 5_000, 'the notice audited')
     assert.deepEqual(b.audits().filter((a) => a.act === 'relay.notice').map((a) => a.result), ['deny-full'])
     assert.equal(b.notices.filter((n) => /lista de bloqueio/.test(n)).length, 1)

@@ -74,6 +74,11 @@ type ProofVerdict = { ok: true; purpose: UvPurposeName } | { ok: false; status: 
 
 /** Old ticket denied this long after a renewal (spec 5.5). The limits are all in ./limits.ts. */
 export const RENEW_DENY_AFTER_MS = 60_000
+/** An R_NOTICE answers the H_DENY it refuses within a round trip: the frames sent in this long are the ones it may be about. */
+const DENY_IN_FLIGHT_MS = 10_000
+/** Entries per H_DENY frame. */
+const DENY_FRAME_ENTRIES = 256
+const TEN_MIN_MS = 600_000
 const PAIR_STATE_WAIT_MS = 5_000
 const PAIR_REDRAWS = 3
 
@@ -243,6 +248,21 @@ export class House {
   #denyPending = 0
   /** When the person last got the native notice of a refused deny list. */
   #relayNoticeMs: number | undefined
+  /** Entries waiting for an H_DENY (ticketId → exp, the largest exp of each), joined into frames by #flushDeny. */
+  readonly #denyQueue = new Map<string, number>()
+  /** The house's bucket of H_DENY frames (limits.ts `denyFramesPerMin`, `denyFramesBurst`): kept across links, as the relay's is. */
+  #denyTokens: number | undefined
+  #denyTokensAtMs = 0
+  /** No H_DENY before this instant: the relay refused one by rate (#relayNotice). */
+  #denyHoldUntilMs = 0
+  /** The instants of the rate refusals within the last ten minutes (at most four, see limits.ts `denyRateHoldS`). */
+  #denyRateRefusals: number[] = []
+  /** The frames sent within DENY_IN_FLIGHT_MS: what a refusal by rate may have been about (bounded by the bucket). */
+  #denyInFlight: { atMs: number; ids: Map<string, number> }[] = []
+  /** What this link asked the relay to hold (ticketId → exp), pruned as the relay prunes: the house's own count of its list. */
+  readonly #atRelay = new Map<string, number>()
+  /** The relay said its list is full (by the house's own count): no H_DENY more on this link; the next link sends the whole list. */
+  #relayFull = false
   /** ticketId hint → arrival instants within the last minute (spec 5.8). */
   readonly #hsRate = new Map<string, number[]>()
   readonly #lockout = new PairLockout()
@@ -647,6 +667,11 @@ export class House {
   linkUp(): void {
     this.#linkUp = true
     this.#pruneDeny()
+    // A new socket: the relay's list starts empty, so the whole list goes again, paced (what still waited is in it).
+    this.#denyQueue.clear()
+    this.#denyInFlight = []
+    this.#atRelay.clear()
+    this.#relayFull = false
     const all = [...this.#deny].map(([ticketId, exp]) => ({ ticketId, exp }))
     if (all.length) this.#sendDeny(all)
     this.#d.note({ note: 'link', state: 'up' })
@@ -1784,6 +1809,7 @@ export class House {
   async tick(): Promise<void> {
     const nowMs = this.#d.now()
     const idleMs = this.#d.idleMs ?? IDLE_LOCK_MS
+    this.#flushDeny()
     const jobs: Promise<void>[] = []
     for (const r of [...this.#routes.values()]) {
       if (r.kind === 'admit') jobs.push(r.hs.tick(nowMs).then((fx) => this.#hsEffects(r, fx)))
@@ -1843,6 +1869,7 @@ export class House {
     const nowS = Math.floor(this.#d.now() / 1000)
     for (const [id, exp] of this.#deny) if (nowS > exp + CLOCK_SKEW_S) this.#deny.delete(id)
     for (const [id, exp] of this.#rateDeny) if (nowS > exp + CLOCK_SKEW_S) this.#rateDeny.delete(id)
+    this.#pruneAtRelay()
   }
 
   /** `n` more entries fit in the relay's list leaving `reserve` free (the denials due after renewals already count). */
@@ -1852,26 +1879,93 @@ export class House {
   }
 
   /**
-   * R_NOTICE from the relay. 0x02: an H_DENY was refused whole (its list is at DENY_MAX), so what it carried (a revocation,
-   * a superseded ticket) is not refused there: the portal still refuses those devices, the relay no longer does. Audited
-   * every time; the person gets a native notice at most once per `relayNoticeEveryS`.
+   * R_NOTICE from the relay. 0x02 is one code for three refusals, told apart by the house's own count, never resent in a
+   * loop, and audited every time with which one it was:
+   * - `deny-full`: what this link asked the relay to hold passes DENY_MAX, so an H_DENY was refused whole and what it
+   *   carried (a revocation, a superseded ticket) is not refused there: the portal still refuses those devices, the relay
+   *   no longer does. No H_DENY more on this link (each would be refused again); the next link sends the whole list. The
+   *   person gets a native notice at most once per `relayNoticeEveryS`.
+   * - `deny-rate`: the list has room and an H_DENY went within DENY_IN_FLIGHT_MS: the relay's bucket ran out. The entries of
+   *   the frames in flight wait in the queue again, and no H_DENY goes for a hold that doubles with each such refusal
+   *   within ten minutes (limits.ts `denyRateHoldS`): never five violations in ten minutes, the relay's ban.
+   * - `limit`: no H_DENY in flight: a refusal of something else (a pairing listen over the relay's control rate).
    */
   #relayNotice(code: number): void {
-    const name = code === NOTICE.limit ? 'deny-full' : code === NOTICE.secondHouse ? 'second-house' : String(code)
     this.#d.log(`relay notice ${code}`)
-    this.#audit('relay.notice', name)
-    if (code !== NOTICE.limit) return
+    if (code !== NOTICE.limit) {
+      this.#audit('relay.notice', code === NOTICE.secondHouse ? 'second-house' : String(code))
+      return
+    }
     const nowMs = this.#d.now()
-    if (this.#relayNoticeMs !== undefined && nowMs - this.#relayNoticeMs < this.#lim.relayNoticeEveryS * 1000) return
-    this.#relayNoticeMs = nowMs
-    this.#d.notice('O relay recusou a lista de bloqueio deste computador: um aparelho revogado ainda chega ao relay, mas não entra na máquina. Confira os aparelhos na tela do tether.')
+    this.#pruneAtRelay()
+    this.#denyInFlight = this.#denyInFlight.filter((f) => nowMs - f.atMs < DENY_IN_FLIGHT_MS)
+    if (this.#atRelay.size > DENY_MAX) {
+      this.#relayFull = true
+      this.#denyQueue.clear()
+      this.#audit('relay.notice', 'deny-full')
+      if (this.#relayNoticeMs !== undefined && nowMs - this.#relayNoticeMs < this.#lim.relayNoticeEveryS * 1000) return
+      this.#relayNoticeMs = nowMs
+      this.#d.notice('O relay recusou a lista de bloqueio deste computador: um aparelho revogado ainda chega ao relay, mas não entra na máquina. Confira os aparelhos na tela do tether.')
+      return
+    }
+    if (this.#denyInFlight.length === 0) {
+      this.#audit('relay.notice', 'limit')
+      return
+    }
+    this.#audit('relay.notice', 'deny-rate')
+    this.#denyRateRefusals = this.#denyRateRefusals.filter((t) => nowMs - t < TEN_MIN_MS)
+    this.#denyRateRefusals.push(nowMs)
+    const holdS = Math.min(this.#lim.denyRateHoldMaxS, this.#lim.denyRateHoldS * 2 ** (this.#denyRateRefusals.length - 1))
+    this.#denyHoldUntilMs = nowMs + holdS * 1000
+    this.#denyTokens = 0
+    this.#denyTokensAtMs = nowMs
+    // Which of the frames in flight was refused is not said: all of them wait again (an entry the relay holds is a no-op there).
+    const again = new Map<string, number>()
+    for (const f of this.#denyInFlight) for (const [id, exp] of f.ids) again.set(id, Math.max(exp, again.get(id) ?? 0))
+    for (const [id, exp] of this.#denyQueue) again.set(id, Math.max(exp, again.get(id) ?? 0))
+    this.#denyQueue.clear()
+    for (const [id, exp] of again) this.#denyQueue.set(id, exp)
+    this.#denyInFlight = []
   }
 
+  /** Entries for the relay's list: queued, then sent by #flushDeny at the house's pace. While the link is down, nothing (linkUp sends all). */
   #sendDeny(rows: readonly DenyRow[]): void {
-    if (!this.#linkUp) return
-    for (let i = 0; i < rows.length; i += 256) {
-      this.#d.send(encodeOuter({ type: 'H_DENY', overflow: false, entries: rows.slice(i, i + 256).map((r) => ({ ticketId: fromHex(r.ticketId), exp: r.exp })) }))
+    if (!this.#linkUp || this.#relayFull) return
+    for (const r of rows) this.#denyQueue.set(r.ticketId, Math.max(r.exp, this.#denyQueue.get(r.ticketId) ?? 0))
+    this.#flushDeny()
+  }
+
+  /** As many frames of up to DENY_FRAME_ENTRIES as the bucket holds; the rest waits for the next tick. */
+  #flushDeny(): void {
+    if (!this.#linkUp || this.#relayFull || this.#denyQueue.size === 0) return
+    const nowMs = this.#d.now()
+    if (nowMs < this.#denyHoldUntilMs) return
+    const burst = this.#lim.denyFramesBurst
+    const perMs = this.#lim.denyFramesPerMin / 60_000
+    this.#denyTokens = Math.min(burst, (this.#denyTokens ?? burst) + Math.max(0, nowMs - this.#denyTokensAtMs) * perMs)
+    this.#denyTokensAtMs = nowMs
+    const nowS = Math.floor(nowMs / 1000)
+    this.#denyInFlight = this.#denyInFlight.filter((f) => nowMs - f.atMs < DENY_IN_FLIGHT_MS)
+    while (this.#denyQueue.size > 0 && this.#denyTokens >= 1) {
+      const ids = new Map<string, number>()
+      for (const [id, exp] of this.#denyQueue) {
+        if (ids.size >= DENY_FRAME_ENTRIES) break
+        this.#denyQueue.delete(id)
+        if (nowS > exp + CLOCK_SKEW_S) continue // the relay drops it too
+        ids.set(id, exp)
+      }
+      if (ids.size === 0) continue
+      this.#denyTokens -= 1
+      for (const [id, exp] of ids) this.#atRelay.set(id, Math.max(exp, this.#atRelay.get(id) ?? 0))
+      this.#denyInFlight.push({ atMs: nowMs, ids })
+      this.#d.send(encodeOuter({ type: 'H_DENY', overflow: false, entries: [...ids].map(([id, exp]) => ({ ticketId: fromHex(id), exp })) }))
     }
+  }
+
+  /** Drops from the house's count what the relay drops (`now > exp + CLOCK_SKEW`). */
+  #pruneAtRelay(): void {
+    const nowS = Math.floor(this.#d.now() / 1000)
+    for (const [id, exp] of this.#atRelay) if (nowS > exp + CLOCK_SKEW_S) this.#atRelay.delete(id)
   }
 
   // ---- pairing -----------------------------------------------------------------------------------------------

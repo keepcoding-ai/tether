@@ -85,6 +85,21 @@ export interface Limits {
   denyRevokeReserve: number
   /** The native notice of a refused deny list (R_NOTICE 0x02) at most once in this long; the audit gets every one. */
   relayNoticeEveryS: number
+  /**
+   * H_DENY frames the house sends, a token bucket: this many a minute, this many at once. The relay's own bucket per house
+   * (30 a minute, burst 16, remote/relay/src/limits.ts) refuses what passes it with R_NOTICE 0x02 and counts a violation;
+   * five in ten minutes ban the house. Below it with room to spare, even across a portal restart (two full bursts of 8
+   * still fit one of 16), so an honest house never bans itself. What waits is joined into frames of up to 256 entries.
+   */
+  denyFramesPerMin: number
+  denyFramesBurst: number
+  /**
+   * An R_NOTICE 0x02 that is not a full list (the house's own count says so) after an H_DENY: the relay's bucket ran out.
+   * The house sends no H_DENY for this long, doubled for each such refusal within ten minutes and capped at the second
+   * value; the entries of the frames still in flight wait in the queue. Never more than four refusals in ten minutes.
+   */
+  denyRateHoldS: number
+  denyRateHoldMaxS: number
 
   // ---- peeking at a terminal (RR6 6.2, fio-spec 19; src/remoted/terminal.ts) ----------------------------------------
   /**
@@ -158,6 +173,10 @@ export const LIMITS: Readonly<Limits> = Object.freeze({
   rateDenyMax: 256,
   denyRevokeReserve: 256,
   relayNoticeEveryS: 3600,
+  denyFramesPerMin: 20,
+  denyFramesBurst: 8,
+  denyRateHoldS: 60,
+  denyRateHoldMaxS: 600,
   peekPerDevice: 2,
   peekPerHouse: 8,
   peekFlushMs: 50,
