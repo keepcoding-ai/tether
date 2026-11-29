@@ -44,23 +44,24 @@ export function createDecisions(acts: EffortActs): Decisions {
         opts.append(o)
       })
       b.append(opts)
-    } else {
-      const row = el('div', 'ef-ep-ans')
-      const input = el('input', 'ef-input')
-      input.type = 'text'
-      input.placeholder = 'Sua resposta'
-      input.setAttribute('aria-label', 'Sua resposta')
-      const send = el('button', 'ef-btn pri', 'Responder')
-      send.type = 'button'
-      const go = (): void => {
-        const args = answerArgs(id, d.id, { text: input.value })
-        if (args) void acts.act('answer', args)
-      }
-      send.addEventListener('click', go)
-      input.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); go() } })
-      row.append(input, send)
-      b.append(row)
     }
+    // "Outra resposta": the free text, always there (the only answer when the decision has no options). Enter sends, Shift+Enter breaks the line.
+    const row = el('div', 'ef-ep-ans')
+    const input = el('textarea', 'ef-input ef-ep-free')
+    input.rows = 1
+    input.placeholder = 'Outra resposta'
+    input.title = 'Escreva a sua resposta; Enter envia'
+    input.setAttribute('aria-label', 'Outra resposta. Escreva a sua resposta; Enter envia')
+    const send = el('button', 'ef-btn pri', 'Responder')
+    send.type = 'button'
+    const go = (): void => {
+      const args = answerArgs(id, d.id, { text: input.value })
+      if (args) void acts.act('answer', args)
+    }
+    send.addEventListener('click', go)
+    input.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); go() } })
+    row.append(input, send)
+    b.append(row)
     return b
   }
 

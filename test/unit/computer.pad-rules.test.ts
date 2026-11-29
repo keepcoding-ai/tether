@@ -36,7 +36,7 @@ describe('padStatus', () => {
   })
 
   test('the badge flags only the pause', () => {
-    assert.deepEqual(padBadge(padStatus(state({ control: 'paused', pausedAt: 1 }), 1_000, 1_000)), { attention: true, tooltip: 'Computer use pausado' })
+    assert.deepEqual(padBadge(padStatus(state({ control: 'paused', pausedAt: 1 }), 1_000, 1_000)), { attention: true, tooltip: 'Uso do computador pausado' })
     assert.equal(padBadge(padStatus(state(), 1_000, 1_000)), undefined)
   })
 
@@ -79,5 +79,15 @@ describe('log entries', () => {
   test('agents with a log, most recent first', () => {
     const l = (slotId: string, total: number, lastAt: number) => ({ slotId, name: slotId, entries: [], total, lastAt })
     assert.deepEqual(agentOrder([l('a', 2, 10), l('b', 0, 99), l('c', 1, 20)]).map(x => x.slotId), ['c', 'a'])
+  })
+})
+
+describe('pad: who paused', () => {
+  test('an agent that paused is named; the person keeps the old text', () => {
+    const now = at(10, 5, 0)
+    const by = padStatus(state({ control: 'paused', pausedAt: now - 60_000, now, pausedBy: { kind: 'agent', slotId: 's1', name: 'Sonda' } }), now, now)
+    assert.equal(by.detail, 'Nenhum agente usa o mouse nem o teclado até alguém retomar. Pausado por Sonda às 10:04:00.')
+    const person = padStatus(state({ control: 'paused', pausedAt: now - 60_000, now, pausedBy: { kind: 'person' } }), now, now)
+    assert.match(person.detail, /até você retomar\. Pausado às 10:04:00\.$/)
   })
 })

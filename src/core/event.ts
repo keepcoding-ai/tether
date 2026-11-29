@@ -37,6 +37,17 @@ export interface TetherEvent {
   raw?: unknown
 }
 
+/** Who created a slot. `person`: the user (the app, the CLI, the portal). `agent`: through the agent door, or a CLI call that names a known agent slot. */
+export interface SlotCreator {
+  kind: 'person' | 'agent'
+  /** Agent: the extension that created it (door) or 'cli'. */
+  ext?: string
+  /** Agent: the slot the agent runs in, when known. */
+  slotId?: string
+  /** Agent: that slot's name when it was created. */
+  name?: string
+}
+
 /** The slot's identity, written once at creation: <home>/slots/<slotId>.json */
 export interface SlotMeta {
   v: 1
@@ -58,8 +69,20 @@ export interface SlotMeta {
   endedAt?: string
   /** Agent door: the extension that created the slot and the agent slot it acted for (mirrored in SlotState). */
   createdBy?: { ext: string; slotId?: string }
+  /** Who made this slot: the person, or an agent (its extension, slot and name when known). Absent on slots from before the field existed: never backfilled. */
+  creator?: SlotCreator
+  /** ISO time the person last typed into this slot (keys from a person's client; never agent sends nor output). Written at most once a minute. Absent: never recorded. */
+  lastPersonInputAt?: string
+  /** The first thing submitted to the slot (Enter), as one trimmed line of at most 120 characters. Never set on shell slots (what is typed there may be a secret). Absent: nothing submitted yet, a shell, or the slot predates the field. */
+  conversationStart?: string
+  /** Whether anything was ever submitted to the slot: false at creation, true at the first submission. Absent on slots from before the field existed. */
+  hadConversation?: boolean
   /** Agent door: a terminal pane is asked for in this desk; written before `create` answers, cleared by a desk map that shows the slot. */
   paneRequest?: { deskId: string }
+  /** The desk the slot was born on (id and name then): set at creation when the request names a desk, else at the first desk map that shows the slot. Never changed; absent on older slots (never backfilled). */
+  originDesk?: { id: string; name: string }
+  /** Born with no desk named: the first desk map that shows the slot records `originDesk` and clears this. Absent on older slots. */
+  originPending?: true
   /** Agent door: the pane is in an agent's hands (`ext` says so, `by` is the holder's slotId). Absent: with the user. */
   held?: { ext: string; by: string }
   /** Agent door: the slotId this slot's attention is rerouted to. */

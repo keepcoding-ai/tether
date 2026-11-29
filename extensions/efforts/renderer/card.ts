@@ -35,7 +35,7 @@ export function labelChip(l: Label, extra = ''): HTMLElement {
   const chip = el('span', `ef-lb${extra ? ` ${extra}` : ''}`)
   chip.style.setProperty('--lb-bg', l.bg)
   chip.style.setProperty('--lb-fg', l.fg)
-  chip.title = `label: ${l.text}`
+  chip.title = `etiqueta: ${l.text}`
   const g = l.icon ? labelGlyph(l.icon) : undefined
   if (g) chip.append(g)
   chip.append(el('span', 'ef-lb-t', l.text))

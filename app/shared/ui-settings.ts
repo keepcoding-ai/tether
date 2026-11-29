@@ -16,6 +16,35 @@ export interface UiSettings {
   tabClose: boolean
   /** Scoped side-bar pads ('panel', 'desk') open only for the panel / desk they were opened on (app/renderer/sidebar-rules.ts). */
   padsFollowFocus: boolean
+  /** The whole window's zoom, in percent (TEXT_SCALE_MIN..TEXT_SCALE_MAX, steps of TEXT_SCALE_STEP); main applies it with setZoomFactor. */
+  zoom: number
+  /** The size of the text of the channels' speeches, in percent of the chat's base size (the chat's CSS reads it as a variable). */
+  chatTextScale: number
+}
+
+/** The text scales (window zoom, chat text): percent, 80 to 200, in steps of 10; 100 is the natural size. */
+export const TEXT_SCALE_MIN = 80
+export const TEXT_SCALE_MAX = 200
+export const TEXT_SCALE_STEP = 10
+export const TEXT_SCALE_DEFAULT = 100
+/** The chat's base size in px: what a percentage is a percentage of (and what the old `extensions.channels.fontSize` was in px). */
+export const CHAT_BASE_PX = 13
+
+/** A value as a valid scale: rounded to the step and held inside the range; anything that is not a finite number reads as `fallback`. */
+export function clampTextScale(v: unknown, fallback: number = TEXT_SCALE_DEFAULT): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback
+  const stepped = Math.round(v / TEXT_SCALE_STEP) * TEXT_SCALE_STEP
+  return Math.min(TEXT_SCALE_MAX, Math.max(TEXT_SCALE_MIN, stepped))
+}
+
+/** One step up (+1) or down (-1) from a scale, clamped. */
+export function stepTextScale(current: number, direction: 1 | -1): number {
+  return clampTextScale(clampTextScale(current) + direction * TEXT_SCALE_STEP)
+}
+
+/** The old px setting (`extensions.channels.fontSize`) as a scale of the base size; undefined when it is not a number. */
+export function scaleFromLegacyPx(px: unknown): number | undefined {
+  return typeof px === 'number' && Number.isFinite(px) ? clampTextScale(px / CHAT_BASE_PX * 100) : undefined
 }
 
 export const FIXED_DESK_LABELS = ['icon', 'iconName'] as const
@@ -24,9 +53,13 @@ export type FixedDeskLabel = typeof FIXED_DESK_LABELS[number]
 export const DIM_LEVELS = ['weak', 'medium', 'strong'] as const
 export type DimLevel = typeof DIM_LEVELS[number]
 
-export const DEFAULT_UI: UiSettings = { deskLine: true, tabBorder: false, dimUnfocused: false, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false }
+export const DEFAULT_UI: UiSettings = { deskLine: true, tabBorder: false, dimUnfocused: false, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: TEXT_SCALE_DEFAULT, chatTextScale: TEXT_SCALE_DEFAULT }
 
-export function normalizeUi(raw: unknown): UiSettings {
+/**
+ * `legacyChatPx` is the value of the retired `extensions.channels.fontSize`: it speaks only while `ui.chatTextScale` was never
+ * written, so a person who had set a size keeps it, read once here (no file is rewritten).
+ */
+export function normalizeUi(raw: unknown, legacyChatPx?: unknown): UiSettings {
   const o = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
   return {
     deskLine: typeof o.deskLine === 'boolean' ? o.deskLine : DEFAULT_UI.deskLine,
@@ -37,5 +70,7 @@ export function normalizeUi(raw: unknown): UiSettings {
     fixedDeskLabel: FIXED_DESK_LABELS.find(l => l === o.fixedDeskLabel) ?? DEFAULT_UI.fixedDeskLabel,
     tabClose: typeof o.tabClose === 'boolean' ? o.tabClose : DEFAULT_UI.tabClose,
     padsFollowFocus: typeof o.padsFollowFocus === 'boolean' ? o.padsFollowFocus : DEFAULT_UI.padsFollowFocus,
+    zoom: clampTextScale(o.zoom),
+    chatTextScale: clampTextScale(o.chatTextScale, o.chatTextScale === undefined ? scaleFromLegacyPx(legacyChatPx) : undefined),
   }
 }

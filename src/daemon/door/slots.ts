@@ -3,6 +3,7 @@
 // service also fans the server's `stateChanged` hook out to `onState` listeners and answers the pipe's `read-screen`.
 import { toDisposable, type DisposableStore, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { SlotMeta } from '../../core/event.ts'
+import { parseSlotExt } from '../../core/slot-ext.ts'
 import type { SlotState } from '../protocol.ts'
 import { DoorError, doorUnavailable, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
 import { keyBytes } from './keys.ts'
@@ -88,6 +89,7 @@ export class SlotsService {
       restart: (slotId) => act('slots.restart', (port) => port.restart(slotId)),
       forget: (slotId) => act('slots.forget', (port) => port.forget(slotId)),
       rename: (slotId, name) => act('slots.rename', (port) => port.rename(slotId, name)),
+      setExt: (slotId, ext) => act('slots.setExt', (port) => setExt(port, slotId, ext)),
       get: (slotId) => this.port()?.stateOf(slotId),
       list: () => this.port()?.list() ?? [],
       onState: (listener) => {
@@ -130,6 +132,7 @@ function createInput(ext: string, input: SlotCreate, desks: PaneRequester | unde
     // The contract's default is to start; the pipe's `create` starts only when asked.
     start: input.start ?? true,
     ...(input.profileId ? { profileId: input.profileId } : {}),
+    ...(input.ext !== undefined ? { ext: input.ext } : {}),
     meta,
   }
 }
@@ -151,4 +154,19 @@ async function setHeld(port: SlotPort, slotId: string, held: SlotHold | undefine
   else delete meta.held
   await port.saveMeta(slotId)
   port.broadcastState(slotId)
+}
+
+async function setExt(port: SlotPort, slotId: string, ext: unknown): Promise<SlotState> {
+  const meta: SlotMeta | undefined = port.meta(slotId)
+  if (!meta) throw new DoorError('unknown-slot', `slot desconhecido: ${slotId}`)
+  const given = parseSlotExt(ext)
+  if ('error' in given) throw new DoorError('bad-request', given.error)
+  const merged = parseSlotExt({ ...meta.ext, ...given.ext }) // the sum obeys the same limits as a creation
+  if ('error' in merged) throw new DoorError('bad-request', merged.error)
+  meta.ext = merged.ext
+  await port.saveMeta(slotId)
+  port.broadcastState(slotId)
+  const state = port.stateOf(slotId)
+  if (!state) throw new DoorError('unknown-slot', `slot desconhecido: ${slotId}`)
+  return state
 }

@@ -275,6 +275,13 @@ export const DEFAULT_KEYBINDINGS: readonly DefaultEntry[] = [
   { key: 'ctrl+numpad_subtract', command: 'font.decrease' },
   { key: 'ctrl+shift+-', command: 'font.decrease' },
   { key: 'ctrl+shift+numpad_subtract', command: 'font.decrease' },
+  // The window's zoom and the chat's text size (the plain Ctrl+= / - / 0 above are the terminal font's): Ctrl+K chords, which the terminal yields to the app.
+  { key: 'ctrl+k ctrl+=', command: 'ui.zoom-in' },
+  { key: 'ctrl+k ctrl+-', command: 'ui.zoom-out' },
+  { key: 'ctrl+k ctrl+0', command: 'ui.zoom-reset' },
+  { key: 'ctrl+k shift+=', command: 'chat.text-bigger' },
+  { key: 'ctrl+k shift+-', command: 'chat.text-smaller' },
+  { key: 'ctrl+k shift+0', command: 'chat.text-reset' },
   { key: 'ctrl+0', command: 'font.reset' },
   { key: 'ctrl+numpad0', command: 'font.reset' },
   { key: 'ctrl+shift+0', command: 'font.reset' },

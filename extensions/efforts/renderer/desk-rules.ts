@@ -30,12 +30,12 @@ export function deskView(e: { desk?: string } & DeskInfo, known: ReadonlyMap<str
 }
 
 /** The small line under the Mesa property: who rules the desk because of the effort. */
-export const DESK_RULE_TEXT = 'o dono do effort manda nesta mesa'
+export const DESK_RULE_TEXT = 'o dono da frente manda nesta mesa'
 
 /** The value of the selector's "new desk" option: never a desk id (ids are `desk-N`). */
 export const NEW_DESK_VALUE = '__new-desk__'
 /** The words of that option. */
-export const NEW_DESK_TEXT = 'Nova mesa para este effort'
+export const NEW_DESK_TEXT = 'Nova mesa para esta frente'
 
 /**
  * Whether a refusal of `set` says the daemon does not know the desk (yet): a desk just made in the app reaches the daemon's map

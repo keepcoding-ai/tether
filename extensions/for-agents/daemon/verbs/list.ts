@@ -1,6 +1,7 @@
 // `agents list`: what the owner has: its desks with their panes, and the panes given to it outside them. Reading has no
 // inventory line and needs no hand: a pane it only sees is listed too (`relation: 'see'`). This is how an owner finds its way
 // again after compacting.
+import { computerOn } from '../../../computer/rules.ts'
 import { conductorRegistry } from '../../conductor-api.ts'
 import { OBJECT_KEYS, type LastAct } from '../../rules.ts'
 import { ok, me, offOf, optFlag, optString, paneName, paneTypeOf, targetOf, type VerbDef, type VerbDeps } from './common.ts'
@@ -47,6 +48,7 @@ function paneEntry(deps: VerbDeps, owner: string, paneId: string): Record<string
   if (mark.asleep) entry.asleep = true
   else if (mark.suspended) entry.suspended = true
   if (mark.noSuspend) entry.noSuspend = true
+  if (slot && computerOn(slot.ext, slot.profileId ? deps.api.profiles.get(slot.profileId)?.extensions : undefined)) entry.computer = true
   if (last) entry.last = last
   return entry
 }
