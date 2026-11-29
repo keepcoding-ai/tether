@@ -30,8 +30,8 @@ Sem `TETHER_TAB_URL`, não há prancheta nem foco: o todo é só o arquivo, e no
 |---|---|
 | sem argumentos, sem todo nesta conversa | crio `$TETHER_OPEN_CWD/.tether/notes/AAAA-MM-DD-<assunto>.md` com o esqueleto e a levo para a prancheta do painel (`focus --pad`) |
 | sem argumentos, com todo | nada a fazer: digo numa linha qual é o todo |
-| `--focus` | trago o todo para a frente, onde ele estiver: `node "$TETHER_CLI" focus "<arquivo>"` |
-| `--pad` | levo o todo para a prancheta do painel e o foco: `node "$TETHER_CLI" focus "<arquivo>" --pad`. Se ele estava aberto na mesa, sai da mesa e vai para a prancheta |
+| `--focus` | trago o todo para a frente, onde ele estiver (mostrar o todo é pedido dele): `node "$TETHER_CLI" focus "<arquivo>" --front` |
+| `--pad` | levo o todo para a prancheta do painel, sem tomar a tela dele: `node "$TETHER_CLI" focus "<arquivo>" --pad` (sem `--front`: a nota entra na prancheta sem trocar de mesa nem abrir a barra, e a aba sinaliza). Se ele estava aberto na mesa, sai da mesa e vai para a prancheta |
 | `<arquivo>` | esse arquivo vira o todo, onde ele mora (inclusive fora do projeto). O todo anterior fica como está e só deixa de ser mantido. Se o arquivo não existe, crio com o esqueleto; se existe, respeito o formato dele e preencho |
 
 Os argumentos se combinam: `use-todo d:/my-note.md --pad` troca o todo para esse arquivo, cria ou preenche, e o leva para a prancheta do painel com foco.

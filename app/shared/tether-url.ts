@@ -8,6 +8,8 @@
 //       &pad=panel|desk|global     opened INSIDE that pad (a note already open elsewhere MOVES into it, never duplicated)
 //       &slot=<pane id>            with a pad: the pane the pad belongs to (panel pad: that panel; desk pad: that panel's desk).
 //                                  Without a pad: the agent that asks, as for a channel.
+//       &front=1                   (note and channel) the asker wants it in front: window, desk, active tab, keyboard. Without it, a link
+//                                  that names a slot opens in the background (see `linkManner`): nothing comes forward unasked.
 // A link only ever FOCUSES or OPENS: it never runs a command, never passes arguments to an agent (any program can fire a
 // tether:// link, so nothing in it may be an action). Pure (unit-tested in test/unit/app.tether-url.test.ts); shared
 // by the app, the daemon (TETHER_TAB_URL in each terminal) and the CLI (`tether link`, `tether focus`).
@@ -22,9 +24,9 @@ export interface NotePad { scope: PadScopeName; slot?: string }
 export type TetherLink =
   | { kind: 'tab'; id: string }
   /** `slot` (only without `pad`): the agent that asked; the new pane is born where the daemon places that agent's panes. */
-  | { kind: 'note'; path: string; pad?: NotePad; slot?: string }
+  | { kind: 'note'; path: string; pad?: NotePad; slot?: string; front?: true }
   /** A channel of the channels extension, by its id (stable across renames): its pane is opened or brought forward. `slot`: the agent that asked. */
-  | { kind: 'channel'; id: string; slot?: string }
+  | { kind: 'channel'; id: string; slot?: string; front?: true }
 
 /** Pane ids the link accepts: slot ids (8 hex) and the app's panel ids (`note-…`, `empty-…`), never anything with a path or a query in it. */
 const PANE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
@@ -35,15 +37,45 @@ export function tabUrl(id: string): string {
 }
 
 /** `tether://channel/<id>`: the channel's address; it survives a rename (the id never changes). */
-export function channelUrl(id: string, slot?: string): string {
-  return `${TETHER_SCHEME}://channel/${encodeURIComponent(id)}${slot ? `?slot=${encodeURIComponent(slot)}` : ''}`
+export function channelUrl(id: string, slot?: string, front?: boolean): string {
+  const query = [...(slot ? [`slot=${encodeURIComponent(slot)}`] : []), ...(front ? ['front=1'] : [])].join('&')
+  return `${TETHER_SCHEME}://channel/${encodeURIComponent(id)}${query ? `?${query}` : ''}`
 }
 
 /** `slot` without `pad` is the agent that asks; with `pad` the pad's own `slot` is the one that goes. */
-export function noteUrl(path: string, pad?: NotePad, slot?: string): string {
+export function noteUrl(path: string, pad?: NotePad, slot?: string, front?: boolean): string {
   const base = `${TETHER_SCHEME}://note?path=${encodeURIComponent(path)}`
-  if (!pad) return slot ? `${base}&slot=${encodeURIComponent(slot)}` : base
-  return `${base}&pad=${pad.scope}${pad.slot ? `&slot=${encodeURIComponent(pad.slot)}` : ''}`
+  const tail = front ? '&front=1' : ''
+  if (!pad) return `${base}${slot ? `&slot=${encodeURIComponent(slot)}` : ''}${tail}`
+  return `${base}&pad=${pad.scope}${pad.slot ? `&slot=${encodeURIComponent(pad.slot)}` : ''}${tail}`
+}
+
+function askedFront(url: URL): { front: true } | Record<string, never> {
+  return url.searchParams.get('front') === '1' ? { front: true } : {}
+}
+
+/**
+ * How a link that opens something comes into the app. `front`: the person's gesture (her own shell: no `slot`) or an agent that
+ * asked for it (`--front`): the window, the desk, the tab and the keyboard come forward. `quiet`: an agent opened it on its own:
+ * it is born where the agent's panes live, behind, and only a sign says so. A tab link is always the person's (no slot).
+ */
+export type LinkManner = 'front' | 'quiet'
+
+export function linkManner(slot: string | undefined, front: boolean | undefined): LinkManner {
+  return slot && !front ? 'quiet' : 'front'
+}
+
+/** The agent that asked, when the link names one: the note's `slot` (the pad's own with a pad), the channel's. */
+export function askerOf(link: TetherLink): string | undefined {
+  if (link.kind === 'tab') return undefined
+  return link.kind === 'note' && link.pad ? link.pad.slot : link.slot
+}
+
+/** Whether following this link puts the app's window in front: not when an agent opened it quietly. Anything else is as ever. */
+export function linkBringsWindow(text: string): boolean {
+  const link = parseTetherUrl(text)
+  if (!link || link.kind === 'tab') return true
+  return linkManner(askerOf(link), link.front) === 'front'
 }
 
 /** The place a tether:// link names; undefined for anything else (another scheme, a malformed or unsafe link). */
@@ -63,18 +95,20 @@ export function parseTetherUrl(text: string): TetherLink | undefined {
     try { id = decodeURIComponent(url.pathname.replace(/^\/+|\/+$/g, '')) } catch { return undefined }
     if (!PANE_ID.test(id)) return undefined
     const slot = url.searchParams.get('slot')
-    if (slot === null) return { kind: 'channel', id }
-    return PANE_ID.test(slot) ? { kind: 'channel', id, slot } : undefined
+    const front = askedFront(url)
+    if (slot === null) return { kind: 'channel', id, ...front }
+    return PANE_ID.test(slot) ? { kind: 'channel', id, slot, ...front } : undefined
   }
   if (host === 'note') {
     const path = url.searchParams.get('path')
     if (!path || path.includes('\0') || !ABSOLUTE.test(path)) return undefined // relative or a network share (\\host, //host): refused
     const scope = url.searchParams.get('pad')
     const slot = url.searchParams.get('slot')
-    if (scope === null) return slot === null ? { kind: 'note', path } : PANE_ID.test(slot) ? { kind: 'note', path, slot } : undefined
+    const front = askedFront(url)
+    if (scope === null) return slot === null ? { kind: 'note', path, ...front } : PANE_ID.test(slot) ? { kind: 'note', path, slot, ...front } : undefined
     if (!(PAD_SCOPES as readonly string[]).includes(scope)) return undefined
     if (slot !== null && !PANE_ID.test(slot)) return undefined
-    return { kind: 'note', path, pad: { scope: scope as PadScopeName, ...(slot ? { slot } : {}) } }
+    return { kind: 'note', path, pad: { scope: scope as PadScopeName, ...(slot ? { slot } : {}) }, ...front }
   }
   return undefined
 }

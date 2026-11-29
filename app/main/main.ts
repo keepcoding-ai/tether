@@ -69,7 +69,7 @@ import { isProbeResultNotice, probeEnabled } from '../shared/probe-app.ts'
 
 // Key->echo probe (TETHER_PROBE=1): off by default; every use below sits behind this flag.
 const probe = probeEnabled(process.env)
-import { isSyncNowUrl, TETHER_SCHEME, tetherUrlInArgv } from '../shared/tether-url.ts'
+import { isSyncNowUrl, linkBringsWindow, TETHER_SCHEME, tetherUrlInArgv } from '../shared/tether-url.ts'
 import { wireSyncRunner } from './sync-runner.ts'
 import type { LinkAssociation } from '../shared/api.ts'
 import { type Association, commandLineFor, describeCommand, readAssociatedCommand, removeAssociation, sameCommand } from './protocol-association.ts'
@@ -1289,7 +1289,9 @@ function bringToFront(_event?: unknown, argv?: string[]): void {
   if (link && isSyncNowUrl(link)) { void syncRunner.run('link'); return } // `tether sync now` from a terminal: no window comes up
   if (link) queueTetherLink(link)
   if (!app.isReady()) return
-  void openWindow() // creates the window when the app is hidden in the tray
+  // An agent's link that names its slot and does not ask for `--front` opens in the background: the window is not put in front (it is
+  // only made when there is none, the renderer being the one to follow the link). Anything else brings the window up, as ever.
+  if (!(link && win && !linkBringsWindow(link))) void openWindow() // creates the window when the app is hidden in the tray
   if (link) deliverTetherLink()
 }
 

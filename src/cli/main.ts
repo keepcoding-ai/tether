@@ -91,16 +91,24 @@ export const USAGE = `uso: tether <comando> [opções]
   <ns> <verbo> [args]                 verbo contribuído por uma extensão (precisa do tetherd; sem
                                       <verbo>, lista os do <ns>)
   link                                imprime o link tether:// deste painel (só dentro do tether)
-  focus [arquivo|link] [--pad [panel|desk|global]] [--slot id]
-                                      traz para a frente: o arquivo como nota (abre se não estiver
-                                      aberta; relativo à pasta de abertura do painel), um link
-                                      tether://, ou, sem nada, este painel.
-                                      --pad abre a nota DENTRO de uma prancheta, abrindo-a na barra
-                                      lateral se preciso: panel (padrão) = a do painel deste
-                                      terminal, desk = a da mesa dele, global = a global. Uma nota
-                                      aberta em outro lugar (mesa, outra prancheta, gaveta) MUDA
-                                      para a prancheta; já lá, só vem para a frente. --slot: o painel
-                                      (padrão: o deste terminal, TETHER_SLOT_ID)
+  focus [arquivo|link] [--front] [--pad [panel|desk|global]] [--slot id]
+                                      abre o arquivo como nota (relativo à pasta de abertura do
+                                      painel), um link tether://, ou, sem nada, este painel.
+                                      Rodado num painel (agente), abre DE FUNDO: nasce na mesa que
+                                      o agente usa, sem tirar a pessoa de onde está, sem trocar de
+                                      mesa nem tomar o teclado; a aba pisca e ganha o selo de
+                                      atenção. Uma nota já aberta só ganha o sinal.
+                                      --front traz para a frente (janela, mesa, aba e teclado):
+                                      para o que a pessoa pediu para ver. Fora de um painel (no
+                                      shell da pessoa), vem sempre para a frente.
+                                      --pad abre a nota DENTRO de uma prancheta: panel (padrão) = a
+                                      do painel deste terminal, desk = a da mesa dele, global = a
+                                      global. Sem --front, a nota entra na prancheta sem abrir a
+                                      barra lateral, sem trocar de mesa e sem foco; com --front,
+                                      a prancheta abre na barra lateral e a nota vem para a frente.
+                                      Uma nota aberta em outro lugar (mesa, outra prancheta, gaveta)
+                                      MUDA para a prancheta. --slot: o painel (padrão: o deste
+                                      terminal, TETHER_SLOT_ID)
   usage [--json] [--fresh]            uso de LLM do plano do Claude Code (limites e renovação)
   doctor                              confere o ambiente
   trace <id> [--json|--replay]        a linha do tempo de uma chamada do tether-bridge ou do
