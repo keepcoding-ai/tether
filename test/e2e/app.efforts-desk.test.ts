@@ -135,7 +135,7 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     await page.evaluate(d => window.__tether.renameDesk(d, 'Obra'), deskId)
     await waitUntil(() => doorApi.desks.map()?.desks.some(d => d.id === deskId && d.name === 'Obra') === true, 15_000, 'the daemon knows the desk')
     const eid = (await request('create', { title: 'Levantar a planta', owner: ana })).id as string
-    await request('set', { effort: eid, desk: 'Obra' })
+    await request('set', { effort: eid, desk: 'Obra', deskCreated: true })
     assert.equal((await request('read', { effort: eid })).effort.desk, deskId, 'the id is what is stored')
 
     await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)

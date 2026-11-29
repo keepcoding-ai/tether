@@ -43,7 +43,7 @@ export function debugCheck(settings: SettingReader): DaemonCheck {
   const state = debugStateOf(settings)
   const name = 'depuração do navegador do tether'
   if (!state.enabled) return { level: 'OK', name, detail: debugSummary(state) }
-  return { level: 'AVISO', name, detail: debugSummary(state), hint: 'desligue em Configurações > Browser > Depuração quando terminar de investigar' }
+  return { level: 'AVISO', name, detail: debugSummary(state), hint: 'desligue em Configurações > Navegador > Depuração quando terminar de investigar' }
 }
 
 /** `extensions.browser.serveToAgents` as the person set it (the old boolean included: see serveModeOf). */
