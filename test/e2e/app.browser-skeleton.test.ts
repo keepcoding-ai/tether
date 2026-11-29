@@ -59,7 +59,11 @@ test('browser skeleton: pill, empty desk and the pad Guias with its empty state'
 
     // The pill "Browser" beside the Drawer's, not in the queue.
     const pills = await page.evaluate(() => [...document.querySelectorAll('#desk-switch .seg.sys')].map(el => ({ id: el.getAttribute('data-system'), text: el.textContent, pressed: el.getAttribute('aria-pressed'), after: el.previousElementSibling?.id ?? '' })))
-    assert.deepEqual(pills, [{ id: DESK, text: 'Browser', pressed: 'false', after: 'btn-drawer' }])
+    // The Regency's pill (a system desk of its own) sits after it; this test is about the Browser's.
+    assert.deepEqual(pills, [
+      { id: DESK, text: 'Browser', pressed: 'false', after: 'btn-drawer' },
+      { id: 'regency.main', text: 'Regência', pressed: 'false', after: '' },
+    ])
     assert.deepEqual(await page.evaluate(() => window.__tether.desks().map(d => d.id)), [d1], 'the queue does not list it')
 
     // It toggles to the empty desk and back.

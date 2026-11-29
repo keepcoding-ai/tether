@@ -1723,7 +1723,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       actions: [...r.querySelectorAll<HTMLButtonElement>('.br-pad-foot .ab-act[data-label]')].map(b => ({ pin: b.dataset.pin ?? '', label: b.dataset.label ?? '' })),
     })
     const groupOf = (g: HTMLElement) => ({
-      slotId: g.dataset.agent ?? '', ended: g.dataset.ended === 'true', chip: text(g.querySelector('.br-pad-agent')), count: text(g.querySelector('[data-role="count"]')),
+      slotId: g.dataset.agent ?? '', ended: g.dataset.ended === 'true', chip: [...(g.querySelector('.br-pad-agent')?.childNodes ?? [])].filter(n => !(n instanceof Element && n.classList.contains('aid'))).map(n => n.textContent ?? '').join(''), count: text(g.querySelector('[data-role="count"]')),
       actions: [...g.querySelectorAll<HTMLButtonElement>('.br-pad-ghead .ab-act[data-label]')].map(b => ({ pin: b.dataset.pin ?? '', label: b.dataset.label ?? '' })),
       rows: [...g.querySelectorAll('.br-pad-row')].map(rowOf),
     })
