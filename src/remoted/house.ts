@@ -65,7 +65,9 @@ const CHANNEL_ID = /^[\w.:-]{1,64}$/
  */
 /** `late`: the device was answered by the deadline, and this is the act's real outcome when it comes (an audit `late:<result>`). */
 /** `after`: what runs right after the answer was written to the device (a stream's first screen follows its open's answer). */
-interface Served { status: ResStatus; bytes: Bytes; audit?: string; target?: string; lockout?: boolean; final?: false; closeSession?: true; late?: Promise<string>; after?: () => void }
+interface Served { status: ResStatus; bytes: Bytes; audit?: string; target?: string; lockout?: boolean; final?: false; closeSession?: true; late?: Promise<string>; after?: () => void
+  /** An accepted act of a gesture line that is not a new gesture of the person (a reopen), so the idle clock is not reset. */
+  noGesture?: boolean }
 /** An act done, as the act cache keeps it: its op too, so its actId never answers for another op. */
 interface DoneAct { op: number; status: ResStatus; body: Bytes }
 type ProofVerdict = { ok: true; purpose: UvPurposeName } | { ok: false; status: ResStatus; audit: string; lockout?: boolean }
@@ -384,7 +386,9 @@ export class House {
     if (this.#closedTo(s)) return { status: RES_STATUS.failed, bytes: errorBody('failed'), audit: 'refused:revoked', target, final: false }
     const r = await peek.open(s, target, toHex(req.actId!))
     if (!r.ok) return { status: PEEK_OPEN_STATUS[r.why], bytes: errorBody(r.why), audit: `refused:${r.why}`, target, final: false }
-    return { status: RES_STATUS.ok, bytes: resultBody(op, r), target, final: false, after: () => peek.start(s, r.stream) }
+    // A reopen of a terminal session the portal already held for this device is no gesture of the person: the screen reopens
+    // by itself after every cut, and counting it would keep an abandoned device unlocked for as long as the link flickers (RR6 B-6).
+    return { status: RES_STATUS.ok, bytes: resultBody(op, r), target, final: false, noGesture: r.reopened, after: () => peek.start(s, r.stream) }
   }
 
   #peekClose(s: SessionRoute, body: Record<string, unknown>, op: 'peek.terminal.close' | 'peek.proc.close' = 'peek.terminal.close'): Served {
@@ -1011,7 +1015,7 @@ export class House {
     } finally { s.inflight-- }
     const { status, bytes } = served
     // Only an accepted gesture of the person resets the idle clock (E-11), never a refused one nor a read.
-    if (status === RES_STATUS.ok && line.gesture) mem.presence.gesture(this.#d.now())
+    if (status === RES_STATUS.ok && line.gesture && !served.noGesture) mem.presence.gesture(this.#d.now())
     if (line.mutates && req.actId && served.final !== false && !UNCACHED_ACT_OPS.has(req.op)) mem.acts.put(req.actId, { op: req.op, status, body: bytes }, this.#d.now())
     if (audited(line)) this.#audit(line.name, served.audit ?? statusName(status), s.deviceId, served.target)
     // Chained after the line above, so `late:<result>` always follows the `timeout` it corrects.

@@ -13,7 +13,7 @@ import { DEFAULT_APPEARANCE, terminalTheme } from '../../../app/shared/terminal-
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import type { Peeker, PeekRun, PeekSink, PeekSource } from './peek.ts'
 import {
-  ANSWER_TEXT, anchoredScroll, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, STRIP, VIEW_TEXT, viewsDiffer, type InputForm, type PhoneView,
+  ANSWER_TEXT, anchoredScroll, clearsOnSecretOff, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, secretAfterSend, secretLineType, STRIP, toggleSecretLine, VIEW_TEXT, viewsDiffer, withoutTerminalReports, type InputForm, type PhoneView,
 } from './peek-rules.ts'
 import type { TermView } from './peek-term.ts'
 import { el } from './ui-lite.ts'
@@ -93,6 +93,9 @@ export class PeekView {
   private readonly kb = el('div', 'rr-peek-kb')
   private readonly line = el('form', 'rr-peek-line')
   private readonly field = el('input', 'rr-peek-field')
+  private readonly secretBtn = button('rr-btn rr-peek-secret', PEEK_TEXT.secret, 'lock')
+  /** The line is a password for its next send (peek-rules.ts secretLineType). */
+  private secret = false
   private run: PeekRun | undefined
   private term: TermView | undefined
   /** What came before the terminal's script did: drawn, in order, once it is loaded. */
@@ -161,7 +164,7 @@ export class PeekView {
       b.addEventListener('click', () => { this.run?.type(keyBytes(k.key, this.term?.appCursor() ?? false)) })
       strip.append(b)
     }
-    this.field.type = 'text'
+    this.paintSecret()
     this.field.enterKeyHint = 'send'
     this.field.autocomplete = 'off'
     this.field.spellcheck = false
@@ -172,10 +175,23 @@ export class PeekView {
     const send = el('button', 'rr-btn rr-peek-send', PEEK_TEXT.send)
     send.type = 'submit'
     send.addEventListener('pointerdown', ev => ev.preventDefault())
-    this.line.append(this.field, send)
+    this.secretBtn.title = PEEK_TEXT.secretTip
+    this.secretBtn.setAttribute('aria-label', `${PEEK_TEXT.secret}: ${PEEK_TEXT.secretTip}`)
+    this.secretBtn.addEventListener('pointerdown', ev => ev.preventDefault())
+    this.secretBtn.addEventListener('click', () => {
+      const before = this.secret
+      this.secret = toggleSecretLine(before)
+      if (clearsOnSecretOff(before, this.secret)) this.field.value = ''
+      this.paintSecret()
+      this.field.focus({ preventScroll: true })
+    })
+    this.line.append(this.secretBtn, this.field, send)
     this.line.addEventListener('submit', ev => {
       ev.preventDefault()
-      if (this.run?.type(lineBytes(this.field.value))) this.field.value = ''
+      const sent = this.run?.type(lineBytes(this.field.value)) === true
+      if (sent) this.field.value = ''
+      this.secret = secretAfterSend(this.secret, sent)
+      this.paintSecret()
     })
     this.kb.append(strip, this.line)
 
@@ -186,11 +202,13 @@ export class PeekView {
     this.stage.addEventListener('pointermove', ev => this.onMove(ev))
     for (const n of ['pointerup', 'pointercancel', 'pointerleave'] as const) this.stage.addEventListener(n, ev => this.onUp(ev))
     // The wheel scrolls the history; a click while typing straight into it gives the terminal the keyboard.
+    // Captured, so it runs before xterm's own: typing straight in, xterm would turn the wheel (alternate buffer) into arrow keys.
     this.stage.addEventListener('wheel', ev => {
+      if (this.run?.typing === 'on' && this.form() === 'direct') { ev.stopPropagation(); ev.preventDefault() }
       if (!this.term || ev.ctrlKey || this.full()) return
       ev.preventDefault()
       this.term.scrollLines(Math.sign(ev.deltaY) * TV_ROWS)
-    }, { passive: false })
+    }, { passive: false, capture: true })
     this.stage.addEventListener('click', () => {
       if (this.run?.typing === 'on' && this.form() === 'direct') this.term?.focus()
     })
@@ -216,6 +234,8 @@ export class PeekView {
     this.view = 'read'
     this.dragged = false
     this.field.value = ''
+    this.secret = false
+    this.paintSecret()
     this.early = []
     this.term?.reset()
     this.element.dataset.slot = slotId
@@ -296,6 +316,16 @@ export class PeekView {
     this.term?.setInput(false)
     this.early = []
     this.wasOn = false
+    this.secret = false
+    this.field.value = ''
+    this.paintSecret()
+  }
+
+  /** The field and its switch follow `secret`. */
+  private paintSecret(): void {
+    this.field.type = secretLineType(this.secret)
+    this.field.autocomplete = 'off'
+    this.secretBtn.setAttribute('aria-pressed', String(this.secret))
   }
 
   private draw(f: (t: TermView) => void): void {
@@ -317,7 +347,9 @@ export class PeekView {
     this.element.style.setProperty('--rr-term-bg', theme.background)
     this.term = mod.createTerm(this.host, { cols: this.cols, rows: this.rows, fontSize: FONT_PX, theme })
     this.term.onData(data => {
-      if (this.form() === 'direct') this.run?.type(data)
+      if (this.form() !== 'direct') return
+      const keys = withoutTerminalReports(data)
+      if (keys) this.run?.type(keys)
     })
     const early = this.early
     this.early = []
@@ -429,6 +461,8 @@ export class PeekView {
       else if (form === 'line') this.field.focus({ preventScroll: true })
     }
     if (!on && this.wasOn && this.element.contains(document.activeElement) && document.activeElement !== this.stage) this.stage.focus({ preventScroll: true })
+    // Typing off (or the terminal gone): the switch does not wait for the next time.
+    if (!on && this.secret) { this.secret = false; this.field.value = ''; this.paintSecret() }
     this.wasOn = on
     // The cover: opening, waiting for the connection, or closed (with the sentence and, when it makes sense, "Espiar de novo").
     const s = r.state

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { canMove, fitRect, focusOnPress, hiddenBounds, isCoreDebuggerMethod, isPageSize, isRect, LOCKED_PREFERENCES, metricsOverride, parkedBounds, shieldVisible, surfacePreferences } from '../../app/main/surface-rules.ts'
+import { canMove, fitRect, focusOnPress, hiddenBounds, isCoreDebuggerMethod, isPageSize, isRect, LOCKED_PREFERENCES, metricsOverride, parkedBounds, remoteShotAllowed, shieldVisible, surfacePreferences } from '../../app/main/surface-rules.ts'
 
 const PAGE = { width: 1280, height: 800 }
 
@@ -55,6 +55,18 @@ test('shieldVisible: only over a shown surface with the shield on', () => {
   assert.equal(shieldVisible('shown', false), false)
   assert.equal(shieldVisible('hidden', true), false)
   assert.equal(shieldVisible('parked', true), false)
+})
+
+test('remoteShotAllowed: a photo from afar never captures a hidden surface (a capture would make the page see itself visible)', () => {
+  assert.equal(remoteShotAllowed('hidden'), false)
+  assert.equal(remoteShotAllowed('shown'), true)
+  assert.equal(remoteShotAllowed('parked'), true)
+})
+
+test('remoteShotAllowed: a minimized window is never photographed from afar, shown or parked', () => {
+  assert.equal(remoteShotAllowed('shown', true), false)
+  assert.equal(remoteShotAllowed('parked', true), false)
+  assert.equal(remoteShotAllowed('shown', false), true)
 })
 
 test('focusOnPress: only a press by the person on a shown page with the shield down', () => {
