@@ -191,6 +191,18 @@ export function insertIndex(owners: readonly (string | undefined)[], owner: stri
   return last >= 0 ? last + 1 : owners.length
 }
 
+/** A tab group of a desk as the rule sees it: its panes' ids in tab order, and the owner of each (undefined for a pane that is no tab). */
+export interface TabGroup { ids: readonly string[]; owners: readonly (string | undefined)[] }
+
+/**
+ * Where an agent's new tab goes in a desk that is not the Browser desk: among that agent's tabs already there (the first group that
+ * holds one), right after the last. `undefined` when the agent has none there: the desk's active group takes it.
+ */
+export function tabPlaceBesideOwner(groups: readonly TabGroup[], owner: string): { reference: string; index: number } | undefined {
+  const home = groups.find(g => g.owners.includes(owner))
+  return home && home.ids.length > 0 ? { reference: home.ids[0]!, index: insertIndex(home.owners, owner) } : undefined
+}
+
 /** Electron's fuse wire sentinel (@electron/fuses SENTINEL); the wire follows it: version, length, then one byte per fuse. */
 export const FUSE_SENTINEL = 'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX'
 /** FuseV1Options.EnableCookieEncryption. */

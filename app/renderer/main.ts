@@ -2013,8 +2013,14 @@ let peekSeq = 0
  * A pane put in a desk the person may not be looking at: the visible desk never changes and the keyboard stays where it is
  * (no focusPane). `front` makes it the active tab of its group in that desk; else it is born inactive. The caller saves.
  */
-function placeOnDesk(options: AddPanelOptions, deskId: string, front: boolean): IDockviewPanel | undefined {
-  return desks.desk(deskId)?.addPanel(front ? options : { ...options, inactive: true })
+function placeOnDesk(options: AddPanelOptions, deskId: string, front: boolean, where?: { reference?: string; index?: number }): IDockviewPanel | undefined {
+  const desk = desks.desk(deskId)
+  if (!desk) return undefined
+  const base = front ? options : { ...options, inactive: true }
+  // `where`: a tab of the group of `reference` (when that pane is in this desk), at `index`; else the desk's active group.
+  const ref = where?.reference && desk.getPanel(where.reference) ? where.reference : undefined
+  if (!ref) return desk.addPanel(base)
+  return desk.addPanel({ ...base, position: { referencePanel: ref, direction: 'within', ...(where?.index !== undefined ? { index: where.index } : {}) } } as AddPanelOptions, undefined, ref)
 }
 
 /** "Abrir nesta mesa" of a screen: a tab of the active group, as its command opened it before the card (one screen: a live tab is brought forward). */
@@ -5624,7 +5630,7 @@ function activateRendererExtensions(): void {
         openOnDesk: (options, deskId, opts) => {
           const queue = desks.desks.some(d => d.id === deskId)
           if (!queue && !(desks.systemDesks.some(d => d.id === deskId) && manifest.contributes?.systemDesks?.some(d => d.id === deskId))) return undefined
-          const panel = placeOnDesk(options, deskId, opts?.front === true)
+          const panel = placeOnDesk(options, deskId, opts?.front === true, opts?.reference ? { reference: opts.reference, ...(opts.index !== undefined ? { index: opts.index } : {}) } : undefined)
           if (panel) scheduleSave()
           return panel
         },

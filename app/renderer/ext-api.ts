@@ -512,9 +512,9 @@ export interface TetherUi {
     /**
      * Adds a pane to a desk WITHOUT switching to it or taking the keyboard: a queue desk (awake or not), or a system desk
      * this extension declares. Not the desk's active tab unless `front`. undefined when refused (unknown desk, another
-     * extension's system desk).
+     * extension's system desk). `reference` (a pane of that desk) and `index`: a tab of its group, at that position.
      */
-    openOnDesk(options: AddPanelOptions, deskId: string, opts?: { front?: boolean }): IDockviewPanel | undefined
+    openOnDesk(options: AddPanelOptions, deskId: string, opts?: { front?: boolean; reference?: string; index?: number }): IDockviewPanel | undefined
     /**
      * Peeks a slot without leaving where the person is: a live slot no tab shows opens in the peek card (its live terminal
      * over everything, the drawer included); a slot with a tab is revealed there. An unknown or ended slot without a tab: nothing.
