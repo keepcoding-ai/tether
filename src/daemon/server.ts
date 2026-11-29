@@ -2760,6 +2760,7 @@ class DaemonImpl implements Daemon {
     }
     // The agent door's fields: on disk with the rest, before the reply.
     if (door) Object.assign(meta, door)
+    Object.assign(meta, this.door.originFor(meta.paneRequest?.deskId))
     assertSlotId(meta.slotId)
     const slot = this.load(meta)
     slot.hydrating = Promise.resolve() // brand new: no files yet

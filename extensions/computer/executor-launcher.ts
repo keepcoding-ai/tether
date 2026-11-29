@@ -45,7 +45,10 @@ export function spawnPowerShellExecutor(script: string, h: ExecutorHandlers): Ex
   }
 }
 
-/** The daemon's host: the real process, the script found by resolveExecutorScript. */
+/** E2E hook: a script that stands in for executor.ps1 (a fake that touches no screen, mouse or keyboard). */
+export const ENV_EXECUTOR_SCRIPT = 'TETHER_COMPUTER_EXECUTOR_SCRIPT'
+
+/** The daemon's host: the real process, the script found by resolveExecutorScript (or the E2E hook's). */
 export function createExecutorHost(o: { log?: (msg: string) => void } & Partial<Pick<ExecutorHostOptions, 'idleMs' | 'timeoutMs'>> = {}): ExecutorHost {
-  return new ExecutorHost({ ...o, script: () => resolveExecutorScript(), launch: spawnPowerShellExecutor })
+  return new ExecutorHost({ ...o, script: () => (process.env[ENV_EXECUTOR_SCRIPT] ? Promise.resolve(process.env[ENV_EXECUTOR_SCRIPT]) : resolveExecutorScript()), launch: spawnPowerShellExecutor })
 }

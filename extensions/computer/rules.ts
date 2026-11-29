@@ -4,10 +4,10 @@ import { EXT_ID } from './manifest.ts'
 
 /** The key inside `profile.extensions.computer`: true = the agents launched with this profile get `tether-computer`. */
 export const PROFILE_OPTION = 'serve'
-export const PROFILE_OPTION_LABEL = 'Computer use'
+export const PROFILE_OPTION_LABEL = 'Uso do computador'
 
 export const CREATE_OPTION_HINT = 'O agente vê a tela e usa o mouse e o teclado'
-export const EMBLEM_TOOLTIP = 'Computer use ligado'
+export const EMBLEM_TOOLTIP = 'Uso do computador ligado'
 
 const own = (v: Record<string, unknown> | undefined): unknown => {
   const opts = v?.[EXT_ID]
