@@ -49,10 +49,24 @@ export function pathCandidates(text: string, os: LinkOs, skip: ReadonlyArray<{ s
   return out.sort((a, b) => a.start - b.start)
 }
 
+/**
+ * The `#L12` / `#L12C5` suffix (the form code hosts write): the terminal's suffix grammar only knows `#12`, so for `#L12` the
+ * `#` stays a plain path character and the suffix would never be read nor stripped before asking the disk.
+ */
+const HASH_LINE = /#L(\d+)(?:C(\d+))?$/
+
+/** The candidate as the disk knows it: its `#L12` suffix, which is a position and not a name, taken off. */
+export function candidateOnDisk(text: string): string {
+  return text.replace(HASH_LINE, '')
+}
+
 /** The link a resolved candidate leads to: the file or folder, at the line and column its suffix names. */
 export function pathTarget(text: string, hit: PathHit): LinkTarget {
-  const suffix = getLinkSuffix(text)
-  const position = suffix?.row !== undefined ? { line: suffix.row, ...(suffix.col !== undefined ? { column: suffix.col } : {}) } : undefined
+  const hash = HASH_LINE.exec(text)
+  const suffix = hash ? null : getLinkSuffix(text)
+  const position = hash
+    ? { line: Number(hash[1]), ...(hash[2] !== undefined ? { column: Number(hash[2]) } : {}) }
+    : suffix?.row !== undefined ? { line: suffix.row, ...(suffix.col !== undefined ? { column: suffix.col } : {}) } : undefined
   return { kind: 'file', path: hit.path, isDirectory: hit.isDirectory, ...(position ? { position } : {}) }
 }
 

@@ -12,7 +12,7 @@ import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ChannelFrame, ChannelHost, ChannelTabApi, HostDisposable } from './host.ts'
 import { detectUrlLinks, linkTargetOfUrl, type LinkTarget } from '../../../app/shared/links.ts'
-import { cachedPathResolver, MAX_PATHS_PER_SPEECH, pathCandidates, pathTarget } from './speech-paths.ts'
+import { cachedPathResolver, candidateOnDisk, MAX_PATHS_PER_SPEECH, pathCandidates, pathTarget } from './speech-paths.ts'
 import { linkDisguise, linkTip, markdownNodes, markdownPlain } from './speech-markdown.ts'
 import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent } from '../daemon/fanout.ts'
@@ -2461,7 +2461,7 @@ export function createChannelViews(host: ChannelHost) {
     /** Asks about the queued paths (cached per path) and turns each existing one into its link, in place: no re-render. */
     private resolvePaths(paths: PendingPath[]): void {
       for (const p of paths) {
-        void resolveSpeechPath(p.text).then(hit => {
+        void resolveSpeechPath(candidateOnDisk(p.text)).then(hit => {
           if (!hit || this.disposed || !p.slot.parentNode) return
           p.slot.replaceWith(this.targetAnchor(pathTarget(p.text, hit), p.text))
         })
