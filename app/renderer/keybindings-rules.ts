@@ -6,6 +6,7 @@
 // are removed (a trailing comma is an error, as in a plain JSON file). `-command` removes a default binding, as in
 // VS Code. A syntax error means NOTHING of the file applies (the defaults stay, the screen shows the error); an
 // entry with an unknown command or an unreadable key is skipped alone, with a warning.
+import { formatGesture, parseGesture } from './mouse-gestures.ts'
 import { defaultWhere, formatKeys, parseKeys, resolvedDefaults, sameKeys, WHERE_ALL, type Chord, type Keybinding, type Where } from './shortcuts.ts'
 
 /** A command as the shortcuts screen lists it. */
@@ -16,7 +17,13 @@ export interface FixedBinding { command: string; title: string; group: string; k
 export interface KeybindingsFileInfo { path: string; error?: { message: string; line?: number }; warnings: string[] }
 
 /** One entry of the file. `-id` as the command removes the default binding(s) of `id` on `key` (any `key` when absent). */
-export interface KeybindingEntry { key?: string; command: string; where?: Where[] }
+export interface KeybindingEntry {
+  key?: string
+  /** A mouse gesture ("Alt+Click") in the place of a key: the entry is a gesture command's (mouse-gestures.ts), never a key binding. */
+  mouse?: string
+  command: string
+  where?: Where[]
+}
 
 export type ParsedFile =
   | { ok: true; entries: KeybindingEntry[]; warnings: string[] }
@@ -72,9 +79,16 @@ export function parseKeybindingsFile(text: string): ParsedFile {
   raw.forEach((item, i) => {
     const n = i + 1
     if (!item || typeof item !== 'object' || Array.isArray(item)) { warnings.push(`entrada ${n}: não é um objeto; ignorada`); return }
-    const { key, command, where } = item as { key?: unknown; command?: unknown; where?: unknown }
+    const { key, mouse, command, where } = item as { key?: unknown; mouse?: unknown; command?: unknown; where?: unknown }
     if (typeof command !== 'string' || command.trim() === '') { warnings.push(`entrada ${n}: sem "command"; ignorada`); return }
     const entry: KeybindingEntry = { command: command.trim() }
+    if (mouse !== undefined) {
+      const g = typeof mouse === 'string' ? parseGesture(mouse) : undefined
+      if (key !== undefined || entry.command.startsWith('-')) warnings.push(`entrada ${n} (${entry.command}): "mouse" não combina com "key" nem com "-"; ignorada`)
+      else if (!g) warnings.push(`entrada ${n} (${entry.command}): gesto "${String(mouse)}" ilegível (use "Click", "Alt+Click", "Shift+Click", "MiddleClick"…); ignorada`)
+      else entries.push({ command: entry.command, mouse: formatGesture(g) })
+      return
+    }
     if (key !== undefined) {
       if (typeof key !== 'string' || !parseKeys(key)) { warnings.push(`entrada ${n} (${entry.command}): tecla "${String(key)}" ilegível; ignorada`); return }
       entry.key = key.trim().toLowerCase()
@@ -99,6 +113,7 @@ export function mergeKeybindings(entries: readonly KeybindingEntry[], known: Rea
   const bindings = resolvedDefaults(mac)
   const warnings: string[] = []
   for (const e of entries) {
+    if (e.mouse !== undefined) continue // a gesture: the GestureTable reads it
     const keys = e.key ? parseKeys(e.key)! : undefined
     if (e.command.startsWith('-')) {
       const id = e.command.slice(1)
@@ -142,10 +157,10 @@ export function overridesFor(current: readonly Keybinding[], mac?: boolean): Key
 
 /** The file's text for a list of entries: one entry per line, a header comment, `[]` when empty. */
 export function formatKeybindingsFile(entries: readonly KeybindingEntry[]): string {
-  const head = '// Atalhos do Tether que diferem do padrão (a tela "Atalhos de teclado" escreve aqui; editar à mão também vale).\n// Formato: { "key": "ctrl+k ctrl+s", "command": "id.do.comando", "where": ["window", "terminal", "note"] }; "-id" tira um padrão.\n'
+  const head = '// Atalhos do Tether que diferem do padrão (a tela "Atalhos de teclado" escreve aqui; editar à mão também vale).\n// Formato: { "key": "ctrl+k ctrl+s", "command": "id.do.comando", "where": ["window", "terminal", "note"] }; "-id" tira um padrão.\n// Gestos do mouse: { "mouse": "Alt+Click", "command": "id.do.gesto" } (Click ou MiddleClick, com Ctrl, Alt, Shift).\n'
   if (entries.length === 0) return `${head}[]\n`
   const lines = entries.map(e => {
-    const parts = [e.key !== undefined ? `"key": ${JSON.stringify(e.key)}` : '', `"command": ${JSON.stringify(e.command)}`].filter(Boolean)
+    const parts = [e.key !== undefined ? `"key": ${JSON.stringify(e.key)}` : e.mouse !== undefined ? `"mouse": ${JSON.stringify(e.mouse)}` : '',`"command": ${JSON.stringify(e.command)}`].filter(Boolean)
     if (e.where) parts.push(`"where": [${e.where.map(w => JSON.stringify(w)).join(', ')}]`)
     return `  { ${parts.join(', ')} }`
   })

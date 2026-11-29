@@ -3,7 +3,7 @@
 // touched and a flag when the decision is the person's. A hover shows the quick acts. The cards are reconciled: a card that
 // changed is rebuilt and blinks once; the others keep their node. The times are rewritten by `tick`, with no redraw.
 import { STATUS_LABEL, STATUSES, type Status, type Summary } from '../rules.ts'
-import { codeMark, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
+import { clickHowOf, codeMark, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
 import { el, reconcile } from './dom.ts'
 import { glyph } from './glyphs.ts'
 import type { OpenHow } from './host.ts'
@@ -107,7 +107,8 @@ export function createMural(acts: MuralActs): MuralView {
     if (act === 'status') return
     if (act === 'open') { acts.open(id, { alt: false, ctrl: false }); return }
     if (act === 'peek') { acts.open(id, { ...howOf(ev), alt: true }); return }
-    acts.open(id, howOf(ev))
+    const how = clickHowOf(ev)
+    if (how) acts.open(id, how)
   })
   element.addEventListener('change', ev => {
     const sel = ev.target as HTMLElement

@@ -4,7 +4,7 @@
 import { STATUS_LABEL, STATUSES, type Status, type Summary } from '../rules.ts'
 import { el } from './dom.ts'
 import type { OpenHow } from './host.ts'
-import { ownerBlock, type DrawCtx } from './card.ts'
+import { clickHowOf, ownerBlock, type DrawCtx } from './card.ts'
 import { rowStatuses, type PanelData } from './mural-rules.ts'
 import { relativeTime } from './workbench-rules.ts'
 
@@ -23,7 +23,8 @@ export function createPanel(open: (id: string, how: OpenHow) => void, goStatus: 
     const stat = t.closest<HTMLElement>('.ef-stat')
     if (stat?.dataset.status) { goStatus(stat.dataset.status as Status); return }
     const row = t.closest<HTMLElement>('.ef-prow')
-    if (row?.dataset.effort) open(row.dataset.effort, { alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey })
+    const how = row?.dataset.effort ? clickHowOf(ev) : undefined
+    if (row?.dataset.effort && how) open(row.dataset.effort, how)
   })
 
   const row = (s: Summary, ctx: DrawCtx, now: Date, detail: 'question' | 'now' | 'status'): HTMLElement => {

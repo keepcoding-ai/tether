@@ -1,7 +1,7 @@
 // The List: one row per effort (Title, Owner, Status, Decision, Labels, Desk, Touched), sorted by clicking a header. The time
 // column is read again by `tick` (the pane's one clock); the rows are reconciled like the cards.
 import { STATUS_LABEL, type Summary } from '../rules.ts'
-import { clip, codeMark, decisionMark, deskTag, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
+import { clip, codeMark, decisionMark, deskTag, drawSig, clickHowOf, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
 import { el, reconcile } from './dom.ts'
 import type { OpenHow } from './host.ts'
 import { relativeTime, type Sort, type SortKey } from './workbench-rules.ts'
@@ -43,7 +43,7 @@ export function createList(open: (id: string, how: OpenHow) => void, sortBy: (ke
   element.append(table, empty)
 
   const byId = (target: EventTarget | null): string | undefined => (target as HTMLElement | null)?.closest<HTMLElement>('tr.ef-row')?.dataset.effort
-  tbody.addEventListener('click', ev => { const id = byId(ev.target); if (id) open(id, howOf(ev)) })
+  tbody.addEventListener('click', ev => { const id = byId(ev.target); const how = id ? clickHowOf(ev) : undefined; if (id && how) open(id, how) })
   tbody.addEventListener('keydown', ev => {
     if (ev.target !== (ev.target as HTMLElement).closest('tr.ef-row')) return
     const id = byId(ev.target)

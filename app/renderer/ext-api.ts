@@ -18,6 +18,7 @@ import type { ColorScheme } from '../shared/theme.ts'
 import type { Command, CommandContext, RunSource } from './commands.ts'
 import type { Target } from './create.ts'
 import type { FixedBinding, KbCommandInfo, KeybindingsFileInfo } from './keybindings-rules.ts'
+import type { GestureTable } from './mouse-gestures.ts'
 import type { Keybinding, KeyTable } from './shortcuts.ts'
 import type { PaletteModeProvider } from './palette.ts'
 import type { PaneType } from './pane-registry.ts'
@@ -1139,6 +1140,18 @@ export interface TetherUi {
     file(): KeybindingsFileInfo
     /** The file was read again (at start, after every change on disk, our own write included). */
     onDidChangeFile(listener: () => void): IDisposable
+  }
+  /**
+   * Mouse gestures (the mouse's keybindings): extensions declare gesture commands in their manifest and ask `resolve` what a
+   * click on one of their surfaces means; the shortcuts screen edits the table, and the file keeps the changes.
+   */
+  gestures: {
+    /** The command a click on `surface` asks for under the gestures in force (the person's changes over the defaults); undefined for none. */
+    resolve(surface: string, ev: { button: number; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }): string | undefined
+    /** The table in force: the screen reads it and edits it (then calls `changed`). */
+    table(): GestureTable
+    /** The screen changed the table: the host repaints the readers of the file state. The screen writes the file. */
+    changed(): void
   }
   /**
    * File operations other extensions must follow (VS Code's IWorkingCopyFileService.onDidRunWorkingCopyFileOperation): the

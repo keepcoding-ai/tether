@@ -19,7 +19,13 @@ export function activate(ui: TetherUi): IDisposable[] {
   /** Applies the bindings in force and writes the smallest file for them (the core's watcher echoes it back). */
   function change(bindings: Keybinding[]): void {
     ui.keybindings.apply(bindings)
-    void ipc.invoke('write', formatKeybindingsFile(overridesFor(bindings))).then(r => { if (!r.ok) console.error(`keybindings.json: ${r.message}`) })
+    write(bindings)
+  }
+
+  /** The smallest file for the keys (what differs from the defaults) and the gestures the person changed. */
+  function write(bindings: Keybinding[]): void {
+    const text = formatKeybindingsFile([...overridesFor(bindings), ...ui.gestures.table().userEntries().map(e => ({ command: e.command, mouse: e.mouse }))])
+    void ipc.invoke('write', text).then(r => { if (!r.ok) console.error(`keybindings.json: ${r.message}`) })
   }
 
   /** "Abrir keybindings.json": the file in an editor tab beside the screen (an empty file is created first so the tab has something to show). */
@@ -36,7 +42,11 @@ export function activate(ui: TetherUi): IDisposable[] {
     commands: () => ui.keybindings.commands(),
     table: () => ui.keybindings.table(),
     apply: change,
-    resetAll: () => change(ui.keybindings.defaults()),
+    resetAll: () => { ui.gestures.table().setUser([]); ui.gestures.changed(); change(ui.keybindings.defaults()) },
+    gestures: {
+      table: () => ui.gestures.table(),
+      set: (command, gesture) => { ui.gestures.table().set(command, gesture); ui.gestures.changed(); write([...ui.keybindings.table().bindings]) },
+    },
     fileState: () => ui.keybindings.file(),
     openFile,
     fixedBindings: () => ui.keybindings.fixed(),
@@ -91,6 +101,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
 
   ui.test.expose('keybindings', () => [...panels.values()].map(s => s.snapshot()))
+  ui.test.expose('keybindingsGestures', () => [...panels.values()].map(s => s.gesturesSnapshot()))
   ui.test.expose('keybindingsFile', () => ui.keybindings.file())
   ui.test.expose('openKeybindings', () => show())
 

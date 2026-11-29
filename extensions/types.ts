@@ -45,6 +45,23 @@ export interface KeybindingContribution {
   literal?: boolean
 }
 
+/**
+ * A mouse gesture command (the mouse's `contributes.keybindings`): what a click on a `surface` of the extension asks for.
+ * The extension's code asks `ui.gestures.resolve(surface, event)` and acts on the command id; the person changes the
+ * gesture in the shortcuts screen (keybindings.json `{ "mouse": "Alt+Click", "command": … }`). Ids never change.
+ */
+export interface GestureContribution {
+  /** Lowercase, dotted, prefixed by the extension id: 'efforts.card.peek'. */
+  command: string
+  title: string
+  /** The screen's group heading. */
+  group: string
+  /** The place the click lands on ('efforts.card'): gestures only compete within one surface. */
+  surface: string
+  /** The default gesture, as written in the file: "Click", "Alt+Click", "Ctrl+Click", "Shift+Click", "MiddleClick". */
+  gesture: string
+}
+
 /** An item of the ≡ menu (VS Code `contributes.menus`); the core fixes the order of the groups. */
 export interface MenuItemContribution {
   command: string
@@ -206,6 +223,8 @@ export interface ExtensionManifest {
     settings?: Readonly<Record<string, SettingSchema>>
     commands?: readonly CommandContribution[]
     keybindings?: readonly KeybindingContribution[]
+    /** Mouse gesture commands, configurable in the shortcuts screen. */
+    gestures?: readonly GestureContribution[]
     menus?: { app?: readonly MenuItemContribution[] }
     chooser?: { groups: readonly ChooserGroupContribution[]; items: readonly ChooserItemContribution[] }
     migrations?: readonly MigrationContribution[]

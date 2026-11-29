@@ -5,6 +5,8 @@ import { signalKey, type CodeSignal } from './code-rules.ts'
 import { DESK_GONE_TEXT, NO_DESK_TEXT, type DeskView } from './desk-rules.ts'
 import { el } from './dom.ts'
 import { glyph, labelGlyph } from './glyphs.ts'
+import { resolveGesture } from './gestures.ts'
+import { cardHowOf, GESTURE } from '../manifest.ts'
 import type { OpenHow } from './host.ts'
 import { decisionsLabel, hueOf, OWNER_STATE_LABEL, type OwnerState } from './workbench-rules.ts'
 
@@ -123,9 +125,20 @@ export function drawSig(s: Summary, ctx: DrawCtx): string {
   return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, ctx.deskOf(s)?.text ?? '', ctx.ownerState(s), s.question?.text ?? '', labels, signalKey(ctx.codeSignalOf?.(s))].join('\u0001')
 }
 
+// The quick view docks on the board's area, not on the small card: a card-sized anchor leaves the docked card with no room.
+const overOf = (ev: { target: EventTarget | null }): HTMLElement | undefined => (ev.target as HTMLElement | null)?.closest?.<HTMLElement>('.ef-main') ?? undefined
+
+/** What a CLICK on a card or row asks for, by the gesture table (the person may have moved "espiar" to Shift+click); undefined: nothing. */
+export function clickHowOf(ev: { button: number; altKey: boolean; ctrlKey: boolean; shiftKey: boolean; metaKey: boolean; target: EventTarget | null }): OpenHow | undefined {
+  const how = cardHowOf(resolveGesture(GESTURE.cardSurface, ev))
+  if (!how) return undefined
+  const over = overOf(ev)
+  return { ...how, ...(over ? { over } : {}) }
+}
+
+/** What the KEYS on a card ask for (Enter, Alt+Enter, Ctrl+Enter, Space): the keyboard has no gesture table. */
 export function howOf(ev: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; target: EventTarget | null }, space = false): OpenHow {
-  // The quick view docks on the board's area, not on the small card: a card-sized anchor leaves the docked card with no room.
-  const over = (ev.target as HTMLElement | null)?.closest?.<HTMLElement>('.ef-main') ?? undefined
+  const over = overOf(ev)
   return { alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey, ...(space ? { space: true } : {}), ...(over ? { over } : {}) }
 }
 

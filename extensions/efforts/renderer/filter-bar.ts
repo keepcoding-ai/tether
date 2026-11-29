@@ -5,6 +5,8 @@ import { STATUS_LABEL, STATUSES, type Label } from '../rules.ts'
 import { labelChip } from './card.ts'
 import { el } from './dom.ts'
 import { glyph } from './glyphs.ts'
+import { resolveGesture } from './gestures.ts'
+import { GESTURE } from '../manifest.ts'
 import type { AgentRef } from './host.ts'
 import { effortsCount, matchLabels, SEARCH_FROM } from './label-rules.ts'
 import { anyFilter, soloLabel, toggleLabel, type Filter } from './workbench-rules.ts'
@@ -133,16 +135,19 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
   const solo = (id: string): void => { change({ ...filter, labels: soloLabel(filter.labels, id) }) }
   pins.addEventListener('click', ev => {
     const id = (ev.target as HTMLElement).closest<HTMLElement>('.ef-fpin')?.dataset.label
-    if (!id) return
-    if (ev.altKey) solo(id)
-    else change({ ...filter, labels: toggleLabel(filter.labels, id) })
+    if (id) chipAct(resolveGesture(GESTURE.chipSurface, ev), id)
   })
-  // The middle button does what Alt+click does (the mousedown is stopped so the page does not start an autoscroll).
+  // The gesture table decides what a click on a chip does (by default: click adds or removes, Alt+click or the middle button
+  // leaves only that one). The middle button's mousedown is stopped so the page does not start an autoscroll.
+  const chipAct = (command: string | undefined, id: string): void => {
+    if (command === GESTURE.chipToggle) change({ ...filter, labels: toggleLabel(filter.labels, id) })
+    else if (command === GESTURE.chipSolo || command === GESTURE.chipSoloMiddle) solo(id)
+  }
   pins.addEventListener('mousedown', ev => { if (ev.button === 1) ev.preventDefault() })
   pins.addEventListener('auxclick', ev => {
     if (ev.button !== 1) return
     const id = (ev.target as HTMLElement).closest<HTMLElement>('.ef-fpin')?.dataset.label
-    if (id) { ev.preventDefault(); solo(id) }
+    if (id) { ev.preventDefault(); chipAct(resolveGesture(GESTURE.chipSurface, ev), id) }
   })
 
   let ownersSig = ''

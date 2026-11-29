@@ -29,6 +29,7 @@ import {
   type TreeFilter, type DecisionInput, type EffortInput,
 } from './model.ts'
 import { effortEmbeds } from '../efforts/renderer/embed.ts'
+import { cardHowOf, GESTURE } from '../efforts/manifest.ts'
 import { DEFAULT_LAYOUT, layoutParams, modeActionLabel, type RegencyLayout } from './renderer/layout-rules.ts'
 import { RegencyPane, type RegencyHost, type TreeQuery } from './renderer/pane.ts'
 import { RegencyTab } from './renderer/tab.ts'
@@ -738,6 +739,7 @@ export function activate(ui: TetherUi): Disposable[] {
     menu: (x, y, entries) => ui.menus.context(x, y, entries),
     immersionKey: () => { try { return ui.keybindings.table().hint(CMD.immersion) } catch { return '' } },
     efforts: {
+      gestureHow: ev => cardHowOf(ui.gestures.resolve(GESTURE.cardSurface, ev)),
       open: (id, how) => {
         if (!how.alt && !how.ctrl) { effortEmbeds.open(id, how); return }
         const over = livePane()?.quickAnchor()

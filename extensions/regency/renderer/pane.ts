@@ -36,6 +36,8 @@ export interface TreeQuery { collapsed: readonly string[]; filter: TreeFilter; q
 export interface RegencyEffortActs {
   /** A click opens the effort's tab; Alt peeks it; Ctrl peeks it large. */
   open(effortId: string, how: { alt: boolean; ctrl: boolean }): void
+  /** What a click on an effort row asks for under the gesture table (the person's changes included); undefined: nothing. */
+  gestureHow(ev: MouseEvent): { alt: boolean; ctrl: boolean } | undefined
   /** Space on a row: the quick view, in the last size. */
   peek(effortId: string): void
   create(opener: HTMLElement | undefined): void
@@ -1348,7 +1350,7 @@ export class RegencyPane {
     if (t.closest('.rg-dec-ans')) return
     const row = t.closest<HTMLElement>('[data-target]')
     const effort = targetOf(row?.dataset.target)
-    if (effort?.kind === 'effort') { this.host.efforts?.open(effort.id, { alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey }); return }
+    if (effort?.kind === 'effort') { const how = this.host.efforts?.gestureHow(ev); if (how) this.host.efforts?.open(effort.id, how); return }
     // The second click of a double click is the dblclick's (it goes to the tab): it must not close the card the first opened.
     if (row && ev.detail > 1 && row.matches(QUICK_ROWS) && !t.closest('.rg-caret')) return
     if (row) this.activate(row, t.closest('.rg-caret') !== null)

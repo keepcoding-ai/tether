@@ -160,3 +160,14 @@ table.kbt tr.sec td { background: var(--bg); font-size: 10.5px; font-weight: 700
 .kb-pane .btn:disabled { opacity: .5; cursor: default; }
 .kb-pane .btn.primary kbd { color: inherit; background: color-mix(in srgb, currentColor 15%, transparent); border-color: color-mix(in srgb, currentColor 35%, transparent); }
 .tether-tab.keybindings .kind svg { color: var(--accent); }
+
+/* "Gestos do mouse": the extensions' gesture commands, above the list (a short block that scrolls on its own). */
+.kb-gest { flex: none; max-height: 236px; overflow: auto; scrollbar-width: thin; border-bottom: 1px solid var(--border); background: var(--bg); }
+.kb-gest[hidden], .kb-gest.empty { display: none; }
+.kb-gest-h { position: sticky; top: 0; z-index: 2; display: flex; align-items: baseline; gap: 10px; padding: 7px 12px; background: var(--frame-bg); border-bottom: 1px solid var(--border); }
+.kb-gest-t { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
+.kb-gest-t svg { width: 14px; height: 14px; }
+.kb-gest-s { font-size: 11.5px; color: var(--fg-dim); }
+table.kbg td { height: 34px; }
+table.kbg td.key kbd.gz { font: 600 11.5px var(--ui); padding: 3px 8px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; background: var(--bg-2); color: var(--fg); }
+table.kbg tr.gr:hover td { background: var(--bg-hover); }

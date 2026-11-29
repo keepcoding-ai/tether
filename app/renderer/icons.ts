@@ -91,6 +91,7 @@ import folder from '@phosphor-icons/core/assets/regular/folder.svg'
 import minusCircle from '@phosphor-icons/core/assets/regular/minus-circle.svg'
 import tabs from '@phosphor-icons/core/assets/regular/tabs.svg'
 import keyboard from '@phosphor-icons/core/assets/regular/keyboard.svg'
+import cursorClick from '@phosphor-icons/core/assets/regular/cursor-click.svg'
 import arrowLineLeft from '@phosphor-icons/core/assets/regular/arrow-line-left.svg'
 import squareHalf from '@phosphor-icons/core/assets/regular/square-half.svg'
 import columns from '@phosphor-icons/core/assets/regular/columns.svg'
@@ -241,6 +242,7 @@ const SVG = {
   star,
   tabs,
   keyboard,
+  'cursor-click': cursorClick,
   'arrow-line-left': arrowLineLeft,
   'square-half': squareHalf,
   columns,

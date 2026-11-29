@@ -1,7 +1,7 @@
 // The Kanban: five columns in the order of the statuses. A column with nobody in the chosen desk is drawn narrow. `update`
 // reconciles the cards, so an event that moves one card touches that card only.
 import { STATUS_LABEL, STATUSES, type Status, type Summary } from '../rules.ts'
-import { card, drawSig, fitLabelRows, howOf, type DrawCtx } from './card.ts'
+import { card, clickHowOf, drawSig, fitLabelRows, howOf, type DrawCtx } from './card.ts'
 import { el, reconcile } from './dom.ts'
 import { glyph } from './glyphs.ts'
 import type { OpenHow } from './host.ts'
@@ -39,7 +39,7 @@ export function createKanban(open: (id: string, how: OpenHow) => void, toggleAll
   }
 
   const byId = (target: EventTarget | null): string | undefined => (target as HTMLElement | null)?.closest<HTMLElement>('.ef-card')?.dataset.effort
-  element.addEventListener('click', ev => { const id = byId(ev.target); if (id) open(id, howOf(ev)) })
+  element.addEventListener('click', ev => { const id = byId(ev.target); const how = id ? clickHowOf(ev) : undefined; if (id && how) open(id, how) })
   element.addEventListener('keydown', ev => {
     if (ev.target !== (ev.target as HTMLElement).closest('.ef-card')) return
     const id = byId(ev.target)

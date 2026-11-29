@@ -16,6 +16,7 @@ import { el } from './renderer/dom.ts'
 import { EffortPane } from './renderer/effort-pane.ts'
 import { effortIdOf, effortPaneId, effortParams, gestureOf, paneTitle, peekSize, type PeekSize } from './renderer/effort-rules.ts'
 import { glyph } from './renderer/glyphs.ts'
+import { bindGestures } from './renderer/gestures.ts'
 import type { EffortHost, OpenHow, WorkbenchHost } from './renderer/host.ts'
 import { WorkbenchPane } from './renderer/workbench-pane.ts'
 import { defaultState, stateParams } from './renderer/workbench-rules.ts'
@@ -224,6 +225,7 @@ export function activate(ui: TetherUi): Disposable[] {
   client.start()
 
   ui.test.expose('open', open)
+  ui.test.expose('gesturesTable', () => ui.gestures.table().all().map(g => ({ command: g.command, gesture: ui.gestures.table().gestureOf(g.command) })))
   ui.test.expose('snapshot', () => live?.snapshot())
   ui.test.expose('opened', () => [...opened])
   ui.test.expose('request', (name: string, args?: unknown) => client.request(name, args))
@@ -244,6 +246,7 @@ export function activate(ui: TetherUi): Disposable[] {
   }
 
   return [
+    { dispose: bindGestures((surface, ev) => ui.gestures.resolve(surface, ev)) },
     watch,
     effortEmbeds.publish(source),
     source,

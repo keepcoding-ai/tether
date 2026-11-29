@@ -16,6 +16,7 @@ import { DUPLICATE_LABEL, duplicateRequest, EMPTY_SUFFIX, NEW_FRAME_LABEL, NEW_P
 import { terminalKeyOwner } from './key-capture.ts'
 import { ChordDispatcher, scopeOf as keyScopeOf } from './chord-dispatch.ts'
 import { ChordPill } from './chord-pill.ts'
+import { GestureTable } from './mouse-gestures.ts'
 import { mergeKeybindings, parseKeybindingsFile, type FixedBinding, type KbCommandInfo, type KeybindingsFileInfo } from './keybindings-rules.ts'
 import type { KeybindingsFileState } from '../shared/keybindings.ts'
 import { EMPTY_COMPONENT, EMPTY_TAB, EMPTY_TITLE, newEmptyPanelId, withEmpty, type EmptyOrigin } from '../shared/empty.ts'
@@ -4774,6 +4775,8 @@ function focusNeighbour(direction: Direction): void {
 // and applies the table at once (the watcher's echo re-reads the same thing).
 
 let keybindingsFile: KeybindingsFileInfo = { path: '', warnings: [] }
+/** The mouse gestures in force: what the extensions declare, with the changes of the file's `mouse` entries over them. */
+const gestureTable = new GestureTable()
 const keybindingsFileListeners = new Set<() => void>()
 
 function applyKeybindingsFile(state: KeybindingsFileState): void {
@@ -4787,6 +4790,7 @@ function applyKeybindingsFile(state: KeybindingsFileState): void {
   const known = new Set(commands.all().map(c => c.id))
   const merged = mergeKeybindings(entries, known)
   file.warnings.push(...merged.warnings)
+  gestureTable.setUser(entries.flatMap(e => e.mouse !== undefined ? [{ command: e.command, mouse: e.mouse }] : []))
   keybindingsFile = file
   setKeyTable(new KeyTable(merged.bindings))
   paintKeyHints()
@@ -5683,6 +5687,7 @@ function contributeDeclared(manifest: ExtensionManifest, store: DisposableStore)
   if (c.keybindings?.length) {
     store.add(toDisposable(contributeKeybindings(keybindingEntries(c.keybindings))))
   }
+  if (c.gestures?.length) store.add(toDisposable(gestureTable.declare(c.gestures)))
   for (const m of c.menus?.app ?? []) {
     const toggled = m.toggled
     store.add(menuRegistry.appendMenuItem(MenuId.App, menuItemOf(m, toggled ? () => configuration.read(extSettings, manifest.id, toggled) === true : undefined)))
@@ -6107,6 +6112,11 @@ function activateRendererExtensions(): void {
         file: () => keybindingsFile,
         onDidChangeFile: listener => { keybindingsFileListeners.add(listener); return add(toDisposable(() => { keybindingsFileListeners.delete(listener) })) },
         fixedBindings: provider => { fixedBindingProviders.push(provider); return add(toDisposable(() => { const i = fixedBindingProviders.indexOf(provider); if (i !== -1) fixedBindingProviders.splice(i, 1) })) },
+      },
+      gestures: {
+        resolve: (surface, ev) => gestureTable.resolve(surface, ev),
+        table: () => gestureTable,
+        changed: () => { for (const l of [...keybindingsFileListeners]) { try { l() } catch (err) { console.error('onDidChangeFile', err) } } },
       },
       files: {
         didRename: (from, to) => { for (const l of [...renameListeners]) { try { l({ from, to }) } catch (err) { console.error('onDidRename', err) } } },

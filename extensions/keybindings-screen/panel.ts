@@ -12,6 +12,7 @@ import { prefixIssue, type FixedBinding, type KbCommandInfo, type KeybindingsFil
 import { icon } from '../../app/renderer/icons.ts'
 import { chordLabel, chordOfEvent, defaultWhere, isModifierOnly, keysLabel, PREFIX_COMMAND, resolvedDefaults, sameKeys, WHERE_ALL, WHERE_LABEL, type Chord, type Keybinding, type KeyTable, type Where } from '../../app/renderer/shortcuts.ts'
 import { KEYBINDINGS_TITLE } from '../../app/shared/keybindings.ts'
+import { GesturesSection, type GesturesHost, type GesturesSnapshot } from './gestures-section.ts'
 
 
 export interface KeybindingsHost {
@@ -25,6 +26,8 @@ export interface KeybindingsHost {
   /** "Abrir keybindings.json": in a note tab beside this one. */
   openFile(): void
   fixedBindings(): FixedBinding[]
+  /** The mouse gestures' table and the way to change one (the host writes the file). */
+  gestures: GesturesHost
   onTabMenu(id: string, ev: MouseEvent): void
   onClose(id: string): void
 }
@@ -94,6 +97,7 @@ export class KeybindingsPanel implements IContentRenderer {
   private toastEl: HTMLElement
   private toastTimer: ReturnType<typeof setTimeout> | undefined
   private dialogState: KeybindingsSnapshot['dialog']
+  private readonly gest: GesturesSection
 
   constructor(host: KeybindingsHost) {
     this.host = host
@@ -136,6 +140,8 @@ export class KeybindingsPanel implements IContentRenderer {
     q('[data-act="reset-all"]').append(icon('arrow-counter-clockwise'), document.createTextNode('Restaurar todos os padrões…'))
     this.veil = q('.kb-veil'); this.list = q('.kb-list'); this.input = q('.kb-q'); this.live = q('.kb-live')
     this.banner = q('.kb-banner'); this.count = q('.kb-count'); this.foot = q('.kb-foot-src'); this.toastEl = q('.kb-toast')
+    this.gest = new GesturesSection(host.gestures, { veil: this.veil, toast: html => this.toast(html), focusList: () => this.list.focus() })
+    this.list.before(this.gest.element)
     this.wire()
   }
 
@@ -220,7 +226,8 @@ export class KeybindingsPanel implements IContentRenderer {
     if (this.disposed) return
     const all = this.rows()
     this.visible = all.filter(r => this.matches(r))
-    const overrides = this.overridesCount()
+    this.gest.setQuery(this.query, this.recordSearch)
+    const overrides = this.overridesCount() + this.gest.userCount()
     const file = this.host.fileState()
     this.count.innerHTML = `<b>${this.visible.length}</b> de ${all.length} atalhos · <b>${overrides}</b> alterado${overrides === 1 ? '' : 's'}`
     this.foot.textContent = overrides ? `keybindings.json · ${overrides}` : 'padrões'
@@ -316,7 +323,7 @@ export class KeybindingsPanel implements IContentRenderer {
       this.render()
     })
     el.querySelector('.kb-links [data-act="open-json"]')!.addEventListener('click', () => this.host.openFile())
-    el.querySelector('.kb-links [data-act="reset-all"]')!.addEventListener('click', () => { if (!this.overridesCount()) { this.toast('Nada alterado: tudo já está no padrão'); return } this.openConfirmReset() })
+    el.querySelector('.kb-links [data-act="reset-all"]')!.addEventListener('click', () => { if (!this.overridesCount() && !this.gest.userCount()) { this.toast('Nada alterado: tudo já está no padrão'); return } this.openConfirmReset() })
     this.list.addEventListener('click', ev => {
       const tr = (ev.target as HTMLElement).closest<HTMLElement>('tr.r')
       if (!tr) return
@@ -412,8 +419,8 @@ export class KeybindingsPanel implements IContentRenderer {
   private openConfirmReset(): void {
     const v = this.veil
     v.hidden = false
-    const n = this.overridesCount()
-    v.innerHTML = `<div class="rec" role="dialog" aria-modal="true"><h3><span class="i"></span><span class="nm">Restaurar todos os padrões?</span></h3><p class="sub">${n} comando(s) voltam ao atalho padrão e <code>keybindings.json</code> fica vazio (<code>[]</code>). Não dá para desfazer pela tela.</p><div class="acts"><span class="sp"></span><button type="button" class="btn cancel" data-x="c">Cancelar <kbd>Esc</kbd></button><button type="button" class="btn primary warnb" data-x="ok">Restaurar <kbd>Enter</kbd></button></div></div>`
+    const n = this.overridesCount() + this.gest.userCount()
+    v.innerHTML = `<div class="rec" role="dialog" aria-modal="true"><h3><span class="i"></span><span class="nm">Restaurar todos os padrões?</span></h3><p class="sub">${n} comando(s) voltam ao atalho ou gesto padrão e <code>keybindings.json</code> fica vazio (<code>[]</code>). Não dá para desfazer pela tela.</p><div class="acts"><span class="sp"></span><button type="button" class="btn cancel" data-x="c">Cancelar <kbd>Esc</kbd></button><button type="button" class="btn primary warnb" data-x="ok">Restaurar <kbd>Enter</kbd></button></div></div>`
     v.querySelector('h3 .i')!.replaceWith(icon('arrow-counter-clockwise'))
     const close = (): void => { v.hidden = true; v.innerHTML = ''; v.onkeydown = null; this.list.focus() }
     v.querySelector<HTMLElement>('[data-x=c]')!.onclick = close
@@ -529,6 +536,8 @@ export class KeybindingsPanel implements IContentRenderer {
       ...(file.error ? {} : {}),
     }
   }
+
+  gesturesSnapshot(): GesturesSnapshot { return this.gest.snapshot() }
 
   dispose(): void {
     if (this.disposed) return
