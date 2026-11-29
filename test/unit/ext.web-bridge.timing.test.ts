@@ -427,7 +427,7 @@ describe('web-bridge: daemon host (real vendored bundle, temp home)', () => {
     const api: TetherDaemon = {
       ...new DoorHost({ log: () => {} }).apiFor('web-bridge', new DisposableStore()),
       id: 'web-bridge', brand: BRAND, home,
-      agents: { register: () => toDisposable(() => {}), get: () => undefined },
+      agents: { register: () => toDisposable(() => {}), get: () => undefined, nameOf: (id: string) => id },
       launch: { use: () => toDisposable(() => {}) },
       doctor: { register: c => { checks.push(c); return toDisposable(() => {}) } },
       traces: { register: () => toDisposable(() => {}) },

@@ -3,6 +3,7 @@
 // pipe / unix socket (NDJSON). "Running" means: this process holds the PTY and it has not exited.
 import { withTabEnv } from '../core/tab-env.ts'
 import { parseSlotExt } from '../core/slot-ext.ts'
+import type { AgentNames } from '../core/agent-names.ts'
 import { slotTitle } from '../../app/shared/agent-info.ts'
 import type { SlotEventKind } from './ext-api.ts'
 import { chmod, mkdir, readFile, stat as statAsync } from 'node:fs/promises'
@@ -148,6 +149,8 @@ export interface DaemonOptions {
   transformPlan?: (plan: LaunchPlan, meta: SlotMeta, state?: SlotState) => LaunchPlan | Promise<LaunchPlan>
   /** Slot lifecycle for daemon extensions (TetherDaemon.onSlot). */
   onSlot?: (kind: SlotEventKind, slot: SlotState) => void
+  /** The registry of last names seen per slot (src/core/agent-names.ts): the daemon teaches it every tab title and answers `agent-names` from it. */
+  agentNames?: AgentNames
   /** Overrides READY_FALLBACK_MS (tests). */
   readyFallbackMs?: number
   /** Overrides HELLO_TIMEOUT_MS (tests). */
@@ -444,6 +447,7 @@ class DaemonImpl implements Daemon {
   private readonly adapterOverrides: Partial<Record<AgentName, AgentAdapter>>
   private readonly transformPlan: ((plan: LaunchPlan, meta: SlotMeta, state?: SlotState) => LaunchPlan | Promise<LaunchPlan>) | undefined
   private readonly onSlot: ((kind: SlotEventKind, slot: SlotState) => void) | undefined
+  private readonly agentNames: AgentNames | undefined
   private readonly readyFallbackMs: number
   private readonly helloTimeoutMs: number
   /** The pipe key (pipe-key.ts), drawn and written once this daemon owns the pipe; `auth` waits for it. */
@@ -496,6 +500,7 @@ class DaemonImpl implements Daemon {
     this.adapterOverrides = { ...opts.adapters }
     this.transformPlan = opts.transformPlan
     this.onSlot = opts.onSlot
+    this.agentNames = opts.agentNames
     this.fsProbe = opts.fsProbe
     this.ownExecutor = opts.executor === undefined
     this.executor = opts.executor ?? createExecutor({ mode: process.env.TETHER_EXECUTOR === 'worker' ? 'worker' : 'inline', log: this.log })
@@ -1242,6 +1247,7 @@ class DaemonImpl implements Daemon {
   }
 
   private emitSlot(kind: SlotEventKind, slot: Slot, state = this.stateOf(slot)): void {
+    if (slot.meta.agent !== 'shell') this.agentNames?.learn(slot.meta.slotId, slotTitle(state))
     if (!this.onSlot) return
     if (slot.meta.agent !== 'shell') slot.tabTitle = slotTitle(state)
     try { this.onSlot(kind, state) } catch (e) { this.log(`onSlot listener failed: ${(e as Error).message}`) }
@@ -1253,8 +1259,10 @@ class DaemonImpl implements Daemon {
    * read or polled, new binding) broadcasts the state, so this one check covers them; the first sight of a slot is no change.
    */
   private noteTabTitle(slot: Slot, state: SlotState): void {
-    if (!this.onSlot || slot.meta.agent === 'shell') return
+    if (slot.meta.agent === 'shell') return
     const title = slotTitle(state)
+    this.agentNames?.learn(slot.meta.slotId, title)
+    if (!this.onSlot) return
     if (slot.tabTitle === undefined) { slot.tabTitle = title; return }
     if (slot.tabTitle !== title) this.emitSlot('changed', slot, state)
   }
@@ -2488,6 +2496,8 @@ class DaemonImpl implements Daemon {
         }
         return { t: 'ok', id, ronda: this.stateOf(slot).ronda ?? null, rondaOutcome: r.outcome }
       }
+      case 'agent-names':
+        return { t: 'ok', id, agentNames: this.agentNames?.snapshot() ?? {} }
       case 'ronda-get': {
         const slot = this.slot(req.slotId)
         return { t: 'ok', id, ronda: this.stateOf(slot).ronda ?? null }

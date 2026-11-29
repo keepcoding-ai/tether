@@ -23,7 +23,7 @@ export type PipeReach = 'op' | 'ext-read' | 'observe' | 'portal' | 'never'
 export const PIPE_REACH = {
   // The portal's own client: its handshake and the list that feeds the attention view.
   'auth': 'portal', 'hello': 'portal', 'list': 'portal',
-  'perf': 'never', 'debug-block': 'never',
+  'perf': 'never', 'debug-block': 'never', 'agent-names': 'never',
   // The management acts (RR5 5.2, class `op`): sent only as REMOTE_ACT_ARGS (below) lets each one be built.
   'start': 'op', 'stop': 'op', 'forget': 'op', 'rename-slot': 'op', 'restart': 'op',
   'create': 'never', 'read-screen': 'never', 'resize': 'never',
