@@ -6,8 +6,8 @@ import { isStatus, STATUSES, statusOrder, type Status, type Summary } from '../r
 /** The desk selector's value for the efforts that have no desk. '' means every desk. */
 export const NO_DESK = '-'
 
-export type ViewKey = 'kanban' | 'list'
-export const VIEWS: readonly ViewKey[] = ['kanban', 'list']
+export type ViewKey = 'kanban' | 'list' | 'mural' | 'panel'
+export const VIEWS: readonly ViewKey[] = ['kanban', 'list', 'mural', 'panel']
 
 /** The bar's filter: the owner's id, one status, the labels (an effort with ANY of them passes), and the person's open decisions. */
 export interface Filter {
