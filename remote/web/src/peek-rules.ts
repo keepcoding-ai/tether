@@ -308,6 +308,18 @@ export function keyBytes(key: StripKey, appCursor: boolean): string {
   }
 }
 
+/**
+ * What xterm may hand to the PTY while typing straight into a scaled screen: its mouse reports (X10 `CSI M`+3, SGR 1006
+ * and SGR-pixels 1016 `CSI < b;x;y M/m`, URXVT 1015 `CSI b;x;y M`) and focus reports (1004 `CSI I`/`CSI O`) are dropped,
+ * because their coordinates are measured on a scaled screen and a click meant to look would click a TUI. Everything else
+ * passes untouched. A bracketed paste is kept whole (what was pasted is the person's text, escapes and all). `SS3 O`
+ * (F1-F4) and Alt+O/Alt+I (`ESC O`, `ESC I`) have no `[` and never match; only the odd `Alt+[` then `I`/`O` in one chunk would.
+ */
+const TERMINAL_REPORTS = /\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)|\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[\d+;\d+;\d+M|\x1b\[M[\s\S]{3}|\x1b\[[IO]/g
+export function withoutTerminalReports(data: string): string {
+  return data.replace(TERMINAL_REPORTS, m => (m.startsWith('\x1b[200~') ? m : ''))
+}
+
 /** A line typed on the phone, as the terminal takes it: its text, then Enter. */
 export const lineBytes = (text: string): string => `${text}\r`
 

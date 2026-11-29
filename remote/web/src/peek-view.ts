@@ -13,7 +13,7 @@ import { DEFAULT_APPEARANCE, terminalTheme } from '../../../app/shared/terminal-
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import type { Peeker, PeekRun, PeekSink, PeekSource } from './peek.ts'
 import {
-  ANSWER_TEXT, anchoredScroll, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, secretAfterSend, secretLineType, STRIP, toggleSecretLine, VIEW_TEXT, viewsDiffer, type InputForm, type PhoneView,
+  ANSWER_TEXT, anchoredScroll, fitScale, inputFormOf, keyBytes, lineBytes, PEEK_TEXT, pinchZoom, secretAfterSend, secretLineType, STRIP, toggleSecretLine, VIEW_TEXT, viewsDiffer, withoutTerminalReports, type InputForm, type PhoneView,
 } from './peek-rules.ts'
 import type { TermView } from './peek-term.ts'
 import { el } from './ui-lite.ts'
@@ -200,11 +200,13 @@ export class PeekView {
     this.stage.addEventListener('pointermove', ev => this.onMove(ev))
     for (const n of ['pointerup', 'pointercancel', 'pointerleave'] as const) this.stage.addEventListener(n, ev => this.onUp(ev))
     // The wheel scrolls the history; a click while typing straight into it gives the terminal the keyboard.
+    // Captured, so it runs before xterm's own: typing straight in, xterm would turn the wheel (alternate buffer) into arrow keys.
     this.stage.addEventListener('wheel', ev => {
+      if (this.run?.typing === 'on' && this.form() === 'direct') { ev.stopPropagation(); ev.preventDefault() }
       if (!this.term || ev.ctrlKey || this.full()) return
       ev.preventDefault()
       this.term.scrollLines(Math.sign(ev.deltaY) * TV_ROWS)
-    }, { passive: false })
+    }, { passive: false, capture: true })
     this.stage.addEventListener('click', () => {
       if (this.run?.typing === 'on' && this.form() === 'direct') this.term?.focus()
     })
@@ -343,7 +345,9 @@ export class PeekView {
     this.element.style.setProperty('--rr-term-bg', theme.background)
     this.term = mod.createTerm(this.host, { cols: this.cols, rows: this.rows, fontSize: FONT_PX, theme })
     this.term.onData(data => {
-      if (this.form() === 'direct') this.run?.type(data)
+      if (this.form() !== 'direct') return
+      const keys = withoutTerminalReports(data)
+      if (keys) this.run?.type(keys)
     })
     const early = this.early
     this.early = []
