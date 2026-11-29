@@ -79,18 +79,17 @@ export function activate(ui: TetherUi): Disposable[] {
     }
     return afarIcon(panes, Date.now())
   }
-  // The icon is the status' own unless somebody is afar and the remote is on: "typing" is the attention colour AND a dot
+  // The icon is the status' own unless somebody is afar (the slot's mark is the truth, whatever the status says): "typing" is the attention colour AND a dot
   // (a shape, not only colour; no animation), "watched" keeps the count of devices.
   const face = (): { icon: RemoteIcon; afar: AfarIcon } => {
     const icon = remoteIcon(status)
-    const afar = status?.on === true ? afarNow() : { kind: 'none' as const, tip: '' }
-    return { icon, afar }
+    return { icon, afar: afarNow() }
   }
   let afarTimer: ReturnType<typeof setTimeout> | undefined
   const armAfar = (): void => {
     clearTimeout(afarTimer)
     if (disposed) return
-    const left = status?.on === true ? afarNow().typingLeft : undefined
+    const left = afarNow().typingLeft
     if (left !== undefined) afarTimer = setTimeout(() => { handle.update() ; armAfar() }, left + 50)
   }
 
