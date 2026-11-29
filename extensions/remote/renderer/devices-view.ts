@@ -1,4 +1,6 @@
-// "Aparelhos" (RR2.2), the view the Regency's "Sistema" embeds: the remote's state with "Ligar"/"Desligar a remota", the
+// "Aparelhos" (RR2.2), the view the Regency's "Sistema" embeds: the remote's state with "Desligar a remota", the relay
+// (RR8: "Desligada", "Relay da Keep" with its text to accept, "Relay próprio" with its two addresses; switching relays with
+// paired devices says first that they will not get in any more), the
 // paired devices (declared name, last use, on now since when and doing what, or off) with "Encerrar sessão" and "Revogar aparelho", and
 // the pairing card: QR and the 12-digit code with the 2-minute clock, then, when a device arrives, its declared name, what it
 // will be able to do and the field where the person TYPES the six digits the device shows (never a "they match" button).
@@ -6,8 +8,8 @@
 // daemon and the portal decide (origin, tries, burning, the SAS) is never decided here.
 import { ICON_NAMES, icon, type IconName } from '../../../app/renderer/icons.ts'
 import {
-  codeGroups, confirmOf, devicesModel, pairScreen, qrPayload, qrStepWords, sasDigits, type DeviceRow, type DevicesModel, type PairScreen,
-  type PairViewInput, type RemoteStatusInput,
+  codeGroups, confirmOf, devicesModel, pairScreen, qrPayload, qrStepWords, relayDraft, relayPanel, RELAY_OPTIONS, sasDigits, type DeviceRow, type DevicesModel,
+  type PairScreen, type PairViewInput, type RelayDraft, type RelayMode, type RelayPanel, type RemoteStatusInput,
 } from '../rules.ts'
 import { encodeQr, qrPath } from './qr.ts'
 import { scopeSection, scopesAfterFlip } from './scopes-rules.ts'
@@ -76,6 +78,20 @@ export class DevicesView {
   readonly element: HTMLElement
   private readonly host: DevicesHost
   private readonly head = el('div', 'rr-head')
+  /** The relay section: the options and the two fields are built once (typing never redraws them); `relayDyn` follows the draft. */
+  private readonly relay = el('section', 'rr-head rr-relay')
+  private readonly relayOpts = el('div', 'rr-relay-opts')
+  private readonly relayFields = el('div', 'rr-relay-fields')
+  private readonly relayUrlIn = el('input')
+  private readonly relayWebIn = el('input')
+  private readonly relayDyn = el('div', 'rr-relay-dyn')
+  /** What the person picked and typed, not sent yet; undefined follows the status. */
+  private draft: RelayDraft | undefined
+  /** The warning of a relay change is open, waiting for "Trocar de relay". */
+  private relayAsk = false
+  private relayError = ''
+  private relaySig = ''
+  private relayPanelNow: RelayPanel | undefined
   private readonly ask = el('div', 'rr-ask')
   private readonly card = el('section', 'rr-pair')
   private readonly list = el('div', 'rr-list')
@@ -107,10 +123,139 @@ export class DevicesView {
     this.card.setAttribute('aria-label', 'Parear um aparelho')
     this.list.setAttribute('role', 'list')
     this.list.setAttribute('aria-label', 'Aparelhos pareados')
-    this.element.append(this.head, this.ask, this.card, this.list, this.foot)
+    this.buildRelay()
+    this.element.append(this.head, this.ask, this.relay, this.card, this.list, this.foot)
     this.element.addEventListener('click', ev => this.onClick(ev))
     this.element.addEventListener('keydown', ev => this.onKey(ev))
     this.element.addEventListener('input', ev => this.onInput(ev))
+    this.element.addEventListener('change', ev => this.onChange(ev))
+  }
+
+  // ---------------------------------------------------------------- the relay
+
+  private buildRelay(): void {
+    this.relay.setAttribute('aria-label', 'Relay')
+    const hd = el('div', 'rr-state')
+    hd.append(glyph('plugs','Por onde os aparelhos alcançam este tether quando estão fora daqui'), el('b', '', 'Relay'))
+    this.relayOpts.setAttribute('role', 'radiogroup')
+    this.relayOpts.setAttribute('aria-label', 'Relay da remota')
+    for (const o of RELAY_OPTIONS) {
+      const row = el('label', 'rg-cr-opt')
+      row.dataset.opt = o.id
+      const r = el('input')
+      r.type = 'radio'
+      r.name = 'rr-relay'
+      r.value = o.id
+      r.dataset.field = 'relay-choice'
+      row.append(r, el('span', '', o.label), glyph('info', o.hint))
+      this.relayOpts.append(row)
+    }
+    const field = (input: HTMLInputElement, key: string, label: string, placeholder: string, tip: string): HTMLElement => {
+      const wrap = el('label', 'rr-sas')
+      const head = el('span', '', label)
+      head.append(glyph('info', tip))
+      const box = el('span', 'rg-cr-in')
+      input.type = 'url'
+      input.autocomplete = 'off'
+      input.spellcheck = false
+      input.placeholder = placeholder
+      input.dataset.field = key
+      box.append(input)
+      wrap.append(head, box)
+      return wrap
+    }
+    this.relayFields.append(
+      field(this.relayUrlIn, 'relay-url', 'Endereço do relay', 'wss://…', 'O endereço do seu relay: wss://, ou ws:// só para localhost'),
+      field(this.relayWebIn, 'relay-web', 'Endereço do app do celular', 'https://…', 'O app web que o aparelho abre pelo QR: https://, ou http:// só para localhost'),
+    )
+    this.relay.append(hd, this.relayOpts, this.relayFields, this.relayDyn)
+  }
+
+  private currentDraft(): RelayDraft { return this.draft ?? relayDraft(this.host.status()) }
+
+  /** The options and the fields follow the draft in place; the rest is drawn again only when it changed. */
+  private paintRelay(): void {
+    const s = this.host.status()
+    this.relay.hidden = s === undefined
+    const d = this.currentDraft()
+    const p = relayPanel(s, d)
+    this.relayPanelNow = p
+    for (const r of this.relayOpts.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
+      r.checked = r.value === d.choice
+      r.disabled = this.busy.has('relay')
+      r.closest('label')?.classList.toggle('on', r.checked)
+    }
+    this.relayFields.hidden = d.choice !== 'own'
+    this.relayUrlIn.placeholder = p.ownRelay ? `wss://… (agora: ${p.ownRelay})` : 'wss://…'
+    if (document.activeElement !== this.relayUrlIn && this.relayUrlIn.value !== d.relayUrl) this.relayUrlIn.value = d.relayUrl
+    if (document.activeElement !== this.relayWebIn && this.relayWebIn.value !== d.webUrl) this.relayWebIn.value = d.webUrl
+    const sig = JSON.stringify([p, this.relayAsk, this.relayError, this.busy.has('relay')])
+    if (sig === this.relaySig) return
+    this.relaySig = sig
+    const parts: HTMLElement[] = []
+    if (p.notice) { const n = el('p', 'rr-warn', p.notice); n.setAttribute('role', 'status'); parts.push(n) }
+    if (p.terms) {
+      const t = el('blockquote', 'rr-warn rr-terms', p.terms)
+      t.dataset.role = 'terms'
+      parts.push(t)
+    }
+    if (p.trust) parts.push(el('p', 'rr-fp', p.trust))
+    if (p.error) { const e = el('p', 'rr-step dim', p.error); e.dataset.role = 'relay-why'; parts.push(e) }
+    if (this.relayError) { const e = el('p', 'rg-sr-err', this.relayError); e.setAttribute('role', 'alert'); parts.push(e) }
+    if (this.relayAsk && p.warn) {
+      const x = el('div', 'rg-sr-x ask')
+      x.setAttribute('role', 'alertdialog')
+      x.setAttribute('aria-label', p.warn)
+      x.dataset.act = 'relay'
+      x.append(el('p', 'rg-sr-msg', p.warn))
+      const btns = el('div', 'rg-sr-btns')
+      const go = button('relay-confirm', 'swap', 'Revoga os aparelhos pareados e passa a usar o relay escolhido', 'Trocar de relay', true)
+      go.dataset.key = 'ask:relay:go'
+      go.disabled = this.busy.has('relay')
+      const no = button('relay-cancel', 'x', 'Cancelar: nada muda', 'Cancelar')
+      no.dataset.key = 'ask:relay:cancel'
+      btns.append(go, no)
+      x.append(btns)
+      parts.push(x)
+    } else if (p.action !== 'none' && p.goLabel) {
+      const btns = el('div', 'rg-sr-btns')
+      const go = button('relay-go', p.action === 'off' ? 'power' : p.action === 'on' ? 'power' : 'check', p.goHint ?? p.goLabel, p.goLabel, p.action === 'off')
+      go.dataset.key = 'relay:go'
+      go.disabled = p.error !== undefined || this.busy.has('relay')
+      btns.append(go)
+      parts.push(btns)
+    }
+    this.relayDyn.replaceChildren(...parts)
+  }
+
+  private async relayGo(confirmed: boolean): Promise<void> {
+    const p = this.relayPanelNow
+    if (!p || p.error !== undefined) return
+    if (p.action === 'off') { this.asking = { act: 'off' }; this.paint(); this.focusAsk('off'); return }
+    if (!p.args) return
+    if (p.warn && !confirmed) { this.relayAsk = true; this.paint(); this.element.querySelector<HTMLElement>('[data-key="ask:relay:cancel"]')?.focus({ preventScroll: true }); return }
+    this.relayAsk = false
+    this.relayError = ''
+    this.busy.add('relay')
+    this.paint()
+    try {
+      await this.host.request('remote.on', p.args)
+      this.draft = undefined
+      this.relayUrlIn.value = ''
+    } catch (e) { this.relayError = errText(e) } finally {
+      this.busy.delete('relay')
+      await this.host.refresh().catch(() => undefined)
+      this.paint()
+    }
+  }
+
+  private onChange(ev: Event): void {
+    const t = ev.target
+    if (!(t instanceof HTMLInputElement) || t.dataset.field !== 'relay-choice' || !t.checked) return
+    this.draft = { ...this.currentDraft(), choice: t.value as RelayMode }
+    this.relayAsk = false
+    this.relayError = ''
+    this.paint()
   }
 
   dispose(): void {
@@ -120,6 +265,7 @@ export class DevicesView {
 
   /** Draws the head and the rows from the status; nothing changes on screen when the model did not. */
   paint(): void {
+    this.paintRelay()
     const m = devicesModel(this.host.status(), this.host.now())
     this.model = m
     const sig = JSON.stringify([m, this.asking, [...this.busy], [...this.openScopes], [...this.scopeErrors], this.headError, this.pairing !== undefined])
@@ -149,12 +295,7 @@ export class DevicesView {
     pair.dataset.key = 'head:pair'
     pair.disabled = !m.can.pair || this.pairing !== undefined || this.busy.has('pair')
     acts.append(pair)
-    if (m.can.on) {
-      const on = button('on', 'power', 'Liga o acesso pela internet com o relay configurado', 'Ligar a remota')
-      on.dataset.key = 'head:on'
-      on.disabled = this.busy.has('on')
-      acts.append(on)
-    }
+    // Switching on is the relay section's (the relay is chosen there, and the Keep's text accepted).
     if (m.can.off) {
       const off = button('off', 'power', 'Derruba todos os aparelhos agora; os pareamentos continuam', 'Desligar a remota', true)
       off.dataset.key = 'head:off'
@@ -571,11 +712,13 @@ export class DevicesView {
       case 'sas-go': void this.sendSas(); return
       case 'scopes-toggle': if (device) { if (!this.openScopes.delete(device)) this.openScopes.add(device); this.paint() } return
       case 'scope': if (device && b.dataset.scope) void this.flipScope(device, b.dataset.scope); return
-      case 'on': void this.act('on', () => this.host.request('remote.on')); return
+      case 'relay-go': void this.relayGo(false); return
+      case 'relay-confirm': void this.relayGo(true); return
+      case 'relay-cancel': this.relayAsk = false; this.paint(); this.relay.querySelector<HTMLElement>('[data-key="relay:go"]')?.focus({ preventScroll: true }); return
       case 'off': this.asking = { act: 'off' }; this.paint(); this.focusAsk('off'); return
       case 'revoke': case 'end': this.asking = { act: id, device: device! }; this.paint(); this.focusAsk(id); return
       case 'cancel-ask': { const a = this.asking; this.asking = undefined; this.paint(); this.refocus(a); return }
-      case 'off-go': this.asking = undefined; void this.act('off', () => this.host.request('remote.off')); return
+      case 'off-go': this.asking = undefined; this.draft = undefined; void this.act('off', () => this.host.request('remote.off')); return
       case 'revoke-go': { const d = this.asking?.device; this.asking = undefined; if (d) void this.act(d, () => this.host.request('device.revoke', { device: d })); return }
       case 'end-go': { const d = this.asking?.device; this.asking = undefined; if (d) void this.act(d, () => this.host.request('session.end', { device: d })); return }
     }
@@ -592,6 +735,12 @@ export class DevicesView {
   }
 
   private onInput(ev: Event): void {
+    if (ev.target === this.relayUrlIn || ev.target === this.relayWebIn) {
+      this.draft = { ...this.currentDraft(), relayUrl: this.relayUrlIn.value, webUrl: this.relayWebIn.value }
+      this.relayAsk = false
+      this.paintRelay()
+      return
+    }
     if (ev.target !== this.sasInput || !this.sasInput) return
     const { digits, complete } = sasDigits(this.sasInput.value)
     if (this.sasInput.value !== digits) this.sasInput.value = digits
@@ -601,6 +750,14 @@ export class DevicesView {
 
   private onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Enter' && ev.target === this.sasInput) { ev.preventDefault(); void this.sendSas(); return }
+    if (ev.key === 'Escape' && this.relayAsk) {
+      ev.preventDefault()
+      ev.stopPropagation()
+      this.relayAsk = false
+      this.paint()
+      this.relay.querySelector<HTMLElement>('[data-key="relay:go"]')?.focus({ preventScroll: true })
+      return
+    }
     if (ev.key === 'Escape' && this.asking) {
       ev.preventDefault()
       ev.stopPropagation()
@@ -614,6 +771,8 @@ export class DevicesView {
   /** What the E2E reads: the head, the rows as drawn, the open confirmation and the pairing card. */
   snapshot(): {
     head: string; acts: string[]; ask?: string; paints: number
+    /** The relay section: the option picked, the mode in force, its words and buttons. */
+    relay: { choice: string; current: string; text: string; acts: string[]; fields: boolean }
     rows: { id: string; text: string; state?: string; acts: string[]; panel?: string }[]
     pair?: { phase: string; title: string; code: string; clock: string; qr: boolean; qrText?: string; text: string; typing: boolean }
   } {
@@ -623,6 +782,11 @@ export class DevicesView {
       acts: [...this.head.querySelectorAll<HTMLButtonElement>('button[data-rr]')].filter(b => !b.disabled).map(b => b.dataset.rr!),
       ...(!this.ask.hidden && this.ask.textContent ? { ask: this.ask.textContent } : {}),
       paints: this.paints,
+      relay: {
+        choice: this.currentDraft().choice, current: this.relayPanelNow?.current ?? 'off', text: this.relayDyn.textContent ?? '',
+        acts: [...this.relayDyn.querySelectorAll<HTMLButtonElement>('button[data-rr]')].filter(b => !b.disabled).map(b => b.dataset.rr!),
+        fields: !this.relayFields.hidden,
+      },
       rows: [...this.list.querySelectorAll<HTMLElement>('.rg-sr.device')].map(r => {
         const panel = r.querySelector('.rg-sr-x')
         return {
