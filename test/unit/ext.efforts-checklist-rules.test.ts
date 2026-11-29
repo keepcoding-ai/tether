@@ -1,0 +1,237 @@
+// The pure rules of an effort's checklist (extensions/efforts/checklist-rules.ts): the five gestures, their refusals, the count
+// of leaves, the lenient reader of the file and the lines of the terminal.
+import { describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  applyCheck, CHECK_DEPTH_MAX, CHECK_ITEMS_MAX, CHECK_TEXT_MAX, ChecklistError, checklistLines, countChecklist, emptyChecklist, findItem, normalizeChecklist,
+  type CheckOp, type ChecklistDoc,
+} from '../../extensions/efforts/checklist-rules.ts'
+
+const ANA = { by: 'a1', byName: 'ana', at: '2026-11-29T10:00:00.000Z' }
+const GUGA = { by: 'user', byName: 'Guga', at: '2026-11-29T11:00:00.000Z' }
+const code = (c: string) => (e: unknown): boolean => e instanceof ChecklistError && e.code === c
+
+/** Applies several gestures in turn (as Ana), giving back the last document. */
+function run(ops: CheckOp[], doc: ChecklistDoc = emptyChecklist()): ChecklistDoc {
+  for (const op of ops) doc = applyCheck(doc, op, ANA).doc
+  return doc
+}
+const ids = (items: { id: string; items?: unknown[] }[]): string[] => items.map((i) => i.id)
+
+describe('add', () => {
+  test('ids are s1, s2… across both lists; agent is the default list; the stamp is who added it', () => {
+    const a = applyCheck(emptyChecklist(), { op: 'add', text: '  Montar\n a base ' }, ANA)
+    assert.deepEqual(a.item, { id: 's1', text: 'Montar a base', state: 'queued', by: 'a1', byName: 'ana', at: ANA.at })
+    assert.deepEqual(a.entry, { kind: 'change', field: 'checklist', to: 's1: Montar a base', text: 'acrescentou o passo "Montar a base" em Marcos' })
+    const b = applyCheck(a.doc, { op: 'add', text: 'Aprovar o layout', list: 'user' }, GUGA)
+    assert.equal(b.item.id, 's2')
+    assert.equal(b.entry!.text, 'acrescentou o passo "Aprovar o layout" em Fica para você')
+    assert.deepEqual(ids(b.doc.agent), ['s1'])
+    assert.deepEqual(ids(b.doc.user), ['s2'])
+    assert.equal(b.doc.seq, 2)
+  })
+
+  test('the given document is left as it was', () => {
+    const doc = run([{ op: 'add', text: 'a' }])
+    const before = JSON.stringify(doc)
+    applyCheck(doc, { op: 'add', text: 'b' }, ANA)
+    applyCheck(doc, { op: 'set', item: 's1', state: 'done' }, ANA)
+    assert.equal(JSON.stringify(doc), before)
+  })
+
+  test('position puts it among its siblings; past the end is the end; negative or broken is refused', () => {
+    let doc = run([{ op: 'add', text: 'a' }, { op: 'add', text: 'b' }])
+    doc = applyCheck(doc, { op: 'add', text: 'first', position: 0 }, ANA).doc
+    doc = applyCheck(doc, { op: 'add', text: 'last', position: 99 }, ANA).doc
+    assert.deepEqual(doc.agent.map((i) => i.text), ['first', 'a', 'b', 'last'])
+    assert.throws(() => applyCheck(doc, { op: 'add', text: 'x', position: -1 }, ANA), code('bad-position'))
+    assert.throws(() => applyCheck(doc, { op: 'add', text: 'x', position: 1.5 }, ANA), code('bad-position'))
+  })
+
+  test('under a parent: the list follows the parent; at least three levels; a wrong list is refused', () => {
+    let doc = run([{ op: 'add', text: 'top', list: 'user' }])
+    let r = applyCheck(doc, { op: 'add', text: 'mid', parent: 's1' }, ANA)
+    assert.equal(r.entry!.text, 'acrescentou o passo "mid" dentro de "top"')
+    doc = r.doc
+    r = applyCheck(doc, { op: 'add', text: 'leaf', parent: 's2' }, ANA)
+    doc = r.doc
+    assert.equal(doc.user[0]!.items![0]!.items![0]!.text, 'leaf')
+    assert.equal(findItem(doc, 's3')!.depth, 3)
+    assert.equal(findItem(doc, 's3')!.list, 'user')
+    assert.throws(() => applyCheck(doc, { op: 'add', text: 'x', parent: 's1', list: 'agent' }, ANA), code('bad-list'))
+    assert.throws(() => applyCheck(doc, { op: 'add', text: 'x', parent: 's99' }, ANA), code('no-item'))
+  })
+
+  test('text: empty, blank or too long is refused; a bad list is refused', () => {
+    const doc = emptyChecklist()
+    assert.throws(() => applyCheck(doc, { op: 'add', text: '' }, ANA), code('empty-text'))
+    assert.throws(() => applyCheck(doc, { op: 'add', text: ' \n\t ' }, ANA), code('empty-text'))
+    assert.throws(() => applyCheck(doc, { op: 'add', text: 'x'.repeat(CHECK_TEXT_MAX + 1) }, ANA), code('long-text'))
+    assert.throws(() => applyCheck(doc, { op: 'add', text: 'x', list: 'both' as never }, ANA), code('bad-list'))
+  })
+
+  test('depth and size caps', () => {
+    let doc = run([{ op: 'add', text: 'l1' }])
+    for (let d = 2; d <= CHECK_DEPTH_MAX; d++) doc = applyCheck(doc, { op: 'add', text: `l${d}`, parent: `s${d - 1}` }, ANA).doc
+    assert.throws(() => applyCheck(doc, { op: 'add', text: 'too deep', parent: `s${CHECK_DEPTH_MAX}` }, ANA), code('too-deep'))
+    let big = emptyChecklist()
+    for (let i = 0; i < CHECK_ITEMS_MAX; i++) big = applyCheck(big, { op: 'add', text: `p${i}`, list: i % 2 ? 'user' : 'agent' }, ANA).doc
+    assert.throws(() => applyCheck(big, { op: 'add', text: 'one more' }, ANA), code('too-many'))
+  })
+})
+
+describe('set and rename', () => {
+  test('set changes the state and the stamp; the same state is no change; a bad state or id is refused', () => {
+    const doc = run([{ op: 'add', text: 'a' }])
+    const r = applyCheck(doc, { op: 'set', item: 's1', state: 'done' }, GUGA)
+    assert.equal(r.item.state, 'done')
+    assert.deepEqual([r.item.by, r.item.byName, r.item.at], ['user', 'Guga', GUGA.at])
+    assert.deepEqual(r.entry, { kind: 'change', field: 'checklist', from: 's1: queued', to: 's1: done', text: 'marcou o passo "a" como feito' })
+    assert.equal(applyCheck(r.doc, { op: 'set', item: 's1', state: 'done' }, ANA).entry, undefined)
+    assert.equal(applyCheck(r.doc, { op: 'set', item: 's1', state: 'doing' }, ANA).entry!.text, 'marcou o passo "a" como fazendo')
+    assert.throws(() => applyCheck(doc, { op: 'set', item: 's1', state: 'stalled' as never }, ANA), code('bad-state'))
+    assert.throws(() => applyCheck(doc, { op: 'set', item: 'nope', state: 'done' }, ANA), code('no-item'))
+  })
+
+  test('a group keeps its own state: setting it does not touch its steps', () => {
+    const doc = run([{ op: 'add', text: 'g' }, { op: 'add', text: 'k', parent: 's1' }])
+    const r = applyCheck(doc, { op: 'set', item: 's1', state: 'done' }, ANA)
+    assert.equal(r.doc.agent[0]!.items![0]!.state, 'queued')
+  })
+
+  test('rename: one line; same text is no change; empty is refused', () => {
+    const doc = run([{ op: 'add', text: 'old' }])
+    const r = applyCheck(doc, { op: 'rename', item: 's1', text: ' new\nname ' }, GUGA)
+    assert.equal(r.item.text, 'new name')
+    assert.equal(r.item.by, 'user')
+    assert.deepEqual(r.entry, { kind: 'change', field: 'checklist', from: 's1: old', to: 's1: new name', text: 'renomeou o passo "old" → "new name"' })
+    assert.equal(applyCheck(r.doc, { op: 'rename', item: 's1', text: 'new name' }, ANA).entry, undefined)
+    assert.throws(() => applyCheck(doc, { op: 'rename', item: 's1', text: '  ' }, ANA), code('empty-text'))
+    assert.throws(() => applyCheck(doc, { op: 'rename', item: 's7', text: 'x' }, ANA), code('no-item'))
+  })
+})
+
+describe('move', () => {
+  const base = (): ChecklistDoc => run([
+    { op: 'add', text: 'A' }, { op: 'add', text: 'B' }, { op: 'add', text: 'C' }, // s1 s2 s3 in agent
+    { op: 'add', text: 'A1', parent: 's1' }, { op: 'add', text: 'A2', parent: 's1' }, // s4 s5 under A
+    { op: 'add', text: 'U', list: 'user' }, // s6
+  ])
+
+  test('reorder among siblings: the position is where it lands', () => {
+    const r = applyCheck(base(), { op: 'move', item: 's3', position: 0 }, ANA)
+    assert.deepEqual(ids(r.doc.agent), ['s3', 's1', 's2'])
+    assert.equal(r.entry!.text, 'mudou a ordem do passo "C"')
+    const down = applyCheck(base(), { op: 'move', item: 's1', position: 2 }, ANA)
+    assert.deepEqual(ids(down.doc.agent), ['s2', 's3', 's1'])
+  })
+
+  test('to the same place is no change and leaves the parent intact', () => {
+    const r = applyCheck(base(), { op: 'move', item: 's4', position: 0 }, ANA)
+    assert.equal(r.entry, undefined)
+    assert.deepEqual(ids(r.doc.agent[0]!.items!), ['s4', 's5'])
+    assert.equal(applyCheck(base(), { op: 'move', item: 's2' }, ANA).entry!.text, 'mudou a ordem do passo "B"')
+  })
+
+  test('into another parent, to the top, to the other list (the id stays, the subtree goes along)', () => {
+    let r = applyCheck(base(), { op: 'move', item: 's3', parent: 's2' }, GUGA)
+    assert.deepEqual(ids(r.doc.agent), ['s1', 's2'])
+    assert.deepEqual(ids(r.doc.agent[1]!.items!), ['s3'])
+    assert.equal(r.entry!.text, 'moveu o passo "C" para dentro de "B"')
+    assert.equal(r.item.by, 'user')
+    r = applyCheck(base(), { op: 'move', item: 's4', parent: null }, ANA)
+    assert.deepEqual(ids(r.doc.agent), ['s1', 's2', 's3', 's4'])
+    assert.deepEqual(ids(r.doc.agent[0]!.items!), ['s5'])
+    r = applyCheck(base(), { op: 'move', item: 's1', list: 'user', position: 0 }, ANA)
+    assert.deepEqual(ids(r.doc.user), ['s1', 's6'])
+    assert.deepEqual(ids(r.doc.user[0]!.items!), ['s4', 's5'])
+    assert.equal(r.entry!.text, 'moveu o passo "A" para Fica para você')
+    assert.deepEqual([r.entry!.from, r.entry!.to], ['s1: agent/0', 's1: user/0'])
+    r = applyCheck(base(), { op: 'move', item: 's5', parent: 's6' }, ANA)
+    assert.deepEqual(ids(r.doc.agent[0]!.items!), ['s4'])
+    assert.deepEqual(ids(r.doc.user[0]!.items!), ['s5'])
+  })
+
+  test('the last child leaving takes the empty group away', () => {
+    let doc = base()
+    doc = applyCheck(doc, { op: 'move', item: 's4', parent: null }, ANA).doc
+    doc = applyCheck(doc, { op: 'move', item: 's5', parent: null }, ANA).doc
+    assert.equal(doc.agent[0]!.items, undefined)
+  })
+
+  test('refusals: into itself or its own subtree, unknown step or parent, wrong list, too deep', () => {
+    const doc = base()
+    assert.throws(() => applyCheck(doc, { op: 'move', item: 's1', parent: 's1' }, ANA), code('into-itself'))
+    assert.throws(() => applyCheck(doc, { op: 'move', item: 's1', parent: 's4' }, ANA), code('into-itself'))
+    assert.throws(() => applyCheck(doc, { op: 'move', item: 's99', parent: null }, ANA), code('no-item'))
+    assert.throws(() => applyCheck(doc, { op: 'move', item: 's2', parent: 's99' }, ANA), code('no-item'))
+    assert.throws(() => applyCheck(doc, { op: 'move', item: 's2', parent: 's6', list: 'agent' }, ANA), code('bad-list'))
+    assert.throws(() => applyCheck(doc, { op: 'move', item: 's2', list: 'x' as never }, ANA), code('bad-list'))
+    assert.throws(() => applyCheck(doc, { op: 'move', item: 's2', position: -2 }, ANA), code('bad-position'))
+    let deep = run([{ op: 'add', text: 'r' }])
+    for (let d = 2; d <= CHECK_DEPTH_MAX; d++) deep = applyCheck(deep, { op: 'add', text: `l${d}`, parent: `s${d - 1}` }, ANA).doc
+    deep = applyCheck(deep, { op: 'add', text: 'pair' }, ANA).doc
+    deep = applyCheck(deep, { op: 'add', text: 'kid', parent: `s${CHECK_DEPTH_MAX + 1}` }, ANA).doc
+    // A two-level subtree under the deepest step would make CHECK_DEPTH_MAX + 2 levels.
+    assert.throws(() => applyCheck(deep, { op: 'move', item: `s${CHECK_DEPTH_MAX + 1}`, parent: `s${CHECK_DEPTH_MAX - 1}` }, ANA), code('too-deep'))
+  })
+})
+
+describe('remove', () => {
+  test('takes the step and everything under it; the id is never given again', () => {
+    let doc = run([{ op: 'add', text: 'g' }, { op: 'add', text: 'k1', parent: 's1' }, { op: 'add', text: 'k2', parent: 's1' }, { op: 'add', text: 'x' }])
+    const r = applyCheck(doc, { op: 'remove', item: 's1' }, ANA)
+    assert.deepEqual(ids(r.doc.agent), ['s4'])
+    assert.deepEqual(r.entry, { kind: 'change', field: 'checklist', from: 's1: g', text: 'tirou o passo "g" e os 2 passos dentro dele' })
+    doc = applyCheck(r.doc, { op: 'add', text: 'new' }, ANA).doc
+    assert.equal(doc.agent[1]!.id, 's5')
+    const one = applyCheck(run([{ op: 'add', text: 'g' }, { op: 'add', text: 'k', parent: 's1' }]), { op: 'remove', item: 's1' }, ANA)
+    assert.equal(one.entry!.text, 'tirou o passo "g" e o passo dentro dele')
+    const leaf = applyCheck(run([{ op: 'add', text: 'g' }, { op: 'add', text: 'k', parent: 's1' }]), { op: 'remove', item: 's2' }, ANA)
+    assert.equal(leaf.doc.agent[0]!.items, undefined)
+    assert.equal(leaf.entry!.text, 'tirou o passo "k"')
+    assert.throws(() => applyCheck(doc, { op: 'remove', item: 's1' }, ANA), code('no-item'))
+  })
+
+  test('an unknown operation is refused', () => {
+    assert.throws(() => applyCheck(emptyChecklist(), { op: 'toggle' } as never, ANA), code('bad-op'))
+  })
+})
+
+describe('count, reader and lines', () => {
+  test('count: only leaves, per list', () => {
+    let doc = run([
+      { op: 'add', text: 'g' }, { op: 'add', text: 'k1', parent: 's1' }, { op: 'add', text: 'k2', parent: 's1' }, { op: 'add', text: 'solo' },
+      { op: 'add', text: 'u1', list: 'user' },
+    ])
+    doc = run([{ op: 'set', item: 's2', state: 'done' }, { op: 'set', item: 's1', state: 'done' }, { op: 'set', item: 's5', state: 'doing' }], doc)
+    assert.deepEqual(countChecklist(doc), { agent: { done: 1, total: 3 }, user: { done: 0, total: 1 } })
+    assert.deepEqual(countChecklist(emptyChecklist()), { agent: { done: 0, total: 0 }, user: { done: 0, total: 0 } })
+  })
+
+  test('the reader drops what is broken, repeated ids and bad states, and keeps seq ahead of every id', () => {
+    const doc = normalizeChecklist({
+      seq: 1,
+      agent: [
+        { id: 's3', text: ' ok ', state: 'done', by: 'a1', byName: 'ana', at: 't', items: [{ id: 's4', text: 'kid', state: 'weird' }, { id: 's3', text: 'dup' }, 'junk'] },
+        { id: 'x9', text: 'bad id' }, { id: 's5', text: '' }, null,
+      ],
+      user: [{ id: 's8', text: 'u' }],
+    })
+    assert.equal(doc.seq, 8)
+    assert.deepEqual(ids(doc.agent), ['s3'])
+    assert.equal(doc.agent[0]!.text, 'ok')
+    assert.deepEqual(doc.agent[0]!.items, [{ id: 's4', text: 'kid', state: 'queued', by: '', byName: '', at: '' }])
+    assert.deepEqual(ids(doc.user), ['s8'])
+    assert.deepEqual(normalizeChecklist(undefined), emptyChecklist())
+    assert.deepEqual(normalizeChecklist('nonsense'), emptyChecklist())
+    assert.equal(normalizeChecklist({ seq: 40, agent: [{ id: 's2', text: 'a' }] }).seq, 40)
+  })
+
+  test('lines: one header per list that has steps, marks and indentation', () => {
+    let doc = run([{ op: 'add', text: 'g' }, { op: 'add', text: 'k', parent: 's1' }, { op: 'add', text: 'u', list: 'user' }])
+    doc = run([{ op: 'set', item: 's2', state: 'done' }, { op: 'set', item: 's3', state: 'doing' }], doc)
+    assert.deepEqual(checklistLines(doc), ['Marcos (1/1):', '  [ ] s1 g', '    [x] s2 k', 'Fica para você (0/1):', '  [~] s3 u'])
+    assert.deepEqual(checklistLines(emptyChecklist()), [])
+  })
+})
