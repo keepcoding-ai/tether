@@ -85,6 +85,44 @@
 .rg-w2 { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--x-alert); }
 .rg-hash { display: inline-flex; justify-content: center; width: 14px; flex: none; color: var(--fg-dim); font-weight: 600; }
 
+/* The efforts in "Esperam você": a decision asked (orange, with its answer), then "Conferir" (the accent's calm blue). */
+.rg-qm { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; border-radius: 50%; font-size: 10.5px; font-weight: 700;
+  background: var(--x-alert); color: var(--bg); }
+.rg-dec-ans { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; min-width: 0; }
+.rg-dec-opt { padding: 2px 9px; border: 1px solid color-mix(in srgb, var(--x-alert) 45%, var(--border)); border-radius: 6px; background: var(--bg-2); color: var(--fg); font: inherit; font-size: 11.5px; cursor: pointer; }
+.rg-dec-opt:hover { background: color-mix(in srgb, var(--x-alert) 14%, var(--bg-2)); }
+.rg-dec-opt:focus-visible, .rg-dec-in:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.rg-dec-in { flex: 1 1 120px; min-width: 0; padding: 2px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 11.5px; }
+.rg-wgrp { margin: 7px 12px 3px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
+.rg-wait.rg-rev { grid-template-columns: auto minmax(0, 1fr) auto; border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); background: var(--bg-2); }
+.rg-wait.rg-rev:hover { background: color-mix(in srgb, var(--accent) 8%, var(--bg-2)); }
+.rg-rev .rg-w2 { color: var(--accent); }
+.rg-rev .rg-accept { grid-column: 3; grid-row: 1 / 3; border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.rg-rev .rg-accept:hover { background: color-mix(in srgb, var(--accent) 14%, var(--bg-2)); }
+.rg-stalled-tg { color: var(--fg-dim); font-weight: 500; letter-spacing: 0; text-transform: none; font-size: 11.5px; }
+
+/* The "Efforts" section: its head with the "+", the five status groups, one line per effort. */
+.rg-efforts[hidden] { display: none; }
+.rg-ef-hd { display: flex; align-items: center; gap: 2px; margin-top: 6px; padding-right: 8px; }
+.rg-ef-hd .rg-ef-tg { flex: 1; width: auto; }
+.rg-efg { font-weight: 600; letter-spacing: 0; text-transform: none; font-size: 11px; }
+.rg-ef-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--fg-dim); }
+.st-doing .rg-ef-dot { background: var(--ok); }
+.st-stalled .rg-ef-dot { background: var(--warn); }
+.st-review .rg-ef-dot { background: var(--accent); }
+.st-done .rg-ef-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fg-dim); }
+.rg-ef-n { margin-left: auto; color: var(--fg-dim); font-weight: 500; }
+.rg-ef { display: flex; align-items: center; gap: 7px; margin: 0 6px 0 18px; padding: 4px 8px; border-radius: 6px; min-height: 26px; cursor: pointer; }
+.rg-ef:hover { background: var(--bg-hover); }
+.rg-ef .rg-qm { margin-left: auto; }
+.rg-ef-who { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; flex: none; border-radius: 50%; font-size: 10px; font-weight: 700;
+  background: hsl(var(--rg-ef-hue, 210) 55% 42%); color: #fff; }
+.rg-efst { flex: none; padding: 0 6px; border-radius: 999px; font-size: 10px; line-height: 15px; white-space: nowrap; border: 1px solid var(--border); color: var(--fg-dim); }
+.rg-efst.st-doing { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+.rg-efst.st-stalled { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.rg-efst.st-review { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.rg:is([data-tier="mobile"], [data-tier="tablet"]) :is(.rg-ef, .rg-dec-opt) { min-height: 44px; }
+
 /* "Conversas". */
 .rg-conv { display: flex; align-items: center; gap: 7px; margin: 0 6px; padding: 5px 8px; border-radius: 6px; min-height: 28px; color: var(--fg-dim); cursor: pointer; }
 .rg-conv:hover { background: var(--bg-hover); }

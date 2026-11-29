@@ -1,0 +1,216 @@
+// E2E of the efforts in the Regency (M5 T9): a tetherd in this process on a private home and pipe, with the real channels and
+// the real efforts record (store, verbs, requests, events) on its door and one fake `claude` agent (test/fixtures/channels/
+// agent.cjs, no LLM); the real app on the same pipe, hidden window. Nothing touches the person's tether.
+//   1. the Regency's desk holds two fixed tabs: Regência, then Workbench ("Abrir a Workbench" reveals it there);
+//   2. an effort made by the screen's `create` request shows in the "Efforts" section, under its status;
+//   3. the section's "+" opens "Novo effort" and the effort made there shows too;
+//   4. an agent's decision with options is a card in "Esperam você"; answering by an option takes it out of there and off the
+//      Workbench's card, and the status does not change;
+//   5. an effort in "Para conferir" is a "Conferir" card; "Aceitar" takes it to Concluído.
+// Run alone: node --test --test-force-exit test/e2e/app.regency-efforts.test.ts   (one E2E at a time: the build is remade)
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { mkdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
+import '../../src/agents/load.ts'
+import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
+import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
+import { DoorHost } from '../../src/daemon/door/host.ts'
+import { fsIo } from '../../src/daemon/ext-io.ts'
+import { startDaemon } from '../../src/daemon/server.ts'
+import { createChannels, type Channels, type ChannelsApi } from '../../extensions/channels/daemon/fanout.ts'
+import { openStore } from '../../extensions/channels/daemon/store.ts'
+import { emitChanges } from '../../extensions/efforts/daemon.ts'
+import type { EffortsCtx } from '../../extensions/efforts/daemon/ops.ts'
+import { registerEffortRequests } from '../../extensions/efforts/daemon/requests.ts'
+import { openEffortsStore } from '../../extensions/efforts/daemon/store.ts'
+import { registerEffortVerbs } from '../../extensions/efforts/daemon/verbs.ts'
+import { EXT_ID } from '../../extensions/efforts/manifest.ts'
+import type { RegencyModel } from '../../extensions/regency/model.ts'
+import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { killElectron } from './electron.ts'
+
+type Hooks = {
+  panelIds(): string[]
+  activeDesk(): string
+  systemDesks(): { id: string; name: string; panes: string[]; active: boolean }[]
+  runCommand(id: string): Promise<string>
+  ext: {
+    efforts: { open(): void; request(name: string, args?: unknown): Promise<any> }
+    regency: { model(): RegencyModel }
+  }
+}
+declare const window: { __tether: Hooks }
+
+const require = createRequire(import.meta.url)
+const root = resolve(import.meta.dirname, '..', '..')
+const electronPath = require('electron') as string
+const mainPath = join(root, 'app', 'dist', 'main.cjs')
+const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
+const SHOTS = 'C:/atrium/.tmp/tether-efforts/m5'
+const DESK = 'regency.main'
+const PANE = 'regency:main'
+const WORKBENCH = 'efforts:workbench'
+
+async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
+  const env: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE')) env[k] = v
+  env.TETHER_PIPE = pipe
+  env.TETHER_HOME = home
+  env.TETHER_E2E_HIDDEN = '1'
+  const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(15_000)
+  page.on('pageerror', e => console.error(`renderer error: ${e.stack}`))
+  page.on('console', m => { if (m.type() === 'error') console.error(`renderer ${m.type()}: ${m.text()}`) })
+  await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1500, 900) })
+  return { app, page }
+}
+
+test('regency with efforts: the Workbench tab, the section, decisions and "Conferir"', { timeout: 420_000 }, async () => {
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  assert.equal(build.status, 0, 'app build failed')
+  mkdirSync(SHOTS, { recursive: true })
+  const home = tempHome()
+  const pipe = uniquePipe(home)
+  const logs: string[] = []
+  const door = new DoorHost({ log: m => logs.push(m) })
+  const own = new DisposableStore()
+
+  const fake: AgentAdapter = {
+    name: 'claude',
+    plan: (input): LaunchPlan => {
+      const env: Record<string, string> = {}
+      for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v
+      delete env.NODE_TEST_CONTEXT
+      env.ECHO_LOG = join(home, `echo-${input.slot.slotId}.log`)
+      env.CHAN_LOG = join(home, `chan-${input.slot.slotId}.log`)
+      env.OPEN_STREAM = '0'
+      return { command: process.execPath, args: [AGENT], cwd: input.slot.cwd, env }
+    },
+    sessionExists: async () => 'unknown',
+    title: async b => b.title,
+  }
+  const contribution = agentRegistry.get('claude')! as { channels?: AgentContribution['channels'] }
+  const savedChannels = contribution.channels
+  contribution.channels = () => []
+
+  const daemon = await startDaemon({
+    home, pipe, memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, adapters: { claude: fake }, channelOf: () => undefined, door,
+    log: m => logs.push(m),
+  })
+  const chApi = door.apiFor('channels', own)
+  own.add(chApi.delivery.enable())
+  const api: ChannelsApi = { slots: chApi.slots, attention: chApi.attention, delivery: chApi.delivery, events: { emit: () => {} }, settings: { get: () => undefined }, log: m => logs.push(m) }
+  const ch: Channels = createChannels(api, await openStore(fsIo, home))
+  const doorApi = door.apiFor(EXT_ID, own)
+  const store = openEffortsStore({ io: fsIo, home })
+  await store.ready
+  const ctx: EffortsCtx = { store, slots: doorApi.slots, channels: () => Promise.resolve(ch), log: m => logs.push(m) }
+  own.add({ dispose: emitChanges({ events: doorApi.events, log: m => logs.push(m) }, ctx) })
+  for (const d of registerEffortVerbs({ verbs: doorApi.verbs, log: m => logs.push(m) }, Promise.resolve(ctx))) own.add(d)
+  for (const d of registerEffortRequests(doorApi, Promise.resolve(ctx))) own.add(d)
+
+  let app: ElectronApplication | undefined
+  try {
+    const ana = (await doorApi.slots.create({ kind: 'claude', cwd: home, name: 'ana' })).slotId
+    await waitUntil(() => doorApi.slots.get(ana)?.status === 'running', 30_000, 'ana running')
+
+    let page: Page
+    ;({ app, page } = await launch(home, pipe))
+    await page.waitForFunction(() => typeof window.__tether.ext?.regency?.model === 'function' && typeof window.__tether.ext?.efforts?.request === 'function')
+    const model = (): Promise<RegencyModel> => page.evaluate(() => window.__tether.ext.regency.model())
+    const request = (name: string, args?: unknown): Promise<any> => page.evaluate(([n, a]) => window.__tether.ext.efforts.request(n as string, a), [name, args] as const)
+    const until = async (what: string, fn: () => Promise<boolean>, ms = 15_000): Promise<void> => {
+      const end = Date.now() + ms
+      while (Date.now() < end) { if (await fn()) return; await page.waitForTimeout(100) }
+      throw new Error(`timeout: ${what}`)
+    }
+    const deskPanes = async (): Promise<string[]> => (await page.evaluate(() => window.__tether.systemDesks())).find(d => d.id === DESK)?.panes ?? []
+    const groupIds = (m: RegencyModel, status: string): string[] => m.efforts?.groups.find(g => g.status === status)?.rows.map(r => r.target.id) ?? []
+
+    // ---- 1. two fixed tabs on the Regency's desk ----
+    console.log('step 1')
+    await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
+    await page.waitForFunction(d => window.__tether.activeDesk() === d, DESK)
+    await until('Regência and Workbench on the desk', async () => JSON.stringify(await deskPanes()) === JSON.stringify([PANE, WORKBENCH]))
+    assert.equal(await page.locator('.ef-tab .ef-tab-pin').count(), 1, 'the Workbench tab wears the pin, no close')
+    assert.equal(await page.locator('.ef-tab .close').count(), 0)
+    await page.evaluate(() => window.__tether.ext.efforts.open())
+    await until('the command revealed it there, no second one', async () => (await page.evaluate(() => window.__tether.panelIds())).filter(p => p === WORKBENCH).length === 1 && (await deskPanes()).includes(WORKBENCH))
+    // Back to the Regency's tab.
+    await page.locator('.dv-tab:has(.tether-tab.regency)').click()
+    await page.waitForSelector('.rg .rg-efforts:not([hidden])')
+
+    // ---- 2. an effort by the request shows in the section ----
+    console.log('step 2')
+    const e1 = (await request('create', { title: 'Levantar a planta', owner: ana })).id as string
+    await until('e1 in Na fila', async () => groupIds(await model(), 'queued').includes(e1))
+    await page.waitForSelector(`.rg-efforts .rg-ef[data-target="effort:${e1}"]`)
+    assert.match(await page.locator(`.rg-ef[data-target="effort:${e1}"]`).innerText(), /Levantar a planta/)
+
+    // ---- 3. the "+" creates by the dialog ----
+    console.log('step 3')
+    await page.locator('.rg-ef-new').click()
+    await page.locator('.ef-dialog .ef-input[type="text"]').fill('Pintar a fachada')
+    await page.locator('.ef-dialog select').first().selectOption(ana)
+    await page.locator('.ef-dialog .ef-btn.solid').click()
+    await until('the dialog closed', async () => (await page.locator('.ef-dialog').count()) === 0)
+    await until('the new effort in the section', async () => (await model()).efforts?.groups.find(g => g.status === 'queued')?.count === 2)
+    await page.waitForSelector('.rg-ef:has-text("Pintar a fachada")')
+
+    // ---- 4. a decision: the card, answered by an option ----
+    console.log('step 4')
+    await request('set', { effort: e1, status: 'doing' })
+    const ask = door.verbs.find('efforts', 'ask')
+    assert.ok(ask)
+    const asked = await door.verbs.run(ask, { slotId: ana, state: doorApi.slots.get(ana)!, via: 'mcp', proven: true }, { effort: e1, question: 'Telha ou laje?', options: ['Telha', 'Laje'] })
+    assert.equal(asked.isError, undefined, asked.text)
+    await until('the decision in "Esperam você"', async () => (await model()).waiting.some(w => w.reason === 'decision' && w.target.id === e1))
+    const card = page.locator(`.rg-waiting .rg-dec[data-target="effort:${e1}"]`)
+    await card.waitFor()
+    assert.match(await card.innerText(), /Telha ou laje\?/)
+    assert.match(await card.innerText(), /Levantar a planta/)
+    assert.match(await card.innerText(), /ana/)
+    await page.waitForSelector(`.rg-ef[data-target="effort:${e1}"] .rg-qm`)
+    await page.screenshot({ path: join(SHOTS, 'regencia-efforts.png') })
+    await card.locator('.rg-dec-opt', { hasText: 'Laje' }).click()
+    await until('the card left "Esperam você"', async () => !(await model()).waiting.some(w => w.reason === 'decision') && (await card.count()) === 0)
+    const read = await request('read', { effort: e1 })
+    assert.equal(read.decisions[0].choice, 1, 'answered "Laje"')
+    assert.equal(read.effort.status, 'doing', 'answering does not change the status')
+    await until('the Workbench card lost its mark', async () => (await page.locator(`.ef-card[data-effort="${e1}"] .ef-qm`).count()) === 0)
+    await until('the section lost its mark', async () => (await page.locator(`.rg-ef[data-target="effort:${e1}"] .rg-qm`).count()) === 0)
+
+    // ---- 5. "Conferir": Aceitar takes it to Concluído ----
+    console.log('step 5')
+    await request('set', { effort: e1, status: 'review' })
+    const rev = page.locator(`.rg-waiting .rg-rev[data-target="effort:${e1}"]`)
+    await rev.waitFor()
+    assert.match(await rev.innerText(), /Conferir/)
+    await page.screenshot({ path: join(SHOTS, 'regencia-conferir.png') })
+    await rev.locator('.rg-accept').click()
+    await until('done', async () => (await request('read', { effort: e1 })).effort.status === 'done')
+    await until('out of "Esperam você", counted in Concluído', async () => {
+      const m = await model()
+      return !m.waiting.some(w => w.target.id === e1) && m.efforts?.groups.find(g => g.status === 'done')?.count === 1
+    })
+    assert.equal((await model()).efforts!.groups.find(g => g.status === 'done')!.collapsed, true, 'Concluído starts folded')
+  } finally {
+    contribution.channels = savedChannels
+    if (app) await killElectron(app, root).catch(() => {})
+    ch.dispose()
+    await door.delivery.flush().catch(() => {})
+    own.dispose()
+    door.delivery.dispose()
+    await daemon.close()
+    await door.mcp.close()
+    await removeHome(home)
+  }
+})

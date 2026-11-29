@@ -9,6 +9,9 @@ import {
   CMD, EFFORT_COMPONENT, EFFORT_LAYOUT, EFFORT_TAB, EFFORT_TYPE, WORKBENCH_COMPONENT, WORKBENCH_LAYOUT, WORKBENCH_PANE_ID, WORKBENCH_TAB, WORKBENCH_TITLE,
 } from './manifest.ts'
 import { EffortsClient } from './renderer/client.ts'
+import { openCreateDialog } from './renderer/create-dialog.ts'
+import { effortEmbeds, type WorkbenchPaneSpec } from './renderer/embed.ts'
+import { createEffortSource } from './renderer/embed-source.ts'
 import { el } from './renderer/dom.ts'
 import { EffortPane } from './renderer/effort-pane.ts'
 import { effortIdOf, effortPaneId, effortParams, gestureOf, paneTitle, peekSize, type PeekSize } from './renderer/effort-rules.ts'
@@ -31,6 +34,14 @@ class WorkbenchTab implements ITabRenderer {
 
   init(p: GroupPanelPartInitParameters): void {
     const paneId = p.api.id
+    // With a home given (the Regency's desk) the Workbench is a fixed tab there: the pin says so, there is no close.
+    if (effortEmbeds.docked()) {
+      const pin = el('span', 'ef-tab-pin')
+      pin.title = 'Guia fixa da Regência'
+      pin.append(glyph('push-pin'))
+      this.element.append(glyph('kanban'), el('span', 'ef-tab-title', WORKBENCH_TITLE), pin)
+      return
+    }
     this.close.title = 'Fechar painel'
     this.close.setAttribute('aria-label', 'Fechar painel')
     this.close.append(glyph('x'))
@@ -161,12 +172,36 @@ export function activate(ui: TetherUi): Disposable[] {
     retryTimer = setTimeout(() => { retryTimer = undefined; void client.load() }, 2000)
   })
 
+  const workbenchSpec = (): WorkbenchPaneSpec => ({
+    id: WORKBENCH_PANE_ID, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB, title: WORKBENCH_TITLE, params: stateParams(defaultState()),
+  })
+  // With a home given (the Regency's desk), "Abrir a Workbench" reveals it there; else one on the current desk.
   const open = (): void => {
+    if (effortEmbeds.docked()?.reveal()) return
     if (ui.panes.find(WORKBENCH_PANE_ID)) { ui.panes.reveal(WORKBENCH_PANE_ID); return }
-    ui.panes.open({
-      id: WORKBENCH_PANE_ID, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB, title: WORKBENCH_TITLE, params: stateParams(defaultState()),
-    })
+    ui.panes.open(workbenchSpec())
   }
+
+  /** "Novo effort" outside the Workbench (the Regency's "+"): the same dialog, over the window. */
+  const createEffort = async (opener?: HTMLElement): Promise<void> => {
+    client.start()
+    const layer = el('div', 'ef-layer')
+    document.body.append(layer)
+    try {
+      await openCreateDialog(layer, {
+        agents: host.agents(), desks: host.desks(), labels: client.labels(), desk: host.currentDesk(),
+        submit: async v => {
+          try {
+            await client.request('create', { title: v.title, owner: v.owner, ...(v.desk ? { desk: v.desk } : {}), ...(v.labels.length > 0 ? { labels: v.labels } : {}) })
+            return undefined
+          } catch (e) { return (e as Error).message || 'Não foi possível criar o effort.' }
+        },
+      }, opener)
+    } finally { layer.remove() }
+  }
+
+  const source = createEffortSource({ client, open: openEffort, create: createEffort, workbench: workbenchSpec })
+  client.start()
 
   ui.test.expose('open', open)
   ui.test.expose('snapshot', () => live?.snapshot())
@@ -178,11 +213,13 @@ export function activate(ui: TetherUi): Disposable[] {
   const effortHost: EffortHost = {
     client: host.client, agents: host.agents, agentState: host.agentState, desks: host.desks, onDidChangeWorld: host.onDidChangeWorld,
     mountChannel: (div, channelId, opts) => channelEmbeds.mount(div, channelId, opts),
-    openFile: p => ui.openers.open(p, {}),
+    openFile: p => ui.openers.open(p, { side: false, root: p.replace(/[\\/][^\\/]*$/, '') }),
   }
 
   return [
     watch,
+    effortEmbeds.publish(source),
+    source,
     { dispose: () => { if (retryTimer !== undefined) clearTimeout(retryTimer); client.dispose() } },
     ui.commands.registerCommand(CMD.openWorkbench, open),
     ui.panes.register({
@@ -195,6 +232,9 @@ export function activate(ui: TetherUi): Disposable[] {
       },
       createTab: () => new WorkbenchTab(id => { ui.panes.close(id) }) as unknown as ITabRenderer,
       has: id => id === WORKBENCH_PANE_ID && live !== undefined,
+      tabMenu: (_id, x, y) => {
+        if (effortEmbeds.docked()) ui.menus.context(x, y, [{ icon: 'push-pin', label: 'A Workbench é uma guia fixa da Regência', disabled: true, run: () => {} }])
+      },
     }),
     ui.panes.register({
       ...EFFORT_LAYOUT, hasSlot: false, icon: 'clipboard-text', peek: 'fresh',
