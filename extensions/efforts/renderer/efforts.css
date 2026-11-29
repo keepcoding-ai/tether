@@ -458,3 +458,72 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-wb[data-tier="mobile"] .ef-fctl .ef-pop-ib { width: 36px; height: 36px; }
 .ef-wb[data-tier="mobile"] .ef-fctl .ef-pop-ib svg.ph { width: 16px; height: 16px; }
 .ef-wb[data-tier="mobile"] .ef-fctl .ef-pop-new { min-height: 44px; font-size: 13px; }
+
+/* ---- the Kanban and the List by tier (the pane's width, `data-tier` on .ef-wb; never the window) ---- */
+
+/* Kanban, desktop and the default: the five columns side by side, an empty one narrow. */
+.ef-board { display: flex; flex-wrap: nowrap; }
+.ef-col { flex: 1 1 0; }
+.ef-col.empty { flex: 0 0 84px; }
+.ef-tabs, .ef-wide-only { display: none; }
+
+/* Kanban, wide: the five, and each card also shows the next step (and the now behind a decision). */
+.ef-wb[data-tier="wide"] .ef-wide-only { display: flex; flex-direction: column; gap: 4px; }
+.ef-wb[data-tier="wide"] .ef-col { padding: 8px; }
+.ef-wb[data-tier="wide"] .ef-card { padding: 10px 12px 9px; gap: 7px; font-size: 13px; }
+
+/* Kanban, tablet: the columns with someone wrap in rows of two or three; the empty ones fold into a thin rail at the end. */
+.ef-wb[data-tier="tablet"] .ef-board { flex-wrap: wrap; }
+.ef-wb[data-tier="tablet"] .ef-col { flex: 1 1 220px; }
+.ef-wb[data-tier="tablet"] .ef-col.empty { flex: 0 0 auto; order: 9; padding: 4px 10px; }
+.ef-wb[data-tier="tablet"] .ef-col.empty > :not(h3) { display: none; }
+.ef-wb[data-tier="tablet"] .ef-col.empty > h3 { flex-direction: row; align-items: center; gap: 6px; }
+
+/* Kanban, mobile: a tab per state with its count, and the open state's column alone, full width. */
+.ef-wb[data-tier="mobile"] .ef-board { flex-wrap: wrap; gap: 8px; }
+.ef-wb[data-tier="mobile"] .ef-tabs { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 0 100%; }
+.ef-tab { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg-dim); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.ef-tab-n { font-variant-numeric: tabular-nums; }
+.ef-tab.empty { opacity: .65; }
+.ef-tab[aria-selected="true"] { color: var(--fg); background: var(--bg-3); border-color: var(--accent); opacity: 1; }
+.ef-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ef-wb[data-tier="mobile"] .ef-col { display: none; }
+.ef-wb[data-tier="mobile"] .ef-col.active { display: block; flex: 1 1 100%; }
+.ef-wb[data-tier="mobile"] .ef-col.active.empty { border-style: solid; background: var(--bg-2); }
+.ef-wb[data-tier="mobile"] .ef-col > h3 { display: none; }
+
+/* List, desktop and the default: seven columns, the title takes the largest share; wide adds Now. */
+.ef-tb [data-col="now"] { display: none; }
+.ef-tb th[data-col="title"] { width: 30%; } .ef-tb th[data-col="status"] { width: 9%; } .ef-tb th[data-col="owner"] { width: 15%; }
+.ef-tb th[data-col="decision"] { width: 20%; } .ef-tb th[data-col="labels"] { width: 12%; } .ef-tb th[data-col="desk"] { width: 7%; }
+.ef-tb th[data-col="updated"] { width: 7%; }
+.ef-tb td.ef-c-title { white-space: normal; overflow-wrap: anywhere; }
+.ef-tb td.ef-c-owner { white-space: normal; }
+.ef-th-plain { cursor: default; }
+.ef-wb[data-tier="wide"] .ef-tb [data-col="now"] { display: table-cell; }
+.ef-wb[data-tier="wide"] .ef-tb td.ef-c-agora { white-space: normal; }
+.ef-wb[data-tier="wide"] .ef-tb th[data-col="title"] { width: 24%; } .ef-wb[data-tier="wide"] .ef-tb th[data-col="status"] { width: 7%; }
+.ef-wb[data-tier="wide"] .ef-tb th[data-col="owner"] { width: 12%; } .ef-wb[data-tier="wide"] .ef-tb th[data-col="decision"] { width: 16%; }
+.ef-wb[data-tier="wide"] .ef-tb th[data-col="now"] { width: 18%; } .ef-wb[data-tier="wide"] .ef-tb th[data-col="labels"] { width: 10%; }
+.ef-wb[data-tier="wide"] .ef-tb th[data-col="desk"] { width: 6%; } .ef-wb[data-tier="wide"] .ef-tb th[data-col="updated"] { width: 7%; }
+
+/* List, tablet: Title, State, Owner, Decision. */
+.ef-wb[data-tier="tablet"] .ef-tb [data-col="labels"], .ef-wb[data-tier="tablet"] .ef-tb [data-col="desk"], .ef-wb[data-tier="tablet"] .ef-tb [data-col="updated"] { display: none; }
+.ef-wb[data-tier="tablet"] .ef-tb th[data-col="title"] { width: 38%; } .ef-wb[data-tier="tablet"] .ef-tb th[data-col="status"] { width: 16%; }
+.ef-wb[data-tier="tablet"] .ef-tb th[data-col="owner"] { width: 22%; } .ef-wb[data-tier="tablet"] .ef-tb th[data-col="decision"] { width: 24%; }
+
+/* List, mobile: no table. The headers become sort chips; each row is a card (title, then owner and state, then the open decision). */
+.ef-wb[data-tier="mobile"] .ef-tb, .ef-wb[data-tier="mobile"] .ef-tb thead, .ef-wb[data-tier="mobile"] .ef-tb tbody { display: block; background: none; border: 0; }
+.ef-wb[data-tier="mobile"] .ef-tb thead tr { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.ef-wb[data-tier="mobile"] .ef-tb th { display: block; width: auto; border: 0; background: none; }
+.ef-wb[data-tier="mobile"] .ef-tb th[data-col="labels"], .ef-wb[data-tier="mobile"] .ef-tb th[data-col="desk"], .ef-wb[data-tier="mobile"] .ef-tb th[data-col="now"] { display: none; }
+.ef-wb[data-tier="mobile"] .ef-th { width: auto; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-2); }
+.ef-wb[data-tier="mobile"] .ef-tb tr.ef-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title title" "owner status" "dec dec"; gap: 6px 8px; align-items: center; background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 8px; }
+.ef-wb[data-tier="mobile"] .ef-tb td { display: block; padding: 0; border: 0; min-width: 0; white-space: normal; overflow: visible; }
+.ef-wb[data-tier="mobile"] .ef-tb td[data-col="title"] { grid-area: title; }
+.ef-wb[data-tier="mobile"] .ef-tb td[data-col="owner"] { grid-area: owner; }
+.ef-wb[data-tier="mobile"] .ef-tb td[data-col="status"] { grid-area: status; }
+.ef-wb[data-tier="mobile"] .ef-tb td[data-col="decision"] { grid-area: dec; }
+.ef-wb[data-tier="mobile"] .ef-tb td[data-col="decision"]:has(> .ef-mut) { display: none; }
+.ef-wb[data-tier="mobile"] .ef-tb td[data-col="labels"], .ef-wb[data-tier="mobile"] .ef-tb td[data-col="desk"], .ef-wb[data-tier="mobile"] .ef-tb td[data-col="updated"], .ef-wb[data-tier="mobile"] .ef-tb td[data-col="now"] { display: none; }
+.ef-wb[data-tier="mobile"] .ef-row:hover td { background: none; }

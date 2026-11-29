@@ -7,7 +7,6 @@ import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-co
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DrawCtx } from './card.ts'
 import { openCreateDialog } from './create-dialog.ts'
-import { tierOf } from '../../regency/renderer/layout-rules.ts'
 import { el } from './dom.ts'
 import { WORKBENCH_HINTS } from './effort-rules.ts'
 import { createFilterBar } from './filter-bar.ts'
@@ -17,6 +16,7 @@ import { DESK_GONE_TEXT, deskView } from './desk-rules.ts'
 import { signalOf } from './code-rules.ts'
 import { openLabelEditor } from './label-editor.ts'
 import { usesByLabel } from './label-rules.ts'
+import { tierOf, type Tier } from '../../regency/renderer/layout-rules.ts'
 import { createKanban } from './kanban.ts'
 import { createList } from './list-view.ts'
 import { createMural } from './mural.ts'
@@ -57,6 +57,8 @@ export class WorkbenchPane implements IContentRenderer {
   private frame = 0
   private clock: ReturnType<typeof setInterval> | undefined
   private resize: ResizeObserver | undefined
+  /** The tier of the pane's own width (the ruler of four); the views read it from `data-tier` on the root. */
+  private tier: Tier = 'desktop'
 
   private readonly sub = el('span', 'ef-sub')
   private readonly deskSel = el('select', 'ef-sel ef-desksel')
@@ -65,7 +67,7 @@ export class WorkbenchPane implements IContentRenderer {
   private readonly newBtn = el('button', 'ef-btn pri')
   private readonly main = el('div', 'ef-main')
   private readonly notice = el('div', 'ef-notice')
-  private readonly kanban = createKanban((id, how) => { this.host.openEffort(id, how) }, () => { this.set({ allDone: !this.state.allDone }) })
+  private readonly kanban = createKanban((id, how) => { this.host.openEffort(id, how) }, () => { this.set({ allDone: !this.state.allDone }) }, tab => { this.set({ tab }) })
   private readonly list = createList((id, how) => { this.host.openEffort(id, how) }, key => { this.sortBy(key) })
   private readonly mural = createMural({
     open: (id, how) => { this.host.openEffort(id, how) },
@@ -97,6 +99,7 @@ export class WorkbenchPane implements IContentRenderer {
       const w = this.element.clientWidth
       if (w > 0) { this.applyTier(w); this.kanban.refit(); this.list.refit(); this.mural.refit() }
     })
+    this.resize.observe(this.element)
     this.resize.observe(this.main)
     this.clock = setInterval(() => {
       if (this.element.offsetParent === null || document.hidden) return
@@ -113,7 +116,9 @@ export class WorkbenchPane implements IContentRenderer {
     const next = tierOf(width)
     if (this.element.dataset.tier === next) return
     this.element.dataset.tier = next
+    this.tier = next
     this.bar.refit()
+    this.schedule()
   }
 
   dispose(): void {
@@ -334,7 +339,7 @@ export class WorkbenchPane implements IContentRenderer {
     if (waiting) this.drawNotice(c.error)
     if (kanban) {
       const columns = boardColumns(all, this.state, now)
-      this.kanban.update(columns, anyFilter(this.state.filter), on && !barOn(this.state.filter), ctx, this.state.allDone)
+      this.kanban.update(columns, anyFilter(this.state.filter), on && !barOn(this.state.filter), ctx, this.state.allDone, { tier: this.tier, tab: this.state.tab })
       c.wantCode(columns.flatMap(col => col.cards.map(s => s.id)))
     } else if (view === 'mural') {
       const cards = muralOrder(shown)
