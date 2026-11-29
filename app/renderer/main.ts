@@ -916,9 +916,9 @@ function emptyPanelOptions(cwd: string | undefined, origin: EmptyOrigin = 'layou
 }
 
 /** Adds any pane (slot, note, empty) relative to `reference` at `target`'s level, in its desk or the drawer; `into` forces the drawer. */
-/** The pane (by its id, or the component it is being opened with) belongs to the general area only (`affinity: 'desk'`). */
+/** The pane (by its id, or the component it is being opened with) belongs to the general area only (`placement: 'main-area'`). */
 function deskOnly(id: string, component?: string): boolean {
-  return (component ? paneTypes.byComponent(component) : liveTypeOf(paneTypes, id))?.affinity === 'desk'
+  return (component ? paneTypes.byComponent(component) : liveTypeOf(paneTypes, id))?.placement === 'main-area'
 }
 
 function addPaneOptions(options: AddPanelOptions, target?: Target, reference?: string, into?: 'drawer'): IDockviewPanel {

@@ -22,7 +22,7 @@ export const IMMERSION_KEY = 'ctrl+shift+\\'
 
 /** The pane type as layout.json knows it (declared, so a saved Regency keeps its place with the extension off). */
 export const REGENCY_LAYOUT: PaneTypeContribution = {
-  id: 'regency', affinity: 'desk', idPrefix: REGENCY_PREFIX, component: REGENCY_COMPONENT, tabComponent: REGENCY_TAB,
+  id: 'regency', placement: 'main-area', idPrefix: REGENCY_PREFIX, component: REGENCY_COMPONENT, tabComponent: REGENCY_TAB,
   optionsOf: p => ({ id: p.id, component: REGENCY_COMPONENT, tabComponent: REGENCY_TAB, title: REGENCY_TITLE, params: p.params ?? {} }),
 }
 

@@ -5,6 +5,6 @@ import type { PaneTypeContribution } from '../types.ts'
 import { PREVIEW_COMPONENT, PREVIEW_FALLBACK_TITLE, PREVIEW_PREFIX, PREVIEW_TAB, PREVIEW_TYPE } from './renderer/preview-rules.ts'
 
 export const REPLACE_PREVIEW_LAYOUT: PaneTypeContribution = {
-  id: PREVIEW_TYPE, affinity: 'desk', idPrefix: PREVIEW_PREFIX, component: PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB,
+  id: PREVIEW_TYPE, placement: 'main-area', idPrefix: PREVIEW_PREFIX, component: PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB,
   optionsOf: p => ({ id: p.id, component: PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB, title: p.title ?? PREVIEW_FALLBACK_TITLE, params: {} }),
 }

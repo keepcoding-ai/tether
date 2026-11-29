@@ -15,7 +15,7 @@ describe('replace preview: identity and title', () => {
     assert.equal(REPLACE_PREVIEW_LAYOUT.idPrefix, 'search-preview:')
     assert.equal(REPLACE_PREVIEW_LAYOUT.component, PREVIEW_COMPONENT)
     assert.equal(REPLACE_PREVIEW_LAYOUT.tabComponent, PREVIEW_TAB)
-    assert.equal(REPLACE_PREVIEW_LAYOUT.affinity, 'desk')
+    assert.equal(REPLACE_PREVIEW_LAYOUT.placement, 'main-area')
     assert.ok(newPreviewId(1234).startsWith(PREVIEW_PREFIX))
     assert.deepEqual(manifest.contributes?.paneTypes, [REPLACE_PREVIEW_LAYOUT])
   })

@@ -26,13 +26,13 @@ export const CMD = { openWorkbench: 'efforts.open-workbench' } as const
 
 /** The pane type as layout.json knows it (declared, so a saved Workbench keeps its place with the extension off). */
 export const WORKBENCH_LAYOUT: PaneTypeContribution = {
-  id: 'efforts-workbench', affinity: 'desk', idPrefix: WORKBENCH_PREFIX, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB,
+  id: 'efforts-workbench', placement: 'main-area', idPrefix: WORKBENCH_PREFIX, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB,
   optionsOf: p => ({ id: p.id, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB, title: WORKBENCH_TITLE, params: p.params ?? {} }),
 }
 
 /** The effort's tab as layout.json knows it; everything is rebuilt from the params `{effortId}` (the title is read again on load). */
 export const EFFORT_LAYOUT: PaneTypeContribution = {
-  id: EFFORT_TYPE, affinity: 'desk', idPrefix: EFFORT_PREFIX, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB,
+  id: EFFORT_TYPE, placement: 'main-area', idPrefix: EFFORT_PREFIX, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB,
   optionsOf: p => ({ id: p.id, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB, title: p.title ?? 'Effort', params: p.params ?? {} }),
 }
 

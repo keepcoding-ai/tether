@@ -90,10 +90,9 @@ export interface PaneTypeContribution {
   owns?(pane: SavedPaneShape): boolean
   /** The dockview options of a pane from its saved state (moving a pane between desks rebuilds it from these). */
   optionsOf(pane: SavedPaneShape): PaneOptionsShape
-  /**
-   * Where a pane of this type may live. 'desk': always the general area (a desk or the drawer), never a pad: opening it
-   * from a pad lands on the Foco de Mesa, and "Mover…" offers no pad. Screens like the settings have it. Default: anywhere.
-   */
+  /** Lives only in a desk's main area: never in a pad or the drawer. Default: anywhere. */
+  placement?: 'main-area'
+  /** @deprecated use `placement: 'main-area'`. Still read from outside extensions: the registry normalizes it on register. */
   affinity?: 'desk'
 }
 
