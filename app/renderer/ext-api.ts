@@ -25,6 +25,7 @@ import type { OpenFileOptions } from './file-open.ts'
 import type { LinkTarget } from '../shared/links.ts'
 import type { LinkOrigin } from './link-open.ts'
 import type { LinkElementOptions } from './link-element.ts'
+import type { BrowserOpener } from './link-menu.ts'
 import type { ProjectFolder } from './workspace.ts'
 import type { AgentUi } from './agent-ui.ts'
 import type { ProfileOption } from './profile-options.ts'
@@ -196,6 +197,25 @@ export interface FileOpener {
   id: string
   canOpen(path: string, opts: OpenFileOptions): boolean
   open(path: string, opts: OpenFileOptions): void
+  /**
+   * Which pane `open` would show the file in, without opening anything: the quick view of a file link ("Espiar" /
+   * "Visualizar") shows that pane in its card. Absent: the opener's files have no quick view (the gesture opens them).
+   */
+  paneFor?(path: string, opts: OpenFileOptions): FilePane | undefined
+}
+
+/** The pane an opener shows a file in (FileOpener.paneFor). */
+export interface FilePane {
+  /** The pane type (a slot-less one, as `panes.peekNew` takes it). */
+  typeId: string
+  /** A tab already showing the file: the card lends it instead of building a copy. */
+  existing?: string
+  /** The copy the card builds when no tab shows the file (as `PaneType.optionsOf` reads them; "Abrir nesta mesa" makes the tab from them). */
+  id: string
+  title?: string
+  params?: Record<string, unknown>
+  /** Called once the pane is in the card (lent or built): puts it at the place the link names (a line and column). */
+  reveal?(paneId: string): void
 }
 
 /**
@@ -873,10 +893,11 @@ export interface TetherUi {
      */
     provideBridge(source: { browser(): string | undefined; open(url: string): void }): IDisposable
     /**
-     * The browser extension tells the core how to open an http(s) link in a tab of the person's own ("Abrir no navegador do
-     * tether", and "Abrir ao lado": in the group of `originPane`, the pane the link was clicked in).
+     * The browser extension tells the core how to open an http(s) link in a tab of the person's own ("Abrir em guia", and
+     * "Abrir ao lado": in the group of `originPane`, the pane the link was clicked in), and, with `peek`, how to show it in the
+     * quick view ("Espiar" / "Visualizar").
      */
-    provideBrowser(source: { open(url: string, opts: { side: boolean; originPane?: string }): void }): IDisposable
+    provideBrowser(source: BrowserOpener): IDisposable
   }
   layout: {
     /** A pane's params changed (dockview's updateParameters): the layout is saved soon. */
