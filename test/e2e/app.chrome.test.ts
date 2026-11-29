@@ -278,7 +278,12 @@ test('app chrome: tokens, cards, toolbar and desk capsule (phase 4, slices 1 to 
 
     // Geometry: the full --gap between the cards, flush against the icon strip (pads closed), --gap at the bottom.
     const desk = (await rects(page, '.desk-layer.desk:not(.inactive), .desk-layer:not(.inactive) > .desk'))[0]!
-    const cards = (await rects(page, '.desk-layer:not(.inactive) .frame-dock')).sort((x, y) => x.left - y.left)
+    // A frame split into groups (50977da0) draws its cards as the groups, a half --gap inside the frame on every side:
+    // the frame loses its own inset, so its box overshoots the visible card by that half. Measure what the eye sees.
+    const cards = (await page.evaluate(() => Array.from(document.querySelectorAll('.desk-layer:not(.inactive) .frame-dock')).map(e => {
+      const r = e.getBoundingClientRect(); const i = e.querySelector('.dv-sash') ? 4 : 0
+      return { left: r.left + i, top: r.top + i, right: r.right - i, bottom: r.bottom - i, width: r.width - 2 * i, height: r.height - 2 * i }
+    }))).sort((x, y) => x.left - y.left)
     assert.equal(cards.length, 2, 'two cards')
     assert.ok(Math.abs(cards[1]!.left - cards[0]!.right - 8) <= 1, `gap between cards: ${cards[1]!.left - cards[0]!.right}`)
     // Pad closed (icon strip showing): the outermost frame is flush with the strip, so no gap on that side.
@@ -917,14 +922,17 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     const statusIcons = await page.locator('#status-area button.status-btn').count()
     // The system desks' pills (the browser extension's "Browser") sit right after the Drawer's, each a Tab stop.
     const sysPills = await page.locator('#desk-switch .seg.sys').count()
-    for (let i = 0; i < 5 + sysPills + statusIcons; i++) { await press(page, 'Tab'); stops.push(await focusId(page)) }
+    for (let i = 0; i < 8 + sysPills + statusIcons; i++) { await press(page, 'Tab'); stops.push(await focusId(page)) }
     assert.equal(stops[0], '#btn-extensions')
     assert.equal(stops[1], '#btn-drawer')
     for (let i = 0; i < sysPills; i++) assert.equal(stops[2 + i], 'button.seg.gav.sys', `system pill ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
     assert.match(stops[2 + sysPills]!, /^div\.seg\.on$/, `the active capsule tab is a Tab stop: ${JSON.stringify(stops)}`)
     assert.equal(stops[3 + sysPills], 'button.seg.desk-add', 'the capsule plus button (new desk) is the next stop')
-    for (let i = 0; i < statusIcons; i++) assert.equal(stops[4 + sysPills + i], 'button.ib.status-btn', `status icon ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
-    assert.equal(stops[4 + sysPills + statusIcons], '#conn')
+    assert.equal(stops[4 + sysPills], 'button.seg.desk-options', 'the capsule options button (d216e67d) follows the plus')
+    assert.match(stops[5 + sysPills]!, /^input./, 'the session search box (320c2015) is next')
+    assert.equal(stops[6 + sysPills], '#btn-bell', 'the bell (fae410d0) is next')
+    for (let i = 0; i < statusIcons; i++) assert.equal(stops[7 + sysPills + i], 'button.ib.status-btn', `status icon ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
+    assert.equal(stops[7 + sysPills + statusIcons], '#conn')
 
     // ---- Theme menu: keys and focus return ----
     await page.locator('#btn-theme').focus()
