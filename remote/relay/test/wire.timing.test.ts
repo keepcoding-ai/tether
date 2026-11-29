@@ -392,7 +392,7 @@ const LOOPBACK = ['127.0.0.0/8', '::1']
 
 describe('relay over sockets: the entrance behind a proxy', () => {
   test('with the loopback trusted, clients with different X-Forwarded-For do not share the per-IP limit', async () => {
-    const { r } = await relay({ limits: { connsPerIp: 2 }, trustProxy: LOOPBACK })
+    const { r } = await relay({ limits: { connsPerIp4: 2 }, trustProxy: LOOPBACK })
     assert.deepEqual(
       [await openRaw(r.port, '198.51.100.1'), await openRaw(r.port, '198.51.100.1'), await openRaw(r.port, '198.51.100.2'), await openRaw(r.port, '198.51.100.2')],
       [101, 101, 101, 101],
@@ -408,7 +408,8 @@ describe('relay over sockets: the entrance behind a proxy', () => {
 
   test('without trustProxy, or when the socket is not a trusted proxy, the header is ignored', async () => {
     for (const trustProxy of [undefined, ['10.0.0.0/8']]) {
-      const { r } = await relay({ limits: { connsPerIp: 2 }, trustProxy })
+      // The loopback may be ::1 or 127.0.0.1: the ceiling is the same for both families here.
+      const { r } = await relay({ limits: { connsPerIp: 2, connsPerIp4: 2 }, trustProxy })
       assert.deepEqual([await openRaw(r.port, '198.51.100.1'), await openRaw(r.port, '198.51.100.2')], [101, 101])
       assert.equal(await openRaw(r.port, '198.51.100.3'), 429, 'all three are the one socket address')
       assert.equal(await openRaw(r.port), 429)

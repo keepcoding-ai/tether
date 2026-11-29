@@ -38,8 +38,8 @@ quase nunca entram na conta. Sobem só quando:
 | limite | sobe para | quando |
 |---|---|---|
 | `maxConns` | 1,25 × os sockets | a carga passa de 8 000 sockets (um processo segura todos) |
-| `connsPerIp`, `pendingPerIp` | `--nat` | mais aparelhos atrás de um endereço do que o padrão (20 e 5) |
-| `verifiesPerIpPerMinute` | 3 × `--nat` | idem (padrão 60) |
+| `connsPerIp4`, `pendingPerIp` | `--nat` | mais aparelhos atrás de um endereço do que o padrão (100 e 5) |
+| `verifiesPerIpPerMinute` | 3 × `--nat` | mais de 20 aparelhos atrás de um endereço (padrão 60) |
 | `verifiesPerSecond` | 2 × `--ramp` | `--ramp` acima de 500 (padrão 1 000) |
 | `maxPending` | 2 × os apertos de mão simultâneos (512) | nunca, com o padrão de 2 000 |
 

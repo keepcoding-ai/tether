@@ -151,9 +151,11 @@ Os limites ajustáveis:
 |---|---|---|---|
 | `idleMs` | 90 000 | Conexão sem nenhum quadro por esse tempo é fechada. | `RELAY_LIMIT_IDLE_MS` |
 | `secondHousePingMs` | 5 000 | Tempo que a primeira casa tem para responder quando uma segunda prova a mesma chave. | `RELAY_LIMIT_SECOND_HOUSE_PING_MS` |
-| `connsPerIp` | 20 | Conexões simultâneas por IP. | `RELAY_LIMIT_CONNS_PER_IP` |
+| `connsPerIp` | 20 | Conexões simultâneas por bloco IPv6 `/64` (para IPv4, veja `connsPerIp4`). | `RELAY_LIMIT_CONNS_PER_IP` |
 | `pendingPerIp` | 5 | Conexões ainda não autenticadas por IP. | `RELAY_LIMIT_PENDING_PER_IP` |
-| `housesPerIp` | 6 | Conexões de casa por IP (autenticadas ou não): três casas, cada uma com uma segunda conexão enquanto reconecta. | `RELAY_LIMIT_HOUSES_PER_IP` |
+| `housesPerIp` | 6 | Conexões de casa por bloco IPv6 `/64` (autenticadas ou não): três casas, cada uma com uma segunda conexão enquanto reconecta. | `RELAY_LIMIT_HOUSES_PER_IP` |
+| `connsPerIp4` | 100 | Conexões simultâneas por endereço IPv4, que um CGNAT divide entre muitos assinantes (o `connsPerIp` vale para o `/64` IPv6). | `RELAY_LIMIT_CONNS_PER_IP4` |
+| `housesPerIp4` | 30 | Conexões de casa por endereço IPv4. | `RELAY_LIMIT_HOUSES_PER_IP4` |
 | `connsPer48` | 200 | Conexões simultâneas por bloco IPv6 `/48` (dez vezes o limite por `/64`). | `RELAY_LIMIT_CONNS_PER48` |
 | `pendingPer48` | 50 | Conexões ainda não autenticadas por bloco IPv6 `/48`. | `RELAY_LIMIT_PENDING_PER48` |
 | `housesPer48` | 60 | Conexões de casa por bloco IPv6 `/48`. | `RELAY_LIMIT_HOUSES_PER48` |
@@ -180,7 +182,7 @@ Os limites ajustáveis:
 | `deviceFlowPercent` | 50 | Cada aparelho tem o próprio limite de taxa no sentido aparelho para casa, esta porcentagem do da casa. Só estourar o próprio custa o bilhete e o IP; um aparelho sozinho não esvazia o da casa. Se vários juntos esvaziam o da casa, cai a rota que mais gastou no último segundo, sem recusar bilhete nenhum. | `RELAY_LIMIT_DEVICE_FLOW_PERCENT` |
 | `ticketDenyMs` | 600 000 | Por quanto tempo o relay recusa o bilhete de um aparelho que estourou o limite de taxa no sentido aparelho para casa. | `RELAY_LIMIT_TICKET_DENY_MS` |
 | `maxDeniedTickets` | 10 000 | Bilhetes recusados assim guardados ao mesmo tempo (o mais antigo sai primeiro). | `RELAY_LIMIT_MAX_DENIED_TICKETS` |
-| `floodsPerIp` | 5 | Estouros no sentido aparelho para casa de um IP, na janela abaixo. Acima disso, toda admissão desse IP leva a recusa uniforme sem verificar. | `RELAY_LIMIT_FLOODS_PER_IP` |
+| `floodsPerIp` | 5 | Estouros no sentido aparelho para casa de um IP para uma mesma casa, na janela abaixo. Acima disso, toda admissão desse IP naquela casa leva a recusa uniforme sem verificar; as outras casas, do mesmo IP, seguem. | `RELAY_LIMIT_FLOODS_PER_IP` |
 | `floodWindowMs` | 600 000 | Janela do limite anterior. | `RELAY_LIMIT_FLOOD_WINDOW_MS` |
 | `denyPerMinute` | 30 | Quadros de revogação (`H_DENY`) por minuto, por casa. | `RELAY_LIMIT_DENY_PER_MINUTE` |
 | `denyBurst` | 16 | Quadros de revogação de uma vez. | `RELAY_LIMIT_DENY_BURST` |
@@ -204,10 +206,18 @@ Os limites ajustáveis:
 
 ### Muitos aparelhos atrás de um IP (CGNAT, NAT, redes de empresa)
 
-O limite de conexões é por IP. Uma casa e 20 aparelhos na mesma rede (um escritório, uma operadora com CGNAT, uma casa com vários celulares) aparecem para o relay como o mesmo IP: são 21 conexões, acima do padrão de 20 (`connsPerIp`). O 21º é recusado com `429`.
+No Brasil o CGNAT é a regra: uma operadora móvel põe milhares de assinantes atrás de um IPv4 só. Por isso um endereço IPv4 tem tetos próprios, maiores que os de um `/64` IPv6 (que é de uma assinante só): `connsPerIp4` (100 conexões) e `housesPerIp4` (30 conexões de casa). O estouro de um aparelho conta por par (IP, casa), então um vizinho de CGNAT que estoura a própria casa não tranca a entrada dos outros nas casas deles.
 
-- Se os seus usuários costumam compartilhar rede, suba `RELAY_LIMIT_CONNS_PER_IP` (por exemplo para 60).
-- O limite `verifiesPerIpPerMinute` (60) vem calculado como três verificações por conexão permitida; se subir `connsPerIp`, suba esse na mesma proporção (três vezes o valor).
+**O resíduo, com números.** Todos atrás do mesmo IPv4 ainda dividem, por esse IPv4:
+
+- 100 conexões abertas ao mesmo tempo, e 30 delas de casa;
+- 5 conexões em aperto de mão ao mesmo tempo (`pendingPerIp`): seis celulares abrindo o app no mesmo instante, o sexto espera a vez e tenta de novo;
+- 60 verificações de assinatura por minuto (`verifiesPerIpPerMinute`): umas 60 entradas de aparelho ou de casa por minuto;
+- 5 tentativas de ponto de encontro (pareamento) por minuto (`pairMissPerIp`).
+
+Passou disso, quem chega leva `429` ou a recusa uniforme, e tenta de novo depois. Um atacante atrás do mesmo IPv4 consegue gastar essas cotas de todos; para tirar o relay inteiro do ar ele precisa de muitos endereços, e os tetos do processo (`maxConns`, `maxPending`, verificações) abrem espaço à custa da chave que tem mais.
+
+- Se os seus usuários costumam compartilhar rede, suba `RELAY_LIMIT_CONNS_PER_IP4`, e `RELAY_LIMIT_VERIFIES_PER_IP_PER_MINUTE` na mesma proporção (três verificações por conexão que um IP costuma reabrir por minuto).
 ### IPv6
 
 Para endereços IPv6 o relay conta por bloco `/64`, não por endereço: uma assinante recebe um `/64` inteiro, e contar os endereços um a um deixaria uma única pessoa encher a tabela. Na prática, todos os dispositivos de uma mesma rede IPv6 doméstica dividem o mesmo contador. Acima do `/64` há um segundo contador, por bloco `/48` (um *tunnel broker* entrega um `/48` inteiro de graça), com os limites `*Per48`, dez vezes os do `/64`. Valem as mesmas orientações do NAT. Endereços IPv4 mapeados (`::ffff:a.b.c.d`) são tratados como IPv4.

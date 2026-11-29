@@ -950,11 +950,14 @@ describe('relay core: token buckets, violations and the automatic ban', () => {
     core.shutdown()
   })
 
-  test('T8-4: floodsPerIp d2h overflows from one IP: its next D_ADMIT gets the uniform refusal with no check; another IP is admitted', async () => {
-    const t = timed({ routeFramesBurst: 2, routeFramesPerSecond: 1, floodsPerIp: 2 })
+  test('T8-4, T8R-5: floodsPerIp d2h overflows from one IP to one house: its next D_ADMIT there is refused with no check; another IP, or another house from that IP, is admitted', async () => {
+    // Each route's own bucket is half the house's: both devices overflow their own before the house runs dry.
+    const t = timed({ routeFramesBurst: 4, routeFramesPerSecond: 1, floodsPerIp: 2 })
     const { core, logs } = t
     const h = await makeHome()
     await house(core, h)
+    const neighbour = await makeHome()
+    await house(core, neighbour)
     const ip = nextIp()
     for (let i = 0; i < 2; i++) {
       const d = await device(core, await makeDevice(h, AUD), { ip })
@@ -967,6 +970,7 @@ describe('relay core: token buckets, violations and the automatic ban', () => {
     assert.deepEqual(capped, offline)
     assert.ok(logs.some(l => l.includes('"limit.flood"')))
     assert.equal((await device(core, fresh)).reply, 'R_OK', 'the same ticket from another IP')
+    assert.equal((await device(core, await makeDevice(neighbour, AUD), { ip })).reply, 'R_OK', 'behind the same CGNAT, another house is reached')
     core.shutdown()
   })
 
@@ -1174,7 +1178,7 @@ describe('relay core: the entrance under a stranger with many addresses (T8-1)',
     assert.equal(conns.core.canAccept(v6(0xad, 0), 'device'), true, 'the /48 next to it')
     conns.core.shutdown()
 
-    const houses = relay({ housesPerIp: 2, housesPer48: 3 })
+    const houses = relay({ housesPerIp: 2, housesPer48: 3, housesPerIp4: 4 })
     const hc = houses.core
     for (let i = 0; i < 2; i++) assert.ok(hc.attach(new FakeConn(), 'house', v6(0xae, 1)))
     assert.equal(hc.canAccept(v6(0xae, 1), 'house'), false, 'a third house socket of one /64')
@@ -1183,10 +1187,17 @@ describe('relay core: the entrance under a stranger with many addresses (T8-1)',
     assert.ok(hc.attach(new FakeConn(), 'house', v6(0xae, 2)), 'the third house socket of the /48')
     assert.equal(hc.canAccept(v6(0xae, 3), 'house'), false, 'a fourth house socket of the /48, from a fresh /64')
     assert.ok(hc.attach(new FakeConn(), 'house', v6(0xaf, 1)), 'the /48 next to it')
+    // An IPv4 address is shared by a NAT: it has a larger ceiling of its own (T8R-5).
     const ip = nextIp()
-    for (let i = 0; i < 2; i++) assert.ok(hc.attach(new FakeConn(), 'house', ip))
-    assert.equal(hc.canAccept(ip, 'house'), false, 'an IPv4 address has the /64 ceiling of houses')
-    assert.equal(RELAY_LIMITS.housesPerIp, 6)
+    for (let i = 0; i < 4; i++) assert.ok(hc.attach(new FakeConn(), 'house', ip), `IPv4 house ${i + 1}`)
+    assert.equal(hc.canAccept(ip, 'house'), false, 'past housesPerIp4')
+    assert.deepEqual([RELAY_LIMITS.housesPerIp, RELAY_LIMITS.housesPerIp4, RELAY_LIMITS.connsPerIp4], [6, 30, 100])
+    // Five pending sockets per key still; settled ones are counted against connsPerIp4, not connsPerIp.
+    const v4 = relay({ connsPerIp: 2, connsPerIp4: 3 })
+    const ip4 = nextIp()
+    for (let i = 0; i < 3; i++) assert.ok(v4.core.attach(new FakeConn(), 'device', ip4))
+    assert.equal(v4.core.canAccept(ip4, 'device'), false, 'past connsPerIp4')
+    v4.core.shutdown()
     hc.shutdown()
   })
 

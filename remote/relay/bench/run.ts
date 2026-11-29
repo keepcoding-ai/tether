@@ -296,7 +296,8 @@ function benchLimits(o: Options, totalSockets: number): Partial<RelayLimits> {
   const raise = (k: keyof RelayLimits, need: number): void => { if (need > RELAY_LIMITS[k]) l[k] = need }
   raise('maxConns', Math.ceil(totalSockets * 1.25))
   // Behind one NAT every device of it may be connected, and all of them may be handshaking at once.
-  raise('connsPerIp', o.nat)
+  // The bench's clients are IPv4: their ceiling of connections is connsPerIp4.
+  raise('connsPerIp4', o.nat)
   raise('pendingPerIp', o.nat)
   // Three verifications per socket an address may hold per minute, as the default is sized.
   raise('verifiesPerIpPerMinute', 3 * o.nat)

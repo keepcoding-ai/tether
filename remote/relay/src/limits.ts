@@ -24,6 +24,13 @@ export const RELAY_LIMITS = {
    * house that reconnects holds a second socket while the first is asked (5.1): three houses, two sockets each.
    */
   housesPerIp: 6,
+  /**
+   * The same two ceilings for an IPv4 address, which is not one subscriber as a /64 is: behind a CGNAT, thousands share
+   * it (T8R-5). Larger, and the process-wide ceilings, which make room at the expense of the key that holds the most
+   * (T8R-1, T8R-2), keep one address from taking the relay.
+   */
+  connsPerIp4: 100,
+  housesPerIp4: 30,
   routesPerHouse: ROUTES_PER_HOUSE,
   /** D_PAIR with no listen, per IP, in `pairMissWindowMs`; beyond it every D_PAIR of that IP is refused (5.7). */
   pairMissPerIp: 5,
@@ -121,7 +128,10 @@ export const RELAY_LIMITS = {
   ticketDenyMs: 600_000,
   /** Tickets so refused, kept at once; a full table forgets the oldest first. */
   maxDeniedTickets: 10_000,
-  /** d2h overflows of one IP in `floodWindowMs`; beyond it every D_ADMIT of that IP is refused with no check. */
+  /**
+   * d2h overflows of one IP towards one house in `floodWindowMs`; beyond it every D_ADMIT of that IP to that house is
+   * refused with no check. Per pair, not per IP: it punishes who floods a house, not everyone behind the same CGNAT.
+   */
   floodsPerIp: 5,
   floodWindowMs: 600_000,
 
@@ -230,6 +240,8 @@ export const LIMIT_RANGES: Readonly<Record<TunableLimit, readonly [number, numbe
   connsPerIp: [1, 1_000],
   pendingPerIp: [1, 1_000],
   housesPerIp: [1, 1_000],
+  connsPerIp4: [1, 10_000],
+  housesPerIp4: [1, 10_000],
   pairMissPerIp: [1, 1_000],
   pairMissWindowMs: [1_000, HOUR],
   pairFailPerIp: [1, 1_000],

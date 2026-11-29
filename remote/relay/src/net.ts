@@ -208,6 +208,11 @@ export function wideKey(key: string): string | undefined {
   return `${g[0]}:${g[1]}:${g[2]}::/48`
 }
 
+/** Whether `key` (of `ipKey`) is an IPv4 address: the shared resource of a NAT, with ceilings of its own. */
+export function isV4Key(key: string): boolean {
+  return /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/.test(key)
+}
+
 /** The key of a client: `clientAddr` and `ipKey` together, which is all the shell needs. */
 export function clientKey(remote: string | undefined, xff: string | readonly string[] | undefined, trusted: readonly Cidr[]): string {
   return ipKey(clientAddr(remote, xff, trusted))

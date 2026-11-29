@@ -20,7 +20,7 @@ import {
   type Bytes, type Leg, type OuterFrame, type RelayHouse,
 } from '../../../src/remote/index.ts'
 import { RELAY_LIMITS, WS_CLOSE, type RelayLimits } from './limits.ts'
-import { wideKey } from './net.ts'
+import { isV4Key, wideKey } from './net.ts'
 
 type Frame<T extends OuterFrame['type']> = Extract<OuterFrame, { type: T }>
 
@@ -172,8 +172,6 @@ interface ConnCount { conns: number; pending: number; houses: number; readonly p
  */
 interface Rates {
   missCount: number; missStart: number; verifies: number; verifyStart: number
-  /** d2h overflows of routes from this IP, in the window that started at `floodStart`. */
-  floods: number; floodStart: number
   /** Verifications in the second `sec` (Math.floor of mono / 1000), for the share while the budget is short. */
   sec: number; secVerifies: number
   used: number
@@ -349,6 +347,8 @@ export class RelayCore {
    * is expiry order: the sweep stops at the first live one, a full table drops the first. At most `maxDeniedTickets`.
    */
   readonly #deniedTickets = new Map<string, number>()
+  /** `${ip} ${houseId}` → d2h overflows in the window, in order of window start. At most `maxRateIps`. */
+  readonly #floods = new Map<string, PairFails>()
   /** houseId → what it used, in order of last use. At most `maxAccounts`. */
   readonly #accounts = new Map<string, Account>()
   /** The operator's list: houseId → end of the ban (Infinity until `unban`). At most `maxOperatorBans`. */
@@ -391,7 +391,8 @@ export class RelayCore {
   canAccept(ip: string, leg?: Leg): boolean {
     const l = this.limits
     if (this.#stopped || this.#peers.size >= l.maxConns) return false
-    if (!fitsCount(this.#conns.get(ip), leg, l.connsPerIp, l.pendingPerIp, l.housesPerIp)) return false
+    const v4 = isV4Key(ip)
+    if (!fitsCount(this.#conns.get(ip), leg, v4 ? l.connsPerIp4 : l.connsPerIp, l.pendingPerIp, v4 ? l.housesPerIp4 : l.housesPerIp)) return false
     const wide = wideKey(ip)
     if (wide !== undefined && !fitsCount(this.#wideConns.get(wide), leg, l.connsPer48, l.pendingPer48, l.housesPer48)) return false
     // A full pending ceiling makes room, at the expense of whoever holds the most of it (T8R-1).
@@ -450,6 +451,7 @@ export class RelayCore {
     this.#pending = 0
     this.#pairFails.clear()
     this.#deniedTickets.clear()
+    this.#floods.clear()
     this.#accounts.clear()
     this.#operatorBans.clear()
     this.#autoBans.clear()
@@ -631,8 +633,8 @@ export class RelayCore {
 
   #deviceAdmit(peer: Peer, f: Frame<'D_ADMIT'>, arrival: number): void {
     this.#refuseLater(peer, arrival)
-    if (this.#flooded(peer.ip, arrival)) { this.#log('limit.flood', {}); return }
     const id = toHex(f.houseId)
+    if (this.#flooded(peer.ip, id, arrival)) { this.#log('limit.flood', {}); return }
     // A device of a house online that behaved has the band of known houses: reaching home is what the relay is for.
     const capped = this.#chargeVerify(peer, arrival, this.#houses.has(id) && this.#knownHouse(id, arrival))
     if (capped) { this.#log('limit.verify', { leg: 'device', scope: capped }); return }
@@ -698,9 +700,22 @@ export class RelayCore {
       }
       this.#deniedTickets.set(id, now + this.limits.ticketDenyMs)
     }
-    const r = this.#rate(peer.ip, now)
-    if (r.floods === 0 || now - r.floodStart >= this.limits.floodWindowMs) { r.floods = 0; r.floodStart = now }
-    r.floods++
+    const house = peer.house
+    if (!house) return
+    // Per (IP, house): behind a CGNAT, everyone else's way into their own houses stays open (T8R-5).
+    const key = `${peer.ip} ${house.id}`
+    let e = this.#floods.get(key)
+    if (e && now - e.start >= this.limits.floodWindowMs) { this.#floods.delete(key); e = undefined }
+    if (!e) {
+      // A new window goes to the end, so the map stays in order of window start (the sweep stops at the first live).
+      if (this.#floods.size >= this.limits.maxRateIps) {
+        const oldest = this.#floods.keys().next()
+        if (!oldest.done) this.#floods.delete(oldest.value)
+      }
+      e = { count: 0, start: now }
+      this.#floods.set(key, e)
+    }
+    e.count++
   }
 
   #ticketDenied(ticketId: Bytes): boolean {
@@ -708,10 +723,10 @@ export class RelayCore {
     return until !== undefined && until > this.#clock.mono()
   }
 
-  /** Whether `ip` used up its d2h overflows in the current window (floodsPerIp). */
-  #flooded(ip: string, now: number): boolean {
-    const r = this.#rates.get(ip)
-    return r !== undefined && now - r.floodStart < this.limits.floodWindowMs && r.floods >= this.limits.floodsPerIp
+  /** Whether `ip` used up its d2h overflows towards house `houseId` (hex) in the current window (floodsPerIp). */
+  #flooded(ip: string, houseId: string, now: number): boolean {
+    const e = this.#floods.get(`${ip} ${houseId}`)
+    return e !== undefined && now - e.start < this.limits.floodWindowMs && e.count >= this.limits.floodsPerIp
   }
 
   /**
@@ -1312,7 +1327,7 @@ export class RelayCore {
     if (r) this.#rates.delete(key)
     else {
       if (this.#rates.size >= this.limits.maxRateIps) this.#evictRate()
-      r = { missCount: 0, missStart: now, verifies: 0, verifyStart: now, floods: 0, floodStart: now, sec: 0, secVerifies: 0, used: now }
+      r = { missCount: 0, missStart: now, verifies: 0, verifyStart: now, sec: 0, secVerifies: 0, used: now }
     }
     r.used = now
     this.#rates.set(key, r)
@@ -1400,7 +1415,7 @@ export class RelayCore {
       this.#requeue(p, p.conn.buffered())
     }
     // In order of last use, and every window starts at or before it: the first one used within a window ends the pass.
-    const rateTtl = Math.max(this.limits.pairMissWindowMs, MINUTE_MS, this.limits.floodWindowMs)
+    const rateTtl = Math.max(this.limits.pairMissWindowMs, MINUTE_MS)
     for (const [key, r] of this.#rates) {
       if (now - r.used < rateTtl) break
       this.#rates.delete(key)
@@ -1413,6 +1428,10 @@ export class RelayCore {
     for (const [id, until] of this.#deniedTickets) {
       if (until > now) break
       this.#deniedTickets.delete(id)
+    }
+    for (const [key, e] of this.#floods) {
+      if (now - e.start < this.limits.floodWindowMs) break
+      this.#floods.delete(key)
     }
     // In order of last use: the first live account ends the pass. One online is kept and moves to the end.
     const ttl = Math.max(1, this.limits.accountTtlMs)
