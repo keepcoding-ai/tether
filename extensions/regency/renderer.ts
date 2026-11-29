@@ -863,7 +863,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.panes.register({
       ...REGENCY_LAYOUT, hasSlot: false, icon: 'columns',
       create: () => { const p = new RegencyPane(host); panes.add(p); schedule(); return p },
-      createTab: () => new RegencyTab() as unknown as ITabRenderer,
+      createTab: () => new RegencyTab((id, x, y) => { ui.panes.showTabMenu(id, x, y) }) as unknown as ITabRenderer,
       has: id => [...panes].some(p => p.id === id),
       focus: () => livePane()?.focus(),
       // The mode's row works on the live pane in or out of sight (the mode is only layout state, nothing comes to the front).
