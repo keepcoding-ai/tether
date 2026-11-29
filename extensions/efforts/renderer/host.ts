@@ -33,6 +33,8 @@ export interface EffortHost extends Pick<WorkbenchHost, 'client' | 'agents' | 'a
   openExternal?(url: string): void
   /** The folder picker; null when cancelled. */
   pickFolder?(): Promise<string | null>
+  /** Makes an ordinary desk with this name at the end of the row, without switching to it; returns its id. Absent: the pane does not offer "Nova mesa". */
+  createDesk?(name: string): string
 }
 
 export interface WorkbenchHost {

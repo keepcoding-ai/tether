@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { activityRows, type ActivityItem } from '../../extensions/efforts/renderer/activity-rules.ts'
-import { DESK_GONE_TEXT, deskOptions, deskView, isDeskEntry, lastOfDesk } from '../../extensions/efforts/renderer/desk-rules.ts'
+import { DESK_GONE_TEXT, NEW_DESK_TEXT, NEW_DESK_VALUE, deskOptions, isUnknownDeskRefusal, newDeskName, deskView, isDeskEntry, lastOfDesk } from '../../extensions/efforts/renderer/desk-rules.ts'
 
 const live = new Map([['d1', 'Casa']])
 
@@ -17,6 +17,26 @@ test('deskView: no desk, a live name, gone, and the daemon words while the live 
 
 test('deskOptions: "Sem mesa" first, then the desks that exist', () => {
   assert.deepEqual(deskOptions([{ id: 'a', name: 'A' }]), [{ value: '', text: 'Sem mesa' }, { value: 'a', text: 'A' }])
+})
+
+test('deskOptions: "Nova mesa para este effort" comes last, only when the host can make a desk', () => {
+  const known = [{ id: 'a', name: 'A' }]
+  assert.deepEqual(deskOptions(known, true).at(-1), { value: NEW_DESK_VALUE, text: NEW_DESK_TEXT })
+  assert.equal(NEW_DESK_TEXT, 'Nova mesa para este effort')
+  assert.equal(deskOptions(known, true).length, 3)
+  assert.equal(deskOptions(known, false).some(o => o.value === NEW_DESK_VALUE), false)
+  assert.equal(known.some(d => d.id === NEW_DESK_VALUE), false)
+})
+
+test('newDeskName: the effort title, trimmed, or its id when empty', () => {
+  assert.equal(newDeskName({ id: 'e1', title: '  Levantar a planta ' }), 'Levantar a planta')
+  assert.equal(newDeskName({ id: 'e1', title: '   ' }), 'e1')
+  assert.equal(newDeskName({ id: 'e1' }), 'e1')
+})
+
+test('isUnknownDeskRefusal: only the daemon not knowing the desk is worth another try', () => {
+  assert.equal(isUnknownDeskRefusal('nenhuma mesa tem o id ou o nome "x". Mesas: A (a)'), true)
+  assert.equal(isUnknownDeskRefusal('mais de uma mesa se chama "A": use o id'), false)
 })
 
 test('lastOfDesk: the effort touched last on that desk', () => {

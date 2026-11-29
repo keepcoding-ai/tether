@@ -18,9 +18,14 @@ export interface CodeKit {
    * of its own when `create` (written to the map); without `create` it is `undefined`. Refuses a folder that is no repository.
    */
   refOf(input: string | PlaceRef, create: boolean): Promise<PlaceRef | undefined>
+  /** Is `path` (an absolute folder) inside a git repository, and which branch is it on now. Reads only; never refuses. */
+  probe(path: string): Promise<CodeProbe>
   /** What git says about each repository of an effort, in order. */
   states(refs: readonly CodeRef[], fresh?: boolean): Promise<CodeState[]>
 }
+
+/** What a folder is to git: `repo` when it is inside a repository; `branch` when HEAD is on a branch (not detached, not unborn-less). */
+export interface CodeProbe { repo: boolean; branch?: string }
 
 export interface KitDeps {
   run: GitRunner
@@ -73,6 +78,15 @@ export function createCodeKit(deps: KitDeps): CodeKit {
       const got = ensureRef(root, map, deps.place)
       if (got.added) await deps.io.writeTextAtomic(file, stringifyPlaceMap(got.map))
       return got.ref
+    },
+    async probe(path) {
+      if (!isAbsolutePath(path)) return { repo: false }
+      const inside = await deps.run(path, ['rev-parse', '--is-inside-work-tree'])
+      if (inside.code !== 0 || inside.out.trim() !== 'true') return { repo: false }
+      // symbolic-ref also answers on a repository with no commit yet; a detached HEAD exits 1 with no output.
+      const head = await deps.run(path, ['symbolic-ref', '--short', '-q', 'HEAD'])
+      const branch = head.code === 0 ? head.out.trim() : ''
+      return branch === '' ? { repo: true } : { repo: true, branch }
     },
     async states(refs, fresh = false) {
       if (refs.length === 0) return []
