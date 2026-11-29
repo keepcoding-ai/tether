@@ -138,7 +138,16 @@ test('variation selectors and odd spaces do not hide a disguise (P-1)', () => {
 test('a destination with a name before the host is a disguise even when the text equals it (P-6)', () => {
   const href = 'https://login.microsoftonline.com@evil.example/'
   assert.ok(linkDisguise(href, href))
-  assert.equal(linkDisguise('o site', href), undefined, 'plain words: only the tip')
+  assert.ok(linkDisguise('o site', href), 'plain words too (S-6)')
+  assert.ok(linkDisguise('clique aqui', 'https://banco.com@evil.example/'))
+  assert.equal(linkDisguise('o site', 'https://a.b/c'), undefined, 'a normal link stays as it was')
+})
+
+test('the tip drops the userinfo and shows the real host (S-6)', () => {
+  const tip = linkTip('o site', 'https://banco.com@evil.example/x')
+  assert.equal(tip, 'Leva a https://evil.example/x')
+  assert.ok(!tip!.includes('banco.com'))
+  assert.equal(linkTip('o site', 'https://u:p@evil.example/'), 'Leva a https://evil.example/')
 })
 
 test('the tip of a markdown link names the real destination unless the text is the address', () => {

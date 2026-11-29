@@ -141,6 +141,16 @@ export const RELAY_LIMITS = {
   floodsPerIp: 5,
   floodWindowMs: 600_000,
 
+  // ---- Bytes a house routes, both directions together (B-5) -------------------------------------------------------
+  // A peek session of one device: a terminal is ~20 KiB/s (72 MiB/h); with a tab photo of up to 256 KiB every ~2 s it
+  // is ~150 KiB/s (~530 MiB/h). A busy house, 4 devices peeking photos for an hour: ~2.1 GiB/h. A busy day, 8 such
+  // hours: ~17 GiB. The quotas sit about twice above: they stop a house that relays a film, not one that is used.
+
+  /** Bytes per house per hour, both directions; past it, its routes are refused as a limit until the hour ends. */
+  houseBytesPerHour: 4 * 1024 * 1024 * 1024,
+  /** Bytes per house per day, both directions. */
+  houseBytesPerDay: 32 * 1024 * 1024 * 1024,
+
   // ---- The house's own frames ---------------------------------------------------------------------------------
 
   /**
@@ -210,6 +220,12 @@ export const RELAY_LIMITS = {
    */
   verifiesKnownPerSecond: 200,
   /**
+   * One house takes at most this percent of that band in a second (T8S-1): a stranger with houses of his own, known
+   * and behaved, takes his slice and not everyone else's. Per houseId, not per IP, so a CGNAT with many houses is not
+   * slowed by it.
+   */
+  verifiesKnownPerHousePercent: 10,
+  /**
    * While the process budget is under half, each IP key verifies at most this many a second, and each IPv6 /48 the
    * second number: the budget left is shared, not taken by whoever asks fastest.
    */
@@ -274,6 +290,8 @@ export const LIMIT_RANGES: Readonly<Record<TunableLimit, readonly [number, numbe
   routeBytesPerSecond: [KIB, GIB],
   routeBytesBurst: [MAX_OUTER, 4 * GIB],
   deviceFlowPercent: [10, 100],
+  houseBytesPerHour: [64 * MIB, 256 * GIB],
+  houseBytesPerDay: [256 * MIB, 4096 * GIB],
   ticketDenyMs: [1_000, DAY],
   maxDeniedTickets: [100, 10_000_000],
   floodsPerIp: [1, 1_000],
@@ -300,6 +318,7 @@ export const LIMIT_RANGES: Readonly<Record<TunableLimit, readonly [number, numbe
   // What a libuv pool verifies in a second, about; past it the budget no longer protects the pool.
   verifiesPerSecond: [1, 20_000],
   verifiesKnownPerSecond: [1, 5_000],
+  verifiesKnownPerHousePercent: [1, 100],
   verifiesPerIpPerSecondShort: [1, 1_000],
   verifiesPer48PerSecondShort: [1, 10_000],
 }
@@ -334,6 +353,7 @@ const LIMIT_ORDER: readonly (readonly [keyof RelayLimits, keyof RelayLimits])[] 
   ['routeQueueBytes', 'houseBufferedBytes'],
   ['houseBufferedBytes', 'maxBufferedBytes'],
   ['banBaseMs', 'banMaxMs'],
+  ['houseBytesPerHour', 'houseBytesPerDay'],
 ]
 
 /**

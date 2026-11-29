@@ -1,6 +1,6 @@
 // E2E of the file rows of a link's context menu (app/renderer/link-menu-rules.ts, main.ts runLinkRow), against the real tetherd on a
 // private home/pipe, hidden window, PowerShell panes. A path printed in a terminal whose folder holds the file:
-//   1. the menu reads: Abrir, Abrir ao lado, Mostrar no explorador do tether, Mostrar na pasta do sistema, Copiar caminho,
+//   1. the menu reads: Abrir em guia, Espiar, Visualizar, Abrir ao lado, Abrir fora do tether, Mostrar no explorador do tether, Mostrar na pasta do sistema, Copiar caminho,
 //      Copiar caminho relativo;
 //   2. "Copiar caminho relativo" puts the path under the terminal's folder in the clipboard (src/api.ts);
 //   3. "Mostrar no explorador do tether" opens the explorer's pad with that file's row selected and its folder expanded;
@@ -172,7 +172,7 @@ test('menu de link de arquivo: mostrar no explorador do tether, na pasta do sist
     // ---- 1. the rows ----
     const rows = await rightClick(page, await pointOf(page, host, insideText))
     assert.deepEqual(rows, [
-      'Abrir [Ctrl+clique]', 'Abrir ao lado', '-', 'Mostrar no explorador do tether', 'Mostrar na pasta do sistema', '-', 'Copiar caminho', 'Copiar caminho relativo',
+      'Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar no explorador do tether', 'Mostrar na pasta do sistema', '-', 'Copiar caminho', 'Copiar caminho relativo',
     ])
     await page.screenshot({ path: join(shots, 'l4-menu-arquivo.png') })
 
@@ -204,7 +204,7 @@ test('menu de link de arquivo: mostrar no explorador do tether, na pasta do sist
     await focusPane(page, host)
     const apartText = await print(page, host, apart.slice(0, 12), apart.slice(12))
     const outRows = await rightClick(page, await pointOf(page, host, apartText))
-    assert.deepEqual(outRows, ['Abrir [Ctrl+clique]', 'Abrir ao lado', '-', 'Mostrar na pasta do sistema', '-', 'Copiar caminho'], 'outside every folder the explorer shows: no explorer row, no relative row')
+    assert.deepEqual(outRows, ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar na pasta do sistema', '-', 'Copiar caminho'], 'outside every folder the explorer shows: no explorer row, no relative row')
     await page.keyboard.press('Escape')
   } finally {
     if (app) {

@@ -22,28 +22,30 @@ export interface ParsedOption {
   role: Role | undefined
 }
 
+export type CardSeen = { kind: 'permission' | 'question'; card: DetectedCard; options: ParsedOption[] }
+
 export type Seen =
-  | { kind: 'permission' | 'question'; card: DetectedCard; options: ParsedOption[] }
+  | CardSeen
   | { kind: 'dialog'; dialog: 'trust' | 'profile'; card: DetectedCard; options: ParsedOption[]; /** The profile dialog: the highlighted row is a named profile (1 to 6). */ onProfile: boolean }
   | { kind: 'busy' | 'idle' | 'unknown' }
 
-const RULE = /^\s*─{10,}\s*$/
-const OPTION = /^\s*(?:❯\s*)?(\d+)\.\s+(\S.*)$/
-const WAITING = /^\s*\?\s*waiting for your answer/i
+export const RULE = /^\s*─{10,}\s*$/
+export const OPTION = /^\s*(?:❯\s*)?(\d+)\.\s+(\S.*)$/
+export const WAITING = /^\s*\?\s*waiting for your answer/i
 const CARD_FOOTER = /esc to cancel/i
-const BUSY = /esc stops\s*│\s*enter queues/i
-const IDLE_FOOTER = /\?\s*for shortcuts/i
-const SLASH_MENU = /tab completes\s*│\s*enter runs/i
-const COMPOSER_TOP = /^\s*╭─{10,}╮\s*$/
-const COMPOSER_LINE = /^\s*│\s*❯/
-const COMPOSER_BOTTOM = /^\s*╰─{10,}╯\s*$/
+export const BUSY = /esc stops\s*│\s*enter queues/i
+export const IDLE_FOOTER = /\?\s*for shortcuts/i
+export const SLASH_MENU = /tab completes\s*│\s*enter runs/i
+export const COMPOSER_TOP = /^\s*╭─{10,}╮\s*$/
+export const COMPOSER_LINE = /^\s*│\s*❯/
+export const COMPOSER_BOTTOM = /^\s*╰─{10,}╯\s*$/
 /** How many non-blank rows at the bottom are the composer's and the card's footers (a card's marker sits above a 3-row box and a status row). */
-const TAIL = 9
+export const TAIL = 9
 
 export const TRUST_DIALOG: readonly string[] = ['Quick safety check', 'Yes, I trust this folder', 'Enter to confirm']
 export const PROFILE_DIALOG: readonly string[] = ['how do you want to enter?', 'Create a new profile']
 
-const isBlank = (l: string): boolean => l.trim() === ''
+export const isBlank = (l: string): boolean => l.trim() === ''
 
 /** Whether every fragment is on the screen, compared without whitespace (the rule of the core's channel confirmation). */
 export function hasAll(screen: readonly string[], fragments: readonly string[]): boolean {
@@ -75,7 +77,8 @@ function numbered(rows: readonly string[], footer: number): { first: number; opt
   return { first, options }
 }
 
-function cardOf(rows: readonly string[], waiting: number): Seen | undefined {
+/** The card above a waiting marker (shared with the Hands, which draws the same PermissionCard and QuestionCard). */
+export function cardOf(rows: readonly string[], waiting: number): CardSeen | undefined {
   let footer = waiting - 1
   while (footer >= 0 && isBlank(rows[footer]!)) footer--
   if (footer < 0 || !CARD_FOOTER.test(rows[footer]!)) return undefined

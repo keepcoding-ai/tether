@@ -27,6 +27,8 @@ const relay = await startRelay({
   host: 'localhost',
   limits,
   trustProxy: config.trustProxy,
+  // The bench's clients send no Origin; behind its loopback proxy the start would refuse without this (O-4).
+  allowAnyOrigin: true,
   log: event => { counts[event] = (counts[event] ?? 0) + 1 },
 })
 

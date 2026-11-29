@@ -28,6 +28,8 @@ export interface ColumnsContext {
   closedOpen: boolean
   /** "Esperam você" folded to its title and count (absent: it does not fold). */
   waitingFolded?: boolean | undefined
+  /** "Canais" folded to its title (wide panes; kept in the layout's efforts folds). */
+  channelsFolded?: boolean
   /** The channels' list has not come yet. */
   loading: boolean
   /** On the phone the list sits over the conversation and folds: whether it is open (absent: it does not fold). */
@@ -236,17 +238,20 @@ function decisionCard(item: WaitingItem): HTMLElement {
       b.dataset.choice = String(i)
       ans.append(b)
     })
-  } else {
-    const input = el('input', 'rg-dec-in')
-    input.type = 'text'
-    input.placeholder = 'Sua resposta'
-    input.setAttribute('aria-label', `Responder: ${d.question}`)
-    input.maxLength = 500
-    const send = el('button', 'rg-dec-opt', 'Responder')
-    send.type = 'button'
-    send.dataset.action = 'ef-answer'
-    ans.append(input, send)
   }
+  // "Outra resposta": free text on every card (the only answer when there are no options). Enter sends, Shift+Enter breaks the line.
+  const free = el('div', 'rg-dec-free')
+  const input = el('textarea', 'rg-dec-in')
+  input.rows = 1
+  input.placeholder = 'Outra resposta'
+  input.title = 'Escreva a sua resposta; Enter envia'
+  input.setAttribute('aria-label', `Outra resposta: ${d.question}`)
+  input.maxLength = 2000
+  const send = el('button', 'rg-dec-opt', 'Responder')
+  send.type = 'button'
+  send.dataset.action = 'ef-answer'
+  free.append(input, send)
+  ans.append(free)
   r.append(qm, q, who, ans)
   return r
 }
@@ -262,7 +267,7 @@ function reviewCard(item: WaitingItem): HTMLElement {
   const ok = el('button', 'rg-dec-opt rg-accept', 'Aceitar')
   ok.type = 'button'
   ok.dataset.action = 'ef-accept'
-  ok.title = 'Aceitar: o effort vai para Concluído'
+  ok.title = 'Aceitar: a frente vai para Concluído'
   r.append(mark, name, who, ok)
   return r
 }
@@ -307,19 +312,19 @@ export function paintEfforts(host: HTMLElement, model: RegencyModel): void {
   tg.type = 'button'
   tg.dataset.action = 'efforts-fold:efforts'
   tg.setAttribute('aria-expanded', String(!s.collapsed))
-  tg.append(glyph(s.collapsed ? 'caret-right' : 'caret-down', s.collapsed ? 'Mostrar' : 'Recolher'), el('span', 'rg-hd-t', 'Efforts'))
+  tg.append(glyph(s.collapsed ? 'caret-right' : 'caret-down', s.collapsed ? 'Mostrar' : 'Recolher'), el('span', 'rg-hd-t', 'Frentes'))
   if (s.open > 0) {
     const c = el('span', 'cnt dim', String(s.open))
-    c.title = s.open === 1 ? '1 effort aberto' : `${s.open} efforts abertos`
+    c.title = s.open === 1 ? '1 frente aberta' : `${s.open} frentes abertas`
     tg.append(c)
   }
   const add = el('button', 'rg-hd-b rg-ef-new')
   add.type = 'button'
   add.dataset.action = 'efforts-new'
-  add.title = 'Novo effort'
-  add.setAttribute('aria-label', 'Novo effort')
+  add.title = 'Nova frente'
+  add.setAttribute('aria-label', 'Nova frente')
   add.setAttribute('aria-haspopup', 'dialog')
-  const plus = glyph('plus', 'Novo effort')
+  const plus = glyph('plus', 'Nova frente')
   plus.setAttribute('aria-hidden', 'true')
   add.append(plus)
   head.append(tg, add)
@@ -338,7 +343,7 @@ export function paintEfforts(host: HTMLElement, model: RegencyModel): void {
       out.push(gt)
       for (const e of g.rows) {
         const r = row('rg-ef', e.target, `${e.title}, ${g.label}, de ${e.ownerName || 'ninguém'}${e.decisions > 0 ? ', decisão sua' : ''}`)
-        r.title = `${e.title} · ${e.ownerName || 'sem dono'}\nClique abre · Alt+clique espia · Ctrl+clique espia ampliado`
+        r.title = `${e.title} · ${e.ownerName || 'sem dono'}\nClique abre o canal · Alt espia · Ctrl espia ampliado`
         r.append(ownerInitial(e.ownerName, e.owner), el('span', 'rg-t', e.title))
         if (e.decisions > 0) {
           const q = el('span', 'rg-qm', '?')
@@ -373,7 +378,7 @@ function convRow(c: ConvRow, ctx: ColumnsContext): HTMLElement {
   r.append(hash(), name)
   if (c.effort) {
     const st = el('span', `rg-efst st-${c.effort.status}`, c.effort.label)
-    st.title = `Canal de um effort: ${c.effort.label}`
+    st.title = `Canal de uma frente: ${c.effort.label}`
     r.append(st)
   }
   r.append(mk)
@@ -391,7 +396,8 @@ function reasonsOf(c: ConvRow): string {
 export function paintConversations(host: HTMLElement, model: RegencyModel, ctx: ColumnsContext): void {
   const { open, closed } = model.conversations
   if (ctx.convsOpen !== undefined && !ctx.convsOpen) { host.replaceChildren(convsToggle(model, ctx)); return }
-  const out: HTMLElement[] = [ctx.convsOpen !== undefined ? convsToggle(model, ctx) : heading('Canais')]
+  const out: HTMLElement[] = [ctx.convsOpen !== undefined ? convsToggle(model, ctx) : channelsToggle(model, ctx)]
+  if (ctx.convsOpen === undefined && ctx.channelsFolded === true) { host.replaceChildren(...out); return }
   if (ctx.loading && open.length === 0 && closed.length === 0) out.push(el('p', 'rg-empty', 'Carregando…'))
   else if (open.length === 0) out.push(el('p', 'rg-empty', 'Nenhum canal aberto'))
   for (const c of open) out.push(convRow(c, ctx))
@@ -405,6 +411,31 @@ export function paintConversations(host: HTMLElement, model: RegencyModel, ctx: 
     if (ctx.closedOpen) for (const c of closed) out.push(convRow(c, ctx))
   }
   host.replaceChildren(...out)
+}
+
+/** The head of "Canais" on a wide pane: it folds the list (the section's fold is kept with the efforts' ones); folded, it sums the unread. */
+function channelsToggle(model: RegencyModel, ctx: ColumnsContext): HTMLElement {
+  const folded = ctx.channelsFolded === true
+  const tg = el('button', 'rg-tg rg-chan-tg')
+  tg.type = 'button'
+  tg.dataset.action = 'efforts-fold:channels'
+  tg.setAttribute('aria-expanded', String(!folded))
+  tg.append(glyph(folded ? 'caret-right' : 'caret-down', folded ? 'Mostrar' : 'Recolher'), el('span', 'rg-hd-t', 'Canais'))
+  if (folded) {
+    const open = model.conversations.open
+    const unread = open.reduce((n, c) => n + c.marks.unread, 0)
+    if (open.some(c => c.marks.toMe + c.marks.asks + c.marks.owed > 0)) {
+      const t = el('span', 'rg-tome', 'para você')
+      t.title = 'Há canal com algo para você'
+      tg.append(t)
+    }
+    if (unread > 0) {
+      const n = el('span', 'cnt dim', String(unread))
+      n.title = unread === 1 ? '1 fala não lida' : `${unread} falas não lidas`
+      tg.append(n)
+    }
+  }
+  return tg
 }
 
 /** The phone's head of "Conversas": it folds the list over the conversation; folded, it names the conversation shown. */
@@ -466,9 +497,9 @@ function ownerSeal(name: string, what: string): HTMLElement {
 function effortDeskSeal(e: Pick<Summary, 'id' | 'title' | 'status'>): HTMLElement {
   const s = el('span', `rg-efst rg-desk-ef st-${e.status}`, STATUS_LABEL[e.status])
   s.dataset.target = `effort:${e.id}`
-  s.title = `Effort desta mesa: ${e.title}`
+  s.title = `Frente desta mesa: ${e.title}`
   s.setAttribute('role', 'button')
-  s.setAttribute('aria-label', `Abrir o effort ${e.title}, ${STATUS_LABEL[e.status]}`)
+  s.setAttribute('aria-label', `Abrir a frente ${e.title}, ${STATUS_LABEL[e.status]}`)
   return s
 }
 

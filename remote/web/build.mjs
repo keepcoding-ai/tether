@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // One-shot esbuild build of the remote web client (no watch mode), the second browser bundle of the repository, in the
-// mold of app/build.mjs's renderer: `node remote/web/build.mjs [--relay <url>] [--out <dir>] [--bench]`.
+// mold of app/build.mjs's renderer: `node remote/web/build.mjs [--relay <url>] [--out <dir>] [--release-key <pub>] [--bench]`.
 //   app.js      src/main.ts and the wire module (src/remote/), ESM for the browser, no source map
 //   term.js     the terminal of "Espiar" (src/peek-term.ts, xterm.js), loaded by app.js only when a peek opens
 //   app.css     one sheet, in this order: the app's tokens (app/renderer/tokens.css) and its 12 hues (app/shared/palette.ts),
@@ -9,27 +9,46 @@
 //               casing on the web (regency.css)
 //   index.html  the template with the relay written into <meta name="tether-relay"> and the CSP's connect-src
 //   manifest.webmanifest, icons/  what makes it installable (icons.mjs draws the PNGs)
-//   sw.js       the service worker of the shell: the list of the files above and a version (the hash of their bytes)
+//   sw.js       the service worker of the shell: the list of the files above, a version (the hash of their bytes) and,
+//               with `--release-key`, the release key's public half (RELEASE.md)
+//   release.json  with `--release-key` only: the manifest of the release, which sign-release.mjs signs into release.sig
 // With `--bench` (never in what is published): bench.html and bench.js, the Regency's screen over a made-up house
-// (bench/page/regency-bench.ts), under the same CSP, to look at it and to capture it.
+// (bench/page/regency-bench.ts), under the same CSP, to look at it and to capture it. Without `--out` they go to
+// remote/web/dist-bench, and `--bench --out <the dist>` is refused (out-dir.mjs).
 // The relay is this origin's relay (spec 3.2: the typed code uses the origin's default relay): `--relay`, else
 // REMOTE_WEB_RELAY, else ws://localhost:8787 (the relay's default port). wss:// everywhere, ws:// only for localhost.
 // The build refuses a bundle that pulled in src/remote/testing.ts (the fixed-entropy seam, spec 9.1), a module of Node, of
 // the daemon or of the app's main process, or that contains eval / new Function or an HTML sink (bundle.mjs).
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { paletteCss } from '../../app/shared/palette.ts'
 import { bundle, repoRoot, webDir as here } from './bundle.mjs'
 import { iconFiles } from './icons.mjs'
+import { resolveOut } from './out-dir.mjs'
+import { publicKeyFrom } from './release-key.mjs'
+import { encodeManifest, RELEASE_MANIFEST, RELEASE_SIGNATURE } from './src/release.ts'
 
 const args = process.argv.slice(2)
 const flag = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined }
 const fail = (msg) => { console.error(`remote-web:build  ${msg}`); process.exit(2) }
 
+// The release key's PUBLIC half (debt A-5): `--release-key`, else REMOTE_WEB_RELEASE_KEY; the key in base64url or the path of
+// its file. Without one the build is unsigned (development, the bench, the E2E) and says so.
+const releaseKeyArg = flag('release-key') ?? process.env.REMOTE_WEB_RELEASE_KEY
+let releaseKey
+if (releaseKeyArg !== undefined && releaseKeyArg !== '') {
+  const k = publicKeyFrom(releaseKeyArg)
+  if (k.refusal) fail(k.refusal)
+  releaseKey = k.key
+}
+
 const relay = flag('relay') ?? process.env.REMOTE_WEB_RELAY ?? 'ws://localhost:8787'
-const out = resolve(flag('out') ?? join(here, 'dist'))
 const bench = args.includes('--bench')
+// The bench's page never goes to the folder that is published (debt B-6): `--bench` alone writes to dist-bench.
+const where = resolveOut({ out: flag('out'), bench, webDir: here })
+if (where.refusal) fail(where.refusal)
+const out = where.out
 
 let u
 try { u = new URL(relay) } catch { fail(`relay inválido: ${relay}`) }
@@ -82,12 +101,29 @@ for (const [path, bytes] of shell) {
   writeFileSync(join(out, path), bytes)
 }
 const files = [...shell.keys()].sort()
-const worker = await script(join(here, 'src', 'sw.ts'), 'sw.js', { __SHELL_FILES__: JSON.stringify(files), __SHELL_VERSION__: JSON.stringify(version) })
+const worker = await script(join(here, 'src', 'sw.ts'), 'sw.js', { __SHELL_FILES__: JSON.stringify(files), __SHELL_VERSION__: JSON.stringify(version), __RELEASE_KEY__: JSON.stringify(releaseKey ?? '') })
+
+// The release (debt A-5): with a release key, the manifest of this version (each file's SHA-256, and sw.js's), which
+// sign-release.mjs signs offline into release.sig. The worker built above refuses to install without that signature.
+let releaseNote = ''
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
+const leftover = [RELEASE_MANIFEST, RELEASE_SIGNATURE].filter((f) => existsSync(join(out, f)))
+if (releaseKey !== undefined) {
+  const manifest = encodeManifest({ v: 1, version, key: releaseKey, files: Object.fromEntries(files.map((f) => [f, sha256(shell.get(f))])), worker: sha256(worker.js) })
+  writeFileSync(join(out, RELEASE_MANIFEST), manifest)
+  releaseNote = `, ${RELEASE_MANIFEST} pronto para assinar (chave ${releaseKey.slice(0, 8)}…)`
+  if (leftover.includes(RELEASE_SIGNATURE)) console.warn(`remote-web:build  aviso: ${RELEASE_SIGNATURE} de um build anterior ficou em ${out}; assine de novo (sign-release.mjs sign)`)
+} else {
+  console.warn('remote-web:build  aviso: versão NÃO assinada (sem --release-key): o service worker instala sem conferir manifesto; não publique para outras pessoas')
+  if (leftover.length > 0) console.warn(`remote-web:build  aviso: ${leftover.join(' e ')} de um build assinado ficou em ${out} e não vale para esta versão`)
+}
 
 let benchNote = ''
+const benchLeft = ['bench.html', 'bench.js'].filter((f) => existsSync(join(out, f)))
+if (!bench && benchLeft.length > 0) console.warn(`remote-web:build  aviso: ${benchLeft.join(' e ')} de uma bancada ficou em ${out}; apague antes de publicar (a bancada não vai na pasta publicada)`)
 if (bench) {
   const b = await script(join(here, 'bench', 'page', 'regency-bench.ts'), 'bench.js')
   writeFileSync(join(out, 'bench.html'), readFileSync(join(here, 'bench', 'bench.html'), 'utf8'))
   benchNote = `, bancada com ${Math.round(b.js.length / 1024)} KiB de bench.js`
 }
-console.log(`remote-web:build  ${out} (relay ${origin}, ${Math.round(app.js.length / 1024)} KiB de app.js, ${Math.round(term.js.length / 1024)} KiB de term.js, ${Math.round(css.length / 1024)} KiB de app.css, shell ${version} com ${files.length} arquivos, ${Math.round(worker.js.length / 1024)} KiB de sw.js${benchNote})`)
+console.log(`remote-web:build  ${out} (relay ${origin}, ${Math.round(app.js.length / 1024)} KiB de app.js, ${Math.round(term.js.length / 1024)} KiB de term.js, ${Math.round(css.length / 1024)} KiB de app.css, shell ${version} com ${files.length} arquivos, ${Math.round(worker.js.length / 1024)} KiB de sw.js${releaseNote}${benchNote})`)

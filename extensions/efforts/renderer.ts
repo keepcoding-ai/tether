@@ -25,15 +25,25 @@ export { manifest } from './manifest.ts'
 /** How many opens the test hook remembers. */
 const OPENED_MAX = 50
 
+type TabMenuOpener = (paneId: string, x: number, y: number) => void
+
+/** Right-click on a tab opens the common tab menu (close, move, copy link...); the core's own tabs do the same through `createTabHeader`. */
+function wireTabMenu(element: HTMLElement, paneId: string, open: TabMenuOpener): void {
+  element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); open(paneId, ev.clientX, ev.clientY) })
+}
+
 class WorkbenchTab implements ITabRenderer {
   readonly element = el('div', 'ef-tab')
   private readonly close = el('button', 'close')
   private readonly onClose: (paneId: string) => void
 
-  constructor(onClose: (paneId: string) => void) { this.onClose = onClose }
+  private readonly onMenu: TabMenuOpener
+
+  constructor(onClose: (paneId: string) => void, onMenu: TabMenuOpener) { this.onClose = onClose; this.onMenu = onMenu }
 
   init(p: GroupPanelPartInitParameters): void {
     const paneId = p.api.id
+    wireTabMenu(this.element, paneId, this.onMenu)
     // With a home given (the Regency's desk) the Workbench is a fixed tab there: the pin says so, there is no close.
     if (effortEmbeds.docked()) {
       const pin = el('span', 'ef-tab-pin')
@@ -60,16 +70,19 @@ class EffortTab implements ITabRenderer {
   private readonly close = el('button', 'close')
   private readonly onClose: (paneId: string) => void
 
-  constructor(onClose: (paneId: string) => void) { this.onClose = onClose }
+  private readonly onMenu: TabMenuOpener
+
+  constructor(onClose: (paneId: string) => void, onMenu: TabMenuOpener) { this.onClose = onClose; this.onMenu = onMenu }
 
   init(p: GroupPanelPartInitParameters): void {
     const paneId = p.api.id
+    wireTabMenu(this.element, paneId, this.onMenu)
     this.close.title = 'Fechar painel'
     this.close.setAttribute('aria-label', 'Fechar painel')
     this.close.append(glyph('x'))
     this.close.addEventListener('pointerdown', ev => { ev.stopPropagation() })
     this.close.addEventListener('click', ev => { ev.stopPropagation(); this.onClose(paneId) })
-    this.title.textContent = p.api.title ?? p.title ?? 'Effort'
+    this.title.textContent = p.api.title ?? p.title ?? 'Frente'
     p.api.onDidTitleChange(() => { this.title.textContent = p.api.title ?? '' })
     this.element.append(glyph('flag'), this.title, this.close)
   }
@@ -214,7 +227,7 @@ export function activate(ui: TetherUi): Disposable[] {
           try {
             await client.request('create', { title: v.title, owner: v.owner, ...(v.desk ? { desk: v.desk } : {}), ...(v.labels.length > 0 ? { labels: v.labels } : {}) })
             return undefined
-          } catch (e) { return (e as Error).message || 'Não foi possível criar o effort.' }
+          } catch (e) { return (e as Error).message || 'Não foi possível criar a frente.' }
         },
       }, opener)
     } finally { layer.remove() }
@@ -241,6 +254,7 @@ export function activate(ui: TetherUi): Disposable[] {
     copy: text => { ui.shell.writeClipboard(text) },
     openExternal: url => { ui.shell.openExternal(url) },
     pickFolder: () => ui.folders.pickFolder(),
+    createDesk: name => ui.desks.create({ name, stay: true }),
   }
 
   return [
@@ -257,10 +271,10 @@ export function activate(ui: TetherUi): Disposable[] {
         live = pane
         return pane as unknown as IContentRenderer
       },
-      createTab: () => new WorkbenchTab(id => { ui.panes.close(id) }) as unknown as ITabRenderer,
+      createTab: () => new WorkbenchTab(id => { ui.panes.close(id) }, (id, x, y) => { ui.panes.showTabMenu(id, x, y) }) as unknown as ITabRenderer,
       has: id => id === WORKBENCH_PANE_ID && live !== undefined,
       tabMenu: (_id, x, y) => {
-        if (effortEmbeds.docked()) ui.menus.context(x, y, [{ icon: 'push-pin', label: 'A Workbench é uma guia fixa da Regência', disabled: true, run: () => {} }])
+        if (effortEmbeds.docked()) ui.menus.context(x, y, [{ icon: 'push-pin', label: 'A Bancada é uma guia fixa da Regência', disabled: true, run: () => {} }])
       },
     }),
     ui.panes.register({
@@ -269,8 +283,17 @@ export function activate(ui: TetherUi): Disposable[] {
         client.start()
         return new EffortPaneShell(effortHost, effortPanes) as unknown as IContentRenderer
       },
-      createTab: () => new EffortTab(id => { ui.panes.close(id) }) as unknown as ITabRenderer,
+      createTab: () => new EffortTab(id => { ui.panes.close(id) }, (id, x, y) => { ui.panes.showTabMenu(id, x, y) }) as unknown as ITabRenderer,
       has: id => [...effortPanes].some(p => effortPaneId(p.effortId) === id),
+      // The common tab menu plus the effort's own row: where its EFFORT.md is (worked out by the daemon when asked).
+      tabMenu: (id, x, y) => {
+        const effort = [...effortPanes].find(p => effortPaneId(p.effortId) === id)?.effortId
+        if (!effort) return
+        ui.menus.context(x, y, [{
+          icon: 'copy', label: 'Copiar caminho',
+          run: () => { void client.request<{ path: string }>('path', { effort }).then(r => { ui.shell.writeClipboard(r.path) }).catch(() => {}) },
+        }])
+      },
     }),
   ]
 }

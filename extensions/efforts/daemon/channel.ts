@@ -36,12 +36,12 @@ async function noteFailure(tie: ChannelTie, effort: Effort, what: string, why: s
 export async function openChannel(tie: ChannelTie, effort: Effort, by: Author): Promise<Effort> {
   try {
     const channels = await tie.channels()
-    if (!channels) { await noteFailure(tie, effort, 'o canal do effort não foi criado', 'os canais estão desligados'); return effort }
+    if (!channels) { await noteFailure(tie, effort, 'o canal da frente não foi criado', 'os canais estão desligados'); return effort }
     const r = await channels.linked.open(effort.owner, { name: roomOf(effort.title), title: effort.title, by: by.id })
-    if (!r.ok) { await noteFailure(tie, effort, 'o canal do effort não foi criado', r.error); return effort }
+    if (!r.ok) { await noteFailure(tie, effort, 'o canal da frente não foi criado', r.error); return effort }
     return (await tie.store.update(effort.id, { channel: r.channel.id }, by)).effort
   } catch (e) {
-    await noteFailure(tie, effort, 'o canal do effort não foi criado', reasonOf(e))
+    await noteFailure(tie, effort, 'o canal da frente não foi criado', reasonOf(e))
     return effort
   }
 }

@@ -1,0 +1,48 @@
+(* Pairing with the typed 15-digit code and the person in the loop (spec 3.1 to 3.5).
+   proverif -lib tether-remote pairing.pv *)
+
+free skH: skey [private].
+free skT: skey [private].
+
+(* S is never usable for an offline guess: it enters only houseConfirm, under the session keys (spec 3.2). *)
+weaksecret S.
+
+(* G1: the house writes in its registry only a device whose screen showed that same SAS, on that same session, with
+   the same keys; each acceptance matches one ceremony of the device (injective). *)
+query hH: pkey, kD: pkey, kA: pkey, t: bitstring;
+  inj-event(HouseRegisters(hH, kD, kA, t)) ==> inj-event(DeviceShowsSas(hH, kD, kA, t)).
+
+(* G2: the device keeps a house only if that house, holding S, confirmed this very session (injective). *)
+query hH: pkey, kD: pkey, kA: pkey, t: bitstring;
+  inj-event(DevicePaired(hH, kD, kA, t)) ==> inj-event(HouseConfirms(hH, kD, kA, t)).
+
+(* G2, the house is the real one: a device concludes only with the pub_H of the machine the person looked at. *)
+query hH: pkey, kD: pkey, kA: pkey, t: bitstring;
+  event(DevicePaired(hH, kD, kA, t)) ==> hH = pk(skH).
+
+(* Mutual agreement at the end: the house reaches `done` only with a device that concluded the same session. *)
+query hH: pkey, kD: pkey, kA: pkey, t: bitstring;
+  inj-event(HousePaired(hH, kD, kA, t)) ==> inj-event(DevicePaired(hH, kD, kA, t)).
+
+(* Secrecy of the session keys born of the pairing, on both sides. *)
+query k1: key, k2: key; event(DevicePairKeys(k1, k2)) && attacker(k1).
+query k1: key, k2: key; event(DevicePairKeys(k1, k2)) && attacker(k2).
+query k1: key, k2: key; event(HousePairKeys(k1, k2)) && attacker(k1).
+query k1: key, k2: key; event(HousePairKeys(k1, k2)) && attacker(k2).
+
+(* Secrecy of the content carried in the new session, before the relay. *)
+query attacker(pairSecretD2H).
+query attacker(pairSecretH2D).
+
+(* Sanity (expected false = reachable): the honest ceremony runs to the end and the content arrives. *)
+query hH: pkey, kD: pkey, kA: pkey, t: bitstring; event(HousePaired(hH, kD, kA, t)).
+query hH: pkey, x: bitstring; event(DeviceGotReply(hH, x)).
+
+process
+  out(c, pk(skH));
+  (
+    ! PairHouse(skH, skT, true)
+  | ! PairDevice
+    (* K_H also signs house-hs in the session handshake: the attacker gets that signature over anything (C-2.1). *)
+  | ! (in(c, x: bitstring); out(c, sign((L_househs, x), skH)))
+  )

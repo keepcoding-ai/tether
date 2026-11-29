@@ -903,10 +903,7 @@ public static class Exec {
   }
   static object TypeText(Dictionary<string, object> a) {
     string text = Str(a, "text", ""); int delay = Int(a, "delayMs", 0);
-    if (Has(a, "expect")) {
-      IntPtr fg = Nat.GetForegroundWindow(); IntPtr root = Nat.GetAncestor(fg, 2); if (root == IntPtr.Zero) root = fg;
-      if (root != Hwnd(a, "expect")) throw new Exception("refused: foreground window is not the expected one");
-    }
+    RequireForeground(a);
     List<INPUT> list = new List<INPUT>(); int sent = 0;
     foreach (char ch in text) {
       if (ch == '\r') continue;
@@ -919,27 +916,68 @@ public static class Exec {
     if (list.Count > 0) Send(list.ToArray());
     return D("chars", sent);
   }
+  // The top-level window that has the keyboard focus: { hwnd, title }.
+  static Dictionary<string, object> Fg() {
+    IntPtr fg = Nat.GetForegroundWindow(); IntPtr root = fg == IntPtr.Zero ? fg : Nat.GetAncestor(fg, 2); if (root == IntPtr.Zero) root = fg;
+    return D("hwnd", root.ToInt64(), "title", root == IntPtr.Zero ? "" : TitleOf(root));
+  }
+  // Keyboard actions refuse when `expect` names a window that is not the one in front, and say which one is.
+  static Dictionary<string, object> RequireForeground(Dictionary<string, object> a) {
+    Dictionary<string, object> f = Fg();
+    if (Has(a, "expect") && Convert.ToInt64(f["hwnd"]) != Hwnd(a, "expect").ToInt64())
+      throw new Exception("refused: foreground window is not the expected one (in front: hwnd " + f["hwnd"] + " \"" + f["title"] + "\")");
+    return f;
+  }
+  static void AddVk(List<INPUT> l, List<ushort> vks, bool up) {
+    if (!up) { foreach (ushort vk in vks) l.Add(VkIn(vk, false)); }
+    else { for (int i = vks.Count - 1; i >= 0; i--) l.Add(VkIn(vks[i], true)); }
+  }
+  static List<object> Describe(List<INPUT> l) {
+    List<object> o = new List<object>();
+    foreach (INPUT i in l) o.Add(D("vk", (int)i.u.ki.wVk, "scan", (int)i.u.ki.wScan, "flags", (int)i.u.ki.dwFlags));
+    return o;
+  }
   static object Key(Dictionary<string, object> a) {
     List<ushort> keys = ParseKeys(Str(a, "keys", ""));
-    bool onlyDown = Bool(a, "down", false), onlyUp = Bool(a, "up", false);
+    bool onlyDown = Bool(a, "down", false), onlyUp = Bool(a, "up", false), dry = Bool(a, "dry", false);
     if (onlyDown && onlyUp) throw new Exception("key: down and up are exclusive");
     int repeat = Math.Min(200, Math.Max(1, Int(a, "repeat", 1)));
     double hold = Math.Min(30.0, Math.Max(0.0, Num(a, "hold", 0)));
-    if (onlyDown) { foreach (ushort vk in keys) Send(new INPUT[] { VkIn(vk, false) }); return D("down", keys.Count); }
-    if (onlyUp) { for (int i = keys.Count - 1; i >= 0; i--) Send(new INPUT[] { VkIn(keys[i], true) }); return D("up", keys.Count); }
+    Dictionary<string, object> fg = RequireForeground(a);
+    if (onlyDown || onlyUp) {
+      List<INPUT> one = new List<INPUT>(); AddVk(one, keys, onlyUp);
+      if (dry) return D("events", Describe(one));
+      Send(one.ToArray());
+      return D(onlyDown ? "down" : "up", keys.Count, "foreground", fg);
+    }
     List<ushort> mods = new List<ushort>(), mains = new List<ushort>();
     foreach (ushort vk in keys) { if (IsMod(vk)) mods.Add(vk); else mains.Add(vk); }
-    ModsDown(mods);
+    // One SendInput per press: modifiers down, main keys down, main keys up, modifiers up (reverse order), so the target sees the
+    // whole chord at once. With repeat or hold the modifiers stay down across the presses.
+    List<INPUT> planned = new List<INPUT>(); bool modsHeld = false;
     try {
-      if (mains.Count == 0) { if (hold > 0) Thread.Sleep((int)(hold * 1000)); else Thread.Sleep(30); }
-      for (int r = 0; r < repeat && mains.Count > 0; r++) {
-        foreach (ushort vk in mains) Send(new INPUT[] { VkIn(vk, false) });
-        if (hold > 0) Thread.Sleep((int)(hold * 1000));
-        for (int i = mains.Count - 1; i >= 0; i--) Send(new INPUT[] { VkIn(mains[i], true) });
-        if (r < repeat - 1) Thread.Sleep(30);
+      if (mains.Count == 0) {
+        List<INPUT> d = new List<INPUT>(); AddVk(d, mods, false); planned.AddRange(d);
+        AddVk(planned, mods, true);
+        if (!dry) { modsHeld = true; Send(d.ToArray()); Thread.Sleep(hold > 0 ? (int)(hold * 1000) : 30); List<INPUT> u = new List<INPUT>(); AddVk(u, mods, true); Send(u.ToArray()); modsHeld = false; }
+      } else {
+        for (int r = 0; r < repeat; r++) {
+          List<INPUT> ev = new List<INPUT>();
+          if (r == 0) AddVk(ev, mods, false);
+          AddVk(ev, mains, false);
+          if (hold > 0) { planned.AddRange(ev); if (!dry) { modsHeld = mods.Count > 0; Send(ev.ToArray()); Thread.Sleep((int)(hold * 1000)); } ev = new List<INPUT>(); }
+          AddVk(ev, mains, true);
+          if (r == repeat - 1) AddVk(ev, mods, true);
+          planned.AddRange(ev);
+          if (!dry) { modsHeld = mods.Count > 0 && r < repeat - 1; Send(ev.ToArray()); if (r < repeat - 1) Thread.Sleep(30); }
+        }
       }
-    } finally { ModsUp(mods); }
-    return D("keys", keys.Count, "repeat", repeat, "hold", hold);
+    } catch (Exception) {
+      if (modsHeld) ModsUp(mods);
+      throw;
+    }
+    if (dry) return D("events", Describe(planned));
+    return D("keys", keys.Count, "repeat", repeat, "hold", hold, "foreground", fg);
   }
   static object Focus(Dictionary<string, object> a) {
     IntPtr h = Alive(Hwnd(a, "hwnd"));
