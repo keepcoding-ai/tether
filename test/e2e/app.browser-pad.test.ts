@@ -238,9 +238,12 @@ test('browser pad: list by agent, filter, taken on top, moved tab, pause, reopen
     await win.evaluate(d => window.__tether.switchDesk(d), d1)
     await click(`[data-tab="${a1}"] [data-action="open-tab"]`)
     await until('a click on the tab goes to its desk', async () => (await win.evaluate(() => window.__tether.activeDesk())) === d2)
-    await win.evaluate(d => window.__tether.switchDesk(d), d1)
+    // Beta's pane is on d1, so its tab was born there (afinidade de mesa, e09dd458): from d2 the click comes back to d1.
     await click(`[data-tab="${b1}"] [data-action="open-tab"]`)
-    const there = await until('a click on b1 goes to the Browser desk', async () => { const d = await win.evaluate(() => window.__tether.activeDesk()); return d !== d1 && d !== d2 ? d : undefined })
+    await until('a click on b1 goes to the desk of Beta', async () => (await win.evaluate(() => window.__tether.activeDesk())) === d1)
+    // The ended agent has no desk and no pane: its tab is the one that lives in the Browser desk.
+    await click(`[data-tab="${g1}"] [data-action="open-tab"]`)
+    const there = await until('a click on g1 goes to the Browser desk', async () => { const d = await win.evaluate(() => window.__tether.activeDesk()); return d !== d1 && d !== d2 ? d : undefined })
     console.log(`browser desk id: ${there}`)
     await win.evaluate(d => window.__tether.switchDesk(d), d1)
     await click(`.br-pad-group[data-agent="${beta}"] [data-action="focus-agent"]`)
