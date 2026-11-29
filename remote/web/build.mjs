@@ -13,17 +13,19 @@
 //               with `--release-key`, the release key's public half (RELEASE.md)
 //   release.json  with `--release-key` only: the manifest of the release, which sign-release.mjs signs into release.sig
 // With `--bench` (never in what is published): bench.html and bench.js, the Regency's screen over a made-up house
-// (bench/page/regency-bench.ts), under the same CSP, to look at it and to capture it.
+// (bench/page/regency-bench.ts), under the same CSP, to look at it and to capture it. Without `--out` they go to
+// remote/web/dist-bench, and `--bench --out <the dist>` is refused (out-dir.mjs).
 // The relay is this origin's relay (spec 3.2: the typed code uses the origin's default relay): `--relay`, else
 // REMOTE_WEB_RELAY, else ws://localhost:8787 (the relay's default port). wss:// everywhere, ws:// only for localhost.
 // The build refuses a bundle that pulled in src/remote/testing.ts (the fixed-entropy seam, spec 9.1), a module of Node, of
 // the daemon or of the app's main process, or that contains eval / new Function or an HTML sink (bundle.mjs).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { paletteCss } from '../../app/shared/palette.ts'
 import { bundle, repoRoot, webDir as here } from './bundle.mjs'
 import { iconFiles } from './icons.mjs'
+import { resolveOut } from './out-dir.mjs'
 import { publicKeyFrom } from './release-key.mjs'
 import { encodeManifest, RELEASE_MANIFEST, RELEASE_SIGNATURE } from './src/release.ts'
 
@@ -42,8 +44,11 @@ if (releaseKeyArg !== undefined && releaseKeyArg !== '') {
 }
 
 const relay = flag('relay') ?? process.env.REMOTE_WEB_RELAY ?? 'ws://localhost:8787'
-const out = resolve(flag('out') ?? join(here, 'dist'))
 const bench = args.includes('--bench')
+// The bench's page never goes to the folder that is published (debt B-6): `--bench` alone writes to dist-bench.
+const where = resolveOut({ out: flag('out'), bench, webDir: here })
+if (where.refusal) fail(where.refusal)
+const out = where.out
 
 let u
 try { u = new URL(relay) } catch { fail(`relay inválido: ${relay}`) }
@@ -114,6 +119,8 @@ if (releaseKey !== undefined) {
 }
 
 let benchNote = ''
+const benchLeft = ['bench.html', 'bench.js'].filter((f) => existsSync(join(out, f)))
+if (!bench && benchLeft.length > 0) console.warn(`remote-web:build  aviso: ${benchLeft.join(' e ')} de uma bancada ficou em ${out}; apague antes de publicar (a bancada não vai na pasta publicada)`)
 if (bench) {
   const b = await script(join(here, 'bench', 'page', 'regency-bench.ts'), 'bench.js')
   writeFileSync(join(out, 'bench.html'), readFileSync(join(here, 'bench', 'bench.html'), 'utf8'))
