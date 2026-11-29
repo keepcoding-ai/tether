@@ -7,7 +7,7 @@
 // Folders are canonical and unique ignoring case, the newest first.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { canonicalDir } from '../../core/paths-sync.ts'
+import { canonicalDir } from '../../core/paths.ts'
 import type { DeskMap } from '../protocol.ts'
 import { isNoteDestination, type NoteDestination } from '../../core/desk-habits.ts'
 import { HABIT_FOLDERS_MAX, HABIT_PROFILES_MAX, habitsWorkOf, pendingOf, type HabitsWork } from '../../core/sync/codecs/habits.ts'
@@ -35,25 +35,28 @@ export function remember(list: readonly string[], item: string, max: number, fol
   return [item, ...list.filter((x) => key(x) !== key(item))].slice(0, max)
 }
 
+/** The folder's canonical form; async because the real one reads the disk (tests hand a plain function). */
+type Canonical = (path: string) => string | Promise<string>
+
 /** A folder list as the disk holds it, made canonical and unique (entries saved by older versions may differ only in casing). */
-function foldersOf(raw: unknown, canonical: (p: string) => string): string[] {
+async function foldersOf(raw: unknown, canonical: Canonical): Promise<string[]> {
   const out: string[] = []
   for (const f of strings(raw)) {
-    const dir = canonical(f)
+    const dir = await canonical(f)
     if (!out.some((o) => o.toLowerCase() === dir.toLowerCase())) out.push(dir)
   }
   return out.slice(0, HABIT_FOLDERS_MAX)
 }
 
 /** The note destination as the file or a request holds it: a valid shape only, its folder canonical. */
-const noteOf = (raw: unknown, canonical: (p: string) => string): NoteDestination | undefined =>
-  isNoteDestination(raw) ? { id: raw.id, ...(raw.folder ? { folder: canonical(raw.folder) } : {}) } : undefined
+const noteOf = async (raw: unknown, canonical: Canonical): Promise<NoteDestination | undefined> =>
+  isNoteDestination(raw) ? { id: raw.id, ...(raw.folder ? { folder: await canonical(raw.folder) } : {}) } : undefined
 
-const habitOf = (raw: unknown, canonical: (p: string) => string): StoredHabit => {
+const habitOf = async (raw: unknown, canonical: Canonical): Promise<StoredHabit> => {
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as { folders?: unknown; profiles?: unknown; pendingFolders?: unknown; note?: unknown }
-  const note = noteOf(r.note, canonical)
+  const note = await noteOf(r.note, canonical)
   const pending = pendingOf(r.pendingFolders)
-  return { folders: foldersOf(r.folders, canonical), profiles: strings(r.profiles).slice(0, HABIT_PROFILES_MAX), ...(note ? { note } : {}), ...(pending.length ? { pendingFolders: pending } : {}) }
+  return { folders: await foldersOf(r.folders, canonical), profiles: strings(r.profiles).slice(0, HABIT_PROFILES_MAX), ...(note ? { note } : {}), ...(pending.length ? { pendingFolders: pending } : {}) }
 }
 
 const clone = (h: Habit): Habit => ({ folders: [...h.folders], profiles: [...h.profiles], ...(h.note ? { note: { ...h.note } } : {}) }) // the pending folders are not a habit
@@ -61,13 +64,13 @@ const clone = (h: Habit): Habit => ({ folders: [...h.folders], profiles: [...h.p
 export interface HabitKeeperOptions {
   log: (msg: string) => void
   /** The folder's canonical form; the real one by default (tests hand another). */
-  canonical?: (path: string) => string
+  canonical?: Canonical
 }
 
 export class HabitKeeper {
   private home: string | undefined
   private readonly log: (msg: string) => void
-  private readonly canonical: (path: string) => string
+  private readonly canonical: Canonical
   private file: HabitsFile = { desks: {}, profiles: [] }
   private folders: string[] = []
   /** Desks whose habit arrived by sync and that no desk map has named yet: `prune` spares them (the window reloads after the sync). */
@@ -96,7 +99,8 @@ export class HabitKeeper {
    */
   async note(note: { deskId?: string; folder?: string; profileId?: string; profiles?: readonly string[]; note?: NoteDestination }): Promise<void> {
     await this.load()
-    const folder = note.folder ? this.canonical(note.folder) : undefined
+    const folder = note.folder ? await this.canonical(note.folder) : undefined
+    const dest = await noteOf(note.note, this.canonical) // every await before the first change: the update below is one step
     const d = note.deskId !== undefined ? (this.file.desks[note.deskId] ??= { folders: [], profiles: [] }) : undefined
     if (folder) {
       this.folders = remember(this.folders, folder, HABIT_FOLDERS_MAX, true)
@@ -106,7 +110,6 @@ export class HabitKeeper {
       this.file.profiles = remember(this.file.profiles, note.profileId, HABIT_PROFILES_MAX)
       if (d) d.profiles = remember(d.profiles, note.profileId, HABIT_PROFILES_MAX)
     }
-    const dest = noteOf(note.note, this.canonical)
     if (dest) {
       this.file.note = dest
       if (d) d.note = dest
@@ -124,7 +127,7 @@ export class HabitKeeper {
   async apply(desks: HabitsWork): Promise<void> {
     await this.load()
     for (const [id, h] of Object.entries(desks)) {
-      const next = habitOf(h, this.canonical)
+      const next = await habitOf(h, this.canonical)
       const kept = this.file.desks[id]?.note // the destination of a note stays on the machine: the sync neither brings nor takes it
       this.file.desks[id] = kept ? { ...next, note: kept } : { folders: next.folders, profiles: next.profiles, ...(next.pendingFolders ? { pendingFolders: next.pendingFolders } : {}) }
       this.arriving.add(id)
@@ -196,10 +199,10 @@ export class HabitKeeper {
       }
       const raw = (await read(habitsPath(home))) as { desks?: unknown; profiles?: unknown } | undefined
       const desks: Record<string, Habit> = {}
-      if (raw && typeof raw.desks === 'object' && raw.desks !== null) for (const [id, h] of Object.entries(raw.desks)) desks[id] = habitOf(h, this.canonical)
-      const note = noteOf((raw as { note?: unknown } | undefined)?.note, this.canonical)
+      if (raw && typeof raw.desks === 'object' && raw.desks !== null) for (const [id, h] of Object.entries(raw.desks)) desks[id] = await habitOf(h, this.canonical)
+      const note = await noteOf((raw as { note?: unknown } | undefined)?.note, this.canonical)
       this.file = { desks, profiles: strings(raw?.profiles).slice(0, HABIT_PROFILES_MAX), ...(note ? { note } : {}) }
-      this.folders = foldersOf(await read(recentFoldersPath(home)), this.canonical)
+      this.folders = await foldersOf(await read(recentFoldersPath(home)), this.canonical)
     })()
   }
 

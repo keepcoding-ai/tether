@@ -508,7 +508,9 @@ test('browser accounts and help requests: logout of all accounts, tray, pill and
       await win.evaluate(d => window.__tether.switchDesk(d), d1)
       await until('back on the first desk', async () => (await win.evaluate(() => window.__tether.activeDesk())) === d1)
     }
-    const away = async (): Promise<boolean> => (await win.evaluate(() => window.__tether.activeDesk())) !== d1
+    // Decision 3 of the desk affinity: an agent's tab is born on that agent's own desk (here the first one), so reaching it
+    // needs no desk change; what must hold is that the person does not stay on the Browser desk the pill opened.
+    const away = async (): Promise<boolean> => (await win.evaluate(() => window.__tether.activeDesk())) !== 'browser.desk'
     const pill = '#desk-switch .seg.sys[data-system="browser.desk"]'
     await show(a)
     await win.click(pill)
