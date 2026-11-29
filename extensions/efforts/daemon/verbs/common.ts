@@ -43,7 +43,8 @@ export function clearableList(args: Record<string, unknown>, key: string): strin
   return list.length === 0 ? null : (list as string[])
 }
 
-/** One effort in one line: id, title, status, owner. */
-export function effortLine(e: Effort | Summary): string {
-  return `${e.id} "${e.title}" · ${STATUS_LABEL[e.status]} · dono ${e.ownerName || e.owner || 'nenhum'}`
+/** One effort in one line: id, title, status, owner. The owner's name: the one recorded, else the tether's name of the slot, else the id. */
+export function effortLine(ctx: Pick<EffortsCtx, 'nameOf'>, e: Effort | Summary): string {
+  const owner = e.ownerName || (e.owner ? ctx.nameOf?.(e.owner) : undefined) || e.owner || 'nenhum'
+  return `${e.id} "${e.title}" · ${STATUS_LABEL[e.status]} · dono ${owner}`
 }

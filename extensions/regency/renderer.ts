@@ -64,7 +64,7 @@ export function activate(ui: TetherUi): Disposable[] {
   let frame = 0
 
   const visible = (): boolean => ui.systemDesks.isActive(DESK_ID)
-  const nameOf = (slotId: string): string => ui.agents.get(slotId)?.name ?? slotId
+  const nameOf = (slotId: string): string => ui.agents.nameOf(slotId)
   const ownerOf = (o: Ownership | undefined): OwnerRef | undefined =>
     o && !o.ended ? { id: o.owner, name: nameOf(o.owner) } : undefined
 

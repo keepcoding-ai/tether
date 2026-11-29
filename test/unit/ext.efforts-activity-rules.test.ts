@@ -31,6 +31,19 @@ describe('activity rules', () => {
     assert.equal(words({ field: 'desk', from: 'd2' }), 'tirou o effort da mesa')
   })
 
+  test('the code: the repository came, went or was swapped, in Portuguese', () => {
+    assert.equal(words({ field: 'code', to: 'tether · agent/x → develop · PR #4' }), 'ligou o repositório tether · agent/x → develop · PR #4')
+    assert.equal(words({ field: 'code', from: 'tether · agent/x' }), 'tirou o repositório tether · agent/x')
+    assert.equal(words({ field: 'code', from: 'tether · agent/x', to: 'atrium · main' }), 'trocou o código de tether · agent/x para atrium · main')
+  })
+
+  test('no field falls back to its English name', () => {
+    assert.equal(words({ field: 'mystery' }), 'mudou mystery')
+    for (const field of ['desk', 'link', 'next', 'now', 'code', 'channel', 'request', 'requestFrom', 'labels', 'attachments', 'decision', 'title', 'status', 'body', 'created']) {
+      assert.doesNotMatch(words({ field, to: 'x', from: 'y' }) ?? '', /^mudou (desk|link|next|now|code|channel|request|requestFrom|labels|attachments|decision|title|status|body|created)$/, field)
+    }
+  })
+
   test('labels say which came and which went, by name', () => {
     const names = { l1: 'urgente', l2: 'casa', l3: 'obra' }
     assert.equal(words({ field: 'labels', to: 'l1' }, names), 'pôs a label urgente')

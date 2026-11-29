@@ -1,5 +1,6 @@
 // The efforts' pure rules: types, constants, validation and the Portuguese labels. No I/O lives here, so the store, the verbs and
 // the screen can share one source of truth. Nothing in the data holds an absolute path (the later sync needs that).
+import type { CodeRef } from './code-rules.ts'
 
 export const USER = 'user'
 /** Who acted: the person (`'user'`) or an agent's slotId. */
@@ -40,6 +41,8 @@ export interface Effort {
   channel?: string
   request?: string
   requestFrom?: string
+  /** The repositories of the work (a branch each); what git says about them is read when asked, never kept. Absent: no code. */
+  code?: CodeRef[]
   created: string
   createdBy: Who
   createdByName: string
@@ -106,7 +109,7 @@ export interface ActivityEntry {
 }
 
 /** The fields `update` accepts (a `null` clears one). */
-export const PATCH_FIELDS = ['title', 'status', 'owner', 'ownerName', 'desk', 'labels', 'now', 'next', 'link', 'channel', 'request', 'requestFrom'] as const
+export const PATCH_FIELDS = ['title', 'status', 'owner', 'ownerName', 'desk', 'labels', 'now', 'next', 'link', 'channel', 'request', 'requestFrom', 'code'] as const
 export type PatchField = (typeof PATCH_FIELDS)[number]
 
 export type EffortErrorCode =

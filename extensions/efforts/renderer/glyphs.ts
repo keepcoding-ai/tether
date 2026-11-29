@@ -21,7 +21,15 @@ import question from '@phosphor-icons/core/assets/regular/question.svg'
 import sidebarSimple from '@phosphor-icons/core/assets/regular/sidebar-simple.svg'
 import userSwitch from '@phosphor-icons/core/assets/regular/user-switch.svg'
 
+import arrowSquareOut from '@phosphor-icons/core/assets/regular/arrow-square-out.svg'
+import arrowsClockwise from '@phosphor-icons/core/assets/regular/arrows-clockwise.svg'
+import cloudSlash from '@phosphor-icons/core/assets/regular/cloud-slash.svg'
+import copy from '@phosphor-icons/core/assets/regular/copy.svg'
+import folderOpen from '@phosphor-icons/core/assets/regular/folder-open.svg'
+import gitBranch from '@phosphor-icons/core/assets/regular/git-branch.svg'
+
 const LOCAL = {
+  'arrow-square-out': arrowSquareOut, 'arrows-clockwise': arrowsClockwise, 'cloud-slash': cloudSlash, copy, 'folder-open': folderOpen, 'git-branch': gitBranch,
   'caret-down': caretDown, desktop, kanban, paperclip, plus, rows, wall, x: xMark,
   check, 'file-code': fileCode, 'upload-simple': uploadSimple, 'file-text': fileText, flag, question, 'sidebar-simple': sidebarSimple, 'user-switch': userSwitch,
 } as const

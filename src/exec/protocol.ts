@@ -63,6 +63,7 @@ export interface OpTypes {
   listeningOwner: { args: [port: number]; value: number | null }
   restrictKeyFile: { args: [path: string]; value: null }
   isPrivateFolder: { args: [dir: string]; value: boolean }
+  gitRun: { args: [cwd: string, args: string[]]; value: { code: number | null; out: string } }
 }
 
 export type OpName = keyof OpTypes
@@ -106,6 +107,7 @@ export const OP_META = {
   listeningOwner: { lane: 'work', idempotent: true },
   restrictKeyFile: { lane: 'work', idempotent: true },
   isPrivateFolder: { lane: 'work', idempotent: true },
+  gitRun: { lane: 'work', idempotent: true },
 } as const satisfies Record<OpName, { lane: Lane; idempotent: boolean }>
 
 export interface ExecRequest { id: number; op: string; args: unknown[] }

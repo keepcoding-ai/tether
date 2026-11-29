@@ -1,7 +1,7 @@
 // The List: one row per effort (Title, Owner, Status, Decision, Labels, Desk, Touched), sorted by clicking a header. The time
 // column is read again by `tick` (the pane's one clock); the rows are reconciled like the cards.
 import { STATUS_LABEL, type Summary } from '../rules.ts'
-import { clip, decisionMark, deskTag, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
+import { clip, codeMark, decisionMark, deskTag, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
 import { el, reconcile } from './dom.ts'
 import type { OpenHow } from './host.ts'
 import { relativeTime, type Sort, type SortKey } from './workbench-rules.ts'
@@ -71,7 +71,7 @@ export function createList(open: (id: string, how: OpenHow) => void, sortBy: (ke
     ago.dataset.iso = s.updated
     ago.title = new Date(s.updated).toLocaleString('pt-BR')
     tr.append(
-      cell('ef-c-title', el('span', 'ef-c-title-tx', s.title), clip(s)),
+      cell('ef-c-title', el('span', 'ef-c-title-tx', s.title), clip(s), codeMark(ctx.codeSignalOf?.(s))),
       cell('ef-c-owner', ownerBlock(s, ctx)),
       cell('ef-c-status', el('span', 'ef-badge', STATUS_LABEL[s.status])),
       cell('ef-c-dec', decisionMark(s) ?? (s.now ? el('span', 'ef-c-now', s.now) : el('span', 'ef-mut', '—'))),

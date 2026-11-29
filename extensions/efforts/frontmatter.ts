@@ -2,6 +2,7 @@
 // flow style, multi-line text as a `|` block) and reads, besides that, plain and single-quoted scalars, block lists, and `|`
 // and `>` blocks. Anything it does not know how to read as a flat key (nested maps, anchors) is left out of the model; a key it
 // does not know but can read is kept in `extra` and written back. The body after the closing fence is kept byte for byte.
+import { decodeCode, encodeCode } from './code-rules.ts'
 import { isStatus, STATUSES, STATUS_LABEL, type Effort, type Scalar, type Status } from './rules.ts'
 
 export type Meta = Record<string, Scalar>
@@ -198,7 +199,7 @@ export function stringifyFrontmatter(meta: Meta, body: string, keep: readonly st
 // ---------------------------------------------------------------------------------------------------------------------
 // the effort
 
-const KNOWN = ['id', 'title', 'status', 'owner', 'owner_name', 'desk', 'labels', 'now', 'next', 'link', 'channel', 'request', 'request_from', 'created', 'created_by', 'created_by_name', 'updated', 'updated_by', 'updated_by_name'] as const
+const KNOWN = ['id', 'title', 'status', 'owner', 'owner_name', 'desk', 'labels', 'now', 'next', 'link', 'channel', 'code', 'request', 'request_from', 'created', 'created_by', 'created_by_name', 'updated', 'updated_by', 'updated_by_name'] as const
 const KNOWN_SET = new Set<string>(KNOWN)
 
 const asText = (v: Scalar | undefined): string => (v === undefined ? '' : Array.isArray(v) ? v.join(', ') : v)
@@ -244,6 +245,8 @@ export function readEffort(text: string, d: ReadDefaults): { effort: Effort; bod
   if (request.trim() !== '') effort.request = request
   const from = t('request_from')
   if (from) effort.requestFrom = from
+  const code = decodeCode(meta.code)
+  if (code.length > 0) effort.code = code
   const extra: Record<string, Scalar> = {}
   for (const [k, v] of Object.entries(meta)) if (!KNOWN_SET.has(k)) extra[k] = v
   if (Object.keys(extra).length > 0) effort.extra = extra
@@ -255,6 +258,7 @@ export function writeEffort(e: Effort, body: string): string {
   const meta: Meta = {
     id: e.id, title: e.title, status: e.status, owner: e.owner, owner_name: e.ownerName,
     desk: e.desk ?? '', labels: e.labels, now: e.now ?? '', next: e.next ?? '', link: e.link ?? '', channel: e.channel ?? '',
+    code: encodeCode(e.code ?? []),
     request: e.request ?? '', request_from: e.requestFrom ?? '',
     created: e.created, created_by: e.createdBy, created_by_name: e.createdByName,
     updated: e.updated, updated_by: e.updatedBy, updated_by_name: e.updatedByName,

@@ -3,7 +3,7 @@
 // touched and a flag when the decision is the person's. A hover shows the quick acts. The cards are reconciled: a card that
 // changed is rebuilt and blinks once; the others keep their node. The times are rewritten by `tick`, with no redraw.
 import { STATUS_LABEL, STATUSES, type Status, type Summary } from '../rules.ts'
-import { drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
+import { codeMark, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
 import { el, reconcile } from './dom.ts'
 import { glyph } from './glyphs.ts'
 import type { OpenHow } from './host.ts'
@@ -54,6 +54,8 @@ function muralCard(s: Summary, ctx: DrawCtx, now: Date, acts: MuralActs): HTMLEl
   const ago = el('span', 'ef-mc-ago', relativeTime(s.updated, now))
   ago.dataset.iso = s.updated
   foot.append(st, ago)
+  const cm = codeMark(ctx.codeSignalOf?.(s))
+  if (cm) foot.append(cm)
   if (s.openDecisions > 0) {
     const flag = el('span', 'ef-mc-flag')
     flag.append(glyph('flag'), document.createTextNode('Decisão sua'))

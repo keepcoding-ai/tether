@@ -897,6 +897,11 @@ export interface TetherUi {
      */
     list(): readonly AgentPane[]
     get(slotId: string): AgentPane | undefined
+    /**
+     * The name to show for an agent by its slot id: the current name while the agent exists, else the last name the screen or
+     * the daemon saw, else the id itself. Memory only (no request per call): use it wherever `get(id)?.name ?? id` was.
+     */
+    nameOf(slotId: string): string
     /** A pane appeared, was renamed, moved (desk, drawer, pad), changed profile, exited or went away (then with `alive: false`). */
     onDidChange(listener: (pane: AgentPane) => void): IDisposable
     /**

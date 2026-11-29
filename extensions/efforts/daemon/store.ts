@@ -14,6 +14,7 @@ import { constants } from 'node:fs'
 import { copyFile } from 'node:fs/promises'
 import { join, resolve as resolvePath } from 'node:path'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
+import { codeLabel, normalizeCodeRef, repoKey, CODE_MAX, type CodeRef } from '../code-rules.ts'
 import { readEffort, writeEffort } from '../frontmatter.ts'
 import {
   defaultRandom, EffortError, isColor, isOpen, isSafeId, isStatus, newEffortId, newLabelId, numberedName, oneLine, REMOVED_DIR,
@@ -50,7 +51,7 @@ export interface CreateInput {
   requestFrom?: string
   body?: string
 }
-export type Patch = Partial<Record<Exclude<PatchField, 'labels'>, string | null>> & { labels?: string[] | null }
+export type Patch = Partial<Record<Exclude<PatchField, 'labels' | 'code'>, string | null>> & { labels?: string[] | null; code?: CodeRef[] | null }
 export interface LabelInput { id?: string; text: string; icon?: string; fg: string; bg: string; pinned?: boolean }
 export interface Attachment { name: string; size: number; modified: string }
 export type ChangeEvent = { kind: 'effort'; id: string; summary?: Summary } | { kind: 'labels' }
@@ -67,6 +68,8 @@ export interface EffortsStore {
   ask(id: string, q: { question: string; options?: string[] }, who: Author): Promise<Decision>
   answer(id: string, decisionId: string, a: { answer?: string; choice?: number }, who: Author): Promise<Decision>
   note(id: string, text: string, who: Author): Promise<ActivityEntry>
+  /** The daemon's word about the ownership of a desk: a change entry `field: 'desk-owner'` (`from`/`to` are owner names), with the readable `text`. */
+  deskOwner(id: string, e: { text: string; from?: string; to?: string }, who: Author): Promise<ActivityEntry>
   activity(id: string, q?: { limit?: number; before?: number }): Promise<ActivityRead[]>
   labels(): Promise<Label[]>
   saveLabel(input: LabelInput, who: Author): Promise<Label>
@@ -305,7 +308,7 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
           record(field, old, v)
         }
         for (const k of Object.keys(patch)) {
-          if (!(['title', 'status', 'owner', 'ownerName', 'desk', 'labels', 'now', 'next', 'link', 'channel', 'request', 'requestFrom'] as string[]).includes(k)) throw new EffortError('bad-patch', `unknown field ${k}`)
+          if (!(['title', 'status', 'owner', 'ownerName', 'desk', 'labels', 'now', 'next', 'link', 'channel', 'request', 'requestFrom', 'code'] as string[]).includes(k)) throw new EffortError('bad-patch', `unknown field ${k}`)
         }
         if (patch.title !== undefined) {
           const t = patch.title === null ? '' : oneLine(patch.title)
@@ -325,6 +328,25 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
         if (patch.labels !== undefined) {
           const v = patch.labels === null ? [] : [...new Set(patch.labels)]
           if (!same(v, next.labels)) { record('labels', next.labels.join(','), v.join(',')); next.labels = v }
+        }
+        if (patch.code !== undefined) {
+          const want: CodeRef[] = []
+          for (const raw of patch.code ?? []) {
+            const c = normalizeCodeRef(raw)
+            if (!c) throw new EffortError('bad-patch', 'code: repositório ou ramo inválido')
+            if (want.some((w) => repoKey(w.repo) === repoKey(c.repo))) throw new EffortError('bad-patch', `code: o repositório ${repoKey(c.repo)} aparece duas vezes`)
+            want.push(c)
+          }
+          if (want.length > CODE_MAX) throw new EffortError('bad-patch', `code: no máximo ${CODE_MAX} repositórios`)
+          const old = next.code ?? []
+          // One entry of Activity per repository that came, went or changed.
+          for (const w of want) {
+            const was = old.find((o) => repoKey(o.repo) === repoKey(w.repo))
+            if (!was) record('code', '', codeLabel(w))
+            else if (codeLabel(was) !== codeLabel(w)) record('code', codeLabel(was), codeLabel(w))
+          }
+          for (const o of old) if (!want.some((w) => repoKey(w.repo) === repoKey(o.repo))) record('code', codeLabel(o), '')
+          if (want.length === 0) delete next.code; else next.code = want
         }
         const changes = entries.map((e): ActivityEntry => ({ at: '', by: who.id, byName: who.name, ...e }))
         return { result: { effort: next, changes }, entries, ...(entries.length > 0 ? { effort: next } : {}) }
@@ -384,6 +406,15 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
         if (t === '') throw new EffortError('bad-text')
         return { result: { at: '', by: who.id, byName: who.name, kind: 'note', text: t } as ActivityEntry, entries: [{ kind: 'note', text: t }], effort: cur.effort }
       }).then((e) => ({ ...e, at: (index.get(id)?.updated ?? e.at) }))
+    },
+
+    deskOwner(id, e, who) {
+      return mutate(id, who, async (cur) => {
+        const t = e.text.trim()
+        if (t === '') throw new EffortError('bad-text')
+        const entry = { kind: 'change' as const, field: 'desk-owner', ...(e.from !== undefined ? { from: e.from } : {}), ...(e.to !== undefined ? { to: e.to } : {}), text: t }
+        return { result: { at: '', by: who.id, byName: who.name, ...entry } as ActivityEntry, entries: [entry], effort: cur.effort }
+      }).then((x) => ({ ...x, at: (index.get(id)?.updated ?? x.at) }))
     },
 
     async activity(id, q = {}) {

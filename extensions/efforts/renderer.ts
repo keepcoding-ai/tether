@@ -136,7 +136,7 @@ export function activate(ui: TetherUi): Disposable[] {
     lastPeek = peekSize(g, lastPeek)
     const area = how?.over
     // The card grows over the board's area, as far as the tier allows (the Regency's rule); the size the person picks with the card's button is remembered.
-    const quick: QuickFrame | undefined = area ? { area, abilities: () => quickAbilities(tierOf(area.getBoundingClientRect().width), false) } : undefined
+    const quick: QuickFrame | undefined = area ? { area, abilities: () => quickAbilities(tierOf(window.innerWidth), false) } : undefined
     ui.panes.peekNew(EFFORT_TYPE, {
       id: paneId, title: paneTitle(client.get(id)?.title), params: effortParams(id),
       ...(area ? { over: area } : {}),
@@ -147,6 +147,7 @@ export function activate(ui: TetherUi): Disposable[] {
   const host: WorkbenchHost = {
     client,
     agents: () => ui.agents.list().filter(a => a.alive).map(a => ({ id: a.slotId, name: a.name })),
+    nameOf: slotId => ui.agents.nameOf(slotId),
     agentState: slotId => {
       const a = ui.agents.get(slotId)
       if (!a) return undefined
@@ -176,8 +177,24 @@ export function activate(ui: TetherUi): Disposable[] {
     id: WORKBENCH_PANE_ID, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB, title: WORKBENCH_TITLE, params: stateParams(defaultState()),
   })
   // With a home given (the Regency's desk), "Abrir a Workbench" reveals it there; else one on the current desk.
+  let waitingHome: { dispose(): void } | undefined
   const open = (): void => {
-    if (effortEmbeds.docked()?.reveal()) return
+    const home = effortEmbeds.docked()
+    if (home) {
+      if (home.reveal()) return
+      // The Regency only takes the pane once the daemon answered: the person's act waits for that instead of
+      // opening a loose pane (which, born without pointing, would be born behind on a queue desk).
+      if (waitingHome) return
+      client.start()
+      const sub = client.onDidChange(() => {
+        if (!client.loaded) return
+        sub.dispose()
+        waitingHome = undefined
+        if (!effortEmbeds.docked()?.reveal()) ui.panes.open(workbenchSpec())
+      })
+      waitingHome = sub
+      return
+    }
     if (ui.panes.find(WORKBENCH_PANE_ID)) { ui.panes.reveal(WORKBENCH_PANE_ID); return }
     ui.panes.open(workbenchSpec())
   }
@@ -214,6 +231,13 @@ export function activate(ui: TetherUi): Disposable[] {
     client: host.client, agents: host.agents, agentState: host.agentState, desks: host.desks, onDidChangeWorld: host.onDidChangeWorld,
     mountChannel: (div, channelId, opts) => channelEmbeds.mount(div, channelId, opts),
     openFile: p => ui.openers.open(p, { side: false, root: p.replace(/[\\/][^\\/]*$/, '') }),
+    openTerminal: async cwd => {
+      const r = await ui.create.slot({ deskId: ui.desks.activeId(), kind: 'shell', cwd, front: true })
+      return 'error' in r ? r.error : undefined
+    },
+    copy: text => { ui.shell.writeClipboard(text) },
+    openExternal: url => { ui.shell.openExternal(url) },
+    pickFolder: () => ui.folders.pickFolder(),
   }
 
   return [

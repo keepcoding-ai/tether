@@ -62,6 +62,11 @@ export interface TetherDaemon extends DoorApi {
     register(agent: AgentContribution): IDisposable
     /** The contribution registered under `name` (any extension's), undefined for 'shell' or an unknown agent. */
     get(name: string): AgentContribution | undefined
+    /**
+     * The name to show for an agent slot id: its current name when it exists, else the last name seen, else the id itself
+     * (src/core/agent-names.ts). Synchronous and cheap: memory only.
+     */
+    nameOf(slotId: string): string
   }
   /**
    * Runs `listener` once tetherd owns its pipe and pid file (after every extension activated): the place for side effects

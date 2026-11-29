@@ -25,12 +25,22 @@ export interface EffortHost extends Pick<WorkbenchHost, 'client' | 'agents' | 'a
    * The app's host is `ui.openers.open(path, {})`.
    */
   openFile?(path: string): void | Promise<void>
+  /** A terminal of the tether in a folder; the words of a refusal, or undefined when it opened. */
+  openTerminal?(cwd: string): Promise<string | undefined>
+  /** Puts a text on the clipboard. */
+  copy?(text: string): void
+  /** Opens an http(s) address in the system's browser. */
+  openExternal?(url: string): void
+  /** The folder picker; null when cancelled. */
+  pickFolder?(): Promise<string | null>
 }
 
 export interface WorkbenchHost {
   client: EffortsClient
   /** The live agents of the tether (the owners one may give an effort to). */
   agents(): readonly AgentRef[]
+  /** The name to show for an agent by its id: its current name, else the last seen, else the code (ui.agents.nameOf). */
+  nameOf?(slotId: string): string
   /** The owner's tab: alive or not, and whether it is working now; undefined when the tether has no such agent. */
   agentState(slotId: string): { alive: boolean; busy: boolean } | undefined
   /** The queue desks, in order. */

@@ -111,8 +111,8 @@ export const ownerStateText = (state: OwnerState): string => OWNER_STATE_LABEL[s
 /** The tab's title: the effort's own. */
 export const paneTitle = (title: string | undefined): string => (title && title !== '' ? title : 'Effort')
 
-/** The class of the three empty places the pane leaves for the next step (body, attachments, activity). */
-export const PLACES = { body: 'ef-place-body', attachments: 'ef-place-attachments', activity: 'ef-place-activity' } as const
+/** The class of the places of the pane's document, in order (code sits between the attachments and the activity). */
+export const PLACES = { body: 'ef-place-body', attachments: 'ef-place-attachments', code: 'ef-place-code', activity: 'ef-place-activity' } as const
 
 // ---- the Workbench's gestures ------------------------------------------------------------------------
 

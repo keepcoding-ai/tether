@@ -2,6 +2,7 @@
 // undoes). A save is a `set` (or a `tag` for labels) as the person. A cell being edited is never repainted by an event.
 import type { Label } from '../rules.ts'
 import { labelChip } from './card.ts'
+import { DESK_RULE_TEXT, deskOptions, deskView } from './desk-rules.ts'
 import { el } from './dom.ts'
 import { channelEmbeds } from '../../channels/renderer/embed.ts'
 import { linkHref, speechOrigin, TEXT_PROPS, textChange, type EffortActs, type EffortRead, type TextProp } from './effort-rules.ts'
@@ -65,11 +66,21 @@ export function createProps(deps: PropsDeps): Props {
   const mesa = place('desk', 'Mesa', false)
   const deskSel = el('select', 'ef-sel')
   deskSel.setAttribute('aria-label', 'Mesa')
-  mesa.v.append(deskSel)
+  const deskRule = el('span', 'ef-pr-deskrule', DESK_RULE_TEXT)
+  const deskErr = el('span', 'ef-pr-deskerr')
+  deskErr.setAttribute('role', 'alert')
+  deskErr.hidden = true
+  mesa.v.append(deskSel, deskRule, deskErr)
   deskSel.addEventListener('change', () => {
     if (!cur) return
     const was = cur.effort.desk ?? ''
-    void deps.acts.act('set', { effort: cur.effort.id, desk: deskSel.value }).then(ok => { if (!ok) deskSel.value = was })
+    deskErr.hidden = true
+    // The refusal (a system desk, a repeated name) is worded here, beside the field, with no dialog.
+    deps.acts.request('set', { effort: cur.effort.id, desk: deskSel.value }).catch((e: unknown) => {
+      deskSel.value = was
+      deskErr.textContent = (e as Error).message || 'Não foi possível trocar a mesa.'
+      deskErr.hidden = false
+    })
   })
   const issue = place('link', 'Issue', false)
   buildText(issue.v, TEXT_PROPS[2])
@@ -177,9 +188,18 @@ export function createProps(deps: PropsDeps): Props {
       for (const p of TEXT_PROPS) paintText(p.key, r)
       if (document.activeElement !== deskSel) {
         const known = deps.desks()
-        deskSel.replaceChildren(new Option('sem mesa', ''), ...known.map(d => new Option(d.name, d.id)))
-        if (e.desk && !known.some(d => d.id === e.desk)) deskSel.append(new Option(e.desk, e.desk))
+        deskSel.replaceChildren(...deskOptions(known).map(o => new Option(o.text, o.value)))
+        const view = deskView(e, new Map(known.map(d => [d.id, d.name])))
+        if (view?.gone) {
+          // A desk that is gone is not offered, only shown: grey, with its id in the tooltip.
+          const gone = new Option(view.text, view.id)
+          gone.title = view.id
+          deskSel.append(gone)
+        }
         deskSel.value = e.desk ?? ''
+        deskSel.classList.toggle('gone', view?.gone === true)
+        deskSel.title = view?.gone ? view.id : ''
+        deskRule.hidden = view === undefined || view.gone
       }
       const byId = new Map(deps.labels().map(l => [l.id, l]))
       chips.replaceChildren(...e.labels.map(id => {
