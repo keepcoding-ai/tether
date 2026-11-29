@@ -2339,6 +2339,7 @@ class DaemonImpl implements Daemon {
         const placed = this.door.deskRequest ? this.door.deskRequest(req.desk, asker, auto) : req.desk !== undefined ? { paneRequest: { deskId: req.desk } } : undefined
         const slot = await this.createSlot(req, placed ? { paneRequest: placed.paneRequest } : undefined)
         placed?.opened?.()
+        if (placed) this.door.noteHabit?.(placed.paneRequest.deskId, { folder: req.cwd, ...(req.profileId ? { profileId: req.profileId } : {}) })
         return { t: 'ok', id, slot: this.stateOf(slot) }
       }
       case 'start': {

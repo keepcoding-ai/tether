@@ -87,6 +87,7 @@ export const openVerb: VerbDef = {
     })
     const paneId = slot.slotId
     deps.api.desks.agentOpened(owner, deskId)
+    deps.api.desks.noteHabit(deskId, { folder: cwd, ...(profile ? { profileId: profile } : {}) })
     touch(deps, paneId, owner, 'open')
 
     // First-open dialogs: the conductor's, in the background (the agent is not up yet).
