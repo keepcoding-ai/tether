@@ -111,7 +111,9 @@ export class WorkbenchPane implements IContentRenderer {
   /** The pane's own width (never the window's) decides the tier; the views read `data-tier` on the root. */
   private applyTier(width: number): void {
     const next = tierOf(width)
-    if (this.element.dataset.tier !== next) this.element.dataset.tier = next
+    if (this.element.dataset.tier === next) return
+    this.element.dataset.tier = next
+    this.bar.refit()
   }
 
   dispose(): void {
@@ -227,7 +229,7 @@ export class WorkbenchPane implements IContentRenderer {
   private buildHeader(): void {
     const head = el('div', 'ef-head')
     const title = el('div', 'ef-wb-title')
-    title.append(glyph('kanban'), document.createTextNode('Workbench'), this.sub)
+    title.append(glyph('kanban'), el('span', 'ef-wb-name', 'Workbench'), this.sub)
     this.deskSel.setAttribute('aria-label', 'Mesa')
     this.deskSel.title = 'Ver a workbench de uma mesa'
     this.deskSel.addEventListener('change', () => { this.set({ desk: this.deskSel.value }) })
@@ -241,7 +243,8 @@ export class WorkbenchPane implements IContentRenderer {
     for (const v of views) {
       const b = el('button')
       b.type = 'button'
-      b.append(glyph(v.icon), document.createTextNode(v.text))
+      b.title = v.text
+      b.append(glyph(v.icon), el('span', 'ef-vt', v.text))
       b.dataset.view = v.key
       b.addEventListener('click', () => { this.set({ view: v.key }) })
       this.viewBtns.set(v.key, b)
@@ -251,7 +254,8 @@ export class WorkbenchPane implements IContentRenderer {
     this.pill.hidden = true
     this.pill.addEventListener('click', () => { this.set({ filter: { ...this.state.filter, decisions: !this.state.filter.decisions } }) })
     this.newBtn.type = 'button'
-    this.newBtn.append(glyph('plus'), document.createTextNode('Novo effort'))
+    this.newBtn.title = 'Novo effort'
+    this.newBtn.append(glyph('plus'), el('span', 'ef-nt', 'Novo effort'))
     this.newBtn.addEventListener('click', () => { void this.openCreate(this.newBtn) })
     const right = el('div', 'ef-head-r')
     right.append(this.pill, this.newBtn)
@@ -312,7 +316,7 @@ export class WorkbenchPane implements IContentRenderer {
     this.pill.hidden = n === 0 && !on
     this.pill.setAttribute('aria-pressed', String(on))
     this.pill.title = on ? 'Mostrar todos os efforts' : 'Mostrar só os efforts com decisão sua'
-    this.pill.replaceChildren(el('span', 'ef-pill-n', String(n)), document.createTextNode(decisionsLabel(n)))
+    this.pill.replaceChildren(el('span', 'ef-pill-n', String(n)), el('span', 'ef-pill-t', decisionsLabel(n)))
 
     for (const [key, b] of this.viewBtns) b.setAttribute('aria-pressed', String(this.state.view === key))
     const view = this.state.view

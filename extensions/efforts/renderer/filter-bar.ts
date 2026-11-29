@@ -6,6 +6,7 @@ import { labelChip } from './card.ts'
 import { el } from './dom.ts'
 import { glyph } from './glyphs.ts'
 import type { AgentRef } from './host.ts'
+import { activeFilters, pinsFit } from './filter-rules.ts'
 import { effortsCount, matchLabels, SEARCH_FROM } from './label-rules.ts'
 import { anyFilter, soloLabel, toggleLabel, type Filter } from './workbench-rules.ts'
 
@@ -13,6 +14,8 @@ export interface FilterBar {
   element: HTMLElement
   update(filter: Filter, owners: readonly AgentRef[], labels: readonly Label[], shown: number, base: number, uses?: ReadonlyMap<string, number>): void
   closePopover(): void
+  /** The pane's tier or width changed: the chips are re-fitted and the mobile sheet closes when it is not mobile. */
+  refit(): void
 }
 
 /** What the popover's pin, pencil and "Nova label" ask of the pane (the editor and the daemon are the pane's). */
@@ -57,12 +60,72 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
   clear.type = 'button'
   const count = el('span', 'ef-fcount')
   count.setAttribute('aria-live', 'polite')
-  element.append(owner, status, wrap, pins, clear, count)
+  // Mobile: one "Filtros" button opens the controls as a sheet from the bottom. Elsewhere the controls group is `display: contents`.
+  const mob = el('button', 'ef-fmob')
+  mob.type = 'button'
+  mob.setAttribute('aria-haspopup', 'dialog')
+  mob.setAttribute('aria-expanded', 'false')
+  const mobK = el('span', 'ef-fbtn-k')
+  mobK.hidden = true
+  mob.append(glyph('funnel'), el('span', '', 'Filtros'), mobK)
+  const scrim = el('div', 'ef-fscrim')
+  const ctl = el('div', 'ef-fctl')
+  ctl.setAttribute('role', 'group')
+  ctl.setAttribute('aria-label', 'Filtros')
+  const sheetHead = el('div', 'ef-fsheet-h')
+  const sheetDone = el('button', 'ef-btn pri ef-fsheet-x', 'Pronto')
+  sheetDone.type = 'button'
+  sheetHead.append(el('b', '', 'Filtros'), sheetDone)
+  ctl.append(sheetHead, owner, status, wrap, clear)
+  const more = el('button', 'ef-fmore')
+  more.type = 'button'
+  more.hidden = true
+  more.title = 'Mais labels fixadas'
+  element.append(mob, ctl, pins, count, scrim)
+  const tierNow = (): string => element.closest<HTMLElement>('[data-tier]')?.dataset.tier ?? 'desktop'
 
   let labelList: readonly Label[] = []
   let usesMap: ReadonlyMap<string, number> = new Map()
   let query = ''
   const closePopover = (): void => { pop.hidden = true; lbBtn.setAttribute('aria-expanded', 'false'); query = '' }
+  const setSheet = (open: boolean): void => {
+    element.classList.toggle('open', open)
+    mob.setAttribute('aria-expanded', String(open))
+    if (!open) closePopover()
+  }
+  mob.addEventListener('click', () => { setSheet(!element.classList.contains('open')) })
+  sheetDone.addEventListener('click', () => { setSheet(false); mob.focus() })
+  scrim.addEventListener('click', () => { setSheet(false) })
+  // The popover is as wide as the pane allows (never past its edge) and slides inside it; on mobile it opens inline in the sheet.
+  const placePop = (): void => {
+    if (tierNow() === 'mobile') { pop.style.width = ''; pop.style.left = ''; return }
+    const box = (element.closest('.ef-wb') ?? element).getBoundingClientRect()
+    const w = Math.max(160, Math.min(290, box.width - 16))
+    pop.style.width = `${w}px`
+    const at = wrap.getBoundingClientRect().left
+    const left = Math.max(box.left + 8 - at, Math.min(0, box.right - 8 - w - at))
+    pop.style.left = `${left}px`
+  }
+  // The chips that do not fit give way to "+N" (tablet and desktop); mobile scrolls them and wide shows them all.
+  const fitPins = (): void => {
+    const kids = Array.from(pins.querySelectorAll<HTMLElement>('.ef-fpin'))
+    for (const k of kids) k.hidden = false
+    more.hidden = true
+    const tier = tierNow()
+    if (tier === 'mobile' || tier === 'wide' || kids.length === 0 || pins.hidden) return
+    const cs = getComputedStyle(pins)
+    const gap = parseFloat(cs.columnGap) || 0
+    const room = pins.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+    if (pins.scrollWidth <= pins.clientWidth) return
+    more.hidden = false
+    more.textContent = `+${kids.length}`
+    const n = pinsFit(kids.map(k => k.offsetWidth), room, gap, more.offsetWidth)
+    kids.forEach((k, i) => { k.hidden = i >= n })
+    more.hidden = n >= kids.length
+    more.textContent = `+${kids.length - n}`
+  }
+  new ResizeObserver(() => { fitPins() }).observe(element)
+  more.addEventListener('click', () => { if (pop.hidden) lbBtn.click() })
 
   // The popover keeps its search box and its list as two parts, so typing redraws the list only (the box keeps the focus).
   const search = el('input', 'ef-input ef-pop-q')
@@ -124,10 +187,19 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
     search.value = ''
     drawPop()
     pop.hidden = false
+    placePop()
     lbBtn.setAttribute('aria-expanded', 'true')
   })
-  document.addEventListener('pointerdown', ev => { if (!pop.hidden && !wrap.contains(ev.target as Node)) closePopover() })
-  element.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !pop.hidden) { ev.stopPropagation(); closePopover(); lbBtn.focus() } })
+  // On mobile the popover is part of the sheet: a tap elsewhere in the sheet must not collapse it under the finger.
+  document.addEventListener('pointerdown', ev => {
+    const t = ev.target as Node
+    if (!pop.hidden && !wrap.contains(t) && !(tierNow() === 'mobile' && ctl.contains(t))) closePopover()
+  })
+  element.addEventListener('keydown', ev => {
+    if (ev.key !== 'Escape') return
+    if (!pop.hidden) { ev.stopPropagation(); closePopover(); lbBtn.focus() }
+    else if (element.classList.contains('open')) { ev.stopPropagation(); setSheet(false); mob.focus() }
+  })
 
   clear.addEventListener('click', () => { if (anyFilter(filter)) change({ owner: '', status: '', labels: [], decisions: false }) })
   const solo = (id: string): void => { change({ ...filter, labels: soloLabel(filter.labels, id) }) }
@@ -150,6 +222,11 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
   return {
     element,
     closePopover,
+    refit() {
+      if (tierNow() !== 'mobile') setSheet(false)
+      if (!pop.hidden) placePop()
+      fitPins()
+    },
     update(next, owners, labels, shown, base, uses = usesMap) {
       filter = next
       labelList = labels
@@ -181,10 +258,17 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
           pins.append(b)
         }
         pins.hidden = pins.childElementCount === 0
+        pins.append(more)
+        fitPins()
       }
-      for (const b of Array.from(pins.children) as HTMLElement[]) b.setAttribute('aria-pressed', String(next.labels.includes(b.dataset.label ?? '')))
+      for (const b of Array.from(pins.querySelectorAll<HTMLElement>('.ef-fpin'))) b.setAttribute('aria-pressed', String(next.labels.includes(b.dataset.label ?? '')))
       if (!pop.hidden) drawPop()
       clear.setAttribute('aria-disabled', String(!anyFilter(next)))
+      const active = activeFilters(next)
+      mobK.hidden = active === 0
+      mobK.textContent = String(active)
+      mob.classList.toggle('on', active > 0)
+      mob.title = active > 0 ? `${active} filtro${active === 1 ? '' : 's'} ligado${active === 1 ? '' : 's'}` : 'Filtros'
       count.replaceChildren(el('b', '', String(shown)), document.createTextNode(` de ${base}`))
     },
   }
