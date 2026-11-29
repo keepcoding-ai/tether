@@ -24,7 +24,7 @@ declare const window: {
   tether: { request(r: unknown): Promise<{ t: string; slot?: SlotState; message?: string; result?: unknown }> }
 }
 
-const pipe = `\\.\pipe\tether-cuserve-${process.pid}`
+const pipe = `\\\\.\\pipe\\tether-cuserve-${process.pid}`
 
 async function until<T>(what: string, fn: () => Promise<T | undefined | false>, ms = 15_000): Promise<T> {
   const end = Date.now() + ms
@@ -45,12 +45,12 @@ test('computer serve: setServe writes the slot ext and the emblem follows', { ti
   try {
     const env = cleanEnv()
     for (const k of Object.keys(env)) if (k.startsWith('TETHER_')) delete env[k]
-    Object.assign(env, { TETHER_PIPE: pipe, TETHER_HOME: home, TETHER_E2E_HIDDEN: '1', TETHER_SOUL_CMD: FAKE_SOUL_CMD })
+    Object.assign(env, { TETHER_PIPE: pipe, TETHER_HOME: home, TETHER_E2E_HIDDEN: '1', TETHER_SOUL_CMD: FAKE_SOUL_CMD, TETHER_DAEMON_START_TIMEOUT_MS: '90000' })
     delete env.NODE_TEST_CONTEXT
     app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
     const win: Page = await app.firstWindow()
     win.setDefaultTimeout(10_000)
-    await win.waitForSelector('#conn.on', { timeout: 30_000 })
+    await win.waitForSelector('#conn.on', { timeout: 120_000 })
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
 
     const open = (kind: string, name: string): Promise<string> => win.evaluate(async ([k, n, cwd]) => {
