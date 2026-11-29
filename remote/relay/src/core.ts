@@ -85,6 +85,8 @@ export class Peer {
   due = false
   /** `buffered()` as last seen, part of the relay-wide sum. */
   queued = 0
+  /** The house whose queues this socket's bytes count in: its own entry (house leg, open), the house of its route. */
+  owner: HouseEntry | undefined
   /** Device leg on a pair route the house has not sent a P4 on yet: if the route ends so, it counts for this IP. */
   pairPending = false
 
@@ -116,6 +118,8 @@ interface HouseEntry {
   readonly deny: DenyList
   listen: Listen | undefined
   contest: Contest | undefined
+  /** Sum of `Peer.queued` over the sockets it owns (its own and its routes), as last seen. */
+  queued: number
 }
 
 /** A token bucket with one rate. Refilled on use: `tokens` as of the instant `at`. */
@@ -172,6 +176,8 @@ export interface RelayStats {
   /** Sockets not yet admitted or authenticated (maxPending). */
   pending: number
   queued: number
+  /** Bytes waiting in all sockets, as last seen (maxBufferedBytes). */
+  buffered: number
   /** Highest `buffered()` seen on any socket right before the relay wrote to it. */
   peakBuffered: number
   /** Houses banned now: the operator's list and the automatic bans in force. */
@@ -419,7 +425,7 @@ export class RelayCore {
     for (const [id, b] of this.#autoBans) if (b.until > now && !((this.#operatorBans.get(id) ?? 0) > now)) banned++
     return {
       peers: this.#peers.size, houses: this.#houses.size, routes, listens: this.#listens.size, ips: this.#conns.size,
-      rateIps: this.#rates.size, pending: this.#pending, queued: this.#deadlines.length + this.#refusals.length, peakBuffered: this.#peakBuffered,
+      rateIps: this.#rates.size, pending: this.#pending, buffered: this.#buffered, queued: this.#deadlines.length + this.#refusals.length, peakBuffered: this.#peakBuffered,
       banned, accounts: this.#accounts.size, violations: this.#violations, pairFailIps: this.#pairFails.size,
     }
   }
@@ -646,6 +652,7 @@ export class RelayCore {
     house.routes.set(id, peer)
     peer.house = house
     peer.routeId = id
+    this.#own(peer, house)
     this.#settle(peer)
     this.#send(house.peer, encodeOuter({ type: 'ROUTE_OPEN', routeId: id, kind, hint }))
     this.#send(peer, encodeOuter({ type: 'R_OK' }))
@@ -687,10 +694,11 @@ export class RelayCore {
   #acceptHouse(peer: Peer, id: string, info: RelayHouse): void {
     const entry: HouseEntry = {
       id, peer, info, account: this.#account(id), routes: new Map(), nextRouteId: 1, wrapped: false, deny: new DenyList(),
-      listen: undefined, contest: undefined,
+      listen: undefined, contest: undefined, queued: 0,
     }
     this.#houses.set(id, entry)
     peer.house = entry
+    this.#own(peer, entry)
     this.#settle(peer)
     this.#send(peer, encodeOuter({ type: 'R_AUTH_OK' }))
     this.#log('house.up', { houses: this.#houses.size })
@@ -757,6 +765,8 @@ export class RelayCore {
     const frame = encodeOuter({ type: 'ROUTE_DATA', routeId: peer.routeId, inner: f.inner })
     // The house queue is full: the route writing into it goes, the relay does not hold its bytes (5.7).
     if (!this.#fits(house.peer, frame, this.limits.houseQueueBytes)) return this.#slow(peer)
+    // A relay-wide shed may have cut this route (its house held the most): the house already has its ROUTE_CLOSE.
+    if (peer.state === 'closed') return
     house.peer.conn.send(frame)
   }
 
@@ -889,24 +899,92 @@ export class RelayCore {
   // -------------------------------------------------------------------------------------------------------------
 
   /**
-   * Whether `frame` fits the queue of `target` (`cap`) and the relay-wide `maxBufferedBytes`. The relay-wide sum is
-   * kept, not computed: each socket's `buffered()` as last seen here (refreshed on every write to it and on the
-   * sweep), so a write costs O(1). A socket that drained since its last write still counts what it had, until the
-   * sweep; the sum errs high, never low.
+   * Whether `frame` fits the queue of `target` (`cap`), the sum of the queues of its house (`houseBufferedBytes`) and
+   * the relay-wide `maxBufferedBytes`. False on the first two: the caller drops the route involved, inside that house.
+   * On the third the writer is not blamed: the houses that hold the most are cut (`#shed`), and the frame goes if that
+   * freed room and left `target` open.
+   *
+   * The sums are kept, not computed: each socket's `buffered()` as last seen here (refreshed on every write to it and
+   * on the sweep), so a write costs O(1). A socket that drained since its last write still counts what it had, so the
+   * sums err high; before a sum refuses, the sockets it covers are asked again (the house's: at most ROUTES_PER_HOUSE
+   * + 1; the relay's: every socket, only at the instant of an overflow).
    */
   #fits(target: Peer, frame: Uint8Array, cap: number): boolean {
+    const size = frame.length
     const buffered = target.conn.buffered()
     if (buffered > this.#peakBuffered) this.#peakBuffered = buffered
     this.#requeue(target, buffered)
-    if (buffered + frame.length > cap) return false
-    if (this.#buffered + frame.length > this.limits.maxBufferedBytes) { this.#log('limit.buffered', {}); return false }
-    this.#requeue(target, buffered + frame.length)
+    if (buffered + size > cap) return false
+    const l = this.limits
+    const house = target.owner
+    if (house && house.queued + size > l.houseBufferedBytes) {
+      this.#refreshHouse(house)
+      if (house.queued + size > l.houseBufferedBytes) { this.#log('limit.house-buffered', {}); return false }
+    }
+    if (this.#buffered + size > l.maxBufferedBytes) {
+      this.#shed(size)
+      if (target.state === 'closed' || this.#buffered + size > l.maxBufferedBytes) return false
+    }
+    this.#requeue(target, buffered + size)
     return true
   }
 
   #requeue(peer: Peer, queued: number): void {
-    this.#buffered += queued - peer.queued
+    const delta = queued - peer.queued
+    this.#buffered += delta
+    if (peer.owner) peer.owner.queued += delta
     peer.queued = queued
+  }
+
+  /** `peer` starts counting in the queues of `house`, with what it already holds. */
+  #own(peer: Peer, house: HouseEntry): void {
+    peer.owner = house
+    house.queued += peer.queued
+  }
+
+  #refreshHouse(house: HouseEntry): void {
+    this.#requeue(house.peer, house.peer.conn.buffered())
+    for (const d of house.routes.values()) this.#requeue(d, d.conn.buffered())
+  }
+
+  /**
+   * The relay-wide ceiling is reached (T8-2): the bytes are held by whoever does not read, never by the route that
+   * writes now. So the houses that hold the most lose their biggest queues (a route, or the house socket with every
+   * route), until the relay holds `bufferedShedPercent` of the ceiling; each house cut counts one violation, and a
+   * house that keeps doing it is banned. Walks every socket once to refresh the sum and sorts the houses that hold
+   * bytes: O(sockets), but only at the instant of an overflow, and each run frees half the ceiling, which an attacker
+   * must fill again against its buckets and its bans before the next.
+   */
+  #shed(need: number): void {
+    const l = this.limits
+    for (const p of this.#peers) this.#requeue(p, p.conn.buffered())
+    if (this.#buffered + need <= l.maxBufferedBytes) return
+    this.#log('limit.buffered', {})
+    const goal = Math.floor(l.maxBufferedBytes * Math.min(100, l.bufferedShedPercent) / 100)
+    const now = this.#clock.mono()
+    const holders = [...this.#houses.values()].filter(h => h.queued > 0).sort((a, b) => b.queued - a.queued)
+    let houses = 0
+    let sockets = 0
+    const cut = (p: Peer): void => {
+      if (p.state === 'closed') return
+      this.#drop(p, 'terminate')
+      sockets++
+    }
+    for (const h of holders) {
+      if (this.#buffered + need <= goal) break
+      if (h.peer.state === 'closed') continue
+      const queues = [h.peer, ...h.routes.values()].filter(p => p.queued > 0).sort((a, b) => b.queued - a.queued)
+      for (const p of queues) {
+        if (this.#buffered + need <= goal) break
+        // The house socket goes with every route: the routes that hold bytes are terminated too, not closed politely,
+        // or their bytes would stay in memory for the closing handshake.
+        if (p === h.peer) for (const d of [...h.routes.values()]) if (d.queued > 0) cut(d)
+        cut(p)
+      }
+      houses++
+      this.#violation(h.account, now)
+    }
+    this.#log('limit.buffered-shed', { houses, sockets })
   }
 
   // ---- Accounts and violations --------------------------------------------------------------------------------
@@ -995,6 +1073,7 @@ export class RelayCore {
 
   /** The slow route is dropped at once: its socket is terminated and its bytes are not kept (5.7). */
   #slow(device: Peer): void {
+    if (device.state === 'closed') return
     this.#log('route.slow', {})
     this.#drop(device, 'terminate')
   }
@@ -1082,6 +1161,7 @@ export class RelayCore {
     peer.state = 'closed'
     this.#peers.delete(peer)
     this.#requeue(peer, 0)
+    peer.owner = undefined
     // The rate counters of the IP are in their own table and outlive its sockets: closing does not reset them.
     this.#countOut(peer.ip, peer)
     if (peer.wide !== undefined) this.#countOut(peer.wide, peer)

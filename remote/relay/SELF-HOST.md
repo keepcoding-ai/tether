@@ -154,6 +154,7 @@ Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20
 | `maxPairFailIps` | 10 000 | IPs com pareamentos falhos guardados ao mesmo tempo (o mais antigo sai primeiro). | `RELAY_LIMIT_MAX_PAIR_FAIL_IPS` |
 | `routeQueueBytes` | 1 048 576 | Bytes na fila para um aparelho. Acima disso, a rota dele cai. | `RELAY_LIMIT_ROUTE_QUEUE_BYTES` |
 | `houseQueueBytes` | 8 388 608 | Bytes na fila para uma casa. Acima disso, a rota que escreve cai. | `RELAY_LIMIT_HOUSE_QUEUE_BYTES` |
+| `houseBufferedBytes` | 4 194 304 | Bytes em todas as filas de uma casa juntas (a conexão dela e as rotas dos aparelhos). Acima disso, cai a rota envolvida, só naquela casa. Enquanto for menor que `houseQueueBytes`, é também o teto da fila da casa. | `RELAY_LIMIT_HOUSE_BUFFERED_BYTES` |
 | `listensPerHour` | 10 | Pareamentos abertos por casa por hora (um ativo por vez). | `RELAY_LIMIT_LISTENS_PER_HOUR` |
 | `houseDiscards` | 3 | Quadros de uma casa para rotas que nunca existiram antes de a conexão dela ser fechada. | `RELAY_LIMIT_HOUSE_DISCARDS` |
 | `maxConns` | 10 000 | Conexões no processo inteiro. | `RELAY_LIMIT_MAX_CONNS` |
@@ -177,7 +178,8 @@ Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20
 | `banMemoryMs` | 86 400 000 | Por quanto tempo, depois de um banimento acabar, o relay lembra dele para o próximo ser mais longo. | `RELAY_LIMIT_BAN_MEMORY_MS` |
 | `maxAutoBans` | 10 000 | Registros de banimento automático guardados (o mais antigo sai primeiro). | `RELAY_LIMIT_MAX_AUTO_BANS` |
 | `maxOperatorBans` | 10 000 | Entradas da lista do operador. O que passar é cortado, e o corte vai para o log. | `RELAY_LIMIT_MAX_OPERATOR_BANS` |
-| `maxBufferedBytes` | 268 435 456 | Bytes esperando em todos os sockets juntos. Acima disso, a rota que escreve cai. | `RELAY_LIMIT_MAX_BUFFERED_BYTES` |
+| `maxBufferedBytes` | 268 435 456 | Bytes esperando em todos os sockets juntos. Acima disso, nunca cai quem escreve: as casas que mais ocupam perdem as maiores filas, e cada casa cortada leva uma violação. | `RELAY_LIMIT_MAX_BUFFERED_BYTES` |
+| `bufferedShedPercent` | 50 | Depois de estourar `maxBufferedBytes`, o relay corta filas até ficar com esta porcentagem do teto. | `RELAY_LIMIT_BUFFERED_SHED_PERCENT` |
 | `verifiesPerIpPerMinute` | 60 | Verificações de assinatura por IP por minuto. Acima disso, a recusa uniforme sai sem verificar. | `RELAY_LIMIT_VERIFIES_PER_IP_PER_MINUTE` |
 | `verifiesPerSecond` | 1 000 | Verificações de assinatura por segundo no processo inteiro. Acima disso, a recusa uniforme sai sem verificar, e o aparelho ou a casa tenta de novo. | `RELAY_LIMIT_VERIFIES_PER_SECOND` |
 
@@ -264,6 +266,7 @@ Eventos do núcleo, para diagnóstico. Todos vêm com campos pequenos, nunca com
 Sinais úteis:
 
 - `limit.conns` com frequência: conexões acima de `connsPerIp`, `housesPerIp`, dos limites por `/48`, de `maxPending` ou de `maxConns` (veja NAT na seção 4).
+- `limit.buffered-shed`: o teto global de buffer estourou e o relay cortou as filas de quem mais ocupava (`houses`, `sockets`). Uma vez ou outra sob carga alta, é o freio funcionando; seguido, com `ban.auto` logo depois, são casas que não leem segurando memória de propósito.
 - `limit.verify` com `scope` `process`: o orçamento de verificações do processo (`verifiesPerSecond`) se esgotou. Em rajada curta (o relay acabou de subir e todas as casas voltam), é esperado; contínuo, é alguém forçando verificações.
 - `ban.auto`: uma casa passou dos limites (`strikes` e `ms` dizem quantas vezes e por quanto tempo).
 - `core.error`: um defeito no relay custou uma conexão. Guarde a linha e avise os mantenedores.

@@ -42,6 +42,13 @@ export const RELAY_LIMITS = {
   routeQueueBytes: 1024 * 1024,
   /** Bytes waiting towards one house: a route that writes while it is above this is dropped (5.7). */
   houseQueueBytes: 8 * 1024 * 1024,
+  /**
+   * Bytes waiting in all the queues of one house together: its own socket and every route. A write that would pass it
+   * drops the route involved, as a full queue does. Far below `maxBufferedBytes` over the houses one process serves,
+   * so that a few houses that never read cannot hold the relay-wide ceiling. While it is below `houseQueueBytes`, it is
+   * also the ceiling of the house socket alone.
+   */
+  houseBufferedBytes: 4 * 1024 * 1024,
   /** Pair listens: one active per house, this many per hour per house (5.7). Counted per houseId: reconnecting keeps it. */
   listensPerHour: 10,
   /** Frames from a house to routeIds it never had before its socket closes (5.4). Counted per houseId. */
@@ -140,10 +147,15 @@ export const RELAY_LIMITS = {
 
   /**
    * Bytes waiting in all sockets together. The per-socket caps add up to ~10 GiB at `maxConns`; the process keeps at
-   * most this (a quarter of a 1 GiB node): 32 full house queues, or 256 full route queues. Above it the route that
-   * writes is dropped, as with a full queue.
+   * most this (a quarter of a 1 GiB node). Above it the writer is never what goes: the houses that hold the most lose
+   * their biggest queues, and each house cut so counts one violation.
    */
   maxBufferedBytes: 256 * 1024 * 1024,
+  /**
+   * After an overflow of `maxBufferedBytes`, queues are cut until the relay holds at most this percent of it. Half:
+   * the search for the biggest queues walks every socket, so each run must free enough that it does not run again soon.
+   */
+  bufferedShedPercent: 50,
   /**
    * Signature verifications (H_AUTH, D_ADMIT) per IP per minute. Three per socket the IP may hold (`connsPerIp` 20):
    * every device behind one NAT reconnecting three times a minute. Above it the uniform refusal goes with no check.
