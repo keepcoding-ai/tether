@@ -42,7 +42,8 @@ Cada opção tem uma variável de ambiente equivalente. A opção de linha de co
 | `--host H` | `RELAY_HOST` | `localhost` | Interface em que escuta. Atrás de um proxy na mesma máquina, deixe `localhost`. Para escutar em outra interface, informe o endereço dela. |
 | `--aud A` | `RELAY_AUD` | `localhost:<porta>` | A identidade do relay (seção 3). |
 | `--origins a,b` | `RELAY_ORIGINS` | sem conferência | Origens aceitas no lado do aparelho, separadas por vírgula. Cada uma tem de ser idêntica ao cabeçalho `Origin` que o navegador manda, por exemplo `https://app.exemplo.com`. |
-| `--trust-proxy CIDR,CIDR` | `RELAY_TRUST_PROXY` | nenhum | Proxies em que o relay acredita para ler o `X-Forwarded-For`. Aceita endereços soltos ou faixas, IPv4 e IPv6. |
+| `--trust-proxy CIDR,CIDR` | `RELAY_TRUST_PROXY` | nenhum | Proxies em que o relay acredita para ler o `X-Forwarded-For`. Aceita endereços soltos ou faixas, IPv4 e IPv6. Sem `--origins`, o relay recusa partir (veja abaixo). |
+| `--allow-any-origin` | `RELAY_ALLOW_ANY_ORIGIN=1` | desligado | Chave sem valor. Só tem efeito com `--trust-proxy` e sem `--origins`: deixa o relay partir assim mesmo, aceitando qualquer origem. |
 | `--bans ARQUIVO` | `RELAY_BANS` | nenhum | Arquivo de banimento do operador (seção 5). |
 | `--deny-prefixes ARQUIVO` | `RELAY_DENY_PREFIXES` | nenhum | Arquivo de prefixos de IP recusados (seção 5). |
 | (sem opção) | `RELAY_LIMIT_<NOME>` | ver seção 4 | Ajusta um limite. |
@@ -51,6 +52,7 @@ Cada opção tem uma variável de ambiente equivalente. A opção de linha de co
 Detalhes que valem saber:
 
 - Sem `--origins`, o relay não confere a `Origin`. O código descreve isso como "para bancada e testes". Em produção, sempre informe. A conferência vale só para o lado do aparelho (`/v1/device`); o lado da casa (`/v1/house`) não passa por ela.
+- **Atrás de proxy, `--origins` é obrigatório.** Com `--trust-proxy` e sem `--origins`, o relay não parte e escreve: "com --trust-proxy, o relay é público e pede --origins (as origens do app); para aceitar qualquer origem mesmo assim, --allow-any-origin". Quem quer mesmo aceitar qualquer origem passa `--allow-any-origin` (ou `RELAY_ALLOW_ANY_ORIGIN=1`); nesse caso ele parte e grava a linha `relay.warning` (seção 6).
 - Um valor inválido em qualquer opção, uma entrada malformada em `--trust-proxy`, um arquivo `--bans` ilegível ou uma variável `RELAY_LIMIT_*` com nome desconhecido, com valor fora da faixa ou que tenta mudar uma constante do fio impedem o relay de subir. Isso é de propósito: um erro de digitação não pode deixar um limite diferente do que você acredita ter configurado.
 - Existe `npm run serve` dentro de `remote/relay`, que roda `node src/main.ts serve` sem opções (só variáveis de ambiente).
 
@@ -119,7 +121,7 @@ O relay limita conexões e verificações por endereço IP. Atrás de um proxy, 
 
 **Liste só o endereço do proxy**, nunca uma faixa maior do que ele. No exemplo, o proxy roda na mesma máquina e conecta por `127.0.0.1` ou `::1`.
 
-**Com `--trust-proxy`, passe também `--origins`.** O par é o de um relay publicado na internet, e sem a lista de origens qualquer página da internet usa o navegador de quem a visita para abrir `/v1/device`, gastando os limites dos IPs dessas pessoas. O relay sobe assim mesmo (quem hospeda só para si não precisa da lista), mas escreve na partida uma linha `relay.warning` com `reason` `trust-proxy-without-origins`.
+**Com `--trust-proxy`, passe também `--origins`.** O par é o de um relay publicado na internet, e sem a lista de origens qualquer página da internet usa o navegador de quem a visita para abrir `/v1/device`, gastando os limites dos IPs dessas pessoas. Por isso o relay **recusa partir** sem `--origins`, salvo com `--allow-any-origin` (ou `RELAY_ALLOW_ANY_ORIGIN=1`). Com a chave, ele parte e escreve na partida uma linha `relay.warning` com `reason` `trust-proxy-without-origins`.
 
 ## 3. O `aud`: a identidade do relay
 
@@ -136,7 +138,21 @@ Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20
 
 **Cada limite tem uma faixa.** Um valor fora dela impede o relay de subir, e a mensagem diz a faixa (`limite fora da faixa: RELAY_LIMIT_CONNS_PER_IP aceita de 1 a 1000`). O piso evita que um limite vire queda de serviço (uma fila de rota menor que um quadro máximo derrubaria toda foto); o teto evita que ele deixe de limitar. As faixas estão em `LIMIT_RANGES`, em `remote/relay/src/limits.ts`. Algumas são estreitas de propósito, porque sustentam uma defesa: `pairMissPerIp` vai até 20 numa janela de no mínimo 60 s (é o ritmo da busca de um código de pareamento), `bufferedShedPercent` fica entre 25 e 75, `maxBufferedBytes` vai até 4 GiB, `verifiesPerSecond` até 20 000 e `banMemoryMs` tem no mínimo uma hora.
 
-**Os limites também são conferidos uns contra os outros.** Na partida, um limite que passa de outro do qual depende impede o relay de subir, e a mensagem nomeia os dois (`limites em conflito: RELAY_LIMIT_MAX_PENDING não pode passar de RELAY_LIMIT_MAX_CONNS`). As relações: `maxPending`, `connsPerIp4` e `connsPer48` até `maxConns`; os tetos por IP até os do `/48` (conexões, pendentes, casas, pontos de encontro, verificações); as casas até as conexões; `verifiesKnownPerSecond` até `verifiesPerSecond`; `routeQueueBytes` até `houseBufferedBytes`, e este até `maxBufferedBytes`; `banBaseMs` até `banMaxMs`.
+As faixas dos limites das últimas levas (`[mínimo, máximo]`):
+
+| Limite | Faixa |
+|---|---|
+| `connsPerIp4`, `housesPerIp4` | 1 a 10 000 |
+| `pairMissPer48` | 1 a 200 |
+| `deviceFlowPercent` | 10 a 100 |
+| `verifiesKnownPerSecond` | 1 a 5 000 |
+| `verifiesKnownPerHousePercent` | 1 a 100 |
+| `verifiesPerIpPerSecondShort` | 1 a 1 000 |
+| `verifiesPer48PerSecondShort` | 1 a 10 000 |
+| `houseBytesPerHour` | 64 MiB a 256 GiB |
+| `houseBytesPerDay` | 256 MiB a 4 096 GiB |
+
+**Os limites também são conferidos uns contra os outros.** Na partida, um limite que passa de outro do qual depende impede o relay de subir, e a mensagem nomeia os dois (`limites em conflito: RELAY_LIMIT_MAX_PENDING não pode passar de RELAY_LIMIT_MAX_CONNS`). As relações: `maxPending`, `connsPerIp4` e `connsPer48` até `maxConns`; os tetos por IP até os do `/48` (conexões, pendentes, casas, pontos de encontro, verificações); as casas até as conexões (`housesPerIp` até `connsPerIp`, `housesPerIp4` até `connsPerIp4`); `verifiesPerIpPerSecondShort` até `verifiesPer48PerSecondShort`; `verifiesKnownPerSecond` até `verifiesPerSecond`; `routeQueueBytes` até `houseBufferedBytes`, e este até `maxBufferedBytes`; `banBaseMs` até `banMaxMs`; `houseBytesPerHour` até `houseBytesPerDay`.
 
 **Constantes do fio: não mudam.** Cinco valores são da especificação, o que casas e aparelhos esperam de qualquer relay, e nenhuma variável os muda (`RELAY_LIMIT_MAX_OUTER`, por exemplo, impede o relay de subir):
 
@@ -184,6 +200,8 @@ Os limites ajustáveis:
 | `routeBytesPerSecond` | 4 194 304 | Bytes repassados por segundo, por casa e por sentido. | `RELAY_LIMIT_ROUTE_BYTES_PER_SECOND` |
 | `routeBytesBurst` | 41 943 040 | Bytes de uma vez por sentido. | `RELAY_LIMIT_ROUTE_BYTES_BURST` |
 | `deviceFlowPercent` | 50 | Cada aparelho tem o próprio limite de taxa no sentido aparelho para casa, esta porcentagem do da casa. Só estourar o próprio custa o bilhete e o IP; um aparelho sozinho não esvazia o da casa. Se vários juntos esvaziam o da casa, cai a rota que mais gastou no último segundo, sem recusar bilhete nenhum. | `RELAY_LIMIT_DEVICE_FLOW_PERCENT` |
+| `houseBytesPerHour` | 4 294 967 296 (4 GiB) | Bytes que uma casa repassa por hora, os dois sentidos somados. Passou disso, as rotas dela são recusadas como estouro de limite até a hora acabar. O padrão fica cerca de duas vezes acima de uma casa bem usada (quatro aparelhos espiando fotos de aba por uma hora dão cerca de 2,1 GiB); o teto freia quem repassa um filme, não quem usa. | `RELAY_LIMIT_HOUSE_BYTES_PER_HOUR` |
+| `houseBytesPerDay` | 34 359 738 368 (32 GiB) | O mesmo, por dia. | `RELAY_LIMIT_HOUSE_BYTES_PER_DAY` |
 | `ticketDenyMs` | 600 000 | Por quanto tempo o relay recusa o bilhete de um aparelho que estourou o limite de taxa no sentido aparelho para casa. | `RELAY_LIMIT_TICKET_DENY_MS` |
 | `maxDeniedTickets` | 10 000 | Bilhetes recusados assim guardados ao mesmo tempo (o mais antigo sai primeiro). | `RELAY_LIMIT_MAX_DENIED_TICKETS` |
 | `floodsPerIp` | 5 | Estouros no sentido aparelho para casa de um IP para uma mesma casa, na janela abaixo. Acima disso, toda admissão desse IP naquela casa leva a recusa uniforme sem verificar; as outras casas, do mesmo IP, seguem. | `RELAY_LIMIT_FLOODS_PER_IP` |
@@ -205,6 +223,7 @@ Os limites ajustáveis:
 | `verifiesPerIpPerMinute` | 60 | Verificações de assinatura por IP por minuto. Acima disso, a recusa uniforme sai sem verificar. | `RELAY_LIMIT_VERIFIES_PER_IP_PER_MINUTE` |
 | `verifiesPerSecond` | 1 000 | Verificações de assinatura por segundo no processo inteiro. Acima disso, a recusa uniforme sai sem verificar, e o aparelho ou a casa tenta de novo. | `RELAY_LIMIT_VERIFIES_PER_SECOND` |
 | `verifiesKnownPerSecond` | 200 | Faixa à parte, além da anterior, para casas que o relay já conhece (conta vista na última hora e nenhuma violação nos últimos 10 minutos) e para os aparelhos de uma casa assim que está online. Com o orçamento do processo tomado por estranhos, quem é de casa ainda entra. | `RELAY_LIMIT_VERIFIES_KNOWN_PER_SECOND` |
+| `verifiesKnownPerHousePercent` | 10 | Quanto da faixa anterior uma única casa pode tomar em um segundo, em porcentagem. Conta por casa, não por IP: um CGNAT com muitas casas não é freado por isso. Um estranho com casas próprias, conhecidas e bem-comportadas, toma a sua fatia e não a dos outros. | `RELAY_LIMIT_VERIFIES_KNOWN_PER_HOUSE_PERCENT` |
 | `verifiesPerIpPerSecondShort` | 1 | Com o orçamento do processo abaixo da metade, cada IP verifica no máximo isso por segundo: o que sobra é dividido, não tomado por quem pede mais rápido. | `RELAY_LIMIT_VERIFIES_PER_IP_PER_SECOND_SHORT` |
 | `verifiesPer48PerSecondShort` | 10 | O mesmo, por bloco IPv6 `/48`. | `RELAY_LIMIT_VERIFIES_PER48_PER_SECOND_SHORT` |
 
@@ -222,6 +241,7 @@ No Brasil o CGNAT é a regra: uma operadora móvel põe milhares de assinantes a
 Passou disso, quem chega leva `429` ou a recusa uniforme, e tenta de novo depois. Um atacante atrás do mesmo IPv4 consegue gastar essas cotas de todos; para tirar o relay inteiro do ar ele precisa de muitos endereços, e os tetos do processo (`maxConns`, `maxPending`, verificações) abrem espaço à custa da chave que tem mais.
 
 - Se os seus usuários costumam compartilhar rede, suba `RELAY_LIMIT_CONNS_PER_IP4`, e `RELAY_LIMIT_VERIFIES_PER_IP_PER_MINUTE` na mesma proporção (três verificações por conexão que um IP costuma reabrir por minuto).
+
 ### IPv6
 
 Para endereços IPv6 o relay conta por bloco `/64`, não por endereço: uma assinante recebe um `/64` inteiro, e contar os endereços um a um deixaria uma única pessoa encher a tabela. Na prática, todos os dispositivos de uma mesma rede IPv6 doméstica dividem o mesmo contador. Acima do `/64` há um segundo contador, por bloco `/48` (um *tunnel broker* entrega um `/48` inteiro de graça), com os limites `*Per48`, dez vezes os do `/64`. Valem as mesmas orientações do NAT. Endereços IPv4 mapeados (`::ffff:a.b.c.d`) são tratados como IPv4.
@@ -278,6 +298,8 @@ Contra um ataque que vem de um bloco de endereços, o banimento por casa não ba
 - Uma conexão de dentro de um prefixo da lista leva `403` antes de qualquer outro trabalho, e conta no `refusedTop`.
 - O arquivo é lido antes de a porta abrir; se não existir ou não puder ser lido, o relay não sobe. O `SIGHUP` relê este arquivo junto com o de banimento; se ele sumiu na recarga, a lista anterior fica e o log traz `prefixes.reload-failed`.
 - **Cuidado com blocos de operadora.** Um `/24` de CGNAT móvel pode ser de milhares de pessoas honestas. Prefira o bloco mais estreito que pega o ataque, e tire da lista quando ele passar.
+- **Recarregar não derruba o que já está aberto.** A lista só barra conexões novas. Os sockets já admitidos de um bloco recém-listado continuam abertos até se fecharem sozinhos. Só reiniciar o processo os tira, e reiniciar tira todo mundo. Contra um ataque que já está dentro, a lista segura a reentrada, não expulsa.
+- Como o banimento, o `SIGHUP` não existe no Windows. O tratador só é registrado quando há `--bans` ou `--deny-prefixes`.
 
 Para achar o bloco: o campo `refusedTop` de cada `relay.stats` (seção 6).
 
@@ -293,15 +315,19 @@ Os logs saem no stdout, um objeto JSON por linha, sempre com `t` (horário em IS
 - **Docker** (quando houver imagem): o driver `json-file` padrão não roda os arquivos. Suba com `--log-opt max-size=10m --log-opt max-file=5`, ou o equivalente `logging.options` no Compose.
 - **Arquivo:** `logrotate` com `size` e `rotate`.
 
-**Nunca aparecem nos logs:** endereço IP, identificador de casa, bilhete, nem prova. O relay guarda isso só na memória, enquanto precisa. A única informação de origem que sai é o bloco: o `relay.stats` traz os blocos `/24` (IPv4) ou `/48` (IPv6) com mais recusas no período, com a contagem, e nunca junto de um identificador de casa.
+**O que o log grava de origem, sem rodeio.** Nenhuma linha traz o endereço IP de uma conexão, o identificador de uma casa, um bilhete ou uma prova. O relay guarda isso só na memória, enquanto precisa. Mas **o log não é "sem IP"**: a cada período, o `relay.stats` grava em `refusedTop` os 5 blocos de rede com mais recusas, com a contagem (por exemplo `198.51.100.0/24=812`): um `/24` quando é IPv4, um `/48` quando é IPv6. Esses blocos entram no log porque é por eles que o operador acha de onde vem um ataque. Três coisas a saber:
+
+- Um `/24` pode ser a rede de uma empresa ou de uma operadora, e **um `/48` IPv6 pode ser de uma pessoa só** (uma assinante recebe um bloco inteiro). Trate o `refusedTop` como dado pessoal em potencial.
+- O bloco aparece só quando teve recusas no período, nunca junto de um identificador de casa. Não dá para ligar o bloco a uma casa pelo log.
+- Horários e volumes das linhas também dizem algo sobre o uso.
 
 Linhas que o processo principal escreve:
 
 | Evento | Quando | Campos |
 |---|---|---|
-| `relay.listening` | Ao subir | `port`, `aud`, `origins` (quantidade, ou `any`), `proxies` (quantidade), `bans` (`file` ou `none`) |
+| `relay.listening` | Ao subir | `port`, `aud`, `origins` (quantidade, ou `any`), `proxies` (quantidade), `bans` e `denyPrefixes` (`file` ou `none`) |
 | `relay.limits` | Ao subir, só se você mudou algum limite | os limites mudados e seus valores |
-| `relay.warning` | Ao subir, com uma configuração arriscada (hoje: `--trust-proxy` sem `--origins`) | `reason`, `detail` |
+| `relay.warning` | Ao subir, com uma configuração arriscada (hoje: `--trust-proxy` sem `--origins`, que só parte com `--allow-any-origin`) | `reason`, `detail` |
 | `relay.stats` | A cada `RELAY_STATS_MS` (60 s) | ver abaixo |
 | `relay.stopped` | Ao parar por `SIGINT` ou `SIGTERM` | `signal`, `peers`, `houses`, `routes`, `listens`, `ips` |
 | `relay.failed` | Quando não consegue subir | `error` |
@@ -330,7 +356,7 @@ Campos de `relay.stats`:
 - `refusedTop`: os 5 blocos (`/24` IPv4 ou `/48` IPv6) com mais recusas desde a linha anterior, como `198.51.100.0/24=812,2001:db8:aa::/48=40` (e `other=N` se os blocos passaram de 4 096). É por aqui que se descobre de onde vem um ataque, para pôr o bloco na lista de prefixos recusados.
 - `rss` e `heapUsed`: memória do processo, em bytes.
 
-Eventos do núcleo, para diagnóstico, agregados como acima. Todos vêm com campos pequenos, nunca com identificadores: `limit.conns`, `limit.flood`, `limit.pair-entries`, `limit.house-buffered`, `limit.buffered-shed`, `limit.rate-evict`, `limit.ticket-evict`, `pair.rv-in-use`, `pair.fail`, `limit.rate`, `limit.deny-rate`, `limit.control`, `limit.deny`, `limit.listen`, `limit.pair-miss`, `limit.routes`, `limit.verify`, `limit.buffered`, `route.slow`, `route.discard`, `ban.auto`, `ban.operator`, `ban.operator-full`, `ban.lifted`, `ban.list`, `ban.truncated`, `ban.evict`, `account.evict`, `house.up`, `house.down`, `house.replaced`, `house.second-refused`, `house.refused`, `house.error`, `device.refused`, `device.error`, `auth.deadline`, `frame.text`, `frame.unexpected`, `frame.too-big`, `frame.malformed`, `core.error`.
+Eventos do núcleo, para diagnóstico, agregados como acima. Todos vêm com campos pequenos, nunca com identificadores: `limit.conns`, `limit.prefix`, `limit.flood`, `limit.pair-entries`, `limit.house-buffered`, `limit.buffered-shed`, `limit.rate-evict`, `limit.ticket-evict`, `pair.rv-in-use`, `pair.fail`, `limit.rate`, `limit.deny-rate`, `limit.control`, `limit.deny`, `limit.listen`, `limit.pair-miss`, `limit.routes`, `limit.verify`, `limit.buffered`, `route.slow`, `route.discard`, `ban.auto`, `ban.operator`, `ban.operator-full`, `ban.lifted`, `ban.list`, `ban.truncated`, `ban.evict`, `account.evict`, `house.up`, `house.down`, `house.replaced`, `house.second-refused`, `house.refused`, `house.error`, `device.refused`, `device.error`, `auth.deadline`, `frame.text`, `frame.unexpected`, `frame.too-big`, `frame.malformed`, `core.error`.
 
 Sinais úteis:
 
@@ -340,7 +366,7 @@ Sinais úteis:
 - `ban.auto`: uma casa passou dos limites (`strikes` e `ms` dizem quantas vezes e por quanto tempo).
 - `core.error`: um defeito no relay custou uma conexão. Guarde a linha e avise os mantenedores.
 
-**Retenção sugerida: 7 dias.** Mesmo sem IP no log, horários e volumes dizem algo sobre o uso. O relay não grava nada em disco; a retenção dos logs é sua.
+**Retenção sugerida: 7 dias.** O log não tem IP completo, mas tem blocos de rede (`refusedTop`) e horários, e um bloco pode identificar uma pessoa. Quanto menor a retenção, melhor: 7 dias bastam para ver um ataque e agir. Se o seu proxy guarda log de acesso, ele guarda o IP inteiro: desligue-o ou tire o IP (o `remote/relay/Caddyfile.example` deixa o log de acesso desligado). O relay não grava nada em disco; a retenção dos logs é sua. Um texto de retenção para quem oferece o serviço a terceiros está em rascunho em `docs/remote/legal/retencao-e-banimento.md`.
 
 ## 7. Capacidade
 
@@ -366,7 +392,18 @@ Como ler o veredito:
 - **Perdas:** deve ser zero.
 - **Carga honesta:** violações, casas banidas, rotas derrubadas por limite e recusas devem ser zero. Se não forem, o achado é sobre os limites.
 
-**O que foi medido em bancada até agora:** 250 casas com 20 aparelhos cada (5 250 conexões): cerca de 275 MB de RSS, p99 de repasse em torno de 50 ms, zero perdas. **A carga de 500 casas x 20 aparelhos por 30 minutos ainda não foi rodada.** Não trate 500 x 20 como capacidade comprovada. Com 10 500 conexões, a estimativa do README da bancada é de 450 a 750 MB de RSS, e atenção: o padrão de `maxConns` é 10 000, abaixo disso. A bancada sobe esse limite sozinha acima de 10 000 conexões; em produção você teria de subir `RELAY_LIMIT_MAX_CONNS` também.
+### O que um processo aguenta
+
+**Um processo do relay é uma linha de execução só** (o laço de eventos do Node). Casas e aparelhos dividem essa linha, e a conta é de CPU, não de memória.
+
+- Na medição de referência, um processo repassou cerca de **16 000 quadros por segundo**, perto de **59 µs de CPU por quadro**.
+- **250 casas com 20 aparelhos cada** (5 250 conexões), a 1 quadro por segundo por sentido, passam com **p99 de repasse de 27 ms** e zero perdas na bancada.
+- **500 casas com 20 aparelhos cada** (10 500 conexões), no mesmo ritmo, **saturam** o processo: o laço não dá conta dos quadros.
+- Quadros por segundo são o que conta, não conexões. Um terminal sendo espiado manda muito mais que 1 quadro por segundo, então uma casa em uso pesado gasta a parte de várias casas paradas.
+
+**Acima disso, a saída é mais de um processo.** O repositório **ainda não traz o arranjo de vários processos**: não há balanceador, nem divisão de casas entre processos, nem um relay que se escale por si. O que existe é um processo, e cada processo guarda os seus limites e as suas contas. Dois processos soltos atrás do mesmo endereço não servem: a casa e os aparelhos dela têm de cair no mesmo processo, e nada aqui garante isso. Quem precisar passar de cerca de 250 casas de uso real hoje tem de desenhar essa divisão por conta própria (por exemplo, um relay por grupo de casas, cada um com o seu endereço e o seu `aud`).
+
+Memória: com 5 250 conexões, cerca de 275 MB de RSS. Com 10 500, a estimativa do README da bancada é de 450 a 750 MB, e atenção: o padrão de `maxConns` é 10 000, abaixo disso. A bancada sobe esse limite sozinha acima de 10 000 conexões; em produção você teria de subir `RELAY_LIMIT_MAX_CONNS` também. A carga de 500 x 20 por 30 minutos, com a regra do heap, não deve ser tratada como capacidade comprovada.
 
 ## 8. Apontar o tether para o seu relay
 
@@ -412,21 +449,21 @@ Se o build já entrega uma `Content-Security-Policy` por cabeçalho, junte `fram
 
 ## 9. Docker
 
-O pacote traz `remote/relay/Dockerfile` (`node:24-alpine`, usuário `node`, só o `ws` como dependência). A imagem oficial ainda não foi publicada: construa a sua. O contexto de build é a **raiz do repositório**, porque o relay importa `src/remote/`; o que entra na imagem é só `src/remote/` e `remote/relay/src/` (a lista está em `remote/relay/Dockerfile.dockerignore`).
+O pacote traz `remote/relay/Dockerfile` (`node:24-alpine`, usuário `node`, só o `ws` como dependência). A imagem oficial ainda não foi publicada, e **ninguém construiu esta imagem até agora**: o Dockerfile e o teste de fumaça existem, mas nunca rodaram contra um Docker de verdade. Construa a sua e rode o teste de fumaça antes de confiar nela. O contexto de build é a **raiz do repositório**, porque o relay importa `src/remote/`; o que entra na imagem é só `src/remote/` e `remote/relay/src/` (a lista está em `remote/relay/Dockerfile.dockerignore`).
 
 ```sh
 docker build -f remote/relay/Dockerfile -t tether-relay:$(git rev-parse --short HEAD) .
 
 docker run -d --name relay --read-only --cap-drop ALL --security-opt no-new-privileges \
-  -p 8787:8787 \
+  -p 127.0.0.1:8787:8787 \
   -e RELAY_AUD=relay.exemplo.com \
   -e RELAY_ORIGINS=https://app.exemplo.com \
   -e RELAY_TRUST_PROXY=<endereço-do-proxy> \
   tether-relay:<sha>
 ```
 
-- **Sistema de arquivos só leitura:** o relay não grava nada em disco, então `--read-only` funciona sem `--tmpfs`. Arquivos de `RELAY_BANS` e `RELAY_DENY_PREFIXES` entram por volume montado `:ro` (`-v /etc/relay/bans.txt:/etc/relay/bans.txt:ro -e RELAY_BANS=/etc/relay/bans.txt`); recarregue com `docker kill -s HUP relay`.
-- **Variáveis que importam:** `RELAY_AUD` (obrigatória na prática, seção 3), `RELAY_ORIGINS` (seção 2), `RELAY_TRUST_PROXY` (só o endereço do proxy; na rede do Docker, o endereço do contêiner dele, nunca a faixa da ponte, seção 2), `RELAY_BANS`, `RELAY_DENY_PREFIXES`, `RELAY_LIMIT_*` (seção 4) e `RELAY_STATS_MS`. A imagem já define `RELAY_HOST=0.0.0.0` (dentro do contêiner o relay precisa escutar em todas as interfaces) e `RELAY_PORT=8787`.
+- **Sistema de arquivos só leitura:** o relay não grava nada em disco, então `--read-only` funciona sem `--tmpfs`. Arquivos de `RELAY_BANS` e `RELAY_DENY_PREFIXES` entram por volume montado `:ro` (`-v /etc/relay/bans.txt:/etc/relay/bans.txt:ro -e RELAY_BANS=/etc/relay/bans.txt`); recarregue com `docker kill -s HUP relay` (a recarga não derruba os sockets já abertos, seção 5).
+- **Variáveis que importam:** `RELAY_AUD` (obrigatória na prática, seção 3), `RELAY_ORIGINS` (seção 2), `RELAY_TRUST_PROXY` (só o endereço do proxy; na rede do Docker, o endereço do contêiner dele, nunca a faixa da ponte, seção 2; sem `RELAY_ORIGINS`, o relay não parte), `RELAY_BANS`, `RELAY_DENY_PREFIXES`, `RELAY_LIMIT_*` (seção 4) e `RELAY_STATS_MS`. A imagem já define `RELAY_HOST=0.0.0.0` (dentro do contêiner o relay precisa escutar em todas as interfaces) e `RELAY_PORT=8787`.
 - **Porta:** publique só para o proxy. Com o proxy na mesma máquina, `-p 127.0.0.1:8787:8787` mantém o relay fora da internet; o TLS termina no proxy (seção 2).
 - **Saúde:** a imagem tem `HEALTHCHECK` contra `/healthz`; `docker ps` mostra `healthy`. Use o mesmo endereço no seu orquestrador.
 - **Logs:** saem no stdout, uma linha JSON por evento (seção 6). Configure a rotação do driver: `--log-opt max-size=10m --log-opt max-file=5`.
@@ -440,12 +477,30 @@ O que este desenho não esconde, mesmo com a cifra de ponta a ponta:
 - **Ritmo e tamanho.** Quem observa a rede (o relay, o seu provedor, o proxy) vê quando as mensagens passam e o tamanho delas, e pode inferir atividade sem ler nada: por exemplo, que alguém está digitando, ou que uma foto de aba foi enviada.
 - **Número de aparelhos.** O relay sabe quantos aparelhos cada casa tem conectados em cada momento.
 - **Teclado "Senha".** O modo "Senha" do teclado não repete o texto na tela, mas o ritmo das teclas continua visível como tráfego, pelo mesmo motivo do primeiro item.
-- **Endereços IP e horários** de casas e aparelhos, como na seção 1.
+- **Endereços IP e horários** de casas e aparelhos, como na seção 1. No log, só os blocos do `refusedTop` (seção 6).
 
-**O que ainda falta antes de abrir um serviço a terceiros:**
+### Limites aceitos
 
-- Um modelo formal do protocolo (hoje há especificação e testes, não prova formal).
-- Um manifesto de release assinado do app web, para o aparelho conferir o que baixou.
-- Termos de uso e adequação à LGPD.
+Dois resíduos que o desenho conhece e aceitou, a terceira leitura de segurança (T8S-4 e T8S-5):
+
+- **Várias rotas do mesmo bilhete somam baldes e podem esvaziar o balde da casa.** Cada rota tem um balde de taxa no sentido aparelho para casa, de `deviceFlowPercent` (50 %) do da casa, e o relay não soma as rotas de um mesmo bilhete. Um aparelho roubado que abre duas ou três rotas com o mesmo bilhete passa de 100 % e esvazia o balde da casa. Os quadros dos outros aparelhos dessa casa são descartados enquanto o balde está vazio, e a conversa deles quebra e reconecta. **Ninguém é punido**: nem a casa leva violação, nem se nega bilhete honesto, e só cai a rota que mais gastou. É degradação, não bloqueio.
+- **A tabela do `refusedTop` guarda quem chegou primeiro.** Ela tem 4 096 blocos por período; o que passar vai para `other=N`. Um atacante pode mandar uma recusa de cada um de 4 096 blocos no começo do período para encher a tabela, e o bloco do ataque de verdade fica escondido em `other`. Se o `refusedTop` só mostrar `other=N` com N alto, o operador deve desconfiar disso e olhar o proxy. A recarga da lista de prefixos, por sua vez, não derruba o que já está aberto (seção 5).
+
+### O que ainda falta antes de abrir um serviço a terceiros
+
+O que **já existe** no repositório:
+
+- **Release assinado do app web.** O manifesto `release.json` com a assinatura `release.sig`, e o aparelho confere o que baixou. O método está em `remote/web/RELEASE.md`.
+- **Rascunhos jurídicos** em `docs/remote/legal/`: termos de uso, política de privacidade e retenção e banimento. São rascunhos, sem revisão de advogado.
+- **Modelo formal do protocolo** em `docs/remote/model/`, para conferência por ferramenta de prova. É modelo do desenho, não prova do código.
+- **Dockerfile e teste de fumaça** do relay (seção 9). A imagem nunca foi construída.
+
+O que **falta**:
+
+- Construir e testar a imagem Docker de verdade, e publicá-la com tag fixa.
+- Revisão de advogado dos termos, da política de privacidade e da adequação à LGPD.
+- Passar de um processo: o arranjo de vários processos (seção 7).
+- A carga longa de 500 casas x 20 aparelhos, com a regra do heap, para ter capacidade comprovada.
+- Uma ferramenta que entregue ao operador o identificador de uma casa a banir (seção 5).
 
 Para uso próprio ou de um grupo que se conhece, nada disso impede de rodar. Para oferecer o relay ao público, trate como pendência.

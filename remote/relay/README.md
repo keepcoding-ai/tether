@@ -29,11 +29,15 @@ node remote/relay/src/main.ts serve --port 8787 --aud localhost:8787
 Opções de `serve`, cada uma com variável de ambiente (a opção vence): `--port` / `RELAY_PORT` (8787), `--host` /
 `RELAY_HOST` (`localhost`), `--aud` / `RELAY_AUD` (`localhost:<porta>`), `--origins` / `RELAY_ORIGINS` (lista separada
 por vírgula; sem ela não há conferência de `Origin`, o que só serve para bancada), `--trust-proxy` /
-`RELAY_TRUST_PROXY` (proxies cujo `X-Forwarded-For` vale), `--bans` / `RELAY_BANS` (arquivo de banimento do operador).
+`RELAY_TRUST_PROXY` (proxies cujo `X-Forwarded-For` vale; sem `--origins` o relay recusa partir, salvo com
+`--allow-any-origin` / `RELAY_ALLOW_ANY_ORIGIN=1`), `--bans` / `RELAY_BANS` (arquivo de banimento do operador),
+`--deny-prefixes` / `RELAY_DENY_PREFIXES` (arquivo de prefixos de IP recusados).
 Também: `RELAY_LIMIT_<NOME>` ajusta um limite e `RELAY_STATS_MS` (60000) é o período da linha `relay.stats`.
 
-Logs: um JSON por linha no stdout. `SIGINT`/`SIGTERM` fecham os sockets e esvaziam os mapas; `SIGHUP` recarrega o
-arquivo de banimento (não existe no Windows).
+Logs: um JSON por linha no stdout. Nenhuma linha traz IP, casa, bilhete nem prova, mas o `relay.stats` grava os blocos
+de rede (`/24` IPv4, `/48` IPv6) com mais recusas. `SIGINT`/`SIGTERM` fecham os sockets e esvaziam os mapas; `SIGHUP`
+recarrega os arquivos de banimento e de prefixos (não existe no Windows; recarregar não derruba sockets já abertos).
 
 O relay não fala TLS: em produção o `wss://` termina no proxy da frente; `ws://` só em `localhost` (fio-spec 0.3
-regra 4). Os exemplos de Caddy e nginx estão no guia.
+regra 4). Os exemplos de Caddy e nginx estão no guia. Um processo é uma linha de execução só: a capacidade medida está na
+seção 7 do guia.
