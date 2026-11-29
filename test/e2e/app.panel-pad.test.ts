@@ -97,7 +97,7 @@ test('panel pad: strip order, follows the focused panel, persists; the blank fra
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpBase, 'tether-panelpad-'))
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['explorer'] } }))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['explorer', 'context', 'for-agents'] } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
