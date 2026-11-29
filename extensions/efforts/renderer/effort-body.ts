@@ -6,7 +6,7 @@ import { renderMarkdown } from '../../../app/shared/markdown-render.ts'
 import { monaco, colorizeCode, defineTheme, THEME_NAME, tokenColorsCss, type Editor } from '../../../app/renderer/monaco.ts'
 import { previewShell, readPreviewTokens, tokensCss } from '../../../app/renderer/preview-style.ts'
 import type { ColorScheme } from '../../../app/shared/theme.ts'
-import { el } from './dom.ts'
+import { el, linkWithin } from './dom.ts'
 import { bodyConflict, BODY_EMPTY } from './body-rules.ts'
 import type { EffortActs, EffortRead } from './effort-rules.ts'
 import { createSection, type Section } from './effort-section.ts'
@@ -32,7 +32,7 @@ export interface Body {
 }
 
 const schemeNow = (): ColorScheme => (getComputedStyle(document.documentElement).colorScheme.includes('light') ? 'light' : 'dark')
-const FIT_CSS = 'html,body{background:transparent!important;overflow:hidden}body{padding:0 2px 6px!important;min-height:0!important}'
+const FIT_CSS = 'a.tether-link{color:var(--accent);text-decoration:underline;cursor:pointer}html,body{background:transparent!important;overflow:hidden}body{padding:0 2px 6px!important;min-height:0!important}'
 
 /** A drawn markdown in a sandboxed frame that grows to its content. */
 function createMarkdownView(): { element: HTMLIFrameElement; set(text: string): void; read(): { text: string; checkboxes: number }; dispose(): void } {
@@ -57,7 +57,7 @@ function createMarkdownView(): { element: HTMLIFrameElement; set(text: string): 
     set('tokens', tokensCss(readPreviewTokens(), schemeNow(), getComputedStyle(document.documentElement).getPropertyValue('--mono') || 'monospace'))
     set('syntax', tokenColorsCss())
     const root = d.getElementById('root')
-    if (root && html !== undefined && root.innerHTML !== html) root.innerHTML = html
+    if (root && html !== undefined && root.innerHTML !== html) { root.innerHTML = html; linkWithin(root) }
     fit()
   }
   frame.addEventListener('load', () => {

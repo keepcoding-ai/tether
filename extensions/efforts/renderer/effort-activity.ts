@@ -7,7 +7,7 @@ import {
   ACTIVITY_FILTERS, ACTIVITY_KEEP, ACTIVITY_PAGE, activityRows, activityTotal, mergeActivity, noteText, olderCursor, whenText,
   type ActivityFilter, type ActivityItem, type ActivityRow,
 } from './activity-rules.ts'
-import { el, reconcile } from './dom.ts'
+import { el, linkedEl, linkText, reconcile } from './dom.ts'
 import type { EffortActs, EffortRead } from './effort-rules.ts'
 import { createSection, type Section } from './effort-section.ts'
 import { glyph } from './glyphs.ts'
@@ -85,7 +85,7 @@ export function createActivity(deps: ActivityDeps): Activity {
       aid.style.background = `var(--x-${hue})`
       aid.style.color = `var(--x-${hue}-foreground)`
       head.append(aid, el('b', 'ef-ac-who', r.who), el('span', 'ef-mut', 'anotou'), el('span', 'ef-ac-when', whenText(r.at)))
-      box.append(head, el('div', 'ef-ac-text', r.text))
+      box.append(head, linkedEl('div', 'ef-ac-text', r.text))
       box.style.setProperty('--ac-hue', `var(--x-${hue})`)
       return box
     }
@@ -93,7 +93,7 @@ export function createActivity(deps: ActivityDeps): Activity {
     line.dataset.kind = 'change'
     const text = el('span', 'ef-ac-lt')
     // What the tether tells of a desk's ownership speaks for itself: the desk's icon, then the sentence.
-    if (r.desk) { line.dataset.desk = 'true'; text.append(document.createTextNode(r.text)) } else text.append(el('b', 'ef-ac-who', r.who), document.createTextNode(` ${r.text}`))
+    if (r.desk) { line.dataset.desk = 'true'; linkText(text, r.text) } else { text.append(el('b', 'ef-ac-who', r.who)); linkText(text, ` ${r.text}`) }
     line.append(r.desk ? el('i', 'ef-ac-dot ef-ac-deskic', '') : el('i', 'ef-ac-dot'), text, el('span', 'ef-ac-when', whenText(r.at)))
     if (r.desk) line.querySelector('.ef-ac-deskic')?.append(glyph('desktop'))
     return line

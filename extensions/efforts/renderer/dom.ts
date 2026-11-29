@@ -1,6 +1,43 @@
 // Small DOM helpers of the Workbench: an element in one line, and the keyed reconcile that keeps untouched nodes as they are
 // (the pointer, the focus and a running selection survive an event that changed one card).
 
+import type { PathLinks } from '../../channels/renderer/path-links.ts'
+
+let textLinks: PathLinks | undefined
+
+/** The links of the app's paths for every text the Workbench shows (set once by renderer.ts; absent in tests: plain text). */
+export function setTextLinks(links: PathLinks | undefined): void { textLinks = links }
+
+/** An element with `text`, each existing absolute path in it a link of the app (one piece with the chat's: channels/renderer/path-links.ts). */
+export function linkedEl<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text: string): HTMLElementTagNameMap[K] {
+  const e = el(tag, className)
+  linkText(e, text)
+  return e
+}
+
+/** `text` appended to `parent`, each existing absolute path in it a link of the app. */
+export function linkText(parent: HTMLElement, text: string): void {
+  if (!textLinks) { parent.append(document.createTextNode(text)); return }
+  textLinks.linkedText(parent, text)
+}
+
+/**
+ * Every text node of `root` (a drawn markdown in a frame) with an absolute path in it, outside a link already: each existing
+ * path becomes a link of the app, in place. Run after each repaint of the frame.
+ */
+export function linkWithin(root: Element): void {
+  if (!textLinks) return
+  const nodes: Text[] = []
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text)
+  for (const n of nodes) {
+    if (!/[\/]/.test(n.data) || n.parentElement?.closest('a')) continue
+    const holder = root.ownerDocument.createElement('span')
+    textLinks.linkedText(holder, n.data)
+    if (holder.querySelector('.ch-path')) n.replaceWith(...Array.from(holder.childNodes))
+  }
+}
+
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
   if (className !== '') e.className = className

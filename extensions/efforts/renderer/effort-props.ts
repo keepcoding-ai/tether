@@ -3,7 +3,7 @@
 import type { Label } from '../rules.ts'
 import { labelChip } from './card.ts'
 import { DESK_RULE_TEXT, NEW_DESK_RETRY, NEW_DESK_VALUE, deskOptions, isUnknownDeskRefusal, deskView, newDeskName } from './desk-rules.ts'
-import { el } from './dom.ts'
+import { el, linkedEl, linkText } from './dom.ts'
 import { channelEmbeds } from '../../channels/renderer/embed.ts'
 import { linkHref, speechOrigin, TEXT_PROPS, textChange, type EffortActs, type EffortRead, type TextProp } from './effort-rules.ts'
 import { openPopover } from './effort-ui.ts'
@@ -152,7 +152,7 @@ export function createProps(deps: PropsDeps): Props {
       a.target = '_blank'
       a.rel = 'noopener noreferrer'
       c.view.append(a)
-    } else c.view.textContent = value
+    } else linkText(c.view, value)
   }
 
   // ---- labels
@@ -232,7 +232,7 @@ export function createProps(deps: PropsDeps): Props {
       }))
       req.k.hidden = req.v.hidden = !e.request
       if (e.request) {
-        const q = el('blockquote', 'ef-pr-quote', e.request)
+        const q = linkedEl('blockquote', 'ef-pr-quote', e.request)
         const origin = speechOrigin(e.requestFrom)
         let from: HTMLElement[] = []
         if (origin) {

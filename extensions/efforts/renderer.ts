@@ -12,7 +12,8 @@ import { EffortsClient } from './renderer/client.ts'
 import { openCreateDialog } from './renderer/create-dialog.ts'
 import { effortEmbeds, type WorkbenchPaneSpec } from './renderer/embed.ts'
 import { createEffortSource } from './renderer/embed-source.ts'
-import { el } from './renderer/dom.ts'
+import { el, setTextLinks } from './renderer/dom.ts'
+import { createPathLinks } from '../channels/renderer/path-links.ts'
 import { EffortPane } from './renderer/effort-pane.ts'
 import { effortIdOf, effortPaneId, effortParams, gestureOf, paneTitle, peekSize, type PeekSize } from './renderer/effort-rules.ts'
 import { glyph } from './renderer/glyphs.ts'
@@ -243,6 +244,11 @@ export function activate(ui: TetherUi): Disposable[] {
   ui.test.expose('openEffort', openEffort)
   ui.test.expose('effort', (id: string) => [...effortPanes].find(p => p.effortId === id)?.snapshot())
   ui.test.expose('peekSize', () => lastPeek)
+  // The path written in any text of the Workbench is a link of the app, by the very piece the chat uses.
+  setTextLinks(createPathLinks({
+    resolvePath: c => ui.links.resolvePath(c),
+    anchor: (target, text) => ui.links.element(target, { text, plainOpens: true, className: 'ef-path-link' }),
+  }))
   const effortHost: EffortHost = {
     client: host.client, agents: host.agents, agentState: host.agentState, desks: host.desks, onDidChangeWorld: host.onDidChangeWorld,
     mountChannel: (div, channelId, opts) => channelEmbeds.mount(div, channelId, opts),
@@ -261,7 +267,7 @@ export function activate(ui: TetherUi): Disposable[] {
     watch,
     effortEmbeds.publish(source),
     source,
-    { dispose: () => { if (retryTimer !== undefined) clearTimeout(retryTimer); client.dispose() } },
+    { dispose: () => { setTextLinks(undefined); if (retryTimer !== undefined) clearTimeout(retryTimer); client.dispose() } },
     ui.commands.registerCommand(CMD.openWorkbench, open),
     ui.panes.register({
       ...WORKBENCH_LAYOUT, hasSlot: false, icon: 'squares-four',

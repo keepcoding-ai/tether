@@ -2,7 +2,7 @@
 // field with "Responder"), and the "Conferir" block while the status is "Para conferir" ("Aceitar" / "Voltar com um pedido").
 // Blocks are reconciled by decision: an event leaves untouched the one the person is answering.
 import type { Decision } from '../rules.ts'
-import { el, reconcile } from './dom.ts'
+import { el, linkedEl, linkText, reconcile } from './dom.ts'
 import { answerArgs, answeredDecisions, openDecisions, sendBackText, showReview, type EffortActs, type EffortRead } from './effort-rules.ts'
 import { openForm } from './effort-ui.ts'
 import { glyph } from './glyphs.ts'
@@ -29,7 +29,7 @@ export function createDecisions(acts: EffortActs): Decisions {
     const mark = el('span', 'ef-qm', '?')
     mark.setAttribute('aria-hidden', 'true')
     head.append(mark, el('span', 'ef-ep-dec-k', 'Decisão sua'), el('span', 'ef-mut', `perguntada por ${d.askedByName || d.askedBy}`))
-    b.append(head, el('p', 'ef-ep-dec-q', d.question))
+    b.append(head, linkedEl('p', 'ef-ep-dec-q', d.question))
     const id = effortId
     if (d.options && d.options.length > 0) {
       const opts = el('div', 'ef-ep-opts')
@@ -70,7 +70,8 @@ export function createDecisions(acts: EffortActs): Decisions {
     const b = el('div', 'ef-ep-done')
     b.dataset.answered = d.id
     const txt = el('div', 'ef-ep-done-tx')
-    txt.append(el('span', 'ef-ep-done-q', d.question), el('span', 'ef-mut', ` → ${d.answer ?? ''}${d.answeredByName ? ` (${d.answeredByName})` : ''}`))
+    txt.append(linkedEl('span', 'ef-ep-done-q', d.question), el('span', 'ef-mut'))
+    linkText(txt.lastElementChild as HTMLElement, ` → ${d.answer ?? ''}${d.answeredByName ? ` (${d.answeredByName})` : ''}`)
     const re = el('button', 'ef-btn ef-ep-reopen', 'Reabrir')
     re.type = 'button'
     re.setAttribute('aria-label', `Reabrir a decisão: ${d.question}`)
@@ -116,7 +117,8 @@ export function createDecisions(acts: EffortActs): Decisions {
       reconcile<Decision>(done, closed, d => d.id, d => `${d.question}\u0001${d.answer ?? ''}\u0001${d.answeredAt ?? ''}`, answered)
       done.hidden = closed.length === 0
       review.hidden = !showReview(r.effort.status)
-      reviewNow.textContent = r.effort.now ?? 'O dono disse que terminou.'
+      reviewNow.replaceChildren()
+      linkText(reviewNow, r.effort.now ?? 'O dono disse que terminou.')
     },
   }
 }
