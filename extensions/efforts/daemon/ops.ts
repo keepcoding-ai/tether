@@ -11,6 +11,7 @@ import { refuse } from '../../channels/daemon/verbs/common.ts'
 import type { DeskPort } from '../../for-agents/daemon.ts'
 import type { PlaceRef } from '../../../src/core/sync/places-core.ts'
 import { CODE_MAX, codeLabel, isBranchName, sameRepo, type CodeRef } from '../code-rules.ts'
+import type { Checklist, ChecklistCount } from '../checklist-rules.ts'
 import type { CodeKit } from './code.ts'
 import type { CodeState } from './git.ts'
 import { giveDeskToOwner, refuseSystemDesk, releaseDesk, resolveDesk, withDesk, type DeskInfo } from './desk.ts'
@@ -147,6 +148,9 @@ export interface EffortView {
   decisions: Decision[]
   attachments: Attachment[]
   activity: ActivityRead[]
+  /** The two lists of steps and the count of each (only leaves count); the store gives them with the effort. */
+  checklist: Checklist
+  checklistCount: ChecklistCount
   /** The channel's room, when it has one. */
   room?: string
 }
