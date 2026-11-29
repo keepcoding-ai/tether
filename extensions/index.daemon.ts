@@ -17,6 +17,7 @@ import * as conductorClaude from './conductor-claude/daemon.ts'
 import * as conductorSoul from './conductor-soul/daemon.ts'
 import * as conductorCodex from './conductor-codex/daemon.ts'
 import * as channels from './channels/daemon.ts'
+import * as efforts from './efforts/daemon.ts'
 import * as sync from './sync/daemon.ts'
 import * as remote from './remote/daemon.ts'
 import * as regency from './regency/daemon.ts'
@@ -36,6 +37,7 @@ export const extensions: readonly ExtensionEntry<TetherDaemon>[] = [
   { manifest: conductorSoul.manifest, activate: conductorSoul.activate },
   { manifest: conductorCodex.manifest, activate: conductorCodex.activate },
   { manifest: channels.manifest, activate: channels.activate },
+  { manifest: efforts.manifest, activate: efforts.activate },
   { manifest: sync.manifest, activate: sync.activate },
   { manifest: remote.manifest, activate: remote.activate },
   { manifest: regency.manifest, activate: regency.activate },

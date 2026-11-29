@@ -4,14 +4,26 @@
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { wireDeskChannels } from './daemon/desk-channel.ts'
-import { wireChannels } from './daemon/fanout.ts'
+import { wireChannels, type Channels } from './daemon/fanout.ts'
 import { registerChannelRequests } from './daemon/requests.ts'
 import { openStore } from './daemon/store.ts'
 import { registerVerbs } from './daemon/verbs.ts'
 
 export { manifest } from './manifest.ts'
 
+let ready: Promise<Channels> | undefined
+
+/**
+ * The door for another daemon extension (one that `requires` channels, so it activates after): the channels once their
+ * record opened; undefined while channels did not activate in this process.
+ */
+export function channelsReady(): Promise<Channels> | undefined {
+  return ready
+}
+
 export function activate(api: TetherDaemon): IDisposable[] {
   const channels = wireChannels(api, (a) => openStore(a.io, a.home, { log: (m) => a.log(m) }))
-  return [api.delivery.enable(), ...channels.disposables, ...registerChannelRequests(api, channels.ready), ...registerVerbs(api, channels.ready), ...wireDeskChannels(api, channels.ready)]
+  ready = channels.ready
+  return [api.delivery.enable(), ...channels.disposables, ...registerChannelRequests(api, channels.ready), ...registerVerbs(api, channels.ready), ...wireDeskChannels(api, channels.ready),
+    { dispose: () => { if (ready === channels.ready) ready = undefined } }]
 }

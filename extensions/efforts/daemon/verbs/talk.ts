@@ -1,0 +1,70 @@
+// The verbs of what is said in an effort: a decision opened for the person (ask) and its answer, a note, and the Activity.
+import { activityOf, answerDecision, askDecision, noteEffort } from '../ops.ts'
+import { authorOfCaller, EFFORT_PROP, ok, optInt, optString, optStrings, refuse, wantString, type EffortVerbDef } from './common.ts'
+
+export const askVerb: EffortVerbDef = {
+  name: 'ask',
+  description: 'Open a decision for the person in an effort: `question`, and `options` when it is a choice. She answers it on her screen (or anyone with `answer`).',
+  help: 'Abre uma decisão para a pessoa (--options A --options B).',
+  input: {
+    type: 'object',
+    properties: { effort: EFFORT_PROP, question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } },
+    required: ['effort', 'question'],
+  },
+  positional: ['effort', 'question'],
+  async run(ctx, caller, args) {
+    const options = optStrings(args, 'options')
+    const d = await askDecision(ctx, authorOfCaller(caller), wantString(args, 'effort'), wantString(args, 'question'), options)
+    return ok(`Decisão ${d.id} aberta: ${d.question}${d.options ? ` (${d.options.map((o, i) => `${i}: ${o}`).join(', ')})` : ''}.`, { decision: d })
+  },
+}
+
+export const answerVerb: EffortVerbDef = {
+  name: 'answer',
+  description: 'Answer an open decision of an effort (`decision`: its id, `d1`…): a free `answer`, or `choice` (the option\'s index, 0 for the first).',
+  help: 'Responde uma decisão (<decisão> <resposta> ou --choice N, 0 é a primeira).',
+  input: {
+    type: 'object',
+    properties: { effort: EFFORT_PROP, decision: { type: 'string' }, answer: { type: 'string' }, choice: { type: 'integer' } },
+    required: ['effort', 'decision'],
+  },
+  positional: ['effort', 'decision', 'answer'],
+  async run(ctx, caller, args) {
+    const answer = optString(args, 'answer')
+    const choice = optInt(args, 'choice')
+    if (answer === undefined && choice === undefined) refuse('bad-answer', 'diga a resposta (answer) ou a opção (choice)')
+    const d = await answerDecision(ctx, authorOfCaller(caller), wantString(args, 'effort'), wantString(args, 'decision'), {
+      ...(answer !== undefined ? { answer } : {}), ...(choice !== undefined ? { choice } : {}),
+    })
+    return ok(`Decisão ${d.id} respondida: ${d.answer}.`, { decision: d })
+  },
+}
+
+export const noteVerb: EffortVerbDef = {
+  name: 'note',
+  description: "Write a note into an effort's Activity: what whoever takes it over later needs to know.",
+  help: 'Anota na atividade de um effort.',
+  input: { type: 'object', properties: { effort: EFFORT_PROP, text: { type: 'string' } }, required: ['effort', 'text'] },
+  positional: ['effort', 'text'],
+  async run(ctx, caller, args) {
+    const entry = await noteEffort(ctx, authorOfCaller(caller), wantString(args, 'effort'), wantString(args, 'text'))
+    return ok('Anotado.', { entry })
+  },
+}
+
+export const activityVerb: EffortVerbDef = {
+  name: 'activity',
+  description: "Read an effort's Activity, newest first: every change and note with who did it and when. Older pages: pass the last entry's `n` as `before`.",
+  help: 'Lê a atividade de um effort (--limit, --before).',
+  input: { type: 'object', properties: { effort: EFFORT_PROP, limit: { type: 'integer' }, before: { type: 'integer' } }, required: ['effort'] },
+  positional: ['effort'],
+  async run(ctx, _caller, args) {
+    const limit = optInt(args, 'limit')
+    const before = optInt(args, 'before')
+    const entries = await activityOf(ctx, wantString(args, 'effort'), { ...(limit !== undefined ? { limit } : {}), ...(before !== undefined ? { before } : {}) })
+    const text = entries.length
+      ? entries.map((a) => `${a.n} ${a.at} ${a.byName}: ${a.kind === 'note' ? a.text : `${a.field}${a.from !== undefined ? ` ${a.from}` : ''}${a.to !== undefined ? ` → ${a.to}` : ''}`}`).join('\n')
+      : 'Nada na atividade.'
+    return ok(text, { entries })
+  },
+}
