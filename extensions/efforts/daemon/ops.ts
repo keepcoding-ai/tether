@@ -1,0 +1,260 @@
+// The one layer of operations the verbs (verbs/*.ts) and the screen's requests (requests.ts) both call: nothing is done twice.
+// Each takes who acts (an Author: the person or an agent's slot) and plain arguments; each error is thrown with a `code` (the
+// store's EffortError, or the VerbError of these checks), which the verbs and the requests pass on as they are. No lock: anyone
+// may do anything to any effort; the store records who did it in Activity.
+import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
+import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
+import type { SlotState } from '../../../src/daemon/protocol.ts'
+import { isSecretName } from '../../channels/attachments.ts'
+import { refuse } from '../../channels/daemon/verbs/common.ts'
+import { channelOfRoom, followOwner, followTitle, openChannel, roomOfChannel, type ChannelTie } from './channel.ts'
+import { LIST_MAX, type ActivityRead, type Attachment, type ListQuery, type Patch } from './store.ts'
+import { contrastWarning, isSafeId, isStatus, USER, type Author, type Decision, type Effort, type Label, type Status, type Summary } from '../rules.ts'
+
+/** How many entries of Activity `read` brings. */
+export const READ_ACTIVITY = 20
+
+export interface EffortsCtx extends ChannelTie {
+  slots: Pick<TetherDaemon['slots'], 'get' | 'list'>
+}
+
+// ---- who ---------------------------------------------------------------------------------------
+
+const isAgentSlot = (s: SlotState): boolean => s.kind !== 'shell'
+
+/** The author of an act: the person (by the moderator's name of the channels) or an agent (by its tab's name). */
+export async function authorOf(ctx: EffortsCtx, who: string): Promise<Author> {
+  if (who === USER) {
+    const channels = await ctx.channels()
+    return { id: USER, name: channels?.nameOf(USER) ?? 'usuário' }
+  }
+  const s = ctx.slots.get(who)
+  return { id: who, name: s ? slotTitle(s) : who }
+}
+
+/** An agent by `ref`: a slot id, else a pane's name unique among the live agent panes (the rule of the channels). */
+export function resolveAgent(ctx: EffortsCtx, ref: string): { id: string; name: string } {
+  const byId = ctx.slots.get(ref)
+  if (byId && isAgentSlot(byId)) return { id: byId.slotId, name: slotTitle(byId) }
+  const named = ctx.slots.list().filter((s) => isAgentSlot(s) && slotIsLive(s) && slotTitle(s) === ref)
+  if (named.length > 1) refuse('ambiguous', `mais de um agente se chama ${JSON.stringify(ref)}`, { options: named.map((s) => ({ id: s.slotId, name: slotTitle(s) })) })
+  if (named.length === 0) refuse('unknown-agent', `nenhum agente vivo se chama ${JSON.stringify(ref)}`)
+  return { id: named[0]!.slotId, name: slotTitle(named[0]!) }
+}
+
+/** The owner's tab name now, when its slot is known. */
+function ownerNameNow(ctx: EffortsCtx, owner: string): string | undefined {
+  const s = owner === '' ? undefined : ctx.slots.get(owner)
+  return s ? slotTitle(s) : undefined
+}
+
+// ---- efforts and labels by reference -------------------------------------------------------------
+
+/** An effort by its id (`e_…`) or by its channel's room. */
+export async function effortIdOf(ctx: EffortsCtx, ref: string): Promise<string> {
+  if (isSafeId(ref) && (await ctx.store.get(ref))) return ref
+  const channel = await channelOfRoom(ctx, ref)
+  if (channel) {
+    let cursor: string | undefined
+    do {
+      const page = await ctx.store.list({ limit: LIST_MAX, ...(cursor ? { cursor } : {}) })
+      const hit = page.efforts.find((s) => s.channel === channel)
+      if (hit) return hit.id
+      cursor = page.next
+    } while (cursor)
+  }
+  refuse('no-effort', `nenhum effort tem o id ou o canal ${JSON.stringify(ref)}`)
+}
+
+const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
+
+/** Label ids from ids or texts of the catalog (a text compared without case or accents); `no-label` for one that is not there. */
+export async function labelIdsOf(ctx: EffortsCtx, refs: readonly string[]): Promise<string[]> {
+  const all = await ctx.store.labels()
+  return refs.map((ref) => {
+    const hit = all.find((l) => l.id === ref) ?? all.find((l) => fold(l.text) === fold(ref))
+    if (!hit) refuse('no-label', `não há label com o id ou o texto ${JSON.stringify(ref)}`)
+    return hit.id
+  })
+}
+
+// ---- the operations ------------------------------------------------------------------------------
+
+export interface CreateArgs {
+  title: string
+  owner?: string
+  desk?: string
+  labels?: string[]
+  now?: string
+  next?: string
+  link?: string
+  request?: string
+  requestFrom?: string
+  body?: string
+}
+
+export async function createEffort(ctx: EffortsCtx, by: Author, a: CreateArgs): Promise<Effort> {
+  let owner: { id: string; name: string }
+  if (a.owner !== undefined) owner = resolveAgent(ctx, a.owner)
+  else if (by.id !== USER) owner = { id: by.id, name: by.name }
+  else refuse('no-owner', 'todo effort tem um agente dono: diga quem (owner)')
+  const labels = a.labels ? await labelIdsOf(ctx, a.labels) : undefined
+  const effort = await ctx.store.create({
+    title: a.title, owner: owner.id, ownerName: owner.name,
+    ...(a.desk !== undefined ? { desk: a.desk } : {}), ...(labels ? { labels } : {}), ...(a.now !== undefined ? { now: a.now } : {}),
+    ...(a.next !== undefined ? { next: a.next } : {}), ...(a.link !== undefined ? { link: a.link } : {}),
+    ...(a.request !== undefined ? { request: a.request } : {}), ...(a.requestFrom !== undefined ? { requestFrom: a.requestFrom } : {}),
+    ...(a.body !== undefined ? { body: a.body } : {}),
+  }, by)
+  return openChannel(ctx, effort, by)
+}
+
+export interface ListArgs { status?: string; owner?: string; desk?: string; labels?: string[]; limit?: number; cursor?: string }
+
+export async function listEfforts(ctx: EffortsCtx, a: ListArgs): Promise<{ efforts: Summary[]; next?: string }> {
+  if (a.status !== undefined && !isStatus(a.status)) refuse('bad-status', `estado: um de queued, doing, stalled, review, done`)
+  let owner = a.owner
+  if (owner !== undefined) { try { owner = resolveAgent(ctx, owner).id } catch { /* a gone owner: its id as given */ } }
+  const q: ListQuery = {
+    ...(a.status !== undefined ? { status: a.status as Status } : {}), ...(owner !== undefined ? { owner } : {}),
+    ...(a.desk !== undefined ? { desk: a.desk } : {}), ...(a.labels ? { labels: await labelIdsOf(ctx, a.labels) } : {}),
+    ...(a.limit !== undefined ? { limit: a.limit } : {}), ...(a.cursor !== undefined ? { cursor: a.cursor } : {}),
+  }
+  return ctx.store.list(q)
+}
+
+export interface EffortView {
+  effort: Effort
+  body: string
+  decisions: Decision[]
+  attachments: Attachment[]
+  activity: ActivityRead[]
+  /** The channel's room, when it has one. */
+  room?: string
+}
+
+export async function readEffort(ctx: EffortsCtx, ref: string): Promise<EffortView> {
+  const id = await effortIdOf(ctx, ref)
+  const got = await ctx.store.get(id)
+  if (!got) refuse('no-effort', `o effort ${id} não existe`)
+  const [attachments, activity, room] = await Promise.all([ctx.store.attachments(id), ctx.store.activity(id, { limit: READ_ACTIVITY }), roomOfChannel(ctx, got.effort.channel)])
+  return { ...got, attachments, activity, ...(room !== undefined ? { room } : {}) }
+}
+
+/** `null` clears a field (what `""` means in the verbs). */
+export interface SetArgs {
+  title?: string | null
+  status?: string | null
+  now?: string | null
+  next?: string | null
+  link?: string | null
+  desk?: string | null
+  labels?: string[] | null
+  request?: string | null
+  requestFrom?: string | null
+}
+
+/**
+ * Every change of the effort's properties goes through here: the owner's current name rides along when it changed, and the
+ * channel follows a new title or a new owner.
+ */
+async function change(ctx: EffortsCtx, by: Author, id: string, patch: Patch): Promise<Effort> {
+  const cur = await ctx.store.get(id)
+  if (!cur) refuse('no-effort', `o effort ${id} não existe`)
+  const name = ownerNameNow(ctx, patch.owner ?? cur.effort.owner)
+  const full: Patch = name !== undefined && patch.ownerName === undefined && name !== cur.effort.ownerName ? { ...patch, ownerName: name } : patch
+  const { effort } = await ctx.store.update(id, full, by)
+  if (effort.title !== cur.effort.title) await followTitle(ctx, effort, by)
+  if (effort.owner !== cur.effort.owner) await followOwner(ctx, effort, by)
+  return effort
+}
+
+export async function setEffort(ctx: EffortsCtx, by: Author, ref: string, a: SetArgs): Promise<Effort> {
+  const id = await effortIdOf(ctx, ref)
+  const patch: Patch = {}
+  for (const k of ['title', 'status', 'now', 'next', 'link', 'desk', 'request', 'requestFrom'] as const) if (a[k] !== undefined) patch[k] = a[k]
+  if (a.labels !== undefined) patch.labels = a.labels === null ? null : await labelIdsOf(ctx, a.labels)
+  return change(ctx, by, id, patch)
+}
+
+export async function writeBody(ctx: EffortsCtx, by: Author, ref: string, body: string): Promise<Effort> {
+  return ctx.store.writeBody(await effortIdOf(ctx, ref), body, by)
+}
+
+export async function setOwner(ctx: EffortsCtx, by: Author, ref: string, agent: string): Promise<Effort> {
+  const id = await effortIdOf(ctx, ref)
+  const owner = resolveAgent(ctx, agent)
+  return change(ctx, by, id, { owner: owner.id, ownerName: owner.name })
+}
+
+/** The person closing takes it to `done`; an agent, to `review` (the owner says it is finished; the person still looks). */
+export async function closeEffort(ctx: EffortsCtx, by: Author, ref: string): Promise<Effort> {
+  return change(ctx, by, await effortIdOf(ctx, ref), { status: by.id === USER ? 'done' : 'review' })
+}
+
+export async function reopenEffort(ctx: EffortsCtx, by: Author, ref: string): Promise<Effort> {
+  return change(ctx, by, await effortIdOf(ctx, ref), { status: 'doing' })
+}
+
+export async function tagEffort(ctx: EffortsCtx, by: Author, ref: string, add: readonly string[], remove: readonly string[]): Promise<Effort> {
+  const id = await effortIdOf(ctx, ref)
+  const cur = await ctx.store.get(id)
+  if (!cur) refuse('no-effort', `o effort ${id} não existe`)
+  const plus = await labelIdsOf(ctx, add)
+  const minus = new Set(await labelIdsOf(ctx, remove))
+  const labels = [...new Set([...cur.effort.labels, ...plus])].filter((l) => !minus.has(l))
+  return change(ctx, by, id, { labels })
+}
+
+export async function askDecision(ctx: EffortsCtx, by: Author, ref: string, question: string, options?: string[]): Promise<Decision> {
+  return ctx.store.ask(await effortIdOf(ctx, ref), { question, ...(options ? { options } : {}) }, by)
+}
+
+export async function answerDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string, a: { answer?: string; choice?: number }): Promise<Decision> {
+  return ctx.store.answer(await effortIdOf(ctx, ref), decision, a, by)
+}
+
+export async function noteEffort(ctx: EffortsCtx, by: Author, ref: string, text: string) {
+  return ctx.store.note(await effortIdOf(ctx, ref), text, by)
+}
+
+export async function activityOf(ctx: EffortsCtx, ref: string, q: { limit?: number; before?: number }): Promise<ActivityRead[]> {
+  return ctx.store.activity(await effortIdOf(ctx, ref), q)
+}
+
+export async function labelsOf(ctx: EffortsCtx): Promise<Label[]> {
+  return ctx.store.labels()
+}
+
+export interface LabelArgs { id?: string; text: string; icon?: string; fg: string; bg: string; pinned?: boolean }
+
+/** Creates (no `id`) or edits a label; a poor contrast is told, never refused. */
+export async function saveLabel(ctx: EffortsCtx, by: Author, a: LabelArgs): Promise<{ label: Label; warning?: string }> {
+  const label = await ctx.store.saveLabel(a, by)
+  const warning = contrastWarning(label.fg, label.bg)
+  return { label, ...(warning ? { warning } : {}) }
+}
+
+export async function removeLabel(ctx: EffortsCtx, by: Author, ref: string): Promise<Label> {
+  const [id] = await labelIdsOf(ctx, [ref])
+  const label = (await ctx.store.labels()).find((l) => l.id === id)!
+  await ctx.store.removeLabel(id!, by)
+  return label
+}
+
+const baseName = (p: string): string => p.split(/[\\/]/).pop() ?? p
+
+export async function attachFile(ctx: EffortsCtx, by: Author, ref: string, path: string, name?: string): Promise<{ name: string }> {
+  // A secret never goes into an effort: neither by the file's own name nor by the one it would take.
+  if (isSecretName(baseName(path)) || (name !== undefined && isSecretName(name))) refuse('secret-file', 'arquivo com nome de segredo (.env, chaves, certificados, credenciais) não é anexado')
+  return ctx.store.attach(await effortIdOf(ctx, ref), path, name !== undefined ? { name } : undefined, by)
+}
+
+export async function renameAttachment(ctx: EffortsCtx, by: Author, ref: string, from: string, to: string): Promise<{ name: string }> {
+  if (isSecretName(to)) refuse('secret-file', 'arquivo com nome de segredo não é anexado')
+  return ctx.store.renameAttachment(await effortIdOf(ctx, ref), from, to, by)
+}
+
+export async function detachFile(ctx: EffortsCtx, by: Author, ref: string, name: string): Promise<void> {
+  await ctx.store.detach(await effortIdOf(ctx, ref), name, by)
+}
