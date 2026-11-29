@@ -26,6 +26,7 @@ import {
   sortList, stateParams, visible, type Filter, type Sort, type SortKey, type ViewKey, type WbState,
 } from './workbench-rules.ts'
 import type { Status } from '../rules.ts'
+import { tierOf } from '../../regency/renderer/layout-rules.ts'
 
 /** What the test reads of a pane (the E2E's hook): the text of the screen and the order of its nodes. */
 export interface WorkbenchSnapshot {
@@ -92,7 +93,10 @@ export class WorkbenchPane implements IContentRenderer {
       this.host.client.onDidChange(() => { this.schedule() }),
       this.host.onDidChangeWorld(() => { this.schedule() }),
     )
-    this.resize = new ResizeObserver(() => { if (this.element.clientWidth > 0) { this.kanban.refit(); this.list.refit(); this.mural.refit() } })
+    this.resize = new ResizeObserver(() => {
+      const w = this.element.clientWidth
+      if (w > 0) { this.applyTier(w); this.kanban.refit(); this.list.refit(); this.mural.refit() }
+    })
     this.resize.observe(this.main)
     this.clock = setInterval(() => {
       if (this.element.offsetParent === null || document.hidden) return
@@ -102,6 +106,12 @@ export class WorkbenchPane implements IContentRenderer {
       else if (this.state.view === 'panel') this.panel.tick(now)
     }, CLOCK_MS)
     this.render()
+  }
+
+  /** The pane's own width (never the window's) decides the tier; the views read `data-tier` on the root. */
+  private applyTier(width: number): void {
+    const next = tierOf(width)
+    if (this.element.dataset.tier !== next) this.element.dataset.tier = next
   }
 
   dispose(): void {
