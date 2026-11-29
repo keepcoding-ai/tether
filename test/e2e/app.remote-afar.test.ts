@@ -16,8 +16,13 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { randomBytes } from 'node:crypto'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { DaemonClient } from '../../src/daemon/client.ts'
+import { setPortalCredential } from '../../src/daemon/handshake.ts'
+import { HostClient } from '../../src/procd/client.ts'
+import { ProcHost } from '../../src/procd/host.ts'
+import { hostStore } from '../../src/procd/run-store.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
@@ -244,6 +249,68 @@ test('remote afar: the tab and the Regency say a pane is seen and typed into fro
     await daemon.close()
     await door.mcp.close().catch(() => {})
     await relay.close()
+    await removeHome(home)
+  }
+})
+
+// RR7: the record of a background process read from afar (`ProcState.afar`, derived from a `remote` connection's
+// proc-attach) lights "vista de longe" on the process' row in the pad "Processos" and puts it out on proc-detach. A tetherd
+// of the bench with an in-process host, no relay and no device: the `remote` connection is opened on the pipe with the
+// portal credential, as tetherd's own unit test does. Needs the app built with TETHER_TEST_EXTENSIONS=1 (the pad's hooks).
+test('remote afar: a process row in the board says its record is read from afar, and stops saying it', { timeout: 300_000 }, async () => {
+  assert.ok(existsSync(mainPath), 'npm run app:build first')
+  const home = benchHome('tether-remote-afar-proc-')
+  const hostPipe = uniquePipe(home)
+  const pipe = uniquePipe(home)
+  const cred = randomBytes(32)
+  for (const k of Object.keys(process.env)) if (/^(TETHER_|CLAUDE)/i.test(k) || k === 'NODE_TEST_CONTEXT') delete process.env[k]
+  const host = new ProcHost({ home, pipe: hostPipe, store: hostStore })
+  await host.listen()
+  const daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, connectProcHost: () => HostClient.open(hostPipe), procHostReconnectMs: 300 })
+  setPortalCredential(home, cred)
+  const cli = await DaemonClient.open(pipe, 'app', { home })
+  let remote: DaemonClient | undefined
+  let app: ElectronApplication | undefined
+  try {
+    await cli.request({ t: 'proc-start', name: 'web', recipe: { command: 'node', args: ['-e', 'setInterval(() => console.log("tick"), 200)'], cwd: home } })
+    const env: Record<string, string> = {}
+    for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE') && !k.startsWith('TETHER_')) env[k] = v
+    Object.assign(env, { TETHER_PIPE: pipe, TETHER_HOME: home, TETHER_E2E_HIDDEN: '1' })
+    app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
+    app.context().on('dialog', () => {})
+    const page: Page = await app.firstWindow()
+    page.setDefaultTimeout(15_000)
+    page.on('pageerror', (e) => console.error(`renderer error: ${e.stack}`))
+    await page.waitForSelector('#conn.on', { timeout: 30_000 })
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1440, 900) })
+    await page.evaluate(() => (window as unknown as { __tether: { runCommand(id: string): void } }).__tether.runCommand('processes.open'))
+    const row = '#pads div[data-pad="processes.list"] .pr-row[data-proc="web"]'
+    await page.waitForSelector(row)
+    const marks = (): Promise<{ text: string; label: string }[]> => page.evaluate((sel) =>
+      [...document.querySelectorAll(`${sel} .pr-afar`)].map((m) => ({ text: m.textContent ?? '', label: m.getAttribute('aria-label') ?? '' })), row)
+    const until = async (what: string, fn: () => Promise<boolean>): Promise<void> => {
+      const end = Date.now() + 20_000
+      while (Date.now() < end) { if (await fn()) return; await page.waitForTimeout(150) }
+      throw new Error(`timeout: ${what}`)
+    }
+
+    // nobody afar: no mark on the row
+    assert.deepEqual(await marks(), [])
+    // a device attaches to the process: the row wears the mark, its sentence is the accessible name
+    remote = await DaemonClient.open(pipe, 'remote', { home, cred: cred.toString('hex') })
+    await remote.request({ t: 'proc-attach', name: 'web' })
+    await until('the row says "vista de longe"', async () => { const m = await marks(); return m.length === 1 && m[0]!.text === 'vista de longe' && /de longe/.test(m[0]!.label) })
+    // it detaches: the mark goes
+    await remote.request({ t: 'proc-detach', name: 'web' })
+    await until('the row has no mark', async () => (await marks()).length === 0)
+  } finally {
+    remote?.close()
+    if (app) await killElectron(app, root).catch(() => {})
+    try { await cli.request({ t: 'proc-stop', name: 'web' }) } catch { /* already stopped */ }
+    cli.close()
+    setPortalCredential(home, undefined)
+    await daemon.close()
+    await host.close()
     await removeHome(home)
   }
 })

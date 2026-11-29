@@ -7,6 +7,7 @@
 // Secrets: the model never carries a value of an environment variable, of a process or of a profile. A profile shows the NAMES
 // of its variables; a process card's `env` is not read at all.
 import { foldText } from './model.ts'
+import { procAfarBadge } from '../processes/proc-afar.ts'
 
 export type SystemSection = 'processes' | 'ronda' | 'profiles' | 'projects' | 'devices' | 'settings'
 
@@ -42,6 +43,8 @@ export interface SystemProcInput {
   startedBy?: SystemAuthorInput
   exit?: { code?: number; at: string; cause: string }
   attention?: boolean
+  /** Present (`{}`) while a paired device reads the process' record from afar. */
+  afar?: object
   error?: string
   ports?: { port: number; listening: boolean }[]
   uses?: SystemUseInput[]
@@ -94,6 +97,8 @@ export interface ProcRow {
   /** "Rodando", "Parado", "Caiu (código 1) há 4 min"... */
   stateText: string
   attention: boolean
+  /** The mark of a record read from afar: its word and sentence; absent when nobody reads it. */
+  afar?: { text: string; tip: string }
   pid?: number
   ports: { port: number; listening: boolean }[]
   /** "Rodando em 3000, 5173 parada"... one phrase for the ports, absent without ports. */
@@ -246,6 +251,8 @@ function procRow(p: SystemProcInput, now: number): ProcRow {
       log: p.external !== true,
     },
   }
+  const far = procAfarBadge(p)
+  if (far) row.afar = { text: far.text, tip: far.tip }
   if (p.pid !== undefined && (p.status === 'running' || p.status === 'stopping')) row.pid = p.pid
   if (ports.length > 0) row.portsText = portsWords(ports, p.status)
   if (p.startedBy !== undefined) row.startedByText = `Iniciado por ${authorName(p.startedBy)}`

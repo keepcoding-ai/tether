@@ -327,6 +327,13 @@ export class SystemView {
     st.prepend(el('i', 'rg-sr-dot'))
     st.dataset.role = 'state'
     line.append(st)
+    if (r.afar) {
+      const far = el('span', 'rg-afar watched', r.afar.text)
+      far.dataset.role = 'afar'
+      far.title = r.afar.tip
+      far.setAttribute('aria-label', r.afar.tip)
+      line.append(far)
+    }
     if (r.portsText) line.append(chip(r.portsText, 'ports', `Portas: ${r.portsText}`))
     if (r.startedByText) line.append(chip(r.startedByText, 'who'))
     for (const u of r.uses) line.append(chip(u.mine ? `Você segura ${u.untilText}` : `${u.byName} usa ${u.untilText}`, u.mine ? 'use mine' : 'use', u.text))

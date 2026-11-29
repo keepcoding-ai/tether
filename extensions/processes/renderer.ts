@@ -26,6 +26,7 @@ import {
   markOf, memoryText, MENU_LABELS, menuActions, NO_OUTPUT, othersUses, portRowView, portViews, procBadge, procGroups, type RowAction,
   rowActions, runSeparator, summaryText, timelineItem, untilText, WAIT_MS, waitingText, whenText, type MenuAction,
 } from './proc-rules.ts'
+import { procAfarBadge } from './proc-afar.ts'
 import { createProcessActs, processEmbeds } from './embed.ts'
 import { manifest, OPEN_COMMAND, PAD_ID, PROCESS_COMPONENT, PROCESS_PANE_PREFIX, PROCESS_TAB } from './manifest.ts'
 
@@ -317,6 +318,14 @@ export function activate(ui: TetherUi): IDisposable[] {
       mark.dataset.mark = markOf(p)
       if (markOf(p) === 'warn') mark.append(icon('warning'))
       l1.append(mark, el('span', 'pr-name', p.name))
+      const far = procAfarBadge(p)
+      if (far) {
+        const b = el('span', `pr-afar ${far.kind}`, far.text)
+        b.dataset.role = 'afar'
+        b.title = far.tip
+        b.setAttribute('aria-label', far.tip)
+        l1.append(b)
+      }
       const when = el('span', 'pr-when', whenText(p, now))
       when.dataset.role = 'when'
       l1.append(when)

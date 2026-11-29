@@ -55,6 +55,14 @@ describe('Processos', () => {
     assert.equal(r.can.release, true)
   })
 
+  test('row: the mark of a record read from afar lights with `afar` and goes out without it', () => {
+    const rows = systemModelOf(input({ procs: [proc('web', { afar: {} }), proc('api')] })).processes
+    const web = rows.find(r => r.name === 'web')!, api = rows.find(r => r.name === 'api')!
+    assert.equal(web.afar?.text, 'vista de longe')
+    assert.match(web.afar?.tip ?? '', /lido de longe/)
+    assert.equal(api.afar, undefined)
+  })
+
   test('what the person can do, by status; there is no "new process"', () => {
     const can = (status: SystemProcInput['status'], over: Partial<SystemProcInput> = {}) => systemModelOf(input({ procs: [proc('p', { status, ...over })] })).processes[0]!.can
     assert.deepEqual(can('running'), { start: false, stop: true, restart: true, hold: true, release: false, log: true })

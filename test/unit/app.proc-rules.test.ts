@@ -8,6 +8,7 @@ import {
   rowActions, runSeparator, summaryText, timelineItem, untilText, whenText,
 } from '../../extensions/processes/proc-rules.ts'
 import { clockTime } from '../../src/daemon/proc-texts.ts'
+import { procAfarBadge } from '../../extensions/processes/proc-afar.ts'
 
 const card = (name: string, extra: Partial<ProcCard> = {}): ProcCard => ({
   v: 1, name, command: 'node', args: ['server.mjs', '3000'], cwd: 'C:\\w', env: {}, ports: [], stopGraceMs: 5000, info: {},
@@ -15,6 +16,13 @@ const card = (name: string, extra: Partial<ProcCard> = {}): ProcCard => ({
 })
 const proc = (name: string, extra: Partial<ProcState> = {}): ProcState => ({ name, card: card(name), status: 'running', ...extra })
 const NOW = Date.parse('2026-11-11T12:00:00.000Z')
+
+test('afar: `{}` wears "vista de longe" (the word of every pane), absent wears nothing; no clock involved', () => {
+  assert.equal(procAfarBadge(proc('web')), undefined)
+  const b = procAfarBadge(proc('web', { afar: {} }))!
+  assert.deepEqual([b.kind, b.text], ['watched', 'vista de longe'])
+  assert.match(b.tip, /^O registro deste processo está sendo lido de longe/)
+})
 
 test('groups: attention, running, stopped, in that order, empty ones left out, each by name', () => {
   assert.equal(groupOf('exited'), 'attention')
