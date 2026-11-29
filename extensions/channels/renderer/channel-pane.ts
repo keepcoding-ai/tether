@@ -2477,21 +2477,28 @@ export function createChannelViews(host: ChannelHost) {
       return this.targetAnchor(linkTargetOfUrl(url), text, url, shows)
     }
 
-    /** The anchor of a ready target (a file found in a speech, or the target of a URL): the click, Alt+click and menu of linkAnchor. */
+    /**
+     * The anchor of a ready target (a file found in a speech, or the target of a URL). In the app it is the app's link element
+     * (every gesture of a link; a plain click opens too, the speech being text to read), with the disguise asked before it opens.
+     * The remote web client has no such element: there a plain click follows and the right button asks the host's link menu.
+     */
     private targetAnchor(target: LinkTarget, text?: string, url?: string, shows?: string): HTMLAnchorElement {
-      const a = el('a', 'ch-link', text)
-      a.href = '#'
       const tip = shows === undefined || url === undefined ? undefined : linkTip(shows, url)
-      if (tip) a.title = tip
       const disguise = shows === undefined || url === undefined ? undefined : linkDisguise(shows, url)
+      const confirm = async (): Promise<boolean> =>
+        !disguise || (await host.ask(disguisedLinkDialog(disguise)).catch(() => undefined))?.choice === 'follow'
+      let a: HTMLAnchorElement
+      if (host.linkElement) {
+        // No text: a markdown link's own nodes go inside it afterwards (speech-markdown.ts), never the address on top.
+        a = host.linkElement(target, { text: text ?? '', plainOpens: true, className: 'ch-link', ...(tip ? { title: tip } : {}), ...(disguise ? { before: confirm } : {}) })
+      } else {
+        a = el('a', 'ch-link', text)
+        a.href = '#'
+        if (tip) a.title = tip
+        a.addEventListener('click', ev => { ev.preventDefault(); void confirm().then(ok => { if (ok) host.follow(target) }) })
+        a.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); host.linkMenu(ev.clientX, ev.clientY, target) })
+      }
       if (disguise) a.dataset.disguised = ''
-      a.addEventListener('click', ev => {
-        ev.preventDefault()
-        const opts = ev.altKey && !ev.ctrlKey && !ev.metaKey ? { peek: true } : {}
-        if (!disguise) { host.follow(target, opts); return }
-        void host.ask(disguisedLinkDialog(disguise)).catch(() => undefined).then(r => { if (r?.choice === 'follow') host.follow(target, opts) })
-      })
-      a.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); host.linkMenu(ev.clientX, ev.clientY, target) })
       return a
     }
 
