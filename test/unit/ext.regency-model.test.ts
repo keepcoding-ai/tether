@@ -226,8 +226,8 @@ describe('conversations', () => {
 describe('state counts and filter', () => {
   test('counts the panes by state, before any filter, with the Regency left out: each pane in one state, all covered', () => {
     // a1 waits; a2 works; n1 and g1 are free; b1 waits even in its sleeping desk (the orange means "needs the person")
-    assert.deepEqual(stateCounts(input()), { all: 5, waiting: 2, busy: 1, idle: 2, asleep: 0 })
-    assert.deepEqual(stateCounts(input({ filter: 'waiting', query: 'obra' })), { all: 5, waiting: 2, busy: 1, idle: 2, asleep: 0 })
+    assert.deepEqual(stateCounts(input()), { awake: 5, all: 5, waiting: 2, busy: 1, idle: 2, asleep: 0 })
+    assert.deepEqual(stateCounts(input({ filter: 'waiting', query: 'obra' })), { awake: 5, all: 5, waiting: 2, busy: 1, idle: 2, asleep: 0 })
     const c = stateCounts(input())
     assert.equal(c.waiting + c.busy + c.idle + c.asleep, c.all)
   })
@@ -239,6 +239,20 @@ describe('state counts and filter', () => {
     assert.equal(stateCounts(input({ desks: d })).asleep, 2)
     const t = treeOf(input({ desks: d, filter: 'asleep' }))
     assert.deepEqual(t.map(x => [x.target.id, x.panes.map(p => p.target.id)]), [['d1', ['n1']], ['d2', ['b2']]])
+  })
+
+  test('"awake" ("Acordadas") hides the hibernated panes and the sleeping desks\' panes, shows the rest, and is the first chip', () => {
+    assert.equal(TREE_FILTERS[0], 'awake')
+    const d = tree()
+    d.desks[0]!.panes[2] = pane('n1', { asleep: true })
+    d.desks[1]!.panes.push(pane('b2', { type: 'browser', title: 'outro', busy: true }))
+    const c = stateCounts(input({ desks: d }))
+    assert.deepEqual([c.awake, c.asleep, c.all], [4, 2, 6])
+    const t = treeOf(input({ desks: d, filter: 'awake' }))
+    const ids = t.flatMap(x => x.panes.map(p => p.target.id))
+    assert.deepEqual(ids, ['a1', 'a2', 'b1', 'g1'])
+    assert.equal(ids.includes('n1') || ids.includes('b2'), false)
+    assert.equal(agentTreeOf(input({ desks: d, filter: 'awake' })).some(g => g.panes.some(p => p.target.id === 'n1')), false)
   })
 
   test('"idle" ("Livre") keeps the free panes, the done and the ended among them, each with its mark', () => {
@@ -305,7 +319,7 @@ describe('one state for a pane (app/shared/pane-state.ts): the line, the filter,
     const waiting = new Set(m.waiting.map(w => w.target.id))
     for (const desk of m.tree) {
       for (const p of desk.panes) {
-        const chips = TREE_FILTERS.filter(f => f !== 'all' && treeOf({ ...inp, filter: f }).some(x => x.panes.some(q => q.target.id === p.target.id)))
+        const chips = TREE_FILTERS.filter(f => f !== 'all' && f !== 'awake' && treeOf({ ...inp, filter: f }).some(x => x.panes.some(q => q.target.id === p.target.id)))
         assert.deepEqual(chips, [p.state], `${p.target.id} passes only its own chip`)
         assert.equal(waiting.has(p.target.id), p.state === 'waiting', `${p.target.id}: "Esperam você" agrees`)
         const card = paneCardHead({ title: p.title, typeId: p.type, agent: p.identity !== undefined, asleep: p.asleep === true, deskAsleep: desk.asleep,

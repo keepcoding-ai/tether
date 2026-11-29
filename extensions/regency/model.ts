@@ -10,9 +10,12 @@ import { paneStateOf, type PaneMark, type PaneState } from '../../app/shared/pan
 export type TargetKind = 'desk' | 'pane' | 'channel' | 'agent' | 'session'
 export interface Target { kind: TargetKind; id: string }
 
-/** The state filter of the tree ("Todos", then one per state: "Esperam você", "Trabalhando", "Livre", "Dormindo"). */
-export type TreeFilter = 'all' | PaneState
-export const TREE_FILTERS: readonly TreeFilter[] = ['all', 'waiting', 'busy', 'idle', 'asleep']
+/**
+ * The state filter of the tree: "Acordadas" (every pane not asleep, the opening one), "Todos", then one per state:
+ * "Esperam você", "Trabalhando", "Livre", "Hibernando".
+ */
+export type TreeFilter = 'awake' | 'all' | PaneState
+export const TREE_FILTERS: readonly TreeFilter[] = ['awake', 'all', 'waiting', 'busy', 'idle', 'asleep']
 
 /**
  * The core's empty pane (app/shared/empty.ts: a place reserved before choosing what opens there) is not a pane of the tree:
@@ -346,7 +349,9 @@ const isActive = (input: RegencyInput): boolean => filterOf(input) !== 'all' || 
 
 /** The filter is the state: each pane passes "Todos" and exactly one other chip. */
 function inState(filter: TreeFilter, pane: RawPane, deskAsleep: boolean): boolean {
-  return filter === 'all' || stateOf(pane, deskAsleep).state === filter
+  if (filter === 'all') return true
+  const { state } = stateOf(pane, deskAsleep)
+  return filter === 'awake' ? state !== 'asleep' : state === filter
 }
 
 const hit = (query: string, texts: Array<string | undefined>): boolean =>
@@ -360,11 +365,13 @@ function paneHit(input: RegencyInput, query: string, pane: RawPane): boolean {
 
 /** The panes by state, before any filter or search: the numbers on the chips. */
 export function stateCounts(input: RegencyInput): StateCounts {
-  const counts: StateCounts = { all: 0, waiting: 0, busy: 0, idle: 0, asleep: 0 }
+  const counts: StateCounts = { awake: 0, all: 0, waiting: 0, busy: 0, idle: 0, asleep: 0 }
   for (const desk of visibleDesks(input)) {
     for (const pane of desk.panes) {
+      const { state } = stateOf(pane, desk.asleep)
       counts.all++
-      counts[stateOf(pane, desk.asleep).state]++
+      counts[state]++
+      if (state !== 'asleep') counts.awake++
     }
   }
   return counts

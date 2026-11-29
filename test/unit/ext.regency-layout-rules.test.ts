@@ -15,18 +15,31 @@ describe('readLayout', () => {
 
   test('reads valid params and drops bad collapsed entries and repeats', () => {
     const l = readLayout({ channelId: 'c1', mode: 'immersion', membersOpen: true, collapsed: ['d1', 4, 'd1', '', 'd2'], narrowTab: 'tether', view: 'agent' })
-    assert.deepEqual(l, { channelId: 'c1', mode: 'immersion', membersOpen: true, collapsed: ['d1', 'd2'], narrowTab: 'tether', view: 'agent', filter: 'all' })
+    assert.deepEqual(l, { channelId: 'c1', mode: 'immersion', membersOpen: true, collapsed: ['d1', 'd2'], narrowTab: 'tether', view: 'agent', filter: 'awake' })
   })
 
-  test('the filter: default "all", invalid falls to it, valid is kept, and it round trips; the search is not kept', () => {
-    assert.equal(DEFAULT_LAYOUT.filter, 'all')
-    for (const bad of ['', 'nope', 3, null, 'WAITING']) assert.equal(readLayout({ filter: bad }).filter, 'all')
-    for (const f of ['all', 'waiting', 'busy', 'idle', 'asleep'] as const) assert.equal(readLayout({ filter: f }).filter, f)
+  test('the filter: default "awake", invalid falls to it, valid is kept, and it round trips; the search is not kept', () => {
+    assert.equal(DEFAULT_LAYOUT.filter, 'awake')
+    for (const bad of ['', 'nope', 3, null, 'WAITING']) assert.equal(readLayout({ filter: bad }).filter, 'awake')
+    for (const f of ['awake', 'waiting', 'busy', 'idle', 'asleep'] as const) assert.equal(readLayout({ filter: f }).filter, f)
     const l = setFilter(setView(DEFAULT_LAYOUT, 'agent'), 'asleep')
     assert.deepEqual(readLayout(JSON.parse(JSON.stringify(layoutParams(l)))), l)
     assert.equal('query' in layoutParams(readLayout({ filter: 'busy', query: 'obra' })), false)
     assert.equal(l.filter, 'asleep')
-    assert.equal(DEFAULT_LAYOUT.filter, 'all')
+    assert.equal(DEFAULT_LAYOUT.filter, 'awake')
+  })
+
+  test('a saved "all" without the mark was the old default and reads as "awake"; a picked "all" stays and round trips', () => {
+    assert.equal(readLayout({ filter: 'all' }).filter, 'awake')
+    assert.equal(readLayout({ filter: 'all', filterChosen: false }).filter, 'awake')
+    const picked = setFilter(DEFAULT_LAYOUT, 'all')
+    assert.equal(picked.filter, 'all')
+    assert.equal(picked.filterChosen, true)
+    assert.equal(readLayout(JSON.parse(JSON.stringify(layoutParams(picked)))).filter, 'all')
+    assert.equal(readLayout({ filter: 'all', filterChosen: true }).filter, 'all')
+    // the mark is kept with any pick, and a layout never picked carries none
+    assert.equal(readLayout({ filter: 'busy', filterChosen: true }).filterChosen, true)
+    assert.equal('filterChosen' in readLayout({}), false)
   })
 
   test('the default does not alias: a read never shares the default array', () => {

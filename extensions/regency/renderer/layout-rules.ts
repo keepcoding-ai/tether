@@ -29,10 +29,15 @@ export interface RegencyLayout {
   side?: 'tether'
   /** "Esperam você" folded to its title and count (absent: open). */
   waitingFolded?: true
+  /**
+   * The person picked a filter herself. A saved "Todos" without this mark only was the old default, so it reads as
+   * "Acordadas" once; after a pick, "Todos" stays.
+   */
+  filterChosen?: true
 }
 
 export const DEFAULT_LAYOUT: Readonly<RegencyLayout> = {
-  mode: 'manage', membersOpen: false, collapsed: [], narrowTab: 'waiting', view: 'desk', filter: 'all',
+  mode: 'manage', membersOpen: false, collapsed: [], narrowTab: 'waiting', view: 'desk', filter: 'awake',
 }
 
 const NARROW_TABS: readonly NarrowTab[] = ['waiting', 'conversation', 'tether']
@@ -44,6 +49,8 @@ export function readLayout(params: unknown): RegencyLayout {
   const collapsed = Array.isArray(p.collapsed)
     ? [...new Set(p.collapsed.filter((x): x is string => typeof x === 'string' && x !== ''))]
     : []
+  const chosen = p.filterChosen === true
+  const saved = TREE_FILTERS.find(f => f === p.filter) ?? DEFAULT_LAYOUT.filter
   return {
     ...(channelId !== undefined ? { channelId } : {}),
     mode: p.mode === 'immersion' ? 'immersion' : 'manage',
@@ -51,11 +58,12 @@ export function readLayout(params: unknown): RegencyLayout {
     collapsed,
     narrowTab: NARROW_TABS.find(t => t === p.narrowTab) ?? DEFAULT_LAYOUT.narrowTab,
     view: p.view === 'agent' ? 'agent' : 'desk',
-    filter: TREE_FILTERS.find(f => f === p.filter) ?? 'all',
+    filter: saved === 'all' && !chosen ? 'awake' : saved,
     ...(isSystemSection(p.system) ? { system: p.system } : {}),
     ...(p.column === 'system' ? { column: 'system' as const } : {}),
     ...(p.side === 'tether' ? { side: 'tether' as const } : {}),
     ...(p.waitingFolded === true ? { waitingFolded: true as const } : {}),
+    ...(chosen ? { filterChosen: true as const } : {}),
   }
 }
 
@@ -110,7 +118,7 @@ export function openingTab(saved: NarrowTab, waiting: number): NarrowTab {
 
 export const setView = (l: RegencyLayout, view: RegencyView): RegencyLayout => ({ ...l, view })
 
-export const setFilter = (l: RegencyLayout, filter: TreeFilter): RegencyLayout => ({ ...l, filter })
+export const setFilter = (l: RegencyLayout, filter: TreeFilter): RegencyLayout => ({ ...l, filter, filterChosen: true })
 
 /** Which column the right side shows. */
 export const rightColumnOf = (l: RegencyLayout): 'tether' | 'system' => (l.column === 'system' ? 'system' : 'tether')

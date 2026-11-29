@@ -129,6 +129,7 @@ const VIEWS: readonly { view: RegencyView; label: string; tip: string }[] = [
 ]
 
 const FILTERS: Record<TreeFilter, { label: string; tip: string }> = {
+  awake: { label: 'Acordadas', tip: 'Todas as guias, menos as hibernando' },
   all: { label: 'Todos', tip: 'Mostrar todas as guias' },
   waiting: { label: 'Esperam você', tip: 'Só as guias que esperam você' },
   busy: { label: 'Trabalhando', tip: 'Só as guias que estão trabalhando' },
