@@ -13,7 +13,7 @@ import { EVT, opByName, RES_STATUS, toHex, type Bytes } from '../../src/remote/i
 import { createPeeker, type PeekReply, type PeekSession, type PeekSink, type PeekState } from '../../remote/web/src/peek.ts'
 import {
   ACK_GAP_MS, ANSWER_TEXT, answerView, AckMeter, anchoredScroll, PEEK_TEXT, READ_ROW_PX, VIEW_TEXT, viewsDiffer, closedWords, cutUtf8, droppedWords, fitScale, inputFormOf, KEY_GAP_MS, keyBytes, KeyQueue, lineBytes,
-  NO_PEEK, offersTerminal, openRefusal, PASTE_MAX_BYTES, pasteSlices, peekCapsOf, pinchZoom, RESEND_FRESH_MS, STRIP, wellFormed, ZOOM_MAX,
+  NO_PEEK, offersTerminal, openRefusal, PASTE_MAX_BYTES, pasteSlices, peekCapsOf, pinchZoom, RESEND_FRESH_MS, secretAfterSend, secretLineType, STRIP, toggleSecretLine, wellFormed, ZOOM_MAX,
 } from '../../remote/web/src/peek-rules.ts'
 
 const utf8 = (s: string): number => new TextEncoder().encode(s).length
@@ -195,6 +195,21 @@ describe('the keys (fio-spec 19 V8)', () => {
     assert.equal(keyBytes('up', true), '\x1bOA')
     assert.equal(keyBytes('enter', false), '\r')
     assert.equal(lineBytes('echo oi'), 'echo oi\r')
+  })
+
+  test('"Senha": the field is a password, the send carries the same keys and the field goes back to text', () => {
+    let secret = false
+    assert.equal(secretLineType(secret), 'text')
+    secret = toggleSecretLine(secret)
+    assert.equal(secret, true)
+    assert.equal(secretLineType(secret), 'password')
+    assert.equal(lineBytes('hunter2'), 'hunter2\r', 'the bytes do not depend on the mode')
+    secret = secretAfterSend(secret, false)
+    assert.equal(secretLineType(secret), 'password', 'a refused send keeps the switch for another try')
+    secret = secretAfterSend(secret, true)
+    assert.equal(secret, false)
+    assert.equal(secretLineType(secret), 'text')
+    assert.equal(toggleSecretLine(toggleSecretLine(false)), false, 'touching twice is off again')
   })
 })
 

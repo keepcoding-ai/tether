@@ -311,9 +311,24 @@ export function keyBytes(key: StripKey, appCursor: boolean): string {
 /** A line typed on the phone, as the terminal takes it: its text, then Enter. */
 export const lineBytes = (text: string): string => `${text}\r`
 
+/**
+ * The phone's "Senha" switch (a `sudo`/`ssh` prompt does not echo, but the line would show it and the keyboard learn it):
+ * on, the field is a password field (no echo, anonymous keyboard); one send brings it back to text. The bytes sent are
+ * the same either way (`lineBytes`).
+ */
+export const secretLineType = (secret: boolean): 'text' | 'password' => (secret ? 'password' : 'text')
+
+/** What the switch is after the person touches it. */
+export const toggleSecretLine = (secret: boolean): boolean => !secret
+
+/** What the switch is after a send: a line that went ends the secret; a line the run refused keeps it, for another try. */
+export const secretAfterSend = (secret: boolean, sent: boolean): boolean => (sent ? false : secret)
+
 // ---------------------------------------------------------------- the person's words
 
 export const PEEK_TEXT = {
+  secret: 'Senha',
+  secretTip: 'Digitar uma senha: o texto não aparece e o teclado não a aprende. Vale para um envio.',
   back: 'Voltar',
   type: 'Digitar',
   typeTip: 'Digitar nesta guia de longe: pede a biometria deste aparelho',
