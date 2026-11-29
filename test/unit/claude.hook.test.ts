@@ -250,6 +250,20 @@ describe('claude-hook: polite pause delivery', () => {
     assert.equal(l[0]!.batchId, 'b1')
   })
 
+  test('Stop records how many background agents are alive', () => {
+    const home = tmpHome()
+    plant(home)
+    writeFileSync(join(home, 'slots', 's1.bg.a1'), '')
+    writeFileSync(join(home, 'slots', 's1.bg.a2'), '')
+    writeFileSync(join(home, 'slots', 's2.bg.zz'), '')
+    run(home, 'Stop', { last_assistant_message: 'x' })
+    assert.equal(lines(home)[0]!.background, 2)
+    const home2 = tmpHome()
+    plant(home2)
+    run(home2, 'Stop', { last_assistant_message: 'x' })
+    assert.equal('background' in lines(home2)[0]!, false)
+  })
+
   test('subagent payloads (agent_id) are ignored', () => {
     const home = tmpHome()
     plant(home)

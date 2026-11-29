@@ -30,12 +30,14 @@ import { SystemView, type SystemViewHost } from './system-view.ts'
 import type { SystemSection } from '../system-rules.ts'
 
 /** What the tree is narrowed by: the folds, the state filter and the search. */
-export interface TreeQuery { collapsed: readonly string[]; filter: TreeFilter; query: string; /** The "Efforts" section's folds. */ effortFolds?: readonly string[] }
+export interface TreeQuery { collapsed: readonly string[]; filter: TreeFilter; query: string; /** The "Frentes" section's folds. */ effortFolds?: readonly string[] }
 
 /** The efforts' acts the pane asks (absent: the host has no efforts, as the remote's). */
 export interface RegencyEffortActs {
-  /** A click opens the effort's tab; Alt peeks it; Ctrl peeks it large. */
+  /** Opens the effort's tab (the row menu's "Abrir como guia"); Alt peeks it; Ctrl peeks it large. */
   open(effortId: string, how: { alt: boolean; ctrl: boolean }): void
+  /** The effort's channel, when it has one known here (a plain click chooses it in the centre). */
+  channelOf(effortId: string): string | undefined
   /** Space on a row: the quick view, in the last size. */
   peek(effortId: string): void
   create(opener: HTMLElement | undefined): void
@@ -344,6 +346,14 @@ export class RegencyPane {
       this.focusRow(r.dataset.key!)
       this.openMenu(target, r, { x: ev.clientX, y: ev.clientY })
     })
+    // An effort's line (section or card): its menu, the way to open it as a tab.
+    this.left.addEventListener('contextmenu', ev => {
+      const r = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.rg-ef[data-target], .rg-wait[data-target]') : null
+      const target = targetOf(r?.dataset.target)
+      if (!r || target?.kind !== 'effort') return
+      ev.preventDefault()
+      this.host.rowMenu(target, r, { x: ev.clientX, y: ev.clientY })
+    })
     this.ro = new ResizeObserver(() => {
       const w = this.host.tierWidth?.() ?? this.element.clientWidth
       if (w > 0) this.applyTier(w)
@@ -644,7 +654,7 @@ export class RegencyPane {
     const view = this.state.view
     // The minute is in the signature while "Fechadas" shows lines: their "há 5 min" ages.
     const minute = model.closed.rows.length > 0 ? Math.floor(Date.now() / 60_000) : 0
-    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${this.closedOpen}|${this.stalledOpen}|${ctx.waitingFolded}|${ctx.loading}|${view}|${minute}|${this.host.afarKey?.() ?? ''}`
+    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${this.closedOpen}|${this.stalledOpen}|${ctx.waitingFolded}|${ctx.channelsFolded}|${ctx.loading}|${view}|${minute}|${this.host.afarKey?.() ?? ''}`
     if (sig === this.signature) return
     this.signature = sig
     this.paints++
@@ -657,12 +667,12 @@ export class RegencyPane {
     this.keepFocus(() => {
       // A short answer being typed in a decision card survives the repaint (its text, and the keyboard).
       const drafts = new Map<string, { value: string; focused: boolean }>()
-      for (const inp of this.waitHost.querySelectorAll<HTMLInputElement>('.rg-dec-in')) {
+      for (const inp of this.waitHost.querySelectorAll<HTMLTextAreaElement>('.rg-dec-in')) {
         const id = inp.closest<HTMLElement>('[data-decision]')?.dataset.decision
         if (id && (inp.value !== '' || inp === document.activeElement)) drafts.set(id, { value: inp.value, focused: inp === document.activeElement })
       }
       paintWaiting(this.waitHost, model, ctx)
-      for (const inp of this.waitHost.querySelectorAll<HTMLInputElement>('.rg-dec-in')) {
+      for (const inp of this.waitHost.querySelectorAll<HTMLTextAreaElement>('.rg-dec-in')) {
         const d = drafts.get(inp.closest<HTMLElement>('[data-decision]')?.dataset.decision ?? '')
         if (!d) continue
         inp.value = d.value
@@ -676,6 +686,7 @@ export class RegencyPane {
     })
     this.paintRoving()
     this.markQuick()
+    this.markEffortSelected()
     this.showFresh()
     const ch = this.state.channelId ? this.host.channel(this.state.channelId) : undefined
     this.closedBar.hidden = !(ch?.closed)
@@ -1211,6 +1222,7 @@ export class RegencyPane {
       loading: this.host.loading(),
       ...(this.tier === 'mobile' ? { convsOpen: this.convsOpen || !this.state.channelId } : {}),
       stalledOpen: this.stalledOpen,
+      channelsFolded: (this.state.effortFolds ?? []).includes('channels'),
     }
   }
 
@@ -1348,10 +1360,34 @@ export class RegencyPane {
     if (t.closest('.rg-dec-ans')) return
     const row = t.closest<HTMLElement>('[data-target]')
     const effort = targetOf(row?.dataset.target)
-    if (effort?.kind === 'effort') { this.host.efforts?.open(effort.id, { alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey }); return }
+    if (effort?.kind === 'effort') { this.clickEffort(effort.id, { alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey }); return }
     // The second click of a double click is the dblclick's (it goes to the tab): it must not close the card the first opened.
     if (row && ev.detail > 1 && row.matches(QUICK_ROWS) && !t.closest('.rg-caret')) return
     if (row) this.activate(row, t.closest('.rg-caret') !== null)
+  }
+
+  /**
+   * A click on an effort: with Alt or Ctrl the peek (the host's); plain, its channel in the centre, as a channel's row does (on the
+   * phone it takes the person to the conversation). An effort with no channel opens its tab, as before.
+   */
+  private clickEffort(id: string, how: { alt: boolean; ctrl: boolean }): void {
+    const channel = how.alt || how.ctrl ? undefined : this.host.efforts?.channelOf(id)
+    if (!channel) { this.host.efforts?.open(id, how); return }
+    const phone = this.tier === 'mobile'
+    if (phone) { this.convsOpen = false; this.setTab('conversation') }
+    this.select(channel)
+    if (phone) this.repaint()
+  }
+
+  /** The effort rows whose channel is the one in the centre are the selected ones (the mark of a chosen channel). */
+  private markEffortSelected(): void {
+    const chosen = this.state.channelId
+    for (const r of this.element.querySelectorAll<HTMLElement>('.rg-ef[data-target]')) {
+      const id = targetOf(r.dataset.target)?.id
+      const on = chosen !== undefined && id !== undefined && this.host.efforts?.channelOf(id) === chosen
+      if (on) r.setAttribute('aria-current', 'true')
+      else r.removeAttribute('aria-current')
+    }
   }
 
   private onKey(ev: KeyboardEvent): void {
@@ -1360,7 +1396,7 @@ export class RegencyPane {
     if (t === this.searchInput) { this.onSearchKey(ev); return }
     if (t.dataset.key && this.treeHost.contains(t)) { this.onTreeKey(ev, t); return }
     if (t.matches('.rg-dec-in')) {
-      if (ev.key !== 'Enter') return
+      if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return
       ev.preventDefault()
       const send = t.parentElement?.querySelector<HTMLElement>('[data-action="ef-answer"]')
       if (send) this.effortAct('ef-answer', send)
@@ -1372,7 +1408,7 @@ export class RegencyPane {
     if (effort?.kind === 'effort') {
       ev.preventDefault()
       if (ev.key === ' ') this.host.efforts?.peek(effort.id)
-      else this.host.efforts?.open(effort.id, { alt: false, ctrl: false })
+      else this.clickEffort(effort.id, { alt: false, ctrl: false })
       return
     }
     ev.preventDefault()
@@ -1468,7 +1504,7 @@ export class RegencyPane {
     if (!decision) return
     if (action === 'ef-choice') acts.answer(target.id, decision, { choice: Number(button.dataset.choice) })
     else if (action === 'ef-answer') {
-      const input = card.querySelector<HTMLInputElement>('.rg-dec-in')
+      const input = card.querySelector<HTMLTextAreaElement>('.rg-dec-in')
       const text = input?.value.trim() ?? ''
       if (text === '') { input?.focus(); return }
       acts.answer(target.id, decision, { answer: text })
@@ -1481,7 +1517,7 @@ export class RegencyPane {
       this.setLayout(toggleEffortFold(this.state, action.slice('efforts-fold:'.length)))
       this.signature = ''
       this.paint()
-      this.efHost.querySelector<HTMLElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true })
+      this.left.querySelector<HTMLElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true })
       return
     }
     if (action === 'new') { this.openCreate({}); return }

@@ -29,15 +29,16 @@ export function addressOf(text: string): { scheme?: string; host: string } | und
  * names the same place: the same host, and the same scheme when the text writes one (`www.x.com` for `http://www.x.com`).
  */
 export function linkDisguise(text: string, href: string): { shown: string; real: string } | undefined {
+  const out = { shown: text.trim(), real: href.trim() }
+  let real: URL | undefined
+  try { real = new URL(href.trim()) } catch { real = undefined }
+  // A name before "@" dresses the destination as another site, whatever the text says (even plain words).
+  if (real && (real.username || real.password)) return out
   const said = addressOf(text)
   if (!said) return undefined
-  const out = { shown: text.trim(), real: href.trim() }
   // Text that only reads as an address after folding (invisible or lookalike characters) is a trick in itself.
   if (seen(text) !== text.trim()) return out
-  let real: URL
-  try { real = new URL(href.trim()) } catch { return out }
-  // A name before "@" dresses the destination as another site, even when the text equals the href.
-  if (real.username || real.password) return out
+  if (!real) return out
   if (said.host !== real.host.toLowerCase()) return out
   if (said.scheme !== undefined && said.scheme !== real.protocol) return out
   return undefined

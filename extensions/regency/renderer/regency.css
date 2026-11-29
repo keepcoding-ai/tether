@@ -92,7 +92,8 @@
 .rg-dec-opt { padding: 2px 9px; border: 1px solid color-mix(in srgb, var(--x-alert) 45%, var(--border)); border-radius: 6px; background: var(--bg-2); color: var(--fg); font: inherit; font-size: 11.5px; cursor: pointer; }
 .rg-dec-opt:hover { background: color-mix(in srgb, var(--x-alert) 14%, var(--bg-2)); }
 .rg-dec-opt:focus-visible, .rg-dec-in:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.rg-dec-in { flex: 1 1 120px; min-width: 0; padding: 2px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 11.5px; }
+.rg-dec-free { flex: 1 1 100%; display: flex; gap: 4px; align-items: flex-start; min-width: 0; }
+.rg-dec-in { flex: 1 1 120px; resize: vertical; min-height: 24px; min-width: 0; padding: 2px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 11.5px; }
 .rg-wgrp { margin: 7px 12px 3px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
 .rg-wait.rg-rev { grid-template-columns: auto minmax(0, 1fr) auto; border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); background: var(--bg-2); }
 .rg-wait.rg-rev:hover { background: color-mix(in srgb, var(--accent) 8%, var(--bg-2)); }

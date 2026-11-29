@@ -6,7 +6,7 @@
 // Electron main activate this entry too, and never get there). Nothing runs at import time (the app bundles this as CJS).
 // The manifest first: src/core/profile.ts loads the extension indexes (src/agents/load.ts), which read this module's
 // `manifest` while it is still being evaluated when this module is the first one imported.
-import { manifest } from './manifest.ts'
+import { EXT_ID, manifest } from './manifest.ts'
 import { resolve } from 'node:path'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
@@ -18,15 +18,16 @@ import { ComputerControl } from './control.ts'
 import type { ExecutorHost } from './executor-host.ts'
 import { createExecutorHost } from './executor-launcher.ts'
 import { ComputerJournal } from './journal.ts'
-import { computerOn } from './rules.ts'
+import { computerOn, PROFILE_OPTION } from './rules.ts'
+import { parseSetServe } from './serve-toggle.ts'
 import { ComputerMcp, MCP_SERVER_NAME } from './server.ts'
 
 export { manifest } from './manifest.ts'
 
 // What the app (the renderer, which relays main) gets of the control, under ext 'computer': the events and requests named in
 // wire.ts (pure, shared with the renderer).
-import { EVENT_ACTION, EVENT_STATE, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
-export { EVENT_ACTION, EVENT_STATE, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
+import { EVENT_ACTION, EVENT_STATE, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
+export { EVENT_ACTION, EVENT_STATE, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
 
 const asRecord = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : {})
 const slotIdArg = (a: Record<string, unknown>): string => {
@@ -36,16 +37,29 @@ const slotIdArg = (a: Record<string, unknown>): string => {
 const numArg = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
 /** The pipe side of the control and the journal: the events and requests above. */
-export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests'>, control: ComputerControl, journal: ComputerJournal): IDisposable[] {
+export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests' | 'slots'>, control: ComputerControl, journal: ComputerJournal): IDisposable[] {
   return [
     control.onState(s => api.events.emit(EVENT_STATE, s)),
     control.onAction(a => api.events.emit(EVENT_ACTION, a)),
     api.requests.handle(REQUEST_STATUS, () => control.status()),
     api.requests.handle(REQUEST_PAUSE, () => { control.pause(); return control.state() }),
     api.requests.handle(REQUEST_RESUME, () => { control.resume(); return control.state() }),
+    api.requests.handle(REQUEST_SET_SERVE, async args => {
+      const { slotId, on } = parseSetServe(args)
+      const kind = api.slots.get(slotId)?.kind
+      if (!kind) throw new Error('guia desconhecida')
+      if (kind === 'shell') throw new Error('só uma guia de agente tem uso do computador')
+      await api.slots.setExt(slotId, { [EXT_ID]: { [PROFILE_OPTION]: on } })
+      return { on }
+    }),
     api.requests.handle(REQUEST_LOG, args => {
       const a = asRecord(args)
       return journal.read(slotIdArg(a), { offset: numArg(a.offset), limit: numArg(a.limit) })
+    }),
+    api.requests.handle(REQUEST_EXPORT, args => {
+      const a = asRecord(args)
+      const id = slotIdArg(a)
+      return journal.exportSession(id, typeof a.name === 'string' && a.name ? a.name : control.name(id))
     }),
     api.requests.handle(REQUEST_SHOT, async args => {
       const a = asRecord(args)

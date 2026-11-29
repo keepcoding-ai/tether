@@ -150,7 +150,7 @@ test('efforts workbench: cards in columns, live moves, filter, list, new effort'
     await page.evaluate(() => window.__tether.ext.efforts.open())
     assert.equal((await page.evaluate(() => window.__tether.panelIds())).filter(p => p === 'efforts:workbench').length, 1, 'opening again reveals the one that exists')
     let s = await waitSnap('loaded', x => x.loaded)
-    assert.equal(s.title.startsWith('Workbench'), true)
+    assert.equal(s.title.startsWith('Bancada'), true)
     assert.deepEqual(s.columns.map(c => c.status), ['queued', 'doing', 'stalled', 'review', 'done'])
     assert.ok(s.columns.every(c => c.narrow), 'with nobody, every column is narrow')
 
@@ -166,7 +166,7 @@ test('efforts workbench: cards in columns, live moves, filter, list, new effort'
     const e3 = await mk('Conferir o orçamento', ana, 'review')
     s = await waitSnap('three cards in three columns', x => col(x, 'queued').includes(e1) && col(x, 'doing').includes(e2) && col(x, 'review').includes(e3))
     assert.equal(s.count.replace(/\s+/g, ' '), '3 de 3')
-    assert.match(await page.locator('.ef-wb .ef-sub').innerText(), /^3 efforts$/)
+    assert.match(await page.locator('.ef-wb .ef-sub').innerText(), /^3 frentes$/)
     assert.equal(s.columns.find(c => c.status === 'stalled')!.narrow, true, 'the column with nobody is narrow')
     assert.equal(s.columns.find(c => c.status === 'queued')!.narrow, false)
     const card1 = page.locator(`.ef-card[data-effort="${e1}"]`)
@@ -201,7 +201,7 @@ test('efforts workbench: cards in columns, live moves, filter, list, new effort'
 
     // ---- 5. the status filter ----
     console.log('step 5')
-    await page.locator('.ef-fbar select[aria-label="Status"]').selectOption('review')
+    await page.locator('.ef-fbar select[aria-label="Estado"]').selectOption('review')
     s = await waitSnap('only Para conferir', x => x.filter.status === 'review' && col(x, 'doing').length === 0)
     assert.deepEqual(col(s, 'review'), [e3])
     assert.equal(s.count.replace(/\s+/g, ' '), '1 de 3')
@@ -229,7 +229,7 @@ test('efforts workbench: cards in columns, live moves, filter, list, new effort'
     assert.deepEqual(await page.evaluate(() => window.__tether.ext.efforts.opened()), [e1], 'a click calls openEffort with the id')
     // The click opened the effort's tab over the board: back to the Workbench.
     await page.evaluate(() => window.__tether.ext.efforts.open())
-    await page.getByRole('button', { name: 'Novo effort' }).click()
+    await page.getByRole('button', { name: 'Nova frente' }).click()
     await page.locator('.ef-dialog .ef-input[type="text"]').fill('Pintar a fachada')
     await page.locator('.ef-dialog select').first().selectOption(ana)
     await page.locator('.ef-dialog .ef-btn.solid').click()

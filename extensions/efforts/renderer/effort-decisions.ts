@@ -3,7 +3,7 @@
 // Blocks are reconciled by decision: an event leaves untouched the one the person is answering.
 import type { Decision } from '../rules.ts'
 import { el, reconcile } from './dom.ts'
-import { answerArgs, openDecisions, sendBackText, showReview, type EffortActs, type EffortRead } from './effort-rules.ts'
+import { answerArgs, answeredDecisions, openDecisions, sendBackText, showReview, type EffortActs, type EffortRead } from './effort-rules.ts'
 import { openForm } from './effort-ui.ts'
 import { glyph } from './glyphs.ts'
 
@@ -17,7 +17,9 @@ export function createDecisions(acts: EffortActs): Decisions {
   const list = el('div', 'ef-ep-declist')
   const review = el('section', 'ef-ep-review')
   review.hidden = true
-  element.append(list, review)
+  const done = el('div', 'ef-ep-donelist')
+  done.hidden = true
+  element.append(list, review, done)
   let effortId = ''
 
   const block = (d: Decision): HTMLElement => {
@@ -42,23 +44,38 @@ export function createDecisions(acts: EffortActs): Decisions {
         opts.append(o)
       })
       b.append(opts)
-    } else {
-      const row = el('div', 'ef-ep-ans')
-      const input = el('input', 'ef-input')
-      input.type = 'text'
-      input.placeholder = 'Sua resposta'
-      input.setAttribute('aria-label', 'Sua resposta')
-      const send = el('button', 'ef-btn pri', 'Responder')
-      send.type = 'button'
-      const go = (): void => {
-        const args = answerArgs(id, d.id, { text: input.value })
-        if (args) void acts.act('answer', args)
-      }
-      send.addEventListener('click', go)
-      input.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); go() } })
-      row.append(input, send)
-      b.append(row)
     }
+    // "Outra resposta": the free text, always there (the only answer when the decision has no options). Enter sends, Shift+Enter breaks the line.
+    const row = el('div', 'ef-ep-ans')
+    const input = el('textarea', 'ef-input ef-ep-free')
+    input.rows = 1
+    input.placeholder = 'Outra resposta'
+    input.title = 'Escreva a sua resposta; Enter envia'
+    input.setAttribute('aria-label', 'Outra resposta. Escreva a sua resposta; Enter envia')
+    const send = el('button', 'ef-btn pri', 'Responder')
+    send.type = 'button'
+    const go = (): void => {
+      const args = answerArgs(id, d.id, { text: input.value })
+      if (args) void acts.act('answer', args)
+    }
+    send.addEventListener('click', go)
+    input.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); go() } })
+    row.append(input, send)
+    b.append(row)
+    return b
+  }
+
+  // An answered decision: the question and the answer, and "Reabrir" (anyone may; the old answer goes to the Activity).
+  const answered = (d: Decision): HTMLElement => {
+    const b = el('div', 'ef-ep-done')
+    b.dataset.answered = d.id
+    const txt = el('div', 'ef-ep-done-tx')
+    txt.append(el('span', 'ef-ep-done-q', d.question), el('span', 'ef-mut', ` → ${d.answer ?? ''}${d.answeredByName ? ` (${d.answeredByName})` : ''}`))
+    const re = el('button', 'ef-btn ef-ep-reopen', 'Reabrir')
+    re.type = 'button'
+    re.setAttribute('aria-label', `Reabrir a decisão: ${d.question}`)
+    re.addEventListener('click', () => { void acts.act('unanswer', { effort: effortId, decision: d.id }) })
+    b.append(txt, re)
     return b
   }
 
@@ -95,6 +112,9 @@ export function createDecisions(acts: EffortActs): Decisions {
       const open = openDecisions(r.decisions)
       reconcile<Decision>(list, open, d => d.id, d => `${d.question}\u0001${(d.options ?? []).join('\u0002')}\u0001${d.askedByName}`, block)
       list.hidden = open.length === 0
+      const closed = answeredDecisions(r.decisions)
+      reconcile<Decision>(done, closed, d => d.id, d => `${d.question}\u0001${d.answer ?? ''}\u0001${d.answeredAt ?? ''}`, answered)
+      done.hidden = closed.length === 0
       review.hidden = !showReview(r.effort.status)
       reviewNow.textContent = r.effort.now ?? 'O dono disse que terminou.'
     },

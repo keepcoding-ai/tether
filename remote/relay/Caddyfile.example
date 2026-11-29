@@ -1,0 +1,52 @@
+# Caddy in front of the relay and of the web app (see SELF-HOST.md, sections 2 and 8). Copy it, change the two domains,
+# and run `caddy run --config Caddyfile`. Caddy gets and renews the TLS certificates by itself.
+#
+# Run the relay on the same machine, listening only on localhost, and trust only this proxy:
+#   node remote/relay/src/main.ts serve --port 8787 --host localhost --aud relay.example.org \
+#     --origins https://app.example.org --trust-proxy 127.0.0.1/32,::1/128
+# `--aud` is the host of the relay address, `--origins` is exactly the origin of the web app.
+
+# ---- The relay: wss://relay.example.org/v1/house and /v1/device -------------------------------------------------------
+relay.example.org {
+	# No access log: it would keep the full IP of every house and device. Caddy writes none by default; this says so.
+	log {
+		output discard
+	}
+
+	# Only what the relay answers; anything else is a 404 from here and never reaches it.
+	@relay path /v1/house /v1/device /healthz
+	handle @relay {
+		reverse_proxy localhost:8787 {
+			# The address the relay reads with --trust-proxy. Set (not appended to) here: a header sent by the client
+			# never reaches the relay. The proxy is on this machine, so the relay trusts 127.0.0.1 and ::1 only.
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+
+# ---- The web app: static files of remote/web/dist (see remote/web/RELEASE.md) ------------------------------------------
+app.example.org {
+	log {
+		output discard
+	}
+
+	root * /srv/tether-web
+	file_server
+
+	header {
+		# Set in the header: a <meta> does not count for frame-ancestors. Without it another page frames the app.
+		# Keep the policy the build writes into the page; this adds the one a <meta> cannot say.
+		Content-Security-Policy "frame-ancestors 'none'"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		Cross-Origin-Opener-Policy "same-origin"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+	}
+
+	# The files the shell updates itself from: always asked again of the server. Everything else may be cached.
+	@fresh path / /index.html /sw.js /release.json /release.sig
+	header @fresh Cache-Control "no-cache"
+}

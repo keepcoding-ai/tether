@@ -23,6 +23,7 @@ import {
   pairWaitScreen, retryText, unsupportedScreen, type Guard, type Lock, type PairNotice,
 } from './screens.ts'
 import { deleteHouse, loadHouse, saveHouse, type HouseRecord } from './store.ts'
+import { watchUpdates } from './update.ts'
 import { paramsOfUrlState, parseUrlState, urlStateOf, writeUrlState } from './url-state.ts'
 
 const root = document.getElementById('app') as HTMLElement
@@ -570,7 +571,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && view.s === 'offline') retryNow()
 })
 
-// The service worker holds the shell only (sw.ts): a new version takes over at the next visit, never under a screen in use.
+// The service worker holds the shell only (sw.ts): a new version waits, the page says so ("Há uma versão nova"), and only the
+// person's tap swaps it (update.ts); never under a screen in use.
 if ('serviceWorker' in navigator) {
   // Trusted Types makes the worker's script URL a sink: the one policy the CSP names hands out only this file's name.
   const tt = (window as unknown as { trustedTypes?: { createPolicy(name: string, rules: { createScriptURL(u: string): string }): { createScriptURL(u: string): unknown } } }).trustedTypes
@@ -579,7 +581,8 @@ if ('serviceWorker' in navigator) {
   })
   addEventListener('load', () => {
     const url = swPolicy ? (swPolicy.createScriptURL('sw.js') as string) : 'sw.js'
-    navigator.serviceWorker.register(url, { scope: './' }).catch(() => undefined)
+    // `updateViaCache: 'none'`: the browser rereads sw.js from the network, never from its HTTP cache (debt B-5).
+    navigator.serviceWorker.register(url, { scope: './', updateViaCache: 'none' }).then(watchUpdates).catch(() => undefined)
   })
 }
 

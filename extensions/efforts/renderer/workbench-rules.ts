@@ -30,6 +30,8 @@ export interface WbState {
   sort: Sort
   /** The Done column lists every one, not only those touched today. */
   allDone: boolean
+  /** The state tab the narrowest tier's Kanban shows (absent: the first column with someone). */
+  tab?: Status
 }
 export const defaultState = (): WbState => ({ view: 'kanban', desk: '', filter: emptyFilter(), sort: { key: 'updated', dir: 'desc' }, allDone: false })
 
@@ -53,10 +55,11 @@ export function readState(params: unknown): WbState {
     },
     sort: { key: SORT_KEYS.includes(s.key as SortKey) ? (s.key as SortKey) : base.sort.key, dir: s.dir === 'asc' ? 'asc' : 'desc' },
     allDone: p.allDone === true,
+    ...(isStatus(p.tab) ? { tab: p.tab } : {}),
   }
 }
 /** The params that keep the state (merged by the pane over its other params). */
-export const stateParams = (s: WbState): Record<string, unknown> => ({ wb: { view: s.view, desk: s.desk, filter: s.filter, sort: s.sort, allDone: s.allDone } })
+export const stateParams = (s: WbState): Record<string, unknown> => ({ wb: { view: s.view, desk: s.desk, filter: s.filter, sort: s.sort, allDone: s.allDone, ...(s.tab ? { tab: s.tab } : {}) } })
 
 // ---- the filter --------------------------------------------------------------------------------
 
@@ -226,4 +229,4 @@ export function ownerState(agent: { alive: boolean; busy: boolean } | undefined,
 
 /** "1 decisão sua" / "N decisões suas". */
 export const decisionsLabel = (n: number): string => (n === 1 ? 'decisão sua' : 'decisões suas')
-export const effortsLabel = (n: number): string => `${n} effort${n === 1 ? '' : 's'}`
+export const effortsLabel = (n: number): string => `${n} ${n === 1 ? 'frente' : 'frentes'}`

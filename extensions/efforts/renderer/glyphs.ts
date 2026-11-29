@@ -16,6 +16,7 @@ import check from '@phosphor-icons/core/assets/regular/check.svg'
 import fileCode from '@phosphor-icons/core/assets/regular/file-code.svg'
 import fileText from '@phosphor-icons/core/assets/regular/file-text.svg'
 import uploadSimple from '@phosphor-icons/core/assets/regular/upload-simple.svg'
+import funnel from '@phosphor-icons/core/assets/regular/funnel.svg'
 import flag from '@phosphor-icons/core/assets/regular/flag.svg'
 import question from '@phosphor-icons/core/assets/regular/question.svg'
 import sidebarSimple from '@phosphor-icons/core/assets/regular/sidebar-simple.svg'
@@ -31,7 +32,7 @@ import gitBranch from '@phosphor-icons/core/assets/regular/git-branch.svg'
 const LOCAL = {
   'arrow-square-out': arrowSquareOut, 'arrows-clockwise': arrowsClockwise, 'cloud-slash': cloudSlash, copy, 'folder-open': folderOpen, 'git-branch': gitBranch,
   'caret-down': caretDown, desktop, kanban, paperclip, plus, rows, wall, x: xMark,
-  check, 'file-code': fileCode, 'upload-simple': uploadSimple, 'file-text': fileText, flag, question, 'sidebar-simple': sidebarSimple, 'user-switch': userSwitch,
+  check, funnel, 'file-code': fileCode, 'upload-simple': uploadSimple, 'file-text': fileText, flag, question, 'sidebar-simple': sidebarSimple, 'user-switch': userSwitch,
 } as const
 export type LocalGlyph = keyof typeof LOCAL
 export type GlyphName = LocalGlyph | IconName

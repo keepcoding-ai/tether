@@ -8,10 +8,10 @@ import type { ComputerLastAction, ComputerState, ComputerStatus } from './contro
 import type { LogPage } from './journal.ts'
 import { PAD_ID } from './manifest.ts'
 import {
-  agentOrder, type AgentLog, countText, entryView, PAD_EMPTY, PAD_LOADING, PAD_MORE, PAD_PAGE, PAD_PAUSE, PAD_RESUME, padBadge, padStatus,
+  agentOrder, type AgentLog, countText, entryView, exportedText, exportFailedText, PAD_EMPTY, PAD_EXPORT, PAD_EXPORTING, PAD_LOADING, PAD_MORE, PAD_PAGE, PAD_PAUSE, PAD_RESUME, padBadge, padStatus,
   type PadStatus, shortcutHint,
 } from './pad-rules.ts'
-import { REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS, type ShotAnswer } from './wire.ts'
+import { type ExportAnswer, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS, type ShotAnswer } from './wire.ts'
 
 /** Thumbnails kept as data: URLs (the least recently drawn goes first). */
 const SHOT_CACHE_MAX = 60
@@ -33,7 +33,7 @@ export interface PadTestView {
   detail: string
   hint: string
   empty: boolean
-  agents: { slotId: string; name: string; count: string; more: boolean; entries: { tool: string; text: string; outcome: string; shots: number; shotsLoaded: number }[] }[]
+  agents: { slotId: string; name: string; count: string; more: boolean; export: string; entries: { tool: string; text: string; outcome: string; shots: number; shotsLoaded: number }[] }[]
   header: string[]
 }
 
@@ -54,6 +54,8 @@ export class ComputerPads {
   private readonly shots = new Map<string, string>()
   private readonly shotAsks = new Set<string>()
   private lastStatus: PadStatus | undefined
+  /** Per agent, the line under its name about its last export (the running mark, then where it went or why it failed). */
+  private readonly exports = new Map<string, string>()
 
   /** Where an answer of the daemon goes: main too, not only the pads (renderer.ts). */
   private readonly publish: (state: ComputerState | null) => void
@@ -93,6 +95,21 @@ export class ComputerPads {
   }
 
   status(): PadStatus { return padStatus(this.state, this.receivedAt, Date.now()) }
+
+  /** "Exportar sessão": the daemon writes the agent's session as an HTML page; it is opened as any file, or its path is shown. */
+  async exportSession(slotId: string): Promise<void> {
+    if (this.exports.get(slotId) === PAD_EXPORTING) return
+    this.exports.set(slotId, PAD_EXPORTING)
+    this.redraw()
+    try {
+      const r = await this.ui.daemon.request<ExportAnswer>(REQUEST_EXPORT, { slotId, name: this.names.get(slotId) ?? this.ui.agents.nameOf(slotId) })
+      const opened = await this.ui.shell.openPath(r.path).then(o => o.ok, () => false)
+      this.exports.set(slotId, exportedText(r.path, opened))
+    } catch (e) {
+      this.exports.set(slotId, exportFailedText(e instanceof Error ? e.message : String(e)))
+    }
+    this.redraw()
+  }
 
   async pause(): Promise<void> { await this.act(REQUEST_PAUSE) }
   async resume(): Promise<void> { await this.act(REQUEST_RESUME) }
@@ -137,8 +154,15 @@ export class ComputerPads {
       name.type = 'button'
       name.title = `Ir para o painel de ${a.name}`
       name.addEventListener('click', () => { this.ui.agents.focus(a.slotId) })
-      gh.append(name, el('span', 'cu-count', countText(a.total)))
+      const exp = el('button', 'cu-export', PAD_EXPORT)
+      exp.type = 'button'
+      exp.dataset.action = 'export'
+      exp.disabled = this.exports.get(a.slotId) === PAD_EXPORTING
+      exp.addEventListener('click', () => { void this.exportSession(a.slotId) })
+      gh.append(name, el('span', 'cu-count', countText(a.total)), exp)
       g.append(gh)
+      const expLine = this.exports.get(a.slotId)
+      if (expLine) g.append(el('div', 'cu-export-line', expLine))
       for (const e of a.entries) {
         const v = entryView(e, now)
         const row = el('div', 'cu-entry')
@@ -180,7 +204,7 @@ export class ComputerPads {
       empty: !!root.querySelector('.cu-empty'),
       agents: [...root.querySelectorAll<HTMLElement>('.cu-agent')].map(g => ({
         slotId: g.dataset.slot ?? '', name: text(g.querySelector('.cu-agent-name')), count: text(g.querySelector('.cu-count')),
-        more: !!g.querySelector('.cu-more'),
+        more: !!g.querySelector('.cu-more'), export: text(g.querySelector('.cu-export-line')),
         entries: [...g.querySelectorAll<HTMLElement>('.cu-entry')].map(r => ({
           tool: text(r.querySelector('.cu-tool')), text: text(r.querySelector('.cu-text')), outcome: r.dataset.outcome ?? '',
           shots: r.querySelectorAll('img.cu-shot').length,

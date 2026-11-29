@@ -37,7 +37,7 @@ import type { OverflowSeal } from './desk-switch-rules.ts'
 import { attentionLines, BadgeBoard, effectiveAttention, SealBoard, type AttentionHandle } from './seal-rules.ts'
 import { deskMark, markAttention, routedHue, type DeskMark } from './desk-mark.ts'
 import { deskTokens, readDeskColor, type DeskHue } from './desks.ts'
-import { DEFAULT_UI, DIM_LEVELS, type UiSettings, type DimLevel } from '../shared/ui-settings.ts'
+import { DEFAULT_UI, DIM_LEVELS, stepTextScale, TEXT_SCALE_DEFAULT, type UiSettings, type DimLevel } from '../shared/ui-settings.ts'
 import { cycleDesk, deskAt, neighbourDesk } from './desks.ts'
 import { askDialog, dialogOpen } from './dialog.ts'
 import { Drawer } from './drawer.ts'
@@ -48,6 +48,7 @@ import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { bulkCloseSituation, forgetEndedSituation, stopHeldSituation, turnState } from './sessions-rules.ts'
 import { closedSessionsOf, closedSignature, type ClosedSession } from './closed-sessions-rules.ts'
 import { createSessionsMenu, type SessionsMenu } from './sessions-menu.ts'
+import { createQuickMenu, type QuickMenu } from './quick-menu.ts'
 import { setupToolbarOverflow } from './toolbar-overflow.ts'
 import { CLOSE_LABEL, LINK_LABEL, isCloseLabel, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
 import type { SearchTab } from './session-search-rules.ts'
@@ -79,7 +80,7 @@ import { activateExtensions } from '../shared/ext-activation.ts'
 import { registerAgentUi } from './agent-ui.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
-import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ContextMenuEntry, ContextMenuRow, FileOpener, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
+import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ContextMenuEntry, ContextMenuRow, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
 import { DESK_PLACE_LABEL, EMBLEM_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
 import { DisabledPane, DisabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
@@ -90,11 +91,16 @@ import { CORE_SETTINGS } from '../shared/core-settings.ts'
 import { generateSettingsSchema } from '../shared/settings-schema.ts'
 import { monaco, setSettingsSchema } from './monaco.ts'
 import { installMonacoLinks } from './monaco-links.ts'
-import { channelPaneOf, openChannelLink, setChannelSource } from './channel-links.ts'
+import { channelPaneOf, channelRefs, openChannelLink, setChannelSource } from './channel-links.ts'
+import { type LinkPreview, type LinkPreviewFacts, linkPreviewOf, previewSizeOf } from './link-preview-rules.ts'
+import { type QuickFrame, type QuickSize, quickAbilities } from './quick-card-rules.ts'
+import { isImagePath } from '../shared/preview.ts'
+import type { LineColumn } from '../shared/file-open.ts'
 import { linkBirth, type LinkBirth } from './door/agent-birth-rules.ts'
-import { IS_MAC, openLink, setLinkHandler, type LinkOrigin } from './link-open.ts'
+import { IS_MAC, howOf, openLink, setLinkHandler, type LinkOrigin } from './link-open.ts'
+import { linkElement } from './link-element.ts'
 import { bridgeOpener, type LinkMenuAct, setBridgeOpener, setBrowserOpener, setLinkMenuHandler, setLinkMenuRowsProvider, showLinkMenu, tetherBrowserOpener } from './link-menu.ts'
-import { type LinkMenuAction, type LinkMenuFacts, linkCopyText, isPeekClick, linkMenuPlan, paneOfLink, peekKey, relativeCopyText } from './link-menu-rules.ts'
+import { type LinkMenuAction, type LinkMenuFacts, linkCopyText, isPeekClick, linkMenuPlan, peekKey, relativeCopyText } from './link-menu-rules.ts'
 import type { LinkTarget } from '../shared/links.ts'
 import { ConfigurationRegistry, readExtensionsSettings, withSetting, writeExtensionsSettings, type ExtensionsSettings, type SettingValue } from '../shared/vscode-configuration-registry.ts'
 import { MenuId, flatItems, type MenuItem as RegistryMenuItem } from '../shared/vscode-menu-registry.ts'
@@ -542,6 +548,8 @@ void document.fonts?.ready.then(refitStrip)
 function applyUi(next: UiSettings): void {
   ui = next
   document.body.classList.toggle('desk-line', ui.deskLine)
+  // The chat's text scale: the channels' CSS multiplies its base size by this (the window zoom is main's: setZoomFactor).
+  document.documentElement.style.setProperty('--ch-text-scale', String(ui.chatTextScale / 100))
   document.body.classList.toggle('tab-border', ui.tabBorder)
   document.body.classList.toggle('no-tab-close', !ui.tabClose)
   // ui.padsFollowFocus changes which pad a side bar shows.
@@ -988,7 +996,10 @@ function birthOnDesks(reference: string | undefined, target: Target | undefined)
   const desk = birth ? desks.desk(birth.deskId) : undefined
   if (!birth || !desk) return { dest: desks, reference, target }
   const keep = reference !== undefined && refDesk === birth.deskId
-  return { dest: desk, reference: keep ? reference : undefined, target: keep ? target : undefined, ...(birth.goThere ? { go: birth.deskId } : {}) }
+  // An explicit target with no reference (a frame or desk edge, e.g. an extension's `{ level: 'frame', placement: 'right' }`)
+  // is the opener's pointing and does not depend on any pane: it holds in whichever desk the rule picked.
+  const keepTarget = keep || (reference === undefined && target !== undefined)
+  return { dest: desk, reference: keep ? reference : undefined, target: keepTarget ? target : undefined, ...(birth.goThere ? { go: birth.deskId } : {}) }
 }
 
 /** The pane's opening folder: a terminal's cwd, a note's repository, an empty pane's suggestion; undefined for none. */
@@ -1782,7 +1793,7 @@ async function quickShell(): Promise<void> {
 function escBlocked(): boolean {
   return dialogOpen() || manager.open || themeDialog.open
     || document.querySelector('dialog[open], #ctx-menu, #desk-colors, input.desk-rename') !== null
-    || !$('app-menu').hidden || (sessionsMenu?.isOpen() ?? false)
+    || !$('app-menu').hidden || (sessionsMenu?.isOpen() ?? false) || (quickMenu?.isOpen() ?? false)
 }
 
 /**
@@ -1798,7 +1809,8 @@ function drawerEscapeInTerminal(panel: TerminalPanel): boolean {
     focus: {
       in: 'terminal',
       kind: slots.get(panel.slotId)?.kind ?? 'claude', // unknown: treated as an agent, whose Esc is never taken
-      programOwnsScreen: panel.term.buffer.active.type === 'alternate' || panel.term.modes.mouseTrackingMode !== 'none',
+      // No xterm (a parked pane released it): no program owns a screen there.
+      programOwnsScreen: !!panel.term && (panel.term.buffer.active.type === 'alternate' || panel.term.modes.mouseTrackingMode !== 'none'),
     },
     now,
     lastEsc,
@@ -2030,10 +2042,10 @@ function createPeekPanel(slotId: string): TerminalPanel {
   return panel
 }
 
-/** The same minimal api as the card's terminal: always active, parameters that never change. */
+/** The same minimal api as the card's terminal: always active, parameters that never change; a title set is let go (the card has no tab). */
 function peekApi(id: string): unknown {
   const none = { dispose: () => {} }
-  return { id, isActive: true, onDidActiveChange: () => none, onDidParametersChange: () => none }
+  return { id, isActive: true, onDidActiveChange: () => none, onDidParametersChange: () => none, setTitle: () => {} }
 }
 
 /**
@@ -2063,7 +2075,12 @@ function peekNew(typeId: string, spec?: PeekNewSpec, from?: HTMLElement): string
   const id = spec?.id
   if (id !== undefined) {
     if (!id || (type.idPrefix && !id.startsWith(type.idPrefix))) return undefined
-    if (findPanel(id)) { peekPane(id, { from: from ?? menuRunOwner, ...(spec?.over ? { over: spec.over, focus: false } : {}) }); return id }
+    if (findPanel(id)) {
+      // A tab with that id is lent; docked with a frame, it can grow, and opens at the size asked for.
+      peekPane(id, { from: from ?? menuRunOwner, ...(spec?.over ? { over: spec.over, focus: false, ...(spec.quick ? { quick: spec.quick } : {}) } : {}) })
+      if (spec?.over && spec.quick && spec.size && peekCard.paneId === id) peekCard.resize(spec.size)
+      return id
+    }
     if (peekCard.screenId === id) {
       if (spec?.over && spec.quick && spec.size) peekCard.resize(spec.size)
       if (!spec?.over) requestAnimationFrame(() => type.focus?.(id))
@@ -2847,6 +2864,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
       panels.get(ev.slotId)?.write(ev.data)
       break
     case 'profiles': setProfiles(ev.profiles, undefined); break
+    case 'sessions-changed': quickMenu?.onSessionsChanged(); break
     case 'pause': pauseBatch = ev.batch; refreshSessions(); refreshSessionsDialog(); break
     case 'proc': case 'proc-removed': case 'proc-data': procsStore.onEvent(ev); break
     case 'desks': door.desksEvent(ev.map); break
@@ -3156,6 +3174,8 @@ let pauseBatch: PauseBatch | null = null
 /** The background processes (tether proc): the core keeps the list, the processes extension draws it (TetherUi.procs). */
 const procsStore = new ProcsStore(body => window.tether.request(body))
 let sessionsMenu: SessionsMenu | undefined
+/** The Sessões button's menu: reads the daemon's summary (the old menu above stays for the palette and the pause flow). */
+let quickMenu: QuickMenu | undefined
 
 /** What extensions say makes a session worth keeping (TetherUi.sessions.hold). */
 const sessionHolds = new Set<(slotId: string) => string | undefined>()
@@ -3234,6 +3254,13 @@ function setupSessionsMenu(): void {
     dialogOpen,
   })
   sessionsMenu.refresh()
+  quickMenu = createQuickMenu({
+    request: body => window.tether.request(body),
+    openSlot: slotId => openSlot(slotId, true, true),
+    peekSlot: id => peek(id, $('btn-sessions')),
+    openFollow: openPauseDialog,
+    openPause: openPauseDialog,
+  })
 }
 
 /** The "Sessões" popup ("Acompanhar…" in the menu, or the palette): everything running, the pause, the resume. */
@@ -4275,26 +4302,126 @@ const emptyHost: EmptyHost = {
  * terminal in the Foco de Mesa), at the line and column the link names.
  */
 function followLink(target: LinkTarget, origin: LinkOrigin): void {
-  if (target.kind === 'external') { window.tether.openExternal(target.url); return }
-  if (target.kind === 'tether') {
-    const pane = origin.peek ? paneOfLink(target) : undefined
-    if (pane && slots.has(pane)) { peek(pane); return }
-    if (pane && findPanel(pane)) { peekPane(pane); return } // a pane of any other type: the same card
-    void followTetherLink(target.url, origin.side === true)
+  const how = howOf(origin)
+  if (how === 'external') { openOutside(target); return }
+  // `peek` / `view`: the target's quick view, small or large (link-preview-rules.ts decides which); none, it opens in a tab.
+  const size = previewSizeOf(how)
+  const preview = size ? linkPreviewOf(target, linkPreviewFacts()) : undefined
+  if (preview && size) { showLinkPreview(preview, target, origin, size); return }
+  openLinkInTab(target, origin)
+}
+setLinkHandler(followLink)
+
+/** `open`: an address in a tab of the tether's browser (the system's browser without it), a pane, note or channel in its tab, a file the way Ctrl+P opens it. */
+function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
+  if (target.kind === 'external') {
+    const browser = tetherBrowserOpener()
+    if (!browser) { window.tether.openExternal(target.url); return }
+    const originPane = origin.slotId ?? currentDesk().activePanel?.id
+    browser.open(target.url, { side: origin.side === true, ...(originPane ? { originPane } : {}) })
     return
   }
+  if (target.kind === 'tether') { void followTetherLink(target.url, origin.side === true); return }
   if (target.kind === 'channel') { openChannelLink(target.id); return }
   if (target.kind !== 'file') return
   if (target.isDirectory) {
     void window.tether.openPath(target.path).then(r => { if (!r.ok) void askDialog(fileOpenFailedSituation(r.message)) })
     return
   }
+  void openFile(fileOpenHost, target.path, linkFileOptions(target.position, origin))
+}
+
+/** How a file link opens: from a terminal in the clicked pane's tab group (from a pad's terminal in the Foco de Mesa), at the line and column the link names. */
+function linkFileOptions(position: LineColumn | undefined, origin: LinkOrigin): OpenFileOptions {
   const slotId = origin.slotId
   const reference = slotId && !framePadOf(slotId) ? slotId : undefined
   const root = (slotId ? paneCwdOf(slotId) : undefined) ?? origin.baseDir ?? ''
-  void openFile(fileOpenHost, target.path, { side: origin.side === true, root, ...(reference ? { reference } : {}), ...(target.position ? { position: target.position } : {}) })
+  return { side: origin.side === true, root, ...(reference ? { reference } : {}), ...(position ? { position } : {}) }
 }
-setLinkHandler(followLink)
+
+/** The pane type of the channels extension (its manifest's `paneTypes`): a channel's quick view builds one of it. */
+const CHANNEL_PANE_TYPE = 'channel'
+
+/** What link-preview-rules.ts needs to know about the app now. */
+function linkPreviewFacts(): LinkPreviewFacts {
+  return {
+    paneLive: id => slots.has(id) || !!findPanel(id),
+    channels: paneTypes.get(CHANNEL_PANE_TYPE) !== undefined,
+    tetherBrowser: tetherBrowserOpener()?.peek !== undefined,
+  }
+}
+
+/** Where a link's card docks: over the pane it was clicked in, growing over that pane's desk; undefined (modal) when unknown or gone. */
+function linkDock(origin: LinkOrigin): { over: HTMLElement; quick: QuickFrame } | undefined {
+  const over = origin.over
+  if (!over?.isConnected) return undefined
+  const area = over.closest<HTMLElement>('.desk') ?? over
+  return { over, quick: { area, abilities: () => quickAbilities('desktop', false) } }
+}
+
+/** "Espiar" / "Visualizar" of a link: its quick view at that size (docked over the link's pane when known, else modal). */
+function showLinkPreview(preview: LinkPreview, target: LinkTarget, origin: LinkOrigin, size: QuickSize): void {
+  const dock = linkDock(origin)
+  switch (preview.kind) {
+    case 'pane': quickPane(preview.paneId, dock, size); return
+    case 'url': {
+      void tetherBrowserOpener()?.peek?.(preview.url).then(paneId => { if (paneId) quickPane(paneId, dock, size) })
+      return
+    }
+    case 'channel': {
+      const type = paneTypes.get(CHANNEL_PANE_TYPE)
+      const channel = channelRefs().find(c => c.id === preview.channelId)
+      // A channel the extension does not know: opening says so.
+      if (!type || !channel) { openLinkInTab(target, origin); return }
+      quickScreen(CHANNEL_PANE_TYPE, { id: `${type.idPrefix ?? ''}${channel.id}`, title: `#${channel.name}` }, dock, size)
+      return
+    }
+    case 'file': void quickFile(preview.path, preview.position, target, origin, dock, size)
+  }
+}
+
+/** A pane in the card: docked over `dock` at `size`, or in the modal card (an agent with no tab: its own card, as always). */
+function quickPane(paneId: string, dock: { over: HTMLElement; quick: QuickFrame } | undefined, size: QuickSize): void {
+  if (!dock) { peekPane(paneId); return }
+  peekPane(paneId, { over: dock.over, quick: dock.quick })
+  if (peekCard?.paneId === paneId) peekCard.resize(size)
+}
+
+/** A pane of a slot-less type built for the card from a spec (peekNew; a tab with that id is lent instead). */
+function quickScreen(typeId: string, spec: { id: string; title?: string; params?: Record<string, unknown> }, dock: { over: HTMLElement; quick: QuickFrame } | undefined, size: QuickSize): string | undefined {
+  return peekNew(typeId, { ...spec, ...(dock ? { over: dock.over, quick: dock.quick, size } : {}) })
+}
+
+/**
+ * A file's quick view: the pane "Abrir em guia" would show it in (the file openers' `paneFor`), its open tab lent or a copy
+ * built, at the line and column of the link. A file with no such pane (binary, too large, gone, no opener) opens as Ctrl+click.
+ */
+async function quickFile(path: string, position: LineColumn | undefined, target: LinkTarget, origin: LinkOrigin, dock: { over: HTMLElement; quick: QuickFrame } | undefined, size: QuickSize): Promise<void> {
+  const pane = await filePaneFor(path, linkFileOptions(position, origin))
+  if (!pane) { openLinkInTab(target, origin); return }
+  let shown: string | undefined
+  if (pane.existing && findPanel(pane.existing)) { quickPane(pane.existing, dock, size); shown = pane.existing }
+  else shown = quickScreen(pane.typeId, { id: pane.id, ...(pane.title !== undefined ? { title: pane.title } : {}), ...(pane.params !== undefined ? { params: pane.params } : {}) }, dock, size)
+  if (shown) pane.reveal?.(shown)
+}
+
+/** Which pane the openers would show a file in, without opening it: text or an image only (the rest goes to the system's program). */
+async function filePaneFor(path: string, opts: OpenFileOptions): Promise<FilePane | undefined> {
+  const kind = (await window.tether.inspectFile(path)).kind
+  const shows = kind === 'text' || (isImagePath(path) && kind !== 'missing' && kind !== 'folder')
+  if (!shows) return undefined
+  return fileOpeners.find(o => o.canOpen(path, opts))?.paneFor?.(path, opts)
+}
+
+/**
+ * "Abrir fora do tether" (the middle button): an address in the system's browser, a file in the system's default program, a
+ * folder in the system's file manager. A pane, a channel or a note has no outside: nothing happens.
+ */
+function openOutside(target: LinkTarget): void {
+  if (target.kind === 'external') { window.tether.openExternal(target.url); return }
+  if (target.kind !== 'file') return
+  void window.tether.openPath(target.path).then(r => { if (!r.ok) void askDialog(fileOpenFailedSituation(r.message)) })
+}
 
 /** The context menu of a link (link-menu-rules.ts has the rows; each one calls the same opener Ctrl+click calls). */
 function linkMenuEntries(target: LinkTarget, origin: LinkOrigin): MenuEntry[] {
@@ -4308,13 +4435,12 @@ function linkMenuEntries(target: LinkTarget, origin: LinkOrigin): MenuEntry[] {
 
 /** What the plan needs to know about where the link came from: the folder of its tab and whether the explorer can show a file. */
 function linkMenuFacts(target: LinkTarget, origin: LinkOrigin): LinkMenuFacts {
-  const pane = paneOfLink(target)
   const baseDir = (origin.slotId ? paneCwdOf(origin.slotId) : undefined) ?? origin.baseDir
   const bridgeBrowser = target.kind === 'external' ? bridgeOpener()?.browser() : undefined
   return {
     ...(bridgeBrowser ? { bridgeBrowser } : {}),
     ...(target.kind === 'external' && tetherBrowserOpener() ? { tetherBrowser: true } : {}),
-    peekable: pane !== undefined && (slots.has(pane) || !!findPanel(pane)), mac: IS_MAC, caseInsensitive: CASE_INSENSITIVE,
+    peekable: linkPreviewOf(target, linkPreviewFacts()) !== undefined, mac: IS_MAC, caseInsensitive: CASE_INSENSITIVE,
     ...(commands.all().some(c => c.id === 'explorer.reveal') ? { explorerRoots: projectFolders.map(f => f.path) } : {}),
     ...(baseDir ? { baseDir } : {}),
   }
@@ -4334,7 +4460,8 @@ function runLinkRow(action: LinkMenuAction, target: LinkTarget, origin: LinkOrig
     void window.tether.showInFolder(target.path).then(r => { if (!r.ok) void askDialog(fileOpenFailedSituation(r.message)) })
     return
   }
-  openLink(target, { ...origin, ...(action === 'follow-side' ? { side: true } : {}), ...(action === 'peek' ? { peek: true } : {}) })
+  const how = action === 'peek' || action === 'view' || action === 'external' ? action : 'open'
+  openLink(target, { ...origin, ...(action === 'follow-side' ? { side: true } : {}), how })
 }
 
 /** The same rows for a surface with a menu of its own (the note editor's Monaco menu): link-menu.ts linkMenuRows. */
@@ -4692,6 +4819,8 @@ const commandHost: CommandHost = {
   toggleTabBorder: () => window.tether.setUi({ ...ui, tabBorder: !ui.tabBorder }),
   toggleDimUnfocused: () => window.tether.setUi({ ...ui, dimUnfocused: !ui.dimUnfocused }),
   toggleTabClose: () => window.tether.setUi({ ...ui, tabClose: !ui.tabClose }),
+  zoom: step => window.tether.setUi({ ...ui, zoom: step === 'reset' ? TEXT_SCALE_DEFAULT : stepTextScale(ui.zoom, step) }),
+  chatTextScale: step => window.tether.setUi({ ...ui, chatTextScale: step === 'reset' ? TEXT_SCALE_DEFAULT : stepTextScale(ui.chatTextScale, step) }),
   setDimLevel: level => window.tether.setUi({ ...ui, dimUnfocused: true, dimLevel: level }),
   openTerminalTheme: () => themeDialog.show(),
   fontSize: command => runFontSizeCommand(command),
@@ -5273,6 +5402,10 @@ declare global {
       mouseMode(slotId: string): string | undefined
       /** Writes to the xterm as if the program had (tests: ConPTY does not forward every DECSET). */
       inject(slotId: string, data: string): void
+      /** Whether the pane has an xterm right now (a parked pane out of view releases it). Never mounts one. */
+      termMounted(slotId: string): boolean
+      /** How many terminal panes have an xterm right now. */
+      termsMounted(): number
       /** The row of desks with each desk's panes and attention counts, and the active desk. */
       desks(): { id: string; name: string; color: string; panes: string[]; attention: DeskAttention }[]
       activeDesk(): string
@@ -5395,9 +5528,9 @@ function setupTestHooks(): void {
     commandPane: () => commandPaneId(),
     slots: () => [...slots.values()],
     text: slotId => {
-      const p = panels.get(slotId)
-      if (!p) return ''
-      const buf = p.term.buffer.active
+      const t = panels.get(slotId)?.terminal()
+      if (!t) return ''
+      const buf = t.buffer.active
       const lines: string[] = []
       for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? '')
       return lines.join('\n').replace(/\n+$/, '')
@@ -5407,22 +5540,23 @@ function setupTestHooks(): void {
     openSlot,
     applyState,
     theme: () => theme,
-    termTheme: slotId => panels.get(slotId)?.term.options.theme as Record<string, string | undefined> | undefined,
+    termTheme: slotId => panels.get(slotId)?.terminal()?.options.theme as Record<string, string | undefined> | undefined,
     termOptions: slotId => {
       const p = panels.get(slotId)
-      if (!p) return undefined
-      const o = p.term.options
+      const t = p?.terminal()
+      if (!p || !t) return undefined
+      const o = t.options
       return { fontFamily: o.fontFamily!, fontWeight: o.fontWeight!, fontWeightBold: o.fontWeightBold!, fontSize: o.fontSize!, lineHeight: o.lineHeight!, letterSpacing: o.letterSpacing!, minimumContrastRatio: o.minimumContrastRatio!, renderer: p.renderer, ligatures: p.ligaturesActive }
     },
     linkHover: slotId => {
-      const p = panels.get(slotId)
-      if (!p) return undefined
+      const t = panels.get(slotId)?.terminal()
+      if (!t) return undefined
       // xterm keeps the hovered link's state in its (private) linkifier; a test is the only reader.
       type Decorations = { underline: boolean; pointerCursor: boolean }
       type Linkifier = { _currentLink?: { state?: { decorations?: Decorations } } }
-      const holder = (p.term as unknown as { _core?: { _linkifier?: Linkifier & { value?: Linkifier } } })._core?._linkifier
+      const holder = (t as unknown as { _core?: { _linkifier?: Linkifier & { value?: Linkifier } } })._core?._linkifier
       const d = (holder?.value ?? holder)?._currentLink?.state?.decorations
-      return { underline: !!d?.underline, hand: !!d?.pointerCursor, title: p.term.element?.getAttribute('title') ?? '' }
+      return { underline: !!d?.underline, hand: !!d?.pointerCursor, title: t.element?.getAttribute('title') ?? '' }
     },
     terminalAppearance: () => appearance,
     openTerminalTheme: () => themeDialog.show(),
@@ -5470,10 +5604,10 @@ function setupTestHooks(): void {
     openProfiles,
     switchProfile: slotId => { void switchProfile(slotId) },
     duplicate: (slotId, direction, level = 'pane') => { void duplicatePanel(slotId, { level, placement: direction }) },
-    selection: slotId => panels.get(slotId)?.term.getSelection() ?? '',
-    termSize: slotId => { const t = panels.get(slotId)?.term; return t ? { cols: t.cols, rows: t.rows } : undefined },
+    selection: slotId => panels.get(slotId)?.terminal()?.getSelection() ?? '',
+    termSize: slotId => { const t = panels.get(slotId)?.terminal(); return t ? { cols: t.cols, rows: t.rows } : undefined },
     selectText: (slotId, needle) => {
-      const term = panels.get(slotId)?.term
+      const term = panels.get(slotId)?.terminal()
       if (!term) return false
       const buf = term.buffer.active
       for (let row = 0; row < buf.length; row++) {
@@ -5485,7 +5619,7 @@ function setupTestHooks(): void {
       return false
     },
     screenPos: (slotId, needle) => {
-      const term = panels.get(slotId)?.term
+      const term = panels.get(slotId)?.terminal()
       if (!term) return undefined
       const buf = term.buffer.active
       for (let row = 0; row < buf.length; row++) {
@@ -5496,8 +5630,10 @@ function setupTestHooks(): void {
       }
       return undefined
     },
-    mouseMode: slotId => panels.get(slotId)?.term.modes.mouseTrackingMode,
-    inject: (slotId, data) => panels.get(slotId)?.term.write(data),
+    mouseMode: slotId => panels.get(slotId)?.terminal()?.modes.mouseTrackingMode,
+    inject: (slotId, data) => panels.get(slotId)?.terminal()?.write(data),
+    termMounted: slotId => panels.get(slotId)?.term !== undefined,
+    termsMounted: () => { let n = 0; for (const p of panels.values()) if (p.term) n++; return n },
     desks: () => desks.desks.map(d => ({ ...d, panes: (desks.desk(d.id)?.panels ?? []).map(p => p.id), attention: deskAttention(d.id) })),
     activeDesk: () => desks.activeDeskId,
     declareSystemDesk,
@@ -5581,7 +5717,7 @@ function setupTestHooks(): void {
     tabIndex: id => { const p = findPanel(id); const i = p ? p.group.panels.indexOf(p) : -1; return i >= 0 ? i : undefined },
     groupOf: id => findPanel(id)?.group.id,
     cellSize: slotId => {
-      const term = panels.get(slotId)?.term as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width: number; height: number } } } } } } | undefined
+      const term = panels.get(slotId)?.terminal() as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width: number; height: number } } } } } } | undefined
       return term?._core?._renderService?.dimensions?.css?.cell
     },
   }
@@ -5942,6 +6078,8 @@ function activateRendererExtensions(): void {
       },
       links: {
         follow: (target, origin) => openLink(target, origin),
+        element: (target, opts) => linkElement(target, opts),
+        resolvePath: candidate => window.tether.resolveTerminalLink(undefined, [candidate]).catch(() => null),
         showMenu: (x, y, target, origin) => showLinkMenu(x, y, target, origin),
         provideChannels: source => add(toDisposable(setChannelSource(source).dispose)),
         provideBridge: source => add(toDisposable(setBridgeOpener(source).dispose)),

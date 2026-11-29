@@ -31,6 +31,11 @@ export interface RelayServerOptions {
    */
   trustProxy?: readonly string[]
   /**
+   * A trusted proxy means a relay published to the internet, and there an Origin list is required (O-4): without one
+   * the start refuses, unless this says, explicitly, that any web page may open the device leg.
+   */
+  allowAnyOrigin?: boolean
+  /**
    * The operator's ban file (one houseId per line). Read before the port opens, and a missing or unreadable file
    * throws; `reloadBans()` reads it again. Undefined: no file, `reloadBans()` does nothing.
    */
@@ -102,6 +107,9 @@ function readSmall(path: string): { ok: true; text: string } | { ok: false; reas
 
 export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
   const trusted = parseCidrList(o.trustProxy?.join(','))
+  if (trusted.length > 0 && (o.origins?.length ?? 0) === 0 && !o.allowAnyOrigin) {
+    throw new Error('com --trust-proxy, o relay é público e pede --origins (as origens do app); para aceitar qualquer origem mesmo assim, --allow-any-origin')
+  }
   const bansFile = o.bansFile
   const firstBans = bansFile === undefined ? undefined : readBansFile(bansFile)
   if (firstBans && !firstBans.ok) throw new Error(`lista de banimento ilegível (${firstBans.reason})`)
@@ -170,7 +178,9 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
     if (addr && denied.length > 0 && inAnyCidr(addr, denied)) { o.log?.('limit.prefix', { leg }); core.noteRefusal(ip); return reject(socket, 403) }
     if (!offers(req, WS_SUBPROTOCOL)) return reject(socket, 400)
     if (leg === 'device' && o.origins && !o.origins.includes(String(req.headers.origin ?? ''))) return reject(socket, 403)
-    if (!core.canAccept(ip, leg)) { o.log?.('limit.conns', { leg }); core.noteRefusal(ip); return reject(socket, 429) }
+    // Who makes room under a full ceiling is found once, here, and handed to attach (T8S-2).
+    const plan = core.plan(ip, leg)
+    if (!plan) { o.log?.('limit.conns', { leg }); core.noteRefusal(ip); return reject(socket, 429) }
     wss.handleUpgrade(req, socket, head, ws => {
       sockets.add(ws)
       const conn: Conn = {
@@ -179,7 +189,7 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
         close: code => ws.close(code),
         terminate: () => ws.terminate(),
       }
-      const peer = core.attach(conn, leg, ip)
+      const peer = core.attach(conn, leg, ip, plan)
       ws.on('close', () => { sockets.delete(ws); if (peer) core.closed(peer) })
       ws.on('error', () => ws.terminate())
       if (!peer) return

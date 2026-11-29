@@ -164,7 +164,7 @@ test('efforts effort pane: open by click, title, status, decision, owner, channe
     assert.equal(s.owner, 'ana')
     assert.deepEqual(s.places, ['ef-place-body', 'ef-place-attachments', 'ef-place-code', 'ef-place-activity'], 'the document\'s places are there, in order')
     s = await waitEffort(e1, 'channel mounted', x => x.channel.mounted)
-    assert.ok(await page.locator('.ef-ep .ef-ep-side-n').innerText().then(t => t.startsWith('#')), 'the channel name tops the side')
+    assert.equal(await page.locator('.ef-ep .ef-ep-side-n').count(), 0, 'the pane adds no header of its own over the channel view')
     await page.screenshot({ path: join(SHOTS, 'effort-pane.png') })
 
     // ---- 2. the title in place changes the tab and the card ----
@@ -201,6 +201,32 @@ test('efforts effort pane: open by click, title, status, decision, owner, channe
     await waitEffort(e1, 'decision gone', x => x.decisions.length === 0)
     await showWorkbench()
     await page.waitForFunction(i => document.querySelector(`.ef-card[data-effort="${i}"] .ef-dm`) === null, e1)
+    // The answer comes back: "Reabrir" opens the decision again (block and mark), and the old answer is in the Activity.
+    await page.locator(`.ef-card[data-effort="${e1}"]`).click()
+    await page.getByRole('button', { name: /Reabrir a decisão/ }).click()
+    await waitEffort(e1, 'decision reopened', x => x.decisions.length === 1)
+    await showWorkbench()
+    await page.waitForFunction(i => document.querySelector(`.ef-card[data-effort="${i}"] .ef-dm-tx`)?.textContent === 'Telha ou laje?', e1)
+    await page.locator(`.ef-card[data-effort="${e1}"]`).click()
+    await page.waitForFunction(() => /reabriu a decisão d1; a resposta era Laje/.test(document.querySelector('.ef-ep')?.textContent ?? ''))
+    await page.locator('.ef-ep-opt[data-choice="1"]').click()
+    await waitEffort(e1, 'decision answered again', x => x.decisions.length === 0)
+    // "Outra resposta": a decision with options is answered by free text too (the person disagrees with all of them).
+    await request('ask', { effort: e1, question: 'Qual cor?', options: ['Azul', 'Verde'] })
+    await page.waitForSelector('.ef-ep-dec[data-decision="d2"] .ef-ep-free')
+    const free = page.locator('.ef-ep-dec[data-decision="d2"] .ef-ep-free')
+    assert.equal(await free.getAttribute('placeholder'), 'Outra resposta')
+    await free.fill('Nenhuma das duas')
+    await free.press('Shift+Enter')
+    await free.pressSequentially('um cinza grafite')
+    await free.press('Enter')
+    await waitEffort(e1, 'free answer closed it', x => x.decisions.length === 0)
+    const freeRead = await request('read', { effort: e1 })
+    assert.equal(freeRead.decisions[1].answer, 'Nenhuma das duas\num cinza grafite')
+    assert.equal(freeRead.decisions[1].choice, undefined)
+    await page.waitForFunction(() => /Nenhuma das duas\s*um cinza grafite/.test(document.querySelector('.ef-ep-done')?.parentElement?.textContent ?? ''))
+    await page.waitForFunction(() => /respondeu a decisão d2: Nenhuma das duas\s*um cinza grafite/.test(document.querySelector('.ef-ep')?.textContent ?? ''))
+    await showWorkbench()
 
     // ---- 5. the owner ----
     console.log('step 5')

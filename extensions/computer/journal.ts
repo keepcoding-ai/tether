@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { SLOT_ID_RE } from '../../src/core/store-model.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import type { RefusalReason, ComputerControlMode } from './control.ts'
+import { renderSessionHtml, stampOf } from './export.ts'
 
 export const LOG_MAX_BYTES = 1_000_000
 export const SHOTS_SLOT_MAX_BYTES = 20_000_000
@@ -30,6 +31,9 @@ export const logDirOf = (home: string): string => join(home, 'computer', 'log')
 export const logFileOf = (home: string, slotId: string): string => join(logDirOf(home), `${slotId}.jsonl`)
 export const rotatedLogOf = (home: string, slotId: string): string => join(logDirOf(home), `${slotId}.1.jsonl`)
 export const shotsDirOf = (home: string): string => join(home, 'computer', 'shots')
+export const exportDirOf = (home: string): string => join(home, 'computer', 'export')
+/** Exports kept per slot (the oldest go first); an export is a copy of what the caps already bound, so this bounds the folder. */
+export const EXPORT_KEEP = 5
 export const shotDirOf = (home: string, slotId: string): string => join(shotsDirOf(home), slotId)
 
 /** One line of a slot's log. */
@@ -55,6 +59,15 @@ export interface LogPage {
   total: number
   /** The `offset` of the next page; absent on the last one. */
   next?: number
+}
+
+/** The answer of an export. */
+export interface ExportResult {
+  /** Absolute path of the HTML page. */
+  path: string
+  entries: number
+  /** Thumbnails embedded. */
+  shots: number
 }
 
 export interface ComputerJournalOptions {
@@ -150,6 +163,40 @@ export class ComputerJournal {
       try { entries.push(JSON.parse(lines[i]!) as JournalEntry) } catch { /* a torn line */ }
     }
     return { entries, total, ...(start > 0 ? { next: offset + (end - start) } : {}) }
+  }
+
+  /** Every line of a slot's log (both files), oldest first. */
+  private async lines(slotId: string): Promise<string[]> {
+    await this.flush()
+    const lines: string[] = []
+    for (const f of [rotatedLogOf(this.o.home, slotId), logFileOf(this.o.home, slotId)]) {
+      const text = await this.o.io.tryReadText(f).catch(() => undefined)
+      if (text) for (const l of text.split('\n')) if (l.trim()) lines.push(l)
+    }
+    return lines
+  }
+
+  /**
+   * Writes the slot's whole record as one self-contained HTML page, `<home>/computer/export/<slotId>-<date>.html` (renderSessionHtml),
+   * with the thumbnails still on disk embedded; the folder keeps the EXPORT_KEEP newest of the slot. Throws when the slot id is
+   * not valid or the write fails.
+   */
+  async exportSession(slotId: string, name: string = slotId, at: number = Date.now()): Promise<ExportResult> {
+    if (!SLOT_ID_RE.test(slotId)) throw new Error('slot inválido')
+    const entries: JournalEntry[] = []
+    for (const l of await this.lines(slotId)) { try { entries.push(JSON.parse(l) as JournalEntry) } catch { /* a torn line */ } }
+    const shots = new Map<string, string>()
+    for (const e of entries) for (const n of Array.isArray(e.shots) ? e.shots : []) {
+      if (typeof n !== 'string' || shots.has(n)) continue
+      const b = await this.shot(slotId, n)
+      if (b !== undefined) shots.set(n, b)
+    }
+    const dir = exportDirOf(this.o.home)
+    const file = join(dir, `${slotId}-${stampOf(at)}.html`)
+    await this.o.io.writeTextAtomic(file, renderSessionHtml({ name, slotId, at, entries, shots }))
+    const mine = (await this.o.io.readdir(dir).catch(() => [])).filter(f => f.isFile && f.name.startsWith(`${slotId}-`) && f.name.endsWith('.html')).map(f => f.name).sort()
+    for (const old of mine.slice(0, Math.max(0, mine.length - EXPORT_KEEP))) await this.o.io.rm(join(dir, old))
+    return { path: file, entries: entries.length, shots: shots.size }
   }
 
   /** The base64 of one thumbnail of a slot, or undefined. */

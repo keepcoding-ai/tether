@@ -1,0 +1,20 @@
+(* The residue declared in spec 3.1: whoever SEES THE MACHINE'S SCREEN during pairing and controls the relay knows S.
+   Expected: G2 is FALSE (the person's device paired to a fake house) and G1 stays TRUE (the attacker still cannot
+   pair its own device into the real house). proverif -lib tether-remote pairing-tela-vista.pv *)
+
+set preciseActions = true.
+
+free skH: skey [private].
+free skT: skey [private].
+
+query hH: pkey, kD: pkey, kA: pkey, t: bitstring;
+  inj-event(HouseRegisters(hH, kD, kA, t)) ==> inj-event(DeviceShowsSas(hH, kD, kA, t)).
+query hH: pkey, kD: pkey, kA: pkey, t: bitstring;
+  event(DevicePaired(hH, kD, kA, t)) ==> hH = pk(skH).
+
+process
+  out(c, pk(skH));
+  out(c, S);
+  (* One ticket and one device: enough for the attack, and ProVerif rebuilds the trace. With replication G2 comes out
+     "cannot be proved" (the same derivation, without a trace) and G1 stays true. *)
+  ( PairHouse(skH, skT, true) | PairDevice )

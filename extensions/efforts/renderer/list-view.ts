@@ -1,9 +1,11 @@
-// The List: one row per effort (Title, Owner, Status, Decision, Labels, Desk, Touched), sorted by clicking a header. The time
+// The List: one row per effort (Title, Status, Owner, Decision, Labels, Desk, Touched; the wide tier adds Now), sorted by clicking a header.
+// Each tier shows its own columns (CSS by `data-tier`, columns in board-rules.ts): mobile turns each row into a card. The time
 // column is read again by `tick` (the pane's one clock); the rows are reconciled like the cards.
 import { STATUS_LABEL, type Summary } from '../rules.ts'
 import { clip, codeMark, decisionMark, deskTag, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
 import { el, reconcile } from './dom.ts'
 import type { OpenHow } from './host.ts'
+import type { ListColumn } from './board-rules.ts'
 import { relativeTime, type Sort, type SortKey } from './workbench-rules.ts'
 
 export interface ListView {
@@ -13,9 +15,11 @@ export interface ListView {
   refit(): void
 }
 
-const HEADS: readonly { key: SortKey; text: string }[] = [
-  { key: 'title', text: 'Título' }, { key: 'owner', text: 'Dono' }, { key: 'status', text: 'Status' }, { key: 'decision', text: 'Decisão' },
-  { key: 'labels', text: 'Labels' }, { key: 'desk', text: 'Mesa' }, { key: 'updated', text: 'Mexido' },
+/** `key` absent: a column the list does not sort by (Now). */
+const HEADS: readonly { col: ListColumn; key?: SortKey; text: string }[] = [
+  { col: 'title', key: 'title', text: 'Título' }, { col: 'status', key: 'status', text: 'Estado' }, { col: 'owner', key: 'owner', text: 'Dono' },
+  { col: 'decision', key: 'decision', text: 'Decisão' }, { col: 'now', text: 'Agora' },
+  { col: 'labels', key: 'labels', text: 'Etiquetas' }, { col: 'desk', key: 'desk', text: 'Mesa' }, { col: 'updated', key: 'updated', text: 'Mexido' },
 ]
 
 export function createList(open: (id: string, how: OpenHow) => void, sortBy: (key: SortKey) => void): ListView {
@@ -26,14 +30,17 @@ export function createList(open: (id: string, how: OpenHow) => void, sortBy: (ke
   const buttons = new Map<SortKey, HTMLButtonElement>()
   for (const h of HEADS) {
     const th = el('th')
+    th.dataset.col = h.col
+    hr.append(th)
+    const key = h.key
+    if (!key) { th.append(el('span', 'ef-th ef-th-plain', h.text)); continue }
     const b = el('button', 'ef-th')
     b.type = 'button'
-    b.dataset.sort = h.key
+    b.dataset.sort = key
     b.append(el('span', '', h.text), el('span', 'ef-th-dir'))
-    b.addEventListener('click', () => { sortBy(h.key) })
+    b.addEventListener('click', () => { sortBy(key) })
     th.append(b)
-    hr.append(th)
-    buttons.set(h.key, b)
+    buttons.set(key, b)
   }
   thead.append(hr)
   const tbody = el('tbody')
@@ -57,8 +64,9 @@ export function createList(open: (id: string, how: OpenHow) => void, sortBy: (ke
     }
   })
 
-  const cell = (cls: string, ...kids: (Node | undefined)[]): HTMLElement => {
+  const cell = (col: ListColumn, cls: string, ...kids: (Node | undefined)[]): HTMLElement => {
     const td = el('td', cls)
+    td.dataset.col = col
     td.append(...kids.filter((k): k is Node => k !== undefined))
     return td
   }
@@ -67,16 +75,17 @@ export function createList(open: (id: string, how: OpenHow) => void, sortBy: (ke
     tr.tabIndex = 0
     tr.dataset.effort = s.id
     tr.dataset.status = s.status
-    const ago = cell('ef-c-ago', document.createTextNode(relativeTime(s.updated, now)))
+    const ago = cell('updated', 'ef-c-ago', document.createTextNode(relativeTime(s.updated, now)))
     ago.dataset.iso = s.updated
     ago.title = new Date(s.updated).toLocaleString('pt-BR')
     tr.append(
-      cell('ef-c-title', el('span', 'ef-c-title-tx', s.title), clip(s), codeMark(ctx.codeSignalOf?.(s))),
-      cell('ef-c-owner', ownerBlock(s, ctx)),
-      cell('ef-c-status', el('span', 'ef-badge', STATUS_LABEL[s.status])),
-      cell('ef-c-dec', decisionMark(s) ?? (s.now ? el('span', 'ef-c-now', s.now) : el('span', 'ef-mut', '—'))),
-      cell('ef-c-labels', labelRow(s.labels, ctx) ?? el('span', 'ef-mut', '—')),
-      cell('ef-c-desk', deskTag(s, ctx)),
+      cell('title', 'ef-c-title', el('span', 'ef-c-title-tx', s.title), clip(s), codeMark(ctx.codeSignalOf?.(s))),
+      cell('status', 'ef-c-status', el('span', 'ef-badge', STATUS_LABEL[s.status])),
+      cell('owner', 'ef-c-owner', ownerBlock(s, ctx)),
+      cell('decision', 'ef-c-dec', decisionMark(s) ?? (s.now ? el('span', 'ef-c-now', s.now) : el('span', 'ef-mut', '—'))),
+      cell('now', 'ef-c-agora', s.now ? el('span', 'ef-c-now', s.now) : el('span', 'ef-mut', '—')),
+      cell('labels', 'ef-c-labels', labelRow(s.labels, ctx) ?? el('span', 'ef-mut', '—')),
+      cell('desk', 'ef-c-desk', deskTag(s, ctx)),
       ago,
     )
     return tr
