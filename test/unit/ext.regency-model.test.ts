@@ -282,12 +282,26 @@ describe('state counts and filter', () => {
     assert.equal(owned[1]!.self!.busy, true)
   })
 
-  test('with a filter on, the folds do not apply', () => {
+  test('with a filter on, the folds stand and the count is what passes the filter', () => {
     const t = treeOf(input({ collapsed: ['d1'], filter: 'waiting' }))
-    assert.equal(t[0]!.collapsed, false)
-    assert.deepEqual(t[0]!.panes.map(p => p.target.id), ['a1'])
-    assert.equal(agentTreeOf(input({ collapsed: ['a2', YOU_ID], filter: 'busy' }))[0]!.collapsed, false)
-    // no filter, no search: the fold stands
+    assert.equal(t[0]!.collapsed, true)
+    assert.equal(t[0]!.paneCount, 1)
+    assert.deepEqual(t[0]!.panes, [])
+    assert.equal(treeOf(input({ collapsed: [], filter: 'waiting' }))[0]!.collapsed, false)
+    const owners = { desk: { d1: { id: 'a2', name: 'bancada' } }, pane: {} }
+    const g = agentTreeOf(input({ owners, collapsed: ['a2'], filter: 'idle' })).find(x => x.target.id === 'a2')!
+    assert.deepEqual([g.collapsed, g.paneCount, g.panes.length], [true, 1, 0])
+    assert.equal(agentTreeOf(input({ owners, collapsed: [], filter: 'idle' })).find(x => x.target.id === 'a2')!.collapsed, false)
+  })
+
+  test('a typed search still opens the groups, with or without a filter', () => {
+    assert.equal(treeOf(input({ collapsed: ['d1'], filter: 'waiting', query: 'conferente' }))[0]!.collapsed, false)
+    assert.equal(treeOf(input({ collapsed: ['d1'], filter: 'all', query: 'nota' }))[0]!.collapsed, false)
+    const owners = { desk: { d1: { id: 'a2', name: 'bancada' } }, pane: {} }
+    assert.equal(agentTreeOf(input({ owners, collapsed: ['a2'], filter: 'idle', query: 'nota' })).find(x => x.target.id === 'a2')!.collapsed, false)
+  })
+
+  test('no filter and a blank search: the fold stands', () => {
     assert.equal(treeOf(input({ collapsed: ['d1'], filter: 'all', query: '  ' }))[0]!.collapsed, true)
   })
 

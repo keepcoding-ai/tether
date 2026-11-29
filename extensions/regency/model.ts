@@ -18,7 +18,7 @@ export type TreeFilter = 'awake' | 'all' | PaneState
 export const TREE_FILTERS: readonly TreeFilter[] = ['awake', 'all', 'waiting', 'busy', 'idle', 'asleep']
 /** The filter the tree starts on and returns to. */
 export const DEFAULT_FILTER: TreeFilter = 'awake'
-/** Whether a filter narrows the view (folds, shelf and "Fechadas" step aside): the default and "Todos" do not. */
+/** Whether a filter narrows the view (the shelf and "Fechadas" step aside; the folds stand): the default and "Todos" do not. */
 export const narrows = (filter: TreeFilter): boolean => filter !== 'all' && filter !== DEFAULT_FILTER
 
 /**
@@ -348,10 +348,10 @@ export function foldText(s: string): string {
 
 const queryOf = (input: RegencyInput): string => foldText(input.query ?? '')
 const filterOf = (input: RegencyInput): TreeFilter => input.filter ?? 'all'
-/** With a filter or a search the folds do not apply: the result stays in view. */
+/** With a filter or a search the shelf and "Fechadas" step aside. The folds yield only to a typed search (the filter keeps them). */
 const isActive = (input: RegencyInput): boolean => narrows(filterOf(input)) || queryOf(input) !== ''
 
-/** Whether the panes are cut by the filter or the search ("Acordadas" cuts the panes but is not "active": the folds stand). */
+/** Whether the panes are cut by the filter or the search ("Acordadas" cuts the panes but is not "active": the shelf stands). */
 const cutsPanes = (input: RegencyInput): boolean => filterOf(input) !== 'all' || queryOf(input) !== ''
 
 /** The filter is the state: each pane passes "Todos" and exactly one other chip. */
@@ -398,7 +398,7 @@ export function treeOf(input: RegencyInput): TreeDeskRow[] {
       ? desk.panes.filter(p => inState(filter, p, desk.asleep) && (query === '' || deskHit || paneHit(input, query, p)))
       : desk.panes
     if (cut && shown.length === 0 && !(filter === 'all' && deskHit) && (active || desk.panes.length > 0)) continue
-    const collapsed = !active && folded.has(desk.id)
+    const collapsed = query === '' && folded.has(desk.id)
     const panes: TreePaneRow[] = collapsed ? [] : shown.map(pane => {
       const own = input.owners.pane[pane.id]
       const differs = own !== undefined && own.id !== deskOwner?.id
@@ -462,7 +462,7 @@ export function agentTreeOf(input: RegencyInput): AgentGroupRow[] {
       // Under the default filter a group that had nothing to begin with stays, as under "all".
       if (kids.length === 0 && !selfShown && (active || b.self !== undefined || b.kids.length > 0)) continue
     }
-    const collapsed = !active && kids.length > 0 && folded.has(b.id)
+    const collapsed = query === '' && kids.length > 0 && folded.has(b.id)
     out.push({
       group: true, target: { kind: 'agent' as const, id: b.id }, name: b.name, you: b === you, collapsed,
       paneCount: kids.length, panes: collapsed ? [] : kids.map(k => k.row),
