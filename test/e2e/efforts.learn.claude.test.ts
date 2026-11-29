@@ -1,4 +1,4 @@
-// WORK IN PROGRESS: not stable yet. In 5 runs the agent never received or answered the task (transcript empty); the original efforts.claude.test.ts passes in the same environment. Untested guess: the 330-char task typed with a 150 ms gap before Enter is taken as a paste and never submitted.
+// WORK IN PROGRESS: unstable. Earlier runs with a 330-char task and a 150 ms gap never reached the agent; this one tries a short task and a 1.5 s gap.
 // Efforts LEARN: a REAL Claude Code agent (haiku), told only an ordinary multi-step task (no word on efforts or tools), uses an effort by itself.
 // Run alone: node --test --test-concurrency=1 test/e2e/efforts.learn.claude.test.ts
 import { test, after } from 'node:test'
@@ -77,9 +77,9 @@ class Rig {
     await this.waitFor(`${slotId} idle`, async () => { quiet = (await this.state(slotId))?.turn ? 0 : quiet + 1; return quiet >= 3 ? true : undefined }, timeout)
   }
 
-  async type(slotId: string, text: string): Promise<void> {
+  async type(slotId: string, text: string, gap = 150): Promise<void> {
     this.client.input(slotId, text)
-    await sleep(150)
+    await sleep(gap)
     this.client.input(slotId, '\r')
   }
 
@@ -164,7 +164,7 @@ const rigs: Rig[] = []
 after(async () => { for (const r of rigs) await r.teardown().catch(() => undefined) })
 
 const ALL = ['list', 'create', 'read', 'set', 'note', 'ask', 'answer', 'close', 'reopen', 'owner', 'attach', 'activity', 'code-add', 'code'].map((v) => v.replace(/-/g, '_'))
-const TASK = process.env.LEARN_TASK ?? 'Você vai preparar para mim um roteiro de 3 dias em Florianópolis para uma família com duas crianças. Isso vai levar vários passos: levantar os passeios, separar os que servem para crianças, montar o roteiro dia a dia e revisar. Não sei ainda meu orçamento nem as datas. Escreva o roteiro aqui na conversa, sem criar arquivos.'
+const TASK = process.env.LEARN_TASK ?? 'Prepare para mim um roteiro de 3 dias em Florianópolis; vai levar vários passos.'
 
 test('efforts LEARN: a fresh haiku, given only a multi-step task, opens an effort, notes, asks and closes by itself', { timeout: 900_000 }, async (t) => {
   const rig = new Rig(); rigs.push(rig)
@@ -172,14 +172,16 @@ test('efforts LEARN: a fresh haiku, given only a multi-step task, opens an effor
   const note = (s: string): void => { t.diagnostic(s); console.log(`# ${s}`) }
   const A = await rig.claude('claude · aprendiz', ALL)
   const t0 = Date.now()
-  await rig.type(A, TASK)
-  // The agent may use the efforts or not: wait for its effort, but give up on silence.
+  await rig.type(A, TASK, 1_500)
+  // First prove the words reached the agent (its transcript has them); only then wait for what it does.
+  await rig.waitFor('the task in the transcript', async () => ((await rig.raw(A)).includes('roteiro de 3 dias') ? true : undefined), 90_000)
   await rig.waitFor('the agent to act or answer', async () => {
     const l = (await rig.ask('list', {})).efforts as Array<{ owner: string }>
     return l.some((e) => e.owner === A) || Rig.said(await rig.raw(A)).length > 0 ? true : undefined
   }, 180_000)
   await sleep(15_000)
   await rig.idle(A, 300_000)
+  if (process.env.LEARN_OUT) writeFileSync(process.env.LEARN_OUT, await rig.raw(A))
   const tools = Rig.tools(await rig.raw(A)).filter((n) => n.startsWith('mcp__tether__efforts_')).map((n) => n.replace('mcp__tether__efforts_', ''))
   note(`done after ${Date.now() - t0} ms; efforts tools: ${tools.join(', ') || '(none)'}; said: ${Rig.said(await rig.raw(A)).slice(-300).replace(/\s+/g, ' ')}`)
 
