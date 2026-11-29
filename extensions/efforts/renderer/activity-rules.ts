@@ -53,8 +53,8 @@ export function changeWords(e: ActivityEntry, w: ActivityWords = {}, pairedOwner
   const { field, from, to } = e
   if (field === 'desk-owner') return e.text ?? ''
   switch (field) {
-    case 'created': return `criou o effort ${quoted(to)}`
-    case 'title': return `renomeou o effort: ${short(from)} → ${short(to)}`
+    case 'created': return `criou a frente ${quoted(to)}`
+    case 'title': return `renomeou a frente: ${short(from)} → ${short(to)}`
     case 'status': return `moveu para ${statusText(to)}`
     case 'owner': return undefined
     case 'ownerName': return pairedOwner ? `trocou o dono: ${short(from) || '—'} → ${short(to) || '—'}` : `agora o dono se chama ${short(to)}`
@@ -63,7 +63,7 @@ export function changeWords(e: ActivityEntry, w: ActivityWords = {}, pairedOwner
       return to === undefined || to === '' ? `limpou ${what}` : from === undefined || from === '' ? `escreveu ${what}: ${short(to)}` : `mudou ${what}: ${short(from)} → ${short(to)}`
     }
     case 'requestFrom': return 'mudou a origem do pedido'
-    case 'desk': return to === undefined || to === '' ? 'tirou o effort da mesa' : 'trocou a mesa'
+    case 'desk': return to === undefined || to === '' ? 'tirou a frente da mesa' : 'trocou a mesa'
     case 'channel': return to === undefined || to === '' ? 'desligou o canal' : 'ligou o canal'
     case 'body': return 'mudou o corpo'
     case 'code': {
@@ -80,13 +80,17 @@ export function changeWords(e: ActivityEntry, w: ActivityWords = {}, pairedOwner
       const name = (id: string): string => w.labelName?.(id) ?? id
       const added = [...after].filter(i => !before.has(i)).map(name)
       const removed = [...before].filter(i => !after.has(i)).map(name)
-      const parts = [...(added.length > 0 ? [`pôs ${added.length > 1 ? 'as labels' : 'a label'} ${added.join(', ')}`] : []), ...(removed.length > 0 ? [`tirou ${removed.length > 1 ? 'as labels' : 'a label'} ${removed.join(', ')}`] : [])]
-      return parts.length > 0 ? parts.join(' e ') : 'mexeu nas labels'
+      const parts = [...(added.length > 0 ? [`pôs ${added.length > 1 ? 'as etiquetas' : 'a etiqueta'} ${added.join(', ')}`] : []), ...(removed.length > 0 ? [`tirou ${removed.length > 1 ? 'as etiquetas' : 'a etiqueta'} ${removed.join(', ')}`] : [])]
+      return parts.length > 0 ? parts.join(' e ') : 'mexeu nas etiquetas'
     }
     case 'decision': {
       if (from === undefined) { const d = decisionTail(to); return `abriu a decisão ${d.id}: ${short(d.text)}` }
       const d = decisionTail(to)
-      return `respondeu a decisão ${d.id}: ${short(d.text)}`
+      return `respondeu a decisão ${d.id}: ${d.text}`
+    }
+    case 'decision-reopen': {
+      const was = decisionTail(from)
+      return `reabriu a decisão ${was.id}; a resposta era ${short(was.text)}`
     }
     case 'attachments':
       if (from === undefined) return `adicionou o anexo ${to ?? ''}`

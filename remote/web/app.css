@@ -84,6 +84,22 @@ input[type="text"]:focus-visible { outline: 2px solid var(--accent); outline-off
 .notice--warn { border-left-color: var(--warn); }
 .notice--err { border-left-color: var(--err); }
 
+/* "Há uma versão nova": a bar over the foot of the page, outside the app's root; the button keeps the 44 px target. */
+.update-bar {
+  position: fixed;
+  z-index: 1000;
+  left: calc(env(safe-area-inset-left, 0px) + var(--gutter));
+  right: calc(env(safe-area-inset-right, 0px) + var(--gutter));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  max-width: 32rem;
+  margin: 0 auto;
+}
+.update-bar .btn { width: auto; flex: none; }
+
 .status { margin: 0; display: flex; align-items: center; gap: .5rem; color: var(--fg-dim); }
 .dot { flex: none; width: .625rem; height: .625rem; border-radius: 50%; background: var(--fg-dim); }
 .dot--ok { background: var(--ok); }

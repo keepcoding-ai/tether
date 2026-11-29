@@ -380,7 +380,7 @@ test('channel pane: reactions by keyboard (arrows, 1-5, R, picker, menu key, pal
     assert.equal(await msg(s1).locator('.ch-pill-more').textContent(), '+3')
     assert.equal(await msg(s2).locator('.ch-msg-more').isVisible(), true, 'the "⋯" is always there')
     assert.equal(await msg(s2).locator('.ch-msg-more').getAttribute('aria-label'), 'Reagir e mais ações da fala')
-    assert.equal(await msg(s1).locator('.ch-hb').count() > 0 ? await msg(s1).locator('.ch-hb').isVisible() : false, false, 'no floating bar, even on the focused speech')
+    assert.equal(await msg(s1).locator('.ch-hb').count() > 0 ? await msg(s1).locator('.ch-hb').isVisible() : false, false, 'no floating bar until the mouse is on the speech')
     const sizes = await msg(s1).evaluate(m => ({ row: m.getBoundingClientRect().width, scroll: (m.closest('.ch-msgs') as HTMLElement).scrollWidth, client: (m.closest('.ch-msgs') as HTMLElement).clientWidth }))
     assert.ok(sizes.scroll <= sizes.client + 1, `no sideways scroll in the narrow pane ${JSON.stringify(sizes)}`)
     await msg(s2).locator('.ch-msg-more').focus()

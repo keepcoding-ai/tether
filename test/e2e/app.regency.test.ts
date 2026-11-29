@@ -62,6 +62,7 @@ import type { RegencyModel, StateCounts, TreeFilter } from '../../extensions/reg
 import type { RegencyLayout } from '../../extensions/regency/renderer/layout-rules.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
+import { DESK_TITLE } from '../../extensions/browser/manifest.ts'
 
 type Hooks = {
   panelIds(): string[]
@@ -348,7 +349,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     // Empty, Browser and the drawer fold into the shelf at the tree's foot (queue first, then system, then drawer).
     assert.deepEqual(shelf.map(s => [s.target.id, s.kind]), [['browser.desk', 'system'], [shelf.at(-1)!.target.id, 'drawer']], 'the empty Browser and drawer are on the shelf')
     assert.ok(!tree.some(d => d.kind !== 'queue'), 'not desk rows')
-    assert.deepEqual(await page.locator('.rg-shelf .rg-shelf-b span:not(.rg-ic)').allTextContents(), ['Browser', 'Gaveta'])
+    assert.deepEqual(await page.locator('.rg-shelf .rg-shelf-b span:not(.rg-ic)').allTextContents(), [DESK_TITLE, 'Gaveta'])
     const q1 = tree.find(d => d.target.id === queueDesk)!
     const ra = q1.panes.find(p => p.target.id === a)!
     assert.deepEqual(ra.target, { kind: 'agent', id: a })

@@ -1,0 +1,372 @@
+(* Symbolic model of the remote protocol of tether (fio-spec v1; code src/remote/, src/remoted/house.ts).
+   Library shared by every *.pv of this folder: primitives, labels and the processes of each part of the protocol.
+   Run with: proverif -lib tether-remote <file>.pv   (see README.md)
+
+   Threat model: Dolev-Yao. The public channel `c` is the relay and the whole network: the attacker reads,
+   drops, reorders, replays and forges every frame, and can be any number of houses and devices of its own.
+   The person is modelled by two private channels (what she reads on one screen and types on the other). *)
+
+free c: channel.
+
+(* ---------------------------------------------------------------------------------------------------------------
+   Types and primitives
+   --------------------------------------------------------------------------------------------------------------- *)
+
+type G.
+type exponent.
+type key.
+type skey.
+type pkey.
+
+(* ECDH P-256, as the standard Diffie-Hellman theory (cofactor 1, points validated: spec 4.4). *)
+const g: G [data].
+fun exp(G, exponent): G.
+equation forall x: exponent, y: exponent; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+(* SHA-256 over an unambiguous encoding: tuples are injective, as the fixed binary layout with lp8/lp16 is (spec 2.1). *)
+fun H(bitstring): bitstring.
+
+(* HKDF-SHA-256(IKM = Z, salt = TH, info = LBL(name) [‖ lp8(S)]) (spec 0.1). *)
+fun kdf(G, bitstring, bitstring): key.
+
+(* ECDSA P-256. Conservative: a signature gives away its message and the public key (ECDSA key recovery). *)
+fun pk(skey): pkey.
+fun sign(bitstring, skey): bitstring.
+reduc forall m: bitstring, k: skey; getmess(sign(m, k)) = m.
+reduc forall m: bitstring, k: skey; getpk(sign(m, k)) = pk(k).
+reduc forall m: bitstring, k: skey; checksign(sign(m, k), pk(k), m) = true.
+
+(* AES-256-GCM: authenticated encryption with associated data. The key, the AAD and the plaintext are all bound. *)
+fun aenc(key, bitstring, bitstring): bitstring.
+reduc forall k: key, a: bitstring, p: bitstring; adec(k, a, aenc(k, a, p)) = p.
+
+(* The SAS is six decimal digits: about 20 bits, so an attacker who knows Z and TH3 BEFORE fixing the DeviceHello can
+   search offline for a declared name whose SAS hits any target. `coll` is that search, given to the attacker: it is what makes the commitment of spec 3.4 step 3 necessary, and the mutant pairing-sem-compromisso.pv
+   shows the model finds the attack when the house stops checking it. TH4 = H(TH3 ‖ 0x04 ‖ lp16(DeviceHello)) with
+   DeviceHello = pub_D ‖ pub_A ‖ caps ‖ lp8(name) is written th4(TH3, pub_D, pub_A, name).
+   The search is written as the house's comparison (a destructor, not an equation, so the saturation terminates):
+   the typed digits `s` match the house's SAS when they are its exact value, or when the name was found by `coll`
+   for that target `s`, that Z and that TH3. *)
+fun th4(bitstring, pkey, pkey, bitstring): bitstring.
+fun sasf(G, bitstring): bitstring.
+fun coll(G, bitstring, pkey, pkey, bitstring): bitstring.
+reduc forall z: G, t4: bitstring; sasMatch(sasf(z, t4), z, t4) = true;
+      forall z: G, t3: bitstring, a: pkey, b: pkey, s: bitstring; sasMatch(s, z, th4(t3, a, b, coll(z, t3, a, b, s))) = true.
+
+(* ---------------------------------------------------------------------------------------------------------------
+   Labels (spec 1.4): LBL("tether-remote/v1/" + name) ‖ 0x00, all distinct
+   --------------------------------------------------------------------------------------------------------------- *)
+
+const L_th, L_houseid, L_deviceid, L_keyid, L_pairrv, L_paircommit: bitstring.
+const L_khs_d2h, L_khs_h2d, L_kd2h, L_kh2d, L_pairconfirm, L_rec: bitstring.
+const L_househs, L_devicehs, L_housepair, L_devicepair, L_keycert, L_relayauth, L_relayadmit, L_relaypop: bitstring.
+
+(* Modes, version, suite, frame and content types, record directions and counters. *)
+const MODE_PAIR, MODE_SESS, V1, SUITE1: bitstring.
+const tP1, tP2, tP3, tP4, tP5, tP6, tHS1, tHS2, tHS3, tHS4, tHS5: bitstring.
+const CT_HSDONE, CT_PAIRDONE, CT_PAIRACK, CT_REQ, CT_RES: bitstring.
+const DIR_D2H, DIR_H2D, CTR0, CTR1: bitstring.
+const tRCHAL, tHAUTH, tRAUTHOK, tHDENY, tRHELLO, tDADMIT, tROK: bitstring.
+const ROLE_R, ROLE_T, TKT, AUD, NAME, NODENY: bitstring.
+const PH0, PH1: bitstring.
+
+letfun houseIdOf(p: pkey) = H((L_houseid, p)).
+letfun deviceIdOf(p: pkey) = H((L_deviceid, p)).
+letfun keyIdOf(p: pkey) = H((L_keyid, p)).
+
+(* The admission ticket (spec 5.2): AdmitTicketBody ‖ sig_T. Times are abstracted (every ticket and certificate is
+   inside its window while the model runs). *)
+letfun ticketBody(hid: bitstring, pkT: pkey, tid: bitstring, pkA: pkey) = (TKT, hid, keyIdOf(pkT), tid, pkA, AUD).
+letfun ticketOf(skT: skey, hid: bitstring, tid: bitstring, pkA: pkey) =
+  (ticketBody(hid, pk(skT), tid, pkA), sign((L_relayadmit, ticketBody(hid, pk(skT), tid, pkA)), skT)).
+
+(* key-cert (spec 5.1): KeyCertBody = role ‖ houseId ‖ pub, signed by K_H. *)
+letfun keyCert(skH: skey, role: bitstring, p: pkey) =
+  ((role, houseIdOf(pk(skH)), p), sign((L_keycert, (role, houseIdOf(pk(skH)), p)), skH)).
+
+(* ---------------------------------------------------------------------------------------------------------------
+   Pairing (spec 3.4 and 3.5; code: DevicePairing and HousePairing in src/remote/pairing.ts)
+   --------------------------------------------------------------------------------------------------------------- *)
+
+(* The person: she reads R ‖ S on the machine and types it on the device; she reads the SAS on the device and types
+   it on the machine. She types only what the screen in front of her shows (E-14 is outside the model). *)
+free person_code: channel [private].
+free person_sas: channel [private].
+
+(* S, the 6-digit secret half of the typed code: a weak secret. One free name for every ticket is conservative: all
+   the material that could test a guess of S is gathered on the same value. *)
+free S: bitstring [private].
+
+(* What the paired device and the house say inside the new session (spec 2.4): the content the relay must not read. *)
+free pairSecretD2H: bitstring [private].
+free pairSecretH2D: bitstring [private].
+
+event DeviceShowsSas(pkey, pkey, pkey, bitstring).      (* pub_H seen, pub_D, pub_A, TH6: P4 verified, SAS on screen *)
+event HouseRegisters(pkey, pkey, pkey, bitstring).      (* the SAS matched: the house writes the device (sas-ok) *)
+event HouseConfirms(pkey, pkey, pkey, bitstring).       (* PAIR_DONE with houseConfirm sent *)
+event DevicePaired(pkey, pkey, pkey, bitstring).        (* houseConfirm, deviceId and ticket checked; PAIR_ACK sent *)
+event HousePaired(pkey, pkey, pkey, bitstring).         (* PAIR_ACK received: `done` *)
+event DevicePairKeys(key, key).                          (* k_d2h, k_h2d of a device that concluded *)
+event HousePairKeys(key, key).                           (* k_d2h, k_h2d of a house that accepted the SAS *)
+event DeviceGotReply(pkey, bitstring).
+event HouseGotRequest(pkey, bitstring).
+
+letfun pairRv(R: bitstring) = H((L_pairrv, R)).
+letfun pairCommit(eD: G, nD: bitstring, pkD: pkey, pkA: pkey, nm: bitstring) = H((L_paircommit, eD, nD, (pkD, pkA, nm))).
+
+(* The device: one attempt per code (F-2). It generates K_D and K_A for this house only. *)
+let PairDevice =
+  in(person_code, R: bitstring);
+  new skD: skey; new skA: skey;
+  let pkD = pk(skD) in
+  let pkA = pk(skA) in
+  new d: exponent;
+  let eD = exp(g, d) in
+  new nD: bitstring;
+  let rv = pairRv(R) in
+  let commit = pairCommit(eD, nD, pkD, pkA, NAME) in
+  let th1 = H((H((L_th, MODE_PAIR, V1, SUITE1)), tP1, V1, SUITE1, rv, commit)) in
+  out(c, (tP1, V1, SUITE1, rv, commit));
+  in(c, (=tP2, eH: G, nH: bitstring, pkH: pkey));
+  if eH <> eD then
+  let hid = houseIdOf(pkH) in
+  let th2 = H((th1, tP2, eH, nH, pkH, hid)) in
+  let th3 = H((th2, tP3, eD, nD)) in
+  let z = exp(eH, d) in
+  let khsd2h = kdf(z, th3, L_khs_d2h) in
+  let khsh2d = kdf(z, th3, L_khs_h2d) in
+  let t4 = th4(th3, pkD, pkA, NAME) in
+  let sas = sasf(z, t4) in
+  let ct3 = aenc(khsd2h, th3, ((pkD, pkA, NAME), sign((L_devicepair, t4), skD))) in
+  out(c, (tP3, eD, nD, ct3));
+  in(c, (=tP4, ct4: bitstring));
+  let th5 = H((t4, tP5, ct3)) in
+  let sigH = adec(khsh2d, th5, ct4) in
+  if checksign(sigH, pkH, (L_housepair, th5)) = true then
+  let th6 = H((th5, tP6, ct4)) in
+  let kd2h = kdf(z, th6, L_kd2h) in
+  let kh2d = kdf(z, th6, L_kh2d) in
+  event DeviceShowsSas(pkH, pkD, pkA, th6);
+  (* The SAS stays on the screen; the device does not wait for anyone to type it (ProVerif outputs are rendez-vous). *)
+  ( out(person_sas, sas) ) | (
+  in(c, rec0: bitstring);
+  let (=CT_PAIRDONE, hc: key, did: bitstring, ((=TKT, thid: bitstring, ktid: bitstring, tid: bitstring, tpkA: pkey, taud: bitstring), sigT: bitstring))
+    = adec(kh2d, (L_rec, th6, DIR_H2D, CTR0), rec0) in
+  (* 3.4 step 13 and 11 Q15: houseConfirm of the S the machine showed; deviceId; houseId and pub_A of the ticket. *)
+  if hc = kdf(z, th6, (L_pairconfirm, S)) then
+  if did = deviceIdOf(pkD) then
+  if thid = hid then
+  if tpkA = pkA then
+  event DevicePaired(pkH, pkD, pkA, th6);
+  event DevicePairKeys(kd2h, kh2d);
+  out(c, aenc(kd2h, (L_rec, th6, DIR_D2H, CTR0), CT_PAIRACK));
+  out(c, aenc(kd2h, (L_rec, th6, DIR_D2H, CTR1), (CT_REQ, pairSecretD2H)));
+  in(c, rec1: bitstring);
+  let (=CT_RES, x: bitstring) = adec(kh2d, (L_rec, th6, DIR_H2D, CTR1), rec1) in
+  event DeviceGotReply(pkH, x) ).
+
+(* One pairing ticket of the house. It reveals (e_H, N_H) once: there is no loop inside a ticket (PAIR_REVEALS = 1).
+   `checkCommit` is true in the real model; the mutant sets it false to show the model sees the attack. *)
+let PairHouse(skH: skey, skT: skey, checkCommit: bool) =
+  let pkH = pk(skH) in
+  let hid = houseIdOf(pkH) in
+  new R: bitstring;
+  let rv = pairRv(R) in
+  out(c, rv);                (* H_PAIR_LISTEN: the relay sees rv *)
+  out(c, R);                 (* and recovers R from rv by brute force (spec 3.2): R is public *)
+  out(person_code, R);       (* the screen shows R ‖ S *)
+  in(c, (=tP1, =V1, =SUITE1, =rv, commit: bitstring));
+  let th1 = H((H((L_th, MODE_PAIR, V1, SUITE1)), tP1, V1, SUITE1, rv, commit)) in
+  new h: exponent;
+  let eH = exp(g, h) in
+  new nH: bitstring;
+  let th2 = H((th1, tP2, eH, nH, pkH, hid)) in
+  out(c, (tP2, eH, nH, pkH));
+  in(c, (=tP3, eD: G, nD: bitstring, ct3: bitstring));
+  if eD <> eH then
+  let th3 = H((th2, tP3, eD, nD)) in
+  let z = exp(eD, h) in
+  let khsd2h = kdf(z, th3, L_khs_d2h) in
+  let khsh2d = kdf(z, th3, L_khs_h2d) in
+  let ((pkD: pkey, pkA: pkey, nm: bitstring), sigD: bitstring) = adec(khsd2h, th3, ct3) in
+  if checkCommit = false || commit = pairCommit(eD, nD, pkD, pkA, nm) then
+  if pkA <> pkD then
+  let t4 = th4(th3, pkD, pkA, nm) in
+  if checksign(sigD, pkD, (L_devicepair, t4)) = true then
+  let th5 = H((t4, tP5, ct3)) in
+  let ct4 = aenc(khsh2d, th5, sign((L_housepair, th5), skH)) in
+  let th6 = H((th5, tP6, ct4)) in
+  let kd2h = kdf(z, th6, L_kd2h) in
+  let kh2d = kdf(z, th6, L_kh2d) in
+  out(c, (tP4, ct4));
+  in(person_sas, typed: bitstring);
+  if sasMatch(typed, z, t4) = true then
+  event HouseRegisters(pkH, pkD, pkA, th6);
+  event HousePairKeys(kd2h, kh2d);
+  new tid: bitstring;
+  event HouseConfirms(pkH, pkD, pkA, th6);
+  out(c, aenc(kh2d, (L_rec, th6, DIR_H2D, CTR0), (CT_PAIRDONE, kdf(z, th6, (L_pairconfirm, S)), deviceIdOf(pkD), ticketOf(skT, hid, tid, pkA))));
+  in(c, rec0: bitstring);
+  if adec(kd2h, (L_rec, th6, DIR_D2H, CTR0), rec0) = CT_PAIRACK then
+  event HousePaired(pkH, pkD, pkA, th6);
+  out(c, aenc(kh2d, (L_rec, th6, DIR_H2D, CTR1), (CT_RES, pairSecretH2D)));
+  in(c, rec1: bitstring);
+  let (=CT_REQ, y: bitstring) = adec(kd2h, (L_rec, th6, DIR_D2H, CTR1), rec1) in
+  event HouseGotRequest(pkD, y).
+
+(* ---------------------------------------------------------------------------------------------------------------
+   Session handshake (spec 4.1 and 4.2; code: DeviceHandshake and HouseHandshake in src/remote/session.ts)
+   --------------------------------------------------------------------------------------------------------------- *)
+
+(* The house registry (spec 3.6): deviceId → pub_D, written when a pairing concludes. *)
+table registry(bitstring, pkey).
+
+free sessSecretD2H: bitstring [private].
+fun hcontent(pkey): bitstring [private].   (* what the house tells one device: only that device may read it *)
+
+event DeviceSentHS3(pkey, pkey, bitstring).             (* pinned pub_H, pub_D, TH5 *)
+event DeviceEstablished(pkey, pkey, bitstring).         (* HS_DONE opened *)
+event HouseEstablished(pkey, pkey, bitstring, bitstring). (* pub_H, pub_D, TH5, phase: HS_DONE sent *)
+event DeviceSessKeys(key, key).
+event Stolen(pkey).                                      (* the keys of this device are the attacker's *)
+
+(* The device knows the whole pub_H it pinned at pairing; no house key comes on the wire (4.2 rule 3). *)
+let SessDevice(skD: skey, pkH: pkey) =
+  let pkD = pk(skD) in
+  let hid = houseIdOf(pkH) in
+  new d: exponent;
+  let eD = exp(g, d) in
+  new nD: bitstring;
+  let th1 = H((H((L_th, MODE_SESS, V1, SUITE1)), tHS1, V1, SUITE1, eD, nD)) in
+  out(c, (tHS1, V1, SUITE1, eD, nD));
+  in(c, (=tHS2, eH: G, nH: bitstring, ct2: bitstring));
+  if eH <> eD then
+  let th2 = H((th1, tHS2, eH, nH, pkH, hid)) in
+  let z = exp(eH, d) in
+  let khsh2d = kdf(z, th2, L_khs_h2d) in
+  let khsd2h = kdf(z, th2, L_khs_d2h) in
+  let sigH = adec(khsh2d, th2, ct2) in
+  if checksign(sigH, pkH, (L_househs, th2)) = true then
+  let th3 = H((th2, tHS3, ct2)) in
+  let t4 = H((th3, tHS4, pkD)) in
+  let ct3 = aenc(khsd2h, th3, (deviceIdOf(pkD), sign((L_devicehs, t4, sigH), skD))) in
+  let th5 = H((t4, tHS5, ct3)) in
+  let kd2h = kdf(z, th5, L_kd2h) in
+  let kh2d = kdf(z, th5, L_kh2d) in
+  event DeviceSentHS3(pkH, pkD, th5);
+  out(c, (tHS3, ct3));
+  in(c, rec0: bitstring);
+  if adec(kh2d, (L_rec, th5, DIR_H2D, CTR0), rec0) = CT_HSDONE then
+  event DeviceEstablished(pkH, pkD, th5);
+  event DeviceSessKeys(kd2h, kh2d);
+  out(c, aenc(kd2h, (L_rec, th5, DIR_D2H, CTR0), (CT_REQ, sessSecretD2H)));
+  in(c, rec1: bitstring);
+  let (=CT_RES, x: bitstring) = adec(kh2d, (L_rec, th5, DIR_H2D, CTR1), rec1) in
+  event DeviceGotReply(pkH, x).
+
+(* One route opened by admission. `revokedPk` is the device revoked by the time this phase runs (spec 6.1): the
+   registry check after sig_D (4.2 rule 6) refuses it. *)
+let SessHouse(skH: skey, ph: bitstring, revokedPk: pkey) =
+  let pkH = pk(skH) in
+  let hid = houseIdOf(pkH) in
+  in(c, (=tHS1, =V1, =SUITE1, eD: G, nD: bitstring));
+  new h: exponent;
+  let eH = exp(g, h) in
+  if eD <> eH then
+  new nH: bitstring;
+  let th1 = H((H((L_th, MODE_SESS, V1, SUITE1)), tHS1, V1, SUITE1, eD, nD)) in
+  let th2 = H((th1, tHS2, eH, nH, pkH, hid)) in
+  let z = exp(eD, h) in
+  let khsh2d = kdf(z, th2, L_khs_h2d) in
+  let khsd2h = kdf(z, th2, L_khs_d2h) in
+  let sigH = sign((L_househs, th2), skH) in
+  let ct2 = aenc(khsh2d, th2, sigH) in
+  out(c, (tHS2, eH, nH, ct2));
+  in(c, (=tHS3, ct3: bitstring));
+  let th3 = H((th2, tHS3, ct2)) in
+  let (did: bitstring, sigD: bitstring) = adec(khsd2h, th3, ct3) in
+  (* deviceId is only the lookup; the identity is the pub_D of the registry that verifies sig_D (4.2 rule 5). *)
+  get registry(=did, pkD) in
+  let t4 = H((th3, tHS4, pkD)) in
+  if checksign(sigD, pkD, (L_devicehs, t4, sigH)) = true then
+  if pkD <> revokedPk then
+  let th5 = H((t4, tHS5, ct3)) in
+  let kd2h = kdf(z, th5, L_kd2h) in
+  let kh2d = kdf(z, th5, L_kh2d) in
+  event HouseEstablished(pkH, pkD, th5, ph);
+  out(c, aenc(kh2d, (L_rec, th5, DIR_H2D, CTR0), CT_HSDONE));
+  out(c, aenc(kh2d, (L_rec, th5, DIR_H2D, CTR1), (CT_RES, hcontent(pkD))));
+  in(c, rec1: bitstring);
+  let (=CT_REQ, y: bitstring) = adec(kd2h, (L_rec, th5, DIR_D2H, CTR0), rec1) in
+  event HouseGotRequest(pkD, y).
+
+(* ---------------------------------------------------------------------------------------------------------------
+   Admission at the relay (spec 5.1 to 5.5, 6.1 and 6.3; code: src/remote/admission.ts, src/remoted/house.ts and
+   extensions/remote/daemon/service.ts for the change of K_T)
+   --------------------------------------------------------------------------------------------------------------- *)
+
+event RelayHouseUp(bitstring, pkey, bitstring).                    (* houseId, the K_T registered, phase *)
+event RelayAdmits(bitstring, bitstring, pkey, bitstring, bitstring). (* houseId, ticketId, pub_A, n_R, phase *)
+event HouseIssued(bitstring, bitstring, pkey, bitstring).          (* houseId, ticketId, pub_A, phase *)
+event DeviceProves(bitstring, bitstring, pkey, bitstring).         (* houseId, ticketId, pub_A, n_R *)
+
+(* One house socket of an HONEST relay (the property is about what the relay lets in; a dishonest relay lets in
+   anyone, and then the gate is the house: see session.pv). `leg` is the channel of this socket: `c` when the house leg
+   is only what the protocol itself protects, a private channel when it runs inside a WSS session with the real relay.
+   The house presents one ticket key (nT = 1). The deny list is one entry, `tidD`, received by H_DENY on the socket. *)
+let RelaySocket(leg: channel, ph: bitstring) =
+  new r: bitstring;
+  out(leg, (tRCHAL, r));
+  in(leg, (=tHAUTH, pkH: pkey, ((=ROLE_R, hR: bitstring, pkR: pkey), sR: bitstring), ((=ROLE_T, hT: bitstring, pkT: pkey), sT: bitstring), cH: bitstring, sigR: bitstring));
+  let hid = houseIdOf(pkH) in
+  if hR = hid then
+  if hT = hid then
+  if checksign(sR, pkH, (L_keycert, (ROLE_R, hR, pkR))) = true then
+  if checksign(sT, pkH, (L_keycert, (ROLE_T, hT, pkT))) = true then
+  if pkR <> pkH then
+  if pkT <> pkH then
+  if pkT <> pkR then
+  if checksign(sigR, pkR, (L_relayauth, AUD, hid, r, cH)) = true then
+  event RelayHouseUp(hid, pkT, ph);
+  out(leg, tRAUTHOK);
+  in(leg, (=tHDENY, tidD: bitstring));
+  ! (
+    new nR: bitstring;
+    out(c, (tRHELLO, nR));
+    in(c, (=tDADMIT, fhid: bitstring, ((=TKT, thid: bitstring, ktid: bitstring, tid: bitstring, pkA: pkey, taud: bitstring), sigT: bitstring), nD: bitstring, sigA: bitstring));
+    if fhid = hid then
+    if thid = hid then
+    if ktid = keyIdOf(pkT) then
+    if checksign(sigT, pkT, (L_relayadmit, (TKT, thid, ktid, tid, pkA, taud))) = true then
+    if taud = AUD then
+    if tid <> tidD then
+    if checksign(sigA, pkA, (L_relaypop, AUD, hid, tid, nR, nD)) = true then
+    event RelayAdmits(hid, tid, pkA, nR, ph);
+    out(c, tROK)
+  ).
+
+(* The portal's link to the relay: R_CHALLENGE, H_AUTH (sig_R covers aud, houseId, r, c: spec 5.1), then H_DENY. *)
+let HouseLink(leg: channel, skH: skey, skR: skey, skT: skey, denyId: bitstring) =
+  in(leg, (=tRCHAL, r: bitstring));
+  new cH: bitstring;
+  let hid = houseIdOf(pk(skH)) in
+  out(leg, (tHAUTH, pk(skH), keyCert(skH, ROLE_R, pk(skR)), keyCert(skH, ROLE_T, pk(skT)), cH, sign((L_relayauth, AUD, hid, r, cH), skR)));
+  in(leg, =tRAUTHOK);
+  out(leg, (tHDENY, denyId)).
+
+(* A device with its ticket: D_ADMIT with the proof of possession of K_A over the relay's fresh n_R (spec 5.2). *)
+let AdmitDevice(hid: bitstring, skA: skey, tkt: bitstring, tid: bitstring) =
+  ! (
+    in(c, (=tRHELLO, nR: bitstring));
+    new nD: bitstring;
+    event DeviceProves(hid, tid, pk(skA), nR);
+    out(c, (tDADMIT, hid, tkt, nD, sign((L_relaypop, AUD, hid, tid, nR, nD), skA)))
+  ).
+
+(* The house issues a ticket to a device it paired (at PAIR_DONE or admit.renew). *)
+let IssueTicket(skH: skey, skT: skey, ph: bitstring) =
+  new skA: skey;
+  new tid: bitstring;
+  let hid = houseIdOf(pk(skH)) in
+  event HouseIssued(hid, tid, pk(skA), ph);
+  AdmitDevice(hid, skA, ticketOf(skT, hid, tid, pk(skA)), tid).

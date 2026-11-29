@@ -417,6 +417,11 @@ export function activate(ui: TetherUi): Disposable[] {
       ])
       return
     }
+    if (target.kind === 'effort') {
+      const id = target.id
+      ui.menus.context(x, y, [{ icon: 'clipboard-text', label: 'Abrir como guia', run: () => { effortEmbeds.open(id, { alt: false, ctrl: false }) } }])
+      return
+    }
     if (target.kind === 'desk') {
       const desk = ui.desks.tree().desks.find(d => d.id === target.id)
       if (!desk) return
@@ -743,13 +748,17 @@ export function activate(ui: TetherUi): Disposable[] {
         const over = livePane()?.quickAnchor()
         if (over) effortEmbeds.peek(id, over, how.ctrl)
       },
+      channelOf: id => {
+        const ch = effortEmbeds.list().find(s => s.id === id)?.channel
+        return ch && channelEmbeds.list().some(c => c.id === ch) ? ch : undefined
+      },
       peek: id => { const over = livePane()?.quickAnchor(); if (over) effortEmbeds.open(id, { alt: false, ctrl: false, space: true, over }) },
       create: opener => { void effortEmbeds.create(opener) },
       answer: (effortId, decisionId, a) => {
         void effortEmbeds.answer(effortId, decisionId, a).then(r => { if ('refusal' in r) refuse('A decisão não foi respondida', r.refusal) })
       },
       accept: effortId => {
-        void effortEmbeds.accept(effortId).then(r => { if ('refusal' in r) refuse('O effort não foi aceito', r.refusal) })
+        void effortEmbeds.accept(effortId).then(r => { if ('refusal' in r) refuse('A frente não foi aceita', r.refusal) })
       },
     },
   }
@@ -863,7 +872,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.panes.register({
       ...REGENCY_LAYOUT, hasSlot: false, icon: 'columns',
       create: () => { const p = new RegencyPane(host); panes.add(p); schedule(); return p },
-      createTab: () => new RegencyTab() as unknown as ITabRenderer,
+      createTab: () => new RegencyTab((id, x, y) => { ui.panes.showTabMenu(id, x, y) }) as unknown as ITabRenderer,
       has: id => [...panes].some(p => p.id === id),
       focus: () => livePane()?.focus(),
       // The mode's row works on the live pane in or out of sight (the mode is only layout state, nothing comes to the front).

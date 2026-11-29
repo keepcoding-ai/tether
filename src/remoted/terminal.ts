@@ -66,6 +66,11 @@ export interface PeekDeps<O extends object> {
    * Asked before every write to a stream and at every tick, never only at the open (fio-spec 7.2 rule 6).
    */
   barred(owner: O): PeekClosedWhy | undefined
+  /**
+   * The house's socket to the relay holds too much (limits.ts `relaySoftBytes`): no stream writes; what the panes write
+   * waits under the streams' own ceilings, which turn it into a new screen. `resume` once it drained. Absent: never.
+   */
+  congested?(): boolean
   /** One audit line: the act, the result, the device and the pane's slot. Never content. */
   audit(act: string, result: string, deviceId: string, slotId: string): void
   log(m: string): void
@@ -607,8 +612,12 @@ export class TerminalPeek<O extends object> {
     for (const v of [...this.#viewers]) this.#flushOne(v, now)
   }
 
+  /** The house's socket drained (`congested` turned false): what waited leaves now, not at the pane's next write. */
+  resume(): void { this.#flush() }
+
   #flushOne(v: Viewer<O>, now: number): void {
     if (v.held || v.queue.length === 0 || !this.#viewers.has(v)) return
+    if (this.#d.congested?.()) return
     const bar = this.#d.barred(v.owner)
     if (bar) { this.#end(v, bar, true); return }
     while (v.queue.length > 0) {

@@ -6,6 +6,7 @@
 import type { ContextMenuEntry, PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import type { DialogAnswer, DialogSpec } from '../../../app/shared/dialog.ts'
 import type { LinkTarget } from '../../../app/shared/links.ts'
+import type { LinkElementOptions } from '../../../app/renderer/link-element.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { FileLook, FileView } from '../ipc.ts'
 import type { ChannelMarks, PollOwed } from '../mark-board.ts'
@@ -89,8 +90,15 @@ export interface ChannelHost {
   readonly files: ChannelHostFiles
   /** Follows a link the way the app does. */
   follow(target: LinkTarget, opts?: FollowOptions): void
+  /** Whether an absolute path written in a speech exists (its real path, or null). Absent where there is no disk (the web): the path stays text. */
+  resolvePath?(candidate: string): Promise<{ path: string; isDirectory: boolean } | null>
   /** The right-click menu of a link at page coordinates. */
   linkMenu(x: number, y: number, target: LinkTarget): void
+  /**
+   * The app's link element (`ui.links.element`): every gesture of a link, the common opener and menu. Absent where the app is
+   * not (the remote web client): the view then draws its own anchor, with `follow` and `linkMenu`.
+   */
+  linkElement?(target: LinkTarget, opts: LinkElementOptions): HTMLAnchorElement
   /** A floating context menu at page coordinates. */
   menu(x: number, y: number, entries: ContextMenuEntry[]): void
   ask(spec: DialogSpec): Promise<DialogAnswer>

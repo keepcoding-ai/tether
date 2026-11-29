@@ -19,11 +19,11 @@ describe('browser extension manifest', () => {
     assert.deepEqual([...manifest.hosts].sort(), ['daemon', 'main', 'renderer'])
   })
 
-  test('the system desk "Browser" is valid and prefixed by the extension', () => {
+  test('the system desk "Navegador" is valid and prefixed by the extension', () => {
     const [d, ...rest] = manifest.contributes!.systemDesks!
     assert.equal(rest.length, 0)
     assert.equal(d!.id, DESK_ID)
-    assert.equal(d!.title, 'Browser')
+    assert.equal(d!.title, 'Navegador')
     assert.deepEqual(systemDeskProblems(manifest.id, d!), [])
   })
 

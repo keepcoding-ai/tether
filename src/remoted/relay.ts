@@ -44,6 +44,9 @@ export class RelayLink {
 
   get up(): boolean { return this.#authed }
 
+  /** Bytes the socket holds not yet handed to the network (the house's backpressure, limits.ts `relaySoftBytes`); 0 with no socket. */
+  get buffered(): number { return this.#ws?.bufferedAmount ?? 0 }
+
   start(): void { this.#stopped = false; this.#open() }
 
   stop(): void {

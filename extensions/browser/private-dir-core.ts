@@ -40,14 +40,26 @@ const KEY_FILE_TRUSTED = new Set(['SY', 'S-1-5-18', 'BA', 'S-1-5-32-544'])
 
 /**
  * What is wrong with a key file's DACL read back after it was restricted, or undefined when it is private: protected (nothing
- * inherited from an open folder) and every allow entry the user's, SYSTEM's or Administrators'. Pure.
+ * inherited from an open folder), an allow entry for `owner` (the user's SID, required), and every other allow entry SYSTEM's
+ * or Administrators'. Any group (Everyone, Authenticated Users, Users) or other account refuses. Pure.
  */
 export function keyDaclProblem(sddl: string, owner: string): string | undefined {
+  if (!/^S-1-\d+(-\d+)+$/.test(owner)) return 'sem o SID do usuário não dá para conferir a ACL do arquivo'
   const c = checkDacl(sddl, owner)
   if (!c.protected) return 'a ACL do arquivo ainda herda da pasta'
   const others = c.others.filter((who) => !KEY_FILE_TRUSTED.has(who))
   if (others.length > 0) return `o arquivo ainda concede acesso a ${others.join(', ')}`
+  if (!hasAllowFor(sddl, owner)) return 'a ACL do arquivo não concede nada ao usuário (o nome resolveu para outra conta?)'
   return undefined
+}
+
+/** Whether the DACL has an allow entry for `sid`. Pure. */
+function hasAllowFor(sddl: string, sid: string): boolean {
+  for (const m of sddl.matchAll(/\(([^)]*)\)/g)) {
+    const parts = m[1]!.split(';')
+    if ((parts[0] === 'A' || parts[0] === 'OA') && parts[5] === sid) return true
+  }
+  return false
 }
 
 // ---- warm-up: the same check, without blocking the loop ----

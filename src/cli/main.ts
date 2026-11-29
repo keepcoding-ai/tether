@@ -18,6 +18,8 @@ import { currentBinding } from '../core/store-model.ts'
 import { splitCommandLine } from '../agents/soul.ts'
 import { DaemonClient, DaemonError } from '../daemon/client.ts'
 import { KILL_WAIT_CAP_MS, MIN_AGENT_AGE_MS, type ErrorCode, type SlotKind, type SlotState } from '../daemon/protocol.ts'
+import { SESSION_STATES, SESSION_STATE_LABEL, type SessionStateId } from '../daemon/sessions-vocab.ts'
+import { VIEW_IDS, type SessionsQuery, type ViewId } from '../daemon/sessions-query.ts'
 import { parseArgs, UsageError } from './args.ts'
 import { attach } from './attach.ts'
 import { localTime, relativeTime, shortId, statusLabel, table, truncate, truncateStart } from './format.ts'
@@ -38,7 +40,7 @@ import { connectWithCause, context, lastActivity, resolveSlot, SlotNotFound, sta
 
 export const USAGE = `uso: tether <comando> [opções]
 
-  ls [--json]                         lista os slots (--json: estado bruto)
+  ls [--json] [--summary]             lista os slots (--json: estado bruto; --summary: contagem por estado)
   show <slot>                         vínculo e histórico de eventos do slot
   new <claude|soul|hands|shell> [--profile p] [--name n] [--cwd p] [--desk d] [--here] [-- args do agente]
                                       cria um slot e abre o agente nele (--profile: perfil de
@@ -303,8 +305,43 @@ async function awaitKillable(home: string, slotId: string, run: RunInfo, meta: S
 // ---- ls / show ---------------------------------------------------------------------------------
 
 async function cmdLs(args: string[]): Promise<number> {
-  const p = parseArgs(args, { flags: ['json'] })
+  const p = parseArgs(args, { flags: ['json', 'summary'], valued: ['view', 'text', 'limit'], multi: ['state'] })
   const ctx = context()
+  if (p.options.view || p.options.text || p.options.limit || p.multi.state) {
+    const client = await tryConnect(ctx)
+    if (!client) throw new Error('tetherd parado: a consulta das sessões só existe com o tetherd rodando')
+    const states = (p.multi.state ?? []).flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean)
+    for (const st of states) if (!(SESSION_STATES as readonly string[]).includes(st)) throw new UsageError(`estado desconhecido: ${st} (${SESSION_STATES.join(', ')})`)
+    const view = p.options.view
+    if (view && !(VIEW_IDS as readonly string[]).includes(view)) throw new UsageError(`visão desconhecida: ${view} (${VIEW_IDS.join(', ')})`)
+    const query: SessionsQuery = {}
+    if (view) query.view = view as ViewId
+    if (states.length) query.filters = { state: states as SessionStateId[] }
+    if (p.options.text) query.text = p.options.text
+    if (p.options.limit) query.limit = Number(p.options.limit)
+    const { sessions: result } = await client.request({ t: 'sessions-query', query })
+    client.close()
+    if (!result) throw new Error('o tetherd não respondeu a consulta das sessões')
+    if (p.flags.has('json')) out(JSON.stringify(result, null, 2) + '\n')
+    else {
+      for (const r of result.rows) out(`${truncate(r.name ?? r.start ?? r.slotId, 48).padEnd(50)}${SESSION_STATE_LABEL[r.state].padEnd(14)}${r.deskName ?? '-'}\n`)
+      out(`Total: ${result.total}\n`)
+    }
+    return 0
+  }
+  if (p.flags.has('summary')) {
+    const client = await tryConnect(ctx)
+    if (!client) throw new Error('tetherd parado: o resumo das sessões só existe com o tetherd rodando')
+    const { summary } = await client.request({ t: 'sessions-summary' })
+    client.close()
+    if (!summary) throw new Error('o tetherd não respondeu o resumo das sessões')
+    if (p.flags.has('json')) out(JSON.stringify(summary, null, 2) + '\n')
+    else {
+      for (const id of SESSION_STATES) out(`${SESSION_STATE_LABEL[id].padEnd(14)}${summary.byState[id]}\n`)
+      out(`${'Total'.padEnd(14)}${summary.total}\n`)
+    }
+    return 0
+  }
   const { client, slots } = await loadSlots(ctx)
   client?.close()
   if (p.flags.has('json')) {

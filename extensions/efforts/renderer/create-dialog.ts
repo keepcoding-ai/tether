@@ -24,7 +24,7 @@ export function openCreateDialog(host: HTMLElement, input: CreateInput, opener: 
     const box = el('form', 'ef-dialog')
     box.setAttribute('role', 'dialog')
     box.setAttribute('aria-modal', 'true')
-    box.setAttribute('aria-label', 'Novo effort')
+    box.setAttribute('aria-label', 'Nova frente')
     box.noValidate = true
     const field = (label: string, control: HTMLElement): HTMLElement => {
       const f = el('label', 'ef-field')
@@ -58,18 +58,18 @@ export function openCreateDialog(host: HTMLElement, input: CreateInput, opener: 
       })
       labels.append(b)
     }
-    if (input.labels.length === 0) labels.append(el('span', 'ef-mut', 'Ainda não há labels.'))
+    if (input.labels.length === 0) labels.append(el('span', 'ef-mut', 'Ainda não há etiquetas.'))
 
     const err = el('p', 'ef-err')
     err.setAttribute('role', 'alert')
     err.hidden = true
     const cancel = el('button', 'ef-btn', 'Cancelar')
     cancel.type = 'button'
-    const create = el('button', 'ef-btn solid', 'Criar effort')
+    const create = el('button', 'ef-btn solid', 'Criar frente')
     create.type = 'submit'
     const actions = el('div', 'ef-actions')
     actions.append(cancel, create)
-    box.append(el('h2', 'ef-dialog-t', 'Novo effort'), field('Título', title), field('Dono', owner), field('Mesa', desk), field('Labels', labels), err, actions)
+    box.append(el('h2', 'ef-dialog-t', 'Nova frente'), field('Título', title), field('Dono', owner), field('Mesa', desk), field('Etiquetas', labels), err, actions)
     veil.append(box)
     host.append(veil)
 
@@ -87,8 +87,8 @@ export function openCreateDialog(host: HTMLElement, input: CreateInput, opener: 
       ev.preventDefault()
       if (busy) return
       const t = title.value.trim()
-      if (t === '') { say('Dê um título ao effort.'); title.focus(); return }
-      if (owner.value === '') { say('Escolha o agente dono do effort.'); owner.focus(); return }
+      if (t === '') { say('Dê um título à frente.'); title.focus(); return }
+      if (owner.value === '') { say('Escolha o agente dono da frente.'); owner.focus(); return }
       busy = true
       create.disabled = true
       input.submit({ title: t, owner: owner.value, desk: desk.value === '' ? undefined : desk.value, labels: [...picked] }).then(refusal => {

@@ -26,7 +26,7 @@ import { exeLog } from '../core/exe.ts'
 import type { Executor } from '../exec/executor.ts'
 import { canonicalDir, slotEventsPath } from '../core/paths.ts'
 import { agentExecutor, plainEnv } from './agent-exec.ts'
-import type { AgentSkills } from './skills.ts'
+import { skillsFor, type AgentSkills } from './skills.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT, type AgentAdapter, type LaunchPlan, type PlanInput } from './types.ts'
 
 export const ENV_HANDS_CMD = 'TETHER_HANDS_CMD'
@@ -98,11 +98,12 @@ async function title(binding: Binding): Promise<string | undefined> {
 
 export const handsAdapter: AgentAdapter = { name: 'hands', resumes: true, plan, sessionExists, title }
 
-/** The tether's skills as one shared folder, `<home>/skills/hands`, appended to what HANDS_SHARED_FOLDERS already holds. */
+/** The tether's skills meant for hands (unmarked, or marked `agents: hands`) as one shared folder, `<home>/skills/hands`, appended to what HANDS_SHARED_FOLDERS already holds. */
 export const handsSkills: AgentSkills = {
   async inject(plan, bundle) {
-    if (!bundle.skills.length) return plan
-    const dir = await bundle.exec.run('materializeSkills', [{ target: join(bundle.home, 'skills', 'hands'), version: bundle.version, layout: 'shared', skills: bundle.skills.map(s => ({ name: s.name, dir: s.dir })) }])
+    const skills = skillsFor('hands', bundle.skills)
+    if (!skills.length) return plan
+    const dir = await bundle.exec.run('materializeSkills', [{ target: join(bundle.home, 'skills', 'hands'), version: bundle.version, layout: 'shared', skills: skills.map(s => ({ name: s.name, dir: s.dir })) }])
     const current = plan.env[HANDS_SHARED_FOLDERS_ENV]?.trim()
     const value = current ? `${current}${delimiter}${dir}` : dir
     return { ...plan, env: { ...plan.env, [HANDS_SHARED_FOLDERS_ENV]: value } }

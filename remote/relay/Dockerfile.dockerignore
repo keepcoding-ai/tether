@@ -1,0 +1,12 @@
+# Read by BuildKit for `-f remote/relay/Dockerfile` instead of a .dockerignore at the repository root.
+# Deny everything, then allow only what the image copies.
+*
+!src/remote
+!remote/relay/package.json
+!remote/relay/package-lock.json
+!remote/relay/src
+
+# Inside what was allowed:
+**/node_modules
+**/*.test.ts
+src/remote/testing.ts
