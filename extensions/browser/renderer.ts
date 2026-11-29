@@ -58,7 +58,7 @@ import {
   pillBadgeCount, resolveAgent, rowStateText, shortAddress, toggleCollapsed,
 } from './pad-rules.ts'
 import { type ClosedTab, closedByText, closedGroups, PAD_CLEAR_CLOSED, PAD_CLOSED, PAD_REOPEN } from './closed-rules.ts'
-import { DESK_ID, NEW_TAB_COMMAND_ID, PAD_ID, WEB_COMPONENT, WEB_PANE_PREFIX, WEB_TAB, manifest } from './manifest.ts'
+import { DESK_ID, DESK_TITLE, NEW_TAB_COMMAND_ID, PAD_ID, WEB_COMPONENT, WEB_PANE_PREFIX, WEB_TAB, manifest } from './manifest.ts'
 import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PAD_MINE, PERSON_NAME, PERSON_TITLE } from './rules.ts'
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
 import { browserEmbeds, type NewTabOutcome } from './renderer/embed.ts'
@@ -398,7 +398,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       open.dataset.action = 'open-tab'
       const where = el('span', 'br-pad-addrline')
       where.append(el('span', 'br-pad-addr', shortAddress(tab.url)))
-      if (tab.place && tab.place !== 'Browser') { const w = el('span', 'br-pad-place', padWhere(tab.place)); w.dataset.role = 'place'; where.append(w) }
+      if (tab.place && tab.place !== DESK_TITLE) { const w = el('span', 'br-pad-place', padWhere(tab.place)); w.dataset.role = 'place'; where.append(w) }
       open.append(el('span', 'br-pad-title', tab.title || shortAddress(tab.url) || 'Guia'), where)
       const foot = el('div', 'br-pad-foot')
       const text = el('span', 'br-pad-foot-text')
@@ -1373,7 +1373,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     const old = swap ? ui.panes.find(swap) : undefined
     if (swap && old) {
       const options = { id: paneId, component: WEB_COMPONENT, tabComponent: WEB_TAB, title: info.title || 'Guia', params: { ...savedOf(info) } }
-      if (ui.panes.describe(old.id)?.place === 'Browser') ui.systemDesks.addPane(DESK_ID, options, { reference: old.id, index: old.group.panels.indexOf(old) + 1 })
+      if (ui.panes.describe(old.id)?.place === DESK_TITLE) ui.systemDesks.addPane(DESK_ID, options, { reference: old.id, index: old.group.panels.indexOf(old) + 1 })
       else {
         // Opening a pane outside the Browser desk brings it in front: hers goes back in front until the give is answered.
         ui.panes.open(options, { target: { level: 'pane', placement: 'within' } as Target, reference: old.id })
@@ -1403,7 +1403,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   /** A tab in the Browser desk, behind, next to its owner's tabs (each agent's tabs together, in order of arrival). */
   const inBrowserDesk = (info: TabInfo): void => {
-    const inDesk = [...panels.keys()].map(id => ui.panes.find(id)).filter((p): p is IDockviewPanel => !!p && ui.panes.describe(p.id)?.place === 'Browser')
+    const inDesk = [...panels.keys()].map(id => ui.panes.find(id)).filter((p): p is IDockviewPanel => !!p && ui.panes.describe(p.id)?.place === DESK_TITLE)
     const home = inDesk.find(p => ownerOfPanel(p) === info.ownerSlotId) ?? inDesk[0]
     const group = home?.group.panels
     const where = group && group.length > 0 ? { reference: group[0]!.id, index: insertIndex(group.map(ownerOfPanel), info.ownerSlotId) } : undefined
