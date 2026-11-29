@@ -265,7 +265,7 @@ function reviewCard(item: WaitingItem): HTMLElement {
   const ok = el('button', 'rg-dec-opt rg-accept', 'Aceitar')
   ok.type = 'button'
   ok.dataset.action = 'ef-accept'
-  ok.title = 'Aceitar: o effort vai para Concluído'
+  ok.title = 'Aceitar: a frente vai para Concluído'
   r.append(mark, name, who, ok)
   return r
 }
@@ -310,19 +310,19 @@ export function paintEfforts(host: HTMLElement, model: RegencyModel): void {
   tg.type = 'button'
   tg.dataset.action = 'efforts-fold:efforts'
   tg.setAttribute('aria-expanded', String(!s.collapsed))
-  tg.append(glyph(s.collapsed ? 'caret-right' : 'caret-down', s.collapsed ? 'Mostrar' : 'Recolher'), el('span', 'rg-hd-t', 'Efforts'))
+  tg.append(glyph(s.collapsed ? 'caret-right' : 'caret-down', s.collapsed ? 'Mostrar' : 'Recolher'), el('span', 'rg-hd-t', 'Frentes'))
   if (s.open > 0) {
     const c = el('span', 'cnt dim', String(s.open))
-    c.title = s.open === 1 ? '1 effort aberto' : `${s.open} efforts abertos`
+    c.title = s.open === 1 ? '1 frente aberta' : `${s.open} frentes abertas`
     tg.append(c)
   }
   const add = el('button', 'rg-hd-b rg-ef-new')
   add.type = 'button'
   add.dataset.action = 'efforts-new'
-  add.title = 'Novo effort'
-  add.setAttribute('aria-label', 'Novo effort')
+  add.title = 'Nova frente'
+  add.setAttribute('aria-label', 'Nova frente')
   add.setAttribute('aria-haspopup', 'dialog')
-  const plus = glyph('plus', 'Novo effort')
+  const plus = glyph('plus', 'Nova frente')
   plus.setAttribute('aria-hidden', 'true')
   add.append(plus)
   head.append(tg, add)
@@ -376,7 +376,7 @@ function convRow(c: ConvRow, ctx: ColumnsContext): HTMLElement {
   r.append(hash(), name)
   if (c.effort) {
     const st = el('span', `rg-efst st-${c.effort.status}`, c.effort.label)
-    st.title = `Canal de um effort: ${c.effort.label}`
+    st.title = `Canal de uma frente: ${c.effort.label}`
     r.append(st)
   }
   r.append(mk)
@@ -469,9 +469,9 @@ function ownerSeal(name: string, what: string): HTMLElement {
 function effortDeskSeal(e: Pick<Summary, 'id' | 'title' | 'status'>): HTMLElement {
   const s = el('span', `rg-efst rg-desk-ef st-${e.status}`, STATUS_LABEL[e.status])
   s.dataset.target = `effort:${e.id}`
-  s.title = `Effort desta mesa: ${e.title}`
+  s.title = `Frente desta mesa: ${e.title}`
   s.setAttribute('role', 'button')
-  s.setAttribute('aria-label', `Abrir o effort ${e.title}, ${STATUS_LABEL[e.status]}`)
+  s.setAttribute('aria-label', `Abrir a frente ${e.title}, ${STATUS_LABEL[e.status]}`)
   return s
 }
 
