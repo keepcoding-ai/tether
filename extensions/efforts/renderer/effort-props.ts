@@ -200,7 +200,7 @@ export function createProps(deps: PropsDeps): Props {
       cur = r
       const e = r.effort
       for (const p of TEXT_PROPS) paintText(p.key, r)
-      if (document.activeElement !== deskSel.element) {
+      { // the button keeps the focus after a pick; its menu is a snapshot, so repainting the label is always safe
         const known = deps.desks()
         const view = deskView(e, new Map(known.map(d => [d.id, d.name])))
         // A desk that is gone is not offered, only shown: grey, with its id in the tooltip.

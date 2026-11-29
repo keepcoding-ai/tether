@@ -127,7 +127,7 @@ export function createHeader(deps: HeaderDeps): Header {
       crumbRoom.textContent = r.room ? ` #${r.room}` : ''
       crumbRoom.hidden = !r.room
       if (document.activeElement !== title) title.value = e.title
-      if (document.activeElement !== status.element) status.value = e.status
+      status.value = e.status
       const st: OwnerState = ownerState(deps.agentState(e.owner), e.status)
       const ctx = { ownerState: () => st }
       const who = ownerBlock(e as unknown as Summary, ctx, false)
