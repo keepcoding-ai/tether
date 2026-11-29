@@ -12,17 +12,34 @@ describe('a link followed in the app (tether focus <file>, tether://channel/<id>
   test('with no slot (the person ran it from her shell): as today', () => {
     assert.deepEqual(linkBirth(undefined, at('d2'), 'd1', known), { at: 'as-today' })
   })
-  test('with a slot and no answer from the service: as today', () => {
-    assert.deepEqual(linkBirth('a1b2c3d4', undefined, 'd1', known), { at: 'as-today' })
+  test('with a slot and no answer from the service, no --front: born behind in the desk on the screen', () => {
+    assert.deepEqual(linkBirth('a1b2c3d4', undefined, 'd1', known), { at: 'background', deskId: 'd1', front: false })
   })
-  test('the desk the service names is the one on the screen: as today, remembering it', () => {
-    assert.deepEqual(linkBirth('a1b2c3d4', at('d1', 'own-pane'), 'd1', known), { at: 'as-today', onScreen: 'd1' })
+  test('the desk the service names is the one on the screen, no --front: born there too, behind (nothing comes forward unasked)', () => {
+    assert.deepEqual(linkBirth('a1b2c3d4', at('d1', 'own-pane'), 'd1', known), { at: 'background', deskId: 'd1', front: false })
   })
-  test('another desk: born there, behind', () => {
-    assert.deepEqual(linkBirth('a1b2c3d4', at('d2'), 'd1', known), { at: 'background', deskId: 'd2' })
+  test('another desk, no --front: born there, behind', () => {
+    assert.deepEqual(linkBirth('a1b2c3d4', at('d2'), 'd1', known), { at: 'background', deskId: 'd2', front: false })
   })
-  test('a desk the app does not have (the map is stale): as today', () => {
-    assert.deepEqual(linkBirth('a1b2c3d4', at('gone'), 'd1', known), { at: 'as-today' })
+  test('a desk the app does not have (the map is stale), no --front: behind in the desk on the screen', () => {
+    assert.deepEqual(linkBirth('a1b2c3d4', at('gone'), 'd1', known), { at: 'background', deskId: 'd1', front: false })
+  })
+  test('no --front and the screen is no queue desk (a system desk) with no usable answer: as today', () => {
+    assert.deepEqual(linkBirth('a1b2c3d4', undefined, 'browser', known), { at: 'as-today' })
+    assert.deepEqual(linkBirth('a1b2c3d4', at('gone'), 'browser', known), { at: 'as-today' })
+  })
+  test('--front, the desk the service names is on the screen: as today, remembering it', () => {
+    assert.deepEqual(linkBirth('a1b2c3d4', at('d1', 'own-pane'), 'd1', known, true), { at: 'as-today', onScreen: 'd1' })
+  })
+  test('--front, another desk: born there and brought forward', () => {
+    assert.deepEqual(linkBirth('a1b2c3d4', at('d2'), 'd1', known, true), { at: 'background', deskId: 'd2', front: true })
+  })
+  test('--front with no answer, or a desk the app does not have: as today', () => {
+    assert.deepEqual(linkBirth('a1b2c3d4', undefined, 'd1', known, true), { at: 'as-today' })
+    assert.deepEqual(linkBirth('a1b2c3d4', at('gone'), 'd1', known, true), { at: 'as-today' })
+  })
+  test('with no slot --front changes nothing: as today', () => {
+    assert.deepEqual(linkBirth(undefined, at('d2'), 'd1', known, true), { at: 'as-today' })
   })
 })
 

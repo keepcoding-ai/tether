@@ -88,7 +88,7 @@ import { CORE_SETTINGS } from '../shared/core-settings.ts'
 import { generateSettingsSchema } from '../shared/settings-schema.ts'
 import { monaco, setSettingsSchema } from './monaco.ts'
 import { installMonacoLinks } from './monaco-links.ts'
-import { openChannelLink, setChannelSource } from './channel-links.ts'
+import { channelPaneOf, openChannelLink, setChannelSource } from './channel-links.ts'
 import { linkBirth, type LinkBirth } from './door/agent-birth-rules.ts'
 import { IS_MAC, openLink, setLinkHandler, type LinkOrigin } from './link-open.ts'
 import { bridgeOpener, type LinkMenuAct, setBridgeOpener, setBrowserOpener, setLinkMenuHandler, setLinkMenuRowsProvider, showLinkMenu, tetherBrowserOpener } from './link-menu.ts'
@@ -121,7 +121,7 @@ import { effectiveStatus, KIND_LABEL, SlotTab, STATUS_LABEL, TerminalPanel, pane
 import { defaultOf, ProfileManager } from './profiles.ts'
 import { chordOn, contributeKeybindings, formatKeys, keybindingEntries, keyTable, KeyTable, PANE_SHORTCUTS, setKeyTable, shortcutHint, TERMINAL_INPUTS, terminalInputOf, type Keybinding } from './shortcuts.ts'
 import { associateLinksFailedSituation, associateLinksSituation, closedTabSituation, linksAssociatedSituation, missingTabSituation } from './situations.ts'
-import { noteUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
+import { askerOf, linkManner, noteUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
 import { markKeyboardTab, pulseTab, tabCell } from './tab-marks.ts'
 import { closeDeskSituation, closePanelSituation, hibernateSituation, suspendSituation, folderName, moveFailedSituation, NO_PROFILE, restartFailedSituation, quitAllSituation, relaunchFailedSituation, reloadAllSituation, switchProfileFailedSituation, switchProfileSituation, switchProfileUnconfirmedSituation, unseenFailedSituation } from './situations.ts'
 import { choiceToRemember, rememberedClose } from '../shared/dialog.ts'
@@ -3390,6 +3390,17 @@ function drawAttention(id: string): void {
   requestAnimationFrame(() => pulseTab(tabCellOf(id)))
 }
 
+/**
+ * The sign of something an agent opened quietly (a tether:// link without `--front`): the tab pulses and carries an attention seal,
+ * which also counts on its desk's pill (the extensions' seal, seal-rules.ts). It goes out when the pane is seen. Nothing else moves.
+ */
+function signAgentOpened(paneId: string, slot: string | undefined): void {
+  const who = slot ? slots.get(slot)?.name : undefined
+  seals.raise('core', paneId, who ? `Aberto por ${who}` : 'Aberto por um agente')
+  markSeenIfWatched()
+  drawAttention(paneId)
+}
+
 // ---------- tether:// links (app/shared/tether-url.ts) ----------
 
 /** The link of a pane: a note's names its file (it survives closing the note and reopens it), any other pane its id. */
@@ -3414,33 +3425,46 @@ async function followTetherLink(url: string, side = false): Promise<void> {
   if (!link) return
   if (link.kind === 'note') {
     const root = link.path.replace(/[\\/][^\\/]*$/, '')
-    const pad = link.pad ? openPadForLink(link.pad) : undefined
+    // The agent that asked and how: its link without `front` opens in the background and only signs (linkManner); the person's own
+    // link (no slot), or `--front`, brings everything forward as ever.
+    const slot = askerOf(link)
+    const quiet = linkManner(slot, link.front) === 'quiet'
+    const pad = link.pad ? openPadForLink(link.pad, quiet) : undefined
     if (link.pad && !pad) return // said to the person already
+    const open = panelOfFile(link.path)
     // A note asked into a pad while open somewhere else (a desk, another pad, the drawer) MOVES there: the pad is where it lives now.
-    if (pad) {
-      const open = panelOfFile(link.path)
-      if (open && !pad.desk.getPanel(open)) {
-        if (await movePaneIntoPad(open, pad)) drawAttention(open)
-        return
-      }
+    if (pad && open && !pad.desk.getPanel(open)) {
+      if (await movePaneIntoPad(open, pad)) { if (quiet) signAgentOpened(open, slot); else drawAttention(open) }
+      return
     }
-    // An agent's link (it names the slot, no pad): a note already open anywhere is revealed as always; a new one is born where
-    // the daemon places that agent's panes: behind in another desk, or as today when that is the desk on the screen.
-    const asked = !pad && link.slot && !panelOfFile(link.path) ? await agentLinkBirth(link.slot) : AS_TODAY
+    // A note already open (anywhere, the pad asked included): an agent's quiet link reveals nothing, it only signs its tab.
+    if (quiet && open) { signAgentOpened(open, slot); return }
+    // An agent's link (no pad): a new note is born where the daemon places that agent's panes (behind, see `linkBirth`).
+    const asked = !pad && slot ? await agentLinkBirth(slot, link.front === true) : AS_TODAY
     const deskId = asked.at === 'background' ? asked.deskId : undefined
     // In a pad: the file opens next to the pad's active pane (a blank one is replaced). A note already open anywhere is only revealed.
     const reference = pad?.desk.activePanel?.id
-    void openFile(fileOpenHost, link.path, { side, root, ...(reference ? { reference } : {}), ...(deskId ? { deskId } : {}) }).then(() => {
+    void openFile(fileOpenHost, link.path, { side, root, ...(reference ? { reference } : {}), ...(deskId ? { deskId } : {}), ...(quiet && pad ? { quiet: true } : {}) }).then(() => {
       const id = pad || deskId ? panelOfFile(link.path) : currentDesk().activePanel?.id
-      if (id) drawAttention(id)
-      if (id && link.slot && !pad) rememberAgentBirth(link.slot, asked)
+      if (!id) return
+      if (slot && !pad) rememberAgentBirth(slot, asked)
+      if (quiet && (pad || deskId)) { signAgentOpened(id, slot); return }
+      // `--front` for a pane born behind in another desk: now it comes forward, the desk with it.
+      if (asked.at === 'background' && asked.front) revealPane(id)
+      drawAttention(id)
     })
     return
   }
   if (link.kind === 'channel') {
-    const asked = link.slot ? await agentLinkBirth(link.slot) : AS_TODAY
-    const done = openChannelLink(link.id, asked.at === 'background' ? { deskId: asked.deskId } : undefined)
+    const quiet = linkManner(link.slot, link.front) === 'quiet'
+    const asked = link.slot ? await agentLinkBirth(link.slot, link.front === true) : AS_TODAY
+    const deskId = asked.at === 'background' ? asked.deskId : undefined
+    const done = openChannelLink(link.id, { ...(deskId ? { deskId } : {}), ...(quiet ? { quiet: true } : {}) })
     if (done === 'born' && link.slot) rememberAgentBirth(link.slot, asked)
+    const paneId = done === 'born' || done === 'revealed' ? channelPaneOf(link.id) : undefined
+    if (!paneId) return
+    if (quiet && (done === 'revealed' || deskId)) signAgentOpened(paneId, link.slot)
+    else if (done === 'born' && asked.at === 'background' && asked.front) { revealPane(paneId); drawAttention(paneId) }
     return
   }
   if (findPanel(link.id)) { revealPane(link.id); drawAttention(link.id); return }
@@ -3457,9 +3481,9 @@ async function followTetherLink(url: string, side = false): Promise<void> {
 const AS_TODAY: LinkBirth = { at: 'as-today' }
 
 /** Where the daemon places what this agent opens, as the link rules read it (see `linkBirth`). */
-async function agentLinkBirth(slot: string): Promise<LinkBirth> {
+async function agentLinkBirth(slot: string, front: boolean): Promise<LinkBirth> {
   const answer = await door.agentDesks.placeForAgent(slot)
-  return linkBirth(slot, answer, desks.activeDeskId, desks.desks.map(d => d.id))
+  return linkBirth(slot, answer, desks.activeDeskId, desks.desks.map(d => d.id), front)
 }
 
 /** A pane the agent asked for was born (behind in its desk, or on the screen's desk): tetherd remembers that desk as the agent's last used. */
@@ -3495,13 +3519,18 @@ function panelOfFile(path: string): string | undefined {
 /**
  * A note link with `&pad=` (`tether focus <file> --pad`): brings the pad's owner forward (the panel of a panel pad, the desk of a
  * desk pad), opens the pad on its side bar and returns its frames — the person's own gesture, done for them. Undefined (and
- * said so) when there is no such pad.
+ * said so) when there is no such pad. `quiet` (an agent's link without `--front`): the pad's frames are returned as they are, mounted
+ * but not shown: no desk switch, no side bar, no keyboard, no drawer closed.
  */
-function openPadForLink(want: { scope: 'panel' | 'desk' | 'global'; slot?: string }): FramesPad | undefined {
+function openPadForLink(want: { scope: 'panel' | 'desk' | 'global'; slot?: string }, quiet = false): FramesPad | undefined {
   const fail = (message: string): undefined => { void askDialog(fileOpenFailedSituation(message)); return undefined }
   const plan = planPadLink(want, { deskOf: id => desks.deskOf(id), activeDeskId: desks.activeDeskId, focusablePanelId: focusablePanelId() })
   if (!plan.ok) return fail(plan.message)
   if (!padRegistry.get(plan.padId) || !sidebars) return fail('A prancheta pedida não está disponível: a extensão Pranchetas está desligada.')
+  if (quiet) {
+    sidebars.viewOf(plan.padId, plan.deskId ?? plan.panelId) // mounts the pad's frames when it never showed; nothing is shown
+    return framePadFor(plan.padId, plan.deskId ? { deskId: plan.deskId } : plan.panelId ? { panelId: plan.panelId } : {}) ?? fail('Não consegui abrir a prancheta.')
+  }
   if (drawer.isOpen) setDrawerOpen(false)
   setFocusedPad(undefined)
   if (plan.deskId && plan.deskId !== desks.activeDeskId) desks.switchTo(plan.deskId)

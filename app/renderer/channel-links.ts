@@ -8,10 +8,12 @@ export interface ChannelSource {
   list(): readonly ChannelRef[]
   /**
    * Opens the channel's pane, or brings the existing one forward. With `deskId` a new pane is born in that desk, behind (the visible
-   * desk and the keyboard stay); an existing one is brought forward as always. 'born': a new pane; 'revealed': the existing one;
-   * 'none': no such channel, or the desk refused.
+   * desk and the keyboard stay); an existing one is brought forward as always, unless `quiet` (an agent's link): then it stays where it is.
+   * 'born': a new pane; 'revealed': the existing one; 'none': no such channel, or the desk refused.
    */
-  open(channelId: string, opts?: { deskId?: string }): 'born' | 'revealed' | 'none'
+  open(channelId: string, opts?: { deskId?: string; quiet?: boolean }): 'born' | 'revealed' | 'none'
+  /** The id of the channel's open pane (to sign it), when it has one. */
+  paneOf(channelId: string): string | undefined
 }
 
 let source: ChannelSource | undefined
@@ -28,8 +30,13 @@ export function channelRefs(): readonly ChannelRef[] {
 }
 
 /** Follows a channel link; `undefined` when no extension serves channels, else what the extension did (see `ChannelSource.open`). */
-export function openChannelLink(channelId: string, opts?: { deskId?: string }): 'born' | 'revealed' | 'none' | undefined {
+export function openChannelLink(channelId: string, opts?: { deskId?: string; quiet?: boolean }): 'born' | 'revealed' | 'none' | undefined {
   return source?.open(channelId, opts)
+}
+
+/** The open pane of a channel, when the extension serves channels and the channel has one. */
+export function channelPaneOf(channelId: string): string | undefined {
+  return source?.paneOf(channelId)
 }
 
 const SKIP = new Set(['A', 'CODE', 'PRE', 'SCRIPT', 'STYLE', 'TEXTAREA'])
