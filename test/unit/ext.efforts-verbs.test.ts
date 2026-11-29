@@ -140,6 +140,8 @@ describe('efforts verbs and requests (M1 T2)', () => {
     assert.ok(door.verbs.list('mcp').some((v) => v.verb.ns === 'efforts' && v.verb.name === 'rename-attachment'))
     const para = door.verbs.instructionParagraphs().find((p) => p.ext === EXT_ID)
     assert.equal(para?.texts.join('\n'), INSTRUCTIONS)
+    for (const verb of ['list', 'create', 'set', 'note', 'ask', 'close']) assert.ok(INSTRUCTIONS.includes(`mcp__tether__efforts_${verb}`), verb)
+    assert.ok(/WITHOUT BEING ASKED/.test(INSTRUCTIONS) && /deferred/.test(INSTRUCTIONS))
   })
 
   test('A creates an effort: the channel is born, A owns it and is a member; the person without owner gets no-owner', async () => {
