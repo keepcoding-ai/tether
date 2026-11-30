@@ -33,6 +33,7 @@ type Hooks = {
   signals(): { tabBorder: boolean; dimUnfocused: boolean; dimLevel: string }
   connection(): { connected: boolean; pid?: number } | undefined
   drawer(): { open: boolean; panes: string[] }
+  duplicate(slotId: string, direction: string, level?: string): void
 }
 declare const window: { __tether: Hooks; getComputedStyle(el: unknown, pseudo?: string): { boxShadow: string; opacity: string; backgroundColor: string; backgroundImage: string; content: string; borderTopWidth: string; borderLeftWidth: string; borderRightWidth: string; borderBottomWidth: string; borderTopColor: string; borderLeftColor: string; borderBottomColor: string } }
 declare const document: { querySelector(s: string): unknown; querySelectorAll(s: string): ArrayLike<unknown> & { length: number } }
@@ -139,6 +140,22 @@ async function deskColour(page: Page): Promise<string> {
   })
 }
 
+/** Each pane group of a frame of the visible desk: whether it is its frame's active group and the opacity of its veil (::after; the dim's unit is the group, f6417e56). */
+function groupVeils(page: Page, frameIndex: number) {
+  return page.evaluate(i => {
+    const frame = document.querySelectorAll('.desk-layer:not(.inactive) .frame:has(> .frame-dock)')[i] as unknown as { querySelectorAll(s: string): ArrayLike<{ classList: { contains(c: string): boolean } }> }
+    return Array.from(frame.querySelectorAll('.dv-groupview')).map(g => ({ active: g.classList.contains('dv-active-group'), veil: Number(window.getComputedStyle(g, '::after').opacity) }))
+  }, frameIndex)
+}
+
+/** Polls the groups of both frames until `check` holds (the veil fades over --motion-fast), else fails with what it saw. */
+async function untilVeils(page: Page, what: string, lone: number, crowd: number, check: (v: { lone: { active: boolean; veil: number }[]; crowd: { active: boolean; veil: number }[] }) => boolean): Promise<void> {
+  const deadline = Date.now() + 10_000
+  let seen = { lone: await groupVeils(page, lone), crowd: await groupVeils(page, crowd) }
+  while (!check(seen) && Date.now() < deadline) { await sleep(100); seen = { lone: await groupVeils(page, lone), crowd: await groupVeils(page, crowd) } }
+  assert.ok(check(seen), `${what}: ${JSON.stringify(seen)}`)
+}
+
 /** What the signals paint on one frame of the visible desk, from computed styles. */
 function frameBorder(page: Page, frameIndex: number) {
   return page.evaluate(i => {
@@ -161,7 +178,7 @@ function frameBorder(page: Page, frameIndex: number) {
       otherTab: border(group.querySelector('.dv-tab.dv-inactive-tab'), '::before'),
       actions: g(group.querySelector('.tab-actions'))?.boxShadow ?? 'none',
       content: border(group.querySelector(':scope > .dv-content-container'), '::after'),
-      veil: g(frame, '::after')?.opacity ?? '',
+      veil: g(group, '::after')?.opacity ?? '', // the dim's unit is the pane group, not the frame (f6417e56): its ::after
     }
   }, frameIndex)
 }
@@ -275,8 +292,8 @@ test('app signals: line, folder border and dim are independent and combinable (F
       await sleep(350)
     }
     const veilOf = async (): Promise<{ opacity: number; color: string }> => page.evaluate(i => {
-      const frame = document.querySelectorAll('.desk-layer:not(.inactive) .frame:has(> .frame-dock)')[i]
-      const st = window.getComputedStyle(frame, '::after')
+      const group = document.querySelectorAll('.desk-layer:not(.inactive) .frame:has(> .frame-dock) .dv-groupview.dv-active-group')[i]
+      const st = window.getComputedStyle(group, '::after')
       return { opacity: Number(st.opacity), color: st.backgroundColor }
     }, fLone)
     await focusFrame(page, fCrowd)
@@ -364,6 +381,24 @@ test('app signals: line, folder border and dim are independent and combinable (F
       }
     }
     console.log(files.join('\n'))
+
+    // 7. A frame with two groups: the dim is per group, so only the active group of the frame with the focus stays clear.
+    await setModes(page, { line: true, border: false, dim: true })
+    await level('ui.dim-medium', 'medium')
+    await focusFrame(page, fLone)
+    const loneId = (await page.evaluate(() => window.__tether.activeId()))!
+    page.evaluate(id => window.__tether.duplicate(id, 'right'), loneId).catch(() => {})
+    await page.waitForFunction(i => (document.querySelectorAll('.desk-layer:not(.inactive) .frame:has(> .frame-dock)')[i] as unknown as { querySelectorAll(s: string): { length: number } }).querySelectorAll('.dv-groupview').length === 2, fLone)
+    const veiled = (g: { veil: number }): boolean => Math.abs(g.veil - 0.32) < 0.01 // médio
+    const clear = (g: { veil: number }): boolean => g.veil === 0
+    await focusFrame(page, fCrowd)
+    await untilVeils(page, 'the focus is in the other frame: its group is clear and both groups of this frame are veiled', fLone, fCrowd,
+      v => v.crowd.length === 1 && clear(v.crowd[0]!) && v.lone.length === 2 && v.lone.every(veiled))
+    for (const which of [0, 1]) {
+      await page.locator('.desk-layer:not(.inactive) .frame:has(> .frame-dock)').nth(fLone).locator('.dv-groupview').nth(which).locator('.panel-term:visible').first().click()
+      await untilVeils(page, `the focus is in group ${which} of the frame: only that group is clear, its sibling and the other frame are veiled`, fLone, fCrowd,
+        v => v.lone.length === 2 && clear(v.lone[which]!) && veiled(v.lone[1 - which]!) && v.lone[which]!.active && v.crowd.every(veiled))
+    }
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) {
