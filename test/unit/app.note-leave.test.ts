@@ -505,6 +505,73 @@ for (const kind of KINDS) {
   })
 }
 
+for (const kind of KINDS) {
+  describe(`${kind}: a write that failed but reached the disk, then undone in the editor`, () => {
+    /** The editor is back to 'first', the text believed to be on disk, which holds 'mine'. */
+    async function undone(): Promise<Note> {
+      rig.disk.set(rig.path, 'first')
+      const n = await rig.note()
+      w.show('a', n)
+      rig.onWrite = (path, text) => { rig.disk.set(path, text); return REFUSED }
+      n.editor!.type('mine')
+      await n.save()
+      rig.onWrite = undefined
+      n.editor!.type('first')
+      await n.save()
+      assert.deepEqual([rig.onDisk, n.text, n.dirty], ['mine', 'first', false])
+      return n
+    }
+
+    /** Either it stays with the text, or the text is on disk. */
+    async function assertNotLost(n: Note): Promise<void> {
+      await drain()
+      await pass(5000)
+      const kept = w.panes.get('a')?.instance === n && n.text === 'first'
+      assert.ok(kept || rig.onDisk === 'first', `the text is in no tab and the disk holds ${JSON.stringify(rig.onDisk)}`)
+      assert.deepEqual(w.questions, [])
+    }
+
+    test('staying open, the note puts its text back on disk', async () => {
+      const n = await undone()
+      await n.onExternalChange()
+      await pass(1000)
+      assert.deepEqual([rig.onDisk, n.text, n.dirty], ['first', 'first', false])
+    })
+
+    for (const actor of ACTORS) {
+      test(`the text is not lost while the change is being read (${actor})`, async () => {
+        const n = await undone()
+        const read = gate<Read>()
+        rig.onRead = () => read.promise
+        void n.onExternalChange()
+        await drain()
+        const going = w.go(kind, ['a'], actor)
+        await drain()
+        rig.onRead = undefined
+        read.open(rig.readDisk(rig.path))
+        await going
+        await assertNotLost(n)
+      })
+
+      test(`the text is not lost before the change is told (${actor})`, async () => {
+        const n = await undone()
+        await w.go(kind, ['a'], actor)
+        await assertNotLost(n)
+      })
+
+      test(`the text is not lost after the change could not be read (${actor})`, async () => {
+        const n = await undone()
+        rig.onRead = () => FAILED_READ
+        void n.onExternalChange()
+        await drain()
+        rig.onRead = undefined
+        await w.go(kind, ['a'], actor)
+        await assertNotLost(n)
+      })
+    }
+  })
+}
+
 describe('what is pending is new only with another edit or another version of the disk', () => {
   const ids = (n: Note): string[] => (n as unknown as { pending(): { id: string }[] }).pending().map(i => i.id)
 
