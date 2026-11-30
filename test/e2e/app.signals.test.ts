@@ -18,6 +18,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 
@@ -47,6 +48,9 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const pipe = `\\\\.\\pipe\\tether-signals-${process.pid}`
 const daemonMain = join(root, 'src', 'daemon', 'main.ts')
+
+/** The saved settings.json as the app reads it: dotted keys (what it writes) and nested objects both land in one values tree. */
+const savedSettings = (home: string): Record<string, unknown> => parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 function pidAlive(pid: number): boolean {
@@ -279,7 +283,7 @@ test('app signals: line, folder border and dim are independent and combinable (F
       await page.waitForFunction(k => window.__tether.signals()[k as 'tabBorder'], key)
     }
     await sleep(500)
-    const ui = JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')).ui
+    const ui = savedSettings(home).ui as Record<string, unknown>
     assert.equal(ui.tabBorder, true, 'settings.json ui.tabBorder')
     assert.equal(ui.dimUnfocused, true, 'settings.json ui.dimUnfocused')
     await setModes(page, { line: true, border: false, dim: false })
@@ -310,7 +314,7 @@ test('app signals: line, folder border and dim are independent and combinable (F
     assert.ok(Math.abs(strong.opacity - 0.45) < 0.01, `forte is .45: ${strong.opacity}`)
     assert.equal(weak.color, strong.color, 'the veil colour does not change with the level')
     assert.notEqual(strong.color, 'rgb(0, 0, 0)', 'the veil is the desk background, not black')
-    assert.equal(JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')).ui.dimLevel, 'strong', 'settings.json ui.dimLevel')
+    assert.equal((savedSettings(home).ui as Record<string, unknown>).dimLevel, 'strong', 'settings.json ui.dimLevel')
     // Palette: "Esmaecer: fraco" picks the level too.
     await page.keyboard.press('Control+Shift+P')
     await page.waitForFunction(() => (window.__tether as unknown as { palette(): { open: boolean } }).palette().open)
