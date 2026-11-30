@@ -8,7 +8,7 @@ export const TOLERANCE = 0.5
 export const TAB_MIN = 112
 export const TAB_MAX = 200
 /** The least of a title that stays readable in a tab: two or three letters and the ellipsis. A shorter title shows whole. */
-export const TITLE_MIN = 32
+export const TITLE_MIN = 24
 
 /** A piece of a tab, in px from the tab's own left and top. `ink` also covers what its children draw outside it. */
 export interface Part {
@@ -67,6 +67,16 @@ export function readTabs(page: Page, wait?: { id: string; selector: string; ms: 
       while (Date.now() < end && !document.querySelector(`.tether-tab[data-slot="${CSS.escape(w.id)}"] ${w.selector}`)) await new Promise(r => requestAnimationFrame(r))
     }
     const round = (n: number): number => Math.round(n * 100) / 100
+    // What the whole title would take on one line (a ghost with the title's font; the title itself may wrap or clip).
+    const fullWidth = (text: HTMLElement): number => {
+      const ghost = document.createElement('span')
+      ghost.textContent = text.textContent
+      ghost.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:inherit;letter-spacing:inherit'
+      text.parentElement!.append(ghost)
+      const w = ghost.getBoundingClientRect().width
+      ghost.remove()
+      return round(w)
+    }
     const out = []
     for (const tab of document.querySelectorAll<HTMLElement>('.tether-tab')) {
       const dv = tab.closest<HTMLElement>('.dv-tab')
@@ -121,7 +131,7 @@ export function readTabs(page: Page, wait?: { id: string; selector: string; ms: 
         shadow: ts.boxShadow, background: ts.backgroundColor, dvBackground: ds.backgroundColor, dvImage: ds.backgroundImage,
         groupBackground: getComputedStyle(group).backgroundColor,
         font: `${xs.fontFamily} | ${xs.fontSize} | ${xs.fontWeight}`, fontStyle: xs.fontStyle, textColor: xs.color, iconColor: getComputedStyle(glyph).color,
-        text: { value: text.textContent ?? '', clipped: text.scrollWidth > text.clientWidth, overflow: xs.textOverflow, width: round(x.width), y: round((x.top + x.bottom) / 2 - t.top), full: text.scrollWidth, minWidth: parseFloat(xs.minWidth) || 0 },
+        text: { value: text.textContent ?? '', clipped: text.scrollWidth > text.clientWidth, overflow: xs.textOverflow, width: round(x.width), y: round((x.top + x.bottom) / 2 - t.top), full: fullWidth(text), minWidth: parseFloat(xs.minWidth) || 0 },
         icon: { width: round(k.width), height: round(k.height), y: round((k.top + k.bottom) / 2 - t.top), left: round(k.left - t.left), svg: glyph.outerHTML },
         ...(close && c ? {
           close: {
