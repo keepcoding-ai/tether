@@ -6,13 +6,15 @@
 //      "Fechar o cartão de espiar" closes the card; the chord Ctrl+Shift+O closes it too;
 //   3. the card is a modal dialog named after the agent, its buttons have names, the state is a polite live region; the focus starts
 //      in the terminal and Tab / Shift+Tab never leave the card;
-//   4. the keyboard goes back to where it was: a sessions panel row -> the bar's sessions button (the panel hid itself). (The
-//      channel's speech box and a context menu item are in app.peek-keys-channel.test.ts.)
+//   4. the keyboard goes back to where it was: a row of the old sessions menu (opened by the `sessions.menu` command) -> the bar's
+//      sessions button; and the bar's button itself: Enter opens the QUICK menu (66a2ff9b), clicking it again closes it, and from
+//      its "Espiar" button (a session that calls: Tab reaches it) the card opens and closes back onto the button. (The channel's
+//      speech box and a context menu item are in app.peek-keys-channel.test.ts.)
 // Run alone: node --test test/e2e/app.peek-keys.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -35,8 +37,9 @@ type Hooks = {
   palette(): { open: boolean; shown: string[]; input: string }
   drawer(): { open: boolean }
   openDrawer(): void
+  runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
 }
-declare const window: { __tether: Hooks }
+declare const window: { __tether: Hooks; tether: { notice(body: unknown): void } }
 type El = { id: string; closest(s: string): unknown; getAttribute(n: string): string | null }
 declare const document: { querySelectorAll(selector: string): { length: number }; activeElement: El | null }
 
@@ -113,6 +116,8 @@ test('cartão de espiar pelo teclado: comandos, chords quietas, foco preso, foco
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-pkeys-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const cwd = home
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
@@ -226,11 +231,11 @@ test('cartão de espiar pelo teclado: comandos, chords quietas, foco preso, foco
     await page.keyboard.press('Control+Shift+O')
     await waitClosed(page)
 
-    // ---- 4a. from a row of the sessions panel: back to the bar's sessions button ----
+    // ---- 4a. from a row of the old sessions menu (the button opens the quick menu now; the old one has its command): back to the bar's sessions button ----
     console.log('step 4a')
     await page.locator(`.panel[data-slot-id="${keep}"] .xterm`).click()
     await page.focus('#btn-sessions')
-    await page.keyboard.press('Enter')
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('sessions.menu')), 'ran')
     await page.waitForSelector('#sessions-list:not([hidden])')
     await page.locator(`#sessions-list .sx-row[data-slot="${b}"] button.peek`).focus()
     await page.keyboard.press('Enter')
@@ -238,6 +243,38 @@ test('cartão de espiar pelo teclado: comandos, chords quietas, foco preso, foco
     await page.keyboard.press('Control+Shift+O')
     await waitClosed(page)
     assert.equal((await focusIs(page)).id, 'btn-sessions', 'the keyboard is back on the sessions button')
+
+    // ---- 4b. from the bar's button: Enter opens the quick menu, a click closes it, Tab reaches "Espiar" of a session that calls ----
+    console.log('step 4b')
+    // `b` rings (a lone BEL in a shell = "waiting"): the daemon's summary lists it among the sessions that call, with its own "Espiar" button.
+    await page.evaluate(id => window.tether.notice({ t: 'input', slotId: id, data: 'Write-Host ([char]7)\r' }), b)
+    await page.waitForFunction(id => window.__tether.slots().find(s => s.slotId === id)?.attention === 'waiting', b)
+    await page.locator(`.panel[data-slot-id="${keep}"] .xterm`).click()
+    await page.focus('#btn-sessions')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('#quick-menu:not([hidden])')
+    assert.equal(await page.locator('#sessions-list:not([hidden])').count(), 0, 'Enter on the button opens the quick menu, not the old one')
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('class')), 'qm-q', 'the keyboard starts in the quick menu search box')
+    // clicking the button again closes the menu
+    await page.click('#btn-sessions')
+    await page.waitForSelector('#quick-menu[hidden]', { state: 'attached' })
+    assert.equal(await page.getAttribute('#btn-sessions', 'aria-expanded'), 'false')
+    // open it again by the keyboard and Tab to the "Espiar" of the session that calls
+    await page.focus('#btn-sessions')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(`#quick-menu .qm-act[data-slot="${b}"][data-act="peek"]`)
+    let reached = false
+    for (let i = 0; i < 12 && !reached; i++) {
+      await page.keyboard.press('Tab')
+      reached = await page.evaluate(id => document.activeElement?.getAttribute('data-act') === 'peek' && document.activeElement.getAttribute('data-slot') === id, b)
+    }
+    assert.ok(reached, 'Tab from the search box reaches "Espiar" of the session that calls')
+    await page.keyboard.press('Enter')
+    await waitPeek(page, b)
+    assert.equal(await page.locator('#quick-menu:not([hidden])').count(), 0, 'the quick menu closes when the card opens')
+    await page.keyboard.press('Control+Shift+O')
+    await waitClosed(page)
+    assert.equal((await focusIs(page)).id, 'btn-sessions', 'the keyboard is back on the sessions button (opened from the quick menu)')
 
     // (the speech box and the context-menu item are in app.peek-keys-channel.test.ts: they need the channel's pane)
   } finally {
