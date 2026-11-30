@@ -14,6 +14,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { FAKE_SOUL_CMD } from './browser-kit.ts'
@@ -62,7 +63,8 @@ function savedPanes(home: string): SavedPanel[] {
     return file.desks.flatMap(d => Object.values(d.frames.views).flatMap(v => Object.values(v.panels)))
   } catch { return [] }
 }
-const settings = (home: string): Record<string, unknown> => JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')) as Record<string, unknown>
+// The product writes flat keys ("extensions.disabled") and reads both forms; read the file the way the product does. An empty list is still written, so [] is required, not "absent".
+const settings = (home: string): Record<string, unknown> => parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value
 const disabled = (home: string): unknown => (settings(home).extensions as { disabled?: unknown } | undefined)?.disabled
 
 async function waitFor(what: string, check: () => boolean, ms = 10_000): Promise<void> {
