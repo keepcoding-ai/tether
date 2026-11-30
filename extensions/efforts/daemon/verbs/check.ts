@@ -37,7 +37,7 @@ const DONE_WORD: Record<CheckOp['op'], string> = { add: 'acrescentado', set: 'ma
 
 export const checkVerb: EffortVerbDef = {
   name: 'check',
-  description: "Change an effort's checklist: `agent` (your milestones) or `user` (left for the person); steps nest. `op`: add (`text`, `list`, `parent`, `position`), set (`item`, `state`: queued|doing|done), rename (`item`, `text`), move (`item`, `list`, `parent` (\"\" = top), `position`), remove (`item`). Progress counts leaves.",
+  description: "Change an effort's checklist: `agent` (your milestones) or `user` (left for the person); steps nest. `op`: add (`text`, `list`, `parent`, `position`), set (`item`, `state`: queued|doing|done), rename (`item`, `text`), move (`item`, `list`, `parent` (\"\" = top), `position`), remove (`item`). A step with steps under it is a group: its state comes from them (`set` is refused); progress counts leaves.",
   help: 'Mexe no checklist da frente: <frente> <op> (add --text --list --parent --position | set --item --state | rename --item --text | move --item --list --parent --position | remove --item).',
   input: {
     type: 'object',

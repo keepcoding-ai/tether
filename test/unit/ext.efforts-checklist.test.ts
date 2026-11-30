@@ -113,6 +113,21 @@ describe('store', () => {
     await assert.rejects(store.check('e_nope', { op: 'add', text: 'x' }, ANA), (x: { code?: string }) => x.code === 'no-effort')
   })
 
+  test('gestures made at the same time lose nothing: every step is kept, with its own id, in the file and the Activity', async () => {
+    const { home, store } = await setup()
+    const e = await newEffort(store)
+    const N = 25
+    const made = await Promise.all(Array.from({ length: N }, (_, i) => store.check(e.id, { op: 'add', text: `p${i}`, list: i % 2 ? 'user' : 'agent' }, i % 2 ? GUGA : ANA)))
+    assert.equal(new Set(made.map((r) => r.item.id)).size, N)
+    await Promise.all(made.map((r) => store.check(e.id, { op: 'set', item: r.item.id, state: 'done' }, ANA)))
+    const disk = JSON.parse(await readFile(join(home, 'efforts', e.id, 'checklist.json'), 'utf8'))
+    assert.equal(disk.seq, N)
+    const all = [...disk.agent, ...disk.user] as Array<{ text: string; state: string }>
+    assert.deepEqual(all.map((i) => i.text).sort(), Array.from({ length: N }, (_, i) => `p${i}`).sort())
+    assert.ok(all.every((i) => i.state === 'done'))
+    assert.equal((await store.activity(e.id, { limit: 200 })).filter((x) => x.field === 'checklist').length, 2 * N)
+  })
+
   test('a broken checklist.json reads as what can be saved of it', async () => {
     const { home, store } = await setup()
     const e = await newEffort(store)
@@ -165,7 +180,8 @@ describe('read, list, verb and request', () => {
     assert.equal(data(mv).checklist.agent[0].items[0].id, 's2')
     const top = await verb(ctx, 'check', { effort: e.id, op: 'move', item: 's2', parent: '', list: 'user' })
     assert.deepEqual(data(top).checklist.user.map((i: { id: string }) => i.id), ['s2'])
-    const same = await verb(ctx, 'check', { effort: e.id, op: 'set', item: 's1', state: 'doing' })
+    // s1 was doing; as a group it took the state of s2 (queued), and keeps it as a leaf again.
+    const same = await verb(ctx, 'check', { effort: e.id, op: 'set', item: 's1', state: 'queued' })
     assert.equal(same.text.split('\n')[0], 'Nada mudou no passo s1.')
     const rm = await verb(ctx, 'check', { effort: e.id, op: 'remove', item: 's2' })
     assert.match(rm.text, /^Passo s2 tirado: Dois!\./)
@@ -178,6 +194,11 @@ describe('read, list, verb and request', () => {
     assert.equal(await err({ op: 'set', item: 's1', state: 'stalled' }), 'bad-state')
     assert.equal(await err({ op: 'set', item: 's77', state: 'done' }), 'no-item')
     assert.equal(await err({ op: 'set', state: 'done' }), 'bad-request')
+    await verb(ctx, 'check', { effort: e.id, op: 'add', text: 'Filho', parent: 's1' })
+    const group = await verb(ctx, 'check', { effort: e.id, op: 'set', item: 's1', state: 'done' })
+    assert.equal(data(group).error, 'group-state')
+    assert.equal(group.isError, true)
+    assert.match(group.text, /é um grupo: o estado dele vem dos passos dentro dele/)
     assert.equal(await err({ op: 'move', item: 's1', parent: 's1' }), 'into-itself')
     assert.equal(await err({ op: 'add', text: 'x', position: -1 }), 'bad-request') // the shared reader of integers refuses it first
     assert.equal(data(await verb(ctx, 'check', { effort: 'e_nope', op: 'add', text: 'x' })).error, 'no-effort')

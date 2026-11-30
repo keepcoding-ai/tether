@@ -31,6 +31,7 @@ export const isCheckOp = (v: unknown): v is CheckOpName => typeof v === 'string'
 export interface CheckItem {
   id: string
   text: string
+  /** A group (a step with `items`) has no state of its own: this is the one its steps give it (`settleGroups`). */
   state: CheckState
   /** Who changed it last (added, renamed, marked or moved it), and when. */
   by: Who
@@ -56,7 +57,7 @@ export type CheckOp =
   | { op: 'remove'; item: string }
 
 export type ChecklistErrorCode =
-  | 'no-item' | 'into-itself' | 'empty-text' | 'long-text' | 'bad-list' | 'bad-state' | 'bad-position' | 'bad-op' | 'too-deep' | 'too-many'
+  | 'no-item' | 'into-itself' | 'empty-text' | 'long-text' | 'bad-list' | 'bad-state' | 'group-state' | 'bad-position' | 'bad-op' | 'too-deep' | 'too-many'
 
 export class ChecklistError extends Error {
   readonly code: ChecklistErrorCode
@@ -96,13 +97,33 @@ function normalizeItem(x: unknown, seen: Set<string>, depth: number): CheckItem 
   return item
 }
 
-/** The document from what the file holds (anything, even nothing): broken steps are dropped, `seq` never falls behind an id in use. */
+/** A group is a step with steps under it. */
+export const isGroup = (i: CheckItem): boolean => i.items !== undefined && i.items.length > 0
+
+/**
+ * Gives every group the state of its leaves, in place: all done is `done`, all queued is `queued`, anything else is `doing`.
+ * The state is kept in the item, so a group that loses its last step is a leaf with the state it showed.
+ */
+function settleGroups(items: readonly CheckItem[]): void {
+  for (const i of items) {
+    const kids = i.items ?? []
+    if (kids.length === 0) continue
+    settleGroups(kids)
+    // The states of the direct steps are enough: a subgroup is done (or queued) only when all its leaves are.
+    const first = kids[0]!.state
+    i.state = kids.every((k) => k.state === first) ? first : 'doing'
+  }
+}
+
+/** The document from what the file holds (anything, even nothing): broken steps are dropped, groups take the state of their leaves, `seq` never falls behind an id in use. */
 export function normalizeChecklist(raw: unknown): ChecklistDoc {
   const o = (raw !== null && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const seen = new Set<string>()
   const list = (v: unknown): CheckItem[] => (Array.isArray(v) ? v.map((x) => normalizeItem(x, seen, 1)).filter((x): x is CheckItem => x !== undefined) : [])
   const agent = list(o.agent)
   const user = list(o.user)
+  settleGroups(agent)
+  settleGroups(user)
   const top = [...seen].reduce((m, id) => Math.max(m, idNumber(id)), 0)
   const seq = typeof o.seq === 'number' && Number.isInteger(o.seq) && o.seq > top ? o.seq : top
   return { seq, agent, user }
@@ -166,6 +187,14 @@ const touch = (i: CheckItem, s: CheckStamp): void => { i.by = s.by; i.byName = s
 /** One gesture on the checklist. The given document is left as it was; a gesture that changes nothing has no `entry`. */
 export function applyCheck(doc: ChecklistDoc, op: CheckOp, stamp: CheckStamp): CheckResult {
   const next = clone(doc)
+  const r = gesture(next, op, stamp)
+  settleGroups(next.agent)
+  settleGroups(next.user)
+  return r
+}
+
+/** The gesture itself, on a document it may change; its groups come settled from the reader and `applyCheck` settles them after it. */
+function gesture(next: ChecklistDoc, op: CheckOp, stamp: CheckStamp): CheckResult {
   switch (op.op) {
     case 'add': {
       const text = wantText(op.text)
@@ -192,6 +221,7 @@ export function applyCheck(doc: ChecklistDoc, op: CheckOp, stamp: CheckStamp): C
     case 'set': {
       if (!isCheckState(op.state)) throw new ChecklistError('bad-state', 'o estado é queued (a fazer), doing (fazendo) ou done (feito)')
       const p = wantPlace(next, op.item)
+      if (isGroup(p.item)) throw new ChecklistError('group-state', `${p.item.id} ${quoted(p.item.text)} é um grupo: o estado dele vem dos passos dentro dele; marque esses passos`)
       if (p.item.state === op.state) return { doc: next, item: p.item }
       const was = p.item.state
       p.item.state = op.state
@@ -253,7 +283,7 @@ export function countChecklist(doc: Checklist): ChecklistCount {
   const tally = (items: readonly CheckItem[]): { done: number; total: number } => {
     let done = 0
     let total = 0
-    eachItem(items, (i) => { if (!i.items || i.items.length === 0) { total++; if (i.state === 'done') done++ } })
+    eachItem(items, (i) => { if (!isGroup(i)) { total++; if (i.state === 'done') done++ } })
     return { done, total }
   }
   return { agent: tally(doc.agent), user: tally(doc.user) }
