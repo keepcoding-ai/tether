@@ -12,9 +12,10 @@
 //   5. a tab whose desk is asleep: not-shown (nothing woken); a terminal's pane is no browser tab (0x01);
 //   6. the audit: who, which tab, how many bytes; never a byte of the image in the audit, the notes, the log or the portal's files;
 //   7. the app closed: no-app.
-// Run: TETHER_TEST_EXTENSIONS=1 npm run app:build && TETHER_BENCH_DIR=C:/atrium/.tmp/.tmp env -u TETHER_USER_DIR node --test --test-force-exit --test-concurrency=1 --test-timeout=180000 test/e2e/app.remote-shot.test.ts
+// Run (it makes its own build, with the test extensions): TETHER_BENCH_DIR=C:/atrium/.tmp/.tmp env -u TETHER_USER_DIR node --test --test-force-exit --test-concurrency=1 --test-timeout=180000 test/e2e/app.remote-shot.test.ts
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createRequire } from 'node:module'
@@ -30,6 +31,7 @@ import { isJpeg, jpegSize, SHOT_CHUNK_BYTES, SHOT_LONG_SIDE_PX, SHOT_MAX_BYTES }
 import { removeHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { actId, ORIGIN, present, registerAndUnlock } from '../unit/remoted.authenticator.ts'
 import { benchHome, FakeRelay, TestDevice, until as untilSync, type DeviceSession } from '../unit/remoted.helpers.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -62,8 +64,12 @@ body{margin:0;font:28px/1.4 system-ui,sans-serif;background:#f6f3ea;color:#222}h
   Array.from({ length: 48 }, (_, i) => `<div style="background:hsl(${(i * 37) % 360} 60% 55%)"></div>`).join('')}</div></body></html>`
 
 test('remote shot: a photo of a browser tab from afar, only an image, with no screen on the device', { timeout: 600_000 }, async () => {
-  assert.ok(existsSync(mainPath), 'TETHER_TEST_EXTENSIONS=1 npm run app:build first')
+  // Its own build: the hooks of the browser's process (`__browserTabs`) exist only with the test extensions, and the run before may have built without them.
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
+  assert.equal(build.status, 0, 'app build failed')
   const home = benchHome('tether-remote-shot-')
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const pipe = uniquePipe(home)
   const logs: string[] = []
   for (const k of Object.keys(process.env)) if (/^(TETHER_|CLAUDE)/i.test(k) || k === 'NODE_TEST_CONTEXT') delete process.env[k]
@@ -99,6 +105,7 @@ test('remote shot: a photo of a browser tab from afar, only an image, with no sc
     page.setDefaultTimeout(15_000)
     page.on('pageerror', (e) => console.error(`renderer error: ${e.stack}`))
     await page.waitForSelector('#conn.on', { timeout: 30_000 })
+    await confirmComputerOff(home)
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1440, 900) })
     const until = async (what: string, fn: () => Promise<unknown>, ms = 20_000): Promise<void> => {
       const end = Date.now() + ms
