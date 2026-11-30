@@ -114,8 +114,11 @@ test('side bars core: a v2 layout restores intact under v3; no pads, no strips',
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpBase, 'tether-sidebars-'))
-  // Part 2 is the window with no pad at all: the frame pads extension is off.
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['frame-pads', 'explorer', 'browser', 'search'] } }))
+  // Part 2 is the window with no pad at all: the frame pads extension is off, and so is every other extension that owns a pad.
+  // Pads that other extensions put on the side strips, off here so the strips hold only what each test is about:
+  //   computer.control (computer, 0b0b164a) · processes.list (processes, 036283f9) · context.inspector (context, fcab512f)
+  //   · for-agents.inventory (for-agents, db81b44a). `computer` also registers a real global shortcut (Ctrl+Alt+Esc).
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['frame-pads', 'explorer', 'browser', 'search', 'computer', 'processes', 'context', 'for-agents'] } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -208,7 +211,10 @@ test('frame pads (F10b): toggles, one per side, moving, desk swap, global, relau
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpBase, 'tether-pads-'))
   // The explorer (left strip) has its own e2e; this one is about the frame pads' sides.
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['explorer', 'browser', 'search'] } }))
+  // Pads that other extensions put on the side strips, off here so the strips hold only what each test is about:
+  //   computer.control (computer, 0b0b164a) · processes.list (processes, 036283f9) · context.inspector (context, fcab512f)
+  //   · for-agents.inventory (for-agents, db81b44a). `computer` also registers a real global shortcut (Ctrl+Alt+Esc).
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['explorer', 'browser', 'search', 'computer', 'processes', 'context', 'for-agents'] } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   const bars = (page: Page) => page.evaluate(() => window.__tether.sidebars()!)
@@ -332,9 +338,10 @@ test('frame pads in the focus (F10b-2): one focused frame, new panes, Ctrl+K, Mo
   const shots = join(atriumTmp, 'f10')
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpBase, 'tether-padfocus-'))
+  // `computer` registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
   // A folder of its own: the note the test creates lands in <cwd>/.tether/notes, never in the repo.
   const work = mkdtempSync(join(tmpBase, 'tether-padfocus-work-'))
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser'] }, theme: 'light', ui: { deskLine: true, tabBorder: true, dimUnfocused: true, dimLevel: 'medium' } }))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser', 'computer'] }, theme: 'light', ui: { deskLine: true, tabBorder: true, dimUnfocused: true, dimLevel: 'medium' } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   const frames = (page: Page) => page.evaluate(() => window.__tether.padFrames())
@@ -371,7 +378,7 @@ test('frame pads in the focus (F10b-2): one focused frame, new panes, Ctrl+K, Mo
 
     // ---- the keyboard in the pad (neutral outline) while the Foco de Mesa stays on the desk, then back ----
     const seeded = (await padPanes(page, desk1))[0]!
-    await page.waitForFunction(() => document.querySelectorAll('#workbench .frame.focused').length === 1 && !document.querySelector('#workbench .frame.focused')!.closest('#pads') && !!document.querySelector('#pads .frame.kbd-focused'))
+    await page.waitForFunction(() => document.querySelectorAll('#dock .desk-layer:not(.inactive) .frame.focused').length === 1 && !document.querySelector('#pads .frame.focused') && !!document.querySelector('#pads .frame.kbd-focused'))
     assert.equal(await page.evaluate(() => window.__tether.currentPane()), seeded, 'the active pane is the pad\'s')
     await sleep(300)
     assert.deepEqual(await dimmed(page), { pads: 0, desk: 1 }, 'the pad frame has the keyboard: the Foco de Mesa stays, only the other desk frame dims, a pad never dims')
@@ -384,7 +391,7 @@ test('frame pads in the focus (F10b-2): one focused frame, new panes, Ctrl+K, Mo
       await page.screenshot({ path: join(shots, `pad-focused-${scheme}.png`) })
     }
     await page.locator('.desk-layer:not(.inactive) .frame .panel-term:visible').first().click()
-    await page.waitForFunction(() => document.querySelectorAll('#workbench .frame.focused').length === 1 && !document.querySelector('#workbench .frame.focused')!.closest('#pads') && !document.querySelector('#pads .frame.kbd-focused'))
+    await page.waitForFunction(() => document.querySelectorAll('#dock .desk-layer:not(.inactive) .frame.focused').length === 1 && !document.querySelector('#pads .frame.focused') && !document.querySelector('#pads .frame.kbd-focused'))
     await sleep(300)
     assert.deepEqual(await dimmed(page), { pads: 0, desk: 1 }, 'back on the desk: one desk frame is the Foco, the other dims; the pad does not')
 
