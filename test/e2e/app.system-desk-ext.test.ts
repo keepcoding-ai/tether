@@ -77,11 +77,11 @@ const h = {
   deskIds: (page: Page) => page.evaluate(() => window.__tether.desks().map(d => d.id)),
   // The product's own system desks (browser.desk, regency.main) are left out: these pills are the probe's and the test's.
   pills: (page: Page) => page.evaluate(() => {
-    const own = (e: Sib | null): boolean => e?.getAttribute('data-system') === 'browser.desk' || e?.getAttribute('data-system') === 'regency.main'
+    const own = (e: Sib | null): boolean => e?.getAttribute('data-system') === 'browser.desk' || e?.getAttribute('data-system') === 'regency.main' || e?.getAttribute('data-system') === 'efforts.workbench'
     return [...document.querySelectorAll('#desk-switch .seg.sys')].filter(el => !own(el as unknown as Sib)).map(el => {
       let prev = el.previousElementSibling as unknown as Sib | null
       while (own(prev)) prev = prev!.previousElementSibling
-      return { id: el.getAttribute('data-system'), text: el.textContent, pressed: el.getAttribute('aria-pressed'), after: prev?.id ?? '' }
+      return { id: el.getAttribute('data-system'), text: el.textContent, pressed: el.getAttribute('aria-current'), after: prev?.id ?? '' }
     })
   }),
   line: (page: Page) => page.evaluate(() => document.getElementById('workbench')!.style.getPropertyValue('--desk-line-color')),

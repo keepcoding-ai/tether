@@ -269,6 +269,7 @@ export class RegencyPane {
   constructor(host: RegencyHost) {
     this.host = host
     this.element = el('div', 'rg')
+    this.element.tabIndex = -1 // takes the keyboard when nothing in it can (`holdFocus`), outside the Tab order
     this.element.dataset.tier = 'desktop'
     if (host.readOnly) this.element.dataset.readonly = ''
     this.sysView = new SystemView(host.system, {
@@ -439,6 +440,14 @@ export class RegencyPane {
     this.placeQuickColumn()
     // A move of "Sistema" between its column and its rail takes the keyboard from it: it goes back to the same element.
     if (active instanceof HTMLElement && active !== document.activeElement && active.isConnected && this.element.contains(active)) active.focus({ preventScroll: true })
+    // The new tier may fold away what has the keyboard (a tree row, on the phone): a repaint would then drop it to the body.
+    if (active && this.element.contains(active)) this.holdFocus()
+  }
+
+  /** The pane itself takes the keyboard unless something visible in it has it. */
+  private holdFocus(): void {
+    const a = document.activeElement
+    if (!a || !this.element.contains(a) || a.getClientRects().length === 0) this.element.focus({ preventScroll: true })
   }
 
   /** Where the keyboard is among the side places (for the tier's change). */
@@ -950,7 +959,8 @@ export class RegencyPane {
 
   focus(): void {
     if (this.embed) this.embed.focus()
-    else this.element.querySelector<HTMLElement>('[data-target]')?.focus({ preventScroll: true })
+    else [...this.element.querySelectorAll<HTMLElement>('[data-target]')].find(e => e.getClientRects().length > 0)?.focus({ preventScroll: true })
+    this.holdFocus()
   }
 
   dispose(): void {
