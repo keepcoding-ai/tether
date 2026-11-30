@@ -949,6 +949,8 @@ export class RegencyPane implements PaneWork {
 
   pending(): Pending { return this.sum.pending() }
 
+  settle(): Promise<boolean> { return this.sum.settle!() }
+
   capture(): RegencyDraft | undefined {
     const sum = this.sum.capture!()
     return sum === undefined ? undefined : new RegencyDraft(this.seats.ids(), sum)
@@ -1286,7 +1288,9 @@ export class RegencyPane implements PaneWork {
       if (next === undefined) { finish(); return }
       mine.sent = true
       input.readOnly = true
-      void this.work.run('rename', 'nome sendo salvo', async () => commit(next)).catch(() => false).then(ok => {
+      void this.work.saveField('rename', 'nome sendo salvo', async () => {
+        let ok = false
+        try { ok = await commit(next) } catch { /* refused */ }
         if (!this.disposed) {
           finish()
           if (!ok) for (const p of this.renamePart(mine, input.value)) this.work.keep(p)

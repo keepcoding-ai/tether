@@ -82,7 +82,8 @@ export function createHeader(deps: HeaderDeps): Header {
     if (title.value === sending?.text) return
     const mine = { text: title.value }
     sending = mine
-    void work.run('title', 'título sendo salvo', () => deps.acts.act('set', { effort: cur!.effort.id, title: c.save })).then(ok => {
+    void work.saveField('title', 'título sendo salvo', async () => {
+      const ok = await deps.acts.act('set', { effort: cur!.effort.id, title: c.save })
       if (sending === mine) sending = undefined
       // Refused: what was typed stays. Saved: what was typed after it is over it.
       if (ok && typed()) base = mine.text

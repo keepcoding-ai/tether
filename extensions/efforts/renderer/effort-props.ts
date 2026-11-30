@@ -155,7 +155,8 @@ export function createProps(deps: PropsDeps): Props {
       const change = cancel || !textTyped(text, base) ? undefined : textChange(text, valueOf(p.key, r))
       done()
       if (change === undefined) return
-      void work.run('prop', `${p.label}: sendo salvo`, () => deps.acts.act('set', { effort: r.effort.id, [p.key]: change })).then(ok => {
+      void work.saveField('prop', `${p.label}: sendo salvo`, async () => {
+        const ok = await deps.acts.act('set', { effort: r.effort.id, [p.key]: change })
         if (ok || work.ended) return
         // Refused: what was typed stays, in the cell or, with the cell open again or another value in it, waiting for it.
         if (input.hidden && cur && valueOf(p.key, cur) === base) cell.open(text, base)

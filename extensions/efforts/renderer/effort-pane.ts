@@ -198,6 +198,8 @@ export class EffortPane implements IContentRenderer, PaneWork {
 
   pending(): Pending { return this.sum.pending() }
 
+  settle(): Promise<boolean> { return this.sum.settle!() }
+
   capture(): PaneDraft | undefined {
     const sum = this.sum.capture!()
     return sum === undefined ? undefined : new PaneDraft(this.effortId, this.seats.map(s => s.channelId), sum)
@@ -409,6 +411,7 @@ export class EffortPaneShell implements IContentRenderer, PaneWork {
   }
 
   pending(): Pending { return this.pane?.pending() ?? [] }
+  async settle(): Promise<boolean> { return this.pane?.settle() ?? true }
   capture(): unknown { return this.pane?.capture() }
   restore(draft: unknown): boolean { return this.pane?.restore(draft) ?? false }
   leaving(): () => void { return this.pane?.leaving() ?? (() => {}) }
