@@ -331,7 +331,7 @@ describe('who may do what', () => {
       assert.equal(applyCheck(raw(), { op: 'add', text: 'x', state }, ANA).item.state, 'queued')
     }
     assert.equal(applyCheck(raw(), { op: 'add', text: 'x', list: 'user' }, ANA).item.state, 'queued')
-    assert.equal(applyCheck(raw(), { op: 'rename', item: 's7', text: 'x' }, ANA).item.state, 'done')
+    assert.equal(applyCheck(raw(), { op: 'rename', item: 's4', text: 'x' }, ANA).item.state, 'queued')
     assert.equal(applyCheck(raw(), { op: 'move', item: 's7', position: 0 }, ANA).item.state, 'done')
     assert.equal(applyCheck(raw(), { op: 'remove', item: 's7' }, ANA).item.id, 's7')
   })
@@ -350,10 +350,8 @@ describe('who may do what', () => {
   })
 
   test('a group of user that loses its last step is a queued leaf, and so are the groups above it', () => {
-    for (const op of [{ op: 'remove', item: 's6' }, { op: 'move', item: 's6', parent: null }] as CheckOp[]) {
-      const doc = applyCheck(raw(), op, ANA).doc
-      assert.deepEqual([stateOf(doc, 's5'), findItem(doc, 's5')!.item.items], ['queued', undefined])
-    }
+    const gone = applyCheck(raw(), { op: 'remove', item: 's6' }, ANA).doc
+    assert.deepEqual([stateOf(gone, 's5'), findItem(gone, 's5')!.item.items], ['queued', undefined])
     const nested = normalizeChecklist({ user: [{ id: 's1', text: 'g', items: [{ id: 's2', text: 'h', items: [{ id: 's3', text: 'k', state: 'done' }] }] }] })
     const doc = run([{ op: 'remove', item: 's3' }], nested)
     assert.deepEqual([stateOf(doc, 's1'), stateOf(doc, 's2')], ['queued', 'queued'])
@@ -365,9 +363,88 @@ describe('who may do what', () => {
     refused({ op: 'add', text: 'x', parent: 's7' }, ANA, 'done-parent')
     refused({ op: 'move', item: 's4', parent: 's7' }, ANA, 'done-parent')
     refused({ op: 'move', item: 's3', parent: 's7' }, ANA, 'done-parent')
-    refused({ op: 'move', item: 's7', parent: 's4' }, ANA, 'marked-child')
-    refused({ op: 'move', item: 's5', parent: 's4' }, ANA, 'marked-child')
-    assert.equal(stateOf(applyCheck(raw(), { op: 'move', item: 's7', parent: 's5' }, ANA).doc, 's5'), 'done')
+    refused({ op: 'move', item: 's7', parent: 's4' }, ANA, 'marked-parent')
+    refused({ op: 'move', item: 's5', parent: 's4' }, ANA, 'marked-parent')
+  })
+})
+
+describe('an agent does not change what a mark of the person means', () => {
+  // user: s1 > (s2 > (s3 done, s4 queued), s5 done); s6 done; s7 queued; s8 > s9 queued. agent: s10 queued, s11 > s12 done
+  const raw = () => normalizeChecklist({
+    agent: [{ id: 's10', text: 'a' }, { id: 's11', text: 'ag', items: [{ id: 's12', text: 'ak', state: 'done' }] }],
+    user: [
+      { id: 's1', text: 'top', items: [{ id: 's2', text: 'sub', items: [{ id: 's3', text: 'd', state: 'done' }, { id: 's4', text: 'q' }] }, { id: 's5', text: 'e', state: 'done' }] },
+      { id: 's6', text: 'f', state: 'done' }, { id: 's7', text: 'x' }, { id: 's8', text: 'g', items: [{ id: 's9', text: 'k' }] },
+    ],
+  })
+  const refused = (op: CheckOp, c: string, doc = raw(), text = /./): void => {
+    const before = JSON.stringify(doc)
+    assert.throws(() => applyCheck(doc, op, ANA), (e: unknown) => code(c)(e) && text.test((e as Error).message), JSON.stringify(op))
+    assert.equal(JSON.stringify(doc), before)
+  }
+  const stateOf = (doc: ChecklistDoc, id: string): string => findItem(doc, id)!.item.state
+
+  test('rename: refused on a done leaf and on a group holding one, at any level; allowed on what is to do and in agent', () => {
+    // s6 a leaf (also to the text it has), s2 holds one directly, s1 of `only` just holds one two levels down
+    for (const text of ['new', 'f']) refused({ op: 'rename', item: 's6', text }, 'marked-rename', raw(), /acrescente outro passo, a fazer/)
+    refused({ op: 'rename', item: 's2', text: 'new' }, 'marked-rename')
+    const only = normalizeChecklist({ user: [{ id: 's1', text: 'a', items: [{ id: 's2', text: 'b', items: [{ id: 's3', text: 'c', state: 'done' }, { id: 's4', text: 'd' }] }] }] })
+    refused({ op: 'rename', item: 's1', text: 'new' }, 'marked-rename', only)
+    for (const item of ['s4', 's7', 's8', 's11', 's12']) assert.equal(applyCheck(raw(), { op: 'rename', item, text: 'new' }, ANA).item.text, 'new')
+  })
+
+  test('move of what holds a done: another parent, into a group, out to the top are refused; the order among siblings is not', () => {
+    for (const op of [
+      { op: 'move', item: 's3', parent: 's1' }, { op: 'move', item: 's3', parent: 's8' }, { op: 'move', item: 's2', parent: 's8' },
+      { op: 'move', item: 's6', parent: 's8' }, { op: 'move', item: 's1', parent: 's8' },
+      { op: 'move', item: 's3', parent: null }, { op: 'move', item: 's2', parent: null }, { op: 'move', item: 's3', list: 'user' },
+    ] as CheckOp[]) refused(op, 'marked-parent')
+    for (const item of ['s1', 's3', 's6']) refused({ op: 'move', item, list: 'agent' }, 'marked-move')
+    for (const op of [
+      { op: 'move', item: 's3', position: 1 }, { op: 'move', item: 's3', parent: 's2', position: 1 }, { op: 'move', item: 's2', parent: 's1', list: 'user', position: 1 },
+      { op: 'move', item: 's1', position: 1 }, { op: 'move', item: 's6', parent: null, position: 0 }, { op: 'move', item: 's6', list: 'user', position: 0 },
+    ] as CheckOp[]) assert.ok(applyCheck(raw(), op, ANA).entry, JSON.stringify(op))
+    assert.ok(applyCheck(raw(), { op: 'move', item: 's7', parent: 's8' }, ANA).entry)
+    assert.ok(applyCheck(raw(), { op: 'move', item: 's12', parent: 's10' }, ANA).entry)
+  })
+
+  test('no gesture leaves a group showing as done: remove and move out, one and two levels up', () => {
+    const outs = (item: string): CheckOp[] => [
+      { op: 'remove', item }, { op: 'move', item, parent: null }, { op: 'move', item, parent: 's8' }, { op: 'move', item, list: 'agent' }, { op: 'move', item, parent: 's10' },
+    ]
+    // s4 is all that is to do in s2 and, through it, in s1: the message names the deepest.
+    for (const op of outs('s4')) refused(op, 'unmarked-done', raw(), /s2 "sub" apareceria como feito/)
+    // A whole subgroup to do leaving has the same effect.
+    const nested = normalizeChecklist({ agent: [{ id: 's10', text: 'a' }], user: [
+      { id: 's1', text: 'top', items: [{ id: 's2', text: 'mid', items: [{ id: 's3', text: 'd', state: 'done' }, { id: 's4', text: 'sub', items: [{ id: 's5', text: 'q' }] }] }, { id: 's6', text: 'e', state: 'done' }] },
+      { id: 's8', text: 'g', items: [{ id: 's9', text: 'k' }] },
+    ] })
+    for (const op of outs('s4')) refused(op, 'unmarked-done', nested, /s2 "mid"/)
+    // The emptied group is a leaf to do, so nothing above it is done.
+    assert.deepEqual(['s1', 's2', 's4'].map((id) => stateOf(run([{ op: 'remove', item: 's5' }], nested), id)), ['doing', 'doing', 'queued'])
+    // An old doing counts as to do.
+    const old = normalizeChecklist({ user: [{ id: 's1', text: 'g', items: [{ id: 's2', text: 'd', state: 'done' }, { id: 's3', text: 'o', state: 'doing' }] }] })
+    refused({ op: 'remove', item: 's3' }, 'unmarked-done', old)
+    // With another step to do there, it may go.
+    assert.equal(stateOf(run([{ op: 'add', text: 'n', parent: 's2' }, { op: 'remove', item: 's4' }], raw()), 's2'), 'doing')
+  })
+
+  test('taking out a done step or a whole group is allowed, unless a group above would become done; agent is as before', () => {
+    assert.equal(stateOf(run([{ op: 'remove', item: 's3' }], raw()), 's2'), 'queued')
+    assert.equal(stateOf(run([{ op: 'remove', item: 's5' }], raw()), 's1'), 'doing')
+    assert.equal(findItem(run([{ op: 'remove', item: 's1' }], raw()), 's1'), undefined)
+    refused({ op: 'remove', item: 's2' }, 'unmarked-done', raw(), /s1 "top"/)
+    const done = normalizeChecklist({ user: [{ id: 's1', text: 'g', items: [{ id: 's2', text: 'a', state: 'done' }, { id: 's3', text: 'b', state: 'done' }] }] })
+    assert.equal(stateOf(run([{ op: 'remove', item: 's2' }], done), 's1'), 'done') // it already showed done
+    const agent = run([{ op: 'add', text: 'n', parent: 's11' }], raw())
+    assert.equal(stateOf(run([{ op: 'remove', item: 's13' }], agent), 's11'), 'done')
+  })
+
+  test('step by step: a new step under X, a done one moved into X, the new one out: it stops at the move, the marks intact', () => {
+    const withNew = run([{ op: 'add', text: 'n', parent: 's7' }], raw()) // s13
+    refused({ op: 'move', item: 's6', parent: 's7' }, 'marked-parent', withNew)
+    const doc = run([{ op: 'remove', item: 's13' }], withNew)
+    assert.deepEqual(['s3', 's5', 's6', 's7'].map((id) => stateOf(doc, id)), ['done', 'done', 'done', 'queued'])
   })
 })
 

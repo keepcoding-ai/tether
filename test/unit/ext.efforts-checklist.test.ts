@@ -237,7 +237,7 @@ describe('read, list, verb and request', () => {
   })
 
   test('the verb in user: never set nor add with a state; a marked step keeps its list; no mark is made or lost', async () => {
-    const { ctx, store } = await setup()
+    const { ctx, home, store } = await setup()
     const e = await createEffort(ctx, ANA, { title: 'Donos' })
     const check = (args: Record<string, unknown>) => verb(ctx, 'check', { effort: e.id, ...args })
     const err = async (args: Record<string, unknown>): Promise<unknown> => data(await check(args)).error
@@ -255,7 +255,20 @@ describe('read, list, verb and request', () => {
     await check({ op: 'set', item: 's4', state: 'doing' })
     for (const args of [{ item: 's2', list: 'agent' }, { item: 's3', parent: 's5' }, { item: 's4', list: 'user' }, { item: 's4', parent: 's1' }]) assert.equal(await err({ op: 'move', ...args }), 'marked-move')
     assert.equal(await err({ op: 'add', text: 'x', parent: 's3' }), 'done-parent')
-    assert.equal(await err({ op: 'move', item: 's3', parent: 's1' }), 'marked-child')
+    const path = join(home, 'efforts', e.id, 'checklist.json')
+    await check({ op: 'add', text: 'q', parent: 's2' }) // s6
+    for (const [args, c, text] of [
+      [{ op: 'rename', item: 's3', text: 'x' }, 'marked-rename', /já foi marcado como feito pela pessoa.*acrescente outro passo, a fazer/],
+      [{ op: 'move', item: 's3', parent: 's1' }, 'marked-parent', /só muda de ordem entre os mesmos irmãos/],
+      [{ op: 'remove', item: 's6' }, 'unmarked-done', /s2 "g" apareceria como feito sem a pessoa marcar nada.*acrescente antes em s2 outro passo a fazer/],
+    ] as const) {
+      const before = await readFile(path, 'utf8')
+      const r = await check(args)
+      assert.equal(r.isError, true)
+      assert.equal(data(r).error, c)
+      assert.match(r.text, text)
+      assert.equal(await readFile(path, 'utf8'), before)
+    }
     assert.equal(data(await check({ op: 'move', item: 's5', parent: 's1' })).item.state, 'queued')
     assert.equal(data(await check({ op: 'move', item: 's5', list: 'agent' })).item.state, 'queued')
     const emptied = data(await check({ op: 'remove', item: 's3' }))

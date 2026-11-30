@@ -59,7 +59,9 @@ efforts_check {"effort": "e_…", "op": "add", "text": "Gráfico por região", "
 efforts_check {"effort": "e_…", "op": "set", "item": "s2", "state": "doing"}               // queued, doing ou done
 ```
 
-Cada lista é marcada por quem faz o trabalho. Você nunca marca `user`: só a pessoa marca, e o passo nasce a fazer (`add` sem `state`); ali você acrescenta, renomeia, move e tira. A pessoa nunca marca nem altera `agent`. Só troca de lista o passo a fazer, com tudo dentro dele a fazer. Em `user`, um passo feito não recebe passos dentro, e um passo a fazer não recebe um passo já marcado.
+Cada lista é marcada por quem faz o trabalho. Você nunca marca `user`: só a pessoa marca, e o passo nasce a fazer (`add` sem `state`); ali você acrescenta, renomeia, move e tira. A pessoa nunca marca nem altera `agent`. Só troca de lista o passo a fazer, com tudo dentro dele a fazer. 
+
+Você também não muda o que a marca da pessoa quer dizer. Em `user`, um passo feito, ou um grupo com algo feito dentro, fica com o mesmo texto e o mesmo pai (só muda de ordem entre os irmãos), e um passo feito não recebe passos dentro. Tirar ou mover um passo a fazer é recusado quando algum grupo passaria a aparecer como feito. Se o trabalho mudou, acrescente outro passo, a fazer. Tirar um passo feito, ou um grupo inteiro, pode, desde que nenhum grupo acima passe a feito.
 
 `rename`, `move` e `remove` ajustam. O estado de um grupo vem dos passos dentro dele: marque os passos, não o grupo. O progresso conta só os passos sem filhos.
 
