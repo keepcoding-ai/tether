@@ -169,7 +169,8 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
       create: () => new views.View() as unknown as IContentRenderer,
       tab,
       has: id => id.startsWith(CHANNEL_PANE_PREFIX) && tabOf(channelIdOfPane(id)) !== undefined,
-      // A speech or a poll being written lives only in the box (its content's `pending`).
+      // The instance answers for what it would lose (channel-pane.ts `pending`): the box, the poll form, the reasons of the
+      // votes and what is in progress.
       work: 'content',
       // The channel's one menu, from `channelMenu` (texts.ts): the tab's right click and the bar's "⋯" both land here.
       // The menu takes headings (the core's `fromExtMenu`); only the declared parameter type of `context` leaves them out.
