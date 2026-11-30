@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { DockviewPanel } from 'dockview-core'
-import { at, EFFORT, effort, FakeDaemon, page, settle } from './support/effort-dom.ts'
+import { at, EFFORT, effort, FakeDaemon, type FakeElement, page, settle } from './support/effort-dom.ts'
 import { House, loadCard, Terminal, type Api, type Content, type Lib, type Options, type PaneType } from './support/peek-rig.ts'
 import { BENCH, BenchHouse, loadWorkbench } from './support/workbench-dom.ts'
 
@@ -325,14 +325,17 @@ describe('what the card shows', () => {
     assert.deepEqual([shown(house), house.card.paneId], [[], 'note:t'])
   })
 
-  test('today: a screen asked from a menu over a copy leaves the copy alive, out of reach and out of the answer', () => {
-    const { house, effort } = watched()
-    house.card.openPane('effort:t')
+  test('a screen asked from a menu over a copy, or over a lent tab, lets it go first, as any other does', () => {
+    const { house } = watched()
     const menu = page.createElement('button')
-    assert.deepEqual(during(house, () => { house.main.peekNew('note', { id: 'note:s' }, menu) }).slice(1), [])
+    page.body.append(menu)
+    house.card.openPane('effort:t')
+    assert.deepEqual(during(house, () => { house.main.peekNew('note', { id: 'note:s' }, menu) }).slice(1), ['dispose effort2 []', 'card closes', 'card opens'])
     assert.deepEqual(shown(house), ['screen note:s'])
     assert.deepEqual(during(house, () => { house.card.close() }), ['dispose note2 []', 'card closes'])
-    assert.deepEqual([effort.made.length, house.log.some(l => l.startsWith('dispose effort'))], [2, false])
+    house.card.openPane('note:t')
+    assert.deepEqual(during(house, () => { house.main.peekNew('note', { id: 'note:r' }, menu) }).slice(1), ['back note:t', 'card closes', 'card opens'])
+    assert.deepEqual([shown(house), house.tabs.get('note:t')!.shell.loanState], [['screen note:r'], 'home'])
   })
 
   test('reading builds, shows and changes nothing', () => {
@@ -361,6 +364,160 @@ describe('what the card shows', () => {
     assert.deepEqual(refs.map(r => r.deref()), [undefined, undefined])
     assert.deepEqual(shown(house), [])
   })
+})
+
+/** An element on the page the card can sit over. */
+function area(): FakeElement {
+  const over = page.createElement('div')
+  over.getBoundingClientRect = () => ({ left: 0, top: 0, right: 900, bottom: 600, width: 900, height: 600 })
+  page.body.append(over)
+  return over
+}
+
+/** A house with two tabs of each kind, and a third type for the screens. */
+function full(): House {
+  const house = houseOf([new ProbeType('note'), new ProbeType('effort', 'fresh'), new ProbeType('page')])
+  for (const n of [1, 2]) { house.tab('note', { id: `note:${n}` }); house.tab('effort', { id: `effort:${n}` }) }
+  return house
+}
+
+type Kind = 'copy' | 'loan' | 'screen' | 'own terminal' | 'lent terminal'
+
+/** Something in the card: where it is, how its going is told, and how it is told once it has gone (or has not). */
+interface Shown { view: string | undefined; element: FakeElement; fate(): string; gone: string; kept: string }
+
+function show(house: House, kind: Kind, n: number, over?: FakeElement, from?: FakeElement): Shown {
+  const { card } = house
+  const where = { ...(over ? { over } : {}), ...(from ? { from } : {}) }
+  const disposed = (c: Content): number => house.disposals.get(c) ?? 0
+  if (kind === 'screen') {
+    house.main.peekNew('page', { id: `page:${n}`, ...(over ? { over } : {}) }, from)
+    const { content } = card.views()[0]!
+    return { view: `screen page:${n}`, element: content.element, fate: () => `dispose ${disposed(content)}`, gone: 'dispose 1', kept: 'dispose 0' }
+  }
+  if (kind === 'own terminal') {
+    card.open(`own${n}`, undefined, from)
+    const t = house.terminals.at(-1)!
+    return { view: undefined, element: t.element, fate: () => `dispose ${t.disposals}, giveBack ${t.returns}`, gone: 'dispose 1, giveBack 0', kept: 'dispose 0, giveBack 0' }
+  }
+  if (kind === 'lent terminal') {
+    const t = new Terminal(`lent${n}`)
+    card.open(t.slotId, t, from)
+    return {
+      view: `loan lent${n}`, element: t.element, fate: () => `dispose ${t.disposals}, giveBack ${t.returns}, ${t.isLent ? 'lent' : 'home'}`,
+      gone: 'dispose 0, giveBack 1, home', kept: 'dispose 0, giveBack 0, lent',
+    }
+  }
+  const id = `${kind === 'copy' ? 'effort' : 'note'}:${n}`
+  card.openPane(id, where)
+  const { content } = card.views()[0]!
+  const loan = house.loans.at(-1)!
+  const { shell } = house.tabs.get(id)!
+  const fate = (): string => `dispose ${disposed(content)}, giveBack ${loan.returns}, its tab ${shell.loanState}`
+  return kind === 'copy'
+    ? { view: `copy ${loan.id}`, element: content.element, fate, gone: 'dispose 1, giveBack 1, its tab home', kept: 'dispose 0, giveBack 0, its tab home' }
+    : { view: `loan ${id}`, element: content.element, fate, gone: 'dispose 0, giveBack 1, its tab home', kept: 'dispose 0, giveBack 0, its tab lent' }
+}
+
+describe('something else in the card: what was there goes, once, or is still there', () => {
+  const BEFORE: Array<{ kinds: Kind[]; docked: boolean }> = [
+    ...(['copy', 'loan', 'screen'] as const).flatMap(k => [{ kinds: [k], docked: false }, { kinds: [k], docked: true }]),
+    ...(['own terminal', 'lent terminal'] as const).flatMap(k => [{ kinds: [k], docked: false }, { kinds: [k, 'screen'] as Kind[], docked: false }]),
+  ]
+  /** 'same' is the place a docked one was in; there is none for a modal one. */
+  const NEXT: Array<{ kind: Kind; place: 'modal' | 'same' | 'other' }> = [
+    ...(['copy', 'loan', 'screen'] as const).flatMap(kind => (['modal', 'same', 'other'] as const).map(place => ({ kind, place }))),
+    { kind: 'own terminal', place: 'modal' }, { kind: 'lent terminal', place: 'modal' },
+  ]
+  for (const { kinds, docked } of BEFORE) {
+    for (const from of ['nothing', 'outside', 'inside'] as const) {
+      test(`${[...kinds].reverse().join(' over ')} (${docked ? 'docked' : 'modal'}), asked from ${from}`, () => {
+        const told: string[] = []
+        const expected: string[] = []
+        for (const { kind, place } of NEXT) {
+          if (place === 'same' && !docked) continue
+          const house = full()
+          const first = area()
+          const over = place === 'same' ? first : place === 'other' ? area() : undefined
+          const was = kinds.map(k => show(house, k, 1, docked ? first : undefined))
+          const button = page.createElement('button')
+          if (from === 'outside') page.body.append(button)
+          else was.at(-1)!.element.append(button)
+          const now = show(house, kind, 2, over, from === 'nothing' ? undefined : button)
+
+          // Only a terminal stays, under a modal screen.
+          const stays = (i: number): boolean => i === 0 && kinds[0]!.endsWith('terminal') && kind === 'screen' && place === 'modal'
+          const name = `${kind} (${place})`
+          told.push(`${name}: ${[...was, now].map(s => s.fate()).join(' | ')} | views: ${shown(house).join(', ')}`)
+          expected.push(`${name}: ${[...was.map((s, i) => (stays(i) ? s.kept : s.gone)), now.kept].join(' | ')} | views: ${[now.view, ...was.filter((_, i) => stays(i)).map(s => s.view)].filter(v => v !== undefined).join(', ')}`)
+          // What lives with neither a tab nor a view.
+          const strays = (): number => {
+            const owned = new Set([...[...house.tabs.values()].map(t => t.shell), ...house.card.views()].map(o => o.content))
+            return [...house.alive].filter(c => !owned.has(c)).length
+          }
+          told.push(`${name}: ${strays()} stray(s)`)
+          expected.push(`${name}: 0 stray(s)`)
+
+          house.card.close()
+          told.push(`${name}, closed: ${[...was, now].map(s => s.fate()).join(' | ')} | views: ${shown(house).join(', ')} | ${strays()} stray(s)`)
+          expected.push(`${name}, closed: ${[...was, now].map(s => s.gone).join(' | ')} | views:  | 0 stray(s)`)
+        }
+        assert.deepEqual(told, expected)
+      })
+    }
+  }
+})
+
+describe('something else in the card: where the keyboard goes back', () => {
+  /** Each place of peek.ts where the card closes to show something else: what is there, and what comes. */
+  const SWAPS: Array<{ name: string; was: Kind; docked: boolean; now: Kind; over: boolean }> = [
+    { name: 'a tab over a screen', was: 'screen', docked: false, now: 'copy', over: false },
+    { name: 'a tab, docked now', was: 'copy', docked: false, now: 'loan', over: true },
+    { name: 'a terminal over a copy', was: 'copy', docked: true, now: 'own terminal', over: false },
+    { name: 'a terminal over a docked screen', was: 'screen', docked: true, now: 'lent terminal', over: false },
+    { name: 'a screen over a lent tab', was: 'loan', docked: false, now: 'screen', over: false },
+    { name: 'a screen over a docked copy, in its place', was: 'copy', docked: true, now: 'screen', over: true },
+    { name: 'a screen, docked now', was: 'screen', docked: false, now: 'screen', over: true },
+  ]
+  for (const swap of SWAPS) {
+    for (const from of ['nothing', 'outside', 'inside', 'the header', 'what is gone', 'inside, and nothing before'] as const) {
+      test(`${swap.name}, asked from ${from}`, async () => {
+        const house = full()
+        // The lent tab's content goes back to the page: still not where the keyboard goes.
+        for (const { shell } of house.tabs.values()) page.body.append(shell.element)
+        const focused: string[] = []
+        const button = (name: string): FakeElement => {
+          const b = page.createElement('button')
+          const focus = b.focus.bind(b)
+          b.focus = () => { focused.push(name); focus() }
+          page.body.append(b)
+          return b
+        }
+        const over = area()
+        const before = button('before')
+        before.focus()
+        const was = show(house, swap.was, 1, swap.docked ? over : undefined)
+        await settle()
+        const asked = button('asked')
+        if (from.startsWith('inside')) was.element.append(asked)
+        if (from === 'the header') at({ element: house.card.root }, 'header').append(asked)
+        if (from !== 'nothing') asked.focus()
+        if (from === 'what is gone') asked.remove()
+        if (from.endsWith('nothing before')) before.remove()
+        focused.length = 0
+
+        show(house, swap.now, 2, swap.over ? over : undefined, from === 'nothing' ? undefined : asked)
+        await settle()
+        assert.deepEqual([focused, house.fallbacks], [[], 0], 'the swap itself gives it to neither')
+        const back = from === 'outside' ? asked : before
+        // Docked, the same element is the one out of the card whose Esc closes it.
+        if (swap.over) assert.ok(house.card.escClosesAt(back))
+        if (swap.over && from.startsWith('inside')) assert.ok(!house.card.escClosesAt(asked))
+        house.card.close()
+        assert.deepEqual([focused, house.fallbacks], from.endsWith('nothing before') ? [[], 1] : [[back === asked ? 'asked' : 'before'], 0])
+      })
+    }
+  }
 })
 
 describe('a loan', () => {
