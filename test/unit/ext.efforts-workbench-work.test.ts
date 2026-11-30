@@ -719,20 +719,71 @@ describe('workbench work: each instance by itself', () => {
 })
 
 describe('workbench: the instance the type answers by', () => {
-  test('one that leaves after another came does not take its place', async () => {
-    const [one, two] = [await house.open(), await house.open()]
-    house.gone(one)
-    assert.equal(house.type.has(BENCH), true)
+  const VIEWS = ['list', 'mural', 'panel']
+  /** The nth one of a test, told from the others by its view. */
+  const nth = (n: number): Promise<Bench> => house.open({ wb: { view: VIEWS[n] } })
+
+  /** `has`, `focus` and `snapshot` all answer by this one, or all by none. */
+  const answersBy = (bench: Bench | undefined, n?: number): void => {
+    page.activeElement = null
     house.type.focus(BENCH)
-    assert.equal(page.activeElement, two.element)
+    const shown = house.hooks.get('snapshot')!() as { view: string } | undefined
+    assert.equal(house.type.has(BENCH), bench !== undefined, 'has')
+    assert.ok(page.activeElement === (bench?.element ?? null), 'focus')
+    assert.equal(shown?.view, n === undefined ? undefined : VIEWS[n], 'snapshot')
+    assert.equal(house.type.has('efforts:another'), false, 'never by another id')
+  }
+
+  test('none, one, and none again', async () => {
+    answersBy(undefined)
+    const one = await nth(0)
+    answersBy(one, 0)
+    house.gone(one)
+    answersBy(undefined)
   })
 
-  // `live` (renderer.ts) holds one instance: the newer one takes the place of the older, which does not get it back.
-  test('the newer one leaves and the older stays: the type still answers by it', { todo: 'needs more than one instance in `live`' }, async () => {
-    const [one, two] = [await house.open(), await house.open()]
+  test('the newest one answers; the older one leaves, then the newer one', async () => {
+    const [one, two] = [await nth(0), await nth(1)]
+    answersBy(two, 1)
+    house.gone(one)
+    answersBy(two, 1)
     house.gone(two)
-    assert.equal(house.type.has(BENCH), true)
+    answersBy(undefined)
+  })
+
+  test('the newer one leaves: the older one answers, until it leaves too', async () => {
+    const [one, two] = [await nth(0), await nth(1)]
+    house.gone(two)
+    answersBy(one, 0)
+    house.gone(one)
+    answersBy(undefined)
+  })
+
+  for (const first of [0, 1]) {
+    test(`a third one comes after the ${first === 0 ? 'older' : 'newer'} one left: it answers, and then the one that stayed`, async () => {
+      const both = [await nth(0), await nth(1)]
+      house.gone(both[first]!)
+      const third = await nth(2)
+      answersBy(third, 2)
+      house.gone(third)
+      answersBy(both[1 - first], 1 - first)
+    })
+  }
+
+  test('three, and the one in the middle leaves first: it is never answered by', async () => {
+    const [one, two, three] = [await nth(0), await nth(1), await nth(2)]
+    house.gone(two)
+    answersBy(three, 2)
+    house.gone(three)
+    answersBy(one, 0)
+  })
+
+  test('a control of the one that answers keeps the keyboard', async () => {
+    const [one, two] = [await nth(0), await nth(1)]
+    house.gone(two)
+    const button = at(one, '.ef-head .ef-btn.pri')
+    button.focus()
     house.type.focus(BENCH)
-    assert.equal(page.activeElement, one.element)
+    assert.ok(page.activeElement === button)
   })
 })

@@ -29,7 +29,9 @@ const OPENED_MAX = 50
 
 export function activate(ui: TetherUi): Disposable[] {
   const client = new EffortsClient(ui.daemon)
-  let live: WorkbenchPane | undefined
+  /** The live Workbenches, in the order they were made: the type answers by the newest. */
+  const benches = new Set<WorkbenchPane>()
+  const newestBench = (): WorkbenchPane | undefined => [...benches].at(-1)
   const opened: string[] = []
   // The tab and agent facts, read once per change of the world (a card asks for its owner on every paint).
   let treeCache: Map<string, TreePane> | undefined
@@ -152,7 +154,7 @@ export function activate(ui: TetherUi): Disposable[] {
   client.start()
 
   ui.test.expose('open', open)
-  ui.test.expose('snapshot', () => live?.snapshot())
+  ui.test.expose('snapshot', () => newestBench()?.snapshot())
   ui.test.expose('opened', () => [...opened])
   ui.test.expose('request', (name: string, args?: unknown) => client.request(name, args))
   ui.test.expose('openEffort', openEffort)
@@ -188,18 +190,21 @@ export function activate(ui: TetherUi): Disposable[] {
       ...WORKBENCH_LAYOUT, hasSlot: false, icon: 'squares-four',
       create: () => {
         client.start()
-        const pane = new WorkbenchPane(host, () => { if (live === pane) live = undefined })
+        const pane = new WorkbenchPane(host, () => { benches.delete(pane) })
         pane.element.tabIndex = -1 // takes the keyboard when revealed (`focus` below), outside the Tab order
         pane.element.style.outline = 'none'
-        live = pane
+        benches.add(pane)
         return pane as unknown as IContentRenderer
       },
       tab: workbenchTab({ docked: () => effortEmbeds.docked() !== undefined, onDidChangeDock: l => effortEmbeds.onDidChangeDock(l), close: id => { ui.panes.close(id) } }),
-      // Each instance answers by itself, never by `live`.
+      // Each instance answers by itself, never by `newestBench`.
       work: 'content',
-      has: id => id === WORKBENCH_PANE_ID && live !== undefined,
+      has: id => id === WORKBENCH_PANE_ID && newestBench() !== undefined,
       // A control of it that already has the keyboard keeps it.
-      focus: () => { if (live && !live.element.contains(document.activeElement)) live.element.focus({ preventScroll: true }) },
+      focus: () => {
+        const pane = newestBench()
+        if (pane && !pane.element.contains(document.activeElement)) pane.element.focus({ preventScroll: true })
+      },
       tabMenu: (_id, x, y) => {
         if (effortEmbeds.docked()) ui.menus.context(x, y, [{ icon: 'push-pin', label: 'A Bancada é uma guia fixa da Regência', disabled: true, run: () => {} }])
       },
