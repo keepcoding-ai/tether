@@ -23,6 +23,7 @@ import { join } from 'node:path'
 import type { ElectronApplication, Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 import { FAKE_SOUL_CMD as FAKE_SOUL, daemonMain, launchHidden, pidAlive, rawCdp, root, sleep, inBrowser } from './browser-kit.ts'
 
@@ -89,6 +90,8 @@ test('browser pad: list by agent, filter, taken on top, moved tab, pause, reopen
   const site = await serve()
   const home = mkdtempSync(join(tmpdir(), 'tether-brpad-'))
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { browser: { localNetwork: 'allow' } } }))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const keysDir = join(home, 'browser', 'keys')
   mkdirSync(keysDir, { recursive: true })
   process.env.TETHER_SOUL_CMD = FAKE_SOUL
@@ -98,11 +101,20 @@ test('browser pad: list by agent, filter, taken on top, moved tab, pause, reopen
   try {
     let win: Page
     ;({ app, page: win } = await launchHidden(home, pipe))
+    await confirmComputerOff(home)
     win.on('pageerror', e => console.error(`renderer error: ${e.message}`))
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     const B = <R>(fn: (t: Tabs, a: any) => R | Promise<R>, a?: unknown): Promise<R> =>
       inBrowser(app!, new Function('_e', 'a', `return (${fn.toString()})(globalThis.__browserTabs, a)`) as never, a) as Promise<R>
-    const pad = async (): Promise<PadView> => (await win.evaluate(() => window.__tether.browserPad()))!
+    /** The pad's view; a group's name is the chip's own text (the hook's `chip` reads the agent's letter, aria-hidden, with it). */
+    const pad = async (): Promise<PadView> => (await win.evaluate(() => {
+      const v = window.__tether.browserPad()
+      for (const g of v?.groups ?? []) {
+        const chip = document.querySelector(`#pads [data-pad="browser.tabs"] .br-pad-group[data-agent="${g.slotId}"] .br-pad-agent`)
+        g.chip = [...chip?.childNodes ?? []].filter(n => n.nodeType === 3).map(n => n.textContent ?? '').join('')
+      }
+      return v
+    }))!
     const panes = (): Promise<Pane[]> => win.evaluate(() => window.__tether.browserPanes())
     const click = async (sel: string): Promise<void> => { await win.locator(`${PAD} ${sel}`).first().click() }
     /** The pad header's pinned actions (the core's bar over the content). */
