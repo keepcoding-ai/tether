@@ -1,10 +1,13 @@
 // The pure rules of an effort's checklist: two lists of steps kept as data beside EFFORT.md (never as text in the body).
 // `agent` is the agent's milestones ("Marcos"); `user` is what is left for the person ("Fica para você"). A step is a tree node:
 // a stable id (`s1`, `s2`… never reused, unique across both lists, so a step keeps its id when it moves), one line of text, a
-// state, its children (subgroups) and who changed it last and when. The person and the agent may both do anything to any step.
-// Every gesture is `applyCheck`: it takes the document and one operation and gives back a new document, the step it touched and
-// the Activity entry that tells it (in the person's words). No I/O here: the renderer may import this file.
-import type { Who } from './rules.ts'
+// state, its children (subgroups) and who changed it last and when. Who does the work marks it: the person only marks leaves of
+// `user` (queued or done); an agent does everything in `agent` and, in `user`, everything but mark. Who asks is the stamp's `by`,
+// which the daemon proves. Every gesture is `applyCheck`: it takes the document and one operation and gives back a new document,
+// the step it touched and the Activity entry that tells it (in the person's words). The document is what the file keeps;
+// `checklistOf` is what is shown of it: an old `doing` kept in a leaf of `user` counts and shows as queued (`shownState`), and
+// stays in the file until a gesture changes that step. No I/O here: the renderer may import this file.
+import { USER, type Who } from './rules.ts'
 
 export const CHECK_LISTS = ['agent', 'user'] as const
 export type CheckList = (typeof CHECK_LISTS)[number]
@@ -49,7 +52,8 @@ export interface ChecklistDoc extends Checklist { seq: number }
 export interface ChecklistCount { agent: { done: number; total: number }; user: { done: number; total: number } }
 
 export type CheckOp =
-  | { op: 'add'; text: string; list?: CheckList; parent?: string; position?: number }
+  /** A step is born queued. `state` is here only to be refused in `user` (as it came, unchecked); `agent` ignores it. */
+  | { op: 'add'; text: string; list?: CheckList; parent?: string; position?: number; state?: unknown }
   | { op: 'set'; item: string; state: CheckState }
   | { op: 'rename'; item: string; text: string }
   /** `parent: null` moves it to the top of a list; absent keeps it under the parent it has (or, with `list`, at that list's top). */
@@ -58,6 +62,10 @@ export type CheckOp =
 
 export type ChecklistErrorCode =
   | 'no-item' | 'into-itself' | 'empty-text' | 'long-text' | 'bad-list' | 'bad-state' | 'group-state' | 'bad-position' | 'bad-op' | 'too-deep' | 'too-many'
+  /** Who may do what: the person in `agent`; the person beyond marking; the person marking `doing`; an agent marking in `user`. */
+  | 'agent-only' | 'mark-only' | 'person-state' | 'person-only'
+  /** What would make or lose a mark of the person: `add` with a state; a marked step changing lists; a step put in a done leaf; a marked step put in a leaf to do. */
+  | 'add-state' | 'marked-move' | 'done-parent' | 'marked-child'
 
 export class ChecklistError extends Error {
   readonly code: ChecklistErrorCode
@@ -100,18 +108,26 @@ function normalizeItem(x: unknown, seen: Set<string>, depth: number): CheckItem 
 /** A group is a step with steps under it. */
 export const isGroup = (i: CheckItem): boolean => i.items !== undefined && i.items.length > 0
 
+/** The state a step counts and shows as: a leaf of `user` has no `doing` (an old one kept in the file is queued). */
+const shownState = (i: CheckItem, list: CheckList): CheckState => (list === 'user' && i.state === 'doing' && !isGroup(i) ? 'queued' : i.state)
+
+/** A copy of a step (and what is under it) as it is shown. */
+const shownItem = (i: CheckItem, list: CheckList): CheckItem =>
+  ({ ...i, state: shownState(i, list), ...(i.items ? { items: i.items.map((k) => shownItem(k, list)) } : {}) })
+
 /**
- * Gives every group the state of its leaves, in place: all done is `done`, all queued is `queued`, anything else is `doing`.
- * The state is kept in the item, so a group that loses its last step is a leaf with the state it showed.
+ * Gives every group the state its leaves show, in place: all done is `done`, all queued is `queued`, anything else is `doing`.
+ * The state is kept in the item: a group of `agent` that loses its last step is a leaf with the state it showed (in `user` it
+ * is queued: see `leaveEmptied`). The leaves are never touched.
  */
-function settleGroups(items: readonly CheckItem[]): void {
+function settleGroups(items: readonly CheckItem[], list: CheckList): void {
   for (const i of items) {
     const kids = i.items ?? []
     if (kids.length === 0) continue
-    settleGroups(kids)
+    settleGroups(kids, list)
     // The states of the direct steps are enough: a subgroup is done (or queued) only when all its leaves are.
-    const first = kids[0]!.state
-    i.state = kids.every((k) => k.state === first) ? first : 'doing'
+    const first = shownState(kids[0]!, list)
+    i.state = kids.every((k) => shownState(k, list) === first) ? first : 'doing'
   }
 }
 
@@ -122,15 +138,16 @@ export function normalizeChecklist(raw: unknown): ChecklistDoc {
   const list = (v: unknown): CheckItem[] => (Array.isArray(v) ? v.map((x) => normalizeItem(x, seen, 1)).filter((x): x is CheckItem => x !== undefined) : [])
   const agent = list(o.agent)
   const user = list(o.user)
-  settleGroups(agent)
-  settleGroups(user)
+  settleGroups(agent, 'agent')
+  settleGroups(user, 'user')
   const top = [...seen].reduce((m, id) => Math.max(m, idNumber(id)), 0)
   const seq = typeof o.seq === 'number' && Number.isInteger(o.seq) && o.seq > top ? o.seq : top
   return { seq, agent, user }
 }
 
-/** The two lists, without the bookkeeping. */
-export const checklistOf = (doc: ChecklistDoc): Checklist => ({ agent: doc.agent, user: doc.user })
+/** The two lists as they are shown, without the bookkeeping: copies, so the document stays as the file keeps it. */
+export const checklistOf = (doc: Checklist): Checklist =>
+  ({ agent: doc.agent.map((i) => shownItem(i, 'agent')), user: doc.user.map((i) => shownItem(i, 'user')) })
 
 const clone = (doc: ChecklistDoc): ChecklistDoc => JSON.parse(JSON.stringify(doc)) as ChecklistDoc
 
@@ -184,13 +201,49 @@ const where = (list: CheckList, parent: CheckItem | undefined): string => (paren
 const whereWords = (list: CheckList, parent: CheckItem | undefined): string => (parent ? `dentro de ${quoted(parent.text)}` : `em ${CHECK_LIST_LABEL[list]}`)
 const touch = (i: CheckItem, s: CheckStamp): void => { i.by = s.by; i.byName = s.byName; i.at = s.at }
 
-/** One gesture on the checklist. The given document is left as it was; a gesture that changes nothing has no `entry`. */
+const AGENT_ONLY = 'Marcos: só o agente marca e altera os passos; para mudar algo, peça a ele'
+
+/** The list a gesture is about, as far as it can be told (a step or parent that does not exist tells nothing). */
+function listOf(doc: Checklist, op: CheckOp): CheckList | undefined {
+  if (op.op !== 'add') return findItem(doc, op.item)?.list
+  return op.parent !== undefined ? findItem(doc, op.parent)?.list : op.list ?? 'agent'
+}
+
+/** What the person may not do, whatever the rest of the gesture says: she only marks, and only in `user`. */
+function guardPerson(doc: Checklist, op: CheckOp): void {
+  if (!isCheckOp(op.op)) return // `gesture` refuses it
+  if (listOf(doc, op) === 'agent') throw new ChecklistError('agent-only', AGENT_ONLY)
+  if (op.op !== 'set') throw new ChecklistError('mark-only', 'Fica para você: a pessoa só marca os passos (a fazer ou feito); para acrescentar, editar, mover ou tirar um passo, peça ao agente')
+  if (op.state === 'doing') throw new ChecklistError('person-state', 'Fica para você: marque o passo como a fazer (queued) ou feito (done); "fazendo" só existe em Marcos')
+}
+
+/**
+ * A step about to go under `parent` in `user` (absent state: a new one, queued). A leaf that becomes a group takes the state of
+ * what enters it, so a done leaf would lose the person's mark and a leaf to do would win one she did not give.
+ */
+function guardParent(parent: CheckItem | undefined, list: CheckList, entering: CheckState = 'queued'): void {
+  if (list !== 'user' || !parent || isGroup(parent)) return
+  if (shownState(parent, list) === 'done') throw new ChecklistError('done-parent', `Fica para você: a pessoa já marcou ${parent.id} ${quoted(parent.text)} como feito, e pôr um passo dentro dele apagaria a marca; ponha o passo em outro lugar`)
+  if (entering !== 'queued') throw new ChecklistError('marked-child', `Fica para você: ${parent.id} ${quoted(parent.text)} está a fazer, e receber um passo já marcado mudaria o estado dele; só a pessoa marca. Ponha o passo em outro lugar`)
+}
+
+/** After a step left its place: a group with nothing left is a leaf; in `user` it is queued, for the state it showed was never marked by the person. */
+function leaveEmptied(p: Place): void {
+  if (!p.parent || p.parent.items?.length !== 0) return
+  delete p.parent.items
+  if (p.list === 'user') p.parent.state = 'queued'
+}
+
+/** One gesture on the checklist, by who the stamp says. The given document is left as it was; `item` comes as it is shown; a gesture that changes nothing has no `entry`. */
 export function applyCheck(doc: ChecklistDoc, op: CheckOp, stamp: CheckStamp): CheckResult {
+  if (stamp.by === USER) guardPerson(doc, op)
   const next = clone(doc)
   const r = gesture(next, op, stamp)
-  settleGroups(next.agent)
-  settleGroups(next.user)
-  return r
+  settleGroups(next.agent, 'agent')
+  settleGroups(next.user, 'user')
+  // A removed step is no longer in the new document: it is shown as of the list it left.
+  const list = (findItem(next, r.item.id) ?? findItem(doc, r.item.id))!.list
+  return { ...r, item: shownItem(r.item, list) }
 }
 
 /** The gesture itself, on a document it may change; its groups come settled from the reader and `applyCheck` settles them after it. */
@@ -209,6 +262,8 @@ function gesture(next: ChecklistDoc, op: CheckOp, stamp: CheckStamp): CheckResul
         parent = p.item
         depth = p.depth + 1
       }
+      if (list === 'user' && op.state !== undefined) throw new ChecklistError('add-state', 'Fica para você: só a pessoa marca, e o passo nasce a fazer; acrescente-o sem state')
+      guardParent(parent, list)
       if (depth > CHECK_DEPTH_MAX) throw new ChecklistError('too-deep', `no máximo ${CHECK_DEPTH_MAX} níveis`)
       if (sizeOf(next.agent) + sizeOf(next.user) >= CHECK_ITEMS_MAX) throw new ChecklistError('too-many', `no máximo ${CHECK_ITEMS_MAX} passos por frente`)
       const siblings = parent ? (parent.items ??= []) : next[list]
@@ -219,11 +274,12 @@ function gesture(next: ChecklistDoc, op: CheckOp, stamp: CheckStamp): CheckResul
       return { doc: next, item, entry: { kind: 'change', field: 'checklist', to: `${item.id}: ${text}`, text: `acrescentou o passo ${quoted(text)} ${whereWords(list, parent)}` } }
     }
     case 'set': {
-      if (!isCheckState(op.state)) throw new ChecklistError('bad-state', 'o estado é queued (a fazer), doing (fazendo) ou done (feito)')
       const p = wantPlace(next, op.item)
+      if (p.list === 'user' && stamp.by !== USER) throw new ChecklistError('person-only', 'Fica para você: só a pessoa marca; você pode acrescentar, editar, mover ou tirar o passo')
+      if (!isCheckState(op.state)) throw new ChecklistError('bad-state', `o estado é queued (a fazer)${p.list === 'user' ? '' : ', doing (fazendo)'} ou done (feito)`)
       if (isGroup(p.item)) throw new ChecklistError('group-state', `${p.item.id} ${quoted(p.item.text)} é um grupo: o estado dele vem dos passos dentro dele; marque esses passos`)
-      if (p.item.state === op.state) return { doc: next, item: p.item }
-      const was = p.item.state
+      const was = shownState(p.item, p.list)
+      if (was === op.state) return { doc: next, item: p.item }
       p.item.state = op.state
       touch(p.item, stamp)
       return { doc: next, item: p.item, entry: { kind: 'change', field: 'checklist', from: `${p.item.id}: ${was}`, to: `${p.item.id}: ${op.state}`, text: `marcou o passo ${quoted(p.item.text)} como ${CHECK_STATE_LABEL[op.state]}` } }
@@ -252,6 +308,12 @@ function gesture(next: ChecklistDoc, op: CheckOp, stamp: CheckStamp): CheckResul
         list = q.list; parent = q.item; depth = q.depth
       }
       if (depth + heightOf(p.item) > CHECK_DEPTH_MAX) throw new ChecklistError('too-deep', `no máximo ${CHECK_DEPTH_MAX} níveis`)
+      if (list !== p.list) {
+        // A group is queued only when all its leaves are, at every level.
+        if (shownState(p.item, p.list) !== 'queued') throw new ChecklistError('marked-move', `${p.item.id} ${quoted(p.item.text)} não vai de ${CHECK_LIST_LABEL[p.list]} para ${CHECK_LIST_LABEL[list]}: só troca de lista o passo a fazer, com tudo dentro dele a fazer. ${p.list === 'user' ? 'Só a pessoa desmarca; ou acrescente um passo novo na outra lista' : 'Volte-o a queued antes, ou acrescente um passo novo na outra lista'}`)
+        eachItem([p.item], (i) => { i.state = 'queued' })
+      }
+      guardParent(parent, list, shownState(p.item, list))
       const target = parent ? (parent.items ??= []) : next[list]
       // The position counts the siblings after the step left its place (where it lands in the final order).
       const fromWhere = where(p.list, p.parent)
@@ -259,7 +321,7 @@ function gesture(next: ChecklistDoc, op: CheckOp, stamp: CheckStamp): CheckResul
       p.siblings.splice(p.index, 1)
       const at = slot(op.position, target.length)
       target.splice(at, 0, p.item)
-      if (p.parent && p.parent.items?.length === 0) delete p.parent.items
+      leaveEmptied(p)
       if (target === p.siblings && at === fromIndex) return { doc: next, item: p.item }
       touch(p.item, stamp)
       const toWhere = where(list, parent)
@@ -269,7 +331,7 @@ function gesture(next: ChecklistDoc, op: CheckOp, stamp: CheckStamp): CheckResul
     case 'remove': {
       const p = wantPlace(next, op.item)
       p.siblings.splice(p.index, 1)
-      if (p.parent && p.parent.items?.length === 0) delete p.parent.items
+      leaveEmptied(p)
       const inside = sizeOf(p.item.items ?? [])
       return { doc: next, item: p.item, entry: { kind: 'change', field: 'checklist', from: `${p.item.id}: ${p.item.text}`, text: `tirou o passo ${quoted(p.item.text)}${inside > 0 ? ` e ${inside === 1 ? 'o passo' : `os ${inside} passos`} dentro dele` : ''}` } }
     }
@@ -298,7 +360,7 @@ export function checklistLines(doc: Checklist): string[] {
     if (doc[list].length === 0) continue
     out.push(`${CHECK_LIST_LABEL[list]} (${count[list].done}/${count[list].total}):`)
     const walk = (items: readonly CheckItem[], depth: number): void => {
-      for (const i of items) { out.push(`${'  '.repeat(depth)}${mark[i.state]} ${i.id} ${i.text}`); if (i.items) walk(i.items, depth + 1) }
+      for (const i of items) { out.push(`${'  '.repeat(depth)}${mark[shownState(i, list)]} ${i.id} ${i.text}`); if (i.items) walk(i.items, depth + 1) }
     }
     walk(doc[list], 1)
   }
