@@ -11,8 +11,8 @@
 // may only grow as far as the wider side lets it on both sides). A ResizeObserver watches the toolbar and its
 // two sides only, never the capsule, and lays out in the next frame: repainting the capsule cannot re-trigger it.
 //
-// System desks (declared by extensions, outside the queue) get a pill each, right after the Gaveta's and with the same
-// look: a toggle (aria-pressed) that enters the desk and, pressed again, goes back. They are not segments: no rename,
+// System desks (declared by extensions, outside the queue) and the panes extensions pin get a pill each, right after the
+// Gaveta's and with the same look: a click always goes there, the lit one is aria-current (system-pill-rules.ts). They are not segments: no rename,
 // no drag, no number, not part of the fitting; their width only counts as capsule chrome.
 //
 // Keyboard and a11y: the row is a tablist with a roving tabindex (the active tab is the Tab stop); Left/Right/
@@ -58,8 +58,8 @@ export interface DeskSwitchHost {
   sleepMenu(entries: { id: string; name: string }[], x: number, y: number, wake: (id: string) => void, opener: HTMLElement): void
   /** Hint shown in a segment's tooltip ("Ctrl+1"). */
   hint(position: number): string
-  /** A system desk's pill: enters that desk, or leaves it for the queue desk the person came from. */
-  toggleSystem(id: string): void
+  /** A fixed pill (a system desk's or a pinned pane's): goes there, also when already there. */
+  goToPill(id: string): void
   /** The capsule's own options menu (the "⋯" at its end). */
   optionsMenu(x: number, y: number, opener: HTMLElement): void
   /** Moves a desk to `to`, an index in the FULL queue (hidden desks count). */
@@ -81,7 +81,7 @@ interface Press {
   drag?: { els: HTMLElement[]; centers: number[]; from: number; to: number; step: number; min: number; max: number; lo: number; hi: number; center0: number }
 }
 
-/** What a system desk's pill shows. */
+/** What a fixed pill (a system desk's or a pinned pane's) shows. */
 export interface SystemPill { id: string; title: string; icon?: IconName; active: boolean; hint?: string; attention?: DeskAttention; badge?: Badge }
 
 export class DeskSwitch {
@@ -213,7 +213,7 @@ export class DeskSwitch {
     this.paintMore(views)
   }
 
-  /** Paints the system desks' pills after the Gaveta's. Without any, the capsule is exactly what it was. */
+  /** Paints the fixed pills after the Gaveta's. Without any, the capsule is exactly what it was. */
   renderSystem(pills: readonly SystemPill[]): void {
     const anchor = this.element.querySelector('#btn-drawer')
     const sysKey = JSON.stringify([!!anchor, pills])
@@ -228,8 +228,8 @@ export class DeskSwitch {
       b.type = 'button'
       b.className = 'seg gav sys'
       b.dataset.system = p.id
-      b.setAttribute('aria-pressed', String(p.active))
-      b.title = `${p.title}${p.hint ? ` (${p.hint})` : ''}${p.active ? ' — clique para voltar à mesa anterior' : ''}`
+      b.setAttribute('aria-current', String(p.active))
+      b.title = `${p.title}${p.hint ? ` (${p.hint})` : ''}${p.active ? ' — ativa' : ''}`
       b.setAttribute('aria-label', p.title) // the name may be hidden (icon-only pills): it stays for the screen reader
       let glyph: SVGSVGElement
       try { glyph = icon(p.icon ?? 'cards') } catch { glyph = icon('cards') } // an unknown icon name must not take the capsule down
@@ -244,7 +244,7 @@ export class DeskSwitch {
         b.title += mark.lines.map(l => `\n${l}`).join('')
       }
       b.addEventListener('mousedown', ev => ev.preventDefault())
-      b.addEventListener('click', ev => { ev.stopPropagation(); this.host.toggleSystem(p.id) })
+      b.addEventListener('click', ev => { ev.stopPropagation(); this.host.goToPill(p.id) })
       after.after(b)
       after = b
     }

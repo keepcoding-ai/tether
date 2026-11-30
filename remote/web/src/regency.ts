@@ -303,7 +303,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
   /** Paints "Avisos" again (its state, or the tier changed). */
   let paintPush: (() => void) | undefined
   const brand = el('span', 'rr-brand')
-  brand.append(glyph('columns'))
+  brand.append(glyph('tree-view'))
   // The phone's strip is short: there the house's name stands alone (the sheet hides the prefix).
   const houseName = el('b', 'rr-house-n')
   if (o.houseName) houseName.append(el('span', 'rr-house-p', 'Regência · '), o.houseName)

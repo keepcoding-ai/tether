@@ -27,6 +27,7 @@ declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
     panelIds(): string[]
+    runCommand(id: string): Promise<string>
     activate(id: string): void
     activeId(): string | undefined
     text(slotId: string): string
@@ -176,7 +177,7 @@ test('menu de link http: duas linhas do navegador do tether, abrem guia da pesso
     await until('the page was served', async () => pages.hits['/n2/primeira'] === 1)
 
     console.log('step 3: beside')
-    await win.click('#desk-switch .seg.sys[data-system="browser.desk"]') // the Browser desk is in front: back to the terminal's
+    await win.evaluate(() => window.__tether.runCommand('desk.system.browser.desk')) // the Browser desk is in front: back to the terminal's
     await focusPane(win, host)
     const url2 = await print(win, host, 'http://local', `host:${pages.base.split(':').pop()}/n2/segunda`)
     assert.deepEqual((await rightClick(win, await pointOf(win, host, url2)))[3], 'Abrir ao lado')

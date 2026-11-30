@@ -268,11 +268,15 @@ export function activate(ui: TetherUi): Disposable[] {
       create: () => {
         client.start()
         const pane = new WorkbenchPane(host, () => { if (live === pane) live = undefined })
+        pane.element.tabIndex = -1 // takes the keyboard when revealed (`focus` below), outside the Tab order
+        pane.element.style.outline = 'none'
         live = pane
         return pane as unknown as IContentRenderer
       },
       createTab: () => new WorkbenchTab(id => { ui.panes.close(id) }, (id, x, y) => { ui.panes.showTabMenu(id, x, y) }) as unknown as ITabRenderer,
       has: id => id === WORKBENCH_PANE_ID && live !== undefined,
+      // A control of it that already has the keyboard keeps it.
+      focus: () => { if (live && !live.element.contains(document.activeElement)) live.element.focus({ preventScroll: true }) },
       tabMenu: (_id, x, y) => {
         if (effortEmbeds.docked()) ui.menus.context(x, y, [{ icon: 'push-pin', label: 'A Bancada é uma guia fixa da Regência', disabled: true, run: () => {} }])
       },
