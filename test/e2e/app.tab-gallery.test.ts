@@ -9,7 +9,8 @@
 //      colours, icon and × as the terminal's in the same state;
 //   3. the marks: attention, its routed and busy forms, a channel's ring and counter (the counter takes the seal's place), the
 //      person's emblem, the extensions' emblems and line, the owner, the shield, the ronda, "não suspender", from afar, the eye
-//      of the quick view, the note being saved, the states; a long title cut; the mouse over each tab;
+//      of the quick view, the note being saved, the states; a long title cut; the mouse over each tab; no tab shrinks beside
+//      another, and in a strip too narrow for the active one alone only its title does;
 //   4. the Regency's desk: the Regency and the docked Workbench are fixed (a pin, no ×), beside an effort's tab;
 //   5. the "+N" lists the types that used to stay out of it, with the icon of their tab;
 //   6. renaming a tab of another desk shows it and opens the field with the keyboard;
@@ -50,7 +51,7 @@ import { EXT_ID as EFFORTS_ID } from '../../extensions/efforts/manifest.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { removeHome, sleep, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
-import { checkTab, compareTabs, Problems, readTabs, saveStack, stripPieces, summary, type TabReading } from './tab-gallery-kit.ts'
+import { checkTab, compareTabs, Problems, readTabs, saveStack, stripPieces, summary, TITLE_MAX, TOLERANCE, type TabReading } from './tab-gallery-kit.ts'
 
 type Marks = { unread: number; toMe: number; seal: boolean }
 type Hooks = {
@@ -553,13 +554,15 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
       await g.step(`marcas ${SCHEME_NAME[scheme]}`, async () => {
         await g.theme(scheme)
         await g.resize(1920, 1080)
-        const procs = ['servidor', 'parado', 'falha'].map(n => pane(`processo ${n}`))
+        const [on, stopped, failed] = ['servidor', 'parado', 'falha'].map(n => pane(`processo ${n}`)) as [string, string, string]
         const [effort, theirs, slow, person, news, conf] = ['frente', 'navegador do agente', 'navegador carregando', 'navegador', 'canal avisos', 'canal'].map(pane) as [string, string, string, string, string, string]
-        // The last ones used are the ones on screen: the tabs with something to show.
-        for (const id of [effort, theirs, slow, person, ...procs, news, conf, routed, busy, waiting, marked, ref]) await g.activate(id)
+        // The last ones used are the ones on screen. No tab shrinks, so they do not all fit in one strip: first the ones
+        // whose marks end when they are activated; the marks of `others` stay, and they come in the second pass.
+        const others = [failed, person, slow, theirs, effort]
+        for (const id of [...others, on, stopped, news, conf, routed, busy, waiting, marked, ref]) await g.activate(id)
         await page.mouse.move(2, 2)
         await light()
-        const tabs = await g.checkNow('marcas')
+        let tabs = await g.checkNow('marcas')
         const tab = (id: string): TabReading => { const t = tabs.find(x => x.id === id); assert.ok(t, `${id} is on screen among ${tabs.map(x => x.id).join(', ')}`); return t }
         const shows = (id: string, ...what: string[]): void => {
           const parts = tab(id).parts.flatMap(p => p.what.split('.'))
@@ -574,15 +577,14 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
         assert.notEqual(tab(conf).attention, '', 'the channel does ask for attention')
         assert.equal(tab(conf).seal, '', 'and its counter speaks for the seal')
         shows(news, 'tab-unread')
-        for (const id of [theirs, person]) shows(id, 'tab-owner')
-        shows(slow, 'tab-owner', 'loading')
-        for (const id of procs) shows(id, 'tab-process')
-        assert.match(tab(procs[1]!).seal, /done|waiting/, 'the process asks for attention, by the probe')
+        for (const id of [on, stopped]) shows(id, 'tab-process')
+        assert.match(tab(stopped).seal, /done|waiting/, 'the process asks for attention, by the probe')
         assert.equal(tab(busy).text.value, LONG_TITLE)
         assert.ok(tab(busy).text.clipped, 'the long title is cut')
+        assert.ok(Math.abs(tab(busy).text.width - TITLE_MAX) <= TOLERANCE, `the long title takes its most: ${tab(busy).text.width}`)
 
         // The capture has the mouse over the process that is on.
-        const under = tab(procs[0]!).screen
+        const under = tab(on).screen
         await page.mouse.move(under.left + 30, under.top + under.height / 2)
         await g.settle()
         const firstStrip = await g.strip(ref)
@@ -590,19 +592,20 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
         await g.activate(busy)
         await g.hover()
 
-        // Second pass: the effort, which the strip above hides (it was the first used). Active once, then another tab
-        // takes its place, so it is inactive and on screen; every tab on screen is measured again.
+        // Second pass: `others`, which the strip above may hide (the first used). Each active once, then another tab
+        // takes its place, so they are inactive and on screen; every tab on screen is measured again.
         await page.mouse.move(2, 2)
-        await g.activate(effort)
-        await g.activate(ref)
-        const again = await g.checkNow('marcas, frente')
-        const eff = again.find(x => x.id === effort)
-        assert.ok(eff, `${effort} is on screen among ${again.map(x => x.id).join(', ')}`)
-        assert.ok(!eff.active, 'the effort is inactive')
-        const effParts = eff.parts.flatMap(p => p.what.split('.'))
-        for (const w of ['emb-chip', 'ext-emblem']) if (!effParts.includes(w)) problems.add(`${eff.type} lacks ${w}`, `it shows ${effParts.join(', ')}`, g.where('marcas, frente'))
-        assert.ok(eff.extLine, 'the effort has the extension\'s line')
+        for (const id of [...others, ref]) await g.activate(id)
+        tabs = await g.checkNow('marcas, segunda passada')
+        for (const id of others) assert.ok(!tab(id).active, `${id} is inactive`)
+        for (const id of [theirs, person]) shows(id, 'tab-owner')
+        shows(slow, 'tab-owner', 'loading')
+        shows(failed, 'tab-process')
+        shows(effort, 'emb-chip', 'ext-emblem')
+        assert.ok(tab(effort).extLine, 'the effort has the extension\'s line')
         await g.saveStrips([...firstStrip, ...await g.strip(ref)], `marcas-com-mouse-em-processo-${SCHEME_NAME[scheme]}-1920x1080`)
+        await g.activate(effort)
+        await g.hover()
       })
       await g.step(`marcas apertadas ${SCHEME_NAME[scheme]}`, async () => {
         await g.resize(800, 600)
@@ -652,18 +655,64 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
       await page.waitForFunction(() => !window.__tether.peekState().open)
     })
 
+    // The strip's header gets a width of its own (the window is not touched): room for the long-titled tab alone, then less,
+    // then more, always too little for a second tab, and at last the whole strip again.
+    await g.step('faixa estreita, só a ativa', async () => {
+      await g.resize(1920, 1080)
+      await g.activate(ref)
+      await g.activate(busy)
+      const whole = await g.read(busy)
+      assert.ok(!whole.alone && Math.abs(whole.text.width - TITLE_MAX) <= TOLERANCE, `beside others, the whole title: ${JSON.stringify(whole.text)}`)
+      /** The header with this much room for the tabs (undefined: its own width again). */
+      const room = async (px: number | undefined): Promise<TabReading[]> => {
+        await page.evaluate(a => {
+          const head = document.querySelector(`.tether-tab[data-slot="${CSS.escape(a.id)}"]`)!.closest<HTMLElement>('.dv-tabs-and-actions-container')!
+          // Everything of the row but the tabs and the empty ground; the void goes first when the row is short.
+          const outer = (el: Element): number => { const s = getComputedStyle(el); return el.getBoundingClientRect().width + parseFloat(s.marginLeft) + parseFloat(s.marginRight) }
+          const rest = [...head.children].filter(el => getComputedStyle(el).display !== 'none' && !el.matches('.dv-scrollable, .dv-tabs-container, .dv-void-container'))
+          head.style.maxWidth = a.px === undefined ? '' : `${rest.reduce((sum, el) => sum + outer(el), 0) + a.px}px`
+        }, { id: busy, px })
+        await g.settle()
+        return g.checkNow(`faixa estreita, ${px ?? 'toda'}`)
+      }
+      const only = (tabs: TabReading[]): TabReading => {
+        assert.deepEqual(tabs.map(t => [t.id, t.active, t.alone]), [[busy, true, true]], 'only the active tab is on screen')
+        return tabs[0]!
+      }
+      try {
+        // Twice: the "+N" may get wider when its count grows, and the second one already counts that.
+        await room(whole.box.width + 30)
+        const fits = only(await room(whole.box.width + 30))
+        assert.ok(Math.abs(fits.box.width - whole.box.width) <= TOLERANCE, `alone and with room, it does not shrink: ${fits.box.width} of ${whole.box.width}`)
+        const squeezed = only(await room(whole.box.width - 60))
+        assert.ok(Math.abs(squeezed.box.width - (whole.box.width - 60)) <= 1, `it shrinks to the room: ${squeezed.box.width} of ${whole.box.width - 60}`)
+        assert.ok(Math.abs(squeezed.text.width - (TITLE_MAX - 60)) <= 1, `and only its title gives way: ${squeezed.text.width}`)
+        await g.shotStrip(busy, 'faixa-estreita-so-a-ativa-escuro')
+        const back = only(await room(whole.box.width + 30))
+        assert.ok(Math.abs(back.box.width - whole.box.width) <= TOLERANCE, `with room again, its whole width: ${back.box.width} of ${whole.box.width}`)
+      } finally {
+        await room(undefined)
+      }
+      const now = await g.read(busy)
+      assert.ok(!now.alone && Math.abs(now.box.width - whole.box.width) <= TOLERANCE, `the others are back beside it: ${JSON.stringify(now.box)}`)
+      await g.activate(ref)
+    })
+
     // ---------- the gallery itself: every type side by side, in rows ----------
     for (const scheme of SCHEMES) {
       await g.step(`imagem dos tipos ${SCHEME_NAME[scheme]}`, async () => {
         await g.theme(scheme)
         await g.resize(1920, 1080)
         const pieces: string[] = []
-        const half = Math.ceil(all.length / 2)
-        for (const ids of [all.slice(0, half), all.slice(half)]) {
+        // No tab shrinks: three rows, so that each one shows all of its tabs.
+        const third = Math.ceil(all.length / 3)
+        for (const ids of [all.slice(0, third), all.slice(third, 2 * third), all.slice(2 * third)]) {
           // The last one of each row is left in front, so a row's active tab is not the terminal.
           for (const id of [ref, ...ids]) await g.activate(id)
           await page.mouse.move(2, 2)
           await g.settle()
+          const shown = new Set((await g.checkNow('imagem dos tipos')).map(t => t.id))
+          for (const id of [ref, ...ids]) assert.ok(shown.has(id), `${id} is in its row, among ${[...shown].join(', ')}`)
           pieces.push(...await stripPieces(page, ref))
         }
         await saveStack(g.app, pieces, join(SHOTS, `tab-gallery-tipos-ativa-e-inativas-${SCHEME_NAME[scheme]}-1920x1080.png`))
