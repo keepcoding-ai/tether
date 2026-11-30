@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
-import { claim, killOwned, type Owned } from '../kill.ts'
+import { claim, findProcesses, killAllOwned, killOwned, stillOurs, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { panelHostOn, ptydEnv, stopPtyd } from './ptyd-driver.ts'
 
@@ -133,12 +133,14 @@ async function typeEcho(page: Page, id: string, n: number): Promise<void> {
 ${await hooks.text(page, id)}`) })
 }
 
-test('app + tetherd: 4 shell panels survive a window kill (same PIDs) and a daemon kill (restarted)', async () => {
+test('app + tetherd: 4 shell panels survive a window kill (same PIDs) and a daemon kill (restarted)', async t => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-apptest-'))
   const daemons: Owned[] = []
+  const shells: Owned[] = []
+  const leftovers: string[] = []
   let app: ElectronApplication | undefined
   try {
     let page: Page
@@ -162,6 +164,7 @@ test('app + tetherd: 4 shell panels survive a window kill (same PIDs) and a daem
     const ids = await hooks.ids(page)
     assert.equal(ids.length, 4)
     const pidsBefore = await waitRunning(page, ids)
+    for (const pid of pidsBefore.values()) shells.push(await claim(pid, { what: 'shell' }))
 
     for (const [i, id] of ids.entries()) await typeEcho(page, id, i + 1)
     await sleep(800) // let the debounced layout save land
@@ -192,9 +195,14 @@ test('app + tetherd: 4 shell panels survive a window kill (same PIDs) and a daem
     // ---- 3. kill the daemon by PID: the next launch spawns a new one (adopts the hosted shells, or restarts the panels) ----
     await killElectron(app, root)
     app = undefined
-    assert.equal(await killOwned(daemons[0]!), 'killed', 'tetherd killed by identity')
-    await waitUntil(() => !pidAlive(daemonPid), 10_000, 'tetherd to die')
     const hosted = panelHostOn(home)
+    const hosts = hosted ? await findProcesses({ name: 'tether-ptyd.exe', cmdIncludes: home }) : []
+    if (hosted) assert.equal(hosts.length, 1, 'the shells run in the terminal-pane host of this home')
+    // Its identity alone (pid and creation time, what the kill checks): given its command line too, killOwned would find the
+    // test home there and end the tether-ptyd with it, and here the host must survive.
+    assert.equal(await killOwned({ pid: daemons[0]!.pid, created: daemons[0]!.created }), 'killed', 'tetherd killed by identity')
+    await waitUntil(() => !pidAlive(daemonPid), 10_000, 'tetherd to die')
+    for (const host of hosts) assert.ok(await stillOurs(host), 'the terminal-pane host survives the tetherd')
     if (hosted) for (const [id, pid] of pidsBefore) assert.ok(pidAlive(pid), `hosted shell of ${id} (pid ${pid}) survived the tetherd kill`)
     ;({ app, page } = await launch(home))
     const daemonPid2 = (await hooks.daemonPid(page))!
@@ -252,12 +260,23 @@ test('app + tetherd: 4 shell panels survive a window kill (same PIDs) and a daem
     await page.waitForSelector(`.panel[data-slot-id="${target}"][data-status="running"]`)
     assert.equal((await hooks.slots(page)).find(s => s.slotId === target)?.pid, pidsRestarted.get(target), 'start on a running slot is a no-op')
   } finally {
-    if (app) await killElectron(app, root).catch(() => {})
-    for (const d of daemons) await killOwned(d, { tree: true })
+    // The app first: it would start another tetherd. No step may keep the next ones from running.
+    const step = (what: string) => (e: Error): void => { leftovers.push(`${what} cleanup: ${e.message}`) }
+    if (app) await killElectron(app, root).catch((e: Error) => t.diagnostic(`app cleanup: ${e.message}`))
+    for (const d of daemons) await killOwned(d, { tree: true }).catch(step('tetherd'))
+    // A run that failed between a launch and its claim leaves a tetherd known only by this home.
+    await findProcesses({ name: 'tetherd.exe', cmdIncludes: home }).then(found => killAllOwned(found, { tree: true })).catch(step('tetherd scan'))
     await waitUntil(() => daemons.every(d => !pidAlive(d.pid)), 10_000, 'tetherd processes to exit').catch(() => {})
-    await stopPtyd(home) // the host (and its shells) outlives the tetherd on purpose
+    await stopPtyd(home).catch(step('tether-ptyd')) // the host (and its shells) outlives the tetherd on purpose
+    await killAllOwned(shells, { tree: true }).catch(step('shell')) // the ones a dead host may have left
+    for (const s of shells) if (await stillOurs(s).catch(() => true)) leftovers.push(`shell pid ${s.pid}`)
+    for (const name of ['tetherd.exe', 'tether-ptyd.exe']) {
+      await findProcesses({ name, cmdIncludes: home }).then(found => { for (const p of found) leftovers.push(`${name} pid ${p.pid}`) }).catch(step(`${name} scan`))
+    }
+    for (const l of leftovers) t.diagnostic(`left running: ${l}`)
     for (let i = 0; i < 5; i++) {
       try { rmSync(home, { recursive: true, force: true }); break } catch { await sleep(300) }
     }
   }
+  assert.deepEqual(leftovers, [], 'nothing of the test home is left running')
 })
