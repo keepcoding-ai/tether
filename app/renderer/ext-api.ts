@@ -667,7 +667,7 @@ export interface TetherUi {
      * Opens the rename field on that pane's tab (`PaneType.tab.rename`), as the double click does, whichever pane is active.
      * A tab out of view (another desk, the drawer, a pad, the "+N", behind another tab) comes forward first, without
      * starting a stopped agent; one in view stays as it is. Resolves true once the field is open. False, with nothing
-     * changed, when its tab is not the core's or has nothing to rename now, when the pane is in the quick view or a modal
+     * changed, when the pane has no tab or its tab has nothing to rename now, when the pane is in the quick view or a modal
      * one is open, and when its desk is hibernated (entering it would wake it). Also false when the tab could not be shown.
      */
     startRename(paneId: string): Promise<boolean>

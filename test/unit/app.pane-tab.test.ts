@@ -6,7 +6,6 @@ import {
   hasOwnRename, MARK_ORDER, ownsPress, planMarks, planSeal, renamed, renameRoute, repaintWait, TabLife, tabPlan,
   type PaneTabFacts, type PaneTabMark, type PaneTabPane, type PaneTabSpec, type PaneTabView, type TabPlan, type TabType,
 } from '../../app/renderer/pane-tab-rules.ts'
-import { legacyTabType, PaneRegistry, type PaneType } from '../../app/renderer/pane-registry.ts'
 import { AFAR_SHOT_MS, AFAR_TYPING_MS } from '../../app/renderer/afar-rules.ts'
 
 const pane: PaneTabPane = { id: 'demo:1', title: 'Uma guia', params: {} }
@@ -252,49 +251,4 @@ test('ownsPress: the buttons of a tab and the rename\'s field keep their click; 
   assert.equal(ownsPress(inside('input.rename')), true)
   assert.equal(ownsPress(inside('span')), false, 'an emblem that only shows')
   assert.equal(ownsPress(inside()), false)
-})
-
-describe('legacyTabType: who draws the tab during the migration', () => {
-  const make = (id: string, extra: Partial<PaneType> = {}): PaneType => ({
-    id, idPrefix: `${id}:`, component: id, tabComponent: `${id}-tab`, hasSlot: false, icon: 'flag',
-    optionsOf: p => ({ id: p.id, component: id }), create: () => { throw new Error('not here') }, has: () => false, ...extra,
-  })
-  const createTab = (): never => { throw new Error('not here') }
-  const registry = (...types: PaneType[]): PaneRegistry<PaneType> => {
-    const r = new PaneRegistry<PaneType>()
-    for (const t of [...types, make('terminal', { idPrefix: '', createTab })]) r.register(t)
-    return r
-  }
-  const drawn = (r: PaneRegistry<PaneType>, id: string, name: string): string | undefined => legacyTabType(r, { id, name })?.id
-
-  test('`tab` beats `createTab`; a type with neither is the core\'s', () => {
-    const r = registry(make('old', { createTab }), make('both', { createTab, tab: {} }), make('bare'))
-    assert.equal(drawn(r, 'old:1', 'old-tab'), 'old')
-    assert.equal(drawn(r, 'both:1', 'both-tab'), undefined)
-    assert.equal(drawn(r, 'bare:1', 'bare-tab'), undefined)
-    assert.equal(drawn(r, 'a1b2c3d4', 'terminal-tab'), 'terminal')
-  })
-
-  test('types sharing a prefix and a tab name (the previews) move together', () => {
-    const shared = { idPrefix: 'preview:', tabComponent: 'preview-tab', owns: () => true }
-    assert.equal(drawn(registry(make('html', shared), make('md', { ...shared, createTab })), 'preview:1', 'preview-tab'), 'md')
-    assert.equal(drawn(registry(make('html', { ...shared, tab: {} }), make('md', { ...shared, createTab })), 'preview:1', 'preview-tab'), 'md')
-    assert.equal(drawn(registry(make('html', { ...shared, tab: {} }), make('md', { ...shared, tab: {} })), 'preview:1', 'preview-tab'), undefined)
-  })
-
-  test('an unknown tab name or an unknown id is the fallback\'s, as before', () => {
-    const r = registry(make('new', { tab: {} }))
-    assert.equal(drawn(r, 'new:1', 'desconhecida'), 'terminal')
-    assert.equal(drawn(r, 'gone:1', 'gone-tab'), 'terminal')
-    assert.equal(drawn(r, 'new:1', 'new-tab'), undefined)
-  })
-
-  test('with the terminal on `tab`, the core draws its tabs and the unknown ones; a type not moved yet still draws its own', () => {
-    const r = new PaneRegistry<PaneType>()
-    for (const t of [make('old', { createTab }), make('terminal', { idPrefix: '', tab: {} })]) r.register(t)
-    assert.equal(drawn(r, 'a1b2c3d4', 'terminal-tab'), undefined)
-    assert.equal(drawn(r, 'gone:1', 'gone-tab'), undefined)
-    assert.equal(r.bySaved({ id: 'gone:1' })?.id, 'terminal', 'and reads it as a terminal')
-    assert.equal(drawn(r, 'old:1', 'old-tab'), 'old')
-  })
 })

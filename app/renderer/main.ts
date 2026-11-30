@@ -74,7 +74,7 @@ import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameM
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { TabStripActions } from './tab-strip.ts'
-import { legacyTabType, liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
+import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
 import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
 import { slotTabLetter, terminalTab } from './terminal-tab.ts'
@@ -155,7 +155,7 @@ const slots = new Map<string, SlotState>()
 /** Agent names the screen saw, plus the daemon's last-seen registry (asked at boot): `ui.agents.nameOf`. */
 const agentNames = new AgentNamesView()
 const panels = new Map<string, TerminalPanel>()
-/** The core's tabs (pane-tab.ts): every pane whose type does not draw its own. */
+/** The tab of every pane (pane-tab.ts). */
 const paneTabs = new Map<string, PaneTab>()
 /** Badges the extensions put on their pads' icons and system desks' pills (seal-rules.ts). */
 const badges = new BadgeBoard()
@@ -651,7 +651,8 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk'): DeskHost {
         const shell: PaneShell = tracked(new PaneShell(type.create()), paneShells, () => shell.id)
         return shell
       },
-      createTabComponent: ({ id, name }) => legacyTabType(paneTypes, { id, name })?.createTab?.() ?? trackedTab(new PaneTab(paneTabHost), paneTabs),
+      // Whatever the saved tab name: the tab finds its type in `init`, by the pane's id and params (paneTabHost.typeOf).
+      createTabComponent: () => trackedTab(new PaneTab(paneTabHost), paneTabs),
       // The tab strip measures its own overflow ("+N", tab-strip.ts): dockview's scroll-based list is off.
       disableTabsOverflowList: true,
       createRightHeaderActionComponent: () => new TabStripActions({
@@ -2116,25 +2117,8 @@ function wakeQuickPane(paneId: string, what: 'desk' | 'pane'): Promise<string | 
   return startSlot(paneId).then(said)
 }
 
-/** A pane's tab shows the discreet eye while its content is in the card (PaneTab draws its own: lentTip). */
-function paintPaneEye(paneId: string, lent: boolean): void {
-  const own = paneTabs.get(paneId)
-  if (own) { own.refresh(); return }
-  const tab = findPanel(paneId)?.view.tab.element
-  if (!tab) return
-  let eye = tab.querySelector<HTMLElement>(':scope > .peek-tab-eye')
-  if (lent && !eye) {
-    eye = document.createElement('span')
-    eye.className = 'peek-tab-eye'
-    eye.title = paneLentNotice('').tip
-    eye.append(icon('eye'))
-    tab.insertBefore(eye, tab.querySelector(':scope > .close, :scope > button.close'))
-    tab.dataset.spied = 'true'
-  } else if (!lent) {
-    eye?.remove()
-    delete tab.dataset.spied
-  }
-}
+/** A pane's content went to the card or came back: its tab shows or drops the discreet eye (lentTip in paneTabHost.factsOf). */
+function paintPaneEye(paneId: string): void { paneTabs.get(paneId)?.refresh() }
 
 /** The element that owns the context menu whose item is running right now (set around `item.run()`): where a peek the item opens gives the keyboard back. */
 let menuRunOwner: HTMLElement | undefined
@@ -5538,7 +5522,7 @@ function setupUi(): void {
   // field, which keep their clicks (ownsPress).
   const peekTabOf = (ev: MouseEvent): string | undefined => {
     if (!isPeekClick(ev) || !(ev.target instanceof Element) || ownsPress(ev.target)) return undefined
-    // dockview's own tab wraps every tab renderer (the core's `.tether-tab`, a channel's `.ch-tab`, an extension's own).
+    // dockview's own tab wraps the core's (`.tether-tab`).
     const tabEl = ev.target.closest('.dv-tab')
     return tabEl ? allPanels().find(p => p.view.tab.element === tabEl || p.view.tab.element.contains(tabEl) || tabEl.contains(p.view.tab.element))?.id : undefined
   }

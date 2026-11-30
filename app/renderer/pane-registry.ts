@@ -9,7 +9,7 @@
 // The shape follows VS Code's EditorPaneRegistry (src/vs/workbench/browser/editor.ts @7faf984): registering returns a
 // disposable that unregisters, and when several descriptors match the same input one of them is preferred (VS Code asks
 // the input, `prefersEditorPane`; here the type's `owns`). This module stays pure (type-only dockview import) for the unit tests.
-import type { AddPanelOptions, IContentRenderer, ITabRenderer } from 'dockview-core'
+import type { AddPanelOptions, IContentRenderer } from 'dockview-core'
 import { toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 import type { Chord, KeyLike } from './shortcuts.ts'
 import type { PeekMode } from './pane-loan-rules.ts'
@@ -31,7 +31,7 @@ export interface PaneLayout {
   idPrefix: string
   /** The dockview content component name (saved in layout.json). */
   component: string
-  /** The dockview tab component name (saved in layout.json). */
+  /** Only a name saved in layout.json: the core draws every tab and finds its type by the pane's id and params. */
   tabComponent: string
   /** A slot in tetherd sits behind it: false ⇒ never an orphan for the restore, never pruned. */
   hasSlot: boolean
@@ -57,11 +57,6 @@ export interface PaneType extends PaneLayout {
   create(): IContentRenderer
   /** What the core's tab (pane-tab.ts) shows and does for this type: data and actions. Absent: the icon, the pane's title and the ×. */
   tab?: PaneTabSpec
-  /**
-   * The tab renderer for `tabComponent`; types sharing a tab name let one of them create it. Not used by a type with `tab`.
-   * @deprecated use `tab`: the core draws every tab.
-   */
-  createTab?(): ITabRenderer
   /** A live pane of this type has this id. */
   has(id: string): boolean
   /** Its opening folder (the chooser's suggestion, "abrir pasta"). */
@@ -124,12 +119,6 @@ export class PaneRegistry<T extends PaneLayout = PaneType> {
     return this.types.find(t => t.component === name) ?? this.fallback()
   }
 
-  /** The type creating a tab component; unknown names fall back to the terminal's tab. */
-  byTab(name: string): T | undefined {
-    const named = this.types.filter(t => t.tabComponent === name)
-    return named.find(t => typeof (t as { createTab?: unknown }).createTab === 'function') ?? named[0] ?? this.fallback()
-  }
-
   /** The type of a pane id by prefix (the longest non-empty prefix wins), else the fallback. */
   byId(id: string): T | undefined {
     return this.prefixed(id)[0] ?? this.fallback()
@@ -139,18 +128,6 @@ export class PaneRegistry<T extends PaneLayout = PaneType> {
   bySaved(pane: SavedPane): T | undefined {
     const candidates = this.prefixed(pane.id)
     return candidates.find(t => !t.owns || t.owns(pane)) ?? this.fallback()
-  }
-
-  /**
-   * The types a pane with this id can be, while its params (what `owns` reads) are not known yet: dockview asks for a tab
-   * renderer with only the pane's id and the tab's name.
-   */
-  candidates(id: string): T[] {
-    const prefixed = this.prefixed(id)
-    const sure = prefixed.findIndex(t => !t.owns)
-    if (prefixed.length > 0) return sure === -1 ? prefixed : prefixed.slice(0, sure + 1)
-    const fallback = this.fallback()
-    return fallback ? [fallback] : []
   }
 
   /** The dockview options of a saved (or moved) pane. */
@@ -171,19 +148,6 @@ export class PaneRegistry<T extends PaneLayout = PaneType> {
   }
 
   private fallback(): T | undefined { return this.types.find(t => t.idPrefix === '') }
-}
-
-/**
- * The type whose own `createTab` still draws a pane's tab; undefined = the core draws it (pane-tab.ts). Types sharing an
- * id prefix move to `tab` together: while one of them draws its own tab, it draws for all, as the tab's name says. An unknown
- * tab name is the fallback type's.
- */
-export function legacyTabType(registry: PaneRegistry<PaneType>, { id, name }: { id: string; name: string }): PaneType | undefined {
-  const draws = (t: PaneType | undefined): boolean => !!t?.createTab && !t.tab
-  const named = registry.byTab(name)
-  const types = named?.tabComponent === name ? registry.candidates(id) : named ? [named] : []
-  if (!types.some(draws)) return undefined
-  return draws(named) ? named : types.find(draws)
 }
 
 /** The live type of a pane id: the registered type that has a live instance with it. */

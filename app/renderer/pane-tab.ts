@@ -16,7 +16,6 @@ import { type PaneTabFacts, type PaneTabPane, type PaneTabStatus, renamed, TabLi
 import { countLabel } from './seal-rules.ts'
 import { NO_SUSPEND_TIP, SUSPENDED_TIP } from './suspend.ts'
 import { mountTabEmblem, setTabLetter } from './tab-emblems.ts'
-import { createTabClose, createTabHeader } from './tab-header.ts'
 
 /** What the tab needs from the app. */
 export interface PaneTabHost {
@@ -122,15 +121,15 @@ function createMark(kind: TabPlanMark['kind']): MarkView {
 }
 
 export class PaneTab implements ITabRenderer {
-  readonly element: HTMLElement
+  readonly element = document.createElement('div')
   private readonly host: PaneTabHost
   private readonly life: TabLife
-  private readonly kind: HTMLElement
-  private readonly text: HTMLElement
+  private readonly kind = sign('kind')
+  private readonly text = sign('text')
   private readonly seal = sign('attn')
   private readonly dot = sign('dot')
   private readonly pin = sign('tab-fixed', 'push-pin')
-  private readonly closeButton: HTMLButtonElement
+  private readonly closeButton = document.createElement('button')
   private readonly marks = new Map<string, MarkView>()
   /** The favicon, made by the first view that has one, and the address that did not load. */
   private image: HTMLImageElement | undefined
@@ -140,12 +139,19 @@ export class PaneTab implements ITabRenderer {
 
   constructor(host: PaneTabHost) {
     this.host = host
-    const header = createTabHeader({
-      emblems: [this.seal],
-      onMenu: ev => { if (this.id !== undefined) host.showMenu(this.id, ev.clientX, ev.clientY) },
+    this.element.className = 'tether-tab'
+    const extEmblems = sign('ext-emblems')
+    extEmblems.hidden = true // hidden while empty: no gap
+    this.element.append(this.kind, this.text, extEmblems, this.seal)
+    this.element.addEventListener('contextmenu', ev => {
+      ev.preventDefault(); ev.stopPropagation()
+      if (this.id !== undefined) host.showMenu(this.id, ev.clientX, ev.clientY)
     })
-    this.element = header.element; this.kind = header.kind; this.text = header.text
-    this.closeButton = createTabClose(() => this.life.close(id => host.close(id)))
+    this.closeButton.className = 'close'
+    this.closeButton.append(icon('x'))
+    // Pressing the × neither activates nor drags the tab.
+    this.closeButton.addEventListener('pointerdown', ev => ev.stopPropagation())
+    this.closeButton.addEventListener('click', ev => { ev.stopPropagation(); this.life.close(id => host.close(id)) })
     this.seal.addEventListener('click', () => { if (this.id !== undefined) host.activateSeals(this.id) })
     this.element.addEventListener('dblclick', ev => { if (this.startRename()) { ev.preventDefault(); ev.stopPropagation() } })
     this.life = new TabLife({ mount: pane => this.mount(pane), paint: plan => this.paint(plan) }, pane => host.factsOf(pane))

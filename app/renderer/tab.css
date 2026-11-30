@@ -1,5 +1,5 @@
-/* The look of the one tab (pane-tab.ts), for what only it draws. The row, the ×, the state's dot, the seal and the marks the
-   terminal's tab draws too are still the `.tether-tab` rules of styles.css, door/door.css and peek.css.
+/* The look of the one tab (pane-tab.ts). The row, the ×, the state's dot, the seal and some marks (the shield, the ronda,
+   "não suspender", from afar, the eye, the extensions' emblems) are the `.tether-tab` rules of styles.css, door/door.css and peek.css.
    No rule here reads `data-pane-type`: a tab looks by what it shows, never by its type. */
 
 /* A quiet tab (the empty pane). */
