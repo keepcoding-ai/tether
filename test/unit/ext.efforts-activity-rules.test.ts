@@ -21,6 +21,7 @@ describe('activity rules', () => {
     assert.equal(words({ field: 'next', from: 'x', to: 'y' }), 'mudou o Próximo: x → y')
     assert.equal(words({ field: 'link', from: 'x' }), 'limpou a Issue')
     assert.equal(words({ field: 'body' }), 'mudou o corpo')
+    assert.equal(words({ field: 'checklist', from: 's1: queued', to: 's1: done', text: 'marcou o passo "Pintar" como feito' }), 'marcou o passo "Pintar" como feito')
     assert.equal(words({ field: 'attachments', to: 'print.png' }), 'adicionou o anexo print.png')
     assert.equal(words({ field: 'attachments', from: 'a.txt', to: 'b.txt' }), 'renomeou o anexo a.txt → b.txt')
     assert.equal(words({ field: 'attachments', from: 'a.txt' }), 'tirou o anexo a.txt')

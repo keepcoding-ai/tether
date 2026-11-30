@@ -6,7 +6,7 @@ import { DESK_GONE_TEXT, NO_DESK_TEXT, type DeskView } from './desk-rules.ts'
 import { el } from './dom.ts'
 import { glyph, labelGlyph } from './glyphs.ts'
 import type { OpenHow } from './host.ts'
-import { decisionsLabel, hueOf, OWNER_STATE_LABEL, type OwnerState } from './workbench-rules.ts'
+import { checklistSigns, decisionsLabel, hueOf, OWNER_STATE_LABEL, type OwnerState } from './workbench-rules.ts'
 
 /** What a card or a row needs besides the summary. */
 export interface DrawCtx {
@@ -117,10 +117,20 @@ export function clip(s: Summary): HTMLElement | undefined {
   return c
 }
 
+/** The discreet checklist sign: "3 de 7" (milestones) and "2 para você"; nothing without a checklist. */
+export function checklistMark(s: Summary): HTMLElement | undefined {
+  const g = checklistSigns(s)
+  if (!g.marks && !g.user) return undefined
+  const m = el('span', 'ef-ck')
+  if (g.marks) { const t = el('span', 'ef-ck-m', g.marks); t.title = 'Marcos concluídos'; m.append(t) }
+  if (g.user) { const t = el('span', 'ef-ck-u', g.user); t.title = 'Passos que faltam para você'; m.append(t) }
+  return m
+}
+
 /** What a card or row looks like, as one string: a node is rebuilt only when this changes. */
 export function drawSig(s: Summary, ctx: DrawCtx): string {
   const labels = s.labels.map(id => { const l = ctx.labelOf(id); return l ? `${l.text}|${l.icon ?? ''}|${l.fg}|${l.bg}` : id }).join(',')
-  return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, ctx.deskOf(s)?.text ?? '', ctx.ownerState(s), s.question?.text ?? '', labels, signalKey(ctx.codeSignalOf?.(s))].join('\u0001')
+  return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, ctx.deskOf(s)?.text ?? '', ctx.ownerState(s), s.question?.text ?? '', labels, signalKey(ctx.codeSignalOf?.(s)), s.checklist ? JSON.stringify(s.checklist) : ''].join('\u0001')
 }
 
 export function howOf(ev: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; target: EventTarget | null }, space = false): OpenHow {
@@ -145,6 +155,8 @@ export function card(s: Summary, ctx: DrawCtx): HTMLElement {
   const ev = el('div', 'ef-ev')
   const cl = clip(s)
   if (cl) ev.append(cl)
+  const ck = checklistMark(s)
+  if (ck) ev.append(ck)
   const cm = codeMark(ctx.codeSignalOf?.(s))
   if (cm) ev.append(cm)
   ev.append(deskTag(s, ctx))
