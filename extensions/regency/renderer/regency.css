@@ -5,6 +5,7 @@
    keeps 4.5:1 or more on every surface it sits on, the hovered row included (measured: dark 5.2:1, light 5.0:1 on --bg-hover;
    the theme's --fg-dim alone falls to 4.3:1 there). No opacity on text: it would take the contrast back below. */
 .rg, dialog.rg-cr { --fg-dim: color-mix(in srgb, var(--fg) 75%, var(--bg-2)); }
+.rg:focus { outline: none; }
 .rg [hidden] { display: none !important; }
 /* The edges (immersion), the bottom bar (phone), the tablet's switch and rail, the TV's quick column and rail of "Sistema"
    are out of the layout unless their mode or tier asks. */

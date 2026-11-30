@@ -49,7 +49,7 @@ class WorkbenchTab implements ITabRenderer {
       const pin = el('span', 'ef-tab-pin')
       pin.title = 'Guia fixa da Regência'
       pin.append(glyph('push-pin'))
-      this.element.append(glyph('kanban'), el('span', 'ef-tab-title', WORKBENCH_TITLE), pin)
+      this.element.append(glyph('squares-four'), el('span', 'ef-tab-title', WORKBENCH_TITLE), pin)
       return
     }
     this.close.title = 'Fechar painel'
@@ -57,7 +57,7 @@ class WorkbenchTab implements ITabRenderer {
     this.close.append(glyph('x'))
     this.close.addEventListener('pointerdown', ev => { ev.stopPropagation() })
     this.close.addEventListener('click', ev => { ev.stopPropagation(); this.onClose(paneId) })
-    this.element.append(glyph('kanban'), el('span', 'ef-tab-title', WORKBENCH_TITLE), this.close)
+    this.element.append(glyph('squares-four'), el('span', 'ef-tab-title', WORKBENCH_TITLE), this.close)
   }
 
   dispose(): void {}
@@ -193,6 +193,10 @@ export function activate(ui: TetherUi): Disposable[] {
     id: WORKBENCH_PANE_ID, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB, title: WORKBENCH_TITLE, params: stateParams(defaultState()),
   })
   // With a home given (the Regency's desk), "Abrir a Workbench" reveals it there; else one on the current desk.
+  const openLoose = (): void => {
+    if (!ui.panes.find(WORKBENCH_PANE_ID)) ui.panes.open(workbenchSpec())
+    ui.panes.reveal(WORKBENCH_PANE_ID) // opening alone does not give it the keyboard
+  }
   let waitingHome: { dispose(): void } | undefined
   const open = (): void => {
     const home = effortEmbeds.docked()
@@ -206,13 +210,12 @@ export function activate(ui: TetherUi): Disposable[] {
         if (!client.loaded) return
         sub.dispose()
         waitingHome = undefined
-        if (!effortEmbeds.docked()?.reveal()) ui.panes.open(workbenchSpec())
+        if (!effortEmbeds.docked()?.reveal()) openLoose()
       })
       waitingHome = sub
       return
     }
-    if (ui.panes.find(WORKBENCH_PANE_ID)) { ui.panes.reveal(WORKBENCH_PANE_ID); return }
-    ui.panes.open(workbenchSpec())
+    openLoose()
   }
 
   /** "Novo effort" outside the Workbench (the Regency's "+"): the same dialog, over the window. */
@@ -268,11 +271,15 @@ export function activate(ui: TetherUi): Disposable[] {
       create: () => {
         client.start()
         const pane = new WorkbenchPane(host, () => { if (live === pane) live = undefined })
+        pane.element.tabIndex = -1 // takes the keyboard when revealed (`focus` below), outside the Tab order
+        pane.element.style.outline = 'none'
         live = pane
         return pane as unknown as IContentRenderer
       },
       createTab: () => new WorkbenchTab(id => { ui.panes.close(id) }, (id, x, y) => { ui.panes.showTabMenu(id, x, y) }) as unknown as ITabRenderer,
       has: id => id === WORKBENCH_PANE_ID && live !== undefined,
+      // A control of it that already has the keyboard keeps it.
+      focus: () => { if (live && !live.element.contains(document.activeElement)) live.element.focus({ preventScroll: true }) },
       tabMenu: (_id, x, y) => {
         if (effortEmbeds.docked()) ui.menus.context(x, y, [{ icon: 'push-pin', label: 'A Bancada é uma guia fixa da Regência', disabled: true, run: () => {} }])
       },
