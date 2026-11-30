@@ -153,6 +153,10 @@ test('app note destination: .tether cut, Notas do projeto / Minhas notas / Outro
     await noDialog(page)
     await page.waitForSelector('.st-item[data-key="extensions.note.personalFolder"].st-flash')
     await page.waitForFunction(() => (document.activeElement as HTMLElement | null)?.closest('.st-item')?.getAttribute('data-key') === 'extensions.note.personalFolder')
+    // The settings screen is a modal peek card (c5055fd4) and covers the toolbar: the person closes it with its close button (Esc inside
+    // the content never closes the card, app.peek-screens), and the next step starts only once the card is gone.
+    await page.click('#peek .peek-close')
+    await page.waitForSelector('#peek', { state: 'hidden' })
 
     // 4. Outro: exactly in the chosen folder; the next chooser comes back on Outro with it.
     await openPopup(page)
