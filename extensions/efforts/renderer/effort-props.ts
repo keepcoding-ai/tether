@@ -233,7 +233,7 @@ export function createProps(deps: PropsDeps): Props {
     const effort = cur.effort.id
     void openLabelEditor(deps.acts.root, {
       label: undefined, uses: 0,
-      submit: v => work.run('label', 'etiqueta sendo criada', async () => {
+      submit: v => work.runForm('label', 'etiqueta sendo criada', async () => {
         try {
           const made = await deps.acts.request('label', { text: v.text, fg: v.fg, bg: v.bg, ...(v.icon ? { icon: v.icon } : {}) }) as { label: Label }
           await deps.acts.request('tag', { effort, add: [made.label.id] })

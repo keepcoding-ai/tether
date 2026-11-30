@@ -134,10 +134,10 @@ export function createHeader(deps: HeaderDeps): Header {
     return forms.open(ASK, 'decisão não aberta', null, {
       title: 'Abrir decisão', submitText: 'Abrir decisão',
       fields: DECISION_FIELDS,
-      async submit(v) {
+      submit(v) {
         const args = askArgs(effort, v.question ?? '', v.options ?? '')
-        if (!args) return 'Escreva a pergunta.'
-        return (await work.run('ask', 'decisão sendo aberta', () => deps.acts.act('ask', args))) ? undefined : 'Não foi possível abrir a decisão.'
+        if (!args) return Promise.resolve('Escreva a pergunta.')
+        return work.runForm('ask', 'decisão sendo aberta', async () => ((await deps.acts.act('ask', args)) ? undefined : 'Não foi possível abrir a decisão.'))
       },
     }, ask, typed)
   }

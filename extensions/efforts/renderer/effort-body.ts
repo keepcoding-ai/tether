@@ -185,14 +185,16 @@ export function createBody(deps: BodyDeps): Body {
     const { effort: { id }, body: was } = current
     const text = draft()
     setSaving(text)
-    const ok = await deps.acts.work.run('body', 'texto sendo salvo', () => deps.acts.act('write', { effort: id, body: text }))
-    setSaving(undefined)
-    if (!ok || disposed) return
-    if (current.body === was) current = { ...current, body: text }
-    if (draft() === text) { leave(); return }
-    // What was written meanwhile is over the text just saved.
-    base = text
-    setConflict(bodyConflict(base, current.body, draft()))
+    await deps.acts.work.run('body', 'texto sendo salvo', async () => {
+      const ok = await deps.acts.act('write', { effort: id, body: text })
+      setSaving(undefined)
+      if (!ok || disposed || !current) return
+      if (current.body === was) current = { ...current, body: text }
+      if (draft() === text) { leave(); return }
+      // What was written meanwhile is over the text just saved.
+      base = text
+      setConflict(bodyConflict(base, current.body, draft()))
+    })
   }
 
   /** `typed`: what had been written, and over what; the focus stays where it is then. */

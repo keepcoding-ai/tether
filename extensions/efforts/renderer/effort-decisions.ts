@@ -78,14 +78,16 @@ export function createDecisions(acts: EffortActs): Decisions {
     if (!args || !b || answering.has(id)) return
     const { text } = written(b)
     answering.set(id, { text, sent })
-    const ok = await work.run('answer', 'resposta sendo enviada', () => acts.act('answer', args))
-    answering.delete(id)
-    const orphan = orphans.get(id)
-    orphans.delete(id)
-    const now = blockOf(id)
-    // Taken: only what was written after it is left. Refused: all of it is, where it was or in the pane's box.
-    if (ok && now) fieldOf(now).value = textLeft(text, fieldOf(now).value, 0)
-    if (orphan) for (const p of partsOf(ok ? { ...orphan, text: textLeft(text, orphan.text, 0) } : orphan)) work.keep(p)
+    await work.run('answer', 'resposta sendo enviada', async () => {
+      const ok = await acts.act('answer', args)
+      answering.delete(id)
+      const orphan = orphans.get(id)
+      orphans.delete(id)
+      const now = blockOf(id)
+      // Taken: only what was written after it is left. Refused: all of it is, where it was or in the pane's box.
+      if (ok && now) fieldOf(now).value = textLeft(text, fieldOf(now).value, 0)
+      if (orphan) for (const p of partsOf(ok ? { ...orphan, text: textLeft(text, orphan.text, 0) } : orphan)) work.keep(p)
+    })
   }
 
   const forms = new FormParts<EditOver | null>(acts.root)
@@ -99,12 +101,14 @@ export function createDecisions(acts: EffortActs): Decisions {
         { ...DECISION_FIELDS[0], kind: 'area', rows: 2, value: d.question },
         { ...DECISION_FIELDS[1], rows: 4, value: optionsFieldText(d.options) },
       ],
-      async submit(v) {
+      submit(v) {
         const change = editChange(id, d.decision, initial, { question: v.question ?? '', optionsText: v.options ?? '' }, d.rev)
-        if (change === 'empty') return 'Escreva a pergunta.'
-        if (change === 'same') return undefined
-        try { await work.run('edit', 'decisão sendo salva', () => acts.request('edit_decision', { ...change })) } catch (e) { return (e as Error).message || 'Não foi possível editar a decisão.' }
-        return undefined
+        if (change === 'empty') return Promise.resolve('Escreva a pergunta.')
+        if (change === 'same') return Promise.resolve(undefined)
+        return work.runForm('edit', 'decisão sendo salva', async () => {
+          try { await acts.request('edit_decision', { ...change }) } catch (e) { return (e as Error).message || 'Não foi possível editar a decisão.' }
+          return undefined
+        })
       },
     }, opener, typed)
   }
@@ -255,10 +259,10 @@ export function createDecisions(acts: EffortActs): Decisions {
     return forms.open(BACK, 'pedido não enviado', null, {
       title: 'Voltar com um pedido', submitText: 'Voltar com o pedido',
       fields: [{ key: 'text', label: 'O que falta', kind: 'area', placeholder: 'O que o dono precisa ajustar' }],
-      async submit(v) {
+      submit(v) {
         const text = sendBackText(v.text ?? '')
-        if (!text) return 'Escreva o pedido.'
-        return work.run('back', 'pedido sendo enviado', async () => {
+        if (!text) return Promise.resolve('Escreva o pedido.')
+        return work.runForm('back', 'pedido sendo enviado', async () => {
           // The note carries the request into Activity; the status goes back to "Andando".
           if (!(await acts.act('note', { effort: id, text }))) return 'Não foi possível anotar o pedido.'
           return (await acts.act('set', { effort: id, status: 'doing' })) ? undefined : 'O pedido foi anotado, mas o status não mudou.'

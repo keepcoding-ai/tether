@@ -185,7 +185,8 @@ export function createCode(deps: CodeDeps): Code {
       const args = setArgs(cur.effort.id, c, mine.typed())
       if (!args) { dismiss(); return }
       setBusy(true)
-      void work.run('code-set', 'mudança de código sendo salva', () => refuse(() => deps.acts.request('code_set', args))).then(ok => {
+      void work.run('code-set', 'mudança de código sendo salva', async () => {
+        const ok = await refuse(() => deps.acts.request('code_set', args))
         setBusy(false)
         if (ok) { if (editing === mine) editing = undefined; void read(false) }
         // Its row went away meanwhile: what was refused waits in the pane's box.
@@ -314,12 +315,14 @@ export function createCode(deps: CodeDeps): Code {
     pick.addEventListener('click', () => {
       const choose = deps.pickFolder
       if (!choose) return
-      void work.run('folder', 'escolha de pasta em andamento', choose).then(p => {
+      void work.run('folder', 'escolha de pasta em andamento', async () => {
+        let p: Awaited<ReturnType<typeof choose>>
+        try { p = await choose() } catch (e) { fail(words(e)); return }
         if (!p || mine.busy || adding !== mine) return
         folder.input.value = p
         suggest()
         branch.input.focus()
-      }, (e: unknown) => { fail(words(e)) })
+      })
     })
     cancel.addEventListener('click', dismissForm)
     form.onkeydown = ev => { if (ev.key === 'Escape') { ev.stopPropagation(); dismissForm() } }
@@ -330,8 +333,11 @@ export function createCode(deps: CodeDeps): Code {
       if (missing) { fail(missing); return }
       const args = addArgs(cur.effort.id, folder.input.value, branch.input.value, delivery.input.value)!
       setBusy(true)
-      work.run('code-add', 'repositório sendo acrescentado', () => deps.acts.request('code_add', args))
-        .then(() => { closeForm(); void read(false) }, (e: unknown) => { setBusy(false); fail(words(e)) })
+      void work.run('code-add', 'repositório sendo acrescentado', async () => {
+        try { await deps.acts.request('code_add', args) } catch (e) { setBusy(false); fail(words(e)); return }
+        closeForm()
+        void read(false)
+      })
     }
     if (!typed) folder.input.focus()
   }

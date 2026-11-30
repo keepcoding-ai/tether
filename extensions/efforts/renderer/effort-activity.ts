@@ -120,11 +120,13 @@ export function createActivity(deps: ActivityDeps): Activity {
     busy = true
     sending = sent
     send.disabled = true
-    const ok = await deps.acts.work.run('note', 'anotação sendo enviada', () => deps.acts.act('note', { effort, text }))
-    busy = false
-    sending = ''
-    send.disabled = false
-    if (ok && !disposed) { input.value = textLeft(sent, input.value, 0); input.focus() }
+    await deps.acts.work.run('note', 'anotação sendo enviada', async () => {
+      const ok = await deps.acts.act('note', { effort, text })
+      busy = false
+      sending = ''
+      send.disabled = false
+      if (ok && !disposed) { input.value = textLeft(sent, input.value, 0); input.focus() }
+    })
   }
   deps.acts.work.add({
     parts: () => {
