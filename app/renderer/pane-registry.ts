@@ -14,6 +14,7 @@ import { toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 import type { Chord, KeyLike } from './shortcuts.ts'
 import type { PeekMode } from './pane-loan-rules.ts'
 import type { PaneTabSpec } from './pane-tab-rules.ts'
+import type { PaneWorkDeclaration } from './pane-work.ts'
 
 export type Disposable = IDisposable
 
@@ -55,6 +56,8 @@ export interface PaneType extends PaneLayout {
   /** The icon of the type: its tab's, unless `tab` says another, and the hidden-tabs list's (an IconName of icons.ts). */
   icon: string
   create(): IContentRenderer
+  /** What its instances may lose when they close or move (pane-work.ts). Absent: there is no way to know, so it asks. */
+  work?: PaneWorkDeclaration
   /** What the core's tab (pane-tab.ts) shows and does for this type: data and actions. Absent: the icon, the pane's title and the ×. */
   tab?: PaneTabSpec
   /** A live pane of this type has this id. */
