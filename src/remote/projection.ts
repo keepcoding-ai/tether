@@ -809,6 +809,7 @@ export interface RemoteChannel {
   seenByUser: number
   createdAt: string
   linked?: true
+  starred?: true
 }
 export interface RemoteChannelMarks { unread: number; toMe: number; asks: number; owed: number; first?: { why: (typeof FIRST_WHY)[number]; text: string } }
 export interface RemoteAgent { id: string; kind: string; name: string; emblem?: { name: string; color: string; icon: string }; folderLabel?: string }
@@ -890,6 +891,7 @@ function remoteChannel(v: unknown, home: string | undefined): RemoteChannel {
       ownerEnded: c.ownerEnded ? { at: iso(ended.at) ?? '', name: label(ended.name, 64, home), why: oneOf(ended.why, ['forgotten', 'left', 'removed'] as const) ?? 'removed' } : undefined,
       closed: c.closed ? { at: iso(closed.at) ?? '', by: whoOf(closed.by) } : undefined,
       linked: c.linked === true ? true : undefined,
+      starred: c.starred === true ? true : undefined,
     },
   )
 }
