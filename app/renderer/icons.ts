@@ -123,6 +123,7 @@ import checks from '@phosphor-icons/core/assets/regular/checks.svg'
 import bookOpen from '@phosphor-icons/core/assets/regular/book-open.svg'
 import gitDiff from '@phosphor-icons/core/assets/regular/git-diff.svg'
 import funnel from '@phosphor-icons/core/assets/regular/funnel.svg'
+import flag from '@phosphor-icons/core/assets/regular/flag.svg'
 import caretRight from '@phosphor-icons/core/assets/regular/caret-right.svg'
 import arrowLeft from '@phosphor-icons/core/assets/regular/arrow-left.svg'
 import arrowRight from '@phosphor-icons/core/assets/regular/arrow-right.svg'
@@ -271,6 +272,7 @@ const SVG = {
   'book-open': bookOpen,
   'git-diff': gitDiff,
   funnel,
+  flag,
   'caret-right': caretRight,
   'arrow-left': arrowLeft,
   'arrow-right': arrowRight,

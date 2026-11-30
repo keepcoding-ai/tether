@@ -1408,7 +1408,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     await page.waitForSelector('#peek', { state: 'hidden' })
     assert.equal(await loanOf(b), 'home', 'b is back in its tab')
     assert.equal(await countOf('.peek-lent'), 0)
-    assert.equal(await countOf('.peek-tab-eye'), 0)
+    assert.equal(await countOf('.peek-mark'), 0)
     assert.equal(await focusedKey(), bKey, 'the keyboard on the row')
     // A note of a queue desk, by Space; closed by its ✕.
     const notePath = join(home, 'regencia.md')

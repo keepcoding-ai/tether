@@ -9,10 +9,9 @@
 // Origin (behaviour): https://github.com/microsoft/vscode, commit 9cc2376778e1
 //   src/vs/workbench/contrib/search/browser/replaceService.ts   (openReplacePreview, updateReplacePreview,
 //                                                                ReplacePreviewModel)
-import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
+import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { Target } from '../../../app/renderer/create.ts'
-import type { PaneType, TetherUi } from '../../../app/renderer/ext-api.ts'
-import { icon } from '../../../app/renderer/icons.ts'
+import type { PaneTabSpec, PaneType, TetherUi } from '../../../app/renderer/ext-api.ts'
 import { defineTheme, languageIdFor, monaco } from '../../../app/renderer/monaco.ts'
 import type { UiIpc } from '../../../app/shared/ext-ipc.ts'
 import { terminalFontOptions, type TerminalAppearance } from '../../../app/shared/terminal-theme.ts'
@@ -231,41 +230,11 @@ class PreviewPanel implements IContentRenderer {
   }
 }
 
-/** The pane's tab: the swap icon, `<name> ↔ <name> (prévia da substituição)`, the ×; the path in the tooltip. */
-class PreviewTab implements ITabRenderer {
-  readonly element = document.createElement('div')
-  private readonly text = document.createElement('span')
-  private api: DockviewPanelApi | undefined
-  private readonly owner: ReplacePreview
-
-  constructor(owner: ReplacePreview) {
-    this.owner = owner
-    this.element.className = 'tether-tab srp-tab'
-    const kind = document.createElement('span'); kind.className = 'kind'; kind.append(icon('swap'))
-    this.text.className = 'text'
-    const close = document.createElement('button')
-    close.className = 'close'; close.title = 'Fechar'; close.setAttribute('aria-label', 'Fechar a prévia da substituição')
-    close.append(icon('x'))
-    close.addEventListener('pointerdown', ev => ev.stopPropagation())
-    close.addEventListener('click', ev => { ev.stopPropagation(); if (this.api) this.owner.ui.panes.close(this.api.id) })
-    this.element.append(kind, this.text, close)
-    this.element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); if (this.api) this.owner.ui.panes.showTabMenu(this.api.id, ev.clientX, ev.clientY) })
-  }
-
-  init(params: TabPartInitParameters): void {
-    this.api = params.api
-    this.element.dataset.slot = params.api.id
-    this.owner.attachTab(params.api.id, this)
-    this.setLabel(params.title, '')
-  }
-
-  setLabel(title: string, tooltip: string): void {
-    this.text.textContent = title
-    this.element.title = tooltip ? `${title}\n${tooltip}` : title
-  }
-
-  dispose(): void {
-    if (this.api) this.owner.detachTab(this.api.id, this)
+/** The pane's tab (data only, the core draws it): the swap icon, `<name> ↔ <name> (prévia da substituição)`, the path in the tooltip, the ×. */
+function previewTab(owner: ReplacePreview): PaneTabSpec {
+  return {
+    describe: pane => ({ icon: 'swap', title: pane.title ?? pane.id, tooltip: owner.tooltipOf(pane.id, pane.title ?? pane.id) }),
+    close: { label: 'Fechar', aria: 'Fechar a prévia da substituição', run: id => { owner.ui.panes.close(id) } },
   }
 }
 
@@ -277,7 +246,6 @@ export class ReplacePreview {
   /** The pane this controller opened (a pane of the type with another id came from layout.json). */
   private paneId: string | undefined
   private panel: PreviewPanel | undefined
-  private readonly tabs = new Map<string, PreviewTab>()
   /** The file and the activated line shown; `reveal`: the next build brings the line into view. */
   private current: { path: string; line: number; reveal: boolean } | undefined
   /** previewSignature of what is shown (undefined: build it at the next chance). */
@@ -301,8 +269,8 @@ export class ReplacePreview {
     return {
       ...REPLACE_PREVIEW_LAYOUT, hasSlot: false, icon: 'swap',
       create: () => new PreviewPanel(this),
-      createTab: () => new PreviewTab(this),
-      has: id => id.startsWith(PREVIEW_PREFIX) && (this.panel?.id === id || this.tabs.has(id)),
+      tab: previewTab(this),
+      has: id => id.startsWith(PREVIEW_PREFIX) && (this.panel?.id === id || this.paneId === id),
       contextFlags: () => ['search.replacePreview'],
     }
   }
@@ -339,7 +307,7 @@ export class ReplacePreview {
       this.ui.panes.open({ id, component: REPLACE_PREVIEW_LAYOUT.component, tabComponent: REPLACE_PREVIEW_LAYOUT.tabComponent, title, params: {} }, where)
       this.ui.layout.scheduleSave()
     }
-    this.tabs.get(this.paneId ?? '')?.setLabel(title, path)
+    if (this.paneId) this.ui.panes.refreshTab(this.paneId)
     const restore = (): void => {
       if (keyboard && keyboard.isConnected && document.activeElement !== keyboard) keyboard.focus({ preventScroll: true })
     }
@@ -375,7 +343,7 @@ export class ReplacePreview {
     const panel = this.panel && this.panel.id === id ? this.panel : undefined
     return {
       panes,
-      ...(id && live ? { id, title: live.api.title ?? '', tooltip: this.tabs.get(id)?.element.title ?? '' } : {}),
+      ...(id && live ? { id, title: live.api.title ?? '', tooltip: this.tooltipOf(id, live.api.title ?? '') } : {}),
       ...(panel ? { ...panel.state, ...panel.snapshot() } : {}),
     }
   }
@@ -411,13 +379,9 @@ export class ReplacePreview {
     }
   }
 
-  attachTab(id: string, tab: PreviewTab): void {
-    this.tabs.set(id, tab)
-    if (id === this.paneId && this.current) tab.setLabel(previewTitle(this.current.path), this.current.path)
-  }
-
-  detachTab(id: string, tab: PreviewTab): void {
-    if (this.tabs.get(id) === tab) this.tabs.delete(id)
+  /** The tab's tooltip: the title, and under it the shown file's path while this pane is the one the controller owns. */
+  tooltipOf(id: string, title: string): string {
+    return id === this.paneId && this.current ? `${title}\n${this.current.path}` : title
   }
 
   // ---------- building ----------

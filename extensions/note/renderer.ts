@@ -7,9 +7,10 @@
 import type { IDockviewPanel } from 'dockview-core'
 import type { ContextMenuEntry, FilePane, TetherUi, PaneType } from '../../app/renderer/ext-api.ts'
 import type { Target } from '../../app/renderer/create.ts'
-import { NotePanel, NoteTab, type NoteHost, type NoteIo } from '../../app/renderer/note-panel.ts'
+import { NotePanel, type NoteHost, type NoteIo } from '../../app/renderer/note-panel.ts'
+import { noteTab, previewTab } from '../../app/renderer/note-tab.ts'
 import { paneCwdOfNote } from '../../app/renderer/note-rules.ts'
-import { PreviewPanel, PreviewTab, type PreviewHost } from '../../app/renderer/preview-panel.ts'
+import { PreviewPanel, type PreviewHost } from '../../app/renderer/preview-panel.ts'
 import { HtmlPreviewPanel, type HtmlPreviewHost } from '../../app/renderer/html-preview-panel.ts'
 import { ImagePreviewPanel, type ImagePreviewHost } from '../../app/renderer/image-preview-panel.ts'
 import type { PreviewPane } from '../../app/renderer/preview-pane.ts'
@@ -40,7 +41,6 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   /** The note panes: no slot behind them, a file each. */
   const notes = new Map<string, NotePanel>()
-  const noteTabs = new Map<string, NoteTab>()
   /** The previews: a pane tied to a file, markdown drawn by the app or an HTML page in an isolated webview. */
   const previews = new Map<string, PreviewPane>()
   /** Removes the editor actions registered as commands by the last note that got the focus. */
@@ -78,11 +78,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null }))
       ui.layout.scheduleSave()
     },
-    onDirtyChange: panel => noteTabs.get(panel.id)?.render(),
+    onDirtyChange: panel => ui.panes.refreshTab(panel.id),
     askConflict: panel => ui.dialogs.ask(noteConflictSituation(panel.path)).then(a => (a.choice === 'reload' ? 'reload' : 'keep')),
-    onTabMenu: (id, ev) => ui.panes.showTabMenu(id, ev.clientX, ev.clientY),
-    onRename: (id, name) => { void renameNote(id, name) },
-    onClose: id => ui.panes.close(id),
     onSourceChange: panel => { for (const p of previewsOf(panel.path)) p.sourceChanged() },
     onScroll: panel => { for (const p of previewsOf(panel.path)) p.editorScrolled(panel) },
     onPathChange: (panel, from) => { for (const p of previewsOf(from)) p.setPath(panel.path) },
@@ -202,7 +199,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     const picked = await ipc.invoke('pickSaveAs', note.path)
     if (!picked || picked === note.path) { note.focus(); return }
     await note.saveAs(picked)
-    noteTabs.get(note.id)?.render()
+    ui.panes.refreshTab(note.id)
     note.focus()
   }
 
@@ -225,7 +222,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     const r = await ipc.invoke('rename', note.path, to)
     if (!r.ok) { console.warn(`renomear nota: ${r.message}`); return }
     note.setPath(to)
-    noteTabs.get(id)?.render()
+    ui.panes.refreshTab(id)
   }
 
   /** Main's watcher saw the file change: the note that shows it decides (reload, keep, or ask). */
@@ -255,7 +252,6 @@ export function activate(ui: TetherUi): IDisposable[] {
       void ui.openers.open(panel.path, { side: false, root: noteDirOf(panel.path), reference: panel.id, position: { line } })
     },
     onTabMenu: (id, x, y) => ui.panes.showTabMenu(id, x, y),
-    onClose: id => ui.panes.close(id),
   }
 
   /** The previews showing `path` as their file (paths compared case-insensitively: Windows): they follow the editor of that file. */
@@ -373,7 +369,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       { icon: 'plus', label: ui.panes.newPanelLabel, run: () => ui.panes.newPanelDialog(id) },
       { icon: 'note-pencil', label: 'Nova nota', run: () => { void newNote() } },
       'sep',
-      { icon: 'pencil-simple', label: 'Renomear…', run: () => noteTabs.get(id)?.startRename() },
+      { icon: 'pencil-simple', label: 'Renomear…', run: () => { void ui.panes.startRename(id) } },
       { icon: 'map-trifold', label: 'Minimapa neste editor', checked: note.minimapEnabled(), run: () => note.setMinimapOverride(!note.minimapEnabled()) },
       { icon: 'list-numbers', label: 'Números de linha neste editor', checked: note.lineNumbersEnabled(), run: () => note.setLineNumbersOverride(!note.lineNumbersEnabled()) },
       { icon: 'arrow-elbow-down-left', label: 'Quebra de linha neste editor', checked: note.wordWrapEnabled(), run: () => note.setWordWrapOverride(!note.wordWrapEnabled()) },
@@ -428,8 +424,11 @@ export function activate(ui: TetherUi): IDisposable[] {
   const previewFolder = (id: string): string | undefined => { const p = previews.get(id); return p ? noteDirOf(p.path) : undefined }
   const focusPreview = (id: string): void => previews.get(id)?.focus()
 
+  const closePane = (id: string): void => ui.panes.close(id)
+
   const htmlType: PaneType = {
     ...htmlPreviewLayout, hasSlot: false, icon: 'eye',
+    tab: previewTab('html', closePane),
     // A <webview> reloads when it changes parent: the quick view builds a copy of the preview (same file, its own guest) and
     // leaves the tab's page running as it was (app/renderer/pane-fresh.ts).
     peek: 'fresh',
@@ -444,6 +443,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   const imageType: PaneType = {
     ...imagePreviewLayout, hasSlot: false, icon: 'file-image',
+    tab: previewTab('image', closePane),
     create: () => tracked(new ImagePreviewPanel(imagePreviewHost), previews),
     has: id => previews.get(id) instanceof ImagePreviewPanel,
     cwdOf: previewCwd,
@@ -456,7 +456,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   const mdType: PaneType = {
     ...mdPreviewLayout, hasSlot: false, icon: 'eye',
     create: () => tracked(new PreviewPanel(previewHost), previews),
-    createTab: () => new PreviewTab(previewHost),
+    tab: previewTab('md', closePane),
     has: id => { const p = previews.get(id); return !!p && p.kind === 'md' },
     cwdOf: previewCwd,
     fileOf: previewFile,
@@ -468,21 +468,18 @@ export function activate(ui: TetherUi): IDisposable[] {
   const noteType: PaneType = {
     ...noteLayout, hasSlot: false, icon: 'note-pencil',
     create: () => tracked(new NotePanel(noteHost), notes),
-    createTab: () => {
-      const tab = new NoteTab(noteHost, id => notes.get(id)?.dirty ?? false)
-      const init = tab.init.bind(tab)
-      tab.init = params => { init(params); noteTabs.set(params.api.id, tab) }
-      const dispose = tab.dispose.bind(tab)
-      tab.dispose = () => { dispose(); for (const [id, t] of noteTabs) if (t === tab) noteTabs.delete(id) }
-      return tab
-    },
+    tab: noteTab({
+      isDirty: id => notes.get(id)?.dirty ?? false,
+      nameOf: id => { const n = notes.get(id); return n ? noteTitle(n.path) : undefined },
+      rename: (id, name) => { void renameNote(id, name) },
+      close: closePane,
+    }),
     has: id => notes.has(id),
     cwdOf: id => { const n = notes.get(id); return n ? n.cwd ?? paneCwdOfNote(n.path) : undefined },
     fileOf: id => notes.get(id)?.path,
     folderOf: id => { const n = notes.get(id); return n ? noteDirOf(n.path) : undefined },
     settle: id => notes.get(id)?.settle() ?? true,
     focus: id => notes.get(id)?.focus(),
-    rename: id => noteTabs.get(id)?.startRename(),
     // The preview family's commands act on a note whose file can be previewed (markdown or HTML).
     contextFlags: id => isPreviewablePath(notes.get(id)?.path ?? '') ? ['markdown.note'] : [],
     closedEntry: id => {

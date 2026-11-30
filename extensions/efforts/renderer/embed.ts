@@ -79,6 +79,8 @@ export interface EffortEmbedFeed {
   dock(home: WorkbenchDock): { dispose(): void }
   /** The home given now, if any (efforts reads it). */
   docked(): WorkbenchDock | undefined
+  /** The home changed (given, replaced or taken back). Apart from `onDidChange` on purpose: that one makes the Regency re-ensure the Workbench. */
+  onDidChangeDock(listener: () => void): { dispose(): void }
 }
 
 export interface EffortEmbedPublisher extends EffortEmbedFeed {
@@ -95,6 +97,10 @@ export function createEffortEmbeds(): EffortEmbedPublisher {
   let home: WorkbenchDock | undefined
   const notify = (): void => {
     for (const l of [...listeners]) { try { l() } catch (e) { console.error('effort embeds listener', e) } }
+  }
+  const dockListeners = new Set<() => void>()
+  const notifyDock = (): void => {
+    for (const l of [...dockListeners]) { try { l() } catch (e) { console.error('effort embeds dock listener', e) } }
   }
   const unpublish = (): void => {
     sub?.dispose()
@@ -117,10 +123,14 @@ export function createEffortEmbeds(): EffortEmbedPublisher {
     workbench: () => source?.workbench(),
     belongs: paneId => source?.belongs(paneId) ?? false,
     dock(next) {
-      home = next
-      return { dispose: () => { if (home === next) home = undefined } }
+      if (home !== next) { home = next; notifyDock() }
+      return { dispose: () => { if (home === next) { home = undefined; notifyDock() } } }
     },
     docked: () => home,
+    onDidChangeDock(listener) {
+      dockListeners.add(listener)
+      return { dispose: () => { dockListeners.delete(listener) } }
+    },
     publish(next) {
       unpublish()
       source = next

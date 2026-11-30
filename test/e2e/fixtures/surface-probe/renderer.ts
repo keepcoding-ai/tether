@@ -1,6 +1,6 @@
 // The probe's renderer entry: a pane type whose content is an empty box tied to a surface of the probe's main side
 // (`ui.surfaces.attach`). The E2E reaches it as `window.__tether.ext['surface-probe']`. Never shipped.
-import type { IContentRenderer, GroupPanelPartInitParameters, ITabRenderer } from 'dockview-core'
+import type { IContentRenderer, GroupPanelPartInitParameters } from 'dockview-core'
 import type { TetherUi, SurfaceBinding, SurfaceHostState, SurfaceShieldEvent } from '../../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../../app/shared/vscode-lifecycle.ts'
 import type { SurfaceProbeChannels } from './ipc.ts'
@@ -36,10 +36,6 @@ export function activate(ui: TetherUi): IDisposable[] {
       if (m?.element === this.element) { m.binding.dispose(); mounted.delete(this.id) }
     }
   }
-  class Tab implements ITabRenderer {
-    readonly element = document.createElement('div')
-    init(p: { api: { title?: string } }): void { this.element.textContent = p.api.title ?? 'Superfície' }
-  }
 
   ui.test.expose('open', async (surface?: string, target?: { level: 'pane' | 'frame' | 'desk'; placement: string }) => {
     const sid = surface ?? await ipc.invoke('create')
@@ -63,6 +59,6 @@ export function activate(ui: TetherUi): IDisposable[] {
   return [ui.panes.register({
     id: 'surface-probe', idPrefix: PANEL_PREFIX, component: PANEL_COMPONENT, tabComponent: PANEL_TAB, hasSlot: false, icon: 'question',
     optionsOf: p => ({ id: p.id, component: PANEL_COMPONENT, tabComponent: PANEL_TAB, title: p.title ?? 'Superfície', params: p.params ?? {} }),
-    create: () => new Panel(), createTab: () => new Tab(), has: id => mounted.has(id),
+    create: () => new Panel(), has: id => mounted.has(id),
   })]
 }

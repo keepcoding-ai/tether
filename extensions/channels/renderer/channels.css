@@ -214,14 +214,6 @@ button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .ch-state[data-tone="on"]::before { background: var(--ok); }
 .ch-state[data-tone="wait"]::before { background: var(--warn); }
 
-.ch-tab { display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 2px; font: 12.5px var(--ui); }
-.ch-tab svg.ph { width: 13px; height: 13px; flex: none; }
-.ch-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ch-tab .close { background: none; border: 0; padding: 2px; margin-left: auto; color: var(--fg-dim); line-height: 0; border-radius: 3px; display: inline-flex; flex: none; visibility: hidden; cursor: pointer; }
-.ch-tab .close:hover { background: var(--bg-hover-2); color: var(--fg); }
-.dv-active-tab .ch-tab .close, .ch-tab:hover .close, .ch-tab .close:focus-visible { visibility: inherit; }
-body.no-tab-close .ch-tab .close { display: none; }
-
 /* U3, the marks. The only orange of the channels is what is said to the person (P1): the bar "novas para você", the "para você" of
    a line, the popover row and the seal the app draws on the tab. Lines for everyone are the quiet ring (no colour, no number). */
 .ch-msg.ch-flash { animation: ch-flash 1.8s ease-out; }
@@ -230,11 +222,6 @@ body.no-tab-close .ch-tab .close { display: none; }
 .ch-newbar.me { background: var(--x-alert); color: var(--x-alert-foreground, var(--bg)); }
 .ch-msg.to-me .ch-dest { color: var(--x-alert); font-weight: 600; }
 .ch-ring { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--fg-dim); flex: none; display: inline-block; box-sizing: border-box; opacity: .85; }
-
-.ch-tab .ch-ring, .ch-tab .ch-att { margin-left: 2px; }
-.ch-tab .ch-ring[hidden], .ch-tab .ch-att[hidden] { display: none; }
-.ch-tab .ch-att { margin-left: 4px; }
-.ch-att { min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; flex: none; background: var(--x-alert); color: var(--x-alert-foreground, var(--bg)); font: 700 10.5px/16px var(--ui); text-align: center; display: inline-block; }
 .ch-unseen { color: var(--x-alert); }
 .ch-unseen::before, .ch-unseen::after { border-color: color-mix(in srgb, var(--x-alert) 50%, transparent); }
 

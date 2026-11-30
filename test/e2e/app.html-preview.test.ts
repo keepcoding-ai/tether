@@ -255,7 +255,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     assert.ok(same(first!.path, demo), 'the preview is tied to the page file')
     assert.equal((await page.evaluate(() => window.__tether.notes())).length, 0, 'an .html opens rendered, not as a note')
     assert.equal(await page.evaluate(([a, b]) => window.__tether.groupOf(a!) === window.__tether.groupOf(b!), [demoId, shell!] as const), true, 'in the shell\'s tab group')
-    assert.equal(await page.locator('.tether-tab.preview .text').innerText(), 'Prévia: demo.html')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="html-preview"] .text').innerText(), 'Prévia: demo.html')
     assert.equal(await page.evaluate(() => window.__tether.activeId()), demoId, 'the preview is in front')
     const gid = await guestId(demoId)
     for (let i = 0; i < 100 && (await inGuest<string>(app, gid, 'document.title')) !== 'done'; i++) await sleep(150)
@@ -346,8 +346,8 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     await waitUntil(async () => (await inGuest<string>(app!, gid2, 'document.querySelector("h1").textContent')) === 'segunda rodou')
     // Ctrl+P on an .html also opens the preview: close this one, then go to it through Quick Open.
     await page.evaluate(id => window.__tether.activate(id), shell!)
-    await page.locator(`.tether-tab.preview >> nth=1`).hover()
-    await page.locator(`.tether-tab.preview >> nth=1 >> .close`).click()
+    await page.locator(`.tether-tab[data-pane-type="html-preview"] >> nth=1`).hover()
+    await page.locator(`.tether-tab[data-pane-type="html-preview"] >> nth=1 >> .close`).click()
     await page.waitForFunction(() => window.__tether.htmlPreviews().length === 1)
     await focusPane(page, shell!)
     await page.keyboard.press('Control+p')
@@ -428,7 +428,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
       assert.equal(await page.evaluate(id => window.__tether.frameOf(id), b.id), b.frame, 'same frame')
     }
     assert.equal(await page.evaluate(id => window.__tether.groupOf(id), demoId), groupBefore, 'same group')
-    assert.equal(await page.locator('.tether-tab.preview .text').first().innerText(), 'Prévia: demo.html')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="html-preview"] .text').first().innerText(), 'Prévia: demo.html')
     const gidBack = await guestId(demoId)
     await waitUntil(async () => (await inGuest<string>(app!, gidBack, "document.getElementById('t')?.textContent ?? ''")) === 'rodou', 10_000)
     await waitUntil(async () => (await inGuest<number>(app!, gidBack, 'Math.round(window.scrollY)')) >= 1380, 10_000)

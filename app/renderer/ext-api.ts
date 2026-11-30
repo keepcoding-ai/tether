@@ -50,6 +50,7 @@ export type LooseCause = 'closed' | 'lost'
 
 export type { IDisposable as Disposable } from '../shared/vscode-lifecycle.ts'
 export type { PaneType } from './pane-registry.ts'
+export type { PaneTabMark, PaneTabPane, PaneTabRename, PaneTabSpec, PaneTabStatus, PaneTabView } from './pane-tab-rules.ts'
 export type { PaletteModeProvider, PaletteSearch } from './palette.ts'
 export type { ProjectFolder } from './workspace.ts'
 export type { AgentUi } from './agent-ui.ts'
@@ -660,6 +661,16 @@ export interface TetherUi {
      * (a note renames its file), or the daemon's refusal.
      */
     rename(paneId: string, name: string): Promise<boolean>
+    /** Reads `PaneType.tab` of a pane again and redraws its tab if something differs; nothing for a pane with no tab. */
+    refreshTab(paneId: string): void
+    /**
+     * Opens the rename field on that pane's tab (`PaneType.tab.rename`), as the double click does, whichever pane is active.
+     * A tab out of view (another desk, the drawer, a pad, the "+N", behind another tab) comes forward first, without
+     * starting a stopped agent; one in view stays as it is. Resolves true once the field is open. False, with nothing
+     * changed, when the pane has no tab or its tab has nothing to rename now, when the pane is in the quick view or a modal
+     * one is open, and when its desk is hibernated (entering it would wake it). Also false when the tab could not be shown.
+     */
+    startRename(paneId: string): Promise<boolean>
     /**
      * Closes the pane of a slot, as an extension that already asked the person (its own dialog), with no further question.
      * `process: 'keep'` (the default) leaves the agent running without a pane ("Rodando sem painel", reopenable); 'stop'

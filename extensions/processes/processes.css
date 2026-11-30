@@ -86,7 +86,3 @@
 .pr-tl-who { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-tl-what { color: var(--fg); }
 .pr-tl-why { color: var(--fg-dim); font-style: italic; }
-.pr-tab { display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 2px; font: 12.5px var(--ui); }
-.pr-tab svg { width: 13px; height: 13px; flex: none; }
-.pr-tab .pr-mark { width: 10px; height: 10px; }
-.pr-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

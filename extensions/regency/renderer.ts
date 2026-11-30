@@ -5,7 +5,6 @@ import type { ContextMenuItem, ContextMenuRow, Disposable, TetherUi, TreePane, W
 import type { IdentityInput } from '../../app/renderer/agent-identity.ts'
 import { GO_DESK_LABEL, WAKE_DESK_LABEL } from '../../app/renderer/manager-menu-rules.ts'
 import { afarBadge, afarShotLeft, afarTypingLeft, type AfarFact } from '../../app/renderer/afar-rules.ts'
-import type { ITabRenderer } from 'dockview-core'
 import type { HueName } from '../../app/shared/palette.ts'
 import { WEB_PANE_PREFIX } from '../browser/manifest.ts'
 import { browserEmbeds } from '../browser/renderer/embed.ts'
@@ -33,7 +32,7 @@ import {
 import { effortEmbeds } from '../efforts/renderer/embed.ts'
 import { DEFAULT_LAYOUT, layoutParams, modeActionLabel, type RegencyLayout } from './renderer/layout-rules.ts'
 import { RegencyPane, type RegencyHost, type TreeQuery } from './renderer/pane.ts'
-import { RegencyTab } from './renderer/tab.ts'
+import { regencyTab } from './renderer/tab.ts'
 import { targetOf } from './renderer/columns.ts'
 import { TreePublisher } from './renderer/publish.ts'
 import { remoteActs, remoteShots } from './renderer/remote-acts.ts'
@@ -888,7 +887,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.panes.register({
       ...REGENCY_LAYOUT, hasSlot: false, icon: 'tree-view',
       create: () => { const p = new RegencyPane(host); panes.add(p); schedule(); return p },
-      createTab: () => new RegencyTab((id, x, y) => { ui.panes.showTabMenu(id, x, y) }) as unknown as ITabRenderer,
+      tab: regencyTab(),
       has: id => [...panes].some(p => p.id === id),
       focus: () => livePane()?.focus(),
       // The mode's row works on the live pane in or out of sight (the mode is only layout state, nothing comes to the front).

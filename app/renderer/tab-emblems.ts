@@ -101,17 +101,26 @@ function paint(el: Chip, e: Emblem | undefined, letter?: TabLetter): void {
     el.style.setProperty('--aid-hue', String(letter.hue))
     el.lastElementChild!.textContent = letter.letter
     el.title = ''
+    nameChip(el, undefined)
     el.hidden = false
     return
   }
   el.classList.remove('is-letter')
-  if (!e) { el.hidden = true; return }
+  if (!e) { el.title = ''; nameChip(el, undefined); el.hidden = true; return }
   addSymbols([e.icon])
   el.style.background = `var(--x-${e.color})`
   el.style.color = `var(--x-${e.color}-foreground)`
   el.firstElementChild!.firstElementChild!.setAttribute('href', `#emb-${e.icon}`)
   el.title = displayName(e)
+  nameChip(el, displayName(e))
   el.hidden = false
+}
+
+/** An emblem is an image with a name; the letter repeats the title and a hidden chip says nothing, so they get neither. */
+function nameChip(el: Chip, name: string | undefined): void {
+  if (name === undefined) { el.removeAttribute('role'); el.removeAttribute('aria-label'); return }
+  el.setAttribute('role', 'img')
+  el.setAttribute('aria-label', name)
 }
 
 /** A detached chip with the emblem a tab wears (a menu row's right end), or undefined when it wears none. */
@@ -135,8 +144,6 @@ export function emblemBadge(e: PaneEmblem): HTMLElement {
   const el = newChip()
   paint(el, { id: '', name: e.name, color: e.color, icon: e.icon })
   el.classList.add('pk-emblem')
-  el.setAttribute('role', 'img')
-  el.setAttribute('aria-label', e.name)
   return el
 }
 

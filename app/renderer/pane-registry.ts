@@ -9,10 +9,11 @@
 // The shape follows VS Code's EditorPaneRegistry (src/vs/workbench/browser/editor.ts @7faf984): registering returns a
 // disposable that unregisters, and when several descriptors match the same input one of them is preferred (VS Code asks
 // the input, `prefersEditorPane`; here the type's `owns`). This module stays pure (type-only dockview import) for the unit tests.
-import type { AddPanelOptions, IContentRenderer, ITabRenderer } from 'dockview-core'
+import type { AddPanelOptions, IContentRenderer } from 'dockview-core'
 import { toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 import type { Chord, KeyLike } from './shortcuts.ts'
 import type { PeekMode } from './pane-loan-rules.ts'
+import type { PaneTabSpec } from './pane-tab-rules.ts'
 
 export type Disposable = IDisposable
 
@@ -30,7 +31,7 @@ export interface PaneLayout {
   idPrefix: string
   /** The dockview content component name (saved in layout.json). */
   component: string
-  /** The dockview tab component name (saved in layout.json). */
+  /** Only a name saved in layout.json: the core draws every tab and finds its type by the pane's id and params. */
   tabComponent: string
   /** A slot in tetherd sits behind it: false ⇒ never an orphan for the restore, never pruned. */
   hasSlot: boolean
@@ -51,11 +52,11 @@ export interface ClosedEntry {
 }
 
 export interface PaneType extends PaneLayout {
-  /** The icon of the tab strip's hidden-tabs list (an IconName of icons.ts). */
+  /** The icon of the type: its tab's, unless `tab` says another, and the hidden-tabs list's (an IconName of icons.ts). */
   icon: string
   create(): IContentRenderer
-  /** The tab renderer for `tabComponent`; types sharing a tab name let one of them create it. */
-  createTab?(): ITabRenderer
+  /** What the core's tab (pane-tab.ts) shows and does for this type: data and actions. Absent: the icon, the pane's title and the ×. */
+  tab?: PaneTabSpec
   /** A live pane of this type has this id. */
   has(id: string): boolean
   /** Its opening folder (the chooser's suggestion, "abrir pasta"). */
@@ -116,12 +117,6 @@ export class PaneRegistry<T extends PaneLayout = PaneType> {
   /** The type creating a content component; unknown names fall back to the terminal (dockview's default). */
   byComponent(name: string): T | undefined {
     return this.types.find(t => t.component === name) ?? this.fallback()
-  }
-
-  /** The type creating a tab component; unknown names fall back to the terminal's tab. */
-  byTab(name: string): T | undefined {
-    const named = this.types.filter(t => t.tabComponent === name)
-    return named.find(t => typeof (t as { createTab?: unknown }).createTab === 'function') ?? named[0] ?? this.fallback()
   }
 
   /** The type of a pane id by prefix (the longest non-empty prefix wins), else the fallback. */

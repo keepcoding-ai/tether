@@ -95,7 +95,7 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     const m = board.of(channelId)
     const asks = board.asksOf(channelId)
     const owed = board.owedOf(channelId)
-    // The quiet ring on the tab is the tab's own (channel-pane.ts ChannelTab): the core's emblems fill only its own tab headers.
+    // The quiet ring and the counter on the tab are the core's marks, read from the numbers (channel-tab-rules.ts); the seal is raised below.
     const handle = seals.get(channelId)
     if (open && m.toMe + asks.length + owed.length > 0) {
       const parts = [

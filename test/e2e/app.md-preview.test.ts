@@ -188,7 +188,7 @@ test('app md-preview: Ctrl+Shift+V, GFM, nothing hostile runs, live, scroll sync
     let [pv] = await previews()
     const previewId = pv!.id
     assert.equal(await page.evaluate(id => window.__tether.groupOf(id), previewId), await page.evaluate(id => window.__tether.groupOf(id), note.id), 'the preview is a tab of the note\'s group')
-    assert.equal(await page.locator(`.tether-tab.preview .text`).innerText(), 'Prévia: leia-me.md')
+    assert.equal(await page.locator(`.tether-tab[data-pane-type="md-preview"] .text`).innerText(), 'Prévia: leia-me.md')
     assert.equal(await page.evaluate(() => window.__tether.activeId()), previewId, 'and it is the front tab')
     await previewText(previewId, 'Título da prévia')
     await page.keyboard.press('Control+Shift+V')
@@ -241,13 +241,13 @@ test('app md-preview: Ctrl+Shift+V, GFM, nothing hostile runs, live, scroll sync
     await previewText(previewId, 'Mudou por fora')
     // Close the editor: the preview reads the file itself and still follows the disk.
     await page.evaluate(id => window.__tether.activate(id), note.id)
-    await page.locator(`.tether-tab.note[data-slot="${note.id}"] .close`).click()
+    await page.locator(`.tether-tab[data-pane-type="note"][data-slot="${note.id}"] .close`).click()
     await page.waitForFunction(() => window.__tether.notes().length === 0)
     writeFileSync(mdPath, readText(mdPath).replace('Mudou por fora', 'Só o arquivo'))
     await previewText(previewId, 'Só o arquivo')
 
     // 5. "Abrir prévia ao lado": scroll sync both ways, double click to the line.
-    await page.locator(`.tether-tab.preview .close`).click()
+    await page.locator(`.tether-tab[data-pane-type="md-preview"] .close`).click()
     await page.waitForFunction(() => window.__tether.previews().length === 0)
     await page.evaluate(path => window.__tether.openNote(path), mdPath)
     await page.waitForFunction(() => window.__tether.notes().length === 1 && window.__tether.notes()[0]!.text.length > 0)
@@ -329,7 +329,7 @@ test('app md-preview: Ctrl+Shift+V, GFM, nothing hostile runs, live, scroll sync
     assert.equal(back.id, side.id, 'same pane')
     assert.equal(back.path, mdPath, 'same file')
     await previewText(back.id, 'Título da prévia')
-    assert.equal(await page.locator(`.tether-tab.preview .text`).innerText(), 'Prévia: leia-me.md')
+    assert.equal(await page.locator(`.tether-tab[data-pane-type="md-preview"] .text`).innerText(), 'Prévia: leia-me.md')
     assert.equal(await page.evaluate(id => window.__tether.frameOf(id), back.id), beforeKill.frame, 'same frame')
     await sleep(1500) // the editor beside it settles on its saved view, the preview follows it
     const afterLine = (await page.evaluate(id => window.__tether.preview(id), back.id))!.topLine

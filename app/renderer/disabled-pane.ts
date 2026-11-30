@@ -2,18 +2,15 @@
 // component, id and params), so it keeps its place with this inside instead of being dropped or taken for a slot.
 // The params are never touched: when the extension is back on, the pane opens as it was. Built from the manifest's
 // `contributes.paneTypes` (extensions/types.ts), registered by main.ts for every extension that is not active.
-import type { GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters, DockviewPanelApi } from 'dockview-core'
-import { createTabHeader } from './tab-header.ts'
+import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { icon } from './icons.ts'
-import { mountTabEmblem } from './tab-emblems.ts'
+import type { PaneTabSpec } from './pane-tab-rules.ts'
 
 export interface DisabledPaneHost {
   /** The extension's name ("Nota") and whether it is off or failed. */
   extension(): { name: string; failed: boolean }
   /** Opens the "Extensões" screen. */
   showExtensions(): void
-  onTabMenu(id: string, x: number, y: number): void
-  onClose(id: string): void
 }
 
 export class DisabledPane implements IContentRenderer {
@@ -51,32 +48,10 @@ export class DisabledPane implements IContentRenderer {
   dispose(): void { }
 }
 
-export class DisabledTab implements ITabRenderer {
-  readonly element: HTMLElement
-  private unmountEmblem: (() => void) | undefined
-  private api: DockviewPanelApi | undefined
-  private readonly text: HTMLElement
-
-  constructor(host: DisabledPaneHost) {
-    const h = createTabHeader({
-      className: 'ext-off', glyph: 'puzzle-piece',
-      close: { label: 'Fechar', aria: 'Fechar painel', onClose: () => { if (this.api) host.onClose(this.api.id) } },
-      onMenu: ev => { if (this.api) host.onTabMenu(this.api.id, ev.clientX, ev.clientY) },
-    })
-    this.element = h.element; this.text = h.text
-  }
-
-  init(params: TabPartInitParameters): void {
-    this.api = params.api
-    this.unmountEmblem?.()
-    this.unmountEmblem = mountTabEmblem(this.element.querySelector<HTMLElement>('.kind')!, params.api, params.params)
-    this.element.dataset.slot = params.api.id
-    this.text.textContent = params.title
-    this.element.title = `${params.title} (extensão desligada)`
-  }
-
-  dispose(): void {
-    this.unmountEmblem?.()
-    this.unmountEmblem = undefined
+/** The stand-in's tab: the saved title; `close` is its ×. */
+export function disabledTab(close: (id: string) => void): PaneTabSpec {
+  return {
+    describe: pane => ({ tooltip: `${pane.title ?? pane.id} (extensão desligada)` }),
+    close: { label: 'Fechar', aria: 'Fechar painel', run: close },
   }
 }

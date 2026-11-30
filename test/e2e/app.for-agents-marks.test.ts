@@ -136,7 +136,7 @@ test('for-agents marks: the four pills, the seven tabs and the status bar line, 
     const seven = [owner, commanded, given, kai, waiting, forgotten]
     for (const id of seven) { await page.evaluate(id => window.__tether.openSlot(id), id); await tabOf(page, id).waitFor() }
     await page.evaluate(p => window.__tether.openNote(p), notePath)
-    const noteTab = page.locator('.tether-tab.note', { hasText: 'browser-admin' })
+    const noteTab = page.locator('.tether-tab[data-pane-type="note"]', { hasText: 'browser-admin' })
     await noteTab.waitFor()
     const note = (await noteTab.getAttribute('data-slot'))!
 

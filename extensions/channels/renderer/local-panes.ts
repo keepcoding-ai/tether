@@ -1,19 +1,17 @@
 // The channel's view in the app: the host the view runs on here (`TetherUi`, the extension's ipc with the main process and
 // the marks, passed through as they are), its tab in the dockview, the pane type, the palette's commands and the test
 // hooks. The view itself (channel-pane.ts) knows only the `ChannelHost`.
-import type { GroupPanelPartInitParameters, IContentRenderer, ITabRenderer } from 'dockview-core'
-import type { ContextMenuEntry, Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
-import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { IContentRenderer } from 'dockview-core'
+import type { ContextMenuEntry, Disposable, PaneTabSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { ChannelsIpc } from '../ipc.ts'
 import { CHANNEL_COMPONENT, CHANNEL_PANE_PREFIX, CHANNEL_TAB, channelIdOfPane, channelPaneId, manifest } from '../manifest.ts'
 import { POLL_COMMAND_ID, REACT_COMMAND, createChannelViews, type ChannelView, type PaneSnapshot } from './channel-pane.ts'
+import { channelTabMarks } from './channel-tab-rules.ts'
 import { channelEmbeds, type EmbeddedChannel, type EmbedOptions } from './embed.ts'
-import { glyph } from './glyphs.ts'
 import type { ChannelHost } from './host.ts'
 import type { Marks } from './marks.ts'
 import { FIVE } from './reactions.ts'
-import { forYouLabel, unreadLabel, waitsLabel } from './view-model.ts'
 
 export interface ChannelPanes {
   disposables: Disposable[]
@@ -28,13 +26,6 @@ export interface ChannelPanes {
   mountEmbed(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel
   /** Goes to a speech of a channel (id or name); false when the channel is unknown. */
   openSpeech(channel: string, seq: number): boolean
-}
-
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
-  const e = document.createElement(tag)
-  e.className = className
-  if (text !== undefined) e.textContent = text
-  return e
 }
 
 /** The app as the channel's view sees it: every member is the app's own call, unchanged. */
@@ -83,47 +74,20 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
   const type = manifest.contributes!.paneTypes![0]!
   const { paneOf, tabOf } = views
 
-  class ChannelTab implements ITabRenderer {
-    readonly element = el('div', 'ch-tab')
-    private readonly title = el('span', 'ch-tab-title')
-    private readonly ring = el('span', 'ch-ring')
-    private readonly dot = el('span', 'ch-att')
-    private sub: IDisposable | undefined
-    /**
-     * The marks on the tab: the quiet ring for lines nobody has seen (a count in its tooltip, no colour, no number) and the orange
-     * counter only for lines addressed to the person. Drawn here because the core's emblems and seals fill its own tab headers, not an extension's.
-     */
-    private paintMarks(channelId: string): void {
+  // The channel's tab is the core's: this gives it the title and the marks (the quiet ring for lines nobody has seen, the counter
+  // for what waits for her); the core draws them, and the tab menu is the type's `tabMenu` below.
+  const tab: PaneTabSpec = {
+    describe: pane => {
+      const channelId = channelIdOfPane(pane.id)
       const m = marks.of(channelId)
-      const plain = Math.max(0, m.unread - m.toMe)
-      // The orange counter: how many lines are for her and how many reactions ask her (the plain lines stay the quiet ring, no number).
-      const asks = marks.asksOf(channelId).length
-      const owed = marks.owedOf(channelId).length
-      const n = m.toMe + asks + owed
-      this.ring.hidden = plain === 0
-      this.ring.title = plain > 0 ? unreadLabel(plain) : ''
-      this.dot.hidden = n === 0
-      this.dot.textContent = n > 0 ? String(n > 99 ? '99+' : n) : ''
-      this.dot.title = m.toMe > 0 ? forYouLabel(m.toMe) : waitsLabel(asks, owed)
-      this.element.dataset.mark = n > 0 ? 'me' : plain > 0 ? 'plain' : ''
-    }
-    init(p: GroupPanelPartInitParameters): void {
-      const paneId = p.api.id
-      const channelId = channelIdOfPane(paneId)
-      const close = el('button', 'close')
-      close.title = 'Fechar painel'; close.setAttribute('aria-label', 'Fechar painel')
-      close.append(glyph('x'))
-      close.addEventListener('pointerdown', ev => ev.stopPropagation())
-      close.addEventListener('click', ev => { ev.stopPropagation(); ui.panes.close(paneId) })
-      this.title.textContent = p.api.title ?? `#${channelIdOfPane(paneId)}`
-      p.api.onDidTitleChange(() => { this.title.textContent = p.api.title ?? '' })
-      this.element.dataset.channel = channelId
-      this.element.append(glyph('chats-circle'), this.title, this.ring, this.dot, close)
-      this.element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); ui.panes.showTabMenu(paneId, ev.clientX, ev.clientY) })
-      this.paintMarks(channelId)
-      this.sub = marks.onDidChange(() => this.paintMarks(channelId))
-    }
-    dispose(): void { this.sub?.dispose() }
+      return {
+        icon: 'chats-circle',
+        title: pane.title ?? `#${channelId}`,
+        marks: channelTabMarks({ unread: m.unread, toMe: m.toMe, asks: marks.asksOf(channelId).length, owed: marks.owedOf(channelId).length }),
+      }
+    },
+    onDidChange: (_id, changed) => marks.onDidChange(changed),
+    close: { label: 'Fechar painel', run: id => { ui.panes.close(id) } },
   }
 
   const paneOptions = (channelId: string, name?: string) =>
@@ -172,7 +136,7 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
     ui.panes.register({
       ...type, hasSlot: false, icon: 'chats-circle',
       create: () => new views.View() as unknown as IContentRenderer,
-      createTab: () => new ChannelTab() as unknown as ITabRenderer,
+      tab,
       has: id => id.startsWith(CHANNEL_PANE_PREFIX) && tabOf(channelIdOfPane(id)) !== undefined,
       // A speech or a poll being written lives only in the box.
       settle: id => {

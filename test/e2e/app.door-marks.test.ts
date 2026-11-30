@@ -118,7 +118,7 @@ test('door marks: the desk seal and the tab emblem', { timeout: 300_000 }, async
     const notePath = join(home, 'sonda-nota.md')
     writeFileSync(notePath, '# Sonda\n')
     await page.evaluate(p => window.__tether.openNote!(p), notePath)
-    const noteTab = page.locator('.tether-tab.note', { hasText: 'sonda-nota' })
+    const noteTab = page.locator('.tether-tab[data-pane-type="note"]', { hasText: 'sonda-nota' })
     await noteTab.waitFor()
     const noteId = (await noteTab.getAttribute('data-slot'))!
     await tabOf(page, shellId).waitFor()

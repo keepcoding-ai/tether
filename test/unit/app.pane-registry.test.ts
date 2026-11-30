@@ -50,16 +50,36 @@ describe('pane registry: layout.json compatibility', () => {
     }
   })
 
-  test('the factories are found by the saved component and tab names', () => {
-    for (const p of panels) {
-      assert.equal(registry.byComponent(p.contentComponent)?.component, p.contentComponent)
-      assert.equal(registry.byTab(p.tabComponent)?.tabComponent, p.tabComponent)
-    }
+  test('the content is found by the saved component name', () => {
+    for (const p of panels) assert.equal(registry.byComponent(p.contentComponent)?.component, p.contentComponent)
     assert.equal(registry.byComponent('desconhecido')?.id, 'terminal', 'dockview default component = the terminal')
-    // Both previews share the tab name: the type that has a tab factory is the one asked.
-    const live = new PaneRegistry<PaneLayout & { createTab?: () => string }>()
-    for (const l of CORE_PANE_LAYOUTS) live.register(l.id === 'md-preview' ? { ...l, createTab: () => 'md' } : l)
-    assert.equal(live.byTab('md-preview-tab')?.id, 'md-preview')
+  })
+
+  // What the tab reads in its `init` (main.ts paneTabHost.typeOf): never the saved tab name.
+  test('the type of every saved pane is found by its id and params, the one of its content', () => {
+    for (const p of panels) assert.equal(registry.bySaved({ id: p.id, params: p.params })?.component, p.contentComponent, p.id)
+  })
+
+  test('the previews share a prefix and a tab name: the params say which one it is, in any order of registration', () => {
+    const reversed = new PaneRegistry<PaneLayout>()
+    for (const l of [...CORE_PANE_LAYOUTS].reverse()) reversed.register(l)
+    for (const r of [registry, reversed]) {
+      const typeOf = (preview?: Record<string, unknown>): string | undefined => r.bySaved({ id: 'preview:1', title: undefined, params: preview ? { preview } : {} })?.id
+      assert.equal(typeOf({ path: 'a.md' }), 'md-preview')
+      assert.equal(typeOf({ path: 'a.html', kind: 'html' }), 'html-preview')
+      assert.equal(typeOf({ path: 'a.png', kind: 'image' }), 'image-preview')
+      assert.equal(typeOf(), 'md-preview', 'no params: the markdown one, as its content always was')
+    }
+  })
+
+  test('an unknown type, or one whose extension was removed, is the terminal\'s, with no error', () => {
+    assert.equal(registry.bySaved({ id: 'gone:1', title: 'Antiga', params: { gone: { any: 1 } } })?.id, 'terminal')
+    assert.equal(registry.bySaved({ id: 'gone:1' })?.id, 'terminal')
+    const r = coreRegistry()
+    const removed = r.register({ id: 'demo', idPrefix: 'demo:', component: 'demo', tabComponent: 'demo-tab', hasSlot: false, owns: () => true, optionsOf: p => ({ id: p.id, component: 'demo' }) })
+    assert.equal(r.bySaved({ id: 'demo:1', params: {} })?.id, 'demo')
+    removed.dispose()
+    assert.equal(r.bySaved({ id: 'demo:1', params: {} })?.id, 'terminal')
   })
 
   test('the html preview keeps its page mounted (renderer: always), the markdown one does not', () => {
