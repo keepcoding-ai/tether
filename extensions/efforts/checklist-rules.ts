@@ -2,7 +2,7 @@
 // `agent` is the agent's milestones ("Marcos"); `user` is what is left for the person ("Fica para você"). A step is a tree node:
 // a stable id (`s1`, `s2`… never reused, unique across both lists, so a step keeps its id when it moves), one line of text, a
 // state, its children (subgroups) and who changed it last and when. Who does the work marks it: the person only marks leaves of
-// `user` (queued or done); an agent does everything in `agent` and, in `user`, everything but mark. Who asks is the stamp's `by`,
+// `user` (queued or done); an agent does everything in `agent` and, in `user`, everything but mark or change what a mark of the person means. Who asks is the stamp's `by`,
 // which the daemon proves. Every gesture is `applyCheck`: it takes the document and one operation and gives back a new document,
 // the step it touched and the Activity entry that tells it (in the person's words). The document is what the file keeps;
 // `checklistOf` is what is shown of it: an old `doing` kept in a leaf of `user` counts and shows as queued (`shownState`), and
@@ -64,8 +64,10 @@ export type ChecklistErrorCode =
   | 'no-item' | 'into-itself' | 'empty-text' | 'long-text' | 'bad-list' | 'bad-state' | 'group-state' | 'bad-position' | 'bad-op' | 'too-deep' | 'too-many'
   /** Who may do what: the person in `agent`; the person beyond marking; the person marking `doing`; an agent marking in `user`. */
   | 'agent-only' | 'mark-only' | 'person-state' | 'person-only'
-  /** What would make or lose a mark of the person: `add` with a state; a marked step changing lists; a step put in a done leaf; a marked step put in a leaf to do. */
-  | 'add-state' | 'marked-move' | 'done-parent' | 'marked-child'
+  /** What would make or lose a mark of the person: `add` with a state; a marked step changing lists; a step put in a done leaf; a step that would show as done without her marking. */
+  | 'add-state' | 'marked-move' | 'done-parent' | 'unmarked-done'
+  /** What would change the meaning of a mark of the person: renaming what holds one, or giving it another parent. */
+  | 'marked-rename' | 'marked-parent'
 
 export class ChecklistError extends Error {
   readonly code: ChecklistErrorCode
@@ -217,15 +219,30 @@ function guardPerson(doc: Checklist, op: CheckOp): void {
   if (op.state === 'doing') throw new ChecklistError('person-state', 'Fica para você: marque o passo como a fazer (queued) ou feito (done); "fazendo" só existe em Marcos')
 }
 
-/**
- * A step about to go under `parent` in `user` (absent state: a new one, queued). A leaf that becomes a group takes the state of
- * what enters it, so a done leaf would lose the person's mark and a leaf to do would win one she did not give.
- */
-function guardParent(parent: CheckItem | undefined, list: CheckList, entering: CheckState = 'queued'): void {
-  if (list !== 'user' || !parent || isGroup(parent)) return
-  if (shownState(parent, list) === 'done') throw new ChecklistError('done-parent', `Fica para você: a pessoa já marcou ${parent.id} ${quoted(parent.text)} como feito, e pôr um passo dentro dele apagaria a marca; ponha o passo em outro lugar`)
-  if (entering !== 'queued') throw new ChecklistError('marked-child', `Fica para você: ${parent.id} ${quoted(parent.text)} está a fazer, e receber um passo já marcado mudaria o estado dele; só a pessoa marca. Ponha o passo em outro lugar`)
+/** Whether a step is a done leaf or holds one, at any level. */
+function holdsDone(item: CheckItem): boolean {
+  let hit = false
+  eachItem([item], (i) => { if (!isGroup(i) && i.state === 'done') hit = true })
+  return hit
 }
+
+/** What an agent's gesture may not do to the checklist: make a step that stays in `user` show as done when it did not. Both documents are settled. */
+function guardMarks(before: Checklist, after: Checklist): void {
+  const was = new Map<string, CheckState>()
+  eachItem(before.user, (i) => { was.set(i.id, shownState(i, 'user')) })
+  let bad: CheckItem | undefined
+  // Parents come before their steps: the last one found is the deepest of its branch, where the change starts.
+  eachItem(after.user, (i) => {
+    const old = was.get(i.id)
+    if (old !== undefined && old !== 'done' && shownState(i, 'user') === 'done') bad = i
+  })
+  if (bad) throw new ChecklistError('unmarked-done', `Fica para você: ${bad.id} ${quoted(bad.text)} apareceria como feito sem a pessoa marcar nada, porque só sobrariam passos feitos dentro dele. Deixe ali o passo a fazer até a pessoa marcar, ou acrescente antes em ${bad.id} outro passo a fazer`)
+}
+
+/** A step about to go under `parent` in `user`: a done leaf would become a group and lose the person's mark. */
+function guardParent(parent: CheckItem | undefined, list: CheckList): void {
+  if (list !== 'user' || !parent || isGroup(parent)) return
+  if (shownState(parent, list) === 'done') throw new ChecklistError('done-parent', `Fica para você: a pessoa já marcou ${parent.id} ${quoted(parent.text)} como feito, e pôr um passo dentro dele apagaria a marca; ponha o passo em outro lugar`)}
 
 /** After a step left its place: a group with nothing left is a leaf; in `user` it is queued, for the state it showed was never marked by the person. */
 function leaveEmptied(p: Place): void {
@@ -241,6 +258,7 @@ export function applyCheck(doc: ChecklistDoc, op: CheckOp, stamp: CheckStamp): C
   const r = gesture(next, op, stamp)
   settleGroups(next.agent, 'agent')
   settleGroups(next.user, 'user')
+  if (stamp.by !== USER) guardMarks(doc, next)
   // A removed step is no longer in the new document: it is shown as of the list it left.
   const list = (findItem(next, r.item.id) ?? findItem(doc, r.item.id))!.list
   return { ...r, item: shownItem(r.item, list) }
@@ -286,6 +304,7 @@ function gesture(next: ChecklistDoc, op: CheckOp, stamp: CheckStamp): CheckResul
     }
     case 'rename': {
       const p = wantPlace(next, op.item)
+      if (p.list === 'user' && holdsDone(p.item)) throw new ChecklistError('marked-rename', `Fica para você: ${p.item.id} ${quoted(p.item.text)} ${isGroup(p.item) ? 'tem passo que a pessoa já marcou como feito' : 'já foi marcado como feito pela pessoa'}, e outro texto mudaria o que ela marcou; deixe-o como está e acrescente outro passo, a fazer`)
       const text = wantText(op.text)
       if (p.item.text === text) return { doc: next, item: p.item }
       const was = p.item.text
@@ -312,8 +331,10 @@ function gesture(next: ChecklistDoc, op: CheckOp, stamp: CheckStamp): CheckResul
         // A group is queued only when all its leaves are, at every level.
         if (shownState(p.item, p.list) !== 'queued') throw new ChecklistError('marked-move', `${p.item.id} ${quoted(p.item.text)} não vai de ${CHECK_LIST_LABEL[p.list]} para ${CHECK_LIST_LABEL[list]}: só troca de lista o passo a fazer, com tudo dentro dele a fazer. ${p.list === 'user' ? 'Só a pessoa desmarca; ou acrescente um passo novo na outra lista' : 'Volte-o a queued antes, ou acrescente um passo novo na outra lista'}`)
         eachItem([p.item], (i) => { i.state = 'queued' })
+      } else if (list === 'user' && parent !== p.parent && holdsDone(p.item)) {
+        throw new ChecklistError('marked-parent', `Fica para você: ${p.item.id} ${quoted(p.item.text)} ${isGroup(p.item) ? 'tem passo que a pessoa já marcou como feito' : 'já foi marcado como feito pela pessoa'}, e só muda de ordem entre os mesmos irmãos; em outro lugar a marca diria outra coisa. Deixe-o onde está e, se preciso, acrescente outro passo, a fazer, no outro lugar`)
       }
-      guardParent(parent, list, shownState(p.item, list))
+      guardParent(parent, list)
       const target = parent ? (parent.items ??= []) : next[list]
       // The position counts the siblings after the step left its place (where it lands in the final order).
       const fromWhere = where(p.list, p.parent)
