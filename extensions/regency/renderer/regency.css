@@ -154,8 +154,8 @@ body.rg-left-resizing, body.rg-left-resizing * { cursor: ew-resize !important; u
 .rg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rg-mk { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; flex: none; }
 
-/* A line of "Favoritos", "Frentes" or "Canais": the row and, beside it, its buttons. Their room is always kept, so nothing
-   moves on hover; a narrow line puts its marks under the title instead of eating it. */
+/* A line of "Favoritos", "Frentes" or "Canais": the row and, beside it, its buttons. With touch they keep their room in
+   the flow; with a mouse only a set star keeps it (see below), the rest shows over the line's end on hover; a narrow line puts its marks under the title instead of eating it. */
 .rg-line { display: flex; align-items: stretch; margin: 0 6px; border-radius: 6px; }
 .rg-line:is(:hover, :has(> [aria-current="true"])) { background: var(--bg-hover); }
 .rg-line > :is(.rg-conv, .rg-ef) { flex: 1 1 0; min-width: 0; flex-wrap: wrap; row-gap: 2px; padding-right: 4px; }
@@ -172,6 +172,20 @@ body.rg-left-resizing, body.rg-left-resizing * { cursor: ew-resize !important; u
 .rg-line:is(:hover, :focus-within) > .rg-lb { opacity: 1; }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-lb { width: 44px; opacity: 1; }
 @media (hover: none) { .rg .rg-lb { opacity: 1; } }
+/* With a mouse (desktop and wide tiers): an unset button keeps no room. It lies over the line's right end, invisible and
+   unclickable but still focusable (Tab, the TV's remote), and shows on hover or focus over the end of the title and the marks
+   on an opaque ground, like the buttons of the "Mesas" rows; nothing moves. A set star and the star sign stay in the flow, at
+   18 px; the tab button sits just left of them, or of the unset star at the line's end. Touch keeps the buttons in the flow. */
+@media (hover: hover) {
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line { position: relative; }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line:focus-within { background: var(--bg-hover); }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line > .rg-lb:not([aria-pressed="true"]) { position: absolute; top: 0; bottom: 0; right: 0; background: var(--bg-hover); pointer-events: none; }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line:is(:hover, :focus-within) > .rg-lb:not([aria-pressed="true"]) { pointer-events: auto; }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line > .rg-lb:not([aria-pressed="true"]):hover { background: color-mix(in srgb, var(--fg) 12%, var(--bg-hover)); }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line > .rg-lb-tab:has(~ .rg-lb-star:not([aria-pressed="true"])) { right: 22px; }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line > .rg-lb-tab:has(~ :is(.rg-lb-star[aria-pressed="true"], .rg-star-sign)) { right: 18px; }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line > :is(.rg-lb-star[aria-pressed="true"], .rg-star-sign) { width: 18px; }
+}
 .rg .cnt.dim { background: var(--bg-hover); color: var(--fg-dim); box-shadow: none; }
 .rg-tome { display: inline-flex; align-items: center; padding: 0 7px; border-radius: 999px; font-size: 10.5px; line-height: 15px; font-weight: 600; white-space: nowrap;
   background: color-mix(in srgb, var(--x-alert) 20%, transparent); color: var(--x-alert); border: 1px solid color-mix(in srgb, var(--x-alert) 55%, transparent); }
