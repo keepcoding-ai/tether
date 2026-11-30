@@ -158,7 +158,7 @@ test('fixed pills: a click always goes to its pane, and only the active one is l
     await go(DESK, regency)
     await go(DESK, regency)
     // A tab change alone moves the light.
-    await page.locator('.dv-tab:has(.ef-tab)').click()
+    await page.locator('.dv-tab:has(.tether-tab[data-pane-type="efforts-workbench"])').click()
     await until('the tab lights its pill', async () => JSON.stringify((await now()).lit) === '["efforts.workbench"]')
 
     console.log('step 2: closed on the Regency desk (which makes it again by itself): one tab, in front')

@@ -146,8 +146,8 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
     await page.waitForFunction(d => window.__tether.activeDesk() === d, DESK)
     await until('Regência and Workbench on the desk', async () => JSON.stringify(await deskPanes()) === JSON.stringify([PANE, WORKBENCH]))
-    assert.equal(await page.locator('.ef-tab .ef-tab-pin').count(), 1, 'the Workbench tab wears the pin, no close')
-    assert.equal(await page.locator('.ef-tab .close').count(), 0)
+    assert.equal(await page.locator('.tether-tab[data-pane-type="efforts-workbench"] .tab-fixed').count(), 1, 'the Workbench tab wears the pin, no close')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="efforts-workbench"] .close').count(), 0)
     await page.evaluate(() => window.__tether.ext.efforts.open())
     await until('the command revealed it there, no second one', async () => (await page.evaluate(() => window.__tether.panelIds())).filter(p => p === WORKBENCH).length === 1 && (await deskPanes()).includes(WORKBENCH))
     // Back to the Regency's tab.
@@ -243,7 +243,7 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     await page.locator('.ef-ep-title').waitFor({ state: 'visible' })
     assert.equal(await page.evaluate(() => window.__tether.activeDesk()), DESK, 'the Regency stays in front')
     // Closed, the next click on the card makes it again (no second one).
-    await page.locator('.ef-tab:has(.close) .close').click()
+    await page.locator('.tether-tab[data-pane-type="efforts-effort"] .close').click()
     await until('closed', async () => !(await deskPanes()).includes(`effort:${e1}`))
 
     // Another way in (no pointing at the Regency) follows the common affinity: the tab does not stay on the Regency's desk.

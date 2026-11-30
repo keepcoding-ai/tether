@@ -141,7 +141,6 @@
 .ef-layer [hidden] { display: none !important; }
 .ef-layer button, .ef-layer input { font: inherit; color: inherit; }
 .ef-layer svg.ph { width: 1em; height: 1em; flex: none; fill: currentColor; }
-.ef-tab-pin { display: inline-flex; margin-left: auto; padding: 0 4px; color: var(--fg-dim); line-height: 0; }
 .ef-veil { position: absolute; inset: 0; z-index: 30; display: grid; place-items: start center; padding-top: 12vh; background: color-mix(in srgb, var(--bg) 55%, transparent); }
 .ef-dialog { width: min(440px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); box-shadow: var(--shadow); }
 .ef-dialog-t { margin: 0; font-size: 14px; }
@@ -157,15 +156,6 @@ textarea.ef-input.ef-ep-tall { height: auto; padding: 4px 8px; line-height: 1.4;
 .ef-pickbtn[aria-pressed="true"] { opacity: 1; box-shadow: 0 0 0 1.5px var(--fg); }
 .ef-err { margin: 0; color: var(--err); font-size: 12px; }
 .ef-actions { display: flex; justify-content: flex-end; gap: 6px; }
-
-/* tab */
-.ef-tab { display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 2px 0 8px; font: 12.5px var(--ui); }
-.ef-tab svg.ph { width: 13px; height: 13px; flex: none; }
-.ef-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ef-tab .close { background: none; border: 0; padding: 2px; margin-left: auto; color: var(--fg-dim); line-height: 0; border-radius: 3px; display: inline-flex; flex: none; visibility: hidden; cursor: pointer; }
-.ef-tab .close:hover { background: var(--bg-hover-2); color: var(--fg); }
-.dv-active-tab .ef-tab .close, .ef-tab:hover .close, .ef-tab .close:focus-visible { visibility: inherit; }
-body.no-tab-close .ef-tab .close { display: none; }
 
 /* label popover: search, rows with count, pin and pencil, "Nova label" */
 .ef-pop { width: 290px; }
@@ -483,7 +473,7 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-board { display: flex; flex-wrap: nowrap; }
 .ef-col { flex: 1 1 0; }
 .ef-col.empty { flex: 0 0 84px; }
-.ef-tabs, .ef-wide-only { display: none; }
+.ef-col-tabs, .ef-wide-only { display: none; }
 
 /* Kanban, wide: the five, and each card also shows the next step (and the now behind a decision). */
 .ef-wb[data-tier="wide"] .ef-wide-only { display: flex; flex-direction: column; gap: 4px; }
@@ -499,12 +489,12 @@ body.no-tab-close .ef-tab .close { display: none; }
 
 /* Kanban, mobile: a tab per state with its count, and the open state's column alone, full width. */
 .ef-wb[data-tier="mobile"] .ef-board { flex-wrap: wrap; gap: 8px; }
-.ef-wb[data-tier="mobile"] .ef-tabs { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 0 100%; }
-.ef-tab { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg-dim); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.ef-tab-n { font-variant-numeric: tabular-nums; }
-.ef-tab.empty { opacity: .65; }
-.ef-tab[aria-selected="true"] { color: var(--fg); background: var(--bg-3); border-color: var(--accent); opacity: 1; }
-.ef-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ef-wb[data-tier="mobile"] .ef-col-tabs { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 0 100%; }
+.ef-col-tab { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg-dim); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.ef-col-tab-n { font-variant-numeric: tabular-nums; }
+.ef-col-tab.empty { opacity: .65; }
+.ef-col-tab[aria-selected="true"] { color: var(--fg); background: var(--bg-3); border-color: var(--accent); opacity: 1; }
+.ef-col-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ef-wb[data-tier="mobile"] .ef-col { display: none; }
 .ef-wb[data-tier="mobile"] .ef-col.active { display: block; flex: 1 1 100%; }
 .ef-wb[data-tier="mobile"] .ef-col.active.empty { border-style: solid; background: var(--bg-2); }

@@ -156,7 +156,7 @@ test('efforts tabs: the common tab menu on the effort and Workbench tabs', { tim
     await page.locator(`.ef-card[data-effort="${e1}"]`).click()
     await page.waitForFunction(i => window.__tether.panelIds().includes(`effort:${i}`), e1)
     await waitEffort(e1, 'loaded', x => x.loaded && x.title !== '')
-    const effortTab = page.locator('.dv-tab:has(.ef-tab .ef-tab-title:text("Levantar a planta"))')
+    const effortTab = page.locator('.dv-tab:has(.tether-tab[data-pane-type="efforts-effort"] .text:text("Levantar a planta"))')
     await effortTab.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu')
     const items = await menuItems()
@@ -184,7 +184,7 @@ test('efforts tabs: the common tab menu on the effort and Workbench tabs', { tim
     // ---- 3. the Workbench tab has the menu too ----
     console.log('step 3')
     await showWorkbench()
-    const wbTab = page.locator('.dv-tab:has(.ef-tab .ef-tab-title:text("Workbench"))')
+    const wbTab = page.locator('.dv-tab:has(.tether-tab[data-pane-type="efforts-workbench"])')
     await wbTab.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu')
     const wbItems = await menuItems()
