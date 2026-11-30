@@ -1,11 +1,13 @@
 // The effort's open decisions, one orange block each at the top (the question, who asked, the options as buttons or a text
 // field with "Responder"), and the "Conferir" block while the status is "Para conferir" ("Aceitar" / "Voltar com um pedido").
 // Blocks are reconciled by decision: an event leaves untouched the one the person is answering.
+import { textLeft } from '../../channels/renderer/channel-work.ts'
 import { revOf, type Decision } from '../rules.ts'
 import { whenText } from './activity-rules.ts'
 import { el, reconcile } from './dom.ts'
 import { answerArgs, answeredDecisions, DECISION_FIELDS, editChange, openDecisions, optionsFieldText, sendBackText, showReview, type EffortActs, type EffortRead } from './effort-rules.ts'
-import { openForm } from './effort-ui.ts'
+import { FormParts, type FormValue } from './effort-ui.ts'
+import type { Part } from './effort-work.ts'
 import { glyph } from './glyphs.ts'
 
 export interface Decisions {
@@ -38,7 +40,21 @@ function restoreDraft(block: HTMLElement, d: Draft | undefined): void {
   input.setSelectionRange(d.start, d.end, d.dir)
 }
 
+/** An answer being written, and the revision of the question it was written for. */
+interface AnswerValue { decision: string; rev: number; text: string }
+
+/** What "Editar" was opened over: the decision as it was, with its revision (an older one is refused by the daemon). */
+interface EditOver { decision: string; rev: number; question: string; options: readonly string[] | undefined }
+
+/** An answer on its way: what the field had then, and whether that is the answer (a choice leaves the text out). */
+interface Answering { text: string; sent: boolean }
+
+const ANSWER = 'answer:'
+const EDIT = 'form:edit:'
+const BACK = 'form:back'
+
 export function createDecisions(acts: EffortActs): Decisions {
+  const { work } = acts
   const element = el('div', 'ef-ep-decs')
   const list = el('div', 'ef-ep-declist')
   const review = el('section', 'ef-ep-review')
@@ -47,6 +63,51 @@ export function createDecisions(acts: EffortActs): Decisions {
   done.hidden = true
   element.append(list, review, done)
   let effortId = ''
+
+  // ---- "Outra resposta": what is typed lives in the block's field, and goes to the pane's box when the block goes away.
+  const answering = new Map<string, Answering>()
+  /** The fields of the blocks that went away while their answer was on its way. */
+  const orphans = new Map<string, AnswerValue>()
+  const blockOf = (id: string): HTMLElement | undefined => (Array.from(list.children) as HTMLElement[]).find(b => b.dataset.decision === id)
+  const fieldOf = (b: HTMLElement): HTMLTextAreaElement => b.querySelector<HTMLTextAreaElement>('.ef-ep-free')!
+  const written = (b: HTMLElement): AnswerValue => ({ decision: b.dataset.decision!, rev: Number(b.dataset.rev), text: fieldOf(b).value })
+  const partsOf = (v: AnswerValue): Part[] =>
+    (v.text.trim() === '' ? [] : [{ field: `${ANSWER}${v.decision}`, label: 'resposta não enviada', text: v.text, value: v }])
+  const answer = async (id: string, args: ReturnType<typeof answerArgs>, sent: boolean): Promise<void> => {
+    const b = blockOf(id)
+    if (!args || !b || answering.has(id)) return
+    const { text } = written(b)
+    answering.set(id, { text, sent })
+    const ok = await work.run('answer', 'resposta sendo enviada', () => acts.act('answer', args))
+    answering.delete(id)
+    const orphan = orphans.get(id)
+    orphans.delete(id)
+    const now = blockOf(id)
+    // Taken: only what was written after it is left. Refused: all of it is, where it was or in the pane's box.
+    if (ok && now) fieldOf(now).value = textLeft(text, fieldOf(now).value, 0)
+    if (orphan) for (const p of partsOf(ok ? { ...orphan, text: textLeft(text, orphan.text, 0) } : orphan)) work.keep(p)
+  }
+
+  const forms = new FormParts<EditOver | null>(acts.root)
+  const openEdit = (d: EditOver, opener: HTMLElement | undefined, typed?: Record<string, string>): boolean => {
+    const id = effortId
+    const initial = { question: d.question, ...(d.options ? { options: d.options } : {}) }
+    return forms.open(`${EDIT}${d.decision}`, 'decisão editada não salva', d, {
+      title: 'Editar decisão', submitText: 'Salvar',
+      // The question may have several lines (kept as they are); the field of options is tall enough to show a whole list.
+      fields: [
+        { ...DECISION_FIELDS[0], kind: 'area', rows: 2, value: d.question },
+        { ...DECISION_FIELDS[1], rows: 4, value: optionsFieldText(d.options) },
+      ],
+      async submit(v) {
+        const change = editChange(id, d.decision, initial, { question: v.question ?? '', optionsText: v.options ?? '' }, d.rev)
+        if (change === 'empty') return 'Escreva a pergunta.'
+        if (change === 'same') return undefined
+        try { await work.run('edit', 'decisão sendo salva', () => acts.request('edit_decision', { ...change })) } catch (e) { return (e as Error).message || 'Não foi possível editar a decisão.' }
+        return undefined
+      },
+    }, opener, typed)
+  }
 
   const block = (d: Decision): HTMLElement => {
     const b = el('section', 'ef-ep-dec')
@@ -57,26 +118,11 @@ export function createDecisions(acts: EffortActs): Decisions {
     const id = effortId
     // What this block shows: every click sends it, so an answer or an edit made over an older question is refused by the daemon.
     const rev = revOf(d)
+    b.dataset.rev = String(rev)
     const edit = el('button', 'ef-btn ef-ep-dec-edit', 'Editar')
     edit.type = 'button'
     edit.setAttribute('aria-label', `Editar a decisão: ${d.question}`)
-    edit.addEventListener('click', () => {
-      void openForm(acts.root, {
-        title: 'Editar decisão', submitText: 'Salvar',
-        // The question may have several lines (kept as they are); the field of options is tall enough to show a whole list.
-        fields: [
-          { ...DECISION_FIELDS[0], kind: 'area', rows: 2, value: d.question },
-          { ...DECISION_FIELDS[1], rows: 4, value: optionsFieldText(d.options) },
-        ],
-        async submit(v) {
-          const change = editChange(id, d.id, d, { question: v.question ?? '', optionsText: v.options ?? '' }, rev)
-          if (change === 'empty') return 'Escreva a pergunta.'
-          if (change === 'same') return undefined
-          try { await acts.request('edit_decision', { ...change }) } catch (e) { return (e as Error).message || 'Não foi possível editar a decisão.' }
-          return undefined
-        },
-      }, edit)
-    })
+    edit.addEventListener('click', () => { openEdit({ decision: d.id, rev, question: d.question, options: d.options }, edit) })
     head.append(mark, el('span', 'ef-ep-dec-k', 'Decisão sua'), el('span', 'ef-mut', `perguntada por ${d.askedByName || d.askedBy}`), edit)
     b.append(head, el('p', 'ef-ep-dec-q', d.question))
     if (d.options && d.options.length > 0) {
@@ -85,10 +131,7 @@ export function createDecisions(acts: EffortActs): Decisions {
         const o = el('button', 'ef-btn ef-ep-opt', text)
         o.type = 'button'
         o.dataset.choice = String(i)
-        o.addEventListener('click', () => {
-          const args = answerArgs(id, d.id, { choice: i }, rev)
-          if (args) void acts.act('answer', args)
-        })
+        o.addEventListener('click', () => { void answer(d.id, answerArgs(id, d.id, { choice: i }, rev), false) })
         opts.append(o)
       })
       b.append(opts)
@@ -102,10 +145,7 @@ export function createDecisions(acts: EffortActs): Decisions {
     input.setAttribute('aria-label', 'Outra resposta. Escreva a sua resposta; Enter envia')
     const send = el('button', 'ef-btn pri', 'Responder')
     send.type = 'button'
-    const go = (): void => {
-      const args = answerArgs(id, d.id, { text: input.value }, rev)
-      if (args) void acts.act('answer', args)
-    }
+    const go = (): void => { void answer(d.id, answerArgs(id, d.id, { text: input.value }, rev), true) }
     send.addEventListener('click', go)
     input.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); go() } })
     row.append(input, send)
@@ -172,7 +212,7 @@ export function createDecisions(acts: EffortActs): Decisions {
       re.setAttribute('aria-label', `Reabrir a decisão: ${d.question}`)
       re.addEventListener('click', () => {
         const id = effortId
-        void acts.act('unanswer', { effort: id, decision: d.id }).then(ok => {
+        void work.run('change', 'mudança em andamento', () => acts.act('unanswer', { effort: id, decision: d.id })).then(ok => {
           // A refused act changes nothing: the item stays open and the focus where it is.
           if (!ok) return
           openItems.delete(d.id)
@@ -209,20 +249,48 @@ export function createDecisions(acts: EffortActs): Decisions {
   const buttons = el('div', 'ef-ep-opts')
   buttons.append(accept, back)
   review.append(el('div', 'ef-ep-dec-k', 'Conferir'), reviewNow, buttons)
-  accept.addEventListener('click', () => { void acts.act('set', { effort: effortId, status: 'done' }) })
-  back.addEventListener('click', () => {
+  accept.addEventListener('click', () => { void work.run('change', 'mudança em andamento', () => acts.act('set', { effort: effortId, status: 'done' })) })
+  const openBack = (typed?: Record<string, string>): boolean => {
     const id = effortId
-    void openForm(acts.root, {
+    return forms.open(BACK, 'pedido não enviado', null, {
       title: 'Voltar com um pedido', submitText: 'Voltar com o pedido',
       fields: [{ key: 'text', label: 'O que falta', kind: 'area', placeholder: 'O que o dono precisa ajustar' }],
       async submit(v) {
         const text = sendBackText(v.text ?? '')
         if (!text) return 'Escreva o pedido.'
-        // The note carries the request into Activity; the status goes back to "Andando".
-        if (!(await acts.act('note', { effort: id, text }))) return 'Não foi possível anotar o pedido.'
-        return (await acts.act('set', { effort: id, status: 'doing' })) ? undefined : 'O pedido foi anotado, mas o status não mudou.'
+        return work.run('back', 'pedido sendo enviado', async () => {
+          // The note carries the request into Activity; the status goes back to "Andando".
+          if (!(await acts.act('note', { effort: id, text }))) return 'Não foi possível anotar o pedido.'
+          return (await acts.act('set', { effort: id, status: 'doing' })) ? undefined : 'O pedido foi anotado, mas o status não mudou.'
+        })
       },
-    }, back)
+    }, back, typed)
+  }
+  back.addEventListener('click', () => { openBack() })
+
+  work.add({
+    parts: () => [
+      ...[...(Array.from(list.children) as HTMLElement[]).map(written), ...orphans.values()].flatMap(v => {
+        const a = answering.get(v.decision)
+        return partsOf(a?.sent ? { ...v, text: textLeft(a.text, v.text, 0) } : v)
+      }),
+      ...forms.parts(),
+    ],
+    put: (part, byHand) => {
+      if (part.field.startsWith(ANSWER)) {
+        const v = part.value as AnswerValue
+        const b = blockOf(v.decision)
+        if (!b || answering.has(v.decision) || fieldOf(b).value.trim() !== '' || (Number(b.dataset.rev) !== v.rev && !byHand)) return false
+        fieldOf(b).value = v.text
+        return true
+      }
+      if (part.field === BACK) return !review.hidden && openBack((part.value as FormValue<null>).typed)
+      if (!part.field.startsWith(EDIT)) return false
+      // Over the decision as it was: when it changed meanwhile, the daemon refuses the older revision.
+      const { typed, over } = part.value as FormValue<EditOver>
+      const b = blockOf(over.decision)
+      return b !== undefined && openEdit(over, b.querySelector<HTMLElement>('.ef-ep-dec-edit') ?? undefined, typed)
+    },
   })
 
   return {
@@ -234,6 +302,13 @@ export function createDecisions(acts: EffortActs): Decisions {
       const open = openDecisions(r.decisions)
       // What the person wrote in "Outra resposta" (and where the caret was) goes to the block that replaces its own; another effort's drafts are dropped.
       const drafts = changed ? new Map<string, Draft>() : draftsOf(list)
+      const stays = new Set(open.map(d => d.id))
+      for (const b of Array.from(list.children) as HTMLElement[]) {
+        const v = written(b)
+        if (stays.has(v.decision)) continue
+        if (answering.has(v.decision)) orphans.set(v.decision, v)
+        else for (const p of partsOf(v)) work.keep(p)
+      }
       const built = reconcile<Decision>(list, open, d => d.id, d => `${effortId}\u0001${revOf(d)}\u0001${d.question}\u0001${(d.options ?? []).join('\u0002')}\u0001${d.askedByName}`, block)
       for (const b of built) restoreDraft(b, drafts.get(b.dataset.decision ?? ''))
       list.hidden = open.length === 0

@@ -5,8 +5,8 @@ import type { Summary } from '../rules.ts'
 import { ownerBlock } from './card.ts'
 import { el } from './dom.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
-import { askArgs, closeVerb, DECISION_FIELDS, ownerStateText, STATUS_ROWS, titleChange, type EffortActs, type EffortRead } from './effort-rules.ts'
-import { openForm, openPopover } from './effort-ui.ts'
+import { askArgs, closeVerb, DECISION_FIELDS, ownerStateText, STATUS_ROWS, textTyped, titleChange, type EffortActs, type EffortRead } from './effort-rules.ts'
+import { FormParts, openPopover, type FormValue } from './effort-ui.ts'
 import { glyph } from './glyphs.ts'
 import type { AgentRef } from './host.ts'
 import { ownerState, type OwnerState } from './workbench-rules.ts'
@@ -24,7 +24,11 @@ export interface Header {
   setReminder(text: string | undefined): void
 }
 
+/** A title being written, and the one it was written over. */
+interface TitleValue { text: string; base: string }
+
 export function createHeader(deps: HeaderDeps): Header {
+  const { work } = deps.acts
   const element = el('header', 'ef-ep-head')
   const crumb = el('div', 'ef-ep-crumb')
   const crumbRoom = el('span', 'ef-ep-room')
@@ -64,24 +68,52 @@ export function createHeader(deps: HeaderDeps): Header {
   // ---- the title: Enter saves, Esc undoes, leaving saves.
   title.addEventListener('keydown', ev => {
     if (ev.key === 'Enter') { ev.preventDefault(); title.blur() }
-    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); if (cur) title.value = cur.effort.title; title.blur() }
+    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); if (cur) showTitle(cur.effort.title); title.blur() }
   })
+  /** The title the field started from, and what the last save under way sends: what is typed is told from both. */
+  let base = ''
+  let sending: { text: string } | undefined
+  const typed = (): boolean => textTyped(title.value, base)
+  const showTitle = (text: string): void => { base = text; title.value = text }
   title.addEventListener('blur', () => {
-    if (!cur) return
-    const c = titleChange(title.value, cur.effort.title)
-    if (!c) return
-    if ('revert' in c) { title.value = cur.effort.title; return }
-    void deps.acts.act('set', { effort: cur.effort.id, title: c.save }).then(ok => { if (!ok && cur) title.value = cur.effort.title })
+    if (!cur || work.blurOff) return
+    const c = typed() ? titleChange(title.value, cur.effort.title) : undefined
+    if (!c || 'revert' in c) { showTitle(cur.effort.title); return }
+    if (title.value === sending?.text) return
+    const mine = { text: title.value }
+    sending = mine
+    void work.run('title', 'título sendo salvo', () => deps.acts.act('set', { effort: cur!.effort.id, title: c.save })).then(ok => {
+      if (sending === mine) sending = undefined
+      // Refused: what was typed stays. Saved: what was typed after it is over it.
+      if (ok && typed()) base = mine.text
+    })
+  })
+  work.add({
+    parts: () => {
+      // An empty title saves nothing.
+      const c = cur && typed() && title.value !== sending?.text ? titleChange(title.value, base) : undefined
+      if (!c || 'revert' in c) return []
+      return [{ field: 'title', label: 'título não salvo', text: title.value, value: { text: title.value, base } satisfies TitleValue }]
+    },
+    put: (part, byHand) => {
+      if (part.field !== 'title' || !cur || typed() || sending) return false
+      const v = part.value as TitleValue
+      if (v.base !== cur.effort.title && !byHand) return false
+      base = cur.effort.title
+      title.value = v.text
+      return true
+    },
   })
 
+  const change = (verb: string, args: Record<string, unknown>): Promise<boolean> => work.run('change', 'mudança em andamento', () => deps.acts.act(verb, args))
   status.onChange = value => {
     if (!cur) return
     const was = cur.effort.status
-    void deps.acts.act('set', { effort: cur.effort.id, status: value }).then(ok => { if (!ok) status.value = was })
+    void change('set', { effort: cur.effort.id, status: value }).then(ok => { if (!ok) status.value = was })
   }
 
   close.addEventListener('click', () => {
-    if (cur) void deps.acts.act(closeVerb(cur.effort.status), { effort: cur.effort.id })
+    if (cur) void change(closeVerb(cur.effort.status), { effort: cur.effort.id })
   })
 
   swap.addEventListener('click', () => {
@@ -89,22 +121,29 @@ export function createHeader(deps: HeaderDeps): Header {
     const effort = cur.effort.id
     const agents = deps.agents()
     openPopover(swap, agents.map(a => ({ key: a.id, text: a.name, node: el('span', '', a.name) })), key => {
-      void deps.acts.act('owner', { effort, agent: key })
+      void change('owner', { effort, agent: key })
     }, { empty: 'Nenhum agente vivo.' })
   })
 
-  ask.addEventListener('click', () => {
-    if (!cur) return
+  const forms = new FormParts<null>(deps.acts.root)
+  const ASK = 'form:ask'
+  const openAsk = (typed?: Record<string, string>): boolean => {
+    if (!cur) return false
     const effort = cur.effort.id
-    void openForm(deps.acts.root, {
+    return forms.open(ASK, 'decisão não aberta', null, {
       title: 'Abrir decisão', submitText: 'Abrir decisão',
       fields: DECISION_FIELDS,
       async submit(v) {
         const args = askArgs(effort, v.question ?? '', v.options ?? '')
         if (!args) return 'Escreva a pergunta.'
-        return (await deps.acts.act('ask', args)) ? undefined : 'Não foi possível abrir a decisão.'
+        return (await work.run('ask', 'decisão sendo aberta', () => deps.acts.act('ask', args))) ? undefined : 'Não foi possível abrir a decisão.'
       },
-    }, ask)
+    }, ask, typed)
+  }
+  ask.addEventListener('click', () => { openAsk() })
+  work.add({
+    parts: () => forms.parts(),
+    put: part => part.field === ASK && openAsk((part.value as FormValue<null>).typed),
   })
 
   const paintReminder = (): void => {
@@ -123,7 +162,7 @@ export function createHeader(deps: HeaderDeps): Header {
       const e = r.effort
       crumbRoom.textContent = r.room ? ` #${r.room}` : ''
       crumbRoom.hidden = !r.room
-      if (document.activeElement !== title) title.value = e.title
+      if (document.activeElement !== title && !typed()) showTitle(e.title)
       status.value = e.status
       const st: OwnerState = ownerState(deps.agentState(e.owner), e.status)
       const ctx = { ownerState: () => st }

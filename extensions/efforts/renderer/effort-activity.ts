@@ -7,6 +7,7 @@ import {
   ACTIVITY_FILTERS, ACTIVITY_KEEP, ACTIVITY_PAGE, activityRows, activityTotal, mergeActivity, noteText, olderCursor, whenText,
   type ActivityFilter, type ActivityItem, type ActivityRow,
 } from './activity-rules.ts'
+import { textLeft } from '../../channels/renderer/channel-work.ts'
 import { el, reconcile } from './dom.ts'
 import type { EffortActs, EffortRead } from './effort-rules.ts'
 import { createSection, type Section } from './effort-section.ts'
@@ -72,6 +73,8 @@ export function createActivity(deps: ActivityDeps): Activity {
   let items: ActivityItem[] = []
   let filter: ActivityFilter = 'all'
   let busy = false
+  /** The note being sent, as it was typed ('' when none). */
+  let sending = ''
   let disposed = false
   const words = { labelName: (id: string): string | undefined => deps.labelName(id) }
 
@@ -112,13 +115,28 @@ export function createActivity(deps: ActivityDeps): Activity {
   const submit = async (): Promise<void> => {
     const text = noteText(input.value)
     if (text === undefined || !cur || busy) return
+    const effort = cur.effort.id
+    const sent = input.value
     busy = true
+    sending = sent
     send.disabled = true
-    const ok = await deps.acts.act('note', { effort: cur.effort.id, text })
+    const ok = await deps.acts.work.run('note', 'anotação sendo enviada', () => deps.acts.act('note', { effort, text }))
     busy = false
+    sending = ''
     send.disabled = false
-    if (ok && !disposed) { input.value = ''; input.focus() }
+    if (ok && !disposed) { input.value = textLeft(sent, input.value, 0); input.focus() }
   }
+  deps.acts.work.add({
+    parts: () => {
+      const left = textLeft(sending, input.value, 0)
+      return left.trim() === '' ? [] : [{ field: 'note', label: 'anotação não enviada', text: left, value: left }]
+    },
+    put: part => {
+      if (part.field !== 'note' || input.value.trim() !== '') return false
+      input.value = part.value as string
+      return true
+    },
+  })
   send.addEventListener('click', () => { void submit() })
   input.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); void submit() } })
 

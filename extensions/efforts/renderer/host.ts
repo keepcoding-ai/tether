@@ -1,5 +1,6 @@
 // What the Workbench asks of where it runs. The views below are DOM over this host and nothing else: the app's `TetherUi` is
 // wrapped once, in renderer.ts.
+import type { PaneWork } from '../../../app/renderer/pane-work.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { EffortsClient } from './client.ts'
 
@@ -13,6 +14,8 @@ export interface OpenHow { alt: boolean; ctrl: boolean; space?: boolean; /** The
 export interface MountedChannel {
   members(): readonly { id: string; name: string; hue: number; role: 'dono' | ''; tone: 'on' | 'wait' | 'off' }[]
   onDidChangeMembers(listener: () => void): IDisposable
+  /** What this very view would lose: the pane adds it to its own. */
+  readonly work: PaneWork
   dispose(): void
 }
 

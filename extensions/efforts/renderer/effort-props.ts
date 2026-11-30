@@ -6,11 +6,12 @@ import { labelChip } from './card.ts'
 import { DESK_RULE_TEXT, NEW_DESK_RETRY, NEW_DESK_VALUE, deskOptions, isUnknownDeskRefusal, deskView, newDeskName } from './desk-rules.ts'
 import { el } from './dom.ts'
 import { channelEmbeds } from '../../channels/renderer/embed.ts'
-import { linkHref, speechOrigin, TEXT_PROPS, textChange, type EffortActs, type EffortRead, type TextProp } from './effort-rules.ts'
+import { linkHref, speechOrigin, TEXT_PROPS, textChange, textTyped, type EffortActs, type EffortRead, type TextProp } from './effort-rules.ts'
 import { openPopover } from './effort-ui.ts'
+import type { Part } from './effort-work.ts'
 import { glyph } from './glyphs.ts'
 import type { DeskRef, MountedChannel } from './host.ts'
-import { openLabelEditor } from './label-editor.ts'
+import { openLabelEditor, type LabelValues } from './label-editor.ts'
 import { hueOf } from './workbench-rules.ts'
 
 export interface PropsDeps {
@@ -35,7 +36,13 @@ const when = (iso: string): string => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
 }
 
+/** A text being written in a cell, and the value it was written over. */
+interface PropValue { text: string; base: string }
+
+const LABEL_FIELD = 'label'
+
 export function createProps(deps: PropsDeps): Props {
+  const { work } = deps.acts
   const element = el('section', 'ef-ep-sec ef-ep-props')
   const head = el('div', 'ef-ep-sec-h')
   const asFile = el('button', 'ef-btn ef-ep-asfile')
@@ -57,7 +64,7 @@ export function createProps(deps: PropsDeps): Props {
   }
 
   // ---- text cells (Agora, Próximo, Issue)
-  const textCells = new Map<TextProp, { view: HTMLElement; input: HTMLInputElement }>()
+  const textCells = new Map<TextProp, { view: HTMLElement; input: HTMLInputElement; base: string; open(text: string, base: string): void }>()
   const cells: Record<string, { k: HTMLElement; v: HTMLElement }> = {}
   const place = (key: string, label: string, wide: boolean): { k: HTMLElement; v: HTMLElement } => (cells[key] = row(key, label, wide))
   for (const p of TEXT_PROPS) {
@@ -90,7 +97,7 @@ export function createProps(deps: PropsDeps): Props {
         }
       }
     }
-    give().catch((e: unknown) => {
+    work.run('change', 'mudança em andamento', give).catch((e: unknown) => {
       deskSel.value = was
       deskErr.textContent = (e as Error).message || 'Não foi possível trocar a mesa.'
       deskErr.hidden = false
@@ -110,33 +117,71 @@ export function createProps(deps: PropsDeps): Props {
     input.setAttribute('aria-label', p.label)
     input.hidden = true
     v.append(view, input)
-    textCells.set(p.key, { view, input })
-    const open = (): void => {
+    const cell = {
+      view, input,
+      /** What the cell had when it was opened. */
+      base: '',
+      open(text: string, base: string): void {
+        cell.base = base
+        input.value = text
+        view.hidden = true
+        input.hidden = false
+      },
+    }
+    textCells.set(p.key, cell)
+    const edit = (): void => {
       if (!cur) return
-      input.value = (cur.effort[p.key] as string | undefined) ?? ''
-      view.hidden = true
-      input.hidden = false
+      const now = valueOf(p.key, cur)
+      cell.open(now, now)
       input.focus()
       input.select()
     }
     const done = (): void => { input.hidden = true; view.hidden = false; if (cur) paintText(p.key, cur) }
-    view.addEventListener('click', ev => { if ((ev.target as HTMLElement).closest('a')) return; open() })
-    view.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target === view) { ev.preventDefault(); open() } })
+    view.addEventListener('click', ev => { if ((ev.target as HTMLElement).closest('a')) return; edit() })
+    view.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target === view) { ev.preventDefault(); edit() } })
     let cancelled = false
     input.addEventListener('keydown', ev => {
       if (ev.key === 'Enter') { ev.preventDefault(); input.blur() }
       else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelled = true; input.blur() }
     })
     input.addEventListener('blur', () => {
+      if (work.blurOff) return
       const r = cur
       const cancel = cancelled
       cancelled = false
       if (!r || input.hidden) return
-      const change = cancel ? undefined : textChange(input.value, r.effort[p.key] as string | undefined)
+      const { base } = cell
+      const text = input.value
+      const change = cancel || !textTyped(text, base) ? undefined : textChange(text, valueOf(p.key, r))
       done()
-      if (change !== undefined) void deps.acts.act('set', { effort: r.effort.id, [p.key]: change })
+      if (change === undefined) return
+      void work.run('prop', `${p.label}: sendo salvo`, () => deps.acts.act('set', { effort: r.effort.id, [p.key]: change })).then(ok => {
+        if (ok || work.ended) return
+        // Refused: what was typed stays, in the cell or, with the cell open again or another value in it, waiting for it.
+        if (input.hidden && cur && valueOf(p.key, cur) === base) cell.open(text, base)
+        else work.keep(partOf(p.key, text, base))
+      })
     })
   }
+
+  function valueOf(key: TextProp, r: EffortRead): string { return (r.effort[key] as string | undefined) ?? '' }
+
+  function partOf(key: TextProp, text: string, base: string): Part {
+    return { field: `prop:${key}`, label: `${TEXT_PROPS.find(p => p.key === key)!.label}: não salvo`, text, value: { text, base } satisfies PropValue }
+  }
+
+  work.add({
+    parts: () => [...textCells].flatMap(([key, { input, base }]) => (!input.hidden && textTyped(input.value, base) ? [partOf(key, input.value, base)] : [])),
+    put: (part, byHand) => {
+      const [key, cell] = [...textCells].find(([k]) => part.field === `prop:${k}`) ?? []
+      if (!key || !cell || !cur || (!cell.input.hidden && textTyped(cell.input.value, cell.base))) return false
+      const v = part.value as PropValue
+      const now = valueOf(key, cur)
+      if (now !== v.base && !byHand) return false
+      cell.open(v.text, now)
+      return true
+    },
+  })
 
   function paintText(key: TextProp, r: EffortRead): void {
     const c = textCells.get(key)
@@ -166,26 +211,47 @@ export function createProps(deps: PropsDeps): Props {
   lbl.v.append(chips, addWrap)
   add.addEventListener('click', () => {
     if (!cur) return
-    const r = cur
-    const have = new Set(r.effort.labels)
+    const have = new Set(cur.effort.labels)
     const rows = [
       { key: '__new', text: 'nova etiqueta', node: el('span', 'ef-pr-newlb', 'Nova etiqueta…') },
       ...deps.labels().filter(l => !have.has(l.id)).map(l => ({ key: l.id, text: l.text, node: labelChip(l) })),
     ]
     openPopover(add, rows, key => {
-      if (key !== '__new') { void deps.acts.act('tag', { effort: r.effort.id, add: [key] }); return }
-      void openLabelEditor(deps.acts.root, {
-        label: undefined, uses: 0,
-        submit: async v => {
-          try {
-            const made = await deps.acts.request('label', { text: v.text, fg: v.fg, bg: v.bg, ...(v.icon ? { icon: v.icon } : {}) }) as { label: Label }
-            await deps.acts.request('tag', { effort: r.effort.id, add: [made.label.id] })
-            return undefined
-          } catch (e) { return (e as Error).message || 'Não foi possível criar a etiqueta.' }
-        },
-        remove: async () => undefined,
-      }, add)
+      if (key !== '__new') { tag({ add: [key] }); return }
+      newLabel()
     }, { search: true, empty: 'Nenhuma etiqueta livre.' })
+  })
+
+  function tag(args: Record<string, unknown>): void {
+    if (cur) void work.run('change', 'mudança em andamento', () => deps.acts.act('tag', { effort: cur!.effort.id, ...args }))
+  }
+
+  let labelDraft: (() => LabelValues | undefined) | undefined
+  function newLabel(typed?: LabelValues): void {
+    if (!cur) return
+    const effort = cur.effort.id
+    void openLabelEditor(deps.acts.root, {
+      label: undefined, uses: 0,
+      submit: v => work.run('label', 'etiqueta sendo criada', async () => {
+        try {
+          const made = await deps.acts.request('label', { text: v.text, fg: v.fg, bg: v.bg, ...(v.icon ? { icon: v.icon } : {}) }) as { label: Label }
+          await deps.acts.request('tag', { effort, add: [made.label.id] })
+          return undefined
+        } catch (e) { return (e as Error).message || 'Não foi possível criar a etiqueta.' }
+      }),
+      remove: async () => undefined,
+    }, add, { typed, opened: draft => { labelDraft = draft } }).then(() => { labelDraft = undefined })
+  }
+  work.add({
+    parts: () => {
+      const v = labelDraft?.()
+      return v ? [{ field: LABEL_FIELD, label: 'etiqueta não criada', text: v.text, value: v }] : []
+    },
+    put: part => {
+      if (part.field !== LABEL_FIELD || !cur || labelDraft) return false
+      newLabel(part.value as LabelValues)
+      return true
+    },
   })
 
   // ---- request, participants, dates
@@ -222,7 +288,7 @@ export function createProps(deps: PropsDeps): Props {
         x.title = 'Tirar a etiqueta'
         x.setAttribute('aria-label', `Tirar a etiqueta ${l?.text ?? id}`)
         x.append(glyph('x'))
-        x.addEventListener('click', () => { void deps.acts.act('tag', { effort: e.id, remove: [id] }) })
+        x.addEventListener('click', () => { tag({ remove: [id] }) })
         wrap.append(x)
         return wrap
       }))

@@ -3,6 +3,7 @@
 // The pane reads the effort once and again on every `effort` event of its id (coalesced in a frame); the sections never repaint
 // what the person is typing in.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import { sumWork, type PaneWork, type Pending } from '../../../app/renderer/pane-work.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { EffortsIpc } from '../ipc.ts'
 import { createActivity, type ActivitySnapshot } from './effort-activity.ts'
@@ -15,6 +16,7 @@ import { createDecisions } from './effort-decisions.ts'
 import { createHeader } from './effort-header.ts'
 import { createProps } from './effort-props.ts'
 import { effortIdOf, paneTitle, type EffortActs, type EffortRead } from './effort-rules.ts'
+import { ChannelSeat, EffortWork } from './effort-work.ts'
 import { el } from './dom.ts'
 import { glyph } from './glyphs.ts'
 import type { EffortHost, MountedChannel } from './host.ts'
@@ -54,7 +56,20 @@ function windowSystem(): AttachSystem {
   }
 }
 
-export class EffortPane implements IContentRenderer {
+/** All that one pane gives to the one that takes its place: the sum's draft, and the channels it has drafts of. */
+class PaneDraft {
+  readonly effortId: string
+  readonly channels: readonly string[]
+  readonly sum: unknown
+
+  constructor(effortId: string, channels: readonly string[], sum: unknown) {
+    this.effortId = effortId
+    this.channels = channels
+    this.sum = sum
+  }
+}
+
+export class EffortPane implements IContentRenderer, PaneWork {
   readonly element = el('div', 'ef-wb ef-ep')
   readonly effortId: string
   private readonly host: EffortHost
@@ -69,6 +84,13 @@ export class EffortPane implements IContentRenderer {
   private frame = 0
   private disposed = false
   private mounted: { channelId: string; view: MountedChannel } | undefined
+  /** The first read has ended, well or not. */
+  private answered = false
+  private readonly work = new EffortWork(() => { this.paintLeft() })
+  /** The channel beside the document, and any other a draft still waits for. */
+  private readonly seats: ChannelSeat[] = []
+  private readonly sum = sumWork(() => [{ key: 'effort', work: this.work }, ...this.seats.map(s => ({ key: `channel:${s.channelId}`, work: s }))])
+  private leftDrawn = ''
   private toastTimer: ReturnType<typeof setTimeout> | undefined
 
   private readonly main = el('div', 'ef-ep-main')
@@ -78,6 +100,8 @@ export class EffortPane implements IContentRenderer {
   private readonly membersHost = el('div', 'ef-ep-members')
   private readonly fold = el('button', 'ef-ep-fold')
   private readonly notice = el('div', 'ef-notice')
+  /** What could not go back to its place. */
+  private readonly left = el('section', 'ef-ep-sec ef-ep-left')
   private readonly toast = el('div', 'ef-ep-toast')
   private readonly sections: HTMLElement
   private readonly acts: EffortActs
@@ -95,6 +119,7 @@ export class EffortPane implements IContentRenderer {
     this.effortId = effortId
     this.acts = {
       root: this.element,
+      work: this.work,
       request: (name, args) => host.client.request(name, args),
       act: async (name, args) => {
         try { await host.client.request(name, args); return true } catch (e) { this.say((e as Error).message || 'Não foi possível fazer isso.'); return false }
@@ -142,7 +167,8 @@ export class EffortPane implements IContentRenderer {
     this.notice.hidden = true
     this.toast.hidden = true
     this.toast.setAttribute('role', 'alert')
-    this.main.append(this.notice, this.header.element, this.decisions.element, this.props.element, this.sections)
+    this.left.hidden = true
+    this.main.append(this.notice, this.left, this.header.element, this.decisions.element, this.props.element, this.sections)
     this.fold.type = 'button'
     this.fold.title = 'Recolher o canal'
     this.fold.setAttribute('aria-label', 'Recolher o canal')
@@ -168,8 +194,73 @@ export class EffortPane implements IContentRenderer {
     void this.load()
   }
 
+  // ---- what would be lost with this pane (pane-work.ts) ------------------------------------------
+
+  pending(): Pending { return this.sum.pending() }
+
+  capture(): PaneDraft | undefined {
+    const sum = this.sum.capture!()
+    return sum === undefined ? undefined : new PaneDraft(this.effortId, this.seats.map(s => s.channelId), sum)
+  }
+
+  /**
+   * Before the effort loads too. Each part is all or nothing, and one that this pane does not take now (it has something of
+   * its own) stays in the draft, for another try. A channel's part has its seat made here, so it never waits outside for a
+   * view that may not come.
+   */
+  restore(draft: unknown): boolean {
+    if (!(draft instanceof PaneDraft) || this.disposed || draft.effortId !== this.effortId) return false
+    for (const id of draft.channels) this.seat(id)
+    return this.sum.restore!(draft.sum)
+  }
+
+  leaving(): () => void { return this.sum.leaving!() }
+
+  private seat(channelId: string): ChannelSeat {
+    let seat = this.seats.find(s => s.channelId === channelId)
+    if (!seat) this.seats.push(seat = new ChannelSeat(channelId, () => { this.paintLeft() }))
+    return seat
+  }
+
+  /** The box of what could not go back to its place, shown once the effort was read (or could not be). */
+  private paintLeft(): void {
+    if (this.disposed || !this.answered) return
+    const rows = [...this.work.rows(), ...this.seats.flatMap(s => s.rows())]
+    const drawn = rows.map(r => r.id).join('\n')
+    if (drawn === this.leftDrawn) return
+    this.leftDrawn = drawn
+    this.left.hidden = rows.length === 0
+    this.left.replaceChildren(
+      el('div', 'ef-ep-dec-k', 'Não voltou para o lugar'),
+      el('p', 'ef-mut', 'Isto foi escrito aqui e não foi salvo. O lugar mudou, ou já tem outro texto.'),
+      ...rows.map(r => {
+        const back = el('button', 'ef-btn', 'Pôr de volta')
+        back.type = 'button'
+        back.addEventListener('click', () => { if (!r.putBack()) this.say('Ainda não dá para pôr de volta.') })
+        const discard = el('button', 'ef-btn', 'Descartar')
+        discard.type = 'button'
+        discard.addEventListener('click', () => { r.discard() })
+        const actions = el('div', 'ef-actions')
+        actions.append(back, discard)
+        const row = el('div', 'ef-field')
+        row.append(el('span', 'ef-field-k', r.label))
+        if (r.text) {
+          const text = el('textarea', 'ef-input ef-ep-area ef-ep-tall')
+          text.rows = 3
+          text.readOnly = true
+          text.value = r.text
+          text.setAttribute('aria-label', r.label)
+          row.append(text)
+        }
+        row.append(actions)
+        return row
+      }),
+    )
+  }
+
   dispose(): void {
     this.disposed = true
+    this.work.end() // first: taking the fields out may tell them they lost the focus
     if (this.frame) cancelAnimationFrame(this.frame)
     if (this.toastTimer) clearTimeout(this.toastTimer)
     for (const s of this.subs) s.dispose()
@@ -228,7 +319,10 @@ export class EffortPane implements IContentRenderer {
       this.loading = false
     }
     if (this.disposed) return
+    this.answered = true
     this.paint()
+    this.work.painted(this.read !== undefined)
+    this.paintLeft()
     if (this.again) { this.again = false; void this.load() }
   }
 
@@ -270,21 +364,59 @@ export class EffortPane implements IContentRenderer {
     const view = this.host.mountChannel(host, channelId, { membersHost: this.membersHost })
     if (!view) { none(); return }
     this.mounted = { channelId, view }
+    this.seat(channelId).attach(view.work)
     this.props.setParticipants(view.members())
     this.subs.push(view.onDidChangeMembers(() => { this.props.setParticipants(view.members()) }))
   }
 
   private unmount(): void {
+    if (this.mounted && !this.disposed) this.seat(this.mounted.channelId).detach()
     this.mounted?.view.dispose()
     this.mounted = undefined
     this.membersHost.replaceChildren()
   }
 
   private say(words: string): void {
+    if (this.disposed) return
     this.toast.textContent = words
     this.toast.hidden = false
     if (this.toastTimer) clearTimeout(this.toastTimer)
     this.toastTimer = setTimeout(() => { this.toast.hidden = true }, 6000)
+  }
+}
+
+/**
+ * The content the core creates before it knows the pane (a tab's `PaneShell.content`, the copy in the card, the screen with
+ * no tab): it builds the effort's pane once `init` names the effort, and that one stays until `dispose`. It is this object
+ * that the core asks what would be lost. With no pane (before `init`, with no effort named, after `dispose`) there is
+ * nothing to lose and nothing takes a draft.
+ */
+export class EffortPaneShell implements IContentRenderer, PaneWork {
+  readonly element = el('div', 'ef-shell')
+  private pane: EffortPane | undefined
+  private readonly host: EffortHost
+  private readonly live: Set<EffortPane>
+
+  constructor(host: EffortHost, live: Set<EffortPane>) { this.host = host; this.live = live }
+
+  init(p: GroupPanelPartInitParameters): void {
+    const id = effortIdOf(p.params, p.api.id)
+    if (!id) return
+    this.pane = new EffortPane(this.host, id)
+    this.live.add(this.pane)
+    this.element.append(this.pane.element)
+    this.pane.init(p)
+  }
+
+  pending(): Pending { return this.pane?.pending() ?? [] }
+  capture(): unknown { return this.pane?.capture() }
+  restore(draft: unknown): boolean { return this.pane?.restore(draft) ?? false }
+  leaving(): () => void { return this.pane?.leaving() ?? (() => {}) }
+
+  dispose(): void {
+    if (this.pane) { this.live.delete(this.pane); this.pane.dispose() }
+    this.pane = undefined
+    this.element.remove()
   }
 }
 

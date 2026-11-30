@@ -1,8 +1,8 @@
-// A stand-in for the page, with only what the channel's view uses: elements that hold children, text, classes, attributes and
+// A stand-in for the page, with only what the channel's view and the effort's pane use: elements that hold children, text, classes, attributes and
 // listeners, and a small selector. It has no layout, no caret drawing and no browser behaviour of its own (no blur on a
 // removal, no Tab order): what depends on those is for the E2E.
 import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
+import { build, type Plugin } from 'esbuild'
 
 type Listener = (ev: Record<string, unknown>) => void
 
@@ -130,6 +130,12 @@ export class FakeElement extends FakeNode {
   }
   click(): void { if (!this.disabled) this.fire('click') }
   focus(): void { if (this.isConnected) page.activeElement = this }
+  /** Only on a direct call: taking an element out, or giving the focus to another one, tells nobody here. */
+  blur(): void {
+    if (page.activeElement === this) page.activeElement = null
+    this.fire('blur')
+  }
+  select(): void { this.setSelectionRange(0, this.current.length) }
   setSelectionRange(a: number, b: number): void { this.selectionStart = a; this.selectionEnd = b }
   scrollIntoView(): void {}
   getClientRects(): unknown[] { return [] }
@@ -199,20 +205,30 @@ export const page: {
   removeEventListener() {},
 }
 
-/** Puts the stand-in page in place and gives what the channel's view module exports (it pulls the icons, so it is bundled in memory). */
-export async function loadChannelViews(): Promise<{ createChannelViews(host: unknown): unknown }> {
+/** Puts the stand-in page in place, once. */
+function installPage(): void {
+  if (page.body) return
   page.body = new FakeElement('body')
   const globals: Record<string, unknown> = {
     document: page, window: { addEventListener() {}, removeEventListener() {}, innerWidth: 0, innerHeight: 0 },
-    Element: FakeElement, HTMLElement: FakeElement, HTMLInputElement: FakeElement, HTMLButtonElement: FakeElement, Node: FakeNode,
+    Element: FakeElement, HTMLElement: FakeElement, HTMLInputElement: FakeElement, HTMLTextAreaElement: FakeElement, HTMLButtonElement: FakeElement, Node: FakeNode,
     ResizeObserver: FakeObserver, MutationObserver: FakeObserver, CSS: { escape: (s: string) => s },
     localStorage: { getItem: () => null, setItem() {} },
+    getComputedStyle: () => ({ colorScheme: 'dark', getPropertyValue: () => '' }),
+    requestAnimationFrame: (fn: () => void) => setImmediate(fn), cancelAnimationFrame: (frame: NodeJS.Immediate) => { clearImmediate(frame) },
   }
   for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+}
+
+/** What a module of the renderer exports, with the stand-in page in place (it pulls the icons, so it is bundled in memory). */
+export async function loadView<T>(path: string, plugins: Plugin[] = []): Promise<T> {
+  installPage()
   const out = await build({
-    entryPoints: [fileURLToPath(new URL('../../../extensions/channels/renderer/channel-pane.ts', import.meta.url))],
+    entryPoints: [fileURLToPath(new URL(`../../../${path}`, import.meta.url))], plugins,
     bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'bundled', loader: { '.svg': 'text' }, logLevel: 'silent',
   })
   // Not a `data:` import: the whole bundle would be in every line of an error's stack.
-  return new Function(`${out.outputFiles[0]!.text}\nreturn bundled`)() as { createChannelViews(host: unknown): unknown }
+  return new Function(`${out.outputFiles[0]!.text}\nreturn bundled`)() as T
 }
+
+export const loadChannelViews = (): Promise<{ createChannelViews(host: unknown): unknown }> => loadView('extensions/channels/renderer/channel-pane.ts')

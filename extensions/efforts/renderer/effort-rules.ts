@@ -2,6 +2,7 @@
 // words of the owner's state, the arguments of each request, and what a click on a card means. No DOM here.
 import type { Checklist, ChecklistCount } from '../checklist-rules.ts'
 import { isOpen, STATUSES, STATUS_LABEL, type Decision, type Effort, type Status } from '../rules.ts'
+import type { EffortWork } from './effort-work.ts'
 import { OWNER_STATE_LABEL, type OwnerState } from './workbench-rules.ts'
 import type { SelectRow } from '../../../app/renderer/select-rules.ts'
 
@@ -25,6 +26,8 @@ export interface EffortActs {
   request(name: string, args: Record<string, unknown>): Promise<unknown>
   /** The form host (the pane's root): the veil goes over the whole pane. */
   root: HTMLElement
+  /** What this pane would lose: each section adds itself, and runs its operations in it. */
+  work: EffortWork
 }
 
 /** The pane id of an effort's tab: one per effort (opening again reveals it). */
@@ -54,15 +57,20 @@ export const TEXT_PROPS = [
 ] as const
 export type TextProp = (typeof TEXT_PROPS)[number]['key']
 
+const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
+
+/** The field says something other than what it opened with. */
+export const textTyped = (draft: string, base: string | undefined): boolean => oneLine(draft) !== oneLine(base ?? '')
+
 /** What a text cell saves: undefined = nothing changed (no request); '' clears. */
 export function textChange(draft: string, current: string | undefined): string | undefined {
-  const next = draft.replace(/\s+/g, ' ').trim()
+  const next = oneLine(draft)
   return next === (current ?? '') ? undefined : next
 }
 
 /** The title may not be empty; undefined = nothing to save. */
 export function titleChange(draft: string, current: string): { save: string } | { revert: true } | undefined {
-  const next = draft.replace(/\s+/g, ' ').trim()
+  const next = oneLine(draft)
   if (next === '') return { revert: true }
   return next === current ? undefined : { save: next }
 }
