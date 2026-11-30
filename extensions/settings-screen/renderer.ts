@@ -65,6 +65,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   const type: PaneType = {
     ...SETTINGS_SCREEN_LAYOUT, hasSlot: false, icon: 'gear-six',
+    work: 'content',
     create: () => tracked(new SettingsPanel(host)),
     tab: settingsTab(id => { ui.panes.close(id) }),
     has: id => panels.has(id),

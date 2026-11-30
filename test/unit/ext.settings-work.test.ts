@@ -42,7 +42,7 @@ const draftOf = async (key: string, value: string): Promise<unknown> => {
   return draft
 }
 const addExtension = async (): Promise<void> => {
-  house.entries.push({ ...entry('extensions.x.on', { type: 'boolean', default: true }), node: 'x', nodeTitle: 'X' })
+  house.entries.push({ ...entry('extensions.x.on', { type: 'boolean', default: true, title: 'Ligado' }), node: 'x', nodeTitle: 'X' })
   await house.changed()
 }
 
@@ -196,12 +196,11 @@ describe('settings work: what is pending', () => {
       leaveField(s, NAME)
       assert.deepEqual(labels(s), ['salvando: Nome'])
       let empty = false
-      let watching = true
-      const watch = (): void => { if (pending(s).length === 0) empty = true; if (watching) queueMicrotask(watch) }
       const answered = house.calls[0]![how](SECRET)
-      for (let i = 0; i < 20; i++) { await undefined; if (pending(s).length === 0) empty = true }
-      watching = false
-      watch()
+      for (let i = 0; i < 20; i++) { // between one microtask and the next
+        if (pending(s).length === 0) empty = true
+        await undefined
+      }
       await answered
       assert.equal(empty, false)
       assert.deepEqual([labels(s), text(s, NAME)], [['não salvo: Nome'], SECRET])
@@ -284,19 +283,22 @@ describe('settings work: answers in any order', () => {
     })
   }
 
-  test('a list read before the save, that comes after its answer, brings the old value back to nothing', async () => {
-    const s = await house.open()
-    house.tells = false
-    house.loading = true
-    await house.changed() // this read has the old value
-    type(s, SIZE, '20'); enter(s, SIZE)
-    await house.calls[0]!.ok()
-    type(s, SIZE, '10')
-    await house.answerLists()
-    assert.deepEqual([text(s, SIZE), labels(s)], ['10', ['não salvo: Tamanho']])
-    mock.timers.tick(DEADLINE)
-    assert.deepEqual(house.sent, [`${SIZE}=20`, `${SIZE}=10`])
-  })
+  for (const when of ['before', 'during'] as const) {
+    test(`a list read ${when} the save, that comes after its answer, does not bring the old value back`, async () => {
+      const s = await house.open()
+      house.tells = false
+      house.loading = true
+      if (when === 'before') await house.changed() // this read has the old value
+      type(s, SIZE, '20'); enter(s, SIZE)
+      if (when === 'during') await house.changed()
+      await house.calls[0]!.ok()
+      type(s, SIZE, '10')
+      await house.answerLists()
+      assert.deepEqual([text(s, SIZE), labels(s)], ['10', ['não salvo: Tamanho']])
+      mock.timers.tick(DEADLINE)
+      assert.deepEqual(house.sent, [`${SIZE}=20`, `${SIZE}=10`])
+    })
+  }
 
   test('the same text again while it is saved is not sent twice; refused, it is pending', async () => {
     const s = await house.open()
