@@ -334,6 +334,7 @@ test('for-agents in "Painéis da mesa": the card shows the marks, the bar the pi
     throw e
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
+    await door.mcp.close().catch(() => {})
     await daemon.close()
     await removeHome(home)
   }

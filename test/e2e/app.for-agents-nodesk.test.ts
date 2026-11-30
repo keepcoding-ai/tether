@@ -188,6 +188,7 @@ test('for-agents: an agent with no guia owns a desk (picker "Sem mesa", name as 
     throw e
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
+    await door.mcp.close().catch(() => {})
     await daemon.close()
     await removeHome(home)
   }

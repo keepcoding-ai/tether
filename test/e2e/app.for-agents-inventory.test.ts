@@ -284,6 +284,7 @@ test('for-agents inventory pad: desk and pane lines, "herdar", other owners, "Li
   } finally {
     unregister.dispose()
     if (app) await killElectron(app, root).catch(() => {})
+    await door.mcp.close().catch(() => {})
     await daemon.close()
     await removeHome(home)
   }
