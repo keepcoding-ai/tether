@@ -1,6 +1,6 @@
 /* The Regency (extensions/regency): one pane in three columns. Prefix rg-. Colours are the app's tokens; the orange
    (--x-alert) only means "needs the person". */
-.rg { height: 100%; min-height: 0; display: grid; grid-template-columns: 214px minmax(0, 1fr) 340px; background: var(--frame-bg); color: var(--fg); font-size: 12.5px; }
+.rg { height: 100%; min-height: 0; display: grid; grid-template-columns: var(--rg-left-w, 214px) minmax(0, 1fr) 340px; background: var(--frame-bg); color: var(--fg); font-size: 12.5px; }
 /* The secondary grey of the Regency, from the theme's own tokens: the text a quarter of the way to the column's background
    keeps 4.5:1 or more on every surface it sits on, the hovered row included (measured: dark 5.2:1, light 5.0:1 on --bg-hover;
    the theme's --fg-dim alone falls to 4.3:1 there). No opacity on text: it would take the contrast back below. */
@@ -61,6 +61,16 @@
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) :is(.rg-wait, .rg-conv, .rg-desk, .rg-pane, .rg-tg) { min-height: 44px; }
 .rg-col { min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .rg-left { border-right: 1px solid var(--border); background: var(--bg-2); }
+/* The divider over the left column's right edge (pane.ts writes --rg-left-w and hides it where the width is fixed). Out of
+   the grid, placed by .rg itself, so it does not scroll with the list: 1 px over the list's scrollbar, 1 over the border and
+   4 over the conversation. Under the conversation's own layers. */
+.rg > .rg-sash { position: absolute; z-index: 4; top: 0; bottom: 0; left: calc(var(--rg-left-w, 214px) - 2px); width: 6px; cursor: ew-resize; touch-action: none; outline: none; }
+.rg > .rg-sash::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: transparent; }
+.rg > .rg-sash:is(:hover, :focus-visible)::after, body.rg-left-resizing .rg > .rg-sash::after { background: var(--accent); }
+body.rg-left-resizing, body.rg-left-resizing * { cursor: ew-resize !important; user-select: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .rg > .rg-sash::after { transition: background var(--motion-fast) ease-out; }
+}
 .rg-right { border-left: 1px solid var(--border); background: var(--bg-2); }
 .rg-center { position: relative; overflow: hidden; background: var(--frame-bg); }
 /* Where the quick view docks (pane.ts quickAnchor): the conversation under its bar, which stays in reach. Takes no pointer. */
@@ -144,8 +154,8 @@
 .rg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rg-mk { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; flex: none; }
 
-/* A line of "Favoritos", "Frentes" or "Canais": the row and, beside it, its buttons. Their room is always kept, so nothing
-   moves on hover; a narrow line puts its marks under the title instead of eating it. */
+/* A line of "Favoritos", "Frentes" or "Canais": the row and, beside it, its buttons. With touch they keep their room in
+   the flow; with a mouse only a set star keeps it (see below), the rest shows over the line's end on hover; a narrow line puts its marks under the title instead of eating it. */
 .rg-line { display: flex; align-items: stretch; margin: 0 6px; border-radius: 6px; }
 .rg-line:is(:hover, :has(> [aria-current="true"])) { background: var(--bg-hover); }
 .rg-line > :is(.rg-conv, .rg-ef) { flex: 1 1 0; min-width: 0; flex-wrap: wrap; row-gap: 2px; padding-right: 4px; }
@@ -162,6 +172,20 @@
 .rg-line:is(:hover, :focus-within) > .rg-lb { opacity: 1; }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-lb { width: 44px; opacity: 1; }
 @media (hover: none) { .rg .rg-lb { opacity: 1; } }
+/* With a mouse (desktop and wide tiers): an unset button keeps no room. It lies over the line's right end, invisible and
+   unclickable but still focusable (Tab, the TV's remote), and shows on hover or focus over the end of the title and the marks
+   on an opaque ground, like the buttons of the "Mesas" rows; nothing moves. A set star and the star sign stay in the flow, at
+   18 px; the tab button sits just left of them, or of the unset star at the line's end. Touch keeps the buttons in the flow. */
+@media (hover: hover) {
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line { position: relative; }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line:focus-within { background: var(--bg-hover); }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line > .rg-lb:not([aria-pressed="true"]) { position: absolute; top: 0; bottom: 0; right: 0; background: var(--bg-hover); pointer-events: none; }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line:is(:hover, :focus-within) > .rg-lb:not([aria-pressed="true"]) { pointer-events: auto; }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line > .rg-lb:not([aria-pressed="true"]):hover { background: color-mix(in srgb, var(--fg) 12%, var(--bg-hover)); }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line > .rg-lb-tab:has(~ .rg-lb-star:not([aria-pressed="true"])) { right: 22px; }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line > .rg-lb-tab:has(~ :is(.rg-lb-star[aria-pressed="true"], .rg-star-sign)) { right: 18px; }
+  .rg:not([data-tier="mobile"]):not([data-tier="tablet"]) .rg-line > :is(.rg-lb-star[aria-pressed="true"], .rg-star-sign) { width: 18px; }
+}
 .rg .cnt.dim { background: var(--bg-hover); color: var(--fg-dim); box-shadow: none; }
 .rg-tome { display: inline-flex; align-items: center; padding: 0 7px; border-radius: 999px; font-size: 10.5px; line-height: 15px; font-weight: 600; white-space: nowrap;
   background: color-mix(in srgb, var(--x-alert) 20%, transparent); color: var(--x-alert); border: 1px solid color-mix(in srgb, var(--x-alert) 55%, transparent); }
@@ -722,7 +746,7 @@ dialog.rg-cr.rg-np[data-tier="mobile"] { width: 100vw; height: 100vh; height: 10
 /* ---------------------------------------------------------------- the TV / wide (pane from 2560 px)
    The width works: who waits and the conversations; the conversation at a reading measure; the quick view as a fixed column
    beside it (the card fills it); the tree; the rail of "Sistema", always in view. No gap in the middle, nothing stretched. */
-.rg[data-tier="wide"][data-mode="manage"] { grid-template-columns: 300px 760px minmax(420px, 1fr) 380px 340px; }
+.rg[data-tier="wide"][data-mode="manage"] { grid-template-columns: var(--rg-left-w, 300px) 760px minmax(420px, 1fr) 380px 340px; }
 .rg[data-tier="wide"][data-mode="manage"] > .rg-qcol { display: flex; }
 .rg[data-tier="wide"][data-mode="manage"] > .rg-srail { display: flex; }
 /* "Sistema" has its rail here: the tree's foot does not carry it. */
