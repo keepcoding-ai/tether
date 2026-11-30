@@ -9,6 +9,7 @@ import { createActivity, type ActivitySnapshot } from './effort-activity.ts'
 import { createAttachments, type AttachmentsSnapshot, type AttachSystem } from './effort-attachments.ts'
 import { concludeReminder } from './code-rules.ts'
 import { createBody, type BodySnapshot } from './effort-body.ts'
+import { createChecklist } from './effort-checklist.ts'
 import { createCode, type CodeSnapshot } from './effort-code.ts'
 import { createDecisions } from './effort-decisions.ts'
 import { createHeader } from './effort-header.ts'
@@ -63,6 +64,8 @@ export class EffortPane implements IContentRenderer {
   private error: string | undefined
   private loading = false
   private again = false
+  /** How many reads have started (the checklist tells by it which read came after its own gesture). */
+  private reads = 0
   private frame = 0
   private disposed = false
   private mounted: { channelId: string; view: MountedChannel } | undefined
@@ -81,6 +84,7 @@ export class EffortPane implements IContentRenderer {
   private readonly header: ReturnType<typeof createHeader>
   private readonly decisions: ReturnType<typeof createDecisions>
   private readonly props: ReturnType<typeof createProps>
+  private readonly checklist: ReturnType<typeof createChecklist>
   private readonly body: ReturnType<typeof createBody>
   private readonly attachments: ReturnType<typeof createAttachments>
   private readonly code: ReturnType<typeof createCode>
@@ -99,6 +103,7 @@ export class EffortPane implements IContentRenderer {
     this.header = createHeader({ acts: this.acts, agents: () => host.agents(), agentState: id => host.agentState(id) })
     this.decisions = createDecisions(this.acts)
     this.props = createProps({ acts: this.acts, desks: () => host.desks(), ...(host.createDesk ? { createDesk: (name: string) => host.createDesk!(name) } : {}), labels: () => host.client.labels(), openAsFile: () => { void this.openEffortFile() } })
+    this.checklist = createChecklist({ acts: this.acts, keep: params => { this.api?.updateParameters(params) }, reads: () => this.reads, reread: () => { this.schedule() } })
     this.body = createBody({ acts: this.acts })
     this.attachments = createAttachments({ acts: this.acts, system: windowSystem(), open: path => { void this.openPath(path) } })
     this.code = createCode({
@@ -112,7 +117,7 @@ export class EffortPane implements IContentRenderer {
     })
     this.activity = createActivity({ acts: this.acts, labelName: id => host.client.label(id)?.text })
     this.sections = el('div', 'ef-ep-places')
-    this.sections.append(this.body.section.element, this.attachments.section.element, this.code.section.element, this.activity.section.element)
+    this.sections.append(this.checklist.section.element, this.body.section.element, this.attachments.section.element, this.code.section.element, this.activity.section.element)
   }
 
   /** A file of this machine: in a tab of the tether when the host can, else the system's program. */
@@ -133,6 +138,7 @@ export class EffortPane implements IContentRenderer {
 
   init(p: GroupPanelPartInitParameters): void {
     this.api = p.api
+    this.checklist.restore(p.params)
     this.notice.hidden = true
     this.toast.hidden = true
     this.toast.setAttribute('role', 'alert')
@@ -167,6 +173,7 @@ export class EffortPane implements IContentRenderer {
     if (this.frame) cancelAnimationFrame(this.frame)
     if (this.toastTimer) clearTimeout(this.toastTimer)
     for (const s of this.subs) s.dispose()
+    this.checklist.dispose()
     this.body.dispose()
     this.attachments.dispose()
     this.code.dispose()
@@ -188,7 +195,7 @@ export class EffortPane implements IContentRenderer {
       labels: Array.from(this.element.querySelectorAll('.ef-pr-chip .ef-lb-t')).map(x => x.textContent ?? ''),
       channel: { mounted: this.mounted !== undefined, text: this.sideBody.querySelector('.ef-ep-nochan')?.textContent ?? '' },
       participants: Array.from(this.element.querySelectorAll('.ef-pr-member .ef-who-nm')).map(x => x.textContent ?? ''),
-      places: Array.from(this.sections.children).map(c => (c as HTMLElement).dataset.place ?? ''),
+      places: Array.from(this.sections.children).filter(c => !(c as HTMLElement).hidden).map(c => (c as HTMLElement).dataset.place ?? ''),
       body: this.body.snapshot(),
       attachments: this.attachments.snapshot(),
       code: this.code.snapshot(),
@@ -209,8 +216,9 @@ export class EffortPane implements IContentRenderer {
   private async load(): Promise<void> {
     if (this.loading) { this.again = true; return }
     this.loading = true
+    this.reads++
     try {
-      this.read = await this.host.client.request<EffortRead>('read', { effort: this.effortId })
+      this.read =await this.host.client.request<EffortRead>('read', { effort: this.effortId })
       this.error = undefined
     } catch (e) {
       const code = (e as { code?: string }).code
@@ -240,6 +248,7 @@ export class EffortPane implements IContentRenderer {
     this.header.update(r)
     this.decisions.update(r)
     this.props.update(r)
+    if (this.error === undefined) this.checklist.update(r, this.reads)
     this.body.update(r)
     this.attachments.update(r)
     this.code.update(r)
