@@ -155,6 +155,33 @@ async function point(page: Page, selector: string, fx = 0.5, fy = 0.5): Promise<
   return { x: r.x + r.width * fx, y: r.y + r.height * fy }
 }
 
+/**
+ * Holds the dragged tab over `to` until the element under the pointer now got its dragover. A real drag keeps sending dragover while
+ * the pointer rests; the simulated one sends an event only per move, and the move that enters an element gives it dragenter alone.
+ * Released then (or after the element under the pointer changed, as when xterm's scrollbar fades), Chromium sends no drop at all.
+ */
+async function restOver(page: Page, to: Pt): Promise<void> {
+  type Over = { __over?: { x: number; y: number; target: unknown }; __overWatched?: boolean; addEventListener(t: string, fn: (e: { clientX: number; clientY: number; target: unknown }) => void, capture: boolean): void; document: { elementFromPoint(x: number, y: number): unknown } }
+  await page.evaluate(() => {
+    const w = globalThis as unknown as Over
+    delete w.__over
+    if (w.__overWatched) return
+    w.__overWatched = true
+    w.addEventListener('dragover', e => { w.__over = { x: e.clientX, y: e.clientY, target: e.target } }, true)
+  })
+  const deadline = Date.now() + 5000
+  for (;;) {
+    await page.mouse.move(to.x, to.y)
+    const there = await page.evaluate(p => {
+      const w = globalThis as unknown as Over
+      const o = w.__over
+      return !!o && Math.abs(o.x - p.x) < 1 && Math.abs(o.y - p.y) < 1 && o.target === w.document.elementFromPoint(p.x, p.y)
+    }, to)
+    if (there) return
+    assert.ok(Date.now() < deadline, `no dragover reached what is at ${JSON.stringify(to)}`)
+  }
+}
+
 /** A real mouse drag (HTML5 drag and drop through Chromium); `shot` captures the drop indicator before releasing. */
 async function drag(page: Page, from: Pt, to: Pt, shot?: string): Promise<void> {
   await page.mouse.move(from.x, from.y)
@@ -163,6 +190,7 @@ async function drag(page: Page, from: Pt, to: Pt, shot?: string): Promise<void> 
   await page.mouse.move(to.x, to.y, { steps: 15 })
   await sleep(120)
   if (shot) await page.screenshot({ path: shot })
+  await restOver(page, to)
   await page.mouse.up()
   await sleep(250) // the move runs once the drag is over
 }
