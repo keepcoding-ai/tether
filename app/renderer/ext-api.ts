@@ -50,6 +50,7 @@ export type LooseCause = 'closed' | 'lost'
 
 export type { IDisposable as Disposable } from '../shared/vscode-lifecycle.ts'
 export type { PaneType } from './pane-registry.ts'
+export type { PaneTabMark, PaneTabPane, PaneTabRename, PaneTabSpec, PaneTabStatus, PaneTabView } from './pane-tab-rules.ts'
 export type { PaletteModeProvider, PaletteSearch } from './palette.ts'
 export type { ProjectFolder } from './workspace.ts'
 export type { AgentUi } from './agent-ui.ts'

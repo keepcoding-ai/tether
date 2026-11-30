@@ -13,6 +13,7 @@ import type { AddPanelOptions, IContentRenderer, ITabRenderer } from 'dockview-c
 import { toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 import type { Chord, KeyLike } from './shortcuts.ts'
 import type { PeekMode } from './pane-loan-rules.ts'
+import type { PaneTabSpec } from './pane-tab-rules.ts'
 
 export type Disposable = IDisposable
 
@@ -51,10 +52,15 @@ export interface ClosedEntry {
 }
 
 export interface PaneType extends PaneLayout {
-  /** The icon of the tab strip's hidden-tabs list (an IconName of icons.ts). */
+  /** The icon of the type: its tab's, unless `tab` says another, and the hidden-tabs list's (an IconName of icons.ts). */
   icon: string
   create(): IContentRenderer
-  /** The tab renderer for `tabComponent`; types sharing a tab name let one of them create it. */
+  /** What the core's tab (pane-tab.ts) shows and does for this type: data and actions. Absent: the icon, the pane's title and the ×. */
+  tab?: PaneTabSpec
+  /**
+   * The tab renderer for `tabComponent`; types sharing a tab name let one of them create it. Not used by a type with `tab`.
+   * @deprecated use `tab`: the core draws every tab.
+   */
   createTab?(): ITabRenderer
   /** A live pane of this type has this id. */
   has(id: string): boolean
@@ -135,6 +141,18 @@ export class PaneRegistry<T extends PaneLayout = PaneType> {
     return candidates.find(t => !t.owns || t.owns(pane)) ?? this.fallback()
   }
 
+  /**
+   * The types a pane with this id can be, while its params (what `owns` reads) are not known yet: dockview asks for a tab
+   * renderer with only the pane's id and the tab's name.
+   */
+  candidates(id: string): T[] {
+    const prefixed = this.prefixed(id)
+    const sure = prefixed.findIndex(t => !t.owns)
+    if (prefixed.length > 0) return sure === -1 ? prefixed : prefixed.slice(0, sure + 1)
+    const fallback = this.fallback()
+    return fallback ? [fallback] : []
+  }
+
   /** The dockview options of a saved (or moved) pane. */
   optionsOf(pane: SavedPane): AddPanelOptions {
     const type = this.bySaved(pane)
@@ -155,7 +173,20 @@ export class PaneRegistry<T extends PaneLayout = PaneType> {
   private fallback(): T | undefined { return this.types.find(t => t.idPrefix === '') }
 }
 
-/** The live type of a pane id: the registered type that has a live instance with it. */
+/**
+ * The type whose own `createTab` still draws a pane's tab; undefined = the core draws it (pane-tab.ts). Types sharing an
+ * id prefix move to `tab` together: while one of them draws its own tab, it draws for all, as the tab's name says. An unknown
+ * tab name is the fallback type's.
+ */
+export function legacyTabType(registry: PaneRegistry<PaneType>, { id, name }: { id: string; name: string }): PaneType | undefined {
+  const draws = (t: PaneType | undefined): boolean => !!t?.createTab && !t.tab
+  const named = registry.byTab(name)
+  const types = named?.tabComponent === name ? registry.candidates(id) : named ? [named] : []
+  if (!types.some(draws)) return undefined
+  return draws(named) ? named : types.find(draws)
+}
+
+/** The live type of a pane id:the registered type that has a live instance with it. */
 export function liveTypeOf(registry: PaneRegistry<PaneType>, id: string): PaneType | undefined {
   return registry.all().find(t => t.has(id))
 }
