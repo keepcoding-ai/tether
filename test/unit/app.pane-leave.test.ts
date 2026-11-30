@@ -914,3 +914,98 @@ describe('moving', () => {
     assert.equal(w.leave.waiting().length, 1)
   })
 })
+
+describe("the app's own requests follow the agent's rules", () => {
+  const app = { actor: 'app' } as const
+
+  test('something would be lost: refused, with no question and no notice, closing and moving', async () => {
+    for (const kind of ['close', 'move'] as const) {
+      for (const content of [new Content(SECRET), {}]) {
+        const w = new World()
+        w.open('a', content)
+        if (content instanceof Content) content.movable = false
+        const r = await (kind === 'close' ? w.leave.close({ ...app, panes: () => ['a'] }) : w.leave.move({ ...app, units: () => [w.unit(['a'])] }))
+        assert.deepEqual([r.stop?.reason, r.kept, w.questions, w.notices, w.log, w.registered], ['unsaved', ['a'], [], [], [], []])
+        w.noSecret(r)
+      }
+    }
+  })
+
+  test('nothing would be lost: it closes, and a draft moves along; the hook hears who asked', async () => {
+    const w = new World()
+    const heard: string[] = []
+    w.hooks.push({ id: 'h', applies: () => true, run: (_view, actor) => { heard.push(actor); return true } })
+    w.open('a')
+    w.open('b', new Content(SECRET))
+    assert.equal((await w.leave.close({ ...app, panes: () => ['a'] })).ok, true)
+    assert.equal((await w.leave.move({ ...app, units: () => [w.unit(['b'])] })).ok, true)
+    assert.deepEqual([heard, w.content('b').text, w.questions, w.notices], [['app'], SECRET, [], []])
+  })
+
+  test('a pinned pane, the caller\'s refusal, a cancelled or failed hook: refused in silence', async () => {
+    const pinned = new World()
+    pinned.open('a')
+    pinned.pinned.add('a')
+    assert.equal((await pinned.leave.move({ ...app, units: () => [pinned.unit(['a'])] })).stop?.reason, 'pinned')
+
+    const refused = new World()
+    refused.open('a')
+    const r = await refused.leave.move({ ...app, units: () => [refused.unit(['a'])], refusal: () => 'no-desk' })
+    assert.deepEqual([r.stop?.reason, r.stop?.refusal], ['refused', 'no-desk'])
+
+    for (const [run, reason] of [[() => false, 'cancelled'], [() => { throw new Error(SECRET) }, 'failed']] as const) {
+      const w = new World()
+      w.hooks.push({ id: 'h', applies: () => true, run })
+      w.open('a')
+      const closed = await w.leave.close({ ...app, panes: () => ['a'] })
+      assert.deepEqual([closed.stop?.reason, closed.kept, w.notices], [reason, ['a'], []])
+      w.noSecret(closed)
+    }
+    assert.deepEqual([pinned.notices, refused.notices], [[], []])
+  })
+
+  test('it meets the others: the same request joins; with any other actor\'s, or another destination, it is busy', async () => {
+    const w = new World()
+    w.open('a')
+    const saved = deferred<boolean>()
+    w.content('a').settle = () => saved.promise
+    const move = (how: string, actor: 'app' | 'agent' | 'person' = 'app') => w.leave.move({ actor, how, units: () => [w.unit(['a'])] })
+    const first = move('home')
+    const same = move('home')
+    const others = await Promise.all([move('queue'), move('home', 'agent'), move('home', 'person')])
+    assert.deepEqual(others.map(r => r.stop?.reason), ['busy', 'busy', 'busy'])
+    assert.equal(w.notices.length, 1, 'only the person is told')
+    saved.resolve(true)
+    assert.equal(await first, await same)
+    assert.deepEqual([(await first).ok, w.log.filter(l => l.startsWith('add'))], [true, ['add a']])
+  })
+
+  test('one deadline for the whole request, cancelled at its end', async () => {
+    const w = new World()
+    const second = new Content()
+    second.settle = async () => true
+    w.open('a')
+    w.content('a').settle = async () => { w.open('a', second); return true }
+    assert.equal((await w.leave.close({ ...app, panes: () => ['a'] })).ok, true)
+    assert.deepEqual(w.timers.map(t => [t.ms, t.on]), [[SETTLE_MS, false]])
+
+    const late = new World()
+    late.open('a')
+    late.content('a').settle = () => new Promise(() => {})
+    const closing = late.leave.close({ ...app, panes: () => ['a'] })
+    await tick()
+    late.expire()
+    const r = await closing
+    assert.deepEqual([r.stop?.reason, r.kept, late.notices], ['unsaved', ['a'], []])
+  })
+
+  test('a draft that could not be given back is still told, as for the others', async () => {
+    const w = new World()
+    w.open('a', new Content(SECRET))
+    const to = new Content()
+    to.restore = () => false
+    const r = await w.leave.move({ ...app, units: () => [w.unit(['a'], () => to)] })
+    assert.deepEqual([r.held, w.notices.map(n => n.retry), w.leave.waiting().length], [['a'], [true], 1])
+    w.noSecret(r)
+  })
+})
