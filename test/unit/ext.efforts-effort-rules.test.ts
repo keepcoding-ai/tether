@@ -40,6 +40,7 @@ describe('effort pane rules', () => {
 
   test('the five statuses are all choices; Concluir becomes Reabrir at done; Conferir only at review', () => {
     assert.deepEqual(STATUS_ROWS.map(r => (r === 'sep' ? r : 'value' in r ? r.value : '?')), ['queued', 'doing', 'stalled', 'review', 'sep', 'done'])
+    assert.deepEqual(STATUS_ROWS.flatMap(r => (r !== 'sep' && 'value' in r ? [r.dot] : [])), ['queued', 'doing', 'stalled', 'review', 'done'].map(s => `var(--effort-${s})`), 'every dot is a token of the one map')
     assert.equal(closeVerb('doing'), 'close')
     assert.equal(closeVerb('done'), 'reopen')
     assert.equal(showReview('review'), true)

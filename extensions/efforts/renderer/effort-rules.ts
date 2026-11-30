@@ -72,19 +72,9 @@ export function linkHref(link: string | undefined): string | undefined {
   } catch { return undefined }
 }
 
-/** The five statuses, any of them reachable by anyone (no lock), each with its words. */
-/** The colour of each status' dot: the Workbench's own (views.css: the Mural's corner and dot). */
-const STATUS_DOT: Record<Status, string> = {
-  queued: 'var(--fg-dim)',
-  doing: 'var(--ok)',
-  stalled: 'var(--fg-dim)',
-  review: 'var(--accent)',
-  done: 'var(--fg-dim)',
-}
-
-/** The statuses as a select lists them: each with its dot, and a line before the one that ends the effort. */
+/** The five statuses as a select lists them, any of them reachable by anyone (no lock): each with its dot (tokens.css: --effort-*), and a line before the one that ends the effort. */
 export const STATUS_ROWS: readonly SelectRow[] = STATUSES.flatMap((s): SelectRow[] => {
-  const option = { value: s, label: STATUS_LABEL[s], dot: STATUS_DOT[s] }
+  const option = { value: s, label: STATUS_LABEL[s], dot: `var(--effort-${s})` }
   return s === 'done' ? ['sep', option] : [option]
 })
 
