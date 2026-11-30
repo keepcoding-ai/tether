@@ -73,7 +73,7 @@ Marcas (uma de cada tipo; o núcleo escolhe lugar e ordem):
 |---|---|
 | `unsafe` | o agente roda sem pedir permissão (escudo) |
 | `ronda` (`tip`) | a ronda do agente está ligada |
-| `no-suspend` | "Não suspender"; não vale para guia fixa |
+| `no-suspend` | a pessoa marcou "Não suspender"; guia que fica sem × é `fixed`, outra coisa |
 | `owner` (`agent, name, engine, tip, ended?`) | um agente tem o painel (emblema ou letra, motor no canto) |
 | `person` (`name, tip`) | a pessoa tem um painel de tipo que agentes também têm |
 | `afar` (`afar`) | visto ou digitado de longe; o núcleo redesenha quando acaba |
@@ -100,17 +100,17 @@ Acrescente uma opção ao contrato em `pane-tab-rules.ts`: dado e ação, desenh
 
 ## 7. O que o teste barra
 
-`node --test test/unit/arch.pane-tab.test.ts` (roda também em `npm test`). Barra: (A) desenhar aba fora de `pane-tab.ts`; (B) extensão que nomeia ou muda a aba (`tether-tab`, `dv-tab`, `.tab-*`, `data-pane-type`); (C) elemento ou função no contrato; (D) CSS de extensão que alcança a aba; (E) CSS do núcleo que estiliza a aba por tipo; (F) `PaneType` com outro jeito de dar aba que não seja `tab`. A mensagem de falha diz o conserto.
+`node --test test/unit/arch.pane-tab.test.ts` (roda também em `npm test`). Barra: (A) desenhar aba fora de `pane-tab.ts`; (B) extensão que nomeia ou muda a aba (`tether-tab`, `dv-tab`, `.tab-*`, `data-pane-type`); (C) elemento, estilo, HTML ou cor livre no contrato (ações são funções e continuam valendo); (D) CSS de extensão que alcança a aba; (E) CSS do núcleo que estiliza a aba por tipo; (F) `PaneType` com outro jeito de dar aba que não seja `tab`. A mensagem de falha diz o conserto.
 
-Prova por imagem: `test/e2e/app.tab-gallery.test.ts` (em escrita) abre os tipos lado a lado e mede cada aba contra a do terminal. Um tipo novo precisa entrar ali. Rode só ele: `node --test --test-force-exit test/e2e/app.tab-gallery.test.ts`.
+Prova por imagem: `test/e2e/app.tab-gallery.test.ts` (em escrita) abre os tipos lado a lado e mede cada aba contra a do terminal. Um tipo novo precisa entrar ali. Rode só ele: `node --test test/e2e/app.tab-gallery.test.ts`.
 
 ## 8. Antes de entregar
 
 - [ ] `component`, `tabComponent`, prefixo e `optionsOf` são fixos (novos e estáveis, ou intactos se o tipo já existia).
 - [ ] O tipo não cria elemento, classe nem CSS de aba; só `icon` e, se preciso, `tab`.
 - [ ] `describe` é puro e barato; o que muda por fora avisa por `onDidChange` ou `refreshTab`.
-- [ ] Toda marca tem `tip` em português; textos da tela em português, código em inglês.
+- [ ] As marcas que pedem `tip` o trazem em português (as outras ganham o nome do núcleo); textos da tela em português, código em inglês.
 - [ ] O × tem `label` que diz o que fecha; guia fixa tem `fixed.tip`.
 - [ ] Foco automático passa por `followActive` ou `focusIfStillActive`.
-- [ ] `node --test test/unit/arch.pane-tab.test.ts` e `npm run check` passam.
+- [ ] Passam `npm run typecheck`, os unitários do que você tocou e `node --test test/unit/arch.pane-tab.test.ts`; `npm run app:typecheck` não ganha erro novo.
 - [ ] O tipo entrou em `test/e2e/app.tab-gallery.test.ts`.
