@@ -310,6 +310,40 @@ describe('keybindings work: what is pending', () => {
   })
 })
 
+describe('keybindings work: the reset question', () => {
+  const ask = async (): Promise<Screen> => {
+    const s = await house.open()
+    s.element.querySelector('[data-act="reset-all"]')!.click()
+    return s
+  }
+
+  test('a held Enter never restores; a new one does; Esc and Cancelar do not', async () => {
+    const s = await ask()
+    const ok = okButton(s)!
+    pressPlain(ok, 'Enter', { repeat: true })
+    pressPlain(veil(s), 'Enter', { repeat: true })
+    assert.deepEqual([house.applied.length, dialogOpen(s)], [0, true])
+    pressPlain(veil(s), 'Escape')
+    assert.deepEqual([house.applied.length, dialogOpen(s)], [0, false])
+    const t = await ask()
+    cancelButton(t)!.click()
+    assert.deepEqual([house.applied.length, dialogOpen(t)], [0, false])
+    const u = await ask()
+    pressPlain(cancelButton(u)!, 'Enter')
+    assert.deepEqual([house.applied.length, dialogOpen(u)], [0, false])
+    const w = await ask()
+    pressPlain(okButton(w)!, 'Enter')
+    assert.deepEqual([house.applied.length, dialogOpen(w)], [1, false])
+  })
+
+  test('with the question open, activation gives the keyboard to its button', async () => {
+    const s = await ask()
+    list(s).focus()
+    s.focus()
+    assert.equal(page.activeElement, okButton(s))
+  })
+})
+
 describe('keybindings work: the writing is not the tab\'s', () => {
   test('after Atribuir nothing is pending, whatever happens to the screen; the table is already in force', async () => {
     const s = await typed()
@@ -355,6 +389,19 @@ describe('keybindings work: commit', () => {
     house.change([bind(ALPHA, 'Digit2'), bind(BETA, 'Digit3')])
     enter(s)
     assert.deepEqual(codesOf(ALPHA), ['Digit2', 'KeyX'])
+  })
+
+  test('the table does not take it: the dialog stays with the keys and says so, and a change clears the notice', async () => {
+    const s = await typed()
+    house.applyThrows = true
+    enter(s)
+    assert.deepEqual([dialogOpen(s), keys(s), labels(s)], [true, X, [LABEL_ALPHA]])
+    assert.match(s.snapshot().dialog!.note, /Não foi possível/)
+    house.applyThrows = false
+    press(s, 'KeyY')
+    assert.equal(s.snapshot().dialog!.note, '')
+    enter(s)
+    assert.equal(house.applied.length, 1)
   })
 
   test('a change that touches nothing of the dialog does not stop it', async () => {
