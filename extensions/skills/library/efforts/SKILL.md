@@ -51,6 +51,16 @@ efforts_set  {"effort": "e_…", "now": "montando o resumo", "next": "gráficos 
 
 A nota é para quem assumir depois de você, ou para a pessoa que abrir a frente: o que foi feito, o que foi descoberto, onde estão as coisas. Não é diário de cada comando. `efforts_set` com `""` num campo o limpa.
 
+Trabalho de vários passos: mantenha o checklist da frente, um gesto por chamada. `agent` são os seus marcos; `user` é o que fica para a pessoa fazer (não cobre).
+
+```
+efforts_check {"effort": "e_…", "op": "add", "text": "Montar o resumo"}                    // list "agent" é o padrão; a resposta traz o id (s1…)
+efforts_check {"effort": "e_…", "op": "add", "text": "Gráfico por região", "parent": "s1"}  // s1 vira grupo
+efforts_check {"effort": "e_…", "op": "set", "item": "s2", "state": "doing"}               // queued, doing ou done
+```
+
+`rename`, `move` e `remove` ajustam. O estado de um grupo vem dos passos dentro dele: marque os passos, não o grupo. O progresso conta só os passos sem filhos.
+
 ### 3. Status
 
 `doing` enquanto trabalha; `stalled` quando está parado esperando algo (diga o quê em `now` ou numa nota); `queued` se ainda não começou. `review` e `done` vêm do fechamento (passo 6). Uma frente em `doing` sem nota nova há muito tempo parece abandonada: ou anote, ou mude o status para o que é verdade.

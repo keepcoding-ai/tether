@@ -11,6 +11,8 @@ import {
   activityOf, addCode, answerDecision, unanswerDecision, askDecision, attachAny, authorOf, closeEffort, codeMany, codeOf, codeProbe, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
   pathOfEffort, readEffort, removeCode, removeLabel, renameAttachment, reopenEffort, saveLabel, setCode, setEffort, setOwner, tagEffort, writeBody, type EffortsCtx,
 } from './ops.ts'
+import { checkEffort } from './checklist.ts'
+import { checkOpOf } from './verbs/check.ts'
 import { repoArg } from './verbs/code.ts'
 import { clearable, clearableList, optFlag, optInt, optString, optStrings, refuse, wantString } from './verbs/common.ts'
 import { USER, type Author } from '../rules.ts'
@@ -63,6 +65,7 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['code', (c, _by, a) => codeOf(c, wantString(a, 'effort'), optFlag(a, 'fresh'))],
   ['code_probe', (c, _by, a) => codeProbe(c, wantString(a, 'path'))],
   ['code_many', (c, _by, a) => codeMany(c, optStrings(a, 'efforts') ?? [], optFlag(a, 'fresh'))],
+  ['check', (c, by, a) => checkEffort(c, by, wantString(a, 'effort'), checkOpOf(a))],
 ]
 
 const asRecord = (args: unknown): Record<string, unknown> => {
