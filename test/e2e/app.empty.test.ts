@@ -68,7 +68,7 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   const page = await app.firstWindow()
   page.setDefaultTimeout(15_000)
   page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
-  page.on('console', m => { if (m.type() === 'error') console.error(`renderer console: ${m.text().slice(0, 300)}`) })
+  page.on('console', m => { if (m.type() === 'error') console.error(`renderer console: ${m.text().slice(0, 4000)}`) }) // room for a whole stack
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
   return { app, page }
