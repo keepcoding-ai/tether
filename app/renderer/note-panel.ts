@@ -518,13 +518,17 @@ export class NotePanel implements IContentRenderer {
   private showNotice(): void {
     if (!this.loaded || this.disposed) return
     const { conflict, failed } = this.file
-    this.notices.conflict.hide()
-    this.notices.failure.hide()
-    this.hideState()
-    if (conflict?.postponed) this.notices.conflict.show('Esta nota mudou fora do Tether', 'O texto daqui não é gravado até você escolher qual versão fica.')
-    else if (!failed) return
-    else if (failed.kind === 'read') this.notices.failure.show('Não foi possível ler o arquivo', `${failed.message}\nO texto continua aqui e nada é gravado; a leitura é tentada de novo.`)
-    else this.showState('warning', 'Não foi possível gravar a nota', `${failed.message}\nO texto continua aqui; a gravação é tentada de novo.`)
+    const waiting = this.conflictWaits(this.file)
+    if (waiting) this.notices.conflict.show('Esta nota mudou fora do Tether', 'O texto daqui não é gravado até você escolher qual versão fica.')
+    else this.notices.conflict.hide()
+    if (!failed) this.notices.failure.hide()
+    else if (failed.kind === 'read') this.notices.failure.show('Não foi possível ler o arquivo', `O texto continua aqui e nada é gravado; a leitura é tentada de novo. Motivo: ${failed.message}`)
+    else this.notices.failure.show('Não foi possível gravar a nota', `O texto continua aqui; ${conflict ? 'nada é gravado até você resolver o conflito' : 'a gravação é tentada de novo'}. Motivo: ${failed.message}`)
+  }
+
+  /** The conflict is open and its question is neither on screen nor about to be: the notice stands for it. */
+  private conflictWaits(file: NoteFile): boolean {
+    return file.conflict !== undefined && (file.conflict.postponed || file.askTimer !== undefined)
   }
 
   /** The file could not be read: what it holds is unknown, so nothing is written (`write` reads first) until a read works. */
@@ -663,8 +667,11 @@ export class NotePanel implements IContentRenderer {
     const panel = this.loadedPanel(file)
     if (!panel) return
     if (conflict) {
-      // Postponed: the version follows the disk, with no question. Nothing to follow in a failed read: "Resolver" reads again.
-      if (!r.ok || file.conflict !== conflict) return
+      // Postponed: the version follows the disk, with no question. A failed read is told, and tried again, as any other.
+      if (file.conflict !== conflict) return
+      if (!r.ok && !r.missing) { panel.readFailed(file, r.message); return }
+      this.readWorked(file)
+      if (!r.ok) return
       file.conflict = r.text === panel.text ? undefined : { ...conflict, shown: r.text }
       if (!file.conflict) this.markSaved(file, r.text)
       return
@@ -728,10 +735,11 @@ export class NotePanel implements IContentRenderer {
     }
   }
 
-  /** "Resolver", in the notice of a postponed conflict: the disk is read and the question comes back, once. */
+  /** "Resolver", in the conflict's notice: the disk is read and the question comes back, once, with no wait for a next try. */
   private async resolveConflict(): Promise<void> {
     const file = this.file
-    if (!file.conflict?.postponed) return
+    if (!file.conflict || !this.conflictWaits(file)) return
+    if (file.askTimer) { clearTimeout(file.askTimer); file.askTimer = undefined }
     file.conflict = { shown: file.conflict.shown, asking: true, postponed: false }
     this.showNotices(file)
     await this.decide(file, undefined)
@@ -750,6 +758,7 @@ export class NotePanel implements IContentRenderer {
     if (file.conflict) file.conflict.asking = true
     if (file.askTimer) clearTimeout(file.askTimer)
     file.askTimer = setTimeout(() => { file.askTimer = undefined; void this.decide(file, undefined) }, SAVE_RETRY_MS)
+    this.showNotices(file)
   }
 
   /**
