@@ -19,6 +19,7 @@ import { applyCheck, checklistOf, countChecklist, normalizeChecklist, type Check
 import { codeLabel, normalizeCodeRef, repoKey, CODE_MAX, type CodeRef } from '../code-rules.ts'
 import { readEffort, writeEffort } from '../frontmatter.ts'
 import {
+  DECISION_CHANGED_ANSWER, DECISION_CHANGED_EDIT, decisionActivityText, revOf,
   defaultRandom, EffortError, isColor, isOpen, isSafeId, isStatus, newEffortId, newLabelId, numberedName, oneLine, REMOVED_DIR,
   safeAttachmentName, summaryOf, type ActivityEntry, type Author, type Decision, type Effort, type Label, type PatchField, type Status, type Summary,
 } from '../rules.ts'
@@ -81,7 +82,10 @@ export interface EffortsStore {
   update(id: string, patch: Patch, who: Author): Promise<{ effort: Effort; changes: ActivityEntry[] }>
   writeBody(id: string, body: string, who: Author): Promise<Effort>
   ask(id: string, q: { question: string; options?: string[] }, who: Author): Promise<Decision>
-  answer(id: string, decisionId: string, a: { answer?: string; choice?: number }, who: Author): Promise<Decision>
+  /** Edits an OPEN decision's question and/or options (`options` replaces the list, `[]` removes it). `rev`, when sent, must be the current one (else `decision-changed`). */
+  editDecision(id: string, decisionId: string, e: { question?: string; options?: string[]; rev?: number }, who: Author): Promise<Decision>
+  /** `rev`, when sent, must be the decision's current one (else `decision-changed`, nothing written). */
+  answer(id: string, decisionId: string, a: { answer?: string; choice?: number; rev?: number }, who: Author): Promise<Decision>
   /** Takes an answer back: the decision is open again and the old answer goes to the Activity (`decision-reopen`, `from` = `d1: <answer>`). */
   unanswer(id: string, decisionId: string, who: Author): Promise<Decision>
   note(id: string, text: string, who: Author): Promise<ActivityEntry>
@@ -406,12 +410,34 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
       })
     },
 
+    editDecision(id, decisionId, e, who) {
+      return mutate(id, who, async (cur) => {
+        const decisions = await readDecisions(id)
+        const d = decisions.find((x) => x.id === decisionId)
+        if (!d) throw new EffortError('no-decision')
+        if (!isOpen(d)) throw new EffortError('already-answered')
+        if (e.rev !== undefined && e.rev !== revOf(d)) throw new EffortError('decision-changed', DECISION_CHANGED_EDIT)
+        const question = e.question === undefined ? d.question : e.question.trim()
+        if (question === '') throw new EffortError('bad-question')
+        const options = e.options === undefined ? (d.options ?? []) : e.options.map((o) => o.trim()).filter((o) => o !== '')
+        const was = decisionActivityText(d)
+        const same = question === d.question && options.length === (d.options ?? []).length && options.every((o, i) => o === d.options![i])
+        if (same) return { result: d, entries: [] }
+        d.question = question
+        if (options.length > 0) d.options = options; else delete d.options
+        d.rev = revOf(d) + 1
+        await writeDecisions(id, decisions)
+        return { result: d, entries: [{ kind: 'change', field: 'decision-edit', from: was, to: decisionActivityText(d) }], effort: cur.effort }
+      })
+    },
+
     answer(id, decisionId, a, who) {
       return mutate(id, who, async (cur) => {
         const decisions = await readDecisions(id)
         const d = decisions.find((x) => x.id === decisionId)
         if (!d) throw new EffortError('no-decision')
         if (!isOpen(d)) throw new EffortError('already-answered')
+        if (a.rev !== undefined && a.rev !== revOf(d)) throw new EffortError('decision-changed', DECISION_CHANGED_ANSWER)
         let text = a.answer?.trim() ?? ''
         if (a.choice !== undefined) {
           if (!Number.isInteger(a.choice) || a.choice < 0 || a.choice >= (d.options?.length ?? 0)) throw new EffortError('bad-answer', 'choice out of range')

@@ -224,6 +224,7 @@ function decisionCard(item: WaitingItem): HTMLElement {
   const r = row('rg-wait rg-dec', item.target, `Decisão sua: ${d.question} · ${item.label}`)
   r.dataset.reason = 'decision'
   r.dataset.decision = d.id
+  if (d.rev !== undefined) r.dataset.rev = String(d.rev)
   const qm = el('span', 'rg-qm', '?')
   qm.setAttribute('aria-hidden', 'true')
   const q = el('span', 'rg-w1', d.question)

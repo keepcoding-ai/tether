@@ -141,7 +141,7 @@ export function activate(ui: TetherUi): Disposable[] {
       ...(s.channel ? { channel: s.channel } : {}),
     }))
     const decisions: DecisionInput[] = effortEmbeds.decisions().map(d => ({
-      effortId: d.effortId, id: d.id, question: d.question, askedByName: d.askedByName, askedAt: d.askedAt, ...(d.options ? { options: [...d.options] } : {}),
+      effortId: d.effortId, id: d.id, question: d.question, askedByName: d.askedByName, askedAt: d.askedAt, rev: d.rev, ...(d.options ? { options: [...d.options] } : {}),
     }))
     return { ...input, efforts: { efforts, decisions, todayStart: midnight.getTime(), folds: [...folds] } }
   }

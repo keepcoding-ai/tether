@@ -107,6 +107,8 @@ export interface DecisionInput {
   askedByName: string
   /** ISO time it was asked. */
   askedAt?: string
+  /** The revision shown (edits so far); the card sends it back with the answer. Absent: the answer carries none. */
+  rev?: number
 }
 
 export interface EffortsInput {
@@ -142,7 +144,7 @@ export interface WaitingItem {
   /** The desk of a pane. */
   desk?: Target
   /** The decision asked (reason `decision`): its id, the question, the options (none: a short answer) and who asked. */
-  decision?: { id: string; question: string; options?: string[]; askedByName: string }
+  decision?: { id: string; question: string; options?: string[]; askedByName: string; rev?: number }
   /** The effort's owner, by name (reasons `decision` and `review`). */
   ownerName?: string
 }
@@ -404,7 +406,7 @@ function decisionItems(ef: EffortsInput): WaitingItem[] {
     items.push({
       key: `effort:${e.id}:decision:${d.id}`, target: { kind: 'effort', id: e.id }, reason: 'decision', label: e.title, said: d.question,
       ...(since !== undefined ? { since } : {}),
-      decision: { id: d.id, question: d.question, ...(d.options && d.options.length > 0 ? { options: [...d.options] } : {}), askedByName: d.askedByName },
+      decision: { id: d.id, question: d.question, ...(d.options && d.options.length > 0 ? { options: [...d.options] } : {}), askedByName: d.askedByName, ...(d.rev !== undefined ? { rev: d.rev } : {}) },
       ownerName: e.ownerName,
     })
   }

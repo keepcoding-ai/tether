@@ -78,6 +78,7 @@ export function commandFromContribution(c: CommandContribution, run: (source?: R
   return {
     id: c.command, title: c.title, group: c.category, icon: c.icon,
     ...(c.keepKeyWhenUnavailable ? { keepKeyWhenUnavailable: true } : {}),
+    ...(c.ignoreRepeat ? { ignoreRepeat: true } : {}),
     ...(expr ? { when: (ctx: CommandContext) => evaluate(expr, key => contextKey(ctx, key)) } : {}),
     run: (source, arg) => run(source, arg),
   }

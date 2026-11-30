@@ -178,6 +178,104 @@ describe('decisions and notes', () => {
   })
 })
 
+describe('editing an open decision', () => {
+  const asked = async () => {
+    const home = await newHome()
+    const s = open(home)
+    const e = await create(s)
+    await s.ask(e.id, { question: 'Qual caminho?', options: ['A', 'B'] }, ANA)
+    await s.ask(e.id, { question: 'Outra?' }, ANA)
+    return { home, s, e }
+  }
+  const editsOf = async (s: EffortsStore, id: string) => (await s.activity(id)).filter((a) => a.field === 'decision-edit')
+
+  test('edits question and options, bumps rev, keeps the id and the asker, and the old text stays in Activity', async () => {
+    const { s, e } = await asked()
+    const d = await s.editDecision(e.id, 'd1', { question: ' Qual caminho agora? ', options: ['A', 'C', ''] }, GUGA)
+    assert.deepEqual([d.id, d.question, d.options, d.rev, d.askedBy, d.askedByName], ['d1', 'Qual caminho agora?', ['A', 'C'], 1, ANA.id, ANA.name])
+    const [entry] = await editsOf(s, e.id)
+    assert.equal(entry!.from, 'd1: Qual caminho?\n• A\n• B')
+    assert.equal(entry!.to, 'd1: Qual caminho agora?\n• A\n• C')
+    assert.equal(entry!.byName, 'Guga')
+    // Absent keeps; [] removes the options; order of the decisions is the same.
+    const k = await s.editDecision(e.id, 'd1', { options: [] }, ANA)
+    assert.deepEqual([k.question, k.options, k.rev], ['Qual caminho agora?', undefined, 2])
+    assert.deepEqual((await s.get(e.id))!.decisions.map((x) => x.id), ['d1', 'd2'])
+    await assert.rejects(s.editDecision(e.id, 'd1', { question: '  ' }, GUGA), code('bad-question'))
+    await assert.rejects(s.editDecision(e.id, 'd9', { question: 'x' }, GUGA), code('no-decision'))
+  })
+
+  test('no change writes nothing: no rev, no Activity', async () => {
+    const { s, e } = await asked()
+    const before = (await s.activity(e.id)).length
+    const d = await s.editDecision(e.id, 'd1', { question: 'Qual caminho?', options: ['A', 'B'] }, GUGA)
+    assert.equal(d.rev, undefined)
+    assert.equal((await s.activity(e.id)).length, before)
+  })
+
+  test('an answered decision cannot be edited; unanswer keeps the rev', async () => {
+    const { s, e } = await asked()
+    await s.editDecision(e.id, 'd1', { question: 'Nova?' }, GUGA)
+    await s.answer(e.id, 'd1', { answer: 'sim' }, GUGA)
+    await assert.rejects(s.editDecision(e.id, 'd1', { question: 'Outra vez?' }, GUGA), code('already-answered'))
+    const re = await s.unanswer(e.id, 'd1', GUGA)
+    assert.equal(re.rev, 1)
+  })
+
+  test('edit first, then an answer with the old rev: the answer is refused and the new question is intact', async () => {
+    const { s, e } = await asked()
+    await s.editDecision(e.id, 'd1', { question: 'Nova?', options: ['X', 'Y'] }, ANA)
+    await assert.rejects(s.answer(e.id, 'd1', { choice: 1, rev: 0 }, GUGA), code('decision-changed'))
+    const g = (await s.get(e.id))!.decisions.find((x) => x.id === 'd1')!
+    assert.deepEqual([g.question, g.options, g.rev, g.answer], ['Nova?', ['X', 'Y'], 1, undefined])
+    const ok = await s.answer(e.id, 'd1', { choice: 1, rev: 1 }, GUGA)
+    assert.equal(ok.answer, 'Y')
+  })
+
+  test('answer first, then an edit with the old rev: the edit is refused and the answer is intact', async () => {
+    const { s, e } = await asked()
+    await s.answer(e.id, 'd1', { choice: 0, rev: 0 }, GUGA)
+    await assert.rejects(s.editDecision(e.id, 'd1', { question: 'Nova?', rev: 0 }, ANA), (x) => code('already-answered')(x) || code('decision-changed')(x))
+    const g = (await s.get(e.id))!.decisions.find((x) => x.id === 'd1')!
+    assert.deepEqual([g.question, g.answer, g.rev], ['Qual caminho?', 'A', undefined])
+    assert.equal((await editsOf(s, e.id)).length, 0)
+  })
+
+  test('at the same time with the old rev, in both orders, the wrong option is never recorded', async () => {
+    for (const editFirst of [true, false]) {
+      const { s, e } = await asked()
+      const edit = () => s.editDecision(e.id, 'd1', { question: 'Nova?', options: ['X', 'Y'], rev: 0 }, ANA)
+      const answer = () => s.answer(e.id, 'd1', { choice: 1, rev: 0 }, GUGA)
+      const [a, b] = await Promise.allSettled(editFirst ? [edit(), answer()] : [answer(), edit()])
+      assert.equal([a, b].filter((r) => r.status === 'fulfilled').length, 1, 'exactly one wins')
+      const g = (await s.get(e.id))!.decisions.find((x) => x.id === 'd1')!
+      if (g.answer !== undefined) assert.deepEqual([g.question, g.answer], ['Qual caminho?', 'B'])
+      else assert.deepEqual([g.question, g.options, g.rev], ['Nova?', ['X', 'Y'], 1])
+    }
+  })
+
+  test('two edits with the same rev: only one stands', async () => {
+    const { s, e } = await asked()
+    const rs = await Promise.allSettled([
+      s.editDecision(e.id, 'd1', { question: 'Primeira?', rev: 0 }, ANA),
+      s.editDecision(e.id, 'd1', { question: 'Segunda?', rev: 0 }, GUGA),
+    ])
+    assert.deepEqual(rs.map((r) => r.status), ['fulfilled', 'rejected'])
+    assert.equal((await s.get(e.id))!.decisions[0]!.question, 'Primeira?')
+    assert.equal((await editsOf(s, e.id)).length, 1)
+  })
+
+  test('a fresh store from disk keeps question, options and rev; the other decisions are identical', async () => {
+    const { home, s, e } = await asked()
+    const other = (await s.get(e.id))!.decisions[1]!
+    await s.editDecision(e.id, 'd1', { question: 'Nova?', options: ['X'] }, GUGA)
+    const t = open(home)
+    const g = (await t.get(e.id))!.decisions
+    assert.deepEqual([g[0]!.question, g[0]!.options, g[0]!.rev], ['Nova?', ['X'], 1])
+    assert.deepEqual(g[1], other)
+  })
+})
+
 describe('labels', () => {
   test('create, edit, refuse bad input, and remove from every effort with an entry in each', async () => {
     const s = open(await newHome())

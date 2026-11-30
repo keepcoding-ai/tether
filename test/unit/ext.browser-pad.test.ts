@@ -4,9 +4,10 @@ import { pillMark } from '../../app/renderer/seal-rules.ts'
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ACTION_FRESH_MS, actionKindOf, buildPad, isEnded, lastActionText, logoutDialog, oldestAsking, padBadge, pillBadgeCount, padSections, padMenu, padGroupMenu, rowStateText, PAD_ACTIVE, PAD_ENDED, PAD_CLOSE_ALL_ENDED, padOnlyAgent, type PadModel, type PadGroup, resolveAgent, shortAddress, type PadAgentInfo, type PadTab,
+  ACTION_FRESH_MS, actionKindOf, buildPad, isEnded, lastActionText, logoutDialog, oldestAsking, padBadge, pillBadgeCount, paneInBrowserDesk, padSections, padMenu, padGroupMenu, rowStateText, PAD_ACTIVE, PAD_ENDED, PAD_CLOSE_ALL_ENDED, padOnlyAgent, type PadModel, type PadGroup, resolveAgent, shortAddress, type PadAgentInfo, type PadTab,
   COLLAPSED_MAX, groupHead, padViewStateOf, toggleCollapsed, brakeableIds, PERSON_AGENT, withPersonAgent,
 } from '../../extensions/browser/pad-rules.ts'
+import { DESK_ID, DESK_TITLE } from '../../extensions/browser/manifest.ts'
 import { PERSON_OWNER } from '../../extensions/browser/tab-rules.ts'
 
 const tab = (tabId: string, ownerSlotId: string, over: Partial<PadTab> = {}): PadTab =>
@@ -159,6 +160,21 @@ describe('browser: the Browser pill counts requests, not seals', () => {
   test('nothing in the desk but a request pending: the pill stays lit as a pip', () => {
     const mark = pillMark({ done: 0, waiting: 0 }, { count: pillBadgeCount([]), attention: true, tooltip: 't' })
     assert.deepEqual(mark, { text: '', tone: 'waiting', lines: ['t'] })
+  })
+})
+
+describe('browser: which panes count as being in the Browser desk', () => {
+  const where: Record<string, string | undefined> = { inDesk: DESK_ID, otherDesk: 'queue.2', inDrawer: undefined, inPad: undefined }
+  const deskOf = (id: string): string | undefined => where[id]
+  test('only a pane the core places in the desk by id counts, whatever the desk is titled', () => {
+    assert.equal(paneInBrowserDesk(deskOf, 'inDesk'), true)
+    assert.notEqual(String(DESK_TITLE), 'Browser')
+  })
+  test('a pane on another desk, in the drawer, in a pad or unknown does not count', () => {
+    for (const id of ['otherDesk', 'inDrawer', 'inPad', 'nope']) assert.equal(paneInBrowserDesk(deskOf, id), false, id)
+  })
+  test('the badge then adds nothing for a tab in the desk', () => {
+    assert.equal(pillBadgeCount([{ paneInBrowserDesk: paneInBrowserDesk(deskOf, 'inDesk') }]), 0)
   })
 })
 

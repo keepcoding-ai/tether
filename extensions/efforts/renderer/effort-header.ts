@@ -5,7 +5,7 @@ import type { Summary } from '../rules.ts'
 import { ownerBlock } from './card.ts'
 import { el } from './dom.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
-import { askArgs, closeVerb, ownerStateText, STATUS_ROWS, titleChange, type EffortActs, type EffortRead } from './effort-rules.ts'
+import { askArgs, closeVerb, DECISION_FIELDS, ownerStateText, STATUS_ROWS, titleChange, type EffortActs, type EffortRead } from './effort-rules.ts'
 import { openForm, openPopover } from './effort-ui.ts'
 import { glyph } from './glyphs.ts'
 import type { AgentRef } from './host.ts'
@@ -98,10 +98,7 @@ export function createHeader(deps: HeaderDeps): Header {
     const effort = cur.effort.id
     void openForm(deps.acts.root, {
       title: 'Abrir decisão', submitText: 'Abrir decisão',
-      fields: [
-        { key: 'question', label: 'Pergunta', kind: 'text', placeholder: 'O que precisa ser decidido' },
-        { key: 'options', label: 'Opções (opcional)', kind: 'area', placeholder: 'Uma por linha', hint: 'Sem opções, a resposta é um texto livre.' },
-      ],
+      fields: DECISION_FIELDS,
       async submit(v) {
         const args = askArgs(effort, v.question ?? '', v.options ?? '')
         if (!args) return 'Escreva a pergunta.'
