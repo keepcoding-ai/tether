@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { captureWork, readPending, restoreWork, suspendWork, workOf, type PendingItem } from '../../app/renderer/pane-work.ts'
 import { at, type } from './support/effort-dom.ts'
+import { neverLost, noGap } from './support/gap-rig.ts'
 import { House, loadRegency, page, REFUSED, settle, type Commit, type FakeElement, type Regency } from './support/regency-dom.ts'
 
 const SECRET = 'segredo-do-texto'
@@ -811,6 +812,80 @@ describe('regency work: in progress', () => {
       }
     })
   }
+
+  // ---- what comes back, with no moment in between (support/gap-rig.ts)
+  const reply = (o: (typeof OPERATIONS)[number], how: unknown): (() => void) => {
+    const asked = house.last(o.act)
+    return () => { if (how instanceof Error) asked.reject(how); else asked.resolve(how) }
+  }
+  for (const o of OPERATIONS.filter(x => x.field)) {
+    for (const how of ['refused', 'error'] as const) {
+      const no = how === 'refused' ? o.no : new Error(SECRET)
+      test(`gap: ${o.name}, ${how}`, async () => {
+        const pane = await started(o)
+        await noGap(pane, reply(o, no))
+        assert.deepEqual(labels(pane), [FIELDS.find(f => f.name === o.field)!.label], 'once')
+      })
+    }
+    test(`gap: ${o.name}, the real PaneLeave never closes over what came back`, async () => {
+      await neverLost(async () => {
+        const pane = await started(o)
+        return { pane, answer: reply(o, o.no) }
+      }, p => { house.gone(p) })
+    })
+  }
+
+  for (const goes of ['section', 'row'] as const) {
+    for (const how of ['refused', 'error'] as const) {
+      test(`gap: ronda whose ${goes} went, ${how}`, async () => {
+        const o = OPERATIONS.find(x => x.name === 'ronda')!
+        const pane = await started(o)
+        if (goes === 'section') pane.openSystemColumn('processes')
+        else await change(pane, { agents: [] })
+        await noGap(pane, reply(o, how === 'refused' ? o.no : new Error(SECRET)))
+        assert.deepEqual(labels(pane), ['ronda não salva'], 'once')
+      })
+    }
+  }
+
+  test('gap: force, in use again: the reason goes on in the new panel', async () => {
+    const o = OPERATIONS.find(x => x.name === 'force')!
+    const pane = await started(o)
+    await noGap(pane, reply(o, { refusal: 'x', inUse: REFUSED }))
+    assert.deepEqual([labels(pane), at(pane, `${PROC} [data-field="reason"]`).value], [['motivo não enviado'], SECRET])
+  })
+
+  test('gap: what is written while it is sent, and it works', async () => {
+    for (const [name, write] of [
+      ['answer', (p: Regency) => { type(p, answer('d1'), `${SECRET} e mais`) }],
+      ['speech', (p: Regency) => { type(p, speech, `${SECRET} e mais`) }],
+    ] as const) {
+      const o = OPERATIONS.find(x => x.name === name)!
+      const pane = await started(o)
+      write(pane)
+      await noGap(pane, reply(o, o.yes), name)
+      house.gone(pane)
+    }
+    // Another answer, with its card folded meanwhile.
+    const o = OPERATIONS.find(x => x.name === 'answer')!
+    const pane = await started(o)
+    type(pane, answer('d1'), `${SECRET} e mais`)
+    at(pane, '[data-action="waiting-fold"]').click()
+    await noGap(pane, reply(o, o.yes), 'folded')
+  })
+
+  test('gap: an answer refused with its card folded, or gone', async () => {
+    const o = OPERATIONS.find(x => x.name === 'answer')!
+    for (const gone of [false, true]) {
+      const pane = await started(o)
+      const { decisions } = house
+      if (gone) await change(pane, { decisions: [] })
+      else at(pane, '[data-action="waiting-fold"]').click()
+      await noGap(pane, reply(o, false), gone ? 'gone' : 'folded')
+      house.gone(pane)
+      house.decisions = decisions
+    }
+  })
 
   test('a name: in progress, saved once, refused or with an error goes to the box; after the pane is gone nothing is drawn', async () => {
     for (const answer of ['no', 'error', 'gone'] as const) {
