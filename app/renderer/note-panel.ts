@@ -1,7 +1,8 @@
 // One dockview panel = one note: a Monaco editor (app/renderer/monaco.ts) over a markdown file. The pane has no
 // slot in tetherd; its identity is the file (pane params, app/shared/notes.ts) and its text lives only on disk:
 //   - every change is written after a short pause (atomic write in main), so a killed app loses at most the
-//     last fraction of a second of typing; the page's unload flushes what is still pending;
+//     last fraction of a second of typing; the page's unload flushes what is still pending. The file is read first: a
+//     version the note does not know is asked about, and nothing is written while the read fails (a flush cannot wait for it);
 //   - cursor, selections, scroll and folds (Monaco's view state) go to the pane params as they change, and the
 //     host writes them with the layout: the next launch reopens the tab where it was, as it was;
 //   - the file is watched: a change from outside reloads the text (cursor kept) when nothing is pending here,
@@ -33,8 +34,8 @@ const VIEW_SETTLE_MS = 3000
 const SYNC_ECHO_MS = 160
 /** A failed write is retried after this. */
 const SAVE_RETRY_MS = 2000
-/** How many of our own recent writes a watcher echo is matched against. */
-const OWN_TEXTS_KEPT = 8
+/** How many texts the disk may hold, beside `savedText`, are kept (NoteFile.unconfirmed). */
+const UNCONFIRMED_KEPT = 8
 
 /** The files of the note panes (the note extension's side of the bus `ext:note:*`, extensions/note/ipc.ts). */
 export interface NoteIo {
@@ -68,6 +69,8 @@ export interface NoteHost {
   onDirtyChange(panel: NotePanel): void
   /** The file changed outside while edits are pending here: the person decides (undefined: closed without a choice). */
   askConflict(panel: NotePanel): Promise<'keep' | 'reload' | undefined>
+  /** "Salvar como…" did not happen: tells the person why; resolves when it was read. */
+  saveAsFailed(reason: string): Promise<void>
   /** The text in the editor changed, finished loading, or the editor went away: a preview of the file follows. */
   onSourceChange(panel: NotePanel): void
   /** The editor scrolled by the person (not echoing a preview's scroll): a preview of the file follows. */
@@ -104,6 +107,8 @@ interface NoteConflict {
   readonly shown: string
   /** The question is on screen, or on its way back to it. */
   asking: boolean
+  /** The person closed the question without a choice: it only comes back with "Resolver", in the notice of every tab. */
+  readonly postponed: boolean
 }
 
 /** What the tabs on one file share, as they share its Monaco model: one tab must not write what another one holds back. */
@@ -112,8 +117,16 @@ interface NoteFile {
   readonly panels: Set<NotePanel>
   /** The text as last known to be on disk (what we wrote, or what we read). */
   savedText: string
-  /** The last texts we wrote (newest last): a watcher event that reads one of them back is our own echo. */
-  ownTexts: string[]
+  /**
+   * The other texts the disk may hold because of us: those of writes that did not end well for us (in flight, failed, or
+   * a flush, which tells nothing), and what was there before a flush. A write that ends well empties it. Reads and
+   * writes of the file take turns, so an older text of ours outside this list was put there by someone else.
+   */
+  unconfirmed: string[]
+  /** The last read (until one works) or write (until one works) failed; shown in every tab. */
+  failed: { readonly kind: 'read' | 'write'; readonly message: string } | undefined
+  /** The next try after a failed read. */
+  readTimer: ReturnType<typeof setTimeout> | undefined
   saving: Promise<void> | undefined
   /** A change told by the watcher is being read: no write starts before what it holds is known. */
   checking: Promise<void> | undefined
@@ -129,12 +142,34 @@ interface NoteFile {
 
 const noteFiles = new WeakMap<monaco.editor.ITextModel, NoteFile>()
 
-const newNoteFile = (): NoteFile => ({ panels: new Set(), savedText: '', ownTexts: [], saving: undefined, checking: undefined, conflict: undefined, overwrite: undefined, askTimer: undefined })
+const newNoteFile = (): NoteFile => ({
+  panels: new Set(), savedText: '', unconfirmed: [], failed: undefined, readTimer: undefined,
+  saving: undefined, checking: undefined, conflict: undefined, overwrite: undefined, askTimer: undefined,
+})
 
 function noteFileOf(model: monaco.editor.ITextModel): NoteFile {
   let file = noteFiles.get(model)
   if (!file) { file = newNoteFile(); noteFiles.set(model, file) }
   return file
+}
+
+interface NoticeRow { row: HTMLElement; show(title: string, text: string): void; hide(): void }
+
+/** A row above the editor, hidden until it has something to say. */
+function noticeRow(kind: string): NoticeRow {
+  const row = document.createElement('div'); row.className = 'note-notice'; row.dataset.notice = kind; row.hidden = true
+  const ic = document.createElement('span'); ic.className = 'i'
+  setIcon(ic, 'warning')
+  const body = document.createElement('div'); body.className = 'body'
+  const heading = document.createElement('h3')
+  const message = document.createElement('p')
+  body.append(heading, message)
+  row.append(ic, body)
+  return {
+    row,
+    show: (title, text) => { heading.textContent = title; message.textContent = text; row.hidden = false },
+    hide: () => { row.hidden = true },
+  }
 }
 
 export class NotePanel implements IContentRenderer, PaneWork {
@@ -148,7 +183,10 @@ export class NotePanel implements IContentRenderer, PaneWork {
   private api: DockviewPanelApi | undefined
   private readonly host: NoteHost
   private readonly editorHost: HTMLElement
+  /** The card over the editor. */
   private readonly state: { root: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement; retry: HTMLButtonElement }
+  /** The rows above the editor. */
+  private readonly notices: { conflict: NoticeRow; failure: NoticeRow }
   private file = newNoteFile()
   private wasDirty = false
   private saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -161,7 +199,6 @@ export class NotePanel implements IContentRenderer, PaneWork {
   private loading = false
   private focused = false
   private watching = false
-  private lastError: string | undefined
   /** NoteWorkState.revision. */
   private revision = 0
   private readonly disposers: Array<{ dispose(): void }> = []
@@ -185,7 +222,15 @@ export class NotePanel implements IContentRenderer, PaneWork {
     card.append(ic, title, text, retry)
     root.append(card)
     this.state = { root, icon: ic, title, text, retry }
-    this.element.append(this.editorHost, root)
+    const notices = document.createElement('div'); notices.className = 'note-notices'
+    notices.setAttribute('role', 'status')
+    this.notices = { conflict: noticeRow('conflict'), failure: noticeRow('failure') }
+    const resolve = document.createElement('button'); resolve.type = 'button'
+    resolve.textContent = 'Resolver'
+    resolve.addEventListener('click', () => { void this.resolveConflict() })
+    this.notices.conflict.row.append(resolve)
+    notices.append(this.notices.conflict.row, this.notices.failure.row)
+    this.element.append(notices, this.editorHost, root)
   }
 
   init(params: GroupPanelPartInitParameters): void {
@@ -327,6 +372,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
       this.model.setValue(text)
     }
     this.loaded = true
+    this.showNotice()
     if (this.initialView) {
       try {
         this.editor.restoreViewState(this.initialView as unknown as ViewState)
@@ -423,6 +469,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
 
   private get savedText(): string { return this.file.savedText }
   private get saving(): Promise<void> | undefined { return this.file.saving }
+  private get lastError(): string | undefined { return this.file.failed?.message }
   private get conflictOpen(): boolean { return this.file.conflict !== undefined }
 
   /** A tab that holds the text of `file` (its editor can act for all of them), if any is left. */
@@ -436,7 +483,8 @@ export class NotePanel implements IContentRenderer, PaneWork {
     file.panels.delete(this)
     if (this.loadedPanel(file)) return
     if (file.askTimer) clearTimeout(file.askTimer)
-    Object.assign(file, { savedText: '', ownTexts: [], conflict: undefined, overwrite: undefined, askTimer: undefined })
+    if (file.readTimer) clearTimeout(file.readTimer)
+    Object.assign(file, { savedText: '', unconfirmed: [], failed: undefined, readTimer: undefined, conflict: undefined, overwrite: undefined, askTimer: undefined })
   }
 
   get text(): string { return this.model?.getValue() ?? '' }
@@ -453,13 +501,58 @@ export class NotePanel implements IContentRenderer, PaneWork {
   private markSaved(file: NoteFile, text: string): void {
     file.savedText = text
     file.overwrite = undefined
-    for (const p of file.panels) { p.clearError(); p.syncDirty() }
+    this.setFailure(file, undefined)
+    for (const p of file.panels) p.syncDirty()
   }
 
-  private clearError(): void {
-    if (this.lastError === undefined) return
-    this.lastError = undefined
-    this.hideState()
+  /** `texts` may be on disk too, until a write of ours ends well. */
+  private mayHold(file: NoteFile, ...texts: string[]): void {
+    file.unconfirmed = [...new Set([...texts, ...file.unconfirmed])].slice(0, UNCONFIRMED_KEPT)
+  }
+
+  private setFailure(file: NoteFile, failed: NoteFile['failed']): void {
+    file.failed = failed
+    if (failed?.kind !== 'read' && file.readTimer) { clearTimeout(file.readTimer); file.readTimer = undefined }
+    this.showNotices(file)
+  }
+
+  private showNotices(file: NoteFile): void { for (const p of file.panels) p.showNotice() }
+
+  /** What a note that was read shows (before that, its card shows the failed read of `load`). */
+  private showNotice(): void {
+    if (!this.loaded || this.disposed) return
+    const { conflict, failed } = this.file
+    const waiting = this.conflictWaits(this.file)
+    if (waiting) this.notices.conflict.show('Esta nota mudou fora do Tether', 'O texto daqui não é gravado até você escolher qual versão fica.')
+    else this.notices.conflict.hide()
+    if (!failed) this.notices.failure.hide()
+    else if (failed.kind === 'read') this.notices.failure.show('Não foi possível ler o arquivo', `O texto continua aqui e nada é gravado; a leitura é tentada de novo. Motivo: ${failed.message}`)
+    else this.notices.failure.show('Não foi possível gravar a nota', `O texto continua aqui; ${conflict ? 'nada é gravado até você resolver o conflito' : 'a gravação é tentada de novo'}. Motivo: ${failed.message}`)
+  }
+
+  /** The conflict is open and its question is neither on screen nor about to be: the notice stands for it. */
+  private conflictWaits(file: NoteFile): boolean {
+    return file.conflict !== undefined && (file.conflict.postponed || file.askTimer !== undefined)
+  }
+
+  /** The file could not be read: what it holds is unknown, so nothing is written (`write` reads first) until a read works. */
+  private readFailed(file: NoteFile, message: string): void {
+    if (file.failed?.kind !== 'read' || file.failed.message !== message) console.error(`nota ${this.path}: não foi possível ler: ${message}`)
+    this.setFailure(file, { kind: 'read', message })
+    this.readLater(file)
+  }
+
+  private readLater(file: NoteFile): void {
+    if (file.readTimer) clearTimeout(file.readTimer)
+    file.readTimer = setTimeout(() => { file.readTimer = undefined; void this.loadedPanel(file)?.onExternalChange() }, SAVE_RETRY_MS)
+  }
+
+  /** A read worked (a missing file is an answer too). */
+  private readWorked(file: NoteFile): void {
+    if (file.failed?.kind !== 'read') return
+    this.setFailure(file, undefined)
+    const panel = this.loadedPanel(file)
+    if (panel?.dirty) panel.scheduleSave()
   }
 
   /** A read that throws is a failed read. */
@@ -468,6 +561,15 @@ export class NotePanel implements IContentRenderer, PaneWork {
       return await this.host.io.read(path)
     } catch (err) {
       return { ok: false, missing: false, message: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  /** A write that throws is a failed write. */
+  private async writeFile(path: string, text: string): Promise<NoteWritten> {
+    try {
+      return await this.host.io.write(path, text)
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : String(err) }
     }
   }
 
@@ -490,42 +592,41 @@ export class NotePanel implements IContentRenderer, PaneWork {
     return file.saving
   }
 
+  /** One write, after a read that finds a version the note knows (or no file). */
   private async write(file: NoteFile): Promise<void> {
     const path = this.path
     let text = this.text
-    if (file.overwrite) {
-      const { seen } = file.overwrite
-      const r = await this.readFile(path)
-      const panel = this.loadedPanel(file)
-      // Renamed during the read: the choice went with the note, which saves at its new name; a tab left here does it again.
-      if (this.file !== file) { panel?.scheduleSave(); return }
-      // What was typed during the read goes too. A note closed during it still writes what it had, over `seen` only.
-      if (panel) text = panel.text
-      const disk = r.ok ? r.text : undefined
-      if (!r.ok && !r.missing) {
-        if (panel) { this.openConflict(file, seen); this.conflictUnread(file, panel, r.message) }
+    const seen = file.overwrite?.seen
+    const found = await this.readFile(path)
+    const panel = this.loadedPanel(file)
+    // Renamed during the read: the note saves at its new name; a tab left here does it again.
+    if (this.file !== file) { panel?.scheduleSave(); return }
+    if (panel) {
+      if (!found.ok && !found.missing) {
+        if (seen === undefined) panel.readFailed(file, found.message)
+        else { this.openConflict(file, seen); this.conflictUnread(file, found.message) }
         return
       }
-      if (disk !== undefined && disk === text) { this.markSaved(file, text); return }
-      if (disk !== undefined && disk !== seen) {
-        if (panel) { this.openConflict(file, disk); void panel.ask(file) }
-        return
-      }
+      this.readWorked(file)
+      if (found.ok && !panel.judge(file, found.text)) { void panel.ask(file); return }
+      if (!panel.dirty) return
+      text = panel.text // what was typed during the read goes too
+    } else if (seen === undefined || (found.ok ? found.text !== seen : !found.missing)) {
+      // Closed during the read: `dispose` sent the text, except one chosen over `seen`, which still goes, over `seen` only.
+      return
     }
-    let r: NoteWritten
-    try { r = await this.host.io.write(path, text) } catch (err) { r = { ok: false, message: err instanceof Error ? err.message : String(err) } }
-    if (r.ok) {
-      this.rememberOwn(file, text)
-      // Renamed meanwhile: the file at the new name may hold this write.
-      if (this.file !== file) this.rememberOwn(this.file, text)
-      this.markSaved(file, text)
-    } else (this.loadedPanel(file) ?? this).writeFailed(r.message)
+    const known = file.savedText
+    this.mayHold(file, text)
+    const r = await this.writeFile(path, text)
+    if (!r.ok) { (this.loadedPanel(file) ?? this).writeFailed(file, r.message); return }
+    if (file.savedText !== known) { this.setFailure(file, undefined); return } // a flush went after it: its text is the last one
+    file.unconfirmed = []
+    this.markSaved(file, text)
   }
 
-  private writeFailed(message: string): void {
-    this.lastError = message
+  private writeFailed(file: NoteFile, message: string): void {
     console.error(`nota ${this.path}: não foi possível gravar: ${message}`)
-    this.showState('warning', 'Não foi possível gravar a nota', `${message}\nO texto continua aqui; a gravação é tentada de novo.`)
+    this.setFailure(file, { kind: 'write', message })
     if (this.retryTimer) clearTimeout(this.retryTimer)
     this.retryTimer = setTimeout(() => { this.retryTimer = undefined; this.scheduleSave() }, SAVE_RETRY_MS)
     this.syncDirty()
@@ -552,12 +653,8 @@ export class NotePanel implements IContentRenderer, PaneWork {
     if (this.conflictOpen || this.file.overwrite || !this.dirty || !this.bufferIsMine()) return
     const text = this.text
     this.host.io.flush(this.path, text)
+    this.mayHold(this.file, text, this.savedText)
     this.file.savedText = text
-    this.rememberOwn(this.file, text)
-  }
-
-  private rememberOwn(file: NoteFile, text: string): void {
-    file.ownTexts = [...file.ownTexts.filter(t => t !== text), text].slice(-OWN_TEXTS_KEPT)
   }
 
   /** The file changed on disk (main's watcher). With a question open it is left for the answer, which reads the disk again. */
@@ -575,33 +672,65 @@ export class NotePanel implements IContentRenderer, PaneWork {
   private async checkDisk(file: NoteFile): Promise<void> {
     if (file.saving) await file.saving // no other starts while `checking` is set
     const asker = this.loadedPanel(file)
-    if (!asker || file.conflict) return
+    const conflict = file.conflict
+    if (!asker || (conflict && !conflict.postponed)) return
     const r = await this.readFile(asker.path)
     if (asker.file !== file) void asker.onExternalChange() // renamed during the read: judged again at the new name
     const panel = this.loadedPanel(file)
-    if (!panel || !r.ok) return // gone or unreadable: the next save recreates it
-    if (file.overwrite) {
-      if (r.text === panel.text) this.markSaved(file, r.text)
-      else if (r.text !== file.overwrite.seen) this.openConflict(file, r.text)
+    if (!panel) return
+    if (conflict) {
+      // Postponed: the version follows the disk, with no question. A failed read is told, and tried again, as any other.
+      if (file.conflict !== conflict) return
+      if (!r.ok && !r.missing) { panel.readFailed(file, r.message); return }
+      this.readWorked(file)
+      if (!r.ok) return
+      if (r.text !== panel.text && r.text !== conflict.shown) for (const p of file.panels) p.revision++
+      file.conflict = r.text === panel.text ? undefined : { ...conflict, shown: r.text }
+      if (!file.conflict) this.markSaved(file, r.text)
       return
     }
-    const action = externalChangeAction({ diskText: r.text, editorText: panel.text, savedText: file.savedText, ownTexts: file.ownTexts })
-    if (action === 'reload') panel.replaceText(r.text)
-    else if (action === 'ask') this.openConflict(file, r.text)
-    // Only the editor's own text counts as saved; an echo of an earlier write leaves the pending edits pending.
-    else if (r.text === panel.text) this.markSaved(file, r.text)
+    if (!r.ok && !r.missing) { panel.readFailed(file, r.message); return }
+    this.readWorked(file)
+    if (r.ok) panel.judge(file, r.text) // gone: the next save recreates it
+  }
+
+  /**
+   * What `disk`, just read, means for the file: the editor's text is saved, another version is shown when nothing is
+   * pending and is asked about when something is. True: a version the note knows, so the pending text may go over it.
+   */
+  private judge(file: NoteFile, disk: string): boolean {
+    if (disk === this.text) { this.markSaved(file, disk); return false }
+    if (file.overwrite) {
+      if (disk === file.overwrite.seen) return true
+      this.openConflict(file, disk)
+      return false
+    }
+    const action = externalChangeAction({ diskText: disk, editorText: this.text, savedText: file.savedText, ownTexts: file.unconfirmed })
+    if (action === 'reload') { this.replaceText(disk); return false }
+    if (action === 'ask') { this.openConflict(file, disk); return false }
+    if (disk !== file.savedText) {
+      // One of the unconfirmed texts is there; the one believed to be may still land (a flush).
+      this.mayHold(file, file.savedText)
+      file.savedText = disk
+      for (const p of file.panels) p.syncDirty()
+      this.scheduleSave()
+    }
+    return true
   }
 
   private openConflict(file: NoteFile, shown: string): void {
-    file.conflict = { shown, asking: false }
+    // The same version asked about again is not something new.
+    if (file.conflict?.shown !== shown) for (const p of file.panels) p.revision++
+    file.conflict = { shown, asking: false, postponed: false }
     file.overwrite = undefined
-    for (const p of file.panels) { p.revision++; p.clearError() } // the question takes its place, over the text
+    file.unconfirmed = [] // someone else wrote: the next answer is judged against `shown` alone
+    this.setFailure(file, undefined) // the question takes its place, over the text
   }
 
   /** Puts the question of the open conflict to the person, once; the answer acts for every tab on the file. */
   private async ask(file: NoteFile): Promise<void> {
     const conflict = file.conflict
-    if (!conflict || conflict.asking) return
+    if (!conflict || conflict.asking || conflict.postponed) return
     conflict.asking = true
     let choice: ConflictChoice
     let failed = false
@@ -613,14 +742,29 @@ export class NotePanel implements IContentRenderer, PaneWork {
     for (const f of new Set([file, this.file])) {
       if (f.conflict !== conflict) continue
       if (failed) this.askLater(f)
-      else await this.decide(f, choice)
+      else if (choice) await this.decide(f, choice)
+      else {
+        f.conflict = { shown: conflict.shown, asking: false, postponed: true }
+        this.showNotices(f)
+      }
     }
   }
 
+  /** "Resolver", in the conflict's notice: the disk is read and the question comes back, once, with no wait for a next try. */
+  private async resolveConflict(): Promise<void> {
+    const file = this.file
+    if (!file.conflict || !this.conflictWaits(file)) return
+    if (file.askTimer) { clearTimeout(file.askTimer); file.askTimer = undefined }
+    file.conflict = { shown: file.conflict.shown, asking: true, postponed: false }
+    this.showNotices(file)
+    await this.decide(file, undefined)
+    // The button that had the keyboard is gone. Only now: its keys, repeated, would have typed in the editor.
+    if (this.api && !this.disposed) focusIfStillActive(this.api, () => this.focus())
+  }
+
   /** The disk could not be read for the answer: nothing is decided. */
-  private conflictUnread(file: NoteFile, panel: NotePanel, message: string): void {
-    panel.showState('warning', 'Não foi possível ler o arquivo', `${message}\nO texto continua aqui e nada foi gravado; a leitura é tentada de novo.`)
-    panel.lastError = message
+  private conflictUnread(file: NoteFile, message: string): void {
+    this.setFailure(file, { kind: 'read', message })
     this.askLater(file)
   }
 
@@ -629,6 +773,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
     if (file.conflict) file.conflict.asking = true
     if (file.askTimer) clearTimeout(file.askTimer)
     file.askTimer = setTimeout(() => { file.askTimer = undefined; void this.decide(file, undefined) }, SAVE_RETRY_MS)
+    this.showNotices(file)
   }
 
   /**
@@ -646,13 +791,12 @@ export class NotePanel implements IContentRenderer, PaneWork {
       return
     }
     const r = await this.readFile(asker.path)
-    if (file.conflict !== conflict) {
-      if (asker.file.conflict === conflict) await asker.decide(asker.file, choice) // renamed during the read
-      return
-    }
+    // Renamed during the read: the conflict went along; a tab left on the old file still has it.
+    if (asker.file !== file && asker.file.conflict === conflict) void asker.decide(asker.file, choice)
+    if (file.conflict !== conflict) return
     const panel = this.loadedPanel(file)
     if (!panel) return
-    if (!r.ok && !r.missing) { this.conflictUnread(file, panel, r.message); return }
+    if (!r.ok && !r.missing) { this.conflictUnread(file, r.message); return }
     const disk = r.ok ? r.text : undefined
     if (disk !== undefined && disk === panel.text) {
       file.conflict = undefined
@@ -673,6 +817,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.editor.executeEdits('disk', [{ range: this.model.getFullModelRange(), text }])
     this.editor.pushUndoStop()
     if (view) this.editor.restoreViewState(view)
+    this.file.unconfirmed = [] // someone else wrote after us
     this.markSaved(this.file, text)
     this.scheduleView()
   }
@@ -713,8 +858,10 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.file = noteFileOf(this.model)
     this.file.panels.add(this)
     if (this.loaded) {
-      Object.assign(this.file, { savedText: from.savedText, ownTexts: from.ownTexts, conflict: from.conflict, overwrite: from.overwrite })
+      Object.assign(this.file, { savedText: from.savedText, unconfirmed: from.unconfirmed, conflict: from.conflict, overwrite: from.overwrite })
       if (from.conflict && from.askTimer) this.askLater(this.file)
+      this.setFailure(this.file, from.failed)
+      if (from.readTimer) this.readLater(this.file)
     }
     this.leaveFile(from)
     this.editor.setModel(this.model)
@@ -729,26 +876,42 @@ export class NotePanel implements IContentRenderer, PaneWork {
     return mine
   }
 
-  /** "Salvar como…": the text goes to `path`, which becomes the note's file. Refused while this note or that file has a conflict open, and before the note is read. */
+  /**
+   * "Salvar como…": the text goes to `path`, which becomes the note's file. Refused while this note or that file has a
+   * conflict open, and before the note is read. False: it did not become so, and the person was told why.
+   */
   async saveAs(path: string): Promise<boolean> {
-    if (!this.loaded) { console.error(`nota: salvar como ${path} recusado: a nota ainda não foi lida`); return false }
+    const reason = await this.moveToCopy(path)
+    if (reason === undefined) return true
+    console.error(`nota: salvar como ${path}: ${reason}`)
+    try { await this.host.saveAsFailed(reason) } catch (err) { console.error('nota: o motivo não pôde ser mostrado', err) }
+    return false
+  }
+
+  /** Writes the text at `path` and moves the note there; else says why not, without the note's text. */
+  private async moveToCopy(path: string): Promise<string | undefined> {
+    if (!this.loaded) return 'Esta nota ainda não foi lida do disco.'
     if (this.saving) await this.saving
-    const refused = (): boolean => {
+    const held = (): string | undefined => {
+      if (this.conflictOpen) return 'Esta nota mudou fora do Tether. Escolha antes qual versão fica.'
       const target = monaco.editor.getModel(monaco.Uri.file(path))
       const there = target ? noteFiles.get(target) : undefined
-      const held = this.conflictOpen || there?.conflict !== undefined || (there !== this.file && there?.overwrite !== undefined)
-      if (held) console.error(`nota: salvar como ${path} recusado: há um conflito com o arquivo no disco à espera de resposta`)
-      return held
+      if (there?.conflict) return 'O arquivo escolhido está aberto em outra guia e mudou fora do Tether. Escolha antes, naquela guia, qual versão fica.'
+      if (there !== this.file && there?.overwrite) return 'O arquivo escolhido está aberto em outra guia, com um texto que ainda não foi gravado.'
+      return undefined
     }
-    if (refused()) return false
+    const before = held()
+    if (before !== undefined) return before
     const text = this.text
-    const r = await this.host.io.write(path, text)
-    if (!r.ok) { console.error(`nota: salvar como ${path} falhou: ${r.message}`); return false }
+    const r = await this.writeFile(path, text)
+    if (!r.ok) return r.message
     // A conflict opened during the write (which cannot be taken back): the note stays with its file until it is settled.
-    if (refused()) return false
+    const after = held()
+    if (after !== undefined) return `O arquivo escolhido foi gravado, mas a nota não passou para ele. ${after}`
     this.setPath(path)
+    this.file.unconfirmed = []
     this.markSaved(this.file, text)
-    return true
+    return undefined
   }
 
   // ---------- view state ----------
@@ -848,7 +1011,6 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.state.title.textContent = title
     this.state.text.textContent = text
     this.state.retry.hidden = !retry
-    this.state.root.style.pointerEvents = retry ? 'auto' : '' // the card lets clicks through, but not to its button
     this.state.root.hidden = false
   }
 

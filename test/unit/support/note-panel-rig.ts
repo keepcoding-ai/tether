@@ -169,6 +169,8 @@ export class Rig {
   /** Every write asked of main, in order (`flush` ones too): what could destroy a file. */
   readonly writes: { path: string; text: string; flush: boolean }[] = []
   readonly questions: { open(choice: Choice): void; fail(err: Error): void }[] = []
+  /** The reasons of a failed "Salvar nota como…" shown to the person. */
+  readonly saveAsFailures: string[] = []
   readonly watched: string[] = []
   reads = 0
   /** Replaces the next reads / writes while set. */
@@ -200,6 +202,7 @@ export class Rig {
     },
     getScheme: () => 'dark', getAppearance: () => ({ ligatures: false, fontFamily: 'x', fontSize: 12, lineHeight: 1.2, fontWeight: 400 }),
     getWordWrap: () => true, toggleWordWrap() {}, getMinimap: () => false, getLineNumbers: () => true,
+    saveAsFailed: async (message: string): Promise<void> => { this.saveAsFailures.push(message) },
     onFocus() {}, onViewChange() {}, onDirtyChange() {}, onSourceChange() {}, onScroll() {}, onPathChange() {},
     askConflict: (): Promise<Choice> => {
       if (this.onAsk) return this.onAsk()
@@ -253,6 +256,11 @@ export class Rig {
 
 /** The texts a note shows over its editor (nothing while the state card is hidden). */
 export function shownTexts(n: Note): string[] { return n.element.shown().map(e => e.textContent).filter(t => t !== '') }
+
+/** The state card that lies over the editor shows (the styles that place it are the app's: only its use is seen here). */
+export function covered(n: Note): boolean {
+  return n.element.children.some(e => e.className === 'note-state' && !e.hidden && e.style.position !== 'static')
+}
 
 export function shownButton(n: Note, label: string): FakeElement | undefined {
   return n.element.shown().find(e => e.tag === 'button' && e.textContent === label)

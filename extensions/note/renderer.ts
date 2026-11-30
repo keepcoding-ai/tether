@@ -23,7 +23,7 @@ import { stripTether } from '../../app/shared/tether-folder.ts'
 import { cleanNoteName, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote } from '../../app/shared/notes.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { noteConflictChoice } from './conflict-choice.ts'
-import { noteConflictSituation, noteGitignoreSituation } from './situations.ts'
+import { noteConflictSituation, noteGitignoreSituation, noteSaveAsFailedSituation } from './situations.ts'
 import { htmlPreviewLayout, imagePreviewLayout, mdPreviewLayout, noteLayout, previewPaneOptions } from './layouts.ts'
 import type { NoteChannels } from './ipc.ts'
 
@@ -81,6 +81,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     },
     onDirtyChange: panel => ui.panes.refreshTab(panel.id),
     askConflict: panel => ui.dialogs.ask(noteConflictSituation(panel.path)).then(a => noteConflictChoice(a.choice)),
+    saveAsFailed: async reason => { await ui.dialogs.ask(noteSaveAsFailedSituation(reason)) },
     onSourceChange: panel => { for (const p of previewsOf(panel.path)) p.sourceChanged() },
     onScroll: panel => { for (const p of previewsOf(panel.path)) p.editorScrolled(panel) },
     onPathChange: (panel, from) => { for (const p of previewsOf(from)) p.setPath(panel.path) },

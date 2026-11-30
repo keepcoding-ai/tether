@@ -12,9 +12,12 @@ export interface NoteWorkState {
   saving: boolean
   /** The file also changed outside and the person has not settled it yet. */
   conflict: boolean
-  /** The last write failed (a failed read does not count: there is nothing to save). */
+  /**
+   * The last write failed, or the last read of a note already open did: nothing is written until one works. A failed read
+   * while opening does not count: there is nothing to save.
+   */
   saveFailed: boolean
-  /** Grows with every edit and every new conflict. */
+  /** Grows with every edit, every new conflict and every other version of the disk in a conflict. */
   revision: number
 }
 

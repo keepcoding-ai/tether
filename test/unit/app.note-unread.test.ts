@@ -165,6 +165,7 @@ for (const [how, fail] of [['refused', (): Read => FAILED_READ], ['thrown', thro
     const n = await rig.note()
     rig.onRead = fail
     await assert.doesNotReject(n.onExternalChange())
-    assert.deepEqual([n.text, n.isReady, shownTexts(n)], ['first', true, []])
+    assert.deepEqual([n.text, n.isReady], ['first', true])
+    assert.ok(shownTexts(n).includes('Não foi possível ler o arquivo'))
   })
 }
