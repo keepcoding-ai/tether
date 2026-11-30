@@ -42,6 +42,8 @@ export interface ChannelSummary {
   members: number
   seenByUser: number
   createdAt: string
+  /** The channel belongs to a record of another extension (an effort). Never set by the daemon: the renderer marks it (renderer/embed.ts). */
+  linked?: true
 }
 
 export interface MemberInfo {
