@@ -605,8 +605,6 @@ dialog.rg-cr.rg-np[data-tier="mobile"] { width: 100vw; height: 100vh; height: 10
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-sr-h { grid-template-columns: auto minmax(0, 1fr); }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-sr.ronda .rg-sr-h { grid-template-columns: minmax(0, 1fr); }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-sr-a { grid-column: 1 / -1; justify-self: end; flex-wrap: wrap; }
-.tether-tab.regency .rg-pin { color: var(--fg-dim); }
-.tether-tab.regency .rg-pin svg { width: 12px; height: 12px; }
 
 /* The brief notice after "+ Novo" (toast.ts): under the conversation's bar (the box to write stays clear), not modal, opaque,
    it goes by itself. */

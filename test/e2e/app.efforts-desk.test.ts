@@ -171,7 +171,7 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     console.log('step 2')
     // The card's click opened the effort's tab on the Regency's desk, which stays in front.
     assert.equal(await page.evaluate(() => window.__tether.activeDesk()), DESK, 'the effort opened on the Regency desk')
-    await page.locator('.dv-tab:has(.tether-tab.regency)').click()
+    await page.locator('.dv-tab:has(.tether-tab[data-pane-type="regency"])').click()
     // The Regency's pane is narrow beside the effort's tab: the tree sits in its "Mesas" place.
     if (await page.locator('.rg-tab[data-tab="tether"]').isVisible()) await page.locator('.rg-tab[data-tab="tether"]').click()
     const seal = page.locator(`.rg-group[data-desk="${deskId}"] .rg-desk-ef`)

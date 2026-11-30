@@ -151,7 +151,7 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     await page.evaluate(() => window.__tether.ext.efforts.open())
     await until('the command revealed it there, no second one', async () => (await page.evaluate(() => window.__tether.panelIds())).filter(p => p === WORKBENCH).length === 1 && (await deskPanes()).includes(WORKBENCH))
     // Back to the Regency's tab.
-    await page.locator('.dv-tab:has(.tether-tab.regency)').click()
+    await page.locator('.dv-tab:has(.tether-tab[data-pane-type="regency"])').click()
     await page.waitForSelector('.rg .rg-efforts:not([hidden])')
 
     // ---- 2. an effort by the request shows in the section ----
@@ -267,7 +267,7 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     console.log('step 7')
     await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
     await page.waitForFunction(d => window.__tether.activeDesk() === d, DESK)
-    await page.locator('.dv-tab:has(.tether-tab.regency)').click()
+    await page.locator('.dv-tab:has(.tether-tab[data-pane-type="regency"])').click()
     await page.waitForSelector('.rg .rg-efforts:not([hidden])')
     const e3 = (await request('create', { title: 'Trocar o telhado', owner: ana })).id as string
     const chan3 = (await request('read', { effort: e3 })).effort.channel as string
@@ -294,7 +294,7 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
 
     // ---- 8. "Canais" folds like the other sections, is kept, and sums the unread when folded ----
     console.log('step 8')
-    await page.locator('.dv-tab:has(.tether-tab.regency)').click()
+    await page.locator('.dv-tab:has(.tether-tab[data-pane-type="regency"])').click()
     const chanToggle = page.locator('.rg-chan-tg')
     await chanToggle.waitFor()
     assert.equal(await chanToggle.getAttribute('aria-expanded'), 'true')
