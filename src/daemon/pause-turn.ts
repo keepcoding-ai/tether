@@ -1,8 +1,10 @@
 // The resume's proof that a turn started after its notice: only the agent's own reports count (Claude's hook file, the soul's
 // `turn` events), never a turn the tether marked by itself nor the Enter / quiet heuristic. It proves that a turn started, not
 // why it started. One watch per attempt, one timer each; the daemon feeds it and ends it when the run, the entry or the batch
-// changes. After an end without a proof it has no timer and may still be fed (the daemon keeps it or drops it): a late report
-// is then judged by the same rule, with nothing let pass that may have had another cause.
+// changes. After an end without a proof it has no timer and may still be fed (the daemon keeps it or drops it): then only a
+// start dated in the wait proves it. A `done` counts only if it reached the daemon before the end of the wait: once that is
+// over, a turn may have been started by what the tether does not see (another MCP channel, a remote control, a key typed
+// just before the notice).
 
 /** How long a resume waits, from before the delivery, for the agent to report a turn. */
 export const PAUSE_RESUME_TURN_MS = 15_000
@@ -24,7 +26,7 @@ export class TurnStartWatch {
   // each kind is enough to judge then, so nothing grows with the reports.
   private lastStart: number | undefined
   private lastDone: number | undefined
-  private delivery: { from: number; at: number; idle: boolean; alone: boolean } | undefined
+  private delivery: { from: number; at: number; idle: boolean } | undefined
   private sent = 0
   private disturbed = false
 
@@ -44,17 +46,16 @@ export class TurnStartWatch {
     const at = Date.parse(ts)
     if (Number.isNaN(at)) return
     if (kind === 'start') this.lastStart = Math.max(at, this.lastStart ?? at)
-    else this.lastDone = Math.max(at, this.lastDone ?? at)
+    else if (!this.over && Date.now() <= this.until) this.lastDone = Math.max(at, this.lastDone ?? at)
     this.judge()
   }
 
   /**
    * The notice went inside: `from` (ISO) is the instant right before the delivery, `at` its receipt's. `idle`: just before, the
    * turn was idle, with no background agent and no wake awaited, so a later `done` can only end a turn that began since.
-   * `alone`: it was also proven that nothing runs in the background nor is scheduled, which a `done` needs after the end.
    */
-  delivered(from: string, at: string, idle: boolean, alone: boolean): void {
-    this.delivery = { from: Date.parse(from), at: Date.parse(at), idle, alone }
+  delivered(from: string, at: string, idle: boolean): void {
+    this.delivery = { from: Date.parse(from), at: Date.parse(at), idle }
     this.judge()
   }
 
@@ -73,14 +74,13 @@ export class TurnStartWatch {
     if (!d || (this.over && this.disturbed)) return false
     if (this.lastStart !== undefined) return this.lastStart >= d.from && this.lastStart <= this.until
     // The hook's file keeps only its last report: a short turn may leave just its `done`. A start seen from before the delivery
-    // means the slot was not idle after all, and the `done` is that turn's.
-    return d.idle && (d.alone || !this.over) && this.lastDone !== undefined && this.lastDone > d.at
+    // means the slot was not idle after all, and the `done` is that turn's. Only a `done` that came within the wait is kept.
+    return d.idle && this.lastDone !== undefined && this.lastDone > d.at
   }
 
-  /** Nothing that comes later can prove it: never told, disturbed, or a turn was reported that is not the notice's. */
+  /** Nothing that comes later can prove it: never told, disturbed, or a start was reported that is not the notice's. */
   get lost(): boolean {
-    const d = this.delivery
-    return !this.proved && (!d || this.disturbed || this.lastStart !== undefined || (this.lastDone !== undefined && this.lastDone > d.at))
+    return !this.proved && (!this.delivery || this.disturbed || this.lastStart !== undefined)
   }
 
   private judge(): void { if (!this.over && this.proved) this.finish(true) }

@@ -3228,7 +3228,7 @@ class DaemonImpl implements Daemon {
       slot.attentionReportTs = report.ts
       if (!isAlive(slot) || (slot.spawnedAt && report.ts < slot.spawnedAt)) return
       // The report itself, whether or not it changes the attention below.
-      if (report.kind !== 'waiting') this.reportToResume(slot, report.kind, report.ts, report.background)
+      if (report.kind !== 'waiting') this.reportToResume(slot, report.kind, report.ts)
       if (slot.attention.hook(report.kind, report.reason)) this.broadcastState(slot)
       this.scheduleWake(slot)
       this.noteTurn(slot, report.kind, report.ts, report.background)
@@ -3655,13 +3655,12 @@ class DaemonImpl implements Daemon {
       if (watch.ended || !entry) return 'undelivered'
       const a = slot.attention
       const idle = a.turn === 'idle' && a.background === 0 && a.wakeDueAt() === undefined
-      const alone = idle && this.endProves(slot, this.turnEndOf(slot, entry))
       asked = true
       const body = await handler({ t: 'ext-request', id: 0, ext: PAUSE_EXT, name: PAUSE_RESUME_NOTICE_REQUEST, args: { slotId, batchId: batch.id } }, { client: 'tetherd' })
       const r = body?.result as { state?: unknown; from?: unknown; at?: unknown } | undefined
       this.log(`pause ${batch.id}: resume notice to ${slotId}: ${String(r?.state ?? 'no receipt')}`)
       if (r?.state === 'inside') {
-        if (typeof r.from === 'string' && typeof r.at === 'string') watch.delivered(r.from, r.at, idle, alone)
+        if (typeof r.from === 'string' && typeof r.at === 'string') watch.delivered(r.from, r.at, idle)
         else watch.end()
         return 'inside'
       }
@@ -3695,13 +3694,11 @@ class DaemonImpl implements Daemon {
   private readonly lateResumes = new Map<string, { batch: PauseBatch; born: number; since: string; watch: TurnStartWatch }>()
 
   /** A turn report of the agent itself, for the resume that may be waiting for it, or for its late attempt: one lookup each. */
-  private reportToResume(slot: Slot, kind: 'start' | 'done', ts: string, work?: BackgroundWork): void {
+  private reportToResume(slot: Slot, kind: 'start' | 'done', ts: string): void {
     const slotId = slot.meta.slotId
     const late = this.lateResumes.get(slotId)
     const watch = late?.watch ?? this.resuming.get(slotId)?.watch
     if (!watch || watch.run !== slot.spawnedAt) return
-    // A turn that left work in the background, or a date ahead of the clock, is not one the attempt can claim afterwards.
-    if ((work && work.tasks + work.crons > 0) || !notAhead(ts, Date.now())) watch.disturb()
     watch.report(kind, ts)
     if (!late) return
     if (late.watch.proved) {
