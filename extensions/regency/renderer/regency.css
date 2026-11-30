@@ -114,8 +114,10 @@
 .st-review .rg-ef-dot { background: var(--effort-review); }
 .st-done .rg-ef-dot { background: var(--effort-done); }
 .rg-ef-n { margin-left: auto; color: var(--fg-dim); font-weight: 500; }
-.rg-ef { display: flex; align-items: center; gap: 7px; margin: 0 6px 0 18px; padding: 4px 8px; border-radius: 6px; min-height: 26px; cursor: pointer; }
-.rg-ef:hover { background: var(--bg-hover); }
+.rg-ef-n + .rg-mk { margin-left: 6px; }
+.rg-ef { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 6px; min-height: 26px; cursor: pointer; }
+.rg-ef[aria-current="true"] { background: var(--bg-hover); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
+.rg-efforts .rg-line { margin-left: 18px; }
 .rg-ef .rg-qm { margin-left: auto; }
 .rg-ef-who { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; flex: none; border-radius: 50%; font-size: 10px; font-weight: 700;
   background: hsl(var(--rg-ef-hue, 210) 55% 42%); color: #fff; }
@@ -130,13 +132,31 @@
 /* "Canais": the groups' heads (the same in "Entrar num canal"), then the channels. */
 .rg-cg { font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; }
 .rg-cg-n { font-weight: 500; opacity: .8; }
-.rg-conv { display: flex; align-items: center; gap: 7px; margin: 0 6px; padding: 5px 8px; border-radius: 6px; min-height: 28px; color: var(--fg-dim); cursor: pointer; }
-.rg-conv:hover { background: var(--bg-hover); }
+.rg-conv { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 6px; min-height: 28px; color: var(--fg-dim); cursor: pointer; }
 .rg-peeked[aria-current="true"] { background: var(--bg-hover); box-shadow: inset 2px 0 0 var(--accent); }
 .rg-conv[aria-current="true"] { background: var(--bg-hover); color: var(--fg); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
 .rg-conv.closed { font-style: italic; }
 .rg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rg-mk { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; flex: none; }
+
+/* A line of "Favoritos", "Frentes" or "Canais": the row and, beside it, its buttons. Their room is always kept, so nothing
+   moves on hover; a narrow line puts its marks under the title instead of eating it. */
+.rg-line { display: flex; align-items: stretch; margin: 0 6px; border-radius: 6px; }
+.rg-line:is(:hover, :has(> [aria-current="true"])) { background: var(--bg-hover); }
+.rg-line > :is(.rg-conv, .rg-ef) { flex: 1 1 0; min-width: 0; flex-wrap: wrap; row-gap: 2px; padding-right: 4px; }
+.rg-line > :is(.rg-conv, .rg-ef) > .rg-t { flex: 1 1 5em; }
+.rg-lb { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
+.rg-lb svg { width: 14px; height: 14px; }
+.rg-lb:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.rg-lb:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rg-lb-star[aria-pressed="true"], .rg .rg-ic.rg-star-sign { color: var(--accent); }
+.rg-lb[aria-busy="true"] { cursor: progress; }
+.rg-star-sign { width: 22px; }
+/* Waiting: the buttons show on hover and while the line has the keyboard; on touch they are always there. A set star always shows. */
+.rg-lb:not([aria-pressed="true"]) { opacity: 0; }
+.rg-line:is(:hover, :focus-within) > .rg-lb { opacity: 1; }
+.rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-lb { width: 44px; opacity: 1; }
+@media (hover: none) { .rg .rg-lb { opacity: 1; } }
 .rg .cnt.dim { background: var(--bg-hover); color: var(--fg-dim); box-shadow: none; }
 .rg-tome { display: inline-flex; align-items: center; padding: 0 7px; border-radius: 999px; font-size: 10.5px; line-height: 15px; font-weight: 600; white-space: nowrap;
   background: color-mix(in srgb, var(--x-alert) 20%, transparent); color: var(--x-alert); border: 1px solid color-mix(in srgb, var(--x-alert) 55%, transparent); }
@@ -277,14 +297,18 @@
 .rg-shelf + .rg-group[data-closed] .rg-cl-head { margin-top: 4px; }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-shelf-b { height: 44px; padding: 0 14px 0 10px; }
 
-/* The phone: "Conversas" over the conversation (the tab "Conversa"), folding into one line; the channel takes the rest. */
-.rg[data-tier="mobile"] .rg-center > .rg-convs { flex: none; max-height: 45%; overflow: auto; border-bottom: 1px solid var(--border); background: var(--bg-2); padding-bottom: 4px; }
-.rg[data-tier="mobile"] .rg-center > .rg-convs:has(.rg-convs-tg[aria-expanded="false"]) { padding-bottom: 0; }
+/* The phone: "Favoritos" and "Conversas" over the conversation (the tab "Conversa"), scrolling as one and folding together
+   into one line; the channel takes the rest. */
+.rg-lists:empty { display: none; }
+.rg[data-tier="mobile"] .rg-center > .rg-lists { flex: none; max-height: 45%; overflow: auto; border-bottom: 1px solid var(--border); background: var(--bg-2); padding-bottom: 4px; }
+.rg[data-tier="mobile"] .rg-center > .rg-lists:has(.rg-convs-tg[aria-expanded="false"]) { padding-bottom: 0; }
 .rg[data-tier="mobile"] .rg-center > .rg-embed { position: relative; inset: auto; flex: 1 1 auto; min-height: 0; }
 .rg[data-tier="mobile"] .rg-center > .rg-closed-bar { position: relative; inset: auto; flex: none; }
 .rg[data-tier="mobile"] .rg-closed-bar:not([hidden]) ~ .rg-embed { top: auto; }
 .rg-convs-tg { min-height: 44px; margin-top: 4px; margin-bottom: 4px; }
 .rg-convs-now { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); text-transform: none; letter-spacing: 0; font-size: 12.5px; }
+.rg-convs-now + .rg-mk { margin-left: 6px; }
+.rg-fav-tg { margin-top: 6px; }
 
 /* "Por agente": the agent's head (or "Você"), then its panes with the desk's badge. */
 .rg-agent { position: relative; display: flex; align-items: center; gap: 6px; margin: 3px 6px 0; padding: 4px 6px; border-radius: 6px; min-height: 28px; min-width: 0; font-weight: 600; cursor: pointer; }

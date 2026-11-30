@@ -8,8 +8,12 @@ import { formatAgo } from '../../../app/renderer/sessions-rules.ts'
 import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
 import { afarBadge, type AfarFact } from '../../../app/renderer/afar-rules.ts'
 import { PANE_MARK_TEXT, PANE_STATE_TEXT, stateShown } from '../../../app/shared/pane-state.ts'
-import { convFacts, groupHeadLabel, groupRows, type ChannelGroup, type GroupId } from '../../channels/renderer/channel-groups.ts'
-import { CLOSED_ID, hiddenMarks, type AgentGroupRow, type AgentPaneRow, type ClosedRow, type ConvRow, type RegencyModel, type Target, type TreeDeskRow, type TreePaneRow, type WaitingItem } from '../model.ts'
+import { GROUP_LABELS, groupHeadLabel, groupRows, type ChannelGroup, type GroupId } from '../../channels/renderer/channel-groups.ts'
+import { STAR_TEXT } from '../../channels/renderer/texts.ts'
+import {
+  CLOSED_ID, hiddenMarks, listedConversations, rowFacts, type AgentGroupRow, type AgentPaneRow, type ChannelMarksInput, type ClosedRow, type ConvRow, type EffortRow,
+  type FavoriteRow, type HiddenMarks, type RegencyModel, type Target, type TreeDeskRow, type TreePaneRow, type WaitingItem,
+} from '../model.ts'
 import { STATUS_LABEL, type Summary } from '../../efforts/rules.ts'
 import { lastOfDesk } from '../../efforts/renderer/desk-rules.ts'
 import { effortEmbeds } from '../../efforts/renderer/embed.ts'
@@ -37,6 +41,10 @@ export interface ColumnsContext {
   convsOpen?: boolean | undefined
   /** "N guias paradas" open (with efforts on). */
   stalledOpen?: boolean
+  /** The host puts the star: each line of a channel has its button (else a line with a star only shows the sign). */
+  canStar?: boolean
+  /** The host opens an effort's tab: each effort's line has its button. */
+  canOpenEffort?: boolean
 }
 
 /** What the tree is drawn by: the view, and whether a filter or a search narrows it (for the empty state). */
@@ -143,6 +151,64 @@ function acts(list: readonly RowAct[] = []): HTMLElement {
     a.append(b)
   }
   return a
+}
+
+/**
+ * A channel's or an effort's line: the row (a button by itself: its click, its keys, its target) and, beside it, never in
+ * it, its own buttons, which come right after it by Tab. `data-channel` is the channel the line is of: the pane finds the
+ * line again by it, in whatever section it went to.
+ */
+function line(r: HTMLElement, channelId: string | undefined, buttons: readonly (HTMLElement | undefined)[]): HTMLElement {
+  const l = el('div', 'rg-line')
+  if (channelId !== undefined) l.dataset.channel = channelId
+  l.append(r, ...buttons.filter(b => b !== undefined))
+  return l
+}
+
+/** A button of a line. `data-part` names it, for the keyboard to come back to it after a repaint. */
+function lineButton(part: 'star' | 'tab', action: string, name: IconName, tip: string): HTMLButtonElement {
+  const b = el('button', `rg-lb rg-lb-${part}`)
+  b.type = 'button'
+  b.dataset.part = part
+  b.dataset.action = action
+  b.title = tip
+  b.setAttribute('aria-label', tip)
+  const g = icon(name)
+  g.setAttribute('aria-hidden', 'true')
+  b.append(g)
+  return b
+}
+
+/** The star of a line: its button, or only the sign of a set one when the host does not put it. */
+function starOf(on: boolean, tips: { put: string; take: string }, ctx: ColumnsContext): HTMLElement | undefined {
+  if (ctx.canStar) {
+    const b = lineButton('star', 'star', on ? 'star-fill' : 'star', on ? tips.take : tips.put)
+    b.setAttribute('aria-pressed', String(on))
+    return b
+  }
+  if (!on) return undefined
+  const sign = glyph('star-fill', 'Com estrela')
+  sign.classList.add('rg-star-sign')
+  return sign
+}
+
+/** The marks of a line: "para você" and the unread, each with its tooltip. */
+function marksOf(marks: ChannelMarksInput): HTMLElement[] {
+  const out: HTMLElement[] = []
+  const why = reasonsOf(marks)
+  if (why !== '') {
+    const t = el('span', 'rg-tome', 'para você')
+    t.title = why
+    out.push(t)
+  }
+  if (marks.unread > 0) out.push(unreadMark(marks.unread))
+  return out
+}
+
+function unreadMark(unread: number): HTMLElement {
+  const n = el('span', 'cnt dim', String(unread))
+  n.title = unread === 1 ? '1 fala não lida' : `${unread} falas não lidas`
+  return n
 }
 
 /** The seal's own word for the terminal's wait (seal-rules.ts attentionLines): the Regency says its state "espera você" instead. */
@@ -302,10 +368,71 @@ function ownerInitial(name: string, seed: string): HTMLElement {
 }
 
 /**
- * The "Efforts" section: its fold, the count of the open ones and the "+" of "Novo effort"; then the five status groups, each
- * folding; rows carry `data-target="effort:<id>"` (click opens, Alt+click peeks, Ctrl+click peeks large: pane.ts).
+ * An effort's line, the same in "Frentes" and in "Favoritos" (which adds the status, `status`): the row carries
+ * `data-target="effort:<id>"` (pane.ts has its gestures); the buttons open the effort's tab and put the star on its channel.
  */
-export function paintEfforts(host: HTMLElement, model: RegencyModel): void {
+function effortLine(e: EffortRow, ctx: ColumnsContext, status = false): HTMLElement {
+  const marks = e.marks ? marksOf(e.marks) : []
+  const label = STATUS_LABEL[e.status]
+  const r = row('rg-ef', e.target, [
+    e.title, label, `de ${e.ownerName || 'ninguém'}`, ...(e.decisions > 0 ? ['decisão sua'] : []), ...marks.map(m => m.title),
+  ].join(', '))
+  const tab = ctx.canOpenEffort ? lineButton('tab', 'effort-tab', 'clipboard-text', `Abrir a guia da frente ${e.title}`) : undefined
+  r.title = [
+    `${e.title} · ${e.ownerName || 'sem dono'}${status ? ` · ${label}` : ''}`,
+    `${e.channel !== undefined ? 'Clique abre o canal' : 'Clique abre a guia'} · Alt espia · Ctrl espia ampliado`,
+    'Enter faz o mesmo que o clique · Espaço espia',
+    ...(tab ? ['O botão ao lado abre a guia'] : []),
+  ].join('\n')
+  r.append(ownerInitial(e.ownerName, e.owner), el('span', 'rg-t', e.title))
+  if (e.decisions > 0) {
+    const q = el('span', 'rg-qm', '?')
+    q.title = e.decisions === 1 ? '1 decisão sua' : `${e.decisions} decisões suas`
+    r.append(q)
+  }
+  const mk = el('span', 'rg-mk')
+  if (status) {
+    const st = el('span', `rg-efst st-${e.status}`, label)
+    st.title = `Frente: ${label}`
+    mk.append(st)
+  }
+  mk.append(...marks)
+  if (mk.childElementCount > 0) r.append(mk)
+  const star = e.channel === undefined
+    ? undefined
+    : starOf(e.starred === true, { put: `Pôr ${e.title} nos favoritos`, take: `Tirar ${e.title} dos favoritos` }, ctx)
+  return line(r, e.channel, [tab, star])
+}
+
+const favoriteMarks = (f: FavoriteRow): { marks?: ChannelMarksInput } => f.effort ?? f.conv
+
+/**
+ * "Favoritos", over "Frentes" (on the phone, over "Canais", folding with it): its fold (the guard's group `star`), the count
+ * and, folded, the marks it hides; then its lines, efforts and channels together. Empty, it is not drawn.
+ */
+export function paintFavorites(host: HTMLElement, model: RegencyModel, ctx: ColumnsContext): void {
+  const rows = model.favorites
+  host.hidden = rows.length === 0 || ctx.convsOpen === false
+  if (host.hidden) { host.replaceChildren(); return }
+  const folded = ctx.groupClosed('star')
+  const tg = el('button', 'rg-tg rg-fav-tg')
+  tg.type = 'button'
+  tg.dataset.action = 'conv-group:star'
+  tg.setAttribute('aria-expanded', String(!folded))
+  const count = rows.length === 1 ? '1 favorito' : `${rows.length} favoritos`
+  const n = el('span', 'cnt dim', String(rows.length))
+  n.title = count
+  const marks = folded ? hiddenMarksOf(hiddenMarks(rows.map(favoriteMarks))) : []
+  tg.append(glyph(folded ? 'caret-right' : 'caret-down', folded ? 'Mostrar' : 'Recolher'), el('span', 'rg-hd-t', GROUP_LABELS.star), n, ...hiddenBox(marks))
+  tg.setAttribute('aria-label', [GROUP_LABELS.star, count, ...marks.map(m => m.title)].join(', '))
+  host.replaceChildren(tg, ...(folded ? [] : rows.map(f => f.effort ? effortLine(f.effort, ctx, true) : convLine(f.conv, 'star', ctx))))
+}
+
+/**
+ * The "Efforts" section: its fold, the count of the open ones and the "+" of "Novo effort"; then the five status groups, each
+ * folding. Folded, the section's head or a group's tells the marks of the lines it hides.
+ */
+export function paintEfforts(host: HTMLElement, model: RegencyModel, ctx: ColumnsContext): void {
   const s = model.efforts
   host.hidden = s === undefined
   if (!s) { host.replaceChildren(); return }
@@ -320,6 +447,7 @@ export function paintEfforts(host: HTMLElement, model: RegencyModel): void {
     c.title = s.open === 1 ? '1 frente aberta' : `${s.open} frentes abertas`
     tg.append(c)
   }
+  if (s.collapsed) tg.append(...hiddenBox(hiddenMarksOf(s.marks)))
   const add = el('button', 'rg-hd-b rg-ef-new')
   add.type = 'button'
   add.dataset.action = 'efforts-new'
@@ -341,22 +469,20 @@ export function paintEfforts(host: HTMLElement, model: RegencyModel): void {
       const dot = el('span', 'rg-ef-dot')
       dot.setAttribute('aria-hidden', 'true')
       gt.append(glyph(g.collapsed ? 'caret-right' : 'caret-down', g.collapsed ? 'Mostrar' : 'Recolher'), dot, el('span', '', g.label), el('span', 'rg-ef-n', String(g.count)))
+      if (g.collapsed) gt.append(...hiddenBox(hiddenMarksOf(g.marks)))
       if (g.status === 'done') gt.title = 'Os concluídos hoje'
       out.push(gt)
-      for (const e of g.rows) {
-        const r = row('rg-ef', e.target, `${e.title}, ${g.label}, de ${e.ownerName || 'ninguém'}${e.decisions > 0 ? ', decisão sua' : ''}`)
-        r.title = `${e.title} · ${e.ownerName || 'sem dono'}\nClique abre o canal · Alt espia · Ctrl espia ampliado`
-        r.append(ownerInitial(e.ownerName, e.owner), el('span', 'rg-t', e.title))
-        if (e.decisions > 0) {
-          const q = el('span', 'rg-qm', '?')
-          q.title = e.decisions === 1 ? '1 decisão sua' : `${e.decisions} decisões suas`
-          r.append(q)
-        }
-        out.push(r)
-      }
+      for (const e of g.rows) out.push(effortLine(e, ctx))
     }
   }
   host.replaceChildren(...out)
+}
+
+/** A channel's line in `group` (one of "Canais", or "Favoritos"). */
+function convLine(c: ConvRow, group: GroupId, ctx: ColumnsContext): HTMLElement {
+  const r = convRow(c, ctx)
+  r.dataset.group = group
+  return line(r, c.target.id, [starOf(c.starred === true, { put: STAR_TEXT.putNamed(c.name), take: STAR_TEXT.takeNamed(c.name) }, ctx)])
 }
 
 function convRow(c: ConvRow, ctx: ColumnsContext): HTMLElement {
@@ -366,17 +492,7 @@ function convRow(c: ConvRow, ctx: ColumnsContext): HTMLElement {
   const name = el('span', 'rg-t', c.name)
   name.title = c.title && c.title !== c.name ? `#${c.name} · ${c.title}` : `#${c.name}`
   const mk = el('span', 'rg-mk')
-  const toMe = c.marks.toMe + c.marks.asks + c.marks.owed
-  if (toMe > 0) {
-    const t = el('span', 'rg-tome', 'para você')
-    t.title = reasonsOf(c)
-    mk.append(t)
-  }
-  if (c.marks.unread > 0) {
-    const n = el('span', 'cnt dim', String(c.marks.unread))
-    n.title = c.marks.unread === 1 ? '1 fala não lida' : `${c.marks.unread} falas não lidas`
-    mk.append(n)
-  }
+  mk.append(...marksOf(c.marks))
   r.append(hash(), name)
   if (c.effort) {
     const st = el('span', `rg-efst st-${c.effort.status}`, c.effort.label)
@@ -387,30 +503,29 @@ function convRow(c: ConvRow, ctx: ColumnsContext): HTMLElement {
   return r
 }
 
-function reasonsOf(c: ConvRow): string {
+function reasonsOf(marks: ChannelMarksInput): string {
   const parts: string[] = []
-  if (c.marks.toMe) parts.push(c.marks.toMe === 1 ? '1 fala para você' : `${c.marks.toMe} falas para você`)
-  if (c.marks.asks) parts.push('reação pede você')
-  if (c.marks.owed) parts.push('enquete espera seu voto')
+  if (marks.toMe) parts.push(marks.toMe === 1 ? '1 fala para você' : `${marks.toMe} falas para você`)
+  if (marks.asks) parts.push('reação pede você')
+  if (marks.owed) parts.push('enquete espera seu voto')
   return parts.join(' · ')
 }
 
+/** "Canais": the channels with no line in "Favoritos" or "Frentes" (listedConversations), in their groups. */
 export function paintConversations(host: HTMLElement, model: RegencyModel, ctx: ColumnsContext): void {
-  const { open, closed } = model.conversations
+  const { open, closed } = listedConversations(model)
   if (ctx.convsOpen !== undefined && !ctx.convsOpen) { host.replaceChildren(convsToggle(model, ctx)); return }
   const out: HTMLElement[] = [ctx.convsOpen !== undefined ? convsToggle(model, ctx) : channelsToggle(model, ctx)]
   if (ctx.convsOpen === undefined && ctx.channelsFolded === true) { host.replaceChildren(...out); return }
-  if (ctx.loading && open.length === 0 && closed.length === 0) out.push(el('p', 'rg-empty', 'Carregando…'))
-  else if (open.length === 0) out.push(el('p', 'rg-empty', 'Nenhum canal aberto'))
-  for (const g of groupRows([...open, ...closed], convFacts)) {
+  const none = model.conversations.open.length === 0
+  if (ctx.loading && none && closed.length === 0) out.push(el('p', 'rg-empty', 'Carregando…'))
+  else if (none) out.push(el('p', 'rg-empty', 'Nenhum canal aberto'))
+  // The open ones have their lines above ("Favoritos", "Frentes"): the sentence of no channel at all would be false.
+  else if (open.length === 0) out.push(el('p', 'rg-empty', 'Nenhum outro canal aberto'))
+  for (const g of groupRows([...open, ...closed], rowFacts)) {
     const folded = ctx.groupClosed(g.id)
     out.push(groupHead(g, folded))
-    if (folded) continue
-    for (const c of g.rows) {
-      const r = convRow(c, ctx)
-      r.dataset.group = g.id
-      out.push(r)
-    }
+    if (!folded) for (const c of g.rows) out.push(convLine(c, g.id, ctx))
   }
   host.replaceChildren(...out)
 }
@@ -425,30 +540,31 @@ function groupHead(g: ChannelGroup<ConvRow>, folded: boolean): HTMLElement {
   tg.append(glyph(folded ? 'caret-right' : 'caret-down', folded ? 'Mostrar' : 'Recolher'), el('span', '', g.label), el('span', 'rg-cg-n', String(g.rows.length)))
   const notes: string[] = []
   if (folded) {
-    const mk = el('span', 'rg-mk')
-    const marks = hiddenMarksOf(g.rows)
-    mk.append(...marks)
-    if (marks.length > 0) tg.append(mk)
+    const marks = hiddenMarksOf(hiddenMarks(g.rows))
+    tg.append(...hiddenBox(marks))
     notes.push(...marks.map(m => m.title))
   }
   tg.setAttribute('aria-label', groupHeadLabel(g, notes))
   return tg
 }
 
+/** The marks at the end of a folded head, in their box; nothing to tell, no box. */
+function hiddenBox(marks: readonly HTMLElement[]): HTMLElement[] {
+  if (marks.length === 0) return []
+  const mk = el('span', 'rg-mk')
+  mk.append(...marks)
+  return [mk]
+}
+
 /** The marks of a folded list: "para você" and the unread, each with its tooltip. */
-function hiddenMarksOf(rows: readonly ConvRow[]): HTMLElement[] {
-  const { unread, toMe } = hiddenMarks(rows)
+function hiddenMarksOf({ unread, toMe }: HiddenMarks): HTMLElement[] {
   const out: HTMLElement[] = []
   if (toMe) {
     const t = el('span', 'rg-tome', 'para você')
     t.title = 'Há canal com algo para você'
     out.push(t)
   }
-  if (unread > 0) {
-    const n = el('span', 'cnt dim', String(unread))
-    n.title = unread === 1 ? '1 fala não lida' : `${unread} falas não lidas`
-    out.push(n)
-  }
+  if (unread > 0) out.push(unreadMark(unread))
   return out
 }
 
@@ -460,21 +576,27 @@ function channelsToggle(model: RegencyModel, ctx: ColumnsContext): HTMLElement {
   tg.dataset.action = 'efforts-fold:channels'
   tg.setAttribute('aria-expanded', String(!folded))
   tg.append(glyph(folded ? 'caret-right' : 'caret-down', folded ? 'Mostrar' : 'Recolher'), el('span', 'rg-hd-t', 'Canais'))
-  if (folded) tg.append(...hiddenMarksOf(model.conversations.open))
+  if (folded) tg.append(...hiddenMarksOf(hiddenMarks(listedConversations(model).open)))
   return tg
 }
 
-/** The phone's head of "Conversas": it folds the list over the conversation; folded, it names the conversation shown. */
+/**
+ * The phone's head of "Conversas": it folds the list over the conversation, "Favoritos" with it; folded, it counts both,
+ * names the conversation shown (wherever its line is) and tells the marks of what it hides.
+ */
 function convsToggle(model: RegencyModel, ctx: ColumnsContext): HTMLElement {
   const { open, closed } = model.conversations
+  const listed = listedConversations(model).open
   const on = ctx.convsOpen === true
+  const count = listed.length + (on ? 0 : model.favorites.length)
   const tg = el('button', 'rg-tg rg-convs-tg')
   tg.type = 'button'
   tg.dataset.action = 'convs'
   tg.setAttribute('aria-expanded', String(on))
-  tg.append(glyph(on ? 'caret-down' : 'caret-right', on ? 'Recolher os canais' : 'Mostrar os canais'), el('span', '', `Canais ·${open.length}`))
+  tg.append(glyph(on ? 'caret-down' : 'caret-right', on ? 'Recolher os canais' : 'Mostrar os canais'), el('span', '', `Canais ·${count}`))
   const chosen = [...open, ...closed].find(c => c.target.id === ctx.selected)
   if (chosen && !on) tg.append(el('span', 'rg-convs-now', `#${chosen.name}`))
+  if (!on) tg.append(...hiddenBox(hiddenMarksOf(hiddenMarks([...listed, ...model.favorites.map(favoriteMarks)]))))
   return tg
 }
 
