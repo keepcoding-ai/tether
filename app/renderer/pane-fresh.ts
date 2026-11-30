@@ -80,6 +80,7 @@ export function standInApi(pane: { id: string; title: string; params: Record<str
 export interface FreshRequest {
   /** The tab's pane: its id, title and params, as the copy starts from them. */
   source: FreshSource
+  typeId: string
   /** The type's own `create()`. */
   create(): IContentRenderer
   /** Where the copy goes (the card's body holder). */
@@ -96,7 +97,8 @@ let copies = 0
 export function lendFresh(req: FreshRequest): ShellLoan {
   const copy = freshCopyOf(req.source, ++copies)
   const content = req.create()
-  content.init({ params: copy.params, api: standInApi(copy), title: copy.title } as unknown as GroupPanelPartInitParameters)
+  const api = standInApi(copy)
+  content.init({ params: copy.params, api, title: copy.title } as unknown as GroupPanelPartInitParameters)
   req.host.append(content.element)
   content.onShow?.()
   let done = false
@@ -116,5 +118,8 @@ export function lendFresh(req: FreshRequest): ShellLoan {
     try { content.dispose?.() } finally { content.element.remove() }
   }
   forget = req.whenGone(() => { if (done) return; end(); req.lost() })
-  return { part: content.element, fresh: true, focus: () => content.focus?.(), giveBack: end }
+  return {
+    part: content.element, id: copy.id, typeId: req.typeId, get content() { return done ? undefined : content },
+    fresh: true, own: api, focus: () => content.focus?.(), giveBack: end,
+  }
 }

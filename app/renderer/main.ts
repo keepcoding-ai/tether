@@ -2281,7 +2281,7 @@ function peekNew(typeId: string, spec?: PeekNewSpec, from?: HTMLElement): string
   content.init({ params, api, title: options.title } as unknown as GroupPanelPartInitParameters)
   const paneId = options.id
   peekCard.openScreen({
-    paneId, typeId, title: options.title ?? typeId, icon: type.icon as IconName, element: content.element,
+    paneId, typeId, title: options.title ?? typeId, icon: type.icon as IconName, element: content.element, content, own: api,
     focus: () => type.focus?.(paneId),
     dispose: () => content.dispose?.(),
   }, from ?? menuRunOwner, spec?.over, spec?.over && spec.quick ? { frame: spec.quick, ...(spec.size ? { size: spec.size } : {}), ...(spec.onSize ? { onSize: spec.onSize } : {}) } : undefined)
@@ -2425,14 +2425,14 @@ function lendPane(paneId: string, host: HTMLElement, lost: () => void): ShellLoa
   if (!shell || !type) return 'unknown'
   if (plan === 'fresh') {
     const tab = findPanel(paneId)
-    return lendFresh({ source: { id: paneId, title: tab?.api.title, params: tab?.params }, create: () => type.create(), host, lost, whenGone: g => shell.whenGone(g) })
+    return lendFresh({ source: { id: paneId, title: tab?.api.title, params: tab?.params }, typeId: type.id, create: () => type.create(), host, lost, whenGone: g => shell.whenGone(g) })
   }
   const hooks = plan === 'custom' && type.lend && type.takeBack
     ? { lend: (notice: HTMLElement, gone: () => void) => type.lend!(paneId, notice, gone), takeBack: () => type.takeBack!(paneId) }
     : undefined
   const notice = lentNoticeElement(paneLentNotice(findPanel(paneId)?.api.title ?? paneId))
   // A terminal whose body the peek card holds already refuses (TerminalPanel.lend throws): it counts as lent.
-  try { return shell.lend({ host, notice, lost, hooks }) ?? 'lent' } catch { return 'lent' }
+  try { return shell.lend({ typeId: type.id, host, notice, lost, hooks }) ?? 'lent' } catch { return 'lent' }
 }
 
 /** The tab's own terminal of a slot (its shell's content), not the peek card's (which is in `panels` while the slot has no tab). */

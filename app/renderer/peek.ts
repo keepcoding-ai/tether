@@ -33,6 +33,7 @@
 //     `over` (peek-rules.ts dockedBox) and follows its size; `over` leaving the screen closes it. Esc closes only in the
 //     card's header and foot and on the row that opened it (quickEscCloses).
 // Another pane asked meanwhile takes its place (the one shown goes back to its tab first): one card at a time.
+import type { IContentRenderer } from 'dockview-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { icon, ICON_NAMES, KIND_ICON, type IconName } from './icons.ts'
 import { identityOf, markOf } from './agent-identity.ts'
@@ -45,7 +46,8 @@ import {
   backButton, cardMutesChord, closeTip, dockedBox, lentNotice, paneCardFoot, paneCardHead, paneRefusalText, peekDismiss, peekFoot, peekHeader, peekLabel, peekMenuPlan, peekOpenButton,
   quickEscCloses, screenFoot, screenMenuPlan, screenOpenButton, screenOpenPlan, type Box, type PaneCardFacts, type PeekMenuItem, type PeekOpenButton, type PeekTop, type QuickEscPlace,
 } from './peek-rules.ts'
-import { lentNoticeElement, type ShellLoan } from './pane-shell.ts'
+import { terminalLayout } from './core-pane-layouts.ts'
+import { lentNoticeElement, type OwnState, type ShellLoan } from './pane-shell.ts'
 import {
   NO_OFFSET, clampOffset, dragAllowed, dragStarted, escWord, quickBox, quickEscAction, shownSize, sizeButton, sizeOnShow, toggledSize,
   type Offset, type QuickAbilities, type QuickFrame, type QuickSize,
@@ -60,11 +62,33 @@ export interface PeekScreen {
   title: string
   icon: IconName
   element: HTMLElement
+  /** The live instance, and its title and params as it changed them (the header keeps `title`). */
+  content: IContentRenderer
+  own: OwnState
   /** The keyboard to the screen (its type's `focus`). */
   focus(): void
   /** Disposes the screen when the card lets it go (what was changed in it is already saved). */
   dispose(): void
 }
+
+interface ViewFacts {
+  readonly id: string
+  /** Its type, in the registry: what it would lose (`work`) is found by it, never by a type's `has`, which knows only tabs. */
+  readonly typeId: string
+  readonly title: string
+  readonly content: IContentRenderer
+}
+
+/**
+ * What the card shows, for who closes and moves panes (`PeekCard.views`). A `loan` is the tab itself: its id and its very
+ * instance, so it is never one more view. A `copy` (of the tab `owner`) and a `screen` live only in the card, each with an
+ * instance, an id and params of its own.
+ */
+export type PeekView = ViewFacts & (
+  | { readonly kind: 'loan' }
+  | { readonly kind: 'copy'; readonly owner: string; readonly params: Readonly<Record<string, unknown>> }
+  | { readonly kind: 'screen'; readonly params: Readonly<Record<string, unknown>> }
+)
 
 export interface PeekHost extends PlaceHost {
   /** The app's context menu at (x, y); `opener` gets the focus back when it closes. */
@@ -138,7 +162,8 @@ const DRAG_HINT = 'Arraste o cabeçalho para mover o cartão; duplo clique o dev
 
 /** A slot shown: `lent` when the panel is the slot's tab's terminal, borrowed (else the card's own); `el` is what sits in the body. */
 interface SlotView { kind: 'slot'; slotId: string; panel: TerminalPanel; lent: boolean; el: HTMLElement }
-interface ScreenView { kind: 'screen'; screen: PeekScreen; wrap: HTMLElement }
+/** A screen shown: `released` once the card starts letting it go. */
+interface ScreenView { kind: 'screen'; screen: PeekScreen; wrap: HTMLElement; released: boolean }
 /** A pane shown: `loan` while its content is here, `refusal` when it could not come; `holder` is what sits in the body; `note` a wake's refusal. */
 interface PaneView { kind: 'pane'; paneId: string; loan: ShellLoan | undefined; refusal: LendRefusal | undefined; holder: HTMLElement; note?: string | undefined }
 
@@ -413,6 +438,34 @@ export class PeekCard {
   get screenType(): string | undefined { return this.current?.kind === 'screen' ? this.current.screen.typeId : undefined }
   /** The slot under the screen on top. */
   get underSlot(): string | undefined { return this.under?.slotId }
+
+  /**
+   * What the card shows now: what is on top, then the agent under a screen. Only reads, on every call, and keeps nothing:
+   * who asks asks again rather than keep an answer, which holds the instances. A view is there once the card has its content
+   * and until the card starts letting it go, so its `dispose` and whatever it runs no longer find it. A pane that could not
+   * come, or whose copy failed to build, has no view.
+   *
+   * A terminal of the card's own (a slot with no tab) is left out on purpose: its type has nothing to lose
+   * (`work: { none }`), and no pane to close or move stands behind it.
+   */
+  views(): readonly PeekView[] {
+    return [this.current, this.under].map(v => (v ? this.viewOf(v) : undefined)).filter(v => v !== undefined)
+  }
+
+  private viewOf(v: SlotView | ScreenView | PaneView): PeekView | undefined {
+    if (v.kind === 'slot') return v.lent ? { kind: 'loan', id: v.slotId, typeId: terminalLayout.id, title: this.nameOf(v.slotId), content: v.panel } : undefined
+    if (v.kind === 'screen') {
+      const { paneId: id, typeId, content, own } = v.screen
+      return v.released ? undefined : { kind: 'screen', id, typeId, title: own.title, content, params: { ...own.getParameters() } }
+    }
+    const content = v.loan?.content
+    if (!v.loan || !content) return undefined
+    const { id, typeId, own } = v.loan
+    return own
+      ? { kind: 'copy', id, typeId, title: own.title, content, owner: v.paneId, params: { ...own.getParameters() } }
+      : { kind: 'loan', id, typeId, title: this.host.paneFacts(id)?.title ?? id, content }
+  }
+
   contains(node: Node | null): boolean { return !!node && this.root.contains(node) }
   /** Whether a node is in the card's content (the terminal or the screen), not its header. */
   inContent(node: Node | null): boolean { return !!node && this.body.contains(node) }
@@ -767,15 +820,12 @@ export class PeekCard {
     if (plan.under && this.current?.kind === 'slot') {
       this.under = this.current
       this.under.el.classList.add('peek-under')
-    } else if (plan.replace && this.current?.kind === 'screen') {
-      this.current.wrap.remove()
-      this.current.screen.dispose()
-    }
+    } else if (plan.replace && this.current?.kind === 'screen') this.releaseScreen(this.current)
     const wrap = document.createElement('div')
     wrap.className = 'peek-screen'
     wrap.dataset.screen = screen.typeId
     wrap.append(screen.element)
-    const view: ScreenView = { kind: 'screen', screen, wrap }
+    const view: ScreenView = { kind: 'screen', screen, wrap, released: false }
     this.current = view
     this.body.append(wrap)
     if (!over) { this.shown(opening); return }
@@ -791,8 +841,7 @@ export class PeekCard {
     const under = this.under
     if (cur?.kind !== 'screen' || !under) return
     this.under = undefined
-    cur.wrap.remove()
-    cur.screen.dispose()
+    this.releaseScreen(cur)
     under.el.classList.remove('peek-under')
     this.current = under
     this.render()
@@ -1046,8 +1095,17 @@ export class PeekCard {
     const under = this.under
     this.current = undefined
     this.under = undefined
-    if (cur?.kind === 'screen') { cur.wrap.remove(); cur.screen.dispose() } else if (cur?.kind === 'pane') { this.releasePane(cur) } else if (cur) this.releaseSlot(cur, detach)
+    if (cur?.kind === 'screen') this.releaseScreen(cur)
+    else if (cur?.kind === 'pane') this.releasePane(cur)
+    else if (cur) this.releaseSlot(cur, detach)
     if (under) this.releaseSlot(under, detach)
+  }
+
+  /** Its view ends before it leaves the page and is disposed, even when that fails. */
+  private releaseScreen(v: ScreenView): void {
+    v.released = true
+    v.wrap.remove()
+    v.screen.dispose()
   }
 
   /** Gives a pane's content back to its tab (with its size and visibility told again: pane-shell.ts), and empties the holder. */

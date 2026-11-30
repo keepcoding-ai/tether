@@ -42,8 +42,7 @@ export interface Loan {
   readonly id: string
   readonly typeId: string
   readonly content: Content | undefined
-  getTitle?(): string
-  getParams?(): Record<string, unknown>
+  readonly own?: { readonly title: string; getParameters(): Record<string, unknown> }
   giveBack(): void
 }
 /** What the card answers of each thing it shows (peek.ts `PeekView`). */
@@ -75,6 +74,7 @@ export interface Card {
   readonly lentPane: string | undefined
   readonly lentSlot: string | undefined
   views(): readonly View[]
+  render(): void
   open(slotId: string, lend?: Terminal, from?: FakeElement): void
   openPane(paneId: string, opts?: { over?: FakeElement; from?: FakeElement }): void
   openScreen(screen: object, from?: FakeElement): void
