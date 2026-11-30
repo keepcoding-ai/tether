@@ -10,7 +10,10 @@ import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
+import { fileURLToPath } from 'node:url'
 import '../../src/agents/load.ts'
+import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
+import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
@@ -24,7 +27,7 @@ import { registerEffortVerbs } from '../../extensions/efforts/daemon/verbs.ts'
 import { EXT_ID } from '../../extensions/efforts/manifest.ts'
 import type { EffortSnapshot } from '../../extensions/efforts/renderer/effort-pane.ts'
 import type { WorkbenchSnapshot } from '../../extensions/efforts/renderer/workbench-pane.ts'
-import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
+import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -42,6 +45,7 @@ const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
+const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
 const SHOTS = 'C:/atrium/.tmp/perguntas-do-effort'
 
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
@@ -69,7 +73,24 @@ test('efforts effort pane: answered decisions sit behind a closed line', { timeo
   const door = new DoorHost({ log: m => logs.push(m) })
   const own = new DisposableStore()
 
-  const daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, channelOf: () => undefined, door, log: m => logs.push(m) })
+  const fake: AgentAdapter = {
+    name: 'claude',
+    plan: (input): LaunchPlan => {
+      const env: Record<string, string> = {}
+      for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v
+      delete env.NODE_TEST_CONTEXT
+      env.ECHO_LOG = join(home, `echo-${input.slot.slotId}.log`)
+      env.CHAN_LOG = join(home, `chan-${input.slot.slotId}.log`)
+      env.OPEN_STREAM = '0'
+      return { command: process.execPath, args: [AGENT], cwd: input.slot.cwd, env }
+    },
+    sessionExists: async () => 'unknown',
+    title: async b => b.title,
+  }
+  const contribution = agentRegistry.get('claude')! as { channels?: AgentContribution['channels'] }
+  const savedChannels = contribution.channels
+  contribution.channels = () => []
+  const daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, adapters: { claude: fake }, channelOf: () => undefined, door, log: m => logs.push(m) })
   const chApi = door.apiFor('channels', own)
   own.add(chApi.delivery.enable())
   const api: ChannelsApi = { slots: chApi.slots, attention: chApi.attention, delivery: chApi.delivery, events: { emit: () => {} }, settings: { get: () => undefined }, log: m => logs.push(m) }
@@ -84,6 +105,8 @@ test('efforts effort pane: answered decisions sit behind a closed line', { timeo
 
   let app: ElectronApplication | undefined
   try {
+    const ana = (await doorApi.slots.create({ kind: 'claude', cwd: home, name: 'ana' })).slotId
+    await waitUntil(() => doorApi.slots.get(ana)?.status === 'running', 30_000, 'ana running')
     let page: Page
     ;({ app, page } = await launch(home, pipe))
     await page.waitForFunction(() => typeof window.__tether.ext?.efforts?.open === 'function')
@@ -112,14 +135,14 @@ test('efforts effort pane: answered decisions sit behind a closed line', { timeo
     await page.waitForFunction(() => document.documentElement.clientWidth >= 1360 && document.documentElement.clientWidth <= 1370)
 
     const long = (n: number): string => `Pergunta ${n}: como o aplicativo deve se comportar quando o servidor reinicia no meio de uma viagem e a trajetória guardada já passou de mil pontos?`
-    const e1 = (await request('create', { title: 'Onibus JF' })).id as string
+    const e1 = (await request('create', { title: 'Onibus JF', owner: ana })).id as string
     for (let i = 1; i <= 15; i++) await request('ask', { effort: e1, question: long(i), options: ['Sim', 'Não'] })
     for (let i = 1; i <= 14; i++) {
       const answer = i === 3 ? 'linha um\nlinha dois' : `Resposta ${i}: guardar tudo no disco e conferir no celular com o túnel ligado e o servidor reiniciado, sem perder nenhum ponto`
       await request('answer', { effort: e1, decision: `d${i}`, answer })
     }
-    await waitEffort(e1, 'one open', x => x.decisions.length === 1)
     await openPane(e1)
+    await waitEffort(e1, 'one open', x => x.decisions.length === 1)
 
     const overflowing = (): Promise<string[]> => page.evaluate(() => {
       const pane = document.querySelector('.ef-ep')!.getBoundingClientRect()
@@ -184,7 +207,7 @@ test('efforts effort pane: answered decisions sit behind a closed line', { timeo
     await page.waitForFunction(() => /reabriu a decisão d3; a resposta era linha um\s*linha dois/.test(document.querySelector('.ef-ep')?.textContent ?? ''))
 
     // ---- e. no decisions: the block takes no height; only answered: only the line ----
-    const e2 = (await request('create', { title: 'Sem decisões' })).id as string
+    const e2 = (await request('create', { title: 'Sem decisões', owner: ana })).id as string
     await openPane(e2)
     assert.equal(await page.locator('.ef-ep-decs').evaluate(e => e.getBoundingClientRect().height), 0)
     await request('ask', { effort: e2, question: 'Uma só?' })
@@ -193,6 +216,7 @@ test('efforts effort pane: answered decisions sit behind a closed line', { timeo
     assert.equal(await page.locator('.ef-ep-dec').count(), 0)
     assert.equal(await page.locator('.ef-ep-done').count(), 0)
   } finally {
+    contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})
     ch.dispose()
     await door.delivery.flush().catch(() => {})
