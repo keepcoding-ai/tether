@@ -41,7 +41,7 @@ describe('create, read and list', () => {
     assert.equal(e.status, 'queued')
     assert.deepEqual(e.labels, ['l_1'])
     const got = await s.get(e.id)
-    assert.deepEqual(got, { effort: e, body: '# nota\n', decisions: [] })
+    assert.deepEqual(got, { effort: e, body: '# nota\n', decisions: [], checklist: { agent: [], user: [] }, checklistCount: { agent: { done: 0, total: 0 }, user: { done: 0, total: 0 } } })
     const act = await s.activity(e.id)
     assert.equal(act.length, 1)
     assert.deepEqual([act[0]!.kind, act[0]!.field, act[0]!.by, act[0]!.byName], ['change', 'created', 'user', 'Guga'])
