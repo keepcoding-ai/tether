@@ -4902,7 +4902,7 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
     state: ctx ? ctx.state : { ...(wanted ? { highlight: wanted.id } : {}), touched: !!opts.cwd },
     onOpen: async (choice, cwd, where, destination) => {
       if (ctx) {
-        const error = await emptyHost.fill(ctx.panel, choice, cwd, destination)
+        const error = await ctx.panel.fill(choice, cwd, destination)
         if (error) return error
         closeNewDialog()
         return undefined
@@ -4922,7 +4922,7 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
       const state = popupChooser?.snapshot()
       closeNewDialog()
       // Back to the pane's own chooser, where it was.
-      if (ctx && state && findPanel(ctx.panel.id)) { ctx.panel.setState({ query: state.query, highlight: state.highlight, folder: state.folder, touched: state.touched }); findPanel(ctx.panel.id)?.api.setActive(); ctx.panel.focus() }
+      if (ctx && state && findPanel(ctx.panel.id)) { ctx.panel.setState({ query: state.query, highlight: state.highlight, folder: state.folder, touched: state.touched, folderEdit: state.folderEdit }); findPanel(ctx.panel.id)?.api.setActive(); ctx.panel.focus() }
     },
   })
   popupChooser = chooser

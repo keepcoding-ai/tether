@@ -14,7 +14,7 @@
 // The text of the folder never goes into an id, a label or a log.
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { Choice } from './chooser-rules.ts'
-import { Chooser, popupFolderEdit, type ChooserHost, type ChooserSnapshot, type ChooserState, type FolderEdit } from './chooser.ts'
+import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState, type FolderEdit } from './chooser.ts'
 import type { PaneWork, Pending, PendingItem } from './pane-work.ts'
 import { createBlankView } from './blank-view.ts'
 import type { ChooserDestination } from './ext-api.ts'
@@ -76,8 +76,6 @@ export class EmptyPanel implements IContentRenderer, PaneWork {
   /** How many removals are suspending the folder's `change` (see `leaving`), and whether one was held back. */
   private leavers = 0
   private heldChange = false
-  /** The state given to the popup (the ⤢) and not yet handed back: how its folder is read when it returns. */
-  private expanded: ChooserState | undefined
 
   constructor(host: EmptyHost) {
     this.host = host
@@ -129,15 +127,18 @@ export class EmptyPanel implements IContentRenderer, PaneWork {
       state,
       onOpen: (choice, cwd, _where, destination) => this.fill(choice, cwd, destination),
       onCancel: () => this.host.cancel(this, this.origin),
-      onExpand: s => { this.expanded = s; this.host.expand(this, s) },
+      onExpand: s => this.host.expand(this, s),
     })
     this.element.append(this.chooser.element)
     // The folder typed here is the pane's state: it goes to the layout file.
     this.chooser.element.querySelector<HTMLInputElement>('.ch-path-input')?.addEventListener('change', () => this.folderChanged())
   }
 
-  /** The pick, from "Abrir" until the host answers; the pane answers for it (`pending`) the whole time, whatever the answer. */
-  private async fill(choice: Choice, cwd: string, destination: ChooserDestination | undefined): Promise<string | undefined> {
+  /**
+   * The pick, from "Abrir" until the host answers; the pane answers for it (`pending`) the whole time, whatever the answer. The
+   * popup opens through here too. A pane already gone still asks the host: what was chosen opens where the person is.
+   */
+  async fill(choice: Choice, cwd: string, destination: ChooserDestination | undefined): Promise<string | undefined> {
     const n = ++this.fillCount
     this.filling.add(n)
     try {
@@ -210,24 +211,8 @@ export class EmptyPanel implements IContentRenderer, PaneWork {
 
   /** The popup gave its state back (cancelled): the pane's chooser continues from it. */
   setState(state: Partial<ChooserState>): void {
-    const chooser = this.chooser
-    if (this.disposed || !chooser) return
-    const sent = this.expanded
-    this.expanded = undefined
-    const was = sent?.folder ?? chooser.snapshot().folder
-    const prior = chooser.folderEdit()
-    const base = prior?.base ?? chooser.snapshot().effectiveFolder
-    chooser.setState(state)
-    if (state.folder === undefined) return
-    // Whose is the folder that came back? The popup's own chooser knows (a suggestion or a remembered folder also sets `touched` there).
-    const popup = sent ? popupFolderEdit(sent) : { known: false, edit: undefined }
-    if (popup.known) {
-      if (popup.edit) chooser.setFolderEdit({ text: popup.edit.text, base })
-      else if (state.folder !== was) chooser.setFolderEdit(undefined)
-    } else if (state.folder !== was) {
-      // Nobody says who wrote it: a changed folder with `touched` is read as typed (it may ask once too much, it never loses it).
-      chooser.setFolderEdit(state.touched === true ? { text: state.folder, base } : undefined)
-    }
+    if (this.disposed) return
+    this.chooser?.setState(state)
   }
 
   setBusy(busy: boolean): void { this.chooser?.setBusy(busy) }

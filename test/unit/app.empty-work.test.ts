@@ -545,11 +545,16 @@ describe('empty pane work: the popup', () => {
     const state = house.expands.at(-1)!
     return { state, popup: house.popup(state) }
   }
-  /** What the popup hands back (the four fields main.ts copies). */
-  const back = (popup: { snapshot(): { query: string; highlight: string | undefined; folder: string; touched: boolean } }) => {
+  /** What the popup hands back (the five fields main.ts copies in `onCancel`). */
+  const back = (popup: { snapshot(): { query: string; highlight: string | undefined; folder: string; touched: boolean; folderEdit: unknown } }) => {
     const s = popup.snapshot()
-    return { query: s.query, highlight: s.highlight, folder: s.folder, touched: s.touched }
+    return { query: s.query, highlight: s.highlight, folder: s.folder, touched: s.touched, folderEdit: s.folderEdit }
   }
+  /** Every id the pane has shown (an id is never shown for two different texts). */
+  const seen = new Set<string>()
+  const fresh = (p: Pane): void => { for (const id of ids(p)) { assert.ok(!seen.has(id), `id ${id} came twice`); seen.add(id) } }
+  /** The popup's "Abrir", as main.ts makes it with a pane behind: through the instance. */
+  const opening = (p: Pane) => house.popup(house.expands.at(-1)!, (choice, cwd) => p.fill(choice, cwd))
 
   test('the popup keeps a Chooser state: snapshot and setState work as before', async () => {
     const host = house.host
@@ -622,15 +627,79 @@ describe('empty pane work: the popup', () => {
     assert.deepEqual(pending(p), [])
   })
 
-  test('a state that comes with no popup behind it is read with care: a changed folder with `touched` counts as typed, a suggestion does not', async () => {
-    const p = await house.open({ origin: 'add', cwd: BASE })
-    p.setState({ folder: OTHER, touched: false })
-    assert.deepEqual(pending(p), [])
-    p.setState({ folder: TYPED, touched: true })
+  test('setState: a field that is absent keeps the typed folder, one that is present with undefined ends it', async () => {
+    const p = await typed()
+    p.setState({ query: 'bash' })
     assert.deepEqual(labels(p), [FOLDER])
+    assert.equal(folderText(p), TYPED)
+    p.setState({ folderEdit: undefined })
+    assert.deepEqual(pending(p), [])
+    assert.equal(p.snapshot().folder, TYPED, 'the folder itself stays')
   })
 
-  test('closing the pane while the popup is open: the popup text is in the popup only, and filling still works', async () => {
+  test('setState never leaves the typed text and the folder with different values', async () => {
+    const p = await typed()
+    p.setState({ folder: OTHER })
+    assert.equal(p.snapshot().folderEdit, undefined, 'a folder that comes alone ends the typed text')
+    assert.deepEqual(pending(p), [])
+    const from = await typed({ cwd: BASE }, TYPED)
+    const edit = from.snapshot().folderEdit
+    const into = await house.open({ cwd: BASE })
+    into.setState({ folder: OTHER, folderEdit: edit })
+    assert.equal(into.snapshot().folder, TYPED, 'both together: the typed text wins')
+    assert.equal(into.snapshot().touched, true)
+    assert.deepEqual(labels(into), [FOLDER])
+  })
+
+  test('every typed text has a revision of its own, across the pane and the popup, also after a pick and a new typing', async () => {
+    house.habits.folders = ['D:\\recente']
+    const p = await typed()
+    fresh(p)
+    const { popup } = await expanded(p)
+    await settle()
+    type(popup, OTHER)
+    popup.dispose()
+    p.setState(back(popup))
+    fresh(p)
+    const { popup: again } = await expanded(p)
+    await settle()
+    openRecents(again)
+    pickRecent(again, 'D:\\recente')
+    again.dispose()
+    p.setState(back(again))
+    assert.deepEqual(pending(p), [])
+    type(p, TYPED)
+    fresh(p)
+    type(p, TYPED)
+    fresh(p)
+  })
+
+  test('the first value of the pane stays in the popup; a popup that starts the typing starts from what its field showed', async () => {
+    const p = await typed()
+    const { popup } = await expanded(p)
+    assert.equal(popup.snapshot().folderEdit?.base, BASE)
+    type(popup, BASE)
+    popup.dispose()
+    p.setState(back(popup))
+    assert.deepEqual(pending(p), [], 'back to where the pane started')
+
+    const q = await house.open({ origin: 'add' })
+    highlight(q, ITEM_SOUL)
+    const { popup: second } = await expanded(q)
+    type(second, OTHER)
+    assert.equal(second.snapshot().folderEdit?.base, 'D:\\do-perfil', 'what its own field showed')
+  })
+
+  test('the popup has no folder edit of its own when it only came with a suggestion or a remembered folder', async () => {
+    house.destinations.set('note-new', REMEMBERING)
+    const p = await house.open({ origin: 'add' })
+    const { popup } = await expanded(p)
+    highlightKind(popup, 'note-new')
+    await settle()
+    assert.equal(popup.snapshot().folderEdit, undefined)
+  })
+
+  test('closing the pane while the popup is open: the popup text is not the pane\'s, and what comes back is ignored', async () => {
     const p = await house.open({ cwd: BASE })
     const { popup } = await expanded(p)
     type(popup, TYPED)
@@ -638,7 +707,65 @@ describe('empty pane work: the popup', () => {
     house.gone(p)
     popup.dispose()
     p.setState(back(popup))
+    assert.equal(p.snapshot().folder, BASE)
     assert.deepEqual(pending(p), [])
+  })
+
+  test('opening from the popup is an opening in progress of the pane, and ends with the answer', async () => {
+    const p = await typed()
+    expand(p)
+    const popup = opening(p)
+    open(popup)
+    assert.equal(house.fills.length, 1)
+    assert.equal(house.fills[0]!.panelId, p.id)
+    assert.equal(house.fills[0]!.cwd, TYPED)
+    assert.deepEqual(labels(p), [FILL])
+    assert.equal(isBusy(popup), true)
+    await house.fills[0]!.reply()
+    assert.equal(isBusy(popup), false)
+    assert.deepEqual(labels(p), [FOLDER])
+  })
+
+  test('a refusal from the host shows in the popup and gives the folder back', async () => {
+    const p = await typed()
+    expand(p)
+    const popup = opening(p)
+    open(popup)
+    await house.fills[0]!.reply('A pasta não existe.')
+    assert.match(errorText(popup), /não existe/)
+    assert.equal(isBusy(popup), false)
+    assert.deepEqual(labels(p), [FOLDER])
+  })
+
+  test('an exception of the host while opening from the popup shows the fixed message and frees the button', async () => {
+    const seenRejections: unknown[] = []
+    const onRejection = (err: unknown): void => { seenRejections.push(err) }
+    process.on('unhandledRejection', onRejection)
+    try {
+      const p = await typed()
+      expand(p)
+      const popup = opening(p)
+      open(popup)
+      await house.fills[0]!.fail()
+      await settle()
+      assert.match(errorText(popup), /Não deu para abrir/)
+      assert.equal(isBusy(popup), false)
+      assert.deepEqual(labels(p), [FOLDER])
+      assert.deepEqual(seenRejections, [])
+    } finally { process.off('unhandledRejection', onRejection) }
+  })
+
+  test('the pane gone while the popup is open: Abrir still asks the host, which opens it where the person is', async () => {
+    const p = await typed()
+    expand(p)
+    const popup = opening(p)
+    house.gone(p)
+    open(popup)
+    assert.equal(house.fills.length, 1)
+    assert.equal(house.fills[0]!.panelId, p.id)
+    assert.deepEqual(pending(p), [])
+    await house.fills[0]!.reply()
+    assert.equal(isBusy(popup), false)
   })
 })
 
