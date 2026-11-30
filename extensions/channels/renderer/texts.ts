@@ -3,8 +3,9 @@
 // membro, moderador, calado).
 import { agentHue } from '../../../app/shared/agent-color.ts'
 import type { DialogSpec } from '../../../app/shared/dialog.ts'
-import type { PaneEmblem, PickItem } from '../../../app/renderer/ext-api.ts'
+import type { PaneEmblem, PickItem, PickSpec } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
+import { GROUP_IDS, GROUP_LABELS, channelGroupFolds, createGroupFolds, groupChannels, type GroupFolds, type GroupId } from './channel-groups.ts'
 import { isRoomName } from '../rules.ts'
 import { membersCount, type EmblemReader, type MembersAnswer } from './view-model.ts'
 
@@ -67,18 +68,29 @@ export function channelItem(c: ChannelSummary): PickItem<string> {
 }
 
 /**
- * The first step: the desk's own channel on top (featured) when the scope keeps it and it is open, then the open channels,
- * then the closed ones apart. Rows keep the daemon's order.
+ * The first step: the desk's own channel on top (featured, outside the groups) when the scope keeps it and it is open, then
+ * the groups (Conversas, Mesas, Efforts, Encerrados), each in the rule's order (channel-groups.ts).
  */
 export function channelPick(list: readonly ChannelSummary[], scope: ChannelScope, deskId: string | undefined): { featured?: PickItem<string>; items: PickItem<string>[] } {
   const kept = inScope(list, scope)
   const here = deskId === undefined ? undefined : kept.find(c => c.desk === deskId && !c.closed)
   const rest = kept.filter(c => c !== here)
-  const items = [
-    ...rest.filter(c => !c.closed).map(c => ({ ...channelItem(c), group: 'Canais abertos' })),
-    ...rest.filter(c => c.closed).map(c => ({ ...channelItem(c), group: 'Encerrados' })),
-  ]
+  const items = groupChannels(rest).flatMap(g => g.rows.map(c => ({ ...channelItem(c), group: g.label })))
   return { ...(here ? { featured: channelItem(here) } : {}), items }
+}
+
+/** A guard of the groups that lives in memory only: every group starts open and nothing is kept (the "Reabrir" picker). */
+export function openGroupFolds(): GroupFolds {
+  return createGroupFolds({ storage: () => ({ getItem: () => '[]', setItem: () => {} }) })
+}
+
+/** A `GroupFolds` (default: the kept choice) as the picker's `folds`: the picker speaks the group's label, the guard its id. */
+export function pickFolds(folds: GroupFolds = channelGroupFolds): NonNullable<PickSpec<string>['folds']> {
+  const idOf = (label: string): GroupId | undefined => GROUP_IDS.find(id => GROUP_LABELS[id] === label)
+  return {
+    closed: label => { const id = idOf(label); return id !== undefined && folds.isClosed(id) },
+    set: (label, closed) => { const id = idOf(label); if (id !== undefined) folds.set(id, closed) },
+  }
 }
 
 /** A channel the person named (by id, or by the name with or without the `#`). */

@@ -10,6 +10,8 @@ import type { HueName } from '../../app/shared/palette.ts'
 import { WEB_PANE_PREFIX } from '../browser/manifest.ts'
 import { browserEmbeds } from '../browser/renderer/embed.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
+import { groupChannels } from '../channels/renderer/channel-groups.ts'
+import { pickFolds } from '../channels/renderer/texts.ts'
 import { ownerBoard } from '../for-agents/renderer/owner-board.ts'
 import { processEmbeds } from '../processes/embed.ts'
 import { remoteEmbeds } from '../remote/renderer/embed.ts'
@@ -733,8 +735,11 @@ export function activate(ui: TetherUi): Disposable[] {
     pickChannel: () => ui.pick.list<string>({
       title: 'Escolher canal',
       placeholder: 'Nome do canal',
-      items: channelEmbeds.list().filter(c => !c.closed).map(c => ({ value: c.id, label: `#${c.name}`, ...(c.title && c.title !== c.name ? { detail: c.title } : {}) })),
+      items: groupChannels(channelEmbeds.list().filter(c => !c.closed)).flatMap(g => g.rows.map(c => ({
+        value: c.id, label: `#${c.name}`, group: g.label, ...(c.title && c.title !== c.name ? { detail: c.title } : {}),
+      }))),
       emptyText: 'Nenhum canal aberto',
+      folds: pickFolds(),
     }),
     // The pane that replaces a closed one starts from the last layout saved (the new pane may come before the old one's dispose).
     saved: () => { const p = livePane(); if (p) lastLayout = p.state; ui.layout.scheduleSave() },

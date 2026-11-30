@@ -6,7 +6,7 @@ import type { Disposable, PickSpec, TetherUi } from '../../../app/renderer/ext-a
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
 import {
-  NAME_PICK, PICK, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItems, muteDialog, removeDialog, reopenDialog,
+  NAME_PICK, PICK, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
   type JoinOutcome, type MemberText,
   type AgentChoice, type ChannelScope, type MemberGesture,
 } from './texts.ts'
@@ -134,7 +134,9 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
 
   const channelSpec = (list: readonly ChannelSummary[], scope: ChannelScope, text: { title: string; placeholder: string; empty: string }): PickSpec<string> => {
     const p = channelPick(list, scope, ui.desks.activeId())
-    return { title: text.title, placeholder: text.placeholder, emptyText: text.empty, ...(p.featured ? { featured: p.featured } : {}), items: p.items }
+    // "Reabrir" lists only Encerrados: the group starts open there and the choice is not kept (a guard of its own, per opening).
+    const folds = pickFolds(scope === 'closed' ? openGroupFolds() : undefined)
+    return { title: text.title, placeholder: text.placeholder, emptyText: text.empty, ...(p.featured ? { featured: p.featured } : {}), items: p.items, folds }
   }
 
   /** The channel of the argument, or the person's pick; undefined when she closed the picker (or the channel is not there). */
