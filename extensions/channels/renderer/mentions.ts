@@ -7,6 +7,9 @@
 const MENTION = /(^|[^\p{L}\p{N}_@-])@([\p{L}\p{N}_-]+)/gu
 const SEGMENT_SPLIT = /[^\p{L}\p{N}_-]+/u
 
+import type { ChannelSummary } from '../daemon/requests.ts'
+import { groupChannels } from './channel-groups.ts'
+
 const fold = (s: string): string => s.toLocaleLowerCase('pt-BR')
 
 /** The segments of a display name, folded: "soul · bancada" -> ["soul", "bancada"]. */
@@ -98,7 +101,15 @@ export const applyMention = (text: string, trigger: MentionTrigger, caret: numbe
 /** What the "#" list knows of a channel: its name and whether it is the one the box belongs to. */
 export interface ChannelChoice { name: string; current: boolean }
 
-/** The channels whose name holds the term anywhere (case- and accent-blind); the current channel goes last. */
+/**
+ * The "#" list's channels in the order of the groups (Conversas, Mesas, Efforts) and, inside each, the rule's order (channel-groups.ts).
+ * The list is a search: it shows no headers and keeps nothing folded, so the groups only give the order. Closed channels are not offered.
+ */
+export function channelChoices(open: readonly ChannelSummary[], currentId: string | undefined): ChannelChoice[] {
+  return groupChannels(open.filter(c => c.closed === undefined)).flatMap(g => g.rows).map(c => ({ name: c.name, current: c.id === currentId }))
+}
+
+/** The channels whose name holds the term anywhere (case- and accent-blind), in the order given; the current channel goes last. */
 export function filterChannelOptions(term: string, channels: readonly ChannelChoice[]): ChannelChoice[] {
   const t = plain(term)
   const kept = channels.filter(c => plain(c.name).includes(t))
