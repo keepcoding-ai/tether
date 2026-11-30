@@ -26,7 +26,7 @@ import { paintSummary } from './summary-view.ts'
 import {
   el, glyph, paintConversations, paintEfforts, paintFaces, paintFavorites, paintTree, paintWaiting, targetOf, type ColumnsContext,
 } from './columns.ts'
-import { flatRows, paneRowKey, treeKeyStep, type FlatRow } from './tree-keys.ts'
+import { entersPane, flatRows, paneRowKey, treeKeyStep, type FlatRow } from './tree-keys.ts'
 import { SystemView, type SystemViewHost } from './system-view.ts'
 import type { SystemSection } from '../system-rules.ts'
 
@@ -311,7 +311,9 @@ export class RegencyPane {
   constructor(host: RegencyHost) {
     this.host = host
     this.element = el('div', 'rg')
-    this.element.tabIndex = -1 // takes the keyboard when nothing in it can (`holdFocus`), outside the Tab order
+    this.element.tabIndex = -1 // takes the keyboard on an entry with no channel and when nothing in it can (`holdFocus`); outside the Tab order
+    this.element.setAttribute('role', 'group') // a name for when it has the keyboard; the landmark is already the frame's
+    this.element.setAttribute('aria-label', 'Regência')
     this.element.dataset.tier = 'desktop'
     if (host.readOnly) this.element.dataset.readonly = ''
     this.sysView = new SystemView(host.system, {
@@ -858,7 +860,8 @@ export class RegencyPane {
    */
   openSystemColumn(section?: SystemSection): void {
     const tier = this.tier
-    const had = this.right.contains(document.activeElement) || this.sysRail.contains(document.activeElement)
+    // On the pane itself the keyboard is on nothing yet: it goes to what was opened, as from the page's body.
+    const had = this.right.contains(document.activeElement) || this.sysRail.contains(document.activeElement) || document.activeElement === this.element
     this.setLayout(openSystemOn(this.state, tier, section))
     if (tier === 'tablet') { this.setSheet(false, false); this.paintSide() }
     this.paintColumn()
@@ -1011,10 +1014,32 @@ export class RegencyPane {
     this.focusRow(key)
   }
 
+  /**
+   * The automatic focus: the channel in the centre; with none, the pane itself (or what in it already has the keyboard), never
+   * a line. A line would count as the person's place when the width changes (`layoutOnTier`); from the pane, the first arrow
+   * or Tab goes in (`onEntryKey`).
+   */
   focus(): void {
     if (this.embed) this.embed.focus()
-    else [...this.element.querySelectorAll<HTMLElement>('[data-target]')].find(e => e.getClientRects().length > 0)?.focus({ preventScroll: true })
     this.holdFocus()
+  }
+
+  /** Where the first arrow goes: the first line on screen, else the first control. */
+  private firstStop(): HTMLElement | undefined {
+    const first = (sel: string): HTMLElement | undefined => [...this.element.querySelectorAll<HTMLElement>(sel)].find(shows)
+    return first('[data-target][tabindex]') ?? first('button:not(:disabled), input:not(:disabled), textarea:not(:disabled)')
+  }
+
+  /** A key with the keyboard on the pane itself: a plain arrow goes in; where that is the tree, its own keys work too. */
+  private onEntryKey(ev: KeyboardEvent): void {
+    const first = this.firstStop()
+    if (!first) return
+    if (entersPane(ev)) {
+      ev.preventDefault()
+      ev.stopPropagation()
+      first.focus({ preventScroll: true })
+      first.scrollIntoView({ block: 'nearest' })
+    } else if (this.treeHost.contains(first)) this.onTreeKey(ev, this.element) // on no row: Ctrl+F, Esc, Home and End
   }
 
   dispose(): void {
@@ -1562,6 +1587,7 @@ export class RegencyPane {
   private onKey(ev: KeyboardEvent): void {
     const t = ev.target instanceof HTMLElement ? ev.target : null
     if (!t || t.closest('.rg-center') && !t.closest('.rg-lists')) return
+    if (t === this.element) { this.onEntryKey(ev); return }
     if (t === this.searchInput) { this.onSearchKey(ev); return }
     if (t.dataset.key && this.treeHost.contains(t)) { this.onTreeKey(ev, t); return }
     if (t.matches('.rg-dec-in')) {

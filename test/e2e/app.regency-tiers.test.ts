@@ -45,6 +45,7 @@ type Rect = { left: number; top: number; right: number; bottom: number; width: n
 type Hooks = {
   panelIds(): string[]
   activeDesk(): string
+  switchDesk(id: string): void
   runCommand(id: string): Promise<string>
   peekState(): { open: boolean; pane?: string; mode?: 'modal' | 'docked' }
   ext: {
@@ -225,9 +226,50 @@ test('regency tiers: the tablet and the TV designs, and back to the desktop', { 
     }
 
     // Into the Regency, with a conversation in the centre and someone waiting for the person.
-    await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
-    await page.waitForFunction(d => window.__tether.activeDesk() === d, DESK)
-    await page.waitForFunction(p => window.__tether.panelIds().includes(p), PANE)
+    const enter = async (): Promise<void> => {
+      await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
+      await page.waitForFunction(d => window.__tether.activeDesk() === d, DESK)
+      await page.waitForFunction(p => window.__tether.panelIds().includes(p), PANE)
+    }
+    const leave = async (): Promise<void> => {
+      await page.evaluate(() => window.__tether.switchDesk('desk-1'))
+      await page.waitForFunction(() => window.__tether.activeDesk() === 'desk-1')
+      await until('the keyboard out of the Regency', async () => !(await keyboard()).inside)
+    }
+    /** Where the keyboard is: the pane itself, or what in it (its line, its column, and whether it shows). */
+    const keyboard = (): Promise<{ pane: boolean; inside: boolean; shows: boolean; line?: string; first?: string; column?: string }> => page.evaluate(() => {
+      const d = (globalThis as any).document
+      const a = d.activeElement
+      const rg = d.querySelector('.rg:not(.off)')
+      const first = [...(rg?.querySelectorAll('[data-target]') ?? [])].find((e: any) => e.getClientRects().length > 0) as any
+      return {
+        pane: rg !== null && a === rg, inside: rg !== null && rg.contains(a), shows: a.getClientRects().length > 0,
+        line: a.dataset?.target, first: first?.dataset.target,
+        column: a.closest('.rg-left') ? 'left' : a.closest('.rg-right') ? 'right' : undefined,
+      }
+    })
+    await enter()
+
+    // With no channel in the centre the automatic focus is the pane's own, with a name, never a line (here the left column is
+    // empty: the first line on screen is the tree's). The first arrow or Tab goes in.
+    console.log('step 0: the keyboard of an entry')
+    await until('the tree has lines', async () => (await keyboard()).first !== undefined)
+    assert.equal((await layout())?.channelId, undefined, 'no channel in the centre')
+    await until('the entry put the keyboard on the pane itself', async () => (await keyboard()).pane)
+    assert.equal(await page.locator('.rg:not(.off)').and(page.getByRole('group', { name: 'Regência', exact: true })).count(), 1, 'the pane has a name for a screen reader')
+    await page.keyboard.press('ArrowDown')
+    const arrow = await keyboard()
+    assert.ok(arrow.line !== undefined && arrow.line === arrow.first && arrow.shows, `the first arrow goes to the first line on screen: ${JSON.stringify(arrow)}`)
+    assert.equal(arrow.column, 'right', 'the first line is the tree\'s (the left column is empty)')
+    await leave()
+    await enter()
+    await until('the keyboard is on the pane again', async () => (await keyboard()).pane)
+    await page.keyboard.press('Tab')
+    const tab = await keyboard()
+    assert.ok(tab.inside && !tab.pane && tab.shows, `Tab goes to a control on screen: ${JSON.stringify(tab)}`)
+    await leave()
+    await enter()
+    await until('the keyboard is on the pane a third time', async () => (await keyboard()).pane)
     const made = await ch.create(USER, { name: 'obra', title: 'Obra' })
     assert.ok(made.ok)
     const obra = made.channel.id
