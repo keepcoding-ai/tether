@@ -296,6 +296,13 @@ class Gallery {
     await saveStack(this.app, await stripPieces(this.page, id), join(SHOTS, `tab-gallery-${name}.png`))
   }
 
+  /** The strip as it is now, to be saved with `saveStrips` (alone or under another). */
+  strip(id: string): Promise<string[]> { return stripPieces(this.page, id) }
+
+  async saveStrips(pieces: readonly string[], name: string): Promise<void> {
+    await saveStack(this.app, pieces, join(SHOTS, `tab-gallery-${name}.png`))
+  }
+
   shotWindow(name: string): Promise<Buffer> {
     return this.page.screenshot({ path: join(SHOTS, `tab-gallery-${name}.png`), scale: 'css' })
   }
@@ -567,8 +574,6 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
         assert.notEqual(tab(conf).attention, '', 'the channel does ask for attention')
         assert.equal(tab(conf).seal, '', 'and its counter speaks for the seal')
         shows(news, 'tab-unread')
-        shows(effort, 'emb-chip', 'ext-emblem')
-        assert.ok(tab(effort).extLine, 'the effort has the extension\'s line')
         for (const id of [theirs, person]) shows(id, 'tab-owner')
         shows(slow, 'tab-owner', 'loading')
         for (const id of procs) shows(id, 'tab-process')
@@ -580,10 +585,24 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
         const under = tab(procs[0]!).screen
         await page.mouse.move(under.left + 30, under.top + under.height / 2)
         await g.settle()
-        await g.shotStrip(ref, `marcas-com-mouse-em-processo-${SCHEME_NAME[scheme]}-1920x1080`)
+        const firstStrip = await g.strip(ref)
         if (scheme === 'light') await g.shotWindow('janela-marcas-claro-1920x1080')
         await g.activate(busy)
         await g.hover()
+
+        // Second pass: the effort, which the strip above hides (it was the first used). Active once, then another tab
+        // takes its place, so it is inactive and on screen; every tab on screen is measured again.
+        await page.mouse.move(2, 2)
+        await g.activate(effort)
+        await g.activate(ref)
+        const again = await g.checkNow('marcas, frente')
+        const eff = again.find(x => x.id === effort)
+        assert.ok(eff, `${effort} is on screen among ${again.map(x => x.id).join(', ')}`)
+        assert.ok(!eff.active, 'the effort is inactive')
+        const effParts = eff.parts.flatMap(p => p.what.split('.'))
+        for (const w of ['emb-chip', 'ext-emblem']) if (!effParts.includes(w)) problems.add(`${eff.type} lacks ${w}`, `it shows ${effParts.join(', ')}`, g.where('marcas, frente'))
+        assert.ok(eff.extLine, 'the effort has the extension\'s line')
+        await g.saveStrips([...firstStrip, ...await g.strip(ref)], `marcas-com-mouse-em-processo-${SCHEME_NAME[scheme]}-1920x1080`)
       })
       await g.step(`marcas apertadas ${SCHEME_NAME[scheme]}`, async () => {
         await g.resize(800, 600)
