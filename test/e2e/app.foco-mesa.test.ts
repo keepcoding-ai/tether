@@ -178,6 +178,8 @@ test('Foco de Mesa: a pad with the keyboard keeps the aura on the desk, files op
   mkdirSync(artifacts, { recursive: true })
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-foco-mesa-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const work = mkdtempSync(join(tmpdir(), 'tether-foco-mesa-work-'))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
@@ -210,7 +212,8 @@ test('Foco de Mesa: a pad with the keyboard keeps the aura on the desk, files op
     await page.locator(`.pad-frames .note-panel[data-note-id="${padNote.id}"] .monaco-editor`).click()
     await page.keyboard.type('digitando na prancheta')
     await page.waitForFunction(id => window.__tether.note(id)?.text === 'digitando na prancheta', padNote.id)
-    await page.waitForFunction(() => document.querySelectorAll('#workbench .frame.focused').length === 1 && !!document.querySelector('#dock .frame.focused') && document.querySelectorAll('.pad-frames .frame.kbd-focused').length === 1)
+    // Each hidden desk (the system desks are always there) keeps its own Foco de Mesa: what counts is everything outside them, pads included.
+    await page.waitForFunction(() => document.querySelectorAll('#workbench .frame.focused:not(.desk-layer.inactive *)').length === 1 && !!document.querySelector('#dock .desk-layer:not(.inactive) .frame.focused') && document.querySelectorAll('.pad-frames .frame.kbd-focused').length === 1)
     assert.ok(await h.rect(page, `#dock .frame.focused ${tab(a)}`), 'the Foco de Mesa is still a\'s frame')
     const padLook = await page.evaluate(() => {
       const f = document.querySelector('.pad-frames .frame.kbd-focused') as Element
