@@ -112,6 +112,8 @@ export class KeysHouse {
   /** How many times it would have written the file. */
   writes = 0
   writeFails = false
+  /** The table does not take what the screen applies. */
+  applyThrows = false
   type!: PaneType
   readonly commandRuns = new Map<string, () => void>()
   private fileListeners = new Set<() => void>()
@@ -128,7 +130,7 @@ export class KeysHouse {
       keybindings: {
         commands: () => this.commands,
         table: () => new KeyTable(this.bindings),
-        apply: (next: Keybinding[]) => { this.applied.push(next); this.bindings = next },
+        apply: (next: Keybinding[]) => { if (this.applyThrows) throw new Error('not taken'); this.applied.push(next); this.bindings = next },
         defaults: () => [],
         file: () => ({ path: '', warnings: [] }),
         fixed: () => [],
