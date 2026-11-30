@@ -141,6 +141,8 @@ test('app terminal links: Ctrl+click opens the printed path (opening folder, tab
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-termlinks-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const base = mkdtempSync(join(tmpdir(), 'tether-tl-'))
   const open = join(base, 'open'), other = join(base, 'other'), abs = join(base, 'abs')
   const files: Record<string, string> = {
