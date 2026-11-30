@@ -280,9 +280,14 @@ export const refusalWords = (code: string): string => REFUSALS[code] ?? `Não fo
 /** `reason` is the daemon's own message, told together with the plain words. */
 export function failedDialog(what: string, code: string, reason?: string): DialogSpec {
   const words = refusalWords(code)
+  return refusedDialog(what, reason !== undefined && reason !== '' ? `${words} O tetherd respondeu: ${reason}` : words)
+}
+
+/** A refusal already in plain words (the feed's acts answer so): the same dialog as `failedDialog`. */
+export function refusedDialog(what: string, message: string): DialogSpec {
   return {
     situation: 'channels.failed', tone: 'warn', icon: 'shield-warning',
-    title: what, message: reason !== undefined && reason !== '' ? `${words} O tetherd respondeu: ${reason}` : words,
+    title: what, message,
     choices: [{ id: 'ok', icon: 'check', label: 'Entendi', consequence: 'Nada foi alterado.', tone: 'safe' }],
   }
 }
@@ -413,7 +418,7 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
   ]
 }
 
-export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'closePane' | 'close' | 'reopen'
+export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'star' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'closePane' | 'close' | 'reopen'
 
 /** A row of the channel's menu: an act the pane runs (`id`), a line of information, or a separator. */
 export type ChannelMenuEntry =
@@ -421,8 +426,20 @@ export type ChannelMenuEntry =
   | 'sep'
   | { id: ChannelMenuId; icon: string; label: string; danger?: boolean; checked?: boolean; disabled?: boolean }
 
-/** What the pane knows that the daemon does not: whether the members column is open now. */
-export interface ChannelMenuView { membersOpen: boolean }
+/**
+ * What the pane knows that the daemon does not: whether the members column is open now, and the star: `star` is present only
+ * where the host can star (`on` is the channel's CURRENT state); without it the menu has no star row.
+ */
+export interface ChannelMenuView { membersOpen: boolean; star?: { on: boolean } }
+
+/** The star's rows of the channel's menu and the words of its buttons (the popover's too). */
+export const STAR_TEXT = {
+  put: 'Pôr nos favoritos',
+  take: 'Tirar dos favoritos',
+  putNamed: (name: string): string => `Pôr #${name} nos favoritos`,
+  takeNamed: (name: string): string => `Tirar #${name} dos favoritos`,
+  failed: 'Favoritar canal',
+} as const
 
 /**
  * The channel's one menu (plan 2.5), drawn for the tab (right click) and for the bar's "⋯": two lines of information, the gestures,
@@ -442,6 +459,7 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   if (!closed) rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu })
   if (count > 0) rows.push({ id: 'members', icon: 'sidebar-simple', label: PANE_TEXT.members, checked: view.membersOpen })
   rows.push({ id: 'toEnd', icon: 'arrow-line-down', label: PANE_TEXT.toEnd })
+  if (view.star) rows.push(view.star.on ? { id: 'star', icon: 'star-fill', label: STAR_TEXT.take } : { id: 'star', icon: 'star', label: STAR_TEXT.put })
   if (!closed) {
     rows.push({ id: 'mute', icon: ICON.mute, label: 'Calar agente…', ...(nobody ? { disabled: true } : {}) })
     if (muted > 0) rows.push({ id: 'unmute', icon: ICON.unmute, label: 'Devolver a voz…' })

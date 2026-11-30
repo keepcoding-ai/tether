@@ -66,6 +66,21 @@ test('the "#" list: groups first (Conversas, Mesas, Efforts), the rule\'s order 
   assert.deepEqual(filterChannelOptions('OBITO', all).map(c => c.name), ['Óbito'])
 })
 
+test('the "#" list with stars: favourites first in the name order, the current one last even when starred, no headers', () => {
+  const at = new Date().toISOString()
+  const ch = (id: string, name: string, extra: Partial<ChannelSummary> = {}): ChannelSummary =>
+    ({ id, name, title: name, owner: { kind: 'user' }, members: 1, seenByUser: 0, createdAt: at, ...extra })
+  const open = [
+    ch('a', 'alfa'), ch('z', 'zeta', { starred: true }), ch('m', 'mesa-x', { desk: 'd', starred: true }),
+    ch('e', 'effort-y', { linked: true, starred: true }), ch('b', 'beta', { starred: true }),
+    ch('x', 'velha', { starred: true, closed: { at, by: 'user' } as ChannelSummary['closed'] }),
+  ]
+  const all = channelChoices(open, 'b')
+  assert.deepEqual(all.map(c => c.name), ['beta', 'effort-y', 'mesa-x', 'zeta', 'alfa'], 'closed stays out even with a star')
+  assert.ok(all.every(c => Object.keys(c).sort().join() === 'current,name'), 'only names: no headers')
+  assert.deepEqual(filterChannelOptions('', all).map(c => c.name), ['effort-y', 'mesa-x', 'zeta', 'alfa', 'beta'], 'the current starred channel goes last')
+})
+
 test('the "#" filter: anywhere in the name, case- and accent-blind, the current channel last', () => {
   const chans = [{ name: 'obra', current: true }, { name: 'conferência', current: false }, { name: 'obras-gerais', current: false }]
   assert.deepEqual(filterChannelOptions('', chans).map(c => c.name), ['conferência', 'obras-gerais', 'obra'])
