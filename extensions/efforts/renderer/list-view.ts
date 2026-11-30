@@ -2,7 +2,7 @@
 // Each tier shows its own columns (CSS by `data-tier`, columns in board-rules.ts): mobile turns each row into a card. The time
 // column is read again by `tick` (the pane's one clock); the rows are reconciled like the cards.
 import { STATUS_LABEL, type Summary } from '../rules.ts'
-import { clip, codeMark, decisionMark, deskTag, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
+import { checklistMark, clip, codeMark, decisionMark, deskTag, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
 import { el, reconcile } from './dom.ts'
 import type { OpenHow } from './host.ts'
 import type { ListColumn } from './board-rules.ts'
@@ -79,7 +79,7 @@ export function createList(open: (id: string, how: OpenHow) => void, sortBy: (ke
     ago.dataset.iso = s.updated
     ago.title = new Date(s.updated).toLocaleString('pt-BR')
     tr.append(
-      cell('title', 'ef-c-title', el('span', 'ef-c-title-tx', s.title), clip(s), codeMark(ctx.codeSignalOf?.(s))),
+      cell('title', 'ef-c-title', el('span', 'ef-c-title-tx', s.title), clip(s), checklistMark(s), codeMark(ctx.codeSignalOf?.(s))),
       cell('status', 'ef-c-status', el('span', 'ef-badge', STATUS_LABEL[s.status])),
       cell('owner', 'ef-c-owner', ownerBlock(s, ctx)),
       cell('decision', 'ef-c-dec', decisionMark(s) ?? (s.now ? el('span', 'ef-c-now', s.now) : el('span', 'ef-mut', '—'))),

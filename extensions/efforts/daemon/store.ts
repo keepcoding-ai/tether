@@ -56,8 +56,6 @@ export interface CreateInput {
 export type Patch = Partial<Record<Exclude<PatchField, 'labels' | 'code'>, string | null>> & { labels?: string[] | null; code?: CodeRef[] | null }
 export interface LabelInput { id?: string; text: string; icon?: string; fg: string; bg: string; pinned?: boolean }
 export interface Attachment { name: string; size: number; modified: string }
-/** A summary as the index keeps it: `checklist` is the count of each list, present only when the effort has steps. */
-export type IndexSummary = Summary & { checklist?: ChecklistCount }
 /** What a gesture on the checklist gives back: the step it touched (as it is now; as it was, for `remove`) and the lists after it. */
 export interface CheckOutcome { item: CheckItem; changed: boolean; checklist: Checklist; checklistCount: ChecklistCount }
 export type ChangeEvent = { kind: 'effort'; id: string; summary?: Summary } | { kind: 'labels' }
@@ -188,11 +186,11 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
     return r
   }
 
-  async function summarize(effort: Effort): Promise<IndexSummary> {
+  async function summarize(effort: Effort): Promise<Summary> {
     const [decisions, attachments, checklist] = await Promise.all([readDecisions(effort.id), listAttachments(effort.id), readChecklist(effort.id)])
     const open = decisions.filter(isOpen).sort((a, b) => (a.askedAt < b.askedAt ? -1 : a.askedAt > b.askedAt ? 1 : 0))
     const count = countChecklist(checklist)
-    const s: IndexSummary = summaryOf(effort, open.length, attachments.length, open[0])
+    const s: Summary = summaryOf(effort, open.length, attachments.length, open[0])
     if (count.agent.total + count.user.total > 0) s.checklist = count
     return s
   }

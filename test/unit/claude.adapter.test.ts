@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { readdir as readdirP } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { claudeAdapter, cleanEnv, hookSettings, encodeProjectDir, watchTitleWith, withCommandDirOnPath } from '../../src/agents/claude.ts'
+import { claudeAdapter, cleanEnv, hookSettings, encodeProjectDir, watchTitleWith, withCommandDirOnPath, withoutSessionChoice } from '../../src/agents/claude.ts'
 import { findTranscript, lastCustomTitle } from '../../src/agents/claude-sync.ts'
 import { resolveClaudeCommand } from '../../src/exec/ops-agents.ts'
 import type { Binding, SlotMeta } from '../../src/core/event.ts'
@@ -91,6 +91,45 @@ describe('claudeAdapter.plan', () => {
     const plan = await claudeAdapter.plan({ slot, home, resume: binding, extraArgs: [] })
     assert.deepEqual(plan.args, ['--settings', join(home, 'claude-settings.json'), '--resume', binding.sessionId, '--model', 'haiku'])
     assert.equal(plan.cwd, binding.cwd)
+  })
+
+  test('resume: every form of the session options is dropped, with its value; the rest stays', () => {
+    const cases: [string[], string[]][] = [
+      [['--resume', 'x'], []], [['-r', 'x'], []], [['--resume=x'], []], [['-rx'], []], [['--resume'], []], [['-r'], []],
+      [['--continue'], []], [['-c'], []], [['--continue=x'], []],
+      [['--session-id', 'x'], []], [['--session-id', '-x'], []], [['--session-id=x'], []], [['--session-id'], []],
+      [['--fork-session'], []], [['--fork-session=true'], []],
+      [['--resume', '--fork-session', '--model', 'opus'], ['--model', 'opus']],
+      [['-r', '--model', 'opus'], ['--model', 'opus']],
+      [['--fork-session', 'prompt'], ['prompt']], [['-c', 'prompt'], ['prompt']],
+      [['-pc'], ['-p']], [['-cp', 'prompt'], ['-p', 'prompt']], [['-cr', 'x', 'prompt'], ['prompt']], [['-prx', 'prompt'], ['-p', 'prompt']],
+      [['--model', 'opus', '--effort', 'high', '--resume', 'x', '--fork-session'], ['--model', 'opus', '--effort', 'high']],
+    ]
+    for (const [args, left] of cases) assert.deepEqual(withoutSessionChoice(args), left, args.join(' '))
+  })
+
+  test('resume: the value of another option that looks like a session option stays, and everything from -- on', () => {
+    for (const args of [
+      ['--append-system-prompt', '--fork-session'], ['--append-system-prompt', '-c'], ['--system-prompt', '--resume', '--model', 'opus'],
+      ['--append-system-prompt=--resume x'], ['-n', '-c'], ['--name', '--continue'], ['-n-c'], ['-dr'], ['--model', '--'],
+      ['--add-dir', '-r', 'second'], ['--allowedTools', 'Read', 'Edit'], ['--resume-session-at', 'm1'], ['--fork-sessions'],
+      ['--', '--resume', 'x', '-c', '--fork-session'],
+    ]) assert.deepEqual(withoutSessionChoice(args), args, args.join(' '))
+    assert.deepEqual(withoutSessionChoice(['--model', '--', '--fork-session']), ['--model', '--'], 'a -- that is a value ends nothing')
+    assert.deepEqual(withoutSessionChoice(['--resume', '--', '--fork-session']), ['--', '--fork-session'])
+    assert.deepEqual(withoutSessionChoice(['--session-id', 'x', '-n', '-c', '--fork-session', '--verbose']), ['-n', '-c', '--verbose'])
+  })
+
+  test('a slot created with --resume <base> --fork-session: the first open uses them, a resume does not, the stored args stay', async () => {
+    const home = homes.make()
+    const args = ['--model', 'opus', '--resume', 'base', '--fork-session']
+    const born = { ...slot, args: [...args] }
+    const settings = ['--settings', join(home, 'claude-settings.json')]
+    const first = await claudeAdapter.plan({ slot: born, home, extraArgs: [] })
+    assert.deepEqual(first.args, [...settings, ...args])
+    const resumed = await claudeAdapter.plan({ slot: born, home, resume: binding, extraArgs: ['-c'], profile: { args: ['-rother', '--verbose'] } })
+    assert.deepEqual(resumed.args, [...settings, '--resume', binding.sessionId, '--verbose', '--model', 'opus'])
+    assert.deepEqual(born.args, args)
   })
 
   test('env: every inherited CLAUDE* var removed (any case), everything else kept, TETHER vars set', async () => {
