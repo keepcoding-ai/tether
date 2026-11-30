@@ -1,4 +1,4 @@
-// A stand-in for the page, with only what the channel's view and the effort's pane use: elements that hold children, text, classes, attributes and
+// A stand-in for the page, with only what the channel's view, the effort's pane and the Regency's use: elements that hold children, text, classes, attributes and
 // listeners, and a small selector. It has no layout, no caret drawing and no browser behaviour of its own (no blur on a
 // removal, no Tab order): what depends on those is for the E2E.
 import { fileURLToPath } from 'node:url'
@@ -26,6 +26,13 @@ class FakeNode {
     p.childNodes.splice(p.childNodes.indexOf(this), 1, next)
     next.parentElement = p
     this.parentElement = null
+  }
+  after(next: FakeNode): void {
+    const p = this.parentElement
+    if (!p) return
+    next.remove()
+    p.childNodes.splice(p.childNodes.indexOf(this) + 1, 0, next)
+    next.parentElement = p
   }
 }
 
@@ -83,6 +90,8 @@ export class FakeElement extends FakeNode {
   get children(): FakeElement[] { return this.childNodes.filter(n => n instanceof FakeElement) }
   get firstChild(): FakeNode | null { return this.childNodes[0] ?? null }
   get firstElementChild(): FakeElement | null { return this.children[0] ?? null }
+  get lastElementChild(): FakeElement | null { return this.children.at(-1) ?? null }
+  get childElementCount(): number { return this.children.length }
 
   private insert(at: number, nodes: ReadonlyArray<FakeNode | string>): void {
     for (const n of nodes) {
@@ -141,7 +150,25 @@ export class FakeElement extends FakeNode {
   getClientRects(): unknown[] { return [] }
   getBoundingClientRect(): Record<string, number> { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 } }
 
-  private matches(compound: string): boolean {
+  /** A list of selectors, each with descendants (` `) and children (` > `). */
+  matches(selectors: string): boolean {
+    return selectors.split(',').some(one => {
+      const parts = one.trim().split(/\s+/)
+      if (!this.is(parts.pop()!)) return false
+      let up = this.parentElement
+      while (parts.length > 0) {
+        let part = parts.pop()!
+        if (part === '>') {
+          part = parts.pop()!
+          if (!up?.is(part)) return false
+        } else while (up && !up.is(part)) up = up.parentElement
+        if (!up) return false
+        up = up.parentElement
+      }
+      return true
+    })
+  }
+  private is(compound: string): boolean {
     for (const m of compound.matchAll(/^[a-zA-Z]+|\.[\w-]+|#[\w-]+|\[[^\]]+\]/g)) {
       const part = m[0]
       const [, name = '', value] = /^\[([\w-]+)(?:="(.*)")?\]$/.exec(part) ?? []
@@ -164,15 +191,7 @@ export class FakeElement extends FakeNode {
     return all.filter(e => selectors.split(',').some(one => {
       const selector = one.trim()
       if (selector.startsWith(':scope > ')) return e.parentElement === this && e.matches(selector.slice(9))
-      const parts = selector.split(/\s+/)
-      if (!e.matches(parts.pop()!)) return false
-      let up = e.parentElement
-      for (const part of parts.reverse()) {
-        while (up && !up.matches(part)) up = up.parentElement
-        if (!up) return false
-        up = up.parentElement
-      }
-      return true
+      return e.matches(selector)
     }))
   }
   querySelector(selectors: string): FakeElement | null { return this.querySelectorAll(selectors)[0] ?? null }
