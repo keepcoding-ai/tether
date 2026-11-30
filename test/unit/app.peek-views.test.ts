@@ -85,6 +85,22 @@ describe('"Abrir nesta mesa"', () => {
     const tab = house.tabs.get('note:1')!
     assert.deepEqual([tab.title, tab.params], ['A', params])
   })
+
+  test('today: what the screen changed in its title and params does not go to the tab, nor to the spec', () => {
+    const type = new ProbeType('note')
+    const house = probes(type)
+    const params = { path: 'a.md' }
+    for (const desk of [undefined, 'there']) {
+      house.main.peekNew('note', { id: 'note:1', title: 'A', params })
+      const { api } = type.made.at(-1)!
+      assert.deepEqual(during(house, () => { api.setTitle('B'); api.updateParameters({ path: 'b.md', line: 3 }) }), [], 'nothing is saved')
+      house.card.close()
+      house.main.openScreenTab('note', desk)
+      const tab = house.tabs.get('note:1')!
+      assert.deepEqual([tab.title, tab.params, params], ['A', { path: 'a.md' }, { path: 'a.md' }])
+      house.closeTab('note:1')
+    }
+  })
 })
 
 const step = (id: string): object => ({ id, text: `Passo ${id}`, state: 'queued', by: 'a1', byName: 'ana', at: '' })

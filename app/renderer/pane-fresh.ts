@@ -25,15 +25,19 @@ function emitter<T>(): { on: (l: Listener<T>) => Disposable; fire: (e: T) => voi
   }
 }
 
-/** The stand-in for dockview's panel api a copy outside dockview is initialised with (the members the pane types read). */
-export function standInApi(copy: { id: string; title: string; params: Record<string, unknown> }): unknown {
-  let title = copy.title
-  let params = copy.params
+/**
+ * The stand-in for dockview's panel api a content outside dockview (a copy, or the card's screen) is initialised with: the
+ * members the pane types read. `title` and `getParameters()` are the content's as it changed them; the ones given stay as
+ * they were, nothing goes to the layout, and no one is told but who listens to this api (the content itself).
+ */
+export function standInApi(pane: { id: string; title: string; params: Record<string, unknown> }) {
+  let title = pane.title
+  let params = pane.params
   const titleE = emitter<{ title: string }>()
   const paramsE = emitter<Record<string, unknown>>()
   const never = (): Disposable => ({ dispose: () => {} })
   return {
-    id: copy.id,
+    id: pane.id,
     get title() { return title },
     get isVisible() { return true },
     get isActive() { return true },
@@ -54,7 +58,12 @@ export function standInApi(copy: { id: string; title: string; params: Record<str
     onDidTitleChange: titleE.on,
     onDidParametersChange: paramsE.on,
     setTitle: (t: string) => { title = t; titleE.fire({ title: t }) },
-    updateParameters: (p: Record<string, unknown>) => { params = { ...params, ...p }; paramsE.fire(params) },
+    // As dockview joins them (DockviewPanel.update): the first level only, an undefined takes its key out, a null stays.
+    updateParameters: (p: Record<string, unknown>) => {
+      params = { ...params, ...p }
+      for (const key of Object.keys(p)) if (p[key] === undefined) delete params[key]
+      paramsE.fire(params)
+    },
     getParameters: () => params,
     setActive: () => {},
     setVisible: () => {},

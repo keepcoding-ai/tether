@@ -114,9 +114,9 @@ interface MainCode {
   lendPane(paneId: string, host: FakeElement, lost: () => void): Loan | string
 }
 
-/** The top-level functions and variables of main.ts with these names, as JavaScript (`peekApi` is gone once it is fixed). */
+/** The top-level functions and variables of main.ts with these names, as JavaScript. */
 function mainCode(): string {
-  const names = new Set(['peekApi', 'peekNewPane', 'peekSeq', 'peekNew', 'openScreenTab', 'lendPane'])
+  const names = new Set(['peekNewPane', 'peekSeq', 'peekNew', 'openScreenTab', 'lendPane'])
   const text = readFileSync(new URL('../../../app/renderer/main.ts', import.meta.url), 'utf8')
   const source = ts.createSourceFile('main.ts', text, ts.ScriptTarget.Latest)
   const found = source.statements.filter(s =>

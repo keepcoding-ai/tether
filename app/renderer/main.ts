@@ -82,7 +82,7 @@ import { slotTabLetter, terminalTab } from './terminal-tab.ts'
 import { tabMark, tabMarkTip } from './turn-rules.ts'
 import { lendRefusal, paneLendPlan, type LendRefusal, type LoanState } from './pane-loan-rules.ts'
 import { lentNoticeElement, PaneShell, type ShellLoan } from './pane-shell.ts'
-import { lendFresh } from './pane-fresh.ts'
+import { lendFresh, standInApi } from './pane-fresh.ts'
 import { emptyLayout as emptyPaneLayout, extensionsLayout, terminalLayout, TERMINAL_COMPONENT, TERMINAL_TAB } from './core-pane-layouts.ts'
 import { activateExtensions } from '../shared/ext-activation.ts'
 import { registerAgentUi } from './agent-ui.ts'
@@ -2222,12 +2222,6 @@ function createPeekPanel(slotId: string): TerminalPanel {
   return panel
 }
 
-/** The same minimal api as the card's terminal: always active, parameters that never change; a title set is let go (the card has no tab). */
-function peekApi(id: string): unknown {
-  const none = { dispose: () => {} }
-  return { id, isActive: true, onDidActiveChange: () => none, onDidParametersChange: () => none, setTitle: () => {} }
-}
-
 /**
  * A system screen (a pane type without a slot: Configurações, Atalhos de teclado, Extensões) in the peek card, ONE instance:
  * a live tab of the type is brought forward instead (the card closes); the one already in the card gets the keyboard; else
@@ -2281,7 +2275,10 @@ function peekNew(typeId: string, spec?: PeekNewSpec, from?: HTMLElement): string
     ? { typeId, ...(id !== undefined ? { id } : {}), ...(spec.title !== undefined ? { title: spec.title } : {}), ...(spec.params !== undefined ? { params: spec.params } : {}) }
     : undefined
   const content = type.create()
-  content.init({ params: options.params ?? {}, api: peekApi(options.id), title: options.title } as unknown as GroupPanelPartInitParameters)
+  const params = options.params ?? {}
+  // What it changes in its title and params stays in this api: the card's header, and the tab made from it, keep the spec's.
+  const api = standInApi({ id: options.id, title: options.title ?? typeId, params })
+  content.init({ params, api, title: options.title } as unknown as GroupPanelPartInitParameters)
   const paneId = options.id
   peekCard.openScreen({
     paneId, typeId, title: options.title ?? typeId, icon: type.icon as IconName, element: content.element,
