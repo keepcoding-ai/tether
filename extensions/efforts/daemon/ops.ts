@@ -122,9 +122,13 @@ export async function createEffort(ctx: EffortsCtx, by: Author, a: CreateArgs): 
     ...(a.next !== undefined ? { next: a.next } : {}), ...(a.link !== undefined ? { link: a.link } : {}),
     ...(a.request !== undefined ? { request: a.request } : {}), ...(a.requestFrom !== undefined ? { requestFrom: a.requestFrom } : {}),
     ...(a.body !== undefined ? { body: a.body } : {}),
-  }, by)
-  if (effort.desk) await ctx.store.setDeskLink(effort.id, { desk: effort.desk })
-  return openChannel(ctx, effort, by)
+  }, by, { channelPending: true })
+  try {
+    if (effort.desk) await ctx.store.setDeskLink(effort.id, { desk: effort.desk })
+    return await openChannel(ctx, effort, by)
+  } finally {
+    ctx.store.channelSettled(effort.id)
+  }
 }
 
 export interface ListArgs { status?: string; owner?: string; desk?: string; labels?: string[]; limit?: number; cursor?: string }

@@ -30,6 +30,7 @@ import {
   type TreeFilter, type DecisionInput, type EffortInput,
 } from './model.ts'
 import { effortEmbeds } from '../efforts/renderer/embed.ts'
+import { effortChannelOf } from './effort-click-rules.ts'
 import { DEFAULT_LAYOUT, layoutParams, modeActionLabel, type RegencyLayout } from './renderer/layout-rules.ts'
 import { RegencyPane, type RegencyHost, type TreeQuery } from './renderer/pane.ts'
 import { regencyTab } from './renderer/tab.ts'
@@ -135,9 +136,11 @@ export function activate(ui: TetherUi): Disposable[] {
     if (!effortEmbeds.available()) return input
     const midnight = new Date()
     midnight.setHours(0, 0, 0, 0)
+    const listed = new Set(input.channels.map(c => c.id))
     const efforts: EffortInput[] = effortEmbeds.list().map(s => ({
       id: s.id, title: s.title, status: s.status, owner: s.owner, ownerName: s.ownerName, openDecisions: s.openDecisions, updated: s.updated,
       ...(s.channel ? { channel: s.channel } : {}),
+      ...(effortChannelOf(s, channelEmbeds.active, id => listed.has(id)).is === 'waiting' ? { channelSoon: true as const } : {}),
     }))
     const decisions: DecisionInput[] = effortEmbeds.decisions().map(d => ({
       effortId: d.effortId, id: d.id, question: d.question, askedByName: d.askedByName, askedAt: d.askedAt, rev: d.rev, ...(d.options ? { options: [...d.options] } : {}),
@@ -249,6 +252,7 @@ export function activate(ui: TetherUi): Disposable[] {
 
   /** Goes to what a row names, as the person asked by a click: its desk comes forward and it gets the keyboard. */
   const go = (t: Target): void => {
+    livePane()?.cancelClick()
     if (t.kind === 'agent') { if (!ui.agents.focus(t.id)) ui.panes.reveal(t.id) }
     else if (t.kind === 'pane') ui.panes.reveal(t.id)
     else if (t.kind === 'channel') livePane()?.select(t.id)
@@ -262,6 +266,7 @@ export function activate(ui: TetherUi): Disposable[] {
    */
   const openQuickView = (t: Target, focus = false): void => {
     if (t.kind !== 'agent' && t.kind !== 'pane') return
+    livePane()?.cancelClick()
     const type = t.kind === 'pane' ? ui.panes.describe(t.id)?.type : undefined
     if (type && SCREEN_TYPES.has(type)) { ui.panes.peekScreen(type); return }
     const over = livePane()?.quickAnchor()
@@ -282,7 +287,11 @@ export function activate(ui: TetherUi): Disposable[] {
   }
 
   /** The card closed (by any way): the mark goes. Checked a frame later, so a swap of the card's content does not clear it. */
+  let peekWas = false
   const peekWatch = new MutationObserver(() => {
+    const open = peekOpen()
+    if (open && !peekWas) livePane()?.cancelClick() // a quick view opened, by any way
+    peekWas = open
     requestAnimationFrame(() => { if (quickId !== undefined && !peekOpen()) { quickId = undefined; livePane()?.markQuick() } })
   })
   peekWatch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-open'] })
@@ -425,7 +434,7 @@ export function activate(ui: TetherUi): Disposable[] {
       const roomId = effortEmbeds.list().find(s => s.id === id)?.channel
       const room = roomId ? channelEmbeds.list().find(c => c.id === roomId) : undefined
       ui.menus.context(x, y, [
-        { icon: 'clipboard-text', label: 'Abrir como guia', run: () => { effortEmbeds.open(id, { alt: false, ctrl: false }) } },
+        { icon: 'clipboard-text', label: 'Abrir como guia', run: () => { livePane()?.cancelClick(); effortEmbeds.open(id, { alt: false, ctrl: false }) } },
         ...(room ? [{ icon: room.starred ? 'star-fill' : 'star', label: room.starred ? STAR_TEXT.take : STAR_TEXT.put, run: () => { livePane()?.toggleStar(room.id) } }] : []),
       ])
       return
@@ -763,10 +772,8 @@ export function activate(ui: TetherUi): Disposable[] {
         const over = livePane()?.quickAnchor()
         if (over) effortEmbeds.peek(id, over, how.ctrl)
       },
-      channelOf: id => {
-        const ch = effortEmbeds.list().find(s => s.id === id)?.channel
-        return ch && channelEmbeds.list().some(c => c.id === ch) ? ch : undefined
-      },
+      channelOf: id => effortChannelOf(effortEmbeds.list().find(s => s.id === id), channelEmbeds.active, ch => channelEmbeds.list().some(c => c.id === ch)),
+      clickFailed: why => showToast(why === 'none' ? 'Esta frente ficou sem canal. Clique de novo para abrir a guia' : 'O canal desta frente ainda não está disponível'),
       peek: id => { const over = livePane()?.quickAnchor(); if (over) effortEmbeds.open(id, { alt: false, ctrl: false, space: true, over }) },
       create: opener => { void effortEmbeds.create(opener) },
       answer: (effortId, decisionId, a) => {
@@ -911,6 +918,8 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.sessions.onDidChange(() => { closedCache = undefined; schedule() }),
     ui.agents.onDidChange(schedule),
     ui.panes.onDidChangeMarks(schedule),
+    // The person went to another tab (of any desk, the drawer or a pad): a click that waits for a channel opens nothing.
+    ui.panes.onDidChangeActive(p => { if (p && p.id !== REGENCY_PANE_ID) livePane()?.cancelClick() }),
     ownerBoard.onDidChange(schedule),
     channelEmbeds.onDidChange(() => { heard = true; schedule() }),
     // "Sistema" and its red dot follow the processes, the profiles, the projects and the top bar's icons.

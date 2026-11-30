@@ -11,6 +11,7 @@ import {
   activityOf, addCode, answerDecision, editDecision, unanswerDecision, askDecision, attachAny, authorOf, closeEffort, codeMany, codeOf, codeProbe, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
   pathOfEffort, readEffort, removeCode, removeLabel, renameAttachment, reopenEffort, saveLabel, setCode, setEffort, setOwner, tagEffort, writeBody, type EffortsCtx,
 } from './ops.ts'
+import { withChannelInfo } from './channel.ts'
 import { checkEffort } from './checklist.ts'
 import { checkOpOf } from './verbs/check.ts'
 import { editOptionsOf } from './verbs/talk.ts'
@@ -25,7 +26,11 @@ const defined = <T extends Record<string, unknown>>(o: T): Partial<T> =>
 
 /** The requests, by name: each one the verb of the same name does. */
 export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
-  ['list', (c, _by, a) => listEfforts(c, defined({ status: optString(a, 'status'), owner: optString(a, 'owner'), desk: optString(a, 'desk'), labels: optStrings(a, 'labels'), limit: optInt(a, 'limit'), cursor: optString(a, 'cursor') }))],
+  ['list', async (c, _by, a) => {
+    const page = await listEfforts(c, defined({ status: optString(a, 'status'), owner: optString(a, 'owner'), desk: optString(a, 'desk'), labels: optStrings(a, 'labels'), limit: optInt(a, 'limit'), cursor: optString(a, 'cursor') }))
+    // Only the screen's: the verb's list does not carry it.
+    return { ...page, efforts: page.efforts.map((s) => withChannelInfo(c.store, s)) }
+  }],
   ['read', (c, _by, a) => readEffort(c, wantString(a, 'effort'))],
   ['create', (c, by, a) => createEffort(c, by, {
     title: wantString(a, 'title'),

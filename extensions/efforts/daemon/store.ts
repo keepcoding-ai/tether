@@ -78,7 +78,12 @@ export interface EffortsStore {
   setDeskLink(id: string, link: DeskLink | undefined): Promise<void>
   list(q?: ListQuery): Promise<{ efforts: Summary[]; next?: string }>
   get(id: string): Promise<{ effort: Effort; body: string; decisions: Decision[]; checklist: Checklist; checklistCount: ChecklistCount } | undefined>
-  create(input: CreateInput, who: Author): Promise<Effort>
+  /** `channelPending`: the caller makes its channel next and says when it ended (`channelSettled`), however it did. */
+  create(input: CreateInput, who: Author, opts?: { channelPending?: boolean }): Promise<Effort>
+  /** The effort's channel is being made now. In memory only: after a restart no effort is. */
+  channelPending(id: string): boolean
+  /** The making of the channel ended, with one or not: announced, so a screen that waits for it knows. */
+  channelSettled(id: string): void
   update(id: string, patch: Patch, who: Author): Promise<{ effort: Effort; changes: ActivityEntry[] }>
   writeBody(id: string, body: string, who: Author): Promise<Effort>
   ask(id: string, q: { question: string; options?: string[] }, who: Author): Promise<Decision>
@@ -131,6 +136,8 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
   const index = new Map<string, Summary>()
   const listeners = new Set<(e: ChangeEvent) => void>()
   const chains = new Map<string, Promise<unknown>>()
+  /** The efforts whose channel is being made (`channelPending`); never in a summary, so never in index.json. */
+  const makingChannel = new Set<string>()
   let labelsCache: Label[] | undefined
 
   const emit = (e: ChangeEvent): void => {
@@ -296,7 +303,7 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
       return { effort: cur.effort, body: cur.body, decisions, checklist: checklistOf(checklist), checklistCount: countChecklist(checklist) }
     },
 
-    async create(input, who) {
+    async create(input, who, o) {
       await ready
       const title = oneLine(input.title ?? '')
       if (title === '') throw new EffortError('bad-title')
@@ -318,12 +325,27 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
         put('desk', line(input.desk)); put('now', line(input.now)); put('next', line(input.next)); put('link', line(input.link))
         put('requestFrom', line(input.requestFrom))
         if ((input.request ?? '').trim() !== '') effort.request = input.request
-        await io.mkdirp(dir(id))
-        await io.writeTextAtomic(file(id, 'EFFORT.md'), writeEffort(effort, input.body ?? ''))
-        await activityAppend(id, who, [{ kind: 'change', field: 'created', to: title }])
-        await sync(effort, true)
+        // Before the effort is announced: its first summary already says the channel is on its way.
+        if (o?.channelPending) makingChannel.add(id)
+        try {
+          await io.mkdirp(dir(id))
+          await io.writeTextAtomic(file(id, 'EFFORT.md'), writeEffort(effort, input.body ?? ''))
+          await activityAppend(id, who, [{ kind: 'change', field: 'created', to: title }])
+          await sync(effort, true)
+        } catch (e) {
+          makingChannel.delete(id) // the caller never gets the effort, so it cannot say that its channel ended
+          throw e
+        }
         return effort
       })
+    },
+
+    channelPending: (id) => makingChannel.has(id),
+
+    channelSettled(id) {
+      if (!makingChannel.delete(id)) return
+      const summary = index.get(id)
+      if (summary) emit({ kind: 'effort', id, summary })
     },
 
     update(id, patch, who) {
