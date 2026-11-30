@@ -1040,7 +1040,23 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     // "Hibernar guia", then "Despertar guia"; asleep, "Falar com" is off and says why, and the row has no "Falar com" button.
     await bRow.click({ button: 'right' })
     await menu.waitFor()
-    await pick('Hibernar guia')
+    // Right after the click, in the same task (so the stop has no answer yet and the process is still alive), the row's menu
+    // is opened again: "Despertar guia" is there and "Hibernar guia" is not.
+    const going = await page.evaluate(key => {
+      const d = (globalThis as any).document
+      const rows = (): { el: any; label: string }[] => [...d.querySelectorAll('#ctx-menu li[role^="menuitem"]')].map((el: any) => ({
+        el, label: [...el.childNodes].filter((n: any) => n.nodeType === 3).map((n: any) => n.textContent ?? '').join('').trim(),
+      }))
+      const row = rows().find(r => r.label === 'Hibernar guia')
+      if (!row) return { error: 'no "Hibernar guia"', labels: rows().map(r => r.label) }
+      row.el.click()
+      const opened = window.__tether.ext.regency.menu(key)
+      return { opened, labels: rows().map(r => r.label) }
+    }, bk2)
+    assert.ok(going.labels.includes('Despertar guia') && !going.labels.includes('Hibernar guia'), `right after hibernating: "Despertar guia" and no "Hibernar guia": ${JSON.stringify(going)}`)
+    await menu.waitFor()
+    await page.screenshot({ path: join(SHOTS, 'menu-hibernando.png') })
+    await closeMenu()
     await until('b asleep', async () => (await treePaneOf(b))?.asleep === true)
     await stays('pane sleep')
     await until('asleep, no "Falar com" button', async () => (await bRow.locator('[data-action="row-talk"]').count()) === 0)
