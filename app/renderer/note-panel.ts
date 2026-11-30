@@ -8,9 +8,8 @@
 //     and asks when both sides changed (app/shared/notes.ts externalChangeAction);
 //   - while the editor has the focus, its actions are the app's commands (the host registers what `commands()`
 //     returns), so the palette lists them with their chords.
-import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
+import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { Command } from './commands.ts'
-import { createTabHeader } from './tab-header.ts'
 import { setIcon } from './icons.ts'
 import { installNoteLinkMenu } from './monaco-links.ts'
 import { defineTheme, type Editor, monaco, THEME_NAME, type ViewState } from './monaco.ts'
@@ -20,7 +19,6 @@ import type { ColorScheme } from '../shared/theme.ts'
 import type { NoteRead, NoteWritten } from '../shared/api.ts'
 import type { LineColumn } from '../shared/file-open.ts'
 import { externalChangeAction, noteParams, noteTitle, type NoteView } from '../shared/notes.ts'
-import { mountTabEmblem } from './tab-emblems.ts'
 
 /** How long after the last keystroke the text is written. */
 export const NOTE_SAVE_DEBOUNCE_MS = 300
@@ -67,12 +65,6 @@ export interface NoteHost {
   onDirtyChange(panel: NotePanel): void
   /** The file changed outside while edits are pending here: the person decides. */
   askConflict(panel: NotePanel): Promise<'keep' | 'reload'>
-  /** Right-click on the tab / the strip's "⋯". */
-  onTabMenu(id: string, ev: MouseEvent): void
-  /** The tab's inline rename finished with a new name. */
-  onRename(id: string, name: string): void
-  /** The tab's ×. */
-  onClose(id: string): void
   /** The text in the editor changed, finished loading, or the editor went away: a preview of the file follows. */
   onSourceChange(panel: NotePanel): void
   /** The editor scrolled by the person (not echoing a preview's scroll): a preview of the file follows. */
@@ -685,86 +677,5 @@ export class NotePanel implements IContentRenderer {
   }
 }
 
-/** The note's tab: icon, file name, the dirty mark, the ×; double-click renames the file, right-click opens the menu. */
-export class NoteTab implements ITabRenderer {
-  readonly element: HTMLElement
-  private unmountEmblem: (() => void) | undefined
-  private api: DockviewPanelApi | undefined
-  private readonly text: HTMLElement
-  private readonly dirtyMark: HTMLElement
-  private readonly host: NoteHost
-  private readonly isDirty: (id: string) => boolean
-  private disposers: Array<{ dispose(): void }> = []
-
-  constructor(host: NoteHost, isDirty: (id: string) => boolean) {
-    this.host = host
-    this.isDirty = isDirty
-    this.dirtyMark = document.createElement('span'); this.dirtyMark.className = 'dirty'; this.dirtyMark.hidden = true
-    this.dirtyMark.title = 'Gravando…'
-    const h = createTabHeader({
-      className: 'note', glyph: 'note-pencil', emblems: [this.dirtyMark],
-      close: { label: 'Fechar nota', onClose: () => { if (this.api) this.host.onClose(this.api.id) } },
-      onMenu: ev => { if (this.api) this.host.onTabMenu(this.api.id, ev) },
-      onDblClick: () => this.startRename(),
-    })
-    this.element = h.element; this.text = h.text
-  }
-
-  init(params: TabPartInitParameters): void {
-    this.api = params.api
-    this.unmountEmblem?.()
-    this.unmountEmblem = mountTabEmblem(this.element.querySelector<HTMLElement>('.kind')!, params.api, params.params)
-    this.element.dataset.slot = params.api.id
-    this.disposers.push(params.api.onDidTitleChange(() => this.render()))
-    this.render()
-  }
-
-  render(): void {
-    if (!this.api) return
-    const path = noteParams(this.api.getParameters?.() ?? undefined)?.path
-    this.text.textContent = this.api.title ?? this.api.id
-    this.dirtyMark.hidden = !this.isDirty(this.api.id)
-    this.element.title = `${this.api.title ?? this.api.id}\nNota${path ? `\n${path}` : ''}`
-  }
-
-  /** Inline rename of the file (Enter saves, Esc cancels, leaving the field saves; `.md` is added when missing). */
-  startRename(): void {
-    if (!this.api || this.element.querySelector('input.rename')) return
-    const id = this.api.id
-    const current = this.api.title ?? ''
-    const input = document.createElement('input')
-    input.className = 'rename'
-    input.type = 'text'
-    input.value = current
-    input.title = 'Enter salva, Esc cancela'
-    input.setAttribute('aria-label', 'Nome da nota')
-    let done = false
-    const finish = (save: boolean): void => {
-      if (done) return
-      done = true
-      const name = input.value.trim()
-      input.replaceWith(this.text)
-      if (save && name && name !== current) this.host.onRename(id, name)
-    }
-    for (const type of ['pointerdown', 'mousedown', 'click', 'dblclick'] as const) input.addEventListener(type, ev => ev.stopPropagation())
-    input.addEventListener('keydown', ev => {
-      ev.stopPropagation()
-      if (ev.key === 'Enter') { ev.preventDefault(); finish(true) }
-      else if (ev.key === 'Escape') { ev.preventDefault(); finish(false) }
-    })
-    input.addEventListener('blur', () => finish(true))
-    this.text.replaceWith(input)
-    input.focus()
-    const dot = current.lastIndexOf('.')
-    input.setSelectionRange(0, dot > 0 ? dot : current.length)
-  }
-
-  dispose(): void {
-    this.unmountEmblem?.()
-    this.unmountEmblem = undefined
-    for (const d of this.disposers) d.dispose()
-    this.disposers = []
-  }
-}
 
 export { THEME_NAME }

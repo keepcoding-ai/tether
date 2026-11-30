@@ -357,7 +357,7 @@ test('quick view V1: any live pane is lent out of its tab and given back whole',
     assert.deepEqual(await peekState(), { open: true, routed: false, lent: false, pane: note2, paneLent: true, mode: 'modal' })
     // (The note is a background tab of its frame now, the channel opened over it: dockview keeps its shell out of the DOM.)
     assert.equal((await loan(note2)).state, 'lent', 'the tab holds "sendo espiada" in its place')
-    assert.equal(await count(`.peek-tab-eye`), 1, 'the tab shows the eye')
+    assert.equal(await count(`.tether-tab[data-pane-type="note"] .peek-mark`), 1, 'the tab shows the eye')
     assert.ok((await count('[data-inert-onscreen]')) > 0, 'modal: the window behind is inert')
     assert.match(await text('#peek .qv-head .peek-title'), /espiar/)
     assert.equal(await text('#peek .qv-head .qv-type'), 'nota')
@@ -428,7 +428,7 @@ test('quick view V1: any live pane is lent out of its tab and given back whole',
     await page.waitForSelector('#peek', { state: 'hidden' })
     assert.equal((await loan(note2)).state, 'home', 'the note is back in its tab')
     assert.equal(await count('.peek-lent'), 0)
-    assert.equal(await count('.peek-tab-eye'), 0, 'the eye went')
+    assert.equal(await count('.tether-tab[data-pane-type="note"] .peek-mark'), 0, 'the eye went')
     assert.equal(await count('[data-inert-onscreen]'), 0, 'the window is back')
 
     // ---- 6c (V3). docked: the target follows the keyboard in and out of the card ----
@@ -501,7 +501,7 @@ test('quick view V1: any live pane is lent out of its tab and given back whole',
     await page.waitForSelector('#peek', { state: 'hidden' })
     await page.waitForFunction(id => !window.__tether.panelIds().includes(id), note2)
     assert.equal(await count('.peek-lent'), 0)
-    assert.equal(await count('.peek-tab-eye'), 0)
+    assert.equal(await count('.tether-tab[data-pane-type="note"] .peek-mark'), 0)
     assert.equal(await count('#peek .peek-pane'), 0, 'nothing left in the card')
     assert.equal(await count('[data-inert-onscreen]'), 0)
 

@@ -170,7 +170,7 @@ test('app note: Monaco tab, autosave, column selection and multi-cursor, palette
     const editorCommands = await page.evaluate(() => window.__tether.editorCommandIds())
     assert.ok(editorCommands.length > 50, `the editor's actions are commands (${editorCommands.length})`)
     assert.ok(editorCommands.includes('editor.action.insert-cursor-below') && editorCommands.includes('editor.action.select-highlights') && editorCommands.includes('editor.actions.find'), editorCommands.join(' '))
-    assert.equal(await page.locator('.tether-tab.note .text').innerText(), note!.path.split(/[\\/]/).pop(), 'the tab shows the file name')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="note"] .text').innerText(), note!.path.split(/[\\/]/).pop(), 'the tab shows the file name')
 
     // 2. Typing is written after the debounce; column selection and multi-cursor editing.
     await page.keyboard.type('alpha one')
@@ -260,14 +260,14 @@ test('app note: Monaco tab, autosave, column selection and multi-cursor, palette
     assert.equal(note!.dirty, false)
 
     // 6. Rename through the tab; move to the drawer and back.
-    await page.locator('.tether-tab.note').dblclick()
-    const rename = page.locator('.tether-tab.note input.rename')
+    await page.locator('.tether-tab[data-pane-type="note"]').dblclick()
+    const rename = page.locator('.tether-tab[data-pane-type="note"] input.rename')
     await rename.waitFor()
     await rename.fill('ideias')
     await rename.press('Enter')
     await page.waitForFunction(id => /ideias\.md$/.test(window.__tether.note(id)?.path ?? ''), noteId)
     assert.ok(existsSync(join(notesDir, 'ideias.md')) && readdirSync(notesDir).length === 1, 'the file was renamed')
-    assert.equal(await page.locator('.tether-tab.note .text').innerText(), 'ideias.md')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="note"] .text').innerText(), 'ideias.md')
     assert.deepEqual(await page.evaluate(() => window.__tether.wordWrap()), { setting: false, editors: ['off'] }, 'wrap stays off after the relaunch')
     await page.evaluate(id => window.__tether.movePaneToDrawer(id), noteId)
     await page.waitForFunction(id => window.__tether.inDrawer(id), noteId)
@@ -311,7 +311,7 @@ test('app note: Monaco tab, autosave, column selection and multi-cursor, palette
     assert.equal(after.scrollTop, before.scrollTop, `same scroll (viewport before ${JSON.stringify(before.viewport)}, after ${JSON.stringify(after.viewport)})`)
     assert.equal(await page.evaluate(id => window.__tether.frameOf(id), noteId), before.frame, 'same frame')
     assert.equal(await page.evaluate(id => window.__tether.frameOf(id), shell!), before.frame, 'next to the same pane')
-    assert.equal(await page.locator('.tether-tab.note .text').innerText(), 'ideias.md')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="note"] .text').innerText(), 'ideias.md')
 
     // 8. Light screenshot.
     await page.evaluate(() => window.__tether.runCommand('theme.light'))
