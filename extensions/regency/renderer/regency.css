@@ -66,8 +66,8 @@
    4 over the conversation. Under the conversation's own layers. */
 .rg > .rg-sash { position: absolute; z-index: 4; top: 0; bottom: 0; left: calc(var(--rg-left-w, 214px) - 2px); width: 6px; cursor: ew-resize; touch-action: none; outline: none; }
 .rg > .rg-sash::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: transparent; }
-.rg > .rg-sash:is(:hover, :focus-visible)::after, body.rg-left-resizing .rg > .rg-sash::after { background: var(--accent); }
-body.rg-left-resizing, body.rg-left-resizing * { cursor: ew-resize !important; user-select: none; }
+.rg > .rg-sash:is(:hover, :focus-visible)::after, .rg.rg-left-resizing > .rg-sash::after { background: var(--accent); }
+.rg.rg-left-resizing, .rg.rg-left-resizing * { cursor: ew-resize !important; user-select: none; }
 @media (prefers-reduced-motion: no-preference) {
   .rg > .rg-sash::after { transition: background var(--motion-fast) ease-out; }
 }
