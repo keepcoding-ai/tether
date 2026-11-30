@@ -52,17 +52,20 @@ function setVar(el: HTMLElement, name: string, value: string): void {
   if (value) el.style.setProperty(name, value); else el.style.removeProperty(name)
 }
 
-/** A sign of the tab: a small image for whoever reads the screen, named by `named`. */
+/** A sign of the tab: `named` makes it a small image for whoever reads the screen. */
 function sign(className: string, glyph?: IconName): HTMLElement {
   const el = document.createElement('span')
   el.className = className
-  el.setAttribute('role', 'img')
   if (glyph) el.append(icon(glyph))
   return el
 }
 
-/** The tooltip and the accessible name, the same text. */
-function named(el: HTMLElement, tip: string): void { setAttr(el, 'title', tip); setAttr(el, 'aria-label', tip) }
+/** The tooltip and the accessible name (the same text by default); an image only while it has a name. */
+function named(el: HTMLElement, tip: string | undefined, name = tip): void {
+  setAttr(el, 'title', tip)
+  setAttr(el, 'aria-label', name)
+  setAttr(el, 'role', name ? 'img' : undefined)
+}
 
 /** A mark on the tab; `paint` is only called with a mark that differs from the last. */
 interface MarkView { readonly element: HTMLElement; paint(mark: TabPlanMark): void; key: string }
@@ -271,8 +274,7 @@ export class PaneTab implements ITabRenderer {
     // The strip observes `data-glyph`: a pane that fell asleep or woke goes to the moon or comes back.
     if ((this.dot.dataset.glyph ?? '') !== (glyph ?? '')) this.dot.dataset.glyph = glyph ?? ''
     setClass(this.dot, `dot ${status.kind}`)
-    setAttr(this.dot, 'title', status.tip)
-    setAttr(this.dot, 'aria-label', status.tip || STATUS_NAME[status.kind])
+    named(this.dot, status.tip, status.tip || STATUS_NAME[status.kind])
     return [this.dot]
   }
 

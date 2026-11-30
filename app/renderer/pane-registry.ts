@@ -186,7 +186,7 @@ export function legacyTabType(registry: PaneRegistry<PaneType>, { id, name }: { 
   return draws(named) ? named : types.find(draws)
 }
 
-/** The live type of a pane id:the registered type that has a live instance with it. */
+/** The live type of a pane id: the registered type that has a live instance with it. */
 export function liveTypeOf(registry: PaneRegistry<PaneType>, id: string): PaneType | undefined {
   return registry.all().find(t => t.has(id))
 }
