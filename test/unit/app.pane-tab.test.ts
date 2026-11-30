@@ -82,19 +82,26 @@ describe('tabPlan: marks', () => {
   ]
 
   test('every kind has its place, whatever order the type gives, and the eye is the core\'s', () => {
-    assert.deepEqual(planMarks(all, 'Sendo espiada', 0).map(m => m.kind), MARK_ORDER)
-    assert.deepEqual(planMarks([], 'Sendo espiada', 0), [{ kind: 'lent', tip: 'Sendo espiada' }])
+    assert.deepEqual(planMarks(all, { lentTip: 'Sendo espiada' }, 0).map(m => m.kind), MARK_ORDER)
+    assert.deepEqual(planMarks([], { lentTip: 'Sendo espiada' }, 0), [{ kind: 'lent', tip: 'Sendo espiada' }])
   })
 
   test('one of each kind: the first', () => {
-    assert.deepEqual(planMarks([{ kind: 'unread', tip: 'a' }, { kind: 'unread', tip: 'b' }], undefined, 0), [{ kind: 'unread', tip: 'a' }])
+    assert.deepEqual(planMarks([{ kind: 'unread', tip: 'a' }, { kind: 'unread', tip: 'b' }], {}, 0), [{ kind: 'unread', tip: 'a' }])
+  })
+
+  test('the owner wears the emblem the person gave the agent, and a new one is a new plan', () => {
+    const owner: PaneTabMark = { kind: 'owner', agent: 's1', name: 'Elo', engine: 'claude', tip: 'Agente: Elo' }
+    const emblem = { name: 'Revisor', color: 'blue', icon: 'tag' } as const
+    assert.deepEqual(planMarks([owner], { emblemOf: () => undefined }, 0), [owner])
+    assert.deepEqual(planMarks([owner], { emblemOf: id => (id === 's1' ? emblem : undefined) }, 0), [{ ...owner, emblem }])
   })
 
   test('the afar mark is its badge at that moment, and goes when it ends', () => {
     const shot: PaneTabMark[] = [{ kind: 'afar', afar: { shotAt: 1000 } }]
-    const [m] = planMarks(shot, undefined, 1000)
+    const [m] = planMarks(shot, {}, 1000)
     assert.equal(m?.kind === 'afar' && m.badge.kind, 'watched')
-    assert.deepEqual(planMarks(shot, undefined, 1000 + AFAR_SHOT_MS), [])
+    assert.deepEqual(planMarks(shot, {}, 1000 + AFAR_SHOT_MS), [])
   })
 })
 

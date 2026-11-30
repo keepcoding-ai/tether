@@ -5,6 +5,7 @@
 // tab strip measures its tabs again (a forced layout) on any record of its header.
 import type { IDisposable } from '../shared/vscode-lifecycle.ts'
 import { type AfarBadge, afarBadge, type AfarFact, afarShotLeft, afarTypingLeft } from './afar-rules.ts'
+import type { PaneEmblem } from './ext-api.ts'
 import type { IconName } from './icons.ts'
 import type { SlotAttention } from './seal-rules.ts'
 
@@ -108,6 +109,8 @@ export interface PaneTabFacts {
   lentTip?: string | undefined
   /** An agent's letter, for a tab with no emblem of the person. */
   letter?: { letter: string; hue: number } | undefined
+  /** The emblem the person gave an agent (an `owner` mark wears it). */
+  emblemOf?: ((agent: string) => PaneEmblem | undefined) | undefined
 }
 
 // ---------- the plan ----------
@@ -115,9 +118,13 @@ export interface PaneTabFacts {
 /** The seal as drawn: '' shows nothing. */
 export interface TabSeal { kind: '' | SlotAttention | 'routed' | 'busy'; tip: string; hue?: number }
 
-/** A mark as drawn: the contract's, with the afar one resolved to its badge, plus the eye of a pane in the peek card. */
+/**
+ * A mark as drawn: the contract's, with the afar one resolved to its badge and the owner's emblem read (so a change of either
+ * is a change of the plan), plus the eye of a pane in the peek card.
+ */
 export type TabPlanMark =
-  | Exclude<PaneTabMark, { kind: 'afar' }>
+  | Exclude<PaneTabMark, { kind: 'afar' | 'owner' }>
+  | (Extract<PaneTabMark, { kind: 'owner' }> & { emblem?: PaneEmblem })
   | { kind: 'afar'; badge: AfarBadge }
   | { kind: 'lent'; tip: string }
 
@@ -152,14 +159,17 @@ export const MARK_ORDER: readonly TabPlanMark['kind'][] = ['unsafe', 'ronda', 'n
 export const DEFAULT_CLOSE_LABEL = 'Fechar'
 
 /** The marks to draw: one of each kind (the first), in the tab's order, without the ones that have nothing to show now. */
-export function planMarks(marks: readonly PaneTabMark[], lentTip: string | undefined, now: number): TabPlanMark[] {
+export function planMarks(marks: readonly PaneTabMark[], facts: Pick<PaneTabFacts, 'lentTip' | 'emblemOf'>, now: number): TabPlanMark[] {
   const found = new Map<string, TabPlanMark>()
-  if (lentTip) found.set('lent', { kind: 'lent', tip: lentTip })
+  if (facts.lentTip) found.set('lent', { kind: 'lent', tip: facts.lentTip })
   for (const m of marks) {
     if (found.has(m.kind)) continue
     if (m.kind === 'afar') {
       const badge = afarBadge(m.afar, now)
       if (badge) found.set('afar', { kind: 'afar', badge })
+    } else if (m.kind === 'owner') {
+      const emblem = facts.emblemOf?.(m.agent)
+      found.set('owner', emblem ? { ...m, emblem } : m)
     } else if (m.kind !== 'count' || m.count > 0) found.set(m.kind, m)
   }
   return MARK_ORDER.flatMap(k => found.get(k) ?? [])
@@ -174,7 +184,7 @@ export function planSeal(a: PaneTabAttention, counted: boolean): TabSeal {
 
 export function tabPlan(type: TabType, pane: PaneTabPane, view: PaneTabView, facts: PaneTabFacts, now: number): TabPlan {
   const title = view.title ?? pane.title ?? pane.id
-  const marks = planMarks(view.marks ?? [], facts.lentTip, now)
+  const marks = planMarks(view.marks ?? [], facts, now)
   const close = type.tab?.close
   return {
     type: type.id,

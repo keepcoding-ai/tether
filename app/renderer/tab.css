@@ -1,0 +1,53 @@
+/* The look of the one tab (pane-tab.ts), for what only it draws. The row, the ×, the state's dot, the seal and the marks the
+   terminal's tab draws too are still the `.tether-tab` rules of styles.css, door/door.css and peek.css.
+   No rule here reads `data-pane-type`: a tab looks by what it shows, never by its type. */
+
+/* A quiet tab (the empty pane). */
+.tether-tab[data-muted="true"] .kind .ph { color: var(--fg-dim); }
+.tether-tab[data-muted="true"] .text { color: var(--fg-dim); font-style: italic; }
+
+/* A favicon in the icon's place. */
+.tether-tab .kind img { width: 14px; height: 14px; }
+
+/* The browser page's activity, on the state's dot. */
+.tether-tab .dot.loading { color: var(--accent); animation: tab-pulse 1s ease-in-out infinite; }
+.tether-tab .dot.acting { color: var(--ok); }
+@keyframes tab-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .tether-tab .dot.loading { animation: none; } }
+
+/* A fixed tab's pin, where the × would be. */
+.tether-tab .tab-fixed { display: inline-flex; flex: none; margin-left: auto; color: var(--fg-dim); }
+.tether-tab .tab-fixed .ph { width: 12px; height: 12px; }
+
+/* Something nobody has seen: a quiet ring. */
+.tether-tab .tab-unread { flex: none; width: 8px; height: 8px; box-sizing: border-box; border: 1.5px solid var(--fg-dim); border-radius: 50%; opacity: .85; }
+
+/* How many things wait for the person. */
+.tether-tab .tab-count {
+  flex: none; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; text-align: center;
+  background: var(--x-alert); color: var(--x-alert-foreground, var(--bg)); font: 700 10.5px/16px var(--ui);
+}
+
+/* Typed text not saved yet. */
+.tether-tab .tab-saving { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-dim); }
+
+/* A process: on (dot), stopped (ring), in trouble (warning). */
+.tether-tab .tab-process { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; }
+.tether-tab .tab-process[data-state="live"]::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.tether-tab .tab-process[data-state="idle"]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--fg-dim); }
+.tether-tab .tab-process[data-state="warn"] { color: var(--warn); }
+.tether-tab .tab-process .ph { width: 13px; height: 13px; }
+
+/* Who has the pane: the agent's emblem, or its letter in its hue (--owner-hue); the person's letter is in the accent. The
+   theme gives saturation and lightness (the browser's owner chip has the same values, --br-chip-*). */
+:root { --owner-bg: 38% 26%; --owner-fg: 70% 82%; --owner-line: 40% 40%; }
+:root[data-theme="light"] { --owner-bg: 70% 88%; --owner-fg: 70% 26%; --owner-line: 45% 68%; }
+@media (prefers-color-scheme: light) { :root:not([data-theme]) { --owner-bg: 70% 88%; --owner-fg: 70% 26%; --owner-line: 45% 68%; } }
+.tether-tab .tab-owner {
+  position: relative; display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; box-sizing: border-box; border-radius: 4px;
+  font-size: 10px; font-weight: 600; line-height: 1;
+  background: hsl(var(--owner-hue, 0) var(--owner-bg)); color: hsl(var(--owner-hue, 0) var(--owner-fg)); border: 1px solid hsl(var(--owner-hue, 0) var(--owner-line));
+}
+.tether-tab .tab-owner[data-mark="emblem"] { background: transparent; border: 0; }
+.tether-tab .tab-owner[data-mark="person"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--fg); border-color: var(--accent); }
+.tether-tab .tab-owner[data-ended="true"] { opacity: .55; background: transparent; color: var(--fg-dim); border-style: dashed; }

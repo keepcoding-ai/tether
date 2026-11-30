@@ -2,11 +2,10 @@
 // with a switch per optional extension. A change is written at once and takes effect at "Reiniciar o app" (decision 3):
 // the row says so and the screen offers the restart. Registered through the pane registry like the shortcuts screen;
 // one screen at a time.
-import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
-import { createTabHeader } from './tab-header.ts'
+import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { STATE_LABEL, type ExtensionRow } from './extensions-list.ts'
+import type { PaneTabSpec } from './pane-tab-rules.ts'
 import { EXTENSIONS_TITLE } from '../shared/extensions-screen.ts'
-import { mountTabEmblem } from './tab-emblems.ts'
 
 export interface ExtensionsHost {
   /** The rows, gathered from every host (main answers over IPC). */
@@ -15,8 +14,6 @@ export interface ExtensionsHost {
   setEnabled(id: string, on: boolean): Promise<void>
   /** "Reiniciar o app" (the agents keep running). */
   relaunch(): void
-  onTabMenu(id: string, ev: MouseEvent): void
-  onClose(id: string): void
 }
 
 const HOST_LABEL: Record<string, string> = { renderer: 'janela', main: 'app', daemon: 'tetherd' }
@@ -75,31 +72,7 @@ export class ExtensionsPanel implements IContentRenderer {
   dispose(): void { }
 }
 
-export class ExtensionsTab implements ITabRenderer {
-  readonly element: HTMLElement
-  private unmountEmblem: (() => void) | undefined
-  private api: DockviewPanelApi | undefined
-
-  constructor(host: ExtensionsHost) {
-    const h = createTabHeader({
-      className: 'extensions', glyph: 'puzzle-piece',
-      close: { label: 'Fechar', aria: 'Fechar extensões', onClose: () => { if (this.api) host.onClose(this.api.id) } },
-      onMenu: ev => { if (this.api) host.onTabMenu(this.api.id, ev) },
-    })
-    this.element = h.element
-    h.text.textContent = EXTENSIONS_TITLE
-    this.element.title = EXTENSIONS_TITLE
-  }
-
-  init(params: TabPartInitParameters): void {
-    this.api = params.api
-    this.unmountEmblem?.()
-    this.unmountEmblem = mountTabEmblem(this.element.querySelector<HTMLElement>('.kind')!, params.api, params.params)
-    this.element.dataset.slot = params.api.id
-  }
-
-  dispose(): void {
-    this.unmountEmblem?.()
-    this.unmountEmblem = undefined
-  }
+/** The screen's tab: its title and icon are the defaults; `close` is its ×. */
+export function extensionsTab(close: (id: string) => void): PaneTabSpec {
+  return { close: { label: 'Fechar', aria: 'Fechar extensões', run: close } }
 }

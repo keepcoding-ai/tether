@@ -8,6 +8,8 @@ export interface AfarMark {
   readonly element: HTMLElement
   /** Paints the mark for `afar` at `now`; returns the badge shown, or undefined when hidden. */
   paint(afar: AfarFact | undefined, now: number): AfarBadge | undefined
+  /** Paints a badge already read (afarBadge); undefined hides the mark. */
+  show(badge: AfarBadge | undefined): void
 }
 
 export function createAfarMark(): AfarMark {
@@ -16,17 +18,21 @@ export function createAfarMark(): AfarMark {
   element.hidden = true
   element.setAttribute('role', 'img')
   element.append(icon('device-mobile'))
+  const show = (badge: AfarBadge | undefined): void => {
+    if (element.hidden !== !badge) element.hidden = !badge
+    const kind = badge?.kind ?? ''
+    if ((element.dataset.kind ?? '') !== kind) { if (kind) element.dataset.kind = kind; else delete element.dataset.kind }
+    if (badge) {
+      if (element.title !== badge.tip) element.title = badge.tip
+      if (element.getAttribute('aria-label') !== badge.tip) element.setAttribute('aria-label', badge.tip)
+    }
+  }
   return {
     element,
+    show,
     paint(afar, now) {
       const badge = afarBadge(afar, now)
-      if (element.hidden !== !badge) element.hidden = !badge
-      const kind = badge?.kind ?? ''
-      if ((element.dataset.kind ?? '') !== kind) { if (kind) element.dataset.kind = kind; else delete element.dataset.kind }
-      if (badge) {
-        if (element.title !== badge.tip) element.title = badge.tip
-        if (element.getAttribute('aria-label') !== badge.tip) element.setAttribute('aria-label', badge.tip)
-      }
+      show(badge)
       return badge
     },
   }

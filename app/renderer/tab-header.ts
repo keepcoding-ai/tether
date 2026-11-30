@@ -42,6 +42,16 @@ export interface TabHeader {
   readonly close: HTMLButtonElement | undefined
 }
 
+/** A tab's ×, without its label: pressing it neither activates nor drags the tab. */
+export function createTabClose(onClose: () => void): HTMLButtonElement {
+  const close = document.createElement('button')
+  close.className = 'close'
+  close.append(icon('x'))
+  close.addEventListener('pointerdown', ev => ev.stopPropagation())
+  close.addEventListener('click', ev => { ev.stopPropagation(); onClose() })
+  return close
+}
+
 export function createTabHeader(o: TabHeaderOptions): TabHeader {
   const element = document.createElement('div')
   element.className = o.className ? `tether-tab ${o.className}` : 'tether-tab'
@@ -55,11 +65,8 @@ export function createTabHeader(o: TabHeaderOptions): TabHeader {
   let close: HTMLButtonElement | undefined
   if (o.close) {
     const c = o.close
-    close = document.createElement('button')
-    close.className = 'close'; close.title = c.label; close.setAttribute('aria-label', c.aria ?? c.label)
-    close.append(icon('x'))
-    close.addEventListener('pointerdown', ev => ev.stopPropagation())
-    close.addEventListener('click', ev => { ev.stopPropagation(); c.onClose() })
+    close = createTabClose(c.onClose)
+    close.title = c.label; close.setAttribute('aria-label', c.aria ?? c.label)
     element.append(close)
   }
   if (o.onMenu) { const m = o.onMenu; element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); m(ev) }) }
