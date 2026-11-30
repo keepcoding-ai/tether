@@ -720,21 +720,22 @@ body[data-builder="true"] .frame-dock :is(.dv-content-container, .dv-watermark-c
 .status.unconfirmed .ph { color: var(--warn); }
 .status.error .ph { color: var(--err); }
 
-/* --- custom tab (the preview's .tab): shrinks to a minimum width, the active one never shrinks --- */
+/* --- custom tab: as wide as what it shows, only the title has a limit (--tab-title-max); it does not shrink --- */
 .dv-theme-tether .dv-tabs-and-actions-container > .dv-scrollable,
 .dv-theme-tether .dv-tabs-and-actions-container > .dv-tabs-container { flex: 0 1 auto; min-width: 0; }
 .dv-theme-tether .dv-tabs-container { overflow: hidden; }
-/* The least a tab takes is what its content needs (every mark, the × and the least of the title: `.text` below), and never
-   under 112px (`.tether-tab`); min-width beats max-width, so a tab with many marks grows past 200px rather than hide one. */
-.dv-theme-tether .dv-tabs-container > .dv-tab { flex: 0 1 auto; min-width: min-content; max-width: 200px; padding: 0; }
-.dv-theme-tether .dv-tabs-container > .dv-tab.dv-active-tab { flex-shrink: 0; }
+/* Never under 112px (`.tether-tab`), with no limit of its own: the tabs that do not fit go to the "+N" (tab-strip.ts).
+   Only the active tab left alone in its strip may shrink, when even alone it does not fit: its title gives way, down to
+   its least, and the marks and the × stay whole (min-content). In a strip narrower than that, the end of the tab is cut. */
+.dv-theme-tether .dv-tabs-container > .dv-tab { flex: none; min-width: min-content; padding: 0; }
+.dv-theme-tether .dv-tabs-container > .dv-tab.tab-alone { flex-shrink: 1; }
 .dv-theme-tether .dv-tabs-container > .dv-tab.tab-hidden { display: none; }
-.tether-tab { display: flex; align-items: center; gap: 7px; padding: 0 8px 0 11px; height: 100%; min-width: 112px; white-space: nowrap; }
+.tether-tab { --tab-title-max: 160px; display: flex; align-items: center; gap: 7px; padding: 0 8px 0 11px; height: 100%; min-width: 112px; white-space: nowrap; }
 .tether-tab .kind { display: inline-flex; flex: none; }
 .tether-tab .kind .ph { width: 14px; height: 14px; }
-/* The title: one line with an ellipsis, and a least of 24px (two or three letters). A nowrap title would make the tab's
+/* The title: one line with an ellipsis, at most --tab-title-max, and a least of 24px (two or three letters). A nowrap title would make the tab's
    min-content the whole title; a one-line clamp that may break anywhere makes it the least instead, and still ends in "…". */
-.tether-tab .text { flex: 1 1 auto; min-width: 24px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; white-space: normal; word-break: break-all; }
+.tether-tab .text { flex: 1 1 auto; min-width: 24px; max-width: var(--tab-title-max); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; white-space: normal; word-break: break-all; }
 .tether-tab input.rename { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--accent); border-radius: 3px; padding: 1px 4px; width: 140px; min-width: 0; outline: none; }
 #sessions-list input.sx-rename { font: inherit; font-weight: 600; color: var(--fg); background: var(--bg); border: 1px solid var(--accent); border-radius: 3px; padding: 1px 4px; width: 100%; min-width: 0; outline: none; }
 .tether-tab .dot { display: inline-flex; flex: none; }
@@ -755,7 +756,7 @@ body[data-builder="true"] .frame-dock :is(.dv-content-container, .dv-watermark-c
 /* `inherit`, not `visible`: a visible child of a visibility:hidden ancestor still paints, so the active tab of an
    inactive desk layer (or of the closed drawer) would draw its × over the tab strip of the desk on screen. */
 .dv-active-tab .tether-tab .close, .tether-tab:hover .close, .tether-tab .close:focus-visible { visibility: inherit; }
-/* Setting ui.tabClose off: no × on any tab (display:none also drops the click target and the keyboard focus, and gives the width back to the title); the tab still closes through its context menu. */
+/* Setting ui.tabClose off: no × on any tab (display:none also drops the click target and the keyboard focus, and the tab gets narrower, which main.ts tells the strips: remeasureTabStrips); the tab still closes through its context menu. */
 body.no-tab-close .tether-tab .close { display: none; }
 
 /* --- the fixed right end of the tab strip: "+N", status-bar toggle, "⋯" (tab-strip.ts; the preview's .tr) --- */

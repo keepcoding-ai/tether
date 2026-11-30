@@ -4,14 +4,15 @@
 //
 // Overflow is measured here, not by dockview's own list (`disableTabsOverflowList`): the native one counts the
 // tabs scrolled out of a scrolling strip, so which tabs hide follows the scroll position, not use. Here the
-// strip never scrolls: tabs shrink to a minimum width, then the tab used longest ago is hidden
-// (`.tab-hidden` on dockview's `.dv-tab`), and picking one in the "+N" moves it (`moveTo`, saved with the
-// layout) into the place of the visible tab used longest ago. Rules in tab-strip-rules.ts.
+// strip never scrolls: tabs keep the width of what they show, the one used longest ago is hidden
+// (`.tab-hidden` on dockview's `.dv-tab`) until the rest fits, and picking one in the "+N" moves it (`moveTo`,
+// saved with the layout) into the place of the visible tab used longest ago. The active tab left alone gets
+// `.tab-alone`: only then may its title shrink (styles.css). Rules in tab-strip-rules.ts.
 import type { IDockviewGroupPanel, IDockviewPanel, IGroupHeaderProps, IHeaderActionsRenderer } from 'dockview-core'
 import { icon, type IconName } from './icons.ts'
 import { detailsLabel, detailsOpen } from './pane-details.ts'
 import { shortcutHint } from './shortcuts.ts'
-import { fitTabs, hiddenTabs, pickIndex, touchTab } from './tab-strip-rules.ts'
+import { aloneTab, fitTabs, hiddenTabs, pickIndex, touchTab } from './tab-strip-rules.ts'
 
 /** One hidden tab as the "+N" lists it. */
 export interface HiddenTab { id: string; icon: IconName; label: string; attention: boolean; busy?: boolean }
@@ -44,6 +45,14 @@ export const PREVIEW_SIDE_LABEL = 'Abrir prévia ao lado'
 
 /** The title of the "⋯" button. */
 export const PANE_MENU_LABEL = 'Menu do painel'
+
+/** The strips on screen, for `remeasureTabStrips`. */
+const strips = new Set<TabStripActions>()
+
+/** Every strip measures again: a rule outside them changed the tabs' width (the × shown or hidden), which none observes. */
+export function remeasureTabStrips(): void {
+  for (const s of strips) s.schedule()
+}
 
 export class TabStripActions implements IHeaderActionsRenderer {
   readonly element: HTMLElement
@@ -124,6 +133,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
 
   init(params: IGroupHeaderProps): void {
     this.group = params.group
+    strips.add(this)
     const g = params.api
     const active = (): void => {
       const p = this.group?.activePanel
@@ -185,7 +195,8 @@ export class TabStripActions implements IHeaderActionsRenderer {
     return true
   }
 
-  private schedule(): void {
+  /** Measures on the next frame, once however many ask. */
+  schedule(): void {
     if (this.frame) return
     this.frame = requestAnimationFrame(() => { this.frame = 0; this.measure() })
   }
@@ -214,12 +225,15 @@ export class TabStripActions implements IHeaderActionsRenderer {
     this.asleep = [...els.keys()].filter(id => id !== active && this.host.isAsleep(id))
     const sleeping = new Set(this.asleep)
     const order = [...els.keys()].filter(id => !sleeping.has(id))
-    // Writes only what changed: an unchanged pass must leave the DOM (and the layout) untouched.
+    // Writes only what changed. The tabs shown and the one that may shrink change together, before anything is
+    // measured: a tab still allowed to shrink beside another would say they fit too soon.
     const apply = (vis: readonly string[]): void => {
       const v = new Set(vis)
+      const alone = aloneTab(vis, active)
       for (const [id, el] of els) {
         const hide = !v.has(id) || sleeping.has(id)
         if (el.classList.contains('tab-hidden') !== hide) el.classList.toggle('tab-hidden', hide)
+        if (el.classList.contains('tab-alone') !== (id === alone)) el.classList.toggle('tab-alone', id === alone)
       }
       const none = vis.length === order.length
       if (this.more.hidden !== none) this.more.hidden = none
@@ -305,6 +319,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
   }
 
   dispose(): void {
+    strips.delete(this)
     if (this.frame) cancelAnimationFrame(this.frame)
     this.paramsSub?.()
     for (const d of this.disposers) d()
