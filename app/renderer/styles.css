@@ -724,13 +724,17 @@ body[data-builder="true"] .frame-dock :is(.dv-content-container, .dv-watermark-c
 .dv-theme-tether .dv-tabs-and-actions-container > .dv-scrollable,
 .dv-theme-tether .dv-tabs-and-actions-container > .dv-tabs-container { flex: 0 1 auto; min-width: 0; }
 .dv-theme-tether .dv-tabs-container { overflow: hidden; }
-.dv-theme-tether .dv-tabs-container > .dv-tab { flex: 0 1 auto; min-width: 112px; max-width: 200px; padding: 0; }
+/* The least a tab takes is what its content needs (every mark, the × and the least of the title: `.text` below), and never
+   under 112px (`.tether-tab`); min-width beats max-width, so a tab with many marks grows past 200px rather than hide one. */
+.dv-theme-tether .dv-tabs-container > .dv-tab { flex: 0 1 auto; min-width: min-content; max-width: 200px; padding: 0; }
 .dv-theme-tether .dv-tabs-container > .dv-tab.dv-active-tab { flex-shrink: 0; }
 .dv-theme-tether .dv-tabs-container > .dv-tab.tab-hidden { display: none; }
-.tether-tab { display: flex; align-items: center; gap: 7px; padding: 0 8px 0 11px; height: 100%; min-width: 0; white-space: nowrap; }
+.tether-tab { display: flex; align-items: center; gap: 7px; padding: 0 8px 0 11px; height: 100%; min-width: 112px; white-space: nowrap; }
 .tether-tab .kind { display: inline-flex; flex: none; }
 .tether-tab .kind .ph { width: 14px; height: 14px; }
-.tether-tab .text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The title: one line with an ellipsis, and a least of 24px (two or three letters). A nowrap title would make the tab's
+   min-content the whole title; a one-line clamp that may break anywhere makes it the least instead, and still ends in "…". */
+.tether-tab .text { flex: 1 1 auto; min-width: 24px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; white-space: normal; word-break: break-all; }
 .tether-tab input.rename { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--accent); border-radius: 3px; padding: 1px 4px; width: 140px; min-width: 0; outline: none; }
 #sessions-list input.sx-rename { font: inherit; font-weight: 600; color: var(--fg); background: var(--bg); border: 1px solid var(--accent); border-radius: 3px; padding: 1px 4px; width: 100%; min-width: 0; outline: none; }
 .tether-tab .dot { display: inline-flex; flex: none; }
