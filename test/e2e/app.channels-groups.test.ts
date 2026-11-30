@@ -284,14 +284,17 @@ test('channel groups: picker, popover, Regency column and a reload share one cho
       heads: Array.from(document.querySelectorAll('.rg-cg[data-group]')).map((h: any) => ({ group: h.dataset.group, label: (h.getAttribute('aria-label') ?? '').split(',')[0], count: h.querySelector('.rg-cg-n')?.textContent ?? '', expanded: h.getAttribute('aria-expanded') })),
       rows: Array.from(document.querySelectorAll('.rg-conv[data-group]')).map((r: any) => ({ group: r.dataset.group, name: r.querySelector('.rg-t')?.textContent ?? '' })),
     }))
+    await page.waitForSelector('.rg-efforts .rg-line[data-channel] .rg-ef')
     let col = await column()
-    assert.deepEqual(col.heads.map(h => h.label), ['Conversas', 'Mesas', 'Efforts', 'Encerrados'], 'the same groups, in the same order')
-    assert.deepEqual(col.heads.map(h => h.count), ['2', '2', '1', '1'], 'counts (here the current desk\'s channel is a row too)')
-    assert.deepEqual(col.heads.map(h => h.expanded), ['true', 'true', 'true', 'false'], 'Conversas is open now (the popover opened it); Encerrados folded')
+    // The Regency has no Efforts group: the open effort's channel is the line of its effort in Frentes.
+    assert.deepEqual(col.heads.map(h => h.label), ['Conversas', 'Mesas', 'Encerrados'], 'the same groups, in the same order, without Efforts')
+    assert.deepEqual(col.heads.map(h => h.count), ['2', '2', '1'], 'counts (here the current desk\'s channel is a row too)')
+    assert.deepEqual(col.heads.map(h => h.expanded), ['true', 'true', 'false'], 'Conversas is open now (the popover opened it); Encerrados folded')
     const rowsOf = (c: Col, g: string): string[] => c.rows.filter(r => r.group === g).map(r => r.name.replace(/^#/, ''))
     assert.deepEqual(rowsOf(col, 'talk'), ['canal-2', 'canal-10'])
     assert.deepEqual(rowsOf(col, 'desk'), ['obra', 'oficina'])
-    assert.deepEqual(rowsOf(col, 'effort'), [effortRoom], 'the effort\'s channel is in Efforts')
+    assert.deepEqual(rowsOf(col, 'effort'), [], 'the effort\'s channel is not in a group of Canais')
+    assert.equal(await page.locator('.rg-efforts .rg-line[data-channel] .rg-ef').count(), 1, 'it is the line of its effort, in Frentes')
     assert.deepEqual(rowsOf(col, 'closed'), [])
     // Encerrados by the keyboard, with the focus on the button.
     await page.locator('.rg-cg[data-group="closed"]').focus()
