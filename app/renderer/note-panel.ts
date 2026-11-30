@@ -15,6 +15,8 @@ import { installNoteLinkMenu } from './monaco-links.ts'
 import { defineTheme, type Editor, monaco, THEME_NAME, type ViewState } from './monaco.ts'
 import { focusIfStillActive, followActive } from './focus-follow.ts'
 import { chordFromLabel, EDITOR_GROUP, editorCommandId } from './note-rules.ts'
+import { notePending, settleNote, type NoteWorkState } from './note-work.ts'
+import type { PaneWork, PendingItem } from './pane-work.ts'
 import { terminalFontOptions, type TerminalAppearance } from '../shared/terminal-theme.ts'
 import type { ColorScheme } from '../shared/theme.ts'
 import type { NoteRead, NoteWritten } from '../shared/api.ts'
@@ -94,7 +96,7 @@ export interface NoteSnapshot {
   error: string | undefined
 }
 
-export class NotePanel implements IContentRenderer {
+export class NotePanel implements IContentRenderer, PaneWork {
   readonly element: HTMLElement
   id = ''
   path = ''
@@ -122,6 +124,8 @@ export class NotePanel implements IContentRenderer {
   private watching = false
   private conflictOpen = false
   private lastError: string | undefined
+  /** NoteWorkState.revision. */
+  private revision = 0
   private readonly disposers: Array<{ dispose(): void }> = []
 
   constructor(host: NoteHost) {
@@ -227,7 +231,7 @@ export class NotePanel implements IContentRenderer {
       run: () => this.host.toggleWordWrap(),
     })
     this.disposers.push(
-      editor.onDidChangeModelContent(() => { this.pendingView = undefined; this.scheduleSave(); this.scheduleView(); this.syncDirty(); if (this.loaded) this.host.onSourceChange(this) }),
+      editor.onDidChangeModelContent(() => { this.revision++; this.pendingView = undefined; this.scheduleSave(); this.scheduleView(); this.syncDirty(); if (this.loaded) this.host.onSourceChange(this) }),
       editor.onDidChangeCursorSelection(e => { if (e.reason === monaco.editor.CursorChangeReason.Explicit) this.pendingView = undefined; this.scheduleView() }),
       editor.onDidScrollChange(() => { this.scheduleView(); this.scrolled() }),
       editor.onDidChangeHiddenAreas(() => this.scheduleView()),
@@ -401,9 +405,17 @@ export class NotePanel implements IContentRenderer {
   }
 
   /** Writes what is pending and says whether all of it is on disk (false: a failed write, an open conflict, still being typed). */
-  async settle(): Promise<boolean> {
-    for (let i = 0; i < 3 && !this.conflictOpen && (this.dirty || this.saving); i++) await this.save()
-    return this.disposed || (!this.conflictOpen && !this.dirty && !this.saving)
+  settle(): Promise<boolean> {
+    return settleNote(() => this.workState(), () => this.save())
+  }
+
+  pending(): readonly PendingItem[] { return notePending(this.workState()) }
+
+  private workState(): NoteWorkState {
+    return {
+      loaded: this.loaded, disposed: this.disposed, dirty: this.dirty, saving: this.saving !== undefined,
+      conflict: this.conflictOpen, saveFailed: this.lastError !== undefined, revision: this.revision,
+    }
   }
 
   /** The page is going away: whatever is pending is sent now (fire-and-forget; main writes it). */
@@ -438,6 +450,7 @@ export class NotePanel implements IContentRenderer {
     }
     if (action === 'reload') { this.replaceText(r.text); return }
     this.conflictOpen = true
+    this.revision++
     try {
       const choice = await this.host.askConflict(this)
       if (this.disposed) return
