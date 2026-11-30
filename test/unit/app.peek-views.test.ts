@@ -247,6 +247,19 @@ describe('what the card shows', () => {
     assert.deepEqual([shown(house), house.card.isOpen], [[], false])
   })
 
+  test('today: a docked card whose place leaves the screen closes at once, with the copy', () => {
+    const { house } = watched()
+    const over = page.createElement('div')
+    let width = 900
+    over.getBoundingClientRect = () => ({ left: 0, top: 0, right: width, bottom: 600, width, height: 600 })
+    page.body.append(over)
+    house.card.openPane('effort:t', { over })
+    assert.match(shown(house).join(), /^copy effort:t~peek-\w+$/)
+    width = 0
+    assert.deepEqual(during(house, () => { house.card.checkDock() }), ['dispose effort2 []', 'card closes'])
+    assert.deepEqual(shown(house), [])
+  })
+
   test('a lent tab goes away: it is not there while it is disposed', () => {
     const { house } = watched()
     house.card.openPane('note:t')
