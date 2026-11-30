@@ -617,7 +617,7 @@ function questionOf(kind: Op['kind'], losing: readonly Seat[]): LeaveQuestion {
 /** 'busy' has its own (`PaneLeave.busy`). */
 type PlainReason = Exclude<LeaveReason, 'busy'>
 
-function stopOf(op: Op, reason: PlainReason,at: readonly string[], more: { step?: LeaveStep; refusal?: string; labels?: readonly string[] } = {}): Stop {
+function stopOf(op: Op, reason: PlainReason, at: readonly string[], more: { step?: LeaveStep; refusal?: string; labels?: readonly string[] } = {}): Stop {
   const { labels, ...rest } = more
   return { reason, at, ...rest, message: messageOf(op, reason, labels) }
 }

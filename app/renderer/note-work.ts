@@ -3,7 +3,7 @@
 import type { PendingItem } from './pane-work.ts'
 
 export interface NoteWorkState {
-  /** The file was read, or the read failed: before that the editor holds nothing of the file. */
+  /** The file was read (or is missing): before that the editor holds nothing of the file. */
   loaded: boolean
   disposed: boolean
   /** The editor's text is not the one last known to be on disk. */
@@ -19,8 +19,9 @@ export interface NoteWorkState {
 }
 
 /**
- * At most one item. Nothing is movable: a rebuilt note reads the disk again. Never offered to be discarded either: a note
- * that goes away writes what is still unsaved, even over a conflict.
+ * At most one item. Nothing is movable: a rebuilt note reads the disk again. Never offered to be discarded either: it must
+ * be saved first. Over a conflict a note that goes away writes nothing, so what is pending is lost unless another loaded
+ * tab on the file holds it.
  */
 export function notePending(s: NoteWorkState): PendingItem[] {
   if (!s.loaded || s.disposed) return []
