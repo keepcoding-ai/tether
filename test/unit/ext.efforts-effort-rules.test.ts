@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { Decision } from '../../extensions/efforts/rules.ts'
 import {
-  answerArgs, askArgs, closeVerb, effortIdOf, effortPaneId, gestureOf, linkHref, neighbourCard, openDecisions, ownerStateText, paneTitle, parseOptions,
+  answeredDecisions, answerArgs, askArgs, closeVerb, effortIdOf, effortPaneId, gestureOf, linkHref, neighbourCard, openDecisions, ownerStateText, paneTitle, parseOptions,
   peekSize, sendBackText, showReview, STATUS_ROWS, textChange, titleChange,
 } from '../../extensions/efforts/renderer/effort-rules.ts'
 
@@ -50,6 +50,12 @@ describe('effort pane rules', () => {
   test('the open decisions stand oldest first; the answered ones leave', () => {
     const list = [dec('b', '2026-11-29T10:00:00Z'), dec('a', '2026-11-29T09:00:00Z'), dec('c', '2026-11-29T08:00:00Z', { answeredAt: '2026-11-29T08:30:00Z', answer: 'x' })]
     assert.deepEqual(openDecisions(list).map(d => d.id), ['a', 'b'])
+  })
+
+  test('the answered decisions stand newest answer first; d10 before d9 on a tie; open ones are out', () => {
+    const at = (id: string, answeredAt: string): Decision => dec(id, '2026-11-29T08:00:00Z', { answeredAt, answer: 'x' })
+    const list = [at('d9', '2026-11-29T09:00:00Z'), at('d1', '2026-11-29T07:00:00Z'), at('d10', '2026-11-29T09:00:00Z'), at('d3', '2026-11-29T11:00:00Z'), dec('d4', '2026-11-29T08:00:00Z')]
+    assert.deepEqual(answeredDecisions(list).map(d => d.id), ['d3', 'd10', 'd9', 'd1'])
   })
 
   test('options are one per line, no blanks and no repeats', () => {
