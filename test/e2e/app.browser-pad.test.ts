@@ -175,7 +175,10 @@ test('browser pad: list by agent, filter, taken on top, moved tab, pause, reopen
     const port = new URL(site.base).port
     assert.equal(r1.address, `localhost:${port}/a1`)
     assert.equal(r1.state, 'sem ação agora')
-    assert.equal(r1.place, '', 'a tab in the Browser desk says no place')
+    // An agent's tab is born on the desk of its owner's pane (e09dd458: the desk affinity): Sonda's pane is on desk 1.
+    assert.equal(r1.place, 'Em Mesa 1', "a live agent's tab says the desk of its owner")
+    // The ended owner has no pane and no desk: its tab stays in the Browser desk, which says no place.
+    assert.equal(v.groups[2]!.rows[0]!.place, '', 'a tab in the Browser desk says no place')
     assert.equal(v.groups[2]!.rows[0]!.state, '', 'an ended section has no state sentence')
     const endedBtns = win.locator(`${PAD} [data-ended="true"] .br-pad-row .br-pad-foot .ab-act[data-label]`)
     assert.deepEqual(await endedBtns.evaluateAll(els => els.map(e => (e as HTMLElement).dataset.label)), ['Fechar guia'], 'the ended row pins only the close')
@@ -250,9 +253,13 @@ test('browser pad: list by agent, filter, taken on top, moved tab, pause, reopen
     await win.evaluate(d => window.__tether.switchDesk(d), d1)
     await click(`[data-tab="${a1}"] [data-action="open-tab"]`)
     await until('a click on the tab goes to its desk', async () => (await win.evaluate(() => window.__tether.activeDesk())) === d2)
-    await win.evaluate(d => window.__tether.switchDesk(d), d1)
+    // b1 is Beta's: it was born on Beta's desk (d1), so the click brings the person there from another desk.
     await click(`[data-tab="${b1}"] [data-action="open-tab"]`)
-    const there = await until('a click on b1 goes to the Browser desk', async () => { const d = await win.evaluate(() => window.__tether.activeDesk()); return d !== d1 && d !== d2 ? d : undefined })
+    await until("a click on b1 goes to its owner's desk", async () => (await win.evaluate(() => window.__tether.activeDesk())) === d1)
+    // g1 belongs to an ended owner: it stayed in the Browser desk.
+    await win.evaluate(d => window.__tether.switchDesk(d), d2)
+    await click(`[data-tab="${g1}"] [data-action="open-tab"]`)
+    const there = await until('a click on g1 goes to the Browser desk', async () => { const d = await win.evaluate(() => window.__tether.activeDesk()); return d !== d1 && d !== d2 ? d : undefined })
     console.log(`browser desk id: ${there}`)
     await win.evaluate(d => window.__tether.switchDesk(d), d1)
     await click(`.br-pad-group[data-agent="${beta}"] [data-action="focus-agent"]`)
