@@ -204,20 +204,27 @@ async function assertScheme(app: ElectronApplication, page: Page, scheme: 'light
   assert.ok(sashW >= 8, `${scheme}: the sash fills the gutter: ${sashW}`)
 }
 
-/** Slice 2: icon-only toolbar sides (6 left, 3 right), no "tether" name, every icon button labelled. */
+/**
+ * Slice 2: icon-only toolbar sides (6 left; on the right the app's five own icons plus one per extension status icon),
+ * no "tether" name, every icon button labelled. The right side grew from three icons (connection, theme, menu) with the
+ * notifications bell (fae410d0) and the always-a-magnifier tab search (05bd3008, b4ca2e2f).
+ */
 async function toolbarChecks(page: Page): Promise<void> {
   const text = await page.locator('#toolbar').innerText()
   assert.ok(!/tether(?!d)/i.test(text.replace(/Mesa \d+/g, '')), `no "tether" in the toolbar: ${JSON.stringify(text)}`)
   const sides = await page.evaluate(() => {
-    const read = (sel: string) => Array.from(document.querySelectorAll(sel) as unknown as ArrayLike<{ innerText: string; getAttribute(n: string): string | null }>).map(b => ({ text: b.innerText.trim(), label: b.getAttribute('aria-label') ?? '' }))
+    const read = (sel: string) => Array.from(document.querySelectorAll(sel) as unknown as ArrayLike<{ innerText: string; getAttribute(n: string): string | null; id: string }>).map(b => ({ id: b.id, text: b.innerText.trim(), label: b.getAttribute('aria-label') ?? '' }))
     return { left: read('#toolbar .tb-left button.ib'), right: read('#toolbar .tb-right button.ib') }
   })
   assert.equal(sides.left.length, 6, 'six icons on the left')
   assert.equal(sides.left.at(-1)!.label, 'Extensões', 'the extensions button ends the left side')
-  // Three of the app's own, plus one per extension status icon (left of the connection icon; the web bridge brings one).
+  // Five of the app's own, by id and in DOM order (search, bell, then the extensions' status icons, then connection,
+  // theme, menu), plus one per extension status icon (left of the connection icon; the web bridge brings one).
   const statusIcons = await page.locator('#toolbar .tb-right #status-area button.ib.status-btn').count()
   assert.ok(statusIcons >= 1, 'the web bridge status icon is on the right side')
-  assert.equal(sides.right.length, 3 + statusIcons, 'three icons on the right, plus the status icons')
+  assert.deepEqual(sides.right.filter(b => b.id).map(b => b.id), ['ss-open', 'btn-bell', 'conn', 'btn-theme', 'btn-menu'], "the app's five own icons on the right")
+  assert.equal(sides.right.filter(b => !b.id).length, statusIcons, 'every other icon on the right is a status icon')
+  assert.equal(sides.right.length, 5 + statusIcons, 'five icons on the right, plus the status icons')
   for (const b of [...sides.left, ...sides.right]) {
     assert.equal(b.text, '', `icon only: ${JSON.stringify(b)}`)
     assert.ok(b.label.length > 0, `aria-label: ${JSON.stringify(b)}`)
@@ -238,14 +245,31 @@ async function assertCentred(page: Page, width: number): Promise<void> {
   assert.ok(r.left.right <= r.cap.left && r.cap.right <= r.right.left, `capsule clear of the sides: ${JSON.stringify(r)}`)
 }
 
-/** The desk line is on and painted in the active segment's fill. */
+/**
+ * The desk line is on and painted in the FULL colour of the active desk: --x-{hue}, resolved by a probe element. The hue
+ * comes from the desks list and the active segment's data-desk. (Not the segment's fill: since c2bbddc2 the active
+ * segment is a 22% tint of the hue, not a solid block; and not --desk-line-color, which would be circular.)
+ */
 async function assertDeskLine(page: Page): Promise<void> {
   // The line hangs on the workbench (desk and pads together) since the pads joined it.
   const line = await page.locator('#workbench').evaluate(el => { const s = window.getComputedStyle(el, '::before'); return { bg: s.backgroundColor, h: s.height, content: s.content } })
-  const fill = await page.locator('#desk-switch .seg.on').evaluate(el => window.getComputedStyle(el).backgroundColor)
+  const hue = await page.evaluate(() => {
+    const seg = (document as unknown as { querySelector(s: string): { dataset: Record<string, string> } | null }).querySelector('#desk-switch .seg.on[data-desk]')
+    return window.__tether.desks().find(d => d.id === seg?.dataset.desk)?.color
+  })
+  assert.ok(hue, 'the active segment belongs to a desk with a hue')
+  const full = await page.evaluate(value => {
+    const doc = document as unknown as { createElement(t: string): { style: Record<string, string> }; body: { append(e: unknown): void } }
+    const el = doc.createElement('i')
+    el.style.background = value
+    doc.body.append(el)
+    const out = window.getComputedStyle(el).backgroundColor as string
+    ;(el as unknown as { remove(): void }).remove()
+    return out
+  }, `var(--x-${hue})`)
   assert.equal(line.content, '""', 'the line is on')
   assert.equal(line.h, '2px')
-  assert.equal(line.bg, fill, 'the line has the active desk colour')
+  assert.equal(line.bg, full, `the line is the full desk colour --x-${hue}`)
 }
 
 /**
@@ -272,7 +296,7 @@ async function assertPaletteTokens(page: Page, scheme: 'light' | 'dark'): Promis
       return {
         desk: seg.dataset.desk!, hue, on: seg.classList.contains('on'),
         bg: cs.backgroundColor, color: cs.color, nameColor: name.color,
-        fill: resolve('backgroundColor', `var(--x-${hue})`), fg: resolve('color', `var(--x-${hue}-foreground)`), text: resolve('color', `var(--x-${hue}-text)`),
+        fill: resolve('backgroundColor', `color-mix(in srgb, var(--x-${hue}) 22%, transparent)`), fg: resolve('color', `var(--x-${hue}-foreground)`), text: resolve('color', `var(--x-${hue}-text)`), dim: resolve('color', `color-mix(in srgb, var(--x-${hue}-text) 55%, var(--fg-dim))`),
         raw: ['', '-foreground', '-text'].map(k => window.getComputedStyle(document.documentElement).getPropertyValue(`--x-${hue}${k}`).trim()),
       }
     })
@@ -281,10 +305,12 @@ async function assertPaletteTokens(page: Page, scheme: 'light' | 'dark'): Promis
   for (const x of r) {
     assert.ok(x.raw.every(v => v.length > 0), `${scheme} ${x.hue}: the three --x variables exist`)
     if (x.on) {
-      assert.equal(x.bg, x.fill, `${scheme} ${x.hue}: the active segment fills with --x-${x.hue}`)
-      assert.equal(x.color, x.fg, `${scheme} ${x.hue}: its text is --x-${x.hue}-foreground`)
+      // Since c2bbddc2 the active segment is a light tint of the desk hue (22%, no solid block), its text the hue's -text.
+      assert.equal(x.bg, x.fill, `${scheme} ${x.hue}: the active segment fills with 22% of --x-${x.hue}`)
+      assert.equal(x.color, x.text, `${scheme} ${x.hue}: its text is --x-${x.hue}-text`)
     } else {
-      assert.equal(x.nameColor, x.text, `${scheme} ${x.hue}: an inactive name is --x-${x.hue}-text`)
+      // c2bbddc2 softened the inactive name too: 55% of the hue's -text toward --fg-dim (set only on the root, per theme).
+      assert.equal(x.nameColor, x.dim, `${scheme} ${x.hue}: an inactive name is 55% of --x-${x.hue}-text toward --fg-dim`)
     }
   }
   assert.ok(r.some(x => x.on) && r.some(x => !x.on), 'both an active and an inactive segment were checked')
