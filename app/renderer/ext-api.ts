@@ -503,11 +503,18 @@ export interface PickSpec<T> {
    * picker asks for a new name: its `value` is what the picker resolves with (usually the text itself).
    */
   create?: (query: string) => PickItem<T> | undefined
+  /**
+   * Makes every group heading open and close its group. The key is the text of `PickItem.group`. The caller keeps the choice:
+   * the picker reads `closed` each time it draws, and calls `set` when the person opens or closes a group, reading `closed`
+   * again right after (so `set` must take effect synchronously). While something is typed the results of every group show and
+   * `set` is never called. Works in `pick.list` and in each step of `pick.steps`; `pick.many` ignores it. Absent: plain headings.
+   */
+  folds?: { closed(group: string): boolean; set(group: string, closed: boolean): void }
 }
 
 /**
  * A spec for `pick.many`: the same rows, groups, emblems, details and filter as `pick.list`. `create` is ignored (a typed
- * name is one value, not a mark). The number keys are off (a digit types).
+ * name is one value, not a mark), and so is `folds` (the headings stay plain). The number keys are off (a digit types).
  */
 export interface PickManySpec<T> extends PickSpec<T> {
   /** The verb on the confirm button, which adds the count ("Juntar 2"). Default: "Confirmar". */
