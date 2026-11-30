@@ -7,6 +7,7 @@ import { captureWork, readPending, restoreWork, sumWork, workOf, type PaneWork, 
 import { pollChanged, textLeft, WorkLog } from '../../extensions/channels/renderer/channel-work.ts'
 import { emptyDraft, type PollDraft } from '../../extensions/channels/renderer/poll-form-rules.ts'
 import { FakeElement, loadChannelViews, page } from './support/channel-dom.ts'
+import { neverLost, noGap } from './support/gap-rig.ts'
 
 interface View {
   readonly element: FakeElement
@@ -536,6 +537,61 @@ describe('channel work: in progress', () => {
     vote.reject(new Error('x'))
     await tick()
     assert.equal(at(view, '.ch-pr-in').value, 'falta teste e doc')
+  })
+
+  // ---- what comes back, with no moment in between (support/gap-rig.ts)
+  const last = (name: string): Asked => asked.findLast(a => a.name === name)!
+  const RETURNS: Array<{ name: string; request: string; label: string; start(): Promise<View>; write?(v: View): void }> = [
+    { name: 'speech', request: 'say', label: TEXT, start: async () => { const v = await open(); type(v, 'oi'); send(v); return v }, write: v => { type(v, 'oi e mais') } },
+    { name: 'files', request: 'say', label: 'anexo não enviado', start: async () => { const v = await open(); await attach(v, file('a.png', true)); send(v); return v }, write: v => { type(v, 'mais') } },
+    {
+      name: 'poll', request: 'poll', label: POLL,
+      start: async () => { const v = await open(); v.openPollForm(); typeAt(v, '.ch-pf-q', 'Vai?'); at(v, '.ch-pf-go').click(); return v },
+      write: v => { typeAt(v, '.ch-pf-q', 'Vai amanhã?') },
+    },
+    { name: 'vote', request: 'vote', label: WHY, start: async () => { const v = await open(); await reason(v, 'falta teste'); at(v, '.ch-reason .ch-btn').click(); return v } },
+  ]
+  for (const r of RETURNS) {
+    for (const [how, error] of [['refused', Object.assign(new Error('x'), { code: 'limit' })], ['error', new Error('')]] as const) {
+      test(`gap: ${r.name}, ${how}`, async () => {
+        const view = await r.start()
+        await noGap(view, () => { last(r.request).reject(error) })
+        assert.deepEqual(labels(view), [r.label], 'once')
+      })
+    }
+    if (r.write) {
+      test(`gap: ${r.name}, what is written while it is sent, and it works`, async () => {
+        const view = await r.start()
+        r.write!(view)
+        await noGap(view, () => { last(r.request).resolve({}) })
+      })
+    }
+    test(`gap: ${r.name}, the real PaneLeave never closes over what came back`, async () => {
+      await neverLost(async () => {
+        const pane = await r.start()
+        const sent = last(r.request)
+        return { pane, answer: () => { sent.reject(new Error('x')) } }
+      }, gone)
+    })
+  }
+
+  test('gap: another reason written while a vote is sent, and it works', async () => {
+    const view = await RETURNS.find(r => r.name === 'vote')!.start()
+    const vote = asked.pop()!
+    option(view, 2).click()
+    asked.pop()!.resolve({ poll: openPoll })
+    await tick()
+    typeAt(view, '.ch-pr-in', 'e doc')
+    await noGap(view, () => { vote.resolve({ poll: openPoll }) })
+  })
+
+  test('gap: files that were picked, and a print that was pasted', async () => {
+    const view = await open()
+    at(view, '.ch-clip').click()
+    await noGap(view, () => { picks.shift()!([file('a.png')]) })
+    const other = await open()
+    at(other, '.ch-field').fire('paste', { clipboardData: { files: [{ type: 'image/png' }], getData: () => '' } })
+    await noGap(other, () => { picks.shift()!([file('b.png', true)]) })
   })
 
   test('a vote that fails after the instance is gone touches nothing', async () => {

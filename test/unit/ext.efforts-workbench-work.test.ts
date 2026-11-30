@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { captureWork, readPending, restoreWork, workOf, type PendingItem } from '../../app/renderer/pane-work.ts'
 import { at, BENCH, BenchHouse, FakeElement, label, loadWorkbench, page, pick, settle, summary, type Bench } from './support/workbench-dom.ts'
 import { type } from './support/effort-dom.ts'
+import { neverLost, noGap } from './support/gap-rig.ts'
 
 const SECRET = 'segredo-do-texto'
 
@@ -569,15 +570,22 @@ describe('workbench work: in progress', () => {
     })
 
     if (f) {
-      test(`${o.name}: refused, there is no moment with nothing pending`, async () => {
-        const bench = await house.open(mural)
-        o.start(bench)
-        house.last(o.request).reject(new Error('não'))
-        for (let turn = 0; turn < 30; turn++) {
-          assert.ok(pending(bench).length > 0, `turn ${turn}`)
-          await Promise.resolve()
-        }
-        assert.deepEqual(labels(bench), [f.label])
+      for (const [how, refusal] of [['refused', new Error('não')], ['error', new Error('')]] as const) {
+        test(`gap: ${o.name}, ${how}`, async () => {
+          const bench = await house.open(mural)
+          o.start(bench)
+          await noGap(bench, () => { house.last(o.request).reject(refusal) })
+          assert.deepEqual(labels(bench), [f.label], 'once')
+        })
+      }
+
+      test(`gap: ${o.name}, the real PaneLeave never closes over what came back`, async () => {
+        await neverLost(async () => {
+          const bench = await house.open(mural)
+          o.start(bench)
+          const asked = house.last(o.request)
+          return { pane: bench, answer: () => { asked.reject(new Error('não')) } }
+        }, b => { house.gone(b) })
       })
     }
 

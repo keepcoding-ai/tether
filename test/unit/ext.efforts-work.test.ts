@@ -13,6 +13,7 @@ import { textTyped } from '../../extensions/efforts/renderer/effort-rules.ts'
 import { ChannelSeat, EffortWork, type Part, type WorkSection } from '../../extensions/efforts/renderer/effort-work.ts'
 import { loadChannelViews } from './support/channel-dom.ts'
 import { at, attachment, decision, effort, EFFORT, FakeDaemon, FakeElement, loadEffortPane, model, page, settle, type, type EffortModule, type Pane } from './support/effort-dom.ts'
+import { neverLost, noGap } from './support/gap-rig.ts'
 
 const SECRET = 'segredo-do-texto'
 const ANSWERED = { answer: 'não', answeredAt: '2026-01-02T00:00:00.000Z' }
@@ -774,6 +775,99 @@ describe('effort work: in progress', () => {
         assert.deepEqual(FIELDS.slice(0, 8).map(f => f.read(next)), Array(8).fill('nova'))
         gone(next)
       }
+    })
+  }
+
+  // ---- what comes back, with no moment in between (support/gap-rig.ts)
+  const addRepo = (p: Pane): void => {
+    at(p, '.ef-cd-add').click()
+    type(p, addField('folder'), SECRET)
+    type(p, addField('branch'), 'b')
+    ;(at(p, '.ef-cd-form') as unknown as { onsubmit(ev: object): void }).onsubmit({ preventDefault() {} })
+  }
+  const RETURNS: Array<{ name: string; request: string; label: string; start(): Promise<Pane> }> = [
+    ...OPERATIONS.filter(o => o.field).map(o => ({ name: o.name, request: o.request, label: FIELDS.find(f => f.name === o.field)!.label, start: () => started(o) })),
+    {
+      name: 'ask', request: 'ask', label: 'decisão não aberta',
+      start: async () => { const p = await open(); openForm(p, '.ef-ep-ask'); type(p, field('question'), SECRET); at(p, '.ef-ep-form').fire('submit'); return p },
+    },
+    { name: 'add', request: 'code_add', label: 'repositório não acrescentado', start: async () => { const p = await open(); addRepo(p); return p } },
+  ]
+  for (const r of RETURNS) {
+    for (const [how, error] of [['refused', new Error('não')], ['error', new Error('')]] as const) {
+      test(`gap: ${r.name}, ${how}`, async () => {
+        const pane = await r.start()
+        await noGap(pane, () => { daemon.last(r.request).reject(error) })
+        assert.deepEqual(labels(pane), [r.label], 'once')
+      })
+    }
+    test(`gap: ${r.name}, moved right after the refusal, comes back once`, async () => {
+      for (let late = 0; late < 12; late++) {
+        const pane = await r.start()
+        const before = daemon.acts.length
+        daemon.last(r.request).reject(new Error('não'))
+        for (let i = 0; i < late || !labels(pane).includes(r.label); i++) await undefined
+        const next = await moved(pane)
+        assert.deepEqual([labels(next), left(next).length, daemon.acts.length], [[r.label], 0, before], `${late}`)
+        gone(next)
+      }
+    })
+  }
+
+  test('gap: the second request of "back" and of a new label is refused', async () => {
+    full()
+    for (const [name, first, second] of [['back', 'note', 'set'], ['label', 'label', 'tag']] as const) {
+      const pane = await RETURNS.find(r => r.name === name)!.start()
+      await noGap(pane, () => { daemon.last(first).resolve({ label: { id: 'l1' } }) }, 'between the two')
+      await noGap(pane, () => { daemon.last(second).reject(new Error('não')) })
+      gone(pane)
+    }
+  })
+
+  test('gap: an answer whose block goes away, and a change of code whose row does', async () => {
+    const answered = await RETURNS.find(r => r.name === 'answer')!.start()
+    await daemon.change({ decisions: [decision('d1')] })
+    await noGap(answered, () => { daemon.last('answer').reject(new Error('não')) })
+    assert.deepEqual(leftTexts(answered), [SECRET])
+    gone(answered)
+    const code = await RETURNS.find(r => r.name === 'code')!.start()
+    await daemon.change({ effort: effort({}) })
+    await noGap(code, () => { daemon.last('code_set').reject(new Error('não')) })
+    assert.equal(left(code).length, 1)
+  })
+
+  test('gap: what is written while it is sent, and it works', async () => {
+    for (const [name, request, write] of [
+      ['title', 'set', (p: Pane) => { type(p, '.ef-ep-title', 'outro') }],
+      ['body', 'write', (p: Pane) => { model(p)!.setValue('outro') }],
+      ['note', 'note', (p: Pane) => { type(p, '.ef-ac-input', `${SECRET} e mais`) }],
+      ['answer', 'answer', (p: Pane) => { type(p, answerOf(p, 'd2'), `${SECRET} e mais`) }],
+      ['property', 'set', (p: Pane) => { openCell(p, 'now'); type(p, '[data-prop="now"] .ef-pr-input', 'outro') }],
+      ['attachment', 'rename_attachment', (p: Pane) => { openRename(p); type(p, '.ef-at-input', 'outro.png') }],
+    ] as const) {
+      const pane = await RETURNS.find(r => r.name === name)!.start()
+      write(pane)
+      await noGap(pane, () => { daemon.last(request).resolve() }, name)
+      gone(pane)
+    }
+  })
+
+  test('gap: the folder that was picked', async () => {
+    const pane = await open()
+    at(pane, '.ef-cd-add').click()
+    at(pane, '.ef-cd-pick').click()
+    await noGap(pane, () => { picks.shift()!(SECRET) })
+    assert.equal(at(pane, addField('folder')).value, SECRET)
+  })
+
+  for (const name of ['note', 'body', 'ask']) {
+    test(`gap: ${name}, the real PaneLeave never closes over what came back`, async () => {
+      const r = RETURNS.find(x => x.name === name)!
+      await neverLost(async () => {
+        const pane = await r.start()
+        const asked = daemon.last(r.request)
+        return { pane, answer: () => { asked.reject(new Error('não')) } }
+      }, gone)
     })
   }
 
