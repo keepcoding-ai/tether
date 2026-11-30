@@ -8,7 +8,7 @@
 // the default, going ahead is destructive); forgetting confirms on the row itself.
 // The `process` pane shows one process' card, its output live and read only (an xterm with stdin off: no key reaches the
 // process), cleared and attached again on each new run, and its timeline. Data lives in the core (TetherUi.procs).
-import type { GroupPanelPartInitParameters, IContentRenderer, ITabRenderer } from 'dockview-core'
+import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { FitAddon } from '@xterm/addon-fit'
 import type { Terminal } from '@xterm/xterm'
 import type { ContextMenuEntry, Disposable, PadView, ProcAttachment, TetherUi } from '../../app/renderer/ext-api.ts'
@@ -27,6 +27,7 @@ import {
   rowActions, runSeparator, summaryText, timelineItem, untilText, WAIT_MS, waitingText, whenText, type MenuAction,
 } from './proc-rules.ts'
 import { procAfarBadge } from './proc-afar.ts'
+import { processTab } from './tab.ts'
 import { createProcessActs, processEmbeds } from './embed.ts'
 import { manifest, OPEN_COMMAND, PAD_ID, PROCESS_COMPONENT, PROCESS_PANE_PREFIX, PROCESS_TAB } from './manifest.ts'
 
@@ -553,7 +554,6 @@ export function activate(ui: TetherUi): IDisposable[] {
         if (p.card.description) this.card.title = p.card.description
       }
       this.card.replaceChildren(...lines)
-      tabs.get(this.paneId)?.paint()
     }
 
     /** What the e2e reads: the screen's text, the card, the timeline. */
@@ -583,33 +583,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
   }
 
-  /** The tab: the icon, the process' name and its state's mark. */
-  const tabs = new Map<string, OutputTab>()
-  class OutputTab implements ITabRenderer {
-    readonly element = el('div', 'pr-tab')
-    private readonly mark = el('span', 'pr-mark')
-    private paneId = ''
-    private name = ''
-    init(p: GroupPanelPartInitParameters): void {
-      this.paneId = p.api.id
-      this.name = String((p.params as { name?: string }).name ?? this.paneId.slice(PROCESS_PANE_PREFIX.length))
-      const close = el('button', 'close')
-      close.title = 'Fechar painel'; close.setAttribute('aria-label', 'Fechar painel')
-      close.append(icon('x'))
-      close.addEventListener('pointerdown', ev => ev.stopPropagation())
-      close.addEventListener('click', ev => { ev.stopPropagation(); ui.panes.close(this.paneId) })
-      this.element.append(icon('pulse'), el('span', 'pr-tab-title', this.name), this.mark, close)
-      this.element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); ui.panes.showTabMenu(this.paneId, ev.clientX, ev.clientY) })
-      tabs.set(this.paneId, this)
-      this.paint()
-    }
-    paint(): void {
-      const p = ui.procs.get(this.name)
-      this.mark.dataset.mark = p ? markOf(p) : 'idle'
-      this.element.title = p ? `${this.name}: ${whenText(p)}` : `${this.name}: ${FORGOTTEN}`
-    }
-    dispose(): void { if (tabs.get(this.paneId) === this) tabs.delete(this.paneId) }
-  }
 
   // ---------- the feed (the Regency's "Sistema" reads and acts through it) ----------
 
@@ -692,7 +665,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.panes.register({
       id: 'process', idPrefix: PROCESS_PANE_PREFIX, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB, hasSlot: false, icon: 'pulse',
       optionsOf: p => ({ id: p.id, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB, title: p.title ?? p.id.slice(PROCESS_PANE_PREFIX.length), params: p.params ?? {} }),
-      create: () => new OutputPanel(), createTab: () => new OutputTab() as unknown as ITabRenderer, has: id => outputs.has(id),
+      create: () => new OutputPanel(), has: id => outputs.has(id),
+      tab: processTab({ get: name => ui.procs.get(name), onDidChange: l => ui.procs.onDidChange(() => l()), close: id => { ui.panes.close(id) } }),
       // The process' own actions, then the minimum every tab has (hiding the tabs' × never leaves a tab without a close).
       tabMenu: (id, x, y) => {
         const name = id.slice(PROCESS_PANE_PREFIX.length)

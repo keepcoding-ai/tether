@@ -1,0 +1,47 @@
+// The tab of a `process` pane (extensions/processes/tab.ts): name, state mark and tooltip, with the process running,
+// stopped, in trouble, and forgotten.
+import { describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { ProcState } from '../../src/daemon/procs.ts'
+import { FORGOTTEN } from '../../extensions/processes/proc-rules.ts'
+import { processNameOf, processTab, processTabView } from '../../extensions/processes/tab.ts'
+
+const proc = (status: string, extra: Record<string, unknown> = {}): ProcState => ({ name: 'web', status, ...extra }) as unknown as ProcState
+const NOW = 1_000_000
+
+describe('processTabView', () => {
+  test('running: the live mark; the tip is the name and the state', () => {
+    const v = processTabView('web', proc('running'), NOW)
+    assert.equal(v.icon, 'pulse')
+    assert.equal(v.title, 'web')
+    assert.deepEqual(v.marks, [{ kind: 'process', state: 'live', tip: v.tooltip }])
+    assert.match(v.tooltip ?? '', /^web: rodando/)
+  })
+  test('stopped: the idle mark', () => {
+    const v = processTabView('web', proc('stopped'), NOW)
+    assert.equal(v.marks?.[0]?.kind === 'process' && v.marks[0].state, 'idle')
+  })
+  test('in trouble (exited or failed): the warn mark', () => {
+    const v = processTabView('web', proc('failed'), NOW)
+    assert.equal(v.marks?.[0]?.kind === 'process' && v.marks[0].state, 'warn')
+  })
+  test('forgotten: idle, and the tip says so', () => {
+    const v = processTabView('web', undefined, NOW)
+    assert.equal(v.tooltip, `web: ${FORGOTTEN}`)
+    assert.deepEqual(v.marks, [{ kind: 'process', state: 'idle', tip: `web: ${FORGOTTEN}` }])
+  })
+})
+
+describe('processTab', () => {
+  test('the name comes from params.name, else from the id; describe reads the host; × closes only the pane', () => {
+    assert.equal(processNameOf({ id: 'process:a', params: { name: 'b' } }), 'b')
+    assert.equal(processNameOf({ id: 'process:a', params: {} }), 'a')
+    const closed: string[] = []
+    const tab = processTab({ get: n => (n === 'a' ? proc('running') : undefined), onDidChange: () => ({ dispose() {} }), close: id => { closed.push(id) } })
+    assert.equal(tab.describe?.({ id: 'process:a', title: 'a', params: {} }).title, 'a')
+    assert.equal(tab.describe?.({ id: 'process:z', title: 'z', params: {} }).tooltip, `z: ${FORGOTTEN}`)
+    tab.close?.run('process:a')
+    assert.deepEqual(closed, ['process:a'])
+    assert.equal(tab.close?.label, 'Fechar painel')
+  })
+})
