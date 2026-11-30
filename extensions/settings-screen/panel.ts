@@ -5,7 +5,7 @@
 // validator: an invalid text shows its message and is never written); the left bar and ↺ on a configured setting (↺
 // removes the key); "Modificadas" writes `@modified` into the box; a file that does not parse shows the banner and
 // the controls wait. Every change on disk (the person's edit in the editor tab included) arrives through onDidChange
-// and repaints the rows in place, without stealing a field the person is typing in.
+// and repaints the rows in place, without taking out a text that was typed and not saved (work.ts keeps it).
 // Origin of the layout and behaviour: https://github.com/microsoft/vscode, commit 7faf984945fefaceb533ca1d851697a2e72e4e68
 //   src/vs/workbench/contrib/preferences/browser/settingsEditor2.ts (search box + TOC + tree, debounced search, "@modified"
 //     filter, empty result), settingsTree.ts (a renderer per type, the modified indicator, the reset action),
@@ -20,7 +20,9 @@ import type { SettingEntry, SettingsList, SettingWriteResult } from '../../app/s
 import type { SettingsError } from '../../app/shared/settings-file.ts'
 import type { SettingValue } from '../../app/shared/vscode-configuration-registry.ts'
 import { SETTINGS_TITLE } from '../../app/shared/settings-screen.ts'
-import { createValidator, filterSections, isConfigured, parseQuery, parseValue, sectionsOf, settingTitle, withModifiedTag, type PageSection, type SettingMatch } from './rules.ts'
+import type { PaneWork, PendingItem } from '../../app/renderer/pane-work.ts'
+import { filterSections, isConfigured, parseQuery, sectionsOf, settingTitle, withModifiedTag, type PageSection, type SettingMatch } from './rules.ts'
+import { SettingsWork, standsFor, type Field } from './work.ts'
 
 export interface SettingsHost {
   all(): Promise<SettingsList>
@@ -42,21 +44,19 @@ const SECTION_ACTIONS: Record<string, SectionAction[]> = {
 const ACTION_ONLY: { node: string; title: string }[] = [{ node: 'core', title: 'Confirmações' }]
 
 const SEARCH_DEBOUNCE = 150
-const WRITE_DEBOUNCE = 500
 
 interface Row {
   entry: SettingEntry
+  /** Its text not saved, and its errors. */
+  field: Field
   el: HTMLElement
   title: HTMLElement
   desc: HTMLElement
   err: HTMLElement
   control: HTMLInputElement | HTMLButtonElement | SelectButton
-  /** The text typed and not written yet (an invalid number, or a valid one waiting for its debounce). */
-  dirty: boolean
-  error: string | null
-  timer?: ReturnType<typeof setTimeout>
 }
 
+const errorOf = (r: Row): string | null => r.field.refusal ?? r.field.invalid
 const elementOf = (c: Row['control']): HTMLElement => (c instanceof HTMLElement ? c : c.element)
 
 /** What a test reads of the page. */
@@ -71,10 +71,11 @@ export interface SettingsSnapshot {
   rows: { key: string; value: SettingValue; configured: boolean; visible: boolean; modifiedBar: boolean; error: string | null; text: string; disabled: boolean }[]
 }
 
-export class SettingsPanel implements IContentRenderer {
+export class SettingsPanel implements IContentRenderer, PaneWork {
   readonly element: HTMLElement
   id = ''
   private readonly host: SettingsHost
+  private readonly work: SettingsWork
   private readonly disposers: Array<{ dispose(): void }> = []
   private disposed = false
   private readonly input: HTMLInputElement
@@ -99,7 +100,20 @@ export class SettingsPanel implements IContentRenderer {
 
   constructor(host: SettingsHost) {
     this.host = host
-    this.element = document.createElement('div')
+    this.work = new SettingsWork({
+      set: (key, value) => host.set(key, value),
+      reset: key => host.reset(key),
+      paint: field => {
+        const row = this.rows.get(field.key)
+        if (!row) return
+        if (field.entry) row.entry = field.entry
+        // A switch or a select already shows its choice; the next list corrects it.
+        if (row.control instanceof HTMLInputElement) this.paintValue(row, row.entry.value)
+        this.paintError(row)
+      },
+      written: () => { void this.refresh().catch(() => {}) }, // not read: the next change reads it
+    })
+    this.element =document.createElement('div')
     this.element.className = 'st-pane'
     this.element.dataset.settings = 'pane'
     this.element.innerHTML = `
@@ -131,7 +145,7 @@ export class SettingsPanel implements IContentRenderer {
   init(params: GroupPanelPartInitParameters): void {
     this.id = params.api.id
     this.element.dataset.settingsId = this.id
-    void this.refresh()
+    void this.refresh().catch(() => {}) // not read: the next change reads it
     this.disposers.push(followActive(params.api, () => this.focus()))
   }
 
@@ -143,13 +157,17 @@ export class SettingsPanel implements IContentRenderer {
   /** The file or the registry changed: read the list again and repaint in place. */
   refresh(): Promise<void> {
     const run = async (): Promise<void> => {
+      if (this.disposed) return
+      const since = this.work.reading()
       const list = await this.host.all()
       if (this.disposed) return
       this.errors = list.errors
-      this.sections = withActionSections(sectionsOf(list.entries))
-      const structure = list.entries.map(e => e.key).join('\n')
-      if (structure !== this.structure) { this.structure = structure; this.build(list.entries) }
-      else for (const e of list.entries) this.updateRow(this.rows.get(e.key)!, e)
+      const entries = this.work.list(list.entries, since)
+      this.sections = withActionSections(sectionsOf(entries))
+      // The schema says which control a row has.
+      const structure = JSON.stringify(entries.map(e => [e.key, e.schema]))
+      if (structure !== this.structure) { this.structure = structure; this.build() }
+      else for (const e of entries) this.updateRow(this.rows.get(e.key)!, e)
       this.paintBanner()
       this.applyFilter()
     }
@@ -204,11 +222,10 @@ export class SettingsPanel implements IContentRenderer {
 
   // ---------- building ----------
 
-  private build(entries: SettingEntry[]): void {
-    for (const r of this.rows.values()) if (r.timer) clearTimeout(r.timer)
+  private build(): void {
+    // First: a field that goes may still tell a change, which is no act of hers.
     this.rows.clear(); this.sectionEls.clear(); this.nodeEls.clear()
     this.list.querySelectorAll('.st-node, .st-sec').forEach(el => el.remove())
-    void entries
     let node = ''
     for (const s of this.sections) {
       if (s.node !== node) {
@@ -274,8 +291,8 @@ export class SettingsPanel implements IContentRenderer {
       }
       el.append(head, desc, ctl, err, key)
     }
-    const row: Row = { entry, el, title, desc, err, control, dirty: false, error: null }
-    reset.addEventListener('click', () => this.resetRow(row))
+    const row: Row = { entry, field: this.work.field(entry.key), el, title, desc, err, control }
+    reset.addEventListener('click', () => { if (this.isLive(row)) this.work.reset(row.field) })
     this.wireControl(row)
     this.updateRow(row, entry)
     return row
@@ -285,46 +302,31 @@ export class SettingsPanel implements IContentRenderer {
     const c = row.control
     if (c instanceof HTMLButtonElement) {
       c.addEventListener('click', () => {
-        if (this.errors.length) return
+        if (this.errors.length || !this.isLive(row)) return
         const next = !(row.entry.value as boolean)
         this.paintValue(row, next)
-        this.write(row, next)
+        this.work.choose(row.field, next)
       })
     } else if (!(c instanceof HTMLInputElement)) {
-      c.onChange = v => { if (!this.errors.length) this.write(row, v) }
+      // Its menu may outlive the row.
+      c.onChange = v => { if (!this.errors.length && this.isLive(row)) this.work.choose(row.field, v) }
     } else {
-      const validate = createValidator(row.entry.schema)
-      const flush = (): void => {
-        if (row.timer) { clearTimeout(row.timer); row.timer = undefined }
-        if (row.error || !row.dirty) return
-        const value = parseValue(row.entry.schema, c.value)
-        row.dirty = false
-        if (value !== row.entry.value) this.write(row, value)
-      }
-      c.addEventListener('input', () => {
-        row.dirty = true
-        row.error = validate(c.value)
-        this.paintError(row)
-        if (row.timer) { clearTimeout(row.timer); row.timer = undefined }
-        if (!row.error && !this.errors.length) row.timer = setTimeout(flush, WRITE_DEBOUNCE)
-      })
-      c.addEventListener('keydown', ev => { if (ev.key === 'Enter') flush() })
-      c.addEventListener('change', flush)
+      c.addEventListener('input', () => { if (this.isLive(row)) this.work.input(row.field, c.value, !this.errors.length) })
+      c.addEventListener('keydown', ev => { if (ev.key === 'Enter' && this.isLive(row)) this.work.enter(row.field) })
+      c.addEventListener('change', () => { if (this.isLive(row)) this.work.change(row.field) })
     }
   }
 
-  private write(row: Row, value: SettingValue): void {
-    void this.host.set(row.entry.key, value).then(r => {
-      if (!r.ok) { row.error = r.message; this.paintError(row) }
-      else if (row.error && !row.dirty) { row.error = null; this.paintError(row) }
-    })
-  }
+  /** The page is there, and this is still the setting's row in it. */
+  private isLive(row: Row): boolean { return !this.disposed && this.rows.get(row.entry.key) === row }
 
-  private resetRow(row: Row): void {
-    if (row.timer) { clearTimeout(row.timer); row.timer = undefined }
-    row.dirty = false; row.error = null; this.paintError(row)
-    void this.host.reset(row.entry.key).then(r => { if (!r.ok) { row.error = r.message; this.paintError(row) } })
-  }
+  // ---------- what would be lost (PaneWork)
+
+  pending(): PendingItem[] { return this.work.pending() }
+  settle(): Promise<boolean> { return this.work.settle() }
+  capture(): unknown { return this.work.capture() }
+  restore(draft: unknown): boolean { return this.work.restore(draft) }
+  leaving(): () => void { return this.work.leaving() }
 
   // ---------- painting ----------
 
@@ -332,21 +334,27 @@ export class SettingsPanel implements IContentRenderer {
     row.entry = entry
     const configured = isConfigured(entry)
     row.el.classList.toggle('modified', configured)
-    // A field being typed in keeps its text; everything else shows the value in force.
-    if (!(row.dirty && document.activeElement === elementOf(row.control))) { row.dirty = false; if (row.error && row.control instanceof HTMLInputElement) { row.error = null; this.paintError(row) } this.paintValue(row, entry.value) }
+    this.paintValue(row, entry.value)
+    this.paintError(row)
   }
 
+  /** A field with a text not saved keeps it; everything else shows the value. */
   private paintValue(row: Row, value: SettingValue): void {
     const c = row.control
-    if (c instanceof HTMLButtonElement) c.setAttribute('aria-checked', String(value === true))
-    else c.value = String(value)
+    if (c instanceof HTMLButtonElement) { c.setAttribute('aria-checked', String(value === true)); return }
+    if (!(c instanceof HTMLInputElement)) { c.value = String(value); return }
+    // The value written in another way ("10.0") is not rewritten under her caret.
+    if (row.field.text === undefined && document.activeElement === c && standsFor(row.entry.schema, c.value, value)) return
+    const text = row.field.text ?? String(value)
+    if (c.value !== text) c.value = text
   }
 
   private paintError(row: Row): void {
-    row.err.hidden = !row.error
-    row.err.textContent = row.error ?? ''
-    row.el.classList.toggle('invalid', !!row.error)
-    elementOf(row.control).setAttribute('aria-invalid', String(!!row.error))
+    const error = errorOf(row)
+    row.err.hidden = !error
+    row.err.textContent = error ?? ''
+    row.el.classList.toggle('invalid', !!error)
+    elementOf(row.control).setAttribute('aria-invalid', String(!!error))
   }
 
   private paintBanner(): void {
@@ -443,7 +451,7 @@ export class SettingsPanel implements IContentRenderer {
       rows: [...this.rows.values()].map(r => ({
         key: r.entry.key, value: r.entry.value, configured: r.entry.configured, visible: !r.el.hidden,
         modifiedBar: getComputedStyle(r.el, '::before').opacity !== '0' && r.el.classList.contains('modified'),
-        error: r.error, disabled: r.control.disabled, text: r.control instanceof HTMLButtonElement ? String(r.control.getAttribute('aria-checked')) : r.control.value,
+        error: errorOf(r), disabled: r.control.disabled, text: r.control instanceof HTMLButtonElement ? String(r.control.getAttribute('aria-checked')) : r.control.value,
       })),
     }
   }
@@ -452,7 +460,7 @@ export class SettingsPanel implements IContentRenderer {
     if (this.disposed) return
     this.disposed = true
     if (this.searchTimer) clearTimeout(this.searchTimer)
-    for (const r of this.rows.values()) if (r.timer) clearTimeout(r.timer)
+    this.work.dispose()
     for (const d of this.disposers.splice(0)) d.dispose()
   }
 }
