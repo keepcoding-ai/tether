@@ -13,6 +13,12 @@ import { createValidator, parseValue, settingTitle } from './rules.ts'
 
 export const WRITE_DEBOUNCE = 500
 
+/**
+ * How long one `settle` waits, for everything. It must be shorter than the core's `SETTLE_MS` (app/renderer/pane-leave.ts):
+ * past that one the pane stays open with no question, so one that never gets its answer could not be closed.
+ */
+export const SETTLE_LIMIT = 3_000
+
 /** The revision of what carries no text (a switch, a select). */
 const NO_TEXT = -1
 
@@ -83,6 +89,8 @@ export class SettingsWork implements Required<PaneWork> {
   private clock = 0
   private leaves = 0
   private disposed = false
+  /** Ends each `settle` that still waits. */
+  private readonly waits = new Set<() => void>()
 
   constructor(deps: WorkDeps) { this.deps = deps }
 
@@ -178,14 +186,27 @@ export class SettingsWork implements Required<PaneWork> {
   }
 
   /**
-   * Writes what only waits for its deadline and waits for everything in progress. Always true: what was not saved (invalid,
-   * refused, given back) is still pending, and goes in the question. Only a write with no answer makes it wait.
+   * Writes what only waits for its deadline and waits for everything in progress, up to `SETTLE_LIMIT` in all. Always true:
+   * what was not saved (invalid, refused, given back) and what has no answer yet are still pending, and go in the question.
+   * Past the limit nothing is cancelled or sent again, and this call writes nothing more.
    */
   async settle(): Promise<boolean> {
-    for (;;) {
-      for (const f of this.fields.values()) if (f.due) this.flush(f)
-      if (this.ops().length === 0) return true
-      for (let ops = this.ops(); ops.length > 0; ops = this.ops()) await Promise.all(ops.map(o => o.done))
+    if (this.disposed) return true
+    let over = false
+    let end = (): void => {}
+    const ended = new Promise<void>(resolve => { end = () => { over = true; resolve() } })
+    const limit = setTimeout(end, SETTLE_LIMIT)
+    this.waits.add(end)
+    try {
+      while (!over) {
+        for (const f of this.fields.values()) if (f.due) this.flush(f)
+        if (this.ops().length === 0) break
+        for (let ops = this.ops(); ops.length > 0 && !over; ops = this.ops()) await Promise.race([Promise.all(ops.map(o => o.done)), ended])
+      }
+      return true
+    } finally {
+      clearTimeout(limit)
+      this.waits.delete(end)
     }
   }
 
@@ -228,6 +249,7 @@ export class SettingsWork implements Required<PaneWork> {
   dispose(): void {
     this.disposed = true
     for (const f of this.fields.values()) this.stop(f)
+    for (const end of this.waits) end()
   }
 
   // ---------- the texts

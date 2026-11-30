@@ -113,7 +113,7 @@ export class SettingsPanel implements IContentRenderer, PaneWork {
       },
       written: () => { void this.refresh().catch(() => {}) }, // not read: the next change reads it
     })
-    this.element =document.createElement('div')
+    this.element = document.createElement('div')
     this.element.className = 'st-pane'
     this.element.dataset.settings = 'pane'
     this.element.innerHTML = `
