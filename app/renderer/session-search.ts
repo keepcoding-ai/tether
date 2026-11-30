@@ -1,4 +1,5 @@
-// The toolbar's tab search (DOM): a compact input at the start of .tb-right; typing lists the matching tabs of
+// The toolbar's tab search (DOM): a magnifier button at the start of .tb-right; a click or
+// the chord opens its box over the desk switcher, until blur or Esc. Typing lists the matching tabs of
 // every kind and place under it, Enter or a click jumps to one. The ranking is session-search-rules.ts; main.ts feeds
 // the tabs, snapshotted when the box gains focus (keystrokes filter the snapshot), and does the jump.
 import { highlightRuns } from './fuzzy.ts'
@@ -14,11 +15,12 @@ export interface SessionSearchHost {
 }
 
 export interface SessionSearch {
-  /** Puts the caret in the box (the chord); in the compact toolbar it first expands over the desk switcher. */
+  /** Opens the box over the desk switcher and puts the caret in it (the chord). */
   focus(): void
 }
 
 export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): SessionSearch {
+  const box = wrap.querySelector<HTMLElement>('.ss-box')!
   const input = wrap.querySelector<HTMLInputElement>('input')!
   const list = wrap.querySelector<HTMLElement>('.ss-list')!
   let snapshot: SearchTab[] = []
@@ -27,20 +29,21 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
   let rows: HTMLElement[] = []
 
   const bar = wrap.closest<HTMLElement>('#toolbar')
-  // Compact toolbar (toolbar-overflow.ts adds `.compact`): the box is a magnifier icon; expanded it takes the place of the desk switcher until blur or Esc.
   const expand = (): void => {
-    if (!wrap.classList.contains('compact') || wrap.classList.contains('expanded')) return
+    if (wrap.classList.contains('expanded')) return
     const sw = bar?.querySelector<HTMLElement>('#desk-switch')
     if (bar && sw) {
       const b = bar.getBoundingClientRect(), r = sw.getBoundingClientRect()
       const width = Math.max(r.width, 240)
-      wrap.style.width = `${width}px`
-      wrap.style.left = `${r.left - b.left + (r.width - width) / 2}px`
+      box.style.width = `${width}px`
+      box.style.left = `${r.left - b.left + (r.width - width) / 2}px`
     }
     wrap.classList.add('expanded')
   }
-  const collapse = (): void => { wrap.classList.remove('expanded'); wrap.style.left = ''; wrap.style.width = '' }
-  wrap.querySelector<HTMLElement>('.ss-open')?.addEventListener('click', () => { expand(); input.focus() })
+  const collapse = (): void => wrap.classList.remove('expanded')
+  // The chord on a box that already has the caret: focus does not fire again, so the snapshot is taken here.
+  const open = (): void => { expand(); if (document.activeElement === input) snapshot = host.sessions(); else input.focus(); input.select() }
+  wrap.querySelector<HTMLElement>('.ss-open')?.addEventListener('click', open)
 
   const close = (): void => { list.hidden = true; input.setAttribute('aria-expanded', 'false') }
 
@@ -125,6 +128,5 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
     }
   })
 
-  // The chord on a box that already has the caret: focus does not fire again, so the snapshot is taken here.
-  return { focus: () => { expand(); if (document.activeElement === input) snapshot = host.sessions(); else input.focus(); input.select() } }
+  return { focus: open }
 }
