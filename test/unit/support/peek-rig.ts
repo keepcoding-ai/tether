@@ -79,6 +79,7 @@ export interface Card {
   openPane(paneId: string, opts?: { over?: FakeElement; from?: FakeElement }): void
   openScreen(screen: object, from?: FakeElement): void
   checkDock(): void
+  escClosesAt(target: FakeElement): boolean
   back(): void
   dismiss(): void
   close(opts?: { restoreFocus?: boolean }): void
@@ -103,16 +104,25 @@ export async function loadCard(): Promise<Lib> {
   // The card reads and clears its styles; the stand-in's only take them.
   const create = page.createElement
   page.createElement = tag => Object.assign(create(tag), { style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => '' } })
+  // Taking out (or moving) what holds the keyboard leaves it with no one, as in a real page; no blur is fired.
+  const node = Object.getPrototypeOf(FakeElement.prototype) as { remove(): void }
+  const { remove } = node
+  node.remove = function (this: FakeElement) {
+    if (this instanceof FakeElement && this.contains(page.activeElement)) page.activeElement = null
+    remove.call(this)
+  }
   return lib
 }
 
 // ---------- main.ts's own code ----------
 
 interface MainCode {
-  peekNew(typeId: string, spec?: { id?: string; title?: string; params?: Record<string, unknown> }, from?: FakeElement): string | undefined
+  peekNew(typeId: string, spec?: { id?: string; title?: string; params?: Record<string, unknown>; over?: FakeElement }, from?: FakeElement): string | undefined
   openScreenTab(typeId: string, deskId?: string): string | undefined
   lendPane(paneId: string, host: FakeElement, lost: () => void): Loan | string
 }
+
+let code: string | undefined
 
 /** The top-level functions and variables of main.ts with these names, as JavaScript. */
 function mainCode(): string {
@@ -127,7 +137,7 @@ function mainCode(): string {
 }
 
 function runMain(env: Record<string, unknown>): MainCode {
-  return new Function(...Object.keys(env), `${mainCode()}\nreturn { peekNew, openScreenTab, lendPane }`)(...Object.values(env)) as MainCode
+  return new Function(...Object.keys(env), `${code ??= mainCode()}\nreturn { peekNew, openScreenTab, lendPane }`)(...Object.values(env)) as MainCode
 }
 
 // ---------- the stand-ins ----------
@@ -136,16 +146,18 @@ function runMain(env: Record<string, unknown>): MainCode {
 export class Terminal {
   readonly element = new FakeElement('div')
   readonly slotId: string
-  disposed = false
+  /** How many times each was asked. */
+  disposals = 0
+  returns = 0
   private loan: { notice: FakeElement; lost: () => void } | undefined
   constructor(slotId: string) { this.slotId = slotId }
   get isLent(): boolean { return this.loan !== undefined }
   lend(notice: FakeElement, lost: () => void): FakeElement { this.loan = { notice, lost }; return this.element }
-  takeBack(): void { this.loan = undefined }
+  takeBack(): void { this.returns++; this.loan = undefined }
   focus(): void {}
   init(): void {}
   dispose(): void {
-    this.disposed = true
+    this.disposals++
     const { loan } = this
     this.loan = undefined
     loan?.lost()
@@ -161,13 +173,23 @@ export class House {
   readonly registry: Registry
   readonly card: Card
   readonly main: MainCode
+  /** Every content its types made that was not disposed: each is a tab's or the card's. */
+  readonly alive = new Set<Content>()
+  /** How many times each content was disposed. */
+  readonly disposals = new WeakMap<Content, number>()
+  /** The panes lent to the card, in order, and how many times each was given back. */
+  readonly loans: Array<{ id: string; returns: number }> = []
+  /** The card's own terminals. */
+  readonly terminals: Terminal[] = []
+  /** How many times the card had nowhere to give the keyboard back to. */
+  fallbacks = 0
   private readonly lib: Lib
   private readonly shells = new Map<string, Shell>()
 
   constructor(lib: Lib, types: PaneType[]) {
     this.lib = lib
     this.registry = new lib.PaneRegistry()
-    for (const t of types) this.registry.register(t)
+    for (const t of types) { this.follow(t); this.registry.register(t) }
     this.card = new lib.PeekCard(this.host())
     const { log, card, tabs } = this
     const all = lib as unknown as Record<string, unknown>
@@ -187,16 +209,43 @@ export class House {
     })
   }
 
+  /** Keeps `alive` and `disposals` in step with what the type makes. */
+  private follow(type: PaneType): void {
+    const create = type.create.bind(type)
+    type.create = () => {
+      const content = create()
+      const dispose = content.dispose?.bind(content)
+      content.dispose = () => {
+        this.alive.delete(content)
+        this.disposals.set(content, (this.disposals.get(content) ?? 0) + 1)
+        dispose?.()
+      }
+      this.alive.add(content)
+      return content
+    }
+  }
+
+  private lendPane(id: string, host: FakeElement, lost: () => void): Loan | string {
+    const loan = this.main.lendPane(id, host, lost)
+    if (typeof loan === 'string') return loan
+    const record = { id: loan.id, returns: 0 }
+    this.loans.push(record)
+    const { giveBack } = loan
+    loan.giveBack = () => { record.returns++; giveBack() }
+    return loan
+  }
+
   private host(): object {
     const { log } = this
     return {
-      slot: () => undefined, closeHint: () => '', toggleHint: () => '', focusPane() {}, terminalOf: () => undefined, fallbackFocus() {}, contextMenu() {},
-      createPanel: (id: string) => new Terminal(id),
+      slot: () => undefined, closeHint: () => '', toggleHint: () => '', focusPane() {}, terminalOf: () => undefined, contextMenu() {},
+      fallbackFocus: () => { this.fallbacks++ },
+      createPanel: (id: string) => { const t = new Terminal(id); this.terminals.push(t); return t },
       releasePanel: (t: Terminal) => { t.dispose() },
       onLendChange: (id: string, lent: boolean) => { log.push(`${lent ? 'lent' : 'back'} ${id}`) },
       onPaneLendChange: (id: string, lent: boolean) => { log.push(`${lent ? 'lent' : 'back'} ${id}`) },
       onOpenChange: (open: boolean) => { log.push(open ? 'card opens' : 'card closes') },
-      lendPane: (id: string, host: FakeElement, lost: () => void) => this.main.lendPane(id, host, lost),
+      lendPane: (id: string, host: FakeElement, lost: () => void) => this.lendPane(id, host, lost),
       paneFacts: (id: string) => {
         const tab = this.tabs.get(id)
         return tab && { title: tab.api.title ?? id, typeId: 'x', icon: 'note', emblems: [], agent: false, busy: false, exited: false, asleep: false, deskAsleep: false }
@@ -231,9 +280,10 @@ export class House {
     this.shells.delete(id)
   }
 
-  /** Nothing of the test stays alive. */
+  /** Nothing of the test stays alive, also after it failed: one that fails here, or that no one holds, does not stop the rest. */
   end(): void {
-    this.card.close()
-    for (const id of [...this.tabs.keys()]) this.closeTab(id)
+    const steps = [() => { this.card.close() }, ...[...this.tabs.keys()].map(id => () => { this.closeTab(id) })]
+    for (const step of steps) { try { step() } catch { /* the test has said what failed */ } }
+    for (const content of [...this.alive]) { try { content.dispose!() } catch { /* the same */ } }
   }
 }

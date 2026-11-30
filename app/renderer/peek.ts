@@ -498,7 +498,7 @@ export class PeekCard {
     }
     // A slot or a screen, or the card in the other mode: it closes first (the keyboard's way back is kept).
     let from = opts.from
-    if (cur && (cur.kind !== 'pane' || this.dock?.over !== over)) from ??= this.reset()
+    if (cur && (cur.kind !== 'pane' || this.dock?.over !== over)) from = this.reset(from)
     const opening = !this.current
     if (opening) {
       this.rememberReturn(from)
@@ -540,11 +540,16 @@ export class PeekCard {
   /** The docked card follows what it sits over; `over` gone from the screen (another desk shown) closes it. main.ts calls it after a desk switch. */
   checkDock(): void { this.placeDocked() }
 
-  /** Closes what the card shows for a mode change and hands back where the keyboard was to return. */
-  private reset(): HTMLElement | undefined {
+  /**
+   * Closes what the card shows, whoever asked for what comes next, and hands back where the keyboard is to return: `from`,
+   * or where it was to return already when there is none, it is off the page, or it was in the card. That is looked at
+   * before closing: a lent content goes back to its tab, still on the page.
+   */
+  private reset(from: HTMLElement | undefined): HTMLElement | undefined {
     const back = this.returnTo
+    const outside = !!from && !this.root.contains(from)
     this.close({ restoreFocus: false })
-    return back
+    return outside && from.isConnected ? from : back
   }
 
   private activeOutside(): HTMLElement | undefined {
@@ -768,7 +773,7 @@ export class PeekCard {
    */
   open(slotId: string, lend?: TerminalPanel, from?: HTMLElement): void {
     // A pane in the card (docked or not) goes back to its tab first: a slot opens in the modal card of always.
-    if (this.current?.kind === 'pane' || this.dock) from ??= this.reset()
+    if (this.current?.kind === 'pane' || this.dock) from = this.reset(from)
     if (this.under?.slotId === slotId) { this.back(); return }
     if ((this.current?.kind === 'slot' && this.current.slotId === slotId) || lend?.isLent) { this.focusContent(); return }
     const opening = !this.current
@@ -792,9 +797,9 @@ export class PeekCard {
    * size); over a screen it replaces it (the agent under stays). The same screen again only gets the keyboard.
    */
   openScreen(screen: PeekScreen, from?: HTMLElement, over?: HTMLElement, quick?: { frame: QuickFrame; size?: QuickSize; onSize?: (size: QuickSize) => void }): void {
-    if (this.current?.kind === 'pane') from ??= this.reset()
+    if (this.current?.kind === 'pane') from = this.reset(from)
     // Docked (`over`, a screen the Regency asked for) or modal: a card in the other mode closes first.
-    if (this.current && this.dock?.over !== over) from ??= this.reset()
+    if (this.current && this.dock?.over !== over) from = this.reset(from)
     if (this.current?.kind === 'screen' && this.current.screen.paneId === screen.paneId) {
       if (quick?.size && this.sizable()) this.setSize(quick.size)
       if (!over) this.focusContent()
