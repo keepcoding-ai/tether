@@ -6016,6 +6016,7 @@ function registerCorePaneTypes(): void {
   paneTypes.register(live(emptyPaneLayout, {
     icon: 'plus',
     create: () => { const p: EmptyPanel = tracked(new EmptyPanel(emptyHost), empties, () => p.id); return p },
+    work: 'content',
     tab: emptyTab(id => { const p = findPanel(id); if (p) removeAnyPanel(p) }),
     has: id => empties.has(id),
     cwdOf: id => empties.get(id)?.cwd || undefined,

@@ -8,9 +8,14 @@
 // A pane can start blank (`empty.blank` in its params): it then shows the blank view (blank-view.ts: a calm line and
 // "Abrir algo aqui") instead of the chooser, and that action swaps the view for the chooser in the same pane. The
 // pane is the same one before and after (same id, tab, place), only its content changes.
+//
+// What closing or moving the pane would lose (app/renderer/pane-work.ts): a folder the person typed (and only that: a
+// suggested, remembered, fixed or listed folder is not theirs), and the opening of what was picked while the host answers.
+// The text of the folder never goes into an id, a label or a log.
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { Choice } from './chooser-rules.ts'
-import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } from './chooser.ts'
+import { Chooser, popupFolderEdit, type ChooserHost, type ChooserSnapshot, type ChooserState, type FolderEdit } from './chooser.ts'
+import type { PaneWork, Pending, PendingItem } from './pane-work.ts'
 import { createBlankView } from './blank-view.ts'
 import type { ChooserDestination } from './ext-api.ts'
 import type { PaneTabSpec } from './pane-tab-rules.ts'
@@ -37,7 +42,22 @@ export interface EmptyHost extends ChooserHost {
 /** What a test reads of an empty pane. */
 export interface EmptySnapshot extends ChooserSnapshot { id: string; cwd: string; origin: EmptyOrigin; blank: boolean }
 
-export class EmptyPanel implements IContentRenderer {
+/** What `capture` takes: the typed folder and the folder the field started from. Its own class, so nothing else is taken for one. */
+class FolderDraft {
+  readonly text: string
+  readonly base: string
+  constructor(text: string, base: string) { this.text = text; this.base = base }
+}
+
+/** A typed folder is something to lose when it says something, and not what the field started with. */
+const worthKeeping = (e: { text: string; base: string } | undefined): boolean => !!e && e.text.trim() !== '' && e.text.trim() !== e.base.trim()
+
+const FOLDER_LABEL = 'pasta digitada'
+const OPENING_LABEL = 'abertura em andamento'
+/** What the person reads when the host fails with an error of its own (its message could quote the folder). */
+const OPEN_FAILED = 'Não deu para abrir. Tente de novo.'
+
+export class EmptyPanel implements IContentRenderer, PaneWork {
   readonly element: HTMLElement
   id = ''
   origin: EmptyOrigin = 'layout'
@@ -50,6 +70,14 @@ export class EmptyPanel implements IContentRenderer {
   private chooser: Chooser | undefined
   private disposed = false
   private readonly disposers: Array<{ dispose(): void }> = []
+  /** The openings in progress (from "Abrir" to the host's answer), by number. */
+  private readonly filling = new Set<number>()
+  private fillCount = 0
+  /** How many removals are suspending the folder's `change` (see `leaving`), and whether one was held back. */
+  private leavers = 0
+  private heldChange = false
+  /** The state given to the popup (the ⤢) and not yet handed back: how its folder is read when it returns. */
+  private expanded: ChooserState | undefined
 
   constructor(host: EmptyHost) {
     this.host = host
@@ -99,13 +127,79 @@ export class EmptyPanel implements IContentRenderer {
       origin: this.origin,
       deskId: () => this.host.deskOf?.(this),
       state,
-      onOpen: (choice, cwd, _where, destination) => this.host.fill(this, choice, cwd, destination),
+      onOpen: (choice, cwd, _where, destination) => this.fill(choice, cwd, destination),
       onCancel: () => this.host.cancel(this, this.origin),
-      onExpand: s => this.host.expand(this, s),
+      onExpand: s => { this.expanded = s; this.host.expand(this, s) },
     })
     this.element.append(this.chooser.element)
     // The folder typed here is the pane's state: it goes to the layout file.
-    this.chooser.element.querySelector<HTMLInputElement>('.ch-path-input')?.addEventListener('change', () => this.host.onCwdChange(this))
+    this.chooser.element.querySelector<HTMLInputElement>('.ch-path-input')?.addEventListener('change', () => this.folderChanged())
+  }
+
+  /** The pick, from "Abrir" until the host answers; the pane answers for it (`pending`) the whole time, whatever the answer. */
+  private async fill(choice: Choice, cwd: string, destination: ChooserDestination | undefined): Promise<string | undefined> {
+    const n = ++this.fillCount
+    this.filling.add(n)
+    try {
+      return await this.host.fill(this, choice, cwd, destination)
+    } catch {
+      return OPEN_FAILED
+    } finally {
+      this.filling.delete(n)
+    }
+  }
+
+  private folderChanged(): void {
+    if (this.disposed) return
+    if (this.leavers > 0) { this.heldChange = true; return }
+    this.host.onCwdChange(this)
+  }
+
+  // ---------- what would be lost (PaneWork) ----------
+
+  /** The typed folder that would be lost now. */
+  private typedFolder(): FolderEdit | undefined {
+    const edit = this.chooser?.folderEdit()
+    return worthKeeping(edit) ? edit : undefined
+  }
+
+  pending(): Pending {
+    if (this.disposed) return []
+    // The folder in use is part of the opening, not also a draft: when it fails, the draft is back in the same step.
+    if (this.filling.size > 0) return [...this.filling].map((n): PendingItem => ({ id: `open:${n}`, label: OPENING_LABEL, movable: false }))
+    const edit = this.typedFolder()
+    if (!edit) return []
+    // A fixed folder hides the text, and `restore` would not show it: moving asks first.
+    return [{ id: `folder:${edit.rev}`, label: FOLDER_LABEL, movable: !this.chooser?.folderLocked() }]
+  }
+
+  capture(): unknown {
+    const edit = this.typedFolder()
+    return edit && this.filling.size === 0 ? new FolderDraft(edit.text, edit.base) : undefined
+  }
+
+  /** Only memory: no host call, no layout, no focus, nothing of the search, the item or the destination. */
+  restore(draft: unknown): boolean {
+    const chooser = this.chooser
+    if (this.disposed || !chooser || this.blank || this.filling.size > 0 || chooser.folderLocked()) return false
+    if (!(draft instanceof FolderDraft) || !worthKeeping(draft)) return false
+    const there = this.typedFolder()
+    // What is typed already is the person's: the same text is the draft already there, another one is not replaced.
+    if (there) return there.text === draft.text
+    chooser.setFolderEdit({ text: draft.text, base: draft.base })
+    return this.typedFolder() !== undefined
+  }
+
+  leaving(): () => void {
+    this.leavers++
+    let undone = false
+    return () => {
+      if (undone) return
+      undone = true
+      this.leavers--
+      // The pane stayed: what the field's `change` would have written is written now, once.
+      if (this.leavers === 0 && this.heldChange && !this.disposed) { this.heldChange = false; this.host.onCwdChange(this) }
+    }
   }
 
   /** The folder the chooser holds now (what the layout keeps). */
@@ -115,7 +209,26 @@ export class EmptyPanel implements IContentRenderer {
   renderProfiles(): void { this.chooser?.render() }
 
   /** The popup gave its state back (cancelled): the pane's chooser continues from it. */
-  setState(state: Partial<ChooserState>): void { this.chooser?.setState(state) }
+  setState(state: Partial<ChooserState>): void {
+    const chooser = this.chooser
+    if (this.disposed || !chooser) return
+    const sent = this.expanded
+    this.expanded = undefined
+    const was = sent?.folder ?? chooser.snapshot().folder
+    const prior = chooser.folderEdit()
+    const base = prior?.base ?? chooser.snapshot().effectiveFolder
+    chooser.setState(state)
+    if (state.folder === undefined) return
+    // Whose is the folder that came back? The popup's own chooser knows (a suggestion or a remembered folder also sets `touched` there).
+    const popup = sent ? popupFolderEdit(sent) : { known: false, edit: undefined }
+    if (popup.known) {
+      if (popup.edit) chooser.setFolderEdit({ text: popup.edit.text, base })
+      else if (state.folder !== was) chooser.setFolderEdit(undefined)
+    } else if (state.folder !== was) {
+      // Nobody says who wrote it: a changed folder with `touched` is read as typed (it may ask once too much, it never loses it).
+      chooser.setFolderEdit(state.touched === true ? { text: state.folder, base } : undefined)
+    }
+  }
 
   setBusy(busy: boolean): void { this.chooser?.setBusy(busy) }
 

@@ -652,15 +652,20 @@ describe('empty pane work: after dispose', () => {
     open(p)
     const fill = house.fills[0]!
     const resume = leaving(p)
+    const input = field(p)
+    const folderBefore = p.snapshot().folder
     house.gone(p)
     assert.deepEqual(pending(p), [])
     await fill.reply('Erro depois.')
     await house.answerHabits()
-    field(p).fire('input')
-    field(p).fire('change')
+    input.value = OTHER
+    input.fire('input')
+    input.fire('change')
     resume()
     mock.timers.tick(500)
+    assert.equal(p.snapshot().folder, folderBefore, 'an event after dispose does not edit the folder')
     p.setState({ folder: OTHER, touched: true })
+    assert.equal(p.snapshot().folder, folderBefore)
     assert.deepEqual(pending(p), [])
     assert.deepEqual(house.changes, [])
     assert.equal(restore(p, capture(await typed())), false)

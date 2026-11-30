@@ -94,6 +94,21 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, .
 const kbd = (text: string): HTMLElement => el('kbd', undefined, text)
 const button = (className: string, title?: string): HTMLButtonElement => { const b = el('button', className); b.type = 'button'; if (title) { b.title = title; b.setAttribute('aria-label', title) } return b }
 
+/**
+ * What the person typed in the folder field, and what the field showed before the first edit (`base`). `rev` goes up on every
+ * edit. Only typing makes one: a suggested, remembered or fixed folder, and one picked from the list or "Procurar…", never do.
+ */
+export interface FolderEdit { readonly text: string; readonly base: string; readonly rev: number }
+
+/** The popups by the state object their pane gave out (`onExpand`): how a pane reads what was typed in its popup. */
+const popups = new WeakMap<object, Chooser>()
+
+/** The folder edit of the popup made from `state`, even after it closed; `known` is false when no popup was made from it. */
+export function popupFolderEdit(state: object): { known: boolean; edit: FolderEdit | undefined } {
+  const popup = popups.get(state)
+  return { known: popup !== undefined, edit: popup?.folderEdit() }
+}
+
 export class Chooser {
   readonly element: HTMLElement
   private readonly host: ChooserHost
@@ -125,6 +140,9 @@ export class Chooser {
   private recentsOpen = false
   private whereOpen = false
   private disposed = false
+  /** What the person typed in the folder field (see `FolderEdit`); the only proof that the folder is theirs. */
+  private edit: FolderEdit | undefined
+  private editRev = 0
   /** The item a single click on its row just selected: the row a double click opens (cleared by the next first press). */
   private pressedRow: string | undefined
   private readonly dest: HTMLElement
@@ -142,6 +160,7 @@ export class Chooser {
     this.host = host
     this.opts = opts
     this.state = { query: '', highlight: undefined, folder: opts.folder ?? '', touched: false, where: opts.where?.initial ?? { level: 'pane', placement: 'within' }, ...opts.state }
+    if (opts.mode === 'popup' && opts.state) popups.set(opts.state, this)
     const root = el('div', 'ch')
     root.tabIndex = -1
     root.dataset.mode = opts.mode
@@ -263,7 +282,12 @@ export class Chooser {
     // ---- wiring ----
     this.query.addEventListener('input', () => { this.state.query = this.query.value; this.state.highlight = undefined; this.render() })
     new ResizeObserver(() => this.showTail()).observe(this.folderInput)
-    this.folderInput.addEventListener('input', () => { this.state.folder = this.folderInput.value; this.state.touched = true; this.openRecents(this.folderInput.value); this.paintFolderTag(); this.paintSuffix() })
+    this.folderInput.addEventListener('input', () => {
+      if (this.disposed) return
+      // What the field showed before this edit is read first: the first edit's is the folder the person started from.
+      this.edit = { text: this.folderInput.value, base: this.edit?.base ?? this.effective().folder, rev: ++this.editRev }
+      this.state.folder = this.folderInput.value; this.state.touched = true; this.openRecents(this.folderInput.value); this.paintFolderTag(); this.paintSuffix()
+    })
     this.folderInput.addEventListener('focus', () => { if (!this.fixedOption()) { this.folderInput.value = this.effective().folder; this.paintSuffix() } })
     this.folderInput.addEventListener('blur', () => { setTimeout(() => { if (this.disposed) return; if (!this.recentsList.contains(document.activeElement)) { this.closeRecents(); this.paintFolder() } }, 120) })
     this.folderInput.addEventListener('keydown', ev => this.onFolderKey(ev))
@@ -325,6 +349,27 @@ export class Chooser {
     if (this.disposed) return
     this.query.focus()
     this.query.select()
+  }
+
+  /** What the person typed in the folder field; undefined once a folder is picked from a list, or before any typing. */
+  folderEdit(): FolderEdit | undefined { return this.edit }
+
+  /** The folder field is a fixed one (read only): what was typed is not what would open. */
+  folderLocked(): boolean { return !!this.fixedOption() }
+
+  /**
+   * Puts a typed folder in the field (a draft given back, a text typed in the popup), or forgets that one was typed (undefined,
+   * the folder itself stays). It shows the text, keeps it as the person's (`touched`) and moves nothing else: no focus, no
+   * search, no item, no destination.
+   */
+  setFolderEdit(edit: { text: string; base: string } | undefined): void {
+    if (this.disposed) return
+    if (!edit) { this.edit = undefined; return }
+    this.edit = { ...edit, rev: ++this.editRev }
+    this.state.folder = edit.text
+    this.state.touched = true
+    if (!this.fixedOption()) this.folderInput.value = edit.text
+    this.paintFolder()
   }
 
   setBusy(busy: boolean): void {
@@ -614,6 +659,7 @@ export class Chooser {
   private pickFolder(folder: string): void {
     this.state.folder = folder
     this.state.touched = true
+    this.edit = undefined // a folder chosen from a list is not typed text
     this.closeRecents()
     this.folderInput.value = folder
     this.paintFolder()
