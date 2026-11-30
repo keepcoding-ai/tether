@@ -195,6 +195,8 @@ export function activate(ui: TetherUi): Disposable[] {
         return pane as unknown as IContentRenderer
       },
       tab: workbenchTab({ docked: () => effortEmbeds.docked() !== undefined, onDidChangeDock: l => effortEmbeds.onDidChangeDock(l), close: id => { ui.panes.close(id) } }),
+      // Each instance answers by itself, never by `live`.
+      work: 'content',
       has: id => id === WORKBENCH_PANE_ID && live !== undefined,
       // A control of it that already has the keyboard keeps it.
       focus: () => { if (live && !live.element.contains(document.activeElement)) live.element.focus({ preventScroll: true }) },

@@ -6,16 +6,16 @@
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DrawCtx } from './card.ts'
+import type { PaneWork, Pending } from '../../../app/renderer/pane-work.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
-import { openCreateDialog } from './create-dialog.ts'
 import { el } from './dom.ts'
+import { EffortWork } from './effort-work.ts'
 import { WORKBENCH_HINTS } from './effort-rules.ts'
 import { createFilterBar } from './filter-bar.ts'
 import { glyph } from './glyphs.ts'
 import type { WorkbenchHost } from './host.ts'
 import { DESK_GONE_TEXT, deskView } from './desk-rules.ts'
 import { signalOf } from './code-rules.ts'
-import { openLabelEditor } from './label-editor.ts'
 import { usesByLabel } from './label-rules.ts'
 import { tierOf, type Tier } from '../../regency/renderer/layout-rules.ts'
 import { createKanban } from './kanban.ts'
@@ -27,6 +27,7 @@ import {
   anyFilter, barOn, boardColumns, decisionCount, decisionsLabel, deskChoices, effortsLabel, emptyFilter, nextSort, NO_DESK, ownerOptions, ownerState, readState,
   sortList, stateParams, visible, type Filter, type Sort, type SortKey, type ViewKey, type WbState,
 } from './workbench-rules.ts'
+import { paintWaiting, WorkbenchForms } from './workbench-work.ts'
 import type { Status } from '../rules.ts'
 
 /** What the test reads of a pane (the E2E's hook): the text of the screen and the order of its nodes. */
@@ -49,7 +50,7 @@ export interface WorkbenchSnapshot {
 
 const CLOCK_MS = 30_000
 
-export class WorkbenchPane implements IContentRenderer {
+export class WorkbenchPane implements IContentRenderer, PaneWork {
   readonly element = el('div', 'ef-wb')
   private readonly host: WorkbenchHost
   private state: WbState = readState(undefined)
@@ -72,26 +73,46 @@ export class WorkbenchPane implements IContentRenderer {
   private readonly list = createList((id, how) => { this.host.openEffort(id, how) }, key => { this.sortBy(key) })
   private readonly mural = createMural({
     open: (id, how) => { this.host.openEffort(id, how) },
-    setStatus: (id, status) => { void this.host.client.request('set', { effort: id, status }).catch(() => { /* the event of the next change shows the truth */ }) },
+    setStatus: (id, status) => { this.change('status', 'mudança de estado em andamento', 'set', { effort: id, status }) },
   })
   private readonly panel = createPanel((id, how) => { this.host.openEffort(id, how) }, status => { this.set({ view: 'kanban', filter: { ...emptyFilter(), status } }) })
   private readonly bar = createFilterBar(filter => { this.set({ filter }) }, {
-    create: opener => { void this.openLabelEditor(undefined, opener) },
-    edit: (id, opener) => { void this.openLabelEditor(id, opener) },
-    pin: (id, pinned) => { void this.pinLabel(id, pinned) },
+    create: opener => { this.forms.label(undefined, opener) },
+    edit: (id, opener) => { this.forms.label(id, opener) },
+    pin: (id, pinned) => { this.pinLabel(id, pinned) },
   })
   private deskSig = ''
+  private readonly work = new EffortWork(() => { this.paintLeft() })
+  private readonly forms: WorkbenchForms
+  /** What could not go back to its place. */
+  private readonly left = el('section', 'ef-ep-sec ef-ep-left')
+  private leftDrawn = ''
 
   private readonly onDispose: (() => void) | undefined
 
-  constructor(host: WorkbenchHost, onDispose?: () => void) { this.host = host; this.onDispose = onDispose }
+  constructor(host: WorkbenchHost, onDispose?: () => void) {
+    this.host = host
+    this.onDispose = onDispose
+    this.forms = new WorkbenchForms({
+      root: this.element, work: this.work, client: host.client,
+      choices: () => ({ agents: host.agents(), desks: host.desks(), labels: host.client.labels() }),
+      desk: () => (this.state.desk !== '' && this.state.desk !== NO_DESK ? this.state.desk : host.currentDesk()),
+      // It is gone from the bar's filter too.
+      removed: id => {
+        const { filter } = this.state
+        if (filter.labels.includes(id)) this.set({ filter: { ...filter, labels: filter.labels.filter(x => x !== id) } })
+      },
+    })
+    this.work.add(this.forms)
+  }
 
   init(p: GroupPanelPartInitParameters): void {
     this.api = p.api
     this.state = readState(p.params)
     this.buildHeader()
     this.element.append(this.bar.element, this.main, this.hints())
-    this.main.append(this.notice, this.kanban.element, this.list.element, this.mural.element, this.panel.element)
+    this.left.hidden = true
+    this.main.append(this.left, this.notice, this.kanban.element, this.list.element, this.mural.element, this.panel.element)
     this.subs.push(
       this.host.client.onDidChange(() => { this.schedule() }),
       this.host.onDidChangeWorld(() => { this.schedule() }),
@@ -123,6 +144,7 @@ export class WorkbenchPane implements IContentRenderer {
   }
 
   dispose(): void {
+    this.work.end()
     if (this.frame) cancelAnimationFrame(this.frame)
     if (this.clock) clearInterval(this.clock)
     this.resize?.disconnect()
@@ -155,50 +177,33 @@ export class WorkbenchPane implements IContentRenderer {
     }
   }
 
-  /** Opens "Nova frente" (the header's button and the command do the same). */
-  openCreate(opener?: HTMLElement): Promise<void> {
+  // ---- what would be lost with this pane (pane-work.ts) ------------------------------------------
+  // No `leaving`: no field here saves when it loses the focus.
+
+  pending(): Pending { return this.work.pending() }
+  capture(): unknown { return this.work.capture() }
+  /** Before the lists load too: the draft waits for them, pending and captured meanwhile. */
+  restore(draft: unknown): boolean { return this.work.restore(draft) }
+
+  /** The box of what could not go back to its place, shown once the lists were read (or could not be). */
+  private paintLeft(): void {
     const c = this.host.client
-    return openCreateDialog(this.element, {
-      agents: this.host.agents(), desks: this.host.desks(), labels: c.labels(),
-      desk: this.state.desk !== '' && this.state.desk !== NO_DESK ? this.state.desk : this.host.currentDesk(),
-      submit: async v => {
-        try {
-          await c.request('create', { title: v.title, owner: v.owner, ...(v.desk ? { desk: v.desk } : {}), ...(v.labels.length > 0 ? { labels: v.labels } : {}) })
-          return undefined
-        } catch (e) { return (e as Error).message || 'Não foi possível criar a frente.' }
-      },
-    }, opener ?? this.newBtn)
+    if (this.work.ended || (!c.loaded && c.error === undefined)) return
+    const rows = this.work.rows()
+    const drawn = rows.map(r => r.id).join('\n')
+    if (drawn === this.leftDrawn) return
+    this.leftDrawn = drawn
+    paintWaiting(this.left, rows)
   }
 
-  /** Opens the label editor: a new label (no id) or the one to edit. Saving and removing are the daemon's requests, as the person. */
-  openLabelEditor(id: string | undefined, opener?: HTMLElement): Promise<void> {
-    const c = this.host.client
-    const label = id === undefined ? undefined : c.label(id)
-    if (id !== undefined && !label) return Promise.resolve()
-    const uses = label ? (usesByLabel(c.list()).get(label.id) ?? 0) : 0
-    const attempt = async (run: () => Promise<unknown>, fallback: string): Promise<string | undefined> => {
-      try { await run(); return undefined } catch (e) { return (e as Error).message || fallback }
-    }
-    return openLabelEditor(this.element, {
-      label, uses,
-      submit: v => attempt(() => c.request('label', {
-        ...(label ? { id: label.id } : {}), text: v.text, fg: v.fg, bg: v.bg,
-        ...(v.icon ? { icon: v.icon } : {}), ...(label?.pinned ? { pinned: true } : {}),
-      }), 'Não foi possível salvar a etiqueta.'),
-      remove: () => attempt(async () => {
-        await c.request('unlabel', { id: label!.id })
-        // The label is gone from the bar's filter too.
-        if (this.state.filter.labels.includes(label!.id)) this.set({ filter: { ...this.state.filter, labels: this.state.filter.labels.filter(x => x !== label!.id) } })
-      }, 'Não foi possível remover a etiqueta.'),
-    }, opener ?? this.element)
+  /** A change that has no form: it is in progress until the daemon answers; refused, the next change's event shows the truth. */
+  private change(kind: string, label: string, name: string, args: Record<string, unknown>): void {
+    this.work.run(kind, label, () => this.host.client.request(name, args)).catch(() => {})
   }
 
-  private async pinLabel(id: string, pinned: boolean): Promise<void> {
+  private pinLabel(id: string, pinned: boolean): void {
     const l = this.host.client.label(id)
-    if (!l) return
-    try {
-      await this.host.client.request('label', { id, text: l.text, fg: l.fg, bg: l.bg, ...(l.icon ? { icon: l.icon } : {}), ...(pinned ? { pinned: true } : {}) })
-    } catch { /* the event of the next change shows the truth; nothing to undo here */ }
+    if (l) this.change('pin', 'mudança de etiqueta em andamento', 'label', { id, text: l.text, fg: l.fg, bg: l.bg, ...(l.icon ? { icon: l.icon } : {}), ...(pinned ? { pinned: true } : {}) })
   }
 
   // ---- state -------------------------------------------------------------------------------------
@@ -211,7 +216,7 @@ export class WorkbenchPane implements IContentRenderer {
   private sortBy(key: SortKey): void { this.set({ sort: nextSort(this.state.sort, key) }) }
 
   private schedule(): void {
-    if (this.frame) return
+    if (this.frame || this.work.ended) return
     this.frame = requestAnimationFrame(() => { this.frame = 0; this.render() })
   }
 
@@ -262,7 +267,7 @@ export class WorkbenchPane implements IContentRenderer {
     this.newBtn.type = 'button'
     this.newBtn.title = 'Nova frente'
     this.newBtn.append(glyph('plus'), el('span', 'ef-nt', 'Nova frente'))
-    this.newBtn.addEventListener('click', () => { void this.openCreate(this.newBtn) })
+    this.newBtn.addEventListener('click', () => { this.forms.create(this.newBtn) })
     const right = el('div', 'ef-head-r')
     right.append(this.pill, this.newBtn)
     head.append(title, this.deskSel.element, seg, right)
@@ -350,6 +355,11 @@ export class WorkbenchPane implements IContentRenderer {
       this.list.update(rows, this.state.sort, ctx, all.length === 0 ? 'Nenhuma frente ainda.' : 'Nenhuma frente com esse filtro', now)
       c.wantCode(rows.map(s => s.id))
     }
+
+    // The forms stand over all of this, and no painting touches what is written in them.
+    this.forms.update()
+    this.work.painted(c.loaded)
+    this.paintLeft()
   }
 
   private drawNotice(error: string | undefined): void {
