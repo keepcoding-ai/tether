@@ -18,15 +18,17 @@ export interface NoteWorkState {
   revision: number
 }
 
-/** At most one item. Nothing is movable: a rebuilt note reads the disk again. */
+/**
+ * At most one item. Nothing is movable: a rebuilt note reads the disk again. Never offered to be discarded either: a note
+ * that goes away writes what is still unsaved, even over a conflict.
+ */
 export function notePending(s: NoteWorkState): PendingItem[] {
   if (!s.loaded || s.disposed) return []
-  const item = (kind: string, label: string): PendingItem[] => [{ id: `note:${kind}:${s.revision}`, label, movable: false }]
+  const item = (kind: string, label: string): PendingItem[] => [{ id: `note:${kind}:${s.revision}`, label, movable: false, mustSave: true }]
   if (s.conflict) return item('conflict', 'conflito com o arquivo no disco')
   if (s.saving) return item('saving', 'gravação em andamento')
-  if (s.saveFailed) return item('error', 'erro ao gravar a nota')
-  if (s.dirty) return item('text', 'texto não salvo')
-  return []
+  if (!s.dirty) return [] // an old error with nothing left to write (the edit was undone) loses nothing
+  return s.saveFailed ? item('error', 'erro ao gravar a nota') : item('text', 'texto não salvo')
 }
 
 /** Saves what is pending and says whether all of it is on disk. `read` gives the state at that moment. */

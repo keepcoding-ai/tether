@@ -132,7 +132,12 @@ describe('note work', () => {
     assert.notEqual(one({ dirty: true }), one({ dirty: true, conflict: true }))
   })
 
-  test('never movable, and no piece of the text in the id or the label', async () => {
+  test('an old error counts only while there is text to write', () => {
+    assert.deepEqual(notePending(state({ saveFailed: true })), [])
+    assert.deepEqual(notePending(state({ saveFailed: true, dirty: true })).map(i => i.label), ['erro ao gravar a nota'])
+  })
+
+  test('never movable or discardable, and no piece of the text in the id or the label', async () => {
     const n = new Note()
     n.edit('SEGREDO-XYZ')
     const seen = [...n.pending()]
@@ -144,6 +149,7 @@ describe('note work', () => {
     assert.equal(new Set(seen.map(i => i.label)).size, 4)
     for (const i of seen) {
       assert.equal(i.movable, false)
+      assert.equal(i.mustSave, true)
       assert.doesNotMatch(JSON.stringify(i), /SEGREDO|XYZ/)
     }
     assert.deepEqual(pendingOf(n), n.pending(), 'the core reads it as given')
