@@ -9,13 +9,23 @@
 // Run: node --test test/e2e/browser-agents.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { keyFileOf, mcpFileOf, MCP_SERVER_NAME } from '../../extensions/browser/agents.ts'
-import { mcpConfigPathOf } from '../../extensions/web-bridge/paths.ts'
+import { ENV_BROWSER_MCP_KEY, keyFileOf, mcpFileOf, MCP_SERVER_NAME } from '../../extensions/browser/agents.ts'
+import { httpMcpConfigPathOf, mcpConfigPathOf } from '../../extensions/web-bridge/paths.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { pidAlive, SuiteDaemon } from './daemon-driver.ts'
+
+// The --mcp-config files a launch carries, in order: the bridge (one file per slot), the browser when served, the tether's door (always).
+const bridgeOf = (r: { home: string, slotId: string }): string => httpMcpConfigPathOf(r.home, r.slotId)
+const doorOf = (r: { home: string, slotId: string }): string => join(r.home, 'door', 'mcp', `${r.slotId}.json`)
+
+/** Every file below `dir`, relative and sorted; [] when the folder is missing. The daemon creates `<home>/browser` and `keys` at its start (empty, owner-only), so the folder says nothing: its files do. */
+function filesUnder(dir: string, rel = ''): string[] {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir, { withFileTypes: true }).flatMap(d => (d.isDirectory() ? filesUnder(join(dir, d.name), join(rel, d.name)) : [join(rel, d.name)])).sort()
+}
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 async function waitFor(cond: () => boolean, ms: number, what: string, diag?: () => string): Promise<void> {
@@ -64,7 +74,7 @@ async function run(settings: object | undefined, profile?: { marked: boolean } |
     const during = {
       key: existsSync(keyFileOf(home, slotId)) ? readFileSync(keyFileOf(home, slotId), 'utf8').trim() : undefined,
       mcp: existsSync(mcpFileOf(home, slotId)) ? readFileSync(mcpFileOf(home, slotId), 'utf8') : undefined,
-      browserDir: existsSync(join(home, 'browser')),
+      browserFiles: filesUnder(join(home, 'browser')),
     }
     await suite.client.request({ t: 'stop', slotId })
     await waitFor(() => !pidAlive(agent!.pid), 20_000, 'the agent to exit', () => suite.log())
@@ -81,11 +91,13 @@ async function run(settings: object | undefined, profile?: { marked: boolean } |
 
 test('serveToAgents true (the old boolean, now all): the launch carries the bridge and the browser, the key lives with the agent and goes with it', { timeout: 180_000 }, async () => {
   const r = await run({ extensions: { browser: { serveToAgents: true, evaluate: true } } })
-  assert.deepEqual(r.flags, [r.bridgeFile, mcpFileOf(r.home, r.slotId)], 'two --mcp-config: the bridge, then the browser')
+  assert.deepEqual(r.flags, [bridgeOf(r), mcpFileOf(r.home, r.slotId), doorOf(r)], 'three --mcp-config: the bridge, the browser, the door')
   assert.ok(r.during.key && /^[A-Za-z0-9_-]{32}$/.test(r.during.key), 'a 192-bit base64url key exists while the agent lives')
   const server = JSON.parse(r.during.mcp!).mcpServers[MCP_SERVER_NAME]
-  assert.equal(server.args.at(-1), '--allow-evaluate')
-  assert.ok(server.args.includes('--adopt-endpoint-file') && server.args.includes('--adopt-key-file'))
+  // The browser reaches the agent over HTTP (an agent with mcp.http): the file names the slot's route and a bearer by env var, never the key.
+  assert.equal(server.type, 'http')
+  assert.match(server.url, new RegExp(`^http://127\\.0\\.0\\.1:\\d+/mcp/${r.slotId}$`))
+  assert.deepEqual(server.headers, { Authorization: `Bearer \${${ENV_BROWSER_MCP_KEY}}` })
   assert.ok(!r.during.mcp!.includes(r.during.key), 'the MCP file holds paths, not the key')
   assert.ok(!r.argv.join(' ').includes(r.during.key), 'the key is not on the command line')
   assert.ok(!r.log.includes(r.during.key), 'the key is not in tetherd.log')
@@ -95,20 +107,20 @@ test('serveToAgents true (the old boolean, now all): the launch carries the brid
 
 test('serveToAgents absent (perProfile): a slot without profile gets no browser flag, no key, no file, no folder', { timeout: 180_000 }, async () => {
   const r = await run(undefined)
-  assert.deepEqual(r.flags, [r.bridgeFile], 'only the bridge')
+  assert.deepEqual(r.flags, [bridgeOf(r), doorOf(r)], 'the bridge and the door, no browser')
   assert.equal(r.during.key, undefined)
   assert.equal(r.during.mcp, undefined)
-  assert.equal(r.during.browserDir, false, 'nothing of the browser on disk (the gate is Electron main\'s, not running here)')
+  assert.deepEqual(r.during.browserFiles, [], 'no file of the browser on disk: no key, no MCP file (the gate is Electron main\'s, not running here)')
 })
 
 const NOTHING = (r: Awaited<ReturnType<typeof run>>): void => {
-  assert.deepEqual(r.flags, [r.bridgeFile], 'only the bridge')
+  assert.deepEqual(r.flags, [bridgeOf(r), doorOf(r)], 'the bridge and the door, no browser')
   assert.equal(r.during.key, undefined)
   assert.equal(r.during.mcp, undefined)
-  assert.equal(r.during.browserDir, false)
+  assert.deepEqual(r.during.browserFiles, [])
 }
 const SERVED = (r: Awaited<ReturnType<typeof run>>): void => {
-  assert.deepEqual(r.flags, [r.bridgeFile, mcpFileOf(r.home, r.slotId)], 'the bridge, then the browser')
+  assert.deepEqual(r.flags, [bridgeOf(r), mcpFileOf(r.home, r.slotId), doorOf(r)], 'the bridge, the browser, the door')
   assert.ok(r.during.key)
   assert.equal(r.after.key, false)
 }
