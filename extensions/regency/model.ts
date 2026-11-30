@@ -1,10 +1,11 @@
 // The Regency's model: who waits for the person, the conversations and the tree of desks and panes. Pure: no DOM, no `ui`,
 // nothing from the app or the daemon but types. Everything in and out is JSON (the app's screen reads it today; a remote
-// interface reads it later), and every item carries an explicit target `{ kind, id }`, never "the active one". The one value
-// import is the pane's state rule (app/shared/pane-state.ts), itself pure: the tree, the filter and the quick view's card
-// read the same rule.
+// interface reads it later), and every item carries an explicit target `{ kind, id }`, never "the active one". The value
+// imports are rules, themselves pure: the pane's state (app/shared/pane-state.ts: the tree, the filter and the quick view's
+// card read the same rule), the efforts' statuses and the channels' groups and order (every channel list reads them).
 import type { DeskTree } from '../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../channels/daemon/requests.ts'
+import { compareFacts, convFacts, groupOf, type GroupFacts, type GroupId } from '../channels/renderer/channel-groups.ts'
 import { paneStateOf, type PaneMark, type PaneState } from '../../app/shared/pane-state.ts'
 import { STATUSES, STATUS_LABEL, type Status } from '../efforts/rules.ts'
 
@@ -149,7 +150,10 @@ export interface WaitingItem {
   ownerName?: string
 }
 
-/** A line of the "Efforts" section. */
+/** What a list tells of its rows when it is folded (hiddenMarks). */
+export interface HiddenMarks { unread: number; toMe: boolean }
+
+/** An effort's line, in "Frentes" or in "Favoritos". */
 export interface EffortRow {
   target: Target
   title: string
@@ -158,13 +162,28 @@ export interface EffortRow {
   ownerName: string
   /** Open decisions (the orange "?" when more than zero). */
   decisions: number
+  /** The effort's channel (its id), open or closed, when the input knows it: what the star is put on. */
+  channel?: string
+  /** The channel has the person's star. */
+  starred?: true
+  /** The channel's marks, when this line is the channel's one place (a closed channel keeps its own line, in Encerrados). */
+  marks?: ChannelMarksInput
 }
 
-/** A status group of the section; "Concluído" holds only today's. `rows` is empty when folded. */
-export interface EffortGroup { status: Status; label: string; count: number; collapsed: boolean; rows: EffortRow[] }
+/**
+ * A status group of the section; "Concluído" holds only today's. `rows` is empty when folded; `count` and `marks` are always
+ * of all its rows, folded or not.
+ */
+export interface EffortGroup { status: Status; label: string; count: number; collapsed: boolean; rows: EffortRow[]; marks: HiddenMarks }
 
-/** The "Efforts" section: the count of the open ones (not done) and the five groups, in the board's order. */
-export interface EffortSection { open: number; collapsed: boolean; groups: EffortGroup[] }
+/**
+ * The "Efforts" section, without the efforts in "Favoritos": the count of the open ones (not done), the marks of all its
+ * rows and the five groups, in the board's order.
+ */
+export interface EffortSection { open: number; collapsed: boolean; groups: EffortGroup[]; marks: HiddenMarks }
+
+/** A line of "Favoritos": an effort (one line for it and its channel), else a channel. */
+export type FavoriteRow = { effort: EffortRow; conv?: undefined } | { conv: ConvRow; effort?: undefined }
 
 export interface ConvRow {
   target: Target
@@ -180,6 +199,12 @@ export interface ConvRow {
   linked?: true
   /** The channel is an effort's: the effort's status, worn as a seal beside the name. */
   effort?: { id: string; status: Status; label: string }
+  /** The person's star. */
+  starred?: true
+  /** The open channel's one line is in another section ("Favoritos", or its effort's in "Frentes"), not in "Canais". */
+  elsewhere?: 'star' | 'effort'
+  /** With efforts on: an open, starless channel of an effort that "Frentes" does not hold ("Efforts concluídos"). */
+  effortDone?: true
 }
 
 export interface Identity { kind: string; name: string; emblem?: AgentRef['emblem'] }
@@ -268,6 +293,9 @@ export interface RegencyModel {
   stalled?: WaitingItem[]
   /** With efforts on: the "Efforts" section. */
   efforts?: EffortSection
+  /** "Favoritos": the open channels with a star, each once, in the one order of the channel lists (whatever its fold). */
+  favorites: FavoriteRow[]
+  /** Every channel, wherever its line is: "Canais" draws the ones of `listedConversations`. */
   conversations: { open: ConvRow[]; closed: ConvRow[] }
   /** "Por mesa" (the empty system desks and the drawer are in `shelf`). */
   tree: TreeDeskRow[]
@@ -423,22 +451,72 @@ function reviewItems(ef: EffortsInput): WaitingItem[] {
   }))
 }
 
+/** The channels of the input, by id, and the effort of each one that has one. */
+interface Links { channels: Map<string, ChannelSummary>; effortOf: Map<string, EffortInput> }
+
+function linksOf(input: RegencyInput): Links {
+  const channels = new Map(input.channels.map(c => [c.id, c]))
+  const effortOf = new Map<string, EffortInput>()
+  for (const e of input.efforts?.efforts ?? []) if (e.channel && channels.has(e.channel)) effortOf.set(e.channel, e)
+  return { channels, effortOf }
+}
+
+/** The effort belongs to "Frentes" (folded or not), its star aside: not done, or done today. */
+const inEfforts = (ef: EffortsInput, e: EffortInput): boolean => e.status !== 'done' || (timeOf(e.updated) ?? 0) >= ef.todayStart
+
+/**
+ * Where the one line of an open channel is when it is not in "Canais": in "Favoritos" (its star), or its effort's line in
+ * "Frentes". A closed channel is always in Encerrados, and a desk's without a star always in Mesas.
+ */
+function elsewhereOf(input: RegencyInput, links: Links, ch: ChannelSummary): ConvRow['elsewhere'] {
+  if (ch.closed) return undefined
+  if (ch.starred === true) return 'star'
+  const e = links.effortOf.get(ch.id)
+  return input.efforts && e && ch.desk === undefined && inEfforts(input.efforts, e) ? 'effort' : undefined
+}
+
+function effortRow(input: RegencyInput, links: Links, e: EffortInput): EffortRow {
+  const ch = e.channel && links.effortOf.get(e.channel) === e ? links.channels.get(e.channel) : undefined
+  return {
+    target: { kind: 'effort', id: e.id }, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, decisions: e.openDecisions,
+    ...(ch ? { channel: ch.id } : {}),
+    ...(ch?.starred === true ? { starred: true as const } : {}),
+    ...(ch && elsewhereOf(input, links, ch) ? { marks: { ...(input.channelMarks[ch.id] ?? NO_MARKS) } } : {}),
+  }
+}
+
 /** The "Efforts" section: the five status groups in order; "Concluído" only today's and folded unless opened. */
 export function effortsOf(input: RegencyInput): EffortSection | undefined {
   const ef = input.efforts
   if (!ef) return undefined
+  const links = linksOf(input)
   const folds = new Set(ef.folds)
   const collapsed = folds.has(EFFORTS_FOLD)
-  const open = ef.efforts.filter(e => e.status !== 'done').length
+  const favorite = (e: EffortInput): boolean => {
+    const ch = e.channel && links.effortOf.get(e.channel) === e ? links.channels.get(e.channel) : undefined
+    return ch !== undefined && elsewhereOf(input, links, ch) === 'star'
+  }
+  const here = ef.efforts.filter(e => inEfforts(ef, e) && !favorite(e)).map(e => effortRow(input, links, e))
   const groups: EffortGroup[] = STATUSES.map(status => {
-    const all = ef.efforts.filter(e => e.status === status && (status !== 'done' || (timeOf(e.updated) ?? 0) >= ef.todayStart))
+    const all = here.filter(e => e.status === status)
     const folded = status === 'done' ? !folds.has(EFFORTS_DONE_OPEN) : folds.has(status)
-    const rows: EffortRow[] = folded ? [] : all.map(e => ({
-      target: { kind: 'effort' as const, id: e.id }, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, decisions: e.openDecisions,
-    }))
-    return { status, label: STATUS_LABEL[status], count: all.length, collapsed: folded, rows }
+    return { status, label: STATUS_LABEL[status], count: all.length, collapsed: folded, rows: collapsed || folded ? [] : all, marks: hiddenMarks(all) }
   })
-  return { open, collapsed, groups: collapsed ? groups.map(g => ({ ...g, rows: [] })) : groups }
+  return { open: here.filter(e => e.status !== 'done').length, collapsed, groups, marks: hiddenMarks(here) }
+}
+
+/** "Favoritos": the open channels with a star, an effort's as its effort, by the name each line shows. */
+export function favoritesOf(input: RegencyInput): FavoriteRow[] {
+  const links = linksOf(input)
+  return conversationsOf(input).open
+    .filter(c => c.elsewhere === 'star')
+    .map(conv => {
+      const e = links.effortOf.get(conv.target.id)
+      const row: FavoriteRow = e ? { effort: effortRow(input, links, e) } : { conv }
+      return { row, facts: { ...convFacts(conv), name: e ? e.title : conv.name } }
+    })
+    .sort((a, b) => compareFacts(a.facts, b.facts))
+    .map(x => x.row)
 }
 
 /** The one who waits longest first; untimed after the timed, in the order they came (Array.prototype.sort is stable). */
@@ -459,28 +537,54 @@ function byWait(items: WaitingItem[]): WaitingItem[] {
 export function conversationsOf(input: RegencyInput): { open: ConvRow[]; closed: ConvRow[] } {
   const open: ConvRow[] = []
   const closed: ConvRow[] = []
-  const effortOf = new Map<string, EffortInput>()
-  for (const e of input.efforts?.efforts ?? []) if (e.channel) effortOf.set(e.channel, e)
+  const links = linksOf(input)
   for (const ch of input.channels) {
-    const e = effortOf.get(ch.id)
+    const e = links.effortOf.get(ch.id)
+    const elsewhere = elsewhereOf(input, links, ch)
+    const linked = ch.linked === true || e !== undefined
     const row: ConvRow = {
       target: { kind: 'channel', id: ch.id }, name: ch.name, title: ch.title, closed: !!ch.closed,
       ...(ch.desk !== undefined ? { desk: { kind: 'desk' as const, id: ch.desk } } : {}),
       owner: ch.owner.kind === 'agent' ? ch.owner.name : YOU_NAME,
       members: ch.members, marks: { ...(input.channelMarks[ch.id] ?? NO_MARKS) },
-      ...(ch.linked === true || e ? { linked: true as const } : {}),
+      ...(linked ? { linked: true as const } : {}),
       ...(e ? { effort: { id: e.id, status: e.status, label: STATUS_LABEL[e.status] } } : {}),
+      ...(ch.starred === true ? { starred: true as const } : {}),
+      ...(elsewhere ? { elsewhere } : {}),
+      ...(input.efforts && linked && !elsewhere && !ch.closed && ch.desk === undefined ? { effortDone: true as const } : {}),
     }
     ;(ch.closed ? closed : open).push(row)
   }
   return { open, closed }
 }
 
-/** What a folded list of channels tells of the rows it hides: the unread lines, and whether one has something for the person. */
-export function hiddenMarks(rows: readonly ConvRow[]): { unread: number; toMe: boolean } {
+/** The channels "Canais" draws: the open ones whose line is not in another section, then the closed ones. */
+export function listedConversations(model: Pick<RegencyModel, 'conversations'>): { open: ConvRow[]; closed: ConvRow[] } {
+  const { open, closed } = model.conversations
+  return { open: open.filter(c => c.elsewhere === undefined), closed }
+}
+
+/** The facts "Canais" groups a row by: the lists' own, and whether its effort is out of "Frentes". */
+export const rowFacts = (c: ConvRow): GroupFacts => ({ ...convFacts(c), ...(c.effortDone ? { effortDone: true } : {}) })
+
+/** The section a channel's line is in, with the group (a status, in "Frentes") that may hide it. */
+export type ChannelPlace = { at: 'star' } | { at: 'effort'; status: Status } | { at: 'list'; group: GroupId }
+
+/** Where a channel's one line is, folded or not; undefined when the model does not know the channel. */
+export function channelPlaceOf(model: Pick<RegencyModel, 'conversations'>, channelId: string): ChannelPlace | undefined {
+  const { open, closed } = model.conversations
+  const row = [...open, ...closed].find(c => c.target.id === channelId)
+  if (!row) return undefined
+  if (row.elsewhere === 'star') return { at: 'star' }
+  if (row.elsewhere === 'effort' && row.effort) return { at: 'effort', status: row.effort.status }
+  return { at: 'list', group: groupOf(rowFacts(row)) }
+}
+
+/** What a folded list tells of the rows it hides: the unread lines, and whether one has something for the person. */
+export function hiddenMarks(rows: readonly { marks?: ChannelMarksInput }[]): HiddenMarks {
   return {
-    unread: rows.reduce((n, c) => n + c.marks.unread, 0),
-    toMe: rows.some(c => c.marks.toMe + c.marks.asks + c.marks.owed > 0),
+    unread: rows.reduce((n, c) => n + (c.marks?.unread ?? 0), 0),
+    toMe: rows.some(c => c.marks !== undefined && c.marks.toMe + c.marks.asks + c.marks.owed > 0),
   }
 }
 
@@ -666,7 +770,7 @@ export function regencyModelOf(raw: RegencyInput): RegencyModel {
   const stalled = stalledOf(input)
   const efforts = effortsOf(input)
   return {
-    waiting: waitingOf(input), ...(stalled ? { stalled } : {}), ...(efforts ? { efforts } : {}), conversations: conversationsOf(input), tree: treeOf(input), shelf: shelfOf(input), byAgent: agentTreeOf(input),
+    waiting: waitingOf(input), ...(stalled ? { stalled } : {}), ...(efforts ? { efforts } : {}), favorites: favoritesOf(input), conversations: conversationsOf(input), tree: treeOf(input), shelf: shelfOf(input), byAgent: agentTreeOf(input),
     closed: closedOf(input),
   }
 }

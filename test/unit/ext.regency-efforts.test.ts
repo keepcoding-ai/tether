@@ -113,10 +113,11 @@ describe('regency with efforts: the "Efforts" section', () => {
     assert.equal(s.groups[0]!.count, 1)
   })
 
-  test('an effort\'s channel wears the effort\'s status beside its name (it stays in "Canais")', () => {
+  test('an effort\'s channel carries the effort\'s status; its line is the effort\'s, out of "Canais"', () => {
     const m = regencyModelOf(input({ efforts: efforts({ efforts: [effort('e1', { status: 'review', channel: 'c1' })] }) }))
     assert.deepEqual(m.conversations.open[0]!.effort, { id: 'e1', status: 'review', label: 'Para conferir' })
     assert.equal(m.conversations.open[0]!.linked, true, 'and is grouped as one, even before the summary is marked')
+    assert.equal(m.conversations.open[0]!.elsewhere, 'effort')
   })
 })
 
