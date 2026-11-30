@@ -1,7 +1,7 @@
 // "Pause and release" and its resume: an entry asked with `release` hibernates its slot once it stops (done, a turn's end,
 // the deadline's interrupt, the end of its background agents, or born idle from the list), after the note is on the entry;
 // never while the person types there, never without `release`. The resume wakes the asleep slot, waits for the agent to be
-// ready and types the note before anything queued for the slot; an agent not ready in time is skipped with the reason. An
+// ready and tells it before anything queued for the slot (nothing typed); an agent not ready in time is skipped with the reason. An
 // agent that delegated and is stopped is resumed. A real tetherd on a test home and test pipe, fake agents that log every
 // stdin chunk; no real agent, and the user's home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
@@ -218,8 +218,21 @@ describe('pause release and the resume of a released slot', () => {
   })
 
   describe('resume', () => {
-    test('a released slot is started, waited for, and gets the note before what was queued for it', async () => {
+    /** Stands in for the pause extension: the notice goes inside and the agent reports a turn after it. Who was noticed. */
+    const startsOnNotice = (b: Booted): string[] => {
+      const noticed: string[] = []
+      b.door.apiFor('pause', b.own).requests.handle<{ slotId: string }>('resume-notice', (args) => {
+        noticed.push(args!.slotId)
+        setTimeout(() => { void turn(b, args!.slotId, 'start') }, 30)
+        const at = new Date().toISOString()
+        return { state: 'inside', from: at, at }
+      })
+      return noticed
+    }
+
+    test('a released slot is started, waited for, and noticed before what was queued for it, with nothing typed by the resume', async () => {
       const b = await boot()
+      const noticed = startsOnNotice(b)
       const api = b.door.apiFor('probe', b.own)
       api.delivery.enable()
       const receipts: DeliveryReceipt[] = []
@@ -244,12 +257,15 @@ describe('pause release and the resume of a released slot', () => {
       assert.equal(after.status, 'running')
       assert.ok(after.pid !== undefined && after.pid !== firstPid, 'a new process')
       assert.notEqual(after.want, 'asleep', 'awake again')
-      await waitUntil(() => chunks(b.home, id).slice(mark).some((c) => c.d === '\r'), 5_000, 'the resume Enter')
+      assert.deepEqual(noticed, [id], 'noticed once, before the queue')
+      assert.equal(entryOf(b.events.at(-1), id)!.note, 'nota de volta', 'the note stays on the entry')
+      await sleep(500)
+      assert.deepEqual(chunks(b.home, id).slice(mark), [], 'the resume typed nothing')
+      assert.equal(receipts.find((x) => x.id === queued.id), undefined, 'the terminal path still waits for the turn')
+      await turn(b, id, 'done')
       await waitUntil(() => receipts.find((x) => x.id === queued.id)?.state === 'typed', USER_QUIET_MS + 15_000, 'the queued delivery typed')
-      const typed = chunks(b.home, id).slice(mark).map((c) => c.d)
-      const enter = typed.indexOf('\r')
-      assert.match(typed.slice(0, enter).join(''), /^\[tether\] Retomando a pausa\. Sua nota: "nota de volta"\. Continue de onde parou\.$/, 'the note first, alone')
-      assert.match(typed.slice(enter + 1).join(''), /esperou a nota/, 'the queued delivery after it')
+      await waitUntil(() => chunks(b.home, id).slice(mark).map((c) => c.d).join('').includes('esperou a nota'), 5_000, 'it arrived')
+      assert.doesNotMatch(chunks(b.home, id).slice(mark).map((c) => c.d).join(''), /nota de volta|Retomando/, 'only the queued delivery')
     })
 
     test('an agent not ready in time is skipped with the reason', async () => {
@@ -267,6 +283,7 @@ describe('pause release and the resume of a released slot', () => {
 
     test('an agent that delegated and is stopped once its background agents ended is resumed', async () => {
       const b = await boot()
+      const noticed = startsOnNotice(b)
       const id = await agent(b, 'delegou')
       const marker = await background(b, id)
       const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id] })).pause!
@@ -283,7 +300,9 @@ describe('pause release and the resume of a released slot', () => {
       await waitUntil(() => ['resumed', 'resume-skipped'].includes(entryOf(b.events.at(-1), id)?.state ?? ''), 10_000, 'resume settled')
       const e = entryOf(b.events.at(-1), id)!
       assert.equal(e.state, 'resumed', `resumed, not skipped (${e.skipReason ?? ''})`)
-      await waitUntil(() => chunks(b.home, id).slice(mark).some((c) => c.d.includes('nota de quem delegou')), 5_000, 'the note typed')
+      assert.deepEqual(noticed, [id])
+      await sleep(300)
+      assert.deepEqual(chunks(b.home, id).slice(mark), [], 'nothing typed')
     })
   })
 })

@@ -198,6 +198,12 @@ describe('pause guard, extra-time answer and waking in the daemon', () => {
 
   test('the resume of a released slot marks the entry as waking until it is resumed', async () => {
     const b = await boot()
+    // Stands in for the pause extension: the notice goes inside and the woken agent reports a turn after it.
+    b.door.apiFor('pause', b.own).requests.handle<{ slotId: string }>('resume-notice', (args) => {
+      setTimeout(() => turn(b, args!.slotId, 'start'), 30)
+      const at = new Date().toISOString()
+      return { state: 'inside', from: at, at }
+    })
     const id = await agent(b, 'dorme')
     await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })
     await waitUntil(() => now(b, id)?.want === 'asleep' && now(b, id)?.status !== 'running', 10_000, 'slot hibernated')

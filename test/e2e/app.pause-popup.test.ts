@@ -328,7 +328,7 @@ test('sessions popup: live, pause, ready and many layouts in 4 tiers, light/dark
     }
     await round('ready', async (tag) => {
       assert.match((await texts(page, '.pd-line b'))[0]!, /^3 de 3 já pararam$/, `${tag}: all stopped`)
-      assert.equal((await texts(page, '.pd-prev'))[0], 'Vão voltar: 3, cada uma com sua nota', `${tag}: resume preview`)
+      assert.equal((await texts(page, '.pd-prev'))[0], 'Vão voltar: 3', `${tag}: resume preview`)
       assert.equal(await page.locator(`${dlgSel} .pd-resume`).isDisabled(), false)
       assert.match(await page.locator(`${dlgSel} .pd-resume`).getAttribute('class') ?? '', /ready/)
       assert.equal(await page.locator(`${dlgSel} .pd-row.pz.stopped`).count(), 3)
@@ -344,7 +344,7 @@ test('sessions popup: live, pause, ready and many layouts in 4 tiers, light/dark
       await page.evaluate(() => window.__tether.runCommand('sessions.manage'))
       await page.waitForSelector(`${dlgSel}[open]`)
       await sleep(300)
-      assert.equal((await texts(page, '.pd-prev'))[0], 'Vai voltar: 1, com a sua nota · 2 não voltam: 1 ocupada, 1 esperando você')
+      assert.equal((await texts(page, '.pd-prev'))[0], 'Vai voltar: 1 · 2 não voltam: 1 ocupada, 1 esperando você')
       await page.screenshot({ path: join(shots, `sessions-ready-skip-1250-${scheme}.png`) })
       await page.locator(`${dlgSel} .pd-close`).click()
       await page.waitForFunction(() => document.querySelectorAll('dialog[data-dialog="sessions"][open]').length === 0)

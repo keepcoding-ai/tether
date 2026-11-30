@@ -1,5 +1,5 @@
-// The pause's resume goes through the agent door (retouch D6b): typed with the engine's own typing (door/typing.ts) and told
-// to the door at each write, so the delivery's interlock sees it. A real tetherd on a test home and test pipe; the fake agent
+// The pause's resume and the agent door's terminal path (retouch D6b): the resume types nothing, whatever the engine, and a
+// delivery to the same slot waits for it to end. A real tetherd on a test home and test pipe; the fake agent
 // logs every stdin chunk with the time it got it. No real agent; the user's home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -122,42 +122,49 @@ describe('pause resume through the agent door (D6b)', () => {
   }
   const resumed = (): Promise<void> => waitUntil(() => events.at(-1)?.state === 'closed', 10_000, 'batch closed')
 
-  test('a delivery to the same held slot during the resume waits: the resume text and its Enter stay together', async () => {
+  test('a delivery to the same held slot during the resume waits for it, and is the only thing typed', async () => {
+    // Stands in for the pause extension: the notice goes inside; the turn is reported below, when the test says so.
+    const noticed: string[] = []
+    const handler = door.apiFor('pause', own).requests.handle<{ slotId: string }>('resume-notice', (args) => {
+      noticed.push(args!.slotId)
+      const at = new Date().toISOString()
+      return { state: 'inside', from: at, at }
+    })
     const id = await running('claude', 'pausa')
     await slots.setHeld(id, { ext: 'probe', by: 'owner-slot' })
     await paused(id)
     const mark = chunks(id).length
-    // The resume writes its text before replying; the delivery arrives between that text and the Enter.
+    const sent = writes.length
     await rec.client.request({ t: 'pause-resume' })
+    await waitUntil(() => noticed.length === 1, 5_000, 'noticed')
     const r = await delivery.deliver(id, msg('no meio'))
-    assert.equal(r.state, 'queued', 'the resume typing holds the terminal')
-    await resumed()
-    await waitUntil(() => lines(id, mark).length >= 2, 5_000, 'the resume Enter')
+    assert.equal(r.state, 'queued', 'the resume holds the slot until a turn is reported')
     await sleep(1_000)
-    assert.equal(receipts.find((x) => x.id === r.id), undefined, 'still waiting after the resume Enter (the interlock quiet)')
-    await waitUntil(() => receipts.find((x) => x.id === r.id)?.state === 'typed', USER_QUIET_MS + 10_000, 'typed after the quiet')
-    await waitUntil(() => lines(id, mark).length >= 3, 5_000, 'the delivery Enter')
-    const [first, second] = lines(id, mark)
-    assert.match(first!, /^\[tether\] Retomando a pausa\. Sua nota: "nota"\. Continue de onde parou\.$/, 'only the resume text before its Enter')
-    assert.match(second!, /no meio/, 'the delivery after it')
+    assert.deepEqual([chunks(id).length, writes.length], [mark, sent], 'nothing typed while it waits')
+    await turn(id, 'start')
+    await resumed()
+    assert.equal(receipts.find((x) => x.id === r.id), undefined, 'the terminal path still waits for the turn to end')
+    await turn(id, 'done')
+    await waitUntil(() => receipts.find((x) => x.id === r.id)?.state === 'typed', USER_QUIET_MS + 10_000, 'typed after the turn')
+    await waitUntil(() => lines(id, mark).length >= 2, 5_000, 'the delivery Enter')
+    assert.match(lines(id, mark)[0]!, /no meio/, 'the delivery first')
+    assert.equal(lines(id, mark)[1], '', 'and alone')
+    handler.dispose()
     await slots.forget(id)
   })
 
-  test('an agent whose typing waits 300 ms (codex) gets the resume Enter 300 ms after the text', async () => {
+  test('an engine with no way in (codex, no notice) is left for the person: skipped, with not one write', async () => {
     const id = await running('codex', 'codex')
     await paused(id)
     const mark = chunks(id).length
     const sent = writes.length
     await rec.client.request({ t: 'pause-resume' })
-    await resumed()
-    await waitUntil(() => lines(id, mark).length >= 2, 5_000, 'the resume Enter')
-    assert.match(lines(id, mark)[0]!, /^\[tether\] Retomando a pausa\./, 'the text reached the agent before the Enter')
-    // The gap is the daemon's (the time of each write): the arrival times carry the terminal's and the reader's delays.
-    const mine = writes.slice(sent).filter((w) => w.slotId === id)
-    const enter = mine.findIndex((w) => w.d === '\r')
-    assert.ok(enter > 0, 'the text written before the Enter, as its own write')
-    const gap = mine[enter]!.t - mine[enter - 1]!.t
-    assert.ok(gap >= 280, `Enter ${gap} ms after the text`)
+    const entry = () => events.at(-1)?.entries.find((e) => e.slotId === id)
+    await waitUntil(() => entry()?.state === 'resume-skipped', 10_000, 'skipped')
+    assert.equal(entry()!.skipReason, 'Retome na própria guia')
+    assert.equal(entry()!.note, 'nota', 'the note stays')
+    await sleep(1_000)
+    assert.deepEqual([chunks(id).length, writes.length], [mark, sent], 'neither the text nor the Enter')
     await slots.forget(id)
   })
 })

@@ -229,8 +229,25 @@ describe('pause: remove, cancel, resume', () => {
     assert.equal((await rec.client.request({ t: 'pause-start', slotIds: [a] })).pause!.state, 'pausing')
   })
 
-  test('resume types the note then Enter into idle slots, skips a busy one, and closes the batch when none is left', async () => {
-    const { home, rec, events } = await boot()
+  /** Stands in for the pause extension: every resume notice goes inside, and the agent reports a turn right after it. */
+  function startsOnNotice(daemon: Daemon, home: string): string[] {
+    const noticed: string[] = []
+    const d = daemon as unknown as { door: object }
+    const handler = async (req: { name?: unknown; args?: { slotId: string } }): Promise<{ result: unknown }> => {
+      if (req.name !== 'resume-notice') return { result: { state: 'refused' } }
+      const slotId = req.args!.slotId
+      noticed.push(slotId)
+      setTimeout(() => writeFileSync(slotAttentionPath(home, slotId), JSON.stringify({ ts: new Date().toISOString(), kind: 'start' })), 30)
+      const at = new Date().toISOString()
+      return { result: { state: 'inside', from: at, at } }
+    }
+    d.door = Object.assign(Object.create(d.door) as object, { requestHandler: (t: string) => (t === 'ext-request' ? handler : undefined) })
+    return noticed
+  }
+
+  test('resume notices the idle slots and types nothing, skips a busy one, and the batch stays only for what was skipped', async () => {
+    const { home, daemon, rec, events } = await boot()
+    const noticed = startsOnNotice(daemon, home)
     const a = await agent(rec, home, 'a')
     const b = await agent(rec, home, 'b')
     const batch = await stopped(rec, home, events, [a, b])
@@ -240,24 +257,29 @@ describe('pause: remove, cancel, resume', () => {
     writeFileSync(slotAttentionPath(home, b), JSON.stringify({ ts: new Date().toISOString(), kind: 'done' }))
     await waitUntil(() => daemonOf.get(rec)!.slots().find((s) => s.slotId === b)?.turn === 'busy', 10_000, 'b busy for its background agent')
 
+    const before = [typed(home, a), typed(home, b)]
     const res = (await rec.client.request({ t: 'pause-resume' })).pause!
     assert.equal(res.id, batch.id)
     assert.equal(res.state, 'resuming')
-    await waitUntil(() => events.at(-1)!.state === 'closed', 8_000, 'batch closed')
+    await waitUntil(() => events.at(-1)!.state === 'paused', 8_000, 'resume over')
 
     const last = events.at(-1)!
-    assert.equal(last.state, 'closed')
     assert.equal(last.entries.find((e) => e.slotId === a)!.state, 'resumed')
     const eb = last.entries.find((e) => e.slotId === b)!
     assert.equal(eb.state, 'resume-skipped')
     assert.match(eb.skipReason!, /ocupado/)
-    await waitUntil(() => /Retomando a pausa\. Sua nota: "nota de [^"]+"\./.test(typed(home, a)), 10_000, 'the resume reached the agent')
-    assert.ok(!typed(home, b).includes('Retomando a pausa'), 'busy slot got nothing')
+    assert.deepEqual(noticed, [a], 'the busy slot got no notice')
+    await sleep(500)
+    assert.deepEqual([typed(home, a), typed(home, b)], before, 'nothing typed in either')
+    const left = (await rec.client.request({ t: 'pause-get' })).pause!
+    assert.equal(left.entries.find((e) => e.slotId === b)!.note, `nota de ${b}`, 'the skipped one keeps its note')
+    await rec.client.request({ t: 'pause-cancel' })
     assert.equal((await rec.client.request({ t: 'pause-get' })).pause, null)
   })
 
   test('resume with slotIds only takes those; the batch goes back to paused with the rest', async () => {
-    const { home, rec, events } = await boot()
+    const { home, daemon, rec, events } = await boot()
+    const noticed = startsOnNotice(daemon, home)
     const a = await agent(rec, home, 'a')
     const b = await agent(rec, home, 'b')
     await stopped(rec, home, events, [a, b])
@@ -265,6 +287,7 @@ describe('pause: remove, cancel, resume', () => {
     await rec.client.request({ t: 'pause-resume', slotIds: [a] })
     await waitUntil(() => events.at(-1)!.entries.find((e) => e.slotId === a)!.state === 'resumed' && events.at(-1)!.state === 'paused', 8_000, 'a resumed, batch paused')
     assert.equal(events.at(-1)!.entries.find((e) => e.slotId === b)!.state, 'stopped')
-    assert.ok(!typed(home, b).includes('Retomando a pausa'))
+    assert.deepEqual(noticed, [a], 'the other got no notice')
+    assert.equal(typed(home, b), '')
   })
 })

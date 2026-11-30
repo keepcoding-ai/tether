@@ -1,6 +1,6 @@
 // The daemon's half of the polite pause's hold on deliveries: the slot port's `paused` predicate (a general pause holds every
 // agent slot, in the batch or not, born during it too; a pause by list holds only its entries; removed, resumed and skipped
-// entries let go), the door's `pauseReleased` at each release, the resume note typed under a claim of the slot's window, the
+// entries let go), the door's `pauseReleased` at each release, the resume holding the slot until the agent reports a turn, the
 // ronda held the same way, and the hold surviving a restart. A fake door records what the daemon tells it; fake agents.
 import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -14,7 +14,7 @@ import type { DoorSeams, SlotPort } from '../../src/daemon/door/port.ts'
 import type { DeliveryClaim } from '../../src/daemon/door/types.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
-import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
 const FAKE_AGENT = String.raw`
 const fs = require('node:fs')
@@ -59,7 +59,12 @@ class FakeDoor implements DoorSeams {
   readonly log: string[] = []
   private readonly held = new Set<string>()
   attach(port: SlotPort): void { this.port = port }
-  requestHandler(): undefined { return undefined }
+  /** Answers the daemon's extension requests (the pause notices); absent: no extension. */
+  onRequest?: (req: Record<string, unknown>) => { result: unknown }
+  requestHandler(): ReturnType<DoorSeams['requestHandler']> {
+    const answer = this.onRequest
+    return answer && (async (req) => answer(req))
+  }
   decorate(): void {}
   stateChanged(): void {}
   input(slotId: string, _data: string, origin: string): void { if (origin === 'agent') this.log.push(`input ${slotId} paused=${this.paused(slotId)} claimed=${this.held.has(slotId)}`) }
@@ -176,7 +181,7 @@ describe('pause hold: release', () => {
     assert.equal(b.door.log.at(-1), 'released *')
   })
 
-  test('resume: the note is typed under a claim while the slot is still held; the claim is released (typed) once the entry is resumed', async () => {
+  test('resume: nothing is typed, and the slot is held until the agent reports a turn after the notice', async () => {
     const b = await boot()
     const a = await agent(b, 'a')
     const x = await agent(b, 'x')
@@ -188,16 +193,22 @@ describe('pause hold: release', () => {
     assert.equal(b.door.paused(a) && b.door.paused(x), true, 'stopped entries still hold')
     await turn(b, a, 'done')
     b.door.log.length = 0
+    let noticed = 0
+    b.door.onRequest = (req) => {
+      assert.deepEqual([req.ext, req.name, req.args], ['pause', 'resume-notice', { slotId: a, batchId: batch.id }])
+      noticed++
+      const at = new Date().toISOString()
+      return { result: { state: 'inside', from: at, at } }
+    }
     await b.rec.client.request({ t: 'pause-resume', slotIds: [a] })
-    await waitUntil(() => b.door.log.some((l) => l.startsWith(`released ${a}`)), 8_000, 'released after the resume')
-    const mine = b.door.log.filter((l) => l.includes(a))
-    assert.equal(mine[0], `claim ${a} retomada da pausa`, 'the claim comes first')
-    const inputs = mine.filter((l) => l.startsWith('input'))
-    assert.ok(inputs.length >= 2, 'text and Enter')
-    for (const l of inputs) assert.equal(l, `input ${a} paused=true claimed=true`, 'typed while held and claimed')
-    const release = mine.findIndex((l) => l.startsWith('release'))
-    assert.ok(release > mine.lastIndexOf(inputs.at(-1)!), 'released after the last key')
-    assert.equal(mine[release], `release ${a} typed=true paused=false`, 'the entry no longer holds once the claim lets go')
+    await waitUntil(() => noticed === 1, 8_000, 'noticed')
+    await sleep(300)
+    assert.equal(b.door.paused(a), true, 'delivered inside is not enough: still held')
+    assert.deepEqual(b.door.log, [], 'no key, no claim, nothing let go yet')
+    await turn(b, a, 'start')
+    await waitUntil(() => b.door.log.length > 0, 8_000, 'released after the resume')
+    assert.deepEqual(b.door.log, [`released ${a}`], 'no key and no claim: only the release, once')
+    assert.equal(b.door.paused(a), false, 'the entry no longer holds')
     assert.equal(b.door.paused(x), true, 'the other stays held')
   })
 })

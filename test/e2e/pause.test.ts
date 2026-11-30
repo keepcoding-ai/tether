@@ -2,8 +2,8 @@
 // two claude slots run a long task (sequential Bash steps with a short sleep); once both report `turn: busy` the
 // batch is started with `pause-start`, and the entries are followed through delivered -> preparing (the agent's ack
 // phrase) -> stopped (its note), or stopped-silent when the model does not obey (the test records which one happened,
-// with the real text, and does not fail on the model's manners). Then `pause-resume` types the note back through the
-// PTY: the turn restarts (busy again) and the transcript carries the "[tether] Retomando a pausa" line with the note.
+// with the real text, and does not fail on the model's manners). Then `pause-resume` tells each agent through its
+// channel, typing nothing: the turn restarts (busy again), the transcript has no resume line and the note stays on the entry.
 // Also proves the ball: `turn` is busy while the agent answers and absent after the Stop.
 // Run: node --test --test-concurrency=1 test/e2e/pause.test.ts
 import { test, before, after } from 'node:test'
@@ -111,7 +111,7 @@ test('pause: busy ball, pause-start, delivered/preparing/stopped(-silent) with t
   console.log('# ball: both slots idle after stopping (turn absent)')
   const noteOf = Object.fromEntries(slotIds.map(id => [id, entryOf(paused, id)!.note!]))
 
-  // ---- resume: the PTY gets the note, the turn restarts ----
+  // ---- resume: the notice goes through the channel, the turn restarts ----
   const resumed = (await suite.client.request({ t: 'pause-resume' })).pause!
   assert.equal(resumed.state, 'resuming')
   for (const id of slotIds) await waitFor(`turn busy again of ${id}`, async () => (await turnOf(id)) === 'busy', 90_000)
@@ -120,17 +120,13 @@ test('pause: busy ball, pause-start, delivered/preparing/stopped(-silent) with t
   const last = seen.at(-1)!
   console.log(`# batch final: ${last.state}; entries ${last.entries.map(e => e.state).join('/')}`)
 
-  // the transcript carries the resume line with the note
+  // nothing was typed: no resume line, and the notes are only on the entries
   for (const id of slotIds) {
     const file = findTranscript({ sessionId: sessionIds.get(id)!, cwd: work })
     assert.ok(file && existsSync(file), `transcript of ${id} found`)
-    // the transcript is written a moment after the prompt is accepted: poll
-    let raw = readFileSync(file, 'utf8')
-    for (let i = 0; i < 40 && !raw.includes('Retomando a pausa'); i++) { await sleep(500); raw = readFileSync(file, 'utf8') }
-    const users = raw.split('\n').filter(l => l.includes('"type":"user"')).map(l => l.slice(0, 200)).join(' || ')
-    assert.ok(raw.includes('[tether] Retomando a pausa'), `transcript of ${id} (${file}) has the resume line; user lines: ${users}`)
-    const probe = JSON.stringify(noteOf[id]!.replace(/\s+/g, ' ').replaceAll('"', "'").trim().slice(0, 25)).slice(1, -1)
-    assert.ok(raw.includes(probe), `transcript of ${id} contains the note (${probe})`)
+    await sleep(2_000) // the transcript is written a moment after a prompt is accepted
+    assert.ok(!readFileSync(file, 'utf8').includes('Retomando a pausa'), `transcript of ${id} (${file}) has no typed resume line`)
+    assert.equal(entryOf(last, id)!.note, noteOf[id], 'the note stays on the entry')
   }
   console.log(`# outcome: ${JSON.stringify(outcome)}`)
 })
