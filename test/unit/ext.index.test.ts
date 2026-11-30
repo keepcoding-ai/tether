@@ -1,7 +1,8 @@
 // The extension model's static discovery (F9 §2.5): every extensions/<id>/ entry file (renderer.ts, main.ts,
 // daemon.ts) must be listed in its host's committed index, the manifest's `hosts` must match the files, and the
 // import rule holds (an extension never imports app/renderer/main.ts; the core imports extensions only through the
-// indexes). Also the renderer host's activation (app/shared/ext-activation.ts): order by `requires`, a failure is isolated.
+// indexes and the catalog, index.manifests.ts, which lists every manifest and nothing else). Also the renderer host's
+// activation (app/shared/ext-activation.ts): order by `requires`, a failure is isolated.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -9,6 +10,7 @@ import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { activateExtensions, activationOrder } from '../../app/shared/ext-activation.ts'
 import { DisposableStore, toDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { manifests } from '../../extensions/index.manifests.ts'
 import { HOSTS, type ExtensionEntry, type Host } from '../../extensions/types.ts'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -66,7 +68,20 @@ describe('extension indexes', () => {
     assert.deepEqual(auditIndexes([{ id: 'z', files: [] }], empty), ['z: sem manifest.ts'])
   })
 
-  test('no extension imports the renderer entry; the core imports extensions only through the indexes', () => {
+  test('the catalog has every folder once, every id of the host indexes, and imports only manifests', () => {
+    const ids = manifests.map(m => m.id)
+    assert.deepEqual([...ids].sort(), realFolders().map(f => f.id).sort())
+    const text = indexes()
+    for (const host of HOSTS) {
+      const inIndex = [...text[host].matchAll(/from '\.\/([^/']+)\/[^']+'/g)].map(m => m[1]!)
+      assert.ok(inIndex.length > 0, host)
+      assert.deepEqual(inIndex.filter(id => !ids.includes(id)), [], host)
+    }
+    const catalog = readFileSync(join(extDir, 'index.manifests.ts'), 'utf8')
+    for (const [, spec] of catalog.matchAll(/from '([^']+)'/g)) assert.match(spec!, /^\.\/(types|[^/]+\/manifest)\.ts$/)
+  })
+
+  test('no extension imports the renderer entry; the core imports extensions only through the indexes and the catalog', () => {
     const importsOf = (file: string): string[] => [...readFileSync(file, 'utf8').matchAll(/from\s+'([^']+)'/g)].map(m => m[1]!)
     for (const file of tsFiles(extDir)) {
       for (const spec of importsOf(file)) assert.ok(!/app\/renderer\/main\.ts$/.test(spec), `${relative(root, file)} importa ${spec}`)
@@ -75,7 +90,7 @@ describe('extension indexes', () => {
       for (const file of tsFiles(join(root, dir)).filter(f => !f.includes('node_modules') && !f.includes(`${join('app', 'dist')}`))) {
         for (const spec of importsOf(file)) {
           if (!spec.includes('extensions/')) continue
-          assert.match(spec, /extensions\/(index\.(renderer|main|daemon)|types)\.ts$/, `${relative(root, file)} importa ${spec}`)
+          assert.match(spec, /extensions\/(index\.(renderer|main|daemon|manifests)|types)\.ts$/, `${relative(root, file)} importa ${spec}`)
         }
       }
     }

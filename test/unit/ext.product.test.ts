@@ -1,18 +1,10 @@
 // The product's list of extension levels (app/shared/ext-product.ts) against the real manifests.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync } from 'node:fs'
 import { PRODUCT_EXTENSIONS } from '../../app/shared/ext-product.ts'
-import type { ExtensionManifest } from '../../extensions/types.ts'
+import { manifests as catalog } from '../../extensions/index.manifests.ts'
 
-const extDir = new URL('../../extensions/', import.meta.url)
-const manifests = new Map<string, ExtensionManifest>()
-for (const dir of readdirSync(extDir)) {
-  const file = new URL(`${dir}/manifest.ts`, extDir)
-  if (!existsSync(file)) continue
-  const { manifest } = await import(file.href) as { manifest: ExtensionManifest }
-  manifests.set(manifest.id, manifest)
-}
+const manifests = new Map(catalog.map(m => [m.id, m]))
 
 const { builtin, default: byDefault, companions } = PRODUCT_EXTENSIONS
 const listed = [...builtin, ...byDefault, ...Object.keys(companions)]
