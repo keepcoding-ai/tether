@@ -39,5 +39,6 @@ export function noteConflictSituation(path: string): DialogSpec {
       { id: 'keep', icon: 'pencil-simple', label: 'Manter o que está no editor', consequence: 'O texto daqui é gravado por cima do arquivo; a versão de fora se perde.', tone: 'safe' },
       { id: 'reload', icon: 'arrow-clockwise', label: 'Carregar a versão do disco', consequence: 'O editor passa a mostrar o arquivo como está; o que você digitou e não foi gravado se perde.', tone: 'destructive' },
     ],
+    cancelLabel: 'Decidir depois',
   }
 }

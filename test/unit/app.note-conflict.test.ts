@@ -198,13 +198,13 @@ describe('the choice', () => {
     assert.equal(rig.questions.length, 1)
   })
 
-  test('the dialog closed without a choice (Esc) is no choice: it asks again', async () => {
+  test('the dialog closed without a choice (Esc) is no choice (app.note-postpone.test.ts has the rest)', async () => {
     const n = await rig.conflict()
     rig.questions[0]!.open(noteConflictChoice('cancel'))
     await pass(1000)
     assert.equal(rig.onDisk, 'theirs')
     assert.equal(n.text, 'mine')
-    assert.equal(rig.questions.length, 2)
+    assert.equal(rig.questions.length, 1)
   })
 
   test('the tab that asked closed: the answer acts on the other tab of the file', async () => {

@@ -103,6 +103,8 @@ interface NoteConflict {
   readonly shown: string
   /** The question is on screen, or on its way back to it. */
   asking: boolean
+  /** The person closed the question without a choice: it only comes back with "Resolver", in the notice of every tab. */
+  readonly postponed: boolean
 }
 
 /** What the tabs on one file share, as they share its Monaco model: one tab must not write what another one holds back. */
@@ -158,7 +160,7 @@ export class NotePanel implements IContentRenderer {
   private api: DockviewPanelApi | undefined
   private readonly host: NoteHost
   private readonly editorHost: HTMLElement
-  private readonly state: { root: HTMLElement; card: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement; retry: HTMLButtonElement }
+  private readonly state: { root: HTMLElement; card: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement; action: HTMLButtonElement }
   private file = newNoteFile()
   private wasDirty = false
   private saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -186,12 +188,11 @@ export class NotePanel implements IContentRenderer {
     const ic = document.createElement('span'); ic.className = 'i'
     const title = document.createElement('h3')
     const text = document.createElement('p')
-    const retry = document.createElement('button'); retry.type = 'button'; retry.hidden = true
-    retry.textContent = 'Tentar de novo'
-    retry.addEventListener('click', () => { void this.load() })
-    card.append(ic, title, text, retry)
+    const action = document.createElement('button'); action.type = 'button'; action.hidden = true
+    action.addEventListener('click', () => { void (this.loaded ? this.resolveConflict() : this.load()) })
+    card.append(ic, title, text, action)
     root.append(card)
-    this.state = { root, card, icon: ic, title, text, retry }
+    this.state = { root, card, icon: ic, title, text, action }
     this.element.append(this.editorHost, root)
   }
 
@@ -319,7 +320,7 @@ export class NotePanel implements IContentRenderer {
     if (!r.ok && !r.missing) {
       // Not an empty note: the text is unknown, so there is nothing to edit nor to write (`loaded` stays false).
       this.editor.updateOptions({ readOnly: true })
-      this.showState('x-circle', 'Não foi possível ler a nota', r.message, { retry: true })
+      this.showState('x-circle', 'Não foi possível ler a nota', r.message, { action: 'Tentar de novo' })
       if (this.api) focusIfStillActive(this.api, () => this.focus())
       return
     }
@@ -334,7 +335,7 @@ export class NotePanel implements IContentRenderer {
       this.model.setValue(text)
     }
     this.loaded = true
-    this.showFailure()
+    this.showNotice()
     if (this.initialView) {
       try {
         this.editor.restoreViewState(this.initialView as unknown as ViewState)
@@ -475,14 +476,17 @@ export class NotePanel implements IContentRenderer {
   private setFailure(file: NoteFile, failed: NoteFile['failed']): void {
     file.failed = failed
     if (failed?.kind !== 'read' && file.readTimer) { clearTimeout(file.readTimer); file.readTimer = undefined }
-    for (const p of file.panels) p.showFailure()
+    this.showNotices(file)
   }
 
+  private showNotices(file: NoteFile): void { for (const p of file.panels) p.showNotice() }
+
   /** The state card of a note that was read (before that, it shows the failed read of `load`). */
-  private showFailure(): void {
+  private showNotice(): void {
     if (!this.loaded || this.disposed) return
-    const failed = this.file.failed
-    if (!failed) this.hideState()
+    const { conflict, failed } = this.file
+    if (conflict?.postponed) this.showState('warning', 'Esta nota mudou fora do Tether', 'O texto daqui não é gravado até você escolher qual versão fica.', { action: 'Resolver', strip: true })
+    else if (!failed) this.hideState()
     else if (failed.kind === 'read') this.showState('warning', 'Não foi possível ler o arquivo', `${failed.message}\nO texto continua aqui e nada é gravado; a leitura é tentada de novo.`, { strip: true })
     else this.showState('warning', 'Não foi possível gravar a nota', `${failed.message}\nO texto continua aqui; a gravação é tentada de novo.`)
   }
@@ -608,11 +612,19 @@ export class NotePanel implements IContentRenderer {
   private async checkDisk(file: NoteFile): Promise<void> {
     if (file.saving) await file.saving // no other starts while `checking` is set
     const asker = this.loadedPanel(file)
-    if (!asker || file.conflict) return
+    const conflict = file.conflict
+    if (!asker || (conflict && !conflict.postponed)) return
     const r = await this.readFile(asker.path)
     if (asker.file !== file) void asker.onExternalChange() // renamed during the read: judged again at the new name
     const panel = this.loadedPanel(file)
     if (!panel) return
+    if (conflict) {
+      // Postponed: the version follows the disk, with no question. Nothing to follow in a failed read: "Resolver" reads again.
+      if (!r.ok || file.conflict !== conflict) return
+      file.conflict = r.text === panel.text ? undefined : { ...conflict, shown: r.text }
+      if (!file.conflict) this.markSaved(file, r.text)
+      return
+    }
     if (!r.ok && !r.missing) { panel.readFailed(file, r.message); return }
     this.readWorked(file)
     if (r.ok) panel.judge(file, r.text) // gone: the next save recreates it
@@ -643,7 +655,7 @@ export class NotePanel implements IContentRenderer {
   }
 
   private openConflict(file: NoteFile, shown: string): void {
-    file.conflict = { shown, asking: false }
+    file.conflict = { shown, asking: false, postponed: false }
     file.overwrite = undefined
     file.unconfirmed = [] // someone else wrote: the next answer is judged against `shown` alone
     this.setFailure(file, undefined) // the question takes its place, over the text
@@ -652,7 +664,7 @@ export class NotePanel implements IContentRenderer {
   /** Puts the question of the open conflict to the person, once; the answer acts for every tab on the file. */
   private async ask(file: NoteFile): Promise<void> {
     const conflict = file.conflict
-    if (!conflict || conflict.asking) return
+    if (!conflict || conflict.asking || conflict.postponed) return
     conflict.asking = true
     let choice: ConflictChoice
     let failed = false
@@ -664,8 +676,23 @@ export class NotePanel implements IContentRenderer {
     for (const f of new Set([file, this.file])) {
       if (f.conflict !== conflict) continue
       if (failed) this.askLater(f)
-      else await this.decide(f, choice)
+      else if (choice) await this.decide(f, choice)
+      else {
+        f.conflict = { shown: conflict.shown, asking: false, postponed: true }
+        this.showNotices(f)
+      }
     }
+  }
+
+  /** "Resolver", in the notice of a postponed conflict: the disk is read and the question comes back, once. */
+  private async resolveConflict(): Promise<void> {
+    const file = this.file
+    if (!file.conflict?.postponed) return
+    file.conflict = { shown: file.conflict.shown, asking: true, postponed: false }
+    this.showNotices(file)
+    await this.decide(file, undefined)
+    // The button that had the keyboard is gone. Only now: its keys, repeated, would have typed in the editor.
+    if (this.api && !this.disposed) focusIfStillActive(this.api, () => this.focus())
   }
 
   /** The disk could not be read for the answer: nothing is decided. */
@@ -696,10 +723,9 @@ export class NotePanel implements IContentRenderer {
       return
     }
     const r = await this.readFile(asker.path)
-    if (file.conflict !== conflict) {
-      if (asker.file.conflict === conflict) await asker.decide(asker.file, choice) // renamed during the read
-      return
-    }
+    // Renamed during the read: the conflict went along; a tab left on the old file still has it.
+    if (asker.file !== file && asker.file.conflict === conflict) void asker.decide(asker.file, choice)
+    if (file.conflict !== conflict) return
     const panel = this.loadedPanel(file)
     if (!panel) return
     if (!r.ok && !r.missing) { this.conflictUnread(file, r.message); return }
@@ -825,7 +851,7 @@ export class NotePanel implements IContentRenderer {
   // ---------- look ----------
 
   focus(): void {
-    if (!this.state.root.hidden && !this.state.retry.hidden) this.state.retry.focus()
+    if (!this.loaded && !this.state.root.hidden && !this.state.action.hidden) this.state.action.focus()
     else this.editor?.focus()
   }
 
@@ -897,8 +923,8 @@ export class NotePanel implements IContentRenderer {
     this.editor?.updateOptions({ fontFamily: font.fontFamily, fontSize: font.fontSize, fontWeight: String(font.fontWeight), fontLigatures: appearance.ligatures, lineHeight: Math.round(font.fontSize * font.lineHeight) })
   }
 
-  /** `strip`: the card takes its own room above the editor, instead of covering it. */
-  private showState(ic: Parameters<typeof icon>[0], title: string, text: string, { retry = false, strip = false } = {}): void {
+  /** `action`: the label of the card's button. `strip`: the card takes its own room above the editor, instead of covering it. */
+  private showState(ic: Parameters<typeof icon>[0], title: string, text: string, { action = '', strip = false } = {}): void {
     Object.assign(this.state.root.style, strip ? { position: 'static', order: '-1', padding: '6px 10px' } : { position: '', order: '', padding: '' })
     Object.assign(this.state.card.style, strip
       ? { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', maxWidth: 'none' }
@@ -906,8 +932,9 @@ export class NotePanel implements IContentRenderer {
     setIcon(this.state.icon, ic)
     this.state.title.textContent = title
     this.state.text.textContent = text
-    this.state.retry.hidden = !retry
-    this.state.root.style.pointerEvents = retry ? 'auto' : '' // the card lets clicks through, but not to its button
+    this.state.action.textContent = action
+    this.state.action.hidden = action === ''
+    this.state.root.style.pointerEvents = action ? 'auto' : '' // the card lets clicks through, but not to its button
     this.state.root.hidden = false
   }
 
