@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { Decision } from '../../extensions/efforts/rules.ts'
 import {
-  answeredDecisions, answerArgs, askArgs, closeVerb, effortIdOf, effortPaneId, gestureOf, linkHref, neighbourCard, openDecisions, ownerStateText, paneTitle, parseOptions,
+  answeredDecisions, answerArgs, askArgs, closeVerb, editArgs, effortIdOf, effortPaneId, gestureOf, linkHref, neighbourCard, openDecisions, ownerStateText, paneTitle, parseOptions,
   peekSize, sendBackText, showReview, STATUS_ROWS, textChange, titleChange,
 } from '../../extensions/efforts/renderer/effort-rules.ts'
 
@@ -73,6 +73,12 @@ describe('effort pane rules', () => {
     assert.deepEqual(answerArgs('e', 'd', { choice: 0 }), { effort: 'e', decision: 'd', choice: 0 })
     assert.deepEqual(answerArgs('e', 'd', { text: ' ok ' }), { effort: 'e', decision: 'd', answer: 'ok' })
     assert.equal(answerArgs('e', 'd', { text: ' ' }), undefined)
+    // The screen sends the revision it shows (0 included); the edit sends [] to remove the options.
+    assert.deepEqual(answerArgs('e', 'd', { choice: 0 }, 0), { effort: 'e', decision: 'd', choice: 0, rev: 0 })
+    assert.deepEqual(answerArgs('e', 'd', { text: 'ok' }, 3), { effort: 'e', decision: 'd', answer: 'ok', rev: 3 })
+    assert.equal(editArgs('e', 'd', '  ', 'a', 0), undefined)
+    assert.deepEqual(editArgs('e', 'd', ' Qual? ', 'a\n\na\nb', 2), { effort: 'e', decision: 'd', question: 'Qual?', options: ['a', 'b'], rev: 2 })
+    assert.deepEqual(editArgs('e', 'd', 'Qual?', '', 0), { effort: 'e', decision: 'd', question: 'Qual?', options: [], rev: 0 })
     assert.equal(sendBackText('  '), undefined)
     assert.equal(sendBackText(' falta X '), 'falta X')
   })
