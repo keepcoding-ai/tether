@@ -218,7 +218,7 @@ export class EffortPane implements IContentRenderer {
     this.loading = true
     this.reads++
     try {
-      this.read =await this.host.client.request<EffortRead>('read', { effort: this.effortId })
+      this.read = await this.host.client.request<EffortRead>('read', { effort: this.effortId })
       this.error = undefined
     } catch (e) {
       const code = (e as { code?: string }).code

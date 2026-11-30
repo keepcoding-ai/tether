@@ -56,7 +56,6 @@ export interface CreateInput {
 export type Patch = Partial<Record<Exclude<PatchField, 'labels' | 'code'>, string | null>> & { labels?: string[] | null; code?: CodeRef[] | null }
 export interface LabelInput { id?: string; text: string; icon?: string; fg: string; bg: string; pinned?: boolean }
 export interface Attachment { name: string; size: number; modified: string }
-/** A summary as the index keeps it: `checklist` is the count of each list, present only when the effort has steps. */
 /** What a gesture on the checklist gives back: the step it touched (as it is now; as it was, for `remove`) and the lists after it. */
 export interface CheckOutcome { item: CheckItem; changed: boolean; checklist: Checklist; checklistCount: ChecklistCount }
 export type ChangeEvent = { kind: 'effort'; id: string; summary?: Summary } | { kind: 'labels' }
