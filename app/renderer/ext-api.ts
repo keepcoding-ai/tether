@@ -654,6 +654,8 @@ export interface TetherUi {
      * (a note renames its file), or the daemon's refusal.
      */
     rename(paneId: string, name: string): Promise<boolean>
+    /** Reads `PaneType.tab` of a pane again and redraws its tab if something differs; nothing for a pane with no tab. */
+    refreshTab(paneId: string): void
     /**
      * Closes the pane of a slot, as an extension that already asked the person (its own dialog), with no further question.
      * `process: 'keep'` (the default) leaves the agent running without a pane ("Rodando sem painel", reopenable); 'stop'

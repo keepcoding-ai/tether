@@ -19,7 +19,7 @@ import { ChordPill } from './chord-pill.ts'
 import { mergeKeybindings, parseKeybindingsFile, type FixedBinding, type KbCommandInfo, type KeybindingsFileInfo } from './keybindings-rules.ts'
 import type { KeybindingsFileState } from '../shared/keybindings.ts'
 import { EMPTY_COMPONENT, EMPTY_TAB, EMPTY_TITLE, newEmptyPanelId, withEmpty, type EmptyOrigin } from '../shared/empty.ts'
-import { EmptyPanel, EmptyTab, type EmptyHost, type EmptySnapshot } from './empty-panel.ts'
+import { EmptyPanel, emptyTab, type EmptyHost, type EmptySnapshot } from './empty-panel.ts'
 import { type Choice, CHOICE_PREFIX, choiceOf, chooserItems, contributeChooser, rememberProfile } from './chooser-rules.ts'
 import { createItemsOf } from './create-items.ts'
 import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } from './chooser.ts'
@@ -34,7 +34,7 @@ import type { DeskInfo as AffinityDesk } from '../../src/core/desk-affinity.ts'
 import { SurfaceHosts, type FreezeTiming } from './surface-host.ts'
 import { DeskSwitch, sealNode, type DeskAttention } from './desk-switch.ts'
 import type { OverflowSeal } from './desk-switch-rules.ts'
-import { attentionLines, BadgeBoard, effectiveAttention, SealBoard, type AttentionHandle } from './seal-rules.ts'
+import { attentionLines, BadgeBoard, effectiveAttention, routedAttention, SealBoard, type AttentionHandle } from './seal-rules.ts'
 import { deskMark, markAttention, routedHue, type DeskMark } from './desk-mark.ts'
 import { deskTokens, readDeskColor, type DeskHue } from './desks.ts'
 import { DEFAULT_UI, DIM_LEVELS, stepTextScale, TEXT_SCALE_DEFAULT, type UiSettings, type DimLevel } from '../shared/ui-settings.ts'
@@ -73,7 +73,9 @@ import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameM
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { TabStripActions } from './tab-strip.ts'
-import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
+import { legacyTabType, liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
+import { PaneTab, type PaneTabHost } from './pane-tab.ts'
+import { tabMark, tabMarkTip } from './turn-rules.ts'
 import { lendRefusal, paneLendPlan, type LendRefusal, type LoanState } from './pane-loan-rules.ts'
 import { lentNoticeElement, PaneShell, type ShellLoan } from './pane-shell.ts'
 import { lendFresh } from './pane-fresh.ts'
@@ -84,7 +86,7 @@ import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
 import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ContextMenuEntry, ContextMenuRow, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
 import { DESK_PLACE_LABEL, EMBLEM_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
-import { DisabledPane, DisabledTab, type DisabledPaneHost } from './disabled-pane.ts'
+import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
 import { DisposableStore, toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
@@ -113,7 +115,7 @@ import type { CreateResult, DeskTree, DeskView, PaneInfo, PeekNewSpec, PickItem 
 import { deskTreeOf, type TreePaneFacts } from './desk-tree-rules.ts'
 import type { DeskInfo } from './desks.ts'
 import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep, type PaneMove } from './door/host.ts'
-import { ExtensionsPanel, ExtensionsTab, type ExtensionsHost } from './extensions-panel.ts'
+import { ExtensionsPanel, extensionsTab, type ExtensionsHost } from './extensions-panel.ts'
 import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, personEmblemOf } from './tab-emblems.ts'
 import { identityOf, markOf } from './agent-identity.ts'
 import { letterOf } from './agent-identity-rules.ts'
@@ -151,6 +153,8 @@ const slots = new Map<string, SlotState>()
 const agentNames = new AgentNamesView()
 const panels = new Map<string, TerminalPanel>()
 const tabs = new Map<string, SlotTab>()
+/** The core's tabs (pane-tab.ts): every pane whose type does not draw its own. */
+const paneTabs = new Map<string, PaneTab>()
 /** Badges the extensions put on their pads' icons and system desks' pills (seal-rules.ts). */
 const badges = new BadgeBoard()
 /** Attention seals the extensions raised on panes. */
@@ -502,6 +506,29 @@ const host: PanelHost = {
   onPeek: id => peek(id),
 }
 
+const paneTabHost: PaneTabHost = {
+  typeOf: pane => paneTypes.bySaved(pane),
+  // Read from inside the tab's `init` too, when the pane is not in the dockview yet: nothing here looks it up.
+  factsOf: pane => {
+    const s = slots.get(pane.id)
+    const level = paneAttention(pane.id)
+    return {
+      attention: {
+        level,
+        lines: attentionLines(s?.attention, seals.messages(pane.id), s?.attentionHeld),
+        routed: routedAttention(s, id => { const o = slots.get(id); return o ? panelTitle(o) : undefined }, level),
+        busy: tabMark(s) === 'busy' ? tabMarkTip(s) : undefined,
+      },
+      lentTip: host.lentTip?.(pane.id),
+      letter: s ? { letter: letterOf(pane.title ?? pane.id), hue: agentHue(pane.id) } : undefined,
+      emblemOf: id => personEmblemOf(findPanel(id)?.params),
+    }
+  },
+  close: id => { void closePanel(id) },
+  showMenu: (id, x, y) => showTabMenu(id, x, y),
+  activateSeals: id => activateSeals(id),
+}
+
 // ---------- font size ----------
 
 /**
@@ -616,17 +643,13 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk'): DeskHost {
         const shell: PaneShell = tracked(new PaneShell(type.create()), paneShells, () => shell.id)
         return shell
       },
-      createTabComponent: ({ name }) => {
-        const type = paneTypes.byTab(name)
-        if (!type?.createTab) throw new Error(`aba de painel desconhecida: ${name}`)
-        return type.createTab()
-      },
+      createTabComponent: ({ id, name }) => legacyTabType(paneTypes, { id, name })?.createTab?.() ?? trackedTab(new PaneTab(paneTabHost), paneTabs),
       // The tab strip measures its own overflow ("+N", tab-strip.ts): dockview's scroll-based list is off.
       disableTabsOverflowList: true,
       createRightHeaderActionComponent: () => new TabStripActions({
         describe: id => {
           const s = slots.get(id)
-          return { icon: s ? KIND_ICON[s.kind] ?? 'terminal-window' : (liveTypeOf(paneTypes, id)?.icon as IconName | undefined) ?? 'question', label: findPanel(id)?.api.title ?? id, attention: !!paneAttention(id), busy: s?.turn === 'busy' }
+          return { icon: paneTabs.get(id)?.icon ?? (s ? KIND_ICON[s.kind] ?? 'terminal-window' : undefined) ?? (liveTypeOf(paneTypes, id)?.icon as IconName | undefined) ?? 'question', label: findPanel(id)?.api.title ?? id, attention: !!paneAttention(id), busy: s?.turn === 'busy' }
         },
         showHidden: (x, y, list, pick, opener) => showContextMenu(x, y, list.map(t => ({ icon: t.icon, label: t.label, attention: t.attention, run: () => pick(t.id) })), opener),
         isAsleep: id => asleepPanes.has(id),
@@ -1117,6 +1140,7 @@ async function onAsk(req: AskRequest): Promise<void> {
 function renderSlot(slotId: string): void {
   panels.get(slotId)?.render()
   tabs.get(slotId)?.render()
+  paneTabs.get(slotId)?.refresh()
 }
 
 // ---------- desks ----------
@@ -1166,6 +1190,7 @@ function paneAttention(id: string): 'done' | 'waiting' | undefined {
 /** Seals or badges changed: tabs, pills, pad icons and the drawer button are drawn again. */
 function refreshSeals(): void {
   for (const t of tabs.values()) t.render()
+  for (const t of paneTabs.values()) t.refresh()
   for (const p of panels.values()) p.render()
   renderStrip()
   sidebars?.render()
@@ -1993,8 +2018,10 @@ function wakeQuickPane(paneId: string, what: 'desk' | 'pane'): Promise<string | 
   return startSlot(paneId).then(said)
 }
 
-/** A pane's tab shows the discreet eye while its content is in the card (a slot's tab draws its own: SlotTab, lentTip). */
+/** A pane's tab shows the discreet eye while its content is in the card (PaneTab and SlotTab draw their own: lentTip). */
 function paintPaneEye(paneId: string, lent: boolean): void {
+  const own = paneTabs.get(paneId)
+  if (own) { own.refresh(); return }
   if (slots.has(paneId)) { tabs.get(paneId)?.render(); return }
   const tab = findPanel(paneId)?.view.tab.element
   if (!tab) return
@@ -2261,7 +2288,7 @@ function peekHost(): PeekHost {
     }),
     openHere: slotId => revealPane(slotId),
     goToTab: slotId => revealPane(slotId),
-    onLendChange: slotId => { tabs.get(slotId)?.render() },
+    onLendChange: slotId => { tabs.get(slotId)?.render(); paneTabs.get(slotId)?.refresh() },
     closeHint: () => shortcutHint(PEEK_CLOSE_COMMAND),
     toggleHint: () => shortcutHint('drawer.toggle'),
     lendPane,
@@ -2806,7 +2833,8 @@ async function renamePaneTo(id: string, name: string): Promise<boolean> {
   if (slots.has(id)) return renameSlot(id, name.trim())
   const panel = findPanel(id)
   const clean = name.trim()
-  if (!panel || !clean || liveTypeOf(paneTypes, id)?.rename) return false
+  const type = liveTypeOf(paneTypes, id)
+  if (!panel || !clean || type?.rename || type?.tab?.rename) return false
   panel.api.setTitle(clean)
   scheduleSave()
   return true
@@ -4385,8 +4413,6 @@ const emptyHost: EmptyHost = {
     p.api.updateParameters(withEmpty(panel.cwd || undefined, panel.origin))
     scheduleSave()
   },
-  onTabMenu: (id, ev) => showTabMenu(id, ev.clientX, ev.clientY),
-  onClose: id => { const p = findPanel(id); if (p) removeAnyPanel(p) },
 }
 
 /**
@@ -4894,7 +4920,7 @@ const commandHost: CommandHost = {
   splitEmpty: (target, origin) => splitEmpty(target, origin),
   newEmptyDesk: () => newEmptyDesk(),
   activePane: scope => { const id = scope === 'desk' ? currentDesk().activePanel?.id : commandPaneId(); return id && (slots.has(id) || liveTypeOf(paneTypes, id)) ? id : undefined },
-  renamePane: id => { const type = liveTypeOf(paneTypes, id); if (type?.rename) type.rename(id); else tabs.get(id)?.startRename() },
+  renamePane: id => { if (paneTabs.get(id)?.startRename()) return; const type = liveTypeOf(paneTypes, id); if (type?.rename) type.rename(id); else tabs.get(id)?.startRename() },
   switchProfile: id => { if (slots.has(id)) void switchProfile(id) },
   restartAgent: id => { if (slots.has(id)) void restartAgent(id) },
   asleepMenu: () => {
@@ -5105,8 +5131,6 @@ const extensionsHost: ExtensionsHost = {
   },
   setEnabled: async (id, on) => { await window.tether.setExtensionEnabled(id, on) },
   relaunch: () => window.tether.command('relaunch-app'),
-  onTabMenu: (id, ev) => showTabMenu(id, ev.clientX, ev.clientY),
-  onClose: id => { void closePanel(id) },
 }
 
 const dispatcher = new ChordDispatcher({
@@ -5863,14 +5887,14 @@ function registerCorePaneTypes(): void {
   paneTypes.register(live(emptyPaneLayout, {
     icon: 'plus',
     create: () => { const p: EmptyPanel = tracked(new EmptyPanel(emptyHost), empties, () => p.id); return p },
-    createTab: () => new EmptyTab(emptyHost),
+    tab: emptyTab(id => { const p = findPanel(id); if (p) removeAnyPanel(p) }),
     has: id => empties.has(id),
     cwdOf: id => empties.get(id)?.cwd || undefined,
   }))
   paneTypes.register(live(extensionsLayout, {
     icon: 'puzzle-piece',
     create: () => { const p: ExtensionsPanel = tracked(new ExtensionsPanel(extensionsHost), extensionsPanels, () => p.id); return p },
-    createTab: () => new ExtensionsTab(extensionsHost),
+    tab: extensionsTab(id => { void closePanel(id) }),
     has: id => extensionsPanels.has(id),
   }))
   paneTypes.register(live(terminalLayout, {
@@ -5968,15 +5992,13 @@ function registerPlaceholders(manifest: ExtensionManifest, failed: boolean): voi
   const placeholderHost: DisabledPaneHost = {
     extension: () => ({ name: manifest.displayName, failed }),
     showExtensions: () => openExtensions(),
-    onTabMenu: (id, x, y) => showTabMenu(id, x, y),
-    onClose: id => closeSlotless(id),
   }
   for (const t of manifest.contributes?.paneTypes ?? []) {
     if (paneTypes.get(t.id)) continue
     paneTypes.register({
       ...t, hasSlot: false, icon: 'puzzle-piece',
       create: () => { const p: DisabledPane = tracked(new DisabledPane(placeholderHost), placeholders, () => p.id); return p },
-      createTab: () => new DisabledTab(placeholderHost),
+      tab: disabledTab(id => closeSlotless(id)),
       has: id => placeholders.has(id) && (!t.owns || paneTypes.bySaved({ id, params: findPanel(id)?.params }) === paneTypes.get(t.id)),
       focus: id => placeholders.get(id)?.focus(),
       tabMenu: (id, x, y) => showContextMenu(x, y, [
@@ -6069,6 +6091,7 @@ function activateRendererExtensions(): void {
         personEmblem: paneId => { const p = findPanel(paneId); return p ? personEmblemOf(p.params) : undefined },
         emblemMenu: (paneId, x, y) => { if (findPanel(paneId)) openEmblemMenu(paneId, x, y) },
         rename: (paneId, name) => renamePaneTo(paneId, name),
+        refreshTab: paneId => paneTabs.get(paneId)?.refresh(),
         closeGuide: (paneId, opts) => door.closeGuide(paneId, opts?.process),
         closeSlotless: paneId => door.closeSlotless(paneId),
         moveQuiet: (paneId, from, to) => door.moveQuiet(paneId, from, to),

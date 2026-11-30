@@ -1629,8 +1629,6 @@ dialog.chooser-dlg > header .ib .ph { width: 16px; height: 16px; }
 .ch-host { flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: size; container-name: pane; }
 dialog.chooser-dlg .ch, dialog.chooser-dlg .ch-bottom { background: var(--bg-2); }
 dialog.chooser-dlg .ch-top { border-top: 1px solid var(--border); }
-.tether-tab.empty .kind .ph { color: var(--fg-dim); }
-.tether-tab.empty .text { color: var(--fg-dim); font-style: italic; }
 
 /* --- F6: desk and focus signals (settings ui.deskLine / ui.tabBorder / ui.dimUnfocused; independent, combinable) ---
    --desk-line-color is the active desk's colour (set on #workbench, so the pads' frames inherit it); the drawer paints its own, the neutral --drawer-line. */
