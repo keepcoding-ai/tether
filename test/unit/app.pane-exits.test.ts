@@ -9,23 +9,8 @@ import { build } from 'esbuild'
 import type { DialogAnswer, DialogSpec } from '../../app/shared/dialog.ts'
 import type { MoveOp } from '../../app/renderer/move-rules.ts'
 import type { Reply, SlotState } from '../../src/daemon/protocol.ts'
+import { makeDesk, type Desk, type Panel, type Shell } from './support/desk-rig.ts'
 
-interface Options { id: string; title?: string; position?: { referencePanel?: string; direction?: string; referenceGroup?: Group } }
-interface Group { id: string; panels: Panel[] }
-interface Panel { id: string; group: Group; shell: Shell; api: { setActive(): void; moveTo(to: { group: Group; position: string }): void } }
-interface Shell { readonly content: object; init(p: unknown): void; dispose(): void }
-interface View { panels: Record<string, { id: string; title?: string }>; group: string }
-interface Frame { id: string; dock: Dock; element: { classList: { toggle(): void } } }
-interface Desk {
-  frames: Map<string, Frame>
-  readonly panels: Panel[]
-  readonly activeFrame: Frame | undefined
-  getPanel(id: string): Panel | undefined
-  frameOf(id: string): Frame | undefined
-  addPanel(o: Options): Panel
-  removePanel(p: Panel): void
-  wireFrame(f: Frame): void
-}
 interface Entry { key: string; reopen(): boolean }
 interface Close {
   closePanel(id: string, opts?: { ask?: boolean }): Promise<void>
@@ -81,98 +66,12 @@ afterEach(() => {
 /** Enough turns for every pending step of a request to run. */
 const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await Promise.resolve() }
 
-let groups = 0
-
-/** A frame's dockview: real shells, and dockview's order on removal (off the list, the event, then the content goes). */
-class Dock {
-  groups: Group[] = []
-  /** Panes it refuses to build. */
-  refuses = new Set<string>()
-  /** How often it refuses (fewer than one attempt each when it should recover). */
-  refusals = Infinity
-  private readonly removed: Array<() => void> = []
-  private readonly name: string
-  constructor(name: string) { this.name = name }
-
-  get panels(): Panel[] { return this.groups.flatMap(g => g.panels) }
-  getPanel(id: string): Panel | undefined { return this.panels.find(p => p.id === id) }
-
-  addPanel(o: Options): Panel {
-    const { referencePanel, referenceGroup, direction } = o.position ?? {}
-    const where = referenceGroup ? ` in ${referenceGroup.id}` : referencePanel ? ` ${direction} ${referencePanel}` : ''
-    if (this.refuses.has(o.id) && this.refusals-- > 0) { log.push(`refuse ${o.id} @${this.name}${where}`); throw new Error(`no room for ${o.id}`) }
-    log.push(`add ${o.id} @${this.name}${where}`)
-    const near = referenceGroup ?? (referencePanel ? (direction === 'within' ? this.getPanel(referencePanel)?.group : undefined) : this.groups[0])
-    return this.put(o.id, near ?? this.newGroup(`g${++groups}`))
-  }
-
-  private newGroup(id: string): Group { const g: Group = { id, panels: [] }; this.groups.push(g); return g }
-
-  private put(id: string, group: Group): Panel {
-    const shell = new lib.PaneShell({ element: {}, init: () => { log.push(`init ${id}`) }, dispose: () => { log.push(`dispose ${id}`) } })
-    const panel: Panel = {
-      id, group, shell,
-      api: {
-        setActive: () => { log.push(`active ${id}`) },
-        moveTo: to => { log.push(`moveTo ${id} ${to.position} ${to.group.id}`) },
-      },
-    }
-    shell.init({ api: { id } })
-    group.panels.push(panel)
-    return panel
-  }
-
-  removePanel(p: Panel): void {
-    p.group.panels = p.group.panels.filter(x => x !== p)
-    log.push(`remove ${p.id} @${this.name}`)
-    for (const l of this.removed) l()
-    p.shell.dispose()
-    this.groups = this.groups.filter(g => g.panels.length > 0)
-  }
-
-  toJSON(): View { return { panels: Object.fromEntries(this.panels.map(p => [p.id, { id: p.id }])), group: this.groups[0]?.id ?? '' } }
-  fromJSON(view: View): void {
-    log.push(`load ${Object.keys(view.panels).join(',')} @${this.name}`)
-    if (Object.keys(view.panels).some(id => this.refuses.has(id))) throw new Error('view refused')
-    const g = this.newGroup(view.group)
-    for (const id of Object.keys(view.panels)) this.put(id, g)
-  }
-  clear(): void { for (const p of this.panels) this.removePanel(p) }
-
-  onDidRemovePanel(l: () => void): void { this.removed.push(l) }
-  onDidAddPanel(): void {}
-  onDidLayoutChange(): void {}
-  onDidActivePanelChange(): void {}
-  onUnhandledDragOver(): void {}
-  onDidDrop(): void {}
-  onDidMovePanel(): void {}
-}
-
-/** The real Desk without its constructor: `frames` names the panes of each of its frames. */
+/** A desk of made-up contents: `frames` names the panes of each of its frames. */
 function deskOf(name: string, frames: Record<string, string[]>): Desk {
-  const map = new Map<string, Frame>()
-  const desk = Object.create(lib.Desk.prototype) as Desk
-  const newFrame = (id: string): Frame => {
-    log.push(`new frame ${name}/${id}`)
-    const f: Frame = { id, dock: new Dock(`${name}/${id}`), element: { classList: { toggle() {} } } }
-    desk.wireFrame(f)
-    return f
-  }
-  Object.assign(desk, {
-    frames: map,
-    pendingViews: {},
-    host: { onPanelsChange: () => { log.push('panels changed') }, onLayoutChange() {} },
-    grid: {
-      get panels() { return [...map.values()] },
-      toJSON: () => ({ grid: { orientation: 'HORIZONTAL', root: { type: 'branch', data: [...map.keys()].map(id => ({ type: 'leaf', data: { id } })) } } }),
-      addPanel: (o: { id: string }) => newFrame(o.id),
-      removePanel: (f: Frame) => { log.push(`frame gone ${name}/${f.id}`); map.delete(f.id) },
-    },
-  })
-  for (const [id, panes] of Object.entries(frames)) {
-    const f = newFrame(id)
-    for (const p of panes) f.dock.addPanel({ id: p })
-  }
+  const desk = makeDesk(lib.Desk.prototype, {
+    log: line => { log.push(line) },
+    build: ({ id }) => new lib.PaneShell({ element: {}, init: () => { log.push(`init ${id}`) }, dispose: () => { log.push(`dispose ${id}`) } }),
+  }, name, Object.fromEntries(Object.entries(frames).map(([id, panes]) => [id, panes.map(p => ({ id: p }))])))
   log = []
   return desk
 }
