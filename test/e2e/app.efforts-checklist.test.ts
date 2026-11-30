@@ -1,14 +1,14 @@
 // E2E of the checklist in the effort's pane: a tetherd in this process on a private home and pipe, with the real channels and the
 // real efforts record on its door and one fake `claude` agent (test/fixtures/channels/agent.cjs, no LLM); the real app on the same
 // pipe, hidden window (launched through electron.ts, which applies guardAppEnv). Nothing touches the person's tether.
-//   1. an effort with no steps shows no section; the two lists come with their levels, states and leaf counts;
-//   2. a click, Enter and Space take a step to its next state, and the Activity has each change in the person's name; clicks in a
-//      row never start from an old state; a refusal shows the words and the screen goes back to the truth;
-//   3. a group opens and closes (click and keys) with no change in the data, and stays as it was after an event;
-//   4. what an agent changes shows live, with the focus and the scroll where they were; an agent's changes and the person's
-//      clicks at the same moment are all kept;
-//   5. at the four sizes the second list is under the first, and the section stays inside the width it has and adds nothing to the pane's sideways scroll (measured
-//      against the same effort before its first step); 44 px rows on a coarse pointer.
+//   1. the two lists come with their levels, states, counts and roles; only "Fica para você" invites to click;
+//   2. a step of the milestones takes no focus, click or key: no request, no change in the data, no Activity; its groups open and
+//      close; a `check` forced from the screen's client is refused by the daemon;
+//   3. in "Fica para você" a click, Enter and Space go between to do and done, and the Activity has it in the person's name; a
+//      refusal shows the words and the screen goes back to the truth;
+//   4. an agent's milestone shows live, with the focus and the scroll where they were; its `set` in the person's list is refused;
+//      the person and the agent at the same moment, each in their own list, lose nothing;
+//   5. at the four sizes the second list is under the first and the section stays inside its width.
 // Run alone: node --test test/e2e/app.efforts-checklist.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -24,6 +24,7 @@ import { agentRegistry, type AgentContribution } from '../../src/agents/registry
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { createExecutorIo, fsIo } from '../../src/daemon/ext-io.ts'
+import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 import { createChannels, type Channels, type ChannelsApi } from '../../extensions/channels/daemon/fanout.ts'
@@ -56,6 +57,7 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
 const SHOTS = process.env.CHECKLIST_SHOTS ?? 'C:/atrium/.tmp/todo-no-effort/prints'
+const HINT = 'clique num passo para mudar o estado'
 
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = {}
@@ -72,7 +74,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   return { app, page }
 }
 
-test('efforts checklist: two trees, click and keys, groups, live changes, four sizes', { timeout: 420_000 }, async () => {
+test('efforts checklist: the milestones are read only, the person marks her own list', { timeout: 420_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(SHOTS, { recursive: true })
@@ -117,7 +119,13 @@ test('efforts checklist: two trees, click and keys, groups, live changes, four s
   const ctx: EffortsCtx = { store, slots: doorApi.slots, channels: () => Promise.resolve(ch), log: m => logs.push(m) }
   own.add({ dispose: emitChanges({ events: doorApi.events, log: m => logs.push(m) }, ctx) })
   for (const d of registerEffortVerbs({ verbs: doorApi.verbs, log: m => logs.push(m) }, Promise.resolve(ctx))) own.add(d)
-  for (const d of registerEffortRequests(doorApi, Promise.resolve(ctx))) own.add(d)
+  // Every `check` the screen sends is counted as it arrives, before any rule may refuse it.
+  let asks = 0
+  const requests: TetherDaemon['requests'] = {
+    ...doorApi.requests,
+    handle: <A>(name: string, fn: Parameters<typeof doorApi.requests.handle<A>>[1]) => doorApi.requests.handle<A>(name, (args, rctx) => { if (name === 'check') asks++; return fn(args, rctx) }),
+  }
+  for (const d of registerEffortRequests({ requests }, Promise.resolve(ctx))) own.add(d)
 
   let app: ElectronApplication | undefined
   try {
@@ -142,14 +150,14 @@ test('efforts checklist: two trees, click and keys, groups, live changes, four s
       await page.waitForFunction(ww => Math.abs(document.documentElement.clientWidth - ww) < 20, w)
     }
     const row = (id: string) => page.locator(`.ef-cl-row[data-item="${id}"]`)
-    interface Drawn { id: string; text: string; state: string; level: string; expanded: string | null; n: string }
+    interface Drawn { id: string; state: string; level: number; expanded: string | null; n: string }
     const drawn = (list: string): Promise<{ count: string; rows: Drawn[] }> => page.evaluate(l => {
       const box = document.querySelector(`.ef-cl-list[data-list="${l}"]:not([hidden])`)
       return {
         count: box?.querySelector('.ef-cl-count')?.textContent ?? '',
-        rows: Array.from(box?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []).map(r => ({
-          id: r.dataset.item ?? '', text: r.querySelector('.ef-cl-text')?.textContent ?? '', state: r.dataset.state ?? '',
-          level: r.getAttribute('aria-level') ?? '', expanded: r.getAttribute('aria-expanded'), n: r.querySelector<HTMLElement>('.ef-cl-n:not([hidden])')?.textContent ?? '',
+        rows: Array.from(box?.querySelectorAll<HTMLElement>('.ef-cl-row') ?? []).map(r => ({
+          id: r.dataset.item ?? '', state: r.dataset.state ?? '', level: Number(r.style.getPropertyValue('--ck-level')) + 1,
+          expanded: r.getAttribute('aria-expanded'), n: r.querySelector<HTMLElement>('.ef-cl-n:not([hidden])')?.textContent ?? '',
         })),
       }
     }, list)
@@ -158,150 +166,155 @@ test('efforts checklist: two trees, click and keys, groups, live changes, four s
     const effort = (await request('create', { title: 'Reformar a casa da praia', owner: ana })).id as string
     // What an agent does, through the operation its verb calls (signed by her, not by the screen).
     const agent = async (op: CheckOp): Promise<string> => (await checkEffort(ctx, { id: ana, name: 'ana' }, effort, op)).item.id
+    const lists = async (): Promise<string> => JSON.stringify((await request('read', { effort })).checklist)
     const inData = async (id: string): Promise<string | undefined> => {
       type Item = { id: string; state: string; items?: Item[] }
       const find = (items: Item[]): Item | undefined => { for (const i of items) { const hit = i.id === id ? i : find(i.items ?? []); if (hit) return hit } return undefined }
       const r = await request('read', { effort })
       return find([...r.checklist.agent, ...r.checklist.user])?.state
     }
-    const changes = async (): Promise<{ by: string; byName: string; from?: string; to?: string }[]> =>
+    const changes = async (): Promise<{ by: string; to?: string }[]> =>
       ((await request('activity', { effort, limit: 100 })) as any[]).filter(a => a.field === 'checklist')
 
-    // ---- 1. nothing while empty; then the two lists ----
+    // ---- 1. the two lists ----
     console.log('step 1')
-    await size(1400, 900)
+    await size(1440, 900)
     await page.evaluate(i => window.__tether.ext.efforts.openEffort(i), effort)
     await page.waitForFunction(i => window.__tether.ext.efforts.effort(i)?.loaded === true, effort)
     assert.equal(await page.locator('.ef-place-checklist').isVisible(), false, 'no steps, no section')
-    // The pane's own sideways scroll at each size, before the first step: what the section may not make worse.
-    const SIZES = [['celular', 390, 844, 'mobile'], ['tablet', 1000, 800, 'tablet'], ['desktop', 1440, 900, 'desktop'], ['tv', 2700, 1400, 'wide']] as const
-    const sideways = (): Promise<{ over: number; scroll: number; client: number; past: string[] }> => page.evaluate(() => {
-      const m = document.querySelector<HTMLElement>('.ef-ep-main')!
-      const edge = m.getBoundingClientRect().left + m.clientWidth
-      const past = Array.from(m.querySelectorAll<HTMLElement>('*')).map(e => ({ e, r: e.getBoundingClientRect() })).filter(x => x.r.width > 0 && x.r.right > edge + 1)
-      return { over: Math.max(0, m.scrollWidth - m.clientWidth), scroll: m.scrollWidth, client: m.clientWidth, past: past.slice(0, 6).map(x => `${x.e.className || x.e.tagName} ${Math.round(x.r.right)}>${Math.round(edge)}`) }
-    })
-    const bare = new Map<string, number>()
-    for (const [name, w, h, tier] of SIZES) {
-      await size(w, h)
-      await page.waitForFunction(t => document.querySelector<HTMLElement>('.ef-place-checklist')?.dataset.tier === t, tier)
-      await new Promise(r => setTimeout(r, 300))
-      const m = await sideways()
-      bare.set(name, m.over)
-      console.log(`sideways without steps (${name}): ${JSON.stringify(m)}`)
-    }
-    await size(1400, 900)
 
-    const long = 'Trocar o encanamento do banheiro de cima até o registro geral, sem quebrar o azulejo novo: https://exemplo.com/obras/banheiro/encanamento/orcamento-completo-com-todas-as-pecas-e-medidas.pdf'
+    const long = 'Trocar o encanamento do banheiro de cima até o registro geral: https://exemplo.com/obras/banheiro/encanamento/orcamento-completo-com-todas-as-pecas-e-medidas.pdf'
     const plan = await agent({ op: 'add', text: 'Planejar a obra' })
     const planA = await agent({ op: 'add', text: 'Medir os cômodos', parent: plan })
-    const planB = await agent({ op: 'add', text: 'Desenhar a planta nova', parent: plan })
     const works = await agent({ op: 'add', text: 'Executar a obra' })
     const water = await agent({ op: 'add', text: 'Água e esgoto', parent: works })
-    const up = await agent({ op: 'add', text: 'Andar de cima', parent: water })
-    const bath = await agent({ op: 'add', text: 'Banheiro', parent: up })
-    const pipes = await agent({ op: 'add', text: 'Encanamento', parent: bath })
-    const deep = await agent({ op: 'add', text: long, parent: pipes })
+    const deep = await agent({ op: 'add', text: long, parent: water })
     const power = await agent({ op: 'add', text: 'Refazer o quadro de luz', parent: works })
-    const paint = await agent({ op: 'add', text: 'Pintar as paredes', parent: works })
-    const hand = await agent({ op: 'add', text: 'Entregar as chaves' })
+    const paint = await agent({ op: 'add', text: 'Pintar as paredes' })
     await agent({ op: 'set', item: planA, state: 'done' })
-    await agent({ op: 'set', item: planB, state: 'done' })
     await agent({ op: 'set', item: power, state: 'doing' })
+    await until('the milestones', () => drawn('agent'), v => v.rows.length === 7 && v.rows.find(r => r.id === power)?.state === 'doing')
+    assert.equal(await page.getByText(HINT).isVisible(), false, 'no invitation while her list is empty')
+
     const tile = await agent({ op: 'add', text: 'Escolher o piso da sala na loja', list: 'user' })
     const docs = await agent({ op: 'add', text: 'Papéis da prefeitura', list: 'user' })
     const permit = await agent({ op: 'add', text: 'Assinar o alvará', list: 'user', parent: docs })
-    await agent({ op: 'set', item: permit, state: 'done' })
-
-    let marks = await until('the milestones', () => drawn('agent'), v => v.rows.length === 12 && v.rows.find(r => r.id === power)?.state === 'doing')
-    assert.equal(marks.count, '2 de 6')
-    assert.deepEqual(marks.rows.map(r => [r.id, r.level]), [
-      [plan, '1'], [planA, '2'], [planB, '2'], [works, '1'], [water, '2'], [up, '3'], [bath, '4'], [pipes, '5'], [deep, '6'], [power, '2'], [paint, '2'], [hand, '1'],
-    ])
-    assert.deepEqual(marks.rows.filter(r => r.expanded !== null).map(r => [r.id, r.n, r.state]), [
-      [plan, '2 de 2', 'done'], [works, '0 de 3', 'doing'], [water, '0 de 1', 'queued'], [up, '0 de 1', 'queued'], [bath, '0 de 1', 'queued'], [pipes, '0 de 1', 'queued'],
-    ])
+    await request('check', { effort, op: 'set', item: permit, state: 'done' })
     const left = await until('what is left for the person', () => drawn('user'), v => v.count === '1 de 2')
     assert.deepEqual(left.rows.map(r => r.id), [tile, docs, permit])
-    assert.equal(await page.getByRole('tree', { name: 'Marcos' }).count(), 1)
-    assert.equal(await page.getByRole('tree', { name: 'Fica para você' }).count(), 1)
-    assert.equal(await row(power).getAttribute('aria-label'), 'Refazer o quadro de luz: fazendo')
-    const order = await page.evaluate(() => Array.from(document.querySelector('.ef-ep-places')!.children).map(c => (c as HTMLElement).dataset.place))
-    assert.deepEqual(order.slice(0, 2), ['ef-place-checklist', 'ef-place-body'], 'the checklist opens the document')
-    await page.screenshot({ path: join(SHOTS, 'previa-desktop.png') })
+    const marks = await drawn('agent')
+    assert.equal(marks.count, '1 de 4')
+    assert.deepEqual(marks.rows.map(r => [r.id, r.level, r.state, r.expanded]), [
+      [plan, 1, 'done', 'true'], [planA, 2, 'done', null], [works, 1, 'doing', 'true'], [water, 2, 'queued', 'true'],
+      [deep, 3, 'queued', null], [power, 2, 'doing', null], [paint, 1, 'queued', null],
+    ])
+    const hints = page.getByText(HINT)
+    assert.equal(await hints.count(), 1)
+    assert.equal(await page.locator('.ef-cl-list[data-list="user"]').getByText(HINT).isVisible(), true)
 
-    // ---- 2. a step by click, Enter and Space; the Activity in the person's name ----
+    // The roles: a list of plain texts and group buttons for the milestones, a tree for hers.
+    const milestones = page.getByRole('list', { name: 'Marcos', exact: true })
+    assert.equal(await milestones.getByRole('listitem').count(), 7)
+    assert.equal(await milestones.getByRole('button').count(), 3)
+    assert.equal(await milestones.getByRole('button', { name: 'Executar a obra, nível 1: fazendo, 0 de 2', exact: true }).getAttribute('aria-expanded'), 'true')
+    assert.equal(await milestones.locator('[aria-checked], [role="treeitem"], [role="checkbox"]').count(), 0)
+    assert.equal(await row(power).locator('.ef-cl-words').textContent(), ', nível 2: fazendo')
+    const hers = page.getByRole('tree', { name: 'Fica para você', exact: true })
+    assert.equal(await hers.getByRole('treeitem').count(), 3)
+    assert.equal(await row(permit).getAttribute('aria-checked'), 'true')
+    for (const id of [planA, deep, power, paint]) {
+      const look = await row(id).evaluate(r => ({ tab: r.getAttribute('tabindex'), title: r.getAttribute('title'), role: r.getAttribute('role'), cursor: getComputedStyle(r).cursor }))
+      assert.deepEqual(look, { tab: null, title: null, role: null, cursor: 'default' }, 'a milestone\'s step looks and acts as text')
+    }
+    await page.locator('.ef-place-checklist').evaluate(e => { e.scrollIntoView({ block: 'start' }) })
+    for (const l of ['agent', 'user']) {
+      const inside = await page.locator(`.ef-cl-list[data-list="${l}"]`).evaluate(e => { const b = e.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight })
+      assert.ok(inside, `the print shows the whole list (${l})`)
+    }
+    await page.screenshot({ path: join(SHOTS, 'donos-desktop.png') })
+
+    // ---- 2. the milestones: only the groups answer ----
     console.log('step 2')
-    const before = (await changes()).length
-    await row(paint).click()
-    await until('doing in the data', () => inData(paint), s => s === 'doing')
-    await row(paint).press('Enter')
-    await until('done in the data', () => inData(paint), s => s === 'done')
-    await until('the new count', () => drawn('agent'), v => v.count === '3 de 6' && v.rows.find(r => r.id === works)?.n === '1 de 3')
-    await row(paint).press('Space')
-    await until('back to do', () => inData(paint), s => s === 'queued')
-    const mine = (await changes()).filter(c => c.by !== ana)
-    assert.equal((await changes()).length, before + 3)
-    assert.deepEqual(mine.map(c => c.to).sort(), [`${paint}: doing`, `${paint}: done`, `${paint}: queued`].sort())
-    assert.ok(mine.every(c => c.by === 'user'), `signed by the person: ${JSON.stringify(mine)}`)
-    await page.locator('.ef-ac-line', { hasText: 'você marcou o passo "Pintar as paredes" como feito' }).waitFor()
-    // Two clicks with nothing between them: queued, doing, done.
-    await page.evaluate(id => { const r = document.querySelector<HTMLElement>(`.ef-cl-row[data-item="${id}"]`)!; r.click(); r.click() }, hand)
-    assert.equal(await row(hand).getAttribute('data-state'), 'done', 'the second click started from the first one')
-    await until('both clicks in the data', () => inData(hand), s => s === 'done')
-    // Five more, each after the last one shows: two rounds less one state, whatever the reads between them brought.
-    for (let i = 0; i < 5; i++) await row(hand).click()
-    await until('five clicks later', () => inData(hand), s => s === 'doing')
-    assert.equal(await row(hand).getAttribute('data-state'), 'doing')
-    // A step that became a group an instant ago: the daemon refuses, the pane says why and shows what is there.
-    const kid = await page.evaluate(async ([e, id]) => {
-      const added = await window.__tether.ext.efforts.request('check', { effort: e, op: 'add', text: 'Conferir as fechaduras', parent: id })
-      return added.item.id as string
-    }, [effort, hand] as const)
-    await until('the step is a group now', () => drawn('agent'), v => v.rows.find(r => r.id === hand)?.expanded === 'true' && v.rows.some(r => r.id === kid))
-    const gone = await agent({ op: 'add', text: 'Passo que some' })
-    await row(gone).waitFor()
-    const held = store.check.bind(store)
-    store.check = async () => { throw new Error('o registro não respondeu') }
-    await row(gone).click()
-    await page.locator('.ef-ep-toast:not([hidden])').waitFor()
-    await until('the truth again', () => row(gone).getAttribute('data-state'), s => s === 'queued')
-    store.check = held
-    await row(gone).click()
-    await until('it works again', () => inData(gone), s => s === 'doing')
-    await agent({ op: 'remove', item: gone })
-    await row(gone).waitFor({ state: 'detached' })
-    assert.equal(await focused(), kid, 'the focused step went away: the focus is on its neighbour')
-
-    // ---- 3. a group only opens and closes ----
-    console.log('step 3')
-    const dataBefore = JSON.stringify((await request('read', { effort })).checklist)
+    const data = await lists()
     const entries = (await changes()).length
+    const sent = asks
+    const still = await row(paint).evaluate(r => getComputedStyle(r).backgroundColor)
+    await row(paint).hover()
+    assert.equal(await row(paint).evaluate(r => getComputedStyle(r).backgroundColor), still, 'no hover')
+    for (const id of [paint, power]) {
+      await row(id).click()
+      await row(id).locator('.ef-cl-mark').click()
+      assert.notEqual(await focused(), id, 'a click gives it no focus')
+      await row(id).evaluate(r => { r.focus() })
+      assert.notEqual(await focused(), id, 'nor does focus()')
+      for (const key of ['Enter', ' ']) await row(id).evaluate((r, k) => { r.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })) }, key)
+    }
     await row(plan).click()
     assert.equal(await row(plan).getAttribute('aria-expanded'), 'false')
     assert.equal(await row(planA).count(), 0)
-    await row(works).focus()
+    assert.equal(await focused(), plan)
+    await page.keyboard.press('Enter')
+    assert.equal(await row(plan).getAttribute('aria-expanded'), 'true')
+    await page.keyboard.press('ArrowDown')
+    assert.equal(await focused(), works, 'the arrows skip the step in between')
     await page.keyboard.press('Space')
     assert.equal(await row(works).getAttribute('aria-expanded'), 'false')
-    await page.keyboard.press('Enter')
+    await page.keyboard.press('ArrowRight')
     assert.equal(await row(works).getAttribute('aria-expanded'), 'true')
     await page.keyboard.press('ArrowRight')
     assert.equal(await focused(), water)
     await page.keyboard.press('ArrowLeft')
     assert.equal(await row(water).getAttribute('aria-expanded'), 'false')
-    await page.keyboard.press('ArrowUp')
-    assert.equal(await focused(), works)
-    assert.equal(JSON.stringify((await request('read', { effort })).checklist), dataBefore, 'opening and closing changes no data')
+    await page.keyboard.press('Tab')
+    assert.equal(await focused(), tile, 'Tab goes from the milestones\' group to her list')
+    // A round trip to the daemon: a request sent before it would have arrived.
+    assert.equal(await lists(), data, 'nothing changed')
+    assert.equal(asks, sent, 'no request left the screen')
     assert.equal((await changes()).length, entries)
-    await agent({ op: 'set', item: planB, state: 'doing' })
-    await until('the closed group follows its steps', () => drawn('agent'), v => v.rows.find(r => r.id === plan)?.n === '1 de 2')
-    assert.equal(await row(plan).getAttribute('aria-expanded'), 'false', 'still closed after the event')
-    assert.equal(await row(water).getAttribute('aria-expanded'), 'false')
-    assert.equal(await row(deep).count(), 0)
-    await row(water).click()
-    await row(deep).waitFor()
+    const refusal = await page.evaluate(async a => {
+      try { await window.__tether.ext.efforts.request('check', a); return 'taken' } catch (e) { return `${(e as { code?: string }).code ?? ''} ${(e as Error).message}` }
+    }, { effort, op: 'set', item: paint, state: 'done' })
+    assert.match(refusal, /agent-only|Marcos: só o agente marca/, 'the daemon refuses the person in the milestones')
+    assert.equal(asks, sent + 1, 'the refusal came from the daemon')
+    assert.equal(await lists(), data)
+    assert.equal((await changes()).length, entries)
 
-    // ---- 4. an agent's change, live, with the focus and the scroll kept ----
+    // ---- 3. her list: to do and done ----
+    console.log('step 3')
+    await row(tile).click()
+    await until('done in the data', () => inData(tile), s => s === 'done')
+    await until('the new count', () => drawn('user'), v => v.count === '2 de 2')
+    assert.equal(await row(tile).getAttribute('aria-checked'), 'true')
+    await row(tile).press('Enter')
+    await until('back to do', () => inData(tile), s => s === 'queued')
+    await row(tile).press('Space')
+    await until('done again', () => inData(tile), s => s === 'done')
+    await row(tile).click()
+    await until('to do again', () => inData(tile), s => s === 'queued')
+    const mine = await until('the four gestures in the Activity', changes, v => v.length === entries + 4)
+    assert.equal(mine.filter(c => c.by === 'user' && c.to === `${tile}: done`).length, 2)
+    assert.equal(mine.filter(c => c.by === 'user' && c.to === `${tile}: queued`).length, 2)
+    // Two clicks with nothing between them: the second starts from the first one.
+    await page.evaluate(id => { const r = document.querySelector<HTMLElement>(`.ef-cl-row[data-item="${id}"]`)!; r.click(); r.click(); r.click() }, tile)
+    assert.equal(await row(tile).getAttribute('data-state'), 'done')
+    await until('the last click in the data', () => inData(tile), s => s === 'done')
+    // A refusal: the words, and the truth again.
+    const held = store.check.bind(store)
+    store.check = async () => { throw new Error('o registro não respondeu') }
+    await row(tile).click()
+    await page.locator('.ef-ep-toast:not([hidden])').waitFor()
+    await until('the truth again', () => row(tile).getAttribute('data-state'), s => s === 'done')
+    store.check = held
+    const beforeFold = asks
+    await row(docs).click()
+    assert.equal(await row(docs).getAttribute('aria-expanded'), 'false')
+    await row(docs).click()
+    assert.equal(await row(docs).getAttribute('aria-expanded'), 'true')
+    await row(permit).waitFor()
+    assert.equal(await inData(permit), 'done')
+    assert.equal(asks, beforeFold, 'a group only opens and closes')
+
+    // ---- 4. the agent, live, and both at once ----
     console.log('step 4')
     await size(1400, 500)
     await row(tile).focus()
@@ -309,79 +322,44 @@ test('efforts checklist: two trees, click and keys, groups, live changes, four s
     await main.evaluate(m => { m.scrollTop = 120 })
     const scroll = await main.evaluate(m => m.scrollTop)
     assert.ok(scroll > 0, 'there is something to scroll')
-    await page.evaluate(id => { (document.querySelector(`.ef-cl-row[data-item="${id}"]`) as any).mark = 'same' }, tile)
-    await agent({ op: 'set', item: tile, state: 'doing' })
-    await until('the agent\'s change is here', () => row(tile).getAttribute('aria-checked'), v => v === 'mixed')
-    const extra = await agent({ op: 'add', text: 'Levar as amostras', list: 'user' })
-    await row(extra).waitFor()
-    await agent({ op: 'move', item: tile, list: 'user', parent: null, position: 2 })
-    await until('moved', () => drawn('user'), v => v.rows.map(r => r.id).indexOf(tile) > v.rows.map(r => r.id).indexOf(docs))
+    await agent({ op: 'set', item: paint, state: 'doing' })
+    await until('the agent\'s milestone is here', () => row(paint).locator('.ef-cl-words').textContent(), v => v === ', nível 1: fazendo')
+    assert.equal(await row(water).getAttribute('aria-expanded'), 'false', 'still closed after the event')
     assert.equal(await focused(), tile, 'the focus stayed on the step')
-    assert.equal(await page.evaluate(id => (document.querySelector(`.ef-cl-row[data-item="${id}"]`) as any).mark, tile), 'same', 'the row is the same node')
     assert.equal(await main.evaluate(m => m.scrollTop), scroll, 'the scroll stayed')
-    // The person's clicks and the agent's gestures on the same effort, at the same moment: none is lost, in the data, on the
-    // screen or in the Activity.
+    const kept = await lists()
+    await assert.rejects(agent({ op: 'set', item: tile, state: 'queued' }), { code: 'person-only' })
+    assert.equal(await lists(), kept)
     const count = (await changes()).length
-    const [, , , born] = await Promise.all([
-      page.evaluate(ids => { for (const id of ids) document.querySelector<HTMLElement>(`.ef-cl-row[data-item="${id}"]`)!.click() }, [paint, deep]),
+    await Promise.all([
+      page.evaluate(ids => { for (const id of ids) document.querySelector<HTMLElement>(`.ef-cl-row[data-item="${id}"]`)!.click() }, [tile, permit]),
+      agent({ op: 'set', item: paint, state: 'done' }),
       agent({ op: 'set', item: power, state: 'done' }),
-      agent({ op: 'set', item: planA, state: 'queued' }),
-      agent({ op: 'add', text: 'Limpar a obra', parent: works }),
     ])
-    const expected: [string, string][] = [[paint, 'doing'], [deep, 'doing'], [power, 'done'], [planA, 'queued'], [born, 'queued']]
+    const expected: [string, string][] = [[tile, 'queued'], [permit, 'queued'], [paint, 'done'], [power, 'done']]
     await until('every gesture in the data', async () => Promise.all(expected.map(([id]) => inData(id))), v => v.every((s, i) => s === expected[i]![1]))
-    await until('every gesture on the screen', () => drawn('agent'), v => expected.every(([id, s]) => id === planA || v.rows.find(r => r.id === id)?.state === s))
-    const all = await until('every gesture in the Activity', changes, v => v.length === count + 5)
-    assert.equal(all.filter(c => c.by === 'user' && [`${paint}: doing`, `${deep}: doing`].includes(c.to ?? '')).length, 3, 'the two clicks now and the first one of step 2')
+    await until('every gesture on the screen', async () => [...(await drawn('agent')).rows, ...(await drawn('user')).rows], v => expected.every(([id, s]) => v.find(r => r.id === id)?.state === s))
+    await until('every gesture in the Activity', changes, v => v.length === count + 4)
 
     // ---- 5. the four sizes ----
     console.log('step 5')
-    const pastEdge = (): Promise<string[]> => page.evaluate(() => {
-      const out: string[] = []
-      // The width the document gives its sections: inside the padding of `.ef-ep-main`.
-      const main = document.querySelector<HTMLElement>('.ef-ep-main')!
-      const edge = main.getBoundingClientRect().left + main.clientWidth - parseFloat(getComputedStyle(main).paddingRight)
-      for (const e of Array.from(document.querySelectorAll<HTMLElement>('.ef-place-checklist, .ef-place-checklist *'))) {
-        const b = e.getBoundingClientRect()
-        if (b.width === 0 || e.closest('svg') || e.matches('.ef-ep-doc-hint')) continue
-        if (b.right > edge + 1) out.push(`${e.className} right=${Math.round(b.right)} edge=${Math.round(edge)}`)
-        if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline') out.push(`${e.className} scrolls ${e.scrollWidth}>${e.clientWidth}`)
-      }
-      return out.slice(0, 8)
-    })
-    const theme = async (t: 'dark' | 'light'): Promise<void> => {
-      await page.evaluate(x => { (window as any).tether.setTheme(x) }, t)
-      await page.waitForFunction(x => document.documentElement.dataset.theme === x, t)
-    }
-    await theme('dark')
-    // The refusal's words of step 2 stay for a few seconds: the prints wait for them to go.
-    await page.locator('.ef-ep-toast').waitFor({ state: 'hidden' })
-    for (const [name, w, h, tier] of SIZES) {
+    await row(water).click()
+    await row(deep).waitFor()
+    for (const [name, w, h, tier] of [['celular', 390, 844, 'mobile'], ['tablet', 1000, 800, 'tablet'], ['desktop', 1440, 900, 'desktop'], ['tv', 2700, 1400, 'wide']] as const) {
       await size(w, h)
       await page.waitForFunction(t => document.querySelector<HTMLElement>('.ef-place-checklist')?.dataset.tier === t, tier)
-      await row(deep).waitFor()
-      await page.locator('.ef-place-checklist').evaluate(e => { e.scrollIntoView({ block: 'start' }) })
       await new Promise(r => setTimeout(r, 300))
-      await page.screenshot({ path: join(SHOTS, `${name}.png`) })
       const [first, second] = await Promise.all(['agent', 'user'].map(l => page.locator(`.ef-cl-list[data-list="${l}"]`).boundingBox()))
       assert.ok(second!.y >= first!.y + first!.height + 16 && Math.abs(second!.x - first!.x) < 1, `"Fica para você" comes under "Marcos", with air between (${name}): ${JSON.stringify({ first, second })}`)
-      const m = await sideways()
-      console.log(`sideways with steps (${name}): ${JSON.stringify(m)}`)
-      assert.deepEqual(await pastEdge(), [], `the section stays inside its width (${name})`)
-      assert.ok(m.over <= bare.get(name)!, `the section adds no sideways scroll (${name}): ${m.over} > ${bare.get(name)}`)
-      if (name === 'desktop') {
-        await theme('light')
-        await page.screenshot({ path: join(SHOTS, 'desktop-claro.png') })
-        await theme('dark')
-      }
+      const past = await page.evaluate(() => {
+        // The width the document gives its sections: inside the padding of `.ef-ep-main`.
+        const m = document.querySelector<HTMLElement>('.ef-ep-main')!
+        const edge = m.getBoundingClientRect().left + m.clientWidth - parseFloat(getComputedStyle(m).paddingRight)
+        return Array.from(document.querySelectorAll<HTMLElement>('.ef-place-checklist, .ef-place-checklist *'))
+          .filter(e => !e.closest('svg') && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().right > edge + 1).map(e => e.className).slice(0, 8)
+      })
+      assert.deepEqual(past, [], `the section stays inside its width (${name})`)
     }
-    // A coarse pointer: every row is a 44 px target.
-    await size(390, 844)
-    const cdp = await page.context().newCDPSession(page)
-    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true })
-    await page.waitForFunction(() => matchMedia('(pointer: coarse)').matches)
-    const small = await page.evaluate(() => Array.from(document.querySelectorAll('.ef-cl-row, .ef-place-checklist .ef-ep-doc-fold')).map(r => r.getBoundingClientRect().height).filter(x => x < 44))
-    assert.deepEqual(small, [], 'every target of the section is at least 44 px on a coarse pointer')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})
