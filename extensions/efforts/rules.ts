@@ -88,7 +88,10 @@ export interface Decision {
   answeredBy?: Who
   answeredByName?: string
   answeredAt?: string
+  /** Edits of the question or its options so far (absent = 0). A screen sends the one it shows, so a stale act is refused. */
+  rev?: number
 }
+export const revOf = (d: Pick<Decision, 'rev'>): number => d.rev ?? 0
 export const isOpen = (d: Decision): boolean => d.answeredAt === undefined
 
 export interface Label {
@@ -117,7 +120,7 @@ export type PatchField = (typeof PATCH_FIELDS)[number]
 
 export type EffortErrorCode =
   | 'bad-status' | 'bad-title' | 'no-effort' | 'bad-patch'
-  | 'no-decision' | 'already-answered' | 'not-answered' | 'bad-question' | 'bad-answer'
+  | 'no-decision' | 'already-answered' | 'not-answered' | 'bad-question' | 'bad-answer' | 'decision-changed'
   | 'no-label' | 'bad-text' | 'bad-color'
   | 'bad-name' | 'name-taken' | 'no-source' | 'no-attachment'
 
@@ -205,6 +208,20 @@ export function summaryOf(e: Effort, openDecisions: number, attachments: number,
     ...(question ? { question: { id: question.id, text: question.question, askedByName: question.askedByName } } : {}),
     attachments, updated: e.updated, updatedBy: e.updatedBy,
   }
+}
+
+/** The words of a refused act when the decision changed under the person's eyes (the code's text for the screen). */
+export const DECISION_CHANGED_ANSWER = 'A pergunta mudou. Confira e responda de novo.'
+export const DECISION_CHANGED_EDIT = 'A pergunta mudou enquanto você editava.'
+
+/** A decision as the Activity keeps it: `d1: question`, then one `• option` line each (so an edit loses no old text). */
+export function decisionActivityText(d: Pick<Decision, 'id' | 'question' | 'options'>): string {
+  return `${d.id}: ${d.question}${(d.options ?? []).map((o) => `\n• ${o}`).join('')}`
+}
+
+/** The line the tether speaks to whoever asked, when someone else edits the decision. */
+export function editedLine(by: string, question: string): string {
+  return `${by} editou a decisão «${question}»`
 }
 
 /** The longest answer a channel line carries; a longer one is cut (the whole answer stays in the effort). */

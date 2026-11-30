@@ -396,7 +396,10 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-ep-done-b[aria-expanded="true"] .ef-ep-done-q, .ef-ep-done-b[aria-expanded="true"] .ef-ep-done-a { white-space: pre-wrap; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 .ef-ep-done-d { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 0 2px 8px; min-width: 0; }
 .ef-ep-done-by { min-width: 0; overflow-wrap: anywhere; }
-@media (pointer: coarse) { .ef-ep-donetoggle, .ef-ep-done-b, .ef-ep-reopen { min-height: 44px; } }
+@media (pointer: coarse) { .ef-ep-donetoggle, .ef-ep-done-b, .ef-ep-reopen, .ef-ep-dec-edit { min-height: 44px; } }
+/* The discreet "Editar" at the end of an open decision's header. */
+.ef-ep-dec-edit { margin-left: auto; min-width: 44px; font-size: 12px; background: transparent; border-color: transparent; color: var(--fg-dim); }
+.ef-ep-dec-edit:hover, .ef-ep-dec-edit:focus-visible { color: inherit; }
 
 /* ---- the header and the filter bar by tier (the pane's width, read from data-tier on .ef-wb; never the window's) ---- */
 .ef-fctl { display: contents; }

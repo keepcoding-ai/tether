@@ -13,11 +13,11 @@ import { codeAddVerb, codeManyVerb, codeProbeVerb, codeRemoveVerb, codeSetVerb, 
 import { closeVerb, createVerb, listVerb, ownerVerb, readVerb, reopenVerb, setVerb, tagVerb, writeVerb } from './verbs/effort.ts'
 import { pathVerb } from './verbs/path.ts'
 import { labelsVerb, labelVerb, unlabelVerb } from './verbs/labels.ts'
-import { activityVerb, answerVerb, askVerb, noteVerb, unanswerVerb } from './verbs/talk.ts'
+import { activityVerb, answerVerb, askVerb, editDecisionVerb, noteVerb, unanswerVerb } from './verbs/talk.ts'
 
 export const EFFORT_VERBS: readonly EffortVerbDef[] = [
   createVerb, listVerb, readVerb, setVerb, writeVerb, ownerVerb, closeVerb, reopenVerb, tagVerb,
-  askVerb, answerVerb, unanswerVerb, noteVerb, activityVerb, labelsVerb, labelVerb, unlabelVerb, attachVerb, renameAttachmentVerb, detachVerb, pathVerb,
+  askVerb, answerVerb, unanswerVerb, editDecisionVerb, noteVerb, activityVerb, labelsVerb, labelVerb, unlabelVerb, attachVerb, renameAttachmentVerb, detachVerb, pathVerb,
   codeAddVerb, codeSetVerb, codeRemoveVerb, codeVerb, codeManyVerb, codeProbeVerb, checkVerb,
 ]
 

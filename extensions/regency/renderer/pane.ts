@@ -41,7 +41,7 @@ export interface RegencyEffortActs {
   /** Space on a row: the quick view, in the last size. */
   peek(effortId: string): void
   create(opener: HTMLElement | undefined): void
-  answer(effortId: string, decisionId: string, a: { choice?: number; answer?: string }): void
+  answer(effortId: string, decisionId: string, a: { choice?: number; answer?: string; rev?: number }): void
   accept(effortId: string): void
 }
 
@@ -675,17 +675,23 @@ export class RegencyPane {
     if (holdTree) this.signature = ''
     this.keepFocus(() => {
       // A short answer being typed in a decision card survives the repaint (its text, and the keyboard).
-      const drafts = new Map<string, { value: string; focused: boolean }>()
+      // Keyed by effort and decision (d1 exists in every effort); the card is redone when its decision is edited, the draft stays.
+      const draftKey = (inp: HTMLTextAreaElement): string => {
+        const card = inp.closest<HTMLElement>('[data-decision]')
+        return card ? `${card.dataset.target ?? ''}\u0001${card.dataset.decision}` : ''
+      }
+      const drafts = new Map<string, { value: string; focused: boolean; start: number; end: number }>()
       for (const inp of this.waitHost.querySelectorAll<HTMLTextAreaElement>('.rg-dec-in')) {
-        const id = inp.closest<HTMLElement>('[data-decision]')?.dataset.decision
-        if (id && (inp.value !== '' || inp === document.activeElement)) drafts.set(id, { value: inp.value, focused: inp === document.activeElement })
+        const key = draftKey(inp)
+        if (key && (inp.value !== '' || inp === document.activeElement)) drafts.set(key, { value: inp.value, focused: inp === document.activeElement, start: inp.selectionStart, end: inp.selectionEnd })
       }
       paintWaiting(this.waitHost, model, ctx)
       for (const inp of this.waitHost.querySelectorAll<HTMLTextAreaElement>('.rg-dec-in')) {
-        const d = drafts.get(inp.closest<HTMLElement>('[data-decision]')?.dataset.decision ?? '')
+        const d = drafts.get(draftKey(inp))
         if (!d) continue
         inp.value = d.value
         if (d.focused) inp.focus({ preventScroll: true })
+        inp.setSelectionRange(d.start, d.end)
       }
       paintEfforts(this.efHost, model)
       paintConversations(this.convHost, model, ctx)
@@ -1512,12 +1518,14 @@ export class RegencyPane {
     if (action === 'ef-accept') { acts.accept(target.id); return }
     const decision = card.dataset.decision
     if (!decision) return
-    if (action === 'ef-choice') acts.answer(target.id, decision, { choice: Number(button.dataset.choice) })
+    // The revision the card shows goes with the answer: if the question was edited since, the daemon refuses it.
+    const rev = card.dataset.rev === undefined ? {} : { rev: Number(card.dataset.rev) }
+    if (action === 'ef-choice') acts.answer(target.id, decision, { choice: Number(button.dataset.choice), ...rev })
     else if (action === 'ef-answer') {
       const input = card.querySelector<HTMLTextAreaElement>('.rg-dec-in')
       const text = input?.value.trim() ?? ''
       if (text === '') { input?.focus(); return }
-      acts.answer(target.id, decision, { answer: text })
+      acts.answer(target.id, decision, { answer: text, ...rev })
     }
   }
 

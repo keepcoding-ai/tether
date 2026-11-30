@@ -119,11 +119,24 @@ export function askArgs(effort: string, question: string, optionsText: string): 
   return { effort, question: q, ...(options.length > 0 ? { options } : {}) }
 }
 
-/** The arguments of an answer: by option (its index) or by free text (undefined while empty). */
-export function answerArgs(effort: string, decision: string, a: { choice: number } | { text: string }): { effort: string; decision: string; choice?: number; answer?: string } | undefined {
-  if ('choice' in a) return { effort, decision, choice: a.choice }
+/** The two fields of the decision form ("Abrir decisão" and "Editar"): the same words in both. */
+export const DECISION_FIELDS = [
+  { key: 'question', label: 'Pergunta', kind: 'text', placeholder: 'O que precisa ser decidido' },
+  { key: 'options', label: 'Opções (opcional)', kind: 'area', placeholder: 'Uma por linha', hint: 'Sem opções, a resposta é um texto livre.' },
+] as const
+
+/** The arguments of an answer: by option (its index) or by free text (undefined while empty). `rev` is the revision the screen shows. */
+export function answerArgs(effort: string, decision: string, a: { choice: number } | { text: string }, rev?: number): { effort: string; decision: string; choice?: number; answer?: string; rev?: number } | undefined {
+  const r = rev === undefined ? {} : { rev }
+  if ('choice' in a) return { effort, decision, choice: a.choice, ...r }
   const t = a.text.trim()
-  return t === '' ? undefined : { effort, decision, answer: t }
+  return t === '' ? undefined : { effort, decision, answer: t, ...r }
+}
+
+/** The arguments of "Editar" a decision: undefined while the question is empty; no options sends `[]` (it removes them). */
+export function editArgs(effort: string, decision: string, question: string, optionsText: string, rev: number): { effort: string; decision: string; question: string; options: string[]; rev: number } | undefined {
+  const q = question.replace(/\s+/g, ' ').trim()
+  return q === '' ? undefined : { effort, decision, question: q, options: parseOptions(optionsText), rev }
 }
 
 /** "Voltar com um pedido": the person's words (undefined while empty). */

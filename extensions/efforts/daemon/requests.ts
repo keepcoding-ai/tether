@@ -8,11 +8,12 @@ import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import {
-  activityOf, addCode, answerDecision, unanswerDecision, askDecision, attachAny, authorOf, closeEffort, codeMany, codeOf, codeProbe, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
+  activityOf, addCode, answerDecision, editDecision, unanswerDecision, askDecision, attachAny, authorOf, closeEffort, codeMany, codeOf, codeProbe, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
   pathOfEffort, readEffort, removeCode, removeLabel, renameAttachment, reopenEffort, saveLabel, setCode, setEffort, setOwner, tagEffort, writeBody, type EffortsCtx,
 } from './ops.ts'
 import { checkEffort } from './checklist.ts'
 import { checkOpOf } from './verbs/check.ts'
+import { editOptionsOf } from './verbs/talk.ts'
 import { repoArg } from './verbs/code.ts'
 import { clearable, clearableList, optFlag, optInt, optString, optStrings, refuse, wantString } from './verbs/common.ts'
 import { USER, type Author } from '../rules.ts'
@@ -45,7 +46,8 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['reopen', (c, by, a) => reopenEffort(c, by, wantString(a, 'effort'))],
   ['tag', (c, by, a) => tagEffort(c, by, wantString(a, 'effort'), optStrings(a, 'add') ?? [], optStrings(a, 'remove') ?? [])],
   ['ask', (c, by, a) => askDecision(c, by, wantString(a, 'effort'), wantString(a, 'question'), optStrings(a, 'options'))],
-  ['answer', (c, by, a) => answerDecision(c, by, wantString(a, 'effort'), wantString(a, 'decision'), defined({ answer: optString(a, 'answer'), choice: optInt(a, 'choice') }))],
+  ['answer', (c, by, a) => answerDecision(c, by, wantString(a, 'effort'), wantString(a, 'decision'), defined({ answer: optString(a, 'answer'), choice: optInt(a, 'choice'), rev: optInt(a, 'rev') }))],
+  ['edit_decision', (c, by, a) => editDecision(c, by, wantString(a, 'effort'), wantString(a, 'decision'), defined({ question: optString(a, 'question'), options: editOptionsOf(a), rev: optInt(a, 'rev') }))],
   ['unanswer', (c, by, a) => unanswerDecision(c, by, wantString(a, 'effort'), wantString(a, 'decision'))],
   ['note', (c, by, a) => noteEffort(c, by, wantString(a, 'effort'), wantString(a, 'text'))],
   ['activity', (c, _by, a) => activityOf(c, wantString(a, 'effort'), defined({ limit: optInt(a, 'limit'), before: optInt(a, 'before') }))],

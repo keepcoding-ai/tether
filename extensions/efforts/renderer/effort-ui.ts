@@ -56,7 +56,7 @@ export function openPopover(anchor: HTMLElement, rows: readonly PopRow[], onPick
   return close
 }
 
-export interface FormField { key: string; label: string; kind: 'text' | 'area'; placeholder?: string; hint?: string }
+export interface FormField { key: string; label: string; kind: 'text' | 'area'; placeholder?: string; hint?: string; value?: string }
 
 export interface FormInput {
   title: string
@@ -81,6 +81,7 @@ export function openForm(host: HTMLElement, input: FormInput, opener: HTMLElemen
       const c = f.kind === 'area' ? el('textarea', 'ef-input ef-ep-area') : el('input', 'ef-input')
       if (c instanceof HTMLInputElement) c.type = 'text'
       c.placeholder = f.placeholder ?? ''
+      if (f.value !== undefined) c.value = f.value
       c.dataset.field = f.key
       controls.set(f.key, c)
       const w = el('label', 'ef-field')
