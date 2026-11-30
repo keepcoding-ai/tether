@@ -2,6 +2,7 @@
 // field with "Responder"), and the "Conferir" block while the status is "Para conferir" ("Aceitar" / "Voltar com um pedido").
 // Blocks are reconciled by decision: an event leaves untouched the one the person is answering.
 import type { Decision } from '../rules.ts'
+import { whenText } from './activity-rules.ts'
 import { el, reconcile } from './dom.ts'
 import { answerArgs, answeredDecisions, openDecisions, sendBackText, showReview, type EffortActs, type EffortRead } from './effort-rules.ts'
 import { openForm } from './effort-ui.ts'
@@ -12,12 +13,14 @@ export interface Decisions {
   update(r: EffortRead): void
 }
 
+let seq = 0
+
 export function createDecisions(acts: EffortActs): Decisions {
   const element = el('div', 'ef-ep-decs')
   const list = el('div', 'ef-ep-declist')
   const review = el('section', 'ef-ep-review')
   review.hidden = true
-  const done = el('div', 'ef-ep-donelist')
+  const done = el('div', 'ef-ep-donewrap')
   done.hidden = true
   element.append(list, review, done)
   let effortId = ''
@@ -65,19 +68,73 @@ export function createDecisions(acts: EffortActs): Decisions {
     return b
   }
 
-  // An answered decision: the question and the answer, and "Reabrir" (anyone may; the old answer goes to the Activity).
+  // The answered ones sit behind one closed line "Decisões (N)"; each item is a summary button that opens to the whole text and "Reabrir".
+  const toggle = el('button', 'ef-ep-donetoggle')
+  toggle.type = 'button'
+  toggle.id = `ef-ep-done-t${++seq}`
+  const toggleLabel = el('span', 'ef-ep-donetoggle-tx')
+  const caret = el('span', 'ef-ep-caret')
+  toggle.append(caret, toggleLabel)
+  const list2 = el('div', 'ef-ep-donelist')
+  list2.id = `ef-ep-done-l${seq}`
+  list2.hidden = true
+  toggle.setAttribute('aria-controls', list2.id)
+  toggle.setAttribute('aria-expanded', 'false')
+  done.append(toggle, list2)
+  // What the person opened lives here, not in the nodes: an event that rebuilds a node leaves it as it was.
+  let listOpen = false
+  let last: EffortRead | undefined
+  const openItems = new Set<string>()
+  let pendingFocus = ''
+
   const answered = (d: Decision): HTMLElement => {
+    const isOpenItem = openItems.has(d.id)
     const b = el('div', 'ef-ep-done')
     b.dataset.answered = d.id
-    const txt = el('div', 'ef-ep-done-tx')
-    txt.append(el('span', 'ef-ep-done-q', d.question), el('span', 'ef-mut', ` → ${d.answer ?? ''}${d.answeredByName ? ` (${d.answeredByName})` : ''}`))
-    const re = el('button', 'ef-btn ef-ep-reopen', 'Reabrir')
-    re.type = 'button'
-    re.setAttribute('aria-label', `Reabrir a decisão: ${d.question}`)
-    re.addEventListener('click', () => { void acts.act('unanswer', { effort: effortId, decision: d.id }) })
-    b.append(txt, re)
+    const head = el('button', 'ef-ep-done-b')
+    head.type = 'button'
+    head.setAttribute('aria-expanded', String(isOpenItem))
+    const flat = (s: string): string => s.replace(/\s+/g, ' ').trim()
+    const tx = el('span', 'ef-ep-done-tx')
+    tx.append(el('span', 'ef-ep-done-q', isOpenItem ? d.question : flat(d.question)), el('span', 'ef-mut ef-ep-done-a', isOpenItem ? (d.answer ?? '') : flat(d.answer ?? '')))
+    head.append(tx)
+    head.addEventListener('click', () => {
+      if (openItems.has(d.id)) openItems.delete(d.id); else openItems.add(d.id)
+      render()
+      list2.querySelector<HTMLElement>(`[data-answered="${CSS.escape(d.id)}"] .ef-ep-done-b`)?.focus({ preventScroll: true })
+    })
+    b.append(head)
+    if (isOpenItem) {
+      const by = [d.answeredByName || d.answeredBy || '', d.answeredAt ? whenText(d.answeredAt) : ''].filter(s => s !== '').join(' · ')
+      const detail = el('div', 'ef-ep-done-d')
+      if (by !== '') detail.append(el('span', 'ef-mut ef-ep-done-by', `Respondida por ${by}`))
+      const re = el('button', 'ef-btn ef-ep-reopen', 'Reabrir')
+      re.type = 'button'
+      re.setAttribute('aria-label', `Reabrir a decisão: ${d.question}`)
+      re.addEventListener('click', () => {
+        const id = effortId
+        void acts.act('unanswer', { effort: id, decision: d.id }).then(() => {
+          openItems.delete(d.id)
+          if (!done.hidden) toggle.focus({ preventScroll: true }); else pendingFocus = d.id
+        })
+      })
+      detail.append(re)
+      b.append(detail)
+    }
     return b
   }
+
+  const render = (): void => {
+    const closed = last ? answeredDecisions(last.decisions) : []
+    done.hidden = closed.length === 0
+    toggleLabel.textContent = `Decisões (${closed.length})`
+    toggle.setAttribute('aria-expanded', String(listOpen))
+    if (caret.dataset.open !== String(listOpen)) { caret.dataset.open = String(listOpen); caret.replaceChildren(glyph(listOpen ? 'caret-down' : 'caret-right')) }
+    list2.hidden = !listOpen
+    const shown = listOpen ? closed : []
+    reconcile<Decision>(list2, shown, d => d.id, d => `${d.question}\u0001${d.answer ?? ''}\u0001${d.answeredAt ?? ''}\u0001${openItems.has(d.id)}`, answered)
+  }
+  toggle.addEventListener('click', () => { listOpen = !listOpen; render() })
 
   // ---- "Conferir": the effort waits for the person to look at the work.
   const reviewNow = el('p', 'ef-ep-dec-q')
@@ -108,13 +165,19 @@ export function createDecisions(acts: EffortActs): Decisions {
   return {
     element,
     update(r) {
+      if (r.effort.id !== effortId) { listOpen = false; openItems.clear(); pendingFocus = '' }
       effortId = r.effort.id
       const open = openDecisions(r.decisions)
       reconcile<Decision>(list, open, d => d.id, d => `${d.question}\u0001${(d.options ?? []).join('\u0002')}\u0001${d.askedByName}`, block)
       list.hidden = open.length === 0
-      const closed = answeredDecisions(r.decisions)
-      reconcile<Decision>(done, closed, d => d.id, d => `${d.question}\u0001${d.answer ?? ''}\u0001${d.answeredAt ?? ''}`, answered)
-      done.hidden = closed.length === 0
+      last = r
+      const stillAnswered = new Set(answeredDecisions(r.decisions).map(d => d.id))
+      for (const id of openItems) if (!stillAnswered.has(id)) openItems.delete(id)
+      render()
+      if (pendingFocus !== '') {
+        const b = list.querySelector<HTMLElement>(`[data-decision="${CSS.escape(pendingFocus)}"]`)
+        if (b) { b.tabIndex = -1; b.focus({ preventScroll: true }); pendingFocus = '' }
+      }
       review.hidden = !showReview(r.effort.status)
       reviewNow.textContent = r.effort.now ?? 'O dono disse que terminou.'
     },
