@@ -1,7 +1,7 @@
 // "Pause and release" and its resume: an entry asked with `release` hibernates its slot once it stops (done, a turn's end,
 // the deadline's interrupt, the end of its background agents, or born idle from the list), after the note is on the entry;
-// never while the person types there, never without `release`. The resume wakes the asleep slot, waits for the agent to be
-// ready and tells it before anything queued for the slot (nothing typed); an agent not ready in time is skipped with the reason. An
+// never while the person types there, never without `release`. The resume starts no process: an asleep slot (released now, by
+// an earlier tetherd, or by hand) leaves the pause with the reason and stays asleep, whatever waits for it. An
 // agent that delegated and is stopped is resumed. A real tetherd on a test home and test pipe, fake agents that log every
 // stdin chunk; no real agent, and the user's home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
@@ -30,6 +30,8 @@ fs.writeFileSync(process.env.ECHO_LOG + '.ready', '')
 setInterval(() => {}, 60000)
 `
 
+const ASLEEP = 'Está dormindo. Acorde na própria guia.'
+
 interface Chunk { t: number; d: string }
 interface Booted { home: string; daemon: Daemon; rec: Recorder; door: DoorHost; own: DisposableStore; events: PauseBatch[] }
 
@@ -46,15 +48,17 @@ describe('pause release and the resume of a released slot', () => {
   const contribution = agentRegistry.get('claude')! as { channels?: AgentContribution['channels'] }
   const savedChannels = contribution.channels
   before(() => { contribution.channels = () => [] })
+  async function shut(b: Booted): Promise<void> {
+    if (b.own.isDisposed) return
+    await b.door.delivery.flush().catch(() => {})
+    b.own.dispose()
+    b.door.delivery.dispose()
+    b.rec.close()
+    await b.daemon.close()
+    await b.door.mcp.close()
+  }
   after(async () => {
-    for (const b of booted) {
-      await b.door.delivery.flush().catch(() => {})
-      b.own.dispose()
-      b.door.delivery.dispose()
-      b.rec.close()
-      await b.daemon.close()
-      await b.door.mcp.close()
-    }
+    for (const b of booted) await shut(b)
     for (const h of homes) await removeHome(h)
     contribution.channels = savedChannels
   })
@@ -72,13 +76,13 @@ describe('pause release and the resume of a released slot', () => {
     title: async (b) => b.title,
   })
 
-  async function boot(opts: { pauseResumeReadyMs?: number } = {}): Promise<Booted> {
-    const home = tempHome()
-    homes.push(home)
+  async function boot(old?: string): Promise<Booted> {
+    const home = old ?? tempHome()
+    if (!old) homes.push(home)
     writeFileSync(join(home, 'fake-agent.cjs'), FAKE_AGENT)
     const door = new DoorHost({ log: () => {} })
     const own = new DisposableStore()
-    const daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, adapters: { claude: fakeOf(home) }, channelOf: () => undefined, door, log: () => {}, ...opts })
+    const daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, adapters: { claude: fakeOf(home) }, channelOf: () => undefined, door, log: () => {} })
     const rec = await Recorder.connect(daemon.pipe)
     const events: PauseBatch[] = []
     rec.client.on('pause', (b) => events.push(structuredClone(b)))
@@ -240,7 +244,34 @@ describe('pause release and the resume of a released slot', () => {
       return noticed
     }
 
-    test('a released slot is started, waited for, and noticed before what was queued for it, with nothing typed by the resume', async () => {
+    /** No process, asked to stay asleep, for long enough that a start would have shown. */
+    async function staysAsleep(b: Booted, id: string): Promise<void> {
+      for (let i = 0; i < 10; i++) {
+        assert.deepEqual([now(b, id)?.pid, now(b, id)?.want, now(b, id)?.status === 'starting'], [undefined, 'asleep', false])
+        await sleep(100)
+      }
+    }
+
+    /** Resumes and expects the slot to leave the pause with the reason, with no process started at any moment. */
+    async function leftAsleep(b: Booted, id: string): Promise<void> {
+      const inner = b.daemon as unknown as { manualStart(...a: unknown[]): Promise<void> }
+      const manualStart = inner.manualStart.bind(b.daemon)
+      let starts = 0
+      inner.manualStart = (...a) => { starts++; return manualStart(...a) }
+      await b.rec.client.request({ t: 'pause-resume' })
+      await waitUntil(() => ['resumed', 'resume-skipped'].includes(entryOf(b.events.at(-1), id)?.state ?? ''), 15_000, 'resume settled')
+      const e = entryOf(b.events.at(-1), id)!
+      assert.deepEqual([e.state, e.skipReason], ['resume-skipped', ASLEEP])
+      assert.ok(!b.events.some((x) => entryOf(x, id)?.wakingAt !== undefined), 'never shown as waking')
+      await waitUntil(() => now(b, id)?.pid === undefined, 5_000, 'no process')
+      await staysAsleep(b, id)
+      assert.equal(starts, 0, 'nothing started')
+      assert.equal((await b.rec.client.request({ t: 'pause-get' })).pause!.state, 'paused', 'kept for its note')
+      assert.equal((b.daemon as unknown as { pauseHolds(id: string): boolean }).pauseHolds(id), false, 'it holds the slot no more')
+      inner.manualStart = manualStart
+    }
+
+    test('a released slot leaves the pause asleep: no process, no notice, and what waits for it does not wake it', async () => {
       const b = await boot()
       const noticed = startsOnNotice(b)
       const api = b.door.apiFor('probe', b.own)
@@ -261,34 +292,79 @@ describe('pause release and the resume of a released slot', () => {
       assert.equal(now(b, id)?.pid, undefined, 'the held delivery does not wake it')
 
       const mark = chunks(b.home, id).length
-      await b.rec.client.request({ t: 'pause-resume' })
-      await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'resumed', 15_000, 'resumed')
-      const after = now(b, id)!
-      assert.equal(after.status, 'running')
-      assert.ok(after.pid !== undefined && after.pid !== firstPid, 'a new process')
-      assert.notEqual(after.want, 'asleep', 'awake again')
-      assert.deepEqual(noticed, [id], 'noticed once, before the queue')
+      await leftAsleep(b, id)
+      assert.deepEqual(noticed, [], 'nobody is told')
       assert.equal(entryOf(b.events.at(-1), id)!.note, 'nota de volta', 'the note stays on the entry')
-      await sleep(500)
-      assert.deepEqual(chunks(b.home, id).slice(mark), [], 'the resume typed nothing')
-      assert.equal(receipts.find((x) => x.id === queued.id), undefined, 'the terminal path still waits for the turn')
-      await turn(b, id, 'done')
+      assert.deepEqual(chunks(b.home, id).slice(mark), [], 'not a byte')
+      assert.equal(receipts.find((x) => x.id === queued.id), undefined, 'what waited still waits')
+      // The entry holds it no more, and what comes now does not wake it either.
+      const after = await api.delivery.deliver(id, msg('chegou depois'))
+      assert.equal(after.state, 'queued')
+      await staysAsleep(b, id)
+      assert.deepEqual(api.delivery.pending(id).map((r) => r.id), [queued.id, after.id])
+
+      await b.rec.client.request({ t: 'start', slotId: id, choice: 'resume' })
+      await waitUntil(() => now(b, id)?.status === 'running', 15_000, 'woken by the person')
+      const woken = now(b, id)!
+      assert.ok(woken.pid !== undefined && woken.pid !== firstPid, 'a new process')
       await waitUntil(() => receipts.find((x) => x.id === queued.id)?.state === 'typed', USER_QUIET_MS + 15_000, 'the queued delivery typed')
       await waitUntil(() => chunks(b.home, id).slice(mark).map((c) => c.d).join('').includes('esperou a nota'), 5_000, 'it arrived')
-      assert.doesNotMatch(chunks(b.home, id).slice(mark).map((c) => c.d).join(''), /nota de volta|Retomando/, 'only the queued delivery')
+      assert.doesNotMatch(chunks(b.home, id).slice(mark).map((c) => c.d).join(''), /nota de volta|Retomando/, 'only what was queued')
     })
 
-    test('an agent not ready in time is skipped with the reason', async () => {
-      const b = await boot({ pauseResumeReadyMs: 1_500 })
-      const id = await provenIdle(b, 'demora')
-      await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })
+    test('a batch of an earlier tetherd, with the slot released and a message in its queue: still asleep', async () => {
+      const b = await boot()
+      const id = await agent(b, 'antigo')
+      const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })).pause!
+      await answerPause(b.daemon, { slotId: id, batchId: batch.id, kind: 'done', text: 'nota antiga' })
+      reportTurn(b.home, id, 'done', { background: NOTHING })
       await asleep(b, id)
-      // The woken agent never confirms its start within the wait (no start event, no ready fallback in time).
-      ;(b.daemon as unknown as { readyFallbackMs: number }).readyFallbackMs = 60_000
-      await b.rec.client.request({ t: 'pause-resume' })
-      await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'resume-skipped', 15_000, 'skipped')
-      assert.match(entryOf(b.events.at(-1), id)!.skipReason!, /não ficou pronto/)
-      assert.notEqual(now(b, id)?.pid, undefined, 'the slot stays as it is (started)')
+      const probe = b.door.apiFor('probe', b.own).delivery
+      assert.equal((await probe.deliver(id, msg('de antes'))).state, 'queued')
+      await shut(b)
+      const mark = chunks(b.home, id).length
+
+      const c = await boot(b.home)
+      const noticed = startsOnNotice(c)
+      const loaded = (await entryNow(c, id))!
+      assert.deepEqual([loaded.state, loaded.release, typeof loaded.releasedAt], ['stopped', true, 'string'])
+      await waitUntil(() => c.door.apiFor('probe', c.own).delivery.pending(id).length === 1, 5_000, 'the queue was read')
+      await leftAsleep(c, id)
+      assert.deepEqual(noticed, [])
+      assert.equal((await entryNow(c, id))!.note, 'nota antiga')
+      assert.deepEqual(chunks(c.home, id).slice(mark), [], 'not a byte')
+      assert.equal(c.door.apiFor('probe', c.own).delivery.pending(id).length, 1)
+    })
+
+    test('the resume waits for a hibernation under way, and then leaves the slot asleep', async () => {
+      const b = await boot()
+      const noticed = startsOnNotice(b)
+      const inner = b.daemon as unknown as { stopById(id: string, why?: string): Promise<unknown> }
+      const stopById = inner.stopById.bind(b.daemon)
+      let stopping = false
+      inner.stopById = async (slotId, why) => { stopping = true; await sleep(800); return stopById(slotId, why) }
+      const id = await provenIdle(b, 'adormecendo')
+      await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })
+      await waitUntil(() => stopping, 5_000, 'the hibernation began')
+      assert.notEqual(now(b, id)?.pid, undefined, 'still up')
+      await leftAsleep(b, id)
+      assert.deepEqual(noticed, [])
+    })
+
+    test('hibernated by hand it is left asleep too; a suspended slot and one that just ended keep the reason they had', async () => {
+      const b = await boot()
+      const noticed = startsOnNotice(b)
+      for (const [why, reason] of [['hibernate', ASLEEP], ['suspend', 'o processo do slot não está rodando'], ['end', 'o processo do slot não está rodando']] as const) {
+        const id = await agent(b, why, false)
+        await b.rec.client.request({ t: 'pause-start', slotIds: [id] })
+        await b.rec.client.request({ t: 'stop', slotId: id, why })
+        await b.rec.client.request({ t: 'pause-resume' })
+        await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'resume-skipped', 10_000, 'skipped')
+        assert.equal(entryOf(b.events.at(-1), id)!.skipReason, reason, why)
+        await sleep(500)
+        assert.equal(now(b, id)?.pid, undefined, `${why}: no process`)
+      }
+      assert.deepEqual(noticed, [])
     })
 
     test('an agent that delegated and is stopped once its background agents ended is resumed', async () => {

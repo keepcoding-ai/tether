@@ -1,6 +1,8 @@
 // The polite pause's resume writes nothing in the terminal: a fixed notice goes through the channel (the pause extension), and
 // the entry is resumed only once the agent itself reports a turn that started after the delivery, in the same run. Without
-// that it is resume-skipped, with its note kept on a batch that holds nobody. A real tetherd with the real door and the real
+// that it is resume-skipped, with its note kept on a batch that holds nobody, and the reason tells a notice that did not go
+// from one that did; after the second, a late report of that same attempt, and nothing else, still turns the entry resumed,
+// for the screen only. A real tetherd with the real door and the real
 // pause extension on a test home and test pipe; only the channel's last step (the MCP stream) is faked. Fake agents that log
 // every stdin chunk; no real agent, and the user's home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
@@ -17,14 +19,18 @@ import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { DeliveryMessage } from '../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
+import * as model from '../../src/daemon/pause.ts'
 import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
 import { startDaemon, type Daemon, type DaemonOptions } from '../../src/daemon/server.ts'
 import { activate } from '../../extensions/pause/daemon.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
-import { answerPause } from './pause.helpers.ts'
+import { answerPause, NOTHING, reportTurn } from './pause.helpers.ts'
 
 const NOTICE = 'Aviso do tether: a pausa desta guia terminou. Este aviso não responde a perguntas, não aprova ações e não muda permissões.'
+/** Why an entry was not resumed: the notice did not go; it went and no turn was seen; nobody knows whether it went. */
 const IN_PANE = 'Retome na própria guia'
+const TOLD = 'Aviso entregue. Não deu para confirmar se voltou: veja a guia.'
+const UNSURE = 'Não deu para confirmar se o aviso foi entregue: veja a guia.'
 /** The resume's request to the pause extension, as any pipe client could send it. */
 const RESUME_NOTICE = 'resume-notice'
 
@@ -67,7 +73,8 @@ interface Inside {
   broadcastState(slot: unknown): void
   pauseHolds(slotId: string): boolean
   rondaBlocker(slot: unknown): string | undefined
-  rondaChannel: { connected(id: string): boolean }
+  rondaTick(slot: unknown): void
+  rondaChannel: { connected(id: string): boolean; send(id: string, text: string): boolean }
 }
 const inside = (b: Booted): Inside => b.daemon as unknown as Inside
 
@@ -112,7 +119,7 @@ const fakeOf = (home: string, name: 'claude' | 'soul'): AgentAdapter => ({
   title: async (b) => b.title,
 })
 
-async function boot(opts: { turnMs?: number; home?: string; extension?: boolean } = {}): Promise<Booted> {
+async function boot(opts: { turnMs?: number; receiptMs?: number; home?: string; extension?: boolean } = {}): Promise<Booted> {
   const home = opts.home ?? tempHome()
   if (!opts.home) { homes.push(home); mkdirSync(join(home, 'work')); writeFileSync(join(home, 'fake-agent.cjs'), FAKE_AGENT) }
   const door = new DoorHost({ log: () => {} })
@@ -132,6 +139,7 @@ async function boot(opts: { turnMs?: number; home?: string; extension?: boolean 
   const daemonOpts = {
     home, pipe: uniquePipe(home), memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, channelOf: () => undefined, door, log: () => {},
     adapters: { claude: fakeOf(home, 'claude'), soul: fakeOf(home, 'soul') }, pauseResumeTurnMs: opts.turnMs ?? 10_000,
+    pauseResumeReceiptMs: opts.receiptMs ?? 1_500,
   }
   b.daemon = await startDaemon(daemonOpts as DaemonOptions)
   b.rec = await Recorder.connect(b.daemon.pipe)
@@ -183,13 +191,13 @@ const notices = (b: Booted): Sent[] => b.sent.filter((s) => s.body === NOTICE)
 const settled = (b: Booted, id: string): Promise<void> =>
   waitUntil(() => ['resumed', 'resume-skipped'].includes(last(b, id)?.state ?? ''), 15_000, 'resume settled')
 
-/** Resumes `id` and expects it skipped for lack of a turn, with nothing typed. */
-async function expectSkipped(b: Booted, id: string, what: string): Promise<void> {
+/** Resumes `id` and expects it skipped for `reason`, with nothing typed. */
+async function expectSkipped(b: Booted, id: string, what: string, reason: string): Promise<void> {
   const box = bytes(b, id)
   await b.rec.client.request({ t: 'pause-resume', slotIds: [id] })
   await settled(b, id)
   assert.equal(last(b, id)!.state, 'resume-skipped', what)
-  assert.equal(last(b, id)!.skipReason, IN_PANE, what)
+  assert.equal(last(b, id)!.skipReason, reason, what)
   await sleep(200)
   assert.equal(bytes(b, id), box, `${what}: nothing reached the terminal`)
   assert.deepEqual(b.typed, [], `${what}: nothing typed`)
@@ -244,7 +252,7 @@ describe('resume: only a turn the agent reports after the delivery counts', () =
     const b = await boot({ turnMs: 1_200 })
     const id = await agent(b, 'prova')
     await stopped(b, [id])
-    await expectSkipped(b, id, 'the inside receipt alone')
+    await expectSkipped(b, id, 'the inside receipt alone', TOLD)
     assert.equal(notices(b).length, 1, 'delivered inside')
 
     await stopped(b, [id])
@@ -252,7 +260,7 @@ describe('resume: only a turn the agent reports after the delivery counts', () =
       const slot = inside(b).slotMap.get(slotId)!
       setTimeout(() => { if (slot.attention.hook('start')) inside(b).broadcastState(slot) }, 30)
     }
-    await expectSkipped(b, id, 'a busy marked by the tether')
+    await expectSkipped(b, id, 'a busy marked by the tether', TOLD)
     assert.equal(now(b, id)?.turn, 'busy')
     await turn(b, id, 'done')
 
@@ -261,7 +269,7 @@ describe('resume: only a turn the agent reports after the delivery counts', () =
     await sleep(50)
     await stopped(b, [id])
     b.onSend = (slotId) => { setTimeout(() => hook(b, slotId, 'start', older), 30) }
-    await expectSkipped(b, id, 'a report older than the delivery')
+    await expectSkipped(b, id, 'a report older than the delivery', TOLD)
     await turn(b, id, 'done')
 
     await stopped(b, [id])
@@ -280,7 +288,7 @@ describe('resume: only a turn the agent reports after the delivery counts', () =
     const a = inside(b).slotMap.get(id)!.attention
     Object.assign(a, { turn: 'busy', mainEnded: true, background: 0, wakeFrom: Date.now(), paintedAt: 0 })
     b.onSend = replyWith(b, 'done')
-    await expectSkipped(b, id, 'a done of a slot that was waking')
+    await expectSkipped(b, id, 'a done of a slot that was waking', TOLD)
 
     await waitUntil(() => a.turn === 'idle', 5_000, 'idle')
     await stopped(b, [id])
@@ -298,7 +306,7 @@ describe('resume: only a turn the agent reports after the delivery counts', () =
     await b.rec.client.request({ t: 'pause-resume' })
     await settled(b, id)
     assert.ok(Date.now() - t0 < 8_000, 'it did not wait for the whole window')
-    assert.deepEqual([last(b, id)!.state, last(b, id)!.skipReason], ['resume-skipped', IN_PANE])
+    assert.deepEqual([last(b, id)!.state, last(b, id)!.skipReason], ['resume-skipped', TOLD], 'it was told, even if it is gone now')
     rmSync(echoLog(b.home, id) + '.ready', { force: true })
     b.onSend = undefined
     await b.rec.client.request({ t: 'start', slotId: id, choice: 'new' }) // the fake registers no session
@@ -314,7 +322,7 @@ describe('resume: only a turn the agent reports after the delivery counts', () =
     b.onSend = (slotId) => { setTimeout(() => b.rec.client.input(slotId, '\r'), 30) }
     await b.rec.client.request({ t: 'pause-resume' })
     await settled(b, id)
-    assert.deepEqual([last(b, id)!.state, last(b, id)!.skipReason], ['resume-skipped', IN_PANE], 'an Enter is no report')
+    assert.deepEqual([last(b, id)!.state, last(b, id)!.skipReason], ['resume-skipped', TOLD], 'an Enter is no report')
     assert.deepEqual(b.typed, [])
 
     appendFileSync(slotEventsPath(b.home, id), JSON.stringify({ ts: new Date().toISOString(), kind: 'turn', state: 'idle' }) + '\n')
@@ -335,7 +343,7 @@ describe('resume: no delivery, no other way', () => {
     const id = await agent(b, 'sem-canal')
     await stopped(b, [id])
     b.channel = false
-    await expectSkipped(b, id, 'no channel')
+    await expectSkipped(b, id, 'no channel', IN_PANE)
     assert.deepEqual(b.door.apiFor('pause', b.own).delivery.pending(id), [], 'nothing left in the queue')
     b.channel = true
     b.door.pauseReleased([id])
@@ -343,23 +351,24 @@ describe('resume: no delivery, no other way', () => {
     assert.deepEqual(b.sent, [])
   })
 
-  test('refused, dropped, failed, unanswered, or without the extension: skipped with the same reason', async () => {
+  test('refused, dropped, failed, or without the extension: not delivered; unanswered or unreadable: nobody knows', async () => {
     const b = await boot({ turnMs: 1_200 })
     const id = await agent(b, 'recusas')
     const real = b.door.requestHandler.bind(b.door)
     type Answer = () => Promise<{ result?: unknown }>
-    const cases: [string, Answer][] = [
-      ['refused', async () => ({ result: { state: 'refused', reason: 'x' } })],
-      ['dropped', async () => ({ result: { state: 'dropped' } })],
-      ['an unknown answer', async () => ({})],
-      ['an error', async () => { throw new Error('falhou') }],
-      ['no answer at all', () => new Promise(() => {})],
+    const cases: [string, Answer, string][] = [
+      ['refused', async () => ({ result: { state: 'refused', reason: 'x' } }), IN_PANE],
+      ['dropped', async () => ({ result: { state: 'dropped' } }), IN_PANE],
+      ['queued (taken back)', async () => ({ result: { state: 'queued' } }), IN_PANE],
+      ['an error', async () => { throw new Error('falhou') }, IN_PANE],
+      ['an unknown answer', async () => ({}), UNSURE],
+      ['no answer at all', () => new Promise(() => {}), UNSURE],
     ]
-    for (const [what, answer] of cases) {
+    for (const [what, answer, reason] of cases) {
       let asked = 0
       b.door.requestHandler = ((t: string) => (t !== 'ext-request' ? real(t) : async () => { asked++; return answer() })) as typeof b.door.requestHandler
       await stopped(b, [id])
-      await expectSkipped(b, id, what)
+      await expectSkipped(b, id, what, reason)
       assert.equal(asked, 1, `${what}: asked once, never again`)
     }
     assert.deepEqual(b.sent, [])
@@ -367,8 +376,315 @@ describe('resume: no delivery, no other way', () => {
     const bare = await boot({ extension: false })
     const other = await agent(bare, 'sem-extensao')
     await stopped(bare, [other])
-    await expectSkipped(bare, other, 'no extension')
+    await expectSkipped(bare, other, 'no extension', IN_PANE)
     assert.deepEqual(bare.sent, [])
+  })
+
+  test('the wait ends with the delivery under way: its receipt decides, for a limited time, and silence is said as such', async () => {
+    const b = await boot({ turnMs: 400, receiptMs: 1_200 })
+    const id = await agent(b, 'em-voo')
+    const real = b.door.requestHandler.bind(b.door)
+    type Reply = Promise<{ result?: unknown }>
+    /** The extension runs; its answer goes through `after`. */
+    const answered = (after: (r: Reply) => Reply): void => {
+      b.door.requestHandler = ((t: string) => (t !== 'ext-request' ? real(t) : (req, ctx) => after(Promise.resolve(real(t)!(req, ctx)) as Reply))) as typeof b.door.requestHandler
+    }
+    const slow = async (r: Reply): Reply => { const body = await r; await sleep(800); return body }
+
+    answered(slow)
+    await stopped(b, [id])
+    await expectSkipped(b, id, 'a late receipt that says it went', TOLD)
+    assert.equal(notices(b).length, 1)
+
+    // The proof was already reported in time; only the receipt was late.
+    await stopped(b, [id])
+    b.onSend = replyWith(b, 'start')
+    await b.rec.client.request({ t: 'pause-resume' })
+    await settled(b, id)
+    assert.equal(last(b, id)!.state, 'resumed')
+    b.onSend = undefined
+    await turn(b, id, 'done')
+
+    answered(async () => { await sleep(800); return { result: { state: 'dropped' } } })
+    await stopped(b, [id])
+    await expectSkipped(b, id, 'a late receipt that says it did not go', IN_PANE)
+
+    let release: () => void = () => {}
+    answered(async (r) => { const body = await r; await new Promise<void>((done) => { release = done }); return body })
+    await stopped(b, [id])
+    const t0 = Date.now()
+    await expectSkipped(b, id, 'no receipt in the limit', UNSURE)
+    assert.ok(Date.now() - t0 < 5_000, 'the wait for the receipt is limited')
+    const when = new Date(Date.parse(last(b, id)!.since) - 1_250).toISOString()
+    release()
+    await sleep(100)
+    hook(b, id, 'start', when)
+    await sleep(500)
+    assert.deepEqual([last(b, id)!.state, last(b, id)!.skipReason], ['resume-skipped', UNSURE], 'what comes later changes nothing')
+    assert.deepEqual(b.typed, [])
+  })
+
+  test('a notice that left the queue before it could be taken back counts as what its receipt says', async () => {
+    const b = await boot({ turnMs: 600 })
+    const id = await agent(b, 'escapou')
+    await stopped(b, [id])
+    b.channel = false
+    // While the queued notice is being written to disk the channel opens, and it goes.
+    const service = b.door.delivery as unknown as { persist(id: string): Promise<void>; kick(id: string): Promise<void> }
+    const persist = service.persist.bind(service)
+    let once = true
+    service.persist = async (slotId) => {
+      if (once) { once = false; b.channel = true; await service.kick(slotId) }
+      return persist(slotId)
+    }
+    await expectSkipped(b, id, 'it went', TOLD)
+    assert.equal(notices(b).length, 1)
+  })
+})
+
+describe('resume: a late report of the attempt that was told', () => {
+  /** Idle, with its last report saying that nothing runs in the background. */
+  async function proven(b: Booted, id: string): Promise<void> {
+    reportTurn(b.home, id, 'start')
+    await waitUntil(() => now(b, id)?.turn === 'busy', 10_000, 'busy')
+    reportTurn(b.home, id, 'done', { background: NOTHING })
+    await waitUntil(() => now(b, id)?.turn !== 'busy', 10_000, 'idle')
+    await sleep(150)
+  }
+  async function told(b: Booted, id: string, what: string): Promise<void> {
+    await proven(b, id)
+    const batch = await stopped(b, [id])
+    assert.equal(entryOf(batch, id)!.unconfirmed, undefined, 'nothing else may start a turn')
+    b.sent.length = 0
+    b.typed.length = 0
+    await expectSkipped(b, id, what, TOLD)
+    assert.equal(notices(b).length, 1)
+  }
+  const done = (b: Booted, id: string): void => reportTurn(b.home, id, 'done', { background: NOTHING })
+
+  test('a start of the window, reported late, turns it resumed once; the batch closes, nothing is sent or let go again', async () => {
+    const b = await boot({ turnMs: 600 })
+    const id = await agent(b, 'atrasado')
+    let when = ''
+    b.onSend = (slotId, body) => { if (slotId === id && body === NOTICE) when = new Date(Date.now() + 100).toISOString() }
+    await stoppedWithNote(b, id, 'onde parei')
+    await expectSkipped(b, id, 'no report in time', TOLD)
+    const released = b.released.length
+    hook(b, id, 'start', when)
+    await waitUntil(() => last(b, id)?.state === 'resumed', 5_000, 'resumed by the late report')
+    const e = last(b, id)!
+    assert.deepEqual([e.skipReason, e.note], [undefined, 'onde parei'])
+    assert.deepEqual(e.history.slice(-2).map((h) => h.state), ['resume-skipped', 'resumed'])
+    assert.equal(b.events.at(-1)!.state, 'closed', 'the clients get the last state')
+    assert.equal(await getBatch(b), null)
+    assert.equal(JSON.parse(readFileSync(pausePath(b.home), 'utf8')).state, 'closed')
+    const count = b.events.length
+    hook(b, id, 'start')
+    await sleep(500)
+    assert.equal(b.events.length, count, 'only once')
+    assert.equal(notices(b).length, 1, 'never sent again')
+    assert.equal(b.released.length, released, 'it held nothing any more')
+    assert.deepEqual(b.typed, [])
+  })
+
+  test('a done that nothing else may have caused counts, even long after; the batch stays while another is left, then closes', async () => {
+    const b = await boot({ turnMs: 600 })
+    const one = await agent(b, 'um')
+    const two = await agent(b, 'dois')
+    for (const id of [one, two]) await proven(b, id)
+    await stopped(b, [one, two])
+    await b.rec.client.request({ t: 'pause-resume' })
+    for (const id of [one, two]) await settled(b, id)
+    assert.deepEqual([one, two].map((id) => last(b, id)!.skipReason), [TOLD, TOLD])
+    b.rec.client.input(one, '\x1b[I') // a terminal's answer is not typing
+    await sleep(1_500)
+    done(b, one)
+    await waitUntil(() => last(b, one)?.state === 'resumed', 5_000, 'one resumed')
+    assert.deepEqual([b.events.at(-1)!.state, last(b, two)!.state], ['paused', 'resume-skipped'])
+    done(b, two)
+    await waitUntil(() => last(b, two)?.state === 'resumed', 5_000, 'two resumed')
+    assert.equal(b.events.at(-1)!.state, 'closed')
+    assert.equal(notices(b).length, 2)
+  })
+
+  test('soul: a busy of the window, read late, counts; one after it does not', async () => {
+    const b = await boot({ turnMs: 600 })
+    const id = await agent(b, 'alma-tardia', 'soul')
+    const say = (state: 'busy' | 'idle', ts: string): void => appendFileSync(slotEventsPath(b.home, id), JSON.stringify({ ts, kind: 'turn', state }) + '\n')
+    let when = ''
+    b.onSend = () => { when = new Date(Date.now() + 100).toISOString() }
+    await stopped(b, [id])
+    await expectSkipped(b, id, 'late', TOLD)
+    say('busy', new Date().toISOString())
+    await waitUntil(() => now(b, id)?.turn === 'busy', 5_000, 'busy')
+    await sleep(200)
+    assert.equal(last(b, id)!.state, 'resume-skipped')
+    say('idle', new Date().toISOString())
+    await waitUntil(() => now(b, id)?.turn !== 'busy', 5_000, 'idle')
+    await stopped(b, [id])
+    await expectSkipped(b, id, 'late again', TOLD)
+    say('busy', when)
+    await waitUntil(() => last(b, id)?.state === 'resumed', 5_000, 'resumed')
+  })
+
+  test('anything else that may have started a turn, or a report of another time, drops the attempt for good', async () => {
+    const b = await boot({ turnMs: 400 })
+    const id = await agent(b, 'outra-causa')
+    const probe = b.door.apiFor('probe', b.own)
+    probe.delivery.enable()
+    const r = inside(b).rondaChannel
+    let before = ''
+    let window = ''
+    const marker = join(b.home, 'slots', `${id}.bg.sub1`)
+    const cases: [string, () => void | Promise<void>][] = [
+      ['a start after the window', () => hook(b, id, 'start')],
+      ['a start from before the delivery', () => hook(b, id, 'start', before)],
+      ['a done with work in the background', () => reportTurn(b.home, id, 'done', { background: { tasks: 1, crons: 0 } })],
+      ['the person typing', () => b.rec.client.input(id, 'x')],
+      ['the person pressing Esc', () => b.rec.client.input(id, '\x1b')],
+      ['keys a client wrote by itself', () => b.rec.client.typed(id, '\r')],
+      ['an agent typing', () => probe.slots.write(id, 'x')],
+      ['a delivery that came later', async () => { assert.equal((await probe.delivery.deliver(id, msg('depois'))).state, 'inside') }],
+      ['the ronda', () => {
+        const slot = inside(b).slotMap.get(id)! as unknown as Record<string, unknown>
+        const was = [r.connected, r.send] as const
+        r.connected = () => true
+        r.send = () => true
+        slot.ronda = { intervalMs: 600_000, nextAt: new Date(0).toISOString(), extra: '' }
+        inside(b).rondaTick(slot)
+        assert.ok((slot.ronda as { lastAt?: string }).lastAt, 'sent')
+        clearTimeout(slot.rondaTimer as NodeJS.Timeout)
+        slot.ronda = undefined
+        ;[r.connected, r.send] = was
+      }],
+      ['a wait', () => reportTurn(b.home, id, 'waiting', { reason: 'idle_prompt' })],
+      ["a conductor's signal", () => probe.attention.signal(id, 'done')],
+      ['a background agent', async () => {
+        writeFileSync(marker, '')
+        await waitUntil(() => now(b, id)?.background === 1, 5_000, 'seen')
+        rmSync(marker)
+        await waitUntil(() => now(b, id)?.background === undefined, 5_000, 'gone')
+      }],
+    ]
+    for (const [what, act] of cases) {
+      await proven(b, id)
+      before = new Date().toISOString() // after its last report, before the delivery
+      await sleep(20)
+      await stopped(b, [id])
+      await expectSkipped(b, id, what, TOLD)
+      const at = await getBatch(b)
+      await act()
+      await sleep(300)
+      b.typed.length = 0
+      done(b, id)
+      await sleep(400)
+      assert.deepEqual(await getBatch(b), at, `${what}: nothing changed`)
+      await b.rec.client.request({ t: 'pause-cancel' })
+    }
+
+    // It drops a late start too, not only a done.
+    await proven(b, id)
+    await stopped(b, [id])
+    b.onSend = (_slot, body) => { if (body === NOTICE) window = new Date(Date.now() + 100).toISOString() }
+    await expectSkipped(b, id, 'late start', TOLD)
+    b.rec.client.input(id, 'x')
+    await sleep(200)
+    hook(b, id, 'start', window)
+    await sleep(500)
+    assert.equal(last(b, id)!.state, 'resume-skipped', 'typed before its report came')
+  })
+
+  test('what came between the delivery and the end of the wait counts too, and so does the queue let go right after', async () => {
+    const b = await boot({ turnMs: 700 })
+    const id = await agent(b, 'durante')
+    const probe = b.door.apiFor('probe', b.own).delivery
+    await proven(b, id)
+    await stopped(b, [id])
+    b.onSend = (_slot, body) => { if (body === NOTICE) setTimeout(() => b.rec.client.input(id, 'x'), 50) }
+    await expectSkipped(b, id, 'typed during the wait', TOLD)
+    b.onSend = undefined
+    done(b, id)
+    await sleep(500)
+    assert.equal(last(b, id)!.state, 'resume-skipped', 'typed during the wait')
+
+    await proven(b, id)
+    await stopped(b, [id])
+    b.sent.length = 0
+    assert.equal((await probe.deliver(id, msg('esperava'))).state, 'queued')
+    await expectSkipped(b, id, 'a message waited', TOLD)
+    await waitUntil(() => b.sent.some((s) => s.body === 'esperava'), 5_000, 'the queue went')
+    done(b, id)
+    await sleep(500)
+    assert.equal(last(b, id)!.state, 'resume-skipped', 'the message may have started it')
+  })
+
+  test('an agent not proven to have nothing in the background, an old done, another run, a cancel, a new pause or a restart: none changes it', async () => {
+    const b = await boot({ turnMs: 400 })
+    const id = await agent(b, 'nada')
+    await turn(b, id, 'start')
+    await turn(b, id, 'done') // it does not say what runs in the background
+    await stopped(b, [id])
+    await expectSkipped(b, id, 'not proven', TOLD)
+    done(b, id)
+    await sleep(500)
+    assert.equal(last(b, id)!.state, 'resume-skipped', 'a background command may have woken it')
+
+    await proven(b, id)
+    const old = new Date().toISOString()
+    await sleep(20)
+    await stopped(b, [id])
+    await expectSkipped(b, id, 'an old done', TOLD)
+    hook(b, id, 'done', old)
+    await sleep(400)
+    assert.equal(last(b, id)!.state, 'resume-skipped', 'a done from before the delivery')
+
+    await told(b, id, 'cancelled')
+    const cancelled = (await getBatch(b))!.id
+    await b.rec.client.request({ t: 'pause-cancel' })
+    const count = b.events.length
+    done(b, id)
+    await sleep(400)
+    assert.equal(b.events.length, count, `${cancelled}: cancelled, nothing more`)
+
+    await told(b, id, 'a new pause')
+    const fresh = await stopped(b, [id])
+    done(b, id)
+    await sleep(400)
+    assert.deepEqual([(await getBatch(b))!.id, last(b, id)!.state], [fresh.id, 'stopped'], 'the new entry is not touched')
+    await b.rec.client.request({ t: 'pause-cancel' })
+
+    await told(b, id, 'another run')
+    rmSync(echoLog(b.home, id) + '.ready', { force: true })
+    await b.rec.client.request({ t: 'stop', slotId: id })
+    await b.rec.client.request({ t: 'start', slotId: id, choice: 'new' })
+    await waitUntil(() => existsSync(echoLog(b.home, id) + '.ready') && now(b, id)?.status === 'running', 30_000, 'running again')
+    done(b, id)
+    await sleep(400)
+    assert.equal(last(b, id)!.state, 'resume-skipped', 'another run')
+
+    await told(b, id, 'a restart')
+    await shut(b)
+    rmSync(echoLog(b.home, id) + '.ready', { force: true })
+    const c = await boot({ home: b.home })
+    await c.rec.client.request({ t: 'start', slotId: id, choice: 'new' })
+    await waitUntil(() => existsSync(echoLog(c.home, id) + '.ready') && now(c, id)?.status === 'running', 30_000, 'running after the restart')
+    done(c, id)
+    await sleep(400)
+    const e = entryOf(await getBatch(c), id)!
+    assert.deepEqual([e.state, e.skipReason], ['resume-skipped', TOLD], 'the restart forgot the attempt')
+  })
+
+  test('nothing else takes an entry out of resume-skipped', () => {
+    const at = new Date().toISOString()
+    const of = (state: PauseEntry['state'], skipReason?: string): PauseEntry => ({ slotId: 's', kind: 'claude', state, since: at, history: [{ state, at }], ...(skipReason ? { skipReason } : {}) })
+    const ok = model.confirmLateResume(of('resume-skipped', TOLD), at)
+    assert.deepEqual([ok.state, ok.skipReason, ok.history.map((h) => h.state)], ['resumed', undefined, ['resume-skipped', 'resumed']])
+    for (const reason of [IN_PANE, UNSURE, 'Está dormindo. Acorde na própria guia.', 'o agente está ocupado com outro turno', 'o processo do slot não está rodando', undefined]) {
+      const e = of('resume-skipped', reason)
+      assert.equal(model.confirmLateResume(e, at), e, String(reason))
+    }
+    for (const s of ['stopped', 'removed', 'listening'] as const) { const e = of(s, TOLD); assert.equal(model.confirmLateResume(e, at), e, s) }
+    for (const to of ['resumed', 'stopped', 'removed', 'listening'] as const) assert.equal(model.canTransition('resume-skipped', to), false, to)
   })
 })
 
@@ -449,7 +765,7 @@ describe('a batch left with resume-skipped entries only', () => {
     await sleep(300)
     const left = (await getBatch(b))!
     assert.deepEqual([left.id, left.state, entryOf(left, id)!.note], [batch.id, 'paused', HOSTILE])
-    assert.equal(entryOf(left, id)!.skipReason, IN_PANE)
+    assert.equal(entryOf(left, id)!.skipReason, TOLD)
     assert.ok(!('resuming' in entryOf(left, id)!), 'the mark is gone')
     assert.equal(b.events.at(-1)!.state, 'paused', 'the clients see it too')
     assert.deepEqual(b.released, ['*'], 'every queue let go, once')
@@ -482,7 +798,7 @@ describe('a batch left with resume-skipped entries only', () => {
     const b = await boot({ turnMs: 500 })
     const id = await agent(b, 'fecha')
     await stopped(b, [id])
-    await expectSkipped(b, id, 'no turn')
+    await expectSkipped(b, id, 'no turn', TOLD)
     assert.equal((await b.rec.client.request({ t: 'pause-cancel' })).pause!.state, 'closed')
     assert.equal(await getBatch(b), null)
   })
@@ -495,7 +811,8 @@ test('a mark left by an earlier run sends nothing, is dropped, and the batch is 
   await shut(b)
   const disk = JSON.parse(readFileSync(pausePath(b.home), 'utf8')) as PauseBatch
   disk.state = 'resuming'
-  Object.assign(disk.entries[0]!, { resuming: { at: new Date().toISOString(), until: new Date(Date.now() + 60_000).toISOString() } })
+  // `wakingAt` is an older tetherd's: it woke an asleep slot to resume it.
+  Object.assign(disk.entries[0]!, { wakingAt: new Date().toISOString(), resuming: { at: new Date().toISOString(), until: new Date(Date.now() + 60_000).toISOString() } })
   writeFileSync(pausePath(b.home), JSON.stringify(disk))
   await sleep(20)
 
@@ -504,6 +821,6 @@ test('a mark left by an earlier run sends nothing, is dropped, and the batch is 
   assert.equal(answer.state, 'refused')
   assert.deepEqual(c.sent, [])
   const got = (await getBatch(c))!
-  assert.deepEqual([got.state, got.entries[0]!.state, 'resuming' in got.entries[0]!], ['paused', 'stopped', false])
-  await waitUntil(() => !readFileSync(pausePath(c.home), 'utf8').includes('"until"'), 5_000, 'gone from the disk')
+  assert.deepEqual([got.state, got.entries[0]!.state, 'resuming' in got.entries[0]!, 'wakingAt' in got.entries[0]!], ['paused', 'stopped', false, false])
+  await waitUntil(() => !/"until"|"wakingAt"/.test(readFileSync(pausePath(c.home), 'utf8')), 5_000, 'gone from the disk')
 })

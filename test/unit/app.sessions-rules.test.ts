@@ -291,7 +291,7 @@ describe('popup: groups and previews', () => {
     const some = popupGroups(rowsOf(slots), batchOf('resume-skipped', 'stopped', 'resumed'))
     assert.deepEqual(some.map(x => [x.id, x.title, x.slotIds]), [
       ['pause', 'Na pausa', ['p1', 'p2']],
-      ['notes', 'Fora da pausa, com nota', ['p0']],
+      ['notes', 'Saíram da pausa', ['p0']],
       ['outside', 'Fora da pausa', ['o1']],
     ])
     // Nobody is in the pause: the others are grouped as without one (a resumed one included); the note's session may be gone.
@@ -306,7 +306,7 @@ describe('popup: groups and previews', () => {
   test('resume-skipped: not offered to resume, and no pause in the counter or the tooltip when alone', () => {
     const mixed = batchOf('resume-skipped', 'stopped')
     const r = resumePreview(mixed, [mk('p0'), mk('p1')])
-    assert.deepEqual([r.returning, r.skipped.length, r.text], [1, 0, 'Vai voltar: 1'])
+    assert.deepEqual([r.returning, r.skipped.length, r.text], [1, 0, 'Vai sair da pausa: 1'])
     assert.deepEqual(sessionsCounter([], none, mixed), [{ tone: 'done', text: '1/1' }])
     const alone = batchOf('resume-skipped')
     assert.equal(resumePreview(alone, [mk('p0')]).returning, 0)
@@ -345,7 +345,7 @@ describe('popup: groups and previews', () => {
     ;(batch.entries[0] as PauseEntry).note = 'a'; (batch.entries[1] as PauseEntry).note = 'b'
     const r = resumePreview(batch, [mk('p0'), mk('p1')])
     assert.deepEqual([r.returning, r.withNote, r.skipped.length], [2, 2, 0])
-    assert.equal(r.text, 'Vão voltar: 2', 'the resume does not send the note')
+    assert.equal(r.text, 'Vão sair da pausa: 2', 'it does not promise that they go back, nor that the note is sent')
     assert.equal(r.skippedText, '')
   })
 
@@ -354,12 +354,24 @@ describe('popup: groups and previews', () => {
     ;(batch.entries[0] as PauseEntry).note = 'a'
     const r = resumePreview(batch, [mk('p0'), mk('p1', { turn: 'busy' }), mk('p2'), mk('p3', { attention: 'waiting' })])
     assert.deepEqual([r.returning, r.withNote], [2, 1])
-    assert.equal(r.text, 'Vão voltar: 2')
+    assert.equal(r.text, 'Vão sair da pausa: 5', 'the ones with no notice leave it too')
     assert.deepEqual(r.skipped.map(s => [s.slotId, s.reason]), [['p1', 'ocupada'], ['p3', 'esperando você'], ['p4', 'não existe mais']])
-    assert.equal(r.skippedText, '3 não voltam: 1 ocupada, 1 esperando você, 1 não existe mais')
+    assert.equal(r.skippedText, 'Sem aviso: 3 (1 ocupada, 1 esperando você, 1 não existe mais)')
     const one = resumePreview(batchOf('stopped'), [mk('p0', { turn: 'busy' })])
-    assert.equal(one.text, 'Nenhuma sessão volta agora')
-    assert.equal(one.skippedText, '1 não volta: ocupada')
+    assert.equal(one.text, 'Vai sair da pausa: 1')
+    assert.equal(one.skippedText, 'Sem aviso: 1 (ocupada)')
+    assert.equal(resumePreview(null, []).text, 'Nenhuma sessão sai da pausa agora')
+  })
+
+  test('resume preview: an asleep session says so; another with no process only says it is not running', () => {
+    const batch = batchOf('stopped', 'stopped', 'stopped', 'stopped')
+    batch.entries[0]!.releasedAt = ago(MIN)
+    batch.entries[3]!.releasedAt = ago(MIN) // released, and woken since
+    const off = { status: 'exited' as const }
+    const r = resumePreview(batch, [mk('p0', off), mk('p1', { ...off, want: 'asleep' }), mk('p2', { ...off, want: 'suspended' }), mk('p3')])
+    assert.deepEqual(r.skipped.map(s => [s.slotId, s.reason]), [['p0', 'dormindo'], ['p1', 'dormindo'], ['p2', 'não está rodando']])
+    assert.equal(r.skippedText, 'Sem aviso: 3 (2 dormindo, 1 não está rodando)')
+    assert.equal(r.returning, 1)
   })
 })
 

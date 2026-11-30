@@ -223,4 +223,19 @@ describe('tether pause: usage and status', () => {
     assert.match(noted, /nota: parei no passo 3/)
     assert.doesNotMatch(noted, /Sem nota/)
   })
+  test('status of one that left the pause says why, and whether there is a note, as the screen does', async () => {
+    const h = home(true)
+    const b = readPauseFile(h)!
+    Object.assign(b.entries[0]!, { state: 'resume-skipped', skipReason: 'Está dormindo. Acorde na própria guia.', phrase: undefined, note: undefined })
+    writePauseFile(h, b)
+    const bare = (await run(h, ['status'])).out
+    assert.match(bare, /motivo: Está dormindo\. Acorde na própria guia\. Não está mais na pausa\.\n/)
+    assert.match(bare, /Sem nota registrada\. Veja a conversa na guia\.\n/)
+    Object.assign(b.entries[0]!, { note: 'parei no passo 3', skipReason: 'Retome na própria guia' })
+    writePauseFile(h, b)
+    const noted = (await run(h, ['status'])).out
+    assert.match(noted, /motivo: Retome na própria guia\. Não está mais na pausa\.\n/)
+    assert.match(noted, /nota: parei no passo 3/)
+    assert.doesNotMatch(noted, /Sem nota/)
+  })
 })

@@ -1,6 +1,6 @@
 // The polite pause's guard and answers in the daemon: a stopped agent that goes back to work on its own is interrupted
 // again (up to a cap), or taken as resumed by hand when the person is typing there; the person's answer to `more` is
-// recorded and a denial makes the entry due at once; the resume of an asleep slot marks the entry as waking. A real
+// recorded and a denial makes the entry due at once; the resume of an asleep slot leaves it asleep. A real
 // tetherd on a test home and test pipe, with a fake agent that logs every stdin chunk; no real agent, and the user's
 // home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
@@ -194,14 +194,8 @@ describe('pause guard, extra-time answer and waking in the daemon', () => {
     await assert.rejects(b.rec.client.request({ t: 'pause-more-answer', slotId: no, accept: true }), isErr('no-pause'))
   })
 
-  test('the resume of a released slot marks the entry as waking until it is resumed', async () => {
+  test('the resume of a released slot never marks the entry as waking: it is left asleep', async () => {
     const b = await boot()
-    // Stands in for the pause extension: the notice goes inside and the woken agent reports a turn after it.
-    b.door.apiFor('pause', b.own).requests.handle<{ slotId: string }>('resume-notice', (args) => {
-      setTimeout(() => turn(b, args!.slotId, 'start'), 30)
-      const at = new Date().toISOString()
-      return { state: 'inside', from: at, at }
-    })
     const id = await agent(b, 'dorme', true)
     // Idle with the proof of it: only a confirmed stop is released.
     reportTurn(b.home, id, 'done', { background: NOTHING })
@@ -209,10 +203,8 @@ describe('pause guard, extra-time answer and waking in the daemon', () => {
     await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })
     await waitUntil(() => now(b, id)?.want === 'asleep' && now(b, id)?.status !== 'running', 10_000, 'slot hibernated')
     await b.rec.client.request({ t: 'pause-resume' })
-    await waitUntil(() => last(b, id)?.state === 'resumed', 15_000, 'resumed')
-    const waking = b.events.find((e) => entryOf(e, id)?.wakingAt !== undefined)
-    assert.ok(waking, 'an event showed the entry waking')
-    assert.equal(entryOf(waking, id)!.state, 'stopped')
-    assert.equal(last(b, id)!.wakingAt, undefined, 'gone once resumed')
+    await waitUntil(() => last(b, id)?.state === 'resume-skipped', 15_000, 'left asleep')
+    assert.equal(b.events.find((e) => entryOf(e, id)?.wakingAt !== undefined), undefined, 'no event showed it waking')
+    assert.deepEqual([now(b, id)?.want, now(b, id)?.pid], ['asleep', undefined])
   })
 })

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import type { PauseBatch, PauseEntry, PauseEntryState } from '../../src/daemon/pause.ts'
 import { STILL_FINISHING_MS } from '../../src/daemon/pause.ts'
 import { derivedLabel } from '../../src/daemon/pause.ts'
+import * as rules from '../../app/renderer/pause-rules.ts'
 import { pauseAction, buttonTitle, entryLabel, canResume, counter, counterText, entryText, entryTone, hasBatch, orderedEntries, summaryText, toneColor, tierOf, stateLabel, formatElapsed, formatClock, timeline, resolveSelection, followSummary, batchElapsedText, canRemoveEntry, agentPauseState, pausedCount } from '../../app/renderer/pause-rules.ts'
 
 const T0 = '2026-01-01T00:00:00.000Z'
@@ -76,8 +77,33 @@ describe('resume-skipped is out of the pause', () => {
   test('the row says the reason, whatever it is, and that it is not in the pause', () => {
     assert.equal(entryText(skipped('a'), t0), 'Retome na própria guia. Não está mais na pausa.')
     assert.equal(entryText(skipped('a', { skipReason: 'o agente está ocupado com outro turno' }), t0), 'o agente está ocupado com outro turno. Não está mais na pausa.')
-    assert.equal(entryText(entry('a', 'resume-skipped'), t0), 'Não retomado. Não está mais na pausa.')
+    assert.equal(entryText(skipped('a', { skipReason: 'Está dormindo. Acorde na própria guia.' }), t0), 'Está dormindo. Acorde na própria guia. Não está mais na pausa.')
+    assert.equal(entryText(skipped('a', { skipReason: 'Aviso entregue. Não deu para confirmar se voltou: veja a guia.' }), t0), 'Aviso entregue. Não deu para confirmar se voltou: veja a guia. Não está mais na pausa.')
+    assert.equal(entryText(skipped('a', { skipReason: 'Não deu para confirmar se o aviso foi entregue: veja a guia.' }), t0), 'Não deu para confirmar se o aviso foi entregue: veja a guia. Não está mais na pausa.')
+    for (const odd of ['motivo.', 'motivo:', 'motivo. ', 'motivo ...', 'motivo: .']) assert.equal(entryText(skipped('a', { skipReason: odd }), t0), 'motivo. Não está mais na pausa.', odd)
     assert.equal(entryTone(skipped('a')), 'gone', 'never the tone of a stopped one')
+  })
+
+  test('without a note it says so after the reason, which stays', () => {
+    const bare = entry('a', 'resume-skipped', { skipReason: 'Retome na própria guia' })
+    assert.equal(rules.noteText(bare), 'Sem nota registrada. Veja a conversa na guia.')
+    assert.equal(rules.noteText(skipped('a')), NOTE)
+    assert.equal(entryText(bare, t0), 'Retome na própria guia. Não está mais na pausa. Sem nota registrada. Veja a conversa na guia.')
+    assert.equal(entryText(entry('a', 'resume-skipped'), t0), 'Não retomado. Não está mais na pausa. Sem nota registrada. Veja a conversa na guia.')
+  })
+
+  test('each entry is in one block only, the same for the popup and the menu, and those that left show when alone', () => {
+    const ids = (b: PauseBatch | null): string[][] => { const x = rules.pauseBlocks(b); return [x.inPause.map(e => e.slotId), x.left.map(e => e.slotId)] }
+    assert.deepEqual(ids(batch([skipped('a'), entry('b', 'stopped'), entry('r', 'resumed'), entry('x', 'removed'), skipped('c')], 'paused')), [['b', 'r'], ['a', 'c']])
+    assert.deepEqual(ids(batch([skipped('a'), entry('r', 'resumed'), entry('x', 'removed')], 'paused')), [[], ['a']])
+    assert.deepEqual(ids(batch([entry('b', 'preparing')])), [['b'], []])
+    assert.deepEqual(ids(batch([skipped('a')], 'closed')), [[], []])
+    assert.deepEqual(ids(null), [[], []])
+  })
+
+  test('the button that closes the list does not speak of notes when there is none', () => {
+    assert.deepEqual(rules.closeLeft(batch([skipped('a'), entry('b', 'resume-skipped')], 'paused')), { label: 'Fechar as notas', title: 'Tirar estas notas da tela: nenhuma sessão está na pausa' })
+    assert.deepEqual(rules.closeLeft(batch([entry('b', 'resume-skipped'), entry('r', 'resumed', { note: 'n' })], 'paused')), { label: 'Fechar a lista', title: 'Tirar esta lista da tela: nenhuma sessão está na pausa' })
   })
 
   test('beside a stopped one: only the stopped one counts and can be resumed; the note stays whole', () => {
@@ -92,18 +118,80 @@ describe('resume-skipped is out of the pause', () => {
     assert.equal(orderedEntries(b)[1]!.note, NOTE)
   })
 
-  test('alone: no pause on the icon, nothing to resume, and the summary says where to resume', () => {
+  test('alone: no pause on the icon, nothing to resume, and the summary fits every reason', () => {
     const one = batch([skipped('a'), entry('r', 'resumed'), entry('x', 'removed')], 'paused')
     assert.equal(hasBatch(one), false)
     assert.equal(counterText(one), '')
     assert.equal(canResume(one), false)
-    assert.equal(summaryText(one, t0), '1 agente precisa ser retomado na própria guia e não está mais na pausa.')
-    assert.equal(followSummary(one), '1 agente precisa ser retomado na própria guia e não está mais na pausa')
+    assert.equal(summaryText(one, t0), '1 agente saiu da pausa: veja a guia.')
+    assert.equal(followSummary(one), '1 agente saiu da pausa: veja a guia')
     const two = batch([skipped('a'), skipped('b')], 'paused')
     assert.deepEqual(counter(two), { stopped: 0, total: 0 })
-    assert.equal(summaryText(two, t0), '2 agentes precisam ser retomados na própria guia e não estão mais na pausa.')
+    assert.equal(summaryText(two, t0), '2 agentes saíram da pausa: veja cada guia.')
+    for (const t of [summaryText(one, t0), summaryText(two, t0)]) assert.doesNotMatch(t, /retom/i, 'it never says to resume one that may be back')
     assert.equal(orderedEntries(two)[0]!.note, NOTE)
     assert.equal(pauseAction([{ turn: 'busy' }], two).enabled, true, 'a new pause may start')
+  })
+})
+
+describe('what a new pause would throw away', () => {
+  const left = (id: string, note?: string, since = T0): PauseEntry => entry(id, 'resume-skipped', { since, skipReason: 'Retome na própria guia', ...(note ? { note } : {}) })
+  /** A slot a pause without a list takes: an agent mid-turn with a process. */
+  const busy = (slotId: string, extra: Partial<rules.PauseCandidate> = {}): rules.PauseCandidate => ({ slotId, kind: 'claude', status: 'running', turn: 'busy', pid: 7, ...extra })
+  const idle = (slotId: string): rules.PauseCandidate => busy(slotId, { turn: undefined })
+  const loss = (b: PauseBatch | null, ...slots: rules.PauseCandidate[]) => { const l = rules.pauseStartLoss(b, slots); return [l.notes, l.bare, l.upTo] }
+
+  test('only those that left: the batch is replaced and all of them go, when the pause takes someone', () => {
+    const b = batch([left('a', 'n'), left('b'), left('c', 'n'), entry('r', 'resumed', { note: 'n' })], 'paused')
+    assert.deepEqual(loss(b, busy('z'), idle('a')), [2, 1, false])
+    assert.deepEqual(loss(b, busy('a')), [2, 1, false])
+    assert.deepEqual(loss(b, idle('z')), [0, 0, false], 'nobody to pause: refused, and nothing goes')
+    assert.deepEqual(loss(b, busy('z', { kind: 'shell' }), busy('y', { want: 'asleep' }), busy('x', { want: 'suspended' }), busy('w', { status: 'exited', pid: undefined })), [0, 0, false])
+  })
+
+  test('beside others in the pause: only the ones it would take again', () => {
+    const b = batch([left('a', 'n'), left('b'), left('c', 'n'), entry('p', 'stopped', { note: 'n' })], 'paused')
+    assert.deepEqual(loss(b, busy('a'), busy('b'), idle('c'), busy('z')), [1, 1, false])
+    assert.deepEqual(loss(b, busy('z'), busy('p'), idle('a')), [0, 0, false])
+    assert.deepEqual(loss(b, busy('a', { want: 'asleep' }), busy('b', { kind: 'shell' })), [0, 0, false])
+  })
+
+  test('in doubt about the process it counts them, as "up to"', () => {
+    const mixed = batch([left('a', 'n'), left('b', 'n'), entry('p', 'stopped')], 'paused')
+    assert.deepEqual(loss(mixed, busy('a', { pid: undefined }), busy('b')), [2, 0, true])
+    assert.deepEqual(loss(mixed, busy('a', { pid: undefined, status: 'starting' })), [1, 0, true])
+    const only = batch([left('a', 'n'), left('b')], 'paused')
+    assert.deepEqual(loss(only, busy('z', { pid: undefined })), [1, 1, true])
+    assert.deepEqual(loss(only, busy('z', { pid: undefined }), busy('y')), [1, 1, false], 'another one is certain')
+  })
+
+  test('no pause, or nothing left of it: nothing goes', () => {
+    for (const b of [null, batch([left('a', 'n')], 'closed'), batch([entry('p', 'stopped', { note: 'n' })], 'paused')]) assert.deepEqual(loss(b, busy('a'), busy('z')), [0, 0, false])
+  })
+
+  test('the text says what goes: notes, warnings without a note, or both, exact or up to', () => {
+    const text = (notes: number, bare: number, upTo = false): string => rules.lossText({ notes, bare, upTo, keys: [] })
+    assert.equal(text(0, 0), '')
+    assert.equal(text(1, 0), 'Descarta 1 nota da lista de quem saiu da pausa.')
+    assert.equal(text(3, 0), 'Descarta 3 notas da lista de quem saiu da pausa.')
+    assert.equal(text(0, 1), 'Descarta 1 aviso sem nota da lista de quem saiu da pausa.')
+    assert.equal(text(2, 2), 'Descarta 2 notas e 2 avisos sem nota da lista de quem saiu da pausa.')
+    assert.equal(text(2, 1, true), 'Descarta até 2 notas e 1 aviso sem nota da lista de quem saiu da pausa.')
+  })
+
+  test('before asking: it starts only if nothing beyond what was said would go', () => {
+    const b = batch([left('a', 'n'), left('b', 'n'), entry('p', 'stopped')], 'paused')
+    const said = rules.pauseStartLoss(b, [busy('a')])
+    assert.deepEqual(rules.pauseFirstStep('pause-first', said, said), { act: 'start' })
+    assert.deepEqual(rules.pauseFirstStep('pause-first', said, rules.pauseStartLoss(b, [])), { act: 'start' }, 'less than was said')
+    const more = rules.pauseFirstStep('pause-first', said, rules.pauseStartLoss(b, [busy('a'), busy('b')]))
+    assert.deepEqual([more.act, more.slotId], ['show', 'b'])
+    assert.match(more.notice!, /^A pausa não foi pedida/)
+    assert.equal(rules.pauseFirstStep('pause-first', said, rules.pauseStartLoss(b, [busy('b')])).act, 'show', 'as many, but another one')
+    assert.equal(rules.pauseFirstStep('pause-first', rules.pauseStartLoss(null, []), said).act, 'show', 'nothing had been said')
+    const again = batch([left('a', 'other', new Date(t0 + 1000).toISOString()), entry('p', 'stopped')], 'paused')
+    assert.equal(rules.pauseFirstStep('pause-first', said, rules.pauseStartLoss(again, [busy('a')])).act, 'show', 'another note of the same pane')
+    assert.deepEqual(rules.pauseFirstStep('see-first', said, said), { act: 'show', slotId: 'a' }, 'to see first never starts it')
   })
 })
 
