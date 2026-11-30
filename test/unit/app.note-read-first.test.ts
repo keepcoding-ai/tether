@@ -2,7 +2,7 @@
 // holds the write until a read works. The real NotePanel runs over a disk the test holds (support/note-panel-rig.ts).
 import { afterEach, beforeEach, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { drain, FAILED_READ, gate, pass, Rig, shownTexts, type Note, type Read, type Written } from './support/note-panel-rig.ts'
+import { covered, drain, FAILED_READ, gate, pass, Rig, shownTexts, type Note, type Read, type Written } from './support/note-panel-rig.ts'
 
 let rig: Rig
 beforeEach(() => { mock.timers.enable({ apis: ['setTimeout'] }); mock.method(console, 'error', () => {}); rig = new Rig() })
@@ -341,8 +341,7 @@ describe('a failed read holds the write', () => {
     const n = await opened()
     rig.onRead = () => FAILED_READ
     await saved(n, 'mine')
-    const state = n.element.children.find(e => e.className === 'note-state')!
-    assert.equal(state.hidden, false)
-    assert.equal(state.style.position, 'static')
+    assert.ok(shownTexts(n).includes(READ_ERROR))
+    assert.equal(covered(n), false)
   })
 })

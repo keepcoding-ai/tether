@@ -43,6 +43,29 @@
 .note-panel .note-state .card h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--fg); }
 .note-panel .note-state .card p { margin: 0; font-size: 12px; }
 .note-panel .note-state .card code { font-family: var(--mono); font-size: 11px; word-break: break-all; }
+/* The card lets clicks through, but not to its button. */
+.note-panel .note-state .card button { pointer-events: auto; }
+
+/* What a note that was read has to say: rows above the editor, never over it (a small pane scrolls them). */
+.note-panel .note-notices { flex: none; max-height: 40%; overflow-y: auto; }
+.note-panel .note-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--fg-dim);
+  font-size: 12px;
+}
+.note-panel .note-notice[hidden] { display: none; }
+.note-panel .note-notice .i { flex: none; color: var(--warn); }
+.note-panel .note-notice .i svg { display: block; width: 18px; height: 18px; }
+.note-panel .note-notice .body { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.note-panel .note-notice h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--fg); }
+.note-panel .note-notice p { margin: 0; }
+.note-panel .note-notice button { flex: none; }
 
 /* The markdown preview (app/renderer/preview-panel.ts): a frame filling the pane, under the same frame card. */
 .preview-panel {

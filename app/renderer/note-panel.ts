@@ -151,6 +151,25 @@ function noteFileOf(model: monaco.editor.ITextModel): NoteFile {
   return file
 }
 
+interface NoticeRow { row: HTMLElement; show(title: string, text: string): void; hide(): void }
+
+/** A row above the editor, hidden until it has something to say. */
+function noticeRow(kind: string): NoticeRow {
+  const row = document.createElement('div'); row.className = 'note-notice'; row.dataset.notice = kind; row.hidden = true
+  const ic = document.createElement('span'); ic.className = 'i'
+  setIcon(ic, 'warning')
+  const body = document.createElement('div'); body.className = 'body'
+  const heading = document.createElement('h3')
+  const message = document.createElement('p')
+  body.append(heading, message)
+  row.append(ic, body)
+  return {
+    row,
+    show: (title, text) => { heading.textContent = title; message.textContent = text; row.hidden = false },
+    hide: () => { row.hidden = true },
+  }
+}
+
 export class NotePanel implements IContentRenderer {
   readonly element: HTMLElement
   id = ''
@@ -162,7 +181,10 @@ export class NotePanel implements IContentRenderer {
   private api: DockviewPanelApi | undefined
   private readonly host: NoteHost
   private readonly editorHost: HTMLElement
-  private readonly state: { root: HTMLElement; card: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement; action: HTMLButtonElement }
+  /** The card over the editor. */
+  private readonly state: { root: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement; retry: HTMLButtonElement }
+  /** The rows above the editor. */
+  private readonly notices: { conflict: NoticeRow; failure: NoticeRow }
   private file = newNoteFile()
   private wasDirty = false
   private saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -190,12 +212,21 @@ export class NotePanel implements IContentRenderer {
     const ic = document.createElement('span'); ic.className = 'i'
     const title = document.createElement('h3')
     const text = document.createElement('p')
-    const action = document.createElement('button'); action.type = 'button'; action.hidden = true
-    action.addEventListener('click', () => { void (this.loaded ? this.resolveConflict() : this.load()) })
-    card.append(ic, title, text, action)
+    const retry = document.createElement('button'); retry.type = 'button'; retry.hidden = true
+    retry.textContent = 'Tentar de novo'
+    retry.addEventListener('click', () => { void this.load() })
+    card.append(ic, title, text, retry)
     root.append(card)
-    this.state = { root, card, icon: ic, title, text, action }
-    this.element.append(this.editorHost, root)
+    this.state = { root, icon: ic, title, text, retry }
+    const notices = document.createElement('div'); notices.className = 'note-notices'
+    notices.setAttribute('role', 'status')
+    this.notices = { conflict: noticeRow('conflict'), failure: noticeRow('failure') }
+    const resolve = document.createElement('button'); resolve.type = 'button'
+    resolve.textContent = 'Resolver'
+    resolve.addEventListener('click', () => { void this.resolveConflict() })
+    this.notices.conflict.row.append(resolve)
+    notices.append(this.notices.conflict.row, this.notices.failure.row)
+    this.element.append(notices, this.editorHost, root)
   }
 
   init(params: GroupPanelPartInitParameters): void {
@@ -322,7 +353,7 @@ export class NotePanel implements IContentRenderer {
     if (!r.ok && !r.missing) {
       // Not an empty note: the text is unknown, so there is nothing to edit nor to write (`loaded` stays false).
       this.editor.updateOptions({ readOnly: true })
-      this.showState('x-circle', 'Não foi possível ler a nota', r.message, { action: 'Tentar de novo' })
+      this.showState('x-circle', 'Não foi possível ler a nota', r.message, true)
       if (this.api) focusIfStillActive(this.api, () => this.focus())
       return
     }
@@ -483,13 +514,16 @@ export class NotePanel implements IContentRenderer {
 
   private showNotices(file: NoteFile): void { for (const p of file.panels) p.showNotice() }
 
-  /** The state card of a note that was read (before that, it shows the failed read of `load`). */
+  /** What a note that was read shows (before that, its card shows the failed read of `load`). */
   private showNotice(): void {
     if (!this.loaded || this.disposed) return
     const { conflict, failed } = this.file
-    if (conflict?.postponed) this.showState('warning', 'Esta nota mudou fora do Tether', 'O texto daqui não é gravado até você escolher qual versão fica.', { action: 'Resolver', strip: true })
-    else if (!failed) this.hideState()
-    else if (failed.kind === 'read') this.showState('warning', 'Não foi possível ler o arquivo', `${failed.message}\nO texto continua aqui e nada é gravado; a leitura é tentada de novo.`, { strip: true })
+    this.notices.conflict.hide()
+    this.notices.failure.hide()
+    this.hideState()
+    if (conflict?.postponed) this.notices.conflict.show('Esta nota mudou fora do Tether', 'O texto daqui não é gravado até você escolher qual versão fica.')
+    else if (!failed) return
+    else if (failed.kind === 'read') this.notices.failure.show('Não foi possível ler o arquivo', `${failed.message}\nO texto continua aqui e nada é gravado; a leitura é tentada de novo.`)
     else this.showState('warning', 'Não foi possível gravar a nota', `${failed.message}\nO texto continua aqui; a gravação é tentada de novo.`)
   }
 
@@ -876,7 +910,7 @@ export class NotePanel implements IContentRenderer {
   // ---------- look ----------
 
   focus(): void {
-    if (!this.loaded && !this.state.root.hidden && !this.state.action.hidden) this.state.action.focus()
+    if (!this.state.root.hidden && !this.state.retry.hidden) this.state.retry.focus()
     else this.editor?.focus()
   }
 
@@ -948,18 +982,11 @@ export class NotePanel implements IContentRenderer {
     this.editor?.updateOptions({ fontFamily: font.fontFamily, fontSize: font.fontSize, fontWeight: String(font.fontWeight), fontLigatures: appearance.ligatures, lineHeight: Math.round(font.fontSize * font.lineHeight) })
   }
 
-  /** `action`: the label of the card's button. `strip`: the card takes its own room above the editor, instead of covering it. */
-  private showState(ic: Parameters<typeof icon>[0], title: string, text: string, { action = '', strip = false } = {}): void {
-    Object.assign(this.state.root.style, strip ? { position: 'static', order: '-1', padding: '6px 10px' } : { position: '', order: '', padding: '' })
-    Object.assign(this.state.card.style, strip
-      ? { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', maxWidth: 'none' }
-      : { display: '', flexWrap: '', alignItems: '', justifyContent: '', maxWidth: '' })
+  private showState(ic: Parameters<typeof icon>[0], title: string, text: string, retry = false): void {
     setIcon(this.state.icon, ic)
     this.state.title.textContent = title
     this.state.text.textContent = text
-    this.state.action.textContent = action
-    this.state.action.hidden = action === ''
-    this.state.root.style.pointerEvents = action ? 'auto' : '' // the card lets clicks through, but not to its button
+    this.state.retry.hidden = !retry
     this.state.root.hidden = false
   }
 

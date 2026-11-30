@@ -3,7 +3,7 @@
 // NotePanel runs over a disk the test holds (support/note-panel-rig.ts).
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { drain, FAILED_READ, gate, pass, Rig, shownButton, shownTexts, type FakeElement, type Note, type Read } from './support/note-panel-rig.ts'
+import { covered, drain, FAILED_READ, gate, pass, Rig, shownButton, shownTexts, type FakeElement, type Note, type Read } from './support/note-panel-rig.ts'
 import { noteConflictChoice } from '../../extensions/note/conflict-choice.ts'
 
 let rig: Rig
@@ -36,8 +36,7 @@ test('the question stays closed, nothing is written, and the notice does not cov
   assert.deepEqual([rig.questions.length, rig.writes.length, rig.onDisk, n.text, n.dirty], [1, 0, 'theirs', 'mine, more', true])
   assert.ok(shownTexts(n).includes(NOTICE))
   resolveButton(n)
-  const state = n.element.children.find(e => e.className === 'note-state')!
-  assert.equal(state.style.position, 'static')
+  assert.equal(covered(n), false)
   n.focus()
   assert.equal(resolveButton(n).focusCount, 0, 'the keyboard stays in the editor')
 })

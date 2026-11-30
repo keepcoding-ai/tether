@@ -251,6 +251,11 @@ export class Rig {
 /** The texts a note shows over its editor (nothing while the state card is hidden). */
 export function shownTexts(n: Note): string[] { return n.element.shown().map(e => e.textContent).filter(t => t !== '') }
 
+/** The state card that lies over the editor shows (the styles that place it are the app's: only its use is seen here). */
+export function covered(n: Note): boolean {
+  return n.element.children.some(e => e.className === 'note-state' && !e.hidden && e.style.position !== 'static')
+}
+
 export function shownButton(n: Note, label: string): FakeElement | undefined {
   return n.element.shown().find(e => e.tag === 'button' && e.textContent === label)
 }
