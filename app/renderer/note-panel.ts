@@ -67,6 +67,8 @@ export interface NoteHost {
   onDirtyChange(panel: NotePanel): void
   /** The file changed outside while edits are pending here: the person decides (undefined: closed without a choice). */
   askConflict(panel: NotePanel): Promise<'keep' | 'reload' | undefined>
+  /** "Salvar como…" did not happen: tells the person why; resolves when it was read. */
+  saveAsFailed(reason: string): Promise<void>
   /** The text in the editor changed, finished loading, or the editor went away: a preview of the file follows. */
   onSourceChange(panel: NotePanel): void
   /** The editor scrolled by the person (not echoing a preview's scroll): a preview of the file follows. */
@@ -520,6 +522,15 @@ export class NotePanel implements IContentRenderer {
     }
   }
 
+  /** A write that throws is a failed write. */
+  private async writeFile(path: string, text: string): Promise<NoteWritten> {
+    try {
+      return await this.host.io.write(path, text)
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
   private scheduleSave(): void {
     if (this.saveTimer) clearTimeout(this.saveTimer)
     this.saveTimer = setTimeout(() => { this.saveTimer = undefined; void this.save() }, NOTE_SAVE_DEBOUNCE_MS)
@@ -564,8 +575,7 @@ export class NotePanel implements IContentRenderer {
     }
     const known = file.savedText
     this.mayHold(file, text)
-    let r: NoteWritten
-    try { r = await this.host.io.write(path, text) } catch (err) { r = { ok: false, message: err instanceof Error ? err.message : String(err) } }
+    const r = await this.writeFile(path, text)
     if (!r.ok) { (this.loadedPanel(file) ?? this).writeFailed(file, r.message); return }
     if (file.savedText !== known) { this.setFailure(file, undefined); return } // a flush went after it: its text is the last one
     file.unconfirmed = []
@@ -808,27 +818,42 @@ export class NotePanel implements IContentRenderer {
     return mine
   }
 
-  /** "Salvar como…": the text goes to `path`, which becomes the note's file. Refused while this note or that file has a conflict open, and before the note is read. */
+  /**
+   * "Salvar como…": the text goes to `path`, which becomes the note's file. Refused while this note or that file has a
+   * conflict open, and before the note is read. False: it did not become so, and the person was told why.
+   */
   async saveAs(path: string): Promise<boolean> {
-    if (!this.loaded) { console.error(`nota: salvar como ${path} recusado: a nota ainda não foi lida`); return false }
+    const reason = await this.moveToCopy(path)
+    if (reason === undefined) return true
+    console.error(`nota: salvar como ${path}: ${reason}`)
+    try { await this.host.saveAsFailed(reason) } catch (err) { console.error('nota: o motivo não pôde ser mostrado', err) }
+    return false
+  }
+
+  /** Writes the text at `path` and moves the note there; else says why not, without the note's text. */
+  private async moveToCopy(path: string): Promise<string | undefined> {
+    if (!this.loaded) return 'Esta nota ainda não foi lida do disco.'
     if (this.saving) await this.saving
-    const refused = (): boolean => {
+    const held = (): string | undefined => {
+      if (this.conflictOpen) return 'Esta nota mudou fora do Tether. Escolha antes qual versão fica.'
       const target = monaco.editor.getModel(monaco.Uri.file(path))
       const there = target ? noteFiles.get(target) : undefined
-      const held = this.conflictOpen || there?.conflict !== undefined || (there !== this.file && there?.overwrite !== undefined)
-      if (held) console.error(`nota: salvar como ${path} recusado: há um conflito com o arquivo no disco à espera de resposta`)
-      return held
+      if (there?.conflict) return 'O arquivo escolhido está aberto em outra guia e mudou fora do Tether. Escolha antes, naquela guia, qual versão fica.'
+      if (there !== this.file && there?.overwrite) return 'O arquivo escolhido está aberto em outra guia, com um texto que ainda não foi gravado.'
+      return undefined
     }
-    if (refused()) return false
+    const before = held()
+    if (before !== undefined) return before
     const text = this.text
-    const r = await this.host.io.write(path, text)
-    if (!r.ok) { console.error(`nota: salvar como ${path} falhou: ${r.message}`); return false }
+    const r = await this.writeFile(path, text)
+    if (!r.ok) return r.message
     // A conflict opened during the write (which cannot be taken back): the note stays with its file until it is settled.
-    if (refused()) return false
+    const after = held()
+    if (after !== undefined) return `O arquivo escolhido foi gravado, mas a nota não passou para ele. ${after}`
     this.setPath(path)
     this.file.unconfirmed = []
     this.markSaved(this.file, text)
-    return true
+    return undefined
   }
 
   // ---------- view state ----------

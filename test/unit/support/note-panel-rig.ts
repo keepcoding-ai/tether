@@ -169,6 +169,8 @@ export class Rig {
   /** Every write asked of main, in order (`flush` ones too): what could destroy a file. */
   readonly writes: { path: string; text: string; flush: boolean }[] = []
   readonly questions: { open(choice: Choice): void; fail(err: Error): void }[] = []
+  /** The reasons of a failed "Salvar nota como…" shown to the person. */
+  readonly saveAsFailures: string[] = []
   readonly watched: string[] = []
   reads = 0
   /** Replaces the next reads / writes while set. */
@@ -200,6 +202,7 @@ export class Rig {
     },
     getScheme: () => 'dark', getAppearance: () => ({ ligatures: false, fontFamily: 'x', fontSize: 12, lineHeight: 1.2, fontWeight: 400 }),
     getWordWrap: () => true, toggleWordWrap() {}, getMinimap: () => false, getLineNumbers: () => true,
+    saveAsFailed: async (message: string): Promise<void> => { this.saveAsFailures.push(message) },
     onFocus() {}, onViewChange() {}, onDirtyChange() {}, onSourceChange() {}, onScroll() {}, onPathChange() {},
     askConflict: (): Promise<Choice> => {
       if (this.onAsk) return this.onAsk()

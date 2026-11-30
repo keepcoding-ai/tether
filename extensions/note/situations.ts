@@ -23,6 +23,19 @@ export function noteGitignoreSituation(repoRoot: string): DialogSpec {
   }
 }
 
+/** "Salvar nota como…" was refused or failed: why, and where the note is. */
+export function noteSaveAsFailedSituation(reason: string): DialogSpec {
+  return {
+    situation: 'note-save-as-failed',
+    tone: 'danger',
+    icon: 'x-circle',
+    title: 'A nota não mudou de arquivo',
+    message: reason,
+    choices: [{ id: 'ok', icon: 'check', label: 'Entendi', consequence: 'A nota continua no arquivo de antes.', tone: 'neutral' }],
+    escChoice: 'ok',
+  }
+}
+
 /**
  * The note's file changed on disk while the editor holds edits not yet written. What it communicates: "two
  * versions exist; keeping one loses the other."
