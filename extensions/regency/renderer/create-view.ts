@@ -9,6 +9,7 @@ import { identityMark, identityOf } from '../../../app/renderer/agent-identity.t
 import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
 import { HUE_NAMES } from '../../../app/shared/palette.ts'
 import type { ChannelSummary } from '../../channels/daemon/requests.ts'
+import { channelGroupFolds, groupChannels, groupHeadLabel, GROUP_IDS, type ChannelGroup } from '../../channels/renderer/channel-groups.ts'
 import {
   advance, back, CREATE_TILES, channelNameOf, defaultNameOf, deskChannelOf, deskChoices, NEW_DESK, patchDraft, setComputer, startCreate, stepsOf, STEP_LABELS,
   withProfileComputer, type CreateContext, type CreateDraft, type CreateFixed, type CreateState, type CreateStep, type CreateWhat,
@@ -397,6 +398,7 @@ export class CreateCard {
         break
       }
       case 'color': this.setColor(arg); break
+      case 'join-group': this.toggleJoinGroup(arg); break
     }
   }
 
@@ -893,9 +895,46 @@ export class CreateCard {
     if (others.length === 0 && !own) list.append(el('p', 'rg-cr-note', 'Nenhum canal aberto.'))
     if (others.length > 0) {
       list.append(this.radio('rg-cr-join', 'join', '', d.joinChannel === undefined, [el('span', 'rg-cr-on', 'Nenhum')]))
-      for (const c of others) list.append(this.radio('rg-cr-join', 'join', c.id, d.joinChannel === c.id, [el('span', 'rg-cr-hash', '#'), el('span', 'rg-cr-on', c.name), ...(c.title && c.title !== c.name ? [el('small', '', c.title)] : [])]))
+      for (const g of groupChannels(others)) {
+        const folded = channelGroupFolds.isClosed(g.id)
+        list.append(this.joinHead(g, folded))
+        // A folded group draws no radio; the choice lives in the draft. (A hidden checked radio would take the whole set out of Tab.)
+        if (folded) continue
+        for (const c of g.rows) list.append(this.radio('rg-cr-join', 'join', c.id, d.joinChannel === c.id, [el('span', 'rg-cr-hash', '#'), el('span', 'rg-cr-on', c.name), ...(c.title && c.title !== c.name ? [el('small', '', c.title)] : [])]))
+      }
     }
     body.append(this.field('join', 'Entrar num canal', list))
+  }
+
+  /** The head of a group of "Entrar num canal"; folded over the chosen channel, it names it. */
+  private joinHead(g: ChannelGroup<ChannelSummary>, folded: boolean): HTMLElement {
+    const b = el('button', 'rg-tg rg-cg rg-cr-cg')
+    b.type = 'button'
+    b.dataset.do = 'join-group'
+    b.dataset.arg = g.id
+    b.setAttribute('aria-expanded', String(!folded))
+    b.append(glyph(folded ? 'caret-right' : 'caret-down', folded ? 'Mostrar' : 'Recolher'), el('span', '', g.label), el('span', 'rg-cg-n', String(g.rows.length)))
+    const chosen = folded ? g.rows.find(c => c.id === this.state.draft.joinChannel) : undefined
+    const note = chosen ? `#${chosen.name} escolhido` : undefined
+    if (note) {
+      const now = el('span', 'rg-cr-cg-now', note)
+      now.title = note
+      b.append(now)
+    }
+    b.setAttribute('aria-label', groupHeadLabel(g, note ? [note] : []))
+    return b
+  }
+
+  /** Folds or opens a group of "Entrar num canal": the choice stays, the body keeps its scroll, the keyboard its head. */
+  private toggleJoinGroup(arg: string): void {
+    const id = GROUP_IDS.find(g => g === arg)
+    if (!id) return
+    const top = this.dialog?.querySelector('.rg-cr-body')?.scrollTop ?? 0
+    channelGroupFolds.set(id, !channelGroupFolds.isClosed(id))
+    this.render()
+    const body = this.dialog?.querySelector('.rg-cr-body')
+    if (body) body.scrollTop = top
+    this.dialog?.querySelector<HTMLElement>(`[data-do="join-group"][data-arg="${id}"]`)?.focus({ preventScroll: true })
   }
 
   /** "Ir até a guia depois de criar", unticked: by default the person stays on the Regency and the new row glows. */
