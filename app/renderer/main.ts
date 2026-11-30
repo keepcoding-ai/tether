@@ -7360,7 +7360,6 @@ function registerCorePaneTypes(): void {
   paneTypes.register(live(emptyPaneLayout, {
     icon: 'plus',
     create: () => { const p: EmptyPanel = tracked(new EmptyPanel(emptyHost), empties, () => p.id); return p },
-    // Its fields live only in the pane; its content does not answer for them yet (pane-work.ts).
     work: 'content',
     tab: emptyTab(id => { const p = findPanel(id); if (p) removeAnyPanel(p) }),
     has: id => empties.has(id),
