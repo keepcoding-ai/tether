@@ -6,6 +6,7 @@ import {
   waitingOf, YOU_ID, NAME_SHOWN_MAX, safeName, TREE_FILTERS,
   type RegencyInput,
 } from '../../extensions/regency/model.ts'
+import { convFacts, groupRows } from '../../extensions/channels/renderer/channel-groups.ts'
 import { paneStateOf, stateShown } from '../../app/shared/pane-state.ts'
 import { paneCardHead } from '../../app/renderer/peek-rules.ts'
 import { deskRowKey, flatRows, groupRowKey, paneRowKey } from '../../extensions/regency/renderer/tree-keys.ts'
@@ -220,6 +221,14 @@ describe('conversations', () => {
     assert.equal(c.open[0]!.marks.unread, 3)
     assert.equal(c.open[1]!.owner, 'conferente')
     assert.equal(c.closed[0]!.closed, true)
+  })
+
+  test('the web: with no efforts in the input, a channel marked linked is in Efforts, with no seal', () => {
+    const c = conversationsOf(input({ channels: [channel('c1', { linked: true }), channel('c2')] }))
+    assert.equal(c.open[0]!.linked, true)
+    assert.equal('effort' in c.open[0]!, false)
+    assert.equal('linked' in c.open[1]!, false)
+    assert.deepEqual(groupRows(c.open, convFacts).map(g => [g.id, g.rows.map(r => r.target.id)]), [['talk', ['c2']], ['effort', ['c1']]])
   })
 })
 

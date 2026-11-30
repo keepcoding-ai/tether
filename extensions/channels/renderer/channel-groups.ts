@@ -38,9 +38,9 @@ export function summaryFacts(c: ChannelSummary): GroupFacts {
   return { id: c.id, name: c.name, closed: c.closed !== undefined, desk: c.desk !== undefined, linked: c.linked === true }
 }
 
-/** The facts of a Regency row (extensions/regency/model.ts ConvRow): `closed` is a boolean, `desk` and `effort` are objects. */
-export function convFacts(r: { target: { id: string }; name: string; closed: boolean; desk?: unknown; effort?: unknown }): GroupFacts {
-  return { id: r.target.id, name: r.name, closed: r.closed, desk: r.desk !== undefined, linked: r.effort !== undefined }
+/** The facts of a Regency row (extensions/regency/model.ts ConvRow): `closed` is a boolean, `desk` an object, `linked` a mark. */
+export function convFacts(r: { target: { id: string }; name: string; closed: boolean; desk?: unknown; linked?: true }): GroupFacts {
+  return { id: r.target.id, name: r.name, closed: r.closed, desk: r.desk !== undefined, linked: r.linked === true }
 }
 
 export interface ChannelGroup<T> {

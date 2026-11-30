@@ -42,10 +42,10 @@ describe('groups: the rule', () => {
     assert.deepEqual(names(g!.rows), ['abacate', 'Água', 'agua', 'Bola', 'canal 2', 'canal 10', 'zeta'])
   })
 
-  test('Regency rows: closed is a boolean, desk and effort are objects', () => {
-    const row = (id: string, name: string, o: { closed?: boolean; desk?: object; effort?: object } = {}) =>
-      ({ target: { id }, name, closed: o.closed ?? false, ...(o.desk ? { desk: o.desk } : {}), ...(o.effort ? { effort: o.effort } : {}) })
-    const groups = groupRows([row('1', 'b'), row('2', 'a', { effort: {} }), row('3', 'c', { desk: {}, effort: {} }), row('4', 'd', { closed: true, desk: {} })], convFacts)
+  test('Regency rows: closed is a boolean, desk an object, linked a mark', () => {
+    const row = (id: string, name: string, o: { closed?: boolean; desk?: object; linked?: true } = {}) =>
+      ({ target: { id }, name, closed: o.closed ?? false, ...(o.desk ? { desk: o.desk } : {}), ...(o.linked ? { linked: o.linked } : {}) })
+    const groups = groupRows([row('1', 'b'), row('2', 'a', { linked: true }), row('3', 'c', { desk: {}, linked: true }), row('4', 'd', { closed: true, desk: {} })], convFacts)
     assert.deepEqual(groups.map(g => [g.id, g.rows.map(r => r.target.id)]), [['talk', ['1']], ['desk', ['3']], ['effort', ['2']], ['closed', ['4']]])
   })
 })

@@ -174,6 +174,8 @@ export interface ConvRow {
   owner: string
   members: number
   marks: ChannelMarksInput
+  /** The channel is an effort's, by the summary's mark (all the web has) or by the efforts' list. */
+  linked?: true
   /** The channel is an effort's: the effort's status, worn as a seal beside the name. */
   effort?: { id: string; status: Status; label: string }
 }
@@ -464,6 +466,7 @@ export function conversationsOf(input: RegencyInput): { open: ConvRow[]; closed:
       ...(ch.desk !== undefined ? { desk: { kind: 'desk' as const, id: ch.desk } } : {}),
       owner: ch.owner.kind === 'agent' ? ch.owner.name : YOU_NAME,
       members: ch.members, marks: { ...(input.channelMarks[ch.id] ?? NO_MARKS) },
+      ...(ch.linked === true || e ? { linked: true as const } : {}),
       ...(e ? { effort: { id: e.id, status: e.status, label: STATUS_LABEL[e.status] } } : {}),
     }
     ;(ch.closed ? closed : open).push(row)
