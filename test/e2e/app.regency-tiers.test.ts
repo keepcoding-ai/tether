@@ -36,6 +36,7 @@ import { USER } from '../../extensions/channels/rules.ts'
 import type { RegencyLayout } from '../../extensions/regency/renderer/layout-rules.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
 type SysSnap = { column: string; section: string; view: { section: string } }
@@ -82,6 +83,8 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   env.TETHER_PIPE = pipe
   env.TETHER_HOME = home
   env.TETHER_E2E_HIDDEN = '1'
+  // computer is off: while on, the app registers a real global Windows shortcut (Ctrl+Alt+Esc) on the person's machine.
+  turnComputerOff(home)
   delete env.NODE_TEST_CONTEXT
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   const page = await app.firstWindow()
@@ -89,6 +92,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   page.on('pageerror', e => console.error(`renderer error: ${e.stack}`))
   page.on('console', m => { if (m.type() === 'error') console.error(`renderer console: ${m.text()}`) })
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  await confirmComputerOff(home)
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1500, 900) })
   await page.waitForFunction(() => typeof window.__tether.ext?.regency?.tiers === 'function')
   return { app, page }
