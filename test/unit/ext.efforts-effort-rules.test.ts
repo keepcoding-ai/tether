@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { Decision } from '../../extensions/efforts/rules.ts'
 import {
-  answeredDecisions, answerArgs, askArgs, closeVerb, editArgs, effortIdOf, effortPaneId, gestureOf, linkHref, neighbourCard, openDecisions, ownerStateText, paneTitle, parseOptions,
+  answeredDecisions, answerArgs, askArgs, closeVerb, editChange, editedOptions, optionsFieldText, effortIdOf, effortPaneId, gestureOf, linkHref, neighbourCard, openDecisions, ownerStateText, paneTitle, parseOptions,
   peekSize, sendBackText, showReview, STATUS_ROWS, textChange, titleChange,
 } from '../../extensions/efforts/renderer/effort-rules.ts'
 
@@ -76,9 +76,22 @@ describe('effort pane rules', () => {
     // The screen sends the revision it shows (0 included); the edit sends [] to remove the options.
     assert.deepEqual(answerArgs('e', 'd', { choice: 0 }, 0), { effort: 'e', decision: 'd', choice: 0, rev: 0 })
     assert.deepEqual(answerArgs('e', 'd', { text: 'ok' }, 3), { effort: 'e', decision: 'd', answer: 'ok', rev: 3 })
-    assert.equal(editArgs('e', 'd', '  ', 'a', 0), undefined)
-    assert.deepEqual(editArgs('e', 'd', ' Qual? ', 'a\n\na\nb', 2), { effort: 'e', decision: 'd', question: 'Qual?', options: ['a', 'b'], rev: 2 })
-    assert.deepEqual(editArgs('e', 'd', 'Qual?', '', 0), { effort: 'e', decision: 'd', question: 'Qual?', options: [], rev: 0 })
+    const init = { question: 'Linha um\nlinha dois', options: ['a', 'b  c', 'a'] }
+    const same = { question: 'Linha um\nlinha dois', optionsText: 'a\nb  c\na' }
+    assert.equal(editChange('e', 'd', init, { ...same, question: '  ' }, 0), 'empty')
+    assert.equal(editChange('e', 'd', init, same, 0), 'same', 'nothing changed: no request')
+    assert.equal(editChange('e', 'd', init, { ...same, optionsText: '\na\n b  c \n\na\n' }, 0), 'same', 'blank lines and edge spaces are not a change')
+    // Only the question changed: no `options`; the line breaks stay (trim only).
+    assert.deepEqual(editChange('e', 'd', init, { ...same, question: ' Linha um\nlinha 2\n\nterceira ' }, 2), { effort: 'e', decision: 'd', rev: 2, question: 'Linha um\nlinha 2\n\nterceira' })
+    // Only the options changed: no `question` (a multi-line question is not flattened); repeats and inner spaces of the list are kept.
+    assert.deepEqual(editChange('e', 'd', init, { ...same, optionsText: 'a\nb  c\na\nd' }, 1), { effort: 'e', decision: 'd', rev: 1, options: ['a', 'b  c', 'a', 'd'] })
+    // All the options removed: `[]`.
+    assert.deepEqual(editChange('e', 'd', init, { ...same, optionsText: ' \n' }, 0), { effort: 'e', decision: 'd', rev: 0, options: [] })
+    // An option that has a line break stays one option while its lines stay together.
+    const multi = { question: 'Q?', options: ['x\ny', 'z'] }
+    assert.equal(editChange('e', 'd', multi, { question: 'Q?', optionsText: optionsFieldText(multi.options) }, 0), 'same')
+    assert.deepEqual(editedOptions('x\ny\nz\nw', multi.options), ['x\ny', 'z', 'w'])
+    assert.deepEqual(editedOptions('x\nz', multi.options), ['x', 'z'])
     assert.equal(sendBackText('  '), undefined)
     assert.equal(sendBackText(' falta X '), 'falta X')
   })

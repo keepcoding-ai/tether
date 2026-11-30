@@ -4,7 +4,7 @@
 import { revOf, type Decision } from '../rules.ts'
 import { whenText } from './activity-rules.ts'
 import { el, reconcile } from './dom.ts'
-import { answerArgs, answeredDecisions, DECISION_FIELDS, editArgs, openDecisions, sendBackText, showReview, type EffortActs, type EffortRead } from './effort-rules.ts'
+import { answerArgs, answeredDecisions, DECISION_FIELDS, editChange, openDecisions, optionsFieldText, sendBackText, showReview, type EffortActs, type EffortRead } from './effort-rules.ts'
 import { openForm } from './effort-ui.ts'
 import { glyph } from './glyphs.ts'
 
@@ -63,11 +63,16 @@ export function createDecisions(acts: EffortActs): Decisions {
     edit.addEventListener('click', () => {
       void openForm(acts.root, {
         title: 'Editar decisão', submitText: 'Salvar',
-        fields: DECISION_FIELDS.map(f => ({ ...f, value: f.key === 'question' ? d.question : (d.options ?? []).join('\n') })),
+        // The question may have several lines (kept as they are); the field of options is tall enough to show a whole list.
+        fields: [
+          { ...DECISION_FIELDS[0], kind: 'area', rows: 2, value: d.question },
+          { ...DECISION_FIELDS[1], rows: 4, value: optionsFieldText(d.options) },
+        ],
         async submit(v) {
-          const args = editArgs(id, d.id, v.question ?? '', v.options ?? '', rev)
-          if (!args) return 'Escreva a pergunta.'
-          try { await acts.request('edit_decision', args) } catch (e) { return (e as Error).message || 'Não foi possível editar a decisão.' }
+          const change = editChange(id, d.id, d, { question: v.question ?? '', optionsText: v.options ?? '' }, rev)
+          if (change === 'empty') return 'Escreva a pergunta.'
+          if (change === 'same') return undefined
+          try { await acts.request('edit_decision', { ...change }) } catch (e) { return (e as Error).message || 'Não foi possível editar a decisão.' }
           return undefined
         },
       }, edit)

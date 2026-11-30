@@ -83,7 +83,12 @@ export function createEffortSource(deps: EffortSourceDeps): EffortEmbedSource & 
         const r = read.get(effortId)
         if (r) { r.decisions = r.decisions.filter(d => d.id !== decisionId); notify() }
         return { ok: true }
-      } catch (e) { return failed(e, 'A resposta não foi registrada.') }
+      } catch (e) {
+        // Refused (the question was edited under the card, or the read is stale): read the decisions again, so the card is the new one.
+        const r = read.get(effortId)
+        if (r) { r.sig = ''; refresh() }
+        return failed(e, 'A resposta não foi registrada.')
+      }
     },
     async accept(effortId) {
       try {

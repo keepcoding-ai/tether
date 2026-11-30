@@ -56,7 +56,7 @@ export function openPopover(anchor: HTMLElement, rows: readonly PopRow[], onPick
   return close
 }
 
-export interface FormField { key: string; label: string; kind: 'text' | 'area'; placeholder?: string; hint?: string; value?: string }
+export interface FormField { key: string; label: string; kind: 'text' | 'area'; placeholder?: string; hint?: string; value?: string; /** A tall field (an area of this many lines); absent: the form's usual height. */ rows?: number }
 
 export interface FormInput {
   title: string
@@ -82,6 +82,7 @@ export function openForm(host: HTMLElement, input: FormInput, opener: HTMLElemen
       if (c instanceof HTMLInputElement) c.type = 'text'
       c.placeholder = f.placeholder ?? ''
       if (f.value !== undefined) c.value = f.value
+      if (f.rows !== undefined && c instanceof HTMLTextAreaElement) { c.rows = f.rows; c.classList.add('ef-ep-tall') }
       c.dataset.field = f.key
       controls.set(f.key, c)
       const w = el('label', 'ef-field')

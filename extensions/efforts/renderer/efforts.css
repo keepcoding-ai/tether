@@ -149,6 +149,8 @@
 .ef-field .tsel { width: 100%; height: 28px; }
 .ef-field-k { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--fg-dim); }
 .ef-input { height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+/* A form field asked for `rows` lines (the decision edit): the 28px of .ef-input would cut it. */
+textarea.ef-input.ef-ep-tall { height: auto; padding: 4px 8px; line-height: 1.4; resize: vertical; max-height: 30vh; }
 .ef-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .ef-pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .ef-pickbtn { padding: 2px; border: 0; border-radius: 6px; background: none; opacity: .55; cursor: pointer; }

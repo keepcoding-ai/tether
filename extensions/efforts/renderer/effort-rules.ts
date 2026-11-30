@@ -133,10 +133,45 @@ export function answerArgs(effort: string, decision: string, a: { choice: number
   return t === '' ? undefined : { effort, decision, answer: t, ...r }
 }
 
-/** The arguments of "Editar" a decision: undefined while the question is empty; no options sends `[]` (it removes them). */
-export function editArgs(effort: string, decision: string, question: string, optionsText: string, rev: number): { effort: string; decision: string; question: string; options: string[]; rev: number } | undefined {
-  const q = question.replace(/\s+/g, ' ').trim()
-  return q === '' ? undefined : { effort, decision, question: q, options: parseOptions(optionsText), rev }
+const lineTrim = (s: string): string[] => s.split(/\r?\n/).map(l => l.trim())
+
+/**
+ * The options as the person left them in the one-per-line field of "Editar": each line trimmed, blank lines dropped, nothing else
+ * touched (no repeats removed, no inner spaces squeezed). An option of the decision that had line breaks (the field shows each of
+ * its lines apart) comes back whole when its lines are still together.
+ */
+export function editedOptions(text: string, initial: readonly string[]): string[] {
+  const lines = lineTrim(text)
+  const multi = initial.filter(o => /\n/.test(o)).map(o => ({ o, lines: lineTrim(o) }))
+  const out: string[] = []
+  for (let i = 0; i < lines.length;) {
+    const whole = multi.find(m => m.lines.every((l, k) => lines[i + k] === l))
+    if (whole) { out.push(whole.o); i += whole.lines.length; continue }
+    if (lines[i] !== '') out.push(lines[i]!)
+    i++
+  }
+  return out
+}
+
+/** The text the options field starts with. */
+export const optionsFieldText = (options: readonly string[] | undefined): string => (options ?? []).join('\n')
+
+export interface EditArgs { effort: string; decision: string; rev: number; question?: string; options?: string[] }
+
+/**
+ * What "Editar" asks of the daemon: only the field the person really changed (the question keeps its line breaks, trimmed; no
+ * options left sends `[]`). 'empty' while the question is blank; 'same' when nothing changed (no request).
+ */
+export function editChange(
+  effort: string, decision: string, initial: { question: string; options?: readonly string[] }, draft: { question: string; optionsText: string }, rev: number,
+): EditArgs | 'empty' | 'same' {
+  const question = draft.question.trim()
+  if (question === '') return 'empty'
+  const was = initial.options ?? []
+  const options = editedOptions(draft.optionsText, was)
+  const sameOptions = options.length === was.length && options.every((o, i) => o === was[i])
+  if (question === initial.question && sameOptions) return 'same'
+  return { effort, decision, rev, ...(question !== initial.question ? { question } : {}), ...(sameOptions ? {} : { options }) }
 }
 
 /** "Voltar com um pedido": the person's words (undefined while empty). */

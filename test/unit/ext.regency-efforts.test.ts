@@ -4,9 +4,12 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  EFFORTS_DONE_OPEN, EFFORTS_FOLD, effortsOf, regencyModelOf, stalledOf, waitingOf,
+  EFFORTS_DONE_OPEN, EFFORTS_FOLD, effortsOf, modelSignature, regencyModelOf, stalledOf, waitingOf,
   type EffortInput, type EffortsInput, type RegencyInput,
 } from '../../extensions/regency/model.ts'
+import type { Decision, Summary } from '../../extensions/efforts/rules.ts'
+import type { EffortsClient } from '../../extensions/efforts/renderer/client.ts'
+import { createEffortSource } from '../../extensions/efforts/renderer/embed-source.ts'
 import type { DeskTree, TreePane } from '../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../../extensions/channels/daemon/requests.ts'
 
@@ -113,5 +116,79 @@ describe('regency with efforts: the "Efforts" section', () => {
   test('an effort\'s channel wears the effort\'s status beside its name (it stays in "Canais")', () => {
     const m = regencyModelOf(input({ efforts: efforts({ efforts: [effort('e1', { status: 'review', channel: 'c1' })] }) }))
     assert.deepEqual(m.conversations.open[0]!.effort, { id: 'e1', status: 'review', label: 'Para conferir' })
+  })
+})
+
+// The feed from the efforts' client to the model: an edit that leaves the count of open decisions alone still reaches the card.
+describe('regency with efforts: an edited decision reaches the card', () => {
+  const summary = (updated: string): Summary => ({
+    id: 'e1', title: 'T e1', status: 'doing', owner: 'a1', ownerName: 'conferente', labels: [], openDecisions: 1,
+    question: { id: 'd1', text: 'Qual?', askedByName: 'ana' }, attachments: 0, updated, updatedBy: 'user',
+  } as Summary)
+  const setup = () => {
+    let sum = summary('2026-11-29T10:00:00.000Z')
+    let disk: Decision = { id: 'd1', question: 'Qual?', options: ['a', 'b'], askedBy: 'a1', askedByName: 'ana', askedAt: '2026-11-29T09:00:00Z' }
+    const reads: number[] = []
+    const answers: Array<Record<string, unknown>> = []
+    let fail = false
+    const listeners = new Set<(c: unknown) => void>()
+    const client = {
+      loaded: true,
+      list: () => [sum],
+      get: () => sum,
+      onDidChange: (l: (c: unknown) => void) => { listeners.add(l); return { dispose: () => { listeners.delete(l) } } },
+      request: async (name: string, args: Record<string, unknown>) => {
+        if (name === 'read') { reads.push(1); return { decisions: [structuredClone(disk)] } }
+        answers.push(args)
+        if (fail) throw new Error('A pergunta mudou. Confira e responda de novo.')
+        return {}
+      },
+    } as unknown as EffortsClient
+    const source = createEffortSource({ client, open: () => {}, create: async () => {}, workbench: () => ({ id: 'w', component: 'c', tabComponent: 't', title: 'T', params: {} }) })
+    const fire = (): void => { for (const l of [...listeners]) l({ kind: 'effort', id: 'e1' }) }
+    const settle = (): Promise<void> => new Promise(r => setTimeout(r, 20))
+    return {
+      source, reads, answers, fire, settle,
+      edit: (d: Decision, updated: string) => { disk = d; sum = summary(updated) },
+      fail: (v: boolean) => { fail = v },
+      input: () => input({ efforts: efforts({
+        efforts: [effort('e1', { openDecisions: 1 })],
+        decisions: source.decisions().map(d => ({ effortId: d.effortId, id: d.id, question: d.question, askedByName: d.askedByName, askedAt: d.askedAt, rev: d.rev, ...(d.options ? { options: [...d.options] } : {}) })),
+      }) }),
+    }
+  }
+
+  test('only `updated` moves (same count of open ones): the decision is read again, and the model carries the rev and the options', async () => {
+    const t = setup()
+    t.fire(); await t.settle()
+    assert.equal(t.reads.length, 1)
+    const before = t.input()
+    assert.equal(waitingOf(before).find(i => i.reason === 'decision')!.decision!.rev, 0)
+    t.edit({ id: 'd1', question: 'Qual?', options: ['a', 'b', 'c'], askedBy: 'a1', askedByName: 'ana', askedAt: '2026-11-29T09:00:00Z', rev: 1 }, '2026-11-29T10:05:00.000Z')
+    t.fire(); await t.settle()
+    assert.equal(t.reads.length, 2, 'read again')
+    const after = t.input()
+    const card = waitingOf(after).find(i => i.reason === 'decision')!.decision!
+    assert.deepEqual([card.rev, card.options], [1, ['a', 'b', 'c']])
+    assert.notEqual(modelSignature(regencyModelOf(before)), modelSignature(regencyModelOf(after)), 'the repaint signature changes with only the rev and the options')
+    // Only the rev (same text and options) also changes the signature.
+    const sameText = { ...after.efforts!, decisions: after.efforts!.decisions.map(d => ({ ...d, rev: 2 })) }
+    assert.notEqual(modelSignature(regencyModelOf(after)), modelSignature(regencyModelOf({ ...after, efforts: sameText })))
+  })
+
+  test('the answer carries the rev shown; a refused one reads the decisions again so the card is the new one', async () => {
+    const t = setup()
+    t.fire(); await t.settle()
+    assert.deepEqual(await t.source.answer('e1', 'd1', { choice: 1, rev: 0 }), { ok: true })
+    assert.equal(t.answers[0]!.rev, 0)
+    // Edited under the card, and the read after the edit failed once (the card stayed old): the refusal fixes it.
+    t.edit({ id: 'd1', question: 'Nova?', askedBy: 'a1', askedByName: 'ana', askedAt: '2026-11-29T09:00:00Z', rev: 1 }, '2026-11-29T10:05:00.000Z')
+    t.fail(true)
+    const n = t.reads.length
+    const r = await t.source.answer('e1', 'd1', { answer: 'x', rev: 0 })
+    assert.ok('refusal' in r && /A pergunta mudou/.test(r.refusal))
+    await t.settle()
+    assert.ok(t.reads.length > n, 'read again after the refusal')
+    assert.deepEqual([t.source.decisions()[0]!.question, t.source.decisions()[0]!.rev], ['Nova?', 1])
   })
 })
