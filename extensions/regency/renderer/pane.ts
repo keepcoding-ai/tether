@@ -168,14 +168,16 @@ const FILTERS: Record<TreeFilter, { label: string; tip: string }> = {
 
 /**
  * Where the keyboard is in a line of "Favoritos", "Frentes" or "Canais": its channel (what it keeps from section to section;
- * an effort with none, its target), the button of the line it is on (none: the row) and the row's group in "Canais".
+ * an effort with none, its target), the button of the line it is on (none: the row), the row's group in "Canais" and the
+ * section the line was in.
  */
-interface LineSpot { channel?: string; target?: string; part?: string; group?: string }
+interface LineSpot { channel?: string; target?: string; part?: string; group?: string; section?: HTMLElement | null }
 
 function spotOf(line: HTMLElement, focused: HTMLElement): LineSpot {
   const row = line.querySelector<HTMLElement>('[data-target]')
   const part = focused.closest<HTMLElement>('[data-part]')?.dataset.part
   return {
+    section: line.parentElement,
     ...(line.dataset.channel !== undefined ? { channel: line.dataset.channel } : {}),
     ...(row?.dataset.target !== undefined ? { target: row.dataset.target } : {}),
     ...(part !== undefined ? { part } : {}),
@@ -1418,15 +1420,19 @@ export class RegencyPane {
   /**
    * Gives the keyboard to a line, on the same button of it (or its row, when the button is not there any more). Hidden in a
    * fold (or on another place of the phone), it goes to the nearest head that shows: of its group, of its section, else of
-   * the list the line was in. Only called when nothing has the keyboard.
+   * the list the line was in. The column scrolls to it only when it went to another section and the person walks by keys:
+   * a repaint in place, or a star put by the pointer, moves nothing under her. Only called when nothing has the keyboard.
    */
   private focusLine(spot: LineSpot): void {
+    const take = (to: HTMLElement): void => {
+      to.focus({ preventScroll: true })
+      if (!spot.section?.contains(to) && to.matches(':focus-visible')) to.scrollIntoView({ block: 'nearest' })
+    }
     const there = lineAt(this.lineEls().filter(shows), spot)
     if (there) {
-      const part = spot.part ? there.querySelector<HTMLElement>(`[data-part="${spot.part}"]`) : null
+      const part = spot.part ? there.querySelector<HTMLElement>(`button[data-part="${spot.part}"]`) : null
       const to = part ?? there.querySelector<HTMLElement>('[data-target]')
-      to?.focus({ preventScroll: true })
-      to?.scrollIntoView({ block: 'nearest' })
+      if (to) take(to)
       return
     }
     const place = spot.channel !== undefined && this.painted ? channelPlaceOf(this.painted, spot.channel) : undefined
@@ -1436,7 +1442,7 @@ export class RegencyPane {
           : spot.group ? [`.rg-cg[data-group="${spot.group}"]`] : []
     for (const sel of heads) {
       const head = this.element.querySelector<HTMLElement>(sel)
-      if (head && shows(head)) { head.focus({ preventScroll: true }); head.scrollIntoView({ block: 'nearest' }); return }
+      if (head && shows(head)) { take(head); return }
     }
     this.focusSomeHead(this.favHost)
   }
