@@ -249,6 +249,18 @@ body.no-tab-close .ch-tab .close { display: none; }
 .ch-pop-group-count { font-weight: 400; font-variant-numeric: tabular-nums; }
 .ch-pop-group-sign { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; font-size: 11px; white-space: nowrap; }
 .ch-pop-group-sign.me { color: var(--x-alert); font-weight: 600; }
+.ch-pop-item { display: flex; align-items: stretch; }
+.ch-pop-item:hover, .ch-pop-item:focus-within { background: var(--bg-hover); }
+.ch-pop-item > .ch-pop-row { flex: 1 1 auto; width: auto; min-width: 0; }
+.ch-pop-star { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; padding: 0; border: 0; background: none; color: var(--fg-dim); cursor: pointer; }
+.ch-pop-star svg.ph { width: 14px; height: 14px; }
+.ch-pop-star:hover, .ch-pop-star:focus-visible { color: var(--fg); }
+.ch-pop-star:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ch-pop-star[aria-pressed="true"] { color: var(--accent); }
+/* Without a star the button waits: it shows on hover and on focus (Tab reaches it); on touch it is always there. */
+.ch-pop-star[aria-pressed="false"] { opacity: 0; }
+.ch-pop-item:hover .ch-pop-star, .ch-pop-item:focus-within .ch-pop-star { opacity: 1; }
+@media (hover: none) { .ch-pop-star[aria-pressed="false"] { opacity: 1; } }
 .ch-pop-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 12px; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .ch-pop-row:hover, .ch-pop-row:focus-visible { background: var(--bg-hover); }
 .ch-pop-row svg.ph { width: 14px; height: 14px; flex: none; color: var(--fg-dim); }

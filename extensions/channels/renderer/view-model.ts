@@ -510,7 +510,7 @@ export const stateOf = (t: MarksOf): StatusLook => (t.toMe > 0 ? 'warn' : t.unre
 export const titleOf = (t: MarksOf): string =>
   t.toMe > 0 ? `Canais: ${t.toMe === 1 ? '1 fala' : `${t.toMe} falas`} para você` : t.unread > 0 ? `Canais: ${unreadLabel(t.unread)}` : 'Canais'
 
-export interface PopRow { id: string; name: string; members: string; unread: number; toMe: number; text: string }
+export interface PopRow { id: string; name: string; members: string; unread: number; toMe: number; text: string; starred: boolean }
 
 const forYouText = (n: number): string => (n === 1 ? 'para você' : `${n} para você`)
 
@@ -527,7 +527,7 @@ export function popGroups(list: readonly ChannelSummary[], marksOf: (id: string)
       const m = marksOf(c.id)
       const plain = Math.max(0, m.unread - m.toMe)
       const text = m.toMe > 0 ? forYouText(m.toMe) : plain > 0 ? unreadLabel(plain) : ''
-      return { id: c.id, name: c.name, members: membersCount(c.members), unread: m.unread, toMe: m.toMe, text }
+      return { id: c.id, name: c.name, members: membersCount(c.members), unread: m.unread, toMe: m.toMe, text, starred: c.starred === true }
     })
     const toMe = rows.reduce((n, r) => n + r.toMe, 0)
     const unread = rows.reduce((n, r) => n + Math.max(0, r.unread - r.toMe), 0)

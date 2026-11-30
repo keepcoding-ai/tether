@@ -127,6 +127,20 @@ test('the popover groups: Conversas, Mesas and Efforts in this order, the sign o
   assert.deepEqual(popGroups([], () => ({ unread: 0, toMe: 0 })), [])
 })
 
+test('the popover groups with stars: Favoritos first, the three kinds together by name, the star on the row, a closed starred one out', () => {
+  const groups = popGroups(
+    [
+      summary('t', 'talk'), summary('z', 'zeta', { starred: true }), summary('m', 'mesa', { desk: 'd1', starred: true }),
+      summary('e', 'alfa-effort', { linked: true, starred: true }), summary('d', 'desk-plain', { desk: 'd1' }),
+      summary('x', 'velho', { starred: true, closed: { at, by: 'user' } as ChannelSummary['closed'] }),
+    ],
+    () => ({ unread: 0, toMe: 0 }),
+  )
+  assert.deepEqual(groups.map(g => [g.id, g.label]), [['star', 'Favoritos'], ['talk', 'Conversas'], ['desk', 'Mesas']])
+  assert.deepEqual(groups[0]!.rows.map(r => r.name), ['alfa-effort', 'mesa', 'zeta'])
+  assert.deepEqual(groups.map(g => g.rows.every(r => r.starred)), [true, false, false])
+})
+
 test('firstCall: the oldest call she has not answered, in one line (what "Esperam você" shows)', () => {
   const b = new MarkBoard()
   assert.equal(b.firstCall('c'), undefined)
