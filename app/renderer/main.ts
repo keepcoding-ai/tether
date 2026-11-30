@@ -145,6 +145,7 @@ import { loadTerminalFonts, TerminalThemeDialog, terminalFontsLoaded } from './t
 import { restartDaemonSituation, trayFirstCloseSituation } from './tray-situations.ts'
 import { ALLOW_SUSPEND_LABEL, AUTO_SUSPEND_OFF, canSuspendNow, DEFAULT_SUSPEND, isBusyTurn, NO_SUSPEND_LABEL, normalizeSuspend, SUSPEND_SWEEP_MS, SuspendBook, sweepSuspend, type SuspendCandidate, type SuspendOutcome, type SuspendSettings } from './suspend.ts'
 import { appStartsPane, reconcileLayoutWants, wantMark, type WantMark } from './slot-want.ts'
+import { HibernationStops, offersHibernate } from './hibernate-rules.ts'
 import { watchOverlays } from './overlay-freeze.ts'
 
 const COMPONENT = TERMINAL_COMPONENT
@@ -1494,7 +1495,7 @@ async function hibernatePanes(ids: string[], where: string, before?: () => void,
   scheduleSave()
   // The slot keeps the intent (want 'asleep'): a live one through its stop, a stopped one (suspended, ended) through set-want.
   await Promise.all(states.map(s => isLiveSlot(s)
-    ? window.tether.request({ t: 'stop', slotId: s.slotId, why: 'hibernate' })
+    ? hibernations.run(s.slotId, () => window.tether.request({ t: 'stop', slotId: s.slotId, why: 'hibernate' }), () => { renderSlot(s.slotId); refreshSessions() })
     : s.want === 'asleep' ? undefined : window.tether.request({ t: 'set-want', slotId: s.slotId, want: 'asleep' })))
   for (const s of states) renderSlot(s.slotId)
   refreshSessions()
@@ -1564,10 +1565,10 @@ function noSuspendMenuEntry(slotId: string): MenuEntry[] {
   return [{ icon: 'push-pin', label: on ? ALLOW_SUSPEND_LABEL : NO_SUSPEND_LABEL, checked: on, run: () => setNoSuspend(slotId, !on) }]
 }
 
-/** "Hibernar guia": a live pane that is not restarting or stopping. */
+/** "Hibernar guia": a live pane that is not restarting or stopping, nor already on its way to sleep. */
 function hibernateMenuEntry(slotId: string): MenuEntry[] {
   const slot = slots.get(slotId)
-  if (!slot || !(isLiveSlot(slot) || suspended.has(slotId)) || slot.restarting || slot.stopping) return []
+  if (!slot || !offersHibernate(slot, suspended.has(slotId), hibernations.has(slotId))) return []
   return [{ icon: 'moon', label: 'Hibernar guia', run: () => { void hibernatePanes([slotId], `da guia "${panelTitle(slot)}"`) } }]
 }
 
@@ -3291,6 +3292,8 @@ async function onConnection(state: ConnectionState): Promise<void> {
 let asleepPanes = new Set<string>()
 /** Panes put to sleep by their desk's hibernation (layout `deskSleptPanes`): the ones waking the desk resumes. */
 let deskSleptPanes = new Set<string>()
+/** Panes whose hibernation's stop the daemon has not answered: "Hibernar guia" is not offered (hibernate-rules.ts). */
+const hibernations = new HibernationStops()
 
 // ---------- panes suspended to save resources (app/renderer/suspend.ts) ----------
 
@@ -5052,7 +5055,7 @@ const commandHost: CommandHost = {
   toggleUnread: id => { const s = slots.get(id); if (s) void setUnread(id, !s.attentionHeld) },
   suspendPane: id => { void suspendPane(id) },
   toggleNoSuspend: id => setNoSuspend(id, !suspended.isNoSuspend(id)),
-  hibernatePane: id => { const s = slots.get(id); if (s && (isLiveSlot(s) || suspended.has(id))) void hibernatePanes([id], `da guia "${panelTitle(s)}"`) },
+  hibernatePane: id => { const s = slots.get(id); if (s && (isLiveSlot(s) || suspended.has(id)) && !hibernations.has(id)) void hibernatePanes([id], `da guia "${panelTitle(s)}"`) },
   toggleDetails: id => { if (slots.has(id)) togglePaneDetails(id) },
   copyLink: id => copyPaneLink(id),
   copyFolder: id => { const f = liveTypeOf(paneTypes, id)?.folderOf?.(id); if (f) window.tether.writeClipboard(f); else if (slots.has(id)) copyFolder(id) },

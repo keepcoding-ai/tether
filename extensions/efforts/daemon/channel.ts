@@ -5,7 +5,7 @@
 import type { Channels } from '../../channels/daemon/fanout.ts'
 import { slugBase } from '../../channels/rules.ts'
 import type { EffortsStore } from './store.ts'
-import { USER, type Author, type Effort } from '../rules.ts'
+import { USER, type Author, type ChannelInfo, type Effort } from '../rules.ts'
 
 /** The longest room name an effort's title gives (before a collision's `-2`). */
 export const ROOM_MAX = 32
@@ -30,6 +30,11 @@ const reasonOf = (e: unknown): string => (e as { code?: string } | null)?.code ?
 async function noteFailure(tie: ChannelTie, effort: Effort, what: string, why: string): Promise<void> {
   tie.log(`effort ${effort.id}: ${what}: ${why}`)
   await tie.store.note(effort.id, `${what} (${why})`, TETHER_AUTHOR).catch((e: unknown) => tie.log(`effort ${effort.id}: nota da falha: ${reasonOf(e)}`))
+}
+
+/** An effort's summary as the screen gets it: with `channelPending` while its channel is being made. */
+export function withChannelInfo<T extends { id: string }>(store: EffortsStore, x: T): T & ChannelInfo {
+  return store.channelPending(x.id) ? { ...x, channelPending: true } : x
 }
 
 /** Opens the channel of a new effort and writes its id into the effort; the effort as it is after. */

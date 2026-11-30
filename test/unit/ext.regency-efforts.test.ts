@@ -36,6 +36,22 @@ const input = (extra: Partial<RegencyInput> = {}): RegencyInput => ({
   agents: [{ id: 'a1', kind: 'claude', name: 'conferente' }], since: {}, collapsed: [], ...extra,
 })
 
+test('a line says its channel is on its way until it is listed; a listed one, open or closed, is its channel', () => {
+  const rowOf = (e: EffortInput) => effortsOf(input({
+    channels: [channel('c1'), channel('c2', { closed: { at: '2026-11-29T10:00:00Z', by: 'user' } } as Partial<ChannelSummary>)],
+    efforts: efforts({ efforts: [e] }),
+  }))!.groups.find(g => g.status === 'doing')!.rows[0]!
+  const soon = rowOf(effort('e1', { channelSoon: true }))
+  assert.deepEqual([soon.channel, soon.channelSoon], [undefined, true], 'being made')
+  const unlisted = rowOf(effort('e1', { channel: 'c9', channelSoon: true }))
+  assert.deepEqual([unlisted.channel, unlisted.channelSoon], [undefined, true], 'not listed yet')
+  for (const id of ['c1', 'c2']) {
+    const known = rowOf(effort('e1', { channel: id }))
+    assert.deepEqual([known.channel, 'channelSoon' in known], [id, false])
+  }
+  assert.equal('channelSoon' in rowOf(effort('e1')), false, 'no channel')
+})
+
 describe('regency with efforts: "Esperam você"', () => {
   test('one card per open decision, first, the oldest asked first; options carried; "Conferir" closes the list', () => {
     const w = waitingOf(input({ efforts: efforts({

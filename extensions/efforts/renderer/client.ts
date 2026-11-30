@@ -1,7 +1,7 @@
 // The screen's client of the efforts daemon: one cache of the summaries and the labels, kept live by the events (`effort`,
 // `labels`); the question of an open decision rides in the summary. The cache holds at most MAX_EFFORTS summaries. No timer here.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { Label, Summary } from '../rules.ts'
+import type { Label, ScreenSummary } from '../rules.ts'
 import { CODE_BATCH, type CodeState } from './code-rules.ts'
 
 /** What the client needs of the app: `TetherUi.daemon`. */
@@ -25,7 +25,7 @@ export type Change =
 
 export class EffortsClient {
   private readonly daemon: EffortsDaemon
-  private readonly byId = new Map<string, Summary>()
+  private readonly byId = new Map<string, ScreenSummary>()
   private labelList: Label[] = []
   private readonly listeners = new Set<(c: Change) => void>()
   private subs: IDisposable[] = []
@@ -84,8 +84,8 @@ export class EffortsClient {
   /** The words of the last failure to load (the screen shows them with a retry); undefined when fine. */
   get error(): string | undefined { return this.failure }
 
-  list(): Summary[] { return [...this.byId.values()] }
-  get(id: string): Summary | undefined { return this.byId.get(id) }
+  list(): ScreenSummary[] { return [...this.byId.values()] }
+  get(id: string): ScreenSummary | undefined { return this.byId.get(id) }
   labels(): readonly Label[] { return this.labelList }
   label(id: string): Label | undefined { return this.labelList.find(l => l.id === id) }
   /** The person's own request (any act of the daemon by its name). */
@@ -100,7 +100,7 @@ export class EffortsClient {
   start(): void {
     if (this.subs.length > 0) return
     this.subs = [
-      this.daemon.onEvent<{ id: string; summary?: Summary }>('effort', e => { this.apply(e) }),
+      this.daemon.onEvent<{ id: string; summary?: ScreenSummary }>('effort', e => { this.apply(e) }),
       this.daemon.onEvent<{ labels: Label[] }>('labels', e => { this.labelList = e.labels; this.emit({ kind: 'labels' }) }),
     ]
     void this.load()
@@ -113,10 +113,10 @@ export class EffortsClient {
       try {
         const labels = await this.daemon.request<Label[] | { labels: Label[] }>('labels')
         this.labelList = Array.isArray(labels) ? labels : labels.labels
-        const fresh = new Map<string, Summary>()
+        const fresh = new Map<string, ScreenSummary>()
         let cursor: string | undefined
         do {
-          const page = await this.daemon.request<{ efforts: Summary[]; next?: string }>('list', { limit: PAGE, ...(cursor ? { cursor } : {}) })
+          const page = await this.daemon.request<{ efforts: ScreenSummary[]; next?: string }>('list', { limit: PAGE, ...(cursor ? { cursor } : {}) })
           for (const s of page.efforts) if (fresh.size < MAX_EFFORTS) fresh.set(s.id, s)
           cursor = fresh.size >= MAX_EFFORTS ? undefined : page.next
         } while (cursor)
@@ -141,7 +141,7 @@ export class EffortsClient {
     this.listeners.clear()
   }
 
-  private apply(e: { id: string; summary?: Summary }): void {
+  private apply(e: { id: string; summary?: ScreenSummary }): void {
     this.touched.add(e.id)
     if (e.summary) { this.byId.set(e.id, e.summary); if (this.codeById.has(e.id)) this.codeStale.add(e.id) }
     else { this.byId.delete(e.id); this.codeById.delete(e.id); this.codeStale.delete(e.id) }

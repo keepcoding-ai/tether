@@ -2,7 +2,7 @@
 // no import of the renderer host; it knows nothing of its readers. The efforts extension publishes its source here in
 // `activate` (embed-source.ts); with efforts off the feed is inactive: `available()` is false, the lists are empty and the acts
 // are refused. The same pattern as channels/renderer/embed.ts (`channelEmbeds`).
-import type { Summary } from '../rules.ts'
+import type { ScreenSummary } from '../rules.ts'
 
 /** An open decision of an effort, with the effort and who asked. */
 export interface EffortDecision {
@@ -43,7 +43,7 @@ export interface WorkbenchDock {
 export interface EffortEmbedSource {
   /** The efforts' daemon answered once (before that, the lists are not the truth yet). */
   loaded(): boolean
-  list(): readonly Summary[]
+  list(): readonly ScreenSummary[]
   decisions(): readonly EffortDecision[]
   /** The list or the decisions changed. */
   onDidChange(listener: () => void): { dispose(): void }
@@ -63,7 +63,7 @@ export interface EffortEmbedSource {
 export interface EffortEmbedFeed {
   /** efforts is on in this process and its daemon answered. */
   available(): boolean
-  list(): readonly Summary[]
+  list(): readonly ScreenSummary[]
   decisions(): readonly EffortDecision[]
   /** The list or the decisions changed, or the feed turned on or off. A listener lives across publications. */
   onDidChange(listener: () => void): { dispose(): void }

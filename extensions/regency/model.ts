@@ -95,6 +95,8 @@ export interface EffortInput {
   openDecisions: number
   /** The effort's channel id, when it has one. */
   channel?: string
+  /** The channel is being made, or is not listed yet: a click waits for it (effort-click-rules.ts `waiting`). */
+  channelSoon?: true
   /** ISO time of the last change. */
   updated: string
 }
@@ -164,6 +166,8 @@ export interface EffortRow {
   decisions: number
   /** The effort's channel (its id), open or closed, when the input knows it: what the star is put on. */
   channel?: string
+  /** The channel is on its way: a click opens it once it comes. */
+  channelSoon?: true
   /** The channel has the person's star. */
   starred?: true
   /** The channel's marks, when this line is the channel's one place (a closed channel keeps its own line, in Encerrados). */
@@ -479,7 +483,7 @@ function effortRow(input: RegencyInput, links: Links, e: EffortInput): EffortRow
   const ch = e.channel && links.effortOf.get(e.channel) === e ? links.channels.get(e.channel) : undefined
   return {
     target: { kind: 'effort', id: e.id }, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, decisions: e.openDecisions,
-    ...(ch ? { channel: ch.id } : {}),
+    ...(ch ? { channel: ch.id } : e.channelSoon ? { channelSoon: true as const } : {}),
     ...(ch?.starred === true ? { starred: true as const } : {}),
     ...(ch && elsewhereOf(input, links, ch) ? { marks: { ...(input.channelMarks[ch.id] ?? NO_MARKS) } } : {}),
   }

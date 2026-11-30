@@ -59,6 +59,15 @@ export function flatRows(model: RegencyModel, view: 'desk' | 'agent'): FlatRow[]
 /** The slice of a keyboard event the rules read (a DOM `KeyboardEvent` fits). */
 export interface KeyInput { key: string; shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean }
 
+/**
+ * The keyboard is on the pane itself (the automatic focus of an entry, on no line yet): a plain arrow enters its lines. Any
+ * other key is not an entry (Tab is the browser's: it goes to the first control by itself).
+ */
+export function entersPane(ev: KeyInput): boolean {
+  if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return false
+  return ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'ArrowLeft' || ev.key === 'ArrowRight'
+}
+
 /** What a key asks for. `undefined` means the key is not the tree's: the caller does not prevent it. */
 export type TreeStep =
   | { type: 'focus'; key: string }

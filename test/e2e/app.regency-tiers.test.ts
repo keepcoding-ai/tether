@@ -36,6 +36,7 @@ import { USER } from '../../extensions/channels/rules.ts'
 import type { RegencyLayout } from '../../extensions/regency/renderer/layout-rules.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
 type SysSnap = { column: string; section: string; view: { section: string } }
@@ -44,6 +45,7 @@ type Rect = { left: number; top: number; right: number; bottom: number; width: n
 type Hooks = {
   panelIds(): string[]
   activeDesk(): string
+  switchDesk(id: string): void
   runCommand(id: string): Promise<string>
   peekState(): { open: boolean; pane?: string; mode?: 'modal' | 'docked' }
   ext: {
@@ -82,6 +84,8 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   env.TETHER_PIPE = pipe
   env.TETHER_HOME = home
   env.TETHER_E2E_HIDDEN = '1'
+  // computer is off: while on, the app registers a real global Windows shortcut (Ctrl+Alt+Esc) on the person's machine.
+  turnComputerOff(home)
   delete env.NODE_TEST_CONTEXT
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   const page = await app.firstWindow()
@@ -89,6 +93,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   page.on('pageerror', e => console.error(`renderer error: ${e.stack}`))
   page.on('console', m => { if (m.type() === 'error') console.error(`renderer console: ${m.text()}`) })
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  await confirmComputerOff(home)
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1500, 900) })
   await page.waitForFunction(() => typeof window.__tether.ext?.regency?.tiers === 'function')
   return { app, page }
@@ -221,9 +226,50 @@ test('regency tiers: the tablet and the TV designs, and back to the desktop', { 
     }
 
     // Into the Regency, with a conversation in the centre and someone waiting for the person.
-    await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
-    await page.waitForFunction(d => window.__tether.activeDesk() === d, DESK)
-    await page.waitForFunction(p => window.__tether.panelIds().includes(p), PANE)
+    const enter = async (): Promise<void> => {
+      await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
+      await page.waitForFunction(d => window.__tether.activeDesk() === d, DESK)
+      await page.waitForFunction(p => window.__tether.panelIds().includes(p), PANE)
+    }
+    const leave = async (): Promise<void> => {
+      await page.evaluate(() => window.__tether.switchDesk('desk-1'))
+      await page.waitForFunction(() => window.__tether.activeDesk() === 'desk-1')
+      await until('the keyboard out of the Regency', async () => !(await keyboard()).inside)
+    }
+    /** Where the keyboard is: the pane itself, or what in it (its line, its column, and whether it shows). */
+    const keyboard = (): Promise<{ pane: boolean; inside: boolean; shows: boolean; line?: string; first?: string; column?: string }> => page.evaluate(() => {
+      const d = (globalThis as any).document
+      const a = d.activeElement
+      const rg = d.querySelector('.rg:not(.off)')
+      const first = [...(rg?.querySelectorAll('[data-target]') ?? [])].find((e: any) => e.getClientRects().length > 0) as any
+      return {
+        pane: rg !== null && a === rg, inside: rg !== null && rg.contains(a), shows: a.getClientRects().length > 0,
+        line: a.dataset?.target, first: first?.dataset.target,
+        column: a.closest('.rg-left') ? 'left' : a.closest('.rg-right') ? 'right' : undefined,
+      }
+    })
+    await enter()
+
+    // With no channel in the centre the automatic focus is the pane's own, with a name, never a line (here the left column is
+    // empty: the first line on screen is the tree's). The first arrow or Tab goes in.
+    console.log('step 0: the keyboard of an entry')
+    await until('the tree has lines', async () => (await keyboard()).first !== undefined)
+    assert.equal((await layout())?.channelId, undefined, 'no channel in the centre')
+    await until('the entry put the keyboard on the pane itself', async () => (await keyboard()).pane)
+    assert.equal(await page.locator('.rg:not(.off)').and(page.getByRole('group', { name: 'Regência', exact: true })).count(), 1, 'the pane has a name for a screen reader')
+    await page.keyboard.press('ArrowDown')
+    const arrow = await keyboard()
+    assert.ok(arrow.line !== undefined && arrow.line === arrow.first && arrow.shows, `the first arrow goes to the first line on screen: ${JSON.stringify(arrow)}`)
+    assert.equal(arrow.column, 'right', 'the first line is the tree\'s (the left column is empty)')
+    await leave()
+    await enter()
+    await until('the keyboard is on the pane again', async () => (await keyboard()).pane)
+    await page.keyboard.press('Tab')
+    const tab = await keyboard()
+    assert.ok(tab.inside && !tab.pane && tab.shows, `Tab goes to a control on screen: ${JSON.stringify(tab)}`)
+    await leave()
+    await enter()
+    await until('the keyboard is on the pane a third time', async () => (await keyboard()).pane)
     const made = await ch.create(USER, { name: 'obra', title: 'Obra' })
     assert.ok(made.ok)
     const obra = made.channel.id
@@ -400,6 +446,38 @@ test('regency tiers: the tablet and the TV designs, and back to the desktop', { 
     for (const sel of ['.rg-side-seg', '.rg-trail', '.rg-qcol', '.rg-srail', '.rg-tabbar']) assert.equal(await shown(`.rg > ${sel}`), false, `${sel} out of the layout`)
     assert.equal(await shown('.rg-right .rg-reserved .rg-sys-open'), true, 'the foot carries "Sistema" again')
     assert.equal(await desk(), DESK, 'nothing came forward')
+
+    // ---- 4. the line the person goes to still turns the tablet's column; the automatic focus does not ----
+    console.log('step 4: the person\'s line')
+    await page.evaluate(() => window.__tether.ext.regency.select(undefined as unknown as string))
+    await until('no channel in the centre', async () => (await layout())?.channelId === undefined)
+    // The steps before left the side column on "Mesas": back to who waits, as a person who never turned it.
+    await widen(1024)
+    await until('the tablet, to turn the column back', async () => (await tiers()).tier === 'tablet')
+    await page.click('.rg-side-b[data-side="waiting"]')
+    await until('the column on who waits', async () => (await tiers()).side === 'waiting')
+    await widen(1500)
+    await until('the desktop to enter from', async () => (await tiers()).tier === 'desktop', 20_000)
+    await leave()
+    await enter()
+    await until('the keyboard is on the pane', async () => (await keyboard()).pane)
+    await widen(1024)
+    await until('the tablet by the automatic focus', async () => (await tiers()).tier === 'tablet')
+    await frames()
+    assert.equal((await tiers()).side, 'waiting', 'the automatic focus does not turn the column')
+    await page.screenshot({ path: join(SHOTS, 'tablet-entrada-sem-canal.png') })
+    await widen(1500)
+    await until('the desktop again', async () => (await tiers()).tier === 'desktop', 20_000)
+    // The person walks there by keys: Tab until the tree has the keyboard, then the arrows to the agent's line.
+    for (let i = 0; i < 60 && !((await keyboard()).column === 'right' && (await keyboard()).line); i++) await page.keyboard.press('Tab')
+    for (let i = 0; i < 10 && (await keyboard()).line !== `agent:${a}`; i++) await page.keyboard.press('ArrowDown')
+    assert.equal((await keyboard()).line, `agent:${a}`, 'she is on the line of the agent')
+    await widen(1024)
+    await until('the tablet by the person\'s line', async () => (await tiers()).tier === 'tablet')
+    await frames()
+    assert.equal((await tiers()).side, 'tether', 'the column follows the line the person is on')
+    const held = await keyboard()
+    assert.ok(held.column === 'right' && held.shows && held.line === `agent:${a}`, `the line keeps the keyboard, in view: ${JSON.stringify(held)}`)
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

@@ -43,6 +43,8 @@ export interface ColumnsContext {
   stalledOpen?: boolean
   /** The host puts the star: each line of a channel has its button (else a line with a star only shows the sign). */
   canStar?: boolean
+  /** The effort whose click waits for its channel. */
+  clickedEffort?: string | undefined
   /** The host opens an effort's tab: each effort's line has its button. */
   canOpenEffort?: boolean
 }
@@ -377,10 +379,13 @@ function effortLine(e: EffortRow, ctx: ColumnsContext, status = false): HTMLElem
   const r = row('rg-ef', e.target, [
     e.title, label, `de ${e.ownerName || 'ninguém'}`, ...(e.decisions > 0 ? ['decisão sua'] : []), ...marks.map(m => m.title),
   ].join(', '))
+  const click = e.target.id === ctx.clickedEffort ? 'O canal vai abrir assim que chegar'
+    : e.channelSoon ? 'Clique abre o canal assim que ele chegar'
+      : e.channel !== undefined ? 'Clique abre o canal' : 'Clique abre a guia'
   const tab = ctx.canOpenEffort ? lineButton('tab', 'effort-tab', 'clipboard-text', `Abrir a guia da frente ${e.title}`) : undefined
   r.title = [
     `${e.title} · ${e.ownerName || 'sem dono'}${status ? ` · ${label}` : ''}`,
-    `${e.channel !== undefined ? 'Clique abre o canal' : 'Clique abre a guia'} · Alt espia · Ctrl espia ampliado`,
+    `${click} · Alt espia · Ctrl espia ampliado`,
     'Enter faz o mesmo que o clique · Espaço espia',
     ...(tab ? ['O botão ao lado abre a guia'] : []),
   ].join('\n')

@@ -9,25 +9,26 @@ import { agentExecutor } from '../../src/agents/agent-exec.ts'
 import { channelsReady } from '../channels/daemon.ts'
 import { deskPort } from '../for-agents/daemon.ts'
 import { deskOwnerFeed, type DeskOwnerFeed } from '../for-agents/desk-owners.ts'
+import { withChannelInfo } from './daemon/channel.ts'
 import { createCodeKit } from './daemon/code.ts'
 import { reconcileDesks, watchDeskOwners, withDesk, type DeskInfo } from './daemon/desk.ts'
 import type { EffortsCtx } from './daemon/ops.ts'
 import { registerEffortRequests } from './daemon/requests.ts'
 import { openEffortsStore, type ChangeEvent } from './daemon/store.ts'
 import { registerEffortVerbs } from './daemon/verbs.ts'
-import type { Label, Summary } from './rules.ts'
+import type { Label, ScreenSummary } from './rules.ts'
 
 export { manifest } from './manifest.ts'
 
 /** Event `effort`: one effort after a change; `summary` absent when it is gone. */
-export interface EffortEvent { id: string; summary?: Summary & DeskInfo }
+export interface EffortEvent { id: string; summary?: ScreenSummary & DeskInfo }
 /** Event `labels`: the catalog after a change. */
 export interface LabelsEvent { labels: Label[] }
 
 /** Wires the store's changes to the screen's events. */
 export function emitChanges(api: Pick<TetherDaemon, 'events' | 'log'>, ctx: EffortsCtx): () => void {
   return ctx.store.onChange((e: ChangeEvent) => {
-    if (e.kind === 'effort') { api.events.emit('effort', { id: e.id, ...(e.summary ? { summary: withDesk(ctx, e.summary) } : {}) } satisfies EffortEvent); return }
+    if (e.kind === 'effort') { api.events.emit('effort', { id: e.id, ...(e.summary ? { summary: withChannelInfo(ctx.store, withDesk(ctx, e.summary)) } : {}) } satisfies EffortEvent); return }
     void ctx.store.labels().then((labels) => api.events.emit('labels', { labels } satisfies LabelsEvent))
       .catch((err: unknown) => api.log(`efforts: catálogo de labels: ${(err as Error).message}`))
   })

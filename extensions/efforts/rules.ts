@@ -194,6 +194,13 @@ export function numberedName(name: string, n: number): string {
   return dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`
 }
 
+/**
+ * What only the screen's view of a summary adds: the effort's channel is being made right now (known only to this run of the
+ * daemon, never written). With no `channel` and without it, the effort has none; an older daemon never sends it.
+ */
+export interface ChannelInfo { channelPending?: true }
+export type ScreenSummary = Summary & ChannelInfo
+
 /** Summary from the effort and the two counts that live in other files. */
 export function summaryOf(e: Effort, openDecisions: number, attachments: number, question?: Decision): Summary {
   return {

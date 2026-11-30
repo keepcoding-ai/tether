@@ -6,7 +6,9 @@
 //   3. the section's "+" opens "Novo effort" and the effort made there shows too;
 //   4. an agent's decision with options is a card in "Esperam você"; answering by an option takes it out of there and off the
 //      Workbench's card, and the status does not change;
-//   5. an effort in "Para conferir" is a "Conferir" card; "Aceitar" takes it to Concluído.
+//   5. an effort in "Para conferir" is a "Conferir" card; "Aceitar" takes it to Concluído;
+//   7b. a click made before the channel is there (while it is made, and while the list does not have it) opens it in the
+//      centre once it comes, and nothing when the person went elsewhere, the time ran out or the channel was not made.
 // Run alone: node --test --test-force-exit test/e2e/app.regency-efforts.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -32,9 +34,11 @@ import type { EffortsCtx } from '../../extensions/efforts/daemon/ops.ts'
 import { registerEffortRequests } from '../../extensions/efforts/daemon/requests.ts'
 import { openEffortsStore } from '../../extensions/efforts/daemon/store.ts'
 import { registerEffortVerbs } from '../../extensions/efforts/daemon/verbs.ts'
+import { USER } from '../../extensions/efforts/rules.ts'
 import { EXT_ID } from '../../extensions/efforts/manifest.ts'
 import type { RegencyModel } from '../../extensions/regency/model.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -47,7 +51,7 @@ type Hooks = {
   movePaneToDesk(paneId: string, deskId: string): void
   ext: {
     efforts: { open(): void; openEffort(id: string): void; request(name: string, args?: unknown): Promise<any> }
-    regency: { model(): RegencyModel; layout(): { channelId?: string; effortFolds?: string[] } | undefined }
+    regency: { model(): RegencyModel; layout(): { channelId?: string; effortFolds?: string[] } | undefined; toast(): { text: string } | undefined }
   }
 }
 declare const window: { __tether: Hooks }
@@ -68,14 +72,25 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   env.TETHER_PIPE = pipe
   env.TETHER_HOME = home
   env.TETHER_E2E_HIDDEN = '1'
+  // computer is off: while on, the app registers a real global Windows shortcut (Ctrl+Alt+Esc) on the person's machine.
+  turnComputerOff(home)
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   const page = await app.firstWindow()
   page.setDefaultTimeout(15_000)
   page.on('pageerror', e => console.error(`renderer error: ${e.stack}`))
   page.on('console', m => { if (m.type() === 'error') console.error(`renderer ${m.type()}: ${m.text()}`) })
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  await confirmComputerOff(home)
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1500, 900) })
   return { app, page }
+}
+
+/** A door the test closes and opens: what passes by it waits while it is closed. */
+class Gate {
+  private shut: PromiseWithResolvers<void> | undefined
+  close(): void { this.shut ??= Promise.withResolvers<void>() }
+  open(): void { this.shut?.resolve(); this.shut = undefined }
+  async pass(): Promise<void> { while (this.shut) await this.shut.promise }
 }
 
 test('regency with efforts: the Workbench tab, the section, decisions and "Conferir"', { timeout: 420_000 }, async () => {
@@ -114,7 +129,19 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
   own.add(chApi.delivery.enable())
   const api: ChannelsApi = { slots: chApi.slots, attention: chApi.attention, delivery: chApi.delivery, events: chApi.events, settings: { get: () => undefined }, log: m => logs.push(m) }
   const ch: Channels = createChannels(api, await openStore(fsIo, home))
-  for (const d of registerChannelRequests(chApi, Promise.resolve(ch))) own.add(d)
+  // Two things of the channels wait while the test says so: the making of an effort's channel, and the screen's list of them.
+  const making = new Gate()
+  const listing = new Gate()
+  let refuseNext = false
+  const openLinked = ch.linked.open.bind(ch.linked)
+  ch.linked.open = async (...args) => {
+    await making.pass()
+    if (refuseNext) { refuseNext = false; throw new Error('the test refuses this channel') }
+    return openLinked(...args)
+  }
+  const handle: typeof chApi.requests.handle = (name, fn) =>
+    chApi.requests.handle(name, name === 'list' ? async (args: Parameters<typeof fn>[0], c) => { await listing.pass(); return fn(args, c) } : fn)
+  for (const d of registerChannelRequests({ ...chApi, requests: { ...chApi.requests, handle } }, Promise.resolve(ch))) own.add(d)
   const doorApi = door.apiFor(EXT_ID, own)
   const store = openEffortsStore({ io: fsIo, home })
   await store.ready
@@ -276,6 +303,8 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     await row3.waitFor()
     await until('the channel is known on the screen', async () => (await model()).conversations.open.some(c => c.target.id === chan3))
     await until('the row has its channel mark ready', async () => (await model()).efforts?.groups.some(g => g.rows.some(r => r.target.id === e3)) === true)
+    // The row is painted on the frame after the model has the channel.
+    await until('the row says what its click does', async () => /\nClique abre o canal · /.test(await row3.getAttribute('title') ?? ''))
     assert.match(await row3.getAttribute('title') ?? '', /Clique abre o canal · Alt espia · Ctrl espia ampliado\nEnter faz o mesmo que o clique · Espaço espia\nO botão ao lado abre a guia$/)
     await row3.click()
     await until('the centre shows the effort\'s channel', async () => (await page.evaluate(() => window.__tether.ext.regency.layout()))?.channelId === chan3)
@@ -291,6 +320,137 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     await page.locator('#ctx-menu').waitFor()
     await page.locator('#ctx-menu', { hasText: 'Abrir como guia' }).getByText('Abrir como guia').click()
     await until('the effort tab opened', async () => (await page.evaluate(() => window.__tether.panelIds())).includes(`effort:${e3}`))
+
+    // ---- 7b. a click before the channel is there ----
+    console.log('step 7b')
+    const regencyTab = page.locator('.dv-tab:has(.tether-tab[data-pane-type="regency"])')
+    await regencyTab.click()
+    await page.waitForSelector('.rg .rg-efforts:not([hidden])')
+    const centre = async (): Promise<string | undefined> => (await page.evaluate(() => window.__tether.ext.regency.layout()))?.channelId
+    const toast = (): Promise<string | undefined> => page.evaluate(() => window.__tether.ext.regency.toast()?.text)
+    const tabOf = async (id: string): Promise<boolean> => (await page.evaluate(() => window.__tether.panelIds())).includes(`effort:${id}`)
+    const rowNamed = (title: string) => page.locator('.rg-efforts .rg-ef', { hasText: title })
+    const says = (title: string, words: string): Promise<void> =>
+      until(`"${title}" says "${words}"`, async () => (await rowNamed(title).getAttribute('title') ?? '').includes(`\n${words} · Alt espia`))
+    const busy = async (title: string): Promise<boolean> => (await rowNamed(title).getAttribute('aria-busy')) === 'true'
+    const frames = (): Promise<void> => page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
+    const SOON = 'Clique abre o canal assim que ele chegar'
+    const channelOf = async (id: string): Promise<string | undefined> => (await request('read', { effort: id })).effort.channel
+    assert.equal(await centre(), chan3)
+
+    // While the channel is being made: the effort is announced, its `create` has no answer yet.
+    making.close()
+    let answered = false
+    const creating = request('create', { title: 'Canal em criação', owner: ana }).then(r => { answered = true; return r.id as string })
+    await says('Canal em criação', SOON)
+    const eA = (await rowNamed('Canal em criação').getAttribute('data-target'))!.slice('effort:'.length)
+    await rowNamed('Canal em criação').click()
+    await until('the row is busy', () => busy('Canal em criação'))
+    await says('Canal em criação', 'O canal vai abrir assim que chegar')
+    assert.equal(answered, false, 'the channel was not made yet')
+    assert.equal(await centre(), chan3, 'nothing changed in the centre meanwhile')
+    assert.equal(await tabOf(eA), false, 'no tab was opened')
+    await page.screenshot({ path: join(SHOTS, 'clique-a-espera.png') })
+    making.open()
+    assert.equal(await creating, eA)
+    const chanA = await channelOf(eA)
+    assert.ok(chanA)
+    await until('its channel is in the centre', async () => (await centre()) === chanA)
+    await until('the row is selected, no longer busy', async () => (await rowNamed('Canal em criação').getAttribute('aria-current')) === 'true' && !(await busy('Canal em criação')))
+    assert.equal(await tabOf(eA), false)
+    assert.equal(await page.locator('.rg-embed').isVisible(), true)
+    await page.screenshot({ path: join(SHOTS, 'clique-canal-aberto.png') })
+
+    // The channel exists, and the screen's list does not have it yet.
+    listing.close()
+    const eB = (await request('create', { title: 'Canal fora da lista', owner: ana })).id as string
+    const chanB = await channelOf(eB)
+    assert.ok(chanB)
+    await says('Canal fora da lista', SOON)
+    await rowNamed('Canal fora da lista').click()
+    await until('the row is busy', () => busy('Canal fora da lista'))
+    assert.equal(await centre(), chanA)
+    assert.equal(await tabOf(eB), false)
+    listing.open()
+    await until('its channel is in the centre', async () => (await centre()) === chanB)
+    assert.equal(await tabOf(eB), false)
+
+    // The person chooses another channel meanwhile: the one that comes later does not take its place.
+    listing.close()
+    const eC = (await request('create', { title: 'Escolhi outro canal', owner: ana })).id as string
+    await says('Escolhi outro canal', SOON)
+    await rowNamed('Escolhi outro canal').click()
+    await until('the row is busy', () => busy('Escolhi outro canal'))
+    await rowNamed('Canal em criação').click()
+    await until('the other channel is in the centre', async () => (await centre()) === chanA)
+    assert.equal(await busy('Escolhi outro canal'), false, 'the click that waited was dropped')
+    listing.open()
+    await says('Escolhi outro canal', 'Clique abre o canal')
+    await frames()
+    assert.equal(await centre(), chanA, 'the centre stays where the person went')
+    assert.equal(await tabOf(eC), false)
+
+    // She goes to the Workbench (another tab of the same desk) and comes back: nothing changed here either.
+    listing.close()
+    const eD = (await request('create', { title: 'Fui para a Bancada', owner: ana })).id as string
+    const chanD = await channelOf(eD)
+    await says('Fui para a Bancada', SOON)
+    await rowNamed('Fui para a Bancada').click()
+    await until('the row is busy', () => busy('Fui para a Bancada'))
+    await page.locator('.dv-tab:has(.tether-tab[data-pane-type="efforts-workbench"])').click()
+    await page.locator('.rg').waitFor({ state: 'hidden' })
+    listing.open()
+    await until('its channel is known', async () => (await model()).conversations.open.some(c => c.target.id === chanD))
+    await frames()
+    assert.equal(await centre(), chanA, 'the centre did not change while she was away')
+    await regencyTab.click()
+    await says('Fui para a Bancada', 'Clique abre o canal')
+    await frames()
+    assert.equal(await centre(), chanA, 'nor when she came back')
+
+    // The list does not bring it in time: she is told, nothing opens by itself, and the next click (the channel known) opens it.
+    listing.close()
+    const eE = (await request('create', { title: 'Canal que demorou', owner: ana })).id as string
+    const chanE = await channelOf(eE)
+    await says('Canal que demorou', SOON)
+    await rowNamed('Canal que demorou').click()
+    await until('told that it is not available', async () => (await toast()) === 'O canal desta frente ainda não está disponível')
+    assert.equal(await busy('Canal que demorou'), false)
+    listing.open()
+    await says('Canal que demorou', 'Clique abre o canal')
+    await frames()
+    assert.equal(await centre(), chanA, 'the channel that came late opened nothing')
+    assert.equal(await tabOf(eE), false)
+    await rowNamed('Canal que demorou').click()
+    await until('the next click opens it', async () => (await centre()) === chanE)
+
+    // The channel is not made: she is told, nothing opens by itself, and the next click opens the tab.
+    making.close()
+    refuseNext = true
+    const failing = request('create', { title: 'Canal que falhou', owner: ana }).then(r => r.id as string)
+    await says('Canal que falhou', SOON)
+    await rowNamed('Canal que falhou').click()
+    await until('the row is busy', () => busy('Canal que falhou'))
+    making.open()
+    const eF = await failing
+    await until('told that it has no channel', async () => (await toast()) === 'Esta frente ficou sem canal. Clique de novo para abrir a guia')
+    assert.equal(await centre(), chanE)
+    assert.equal(await tabOf(eF), false, 'nothing opened by itself')
+    await says('Canal que falhou', 'Clique abre a guia')
+    await rowNamed('Canal que falhou').click()
+    await until('the next click opens the tab', () => tabOf(eF))
+    assert.equal(await centre(), chanE)
+
+    // A closed channel opens in the centre, to be read.
+    await regencyTab.click()
+    await rowNamed('Canal fora da lista').waitFor()
+    assert.ok((await ch.close(USER, chanB)).ok)
+    await until('its channel is closed on the screen', async () => !(await model()).conversations.open.some(c => c.target.id === chanB))
+    await says('Canal fora da lista', 'Clique abre o canal')
+    await rowNamed('Canal fora da lista').click()
+    await until('the closed channel is in the centre', async () => (await centre()) === chanB)
+    await page.locator('.rg-closed-bar:not([hidden])').waitFor()
+    assert.equal(await tabOf(eB), false)
 
     // ---- 8. "Canais" folds like the other sections, is kept, and sums the unread when folded ----
     console.log('step 8')
@@ -310,6 +470,8 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     await until('open again', async () => (await page.locator('.rg-chan-tg').getAttribute('aria-expanded')) === 'true')
   } finally {
     contribution.channels = savedChannels
+    making.open()
+    listing.open()
     if (app) await killElectron(app, root).catch(() => {})
     ch.dispose()
     await door.delivery.flush().catch(() => {})
