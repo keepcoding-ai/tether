@@ -64,6 +64,11 @@ export interface PaneType extends PaneLayout {
   contextFlags?(id: string): readonly string[]
   /** What closing it leaves for "reopen the last closed pane"; undefined = nothing to reopen. */
   closedEntry?(id: string): ClosedEntry | undefined
+  /**
+   * Before someone who is not the person closes the pane: saves what is typed in it. False when something would be lost
+   * (the pane then stays open). Absent: nothing to lose.
+   */
+  settle?(id: string): boolean | Promise<boolean>
   /** The keyboard to the pane. */
   focus?(id: string): void
   /** "Renomear painel" (F2). */

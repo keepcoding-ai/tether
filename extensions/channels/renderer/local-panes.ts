@@ -62,6 +62,7 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
     follow: (target, opts) => ui.links.follow(target, opts),
     resolvePath: candidate => ui.links.resolvePath(candidate),
     linkMenu: (x, y, target) => { ui.links.showMenu(x, y, target) },
+    linkElement: (target, opts) => ui.links.element(target, opts),
     menu: (x, y, entries) => ui.menus.context(x, y, entries),
     ask: spec => ui.dialogs.ask(spec),
     run: (command, args) => ui.commands.run(command, args),
@@ -172,6 +173,11 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
       create: () => new views.View() as unknown as IContentRenderer,
       createTab: () => new ChannelTab() as unknown as ITabRenderer,
       has: id => id.startsWith(CHANNEL_PANE_PREFIX) && tabOf(channelIdOfPane(id)) !== undefined,
+      // A speech or a poll being written lives only in the box.
+      settle: id => {
+        const box = tabOf(channelIdOfPane(id))?.snapshot().composer
+        return !box || (box.text.trim() === '' && box.attach.chips.length === 0 && !box.poll.open)
+      },
       // The channel's one menu, from `channelMenu` (texts.ts): the tab's right click and the bar's "⋯" both land here.
       // The menu takes headings (the core's `fromExtMenu`); only the declared parameter type of `context` leaves them out.
       tabMenu: (id, x, y) => ui.menus.context(x, y, (tabOf(channelIdOfPane(id))?.menuRows(id) ?? []) as ContextMenuEntry[]),

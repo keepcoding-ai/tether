@@ -51,10 +51,10 @@ describe('tether://channel/<id>', () => {
     assert.deepEqual(detectUrlLinks('veja tether://channel/c_abc1234, ok').map(l => l.url), ['tether://channel/c_abc1234'])
   })
 
-  test('the menu: open channel (with the key) and copy link; copy gives the stable address', () => {
+  test('the menu: open in a tab (with the key) and copy link; copy gives the stable address', () => {
     const target = { kind: 'channel', id: 'c_abc1234' } as const
     assert.deepEqual(linkMenuPlan(target, { peekable: false, mac: false }), [
-      { action: 'follow', label: 'Abrir canal', icon: 'arrow-square-out', hint: 'Ctrl+clique' },
+      { action: 'follow', label: 'Abrir em guia', icon: 'arrow-square-out', hint: 'Ctrl+clique' },
       'sep',
       { action: 'copy', label: 'Copiar link', icon: 'copy' },
     ])

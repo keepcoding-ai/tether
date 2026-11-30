@@ -8,7 +8,7 @@ import { after, before, describe, test } from 'node:test'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
-import { pausePath, slotAttentionPath, slotPauseReportPath, slotPauseRequestPath } from '../../src/core/paths.ts'
+import { pausePath, slotsDir, slotAttentionPath, slotPauseReportPath, slotPauseRequestPath } from '../../src/core/paths.ts'
 import { DaemonError } from '../../src/daemon/client.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
@@ -234,8 +234,11 @@ describe('pause: remove, cancel, resume', () => {
     const a = await agent(rec, home, 'a')
     const b = await agent(rec, home, 'b')
     const batch = await stopped(rec, home, events, [a, b])
-    // b becomes mid-turn (the hook says a turn started)
-    await turn(rec, home, b, 'start')
+    // b is busy with a live background agent (its turn ended but the subagent runs): busy for real, and the pause guard
+    // leaves it alone, since the agent itself is not working again.
+    writeFileSync(join(slotsDir(home), `${b}.bg.sub1`), '')
+    writeFileSync(slotAttentionPath(home, b), JSON.stringify({ ts: new Date().toISOString(), kind: 'done' }))
+    await waitUntil(() => daemonOf.get(rec)!.slots().find((s) => s.slotId === b)?.turn === 'busy', 10_000, 'b busy for its background agent')
 
     const res = (await rec.client.request({ t: 'pause-resume' })).pause!
     assert.equal(res.id, batch.id)

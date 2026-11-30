@@ -23,7 +23,7 @@ export type PipeReach = 'op' | 'ext-read' | 'observe' | 'portal' | 'never'
 export const PIPE_REACH = {
   // The portal's own client: its handshake and the list that feeds the attention view.
   'auth': 'portal', 'hello': 'portal', 'list': 'portal',
-  'perf': 'never', 'debug-block': 'never', 'agent-names': 'never',
+  'perf': 'never', 'sessions-summary': 'never', 'sessions-query': 'never', 'debug-block': 'never', 'agent-names': 'never',
   // The management acts (RR5 5.2, class `op`): sent only as REMOTE_ACT_ARGS (below) lets each one be built.
   'start': 'op', 'stop': 'op', 'forget': 'op', 'rename-slot': 'op', 'restart': 'op',
   'create': 'never', 'read-screen': 'never', 'resize': 'never',
@@ -37,7 +37,7 @@ export const PIPE_REACH = {
   // own op, and `ext-request` reaches tetherd only as one pair of the reach (below): every other one stays without a path.
   'ext-request': 'ext-read',
   'verb-list': 'never', 'verb': 'never', 'object-get': 'never', 'object-set': 'never',
-  'pause-start': 'never', 'pause-get': 'never', 'pause-remove': 'never', 'pause-cancel': 'never', 'pause-resume': 'never',
+  'pause-start': 'never', 'pause-get': 'never', 'pause-remove': 'never', 'pause-cancel': 'never', 'pause-resume': 'never', 'pause-more-answer': 'never',
   'ronda-set': 'op', 'ronda-get': 'op', 'ronda-off': 'op',
   'proc-list': 'op', 'proc-info': 'op', 'proc-start': 'op', 'proc-stop': 'op', 'proc-restart': 'op',
   'proc-forget': 'op', 'proc-use': 'op', 'proc-release': 'op',

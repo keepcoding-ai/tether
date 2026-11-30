@@ -1,4 +1,4 @@
-// The names both halves of `agents hibernate`, `agents suspend` and `agents wake` share (daemon/verbs/hibernate.ts asks, renderer/sleep.ts
+// The names both halves of `agents hibernate`, `agents suspend`, `agents wake`, `agents close` (a pane with no process) and `agents move` share (daemon/verbs/hibernate.ts asks, renderer/sleep.ts
 // answers). Pure: it imports nothing, so the renderer bundle never pulls the daemon's code.
 
 /** The events the daemon emits to every client (ext `for-agents`): hibernate a pane, hibernate a desk, wake a desk. */
@@ -7,6 +7,10 @@ export const HIBERNATE_DESK_EVENT = 'hibernate-desk'
 export const WAKE_DESK_EVENT = 'wake-desk'
 /** Suspend a pane (the same suspension the sweep does: it comes back on use). */
 export const SUSPEND_EVENT = 'suspend'
+/** Close a pane with no process (a note, a preview, a channel's tab). */
+export const CLOSE_PANE_EVENT = 'close-pane'
+/** Move a pane to another desk. */
+export const MOVE_PANE_EVENT = 'move-pane'
 /** The request the app answers every one of them with. */
 export const HIBERNATED_REQUEST = 'hibernated'
 
@@ -14,6 +18,13 @@ export const HIBERNATED_REQUEST = 'hibernated'
 export type SleepAnswer = 'asleep' | 'already' | 'no-pane'
 /** Suspending a pane: suspended, suspended already, no pane of that slot in the window, or `cannot` (a shell, a hibernated pane, an agent that cannot resume in place). */
 export type SuspendAnswer = 'suspended' | 'already' | 'no-pane' | 'cannot'
+/** Closing a pane with no process: closed, no such pane in the window, or `unsaved` (what is typed in it could not be saved: it stays open). */
+export type CloseAnswer = 'closed' | 'no-pane' | 'unsaved'
+/**
+ * Moving a pane: moved, already in the desk, not in the desk it should leave, no such desk, the desk sleeps, the pane lives in
+ * another pane's pad, what is typed in it could not be saved, or the move failed (in these it stays where it was).
+ */
+export type MoveAnswer = 'moved' | 'already' | 'no-pane' | 'no-desk' | 'desk-asleep' | 'in-pad' | 'unsaved' | 'cannot'
 /**
  * A desk: `asleep` (the desk and its panes sleep), `partial` (the panes slept, the desk stays awake because some were
  * spared), `already`, `last-desk` (the last awake desk never sleeps), `in-view` (the person is looking at it), `no-desk`.
@@ -22,10 +33,13 @@ export type DeskSleepAnswer = 'asleep' | 'partial' | 'already' | 'last-desk' | '
 /** Waking a desk: `woke` (the panes its sleep put down start again), `already` (none to wake), `no-desk`. */
 export type DeskWakeAnswer = 'woke' | 'already' | 'no-desk'
 
-export const SLEEP_STATES: readonly string[] = ['asleep', 'already', 'no-pane', 'partial', 'last-desk', 'in-view', 'no-desk', 'woke', 'suspended', 'cannot']
+export const SLEEP_STATES: readonly string[] = ['asleep', 'already', 'no-pane', 'partial', 'last-desk', 'in-view', 'no-desk', 'woke', 'suspended', 'cannot', 'closed', 'unsaved', 'moved', 'desk-asleep', 'in-pad']
 
 export interface HibernateEvent { ask: string; pane: string }
 export type SuspendEvent = HibernateEvent
+export type ClosePaneEvent = HibernateEvent
+/** `from`: the desk whose ownership was checked; the app refuses when the pane is elsewhere by now. */
+export interface MovePaneEvent { ask: string; pane: string; from: string; desk: string }
 /** `spare`: panes of the desk the app leaves as they are (the owner's own, the ones with the person, the ones not the owner's). */
 export interface DeskSleepEvent { ask: string; desk: string; spare: string[] }
 export interface HibernatedArgs { ask: string; state: string; panes?: string[] }

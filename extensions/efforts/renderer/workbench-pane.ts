@@ -1,5 +1,5 @@
-// The Workbench's pane: the header (title and count, the desk selector, the view tabs, the pill of the person's decisions, "Novo
-// effort"), the filter bar and the view (Kanban or List). The state (view, desk, filter, sort) lives in the pane's params, so each
+// The Workbench's pane: the header (title and count, the desk selector, the view tabs, the pill of the person's decisions, "Nova
+// frente"), the filter bar and the view (Kanban or List). The state (view, desk, filter, sort) lives in the pane's params, so each
 // window keeps its own. Everything is drawn from the client's cache; an event repaints in the next frame by reconciling, so a
 // card that did not change keeps its node. One clock (30 s, only while the pane is on screen and the List is shown) rewrites the
 // relative times; there is no timer per effort.
@@ -17,6 +17,7 @@ import { DESK_GONE_TEXT, deskView } from './desk-rules.ts'
 import { signalOf } from './code-rules.ts'
 import { openLabelEditor } from './label-editor.ts'
 import { usesByLabel } from './label-rules.ts'
+import { tierOf, type Tier } from '../../regency/renderer/layout-rules.ts'
 import { createKanban } from './kanban.ts'
 import { createList } from './list-view.ts'
 import { createMural } from './mural.ts'
@@ -57,6 +58,8 @@ export class WorkbenchPane implements IContentRenderer {
   private frame = 0
   private clock: ReturnType<typeof setInterval> | undefined
   private resize: ResizeObserver | undefined
+  /** The tier of the pane's own width (the ruler of four); the views read it from `data-tier` on the root. */
+  private tier: Tier = 'desktop'
 
   private readonly sub = el('span', 'ef-sub')
   private readonly deskSel = createSelect({ label: 'Mesa', className: 'ef-sel ef-desksel', rows: [], value: '' })
@@ -65,7 +68,7 @@ export class WorkbenchPane implements IContentRenderer {
   private readonly newBtn = el('button', 'ef-btn pri')
   private readonly main = el('div', 'ef-main')
   private readonly notice = el('div', 'ef-notice')
-  private readonly kanban = createKanban((id, how) => { this.host.openEffort(id, how) }, () => { this.set({ allDone: !this.state.allDone }) })
+  private readonly kanban = createKanban((id, how) => { this.host.openEffort(id, how) }, () => { this.set({ allDone: !this.state.allDone }) }, tab => { this.set({ tab }) })
   private readonly list = createList((id, how) => { this.host.openEffort(id, how) }, key => { this.sortBy(key) })
   private readonly mural = createMural({
     open: (id, how) => { this.host.openEffort(id, how) },
@@ -93,7 +96,11 @@ export class WorkbenchPane implements IContentRenderer {
       this.host.client.onDidChange(() => { this.schedule() }),
       this.host.onDidChangeWorld(() => { this.schedule() }),
     )
-    this.resize = new ResizeObserver(() => { if (this.element.clientWidth > 0) { this.kanban.refit(); this.list.refit(); this.mural.refit() } })
+    this.resize = new ResizeObserver(() => {
+      const w = this.element.clientWidth
+      if (w > 0) { this.applyTier(w); this.kanban.refit(); this.list.refit(); this.mural.refit() }
+    })
+    this.resize.observe(this.element)
     this.resize.observe(this.main)
     this.clock = setInterval(() => {
       if (this.element.offsetParent === null || document.hidden) return
@@ -103,6 +110,16 @@ export class WorkbenchPane implements IContentRenderer {
       else if (this.state.view === 'panel') this.panel.tick(now)
     }, CLOCK_MS)
     this.render()
+  }
+
+  /** The pane's own width (never the window's) decides the tier; the views read `data-tier` on the root. */
+  private applyTier(width: number): void {
+    const next = tierOf(width)
+    if (this.element.dataset.tier === next) return
+    this.element.dataset.tier = next
+    this.tier = next
+    this.bar.refit()
+    this.schedule()
   }
 
   dispose(): void {
@@ -138,7 +155,7 @@ export class WorkbenchPane implements IContentRenderer {
     }
   }
 
-  /** Opens "Novo effort" (the header's button and the command do the same). */
+  /** Opens "Nova frente" (the header's button and the command do the same). */
   openCreate(opener?: HTMLElement): Promise<void> {
     const c = this.host.client
     return openCreateDialog(this.element, {
@@ -218,7 +235,7 @@ export class WorkbenchPane implements IContentRenderer {
   private buildHeader(): void {
     const head = el('div', 'ef-head')
     const title = el('div', 'ef-wb-title')
-    title.append(glyph('kanban'), document.createTextNode('Bancada'), this.sub)
+    title.append(glyph('kanban'), el('span', 'ef-wb-name', 'Bancada'), this.sub)
     this.deskSel.element.dataset.keepTitle = '1'
     this.deskSel.element.title = 'Ver a bancada de uma mesa'
     this.deskSel.onChange = v => { this.set({ desk: v }) }
@@ -232,7 +249,8 @@ export class WorkbenchPane implements IContentRenderer {
     for (const v of views) {
       const b = el('button')
       b.type = 'button'
-      b.append(glyph(v.icon), document.createTextNode(v.text))
+      b.title = v.text
+      b.append(glyph(v.icon), el('span', 'ef-vt', v.text))
       b.dataset.view = v.key
       b.addEventListener('click', () => { this.set({ view: v.key }) })
       this.viewBtns.set(v.key, b)
@@ -242,7 +260,8 @@ export class WorkbenchPane implements IContentRenderer {
     this.pill.hidden = true
     this.pill.addEventListener('click', () => { this.set({ filter: { ...this.state.filter, decisions: !this.state.filter.decisions } }) })
     this.newBtn.type = 'button'
-    this.newBtn.append(glyph('plus'), document.createTextNode('Nova frente'))
+    this.newBtn.title = 'Nova frente'
+    this.newBtn.append(glyph('plus'), el('span', 'ef-nt', 'Nova frente'))
     this.newBtn.addEventListener('click', () => { void this.openCreate(this.newBtn) })
     const right = el('div', 'ef-head-r')
     right.append(this.pill, this.newBtn)
@@ -299,7 +318,7 @@ export class WorkbenchPane implements IContentRenderer {
     this.pill.hidden = n === 0 && !on
     this.pill.setAttribute('aria-pressed', String(on))
     this.pill.title = on ? 'Mostrar todas as frentes' : 'Mostrar só as frentes com decisão sua'
-    this.pill.replaceChildren(el('span', 'ef-pill-n', String(n)), document.createTextNode(decisionsLabel(n)))
+    this.pill.replaceChildren(el('span', 'ef-pill-n', String(n)), el('span', 'ef-pill-t', decisionsLabel(n)))
 
     for (const [key, b] of this.viewBtns) b.setAttribute('aria-pressed', String(this.state.view === key))
     const view = this.state.view
@@ -317,7 +336,7 @@ export class WorkbenchPane implements IContentRenderer {
     if (waiting) this.drawNotice(c.error)
     if (kanban) {
       const columns = boardColumns(all, this.state, now)
-      this.kanban.update(columns, anyFilter(this.state.filter), on && !barOn(this.state.filter), ctx, this.state.allDone)
+      this.kanban.update(columns, anyFilter(this.state.filter), on && !barOn(this.state.filter), ctx, this.state.allDone, { tier: this.tier, tab: this.state.tab })
       c.wantCode(columns.flatMap(col => col.cards.map(s => s.id)))
     } else if (view === 'mural') {
       const cards = muralOrder(shown)

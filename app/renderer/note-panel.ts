@@ -407,6 +407,12 @@ export class NotePanel implements IContentRenderer {
     return this.saving
   }
 
+  /** Writes what is pending and says whether all of it is on disk (false: a failed write, an open conflict, still being typed). */
+  async settle(): Promise<boolean> {
+    for (let i = 0; i < 3 && !this.conflictOpen && (this.dirty || this.saving); i++) await this.save()
+    return this.disposed || (!this.conflictOpen && !this.dirty && !this.saving)
+  }
+
   /** The page is going away: whatever is pending is sent now (fire-and-forget; main writes it). */
   flush(): void {
     if (!this.loaded || this.disposed) return

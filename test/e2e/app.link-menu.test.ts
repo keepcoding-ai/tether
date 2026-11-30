@@ -4,7 +4,7 @@
 //      the pointer over each one and a right click open the menu with the rows and the hints of its kind; "Copiar link" and
 //      "Copiar caminho" fill the clipboard (the text that was there is saved first and put back at the end); "Ir para a guia"
 //      brings the tab forward; "Espiar" opens the peek card;
-//   2. Alt+click on a link to a slot without a tab opens the peek card too (the terminal never sees that press);
+//   2. Ctrl+Alt+click on a link to a slot without a tab opens the peek card too (the terminal never sees that press);
 //   3. a right click outside any link opens no menu;
 //   4. in a markdown preview, a right click on a link opens the link's menu and on plain text the pane's menu as before;
 //   5. capture: l1-menu-terminal.png (the menu of a pane link open in the terminal).
@@ -148,6 +148,10 @@ async function closeMenu(page: Page): Promise<void> {
   await page.waitForFunction(() => document.getElementById('ctx-menu') === null)
   await page.mouse.move(5, 5)
 }
+// The rows of a link's menu (link-menu-rules.ts linkMenuPlan): follow, then peek and view for what has a quick view.
+const PEEK_ROWS_OPEN = ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]']
+const URL_MENU = [...PEEK_ROWS_OPEN, 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Copiar link']
+const TAB_MENU = [...PEEK_ROWS_OPEN, '-', 'Copiar link']
 const pick = (page: Page, label: string): Promise<void> => page.locator('#ctx-menu li', { hasText: label }).first().click()
 const waitClosed = (page: Page): Promise<unknown> => page.waitForSelector('#peek', { state: 'hidden' })
 
@@ -187,19 +191,19 @@ test('menu de link: botão direito no terminal (http, guia, arquivo), Alt+clique
     const fileText = await print(page, host, filePath.slice(0, 12), filePath.slice(12))
 
     const urlRows = await rightClick(page, await pointOf(page, host, url))
-    assert.deepEqual(urlRows, ['Abrir no navegador do sistema [Ctrl+clique]', 'Abrir no navegador do tether', 'Abrir ao lado', '-', 'Copiar link'])
+    assert.deepEqual(urlRows, URL_MENU)
     await pick(page, 'Copiar link')
     await clipBecomes(url)
     assert.equal(await menuOpen(page), false, 'a pick closes the menu')
 
     const tabRows = await rightClick(page, await pointOf(page, host, tabUrl))
-    assert.deepEqual(tabRows, ['Ir para a guia [Ctrl+clique]', 'Espiar [Alt+clique]', '-', 'Copiar link'])
-    await pick(page, 'Ir para a guia')
+    assert.deepEqual(tabRows, TAB_MENU)
+    await pick(page, 'Abrir em guia')
     await page.waitForFunction(id => window.__tether.activeId() === id, tabbed)
     await focusPane(page, host)
 
     const looseRows = await rightClick(page, await pointOf(page, host, looseUrl))
-    assert.deepEqual(looseRows, ['Ir para a guia [Ctrl+clique]', 'Espiar [Alt+clique]', '-', 'Copiar link'])
+    assert.deepEqual(looseRows, TAB_MENU)
     await page.screenshot({ path: join(shots, 'l1-menu-terminal.png') })
     await pick(page, 'Copiar link')
     await clipBecomes(looseUrl)
@@ -212,18 +216,20 @@ test('menu de link: botão direito no terminal (http, guia, arquivo), Alt+clique
     await focusPane(page, host)
 
     const fileRows = await rightClick(page, await pointOf(page, host, fileText))
-    assert.deepEqual(fileRows, ['Abrir [Ctrl+clique]', 'Abrir ao lado', '-', 'Mostrar na pasta do sistema', '-', 'Copiar caminho', 'Copiar caminho relativo'])
+    assert.deepEqual(fileRows, [...PEEK_ROWS_OPEN, 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar na pasta do sistema', '-', 'Copiar caminho', 'Copiar caminho relativo'])
     await pick(page, 'Copiar caminho')
     for (let i = 0; i < 30 && !(await clip()).toLowerCase().endsWith('alvo.ts'); i++) await sleep(100)
     assert.equal((await clip()).replace(/\\/g, '/').toLowerCase(), filePath.replace(/\\/g, '/').toLowerCase())
 
-    // ---- 2. Alt+click on a link to a slot without a tab peeks at it ----
+    // ---- 2. Ctrl+Alt+click on a link to a slot without a tab peeks at it ----
     console.log('step 2')
     const lp = await pointOf(page, host, looseUrl)
     await over(page, lp)
+    await page.keyboard.down('Control')
     await page.keyboard.down('Alt')
     await page.mouse.down(); await page.mouse.up()
     await page.keyboard.up('Alt')
+    await page.keyboard.up('Control')
     await page.waitForSelector('#peek[data-open="true"]')
     await page.waitForFunction(id => { const s = window.__tether.peekState(); return s.open && s.slotId === id }, loose)
     await page.evaluate(() => window.__tether.runCommand('peek.close'))
@@ -258,12 +264,12 @@ test('menu de link: botão direito no terminal (http, guia, arquivo), Alt+clique
     const web = await centre('a[href^="http"]')
     await page.mouse.click(web.x, web.y, { button: 'right' })
     await page.waitForSelector('#ctx-menu')
-    assert.deepEqual(await menuRows(page), ['Abrir no navegador do sistema [Ctrl+clique]', 'Abrir no navegador do tether', 'Abrir ao lado', '-', 'Copiar link'])
+    assert.deepEqual(await menuRows(page), URL_MENU)
     await closeMenu(page)
     const guide = await centre('a[href^="tether"]')
     await page.mouse.click(guide.x, guide.y, { button: 'right' })
     await page.waitForSelector('#ctx-menu')
-    assert.deepEqual(await menuRows(page), ['Ir para a guia [Ctrl+clique]', 'Espiar [Alt+clique]', '-', 'Copiar link'])
+    assert.deepEqual(await menuRows(page), TAB_MENU)
     await closeMenu(page)
     const plain = await centre('h1')
     await page.mouse.click(plain.x, plain.y, { button: 'right' })

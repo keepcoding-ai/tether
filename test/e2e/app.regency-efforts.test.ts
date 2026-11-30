@@ -12,7 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
@@ -25,6 +25,7 @@ import { DoorHost } from '../../src/daemon/door/host.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { createChannels, type Channels, type ChannelsApi } from '../../extensions/channels/daemon/fanout.ts'
+import { registerChannelRequests } from '../../extensions/channels/daemon/requests.ts'
 import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { emitChanges } from '../../extensions/efforts/daemon.ts'
 import type { EffortsCtx } from '../../extensions/efforts/daemon/ops.ts'
@@ -46,7 +47,7 @@ type Hooks = {
   movePaneToDesk(paneId: string, deskId: string): void
   ext: {
     efforts: { open(): void; openEffort(id: string): void; request(name: string, args?: unknown): Promise<any> }
-    regency: { model(): RegencyModel }
+    regency: { model(): RegencyModel; layout(): { channelId?: string; effortFolds?: string[] } | undefined }
   }
 }
 declare const window: { __tether: Hooks }
@@ -111,8 +112,9 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
   })
   const chApi = door.apiFor('channels', own)
   own.add(chApi.delivery.enable())
-  const api: ChannelsApi = { slots: chApi.slots, attention: chApi.attention, delivery: chApi.delivery, events: { emit: () => {} }, settings: { get: () => undefined }, log: m => logs.push(m) }
+  const api: ChannelsApi = { slots: chApi.slots, attention: chApi.attention, delivery: chApi.delivery, events: chApi.events, settings: { get: () => undefined }, log: m => logs.push(m) }
   const ch: Channels = createChannels(api, await openStore(fsIo, home))
+  for (const d of registerChannelRequests(chApi, Promise.resolve(ch))) own.add(d)
   const doorApi = door.apiFor(EXT_ID, own)
   const store = openEffortsStore({ io: fsIo, home })
   await store.ready
@@ -260,6 +262,52 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     await page.evaluate(([p, d]) => window.__tether.movePaneToDesk(p!, d!), [noteId, DESK] as const)
     await page.waitForTimeout(500)
     assert.ok(!(await deskPanes()).includes(noteId), 'the stranger went back')
+
+    // ---- 7. a click on an effort chooses its channel in the centre; the gestures and the menu keep the effort ----
+    console.log('step 7')
+    await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
+    await page.waitForFunction(d => window.__tether.activeDesk() === d, DESK)
+    await page.locator('.dv-tab:has(.tether-tab.regency)').click()
+    await page.waitForSelector('.rg .rg-efforts:not([hidden])')
+    const e3 = (await request('create', { title: 'Trocar o telhado', owner: ana })).id as string
+    const chan3 = (await request('read', { effort: e3 })).effort.channel as string
+    assert.ok(chan3, 'the effort has a channel')
+    const row3 = page.locator(`.rg-ef[data-target="effort:${e3}"]`)
+    await row3.waitFor()
+    await until('the channel is known on the screen', async () => (await model()).conversations.open.some(c => c.target.id === chan3))
+    await until('the row has its channel mark ready', async () => (await model()).efforts?.groups.some(g => g.rows.some(r => r.target.id === e3)) === true)
+    assert.match(await row3.getAttribute('title') ?? '', /Clique abre o canal · Alt espia · Ctrl espia ampliado/)
+    await row3.click()
+    await until('the centre shows the effort\'s channel', async () => (await page.evaluate(() => window.__tether.ext.regency.layout()))?.channelId === chan3)
+    assert.equal(await page.evaluate(() => window.__tether.activeDesk()), DESK, 'the Regency stays in front')
+    assert.ok(!(await page.evaluate(() => window.__tether.panelIds())).includes(`effort:${e3}`), 'no tab was opened')
+    await until('the row is selected', async () => (await row3.getAttribute('aria-current')) === 'true')
+    // Alt+click peeks the effort and keeps the centre.
+    await row3.click({ modifiers: ['Alt'] })
+    await page.locator('.ef-ep-title').first().waitFor({ state: 'visible' })
+    await page.keyboard.press('Escape')
+    // The row's menu: "Abrir como guia" opens the effort's tab.
+    await row3.click({ button: 'right' })
+    await page.locator('#ctx-menu').waitFor()
+    await page.locator('#ctx-menu', { hasText: 'Abrir como guia' }).getByText('Abrir como guia').click()
+    await until('the effort tab opened', async () => (await page.evaluate(() => window.__tether.panelIds())).includes(`effort:${e3}`))
+
+    // ---- 8. "Canais" folds like the other sections, is kept, and sums the unread when folded ----
+    console.log('step 8')
+    await page.locator('.dv-tab:has(.tether-tab.regency)').click()
+    const chanToggle = page.locator('.rg-chan-tg')
+    await chanToggle.waitFor()
+    assert.equal(await chanToggle.getAttribute('aria-expanded'), 'true')
+    await chanToggle.click()
+    await until('folded', async () => (await page.locator('.rg-chan-tg').getAttribute('aria-expanded')) === 'false')
+    assert.equal(await page.locator('.rg-conv').count(), 0, 'the rows are hidden')
+    assert.ok((await page.evaluate(() => window.__tether.ext.regency.layout()))?.effortFolds?.includes('channels'), 'kept in the layout')
+    await until('the fold reached layout.json', async () => { try { return JSON.stringify(JSON.parse(readFileSync(join(home, 'layout.json'), 'utf8')).systemDesks?.[DESK] ?? null).includes('channels') } catch { return false } })
+    await page.reload()
+    await page.waitForSelector('.rg-chan-tg')
+    assert.equal(await page.locator('.rg-chan-tg').getAttribute('aria-expanded'), 'false', 'still folded after reload')
+    await page.locator('.rg-chan-tg').click()
+    await until('open again', async () => (await page.locator('.rg-chan-tg').getAttribute('aria-expanded')) === 'true')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

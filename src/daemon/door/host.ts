@@ -17,7 +17,7 @@ import { ObjectService } from './objects.ts'
 import { SlotKeys } from './slot-key.ts'
 import { SlotsService } from './slots.ts'
 import { SuspendWaker } from './suspend.ts'
-import { ENV_SLOT_KEY, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
+import { ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
 import { VerbRegistry } from './verbs.ts'
 
 export interface DoorHostOptions {
@@ -151,6 +151,10 @@ export class DoorHost implements DoorSeams {
   }
 
   claimed(slotId: string): boolean { return this.delivery.claimed(slotId) }
+
+  claim(slotId: string, why: string): DeliveryClaim { return this.delivery.claim(slotId, why) }
+
+  pauseReleased(slotIds?: readonly string[]): void { this.delivery.pauseReleased(slotIds) }
 
   exited(slotId: string): void { this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.attentionService.exited(slotId) }
 

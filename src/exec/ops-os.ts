@@ -6,7 +6,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import type { Socket } from 'node:net'
 import { chmod, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { checkDacl, ensurePrivateDir, keyDaclProblem, sidMemory, system32 } from '../../extensions/browser/private-dir.ts'
 import { parseProcessTable, type ProcRow } from '../daemon/memory.ts'
@@ -339,10 +339,66 @@ async function sddlOf(path: string): Promise<string | undefined> {
 }
 
 /**
- * A key file readable by its user only. Windows: a protected DACL with the user and SYSTEM (`/grant:r` replaces only the
- * entries of the SIDs it names, so the result is read back and any other entry refuses), and the user as owner (the owner keeps
- * WRITE_DAC whatever the DACL says; `/setowner` to oneself needs only the F just granted). Elsewhere mode 0600, checked.
- * Throws, saying what is wrong, when the file does not end up private.
+ * The account the key file is granted to, `DOMAIN\user`, without a child process: the user name from the process token
+ * (os.userInfo) and the domain from USERDOMAIN (the logon sets it; on a machine outside a domain it is the computer name).
+ * Throws when either is empty, so a key is never granted to a half name.
+ */
+export function keyAccount(env: NodeJS.ProcessEnv = process.env, user: () => string = () => userInfo().username): string {
+  let name = ''
+  try { name = user().trim() } catch { /* no user name: refused below */ }
+  const domain = (env.USERDOMAIN ?? '').trim()
+  if (!name || !domain) throw new Error('não consegui saber a conta atual (USERDOMAIN ou o nome do usuário vazios)')
+  return `${domain}\\${name}`
+}
+
+/** What restrictKeyFileWin needs from the system; a test hands a fake to observe the order of the calls. */
+export interface KeyAclSystem {
+  /** `DOMAIN\user` of the current process (keyAccount); throws when it cannot be known. */
+  account(): string
+  /** The SID of the process token (whoami from System32); rejects when it cannot be read. */
+  sid(): Promise<string>
+  /** Runs icacls.exe from System32 with these arguments; rejects when it fails. */
+  icacls(args: string[]): Promise<unknown>
+  /** The file's DACL as SDDL, read from the system (never remembered); undefined when unreadable. */
+  sddl(path: string): Promise<string | undefined>
+}
+
+const SID = /^S-1-\d+(-\d+)+$/
+
+/**
+ * Windows half of restrictKeyFile, on `sys`. The file is a NEW empty one (prepareKeyFile's `wx`). The first icacls makes the DACL
+ * protected (`/inheritance:r` drops what the folder gave) with only the user, granted by name, and SYSTEM; the token's SID is read
+ * (whoami) at the same time, so the two children overlap instead of adding up. The second icacls sets that SID as owner (the
+ * owner keeps WRITE_DAC whatever the DACL says, so an account that swapped the file keeps nothing; icacls does not take
+ * `/setowner` with `/grant`). Then the DACL is read back from the system and pinned to the SID (keyDaclProblem): protected,
+ * the user's SID present, nothing besides it, SYSTEM and Administrators. A name that resolved to another account, a group
+ * written in between (Everyone, Authenticated Users, Users) or a missing SID refuses. Throws, saying what is wrong, otherwise.
+ */
+export async function restrictKeyFileWin(path: string, sys: KeyAclSystem): Promise<null> {
+  const account = sys.account()
+  const [sid] = await Promise.all([
+    sys.sid(),
+    sys.icacls([path, '/inheritance:r', '/grant:r', `${account}:(F)`, '*S-1-5-18:(F)', '/q']),
+  ])
+  if (!SID.test(sid)) throw new Error('não consegui ler o SID do usuário atual')
+  await sys.icacls([path, '/setowner', `*${sid}`, '/q'])
+  const sddl = await sys.sddl(path)
+  if (!sddl) throw new Error('não consegui ler de volta a ACL do arquivo')
+  const problem = keyDaclProblem(sddl, sid)
+  if (problem) throw new Error(problem)
+  return null
+}
+
+const realKeyAclSystem: KeyAclSystem = {
+  account: () => keyAccount(),
+  sid: userSid,
+  icacls: (args) => runFile(system32('icacls.exe'), args),
+  sddl: sddlOf,
+}
+
+/**
+ * A key file readable by its user only: Windows, restrictKeyFileWin (whoami beside the first icacls, the owner, a read-back
+ * pinned to the SID); elsewhere mode 0600, checked. Throws, saying what is wrong, when the file does not end up private.
  */
 async function restrictKeyFile(path: string): Promise<null> {
   if (process.platform !== 'win32') {
@@ -350,14 +406,7 @@ async function restrictKeyFile(path: string): Promise<null> {
     if (((await stat(path)).mode & 0o077) !== 0) throw new Error('o arquivo continua aberto a outros usuários')
     return null
   }
-  const sid = await userSid()
-  await runFile(system32('icacls.exe'), [path, '/inheritance:r', '/grant:r', `*${sid}:(F)`, '*S-1-5-18:(F)', '/q'])
-  await runFile(system32('icacls.exe'), [path, '/setowner', `*${sid}`, '/q'])
-  const sddl = await sddlOf(path)
-  if (!sddl) throw new Error('não consegui ler de volta a ACL do arquivo')
-  const problem = keyDaclProblem(sddl, sid)
-  if (problem) throw new Error(problem)
-  return null
+  return restrictKeyFileWin(path, realKeyAclSystem)
 }
 
 /** Besides the user, who may hold access to a folder that still counts as private: SYSTEM, Administrators, CREATOR OWNER (SDDL names or SIDs). */

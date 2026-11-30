@@ -140,6 +140,8 @@ describe('efforts verbs and requests (M1 T2)', () => {
     assert.ok(door.verbs.list('mcp').some((v) => v.verb.ns === 'efforts' && v.verb.name === 'rename-attachment'))
     const para = door.verbs.instructionParagraphs().find((p) => p.ext === EXT_ID)
     assert.equal(para?.texts.join('\n'), INSTRUCTIONS)
+    for (const verb of ['list', 'create', 'set', 'note', 'ask', 'close']) assert.ok(INSTRUCTIONS.includes(`mcp__tether__efforts_${verb}`), verb)
+    assert.ok(/WITHOUT BEING ASKED/.test(INSTRUCTIONS) && /deferred/.test(INSTRUCTIONS))
   })
 
   test('A creates an effort: the channel is born, A owns it and is a member; the person without owner gets no-owner', async () => {
@@ -190,6 +192,12 @@ describe('efforts verbs and requests (M1 T2)', () => {
     const d = await ask('answer', { effort: id, decision: 'd1', choice: 1 })
     assert.equal(d.answer, 'laje')
     assert.equal(d.answeredBy, 'user')
+    // The tether tells whoever asked (A), in the effort's channel, as its own line addressed to A.
+    const chId = (await ctx.store.get(id))!.effort.channel!
+    const told = (await ch.store.history(chId, undefined, 5)).filter((l) => l.from.id === 'tether' && l.kind === 'message')
+    assert.equal(told.length, 1)
+    assert.match(told[0]!.body, /respondeu a decisão «Telha ou laje\?»: laje$/)
+    assert.deepEqual(told[0]!.to, [ch.nameOf(A)])
     assert.equal((await ask('close', { effort: id })).status, 'done')
     assert.equal(okd(await call(B, 'reopen', { effort: id })).effort.status, 'doing')
     assert.equal(okd(await call(A, 'close', { effort: id })).effort.status, 'review')
@@ -207,6 +215,10 @@ describe('efforts verbs and requests (M1 T2)', () => {
     assert.equal(open.answeredAt, undefined)
     assert.equal(open.answeredBy, undefined)
     assert.equal(open.choice, undefined)
+    const chId = (await ctx.store.get(id))!.effort.channel!
+    const told = (await ch.store.history(chId, undefined, 10)).filter((l) => l.from.id === 'tether' && l.kind === 'message').map((l) => l.body)
+    assert.ok(told.some((b) => b.endsWith('respondeu a decisão «Reabrir?»: sim')), 'the answer was told to the asker')
+    assert.ok(told.some((b) => b.endsWith('reabriu a decisão «Reabrir?»')), 'the reopening was told to the asker')
     assert.equal((await ctx.store.get(id))!.decisions.find((d) => d.id === q)!.answeredAt, undefined, 'open again on disk')
     okd(await call(B, 'answer', { effort: id, decision: q, choice: 1 }))
     const texts = okd(await call(B, 'activity', { effort: id, limit: 20 })).entries.map((e: { field?: string; from?: string; to?: string }) => `${e.field}|${e.from ?? ''}|${e.to ?? ''}`)

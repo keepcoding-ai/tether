@@ -287,6 +287,8 @@ export function activate(ui: TetherUi): Disposable[] {
       },
       createTab: () => new EffortTab(id => { ui.panes.close(id) }, (id, x, y) => { ui.panes.showTabMenu(id, x, y) }) as unknown as ITabRenderer,
       has: id => [...effortPanes].some(p => effortPaneId(p.effortId) === id),
+      // The body being edited and a note being written live only in the pane.
+      settle: id => [...effortPanes].filter(p => effortPaneId(p.effortId) === id).map(p => p.snapshot()).every(s => !s.body.editing && s.activity.draft.trim() === ''),
       // The common tab menu plus the effort's own row: where its EFFORT.md is (worked out by the daemon when asked).
       tabMenu: (id, x, y) => {
         const effort = [...effortPanes].find(p => effortPaneId(p.effortId) === id)?.effortId

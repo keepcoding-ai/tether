@@ -10,6 +10,8 @@ import type { PauseBatch } from './pause.ts'
 import type { Ronda } from './ronda.ts'
 import type { ProcBy, ProcEvent, ProcRecipe, ProcState } from './procs.ts'
 import type { PortRow } from './ports.ts'
+import type { SessionsSummary } from './sessions-index.ts'
+import type { QueryResult as SessionsQueryResult, SessionsQuery } from './sessions-query.ts'
 
 export type { PerfSnapshot, Probe, Profile, ProfileInput, PauseBatch, Ronda, ProcBy, ProcEvent, ProcRecipe, ProcState, PortRow, SlotWant }
 
@@ -268,6 +270,10 @@ export type Request =
    */
   | { t: 'hello'; id: number; v: number; client: 'app' | 'cli' | 'test' | 'remote'; direct?: boolean; proof?: string; cred?: string }
   | { t: 'list'; id: number }
+  /** The sessions summary (counts by state, the ones that call, the recent ones): one fixed-size answer, whatever the number of slots. Reply: `summary`. */
+  | { t: 'sessions-summary'; id: number }
+  /** The sessions list: a view, filters, search text, order and a page of rows, with totals and facets. Reply: `result`. */
+  | { t: 'sessions-query'; id: number; query: SessionsQuery }
   /** Performance ruler snapshot (pull only): loop-delay samples and incidents newer than `since` (wall-clock ms). Reply: `perf`. */
   | { t: 'perf'; id: number; since?: number }
   /** Test only (needs TETHER_TEST_BLOCK=1 in the daemon env): replies ok, then blocks the event loop for `ms` (max 30000). */
@@ -387,6 +393,11 @@ export type Request =
   /** Resume the stopped entries (all, or those of `slotIds`) through the PTY, 3 at a time. Reply: `pause` (state resuming). */
   | { t: 'pause-resume'; id: number; slotIds?: string[] }
   /**
+   * The person's answer to the extra time the slot's agent asked for (`more`): `accept` records it; a denial records it and
+   * moves a live entry's deadline to now, so it is interrupted at the next tick. Reply: `pause` (the batch).
+   */
+  | { t: 'pause-more-answer'; id: number; slotId: string; accept: boolean }
+  /**
    * Switch the slot's ronda on or reassemble it: `interval` (10m, 1h; undefined keeps, 20m when new), `nudge`/`criterion`
    * (undefined keeps, '' clears). One per slot. Reply: `ronda` and `rondaOutcome`.
    */
@@ -464,6 +475,10 @@ export type Reply =
       /** auth: tetherd's nonce and its proof over both nonces (pipe-key.ts daemonProof). */
       auth?: { nonce: string; proof: string }
       slots?: SlotState[]
+      /** sessions-summary. */
+      summary?: SessionsSummary
+      /** sessions-query. */
+      sessions?: SessionsQueryResult
       /** perf. */
       perf?: PerfSnapshot
       slot?: SlotState
@@ -526,6 +541,8 @@ export type Event =
   /** Any change of a slot (status, binding, title, pid). Sent to every client. */
   | { t: 'state'; slot: SlotState }
   | { t: 'removed'; slotId: string }
+  /** The sessions summary changed (at most once a second, the last change is never lost): `v` is its new version; ask `sessions-summary` for the content. Sent to every client. */
+  | { t: 'sessions-changed'; v: number }
   /** The profile list changed (save/delete through any client). Sent to every client. */
   | { t: 'profiles'; profiles: Profile[] }
   /** The pause batch changed (any state or entry). Sent to every client. */

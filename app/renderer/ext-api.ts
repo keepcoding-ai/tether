@@ -24,6 +24,8 @@ import type { PaneType } from './pane-registry.ts'
 import type { OpenFileOptions } from './file-open.ts'
 import type { LinkTarget } from '../shared/links.ts'
 import type { LinkOrigin } from './link-open.ts'
+import type { LinkElementOptions } from './link-element.ts'
+import type { BrowserOpener } from './link-menu.ts'
 import type { ProjectFolder } from './workspace.ts'
 import type { AgentUi } from './agent-ui.ts'
 import type { ProfileOption } from './profile-options.ts'
@@ -195,6 +197,25 @@ export interface FileOpener {
   id: string
   canOpen(path: string, opts: OpenFileOptions): boolean
   open(path: string, opts: OpenFileOptions): void
+  /**
+   * Which pane `open` would show the file in, without opening anything: the quick view of a file link ("Espiar" /
+   * "Visualizar") shows that pane in its card. Absent: the opener's files have no quick view (the gesture opens them).
+   */
+  paneFor?(path: string, opts: OpenFileOptions): FilePane | undefined
+}
+
+/** The pane an opener shows a file in (FileOpener.paneFor). */
+export interface FilePane {
+  /** The pane type (a slot-less one, as `panes.peekNew` takes it). */
+  typeId: string
+  /** A tab already showing the file: the card lends it instead of building a copy. */
+  existing?: string
+  /** The copy the card builds when no tab shows the file (as `PaneType.optionsOf` reads them; "Abrir nesta mesa" makes the tab from them). */
+  id: string
+  title?: string
+  params?: Record<string, unknown>
+  /** Called once the pane is in the card (lent or built): puts it at the place the link names (a line and column). */
+  reveal?(paneId: string): void
 }
 
 /**
@@ -639,6 +660,19 @@ export interface TetherUi {
      */
     closeGuide(paneId: string, opts?: { process?: 'keep' | 'stop' }): Promise<void>
     /**
+     * Closes a pane with no slot (a note, a preview, a channel's tab), as an extension acting for an owner: what its tab's ×
+     * does, with no question and nothing brought forward, once `PaneType.settle` has its content safe. Resolves with
+     * 'closed', 'no-pane' (no such pane, or one with a slot) or 'unsaved' (the content could not be saved: it stays open).
+     */
+    closeSlotless(paneId: string): Promise<'closed' | 'no-pane' | 'unsaved'>
+    /**
+     * Moves a pane of desk `from` to desk `to`, as an extension acting for an owner: with its own pad, or from a desk pad to
+     * the other desk's same pad. Nothing comes forward and nothing starts: a pane put to sleep with its desk stays hibernated
+     * and waking a desk no longer wakes it. Resolves with 'moved', 'already' (in `to`), 'no-pane' (not in `from`), 'no-desk',
+     * 'desk-asleep' (`to` is hibernated), 'in-pad' (it lives in another pane's pad), 'unsaved' or 'cannot' (it stays put).
+     */
+    moveQuiet(paneId: string, from: string, to: string): Promise<'moved' | 'already' | 'no-pane' | 'no-desk' | 'desk-asleep' | 'in-pad' | 'unsaved' | 'cannot'>
+    /**
      * "Hibernar guia" for the pane of a slot, as an extension acting for an owner, with no question and without bringing it
      * forward: its process stops and the pane sleeps (not started on launch) until a `start` wakes it. Resolves with
      * 'asleep', 'already' (it slept already) or 'no-pane' (no pane of that slot in the window).
@@ -850,8 +884,16 @@ export interface TetherUi {
   }
   /** The app's links (app/renderer/link-open.ts, link-menu.ts): one opener and one right-click menu for every surface. */
   links: {
-    /** Follows a link the way Ctrl+click does (`peek`: a link to a pane peeks at it; `side`: a file or note opens beside). */
+    /**
+     * Follows a link the way Ctrl+click does; `how` (link-gesture-rules.ts) asks another way: `peek` / `view` (the small / large
+     * quick view, where it can show the target; else a tab), `external` (outside the tether). `side`: a file or note opens beside.
+     */
     follow(target: LinkTarget, origin?: LinkOrigin): void
+    /**
+     * The app's link element: an `<a>` born with every gesture of a link (Ctrl+click, Ctrl+Alt+click, Ctrl+Shift+click, the
+     * middle button, the right button's menu, Enter) over the same opener and menu. Every surface that shows a link uses it.
+     */
+    element(target: LinkTarget, opts?: LinkElementOptions): HTMLAnchorElement
     /** Whether an absolute path written in a text exists (the terminal's resolver, no base folder): its real path, or null. Never rejects. */
     resolvePath(candidate: string): Promise<{ path: string; isDirectory: boolean } | null>
     /** The right-click menu of a link at page coordinates; false when the link has none (an anchor, an ignored one). */
@@ -867,10 +909,11 @@ export interface TetherUi {
      */
     provideBridge(source: { browser(): string | undefined; open(url: string): void }): IDisposable
     /**
-     * The browser extension tells the core how to open an http(s) link in a tab of the person's own ("Abrir no navegador do
-     * tether", and "Abrir ao lado": in the group of `originPane`, the pane the link was clicked in).
+     * The browser extension tells the core how to open an http(s) link in a tab of the person's own ("Abrir em guia", and
+     * "Abrir ao lado": in the group of `originPane`, the pane the link was clicked in), and, with `peek`, how to show it in the
+     * quick view ("Espiar" / "Visualizar").
      */
-    provideBrowser(source: { open(url: string, opts: { side: boolean; originPane?: string }): void }): IDisposable
+    provideBrowser(source: BrowserOpener): IDisposable
   }
   layout: {
     /** A pane's params changed (dockview's updateParameters): the layout is saved soon. */
