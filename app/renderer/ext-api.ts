@@ -658,9 +658,12 @@ export interface TetherUi {
     refreshTab(paneId: string): void
     /**
      * Opens the rename field on that pane's tab (`PaneType.tab.rename`), as the double click does, whichever pane is active.
-     * It neither activates nor reveals the pane. False when its tab is not the core's, or has nothing to rename now.
+     * A tab out of view (another desk, the drawer, a pad, the "+N", behind another tab) comes forward first, without
+     * starting a stopped agent; one in view stays as it is. Resolves true once the field is open. False, with nothing
+     * changed, when its tab is not the core's or has nothing to rename now, when the pane is in the quick view or a modal
+     * one is open, and when its desk is hibernated (entering it would wake it). Also false when the tab could not be shown.
      */
-    startRename(paneId: string): boolean
+    startRename(paneId: string): Promise<boolean>
     /**
      * Closes the pane of a slot, as an extension that already asked the person (its own dialog), with no further question.
      * `process: 'keep'` (the default) leaves the agent running without a pane ("Rodando sem painel", reopenable); 'stop'

@@ -75,7 +75,7 @@ import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { TabStripActions } from './tab-strip.ts'
 import { legacyTabType, liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
-import { hasOwnRename, ownsPress } from './pane-tab-rules.ts'
+import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
 import { slotTabLetter, terminalTab } from './terminal-tab.ts'
 import { tabMark, tabMarkTip } from './turn-rules.ts'
 import { lendRefusal, paneLendPlan, type LendRefusal, type LoanState } from './pane-loan-rules.ts'
@@ -499,6 +499,7 @@ const host: PanelHost = {
   daemonReady: () => daemonReadyPromise,
   fontsReady: () => appearanceReady,
   queuePosition: id => queue.position(id),
+  renameHoldsKeyboard: () => renameRevealing || !!document.activeElement?.closest('.tether-tab input.rename'),
 }
 
 /** The app stopped the pane's idle agent, or is bringing it back. */
@@ -1300,6 +1301,7 @@ function markSeenIfWatched(): void {
 
 /** The keyboard to a pane, whatever it is: a terminal or a note. */
 function focusPane(id: string): void {
+  if (renameRevealing) return // the keyboard goes to the rename's field (startTabRename)
   const own = panels.get(id) ?? empties.get(id) ?? extensionsPanels.get(id)
   if (own) { own.focus(); return }
   liveTypeOf(paneTypes, id)?.focus?.(id)
@@ -1864,7 +1866,7 @@ function focusDrawer(): void {
 }
 
 function restoreFocusAfterClose(): void {
-  if (drawer.isOpen) return
+  if (drawer.isOpen || renameRevealing) return // closed to show a tab being renamed: that one stays in front
   const target = focusAfterClose(drawerState.returnTo, id => desks.getPanel(id) !== undefined, desks.activePanel?.id)
   if (target) {
     desks.getPanel(target)?.api.setActive()
@@ -2637,18 +2639,25 @@ function mountFrame(key: string): boolean {
 /**
  * "Focar guia": a pane of a frame to the front, active and focused. Its owner comes forward with it (a panel pad shows
  * its owner's frame); a closed owner is reopened first (its slot resumes), since only a live panel's frame can be shown.
+ * `start: false` shows them without starting a stopped slot (the pane's or its owner's). `shown` runs right after the pane
+ * was brought to the front; false (and no `shown`) when it cannot be.
  */
-function focusGuide(id: string): void {
+function focusGuide(id: string, opts: { start?: boolean; shown?: () => void } = {}): boolean {
+  const show = (): void => { revealPane(id, opts.start); opts.shown?.() }
   const pad = framePadOf(id)
   const owner = pad?.panelId
-  if (!pad || !owner || findPanel(owner)) { revealPane(id); return }
-  if (!liveTypeOf(paneTypes, owner)?.closedEntry?.(owner)?.reopen()) return
+  if (!pad || !owner || findPanel(owner)) { show(); return true }
+  const closed = liveTypeOf(paneTypes, owner)?.closedEntry?.(owner)
+  if (!closed) return false
+  if (opts.start === false && slots.has(owner)) openSlot(owner, false)
+  else if (!closed.reopen()) return false
   toldLoose?.delete(frameKeyOf(pad.padId, owner))
   afterFrames()
   // The reopened panel may take a few frames to be placed; the pane goes to the front once its owner is there.
   let tries = 60
-  const wait = (): void => { if (findPanel(owner) || --tries <= 0) revealPane(id); else requestAnimationFrame(wait) }
+  const wait = (): void => { if (findPanel(owner) || --tries <= 0) show(); else requestAnimationFrame(wait) }
   requestAnimationFrame(wait)
+  return true
 }
 
 /** "Fechar guia": the pane closes the way its tab's × closes it (a slot's pane asks what to do with the process). */
@@ -2834,8 +2843,36 @@ async function renamePaneTo(id: string, name: string): Promise<boolean> {
   return true
 }
 
-/** The rename field on that pane's tab (the menus, F2, TetherUi.panes.startRename); false when it has none to open. */
-function startTabRename(id: string): boolean { return paneTabs.get(id)?.startRename() ?? false }
+/** A tab out of view is coming forward to be renamed: no pane takes the keyboard until its field opens. */
+let renameRevealing = false
+
+/**
+ * The rename field on that pane's tab (the menus, F2, TetherUi.panes.startRename). A tab in view opens it at once; one out of
+ * view comes forward first ("Focar guia", but starting nothing). False, with the screen as it was, when there is no field to
+ * open or showing the tab would close its quick view or wake its desk (renameRoute).
+ */
+async function startTabRename(id: string): Promise<boolean> {
+  const tab = paneTabs.get(id)
+  const panel = findPanel(id)
+  if (!tab || !panel) return false
+  const desk = paneDeskOf(id)
+  const route = renameRoute({
+    canRename: tab.canRename(),
+    inView: tabInView(tabPlaceOf(id, panel)),
+    behindCard: !!peekCard?.isOpen && (peekCard.isModal || [peekCard.paneId, peekCard.slotId].includes(id)),
+    wakesDesk: desk?.asleep === true && desk.id !== desks.activeDeskId,
+  })
+  if (route === 'open') return tab.startRename()
+  if (route === 'none' || renameRevealing) return false
+  renameRevealing = true
+  try {
+    if (!await new Promise<boolean>(done => { if (!focusGuide(id, { start: false, shown: () => done(true) })) done(false) })) return false
+    // The reveal hands the keyboard over on the next frame: asked for after it, this comes last in that frame.
+    await new Promise(next => requestAnimationFrame(next))
+    const shown = findPanel(id)
+    return !!shown && tabInView(tabPlaceOf(id, shown)) && (paneTabs.get(id)?.startRename() ?? false)
+  } finally { renameRevealing = false }
+}
 
 // ---------- starting slots ----------
 
@@ -3448,10 +3485,10 @@ function reopenBackPanel(slotId: string, s: SlotState): IDockviewPanel {
  * A pane to the front and focused, wherever it lives — any desk, the drawer, a pad (of a desk or global): a slot's pane
  * through openSlot (which also restarts an ended agent), any other the same way: its place opens, its tab is activated.
  */
-function revealPane(id: string): void {
+function revealPane(id: string, start = true): void {
   // The pane in the quick view goes back to its tab first: what comes forward is the tab whole.
   if (peekCard?.paneId === id) peekCard.close({ restoreFocus: false })
-  if (slots.has(id)) { openSlot(id); requestAnimationFrame(() => focusPane(id)); return }
+  if (slots.has(id)) { openSlot(id, start); requestAnimationFrame(() => focusPane(id)); return }
   const panel = findPanel(id)
   if (!panel) return
   if (drawer.desk.getPanel(id)) {
@@ -4168,7 +4205,7 @@ function slotMenuEntries(slot: SlotState): MenuEntry[] {
     { icon: 'square-half', label: 'Novo painel na borda do quadro…', run: () => { void openNewDialog({ reference: slotId, target: { level: 'frame', placement: 'right' } }) } },
     { icon: 'columns', label: `${NEW_FRAME_LABEL}…`, run: () => { void openNewDialog({ reference: slotId, target: { level: 'desk', placement: 'right' } }) } },
     SEP,
-    { icon: 'pencil-simple', label: 'Renomear…', run: () => { startTabRename(slotId) } },
+    { icon: 'pencil-simple', label: 'Renomear…', run: () => { void startTabRename(slotId) } },
     { icon: 'sliders-horizontal', label: 'Trocar perfil…', standalone: true, run: () => { void switchProfile(slotId) } },
     ...restartMenuEntry(slotId),
     ...suspendMenuEntry(slotId),
@@ -4917,7 +4954,7 @@ const commandHost: CommandHost = {
   splitEmpty: (target, origin) => splitEmpty(target, origin),
   newEmptyDesk: () => newEmptyDesk(),
   activePane: scope => { const id = scope === 'desk' ? currentDesk().activePanel?.id : commandPaneId(); return id && (slots.has(id) || liveTypeOf(paneTypes, id)) ? id : undefined },
-  renamePane: id => { if (!startTabRename(id)) liveTypeOf(paneTypes, id)?.rename?.(id) },
+  renamePane: id => { void startTabRename(id).then(opened => { if (!opened) liveTypeOf(paneTypes, id)?.rename?.(id) }) },
   switchProfile: id => { if (slots.has(id)) void switchProfile(id) },
   restartAgent: id => { if (slots.has(id)) void restartAgent(id) },
   asleepMenu: () => {
@@ -5741,7 +5778,7 @@ function setupTestHooks(): void {
     detachPane: slotId => { void closePanel(slotId, { ask: false }) },
     describePane: id => describePane(id),
     fontSize: () => appearance.fontSize,
-    startRename: slotId => { startTabRename(slotId) },
+    startRename: slotId => { void startTabRename(slotId) },
     profiles: () => profiles,
     openProfiles,
     switchProfile: slotId => { void switchProfile(slotId) },

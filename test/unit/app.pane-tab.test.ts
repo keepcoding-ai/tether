@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  hasOwnRename, MARK_ORDER, ownsPress, planMarks, planSeal, renamed, repaintWait, TabLife, tabPlan,
+  hasOwnRename, MARK_ORDER, ownsPress, planMarks, planSeal, renamed, renameRoute, repaintWait, TabLife, tabPlan,
   type PaneTabFacts, type PaneTabMark, type PaneTabPane, type PaneTabSpec, type PaneTabView, type TabPlan, type TabType,
 } from '../../app/renderer/pane-tab-rules.ts'
 import { legacyTabType, PaneRegistry, type PaneType } from '../../app/renderer/pane-registry.ts'
@@ -233,6 +233,16 @@ test('hasOwnRename: a note refuses a name from outside its tab; a slot\'s pane a
   assert.equal(hasOwnRename({ rename() {} }, false), true, 'a type with a rename of its own')
   assert.equal(hasOwnRename({ tab: {} }, false), false)
   assert.equal(hasOwnRename(undefined, false), false)
+})
+
+test('renameRoute: in view it opens there, out of view it is shown first; never over the quick view nor waking a desk', () => {
+  const hidden = { canRename: true, inView: false, behindCard: false, wakesDesk: false }
+  assert.equal(renameRoute(hidden), 'reveal')
+  assert.equal(renameRoute({ ...hidden, inView: true }), 'open')
+  assert.equal(renameRoute({ ...hidden, canRename: false }), 'none', 'nothing moves for a tab that cannot be renamed')
+  assert.equal(renameRoute({ ...hidden, behindCard: true }), 'none')
+  assert.equal(renameRoute({ ...hidden, inView: true, behindCard: true }), 'none', 'the field could not take the keyboard')
+  assert.equal(renameRoute({ ...hidden, wakesDesk: true }), 'none')
 })
 
 test('ownsPress: the buttons of a tab and the rename\'s field keep their click; the rest of the tab does not', () => {

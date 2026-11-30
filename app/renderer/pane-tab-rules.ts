@@ -339,6 +339,25 @@ export function hasOwnRename(type: { rename?: unknown; tab?: PaneTabSpec | undef
   return !!type?.rename || (!hasSlot && !!type?.tab?.rename)
 }
 
+/** What decides how the rename's field opens on a pane's tab, read before anything changes on screen. */
+export interface RenamePlace {
+  /** Its tab has something to rename now. */
+  canRename: boolean
+  /** The tab is in view (peek-rules.ts tabInView). */
+  inView: boolean
+  /** The pane is in the quick view, or a modal one covers the tabs (the field could not take the keyboard). */
+  behindCard: boolean
+  /** Showing the pane would enter a hibernated desk, which wakes it. */
+  wakesDesk: boolean
+}
+
+/** 'open' where it is, 'reveal' the tab first, or 'none': a rename neither closes the quick view of the pane nor wakes a desk. */
+export function renameRoute(p: RenamePlace): 'open' | 'reveal' | 'none' {
+  if (!p.canRename || p.behindCard) return 'none'
+  if (p.inView) return 'open'
+  return p.wakesDesk ? 'none' : 'reveal'
+}
+
 /**
  * Whether a press inside a tab belongs to what was pressed, not to the tab: a button (the ×, an extension's emblem) or the
  * rename's field. The quick view's Alt+click leaves it alone, in the tab of any type.

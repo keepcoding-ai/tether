@@ -219,6 +219,8 @@ export interface PanelHost {
   fontsReady(): Promise<void>
   /** 1-based place in the start queue, when known. */
   queuePosition(slotId: string): number | undefined
+  /** A tab's rename has the keyboard, or is about to: a terminal that came forward or just mounted does not take it. */
+  renameHoldsKeyboard(): boolean
 }
 
 /** How long a running pane with an empty scrollback waits for its first output before showing the terminal anyway. */
@@ -530,7 +532,7 @@ export class TerminalPanel implements IContentRenderer {
     // Keyboard focus follows the active panel. dockview may activate the panel before this init runs,
     // so the current state is applied too (deferred: the element is not laid out yet).
     this.api = params.api
-    followActive(params.api, () => this.focus())
+    followActive(params.api, () => this.followFocus())
     void this.boot()
   }
 
@@ -595,7 +597,7 @@ export class TerminalPanel implements IContentRenderer {
     this.ensureFont()
     this.scheduleFit()
     const api = this.api
-    if (api?.isActive) focusIfStillActive(api, () => this.focus())
+    if (api?.isActive) focusIfStillActive(api, () => this.followFocus())
     void this.attach()
   }
 
@@ -825,6 +827,9 @@ export class TerminalPanel implements IContentRenderer {
 
   /** Focuses the xterm when there is one; a pane that mounts while active takes the focus then (mountTerm). */
   focus(): void { this.term?.focus() }
+
+  /** The focus that comes by itself (activation, a new xterm), unlike the one the person asks for. */
+  private followFocus(): void { if (!this.host.renameHoldsKeyboard()) this.focus() }
 
   private loadRenderer(): void {
     this.addons?.start(this.host.getAppearance())

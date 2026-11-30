@@ -170,6 +170,12 @@ export class PaneTab implements ITabRenderer {
 
   dispose(): void { this.life.dispose() }
 
+  /** Whether `startRename` would have a field to open (or it is open); changes nothing. */
+  canRename(): boolean {
+    const id = this.id
+    return id !== undefined && (!!this.endRename || this.life.spec?.rename?.begin(id) !== undefined)
+  }
+
   /**
    * Inline rename: an input takes the title's place. Enter saves, Esc cancels, leaving the field saves. It swallows pointer
    * and key events, so dockview does not drag the tab and the app's shortcuts stay quiet. False when the type has no rename.
