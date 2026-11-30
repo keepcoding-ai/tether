@@ -23,6 +23,7 @@ import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -70,6 +71,8 @@ test('for-agents gestures: menus by state, giving with the picker and the dialog
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = tempHome()
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const pipe = uniquePipe(home)
   const logs: string[] = []
   writeFileSync(join(home, 'stay.cjs'), STAY)
@@ -99,6 +102,7 @@ test('for-agents gestures: menus by state, giving with the picker and the dialog
   try {
     let page: Page
     ;({ app, page } = await launch(home, pipe))
+    await confirmComputerOff(home)
     page.on('console', m => { if (m.type() === 'error') console.log(m.type(), m.text()) })
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1600, 900) })
     await page.waitForFunction(() => window.innerWidth >= 1500)
@@ -139,10 +143,12 @@ test('for-agents gestures: menus by state, giving with the picker and the dialog
     }
     const openPill = async (d: string): Promise<string[]> => { await pill(d).click({ button: 'right' }); await page.waitForSelector('#ctx-menu li'); return rowsOf(page) }
     const openTab = async (id: string): Promise<string[]> => { await tab(id).click({ button: 'right' }); await page.waitForSelector('#ctx-menu li'); return rowsOf(page) }
-    /** Clicks a row of the open menu by its exact text. The gesture must change neither the active pane nor the visible desk. */
+    /** Clicks a row of the open menu by its own text, exactly (the agent's letter or emblem before it is aria-hidden, not the label). The gesture must change neither the active pane nor the visible desk. */
     const choose = async (label: string, keepsView = true): Promise<void> => {
       const before = await state()
-      await page.locator('#ctx-menu > li', { hasText: new RegExp(`^\\s*${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) }).click()
+      const at = (await rowsOf(page)).flatMap((l, i) => (l === label ? [i] : []))
+      assert.equal(at.length, 1, `one row of the menu is exactly "${label}"`)
+      await page.locator('#ctx-menu > li').nth(at[0]!).click()
       if (keepsView) { await page.waitForTimeout(150); assert.deepEqual(await state(), before, `"${label}" did not activate a pane nor change the desk`) }
     }
     const pillStrip = '#desk-switch'
