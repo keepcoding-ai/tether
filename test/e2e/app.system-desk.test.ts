@@ -131,7 +131,7 @@ test('system desk: pill, toggle, outside the queue, moves, persistence', { timeo
     await page.evaluate(id => { window.__tether.declareSystemDesk({ id, title: 'Teste', icon: 'terminal-window' }) }, SYS)
     assert.deepEqual(await h.pills(page), [{ id: SYS, text: 'Teste', pressed: 'false', after: 'btn-drawer' }])
     assert.deepEqual(await h.deskIds(page), [d1, d2], 'the queue does not list it')
-    assert.ok(await page.evaluate(() => window.__tether.commands().some(c => c.id === 'desk.system.test-sys' && c.title === 'Ir para Teste')))
+    assert.ok(await page.evaluate(() => window.__tether.commands().some(c => c.id === 'desk.system.test-sys' && c.title === 'Abrir ou fechar Teste')))
     assert.deepEqual(await page.evaluate(() => Object.keys(window.__tether.layout().systemDesks)), [SYS])
 
     // ---- 3. enter and leave ----

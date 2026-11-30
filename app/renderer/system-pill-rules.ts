@@ -1,6 +1,7 @@
 // The fixed pills after the Gaveta's, as pure rules (no DOM, unit-tested): the system desks, the panes extensions pin there
-// (`contributes.panePills`), their order, which one is lit and what a click does. A click always goes: it never leaves.
-import type { PanePillContribution } from '../../extensions/types.ts'
+// (`contributes.panePills`), their order, which one is lit and what a click does. A click always goes: it never leaves
+// (a target's toggle command does: return-place-rules.ts says where to).
+import { PANE_PILL_OPEN, type PanePillContribution } from '../../extensions/types.ts'
 import { toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 
 /** A pill's target: a system desk (with its main pane, when it names one) or a pinned pane. */
@@ -53,17 +54,27 @@ export function litPill(targets: readonly PillTarget[], now: { desk: string; foc
   return targets.find(t => t.kind === 'desk' && t.pane === undefined && t.id === now.desk)?.id
 }
 
+/**
+ * Is the target in front, so its toggle leaves it? With the drawer closed, when its pill is lit; with it open, only when
+ * the target is the pane with the focus in the drawer.
+ */
+export function isInFront(target: PillTarget, targets: readonly PillTarget[], now: { drawerOpen: boolean; desk: string; focused?: string | undefined; deskPane?: string | undefined }): boolean {
+  if (now.drawerOpen) return target.pane !== undefined && target.pane === now.focused
+  return litPill(targets, now) === target.id
+}
+
 export interface PillActs {
   /** Brings the desk forward; already the visible one, it only takes the focus. */
   enterDesk(id: string): void
   hasPane(id: string): boolean
   revealPane(id: string): void
-  run(command: string): void
+  /** `arg` tells the command to only open the pane (a command that toggles would come back here). */
+  run(command: string, arg: typeof PANE_PILL_OPEN): void
 }
 
 /** A click on a pill. Entering a desk lets its owner make the main pane when it is missing, so the pane is looked up after. */
 export function goToPill(target: PillTarget, acts: PillActs): void {
   if (target.kind === 'desk') acts.enterDesk(target.id)
   if (target.pane !== undefined && acts.hasPane(target.pane)) acts.revealPane(target.pane)
-  else if (target.kind === 'pane') acts.run(target.command)
+  else if (target.kind === 'pane') acts.run(target.command, PANE_PILL_OPEN)
 }

@@ -242,7 +242,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     assert.ok(pill, 'the pill is in the capsule')
     assert.match(pill.text ?? '', /Regência/)
     assert.equal(pill.prev, 'browser.desk', 'right after Browser')
-    assert.ok(await page.evaluate(d => window.__tether.commands().some(c => c.id === `desk.system.${d}` && c.title === 'Ir para Regência'), DESK))
+    assert.ok(await page.evaluate(d => window.__tether.commands().some(c => c.id === `desk.system.${d}` && c.title === 'Abrir ou fechar a Regência'), DESK))
     await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
     await page.waitForFunction(q => window.__tether.activeDesk() === q, queueDesk)
     await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
