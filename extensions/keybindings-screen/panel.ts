@@ -135,7 +135,6 @@ export class KeybindingsPanel implements IContentRenderer {
     q('.mag').replaceWith(icon('magnifying-glass', 'mag'))
     q('.kb-clear').append(icon('x'))
     q('.kb-rec').append(icon('keyboard'))
-    q('.caret').replaceWith(icon('caret-down', 'caret'))
     q('[data-act="open-json"]').append(icon('note-pencil'), document.createTextNode('Abrir keybindings.json'))
     q('[data-act="reset-all"]').append(icon('arrow-counter-clockwise'), document.createTextNode('Restaurar todos os padrões…'))
     this.veil = q('.kb-veil'); this.list = q('.kb-list'); this.input = q('.kb-q'); this.live = q('.kb-live')

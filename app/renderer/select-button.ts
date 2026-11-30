@@ -153,7 +153,16 @@ export function createSelect(init: SelectInit): SelectButton {
       if (dotted) item.prepend(dotOf(o.dot ?? 'transparent'))
     })
     const enabled = (n: HTMLElement): boolean => n.getAttribute('aria-disabled') !== 'true' && !n.hasAttribute('disabled')
-    const go = (n: HTMLElement | undefined): void => { n?.focus(); n?.scrollIntoView({ block: 'nearest' }) }
+    // Only the list scrolls to a row, never what is around it (the line of the filter covers the list's top).
+    const go = (n: HTMLElement | undefined): void => {
+      if (!n) return
+      n.focus({ preventScroll: true })
+      const view = list.getBoundingClientRect()
+      const row = n.getBoundingClientRect()
+      const top = filters ? line.getBoundingClientRect().bottom : view.top
+      if (row.top < top) list.scrollTop -= top - row.top
+      else if (row.bottom > view.bottom) list.scrollTop += row.bottom - view.bottom
+    }
 
     const filters = filterable(drawn)
     let query = ''
@@ -228,11 +237,13 @@ export function createSelect(init: SelectInit): SelectButton {
       ev.stopPropagation()
     }
     const onDown = (ev: Event): void => { closing = list.isConnected && ev.target instanceof Node && element.contains(ev.target) }
-    // The button moved away from its list (the window changed size, what holds the button scrolled): the list closes.
-    const onMove = (ev: Event): void => {
+    // The button moved away from its list, or the window changed size (the list's room with it): the list closes.
+    const size = `${window.innerWidth}x${window.innerHeight}`
+    const onMove = (): void => {
       if (!list.isConnected) { closed(); return }
-      if (!anchored || (ev.type === 'scroll' && !(ev.target instanceof Node && ev.target.contains(element)))) return
-      shut()
+      if (!anchored) return
+      const at = element.getBoundingClientRect()
+      if (Math.abs(at.left - box.left) > 1 || Math.abs(at.top - box.top) > 1 || size !== `${window.innerWidth}x${window.innerHeight}`) shut()
     }
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('pointerdown', onDown, true)
