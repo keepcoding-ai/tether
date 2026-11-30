@@ -12,6 +12,7 @@ import { chordHtml, escapeHtml } from '../../app/renderer/chord-pill.ts'
 import { followActive } from '../../app/renderer/focus-follow.ts'
 import { prefixIssue, type FixedBinding, type KbCommandInfo, type KeybindingsFileInfo } from '../../app/renderer/keybindings-rules.ts'
 import { icon } from '../../app/renderer/icons.ts'
+import type { PaneWork, PendingItem } from '../../app/renderer/pane-work.ts'
 import { createSelect } from '../../app/renderer/select-button.ts'
 import { chordLabel, chordOfEvent, defaultWhere, isModifierOnly, keysLabel, PREFIX_COMMAND, resolvedDefaults, sameKeys, WHERE_ALL, WHERE_LABEL, type Chord, type Keybinding, type KeyTable, type Where } from '../../app/renderer/shortcuts.ts'
 import { KEYBINDINGS_TITLE } from '../../app/shared/keybindings.ts'
@@ -57,6 +58,47 @@ function terminalUse(first: Chord): string | undefined {
 const norm = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 const sameWhere = (a: readonly Where[], b: readonly Where[]): boolean => a.length === b.length && a.every(w => b.includes(w))
 
+/** The message of a dialog whose shortcut is not there any more (or is in doubt): nothing is written. */
+const CHANGED = 'Este atalho mudou. Cancele e abra de novo.'
+/** The message of a dialog the table did not take: the keys are still there. */
+const FAILED = 'Não foi possível atribuir. Tente de novo.'
+
+/** One shortcut as it is told apart in the table: by its keys and places, never by its position. */
+interface Identity { keys: Chord[]; where: Where[] }
+
+/**
+ * The record dialog, as data: what the dialog draws and what a move carries. In memory only. The keys and places are never
+ * put in an id, a label, a log or a message.
+ */
+interface Recording {
+  command: string
+  title: string
+  mode: 'edit' | 'add'
+  /** The shortcut an `edit` replaces; null for one that adds. */
+  original: Identity | null
+  chord: Chord[]
+  where: Where[]
+  /** The places she changed herself (not the ones filled in from the key). */
+  whereTouched: boolean
+  /** The places the dialog opened with. */
+  initialWhere: Where[]
+  /** Another number for every change: it is what the pending item's id carries. */
+  rev: number
+  /** What the dialog said it would take the key from, when it was drawn (told apart by command, keys and places). */
+  shown: string
+  /** The table did not take it: the dialog stays, with a notice, until she changes something. */
+  failed?: boolean
+}
+
+/** What `capture` hands over (a draft leaves the memory only once it is given back: it is never given back twice). */
+class KeybindingsDraft {
+  used = false
+  readonly state: Omit<Recording, 'rev' | 'shown'>
+  constructor(state: Omit<Recording, 'rev' | 'shown'>) { this.state = state }
+}
+
+const copyChords = (keys: readonly Chord[]): Chord[] => keys.map(k => ({ ...k }))
+
 /** What a test reads of the screen. */
 export interface KeybindingsSnapshot {
   id: string
@@ -66,11 +108,11 @@ export interface KeybindingsSnapshot {
   banner: string | undefined
   rows: { command: string; keys: string | null; where: Where[]; user: boolean; conflict: boolean; fixed?: string }[]
   selected: string | undefined
-  dialog: { command: string; keys: string; where: Where[]; conflict: string; terminal: string } | undefined
+  dialog: { command: string; keys: string; where: Where[]; conflict: string; terminal: string; note: string } | undefined
   overrides: number
 }
 
-export class KeybindingsPanel implements IContentRenderer {
+export class KeybindingsPanel implements IContentRenderer, PaneWork {
   readonly element: HTMLElement
   id = ''
   private api: DockviewPanelApi | undefined
@@ -103,6 +145,12 @@ export class KeybindingsPanel implements IContentRenderer {
   private toastEl: HTMLElement
   private toastTimer: ReturnType<typeof setTimeout> | undefined
   private dialogState: KeybindingsSnapshot['dialog']
+  /** The record dialog, when it is the one open. */
+  private rec: Recording | undefined
+  /** The "Restaurar todos os padrões" question is the one open. */
+  private confirming = false
+  /** Numbers every change of a recording, across dialogs: an id is never used twice. */
+  private revision = 0
 
   constructor(host: KeybindingsHost) {
     this.host = host
@@ -153,14 +201,23 @@ export class KeybindingsPanel implements IContentRenderer {
 
   focus(): void {
     if (this.disposed) return
-    if (!this.veil.hidden) { this.veil.querySelector<HTMLElement>('.cap')?.focus(); return }
+    if (this.dialogOpen()) { this.focusDialog(); return }
     this.list.focus()
   }
 
-  /** The table changed (the file, another screen, a reset): redraw. */
+  private dialogOpen(): boolean { return !this.veil.hidden }
+
+  /** The open dialog gets the keyboard: the field of the keys, or the button of the question. */
+  private focusDialog(): void {
+    this.veil.querySelector<HTMLElement>('.cap, [data-x="ok"]')?.focus()
+  }
+
+  /** The table changed (the file, another screen, a reset): redraw, the open dialog too (its keys stay). */
   refresh(): void {
+    if (this.disposed) return
     this.defaults = resolvedDefaults()
     this.render()
+    this.paintRecord()
   }
 
   // ---------- data ----------
@@ -299,6 +356,7 @@ export class KeybindingsPanel implements IContentRenderer {
     const el = this.element
     this.input.addEventListener('input', () => { this.query = this.input.value; this.selected = 0; el.querySelector<HTMLElement>('.kb-clear')!.hidden = !this.query; this.render() })
     this.input.addEventListener('keydown', ev => {
+      if (this.dialogOpen()) return // the keys are the dialog's
       if (ev.key === 'Escape' && this.query) { ev.stopPropagation(); this.clearSearch() }
       else if (ev.key === 'ArrowDown') { ev.preventDefault(); this.list.focus() }
       else if (ev.altKey && ev.code === 'KeyK') { ev.preventDefault(); ev.stopPropagation(); this.setRecordSearch(true) }
@@ -340,9 +398,11 @@ export class KeybindingsPanel implements IContentRenderer {
       const r = this.visible[Number(tr.dataset.i)]
       if (r && !r.fixed) this.openRecord(r, 'edit')
     })
+    this.veil.addEventListener('click', ev => this.onVeilClick(ev))
+    this.veil.addEventListener('keydown', ev => this.onVeilKey(ev))
     this.list.addEventListener('keydown', ev => {
       const n = this.visible.length
-      if (!n) return
+      if (!n || this.dialogOpen()) return // under a dialog the keys are not the list's
       if (ev.key === 'ArrowDown') { ev.preventDefault(); this.select(Math.min(n - 1, this.selected + 1)) }
       else if (ev.key === 'ArrowUp') { ev.preventDefault(); this.select(Math.max(0, this.selected - 1)) }
       else if (ev.key === 'Home') { ev.preventDefault(); this.select(0) }
@@ -377,6 +437,71 @@ export class KeybindingsPanel implements IContentRenderer {
   recordSelected(): void {
     const r = this.visible[this.selected]
     if (r && !r.fixed) this.openRecord(r, 'edit')
+  }
+
+  // ---------- PaneWork: what closing or moving this screen would lose (app/renderer/pane-work.ts) ----------
+  // Only the record dialog with something in it. Nothing here saves by itself or on blur (a shortcut is written only by
+  // Atribuir, by a chip or by ↺, each an act of hers, at once), so there is no `settle` and no `leaving`. The write itself
+  // belongs to the extension (renderer.ts `change`), not to this tab: it goes on whatever happens to the tab, and the table is
+  // in force before it starts.
+
+  /** The dialog has something of hers: keys typed, or "Onde vale" changed by her. What it opened with, or was filled in, is nothing. */
+  private isDraft(rec: Recording): boolean {
+    if (rec.chord.length > 0 && !(rec.original && sameKeys(rec.chord, rec.original.keys) && sameWhere(rec.where, rec.original.where))) return true
+    return rec.whereTouched && !sameWhere(rec.where, rec.initialWhere)
+  }
+
+  pending(): PendingItem[] {
+    const rec = this.rec
+    if (this.disposed || !rec || !this.isDraft(rec)) return []
+    return [{ id: `record:${rec.rev}`, label: `atalho não atribuído: ${rec.title}`, movable: true }]
+  }
+
+  capture(): unknown {
+    const rec = this.rec
+    if (this.disposed || !rec || !this.isDraft(rec)) return undefined
+    return new KeybindingsDraft({
+      command: rec.command, title: rec.title, mode: rec.mode,
+      original: rec.original && { keys: copyChords(rec.original.keys), where: [...rec.original.where] },
+      chord: copyChords(rec.chord), where: [...rec.where], whereTouched: rec.whereTouched, initialWhere: [...rec.initialWhere],
+    })
+  }
+
+  /**
+   * Opens the same dialog again, with the conflicts and notices of the table of now. It writes nothing and takes no focus
+   * (`focus` does, when the screen is activated). False, with nothing changed: another dialog is open, the command is gone,
+   * the shortcut it replaces is not found without doubt, or it is a draft that was already given back.
+   */
+  restore(draft: unknown): boolean {
+    if (this.disposed || !(draft instanceof KeybindingsDraft) || draft.used) return false
+    if (this.rec || this.confirming || this.dialogOpen()) return false
+    const { state } = draft
+    const info = this.commandInfo(state.command)
+    if (!info) return false
+    let original: Identity | null = null
+    if (state.original) {
+      const found = this.identified(state.command, state.original)
+      if (found.length !== 1) return false
+      original = { keys: copyChords(found[0]!.keys), where: [...found[0]!.where] }
+    }
+    const rec: Recording = {
+      ...state, title: info.title, original, chord: copyChords(state.chord), where: [...state.where], initialWhere: [...state.initialWhere],
+      rev: ++this.revision, shown: '',
+    }
+    if (!this.isDraft(rec)) return false
+    draft.used = true
+    this.showRecord(rec, false)
+    return true
+  }
+
+  /** A command of the screen, by id (the prefix row included). */
+  private commandInfo(id: string): KbCommandInfo | undefined {
+    return this.host.commands().find(c => c.id === id) ?? (id === PREFIX_COMMAND ? { id, title: 'Ctrl+K (prefixo dos atalhos de duas teclas)', group: 'App' } : undefined)
+  }
+
+  /** The bindings of a command that are this shortcut: what it is, never where it is in the list. */
+  private identified(command: string, what: Identity): Keybinding[] {
+    return this.table.bindingsOf(command).filter(b => sameKeys(b.keys, what.keys) && sameWhere(b.where, what.where))
   }
 
   private setBindings(command: string, list: Keybinding[], others?: Map<string, Keybinding[]>): void {
@@ -414,110 +539,211 @@ export class KeybindingsPanel implements IContentRenderer {
 
   // ---------- dialogs ----------
 
+  /**
+   * Another dialog is asked for while the open one has something of hers: it stays, and gets the keyboard (she asked for the
+   * other one, not to lose this one). With nothing in it, the new one takes its place, as before.
+   */
+  private keepsDraft(): boolean {
+    if (!this.rec || !this.isDraft(this.rec)) return false
+    this.focusDialog()
+    return true
+  }
+
+  private closeDialog(): void {
+    this.rec = undefined
+    this.confirming = false
+    this.dialogState = undefined
+    this.veil.hidden = true
+    this.veil.innerHTML = ''
+    if (!this.disposed) this.list.focus()
+  }
+
   private openConfirmReset(): void {
+    if (this.disposed || this.keepsDraft()) return
     const v = this.veil
+    this.rec = undefined
+    this.dialogState = undefined
+    this.confirming = true
     v.hidden = false
     const n = this.overridesCount()
     v.innerHTML = `<div class="rec" role="dialog" aria-modal="true"><h3><span class="i"></span><span class="nm">Restaurar todos os padrões?</span></h3><p class="sub">${n} comando(s) voltam ao atalho padrão e <code>keybindings.json</code> fica vazio (<code>[]</code>). Não dá para desfazer pela tela.</p><div class="acts"><span class="sp"></span><button type="button" class="btn cancel" data-x="c">Cancelar <kbd>Esc</kbd></button><button type="button" class="btn primary warnb" data-x="ok">Restaurar <kbd>Enter</kbd></button></div></div>`
     v.querySelector('h3 .i')!.replaceWith(icon('arrow-counter-clockwise'))
-    const close = (): void => { v.hidden = true; v.innerHTML = ''; v.onkeydown = null; this.list.focus() }
-    v.querySelector<HTMLElement>('[data-x=c]')!.onclick = close
-    v.querySelector<HTMLElement>('[data-x=ok]')!.onclick = () => { close(); this.host.resetAll(); this.render(); this.toast('Todos os atalhos voltaram ao padrão') }
-    v.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Escape') close(); if (ev.key === 'Enter') v.querySelector<HTMLElement>('[data-x=ok]')!.click() }
-    v.querySelector<HTMLElement>('[data-x=ok]')!.focus()
+    this.focusDialog()
+  }
+
+  private resetAll(): void {
+    this.closeDialog()
+    this.host.resetAll()
+    this.render()
+    this.toast('Todos os atalhos voltaram ao padrão')
+  }
+
+  /** Buttons of the dialog on the veil (one listener: the dialog is drawn again each time). */
+  private onVeilClick(ev: MouseEvent): void {
+    if (this.disposed) return
+    const target = ev.target as HTMLElement
+    const w = target.closest<HTMLElement>('.where button[data-w]')
+    if (w && this.rec) { this.toggleDialogWhere(this.rec, w.dataset.w as Where); return }
+    const x = target.closest<HTMLElement>('[data-x]')?.dataset.x
+    if (x === 'c') this.closeDialog()
+    else if (x === 'ok') { if (this.rec) this.commit(); else if (this.confirming) this.resetAll() }
+  }
+
+  /**
+   * Keys on the veil: nothing goes on to the screen. Enter confirms only when it is a new press (`repeat`: a key held, for
+   * instance the Enter that answered a question about moving, never confirms), in the field and on "Atribuir".
+   */
+  private onVeilKey(ev: KeyboardEvent): void {
+    if (this.disposed) return
+    ev.stopPropagation()
+    const target = ev.target as HTMLElement
+    const plainKey = !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey
+    if (this.rec) {
+      if (target.closest('.cap')) {
+        ev.preventDefault()
+        if (ev.key === 'Escape') this.closeDialog()
+        else if (ev.key === 'Enter' && plainKey) { if (!ev.repeat) this.commit() }
+        else if (ev.key === 'Backspace' && plainKey) this.edit(this.rec, rec => { rec.chord.pop() })
+        else if (!isModifierOnly(ev.code)) this.edit(this.rec, rec => { if (rec.chord.length >= 2) rec.chord = []; rec.chord.push(chordOfEvent(ev)) })
+      } else if (ev.key === 'Escape') this.closeDialog()
+      else if (ev.key === 'Enter' && target.closest('[data-x="ok"]')) { ev.preventDefault(); if (!ev.repeat) this.commit() }
+    } else if (this.confirming) {
+      if (ev.key === 'Escape') this.closeDialog()
+      else if (ev.key === 'Enter') { ev.preventDefault(); if (!ev.repeat) { if (target.closest('[data-x="c"]')) this.closeDialog(); else this.resetAll() } }
+    }
   }
 
   /** The record dialog: a veil over the list, the keys typed into it, the conflict and the terminal's use shown, Enter assigns. */
   private openRecord(r: Row, mode: 'edit' | 'add'): void {
-    const v = this.veil
-    v.hidden = false
-    const c = r.c
+    if (this.disposed || this.keepsDraft()) return
     const cur = mode === 'edit' ? r.b : null
-    let chord: Chord[] = []
-    let where: Where[] = cur ? [...cur.where] : [...WHERE_ALL]
-    let whereTouched = false
+    const where = cur ? [...cur.where] : [...WHERE_ALL]
+    this.showRecord({
+      command: r.c.id, title: r.c.title, mode, original: cur && { keys: copyChords(cur.keys), where: [...cur.where] },
+      chord: [], where, whereTouched: false, initialWhere: [...where], rev: ++this.revision, shown: '',
+    }, true)
+  }
+
+  /** Draws the dialog for `rec` and makes it the open one. `focus`: only when she asked for it (a draft given back asks for nothing). */
+  private showRecord(rec: Recording, focus: boolean): void {
+    const v = this.veil
+    this.rec = rec
+    this.confirming = false
+    v.hidden = false
+    const cur = rec.original
     v.innerHTML = `<div class="rec" role="dialog" aria-modal="true" aria-label="Gravar atalho">
-      <h3><span class="i"></span><span class="nm">${mode === 'add' ? 'Outro atalho para' : 'Atalho para'} «${escapeHtml(c.title)}»</span></h3>
+      <h3><span class="i"></span><span class="nm">${rec.mode === 'add' ? 'Outro atalho para' : 'Atalho para'} «${escapeHtml(rec.title)}»</span></h3>
       <p class="sub">${cur ? `Hoje: ${chordHtml(cur.keys)} · a nova combinação substitui esta.` : 'Este comando não tem atalho; tecle a combinação desejada.'}</p>
       <div class="cap" tabindex="0"><span class="ph">Pressione a combinação desejada…</span></div>
       <div class="msg warn conf" hidden></div>
       <div class="msg info term" hidden></div>
-      <div class="where"><span>Onde vale:</span><span class="sc">${WHERE_ALL.map(w => `<button type="button" data-w="${w}" aria-pressed="${where.includes(w)}" class="${w === 'terminal' ? 'pass' : ''}">${WHERE_LABEL[w]}</button>`).join('')}</span><span class="where-note"></span></div>
+      <div class="msg warn note" hidden></div>
+      <div class="where"><span>Onde vale:</span><span class="sc">${WHERE_ALL.map(w => `<button type="button" data-w="${w}" aria-pressed="${rec.where.includes(w)}" class="${w === 'terminal' ? 'pass' : ''}">${WHERE_LABEL[w]}</button>`).join('')}</span><span class="where-note"></span></div>
       <div class="acts"><span class="hint"><span><kbd>Enter</kbd> confirma</span><span><kbd>Esc</kbd> cancela</span><span><kbd>Backspace</kbd> apaga</span></span><span class="sp"></span><button type="button" class="btn cancel" data-x="c">Cancelar</button><button type="button" class="btn primary" data-x="ok" disabled>Atribuir</button></div>
     </div>`
     v.querySelector('h3 .i')!.replaceWith(icon('keyboard'))
+    this.paintRecord()
+    if (focus) this.focusDialog()
+  }
+
+  /** She changed the keys or the places: another number, and the dialog is drawn again. */
+  private edit(rec: Recording, change: (rec: Recording) => void): void {
+    const was = `${keysLabel(rec.chord, false)}|${rec.where.join()}`
+    change(rec)
+    rec.failed = false
+    if (`${keysLabel(rec.chord, false)}|${rec.where.join()}` !== was) rec.rev = ++this.revision
+    this.paintRecord()
+  }
+
+  private toggleDialogWhere(rec: Recording, w: Where): void {
+    if (rec.where.includes(w) && rec.where.length === 1) return
+    this.edit(rec, r => { r.where = r.where.includes(w) ? r.where.filter(x => x !== w) : [...r.where, w]; r.whereTouched = true })
+    this.focusDialog()
+  }
+
+  /** The shortcut the dialog replaces is gone from the table, or is there more than once: nothing can be written for it. */
+  private changed(rec: Recording): boolean {
+    return rec.original !== null && this.identified(rec.command, rec.original).length !== 1
+  }
+
+  private usersSignature(rec: Recording): string {
+    return JSON.stringify(this.table.usersOf(rec.chord, rec.where, rec.command).map(u => [u.command, keysLabel(u.keys, false), u.where]))
+  }
+
+  /** Draws what the open dialog says, from the table of now: the conflicts, the notices and the button say what Atribuir will do. */
+  private paintRecord(): void {
+    const rec = this.rec
+    if (this.disposed || !rec) return
+    const v = this.veil
+    const chord = rec.chord
     const cap = v.querySelector<HTMLElement>('.cap')!, conf = v.querySelector<HTMLElement>('.conf')!, term = v.querySelector<HTMLElement>('.term')!
-    const ok = v.querySelector<HTMLButtonElement>('[data-x=ok]')!, wn = v.querySelector<HTMLElement>('.where-note')!
-    const close = (): void => { v.hidden = true; v.innerHTML = ''; v.onkeydown = null; this.dialogState = undefined; this.list.focus() }
-    const paintWhere = (): void => { v.querySelectorAll<HTMLElement>('.where button').forEach(b => b.setAttribute('aria-pressed', String(where.includes(b.dataset.w as Where)))) }
-    const paint = (): void => {
-      if (!chord.length) {
-        cap.className = 'cap'; cap.innerHTML = '<span class="ph">Pressione a combinação desejada…</span>'
-        conf.hidden = true; term.hidden = true; ok.disabled = true; ok.textContent = 'Atribuir'; wn.textContent = ''
-        this.dialogState = { command: c.id, keys: '', where: [...where], conflict: '', terminal: '' }
-        return
-      }
-      cap.className = 'cap live'
-      cap.innerHTML = chordHtml(chord) + (chord.length === 1 ? '<span class="wait">aguardando a 2ª tecla (opcional)… <kbd>Enter</kbd> confirma só esta</span>' : '')
-      if (!whereTouched && (!cur || mode === 'add')) where = defaultWhere(chord[0]!)
-      paintWhere()
-      wn.textContent = defaultWhere(chord[0]!).length < 3 && !where.includes('terminal') ? 'Ctrl+letra pura: por padrão passa ao terminal' : ''
-      const users = this.table.usersOf(chord, where, c.id)
-      const pre = prefixIssue(this.table.bindings, chord, where, c.id)
-      const parts: string[] = []
-      if (users.length) parts.push(`<b>Já usado por «${escapeHtml(this.titleOf(users[0]!.command))}»</b> (${users[0]!.where.map(w => WHERE_LABEL[w]).join(', ')})${users.length > 1 ? ` e mais ${users.length - 1}` : ''}. Ao atribuir, ${users.length > 1 ? 'eles ficam' : 'ele fica'} sem esse atalho (↺ devolve).`)
-      if (pre?.kind === 'is-prefix') parts.push(`<b>${escapeHtml(keysLabel(chord))} é prefixo</b> de ${pre.commands.length} atalho(s) de duas teclas (${escapeHtml(pre.commands.slice(0, 2).map(id => this.titleOf(id)).join(', '))}${pre.commands.length > 2 ? '…' : ''}). Um atalho simples aqui fica à sombra deles.`)
-      if (pre?.kind === 'first-is-single') parts.push(`<b>${escapeHtml(chordLabel(chord[0]!))} já é um atalho simples</b> («${escapeHtml(this.titleOf(pre.commands[0]!))}»): ele deixa de disparar sozinho para virar prefixo.`)
-      conf.hidden = !parts.length
-      conf.replaceChildren(icon('warning'))
-      const span = document.createElement('span'); span.innerHTML = parts.join('<span class="pre"></span>'); conf.append(span)
-      const use = terminalUse(chord[0]!)
-      term.hidden = !(use && where.includes('terminal'))
-      if (use) { term.replaceChildren(icon('info')); const s = document.createElement('span'); s.innerHTML = `No terminal, <b>${escapeHtml(chordLabel(chord[0]!))}</b> é: ${escapeHtml(use)}. Com "Terminal" ligado, o programa deixa de receber essa tecla.<span class="pre">Desligue o chip Terminal para deixá-la passar.</span>`; term.append(s) }
-      ok.disabled = false
-      const first = users[0] ? this.titleOf(users[0].command) : ''
-      ok.innerHTML = users.length ? `Atribuir e tirar de «${escapeHtml(first.length > 22 ? `${first.slice(0, 22)}…` : first)}» <kbd>Enter</kbd>` : 'Atribuir <kbd>Enter</kbd>'
-      ok.className = `btn primary${users.length ? ' warnb' : ''}`
-      this.dialogState = { command: c.id, keys: keysLabel(chord, false), where: [...where], conflict: conf.hidden ? '' : conf.textContent ?? '', terminal: term.hidden ? '' : term.textContent ?? '' }
+    const note = v.querySelector<HTMLElement>('.note')!
+    const ok = v.querySelector<HTMLButtonElement>('[data-x="ok"]')!, wn = v.querySelector<HTMLElement>('.where-note')!
+    const stale = this.changed(rec)
+    const noteText = stale ? CHANGED : rec.failed ? FAILED : ''
+    note.hidden = !noteText
+    note.replaceChildren(...(noteText ? [icon('warning'), document.createTextNode(noteText)] : []))
+    if (!chord.length) {
+      cap.className = 'cap'; cap.innerHTML = '<span class="ph">Pressione a combinação desejada…</span>'
+      conf.hidden = true; term.hidden = true; ok.disabled = true; ok.textContent = 'Atribuir'; wn.textContent = ''
+      v.querySelectorAll<HTMLElement>('.where button').forEach(b => b.setAttribute('aria-pressed', String(rec.where.includes(b.dataset.w as Where))))
+      rec.shown = this.usersSignature(rec)
+      this.dialogState = { command: rec.command, keys: '', where: [...rec.where], conflict: '', terminal: '', note: noteText }
+      return
     }
-    const commit = (): void => {
-      if (!chord.length) return
-      const keys = chord
-      const others = new Map<string, Keybinding[]>()
-      for (const u of this.table.usersOf(keys, where, c.id)) {
-        if (!others.has(u.command)) others.set(u.command, this.table.bindingsOf(u.command).filter(b => !(sameKeys(b.keys, keys) && b.where.some(w => where.includes(w)))))
-      }
-      const list = this.table.bindingsOf(c.id).map(b => ({ ...b, where: [...b.where] }))
-      const binding: Keybinding = { keys, command: c.id, where: [...where], source: 'user' }
-      if (mode === 'edit' && cur) list[r.index] = binding; else list.push(binding)
-      close()
-      this.filter = 'all'; this.filterSel.value = 'all'
-      this.setBindings(c.id, list, others)
-      this.toast(`<b>${escapeHtml(c.title)}</b> agora é ${chordHtml(keys)}`)
+    cap.className = 'cap live'
+    cap.innerHTML = chordHtml(chord) + (chord.length === 1 ? '<span class="wait">aguardando a 2ª tecla (opcional)… <kbd>Enter</kbd> confirma só esta</span>' : '')
+    if (!rec.whereTouched && !rec.original) rec.where = defaultWhere(chord[0]!)
+    v.querySelectorAll<HTMLElement>('.where button').forEach(b => b.setAttribute('aria-pressed', String(rec.where.includes(b.dataset.w as Where))))
+    wn.textContent = defaultWhere(chord[0]!).length < 3 && !rec.where.includes('terminal') ? 'Ctrl+letra pura: por padrão passa ao terminal' : ''
+    const users = this.table.usersOf(chord, rec.where, rec.command)
+    const pre = prefixIssue(this.table.bindings, chord, rec.where, rec.command)
+    const parts: string[] = []
+    if (users.length) parts.push(`<b>Já usado por «${escapeHtml(this.titleOf(users[0]!.command))}»</b> (${users[0]!.where.map(w => WHERE_LABEL[w]).join(', ')})${users.length > 1 ? ` e mais ${users.length - 1}` : ''}. Ao atribuir, ${users.length > 1 ? 'eles ficam' : 'ele fica'} sem esse atalho (↺ devolve).`)
+    if (pre?.kind === 'is-prefix') parts.push(`<b>${escapeHtml(keysLabel(chord))} é prefixo</b> de ${pre.commands.length} atalho(s) de duas teclas (${escapeHtml(pre.commands.slice(0, 2).map(id => this.titleOf(id)).join(', '))}${pre.commands.length > 2 ? '…' : ''}). Um atalho simples aqui fica à sombra deles.`)
+    if (pre?.kind === 'first-is-single') parts.push(`<b>${escapeHtml(chordLabel(chord[0]!))} já é um atalho simples</b> («${escapeHtml(this.titleOf(pre.commands[0]!))}»): ele deixa de disparar sozinho para virar prefixo.`)
+    conf.hidden = !parts.length
+    conf.replaceChildren(icon('warning'))
+    const span = document.createElement('span'); span.innerHTML = parts.join('<span class="pre"></span>'); conf.append(span)
+    const use = terminalUse(chord[0]!)
+    term.hidden = !(use && rec.where.includes('terminal'))
+    if (use) { term.replaceChildren(icon('info')); const s = document.createElement('span'); s.innerHTML = `No terminal, <b>${escapeHtml(chordLabel(chord[0]!))}</b> é: ${escapeHtml(use)}. Com "Terminal" ligado, o programa deixa de receber essa tecla.<span class="pre">Desligue o chip Terminal para deixá-la passar.</span>`; term.append(s) }
+    ok.disabled = stale
+    const first = users[0] ? this.titleOf(users[0].command) : ''
+    ok.innerHTML = users.length ? `Atribuir e tirar de «${escapeHtml(first.length > 22 ? `${first.slice(0, 22)}…` : first)}» <kbd>Enter</kbd>` : 'Atribuir <kbd>Enter</kbd>'
+    ok.className = `btn primary${users.length ? ' warnb' : ''}`
+    rec.shown = this.usersSignature(rec)
+    this.dialogState = { command: rec.command, keys: keysLabel(chord, false), where: [...rec.where], conflict: conf.hidden ? '' : conf.textContent ?? '', terminal: term.hidden ? '' : term.textContent ?? '', note: noteText }
+  }
+
+  /**
+   * Assigns. It replaces the shortcut it was opened on by what that shortcut is (keys and places), never by its position:
+   * the table may have changed since, and a shortcut that is not found without doubt writes nothing. It writes only what
+   * the dialog shows: if the conflicts of now are not the ones on the screen, it draws them and waits for her to confirm.
+   * Whatever does not write leaves the dialog open with the keys in it.
+   */
+  private commit(): void {
+    const rec = this.rec
+    if (this.disposed || !rec || !rec.chord.length) return
+    if (this.changed(rec)) { this.paintRecord(); return }
+    if (this.usersSignature(rec) !== rec.shown) { this.paintRecord(); return }
+    const keys = rec.chord
+    const where = rec.where
+    const others = new Map<string, Keybinding[]>()
+    for (const u of this.table.usersOf(keys, where, rec.command)) {
+      if (!others.has(u.command)) others.set(u.command, this.table.bindingsOf(u.command).filter(b => !(sameKeys(b.keys, keys) && b.where.some(w => where.includes(w)))))
     }
-    cap.addEventListener('keydown', ev => {
-      ev.preventDefault(); ev.stopPropagation()
-      if (ev.key === 'Escape') { close(); return }
-      if (ev.key === 'Enter' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) { if (!ok.disabled) commit(); return }
-      if (ev.key === 'Backspace' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) { chord.pop(); paint(); return }
-      if (isModifierOnly(ev.code)) return
-      if (chord.length >= 2) chord = []
-      chord.push(chordOfEvent(ev))
-      paint()
-    })
-    v.querySelectorAll<HTMLElement>('.where button').forEach(b => { b.onclick = () => {
-      const w = b.dataset.w as Where
-      if (where.includes(w)) { if (where.length === 1) return; where = where.filter(x => x !== w) } else where = [...where, w]
-      whereTouched = true
-      paintWhere()
-      if (chord.length) paint()
-      cap.focus()
-    } })
-    v.querySelector<HTMLElement>('[data-x=c]')!.onclick = close
-    ok.onclick = commit
-    v.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Escape' && ev.target !== cap) close() }
-    paint()
-    cap.focus()
+    const current = this.table.bindingsOf(rec.command)
+    const list = current.map(b => ({ ...b, where: [...b.where] }))
+    const binding: Keybinding = { keys: copyChords(keys), command: rec.command, where: [...where], source: 'user' }
+    const at = rec.original ? current.findIndex(b => sameKeys(b.keys, rec.original!.keys) && sameWhere(b.where, rec.original!.where)) : -1
+    if (at !== -1) list[at] = binding
+    else list.push(binding)
+    // The dialog closes only once the table took it: if that fails, the keys are still here.
+    this.filter = 'all'; this.filterSel.value = 'all'
+    try { this.setBindings(rec.command, list, others) } catch { rec.failed = true; this.paintRecord(); return }
+    this.closeDialog()
+    this.toast(`<b>${escapeHtml(rec.title)}</b> agora é ${chordHtml(binding.keys)}`)
   }
 
   // ---------- tests ----------
@@ -538,6 +764,8 @@ export class KeybindingsPanel implements IContentRenderer {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.rec = undefined
+    this.confirming = false
     if (this.toastTimer) clearTimeout(this.toastTimer)
     for (const d of this.disposers.splice(0)) d.dispose()
   }
