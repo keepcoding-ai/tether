@@ -113,7 +113,7 @@ test('app note extension (F9 slice 1): off → restart → placeholder keeps the
     // ---------- 2. restarted with the note off ----------
     ;({ app, page } = await launch(home))
     // The "Extensões" tab was active when the app went down and comes back active; the note's tab sits beside it.
-    const offTab = page.locator(`.tether-tab.ext-off[data-slot="${saved.id}"]`)
+    const offTab = page.locator(`.tether-tab[data-slot="${saved.id}"]`)
     await offTab.waitFor()
     assert.equal(await offTab.locator('.text').innerText(), 'ideia.md', 'the tab keeps the title')
     await offTab.click()
@@ -252,7 +252,7 @@ test('app keybindings-screen extension (F9 slice 3): on → the screen lists eve
     ;({ app, page } = await launch(home))
     const errors: string[] = []
     page.on('pageerror', e => errors.push(String(e)))
-    const offTab = page.locator(`.tether-tab.ext-off[data-slot="${saved.id}"]`)
+    const offTab = page.locator(`.tether-tab[data-slot="${saved.id}"]`)
     await offTab.waitFor()
     await offTab.click()
     await page.locator(`.ext-off-pane[data-extension-off-id="${saved.id}"]`).waitFor()

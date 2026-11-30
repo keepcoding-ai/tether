@@ -141,9 +141,9 @@ test('app extensions (F9 0b): generated ≡ menu equals the old one + "Extensõe
     await page.waitForSelector('#peek .ext-pane .ext-row[data-ext="note"]')
     await page.click('#peek .peek-open')
     await page.waitForSelector('#peek', { state: 'hidden' })
-    await page.waitForSelector('.tether-tab.extensions')
+    await page.waitForSelector('.tether-tab[data-pane-type="extensions"]')
     await page.waitForSelector('.ext-pane .ext-row[data-ext="note"]')
-    assert.equal(await page.locator('.tether-tab.extensions .text').innerText(), 'Extensões')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="extensions"] .text').innerText(), 'Extensões')
     assert.equal(await page.locator('.ext-pane .ext-row[data-ext="note"]').getAttribute('data-state'), 'enabled')
     assert.equal(await page.locator('.ext-pane .ext-row[data-ext="note"] .ext-toggle').getAttribute('aria-checked'), 'true')
     // From the palette: the same screen comes forward (one at a time).
@@ -155,7 +155,7 @@ test('app extensions (F9 0b): generated ≡ menu equals the old one + "Extensõe
     await page.waitForFunction(() => !window.__tether.palette().open)
     await sleep(300)
     assert.equal(await page.locator('.ext-pane').count(), 1, 'one screen')
-    assert.equal(await page.locator('.tether-tab.extensions').count(), 1)
+    assert.equal(await page.locator('.tether-tab[data-pane-type="extensions"]').count(), 1)
     // From the toolbar button (after the inbox): the same screen again, still one.
     assert.equal(await page.locator('#btn-extensions').getAttribute('aria-label'), 'Extensões')
     await page.click('#btn-extensions')
