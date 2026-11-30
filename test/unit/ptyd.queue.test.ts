@@ -57,6 +57,69 @@ class Wire {
   close(): void { this.socket.destroy() }
 }
 
+type Attached = Extract<HostReply, { t: 'ok' }>
+
+/**
+ * Follows one name on a wire the way a real client does: data must continue exactly at the last offset (a hole or a
+ * repeat throws), and after `lag` the client re-attaches from its last offset and epoch and joins the recovered text.
+ */
+class Follower {
+  text: string
+  off: number
+  lags = 0
+  lagged = false
+  private cursor: number
+  private readonly wire: Wire
+  private readonly name: string
+  private readonly epoch: string
+  constructor(wire: Wire, name: string, first: Attached) {
+    this.wire = wire
+    this.name = name
+    this.epoch = first.epoch!
+    this.text = first.scrollback!
+    this.off = first.off!
+    this.cursor = wire.msgs.indexOf(first) + 1
+  }
+  pump(): void {
+    while (!this.lagged && this.cursor < this.wire.msgs.length) {
+      const m = this.wire.msgs[this.cursor++]!
+      if (m.t === 'lag' && m.name === this.name) { this.lagged = true; this.lags++ }
+      else if (m.t === 'data' && m.name === this.name) this.apply(m)
+    }
+  }
+  private apply(m: Extract<HostEvent, { t: 'data' }>): void {
+    assert.notEqual(m.off, undefined, 'data carries its offset')
+    const end = m.off!
+    const start = end - m.data.length
+    assert.ok(start <= this.off, `hole in the stream: data starts at ${start}, the last offset is ${this.off}`)
+    assert.ok(start >= this.off, `repetition in the stream: data starts at ${start}, the last offset is ${this.off}`)
+    this.text += m.data
+    this.off = end
+  }
+  async recover(): Promise<void> {
+    const r = await this.wire.request({ t: 'attach', name: this.name, from: this.off, epoch: this.epoch })
+    const at = this.wire.msgs.indexOf(r)
+    const stray = this.wire.msgs.slice(this.cursor, at).filter((m) => m.t === 'data' && m.name === this.name)
+    assert.equal(stray.length, 0, 'no data between lag and the attach reply')
+    assert.equal(r.epoch, this.epoch, 'same epoch after the lag')
+    assert.equal(r.off! - r.scrollback!.length, this.off, 'the recovered chunk starts exactly at the last offset')
+    this.text += r.scrollback!
+    this.off = r.off!
+    this.cursor = at + 1
+    this.lagged = false
+  }
+  /** Pumps until `done`; a `lag` on the way is recovered (or, with recoverLag false, fails the wait). */
+  async follow(done: () => boolean, ms: number, what: string, recoverLag = true): Promise<void> {
+    const deadline = Date.now() + ms
+    for (;;) {
+      await waitUntil(() => { this.pump(); return this.lagged || done() }, Math.max(1, deadline - Date.now()), what)
+      if (!this.lagged) return
+      assert.ok(recoverLag, `the client was dropped with lag while waiting for ${what}`)
+      await this.recover()
+    }
+  }
+}
+
 const spawnReq = (name: string, home: string) => ({ t: 'spawn', name, run: 1, plan: { command: process.execPath, args: ['-e', CHILD], cwd: home, env: process.env }, cols: 100, rows: 30, home })
 
 describe('ptyd host queues: slow client, batching, input ceiling', () => {
@@ -79,21 +142,35 @@ describe('ptyd host queues: slow client, batching, input ceiling', () => {
   test('a client that stops reading is dropped with lag and recovers by offset; another client is not delayed', async () => {
     const slow = await open()
     const fast = await open()
+    const probe = await open()
     await slow.request({ t: 'hello', v: PROCD_PROTOCOL_VERSION })
     await slow.request(spawnReq('p1', home))
+    // The ConPTY prints its first 16 characters on its own time: attach only once they are in the ring.
+    const probeDeadline = Date.now() + 10_000
+    for (;;) {
+      if ((await probe.request({ t: 'attach', name: 'p1' })).off! >= 16) break
+      assert.ok(Date.now() < probeDeadline, 'the initial ConPTY output (16 characters) reached the ring')
+      await sleep(25)
+    }
+    await probe.request({ t: 'detach', name: 'p1' })
     const a0 = await slow.request({ t: 'attach', name: 'p1' })
     const f0 = await fast.request({ t: 'attach', name: 'p1' })
     assert.equal(a0.off, f0.off)
+    const epoch = a0.epoch!
+    assert.equal(f0.epoch, epoch)
+    // The fast client has a 32 KiB queue too: it may be dropped with lag, and then recovers by offset like any client.
+    const fol = new Follower(fast, 'p1', f0)
     slow.pause()
     fast.notice({ t: 'write', name: 'p1', data: 'FLOOD\r' })
-    await waitUntil(() => fast.text('p1').includes('END'), 20_000, 'fast client saw END')
+    await fol.follow(() => fol.text.includes('END'), 20_000, 'fast client saw END')
     assert.ok(host.stats().queuesDropped >= 1, 'the paused client queue was dropped')
+    console.log(`FASTLAGS ${fol.lags}`)
 
     // the slow client is still parked; the other one gets its echo promptly
-    const before = fast.text('p1').length
+    const before = fol.text.length
     const t0 = Date.now()
     fast.notice({ t: 'write', name: 'p1', data: 'ping\r' })
-    await waitUntil(() => fast.text('p1').slice(before).includes('ping'), 5_000, 'echo of ping')
+    await fol.follow(() => fol.text.slice(before).includes('ping'), 5_000, 'echo of ping', false)
     const echo = fast.data('p1').find((d) => d.data.includes('ping'))!
     const ms = fast.arrived.get(echo)! - t0
     assert.ok(ms < 50, `echo took ${ms} ms`)
@@ -105,15 +182,35 @@ describe('ptyd host queues: slow client, batching, input ceiling', () => {
     const got = a0.scrollback! + slow.text('p1')
     const last = slow.data('p1').at(-1)?.off ?? a0.off!
     assert.equal(a0.off! + slow.text('p1').length, last, 'received offsets stay continuous up to the drop')
-    const epoch = a0.epoch!
     const re = await slow.request({ t: 'attach', name: 'p1', from: last, epoch })
     assert.equal(re.epoch, epoch)
-    const expected = f0.scrollback! + fast.text('p1')
-    const total = got + re.scrollback!
-    assert.equal(total, expected.slice(0, total.length), 'same text as the client that never lagged')
     assert.equal(re.off! - last, re.scrollback!.length)
-    assert.ok((got + re.scrollback!).includes('L07999'), 'the whole flood is present')
-    assert.equal((got + re.scrollback!).split('L00000').length, 2, 'no repetition')
+    const total = got + re.scrollback!
+    const totalOff = re.off!
+    fol.pump()
+    assert.equal(fol.lagged, false, 'the fast client was not dropped after the flood')
+    assert.equal(fol.text.slice(0, total.length), total, 'same text as the client that never lagged (or recovered)')
+    assert.ok(total.includes('L07999'), 'the whole flood is present')
+    assert.equal(total.split('L00000').length, 2, 'no repetition')
+
+    // A fresh, complete attach is the truth: both clients must hold exactly its text up to their own offset.
+    const check = await open()
+    const full = await check.request({ t: 'attach', name: 'p1' })
+    assert.equal(full.epoch, epoch)
+    const base = full.off! - full.scrollback!.length
+    const fullText = full.scrollback!
+    const upTo = (text: string, end: number, who: string): void => {
+      assert.ok(end <= full.off!, `${who} offset is within the ring`)
+      assert.equal(text, fullText.slice(0, end - base), `${who} holds the same text as a fresh attach up to off ${end}`)
+    }
+    assert.equal(f0.off! - f0.scrollback!.length, base, 'the ring starts where the first attach saw it')
+    upTo(fol.text, fol.off, 'fast client')
+    upTo(total, totalOff, 'slow client')
+    assert.ok(fullText.includes('END'), 'the fresh attach has END')
+    // (ConPTY may split a line with an escape sequence, so a line is recognised by its number alone)
+    const lines = [...fullText.matchAll(/L(\d{5})/g)].map((m) => Number(m[1]))
+    assert.equal(lines.length, 8000, 'the fresh attach has the 8000 lines')
+    assert.deepEqual(lines, Array.from({ length: 8000 }, (_, i) => i), 'each line once, in order (L00000 to L07999)')
   })
 
   test('writes in a burst leave as a few data events with a continuous off', async () => {
