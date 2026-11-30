@@ -689,7 +689,7 @@ export class RegencyPane {
       ev.preventDefault()
       sash.setPointerCapture(ev.pointerId)
       this.leftDrag = { pointerId: ev.pointerId, startX: ev.clientX, from: this.leftNow.shown, moved: false, width: undefined }
-      document.body.classList.add('rg-left-resizing')
+      this.element.classList.add('rg-left-resizing')
     }, { signal })
     sash.addEventListener('pointermove', ev => {
       const d = this.leftDrag
@@ -739,7 +739,7 @@ export class RegencyPane {
   private dropLeftDrag(): void {
     if (!this.leftDrag) return
     this.leftDrag = undefined
-    document.body.classList.remove('rg-left-resizing')
+    this.element.classList.remove('rg-left-resizing')
   }
 
   /**
