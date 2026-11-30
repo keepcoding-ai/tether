@@ -213,6 +213,13 @@ describe('sessionsCounter', () => {
     assert.deepEqual(sessionsCounter([], none, batchOf('stopped', 'listening', 'stopped')), [{ tone: 'progress', text: '2/3' }])
     assert.deepEqual(sessionsCounter([], none, batchOf('stopped', 'stopped-silent')), [{ tone: 'done', text: '2/2' }])
   })
+  test('a stop that is not confirmed keeps the count from turning green, and is still among who may go back', () => {
+    const batch = batchOf('stopped', 'stopped-silent')
+    ;(batch.entries[1] as unknown as Record<string, unknown>).unconfirmed = 'background'
+    assert.deepEqual(sessionsCounter([], none, batch), [{ tone: 'progress', text: '1/2' }])
+    assert.match(sessionsSummary([], none, batch).tooltip, /1 de 2 pararam; não deu para confirmar 1$/)
+    assert.equal(resumePreview(batch, [mk('p0'), mk('p1')]).returning, 2)
+  })
   test('removed entries are out of the pause count; a closed batch is not shown', () => {
     assert.deepEqual(sessionsCounter([], none, batchOf('stopped', 'removed')), [{ tone: 'done', text: '1/1' }])
     assert.deepEqual(sessionsCounter([], none, { ...batchOf('stopped'), state: 'closed' } as PauseBatch), [])

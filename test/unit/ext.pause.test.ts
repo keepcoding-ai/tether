@@ -1,7 +1,7 @@
 // The polite pause on the agent door (extensions/pause): the request text carries the deadline and the three answers; the
 // core's pause-start hands each live entry to the extension, which delivers the request inside only, until the deadline, and
-// folds `delivered` when it got in; a failed delivery never fails the pause; the verbs act only on the caller's own entry
-// through its report file, and `more` grants once, capped, and pushes the interrupt back.
+// folds `delivered` when it got in; a failed delivery never fails the pause; the verbs act only on the proven caller's own
+// entry, through the daemon, and `more` grants once, capped, and pushes the interrupt back.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -149,13 +149,18 @@ async function call(b: Booted, slotId: string, name: 'ack' | 'done' | 'more', ar
 }
 
 describe('pause on the door, in the daemon', () => {
-  test('the verbs are MCP tools only (the CLI has `tether pause`), registered under the pause namespace', async () => {
+  test('the verbs are MCP tools and answer the CLI, registered under the pause namespace; none takes a target', async () => {
     const door = new DoorHost({ log: () => {} })
     const own = new DisposableStore()
     try {
       for (const d of activate({ ...door.apiFor('pause', own), id: 'pause', home: tempHome(), io: fsIo, log: () => {} } as unknown as TetherDaemon)) own.add(d)
       assert.deepEqual(door.verbs.list('mcp').map((v) => `${v.verb.ns}_${v.verb.name}`), ['pause_ack', 'pause_done', 'pause_more'])
-      assert.deepEqual(door.verbs.list('cli'), [])
+      assert.deepEqual(door.verbs.list('cli').map((v) => v.verb.name), ['ack', 'done', 'more'])
+      assert.deepEqual(door.verbs.list().map((v) => Object.keys(v.verb.input.properties as object)), [['text'], ['text'], ['minutes', 'text']])
+      // An unproven caller is refused before anything else, and a proven one with no daemon behind the door is an error.
+      const run = (proven: boolean) => door.verbs.run(door.verbs.find('pause', 'done')!, { slotId: 's1', state: {} as never, via: 'cli', proven }, {})
+      assert.match((await run(false)).text, /própria guia/)
+      assert.match((await run(true)).text, /nota/)
       assert.ok(door.verbs.instructionParagraphs().some((p) => p.ext === 'pause' && p.texts.includes(INSTRUCTIONS)))
     } finally {
       own.dispose()
@@ -225,8 +230,9 @@ describe('pause on the door, in the daemon', () => {
     assert.equal((twice.data as { granted: number }).granted, 0)
     await waitUntil(() => entryOf(b, a)?.deadlineAt === deadline1, 5_000, 'the core folded the more')
     assert.equal(entryOf(b, a)?.more?.minutes, 10)
+    assert.equal(twice.isError, true, 'nothing granted: not a success')
     const lines = readFileSync(slotPauseReportPath(b.home, a), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
-    assert.equal(lines.filter((l) => l.kind === 'more').length, 1, 'the second more wrote nothing')
+    assert.deepEqual(lines.map((l) => l.kind), ['delivered'], 'the answers are not written to the report file')
     assert.equal(await call(b, a, 'more', { minutes: 'dez', text: 'x' }).then((r) => r.isError), true, 'minutes must be a number')
 
     // Past the first deadline: c is interrupted, a (with more) is still live.
@@ -235,7 +241,8 @@ describe('pause on the door, in the daemon', () => {
 
     // done: a stops with its note; then its part is over.
     const done = await call(b, a, 'done', { text: 'continuar do passo 3' })
-    assert.match(done.text, /parada registrada/)
+    assert.match(done.text, /nota de parada registrada/)
+    assert.doesNotMatch(done.text, /retoma você com/, 'the resume sends no note')
     await waitUntil(() => entryOf(b, a)?.state === 'stopped', 5_000, 'a stopped')
     assert.equal(entryOf(b, a)?.note, 'continuar do passo 3')
     const late = await call(b, a, 'ack', { text: 'x' })

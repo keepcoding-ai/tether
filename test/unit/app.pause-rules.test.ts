@@ -176,6 +176,81 @@ describe('agentPauseState and pausedCount', () => {
   })
 })
 
+describe('a stop that is not confirmed', () => {
+  const NO_NOTE = 'Sem nota registrada. Veja a conversa na guia.'
+  const TURN_NOTE = 'Não deu para confirmar: a nota chegou, mas o fim do turno ainda não'
+  const TURN_START = 'Não deu para confirmar: o agente voltou a trabalhar e o fim do turno ainda não chegou'
+  const BACKGROUND = 'Não deu para confirmar: não dá para saber se ainda há agentes ou comandos de fundo'
+  const INTERRUPTED = 'Não deu para confirmar: a interrupção foi enviada, mas a parada não foi confirmada'
+  const EXIT = 'Não deu para confirmar: o tether não viu o processo desta guia terminar'
+  const unsure = (id: string, reason: string, extra: Record<string, unknown> = {}): PauseEntry =>
+    entry(id, extra.note === undefined ? 'stopped-silent' : 'stopped', { unconfirmed: reason, ...extra } as Partial<PauseEntry>)
+  const cases: [PauseEntry, string][] = [
+    [unsure('a', 'turn', { note: 'passo 3' }), TURN_NOTE],
+    [unsure('a', 'turn'), TURN_START],
+    [unsure('a', 'background'), BACKGROUND],
+    [unsure('a', 'interrupted', { interruptedAt: T0 }), INTERRUPTED],
+    [unsure('a', 'exit'), EXIT],
+    [unsure('a', 'motivo-de-amanha'), 'Não deu para confirmar'],
+    [unsure('a', 'toString', { interruptedAt: T0 }), 'Não deu para confirmar'],
+  ]
+
+  test('the label says why, the same on the screen, in the timeline and in the CLI; an unknown reason is never a stop', () => {
+    for (const [e, text] of cases) {
+      assert.equal(entryLabel(e, t0), text)
+      assert.equal(derivedLabel(e, t0), text)
+      assert.equal(timeline(e, t0).at(-1)!.label, text)
+      assert.notEqual(timeline(e, t0).at(-1)!.tone, 'stopped')
+      assert.notEqual(entryTone(e), 'stopped')
+      assert.notEqual(entryTone(e), 'progress')
+      assert.ok(!toneColor(entryTone(e)).includes('--ok'))
+    }
+    const moved = unsure('a', 'turn', { note: 'n', history: [{ state: 'listening', at: T0 }, { state: 'stopped-silent', at: T0 }, { state: 'stopped', at: T0 }] })
+    assert.deepEqual(timeline(moved, t0).map(i => [i.label, i.tone === 'stopped']), [['Pedido enviado', false], ['Não deu para confirmar', false], [TURN_NOTE, false]])
+  })
+
+  test('the line shows the state and, apart from it, the note or that there is none', () => {
+    for (const [e, text] of cases) assert.equal(entryText(e, t0), `${text}. ${e.note ?? NO_NOTE}`)
+    assert.equal(entryText(entry('a', 'stopped-silent'), t0), `Parou. ${NO_NOTE}`)
+    assert.equal(entryText(entry('a', 'stopped'), t0), `Parou. ${NO_NOTE}`)
+    assert.equal(entryText(entry('a', 'stopped', { note: 'passo 3' }), t0), 'passo 3')
+    assert.equal(entryText(entry('a', 'stopped-silent', { note: 'antiga' }), t0), 'Parou. antiga')
+    assert.equal(entryLabel(entry('a', 'stopped-silent'), t0), 'Parou')
+  })
+
+  test('it is in the total but not among the stopped, never all or ready, and Retomar is still offered', () => {
+    for (const [e] of cases) {
+      const one = batch([e], 'paused')
+      assert.deepEqual(counter(one), { stopped: 0, total: 1 })
+      assert.equal(counterText(one), '0/1')
+      assert.equal(canResume(one), true)
+      assert.equal(summaryText(one, t0), 'Não deu para confirmar se o agente parou.')
+      assert.equal(followSummary(one), '0 de 1 já parou · não deu para confirmar 1')
+      assert.equal(buttonTitle(one), 'Pausa: não deu para confirmar se o agente parou')
+      const three = batch([entry('b', 'stopped'), e, { ...e, slotId: 'c' }], 'paused')
+      assert.deepEqual(counter(three), { stopped: 1, total: 3 })
+      assert.equal(canResume(three), true)
+      assert.equal(summaryText(three, t0), '1 de 3 pararam. Não deu para confirmar 2.')
+      assert.equal(followSummary(three), '1 de 3 já pararam · não deu para confirmar 2')
+      assert.equal(buttonTitle(three), 'Pausa: 1 de 3 pararam; não deu para confirmar 2')
+      for (const t of [summaryText(three, t0), followSummary(three), buttonTitle(three)]) assert.doesNotMatch(t, /[Pp]ront|agentes pararam|agente parou\./)
+      const going = batch([entry('b', 'stopped'), e, entry('c', 'delivered')])
+      assert.equal(canResume(going), false)
+      assert.equal(summaryText(going, t0), '1 de 3 pararam, não deu para confirmar 1, os outros estão terminando o passo')
+      assert.equal(buttonTitle(going), 'Pausa em andamento: 1 de 3 pararam; não deu para confirmar 1')
+    }
+  })
+
+  test('agentPauseState has its own kind for it, before asleep; waking still wins', () => {
+    for (const [e, text] of cases) {
+      const st = agentPauseState(batch([{ ...e, releasedAt: T0 }], 'paused'), 'a', t0)
+      assert.deepEqual([st.kind, st.label, st.note], ['unconfirmed', text, e.note])
+      assert.equal(agentPauseState(batch([{ ...e, wakingAt: T0 }]), 'a', t0).kind, 'waking')
+      assert.equal(pausedCount(batch([e])), 1)
+    }
+  })
+})
+
 describe('management popup rules', () => {
   test('tierOf: 767 phone, 768 narrow, 1279 narrow, 1280 desktop, 2559 desktop, 2560 wide', () => {
     assert.deepEqual([320, 767, 768, 1279, 1280, 2559, 2560, 3840].map(tierOf), ['phone', 'phone', 'narrow', 'narrow', 'desktop', 'desktop', 'wide', 'wide'])
