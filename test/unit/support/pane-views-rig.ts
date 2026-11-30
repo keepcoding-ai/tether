@@ -158,7 +158,7 @@ export class Rig {
   }
 
   /** Moves a tab to another desk: removed and built again, as main.ts does. */
-  move(id: string, opts: { actor?: 'person' | 'agent' | 'remote' | 'app'; remove?: () => void; made?: (content: Draft) => void } = {}): Promise<LeaveResult> {
+  move(id: string, opts: { actor?: 'person' | 'agent' | 'remote' | 'app'; remove?: () => void; add?: () => void; made?: (content: Draft) => void } = {}): Promise<LeaveResult> {
     const { component } = this.panels.find(p => p.id === id)!
     const build = (desk: string): void => {
       const content = this.open(id, { component, place: { desk } })
@@ -167,7 +167,7 @@ export class Rig {
     const unit: MoveUnit = {
       ids: [id],
       remove: opts.remove ?? (() => { this.remove(id) }),
-      add: () => { build('desk-2') },
+      add: opts.add ?? (() => { build('desk-2') }),
       back: () => { build('desk-1') },
     }
     return this.leave.move({ actor: opts.actor ?? 'person', units: () => [unit] })
