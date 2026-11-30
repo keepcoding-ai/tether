@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { PaneLeave, type LeaveActor, type LeaveQuestion, type LeaveResult, type LeaveView, type MoveUnit } from '../../app/renderer/pane-leave.ts'
-import { drain, FAILED_READ, gate, pass, Rig, type Note, type Read, type Written } from './support/note-panel-rig.ts'
+import { drain, FAILED_READ, gate, pass, Rig, shownButton, type Note, type Read, type Written } from './support/note-panel-rig.ts'
 
 const ACTORS: readonly LeaveActor[] = ['person', 'agent', 'remote']
 const KINDS = ['close', 'move'] as const
@@ -109,15 +109,46 @@ const OPEN: readonly Stage[] = [
     reach: async () => { rig.questions.at(-1)!.fail(new Error('no dialog')); await drain(); return undefined },
   },
   {
-    name: 'the question closed without a choice, the disk unreadable, to be put again', disk: 'theirs',
-    reach: async () => { rig.onRead = () => FAILED_READ; await rig.answer(undefined); return undefined },
+    name: 'postponed', disk: 'theirs',
+    reach: async () => { await rig.answer(undefined); return undefined },
   },
   {
-    name: 'the question closed without a choice, the disk still being read to put it again', disk: 'theirs',
+    name: 'postponed, and then a change that could not be read', disk: 'theirs, again',
     reach: async () => {
+      await rig.answer(undefined)
+      rig.onRead = () => FAILED_READ
+      await rig.outside(w.at('a'), 'theirs, again')
+      return undefined
+    },
+  },
+  {
+    name: 'postponed, and then a change still being read', disk: 'theirs, again',
+    reach: async () => {
+      await rig.answer(undefined)
       const read = gate<Read>()
       rig.onRead = () => read.promise
+      await rig.outside(w.at('a'), 'theirs, again')
+      return () => read.open(FAILED_READ)
+    },
+  },
+  {
+    name: 'postponed, "Resolver", the disk unreadable, to be put again', disk: 'theirs',
+    reach: async () => {
       await rig.answer(undefined)
+      rig.onRead = () => FAILED_READ
+      shownButton(w.at('a'), 'Resolver')!.click()
+      await drain()
+      return undefined
+    },
+  },
+  {
+    name: 'postponed, "Resolver", the disk still being read to put the question again', disk: 'theirs',
+    reach: async () => {
+      await rig.answer(undefined)
+      const read = gate<Read>()
+      rig.onRead = () => read.promise
+      shownButton(w.at('a'), 'Resolver')!.click()
+      await drain()
       return () => read.open(FAILED_READ)
     },
   },
@@ -374,6 +405,138 @@ for (const kind of KINDS) {
     })
   })
 }
+
+for (const kind of KINDS) {
+  /** A note over 'first', with `typed` pending (or nothing). */
+  async function open(typed?: string): Promise<Map<string, Note>> {
+    rig.disk.set(rig.path, 'first')
+    const n = await rig.note()
+    w.show('a', n)
+    if (typed !== undefined) n.editor!.type(typed)
+    return new Map([['a', n]])
+  }
+
+  describe(`${kind}: when the file cannot be read`, () => {
+    for (const actor of ACTORS) {
+      for (const typed of TEXTS) {
+        const who = `${typed === '' ? 'empty text' : 'text'}, ${actor}`
+
+        test(`a text to save stays after a read that failed, and goes once a read works (${who})`, async () => {
+          const notes = await open(typed)
+          rig.onRead = () => FAILED_READ
+          await pass(1000)
+          assert.ok(notes.get('a')!.snapshot().error, 'the read failed before the request')
+          await assertKept(w.go(kind, ['a'], actor), notes, typed)
+          assert.deepEqual([rig.onDisk, rig.writes], ['first', []])
+          rig.onRead = undefined
+          await assertLeft(w.go(kind, ['a'], actor), kind, notes, typed)
+          assert.equal(rig.onDisk, typed)
+        })
+
+        test(`a save waiting for a read that does not answer stays when the time runs out (${who})`, async () => {
+          const notes = await open(typed)
+          rig.onRead = () => gate<Read>().promise
+          await pass(1000)
+          const going = w.go(kind, ['a'], actor)
+          await drain()
+          w.expire()
+          await assertKept(going, notes, typed)
+          assert.deepEqual([rig.onDisk, rig.writes], ['first', []])
+        })
+
+        test(`a save waiting for a read that then fails stays (${who})`, async () => {
+          const notes = await open(typed)
+          const read = gate<Read>()
+          rig.onRead = () => read.promise
+          const going = w.go(kind, ['a'], actor)
+          await drain()
+          read.open(FAILED_READ)
+          await assertKept(going, notes, typed)
+          assert.deepEqual([rig.onDisk, rig.writes], ['first', []])
+        })
+      }
+
+      test(`with nothing pending it goes, and nothing is written (${actor})`, async () => {
+        const notes = await open()
+        rig.onRead = () => FAILED_READ
+        await rig.outside(notes.get('a')!, 'theirs')
+        assert.ok(notes.get('a')!.snapshot().error)
+        const r = await w.go(kind, ['a'], actor)
+        assert.deepEqual([r.ok, r.done, w.questions], [true, ['a'], []])
+        await drain()
+        assert.equal(notes.get('a')!.isReady, false, 'disposed')
+        rig.onRead = undefined
+        if (kind === 'move') { // built again without its text, which "Tentar de novo" brings
+          assert.equal(w.at('a').isReady, false)
+          shownButton(w.at('a'), 'Tentar de novo')!.click()
+          await drain()
+          assert.equal(w.at('a').text, 'theirs')
+        } else assert.equal(w.panes.has('a'), false)
+        await pass(5000)
+        assert.deepEqual([rig.onDisk, rig.writes], ['theirs', []])
+      })
+    }
+  })
+
+  describe(`${kind}: between having nothing to save and the removal`, () => {
+    for (const [name, read] of [['was read', undefined], ['could not be read', () => FAILED_READ]] as const) {
+      for (const typed of [undefined, 'mine']) {
+        test(`a change ${name}, ${typed === undefined ? 'nothing typed: it goes' : 'and a text typed: it stays'}`, async () => {
+          const notes = await open()
+          const slow = gate<boolean>()
+          w.show('slow', { pending: () => [], settle: () => slow.promise, dispose() {} })
+          const going = w.go(kind, ['a', 'slow'])
+          await drain()
+          if (typed !== undefined) notes.get('a')!.editor!.type(typed)
+          rig.onRead = read
+          await rig.outside(notes.get('a')!, 'theirs')
+          slow.open(true)
+          if (typed !== undefined) {
+            await assertKept(going, notes, typed)
+            assert.equal(rig.questions.length, read ? 0 : 1)
+          } else {
+            const r = await going
+            assert.deepEqual([r.ok, [...r.done].sort(), w.questions, rig.questions], [true, ['a', 'slow'], [], []])
+          }
+          assert.deepEqual([rig.onDisk, rig.writes], ['theirs', []])
+        })
+      }
+    }
+  })
+}
+
+describe('what is pending is new only with another edit or another version of the disk', () => {
+  const ids = (n: Note): string[] => (n as unknown as { pending(): { id: string }[] }).pending().map(i => i.id)
+
+  test('in every tab: a conflict and its postponed version count; postponing, asking again and a notice do not', async () => {
+    const notes = [...(await conflicted(['a', 'b'], 'mine')).values()]
+    const all = (): string[][] => notes.map(ids)
+    const first = all()
+    await rig.answer(undefined)
+    assert.deepEqual(all(), first, 'postponed')
+    await rig.outside(notes[0]!, 'theirs')
+    assert.deepEqual(all(), first, 'the same version again')
+    rig.onRead = () => FAILED_READ
+    await rig.outside(notes[0]!, 'theirs')
+    assert.deepEqual(all(), first, 'a notice of a failed read')
+    rig.onRead = undefined
+    shownButton(notes[1]!, 'Resolver')!.click()
+    await drain()
+    assert.equal(rig.questions.length, 2)
+    assert.deepEqual(all(), first, 'asked again')
+    await rig.answer(undefined)
+    await rig.outside(notes[0]!, 'theirs, again')
+    const second = all()
+    second.forEach((now, i) => assert.notDeepEqual(now, first[i], 'another version while postponed'))
+    shownButton(notes[0]!, 'Resolver')!.click()
+    await drain()
+    assert.deepEqual(all(), second)
+    rig.disk.set(rig.path, 'theirs, a third time')
+    await rig.answer('reload')
+    assert.equal(rig.questions.length, 4)
+    all().forEach((now, i) => assert.notDeepEqual(now, second[i], 'another version found by the answer'))
+  })
+})
 
 describe('the panel removed directly, with no PaneLeave: the text is lost', () => {
   for (const typed of TEXTS) for (const stage of [...OPEN, ...ON_THE_WAY, ...FAILED]) {
