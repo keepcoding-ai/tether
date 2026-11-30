@@ -146,7 +146,7 @@ export class NotePanel implements IContentRenderer {
   private api: DockviewPanelApi | undefined
   private readonly host: NoteHost
   private readonly editorHost: HTMLElement
-  private readonly state: { root: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement }
+  private readonly state: { root: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement; retry: HTMLButtonElement }
   private file = newNoteFile()
   private wasDirty = false
   private saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -154,7 +154,9 @@ export class NotePanel implements IContentRenderer {
   private retryTimer: ReturnType<typeof setTimeout> | undefined
   private initialView: NoteView | undefined
   private disposed = false
+  /** The file was read (or is missing): until then nothing of this tab is written. A failed read does not count. */
   private loaded = false
+  private loading = false
   private focused = false
   private watching = false
   private lastError: string | undefined
@@ -173,9 +175,12 @@ export class NotePanel implements IContentRenderer {
     const ic = document.createElement('span'); ic.className = 'i'
     const title = document.createElement('h3')
     const text = document.createElement('p')
-    card.append(ic, title, text)
+    const retry = document.createElement('button'); retry.type = 'button'; retry.hidden = true
+    retry.textContent = 'Tentar de novo'
+    retry.addEventListener('click', () => { void this.load() })
+    card.append(ic, title, text, retry)
     root.append(card)
-    this.state = { root, icon: ic, title, text }
+    this.state = { root, icon: ic, title, text, retry }
     this.element.append(this.editorHost, root)
   }
 
@@ -290,23 +295,32 @@ export class NotePanel implements IContentRenderer {
   // ---------- the file ----------
 
   private async load(): Promise<void> {
-    const r = await this.host.io.read(this.path)
+    if (this.loading || this.loaded || this.disposed) return
+    this.loading = true
+    let path: string
+    let r: NoteRead
+    do { // renamed during the read: the old name's answer (missing, by then) says nothing of this file
+      path = this.path
+      r = await this.readFile(path)
+    } while (path !== this.path && !this.disposed)
+    this.loading = false
     if (this.disposed || !this.model || !this.editor) return
+    if (!r.ok && !r.missing) {
+      // Not an empty note: the text is unknown, so there is nothing to edit nor to write (`loaded` stays false).
+      this.editor.updateOptions({ readOnly: true })
+      this.showState('x-circle', 'Não foi possível ler a nota', r.message, true)
+      if (this.api) focusIfStillActive(this.api, () => this.focus())
+      return
+    }
+    this.editor.updateOptions({ readOnly: false })
+    this.hideState()
     // Another tab has the file: its text (maybe not written yet) stays, and what the disk holds is judged as any change.
     const shared = this.loadedPanel() !== undefined
-    if (shared && (r.ok || r.missing)) {
-      this.hideState()
-    } else if (r.ok) {
-      this.file.savedText = r.text
-      this.model.setValue(r.text)
-      this.hideState()
-    } else if (r.missing) {
-      // Created a moment ago and already gone, or opened from a stale layout: an empty note that the first keystroke recreates.
-      this.file.savedText = ''
-      this.model.setValue('')
-      this.hideState()
-    } else {
-      this.showState('x-circle', 'Não foi possível ler a nota', r.message)
+    if (!shared) {
+      // Missing (created a moment ago and already gone, or opened from a stale layout): an empty note that the first keystroke recreates.
+      const text = r.ok ? r.text : ''
+      this.file.savedText = text
+      this.model.setValue(text)
     }
     this.loaded = true
     if (this.initialView) {
@@ -659,7 +673,7 @@ export class NotePanel implements IContentRenderer {
     this.path = path
     this.rebindModel()
     this.api?.setTitle(noteTitle(path))
-    this.watch()
+    if (this.loaded) this.watch()
     this.flushView()
     this.host.onPathChange(this, from)
     if (this.dirty) this.scheduleSave()
@@ -680,13 +694,16 @@ export class NotePanel implements IContentRenderer {
     const text = old.getValue()
     const view = this.editor.saveViewState()
     const existing = monaco.editor.getModel(uri)
-    if (existing && existing.getValue() !== text) existing.setValue(text)
-    this.model = existing ?? monaco.editor.createModel(text, undefined, uri)
+    // Not read yet: there is no text of this note to take along (and none to put over another tab's).
+    if (this.loaded && existing && existing.getValue() !== text) existing.setValue(text)
+    this.model = existing ?? monaco.editor.createModel(this.loaded ? text : '', undefined, uri)
     const from = this.file
     this.file = noteFileOf(this.model)
     this.file.panels.add(this)
-    Object.assign(this.file, { savedText: from.savedText, ownTexts: from.ownTexts, conflict: from.conflict, overwrite: from.overwrite })
-    if (from.conflict && from.askTimer) this.askLater(this.file)
+    if (this.loaded) {
+      Object.assign(this.file, { savedText: from.savedText, ownTexts: from.ownTexts, conflict: from.conflict, overwrite: from.overwrite })
+      if (from.conflict && from.askTimer) this.askLater(this.file)
+    }
     this.leaveFile(from)
     this.editor.setModel(this.model)
     if (view) this.editor.restoreViewState(view)
@@ -700,8 +717,9 @@ export class NotePanel implements IContentRenderer {
     return mine
   }
 
-  /** "Salvar como…": the text goes to `path`, which becomes the note's file. Refused while this note or that file has a conflict open. */
+  /** "Salvar como…": the text goes to `path`, which becomes the note's file. Refused while this note or that file has a conflict open, and before the note is read. */
   async saveAs(path: string): Promise<boolean> {
+    if (!this.loaded) { console.error(`nota: salvar como ${path} recusado: a nota ainda não foi lida`); return false }
     if (this.saving) await this.saving
     const refused = (): boolean => {
       const target = monaco.editor.getModel(monaco.Uri.file(path))
@@ -740,7 +758,10 @@ export class NotePanel implements IContentRenderer {
 
   // ---------- look ----------
 
-  focus(): void { this.editor?.focus() }
+  focus(): void {
+    if (!this.state.root.hidden && !this.state.retry.hidden) this.state.retry.focus()
+    else this.editor?.focus()
+  }
 
   /** The wordWrap option the editor runs with right now ("on" / "off"). */
   wordWrapOption(): string { return this.editor ? String(this.editor.getOption(monaco.editor.EditorOption.wordWrap)) : '' }
@@ -810,10 +831,12 @@ export class NotePanel implements IContentRenderer {
     this.editor?.updateOptions({ fontFamily: font.fontFamily, fontSize: font.fontSize, fontWeight: String(font.fontWeight), fontLigatures: appearance.ligatures, lineHeight: Math.round(font.fontSize * font.lineHeight) })
   }
 
-  private showState(ic: Parameters<typeof icon>[0], title: string, text: string): void {
+  private showState(ic: Parameters<typeof icon>[0], title: string, text: string, retry = false): void {
     setIcon(this.state.icon, ic)
     this.state.title.textContent = title
     this.state.text.textContent = text
+    this.state.retry.hidden = !retry
+    this.state.root.style.pointerEvents = retry ? 'auto' : '' // the card lets clicks through, but not to its button
     this.state.root.hidden = false
   }
 
