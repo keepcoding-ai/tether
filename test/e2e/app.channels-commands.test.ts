@@ -157,6 +157,12 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     const textsOpen = await rows.allInnerTexts()
     assert.ok(textsOpen.find(t => t.includes('#revisao'))?.includes('encerrado'), 'the closed one is listed apart in "Abrir canal…"')
     await page.screenshot({ path: join(SHOTS, 'seletor-abrir.png') })
+    // The heading is a selectable row: after the click Enter would fold the group. Close the picker and open it again: the featured row leads.
+    await page.keyboard.press('Escape')
+    await picker.waitFor({ state: 'detached' })
+    await run('channels.open')
+    await picker.waitFor()
+    assert.equal(await page.locator('dialog.picker li.pk-item.selected').innerText().then(t => t.includes('#obra')), true, 'the featured row is the selected one on the new opening')
     await page.keyboard.press('Enter')
     await page.waitForFunction(p => window.__tether.panelIds().includes(p), `channel:${deskId}`)
     await picker.waitFor({ state: 'detached' })

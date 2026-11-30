@@ -31,6 +31,7 @@ type Hooks = {
   slots(): SlotState[]
   applyState(s: SlotState): void
   peekState(): { open: boolean; slotId?: string; routed: boolean }
+  runCommand(id: string): Promise<string>
 }
 declare const window: { __tether: Hooks; innerWidth: number }
 
@@ -162,7 +163,8 @@ test('for-agents: an agent with no guia owns a desk (picker "Sem mesa", name as 
       const s = window.__tether.slots().find(x => x.slotId === i)!
       window.__tether.applyState({ ...s, turn: 'idle', idleSince: new Date(Date.now() - 3 * 3_600_000).toISOString() } as unknown as SlotState)
     }, id)
-    await page.click('#btn-sessions')
+    // The button opens the quick menu now; the old menu ("Sem guia", bulk close) opens by its command.
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('sessions.menu')), 'ran')
     await page.waitForSelector('#sessions-list:not([hidden])')
     await idle(N); await idle(M)
     await page.waitForFunction(() => document.getElementById('sessions-bulk-close')?.textContent?.includes('Encerrar o ocioso sem guia'))
