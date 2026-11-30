@@ -2,13 +2,12 @@
 // A name resolves by whole segment of a member's name, case-blind, the way the daemon's `say` resolves `to`
 // ("soul · bancada" answers to `@soul` and to `@bancada`). A mention that matches no member, or more than one,
 // stays plain text and addresses nobody.
+import type { ChannelSummary } from '../daemon/requests.ts'
+import { groupChannels } from './channel-groups.ts'
 
 /** A mention starts at the line start or after a character that cannot be part of a word, and runs over letters, digits, `_` and `-`. */
 const MENTION = /(^|[^\p{L}\p{N}_@-])@([\p{L}\p{N}_-]+)/gu
 const SEGMENT_SPLIT = /[^\p{L}\p{N}_-]+/u
-
-import type { ChannelSummary } from '../daemon/requests.ts'
-import { groupChannels } from './channel-groups.ts'
 
 const fold = (s: string): string => s.toLocaleLowerCase('pt-BR')
 
