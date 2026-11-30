@@ -3,12 +3,13 @@
 // rules (rows, selection, back and close) are in picker-rules.ts. One modal <dialog>, made on first use and kept.
 // Keys: type to filter, ↑/↓ (wrapping) and PageUp/PageDown move, Enter chooses, 1 to 9 choose the row of that number while the
 // filter is empty, Esc goes back (second step) or closes, a click on a row chooses, a click outside closes. Rows with a group
-// are drawn under its heading. The row on top (`featured`) is selected when the box opens. When it closes, the
+// are drawn under its heading; with `folds` the heading is a line too (Enter or a click toggles it, → opens, ← closes) and the
+// list is a tree. The row on top (`featured`) is selected when the box opens. When it closes, the
 // focus goes back to what had it before; nothing is shown unless a command asked.
 import type { PickItem, PickManySpec, PickSpec } from '../ext-api.ts'
 import { engineOf as pickEngine } from '../agent-ui.ts'
 import { normalizeHue } from './desk-seal-rules.ts'
-import { PICK_NUMBERED, confirmText, hasEngineColumn, groupHeading, manyChosen, manyCount, manyFooter, moveSelection, numberedRow, orderedItems, rankPicks, reselect, runList, runMany, runSteps, toggleMark, type Ask, type AskContext, type PickAnswer, type PickRow } from './picker-rules.ts'
+import { PICK_NUMBERED, confirmText, foldKey, hasEngineColumn, groupHeading, headingName, manyChosen, manyCount, manyFooter, moveLine, numberedRow, orderedItems, pickLines, rankPicks, reselectLine, runList, runMany, runSteps, spotOf, toggleMark, type Ask, type AskContext, type PickAnswer, type PickHeading, type PickLine, type PickRow, type PickSpot } from './picker-rules.ts'
 
 /** The icon for a name the app has; undefined for one it does not (the row then draws without one). */
 type MakeIcon = (name: string) => SVGSVGElement | undefined
@@ -103,7 +104,12 @@ export class Picker {
     const { signal } = ac
     return new Promise(resolve => {
       let items: readonly PickItem<T>[] = []
+      // `rows` are the visible items; `lines` are what the selection walks: the same items, plus the headings that fold, each
+      // with its element in `els`. Without folds the two match one to one, so `selected` is a row's index too.
       let rows: PickRow<T>[] = []
+      let lines: PickLine<T>[] = []
+      let els: HTMLElement[] = []
+      const folds = many ? undefined : spec.folds
       let selected = 0
       let done = false
       const settle = (a: PickAnswer<T>): void => {
@@ -121,6 +127,9 @@ export class Picker {
       d.classList.toggle('many', many !== undefined)
       foot.hidden = many === undefined
       if (many) list.setAttribute('aria-multiselectable', 'true'); else list.removeAttribute('aria-multiselectable')
+      // The dialog is reused: each ask sets the roles of its own kind of list.
+      list.setAttribute('role', folds ? 'tree' : 'listbox')
+      if (folds) input.setAttribute('aria-haspopup', 'tree'); else input.removeAttribute('aria-haspopup')
       d.querySelector('.pk-hint')!.textContent = many ? manyFooter(many) : ''
       const confirm = (): void => {
         if (!many) return
@@ -155,22 +164,46 @@ export class Picker {
 
       const select = (i: number, scroll = true): void => {
         selected = i
-        const els = list.querySelectorAll<HTMLElement>('li.pk-item')
         els.forEach((li, k) => {
           const on = k === i
+          const line = lines[k]
           li.classList.toggle('selected', on)
-          // In a many box aria-selected means "marked" (paintMarks); the cursor is the active descendant.
-          if (!many) li.setAttribute('aria-selected', String(on))
+          // In a many box aria-selected means "marked" (paintMarks); the cursor is the active descendant. A heading locked by
+          // a query cannot be selected, so it has no aria-selected.
+          if (line?.kind === 'group' && !line.foldable) li.removeAttribute('aria-selected')
+          else if (!many) li.setAttribute('aria-selected', String(on))
           if (on) { input.setAttribute('aria-activedescendant', li.id); if (scroll) li.scrollIntoView({ block: 'nearest' }) }
         })
       }
 
-      const draw = (keep?: PickItem<T>): void => {
-        rows = rankPicks(spec.featured, items, input.value)
+      const paintHeading = (li: HTMLElement, h: PickHeading): void => {
+        li.className = h.foldable ? 'pk-group pk-fold' : 'pk-group pk-fold locked'
+        li.dataset.group = h.group
+        li.setAttribute('role', 'treeitem')
+        li.setAttribute('aria-level', '1')
+        li.setAttribute('aria-expanded', String(h.open))
+        li.setAttribute('aria-label', headingName(h))
+        const caret = document.createElement('span'); caret.className = 'pk-caret'; caret.setAttribute('aria-hidden', 'true')
+        caret.append(icons(h.open ? 'caret-down' : 'caret-right') ?? '')
+        const name = document.createElement('span'); name.className = 'pk-group-label'; name.textContent = h.group
+        const count = document.createElement('span'); count.className = 'pk-group-count'; count.textContent = String(h.count)
+        li.replaceChildren(caret, name, count)
+      }
+
+      // `kept` is the heading just toggled: its element stays in the document while the rest is drawn again around it, so a
+      // screen reader following the active descendant hears the new state.
+      const draw = (keep?: PickSpot<T>, kept?: HTMLElement): void => {
+        const ranked = rankPicks(spec.featured, items, input.value)
         const made = !many && spec.create && input.value.trim() !== '' ? spec.create(input.value) : undefined
-        if (made) rows.push({ item: made, featured: false, runs: [{ text: made.label, hit: false }] })
-        list.replaceChildren()
-        if (rows.length === 0) {
+        if (made) ranked.push({ item: made, featured: false, runs: [{ text: made.label, hit: false }], created: true })
+        lines = pickLines(ranked, input.value, folds)
+        rows = lines.flatMap(l => (l.kind === 'item' ? [l.row] : []))
+        els = []
+        for (const child of [...list.children]) if (child !== kept) child.remove()
+        // New lines go before the kept heading until its turn comes, and after it from there on.
+        let before: HTMLElement | null = kept ?? null
+        const add = (el: HTMLElement): void => { list.insertBefore(el, before) }
+        if (lines.length === 0) {
           empty.textContent = items.length === 0 && !spec.featured ? (spec.emptyText ?? NOTHING_TEXT) : `Nada para “${input.value.trim()}”.`
           empty.hidden = false
           input.removeAttribute('aria-activedescendant')
@@ -180,13 +213,25 @@ export class Picker {
         empty.hidden = true
         const numbered = input.value === '' && !many
         const agentList = hasEngineColumn(items, spec.featured)
-        rows.forEach((row, i) => {
-          const heading = groupHeading(rows, i)
-          if (heading) { const hd = document.createElement('li'); hd.className = 'pk-group'; hd.setAttribute('role', 'presentation'); hd.textContent = heading; list.append(hd) }
+        let headings = 0
+        lines.forEach(line => {
+          if (line.kind === 'group') {
+            const id = `pk-group-${headings++}`
+            const hd = kept?.id === id ? kept : document.createElement('li')
+            hd.id = id
+            paintHeading(hd, line)
+            if (hd === kept) before = null; else add(hd)
+            els.push(hd)
+            return
+          }
+          const { row, index: i } = line
+          const heading = folds ? undefined : groupHeading(rows, i)
+          if (heading) { const hd = document.createElement('li'); hd.className = 'pk-group'; hd.setAttribute('role', 'presentation'); hd.textContent = heading; add(hd) }
           const li = document.createElement('li')
           li.id = `pk-opt-${i}`
           li.className = row.featured ? 'pk-item featured' : 'pk-item'
-          li.setAttribute('role', 'option')
+          li.setAttribute('role', folds ? 'treeitem' : 'option')
+          if (folds) li.setAttribute('aria-level', String(line.level))
           li.dataset.index = String(i)
           const hue = normalizeHue(row.item.hue)
           if (hue !== undefined) { li.classList.add('hued'); li.style.setProperty('--pk-hue', String(hue)) }
@@ -223,20 +268,46 @@ export class Picker {
             li.append(ic, text)
             if (row.item.emblem && makeBadge) li.append(makeBadge(row.item.emblem))
           }
-          list.append(li)
+          add(li)
+          els.push(li)
           // The featured row is apart from the rest: a rule under it, when there is a rest.
-          if (row.featured && rows.length > 1) { const sep = document.createElement('li'); sep.className = 'pk-sep'; sep.setAttribute('role', 'presentation'); list.append(sep) }
+          if (row.featured && lines.length > 1) { const sep = document.createElement('li'); sep.className = 'pk-sep'; sep.setAttribute('role', 'presentation'); add(sep) }
         })
-        select(reselect(rows, keep), false)
+        select(reselectLine(lines, keep), false)
         paintMarks()
       }
 
-      input.addEventListener('input', () => draw(rows[selected]?.item), { signal })
+      // Opens or closes the group of a heading line; the selection goes to (or stays on) it and the scroll stays put.
+      const fold = (i: number, closed: boolean): void => {
+        const line = lines[i]
+        if (!folds || line?.kind !== 'group' || !line.foldable) return
+        if (closed !== line.open) { select(i, false); return } // already as asked
+        const top = list.scrollTop
+        folds.set(line.group, closed)
+        draw({ group: line.group }, els[i])
+        list.scrollTop = top
+      }
+
+      input.addEventListener('input', () => draw(spotOf(lines[selected])), { signal })
       input.addEventListener('keydown', ev => {
+        // Keys of the selected heading. A side key with a modifier, or any key of an IME composition, is the field's.
+        const modified = ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey
+        const closed = ev.isComposing || (modified && ev.key !== 'Enter') ? undefined : foldKey(lines[selected], ev.key, input.value)
+        if (closed !== undefined) {
+          ev.preventDefault()
+          if (!(ev.key === 'Enter' && ev.repeat)) fold(selected, closed) // a held Enter toggles once
+          return
+        }
         switch (ev.key) {
           case 'ArrowDown': case 'ArrowUp': case 'PageDown': case 'PageUp':
-            ev.preventDefault(); if (rows.length) select(moveSelection(selected, rows.length, ev.key)); if (many) paintMarks(); break
-          case 'Enter': ev.preventDefault(); if (many) confirm(); else choose(selected); break
+            ev.preventDefault(); if (lines.length) select(moveLine(lines, selected, ev.key)); if (many) paintMarks(); break
+          case 'Enter': {
+            ev.preventDefault()
+            if (many) { confirm(); break }
+            const line = lines[selected]
+            if (line?.kind === 'item') choose(line.index)
+            break
+          }
           case ' ':
             if (!many || ev.ctrlKey || ev.altKey || ev.metaKey || ev.isComposing) break
             ev.preventDefault(); toggle(selected); break
@@ -256,6 +327,13 @@ export class Picker {
       // Choosing with the mouse must not move the focus out of the field.
       list.addEventListener('mousedown', ev => ev.preventDefault(), { signal })
       list.addEventListener('click', ev => {
+        const heading = (ev.target as HTMLElement).closest<HTMLElement>('li.pk-fold')
+        if (heading) {
+          const at = els.indexOf(heading)
+          const line = lines[at]
+          if (line?.kind === 'group') fold(at, line.open)
+          return
+        }
         const li = (ev.target as HTMLElement).closest<HTMLElement>('li.pk-item')
         if (!li) return
         if (!many) { choose(Number(li.dataset.index)); return }
@@ -286,7 +364,9 @@ export class Picker {
           return
         }
         if (done) return
-        draw(ctx.previous as PickItem<T> | undefined)
+        draw(ctx.previous ? { item: ctx.previous as PickItem<T> } : undefined)
+        // The item picked before may be below the fold of a long tree.
+        if (folds && ctx.previous) els[selected]?.scrollIntoView({ block: 'nearest' })
       })()
     })
   }
