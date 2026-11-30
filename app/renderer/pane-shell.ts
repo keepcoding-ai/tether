@@ -32,12 +32,31 @@ export interface PaneLendHooks {
  */
 export interface ShellLoan {
   readonly part: HTMLElement
+  /** Who is in the host: the pane's id, or the copy's (`fresh`), never the pane's. */
+  readonly id: string
+  /** The type that built it (what a copy would lose is found by it: no type's `has` knows a copy). */
+  readonly typeId: string
+  /**
+   * The live instance in the host: the pane's, or the copy's (`fresh`). Undefined from the moment the loan ends, before
+   * anything else happens: the content moves back, or the pane or the copy is disposed.
+   */
+  readonly content: IContentRenderer | undefined
   readonly fresh?: boolean
+  /** Only a `fresh` one: the copy's own (a lent pane's are its tab's). */
+  readonly own?: OwnState
   focus?(): void
   giveBack(): void
 }
 
+/** The title and params of a content outside dockview, as it changed them (pane-fresh.ts `standInApi`). */
+export interface OwnState {
+  readonly title: string
+  getParameters(): Readonly<Record<string, unknown>>
+}
+
 export interface LendRequest {
+  /** The type that built the content. */
+  typeId: string
   /** Where the content goes (the borrower mounts it there and owns the host). */
   host: HTMLElement
   /** What stands in the content's place in the tab meanwhile. */
@@ -135,7 +154,8 @@ export class PaneShell implements IContentRenderer {
         fit()
       }
     }
-    return { part, giveBack: () => { if (this.loan === loan) this.giveBack() } }
+    const live = (): IContentRenderer | undefined => (this.loan === loan ? this.content : undefined)
+    return { part, id: this.paneId, typeId: req.typeId, get content() { return live() }, giveBack: () => { if (this.loan === loan) this.giveBack() } }
   }
 
   /** `gone` runs once when the pane is disposed (a copy of it shown elsewhere closes then); the returned function forgets it. */

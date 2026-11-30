@@ -2,11 +2,13 @@
 // (support/peek-rig.ts). "today: …" names a known defect that stays as it is here, not a rule.
 //
 // Not proven here: a real page (a blur when something is taken out, the layout), dockview's tabs and the real terminal.
-import { afterEach, before, beforeEach, describe, test } from 'node:test'
+import { afterEach, before, beforeEach, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { DockviewPanel } from 'dockview-core'
 import { at, EFFORT, effort, FakeDaemon, page, settle } from './support/effort-dom.ts'
-import { House, loadCard, type Api, type Content, type Lib, type Options, type PaneType } from './support/peek-rig.ts'
+import { House, loadCard, Terminal, type Api, type Content, type Lib, type Options, type PaneType } from './support/peek-rig.ts'
 import { BENCH, BenchHouse, loadWorkbench } from './support/workbench-dom.ts'
 
 let lib: Lib
@@ -73,6 +75,324 @@ function during(house: House, act: () => void): string[] {
   act()
   return house.log.slice(from)
 }
+
+/** What the card answers, as `kind id`. */
+const shown = (house: House): string[] => house.card.views().map(v => `${v.kind} ${v.id}`)
+
+/** A house with a tab of each kind, whose types also say what the card answers while they build and dispose. */
+function watched(): { house: House; note: ProbeType; effort: ProbeType } {
+  const note = new ProbeType('note')
+  const effort = new ProbeType('effort', 'fresh')
+  const house = houseOf([note, effort])
+  for (const t of [note, effort]) t.say = line => { house.log.push(`${line} [${shown(house).join(', ')}]`) }
+  house.tab('note', { id: 'note:t', title: 'Nota' })
+  house.tab('effort', { id: 'effort:t', title: 'Obra', params: { effortId: 't' } })
+  return { house, note, effort }
+}
+
+describe('what the card shows', () => {
+  let errors: ReturnType<typeof mock.method>
+  beforeEach(() => { errors = mock.method(console, 'error', () => {}) })
+  afterEach(() => { errors.mock.restore() })
+
+  test('nothing, when it is closed', () => {
+    assert.deepEqual(shown(watched().house), [])
+  })
+
+  test('a lent tab: the tab itself, with its id and its very instance', () => {
+    const { house, note } = watched()
+    house.card.openPane('note:t')
+    assert.deepEqual(house.card.views(), [{ kind: 'loan', id: 'note:t', typeId: 'note', title: 'Nota', content: note.made[0] }])
+    assert.equal(house.card.views()[0]!.content, house.tabs.get('note:t')!.shell.content)
+  })
+
+  test('a copy: an instance, an id and params of its own, and its tab as the owner', () => {
+    const { house, effort } = watched()
+    house.card.openPane('effort:t')
+    const [tab, copy] = effort.made
+    const [view, ...more] = house.card.views()
+    assert.deepEqual(more, [])
+    assert.deepEqual([view!.kind, view!.owner, view!.typeId, view!.title, view!.params], ['copy', 'effort:t', 'effort', 'Obra', { effortId: 't' }])
+    assert.match(view!.id, /^effort:t~peek-/)
+    assert.equal(view!.content, copy)
+    assert.notEqual(view!.content, tab)
+    assert.equal(view!.id, copy!.api.id)
+    // Its type is found by `typeId`; the tab's params are not touched.
+    assert.equal(house.registry.get(view!.typeId)!.work, 'content')
+    copy!.api.updateParameters({ closed: ['a'] })
+    copy!.api.updateParameters({ effortId: undefined, closed: ['b'] })
+    copy!.api.setTitle('Obra nova')
+    const now = house.card.views()[0]!
+    assert.deepEqual([now.title, now.params, now.id], ['Obra nova', { closed: ['b'] }, view!.id])
+    assert.deepEqual([house.tabs.get('effort:t')!.params, house.tabs.get('effort:t')!.api.title], [{ effortId: 't' }, 'Obra'])
+  })
+
+  test('a copy does not need its type to know its id, and each one has its own', () => {
+    const { house, effort } = watched()
+    effort.has = id => id === 'effort:t'
+    house.card.openPane('effort:t')
+    const first = house.card.views()[0]!
+    house.card.close()
+    house.card.openPane('effort:t')
+    const second = house.card.views()[0]!
+    assert.deepEqual([first.typeId, second.typeId, second.owner], ['effort', 'effort', 'effort:t'])
+    assert.notEqual(first.id, second.id)
+    assert.notEqual(first.content, second.content)
+  })
+
+  test('a screen: its instance, its id, and its title and params as it changed them; what is read cannot change it', () => {
+    const { house, note } = watched()
+    house.main.peekNew('note', { id: 'note:s', title: 'A', params: { path: 'a.md' } })
+    const screen = note.made[1]!
+    assert.deepEqual(house.card.views(), [{ kind: 'screen', id: 'note:s', typeId: 'note', title: 'A', content: screen, params: { path: 'a.md' } }])
+    screen.api.setTitle('B')
+    screen.api.updateParameters({ path: 'b.md', line: 3 })
+    screen.api.updateParameters({ line: undefined })
+    const now = house.card.views()[0]!
+    assert.deepEqual([now.title, now.params], ['B', { path: 'b.md' }])
+    now.params!.path = 'c.md'
+    assert.deepEqual(house.card.views()[0]!.params, { path: 'b.md' })
+    // The header is not a tab: it keeps the title it was opened with.
+    house.card.render()
+    assert.equal(at({ element: house.card.root }, '.peek-title').textContent, 'A')
+  })
+
+  test('a system screen has an id of its own, also in the api it is given', () => {
+    const note = new ProbeType('note')
+    const house = probes(note)
+    const id = house.main.peekNew('note')
+    assert.deepEqual(shown(house), [`screen ${id}`])
+    assert.equal(note.made[0]!.api.id, id)
+  })
+
+  test('a screen over a tab\'s terminal: both, the screen first; "←" leaves the terminal, closing gives it back', () => {
+    const { house, note } = watched()
+    const terminal = new Terminal('t1')
+    house.card.open('t1', terminal)
+    assert.deepEqual(house.card.views(), [{ kind: 'loan', id: 't1', typeId: 'terminal', title: 't1', content: terminal }])
+    house.main.peekNew('note', { id: 'note:s' })
+    assert.deepEqual(shown(house), ['screen note:s', 'loan t1'])
+    assert.equal(house.card.views()[1]!.content, terminal)
+    // Another screen takes the first one's place, over the same terminal.
+    house.main.peekNew('note', { id: 'note:r' })
+    assert.deepEqual([shown(house), note.made.length], [['screen note:r', 'loan t1'], 3])
+    // While the screen goes, the terminal is in neither place: it is the tab's, found there.
+    assert.deepEqual(during(house, () => { house.card.back() }), ['dispose note3 []'])
+    assert.deepEqual([shown(house), terminal.isLent], [['loan t1'], true])
+    house.card.close()
+    assert.deepEqual([shown(house), terminal.isLent], [[], false])
+  })
+
+  test('a terminal of the card\'s own has no view, alone or under a screen', () => {
+    const { house } = watched()
+    house.card.open('t1')
+    assert.deepEqual([shown(house), house.card.isOpen], [[], true])
+    house.main.peekNew('note', { id: 'note:s' })
+    assert.deepEqual([shown(house), house.card.underSlot], [['screen note:s'], 't1'])
+    house.card.dismiss()
+    assert.deepEqual([shown(house), house.card.isOpen], [[], true])
+  })
+
+  test('the terminal under a screen goes: only the screen is left', () => {
+    const { house } = watched()
+    const terminal = new Terminal('t1')
+    house.card.open('t1', terminal)
+    house.main.peekNew('note', { id: 'note:s' })
+    terminal.dispose()
+    assert.deepEqual([shown(house), house.card.isOpen], [['screen note:s'], true])
+  })
+
+  test('one thing after another: what comes builds before it is there, and what goes is not there while it is disposed', () => {
+    const { house, effort } = watched()
+    const card = house.card
+    const copy = (): string => card.views().find(v => v.kind === 'copy')!.id
+    assert.deepEqual(during(house, () => { house.main.peekNew('note', { id: 'note:s' }) }), ['init note2 []', 'card opens'])
+    // A screen for another: the new one is built while the old one is still shown, and neither is there between the two.
+    assert.deepEqual(during(house, () => { house.main.peekNew('note', { id: 'note:r' }) }), ['init note3 [screen note:s]', 'dispose note2 []'])
+    assert.deepEqual(shown(house), ['screen note:r'])
+    // A screen for a copy.
+    assert.deepEqual(during(house, () => { card.openPane('effort:t') }), ['dispose note3 []', 'card closes', 'init effort2 []', 'card opens'])
+    const first = copy()
+    // A copy for a lent tab, and back.
+    assert.deepEqual(during(house, () => { card.openPane('note:t') }), ['dispose effort2 []', 'lent note:t'])
+    assert.deepEqual(shown(house), ['loan note:t'])
+    assert.deepEqual(during(house, () => { card.openPane('effort:t') }), ['back note:t', 'init effort3 []'])
+    assert.notEqual(copy(), first)
+    // The same again is the same view.
+    const same = copy()
+    assert.deepEqual(during(house, () => { card.openPane('effort:t') }), [])
+    assert.deepEqual([copy(), effort.made.length], [same, 3])
+    // A copy for a terminal, and for a screen.
+    assert.deepEqual(during(house, () => { card.open('t1') }), ['dispose effort3 []', 'card closes', 'card opens'])
+    card.openPane('effort:t')
+    assert.deepEqual(during(house, () => { house.main.peekNew('note', { id: 'note:s' }) }).slice(1), ['dispose effort4 []', 'card closes', 'card opens'])
+    assert.deepEqual(shown(house), ['screen note:s'])
+  })
+
+  test('closing twice, or giving back twice, disposes once and leaves nothing', () => {
+    const { house } = watched()
+    house.card.openPane('effort:t')
+    assert.deepEqual(during(house, () => { house.card.dismiss(); house.card.close(); house.card.back() }), ['dispose effort2 []', 'card closes'])
+    house.main.peekNew('note', { id: 'note:s' })
+    assert.deepEqual(during(house, () => { house.card.dismiss(); house.card.dismiss() }), ['dispose note2 []', 'card closes'])
+    house.card.openPane('note:t')
+    assert.deepEqual(during(house, () => { house.card.close(); house.card.close() }), ['back note:t', 'card closes'])
+    assert.deepEqual(shown(house), [])
+  })
+
+  test('today: the tab of a copy goes away and takes the copy; neither is there while they are disposed', () => {
+    const { house } = watched()
+    house.card.openPane('effort:t')
+    assert.deepEqual(during(house, () => { house.closeTab('effort:t') }), ['dispose effort2 []', 'back effort:t', 'card closes', 'dispose effort1 []'])
+    assert.deepEqual([shown(house), house.card.isOpen], [[], false])
+  })
+
+  test('a lent tab goes away: it is not there while it is disposed', () => {
+    const { house } = watched()
+    house.card.openPane('note:t')
+    assert.deepEqual(during(house, () => { house.closeTab('note:t') }), ['dispose note1 []', 'back note:t', 'card closes'])
+    assert.deepEqual(shown(house), [])
+  })
+
+  for (const step of ['create', 'init'] as const) {
+    test(`a copy that fails in ${step} has no view; the next one does`, () => {
+      const { house, effort } = watched()
+      house.card.openPane('note:t')
+      effort.breaks = step
+      assert.throws(() => { house.card.openPane('effort:t') }, { message: step })
+      assert.deepEqual([shown(house), house.card.paneId], [[], 'effort:t'])
+      effort.breaks = undefined
+      house.card.close()
+      house.card.openPane('effort:t')
+      assert.equal(house.card.views()[0]!.content, effort.made.at(-1))
+    })
+
+    test(`a screen that fails in ${step} leaves what was there`, () => {
+      const { house, note } = watched()
+      house.main.peekNew('note', { id: 'note:s' })
+      note.breaks = step
+      assert.throws(() => { house.main.peekNew('note', { id: 'note:r' }) }, { message: step })
+      assert.deepEqual([shown(house), house.card.views()[0]!.content], [['screen note:s'], note.made[1]])
+      note.breaks = undefined
+      house.main.peekNew('note', { id: 'note:r' })
+      assert.deepEqual(shown(house), ['screen note:r'])
+    })
+  }
+
+  test('one that fails while it is disposed is not there any more, on every way out', () => {
+    const ways: Array<[string, (house: House) => void, (house: House) => void]> = [
+      ['closing a screen', h => { h.main.peekNew('note', { id: 'note:s' }) }, h => { h.card.close() }],
+      ['"←"', h => { h.card.open('t1'); h.main.peekNew('note', { id: 'note:s' }) }, h => { h.card.back() }],
+      ['another screen', h => { h.main.peekNew('note', { id: 'note:s' }) }, h => { h.main.peekNew('note', { id: 'note:r' }) }],
+      ['closing a copy', h => { h.card.openPane('effort:t') }, h => { h.card.close() }],
+    ]
+    for (const [name, open, leave] of ways) {
+      const { house, note, effort } = watched()
+      open(house)
+      assert.equal(house.card.views().length, 1, name)
+      note.breaks = effort.breaks = 'dispose'
+      assert.throws(() => { leave(house) }, { message: 'dispose' }, name)
+      assert.deepEqual(shown(house), [], name)
+      note.breaks = effort.breaks = undefined
+    }
+    // The tab takes its copy, which fails: today the card stays open on nothing.
+    const { house, effort } = watched()
+    house.card.openPane('effort:t')
+    effort.breaks = 'dispose'
+    assert.throws(() => { house.closeTab('effort:t') }, { message: 'dispose' })
+    assert.deepEqual([shown(house), house.card.isOpen], [[], true])
+    effort.breaks = undefined
+  })
+
+  test('a pane that does not lend has no view', () => {
+    const type = new ProbeType('note', 'none')
+    const house = probes(type)
+    house.tab('note', { id: 'note:t' })
+    house.card.openPane('note:t')
+    assert.deepEqual([shown(house), house.card.paneId], [[], 'note:t'])
+  })
+
+  test('today: a screen asked from a menu over a copy leaves the copy alive, out of reach and out of the answer', () => {
+    const { house, effort } = watched()
+    house.card.openPane('effort:t')
+    const menu = page.createElement('button')
+    assert.deepEqual(during(house, () => { house.main.peekNew('note', { id: 'note:s' }, menu) }).slice(1), [])
+    assert.deepEqual(shown(house), ['screen note:s'])
+    assert.deepEqual(during(house, () => { house.card.close() }), ['dispose note2 []', 'card closes'])
+    assert.deepEqual([effort.made.length, house.log.some(l => l.startsWith('dispose effort'))], [2, false])
+  })
+
+  test('reading builds, shows and changes nothing', () => {
+    const { house, note, effort } = watched()
+    house.card.openPane('effort:t')
+    const before = [note.made.length, effort.made.length, house.card.paneId, house.tabs.get('effort:t')!.shell.loanState]
+    assert.deepEqual(during(house, () => { for (let i = 0; i < 3; i++) house.card.views() }), [])
+    assert.deepEqual([note.made.length, effort.made.length, house.card.paneId, house.tabs.get('effort:t')!.shell.loanState], before)
+  })
+
+  test('nothing keeps what was disposed', async () => {
+    setFlagsFromString('--expose-gc')
+    const gc = runInNewContext('gc') as () => void
+    const { house, note, effort } = watched()
+    /** Opened, read, closed and forgotten by the test: only the card and the house are left. */
+    const past = (type: ProbeType, open: () => void): WeakRef<object> => {
+      open()
+      const ref = new WeakRef<object>(house.card.views()[0]!.content)
+      house.card.close()
+      type.made.pop()
+      return ref
+    }
+    const refs = [past(effort, () => { house.card.openPane('effort:t') }), past(note, () => { house.main.peekNew('note', { id: 'note:s' }) })]
+    await settle()
+    gc()
+    assert.deepEqual(refs.map(r => r.deref()), [undefined, undefined])
+    assert.deepEqual(shown(house), [])
+  })
+})
+
+describe('a loan', () => {
+  const request = (): object => ({ typeId: 'note', host: page.createElement('div'), notice: page.createElement('div'), lost() {} })
+
+  test('says whose instance it has until it is given back, before the content goes home', () => {
+    const { house, note } = watched()
+    const { shell } = house.tabs.get('note:t')!
+    const loan = shell.lend(request())!
+    assert.deepEqual([loan.id, loan.typeId, loan.content, loan.own], ['note:t', 'note', note.made[0], undefined])
+    assert.equal(shell.lend(request()), undefined)
+    const seen: unknown[] = []
+    Object.assign(note.made[0]!, { onHide: () => { seen.push(loan.content) } })
+    loan.giveBack()
+    loan.giveBack()
+    assert.deepEqual([seen, loan.content, shell.loanState], [[undefined], undefined, 'home'])
+    // A second loan of the same pane does not bring the first one back.
+    const next = shell.lend(request())!
+    assert.deepEqual([loan.content, next.content], [undefined, note.made[0]])
+    next.giveBack()
+  })
+
+  test('one with the type\'s own part is the same: the instance is the pane\'s', () => {
+    const { house, note } = watched()
+    const { shell } = house.tabs.get('note:t')!
+    const part = page.createElement('div')
+    const loan = shell.lend({ ...request(), hooks: { lend: () => part, takeBack() {} } })!
+    assert.deepEqual([loan.part, loan.content], [part, note.made[0]])
+    loan.giveBack()
+    assert.equal(loan.content, undefined)
+  })
+
+  test('a copy says its own instance, id, title and params, and no more once it goes', () => {
+    const { effort } = watched()
+    const host = page.createElement('div')
+    const loan = lib.lendFresh({ source: { id: 'effort:t', title: 'Obra', params: { a: 1 } }, typeId: 'effort', create: () => effort.create(), host, lost() {}, whenGone: () => () => {} })
+    const copy = effort.made.at(-1)!
+    assert.deepEqual([loan.id, loan.content, loan.own!.title, loan.own!.getParameters()], [copy.api.id, copy, 'Obra', { a: 1 }])
+    const seen: unknown[] = []
+    effort.say = () => { seen.push(loan.content) }
+    loan.giveBack()
+    loan.giveBack()
+    assert.deepEqual([seen, loan.content], [[undefined], undefined])
+  })
+})
 
 describe('"Abrir nesta mesa"', () => {
   test('today: the screen is gone before its tab is made, from the spec it was asked with', () => {
