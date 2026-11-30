@@ -69,6 +69,44 @@ describe('text', () => {
   })
 })
 
+describe('resume-skipped is out of the pause', () => {
+  const NOTE = 'linha 1\n' + 'x'.repeat(900) + '\nfim'
+  const skipped = (id: string, extra: Partial<PauseEntry> = {}): PauseEntry => entry(id, 'resume-skipped', { note: NOTE, skipReason: 'Retome na própria guia', ...extra })
+
+  test('the row says the reason, whatever it is, and that it is not in the pause', () => {
+    assert.equal(entryText(skipped('a'), t0), 'Retome na própria guia. Não está mais na pausa.')
+    assert.equal(entryText(skipped('a', { skipReason: 'o agente está ocupado com outro turno' }), t0), 'o agente está ocupado com outro turno. Não está mais na pausa.')
+    assert.equal(entryText(entry('a', 'resume-skipped'), t0), 'Não retomado. Não está mais na pausa.')
+    assert.equal(entryTone(skipped('a')), 'gone', 'never the tone of a stopped one')
+  })
+
+  test('beside a stopped one: only the stopped one counts and can be resumed; the note stays whole', () => {
+    const b = batch([skipped('a'), entry('b', 'stopped')], 'paused')
+    assert.deepEqual(counter(b), { stopped: 1, total: 1 })
+    assert.equal(counterText(b), '1/1')
+    assert.equal(hasBatch(b), true)
+    assert.equal(canResume(b), true)
+    assert.equal(followSummary(b), '1 de 1 já parou')
+    assert.match(summaryText(b, t0), /^O agente parou\. Pronto para retomar/)
+    assert.deepEqual(orderedEntries(b).map(e => e.slotId), ['b', 'a'], 'still listed, last')
+    assert.equal(orderedEntries(b)[1]!.note, NOTE)
+  })
+
+  test('alone: no pause on the icon, nothing to resume, and the summary says where to resume', () => {
+    const one = batch([skipped('a'), entry('r', 'resumed'), entry('x', 'removed')], 'paused')
+    assert.equal(hasBatch(one), false)
+    assert.equal(counterText(one), '')
+    assert.equal(canResume(one), false)
+    assert.equal(summaryText(one, t0), '1 agente precisa ser retomado na própria guia e não está mais na pausa.')
+    assert.equal(followSummary(one), '1 agente precisa ser retomado na própria guia e não está mais na pausa')
+    const two = batch([skipped('a'), skipped('b')], 'paused')
+    assert.deepEqual(counter(two), { stopped: 0, total: 0 })
+    assert.equal(summaryText(two, t0), '2 agentes precisam ser retomados na própria guia e não estão mais na pausa.')
+    assert.equal(orderedEntries(two)[0]!.note, NOTE)
+    assert.equal(pauseAction([{ turn: 'busy' }], two).enabled, true, 'a new pause may start')
+  })
+})
+
 describe('label parity', () => {
   test('the renderer mirror matches derivedLabel for every state, before and after 5 minutes', () => {
     const states: PauseEntryState[] = ['queued', 'listening', 'delivered', 'preparing', 'stopped', 'stopped-silent', 'removed', 'resumed', 'resume-skipped']

@@ -279,6 +279,34 @@ describe('popup: groups and previews', () => {
     assert.deepEqual(popupGroups(rowsOf([mk('p0'), mk('p1')]), batch).map(x => x.id), ['pause'])
   })
 
+  test('resume-skipped: its own group, never under Na pausa, and each session in one group only', () => {
+    const slots = [mk('p0'), mk('p1'), mk('p2'), mk('o1', { turn: 'busy' })]
+    const some = popupGroups(rowsOf(slots), batchOf('resume-skipped', 'stopped', 'resumed'))
+    assert.deepEqual(some.map(x => [x.id, x.title, x.slotIds]), [
+      ['pause', 'Na pausa', ['p1', 'p2']],
+      ['notes', 'Fora da pausa, com nota', ['p0']],
+      ['outside', 'Fora da pausa', ['o1']],
+    ])
+    // Nobody is in the pause: the others are grouped as without one (a resumed one included); the note's session may be gone.
+    const only = popupGroups(rowsOf([mk('p1'), mk('o1', { turn: 'busy' })]), batchOf('resume-skipped', 'resumed'))
+    assert.deepEqual(only.map(x => [x.id, x.slotIds]), [['notes', ['p0']], ['busy', ['o1']], ['idle', ['p1']]])
+    for (const g of [some, only]) {
+      const all = g.flatMap(x => x.slotIds)
+      assert.equal(new Set(all).size, all.length)
+    }
+  })
+
+  test('resume-skipped: not offered to resume, and no pause in the counter or the tooltip when alone', () => {
+    const mixed = batchOf('resume-skipped', 'stopped')
+    const r = resumePreview(mixed, [mk('p0'), mk('p1')])
+    assert.deepEqual([r.returning, r.skipped.length, r.text], [1, 0, 'Vai voltar: 1'])
+    assert.deepEqual(sessionsCounter([], none, mixed), [{ tone: 'done', text: '1/1' }])
+    const alone = batchOf('resume-skipped')
+    assert.equal(resumePreview(alone, [mk('p0')]).returning, 0)
+    assert.deepEqual(sessionsCounter([], none, alone), [])
+    assert.equal(sessionsSummary([], none, alone).tooltip, 'Sessões: Nenhuma sessão')
+  })
+
   test('selection stays while the session is listed, else the first row', () => {
     const g = popupGroups(rowsOf(mixed), null)
     assert.equal(resolvePopupSelection(g, 'b2'), 'b2')
@@ -310,7 +338,7 @@ describe('popup: groups and previews', () => {
     ;(batch.entries[0] as PauseEntry).note = 'a'; (batch.entries[1] as PauseEntry).note = 'b'
     const r = resumePreview(batch, [mk('p0'), mk('p1')])
     assert.deepEqual([r.returning, r.withNote, r.skipped.length], [2, 2, 0])
-    assert.equal(r.text, 'Vão voltar: 2, cada uma com sua nota')
+    assert.equal(r.text, 'Vão voltar: 2', 'the resume does not send the note')
     assert.equal(r.skippedText, '')
   })
 
@@ -319,7 +347,7 @@ describe('popup: groups and previews', () => {
     ;(batch.entries[0] as PauseEntry).note = 'a'
     const r = resumePreview(batch, [mk('p0'), mk('p1', { turn: 'busy' }), mk('p2'), mk('p3', { attention: 'waiting' })])
     assert.deepEqual([r.returning, r.withNote], [2, 1])
-    assert.equal(r.text, 'Vão voltar: 2 · 1 com nota')
+    assert.equal(r.text, 'Vão voltar: 2')
     assert.deepEqual(r.skipped.map(s => [s.slotId, s.reason]), [['p1', 'ocupada'], ['p3', 'esperando você'], ['p4', 'não existe mais']])
     assert.equal(r.skippedText, '3 não voltam: 1 ocupada, 1 esperando você, 1 não existe mais')
     const one = resumePreview(batchOf('stopped'), [mk('p0', { turn: 'busy' })])
