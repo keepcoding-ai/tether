@@ -60,6 +60,9 @@ import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PAD_MINE, PERSON
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
 import { browserEmbeds, type NewTabOutcome } from './renderer/embed.ts'
 import { ownerLabelOf, webTab } from './renderer/web-tab.ts'
+import { AddressDraft, addressTyped, fieldText, joinNotes, NoteDraft } from './renderer/web-work.ts'
+import { type PaneWork, type Pending, type PendingItem, sumWork } from '../../app/renderer/pane-work.ts'
+import { textLeft, WorkLog } from '../channels/renderer/channel-work.ts'
 import { insertIndex, isPersonOwned, savedOf, savedTabOf, tabPlaceBesideOwner, type SavedTab, type TabGroup, type TabInfo } from './tab-rules.ts'
 import { browserTabDesk } from '../../app/renderer/door/agent-birth-rules.ts'
 import { PAGE_DIALOG_CANCEL, PAGE_DIALOG_FIELD, PAGE_DIALOG_OK, type PageDialogAsk, pageDialogHead } from './page-rules.ts'
@@ -188,8 +191,11 @@ export function activate(ui: TetherUi): IDisposable[] {
   const runTabAction = async (id: TabActionId, tabId: string): Promise<void> => {
     const note = (): string | undefined => panels.get(paneIdOf(tabId))?.askNote() || undefined
     if (id === 'take') void ipc.invoke('take', tabId)
-    else if (id === 'give-back') void ipc.invoke('giveBack', tabId, note())
-    else if (id === 'decline') void ipc.invoke('decline', tabId, note())
+    else if (id === 'give-back' || id === 'decline') {
+      const p = panels.get(paneIdOf(tabId))
+      const answer = ipc.invoke(id === 'decline' ? 'decline' : 'giveBack', tabId, note())
+      void (p ? p.handingBack(id, answer) : answer)
+    }
     else if (id === 'pause') void ipc.invoke('pause', tabId)
     else if (id === 'resume') void ipc.invoke('resume', tabId)
     else if (id === 'clean-reload') void ipc.invoke('cleanReload', tabId)
@@ -625,8 +631,26 @@ export function activate(ui: TetherUi): IDisposable[] {
   let unloading = false
   window.addEventListener('beforeunload', () => { unloading = true })
 
-  class Panel implements IContentRenderer {
+  class Panel implements IContentRenderer, PaneWork {
     readonly element = el('div', 'br-web')
+    private readonly log = new WorkLog()
+    /** Disposed: whatever ends from here on touches nothing. */
+    private gone = false
+    /** What the address field opened with. */
+    private editBase = ''
+    /** An address typed that has no field to be in now (the tab is not loaded, or not hers); shown when it is. */
+    private heldAddress: string | undefined
+    /** The pane is being removed: a blur is not hers. */
+    private leavingNow = false
+    private openNote: (() => void) | undefined
+    private handBacks = 0
+    /** The note of the last hand-back of a request; `taken`: its card went away with it. */
+    private sentNote: { askId: string; text: string; taken: boolean } | undefined
+    /** What she wrote for requests that are over: read-only, never sent, until she discards it. */
+    private leftNote = ''
+    private readonly leftEl = el('section', 'br-web-jsdlg')
+    private readonly leftText = el('textarea', 'br-web-jsdlg-input')
+    private jsBase = ''
     // The bar has three zones: navigation; the owner pill and the address (its ⓘ keeps the tab's facts); the actions.
     private readonly bar = el('div', 'br-web-bar')
     private readonly navEl = el('div', 'br-web-navs')
@@ -747,7 +771,12 @@ export function activate(ui: TetherUi): IDisposable[] {
         else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); this.endEdit() }
       })
       this.urlInput.addEventListener('input', () => { delete this.urlInput.dataset.invalid; this.urlInput.title = '' })
-      this.urlInput.addEventListener('blur', () => { if (!this.submitting) this.endEdit() })
+      this.urlInput.addEventListener('blur', () => {
+        if (this.submitting !== undefined || this.leavingNow) return
+        // A dialog of the app took the focus (it may be the question about this very text): what she typed waits for her.
+        if (this.typedAddress() !== '' && document.querySelector('dialog:modal')) return
+        this.endEdit()
+      })
       this.spinner.dataset.role = 'loading'
       this.spinner.hidden = true
       this.addrEl.append(this.infoBtn, this.urlEl, this.urlInput, this.stateEl, this.spinner)
@@ -781,6 +810,18 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.jsEl.hidden = true
       this.jsEl.dataset.role = 'page-dialog'
       this.jsEl.setAttribute('role', 'alertdialog')
+      this.leftEl.dataset.role = 'left-note'
+      this.leftText.readOnly = true
+      this.leftText.rows = 2
+      this.leftText.setAttribute('aria-label', 'Recado que não foi enviado')
+      const leftBody = el('div', 'br-web-jsdlg-body')
+      leftBody.append(el('strong', 'br-web-jsdlg-head', 'Este recado não foi enviado: o pedido do agente já terminou.'), this.leftText)
+      const leftFoot = el('div', 'br-web-jsdlg-foot')
+      const discard = el('button', 'br-web-jsdlg-btn', 'Descartar')
+      discard.type = 'button'
+      discard.addEventListener('click', () => { this.leftNote = ''; this.leftEl.remove() })
+      leftFoot.append(discard)
+      this.leftEl.append(leftBody, leftFoot)
       this.element.append(this.bar, this.notesEl, this.dockEl, this.jsEl, this.page, this.popEl)
       // The pill moves when the bar reflows (pane resized, narrow layout, phrase changed): the arrow follows it.
       this.dockRo.observe(this.bar)
@@ -831,13 +872,133 @@ export function activate(ui: TetherUi): IDisposable[] {
     /** She may type an address: her own tab, or an agent's she holds, once main has it. */
     editable(): boolean { return !!this.info && (this.own() || this.view().nav) }
 
-    private submitting = false
+    /** The address main is opening. */
+    private submitting: string | undefined
+
+    // ---- What would be lost (PaneWork), one part for each field ----
+
+    /** The address she typed and did not open; '' when there is none. */
+    private typedAddress(): string {
+      const text = this.heldAddress ?? (this.urlInput.hidden ? '' : this.urlInput.value)
+      return text === this.submitting || !addressTyped(text, this.editBase, this.info?.url ?? this.saved?.url ?? '') ? '' : text
+    }
+
+    /** What is on the open request's card and no hand-back is taking. */
+    private cardNote(): string {
+      const text = this.askNote()
+      return this.handBacks > 0 && this.sentNote && this.sentNote.askId === this.turnAsk ? textLeft(this.sentNote.text, text, 0) : text
+    }
+
+    private jsTyped(): PendingItem[] {
+      const text = this.jsInput?.value ?? ''
+      // The question lives in main, with the page: the answer cannot be put back in another band.
+      return this.log.field('answer', text, this.jsInput && text !== this.jsBase ? 'resposta não enviada' : undefined).map(i => ({ ...i, movable: false }))
+    }
+
+    private readonly parts = sumWork(() => [
+      {
+        key: 'address',
+        work: {
+          pending: () => {
+            const text = this.typedAddress()
+            return this.log.field('address', text, text === '' ? undefined : 'endereço não aberto')
+          },
+          capture: () => new AddressDraft(this.tabId() ?? '', this.typedAddress()),
+          restore: draft => {
+            if (!(draft instanceof AddressDraft) || draft.tabId !== this.tabId()) return false
+            if (this.heldAddress !== undefined || !this.urlInput.hidden || this.submitting !== undefined) return false
+            this.heldAddress = draft.text
+            this.editBase = ''
+            if (this.editable()) this.showHeldAddress()
+            return true
+          },
+          leaving: () => {
+            this.leavingNow = true
+            return () => { this.leavingNow = false }
+          },
+        },
+      },
+      {
+        key: 'note',
+        work: {
+          pending: () => {
+            const card = this.cardNote()
+            return this.log.field('note', JSON.stringify([card, this.leftNote]), joinNotes(card, this.leftNote) === '' ? undefined : 'recado não enviado')
+          },
+          capture: () => new NoteDraft(this.tabId() ?? '', this.turnAsk, this.cardNote(), this.leftNote),
+          restore: draft => {
+            if (!(draft instanceof NoteDraft) || draft.tabId !== this.tabId()) return false
+            this.paintTurn(this.view().ask)
+            const note = draft.text.trim() !== '' && draft.askId === this.turnAsk ? this.noteEl : undefined
+            if (note && note.value.trim() !== '') return false
+            if (note) { note.value = draft.text; this.openNote?.() }
+            this.keepNote(joinNotes(draft.left, note ? '' : draft.text))
+            return true
+          },
+        },
+      },
+      { key: 'rest', work: { pending: () => [...this.jsTyped(), ...this.log.operations()] } },
+    ])
+
+    pending(): Pending { return this.parts.pending() }
+    capture(): unknown { return this.parts.capture!() }
+    restore(draft: unknown): boolean { return this.parts.restore!(draft) }
+    leaving(): () => void { return this.parts.leaving!() }
+
+    /** The field opens with the address held, without taking the focus. */
+    private showHeldAddress(): void {
+      if (this.heldAddress === undefined || !this.urlInput.hidden) return
+      this.urlInput.value = this.heldAddress
+      this.heldAddress = undefined
+      this.urlInput.hidden = false
+      this.urlEl.hidden = true
+    }
+
+    /** The address is not hers to type now: the field closes, and what she typed waits. */
+    private holdAddress(): void {
+      if (this.urlInput.hidden) return
+      const text = this.urlInput.value
+      if (text === this.submitting || this.typedAddress() !== '') { this.heldAddress = text; this.editBase = '' }
+      this.endEdit()
+    }
+
+    /** A hand-back or a decline in progress, with the note on the card (if a request is open). */
+    async handingBack(id: 'give-back' | 'decline', answer: Promise<unknown>): Promise<void> {
+      const end = id === 'decline' ? this.log.begin('decline', 'recusa em andamento') : this.log.begin('give-back', 'devolução em andamento')
+      const sent = this.turnAsk ? { askId: this.turnAsk, text: this.askNote(), taken: false } : undefined
+      if (sent) this.sentNote = sent
+      this.handBacks++
+      const ok = await answer.then(() => true, () => false)
+      this.handBacks--
+      end()
+      if (this.gone || ok || !sent || this.sentNote !== sent) return
+      this.sentNote = undefined
+      if (sent.taken) this.keepNote(sent.text)
+    }
+
+    /** The card goes away. With the tab out of her hands, the note of a hand-back went along; while she holds it, nothing was sent. */
+    private cardGone(): void {
+      const text = this.askNote()
+      const tabId = this.tabId()
+      const sent = this.sentNote && this.sentNote.askId === this.turnAsk && tabId && controls.get(tabId)?.holder !== 'user' ? this.sentNote : undefined
+      if (sent) sent.taken = true
+      this.noteEl = undefined
+      this.openNote = undefined
+      this.keepNote(sent ? textLeft(sent.text, text, 0) : text)
+    }
+
+    /** Shows a note whose request is over apart from the card, so no other request takes it. */
+    private keepNote(text: string): void {
+      if (this.gone || text.trim() === '') return
+      this.leftNote = joinNotes(this.leftNote, text)
+      this.leftText.value = this.leftNote
+      if (!this.leftEl.isConnected) this.jsEl.after(this.leftEl)
+    }
 
     /** Opens the address field with the current address selected (empty on the blank page). */
     startEdit(): void {
       if (!this.editable()) return
-      const url = this.info?.url ?? ''
-      if (this.urlInput.hidden) this.urlInput.value = url === 'about:blank' ? '' : url
+      if (this.urlInput.hidden) this.urlInput.value = this.editBase = fieldText(this.info?.url ?? '')
       delete this.urlInput.dataset.invalid
       this.urlInput.title = ''
       this.urlInput.hidden = false
@@ -857,11 +1018,21 @@ export function activate(ui: TetherUi): IDisposable[] {
     /** Enter: main checks the address and navigates; a refused one keeps the field open, marked. */
     private async submitAddress(): Promise<void> {
       const tabId = this.tabId()
-      if (!tabId || this.submitting) return
-      this.submitting = true
-      const outcome = await ipc.invoke('go', tabId, this.urlInput.value).catch(() => 'no-tab' as const)
-      this.submitting = false
-      if (outcome === 'ok') { this.endEdit(); return }
+      if (!tabId || this.submitting !== undefined) return
+      const sent = this.urlInput.value
+      this.submitting = sent
+      const end = this.log.begin('go', 'abertura do endereço em andamento')
+      const outcome = await ipc.invoke('go', tabId, sent).catch(() => 'no-tab' as const)
+      this.submitting = undefined
+      end()
+      if (this.gone) return
+      if (outcome === 'ok') {
+        // What she typed meanwhile stays.
+        if (this.heldAddress === sent) this.heldAddress = undefined
+        if (this.urlInput.value === sent) this.endEdit()
+        return
+      }
+      if (this.urlInput.hidden) return
       this.urlInput.dataset.invalid = 'true'
       this.urlInput.title = outcome === 'bad-url' ? BAD_ADDRESS : ''
       this.urlInput.focus()
@@ -938,7 +1109,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.urlEl.dataset.editable = String(editable)
       this.urlEl.tabIndex = editable ? 0 : -1
       this.urlEl.setAttribute('aria-label', editable ? EDIT_ADDRESS : READ_ONLY_ADDRESS)
-      if (!editable) this.endEdit()
+      if (editable) this.showHeldAddress(); else this.holdAddress()
       this.actionBar.refresh()
       this.paintNotices(view.notices)
       this.paintTurn(view.ask)
@@ -962,7 +1133,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         const text = this.jsInput?.value
         if (pageDialogs.get(ask.tabId)?.id === ask.id) pageDialogs.delete(ask.tabId)
         this.paintPageDialog()
-        void ipc.invoke('pageDialogAnswer', ask.id, accept, text).catch(() => {})
+        void ipc.invoke('pageDialogAnswer', ask.id, accept, text).catch(() => {}).finally(this.log.begin('answer-sent', 'resposta em andamento'))
       }
       const body = el('div', 'br-web-jsdlg-body')
       body.append(el('strong', 'br-web-jsdlg-head', pageDialogHead(ask.origin)), el('p', 'br-web-jsdlg-msg', ask.message))
@@ -971,7 +1142,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         input.type = 'text'
         input.spellcheck = false
         input.autocomplete = 'off'
-        input.value = ask.defaultText ?? ''
+        input.value = this.jsBase = ask.defaultText ?? ''
         input.setAttribute('aria-label', PAGE_DIALOG_FIELD)
         this.jsInput = input
         body.append(input)
@@ -1078,10 +1249,11 @@ export function activate(ui: TetherUi): IDisposable[] {
     private paintTurn(ask: AskCard | undefined): void {
       this.dockEl.hidden = !ask || ask.collapsed
       if (!ask) {
-        if (this.turnAsk) { this.turnAsk = ''; this.noteEl = undefined; this.turnEl.replaceChildren() }
+        if (this.turnAsk) { this.cardGone(); this.turnAsk = ''; this.turnEl.replaceChildren() }
         return
       }
       if (this.turnAsk !== ask.id) {
+        if (this.turnAsk) this.cardGone()
         this.turnAsk = ask.id
         const head = el('header', 'br-web-turn-head')
         const toggle = el('button', 'br-web-turn-toggle')
@@ -1104,7 +1276,9 @@ export function activate(ui: TetherUi): IDisposable[] {
         const write = el('button', 'br-web-turn-write', ask.write)
         write.type = 'button'
         write.dataset.action = 'write'
-        write.addEventListener('click', () => { say.hidden = false; write.hidden = true; note.focus() })
+        const openNote = (): void => { say.hidden = false; write.hidden = true }
+        this.openNote = openNote
+        write.addEventListener('click', () => { openNote(); note.focus() })
         const foot = el('footer', 'br-web-turn-foot')
         const button = (id: 'decline' | 'give-back', label: string): HTMLButtonElement => {
           const b = el('button', `br-web-turn-btn${id === 'give-back' ? ' br-web-turn-done' : ''}`, label)
@@ -1247,6 +1421,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     closed(): void { this.binding?.dispose(); this.binding = undefined; clearTimeout(this.ignoredTimer); this.togglePop(false) }
 
     dispose(): void {
+      this.gone = true
       this.togglePop(false)
       this.actionBar.dispose()
       this.binding?.dispose()
@@ -1690,6 +1865,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.panes.register({
       id: 'web', idPrefix: WEB_PANE_PREFIX, component: WEB_COMPONENT, tabComponent: WEB_TAB, hasSlot: false, icon: 'globe-simple',
       optionsOf: p => ({ id: p.id, component: WEB_COMPONENT, tabComponent: WEB_TAB, title: p.title ?? 'Guia', params: p.params ?? {} }),
+      work: 'content',
       create: () => new Panel(), tab: tabSpec, has: id => panels.has(id),
       tabMenu: showWebMenu,
       searchTextOf: id => panels.get(id)?.padTab()?.url || undefined,

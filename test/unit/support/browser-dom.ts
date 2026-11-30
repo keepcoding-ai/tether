@@ -75,6 +75,7 @@ export class BrowserHouse {
       agents: withRest({ list: () => [], get: (id: string) => ({ name: id, alive: true, kind: 'claude' }), nameOf: (id: string) => id }),
       settings: withRest({ get: () => undefined }),
       surfaces: withRest({ attach: () => ({ dispose() {}, onShieldInput: () => none, state: () => undefined }) }),
+      attention: { raise: () => ({ onDidActivate: () => none, update() {}, resolve() {} }) },
       layout: { scheduleSave() {} },
     }))
   }
