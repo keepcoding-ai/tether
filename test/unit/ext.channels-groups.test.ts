@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  channelGroupFolds, convFacts, createGroupFolds, FOLDS_KEY, groupChannels, groupOf, groupRows, GROUP_IDS, GROUP_LABELS, type FoldStorage,
+  channelGroupFolds, convFacts, createGroupFolds, FOLDS_KEY, groupChannels, groupHeadLabel, groupOf, groupRows, GROUP_IDS, GROUP_LABELS, type FoldStorage,
 } from '../../extensions/channels/renderer/channel-groups.ts'
 import type { ChannelSummary } from '../../extensions/channels/daemon/requests.ts'
 
@@ -40,6 +40,11 @@ describe('groups: the rule', () => {
     const [g] = groupChannels([ch('a', 'canal 10'), ch('b', 'zeta'), ch('c', 'canal 2'), ch('d', 'Água'), ch('e', 'abacate'), ch('g', 'Bola'), ch('f', 'agua')])
     assert.deepEqual(g!.rows.map(r => r.id), ['e', 'd', 'f', 'g', 'c', 'a', 'b'].map(x => x))
     assert.deepEqual(names(g!.rows), ['abacate', 'Água', 'agua', 'Bola', 'canal 2', 'canal 10', 'zeta'])
+  })
+
+  test('a header says its label, its count and its notes', () => {
+    assert.equal(groupHeadLabel({ label: 'Mesas', rows: [1] }), 'Mesas, 1 canal')
+    assert.equal(groupHeadLabel({ label: 'Efforts', rows: [1, 2] }, ['#obra escolhido']), 'Efforts, 2 canais, #obra escolhido')
   })
 
   test('Regency rows: closed is a boolean, desk an object, linked a mark', () => {

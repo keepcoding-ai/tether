@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  agentTreeOf, CLOSED_ID, CLOSED_LIMIT, closedOf, conversationsOf, filterModel, foldText, modelSignature, narrows, regencyModelOf, stateCounts, treeOf,
+  agentTreeOf, CLOSED_ID, CLOSED_LIMIT, closedOf, conversationsOf, filterModel, foldText, hiddenMarks, modelSignature, narrows, regencyModelOf, stateCounts, treeOf,
   waitingOf, YOU_ID, NAME_SHOWN_MAX, safeName, TREE_FILTERS,
   type RegencyInput,
 } from '../../extensions/regency/model.ts'
@@ -221,6 +221,16 @@ describe('conversations', () => {
     assert.equal(c.open[0]!.marks.unread, 3)
     assert.equal(c.open[1]!.owner, 'conferente')
     assert.equal(c.closed[0]!.closed, true)
+  })
+
+  test('what a folded group tells: the unread summed, and any of the three reasons for the person', () => {
+    const none = { unread: 0, toMe: 0, asks: 0, owed: 0 }
+    const rows = (a: object, b: object = {}) => conversationsOf(input({
+      channels: [channel('c1'), channel('c2')], channelMarks: { c1: { ...none, ...a }, c2: { ...none, ...b } },
+    })).open
+    assert.deepEqual(hiddenMarks([]), { unread: 0, toMe: false })
+    assert.deepEqual(hiddenMarks(rows({ unread: 2 }, { unread: 3 })), { unread: 5, toMe: false })
+    for (const why of ['toMe', 'asks', 'owed']) assert.deepEqual(hiddenMarks(rows({}, { [why]: 1 })), { unread: 0, toMe: true })
   })
 
   test('the web: with no efforts in the input, a channel marked linked is in Efforts, with no seal', () => {

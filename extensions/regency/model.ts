@@ -474,6 +474,14 @@ export function conversationsOf(input: RegencyInput): { open: ConvRow[]; closed:
   return { open, closed }
 }
 
+/** What a folded list of channels tells of the rows it hides: the unread lines, and whether one has something for the person. */
+export function hiddenMarks(rows: readonly ConvRow[]): { unread: number; toMe: boolean } {
+  return {
+    unread: rows.reduce((n, c) => n + c.marks.unread, 0),
+    toMe: rows.some(c => c.marks.toMe + c.marks.asks + c.marks.owed > 0),
+  }
+}
+
 /** A pane's one state (app/shared/pane-state.ts), with its desk's sleep. */
 function stateOf(pane: RawPane, deskAsleep: boolean): ReturnType<typeof paneStateOf> {
   return paneStateOf({ attention: pane.attention, busy: pane.busy, asleep: pane.asleep, exited: pane.exited, deskAsleep })

@@ -80,6 +80,12 @@ export function groupRows<T>(rows: readonly T[], facts: (row: T) => GroupFacts):
 /** The groups of daemon summaries. */
 export const groupChannels = <T extends ChannelSummary>(rows: readonly T[]): ChannelGroup<T>[] => groupRows(rows, summaryFacts)
 
+/** What a group's header says to a screen reader: the label, the count, then what it has to tell (`notes`). */
+export function groupHeadLabel(g: { label: string; rows: readonly unknown[] }, notes: readonly string[] = []): string {
+  const n = g.rows.length
+  return [g.label, n === 1 ? '1 canal' : `${n} canais`, ...notes].join(', ')
+}
+
 // ---- the guard of the choice ----
 
 export const FOLDS_KEY = 'tether.channels.groups.closed'

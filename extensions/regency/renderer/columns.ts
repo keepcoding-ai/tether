@@ -8,7 +8,8 @@ import { formatAgo } from '../../../app/renderer/sessions-rules.ts'
 import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
 import { afarBadge, type AfarFact } from '../../../app/renderer/afar-rules.ts'
 import { PANE_MARK_TEXT, PANE_STATE_TEXT, stateShown } from '../../../app/shared/pane-state.ts'
-import { CLOSED_ID, type AgentGroupRow, type AgentPaneRow, type ClosedRow, type ConvRow, type RegencyModel, type Target, type TreeDeskRow, type TreePaneRow, type WaitingItem } from '../model.ts'
+import { convFacts, groupHeadLabel, groupRows, type ChannelGroup, type GroupId } from '../../channels/renderer/channel-groups.ts'
+import { CLOSED_ID, hiddenMarks, type AgentGroupRow, type AgentPaneRow, type ClosedRow, type ConvRow, type RegencyModel, type Target, type TreeDeskRow, type TreePaneRow, type WaitingItem } from '../model.ts'
 import { STATUS_LABEL, type Summary } from '../../efforts/rules.ts'
 import { lastOfDesk } from '../../efforts/renderer/desk-rules.ts'
 import { effortEmbeds } from '../../efforts/renderer/embed.ts'
@@ -24,8 +25,8 @@ export interface ColumnsContext {
   afar?(paneId: string): AfarFact | undefined
   /** The channel in the centre. */
   selected?: string | undefined
-  /** "Encerrados" open. */
-  closedOpen: boolean
+  /** Whether a group of "Canais" is folded (channel-groups.ts keeps the choice). */
+  groupClosed(id: GroupId): boolean
   /** "Esperam você" folded to its title and count (absent: it does not fold). */
   waitingFolded?: boolean | undefined
   /** "Canais" folded to its title (wide panes; kept in the layout's efforts folds). */
@@ -400,17 +401,54 @@ export function paintConversations(host: HTMLElement, model: RegencyModel, ctx: 
   if (ctx.convsOpen === undefined && ctx.channelsFolded === true) { host.replaceChildren(...out); return }
   if (ctx.loading && open.length === 0 && closed.length === 0) out.push(el('p', 'rg-empty', 'Carregando…'))
   else if (open.length === 0) out.push(el('p', 'rg-empty', 'Nenhum canal aberto'))
-  for (const c of open) out.push(convRow(c, ctx))
-  if (closed.length > 0) {
-    const tg = el('button', 'rg-tg')
-    tg.type = 'button'
-    tg.dataset.action = 'closed'
-    tg.setAttribute('aria-expanded', String(ctx.closedOpen))
-    tg.append(glyph(ctx.closedOpen ? 'caret-down' : 'caret-right', ctx.closedOpen ? 'Recolher' : 'Mostrar'), el('span', '', `Encerrados · ${closed.length}`))
-    out.push(tg)
-    if (ctx.closedOpen) for (const c of closed) out.push(convRow(c, ctx))
+  for (const g of groupRows([...open, ...closed], convFacts)) {
+    const folded = ctx.groupClosed(g.id)
+    out.push(groupHead(g, folded))
+    if (folded) continue
+    for (const c of g.rows) {
+      const r = convRow(c, ctx)
+      r.dataset.group = g.id
+      out.push(r)
+    }
   }
   host.replaceChildren(...out)
+}
+
+/** The head of a group of "Canais"; folded, it shows what it hides. */
+function groupHead(g: ChannelGroup<ConvRow>, folded: boolean): HTMLElement {
+  const tg = el('button', 'rg-tg rg-cg')
+  tg.type = 'button'
+  tg.dataset.action = `conv-group:${g.id}`
+  tg.dataset.group = g.id
+  tg.setAttribute('aria-expanded', String(!folded))
+  tg.append(glyph(folded ? 'caret-right' : 'caret-down', folded ? 'Mostrar' : 'Recolher'), el('span', '', g.label), el('span', 'rg-cg-n', String(g.rows.length)))
+  const notes: string[] = []
+  if (folded) {
+    const mk = el('span', 'rg-mk')
+    const marks = hiddenMarksOf(g.rows)
+    mk.append(...marks)
+    if (marks.length > 0) tg.append(mk)
+    notes.push(...marks.map(m => m.title))
+  }
+  tg.setAttribute('aria-label', groupHeadLabel(g, notes))
+  return tg
+}
+
+/** The marks of a folded list: "para você" and the unread, each with its tooltip. */
+function hiddenMarksOf(rows: readonly ConvRow[]): HTMLElement[] {
+  const { unread, toMe } = hiddenMarks(rows)
+  const out: HTMLElement[] = []
+  if (toMe) {
+    const t = el('span', 'rg-tome', 'para você')
+    t.title = 'Há canal com algo para você'
+    out.push(t)
+  }
+  if (unread > 0) {
+    const n = el('span', 'cnt dim', String(unread))
+    n.title = unread === 1 ? '1 fala não lida' : `${unread} falas não lidas`
+    out.push(n)
+  }
+  return out
 }
 
 /** The head of "Canais" on a wide pane: it folds the list (the section's fold is kept with the efforts' ones); folded, it sums the unread. */
@@ -421,20 +459,7 @@ function channelsToggle(model: RegencyModel, ctx: ColumnsContext): HTMLElement {
   tg.dataset.action = 'efforts-fold:channels'
   tg.setAttribute('aria-expanded', String(!folded))
   tg.append(glyph(folded ? 'caret-right' : 'caret-down', folded ? 'Mostrar' : 'Recolher'), el('span', 'rg-hd-t', 'Canais'))
-  if (folded) {
-    const open = model.conversations.open
-    const unread = open.reduce((n, c) => n + c.marks.unread, 0)
-    if (open.some(c => c.marks.toMe + c.marks.asks + c.marks.owed > 0)) {
-      const t = el('span', 'rg-tome', 'para você')
-      t.title = 'Há canal com algo para você'
-      tg.append(t)
-    }
-    if (unread > 0) {
-      const n = el('span', 'cnt dim', String(unread))
-      n.title = unread === 1 ? '1 fala não lida' : `${unread} falas não lidas`
-      tg.append(n)
-    }
-  }
+  if (folded) tg.append(...hiddenMarksOf(model.conversations.open))
   return tg
 }
 

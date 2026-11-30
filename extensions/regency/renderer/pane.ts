@@ -10,6 +10,7 @@ import { quickAbilities, type QuickFrame } from '../../../app/renderer/quick-car
 import type { IdentityInput } from '../../../app/renderer/agent-identity.ts'
 import type { ContextMenuEntry } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../../channels/daemon/requests.ts'
+import { channelGroupFolds, GROUP_IDS } from '../../channels/renderer/channel-groups.ts'
 import type { EmbeddedChannel, EmbedOptions } from '../../channels/renderer/embed.ts'
 import type { RegencyModel, StateCounts, Target, TreeFilter } from '../model.ts'
 import { CLOSED_ID, DEFAULT_FILTER, TREE_FILTERS, modelSignature, narrows, safeName } from '../model.ts'
@@ -236,7 +237,8 @@ export class RegencyPane {
   private opened = false
   private embed: EmbeddedChannel | undefined
   private embedSub: { dispose(): void } | undefined
-  private closedOpen = false
+  /** The groups of "Canais" folded or opened, here or on another screen. */
+  private groupSub: { dispose(): void } | undefined
   /** "N guias paradas" open (a moment's look: not kept). */
   private stalledOpen = false
   /** The "Efforts" section, between "Esperam você" and "Canais" (hidden with efforts off). */
@@ -288,6 +290,8 @@ export class RegencyPane {
     this.api = p.api
     this.state = readLayout(p.params)
     if (p.keepTab === true) this.opened = true
+    this.groupSub?.dispose()
+    this.groupSub = channelGroupFolds.onDidChange(() => this.paint())
     this.setShown(this.host.visible())
     this.left.setAttribute('aria-label', 'Esperam você e canais')
     this.efHost.hidden = true
@@ -646,7 +650,7 @@ export class RegencyPane {
     this.paintTabs()
   }
 
-  /** Paints what changed since the last paint (the model, the chosen channel, "Encerrados"). */
+  /** Paints what changed since the last paint (the model, the chosen channel, the folds). */
   paint(): void {
     if (this.disposed || !this.api) return
     this.syncCenter()
@@ -663,7 +667,7 @@ export class RegencyPane {
     const view = this.state.view
     // The minute is in the signature while "Fechadas" shows lines: their "há 5 min" ages.
     const minute = model.closed.rows.length > 0 ? Math.floor(Date.now() / 60_000) : 0
-    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${this.closedOpen}|${this.stalledOpen}|${ctx.waitingFolded}|${ctx.channelsFolded}|${ctx.loading}|${view}|${minute}|${this.host.afarKey?.() ?? ''}`
+    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${GROUP_IDS.filter(g => ctx.groupClosed(g)).join()}|${this.stalledOpen}|${ctx.waitingFolded}|${ctx.channelsFolded}|${ctx.loading}|${view}|${minute}|${this.host.afarKey?.() ?? ''}`
     if (sig === this.signature) return
     this.signature = sig
     this.paints++
@@ -968,6 +972,7 @@ export class RegencyPane {
     document.removeEventListener('pointerdown', this.onOutside, true)
     this.ro?.disconnect()
     this.menuWatch?.disconnect()
+    this.groupSub?.dispose()
     this.sysView.dispose()
     this.dropEmbed()
     this.host.gone(this)
@@ -1227,7 +1232,7 @@ export class RegencyPane {
       lines: id => this.host.lines(id),
       afar: id => this.host.afar?.(id),
       selected: this.state.channelId,
-      closedOpen: this.closedOpen,
+      groupClosed: id => channelGroupFolds.isClosed(id),
       ...(this.tier !== 'mobile' ? { waitingFolded: this.state.waitingFolded === true } : {}),
       loading: this.host.loading(),
       ...(this.tier === 'mobile' ? { convsOpen: this.convsOpen || !this.state.channelId } : {}),
@@ -1335,7 +1340,8 @@ export class RegencyPane {
     paint()
     if (this.left.scrollTop !== scroll[0]) this.left.scrollTop = scroll[0]
     if (this.right.scrollTop !== scroll[1]) this.right.scrollTop = scroll[1]
-    if (!inside || !list || inside.isConnected || (!key && !target)) return
+    const { action, group } = list === this.convHost && inside ? inside.dataset : {}
+    if (!inside || !list || inside.isConnected || (!key && !target && !action)) return
     // Only when the keyboard fell to the page's body with the row it was on: nothing else is ever taken.
     if (document.activeElement && document.activeElement !== document.body) return
     let again: HTMLElement | undefined
@@ -1343,8 +1349,12 @@ export class RegencyPane {
       const rows = [...this.treeHost.querySelectorAll<HTMLElement>('[data-key]')]
       again = rows.find(r => r.dataset.key === key) ?? (at >= 0 ? rows[Math.min(at, rows.length - 1)] : undefined)
       if (again) this.focusKey = again.dataset.key
+    } else if (action) {
+      again = [...list.querySelectorAll<HTMLElement>('[data-action]')].find(e => e.dataset.action === action)
     } else {
       again = [...list.querySelectorAll<HTMLElement>('[data-target]')].find(e => e.dataset.target === target)
+      // Its group was folded by another screen: the keyboard goes to the group's head.
+      if (!again && group) again = list.querySelector<HTMLElement>(`.rg-cg[data-group="${group}"]`) ?? undefined
     }
     again?.focus({ preventScroll: true })
   }
@@ -1567,7 +1577,13 @@ export class RegencyPane {
       this.repaint()
       return
     }
-    if (action === 'closed') { this.closedOpen = !this.closedOpen; this.signature = ''; this.paint() }
+    if (action.startsWith('conv-group:')) {
+      const id = GROUP_IDS.find(g => g === action.slice('conv-group:'.length))
+      if (!id) return
+      // The guard tells every screen, this pane included: the repaint is done when `set` returns.
+      channelGroupFolds.set(id, !channelGroupFolds.isClosed(id))
+      this.convHost.querySelector<HTMLElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true })
+    }
     else if (action === 'waiting-fold') {
       this.setLayout(toggleWaitingFolded(this.state))
       this.signature = ''

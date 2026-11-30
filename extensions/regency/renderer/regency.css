@@ -127,7 +127,9 @@
 .rg-efst.st-review { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) :is(.rg-ef, .rg-dec-opt) { min-height: 44px; }
 
-/* "Conversas". */
+/* "Canais": the groups' heads (the same in "Entrar num canal"), then the channels. */
+.rg-cg { font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.rg-cg-n { font-weight: 500; opacity: .8; }
 .rg-conv { display: flex; align-items: center; gap: 7px; margin: 0 6px; padding: 5px 8px; border-radius: 6px; min-height: 28px; color: var(--fg-dim); cursor: pointer; }
 .rg-conv:hover { background: var(--bg-hover); }
 .rg-peeked[aria-current="true"] { background: var(--bg-hover); box-shadow: inset 2px 0 0 var(--accent); }

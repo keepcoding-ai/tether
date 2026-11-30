@@ -57,7 +57,7 @@ export interface ItemFacts {
   target?: string
   /** `data-filter` of a chip. */
   filter?: string
-  /** `data-action` of a toggle ("Encerrados"). */
+  /** `data-action` of a toggle of the channels ("Canais", the head of a group). */
   action?: string
   /**
    * The name of an item of the open channel, as the page tells it (only the TV walks them): a speech or a poll's card by its

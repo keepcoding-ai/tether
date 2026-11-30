@@ -1,5 +1,5 @@
 // The arrow keys over the Regency on the web: a walk across the screen by direction (the TV's remote, or a keyboard on any
-// tier). The items are what the screen offers to open: the cards of "Esperam você", the channels and their "Encerrados", the
+// tier). The items are what the screen offers to open: the cards of "Esperam você", the channels and their groups' heads, the
 // filter chips, the desks' columns and their cards, "Fechadas". Enter (the remote's OK) does what a click does; Back or Esc
 // closes the card, or climbs from a card of a desk to its column's head. The rule of "which item lies that way" is pure
 // (focus-rules.ts); this file reads the page into rectangles and keys, and moves the focus.
