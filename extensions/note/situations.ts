@@ -53,5 +53,6 @@ export function noteConflictSituation(path: string): DialogSpec {
       { id: 'reload', icon: 'arrow-clockwise', label: 'Carregar a versão do disco', consequence: 'O editor passa a mostrar o arquivo como está; o que você digitou e não foi gravado se perde.', tone: 'destructive' },
     ],
     cancelLabel: 'Decidir depois',
+    guardTyping: true,
   }
 }

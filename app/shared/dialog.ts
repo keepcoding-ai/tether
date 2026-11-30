@@ -70,6 +70,12 @@ export interface DialogSpec {
   cancelLabel?: string
   /** The "do nothing" choice Esc takes when it is a card (never destructive): it shows the Esc hint. */
   escChoice?: string
+  /**
+   * For a dialog that opens by itself while the person may be typing: no choice has the focus nor is Enter's, her keys
+   * are dropped until she pauses, and then Enter, Space and Esc act when released (app/renderer/dialog.ts guardTyping).
+   * The mouse works from the start.
+   */
+  guardTyping?: true
   /** "Não perguntar de novo": remembers `choice` for this situation (never a destructive one). */
   remember?: { choice: string; label: string }
   /** A second remember box, exclusive with the first ("sempre encerrar o agente"). */

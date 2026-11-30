@@ -75,6 +75,126 @@ export function roveWithArrows(group: HTMLElement, ev: KeyboardEvent): boolean {
   return true
 }
 
+/** `guardTyping`: how long without a key counts as the person having stopped typing. Chosen, not measured. */
+export const TYPING_QUIET_MS = 500
+
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'NumLock', 'ScrollLock', 'Fn'])
+
+/**
+ * `DialogSpec.guardTyping`. It listens in the window's capture phase, before the app's shortcuts (the document's) and
+ * any editor, and drops every key until there has been none for TYPING_QUIET_MS. After that only a key whose press,
+ * not a repeat nor part of a composition, happened inside the dialog counts. A release whose press did not count is
+ * dropped too, whenever it comes.
+ *
+ * Enter and Space on a button, and Esc, act here, on the release: acting on the press would close the dialog with the
+ * key still down, and its repeats would type in the editor. The browser is never left to turn those keys into a click
+ * or a `cancel`, so no click has to be refused: one with no pointer (`detail` 0) that did not come from here is
+ * assistive technology's.
+ */
+function guardTyping(dlg: HTMLDialogElement, cancel: () => void): { ready(): boolean; dispose(): void } {
+  /** The keys down whose press counted, with what their release does. */
+  const pressed = new Map<string, (() => void) | undefined>()
+  /** The keys down whose press was dropped: another press with no release between is the same one. */
+  const dropped = new Set<string>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let composing = false
+  /** A dead key was pressed: the next key completes it. */
+  let dead = false
+
+  const ready = (): boolean => timer === undefined && !composing
+  const wait = (): void => {
+    for (const id of pressed.keys()) dropped.add(id)
+    pressed.clear()
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => { timer = undefined }, TYPING_QUIET_MS)
+  }
+  const drop = (ev: KeyboardEvent): void => { ev.preventDefault(); ev.stopImmediatePropagation() }
+  const idOf = (ev: KeyboardEvent): string => ev.code || ev.key
+  const isComposed = (ev: KeyboardEvent): boolean => composing || ev.isComposing || ev.keyCode === 229 || ev.key === 'Dead' || ev.key === 'Process'
+  /** The key is another dialog's, open over this one: it keeps it. */
+  const isOthers = (ev: KeyboardEvent): boolean => {
+    const other = ev.target instanceof Element ? ev.target.closest('dialog[open]') : null
+    if (!other || other === dlg) return false
+    wait()
+    if (ev.type === 'keyup') dropped.delete(idOf(ev))
+    else dropped.add(idOf(ev))
+    return true
+  }
+
+  /** What the release of a key pressed now does; undefined leaves the key to the browser and the dialog. */
+  const actionOf = (ev: KeyboardEvent): (() => void) | undefined => {
+    const plain = !ev.ctrlKey && !ev.altKey && !ev.metaKey
+    if (ev.key === 'Escape') return plain ? cancel : () => {}
+    const button = ev.target
+    if ((ev.key !== 'Enter' && ev.key !== ' ') || !(button instanceof HTMLButtonElement)) return undefined
+    return () => { if (plain && document.activeElement === button) button.click() }
+  }
+
+  const onDown = (ev: KeyboardEvent): void => {
+    if (isOthers(ev)) return
+    const id = idOf(ev)
+    const inside = ev.target instanceof Node && dlg.contains(ev.target)
+    const composed = isComposed(ev) || (dead && !MODIFIER_KEYS.has(ev.key))
+    if (ev.key === 'Dead') dead = true
+    else if (!MODIFIER_KEYS.has(ev.key)) dead = false
+    if (!ready() || composed || ev.repeat || !inside || dropped.has(id) || pressed.has(id)) {
+      drop(ev)
+      if (!pressed.has(id)) dropped.add(id)
+      if (!ready() || composed) wait()
+      if (!inside) dlg.focus()
+      return
+    }
+    const action = actionOf(ev)
+    pressed.set(id, action)
+    if (action) drop(ev)
+  }
+  const onPress = (ev: KeyboardEvent): void => {
+    if (!isOthers(ev) && !pressed.has(idOf(ev))) drop(ev)
+  }
+  const onUp = (ev: KeyboardEvent): void => {
+    if (isOthers(ev)) return
+    const id = idOf(ev)
+    const counted = pressed.has(id) && ready() && !isComposed(ev)
+    const action = pressed.get(id)
+    pressed.delete(id)
+    dropped.delete(id)
+    if (!counted) {
+      drop(ev)
+      if (!ready()) wait()
+      return
+    }
+    if (!action) return
+    drop(ev)
+    action()
+  }
+  const onCompositionStart = (): void => { composing = true; wait() }
+  const onCompositionEnd = (): void => { composing = false; wait() }
+  // Releases that happen in another window are never told: what is down is forgotten, and it waits again.
+  const onWindowFocus = (): void => { composing = false; dead = false; wait(); dropped.clear() }
+
+  window.addEventListener('keydown', onDown, true)
+  window.addEventListener('keypress', onPress, true)
+  window.addEventListener('keyup', onUp, true)
+  window.addEventListener('compositionstart', onCompositionStart, true)
+  window.addEventListener('compositionend', onCompositionEnd, true)
+  window.addEventListener('blur', onWindowFocus)
+  window.addEventListener('focus', onWindowFocus)
+  wait()
+  return {
+    ready,
+    dispose: () => {
+      if (timer) clearTimeout(timer)
+      window.removeEventListener('keydown', onDown, true)
+      window.removeEventListener('keypress', onPress, true)
+      window.removeEventListener('keyup', onUp, true)
+      window.removeEventListener('compositionstart', onCompositionStart, true)
+      window.removeEventListener('compositionend', onCompositionEnd, true)
+      window.removeEventListener('blur', onWindowFocus)
+      window.removeEventListener('focus', onWindowFocus)
+    },
+  }
+}
+
 let seq = 0
 
 /** The first safe choice, else the first neutral one: Enter never takes a destructive choice. */
@@ -84,7 +204,10 @@ export function defaultChoice(spec: DialogSpec): string | undefined {
   return (spec.choices.find(c => c.tone === 'safe') ?? spec.choices.find(c => c.tone === 'neutral'))?.id
 }
 
-/** Shows the dialog and resolves with the answer. Enter = the default choice, Esc = 'cancel' (always, even without a cancel button). */
+/**
+ * Shows the dialog and resolves with the answer. Enter = the default choice, Esc = 'cancel' (always, even without a
+ * cancel button). With `spec.guardTyping` there is no default choice, and a dialog the browser closes by force answers 'cancel'.
+ */
 export function askDialog(spec: DialogSpec, host: HTMLElement = document.body): Promise<DialogAnswer> {
   return new Promise(resolve => {
     const id = `dlg-${++seq}`
@@ -124,7 +247,11 @@ export function askDialog(spec: DialogSpec, host: HTMLElement = document.body): 
 
     const remembers: { box: HTMLInputElement; choice: string }[] = []
     let picked = spec.options?.selected
+    let guard: ReturnType<typeof guardTyping> | undefined
+    const onForcedClose = (): void => finish('cancel')
     const finish = (choice: string): void => {
+      guard?.dispose()
+      dlg.removeEventListener('close', onForcedClose)
       dlg.removeEventListener('keydown', onKey)
       dlg.close()
       dlg.remove()
@@ -132,7 +259,7 @@ export function askDialog(spec: DialogSpec, host: HTMLElement = document.body): 
       resolve({ choice, remember: ticked !== undefined, ...(ticked ? { rememberChoice: ticked.choice } : {}), ...(spec.options ? { option: picked } : {}) })
     }
 
-    const def = defaultChoice(spec)
+    const def = spec.guardTyping ? undefined : defaultChoice(spec)
     const esc = spec.choices.find(c => c.id === spec.escChoice && c.tone !== 'destructive')?.id
     const choices = renderChoices(spec.choices, finish, { defaultId: def, escId: esc })
 
@@ -208,13 +335,24 @@ export function askDialog(spec: DialogSpec, host: HTMLElement = document.body): 
     }
     dlg.addEventListener('keydown', onKey)
     // Esc: the browser raises `cancel` on a modal dialog and would close it on its own; it is ours.
-    dlg.addEventListener('cancel', ev => { ev.preventDefault(); finish(esc ?? 'cancel') })
+    const cancel = (): void => finish(esc ?? 'cancel')
+    dlg.addEventListener('cancel', ev => { ev.preventDefault(); if (!guard || guard.ready()) cancel() })
 
     dlg.append(head, desc)
     if (options) dlg.append(options)
     dlg.append(choices)
     if (spec.remember || spec.cancelLabel) dlg.append(foot)
     host.append(dlg)
+    if (spec.guardTyping) {
+      // The focus goes to the dialog itself (`autofocus`: showModal gives it to no card on the way).
+      dlg.tabIndex = -1
+      dlg.setAttribute('autofocus', '')
+      dlg.addEventListener('close', onForcedClose)
+      guard = guardTyping(dlg, cancel)
+      dlg.showModal()
+      dlg.focus()
+      return
+    }
     dlg.showModal()
     const first = def ? choices.querySelector<HTMLButtonElement>(`button.choice[data-choice="${CSS.escape(def)}"]`) : choices.querySelector<HTMLButtonElement>('button.choice')
     // With an option list whose cards are inert (the current option is picked), the list is what needs the user first.
