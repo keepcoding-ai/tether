@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  hasOwnRename, MARK_ORDER, planMarks, planSeal, renamed, repaintWait, TabLife, tabPlan,
+  hasOwnRename, MARK_ORDER, ownsPress, planMarks, planSeal, renamed, repaintWait, TabLife, tabPlan,
   type PaneTabFacts, type PaneTabMark, type PaneTabPane, type PaneTabSpec, type PaneTabView, type TabPlan, type TabType,
 } from '../../app/renderer/pane-tab-rules.ts'
 import { legacyTabType, PaneRegistry, type PaneType } from '../../app/renderer/pane-registry.ts'
@@ -233,6 +233,15 @@ test('hasOwnRename: a note refuses a name from outside its tab; a slot\'s pane a
   assert.equal(hasOwnRename({ rename() {} }, false), true, 'a type with a rename of its own')
   assert.equal(hasOwnRename({ tab: {} }, false), false)
   assert.equal(hasOwnRename(undefined, false), false)
+})
+
+test('ownsPress: the buttons of a tab and the rename\'s field keep their click; the rest of the tab does not', () => {
+  // What `closest` finds from an element inside one that matches `kind` (undefined: none does).
+  const inside = (kind?: string) => ({ closest: (selector: string) => (kind !== undefined && selector.split(',').some(s => s.trim() === kind) ? {} : null) })
+  assert.equal(ownsPress(inside('button')), true, 'the ×, an emblem that acts')
+  assert.equal(ownsPress(inside('input.rename')), true)
+  assert.equal(ownsPress(inside('span')), false, 'an emblem that only shows')
+  assert.equal(ownsPress(inside()), false)
 })
 
 describe('legacyTabType: who draws the tab during the migration', () => {

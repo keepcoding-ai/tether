@@ -339,6 +339,14 @@ export function hasOwnRename(type: { rename?: unknown; tab?: PaneTabSpec | undef
   return !!type?.rename || (!hasSlot && !!type?.tab?.rename)
 }
 
+/**
+ * Whether a press inside a tab belongs to what was pressed, not to the tab: a button (the ×, an extension's emblem) or the
+ * rename's field. The quick view's Alt+click leaves it alone, in the tab of any type.
+ */
+export function ownsPress(target: { closest(selector: string): unknown }): boolean {
+  return !!target.closest('button, input.rename')
+}
+
 /** What the rename writes: the trimmed text, or undefined when it is the one it started with (or the person cancelled). */
 export function renamed(from: PaneTabRename, typed: string, save: boolean): string | undefined {
   const value = typed.trim()

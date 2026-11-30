@@ -75,7 +75,7 @@ import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { TabStripActions } from './tab-strip.ts'
 import { legacyTabType, liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
-import { hasOwnRename } from './pane-tab-rules.ts'
+import { hasOwnRename, ownsPress } from './pane-tab-rules.ts'
 import { slotTabLetter, terminalTab } from './terminal-tab.ts'
 import { tabMark, tabMarkTip } from './turn-rules.ts'
 import { lendRefusal, paneLendPlan, type LendRefusal, type LoanState } from './pane-loan-rules.ts'
@@ -5396,14 +5396,13 @@ function setupUi(): void {
   }, true)
   // Alt+click on the tab of any pane opens its quick view: a slot's as the agent's card (peek), any other as its pane (peekPane).
   // The pointerdown is stopped from activating the tab (dockview activates unless it is already defaultPrevented); the peek
-  // runs on the click, so a drag that began on the tab never peeks. The rename's field keeps its clicks.
+  // runs on the click, so a drag that began on the tab never peeks. This runs before the tab's own buttons and the rename's
+  // field, which keep their clicks (ownsPress).
   const peekTabOf = (ev: MouseEvent): string | undefined => {
-    if (!isPeekClick(ev) || !(ev.target instanceof Element) || ev.target.closest('input.rename')) return undefined
+    if (!isPeekClick(ev) || !(ev.target instanceof Element) || ownsPress(ev.target)) return undefined
     // dockview's own tab wraps every tab renderer (the core's `.tether-tab`, a channel's `.ch-tab`, an extension's own).
     const tabEl = ev.target.closest('.dv-tab')
-    const id = tabEl ? allPanels().find(p => p.view.tab.element === tabEl || p.view.tab.element.contains(tabEl) || tabEl.contains(p.view.tab.element))?.id : undefined
-    // This runs before the tab's own buttons: on a slot's tab, the × and an extension's emblem keep their click.
-    return id && slots.has(id) && ev.target.closest('button') ? undefined : id
+    return tabEl ? allPanels().find(p => p.view.tab.element === tabEl || p.view.tab.element.contains(tabEl) || tabEl.contains(p.view.tab.element))?.id : undefined
   }
   document.addEventListener('pointerdown', ev => { if (peekTabOf(ev)) ev.preventDefault() }, true)
   document.addEventListener('click', ev => {
