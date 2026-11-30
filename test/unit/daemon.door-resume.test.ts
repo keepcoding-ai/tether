@@ -2,20 +2,21 @@
 // delivery to the same slot waits for it to end. A real tetherd on a test home and test pipe; the fake agent
 // logs every stdin chunk with the time it got it. No real agent; the user's home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
-import { slotAttentionPath, slotPauseReportPath } from '../../src/core/paths.ts'
+import { slotAttentionPath } from '../../src/core/paths.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { DeliveryMessage, DeliveryReceipt, DoorDelivery, DoorSlots } from '../../src/daemon/door/types.ts'
 import { USER_QUIET_MS } from '../../src/daemon/door/user-presence.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+import { answerPause } from './pause.helpers.ts'
 
 const FAKE_AGENT = String.raw`
 const fs = require('node:fs')
@@ -114,9 +115,7 @@ describe('pause resume through the agent door (D6b)', () => {
   const paused = async (id: string): Promise<void> => {
     await turn(id, 'start')
     const batch = (await rec.client.request({ t: 'pause-start', slotIds: [id] })).pause!
-    for (const kind of ['delivered', 'done']) {
-      appendFileSync(slotPauseReportPath(home, id), JSON.stringify({ ts: new Date().toISOString(), batchId: batch.id, kind, ...(kind === 'done' ? { text: 'nota' } : {}) }) + '\n')
-    }
+    await answerPause(daemon, { slotId: id, batchId: batch.id, kind: 'done', text: 'nota' })
     await waitUntil(() => events.at(-1)?.state === 'paused', 10_000, 'batch paused')
     await turn(id, 'done')
   }

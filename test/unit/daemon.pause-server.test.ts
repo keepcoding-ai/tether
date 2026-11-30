@@ -13,6 +13,7 @@ import { DaemonError } from '../../src/daemon/client.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+import { answerPause } from './pause.helpers.ts'
 
 const FAKE_AGENT = String.raw`
 const fs = require('node:fs')
@@ -86,6 +87,8 @@ async function turn(rec: Recorder, home: string, id: string, kind: 'start' | 'do
 const report = (home: string, slotId: string, batchId: string, kind: string, text?: string): void => {
   appendFileSync(slotPauseReportPath(home, slotId), JSON.stringify({ ts: new Date().toISOString(), batchId, kind, ...(text ? { text } : {}) }) + '\n')
 }
+/** The agent's authenticated answer (the report file has no say). */
+const say = (rec: Recorder, slotId: string, batchId: string, kind: 'ack' | 'done', text: string) => answerPause(daemonOf.get(rec)!, { slotId, batchId, kind, text })
 const states = (events: PauseBatch[], slotId: string): string[] => events.map((b) => b.entries.find((e) => e.slotId === slotId)!.state)
 const isErr = (code: string) => (e: unknown): boolean => e instanceof DaemonError && e.code === code
 
@@ -112,8 +115,8 @@ describe('pause in the daemon', () => {
 
     report(home, a, batch.id, 'delivered')
     await waitUntil(() => states(events, a).includes('delivered'), 5_000, 'delivered')
-    report(home, a, batch.id, 'ack', 'terminando o teste')
-    report(home, a, batch.id, 'done', 'continuar do passo 3')
+    await say(rec, a, batch.id, 'ack', 'terminando o teste')
+    await say(rec, a, batch.id, 'done', 'continuar do passo 3')
     await waitUntil(() => states(events, a).includes('stopped'), 5_000, 'stopped')
     assert.deepEqual([...new Set(states(events, a))], ['listening', 'delivered', 'preparing', 'stopped'])
     const last = events.at(-1)!
@@ -125,16 +128,17 @@ describe('pause in the daemon', () => {
     assert.ok(existsSync(slotPauseRequestPath(home, b)), 'other slot keeps listening')
     assert.equal(last.state, 'pausing')
 
-    // stop without done
+    // the turn ends without done: the hook's `stop` line says nothing, its attention report does, and there is no note
     report(home, b, batch.id, 'delivered')
     report(home, b, batch.id, 'stop', 'última mensagem')
+    await turn(rec, home, b, 'done')
     await waitUntil(() => events.at(-1)!.state === 'paused', 5_000, 'batch paused')
     const eb = events.at(-1)!.entries.find((e) => e.slotId === b)!
     assert.equal(eb.state, 'stopped-silent')
-    assert.equal(eb.note, 'última mensagem')
+    assert.equal(eb.note, undefined)
     await waitUntil(() => !existsSync(slotPauseRequestPath(home, b)), 5_000, 'request of b cleared')
     assert.equal((await rec.client.request({ t: 'pause-get' })).pause!.state, 'paused')
-    // Folded from a hook report, so written behind the broadcast: it reaches the disk shortly after.
+    // It came from a hook report, so it is written behind the broadcast: it reaches the disk shortly after.
     await waitUntil(() => JSON.parse(readFileSync(pausePath(home), 'utf8')).state === 'paused', 5_000, 'pause.json paused')
   })
 
@@ -155,9 +159,9 @@ describe('pause in the daemon', () => {
     const b = await agent(first.rec, first.home, 'b')
     const batch = (await first.rec.client.request({ t: 'pause-start', slotIds: [a, b] })).pause!
     report(first.home, b, batch.id, 'delivered')
-    report(first.home, b, batch.id, 'done', 'nota')
+    await say(first.rec, b, batch.id, 'done', 'nota')
     await waitUntil(() => first.events.some((x) => x.entries.find((e) => e.slotId === b)!.state === 'stopped'), 5_000, 'b stopped')
-    // A report's fold is written behind the broadcast (no client waits on it): read the file once close has drained the store.
+    // The `delivered` line's fold is written behind the broadcast (no client waits on it): read the file once close has drained the store.
     await first.daemon.close()
     const before = JSON.parse(readFileSync(pausePath(first.home), 'utf8')) as PauseBatch
     rmSync(slotPauseRequestPath(first.home, a), { force: true })
@@ -169,8 +173,8 @@ describe('pause in the daemon', () => {
     assert.deepEqual(got.entries.map((e) => e.state), ['listening', 'stopped'])
     assert.equal(JSON.parse(readFileSync(slotPauseRequestPath(first.home, a), 'utf8')).batchId, batch.id)
     assert.ok(!existsSync(slotPauseRequestPath(first.home, b)), 'stopped entry gets no request')
-    // and it keeps folding reports after the reboot
-    report(first.home, a, batch.id, 'done', 'depois do reboot')
+    // and it keeps taking answers after the reboot
+    await say(second.rec, a, batch.id, 'done', 'depois do reboot')
     await waitUntil(() => second.events.some((x) => x.state === 'paused'), 5_000, 'paused after reboot')
   })
 })
@@ -181,7 +185,7 @@ describe('pause: remove, cancel, resume', () => {
     const batch = (await rec.client.request({ t: 'pause-start', slotIds: ids })).pause!
     for (const id of ids) {
       report(home, id, batch.id, 'delivered')
-      report(home, id, batch.id, 'done', `nota de ${id}`)
+      await say(rec, id, batch.id, 'done', `nota de ${id}`)
     }
     await waitUntil(() => events.at(-1)!.state === 'paused', 5_000, 'batch paused')
     for (const id of ids) await turn(rec, home, id, 'done')
@@ -216,7 +220,7 @@ describe('pause: remove, cancel, resume', () => {
     const b = await agent(rec, home, 'b')
     await assert.rejects(rec.client.request({ t: 'pause-cancel' }), isErr('no-pause'))
     const batch = (await rec.client.request({ t: 'pause-start', slotIds: [a, b] })).pause!
-    report(home, a, batch.id, 'done', 'x')
+    await say(rec, a, batch.id, 'done', 'x')
     await waitUntil(() => states(events, a).includes('stopped'), 5_000, 'a stopped')
     const res = (await rec.client.request({ t: 'pause-cancel' })).pause!
     assert.equal(res.state, 'closed')

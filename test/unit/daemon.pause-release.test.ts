@@ -5,20 +5,21 @@
 // agent that delegated and is stopped is resumed. A real tetherd on a test home and test pipe, fake agents that log every
 // stdin chunk; no real agent, and the user's home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
-import { slotAttentionPath, slotPauseReportPath, slotsDir } from '../../src/core/paths.ts'
+import { slotAttentionPath, slotsDir } from '../../src/core/paths.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { DeliveryMessage, DeliveryReceipt } from '../../src/daemon/door/types.ts'
 import { USER_QUIET_MS } from '../../src/daemon/door/user-presence.ts'
 import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+import { answerPause, NOTHING, reportTurn } from './pause.helpers.ts'
 
 const FAKE_AGENT = String.raw`
 const fs = require('node:fs')
@@ -38,9 +39,6 @@ const echoLog = (home: string, slotId: string): string => join(home, `echo-${slo
 const chunks = (home: string, slotId: string): Chunk[] =>
   existsSync(echoLog(home, slotId)) ? readFileSync(echoLog(home, slotId), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Chunk) : []
 const entryOf = (b: PauseBatch | undefined, slotId: string): PauseEntry | undefined => b?.entries.find((e) => e.slotId === slotId)
-const report = (home: string, slotId: string, line: Record<string, unknown>): void => {
-  appendFileSync(slotPauseReportPath(home, slotId), JSON.stringify({ ts: new Date().toISOString(), ...line }) + '\n')
-}
 const msg = (body: string): DeliveryMessage => ({ kind: 'message', room: 'kai', from: { name: 'Atrium', id: 'a1b2c3', role: 'member' }, body })
 
 describe('pause release and the resume of a released slot', () => {
@@ -107,6 +105,14 @@ describe('pause release and the resume of a released slot', () => {
     if (kind === 'start') await waitUntil(() => now(b, id)?.turn === 'busy', 10_000, 'busy')
   }
 
+  /** An idle agent whose last report proves it: only a confirmed stop is released. */
+  async function provenIdle(b: Booted, name: string): Promise<string> {
+    const id = await agent(b, name, false)
+    reportTurn(b.home, id, 'done', { background: NOTHING })
+    await waitUntil(() => now(b, id)?.attention === 'done', 10_000, 'the end was read')
+    return id
+  }
+
   /** Hibernated: the intent is asleep and the process is gone. */
   const asleep = (b: Booted, id: string): Promise<void> =>
     waitUntil(() => now(b, id)?.want === 'asleep' && now(b, id)?.pid === undefined && now(b, id)?.status !== 'running', 10_000, 'slot hibernated')
@@ -127,12 +133,13 @@ describe('pause release and the resume of a released slot', () => {
   }
 
   describe('release', () => {
-    test('after done the slot hibernates, with the note kept on the stopped entry', async () => {
+    test('after done and the proven end of the turn the slot hibernates, with the note kept on the stopped entry', async () => {
       const b = await boot()
       const id = await agent(b, 'feito')
       const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })).pause!
-      report(b.home, id, { batchId: batch.id, kind: 'delivered' })
-      report(b.home, id, { batchId: batch.id, kind: 'done', text: 'nota guardada' })
+      await answerPause(b.daemon, { slotId: id, batchId: batch.id, kind: 'done', text: 'nota guardada' })
+      await staysAwake(b, id) // the note alone, mid-turn, ends nothing
+      reportTurn(b.home, id, 'done', { background: NOTHING })
       await asleep(b, id)
       const e = (await entryNow(b, id))!
       assert.equal(e.state, 'stopped', 'the entry stays stopped')
@@ -144,12 +151,11 @@ describe('pause release and the resume of a released slot', () => {
       assert.ok(stoppedSave >= 0 && releasedSave > stoppedSave, 'the batch with the note is saved before the release')
     })
 
-    test('after a turn end without a note the slot hibernates', async () => {
+    test('after a proven turn end without a note the slot hibernates', async () => {
       const b = await boot()
       const id = await agent(b, 'fim')
-      const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })).pause!
-      report(b.home, id, { batchId: batch.id, kind: 'delivered' })
-      report(b.home, id, { batchId: batch.id, kind: 'stop' })
+      await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })
+      reportTurn(b.home, id, 'done', { background: NOTHING })
       await asleep(b, id)
       const e = (await entryNow(b, id))!
       assert.equal(e.state, 'stopped-silent')
@@ -157,39 +163,42 @@ describe('pause release and the resume of a released slot', () => {
       assert.ok(e.releasedAt)
     })
 
-    test('interrupted at the deadline the slot hibernates, without waiting for its background agents', async () => {
+    test('interrupted at the deadline the slot stays awake: the interrupt does not prove that it stopped', async () => {
       const b = await boot()
       b.door.apiFor('for-agents', b.own).requests.handle('last-answer', () => ({ text: 'última fala', at: new Date().toISOString(), source: 'test', stale: false }))
       const id = await agent(b, 'prazo')
       await background(b, id)
       await b.rec.client.request({ t: 'pause-start', slotIds: [id], deadlineMs: 300, release: true })
-      await asleep(b, id)
+      await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'stopped-silent', 10_000, 'interrupted')
+      await staysAwake(b, id)
       const e = (await entryNow(b, id))!
-      assert.equal(e.state, 'stopped-silent')
       assert.ok(e.interruptedAt, 'interrupted')
-      assert.equal(e.note, 'última fala')
-      assert.ok(e.releasedAt)
+      assert.equal(e.unconfirmed, 'interrupted')
+      assert.equal(e.note, undefined)
     })
 
-    test('a done while background agents run waits for them to end, then hibernates', async () => {
+    test('a done while background agents run waits for them and for the end reported after them, then hibernates', async () => {
       const b = await boot()
       const id = await agent(b, 'fundo')
       const marker = await background(b, id)
       const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })).pause!
-      report(b.home, id, { batchId: batch.id, kind: 'delivered' })
-      report(b.home, id, { batchId: batch.id, kind: 'done', text: 'nota com fundo' })
+      await answerPause(b.daemon, { slotId: id, batchId: batch.id, kind: 'done', text: 'nota com fundo' })
       await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'stopped', 5_000, 'stopped')
+      reportTurn(b.home, id, 'done', { background: { tasks: 1, crons: 0 } })
       await staysAwake(b, id)
       rmSync(marker)
+      await waitUntil(() => now(b, id)?.background === undefined, 10_000, 'background ended')
+      await staysAwake(b, id)
+      reportTurn(b.home, id, 'done', { background: NOTHING })
       await asleep(b, id)
       const e = (await entryNow(b, id))!
       assert.equal(e.note, 'nota com fundo')
       assert.ok(e.releasedAt)
     })
 
-    test('an idle agent from the list with release hibernates at once', async () => {
+    test('an idle agent from the list with release hibernates at once, when its last report proves it is idle', async () => {
       const b = await boot()
-      const id = await agent(b, 'ocioso', false)
+      const id = await provenIdle(b, 'ocioso')
       const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })).pause!
       assert.equal(entryOf(batch, id)!.state, 'stopped', 'born stopped')
       await asleep(b, id)
@@ -200,19 +209,20 @@ describe('pause release and the resume of a released slot', () => {
       const b = await boot()
       const id = await agent(b, 'acordado')
       const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id] })).pause!
-      report(b.home, id, { batchId: batch.id, kind: 'done', text: 'nota' })
-      await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'stopped', 5_000, 'stopped')
+      await answerPause(b.daemon, { slotId: id, batchId: batch.id, kind: 'done', text: 'nota' })
+      reportTurn(b.home, id, 'done', { background: NOTHING })
+      await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'stopped' && entryOf(b.events.at(-1), id)?.unconfirmed === undefined, 5_000, 'stopped, confirmed')
       await staysAwake(b, id)
     })
 
     test('the person typing in the slot keeps it stopped and awake', async () => {
       const b = await boot()
-      const id = await agent(b, 'digitando', false)
+      const id = await provenIdle(b, 'digitando')
       b.rec.client.input(id, 'x')
       b.rec.client.input(id, '\x7f')
       await waitUntil(() => b.door.userFree(id) === false, 5_000, 'the person is typing')
       const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })).pause!
-      assert.equal(entryOf(batch, id)!.state, 'stopped')
+      assert.deepEqual([entryOf(batch, id)!.state, entryOf(batch, id)!.unconfirmed], ['stopped', undefined], 'only the typing holds it')
       await staysAwake(b, id)
     })
   })
@@ -241,8 +251,8 @@ describe('pause release and the resume of a released slot', () => {
       await api.slots.setHeld(id, { ext: 'probe', by: 'owner-slot' })
       const firstPid = now(b, id)!.pid
       const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })).pause!
-      report(b.home, id, { batchId: batch.id, kind: 'delivered' })
-      report(b.home, id, { batchId: batch.id, kind: 'done', text: 'nota de volta' })
+      await answerPause(b.daemon, { slotId: id, batchId: batch.id, kind: 'done', text: 'nota de volta' })
+      reportTurn(b.home, id, 'done', { background: NOTHING })
       await asleep(b, id)
 
       const queued = await api.delivery.deliver(id, msg('esperou a nota'))
@@ -270,7 +280,7 @@ describe('pause release and the resume of a released slot', () => {
 
     test('an agent not ready in time is skipped with the reason', async () => {
       const b = await boot({ pauseResumeReadyMs: 1_500 })
-      const id = await agent(b, 'demora', false)
+      const id = await provenIdle(b, 'demora')
       await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })
       await asleep(b, id)
       // The woken agent never confirms its start within the wait (no start event, no ready fallback in time).
@@ -287,8 +297,7 @@ describe('pause release and the resume of a released slot', () => {
       const id = await agent(b, 'delegou')
       const marker = await background(b, id)
       const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id] })).pause!
-      report(b.home, id, { batchId: batch.id, kind: 'delivered' })
-      report(b.home, id, { batchId: batch.id, kind: 'done', text: 'nota de quem delegou' })
+      await answerPause(b.daemon, { slotId: id, batchId: batch.id, kind: 'done', text: 'nota de quem delegou' })
       await turn(b, id, 'done')
       await waitUntil(() => b.events.at(-1)?.state === 'paused', 5_000, 'paused')
       rmSync(marker)

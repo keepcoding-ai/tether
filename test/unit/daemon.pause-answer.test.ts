@@ -406,6 +406,7 @@ describe('the proof of a stop', () => {
     assert.deepEqual([e.state, e.unconfirmed], ['stopped-silent', 'background'])
 
     // Without an end reported in this entry the fallback stops nothing.
+    await b.rec.client.request({ t: 'pause-cancel' })
     await turn(b, id, 'start')
     writeFileSync(marker, '')
     await waitUntil(() => (now(b, id)?.background ?? 0) > 0, 10_000, 'marker seen')
@@ -556,7 +557,8 @@ describe('the deadline', () => {
     reportTurn(b.home, id, 'done', { background: NOTHING })
     await until(b, id, (x) => x.releasedAt !== undefined, 'released after the proof')
     await waitUntil(() => now(b, id)?.want === 'asleep' && now(b, id)?.pid === undefined, 10_000, 'hibernated')
-    assert.equal((await entryNow(b, id)).note, 'nota')
+    const asleep = await entryNow(b, id)
+    assert.deepEqual([asleep.note, asleep.unconfirmed], ['nota', undefined], b.logs.filter((l) => l.includes(id) && l.includes('exited')).join())
 
     const cut = await agent(b, 'liberar-cortada')
     await pause(b, [cut], { release: true, deadlineMs: 400 })

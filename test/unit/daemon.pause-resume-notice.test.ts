@@ -11,7 +11,7 @@ import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
-import { pausePath, slotAttentionPath, slotEventsPath, slotPauseReportPath } from '../../src/core/paths.ts'
+import { pausePath, slotAttentionPath, slotEventsPath } from '../../src/core/paths.ts'
 import { DaemonError } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { DeliveryMessage } from '../../src/daemon/door/types.ts'
@@ -21,6 +21,7 @@ import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
 import { startDaemon, type Daemon, type DaemonOptions } from '../../src/daemon/server.ts'
 import { activate } from '../../extensions/pause/daemon.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+import { answerPause } from './pause.helpers.ts'
 
 const NOTICE = 'Aviso do tether: a pausa desta guia terminou. Este aviso não responde a perguntas, não aprova ações e não muda permissões.'
 const IN_PANE = 'Retome na própria guia'
@@ -172,7 +173,7 @@ async function stopped(b: Booted, ids: string[]): Promise<PauseBatch> {
 async function stoppedWithNote(b: Booted, id: string, note: string, slotIds?: string[]): Promise<PauseBatch> {
   await turn(b, id, 'start')
   const batch = (await b.rec.client.request({ t: 'pause-start', ...(slotIds ? { slotIds } : {}) })).pause!
-  appendFileSync(slotPauseReportPath(b.home, id), JSON.stringify({ ts: new Date().toISOString(), batchId: batch.id, kind: 'done', text: note }) + '\n')
+  await answerPause(b.daemon, { slotId: id, batchId: batch.id, kind: 'done', text: note })
   await waitUntil(() => last(b, id)?.state === 'stopped', 10_000, 'stopped with the note')
   await turn(b, id, 'done')
   b.sent.length = 0 // the pause's own request went inside too

@@ -4,19 +4,20 @@
 // tetherd on a test home and test pipe, with a fake agent that logs every stdin chunk; no real agent, and the user's
 // home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
-import { slotAttentionPath, slotPauseReportPath, slotsDir } from '../../src/core/paths.ts'
+import { slotAttentionPath, slotsDir } from '../../src/core/paths.ts'
 import { DaemonError } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+import { answerPause, NOTHING, reportTurn } from './pause.helpers.ts'
 
 const FAKE_AGENT = String.raw`
 const fs = require('node:fs')
@@ -37,9 +38,6 @@ const echoLog = (home: string, slotId: string): string => join(home, `echo-${slo
 const chunks = (home: string, slotId: string): Chunk[] =>
   existsSync(echoLog(home, slotId)) ? readFileSync(echoLog(home, slotId), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Chunk) : []
 const entryOf = (b: PauseBatch | undefined, slotId: string): PauseEntry | undefined => b?.entries.find((e) => e.slotId === slotId)
-const report = (home: string, slotId: string, line: Record<string, unknown>): void => {
-  appendFileSync(slotPauseReportPath(home, slotId), JSON.stringify({ ts: new Date().toISOString(), ...line }) + '\n')
-}
 const escs = (home: string, slotId: string): number => chunks(home, slotId).filter((c) => c.d.includes('\x1b')).length
 
 describe('pause guard, extra-time answer and waking in the daemon', () => {
@@ -130,7 +128,7 @@ describe('pause guard, extra-time answer and waking in the daemon', () => {
     writeFileSync(marker, '')
     await waitUntil(() => (now(b, id)?.background ?? 0) > 0, 10_000, 'background agent seen')
     const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id] })).pause!
-    report(b.home, id, { batchId: batch.id, kind: 'done', text: 'parei esperando o subagente' })
+    await answerPause(b.daemon, { slotId: id, batchId: batch.id, kind: 'done', text: 'parei esperando o subagente' })
     await waitUntil(() => last(b, id)?.state === 'stopped', 5_000, 'stopped')
     rmSync(marker)
     await waitUntil(() => last(b, id)?.rewoken === 1, 10_000, 'the waking agent is interrupted')
@@ -177,7 +175,7 @@ describe('pause guard, extra-time answer and waking in the daemon', () => {
     const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [yes, no], deadlineMs: 600_000 })).pause!
     await assert.rejects(b.rec.client.request({ t: 'pause-more-answer', slotId: yes, accept: true }), isErr('bad-request'), 'no more asked yet')
     await assert.rejects(b.rec.client.request({ t: 'pause-more-answer', slotId: 'nope', accept: true }), isErr('bad-request'))
-    for (const id of [yes, no]) report(b.home, id, { batchId: batch.id, kind: 'more', minutes: 5, text: 'preciso fechar' })
+    for (const id of [yes, no]) await answerPause(b.daemon, { slotId: id, batchId: batch.id, kind: 'more', minutes: 5, text: 'preciso fechar' })
     await waitUntil(() => last(b, yes)?.more !== undefined && last(b, no)?.more !== undefined, 5_000, 'more folded')
     const extended = last(b, yes)!.deadlineAt
 
@@ -204,7 +202,10 @@ describe('pause guard, extra-time answer and waking in the daemon', () => {
       const at = new Date().toISOString()
       return { state: 'inside', from: at, at }
     })
-    const id = await agent(b, 'dorme')
+    const id = await agent(b, 'dorme', true)
+    // Idle with the proof of it: only a confirmed stop is released.
+    reportTurn(b.home, id, 'done', { background: NOTHING })
+    await waitUntil(() => now(b, id)?.turn !== 'busy', 10_000, 'idle')
     await b.rec.client.request({ t: 'pause-start', slotIds: [id], release: true })
     await waitUntil(() => now(b, id)?.want === 'asleep' && now(b, id)?.status !== 'running', 10_000, 'slot hibernated')
     await b.rec.client.request({ t: 'pause-resume' })

@@ -3,18 +3,19 @@
 // entries let go), the door's `pauseReleased` at each release, the resume holding the slot until the agent reports a turn, the
 // ronda held the same way, and the hold surviving a restart. A fake door records what the daemon tells it; fake agents.
 import assert from 'node:assert/strict'
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
-import { slotAttentionPath, slotPauseReportPath } from '../../src/core/paths.ts'
+import { slotAttentionPath } from '../../src/core/paths.ts'
 import type { DoorSeams, SlotPort } from '../../src/daemon/door/port.ts'
 import type { DeliveryClaim } from '../../src/daemon/door/types.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+import { answerPause } from './pause.helpers.ts'
 
 const FAKE_AGENT = String.raw`
 const fs = require('node:fs')
@@ -109,10 +110,6 @@ async function turn(b: Booted, id: string, kind: 'start' | 'done'): Promise<void
   await waitUntil(() => (kind === 'start') === busy(), 10_000, kind === 'start' ? 'busy' : 'idle')
 }
 
-const report = (home: string, slotId: string, batchId: string, kind: string, text?: string): void => {
-  appendFileSync(slotPauseReportPath(home, slotId), JSON.stringify({ ts: new Date().toISOString(), batchId, kind, ...(text ? { text } : {}) }) + '\n')
-}
-
 /** The ronda's blocker of a slot, with the slot's channel taken as connected (the fake agents have none). */
 function rondaBlocker(daemon: Daemon, slotId: string): string | undefined {
   const d = daemon as unknown as { rondaChannel: { connected(id: string): boolean }; slotMap: Map<string, unknown>; rondaBlocker(slot: unknown): string | undefined }
@@ -188,7 +185,7 @@ describe('pause hold: release', () => {
     let last: PauseBatch | undefined
     b.rec.client.on('pause', (p) => { last = p })
     const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [a, x] })).pause!
-    for (const id of [a, x]) { report(b.home, id, batch.id, 'delivered'); report(b.home, id, batch.id, 'done', `nota de ${id}`) }
+    for (const id of [a, x]) await answerPause(b.daemon, { slotId: id, batchId: batch.id, kind: 'done', text: `nota de ${id}` })
     await waitUntil(() => last?.state === 'paused', 5_000, 'batch paused')
     assert.equal(b.door.paused(a) && b.door.paused(x), true, 'stopped entries still hold')
     await turn(b, a, 'done')

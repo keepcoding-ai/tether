@@ -11,13 +11,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
-import { cmdPause } from '../../src/cli/pause.ts'
-import { slotEventsPath } from '../../src/core/paths.ts'
+import { slotAttentionPath, slotEventsPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
@@ -45,12 +44,29 @@ const ago = (ms: number): string => new Date(Date.now() - ms).toISOString()
 const MIN = 60_000
 function pidAlive(pid: number): boolean { try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' } }
 
+/** An inert agent that answers the pause when asked by <home>/say-<slot>.json, through the CLI, with its own environment. */
+const FAKE_AGENT = String.raw`
+const fs = require('node:fs')
+const { join } = require('node:path')
+const ask = join(process.env.TETHER_HOME, 'say-' + process.env.TETHER_SLOT_ID + '.json')
+let busy = false
+setInterval(() => {
+  if (busy || !fs.existsSync(ask)) return
+  busy = true
+  const { args, answered } = JSON.parse(fs.readFileSync(ask, 'utf8'))
+  fs.rmSync(ask)
+  const env = { ...process.env, TETHER_PIPE: ${JSON.stringify(pipe)} }
+  require('node:child_process').spawn(process.execPath, [${JSON.stringify(join(root, 'bin', 'tether.mjs'))}, 'pause', ...args], { env, stdio: 'ignore' })
+    .on('exit', (code) => { fs.writeFileSync(answered + '.tmp', JSON.stringify({ code })); fs.renameSync(answered + '.tmp', answered); busy = false })
+}, 200)
+`
+
 async function launch(home: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE')) env[k] = v
   env.TETHER_PIPE = pipe; env.TETHER_HOME = home; env.TETHER_E2E_HIDDEN = '1'
   const agent = join(home, 'fake-agent.cjs')
-  writeFileSync(agent, 'setInterval(() => {}, 1000)\n')
+  writeFileSync(agent, FAKE_AGENT)
   env.TETHER_SOUL_CMD = `"${process.execPath}" "${agent}"`
   delete env.TETHER_CLAUDE_ARGS
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
@@ -281,10 +297,16 @@ test('sessions popup: live, pause, ready and many layouts in 4 tiers, light/dark
     const started = await page.evaluate(ids => window.tether.request({ t: 'pause-start', slotIds: ids }), working)
     assert.equal(started.t, 'ok', `pause-start: ${started.message}`)
     assert.deepEqual(started.pause?.entries.map(e => e.slotId).sort(), [...working].sort(), 'the three agents are in the pause')
+    // Only the pane itself can answer (its key is in its environment alone): its stand-in runs the CLI when the test asks for it.
     const say = async (slot: string, kind: 'ack' | 'done', text: string): Promise<void> => {
-      let err = ''
-      await cmdPause([kind, text], { out: () => {}, err: t => { err += t }, env: { TETHER_HOME: home, TETHER_SLOT_ID: slot } })
-      assert.equal(err, '')
+      const answered = join(home, `said-${slot}-${kind}.json`)
+      const ask = join(home, `say-${slot}.json`)
+      writeFileSync(`${ask}.tmp`, JSON.stringify({ args: [kind, text], answered }))
+      renameSync(`${ask}.tmp`, ask)
+      for (let i = 0; i < 80 && !existsSync(answered); i++) await sleep(250)
+      assert.equal(JSON.parse(readFileSync(answered, 'utf8')).code, 0, `pause ${kind} of ${slot}`)
+      // A stop is counted once the engine's report of the turn's end says that nothing runs in the background.
+      if (kind === 'done') writeFileSync(slotAttentionPath(home, slot), JSON.stringify({ ts: new Date().toISOString(), kind: 'done', background: { tasks: 0, crons: 0 } }))
     }
     const stateOf = async (slot: string): Promise<string | undefined> => (await batchOf(page))?.entries.find(e => e.slotId === slot)?.state
     const waitState = async (slot: string, want: (st: string | undefined) => boolean): Promise<void> => {

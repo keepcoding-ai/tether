@@ -102,14 +102,14 @@ test('pause: busy ball, pause-start, delivered/preparing/stopped(-silent) with t
     outcome[id] = e.state
     console.log(`# slot ${id}: ${hist.join(' > ')} | final=${e.state} | phrase=${JSON.stringify(e.phrase)} | note=${JSON.stringify(e.note)} | +${Math.round((Date.parse(e.since) - t0) / 1000)}s`)
     assert.ok(hist.includes('delivered'), `the request was delivered to ${id} (history: ${hist.join(' > ')})`)
-    assert.ok(e.note, 'a stopped entry has a note (the agent\'s own, or the last message as fallback)')
+    assert.equal(e.note !== undefined, e.state === 'stopped', 'only the agent\'s own answer leaves a note, never its last message')
     if (e.state === 'stopped') assert.ok(e.phrase === undefined || hist.includes('preparing'), 'preparing came before stopped when the ack was sent')
     sessionIds.set(id, e.sessionId ?? '')
   }
   // the ball goes out when the turn ends
   for (const id of slotIds) await waitFor(`turn idle of ${id}`, async () => (await turnOf(id)) === undefined, 60_000)
   console.log('# ball: both slots idle after stopping (turn absent)')
-  const noteOf = Object.fromEntries(slotIds.map(id => [id, entryOf(paused, id)!.note!]))
+  const noteOf = Object.fromEntries(slotIds.map(id => [id, entryOf(paused, id)!.note]))
 
   // ---- resume: the notice goes through the channel, the turn restarts ----
   const resumed = (await suite.client.request({ t: 'pause-resume' })).pause!

@@ -5,8 +5,8 @@ import { after, describe, test } from 'node:test'
 import { pausePath } from '../../src/core/paths.ts'
 import {
   ALLOWED_DEADLINE_MINUTES, DEFAULT_DEADLINE_MS, MORE_MAX_MS,
-  applyReportLine, buildRequestText, canTransition, derivedLabel, dueEntries, grantedMore, isLive, markInterrupted,
-  markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, remainingMs, transition,
+  applyReportLine, buildRequestText, canTransition, derivedLabel, dueEntries, grantedMore, isLive, markGone, markInterrupted,
+  markUnconfirmed, markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, remainingMs, transition,
   type PauseBatch, type PauseEntry,
 } from '../../src/daemon/pause.ts'
 import { readPauseFile } from '../../src/daemon/pause-read.ts'
@@ -315,16 +315,25 @@ describe('deadline helpers', () => {
   test('grantedMore is 0 without an extension', () => {
     assert.equal(grantedMore(listening()), 0)
   })
-  test('markInterrupted: live -> stopped-silent with the note and interruptedAt; clears withUser', () => {
-    const e = markInterrupted(markWithUser(withDeadline(), true), at(300), 'última fala')
+  test('markInterrupted: live -> stopped-silent with interruptedAt, no note and not confirmed; clears withUser', () => {
+    const e = markInterrupted(markWithUser(withDeadline(), true), at(300))
     assert.equal(e.state, 'stopped-silent')
     assert.equal(e.interruptedAt, at(300))
-    assert.equal(e.note, 'última fala')
+    assert.deepEqual([e.note, e.unconfirmed], [undefined, 'interrupted'])
     assert.equal('withUser' in e, false)
-    assert.equal(derivedLabel(e, at(301)), 'Interrompido no prazo')
+    assert.match(derivedLabel(e, at(301)), /^Não deu para confirmar: a interrupção foi enviada/)
+    assert.equal(derivedLabel(markUnconfirmed(e), at(301)), 'Interrompido no prazo')
     const s = transition(withDeadline(), 'stopped', at(5))
-    assert.equal(markInterrupted(s, at(300), 'x'), s)
-    assert.equal(markInterrupted(withDeadline(), at(300)).note, undefined)
+    assert.equal(markInterrupted(s, at(300)), s)
+  })
+  test('markGone: no process at the deadline is never an interrupt; not confirmed unless the exit was seen', () => {
+    const lost = markGone(markWithUser(withDeadline(), true), at(300), false)
+    assert.deepEqual([lost.state, lost.unconfirmed, 'interruptedAt' in lost, 'withUser' in lost], ['stopped-silent', 'exit', false, false])
+    const seen = markGone(withDeadline(), at(300), true)
+    assert.deepEqual([seen.state, 'unconfirmed' in seen, 'interruptedAt' in seen], ['stopped-silent', false, false])
+    assert.equal(derivedLabel(seen, at(301)), 'Parou')
+    const s = transition(withDeadline(), 'stopped', at(5))
+    assert.equal(markGone(s, at(300), false), s)
   })
   test('markWithUser toggles the mark without changing the state', () => {
     const on = markWithUser(withDeadline(), true)
@@ -347,7 +356,7 @@ describe('derivedLabel: deadline labels', () => {
     assert.equal(derivedLabel(markWithUser(bg, true), at(3)), 'Com você')
     assert.equal(derivedLabel({ ...listening(), background: 0 }, at(3)), 'Pedido enviado')
     const silent = transition(listening(), 'stopped-silent', at(3))
-    assert.equal(derivedLabel(silent, at(4)), 'Parou sem nota')
+    assert.equal(derivedLabel(silent, at(4)), 'Parou')
     assert.equal(derivedLabel({ ...transition(listening(), 'stopped', at(3)), withUser: true, more: { minutes: 1, at: at(2) } }, at(4)), 'Parou')
     const p = transition(transition(withDeadline(), 'delivered', at(2)), 'preparing', at(3))
     assert.equal(derivedLabel(p, at(3 + 300)), 'Ainda finalizando')

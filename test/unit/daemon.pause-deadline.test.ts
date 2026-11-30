@@ -1,7 +1,6 @@
 // The polite pause's deadline in the daemon: pause-start records each entry's deadline and filters its list, adds to an
-// active batch, and one timer for the whole batch interrupts the agent that stayed silent (Esc, last answer kept as the
-// note); the person typing defers it, `more` defers it, a `stop` with background agents is not a stop until they end, and
-// a restarted daemon re-arms the timer. A real tetherd on a test home and test pipe, with a fake agent that logs every
+// active batch, and one timer for the whole batch interrupts the agent that stayed silent (Esc, no note); the person typing
+// defers it, `more` defers it, a turn end with background agents is not a stop until a new one after them, and a restarted daemon re-arms the timer. A real tetherd on a test home and test pipe, with a fake agent that logs every
 // stdin chunk; no real agent, and the user's home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -18,6 +17,7 @@ import { USER_QUIET_MS } from '../../src/daemon/door/user-presence.ts'
 import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+import { answerPause, NOTHING, reportTurn } from './pause.helpers.ts'
 
 const FAKE_AGENT = String.raw`
 const fs = require('node:fs')
@@ -177,7 +177,7 @@ describe('pause deadline in the daemon', () => {
     assert.equal(JSON.parse(readFileSync(pausePath(b.home), 'utf8')).entries.length, 3)
   })
 
-  test('the deadline interrupts the silent agent with Esc and keeps its last answer as the note', async () => {
+  test('the deadline interrupts the silent agent with Esc, and its last answer does not become a note', async () => {
     const b = await boot()
     lastAnswer(b, 'última fala do agente')
     const id = await agent(b, 'calado', { busy: true })
@@ -186,7 +186,8 @@ describe('pause deadline in the daemon', () => {
     await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'stopped-silent', 10_000, 'interrupted at the deadline')
     const e = entryOf(b.events.at(-1), id)!
     assert.ok(e.interruptedAt, 'marked as interrupted')
-    assert.equal(e.note, 'última fala do agente')
+    assert.equal(e.note, undefined)
+    assert.equal(e.unconfirmed, 'interrupted')
     assert.ok(Date.parse(e.interruptedAt!) >= Date.parse(entryOf(batch, id)!.deadlineAt!), 'not before the deadline')
     assert.equal(b.events.at(-1)!.state, 'paused')
     await waitUntil(() => chunks(b.home, id).slice(mark).some((c) => c.d.includes('\x1b')), 5_000, 'Esc reached the agent')
@@ -204,7 +205,7 @@ describe('pause deadline in the daemon', () => {
     assert.ok(Date.now() < Date.parse(entryOf(batch, id)!.deadlineAt!), 'the process died before the deadline')
     await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'stopped-silent', 10_000, 'closed at the deadline')
     const e = entryOf(b.events.at(-1), id)!
-    assert.ok(e.interruptedAt)
+    assert.equal(e.interruptedAt, undefined, 'there was nothing to interrupt')
     assert.equal(e.note, undefined)
   })
 
@@ -229,7 +230,7 @@ describe('pause deadline in the daemon', () => {
     const id = await agent(b, 'mais', { busy: true })
     const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id], deadlineMs: 1_500 })).pause!
     const first = Date.parse(entryOf(batch, id)!.deadlineAt!)
-    report(b.home, id, { batchId: batch.id, kind: 'more', minutes: 0.05, text: 'fechando o arquivo' })
+    await answerPause(b.daemon, { slotId: id, batchId: batch.id, kind: 'more', minutes: 0.05, text: 'fechando o arquivo' })
     await waitUntil(() => entryOf(b.events.at(-1), id)?.more !== undefined, 5_000, 'more folded')
     const extended = Date.parse(entryOf(b.events.at(-1), id)!.deadlineAt!)
     assert.equal(extended, first + 3_000)
@@ -237,7 +238,7 @@ describe('pause deadline in the daemon', () => {
     assert.ok(Date.parse(entryOf(b.events.at(-1), id)!.interruptedAt!) >= extended, 'not at the first deadline')
   })
 
-  test('a stop with background agents is not a stop; the entry closes when they end', async () => {
+  test('a turn end with background agents is not a stop; the entry closes at the end the agent reports after them', async () => {
     const b = await boot()
     const id = await agent(b, 'fundo', { busy: true })
     const marker = join(slotsDir(b.home), `${id}.bg.sub1`)
@@ -245,16 +246,21 @@ describe('pause deadline in the daemon', () => {
     await waitUntil(() => (now(b, id)?.background ?? 0) > 0, 10_000, 'background agent seen')
     const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id], deadlineMs: 600_000 })).pause!
     report(b.home, id, { batchId: batch.id, kind: 'delivered' })
-    report(b.home, id, { batchId: batch.id, kind: 'stop', text: 'esperando o subagente' })
+    await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'delivered', 5_000, 'delivered')
+    reportTurn(b.home, id, 'done', { background: { tasks: 1, crons: 0 } })
     await waitUntil(() => (entryOf(b.events.at(-1), id)?.background ?? 0) > 0, 5_000, 'background counted on the entry')
     assert.ok(['delivered', 'preparing'].includes(entryOf(b.events.at(-1), id)!.state), 'still live')
     rmSync(marker)
-    await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'stopped-silent', 10_000, 'closed when the background ended')
+    await waitUntil(() => now(b, id)?.background === undefined, 10_000, 'the background ended')
+    await new Promise((r) => setTimeout(r, 300))
+    assert.equal(entryOf(b.events.at(-1), id)!.state, 'delivered', 'still live: the agent may be waking')
+    reportTurn(b.home, id, 'done', { background: NOTHING })
+    await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'stopped-silent', 10_000, 'closed at the new end')
     const e = entryOf(b.events.at(-1), id)!
     assert.equal(e.interruptedAt, undefined, 'a stop, not an interrupt')
     assert.equal(e.background, 0)
     // A late `done` still upgrades it to a stop with a note.
-    report(b.home, id, { batchId: batch.id, kind: 'done', text: 'nota depois do fundo' })
+    await answerPause(b.daemon, { slotId: id, batchId: batch.id, kind: 'done', text: 'nota depois do fundo' })
     await waitUntil(() => entryOf(b.events.at(-1), id)?.state === 'stopped', 5_000, 'done after the background')
   })
 
@@ -276,7 +282,8 @@ describe('pause deadline in the daemon', () => {
     }
     assert.equal(got?.id, batch.id)
     const e = entryOf(got ?? undefined, id)!
-    assert.equal(e.state, 'stopped-silent', 'interrupted after the reload')
-    assert.ok(e.interruptedAt)
+    assert.equal(e.state, 'stopped-silent', 'closed after the reload')
+    // The boot relaunches the slot: interrupted if its new process was up by then, else closed with none.
+    assert.equal(e.unconfirmed, e.interruptedAt ? 'interrupted' : 'exit')
   })
 })
