@@ -42,6 +42,8 @@ export interface ChannelEmbedActs {
   create(name: string): Promise<EmbedAct<{ id: string }>>
   /** Joins an agent (slot id) to a channel. */
   join(channelId: string, agent: string): Promise<EmbedAct>
+  /** Puts the person's star on a channel (`on`) or takes it off; the list is up to date when it answers. Idempotent. */
+  star(channelId: string, on: boolean): Promise<EmbedAct>
   /** Opens the channel as a tab on a desk, without taking the person there; refused when the desk is unknown or the channel already has a tab. */
   openOn(channelId: string, deskId: string): EmbedAct
 }
@@ -144,6 +146,7 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
     openSpeech: (channel, seq) => source?.openSpeech?.(channel, seq) ?? false,
     create: async name => source ? source.create(name) : OFF,
     join: async (channelId, agent) => source ? source.join(channelId, agent) : OFF,
+    star: async (channelId, on) => source ? source.star(channelId, on) : OFF,
     openOn: (channelId, deskId) => source ? source.openOn(channelId, deskId) : OFF,
     publish(next) {
       unpublish()

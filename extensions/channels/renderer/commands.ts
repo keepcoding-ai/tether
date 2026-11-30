@@ -104,6 +104,14 @@ export async function joinAgent(ui: TetherUi, channelId: string, agent: string):
   try { await ui.daemon.request('join', { channel: channelId, agent }); return { ok: true } } catch (e) { return refusedOf(e) }
 }
 
+/** The one place the person's star is put on a channel or taken off it (the daemon answers the state it ended in). */
+export async function starChannel(ui: TetherUi, channelId: string, on: boolean): Promise<{ starred: boolean } | Refused> {
+  try {
+    const r = await ui.daemon.request<{ starred: boolean }>('star', { channel: channelId, on })
+    return { starred: r.starred === true }
+  } catch (e) { return refusedOf(e) }
+}
+
 export interface CommandDeps {
   /** Opens the channel's pane or brings the one that exists forward (P3). */
   open(channelId: string, name?: string): void

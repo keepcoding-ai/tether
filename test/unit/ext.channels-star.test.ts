@@ -9,6 +9,9 @@ import { after, describe, test } from 'node:test'
 import { createChannels, type ChannelsApi } from '../../extensions/channels/daemon/fanout.ts'
 import { registerChannelRequests, summaryOf } from '../../extensions/channels/daemon/requests.ts'
 import { openStore } from '../../extensions/channels/daemon/store.ts'
+import { starChannel } from '../../extensions/channels/renderer/commands.ts'
+import { createChannelEmbeds } from '../../extensions/channels/renderer/embed.ts'
+import { refusalWords } from '../../extensions/channels/renderer/texts.ts'
 import { USER, type Channel } from '../../extensions/channels/rules.ts'
 import { publishedTreeOf, signatureOf, treeJson } from '../../extensions/regency/publish-rules.ts'
 import type { RegencyInput } from '../../extensions/regency/model.ts'
@@ -147,6 +150,37 @@ describe('the `star` request', () => {
     await b.ask('close', { channel: c })
     assert.equal((await b.ask('list', { closed: true })).channels[0].starred, true, 'closed and starred')
     b.done()
+  })
+})
+
+describe('the app side', () => {
+  const uiOf = (request: (name: string, args: unknown) => Promise<unknown>) => ({ daemon: { request } }) as unknown as Parameters<typeof starChannel>[0]
+
+  test('starChannel asks `star` with the channel and `on`, and answers the state the daemon ended in', async () => {
+    const asked: unknown[][] = []
+    const ui = uiOf(async (name, args) => { asked.push([name, args]); return { starred: (args as { on: boolean }).on } })
+    assert.deepEqual(await starChannel(ui, 'c1', true), { starred: true })
+    assert.deepEqual(await starChannel(ui, 'c1', false), { starred: false })
+    assert.deepEqual(asked, [['star', { channel: 'c1', on: true }], ['star', { channel: 'c1', on: false }]])
+  })
+
+  test('a refusal comes back with the code and the daemon\'s message, never as a throw', async () => {
+    const ui = uiOf(async () => { throw Object.assign(new Error('não há canal com esse id'), { code: 'unknown-channel' }) })
+    assert.deepEqual(await starChannel(ui, 'ghost', true), { code: 'unknown-channel', reason: 'não há canal com esse id' })
+    assert.match(refusalWords('unknown-channel'), /\S/)
+  })
+
+  test('the feed\'s act goes to the source (and refuses in words while it is off)', async () => {
+    const feed = createChannelEmbeds()
+    assert.deepEqual(await feed.star('c1', true), { refusal: 'Os canais estão desligados.' })
+    const seen: unknown[][] = []
+    feed.publish({
+      list: () => [], marksOf: () => ({ unread: 0, toMe: 0, asks: 0, owed: 0 }), onDidChange: () => ({ dispose() {} }), mount: () => undefined,
+      create: async () => ({ ok: true, id: 'x' }), join: async () => ({ ok: true }), openOn: () => ({ ok: true }),
+      star: async (id, on) => { seen.push([id, on]); return { ok: true } },
+    })
+    assert.deepEqual(await feed.star('c1', true), { ok: true })
+    assert.deepEqual(seen, [['c1', true]])
   })
 })
 

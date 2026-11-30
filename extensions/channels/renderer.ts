@@ -3,7 +3,7 @@
 // top bar icon are U3 (renderer/marks.ts, renderer/status.ts).
 import type { Disposable, TetherUi } from '../../app/renderer/ext-api.ts'
 import { createChannelPanes } from './renderer/local-panes.ts'
-import { createChannel, createCommands, createDirectory, joinAgent, type Directory } from './renderer/commands.ts'
+import { createChannel, createCommands, createDirectory, joinAgent, starChannel, type Directory } from './renderer/commands.ts'
 import { holds } from './renderer/holds.ts'
 import { channelEmbeds } from './renderer/embed.ts'
 import { createMarks } from './renderer/marks.ts'
@@ -63,6 +63,12 @@ export function activate(ui: TetherUi): Disposable[] {
     join: async (channelId, agent) => {
       const r = await joinAgent(ui, channelId, agent)
       if (!('ok' in r)) return { refusal: refusalWords(r.code) }
+      await directory.refresh().catch(() => {})
+      return { ok: true }
+    },
+    star: async (channelId, on) => {
+      const r = await starChannel(ui, channelId, on)
+      if (!('starred' in r)) return { refusal: refusalWords(r.code) }
       await directory.refresh().catch(() => {})
       return { ok: true }
     },
