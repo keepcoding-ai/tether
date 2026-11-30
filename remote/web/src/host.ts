@@ -258,6 +258,28 @@ export class RemoteHouse {
     return { dispose: () => { this.changed.delete(listener) } }
   }
 
+  /** Whether the list the device holds shows the channel with (or without) the person's star. */
+  showsStar(channelId: string, on: boolean): boolean {
+    return (this.input().channels.find(c => c.id === channelId)?.starred === true) === on
+  }
+
+  /**
+   * After an act on a star the tree is read again, and this settles when the list shows `on` for the channel, or after `ms`
+   * (one wait, no loop, no recurring timer). The tree is the app's to publish: with the app closed it may never change, and
+   * this settles by the limit; the screen follows the data whenever it comes. Resolves true when the list shows it.
+   */
+  whenStarred(channelId: string, on: boolean, ms: number): Promise<boolean> {
+    if (this.showsStar(channelId, on)) return Promise.resolve(true)
+    return new Promise(done => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let sub: { dispose(): void } | undefined
+      const end = (shown: boolean): void => { if (timer) clearTimeout(timer); sub?.dispose(); done(shown) }
+      sub = this.onDidChange(() => { if (this.showsStar(channelId, on)) end(true) })
+      timer = setTimeout(() => end(this.showsStar(channelId, on)), ms)
+      void this.readTree()
+    })
+  }
+
   /** A channel changed in the house: its view reads its newest page again. */
   onStale(listener: (channelId: string) => void): { dispose(): void } {
     this.stale.add(listener)
@@ -520,6 +542,8 @@ export function remoteChannelHost(house: RemoteHouse, acts: RemoteActs, talk?: R
     ask: spec => (talk && afar ? afar.ask(spec) : Promise.reject(readOnlyError())),
     // The channel's commands (Chamar agente…, Calar, Tirar, Encerrar, Reabrir) over the portal's ops, while the device manages.
     run: async (command, args) => (talk && afar?.manageAfar() ? afar.run(command, (args && typeof args === 'object' ? args : {}) as Record<string, unknown>) : undefined),
+    // The person's star: only while the device holds `channels` (read at each menu), over the portal's `channels.star`.
+    get star() { return talk && afar?.canStar() ? (channelId: string, on: boolean) => afar.star(channelId, on) : undefined },
     peek: paneId => acts.quick(paneId),
     copyLink: () => {},
     emblemMenu: () => {},
@@ -555,6 +579,8 @@ export interface RemoteRegencyParts {
 /** What managing from afar gives the Regency's pane (manage-view.ts). Absent: the pane only reads. */
 export interface RemoteManageParts {
   rowMenu(target: Target, anchor: HTMLElement, at?: { x: number; y: number }): void
+  /** The person's star on a channel's line: present with a device that converses; `can` is read at each paint. */
+  star?: { can(): boolean; put(channelId: string, on: boolean): Promise<void> }
   sleepDesk(deskId: string, wake: boolean): void
   renameRefused(what: 'desk' | 'pane'): void
   /** "+ Novo", a desk row's "+", "Criar canal": the app's card of steps, over the portal's ops (create-afar.ts). */
@@ -616,6 +642,8 @@ export function remoteRegencyHost(house: RemoteHouse, parts: RemoteRegencyParts)
     // The seal's lines, only while the app publishes them (cleaned as a title by the house's projector).
     lines: id => house.lines(id),
     channel: id => house.input().channels.find(c => c.id === id),
+    // The star's button: only while the device may (the scope can come or go with the session; the pane asks at each paint).
+    get star() { return manage?.star?.can() ? (channelId: string, on: boolean) => manage.star!.put(channelId, on) : undefined },
     openChannels,
     mount: (place, channelId, opts) => parts.mount(place, channelId, opts),
     // There is no tab to go to from afar: a pane or an agent shows its reading card.

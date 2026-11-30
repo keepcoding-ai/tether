@@ -10,7 +10,7 @@ import { WEB_PANE_PREFIX } from '../browser/manifest.ts'
 import { browserEmbeds } from '../browser/renderer/embed.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { groupChannels } from '../channels/renderer/channel-groups.ts'
-import { pickFolds } from '../channels/renderer/texts.ts'
+import { STAR_TEXT, pickFolds } from '../channels/renderer/texts.ts'
 import { ownerBoard } from '../for-agents/renderer/owner-board.ts'
 import { processEmbeds } from '../processes/embed.ts'
 import { remoteEmbeds } from '../remote/renderer/embed.ts'
@@ -288,8 +288,10 @@ export function activate(ui: TetherUi): Disposable[] {
   peekWatch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-open'] })
 
   /** A gesture the core or the tetherd did not take: said in a dialog, never silently. */
-  const refuse = (title: string, message: string): void => {
-    void ui.dialogs.ask({
+  const refuse = (title: string, message: string): void => { void sayRefusal(title, message) }
+  /** The same, settled when the person closes it. */
+  const sayRefusal = async (title: string, message: string): Promise<void> => {
+    await ui.dialogs.ask({
       situation: 'regency.refused', tone: 'warn', icon: 'shield-warning', title, message,
       choices: [{ id: 'ok', icon: 'check', label: 'Entendi', consequence: 'Nada foi alterado.', tone: 'safe' }],
     })
@@ -420,7 +422,12 @@ export function activate(ui: TetherUi): Disposable[] {
     }
     if (target.kind === 'effort') {
       const id = target.id
-      ui.menus.context(x, y, [{ icon: 'clipboard-text', label: 'Abrir como guia', run: () => { effortEmbeds.open(id, { alt: false, ctrl: false }) } }])
+      const roomId = effortEmbeds.list().find(s => s.id === id)?.channel
+      const room = roomId ? channelEmbeds.list().find(c => c.id === roomId) : undefined
+      ui.menus.context(x, y, [
+        { icon: 'clipboard-text', label: 'Abrir como guia', run: () => { effortEmbeds.open(id, { alt: false, ctrl: false }) } },
+        ...(room ? [{ icon: room.starred ? 'star-fill' : 'star', label: room.starred ? STAR_TEXT.take : STAR_TEXT.put, run: () => { livePane()?.toggleStar(room.id) } }] : []),
+      ])
       return
     }
     if (target.kind === 'desk') {
@@ -728,6 +735,10 @@ export function activate(ui: TetherUi): Disposable[] {
     afar: afarOf,
     afarKey,
     channel: id => channelEmbeds.list().find(c => c.id === id),
+    star: async (channelId, on) => {
+      const r = await channelEmbeds.star(channelId, on)
+      if ('refusal' in r) await sayRefusal(on ? 'O canal não foi para os favoritos' : 'O canal não saiu dos favoritos', r.refusal)
+    },
     openChannels: () => channelEmbeds.list().filter(c => !c.closed),
     mount: (el, channelId, opts) => channelEmbeds.mount(el, channelId, opts),
     go,

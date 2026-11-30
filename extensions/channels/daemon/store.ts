@@ -90,6 +90,8 @@ export interface ChannelStore {
   close(id: ChannelId, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** `name-taken` when another open channel has the name meanwhile. */
   reopen(id: ChannelId): Promise<Done<{ channel: Channel; changed: boolean }>>
+  /** The person's star: written (or removed) at once; `changed: false` and nothing written when it is already so. Closed channels too. */
+  setStarred(id: ChannelId, on: boolean): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** A desk channel's new owner (from the desk): clears `ownerEnded`. */
   setOwner(id: ChannelId, owner: ChannelOwner): Promise<Done<{ channel: Channel }>>
   setTitle(id: ChannelId, title: string): Promise<Done<{ channel: Channel; changed: boolean }>>
@@ -493,6 +495,16 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       if (!ch.closed) return { ok: true, channel: ch, changed: false }
       if (findOpen(ch.name)) return failure('name-taken')
       delete ch.closed
+      await persist()
+      return { ok: true, channel: ch, changed: true }
+    },
+
+    async setStarred(id, on) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      if ((ch.starred === true) === on) return { ok: true, channel: ch, changed: false }
+      if (on) ch.starred = true
+      else delete ch.starred
       await persist()
       return { ok: true, channel: ch, changed: true }
     },

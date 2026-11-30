@@ -20,7 +20,7 @@ const ch = (id: string, extra: Partial<ChannelSummary> = {}): ChannelSummary => 
 function source(channels: ChannelSummary[]): ChannelEmbedSource {
   return {
     list: () => channels, marksOf: () => ({ unread: 0, toMe: 0, asks: 0, owed: 0 }), onDidChange: () => ({ dispose() {} }),
-    mount: () => undefined, create: async () => ({ ok: true, id: 'x' }), join: async () => ({ ok: true }), openOn: () => ({ ok: true }),
+    mount: () => undefined, create: async () => ({ ok: true, id: 'x' }), join: async () => ({ ok: true }), star: async () => ({ ok: true }), openOn: () => ({ ok: true }),
   }
 }
 

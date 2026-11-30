@@ -47,6 +47,45 @@ describe('firstFocusOf', () => {
 const at = (k: string): Item => grid.find(i => i.key === k)!
 const go = (k: string, d: Direction): string | undefined => neighbourOf(at(k), grid, d)
 
+describe('a star beside its row', () => {
+  // Three channels with their stars at the right of the left column, and the conversation's speech beside them.
+  const stars: Item[] = [
+    box('toggle:conv-group:star', 10, 10, 440, 30),
+    box('conv:x', 10, 45, 400, 40), { ...box('star:x', 410, 45, 35, 40), row: 'conv:x' },
+    box('conv:y', 10, 90, 400, 40), { ...box('star:y', 410, 90, 35, 40), row: 'conv:y' },
+    box('conv:z', 10, 135, 400, 40), { ...box('star:z', 410, 135, 35, 40), row: 'conv:z' },
+    box('msg:1', 460, 90, 600, 40),
+  ]
+  const step = (k: string, d: Direction): string | undefined => neighbourOf(stars.find(i => i.key === k)!, stars, d)
+
+  test('right from a row is its own star, then the next column; left goes back to the row', () => {
+    assert.equal(step('conv:y', 'right'), 'star:y')
+    assert.equal(step('star:y', 'right'), 'msg:1')
+    assert.equal(step('star:y', 'left'), 'conv:y')
+  })
+
+  test('the rows are walked as if the stars were not there: down the column, and back from the next one', () => {
+    assert.equal(step('toggle:conv-group:star', 'down'), 'conv:x')
+    assert.equal(step('conv:x', 'down'), 'conv:y')
+    assert.equal(step('conv:z', 'up'), 'conv:y')
+    assert.equal(step('msg:1', 'left'), 'conv:y', 'never the star, though it is nearer')
+  })
+
+  test('up and down from a star go on as from its row, and stay at the border', () => {
+    assert.equal(step('star:y', 'down'), 'conv:z')
+    assert.equal(step('star:y', 'up'), 'conv:x')
+    assert.equal(step('star:x', 'up'), 'toggle:conv-group:star')
+    assert.equal(step('star:z', 'down'), undefined)
+  })
+
+  test('it goes by its channel and is never the first focus', () => {
+    assert.equal(itemKeyOf('star', { id: 'c1', action: 'star' }), 'star:c1')
+    assert.equal(itemKeyOf('star', { action: 'star' }), undefined)
+    assert.equal(initialKeyOf(['star:c1', 'toggle:x', 'chip:all']), 'chip:all')
+    assert.equal(okDoes('star', false, true), 'click')
+  })
+})
+
 describe('the neighbour in a direction', () => {
   test('down and up keep to the column', () => {
     assert.equal(go('wait:a', 'down'), 'wait:b')

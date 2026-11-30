@@ -3,6 +3,7 @@
 // as the verbs (`not-owner`, `closed`, `unknown-channel`...). Reading (`list`, `members`, `history`) is open to every client;
 // the speech (say, react, vote, poll, seen) is the person's, from the `app` or from afar (`remote`); managing the channel (create,
 // join, remove, mute, unmute, close, reopen, close a poll) too, since RR5, and from afar its system line carries the mark.
+// The star (`star`) is the person's alone: no agent verb has it.
 // Any other client is refused with `not-moderator`.
 // Memory: one timer for every channel (`seen`), cleared on dispose; the ids of the channels made from afar, at most their
 // live ceiling (src/daemon/afar-caps.ts: a device creates at most so many an hour, and so many standing).
@@ -44,6 +45,8 @@ export interface ChannelSummary {
   createdAt: string
   /** The channel belongs to a record of another extension (an effort). Never set by the daemon: the renderer marks it (renderer/embed.ts). */
   linked?: true
+  /** The person's star (a favourite). Absent: none. */
+  starred?: true
 }
 
 export interface MemberInfo {
@@ -64,6 +67,7 @@ export function summaryOf(ch: Channel): ChannelSummary {
   return {
     id: ch.id, name: ch.name, title: ch.title, ...(ch.desk !== undefined ? { desk: ch.desk } : {}),
     owner: ch.owner, ...(ch.ownerEnded ? { ownerEnded: ch.ownerEnded } : {}), ...(ch.closed ? { closed: ch.closed } : {}),
+    ...(ch.starred === true ? { starred: true as const } : {}),
     members: Object.keys(ch.members).length, seenByUser: ch.seenByUser, createdAt: ch.createdAt,
   }
 }
@@ -338,6 +342,15 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
       const ch = channelOf(c, a)
       const r = done(await c.unmute(USER, ch.id, agentOf(a), afar))
       return { channel: summaryOf(r.channel), already: !r.changed }
+    }],
+
+    // The person's star (a favourite): no line, no delivery, no turn; the fan-out emits the `channel` event only when it changed.
+    ['star', async (c, a, ctx) => {
+      person(ctx)
+      const ch = channelOf(c, a)
+      if (typeof a.on !== 'boolean') throw refuse('bad-request', 'o argumento on é verdadeiro ou falso')
+      const r = done(await c.star(USER, ch.id, a.on))
+      return { starred: r.channel.starred === true }
     }],
 
     ['close', async (c, a, ctx) => {

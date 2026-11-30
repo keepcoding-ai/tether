@@ -10,6 +10,7 @@ import { channelGroupFolds } from './channel-groups.ts'
 import { channelEmbeds } from './embed.ts'
 import { glyph } from './glyphs.ts'
 import type { Marks } from './marks.ts'
+import { STAR_TEXT, refusedDialog } from './texts.ts'
 import { popGroups, popRows, stateOf, titleOf } from './view-model.ts'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -26,6 +27,17 @@ export function createStatus(ui: TetherUi, marks: Marks, list: () => readonly Ch
   const marksOf = (id: string): { unread: number; toMe: number } => { const m = marks.of(id); return { unread: m.unread, toMe: m.toMe + marks.asksOf(id).length + marks.owedOf(id).length } }
   /** The popover element the bar gave to `render` (one per icon, reused), to find the focus inside it. */
   let shown: HTMLElement | undefined
+  /** The channels whose star is being asked: a second click meanwhile asks nothing (the screen only follows the data). */
+  const asking = new Set<string>()
+  const toggleStar = async (channelId: string): Promise<void> => {
+    if (asking.has(channelId)) return
+    asking.add(channelId)
+    try {
+      const now = list().find(c => c.id === channelId)?.starred === true
+      const r = await channelEmbeds.star(channelId, !now)
+      if ('refusal' in r) await ui.dialogs.ask(refusedDialog(STAR_TEXT.failed, r.refusal)).catch(() => undefined)
+    } finally { asking.delete(channelId) }
+  }
   const render = (pop: HTMLElement): void => {
     shown = pop
     pop.replaceChildren()
@@ -59,7 +71,20 @@ export function createStatus(ui: TetherUi, marks: Marks, list: () => readonly Ch
         if (r.text !== '') tail.append(r.text)
         b.append(tail)
         b.addEventListener('click', () => { closePopover(); void ui.commands.run(CMD.open, r.id) })
-        pop.append(b)
+        // The row and the star are two buttons side by side (never one inside the other); the star neither opens the channel nor closes the popover.
+        const item = el('div', 'ch-pop-item')
+        const label = r.starred ? STAR_TEXT.takeNamed(r.name) : STAR_TEXT.putNamed(r.name)
+        const s = el('button', 'ch-pop-star')
+        s.type = 'button'
+        s.dataset.channel = r.id
+        s.dataset.group = g.id
+        s.title = label
+        s.setAttribute('aria-label', label)
+        s.setAttribute('aria-pressed', String(r.starred))
+        s.append(icon(r.starred ? 'star-fill' : 'star'))
+        s.addEventListener('click', ev => { ev.stopPropagation(); void toggleStar(r.id) })
+        item.append(b, s)
+        pop.append(item)
       }
     }
     const more = el('button', 'ch-pop-more', 'Abrir canal…')
@@ -75,14 +100,17 @@ export function createStatus(ui: TetherUi, marks: Marks, list: () => readonly Ch
   const redraw = (): void => {
     const pop = shown
     const had = pop && pop.contains(document.activeElement) ? (document.activeElement as HTMLElement) : undefined
-    const keep = had ? { channel: had.dataset.channel, group: had.dataset.group, more: had.classList.contains('ch-pop-more') } : undefined
+    const keep = had ? { channel: had.dataset.channel, group: had.dataset.group, more: had.classList.contains('ch-pop-more'), star: had.classList.contains('ch-pop-star') } : undefined
     handle.update()
     if (!pop || !keep) return
     const a = document.activeElement
     if (a && a !== document.body) return
+    const withChannel = (cls: string): HTMLElement | undefined => keep.channel === undefined ? undefined : [...pop.querySelectorAll<HTMLElement>(cls)].find(r => r.dataset.channel === keep.channel)
+    const header = (group: string | undefined): HTMLElement | undefined => [...pop.querySelectorAll<HTMLElement>('.ch-pop-group')].find(h => h.dataset.group === group)
+    // The star follows its channel to the group it moved to; when that group is folded, the focus goes to its header.
+    const home = keep.star && keep.channel !== undefined ? popGroups(list(), marksOf).find(g => g.rows.some(r => r.id === keep.channel))?.id : undefined
     const target = keep.more ? pop.querySelector<HTMLElement>('.ch-pop-more')
-      : (keep.channel !== undefined ? [...pop.querySelectorAll<HTMLElement>('.ch-pop-row')].find(r => r.dataset.channel === keep.channel) : undefined)
-        ?? [...pop.querySelectorAll<HTMLElement>('.ch-pop-group')].find(h => h.dataset.group === keep.group)
+      : (keep.star ? withChannel('.ch-pop-star') ?? header(home ?? keep.group) : withChannel('.ch-pop-row') ?? header(keep.group))
     target?.focus({ preventScroll: true })
   }
 

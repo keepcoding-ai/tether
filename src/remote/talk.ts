@@ -39,7 +39,7 @@ export type ChannelManageOp =
   | 'channels.create' | 'channels.join' | 'channels.remove' | 'channels.mute' | 'channels.unmute' | 'channels.close' | 'channels.reopen'
   | 'channels.poll-close'
 /** The ops of this module: every write of a channel that reaches tetherd as one pair of EXT_WRITES. */
-export type TalkOp = SpeechOp | ChannelManageOp
+export type TalkOp = SpeechOp | ChannelManageOp | 'channels.star'
 export const CHANNEL_MANAGE_OPS: readonly ChannelManageOp[] = [
   'channels.create', 'channels.join', 'channels.remove', 'channels.mute', 'channels.unmute', 'channels.close', 'channels.reopen', 'channels.poll-close',
 ]
@@ -148,6 +148,9 @@ export function talkArgs(op: TalkOp, b: Record<string, unknown>): TalkArgs | Tal
         return { channel, args: { channel } }
       case 'channels.poll-close':
         return { channel, args: { channel, poll: seqOf(b.poll) } }
+      case 'channels.star':
+        if (typeof b.on !== 'boolean') refuse()
+        return { channel, args: { channel, on: b.on } }
     }
   } catch (e) {
     if (e instanceof Refused) return e.why

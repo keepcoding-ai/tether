@@ -700,6 +700,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
         manage: {
           rowMenu: (t, anchor, at) => manage.rowMenu(t, anchor, at),
           sleepDesk: (id, wake) => manage.sleepDesk(id, wake),
+          ...(afar ? { star: { can: () => afar.canStar(), put: (id: string, on: boolean) => afar.starPane(id, on) } } : {}),
           renameRefused: () => manage.renameRefused(),
           create: (fixed, restore, what) => manage.create(fixed, restore, what),
           system: manage.system,

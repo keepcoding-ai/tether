@@ -7,8 +7,8 @@ import type { ChannelSummary } from '../daemon/requests.ts'
 import type { ChannelsIpc } from '../ipc.ts'
 import { CHANNEL_COMPONENT, CHANNEL_PANE_PREFIX, CHANNEL_TAB, channelIdOfPane, channelPaneId, manifest } from '../manifest.ts'
 import { POLL_COMMAND_ID, REACT_COMMAND, createChannelViews, type ChannelView, type PaneSnapshot } from './channel-pane.ts'
-import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { channelTabMarks } from './channel-tab-rules.ts'
+import { channelEmbeds, type EmbeddedChannel, type EmbedOptions } from './embed.ts'
 import type { ChannelHost } from './host.ts'
 import type { Marks } from './marks.ts'
 import { FIVE } from './reactions.ts'
@@ -37,6 +37,7 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
     onEvent: (name, listener) => ui.daemon.onEvent(name, listener),
     marks,
     channels: channelList,
+    star: (channelId, on) => channelEmbeds.star(channelId, on),
     agent: id => ui.agents.get(id),
     personEmblem: id => ui.panes.personEmblem(id),
     onDidChangeEmblems: listener => ui.panes.onDidChangeMarks(listener),

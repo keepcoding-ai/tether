@@ -1,16 +1,19 @@
 // The groups every channel list draws (the picker, the Regency's column, the bar's popover, "Entrar num canal", the `#` list):
-// the one rule that sorts a channel into Conversas / Mesas / Efforts / Encerrados, the one order inside a group, and the one
-// guard of which groups the person keeps folded. Pure: nothing runs at load, the storage is touched only inside a call.
+// the one rule that sorts a channel into Favoritos / Conversas / Mesas / Efforts / Efforts concluídos / Encerrados, the one
+// order inside a group, and the one guard of which groups the person keeps folded. Pure: nothing runs at load, the storage is
+// touched only inside a call.
 import type { ChannelSummary } from '../daemon/requests.ts'
 
-/** The groups, in the order they are drawn. */
-export const GROUP_IDS = ['talk', 'desk', 'effort', 'closed'] as const
+/** The groups, in the order they are drawn. `effort-done` is used only by the Regency (the lists built from a summary never fill it). */
+export const GROUP_IDS = ['star', 'talk', 'desk', 'effort', 'effort-done', 'closed'] as const
 export type GroupId = (typeof GROUP_IDS)[number]
 
 export const GROUP_LABELS: Readonly<Record<GroupId, string>> = {
+  star: 'Favoritos',
   talk: 'Conversas',
   desk: 'Mesas',
   effort: 'Efforts',
+  'effort-done': 'Efforts concluídos',
   closed: 'Encerrados',
 }
 
@@ -23,24 +26,29 @@ export interface GroupFacts {
   desk: boolean
   /** The channel belongs to a record of another extension (an effort). */
   linked: boolean
+  /** The person's star. */
+  starred: boolean
+  /** Only the Regency fills it: the effort of this linked channel is done. Counts only for a linked, open, starless channel without a desk. */
+  effortDone?: boolean
 }
 
-/** Closed beats all; then a desk's, then a linked one; the rest is a talk. */
-export function groupOf(f: Pick<GroupFacts, 'closed' | 'desk' | 'linked'>): GroupId {
+/** Closed beats all; then the star; then a desk's, then a linked one (a done effort's apart); the rest is a talk. */
+export function groupOf(f: Pick<GroupFacts, 'closed' | 'starred' | 'desk' | 'linked' | 'effortDone'>): GroupId {
   if (f.closed) return 'closed'
+  if (f.starred) return 'star'
   if (f.desk) return 'desk'
-  if (f.linked) return 'effort'
+  if (f.linked) return f.effortDone === true ? 'effort-done' : 'effort'
   return 'talk'
 }
 
-/** The facts of a daemon's summary (`linked` is marked by the renderer: see embed.ts). */
+/** The facts of a daemon's summary (`linked` is marked by the renderer: see embed.ts). Never `effortDone`. */
 export function summaryFacts(c: ChannelSummary): GroupFacts {
-  return { id: c.id, name: c.name, closed: c.closed !== undefined, desk: c.desk !== undefined, linked: c.linked === true }
+  return { id: c.id, name: c.name, closed: c.closed !== undefined, desk: c.desk !== undefined, linked: c.linked === true, starred: c.starred === true }
 }
 
-/** The facts of a Regency row (extensions/regency/model.ts ConvRow): `closed` is a boolean, `desk` an object, `linked` a mark. */
-export function convFacts(r: { target: { id: string }; name: string; closed: boolean; desk?: unknown; linked?: true }): GroupFacts {
-  return { id: r.target.id, name: r.name, closed: r.closed, desk: r.desk !== undefined, linked: r.linked === true }
+/** The facts of a Regency row (extensions/regency/model.ts ConvRow): `closed` is a boolean, `desk` an object, `linked` and `starred` marks. */
+export function convFacts(r: { target: { id: string }; name: string; closed: boolean; desk?: unknown; linked?: true; starred?: true }): GroupFacts {
+  return { id: r.target.id, name: r.name, closed: r.closed, desk: r.desk !== undefined, linked: r.linked === true, starred: r.starred === true }
 }
 
 export interface ChannelGroup<T> {
@@ -112,42 +120,73 @@ export interface GroupFoldsOptions {
 }
 
 const isGroupId = (v: unknown): v is GroupId => typeof v === 'string' && (GROUP_IDS as readonly string[]).includes(v)
-const DEFAULT_CLOSED: readonly GroupId[] = ['closed']
+/** Folded when the person has not chosen. */
+const DEFAULT_CLOSED: readonly GroupId[] = ['closed', 'effort-done']
+/**
+ * The groups that existed when the choice was first kept (a bare array of the folded ones): for these, absence from the array
+ * means "the person opened it". A later group has no such history, so absence means "no choice yet" and it takes its default.
+ */
+const FIRST_GROUPS: readonly GroupId[] = ['talk', 'desk', 'effort', 'closed']
+/** In the kept array, `open:<group>` says the person opened a group that would otherwise take its default. */
+const OPEN_MARK = 'open:'
 
 const localStorageOrNone = (): FoldStorage | undefined => {
   try { return globalThis.localStorage } catch { return undefined }
 }
 
-/** Reads the kept set of folded groups; anything that is not an array of known ids falls back to the default. */
-function readClosed(storage: () => FoldStorage | undefined, key: string): Set<GroupId> {
+interface Chosen {
+  /** Groups the person folded. */
+  closed: Set<GroupId>
+  /** Groups the person opened that were not in the first version (they carry an `open:` mark). */
+  open: Set<GroupId>
+  /** Something was kept: otherwise every group takes its default. */
+  kept: boolean
+}
+
+/** Reads the kept choice; anything that is not an array falls back to the defaults, and entries it does not know are dropped. */
+function readChosen(storage: () => FoldStorage | undefined, key: string): Chosen {
+  const none: Chosen = { closed: new Set(), open: new Set(), kept: false }
   try {
     const raw = storage()?.getItem(key)
-    if (typeof raw !== 'string') return new Set(DEFAULT_CLOSED)
+    if (typeof raw !== 'string') return none
     const v: unknown = JSON.parse(raw)
-    if (!Array.isArray(v)) return new Set(DEFAULT_CLOSED)
-    return new Set(v.filter(isGroupId))
-  } catch { return new Set(DEFAULT_CLOSED) }
+    if (!Array.isArray(v)) return none
+    const open = v.flatMap((e): GroupId[] => (typeof e === 'string' && e.startsWith(OPEN_MARK) && isGroupId(e.slice(OPEN_MARK.length)) ? [e.slice(OPEN_MARK.length) as GroupId] : []))
+    return { closed: new Set(v.filter(isGroupId)), open: new Set(open), kept: true }
+  } catch { return none }
 }
 
 /**
- * The guard: only Encerrados starts folded. What is kept is the whole set of folded groups, so opening Encerrados is kept
- * (an empty set) as much as folding another group. Reading and writing never throw.
+ * The guard: Encerrados and Efforts concluídos start folded, the others open. What is kept stays what the first version kept (an
+ * array of the folded groups, so a return to it reads the same), plus `open:<group>` entries it ignores, for the groups that came
+ * later and the person opened. A group that did not exist when the choice was kept takes its default. Never throws.
  */
 export function createGroupFolds(opts: GroupFoldsOptions = {}): GroupFolds {
   const storage = opts.storage ?? localStorageOrNone
   const key = opts.key ?? FOLDS_KEY
   const listeners = new Set<() => void>()
-  let closed: Set<GroupId> | undefined
-  const state = (): Set<GroupId> => (closed ??= readClosed(storage, key))
+  let chosen: Chosen | undefined
+  const state = (): Chosen => (chosen ??= readChosen(storage, key))
+  const closedNow = (s: Chosen, id: GroupId): boolean => {
+    if (!s.kept) return DEFAULT_CLOSED.includes(id)
+    if (s.closed.has(id)) return true
+    if (s.open.has(id) || FIRST_GROUPS.includes(id)) return false
+    return DEFAULT_CLOSED.includes(id)
+  }
   return {
-    isClosed: id => state().has(id),
+    isClosed: id => closedNow(state(), id),
     set(id, value) {
       if (!isGroupId(id)) return
       const s = state()
-      if (s.has(id) === value) return
-      if (value) s.add(id)
-      else s.delete(id)
-      try { storage()?.setItem(key, JSON.stringify(GROUP_IDS.filter(g => s.has(g)))) } catch { /* memory only */ }
+      if (closedNow(s, id) === value) return
+      if (!s.kept) {
+        // The first choice keeps the whole picture the person sees: the defaults that fold stay folded (Encerrados as before).
+        s.kept = true
+        for (const g of DEFAULT_CLOSED) if (FIRST_GROUPS.includes(g)) s.closed.add(g)
+      }
+      if (value) { s.closed.add(id); s.open.delete(id) } else { s.closed.delete(id); if (!FIRST_GROUPS.includes(id)) s.open.add(id) }
+      const out: string[] = [...GROUP_IDS.filter(g => s.closed.has(g)), ...GROUP_IDS.filter(g => s.open.has(g)).map(g => OPEN_MARK + g)]
+      try { storage()?.setItem(key, JSON.stringify(out)) } catch { /* memory only */ }
       for (const l of [...listeners]) { try { l() } catch (e) { console.error('channel groups listener', e) } }
     },
     onDidChange(listener) {

@@ -276,7 +276,7 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     await row3.waitFor()
     await until('the channel is known on the screen', async () => (await model()).conversations.open.some(c => c.target.id === chan3))
     await until('the row has its channel mark ready', async () => (await model()).efforts?.groups.some(g => g.rows.some(r => r.target.id === e3)) === true)
-    assert.match(await row3.getAttribute('title') ?? '', /Clique abre o canal · Alt espia · Ctrl espia ampliado/)
+    assert.match(await row3.getAttribute('title') ?? '', /Clique abre o canal · Alt espia · Ctrl espia ampliado\nEnter faz o mesmo que o clique · Espaço espia\nO botão ao lado abre a guia$/)
     await row3.click()
     await until('the centre shows the effort\'s channel', async () => (await page.evaluate(() => window.__tether.ext.regency.layout()))?.channelId === chan3)
     assert.equal(await page.evaluate(() => window.__tether.activeDesk()), DESK, 'the Regency stays in front')

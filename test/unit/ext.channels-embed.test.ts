@@ -29,6 +29,10 @@ function fakeSource(channels: ChannelSummary[], marks: Record<string, EmbedMarks
       calls.push(['join', channelId, agent])
       return agent === 'ghost' ? { refusal: 'Esse agente não existe mais.' } : { ok: true }
     },
+    star: async (channelId, on) => {
+      calls.push(['star', channelId, String(on)])
+      return channelId === 'ghost' ? { refusal: 'Esse canal não existe mais.' } : { ok: true }
+    },
     openOn: (channelId, deskId) => {
       calls.push(['openOn', channelId, deskId])
       return deskId === 'nodesk' ? { refusal: 'Não foi possível abrir o canal nessa mesa.' } : { ok: true }
@@ -107,6 +111,7 @@ describe('channel embeds feed', () => {
     const off = { refusal: 'Os canais estão desligados.' }
     assert.deepEqual(await feed.create('obra'), off)
     assert.deepEqual(await feed.join('c1', 'a1'), off)
+    assert.deepEqual(await feed.star('c1', true), off)
     assert.deepEqual(feed.openOn('c1', 'd1'), off)
   })
 
@@ -118,9 +123,11 @@ describe('channel embeds feed', () => {
     assert.deepEqual(await feed.create('taken'), { refusal: 'Já há um canal aberto com esse nome.' })
     assert.deepEqual(await feed.join('c1', 'a1'), { ok: true })
     assert.deepEqual(await feed.join('c1', 'ghost'), { refusal: 'Esse agente não existe mais.' })
+    assert.deepEqual(await feed.star('c1', true), { ok: true })
+    assert.deepEqual(await feed.star('ghost', false), { refusal: 'Esse canal não existe mais.' })
     assert.deepEqual(feed.openOn('c1', 'd1'), { ok: true })
     assert.equal('refusal' in feed.openOn('c1', 'nodesk'), true)
-    assert.deepEqual(s.calls, [['create', 'obra'], ['create', 'taken'], ['join', 'c1', 'a1'], ['join', 'c1', 'ghost'], ['openOn', 'c1', 'd1'], ['openOn', 'c1', 'nodesk']])
+    assert.deepEqual(s.calls, [['create', 'obra'], ['create', 'taken'], ['join', 'c1', 'a1'], ['join', 'c1', 'ghost'], ['star', 'c1', 'true'], ['star', 'ghost', 'false'], ['openOn', 'c1', 'd1'], ['openOn', 'c1', 'nodesk']])
   })
 
   test('acts: after the feed is turned off they refuse again', async () => {
