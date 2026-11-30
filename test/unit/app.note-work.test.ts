@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { notePending, settleNote, type NoteWorkState } from '../../app/renderer/note-work.ts'
 import { pendingOf } from '../../app/renderer/pane-work.ts'
 
-const clean: NoteWorkState = { loaded: true, disposed: false, dirty: false, saving: false, conflict: false, saveFailed: false, revision: 1 }
+const clean: NoteWorkState = { loaded: true, disposed: false, dirty: false, saving: false, uncertain: false, conflict: false, saveFailed: false, revision: 1 }
 const state = (over: Partial<NoteWorkState>): NoteWorkState => ({ ...clean, ...over })
 
 /** Saves like NotePanel: one write at a time, of the text as it was when the write started. */
@@ -53,7 +53,7 @@ describe('note work', () => {
     n.edit('abc')
     n.write = () => false
     assert.equal(await n.settle(), false)
-    assert.deepEqual(n.pending().map(i => i.label), ['erro ao gravar a nota'])
+    assert.deepEqual(n.pending().map(i => i.label), ['texto não salvo: erro ao ler ou gravar o arquivo'])
     n.write = () => true
     assert.equal(await n.settle(), true)
     assert.deepEqual(n.pending(), [])
@@ -134,7 +134,18 @@ describe('note work', () => {
 
   test('an old error counts only while there is text to write', () => {
     assert.deepEqual(notePending(state({ saveFailed: true })), [])
-    assert.deepEqual(notePending(state({ saveFailed: true, dirty: true })).map(i => i.label), ['erro ao gravar a nota'])
+    assert.deepEqual(notePending(state({ saveFailed: true, dirty: true })).map(i => i.label), ['texto não salvo: erro ao ler ou gravar o arquivo'])
+  })
+
+  test('an uncertain disk must be checked: settled only when it is known', async () => {
+    const uncertain = state({ uncertain: true })
+    assert.deepEqual(notePending(uncertain), [{ id: 'note:uncertain:1', label: 'conferindo o arquivo no disco', movable: false, mustSave: true }])
+    assert.notEqual(notePending({ ...uncertain, revision: 2 })[0]!.id, 'note:uncertain:1')
+    let checks = 0
+    assert.equal(await settleNote(() => uncertain, async () => { checks++ }), false)
+    assert.equal(checks, 3)
+    let now = uncertain
+    assert.equal(await settleNote(() => now, async () => { now = clean }), true)
   })
 
   test('never movable or discardable, and no piece of the text in the id or the label', async () => {
