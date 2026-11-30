@@ -16,7 +16,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
+import { formatMemory } from '../../app/renderer/sessions-rules.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -98,6 +100,11 @@ const row = (page: Page, slotId: string) => page.locator(`#sessions-list .sx-row
 const counter = (page: Page): Promise<string> => page.evaluate(() => { const c = document.getElementById('sessions-count')!; return c.hidden ? '' : c.textContent! })
 const header = async (page: Page): Promise<string> => (await page.locator('#sessions-list .sx-hd').textContent())!.replace(/\s+/g, ' ').trim()
 const title = (page: Page): Promise<string | null> => page.getAttribute('#btn-sessions', 'title')
+/** The daemon reads a session's memory a few seconds after it starts, and the summary says the total of the sessions without a tab. Waits for their reading, so the text is one. */
+async function measured(page: Page, ids: string[]): Promise<string> {
+  await page.waitForFunction(ids => ids.every(id => window.__tether.slots().find(s => s.slotId === id)?.memoryMB !== undefined), ids)
+  return formatMemory((await slotsOf(page)).filter(s => ids.includes(s.slotId)).reduce((mb, s) => mb + s.memoryMB!, 0))
+}
 const ago = (ms: number): string => new Date(Date.now() - ms).toISOString()
 
 /** Feeds the renderer the slot as the daemon would report it: idle for hours (no waiting 10 minutes), busy, or asking attention. */
@@ -122,12 +129,15 @@ test('sessões: sem guia, abrir, encerrar guarda a conversa, encerradas, esquece
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-sessions-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const cwd = home
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
     let page: Page
     ;({ app, page } = await launch(home))
+    await confirmComputerOff(home)
     daemons.push(await claim((await page.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
     const pidOf = async (id: string): Promise<number> => (await slotsOf(page)).find(s => s.slotId === id)!.pid!
@@ -145,11 +155,12 @@ test('sessões: sem guia, abrir, encerrar guarda a conversa, encerradas, esquece
     const pidA = await pidOf(a)
     await closePane(page, a, 'detach')
     assert.ok(pidAlive(pidA), 'the shell runs on after the pane closes')
-    assert.equal(await title(page), 'Sessões: 1 sem guia')
+    const memA = await measured(page, [a])
+    assert.equal(await title(page), `Sessões: 1 sem guia · ${memA}`)
     assert.equal(await counter(page), '1', 'an idle session without a tab shows the neutral total')
     await openMenu(page)
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'sessions-list', 'the focus lands on the container')
-    assert.equal(await header(page), '1 sem guia')
+    assert.equal(await header(page), `1 sem guia · ${memA}`)
     assert.equal(await page.locator('#sessions-list .sx-free .sx-gt span').first().textContent(), 'Sem guia')
     assert.equal(await page.locator('#sessions-list .sx-ended').count(), 0, 'no ended section yet')
     assert.equal(await page.locator('#sessions-list .sx-free .sx-row').count(), 1)
@@ -232,9 +243,10 @@ test('sessões: sem guia, abrir, encerrar guarda a conversa, encerradas, esquece
       await closePane(page, id, 'detach')
     }
     const pids = await Promise.all(running.map(pidOf))
-    assert.equal(await title(page), 'Sessões: 3 sem guia · 3 encerradas')
+    const mem3 = await measured(page, running)
+    assert.equal(await title(page), `Sessões: 3 sem guia · ${mem3} · 3 encerradas`)
     await openMenu(page)
-    assert.equal(await header(page), '3 sem guia · 3 encerradas')
+    assert.equal(await header(page), `3 sem guia · ${mem3} · 3 encerradas`)
     const dlg = page.locator('dialog[open][data-dialog="forget-ended"]')
     await page.locator('#sessions-forget-all').click()
     await dlg.waitFor()
@@ -270,14 +282,15 @@ test('sessões: sem guia, abrir, encerrar guarda a conversa, encerradas, esquece
 
     // ---- 8. screenshots: attention (orange), working (green), idle; light/dark at 1280 and 400 ----
     console.log('step 8')
-    await inject(page, running[0]!, { attention: 'waiting', idleSince: ago(3_600_000) })
-    await inject(page, running[1]!, { turn: 'busy' })
-    await inject(page, running[2]!, { idleSince: ago(3 * 3_600_000) })
     for (let i = 0; i < 2; i++) {
       const id = await createShell(page, cwd)
       await closePane(page, id, 'stop')
       await exited(id)
     }
+    // A memory reading resends the session's real state, over the injected one: the first one (step 5) is past.
+    await inject(page, running[0]!, { attention: 'waiting', idleSince: ago(3_600_000) })
+    await inject(page, running[1]!, { turn: 'busy' })
+    await inject(page, running[2]!, { idleSince: ago(3 * 3_600_000) })
     await closeMenu(page)
     assert.equal(await counter(page), '3', 'the orange 3: the total of live sessions without a tab, toned by the one asking attention')
     assert.equal(await page.locator('#sessions-count .c-attention').count(), 1)
