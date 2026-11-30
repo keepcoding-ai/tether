@@ -11,7 +11,8 @@ import { el } from './ui-lite.ts'
 type Row = ContextMenuEntry | ContextMenuHeading
 
 export interface WebMenu {
-  open(x: number, y: number, rows: readonly Row[]): void
+  /** Shows the rows and gives back the menu's element; `onClose` runs however it closes. */
+  open(x: number, y: number, rows: readonly Row[], onClose?: () => void): HTMLElement
   close(): void
   isOpen(): boolean
 }
@@ -30,6 +31,7 @@ export function createMenu(deps: WebMenuDeps): WebMenu {
   let box: HTMLElement | undefined
   let veil: HTMLElement | undefined
   let off: (() => void) | undefined
+  let told: (() => void) | undefined
 
   const close = (): void => {
     off?.()
@@ -39,12 +41,16 @@ export function createMenu(deps: WebMenuDeps): WebMenu {
     // Removed from the body: the shared screen sees `#ctx-menu` go and gives the focus back to its speech.
     box?.remove()
     box = undefined
+    const tell = told
+    told = undefined
+    tell?.()
   }
 
   const buttons = (): HTMLButtonElement[] => (box ? [...box.querySelectorAll<HTMLButtonElement>('button.rr-mi:not([disabled])')] : [])
 
-  const open = (x: number, y: number, rows: readonly Row[]): void => {
+  const open = (x: number, y: number, rows: readonly Row[], onClose?: () => void): HTMLElement => {
     close()
+    told = onClose
     const sheet = deps.sheet()
     const m = el('div', 'rr-menu')
     m.id = 'ctx-menu'
@@ -110,6 +116,7 @@ export function createMenu(deps: WebMenuDeps): WebMenu {
       window.removeEventListener('resize', onBlur)
     }
     buttons()[0]?.focus()
+    return m
   }
 
   return { open, close, isOpen: () => box !== undefined }

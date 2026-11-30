@@ -5,6 +5,7 @@
    keeps 4.5:1 or more on every surface it sits on, the hovered row included (measured: dark 5.2:1, light 5.0:1 on --bg-hover;
    the theme's --fg-dim alone falls to 4.3:1 there). No opacity on text: it would take the contrast back below. */
 .rg, dialog.rg-cr { --fg-dim: color-mix(in srgb, var(--fg) 75%, var(--bg-2)); }
+.rg:focus { outline: none; }
 .rg [hidden] { display: none !important; }
 /* The edges (immersion), the bottom bar (phone), the tablet's switch and rail, the TV's quick column and rail of "Sistema"
    are out of the layout unless their mode or tier asks. */
@@ -107,11 +108,11 @@
 .rg-ef-hd { display: flex; align-items: center; gap: 2px; margin-top: 6px; padding-right: 8px; }
 .rg-ef-hd .rg-ef-tg { flex: 1; width: auto; }
 .rg-efg { font-weight: 600; letter-spacing: 0; text-transform: none; font-size: 11px; }
-.rg-ef-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--fg-dim); }
-.st-doing .rg-ef-dot { background: var(--ok); }
-.st-stalled .rg-ef-dot { background: var(--warn); }
-.st-review .rg-ef-dot { background: var(--accent); }
-.st-done .rg-ef-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fg-dim); }
+.rg-ef-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--effort-queued); }
+.st-doing .rg-ef-dot { background: var(--effort-doing); }
+.st-stalled .rg-ef-dot { background: var(--effort-stalled); }
+.st-review .rg-ef-dot { background: var(--effort-review); }
+.st-done .rg-ef-dot { background: var(--effort-done); }
 .rg-ef-n { margin-left: auto; color: var(--fg-dim); font-weight: 500; }
 .rg-ef { display: flex; align-items: center; gap: 7px; margin: 0 6px 0 18px; padding: 4px 8px; border-radius: 6px; min-height: 26px; cursor: pointer; }
 .rg-ef:hover { background: var(--bg-hover); }
@@ -577,8 +578,8 @@ dialog.rg-cr.rg-np[data-tier="mobile"] { width: 100vw; height: 100vh; height: 10
 .rg-sr-x { display: flex; flex-direction: column; gap: 7px; margin: 0 8px 8px 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); font-size: 12px; }
 .rg-sr-x.inuse, .rg-sr-x.ask { border-color: color-mix(in srgb, var(--warn) 50%, var(--border)); }
 .rg-sr-x label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--fg-dim); }
-.rg-sr-x input, .rg-sr-x select { height: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg); font: inherit; font-size: 12px; }
-.rg-sr-x input:focus-visible, .rg-sr-x select:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.rg-sr-x input { height: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg); font: inherit; font-size: 12px; }
+.rg-sr-x input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .rg-sr-msg { margin: 0; line-height: 1.4; }
 .rg-sr-msg.strong { font-weight: 600; }
 .rg-sr-uses { margin: 0; padding-left: 16px; color: var(--fg-dim); font-size: 11.5px; line-height: 1.45; }

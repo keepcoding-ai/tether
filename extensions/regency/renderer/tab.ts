@@ -12,7 +12,7 @@ export class RegencyTab implements ITabRenderer {
     this.onMenu = onMenu
     this.element = el('div', 'tether-tab regency')
     const kind = el('span', 'kind')
-    kind.append(icon('columns'))
+    kind.append(icon('tree-view'))
     kind.title = REGENCY_TITLE
     const pin = el('span', 'kind rg-pin')
     pin.append(icon('push-pin'))

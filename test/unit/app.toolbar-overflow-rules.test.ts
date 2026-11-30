@@ -7,11 +7,11 @@ import { emptySideBars, isNarrowWorkbench, keepOneOpen, NARROW_BELOW } from '../
 
 const GAP = 2
 const item = (pinned = false, width = 30) => ({ width, pinned })
-/** The real toolbar: six left actions; right = bell (pinned), status, connection, theme, ☰ (pinned); the search apart. */
+/** The real toolbar: six left actions; right = the search's magnifier, bell (pinned), status, connection, theme, ☰ (pinned). */
 const real = (inner: number, over: Partial<ToolbarMeasure> = {}): ToolbarMeasure => ({
-  inner, gap: GAP, searchFull: 188, searchIcon: 32,
+  inner, gap: GAP,
   left: Array.from({ length: 6 }, () => item()),
-  right: [item(true), item(), item(), item(), item(true)],
+  right: [item(), item(true), item(), item(), item(), item(true)],
   ...over,
 })
 
@@ -19,26 +19,23 @@ const real = (inner: number, over: Partial<ToolbarMeasure> = {}): ToolbarMeasure
 function room(m: ToolbarMeasure, p: ToolbarPlan): number {
   const w = (items: ToolbarMeasure['left'], gone: number[]): number => items.filter((_, i) => !gone.includes(i)).reduce((n, it) => n + it.width + m.gap, 0)
   const l = w(m.left, p.collapsedLeft)
-  const r = w(m.right, p.collapsedRight) + (p.hideSearch ? 0 : p.compactSearch ? m.searchIcon : m.searchFull)
+  const r = w(m.right, p.collapsedRight)
   return m.inner - 2 * (Math.max(l, r) + SIDE_MARGIN)
 }
 
 describe('toolbar overflow plan', () => {
   test('1400: everything stays', () => {
-    assert.deepEqual(planToolbar(real(1400)), { collapsedLeft: [], collapsedRight: [], compactSearch: false, hideSearch: false })
+    assert.deepEqual(planToolbar(real(1400)), { collapsedLeft: [], collapsedRight: [] })
   })
-  test('940: the search is the magnifier, the icons stay, the capsule has its room', () => {
+  test('940: the icons and the magnifier stay, the capsule has its room', () => {
     const m = real(940 - 16), p = planToolbar(m)
-    assert.equal(p.compactSearch, true)
-    assert.equal(p.hideSearch, false)
     assert.deepEqual(p.collapsedRight, [])
     assert.ok(room(m, p) >= MIN_CENTER)
   })
   test('700: only ☰ and the bell are left, the capsule has its room', () => {
     const m = real(700 - 16), p = planToolbar(m)
     assert.deepEqual(p.collapsedLeft, [0, 1, 2, 3, 4, 5])
-    assert.deepEqual(p.collapsedRight, [1, 2, 3])
-    assert.equal(p.hideSearch, true)
+    assert.deepEqual(p.collapsedRight, [0, 2, 3, 4])
     assert.ok(room(m, p) >= MIN_CENTER)
   })
   test('never a collision: from 560 to 1500 px the room is kept whenever the sides can give it', () => {
@@ -55,7 +52,7 @@ describe('toolbar overflow plan', () => {
     assert.ok(!p.collapsedRight.includes(0) && !p.collapsedRight.includes(4))
   })
   test('gradual before all-at-once: left actions go last to first when the left is the wider side', () => {
-    const m = real(1000, { left: Array.from({ length: 6 }, () => item(false, 60)), searchFull: 40, searchIcon: 32, right: [item(true), item(true)] })
+    const m = real(1000, { left: Array.from({ length: 6 }, () => item(false, 60)), right: [item(), item(true), item(true)] })
     const p = planToolbar(m)
     assert.ok(p.collapsedLeft.length > 0 && p.collapsedLeft.length < 6)
     assert.equal(p.collapsedLeft[p.collapsedLeft.length - 1], 5)

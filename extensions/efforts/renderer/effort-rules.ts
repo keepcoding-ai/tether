@@ -1,7 +1,9 @@
 // The effort pane's pure rules: what the person may edit in place, which decisions stand at the top and in what order, the
 // words of the owner's state, the arguments of each request, and what a click on a card means. No DOM here.
+import type { Checklist, ChecklistCount } from '../checklist-rules.ts'
 import { isOpen, STATUSES, STATUS_LABEL, type Decision, type Effort, type Status } from '../rules.ts'
 import { OWNER_STATE_LABEL, type OwnerState } from './workbench-rules.ts'
+import type { SelectRow } from '../../../app/renderer/select-rules.ts'
 
 /** What the daemon's `read` gives (the part of it the pane uses; the body, attachments and activity are the next step's). */
 export interface EffortRead {
@@ -11,6 +13,9 @@ export interface EffortRead {
   attachments: unknown[]
   activity: unknown[]
   room?: string
+  /** The checklist's two trees and their leaf counts; absent from a tetherd older than the checklist. */
+  checklist?: Checklist
+  checklistCount?: ChecklistCount
 }
 
 /** What the sections ask of the pane: one act of the daemon (false after telling the person why it failed). */
@@ -71,8 +76,11 @@ export function linkHref(link: string | undefined): string | undefined {
   } catch { return undefined }
 }
 
-/** The five statuses, any of them reachable by anyone (no lock), each with its words. */
-export const STATUS_CHOICES: readonly { value: Status; text: string }[] = STATUSES.map(s => ({ value: s, text: STATUS_LABEL[s] }))
+/** The five statuses as a select lists them, any of them reachable by anyone (no lock): each with its dot (tokens.css: --effort-*), and a line before the one that ends the effort. */
+export const STATUS_ROWS: readonly SelectRow[] = STATUSES.flatMap((s): SelectRow[] => {
+  const option = { value: s, label: STATUS_LABEL[s], dot: `var(--effort-${s})` }
+  return s === 'done' ? ['sep', option] : [option]
+})
 
 /** The header's last button: "Concluir" until done, then "Reabrir". */
 export const closeVerb = (status: Status): 'close' | 'reopen' => (status === 'done' ? 'reopen' : 'close')
@@ -124,8 +132,8 @@ export const ownerStateText = (state: OwnerState): string => OWNER_STATE_LABEL[s
 /** The tab's title: the effort's own. */
 export const paneTitle = (title: string | undefined): string => (title && title !== '' ? title : 'Frente')
 
-/** The class of the places of the pane's document, in order (code sits between the attachments and the activity). */
-export const PLACES = { body: 'ef-place-body', attachments: 'ef-place-attachments', code: 'ef-place-code', activity: 'ef-place-activity' } as const
+/** The class of the places of the pane's document, in order (the checklist opens it, code sits between the attachments and the activity). */
+export const PLACES = { checklist: 'ef-place-checklist', body: 'ef-place-body', attachments: 'ef-place-attachments', code: 'ef-place-code', activity: 'ef-place-activity' } as const
 
 // ---- the Workbench's gestures ------------------------------------------------------------------------
 

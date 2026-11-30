@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import type { Decision } from '../../extensions/efforts/rules.ts'
 import {
   answerArgs, askArgs, closeVerb, effortIdOf, effortPaneId, gestureOf, linkHref, neighbourCard, openDecisions, ownerStateText, paneTitle, parseOptions,
-  peekSize, sendBackText, showReview, STATUS_CHOICES, textChange, titleChange,
+  peekSize, sendBackText, showReview, STATUS_ROWS, textChange, titleChange,
 } from '../../extensions/efforts/renderer/effort-rules.ts'
 
 const dec = (id: string, askedAt: string, extra: Partial<Decision> = {}): Decision => ({ id, question: `q ${id}`, askedBy: 'a1', askedByName: 'Ana', askedAt, ...extra })
@@ -39,7 +39,8 @@ describe('effort pane rules', () => {
   })
 
   test('the five statuses are all choices; Concluir becomes Reabrir at done; Conferir only at review', () => {
-    assert.deepEqual(STATUS_CHOICES.map(s => s.value), ['queued', 'doing', 'stalled', 'review', 'done'])
+    assert.deepEqual(STATUS_ROWS.map(r => (r === 'sep' ? r : 'value' in r ? r.value : '?')), ['queued', 'doing', 'stalled', 'review', 'sep', 'done'])
+    assert.deepEqual(STATUS_ROWS.flatMap(r => (r !== 'sep' && 'value' in r ? [r.dot] : [])), ['queued', 'doing', 'stalled', 'review', 'done'].map(s => `var(--effort-${s})`), 'every dot is a token of the one map')
     assert.equal(closeVerb('doing'), 'close')
     assert.equal(closeVerb('done'), 'reopen')
     assert.equal(showReview('review'), true)

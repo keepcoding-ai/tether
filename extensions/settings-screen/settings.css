@@ -10,7 +10,7 @@
 .st-pane .lnk { background: none; border: 0; color: var(--accent); padding: 0; font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .st-pane .lnk:hover { text-decoration: underline; }
 .st-pane .lnk svg { width: 13px; height: 13px; }
-.st-pane button:focus-visible, .st-pane select:focus-visible, .st-pane .st-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.st-pane button:focus-visible, .st-pane .st-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .st-head { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 8px; border-bottom: 1px solid var(--border); background: var(--bg-2); }
 .st-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .st-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 4px 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg-dim); }
@@ -64,9 +64,7 @@
 .st-switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
 .st-switch[aria-checked="true"] i { transform: translateX(14px); background: var(--on-accent); }
 .st-switch:disabled { opacity: .45; cursor: not-allowed; }
-.st-selwrap { position: relative; display: inline-flex; align-items: center; }
-.st-select { appearance: none; min-width: 200px; height: 28px; padding: 0 28px 0 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); font: 12.5px var(--ui); cursor: pointer; }
-.st-selwrap svg.caret { position: absolute; right: 8px; width: 13px; height: 13px; color: var(--fg-dim); pointer-events: none; }
+.st-select { min-width: 200px; }
 .st-input { width: min(100%, 320px); height: 28px; padding: 0 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); font: 12.5px var(--ui); outline: none; box-sizing: border-box; }
 .st-input.num { width: 120px; font-family: var(--mono); }
 .st-input:focus { border-color: var(--accent); }

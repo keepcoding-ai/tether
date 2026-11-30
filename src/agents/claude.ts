@@ -121,6 +121,63 @@ export function cleanEnv(source: NodeJS.ProcessEnv = process.env): Record<string
 /** Args that make Claude pick the session itself; `--session-id` is refused next to them (unless forking). */
 const PICKS_SESSION = new Set(['-c', '--continue', '-r', '--resume'])
 
+/**
+ * Claude's options that REQUIRE a value: the next arg is that value whatever it looks like. An option with an optional value
+ * needs no entry (Claude never takes an arg that starts with '-' for it), nor do the later values of a variadic one.
+ * An option missing here counts as one without a value.
+ */
+const TAKES_VALUE = new Set([
+  '--add-dir', '--advisor', '--agent', '--agent-color', '--agent-id', '--agent-name', '--agent-type', '--agents',
+  '--allowedTools', '--allowed-tools', '--append-subagent-system-prompt', '--append-subagent-system-prompt-file',
+  '--append-system-prompt', '--append-system-prompt-file', '--autocompact', '--betas', '--channels',
+  '--dangerously-load-development-channels', '--debug-file', '--disallowedTools', '--disallowed-tools', '--effort',
+  '--environment', '--fallback-model', '--file', '--input-format', '--json-schema', '--managed-settings',
+  '--max-budget-usd', '--max-thinking-tokens', '--max-turns', '--mcp-config', '--model', '--name', '--output-format',
+  '--parent-session-id', '--permission-mode', '--permission-prompt-tool', '--permission-prompts',
+  '--plan-mode-instructions', '--plugin-dir', '--plugin-dir-no-mcp', '--plugin-url', '--prefill',
+  '--remote-control-session-name-prefix', '--resume-drops-turn', '--resume-session-at', '--rewind-files', '--sdk-url',
+  '--session-began-as-copy', '--setting-sources', '--settings', '--system-prompt', '--system-prompt-file',
+  '--system-prompt-snapshot', '--task-budget', '--team-name', '--teammate-mode', '--thinking', '--thinking-display',
+  '--tools', '--workload',
+])
+
+/**
+ * `args` without the options that choose a session, nor their values. On a resume tether chooses it: a repeated `--resume`
+ * takes its last value, so the `--resume <base> --fork-session` a slot was created with would fork the base again at every
+ * resume and leave the slot's conversation behind. The args are read as Claude reads them (commander): the value of
+ * another option, and everything from `--` on, stay as they are.
+ */
+export function withoutSessionChoice(args: readonly string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--') return [...out, ...args.slice(i)]
+    const next = args[i + 1]
+    const optionalValue = next !== undefined && !next.startsWith('-')
+    if (a === '--resume') {
+      if (optionalValue) i++
+    } else if (a === '--session-id') {
+      i++
+    } else if (a === '--continue' || a === '--fork-session' || /^--(resume|continue|session-id|fork-session)=/.test(a)) {
+      continue
+    } else if (/^-[^-]/.test(a)) {
+      // Short options: the ones without a value may come together (`-pc`), and a value may be glued to its option (`-r<id>`).
+      let kept = '-'
+      let j = 1
+      for (; j < a.length && 'cphv'.includes(a[j]!); j++) if (a[j] !== 'c') kept += a[j]
+      if (a[j] !== 'r') kept += a.slice(j)
+      if (kept !== '-') out.push(kept)
+      if (j !== a.length - 1) continue // nothing left, or a glued value
+      if (a[j] === 'r' && optionalValue) i++
+      else if (a[j] === 'n' && next !== undefined) { out.push(next); i++ } // -n, --name <name>
+    } else {
+      out.push(a)
+      if (TAKES_VALUE.has(a) && next !== undefined) { out.push(next); i++ }
+    }
+  }
+  return out
+}
+
 async function plan(input: PlanInput): Promise<LaunchPlan> {
   const { slot, home, resume, extraArgs, profile } = input
   const cwd = await canonicalDir(resume ? resume.cwd : slot.cwd)
@@ -131,7 +188,8 @@ async function plan(input: PlanInput): Promise<LaunchPlan> {
   const own = [...(profile?.args ?? []), ...slot.args, ...extraArgs]
   if (resume) args.push('--resume', resume.sessionId)
   else if (!own.some((a) => PICKS_SESSION.has(a))) args.push('--session-id', randomUUID())
-  args.push(...own)
+  // Over the whole list, as Claude reads it; the slot's stored args stay, and a first open still uses them all.
+  args.push(...(resume ? withoutSessionChoice(own) : own))
   const env = withColorSupport(cleanEnv())
   // Every Bash call starts back in the pane's folder: an agent's `cd` never moves the pane's origin (tether keys on it).
   // Before the profile's env, so a profile can still turn it off.

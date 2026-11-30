@@ -7,6 +7,7 @@ import { Terminal } from '@xterm/xterm'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { LigaturesAddon } from '@xterm/addon-ligatures'
 import { WebglSlot, type WebglLoader } from './webgl-slot.ts'
+import { createSelect, type SelectButton } from './select-button.ts'
 import {
   DEFAULT_APPEARANCE, FONT_SIZE_RANGE, FONT_WEIGHT_STEP, fontLoadSpecs, fontOf, LINE_HEIGHT_RANGE, normalizeAppearance, SCROLLBACK_RANGE,
   TERMINAL_FONTS, TERMINAL_PRESETS, terminalFontOptions, terminalTheme, weightLabel, type TerminalAppearance, type TerminalFontId,
@@ -168,7 +169,7 @@ export const SAMPLE_LINES: string[] = [
 export class TerminalThemeDialog {
   private readonly dlg: HTMLDialogElement
   private readonly presets: HTMLElement
-  private readonly font: HTMLSelectElement
+  private readonly font: SelectButton
   private readonly weight: HTMLInputElement
   private readonly weightLabel: HTMLElement
   private readonly size: HTMLInputElement
@@ -193,7 +194,6 @@ export class TerminalThemeDialog {
     }
     this.dlg = $('dlg-term-theme')
     this.presets = $('term-presets')
-    this.font = $('term-font')
     this.weight = $('term-weight')
     this.weightLabel = $('term-weight-label')
     this.size = $('term-size')
@@ -203,14 +203,14 @@ export class TerminalThemeDialog {
     this.sampleHost = $('term-sample')
     this.ligatures = $('term-ligatures')
 
-    for (const f of TERMINAL_FONTS) {
-      const opt = document.createElement('option')
-      opt.value = f.id
-      opt.textContent = f.label
-      opt.style.fontFamily = `"${f.family}", var(--mono)` // the picker previews each face
-      opt.title = `${f.label} ${f.version} · ${f.license}`
-      this.font.append(opt)
-    }
+    this.font = createSelect({
+      label: 'Família',
+      value: this.current.font,
+      // The list previews each face.
+      rows: TERMINAL_FONTS.map(f => ({ value: f.id, label: f.label, font: `"${f.family}", var(--mono)`, tip: `${f.label} ${f.version} · ${f.license}` })),
+    })
+    this.font.element.id = 'term-font'
+    $('term-font').replaceWith(this.font.element)
     this.size.min = String(FONT_SIZE_RANGE.min); this.size.max = String(FONT_SIZE_RANGE.max); this.size.step = '1'
     this.lineHeight.min = String(LINE_HEIGHT_RANGE.min); this.lineHeight.max = String(LINE_HEIGHT_RANGE.max); this.lineHeight.step = String(LINE_HEIGHT_RANGE.step)
     this.scrollback.min = String(SCROLLBACK_RANGE.min); this.scrollback.max = String(SCROLLBACK_RANGE.max); this.scrollback.step = String(SCROLLBACK_RANGE.step)
@@ -221,10 +221,10 @@ export class TerminalThemeDialog {
       if (input.name === 'term-preset') this.change({ preset: input.value as TerminalAppearance['preset'] })
     })
     // A font change puts the ligatures switch on that font's default (one change, one save); the switch can be flipped after.
-    this.font.addEventListener('change', () => {
-      const font = fontOf(this.font.value)
+    this.font.onChange = id => {
+      const font = fontOf(id)
       this.change({ font: font.id, ligatures: font.ligaturesByDefault })
-    })
+    }
     this.ligatures.addEventListener('change', () => this.change({ ligatures: this.ligatures.checked }))
     this.weight.addEventListener('input', () => { this.weightLabel.textContent = weightLabel(Number(this.weight.value)) })
     this.weight.addEventListener('change', () => this.change({ fontWeight: Number(this.weight.value) }))

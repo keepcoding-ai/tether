@@ -1,0 +1,44 @@
+/* The effort's checklist (effort-checklist.ts). Classes carry the prefix ef-cl (ef-ck is the count on the cards); `data-tier` on the section is the pane's tier.
+   The rows are not buttons, so the Workbench's default for its controls (efforts.css) does not reach them. */
+.ef-cl { --ck-font: 13px; --ck-row: 28px; --ck-step: 18px; --ck-mark: 16px; gap: 22px; }
+.ef-cl-list { min-width: 0; }
+.ef-cl-h { display: flex; align-items: baseline; gap: 8px; padding: 0 6px 4px; }
+.ef-cl-t { margin: 0; font-size: var(--ck-font); font-weight: 600; }
+.ef-cl-count, .ef-cl-n { color: var(--fg-dim); font-size: calc(var(--ck-font) - 1px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.ef-cl-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; box-sizing: border-box; min-height: var(--ck-row); padding: calc((var(--ck-row) - 1.4em) / 2) 6px;
+  padding-left: calc(6px + var(--ck-level, 0) * var(--ck-step)); border-radius: 6px; font-size: var(--ck-font); line-height: 1.4; cursor: pointer; user-select: none; }
+.ef-cl-row:hover { background: var(--bg-hover); }
+.ef-cl-row:focus { outline: none; }
+.ef-cl-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ef-cl-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ef-cl-n { flex: none; line-height: calc(var(--ck-font) * 1.4); }
+
+/* The state is a shape first (an empty box, a play, a tick), then a colour. */
+.ef-cl-mark { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; width: var(--ck-mark); height: var(--ck-mark);
+  margin-top: calc((1.4em - var(--ck-mark)) / 2); border: 1.5px solid var(--fg-dim); border-radius: 4px; font-size: calc(var(--ck-mark) - 5px); }
+.ef-cl-row[data-state="doing"] .ef-cl-mark { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.ef-cl-row[data-state="done"] .ef-cl-mark { border-color: var(--ok); background: var(--ok); color: var(--bg); }
+.ef-cl-row[data-state="doing"]:not(.group) .ef-cl-text { font-weight: 600; }
+.ef-cl-row[data-state="doing"]:not(.group) .ef-cl-n { color: var(--accent); }
+.ef-cl-row[data-state="done"] .ef-cl-text { color: var(--fg-dim); }
+
+/* A group: the caret in the place of the box, a stronger text and its count. */
+.ef-cl-row.group .ef-cl-text { font-weight: 600; }
+.ef-cl-row.group .ef-cl-mark { border-color: transparent; background: none; color: var(--fg-dim); font-size: calc(var(--ck-mark) - 2px); }
+.ef-cl-row.group .ef-cl-mark svg.ph { transition: transform .12s; }
+.ef-cl-row.group[aria-expanded="false"] .ef-cl-mark svg.ph { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .ef-cl-row.group .ef-cl-mark svg.ph { transition: none; } }
+
+/* mobile: larger text and rows, a short step so six levels still leave room for the text */
+[data-tier="mobile"] > .ef-cl { --ck-font: 14px; --ck-row: 40px; --ck-step: 12px; --ck-mark: 18px; }
+/* the width goes to the step's text: its state is still the play, the weight and the accessible name */
+[data-tier="mobile"] > .ef-cl .ef-cl-row:not(.group) .ef-cl-n { display: none; }
+[data-tier="tablet"] > .ef-cl { --ck-row: 32px; }
+/* wide: read from afar */
+[data-tier="wide"] > .ef-cl { --ck-font: 17px; --ck-row: 42px; --ck-step: 28px; --ck-mark: 22px; gap: 32px; }
+
+@media (pointer: coarse) {
+  .ef-cl.ef-cl { --ck-row: 44px; }
+  .ef-place-checklist .ef-ep-doc-fold { min-height: 44px; }
+}

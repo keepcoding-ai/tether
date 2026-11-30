@@ -1,5 +1,6 @@
 // The effort's properties: a two-column table, each value edited in place (a click turns it into a field; Enter saves, Esc
 // undoes). A save is a `set` (or a `tag` for labels) as the person. A cell being edited is never repainted by an event.
+import { createSelect } from '../../../app/renderer/select-button.ts'
 import type { Label } from '../rules.ts'
 import { labelChip } from './card.ts'
 import { DESK_RULE_TEXT, NEW_DESK_RETRY, NEW_DESK_VALUE, deskOptions, isUnknownDeskRefusal, deskView, newDeskName } from './desk-rules.ts'
@@ -66,21 +67,20 @@ export function createProps(deps: PropsDeps): Props {
   }
   // Mesa and Issue share a line.
   const mesa = place('desk', 'Mesa', false)
-  const deskSel = el('select', 'ef-sel')
-  deskSel.setAttribute('aria-label', 'Mesa')
+  const deskSel = createSelect({ label: 'Mesa', className: 'ef-sel', rows: [], value: '' })
   const deskRule = el('span', 'ef-pr-deskrule', DESK_RULE_TEXT)
   const deskErr = el('span', 'ef-pr-deskerr')
   deskErr.setAttribute('role', 'alert')
   deskErr.hidden = true
-  mesa.v.append(deskSel, deskRule, deskErr)
-  deskSel.addEventListener('change', () => {
+  mesa.v.append(deskSel.element, deskRule, deskErr)
+  deskSel.onChange = picked => {
     if (!cur) return
     const was = cur.effort.desk ?? ''
     deskErr.hidden = true
     // The refusal (a system desk, a repeated name) is worded here, beside the field, with no dialog.
     // "Nova mesa para este effort": the desk is born with the effort's title, then given to it by the same `set`.
-    const fresh = deskSel.value === NEW_DESK_VALUE && deps.createDesk !== undefined
-    const desk = fresh ? deps.createDesk!(newDeskName(cur.effort)) : deskSel.value
+    const fresh = picked === NEW_DESK_VALUE && deps.createDesk !== undefined
+    const desk = fresh ? deps.createDesk!(newDeskName(cur.effort)) : picked
     const effort = cur.effort.id
     const give = async (): Promise<void> => {
       for (let n = 1; ; n++) {
@@ -95,7 +95,7 @@ export function createProps(deps: PropsDeps): Props {
       deskErr.textContent = (e as Error).message || 'Não foi possível trocar a mesa.'
       deskErr.hidden = false
     })
-  })
+  }
   const issue = place('link', 'Issue', false)
   buildText(issue.v, TEXT_PROPS[2])
 
@@ -200,19 +200,15 @@ export function createProps(deps: PropsDeps): Props {
       cur = r
       const e = r.effort
       for (const p of TEXT_PROPS) paintText(p.key, r)
-      if (document.activeElement !== deskSel) {
+      { // the button keeps the focus after a pick; its menu is a snapshot, so repainting the label is always safe
         const known = deps.desks()
-        deskSel.replaceChildren(...deskOptions(known, deps.createDesk !== undefined).map(o => new Option(o.text, o.value)))
         const view = deskView(e, new Map(known.map(d => [d.id, d.name])))
-        if (view?.gone) {
-          // A desk that is gone is not offered, only shown: grey, with its id in the tooltip.
-          const gone = new Option(view.text, view.id)
-          gone.title = view.id
-          deskSel.append(gone)
-        }
+        // A desk that is gone is not offered, only shown: grey, with its id in the tooltip.
+        deskSel.setOptions(deskOptions(known, deps.createDesk !== undefined).map(o => ({ value: o.value, label: o.text })), view?.gone ? { value: view.id, label: view.text } : undefined)
         deskSel.value = e.desk ?? ''
-        deskSel.classList.toggle('gone', view?.gone === true)
-        deskSel.title = view?.gone ? view.id : ''
+        deskSel.element.classList.toggle('gone', view?.gone === true)
+        deskSel.element.dataset.keepTitle = '1'
+        deskSel.element.title = view?.gone ? view.id : (deskSel.element.querySelector('.tsel-t')?.textContent ?? '')
         deskRule.hidden = view === undefined || view.gone
       }
       const byId = new Map(deps.labels().map(l => [l.id, l]))

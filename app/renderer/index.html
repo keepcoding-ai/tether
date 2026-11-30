@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="../dist/renderer.css">
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="select.css">
   <link rel="stylesheet" href="note.css">
   <link rel="stylesheet" href="../../extensions/keybindings-screen/keybindings.css">
   <link rel="stylesheet" href="../../extensions/settings-screen/settings.css">
@@ -29,6 +30,7 @@
   <link rel="stylesheet" href="../../extensions/regency/renderer/regency.css">
   <link rel="stylesheet" href="../../extensions/efforts/renderer/efforts.css">
   <link rel="stylesheet" href="../../extensions/efforts/renderer/views.css">
+  <link rel="stylesheet" href="../../extensions/efforts/renderer/effort-checklist.css">
   <link rel="stylesheet" href="../../extensions/remote/renderer/remote.css">
   <link rel="stylesheet" href="../../extensions/sync/sync.css">
   <link rel="stylesheet" href="../../extensions/context/context.css">
@@ -57,10 +59,12 @@
     <div class="tb-right">
       <!-- The session search (app/renderer/session-search.ts): find any tab, of any kind and place, by name and jump to it. -->
       <div id="session-search" class="session-search">
-        <span class="i ss-glyph" data-icon="magnifying-glass"></span>
         <button id="ss-open" class="ib ss-open" type="button" title="Buscar guia…" aria-label="Buscar guia"><span class="i" data-icon="magnifying-glass"></span></button>
-        <input type="text" placeholder="Buscar guia…" aria-label="Buscar guia" role="combobox" aria-expanded="false" aria-controls="ss-list" spellcheck="false" autocomplete="off">
-        <div id="ss-list" class="ss-list" role="listbox" hidden></div>
+        <div class="ss-box">
+          <span class="i" data-icon="magnifying-glass"></span>
+          <input type="text" placeholder="Buscar guia…" aria-label="Buscar guia" role="combobox" aria-expanded="false" aria-controls="ss-list" spellcheck="false" autocomplete="off">
+          <div id="ss-list" class="ss-list" role="listbox" hidden></div>
+        </div>
       </div>
       <!-- The bell (app/renderer/bell.ts): recent attention, the system toasts' level and a temporary mute. -->
       <div class="dropdown" id="bell-wrap">
@@ -269,7 +273,7 @@
         <legend><span class="i" data-icon="text-aa"></span>Fonte</legend>
         <label class="field">
           <span>Família</span>
-          <select id="term-font" class="select"><button type="button"><selectedcontent></selectedcontent></button></select>
+          <span id="term-font"></span>
         </label>
         <label class="field check ligatures">
           <input type="checkbox" id="term-ligatures" name="term-ligatures">

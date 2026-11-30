@@ -47,6 +47,7 @@ import { quickCwd } from './drawer-cwd-rules.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { bulkCloseSituation, forgetEndedSituation, stopHeldSituation, turnState } from './sessions-rules.ts'
 import { closedSessionsOf, closedSignature, type ClosedSession } from './closed-sessions-rules.ts'
+import { setSelectMenu, type SelectMenu } from './select-button.ts'
 import { createSessionsMenu, type SessionsMenu } from './sessions-menu.ts'
 import { createQuickMenu, type QuickMenu } from './quick-menu.ts'
 import { setupToolbarOverflow } from './toolbar-overflow.ts'
@@ -63,6 +64,7 @@ import { openMoveDialog } from './move-dialog.ts'
 import { openSessionsDialog, refreshSessionsDialog } from './sessions-dialog.ts'
 import { buildTree, DRAWER_SCOPE, type FrameViewJSON, type MoveMode, type MoveOp, type ScopeModel } from './move-rules.ts'
 import { drawerOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orphanedPanels, planRestore, withSystemDesk } from './layout.ts'
+import { goToPill, litPill, PanePillRegistry, pillTargets, type PillTarget } from './system-pill-rules.ts'
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
 import { SideBars } from './sidebars.ts'
 import { otherSide, PadRegistry, panelIdsOfPad, padToggleCommand, SIDE_LABEL } from './sidebar-rules.ts'
@@ -237,6 +239,8 @@ const padRegistry = new PadRegistry()
 const statusRegistry = new StatusRegistry()
 /** The system desks the extensions declare (`contributes.systemDesks`), mirrored into the DeskSet by setupDock. */
 const systemDeskRegistry = new SystemDeskRegistry()
+/** The panes the extensions pin in the capsule (`contributes.panePills`). */
+const panePillRegistry = new PanePillRegistry(() => renderSystemPills())
 let statusBar: StatusBar | undefined
 const padTypes = new Map<string, PadType>()
 let sidebars: SideBars | undefined
@@ -251,6 +255,7 @@ let focusedPad: FramesPad | undefined
 function setFocusedPad(pad: FramesPad | undefined): void {
   if (pad === focusedPad) return
   focusedPad = pad
+  renderSystemPills()
   scheduleKeyboardTab()
   for (const id of desks.allDeskIds) desks.desk(id)?.paintFocus()
   for (const p of framePads) p.desk.paintFocus()
@@ -657,7 +662,7 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk'): DeskHost {
     },
     singleFrame: scope instanceof FramesPad,
     onEdge: (target, op, frameId, at) => onEdge(target, op, frameId, at, scope === 'drawer' ? drawer.desk : scope instanceof FramesPad ? scope.desk : undefined),
-    onActivePanelChange: () => { noteActive(currentDesk().activePanel?.id); markSeenIfWatched(); notifyActivePane(); scheduleKeyboardTab() },
+    onActivePanelChange: () => { renderSystemPills(); noteActive(currentDesk().activePanel?.id); markSeenIfWatched(); notifyActivePane(); scheduleKeyboardTab() },
     // The desks always paint the Foco de Mesa (it changes only by a click/focus in a desk); a pad with the keyboard and
     // the open drawer paint a neutral outline on their frame instead, never the desk colour.
     focusKind: () => scope === 'drawer' ? 'drawer' : scope instanceof FramesPad ? (focusedPad === scope ? 'keyboard' : 'none') : 'foco',
@@ -689,7 +694,10 @@ function setupDock(): void {
     overflowMenu: (entries, x, y, pick, opener) => showContextMenu(x, y, entries.map(e => ({ icon: 'cards' as const, label: e.attention > 0 ? `${e.name} (${e.attention})` : e.name, ...overflowSealsTrail(e.seals), run: () => pick(e.id) })), opener),
     hint: position => shortcutHint(`desk.go.${position}`),
     move: (id, to) => desks.move(id, to),
-    toggleSystem: id => desks.toggleSystem(id),
+    goToPill: id => {
+      const target = fixedPills().find(t => t.id === id)
+      if (target) goToPill(target, { enterDesk: enterSystemDesk, hasPane: p => !!findPanel(p), revealPane, run: command => { void commands.run(command, 'menu') } })
+    },
     optionsMenu: (x, y, opener) => {
       // A radio pair: the leading icon is the mark (filled = chosen). A ui from before the setting reads as the default.
       const label = ui.fixedDeskLabel ?? DEFAULT_UI.fixedDeskLabel
@@ -1191,8 +1199,8 @@ function notifySystemDeskActive(): void {
 
 /**
  * Declares a system desk for this run: a complete desk outside the queue (no number, no rename, no reorder, not in the
- * next/previous cycle) with a pill in the capsule beside the Gaveta's and a "Ir para <title>" command. The pill, or the
- * command, enters it and, again, goes back to the desk the person was on. What it holds is saved in `systemDesks` of
+ * next/previous cycle) with a pill in the capsule beside the Gaveta's and a "Ir para <title>" command. The pill always
+ * goes to it; the command enters it and, again, goes back to the desk the person was on. What it holds is saved in `systemDesks` of
  * layout.json under `id`, and reopens there the next time it is declared. Returns the function that takes it back
  * (undeclares it): the pill and the command go, the person leaves it for the desk they came from, its panels stop being
  * shown, and what it held stays in layout.json untouched.
@@ -1215,10 +1223,34 @@ function declareSystemDesk(decl: { id: string; title: string; icon?: IconName; c
   }
 }
 
+/** The capsule's fixed pills now, in order. */
+function fixedPills(): PillTarget[] {
+  return pillTargets(desks.systemDesks.map(d => { const pane = systemDeskRegistry.get(d.id)?.pane; return { id: d.id, ...(pane ? { pane } : {}) } }), panePillRegistry.all())
+}
+
+/** A system desk to the front (the open drawer closes); already the visible one, the keyboard goes to its active pane. */
+function enterSystemDesk(id: string): void {
+  if (drawer.isOpen) setDrawerOpen(false)
+  if (desks.activeDeskId === id) focusActivePane()
+  else desks.switchTo(id)
+}
+
+function renderSystemPills(): void {
+  if (!strip || !desks) return
+  const targets = fixedPills()
+  const lit = litPill(targets, { desk: desks.activeDeskId, focused: currentDesk()?.activePanel?.id, deskPane: desks.activePanel?.id })
+  strip.renderSystem(targets.map(t => {
+    if (t.kind === 'pane') return { id: t.id, title: t.title, icon: t.icon as IconName, active: t.id === lit }
+    const icon = systemIcons.get(t.id)
+    const badge = badges.get(t.id)
+    return { id: t.id, title: deskName(t.id), ...(icon ? { icon } : {}), active: t.id === lit, attention: deskAttention(t.id), ...(badge ? { badge } : {}) }
+  }))
+}
+
 function renderStrip(): void {
   if (!strip || !desks) return
   strip.render(desks.desks, desks.activeDeskId, deskMarkOf)
-  strip.renderSystem(desks.systemDesks.map(d => ({ id: d.id, title: d.name, ...(systemIcons.has(d.id) ? { icon: systemIcons.get(d.id)! } : {}), active: d.id === desks.activeDeskId, attention: deskAttention(d.id), ...(badges.get(d.id) ? { badge: badges.get(d.id)! } : {}) })))
+  renderSystemPills()
   const active = desks.desks.find(d => d.id === desks.activeDeskId)
   // On the workbench: the line spans the window (over the side bars) and the pads' frames take the colour for the F6 outline.
   // A system desk showing tints the line with its own colour, not with the last queue desk's.
@@ -3837,10 +3869,11 @@ function rowIcon(name: string): SVGSVGElement[] {
 /**
  * A floating menu at (x, y), closed by a click anywhere else, Esc, or picking an item. `opener` is the button that
  * opened it: it reads aria-expanded while the menu is up, and Esc (or a pick that leaves nothing focused) gives the
- * focus back to it. Keys: Up/Down (wrapping), Home/End, Enter/Space, Esc, Tab (closes).
+ * focus back to it. Keys: Up/Down (wrapping), Home/End, Enter/Space, Esc, Tab (closes). `onClose` runs however it closes.
+ * Opened from a modal dialog it lives inside the dialog, in the top layer: outside, it would be inert and under it.
  */
-function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpener?: HTMLElement): void {
-  if (menuCapture) { menuCapture.push(...items); return }
+function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpener?: HTMLElement, onClose?: () => void): SelectMenu | undefined {
+  if (menuCapture) { menuCapture.push(...items); return undefined }
   const opener = explicitOpener ?? menuOpener
   menuOpener = undefined
   const active = document.activeElement
@@ -3852,6 +3885,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const close = (refocus: boolean): void => {
     menu.remove(); document.removeEventListener('click', onDoc, true); document.removeEventListener('keydown', onKey, true)
     opener?.setAttribute('aria-expanded', 'false')
+    onClose?.()
     if (refocus && owner?.isConnected) owner.focus()
   }
   const onDoc = (ev: Event): void => { if (!menu.contains(ev.target as Node)) close(false) }
@@ -3912,7 +3946,9 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     return li
   }
   for (const item of items) menu.append(rowOf(item, false))
-  document.body.append(menu)
+  const modal = opener?.closest('dialog:modal')
+  ;(modal ?? document.body).append(menu)
+  if (modal) { menu.popover = 'manual'; menu.showPopover() }
   // Keep it on screen: measure, then clamp to the window.
   const r = menu.getBoundingClientRect()
   menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`
@@ -3920,6 +3956,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   document.addEventListener('click', onDoc, true)
   document.addEventListener('keydown', onKey, true)
   menu.querySelector<HTMLElement>('li[role^=menuitem]')?.focus()
+  return { element: menu, close: () => close(false) }
 }
 
 /**
@@ -5913,6 +5950,7 @@ function contributeDeclared(manifest: ExtensionManifest, store: DisposableStore)
   for (const s of c.status ?? []) store.add(statusRegistry.declare({ ...s, extension: manifest.id }))
   // System desks: declared in the registry; the dock mirrors them into the DeskSet (and takes them back with the store).
   for (const d of c.systemDesks ?? []) store.add(systemDeskRegistry.declare({ ...d, extension: manifest.id }))
+  for (const p of c.panePills ?? []) store.add(panePillRegistry.declare(manifest.id, p))
   for (const p of c.pads ?? []) {
     store.add(padRegistry.register({ ...p, extension: manifest.id }))
     store.add(toDisposable(commands.register({
@@ -6157,7 +6195,7 @@ function activateRendererExtensions(): void {
       },
       menus: {
         app: (item: RegistryMenuItem<CommandContext>) => add(menuRegistry.appendMenuItem(MenuId.App, item as RegistryMenuItem)),
-        context: (x, y, entries: ContextMenuEntry[]) => showContextMenu(x, y, fromExtMenu(entries)),
+        context: (x, y, entries: readonly ContextMenuRow[], opener) => showContextMenu(x, y, fromExtMenu(entries), opener),
       },
       links: {
         follow: (target, origin) => openLink(target, origin),
@@ -6370,6 +6408,7 @@ manager = new ProfileManager({
   delete: id => window.tether.deleteProfile(id),
   reload: loadProfiles,
 })
+setSelectMenu((x, y, rows, opener, onClose) => showContextMenu(x, y, fromExtMenu(rows), opener, onClose))
 themeDialog = new TerminalThemeDialog({
   appearance: () => appearance,
   scheme: () => theme.scheme,

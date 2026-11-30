@@ -6,6 +6,7 @@
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DrawCtx } from './card.ts'
+import { createSelect } from '../../../app/renderer/select-button.ts'
 import { openCreateDialog } from './create-dialog.ts'
 import { el } from './dom.ts'
 import { WORKBENCH_HINTS } from './effort-rules.ts'
@@ -61,7 +62,7 @@ export class WorkbenchPane implements IContentRenderer {
   private tier: Tier = 'desktop'
 
   private readonly sub = el('span', 'ef-sub')
-  private readonly deskSel = el('select', 'ef-sel ef-desksel')
+  private readonly deskSel = createSelect({ label: 'Mesa', className: 'ef-sel ef-desksel', rows: [], value: '' })
   private readonly viewBtns = new Map<ViewKey, HTMLButtonElement>()
   private readonly pill = el('button', 'ef-pill')
   private readonly newBtn = el('button', 'ef-btn pri')
@@ -235,9 +236,9 @@ export class WorkbenchPane implements IContentRenderer {
     const head = el('div', 'ef-head')
     const title = el('div', 'ef-wb-title')
     title.append(glyph('kanban'), el('span', 'ef-wb-name', 'Bancada'), this.sub)
-    this.deskSel.setAttribute('aria-label', 'Mesa')
-    this.deskSel.title = 'Ver a bancada de uma mesa'
-    this.deskSel.addEventListener('change', () => { this.set({ desk: this.deskSel.value }) })
+    this.deskSel.element.dataset.keepTitle = '1'
+    this.deskSel.element.title = 'Ver a bancada de uma mesa'
+    this.deskSel.onChange = v => { this.set({ desk: v }) }
     const seg = el('div', 'ef-seg')
     seg.setAttribute('role', 'group')
     seg.setAttribute('aria-label', 'Vista')
@@ -264,7 +265,7 @@ export class WorkbenchPane implements IContentRenderer {
     this.newBtn.addEventListener('click', () => { void this.openCreate(this.newBtn) })
     const right = el('div', 'ef-head-r')
     right.append(this.pill, this.newBtn)
-    head.append(title, this.deskSel, seg, right)
+    head.append(title, this.deskSel.element, seg, right)
     this.element.append(head)
     this.notice.hidden = true
   }
@@ -299,18 +300,14 @@ export class WorkbenchPane implements IContentRenderer {
     const sig = JSON.stringify(choices)
     if (sig !== this.deskSig) {
       this.deskSig = sig
-      this.deskSel.replaceChildren(
-        new Option(`Todas as mesas · ${choices.total}`, ''),
-        ...choices.desks.map(d => {
-          const o = new Option(`${deskMap.has(d.id) ? d.name : DESK_GONE_TEXT} · ${d.count}`, d.id)
-          if (!deskMap.has(d.id)) o.title = d.id
-          return o
-        }),
-        new Option(`Sem mesa · ${choices.none}`, NO_DESK),
-      )
+      this.deskSel.setOptions([
+        { value: '', label: `Todas as mesas · ${choices.total}` },
+        ...choices.desks.map(d => ({ value: d.id, label: `${deskMap.has(d.id) ? d.name : DESK_GONE_TEXT} · ${d.count}` })),
+        { value: NO_DESK, label: `Sem mesa · ${choices.none}` },
+      ])
     }
     this.deskSel.value = this.state.desk
-    this.deskSel.classList.toggle('on', this.state.desk !== '')
+    this.deskSel.element.classList.toggle('on', this.state.desk !== '')
 
     const { base, shown } = visible(all, this.state)
     this.sub.textContent = effortsLabel(base.length)

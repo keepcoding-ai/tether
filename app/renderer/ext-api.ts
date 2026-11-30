@@ -877,8 +877,11 @@ export interface TetherUi {
   menus: {
     /** An item of the ≡ menu; the core fixes the group order (app/renderer/app-menu.ts APP_MENU_GROUPS). */
     app(item: MenuItem<CommandContext>): IDisposable
-    /** A floating context menu at page coordinates. */
-    context(x: number, y: number, entries: ContextMenuEntry[]): void
+    /**
+     * A floating context menu at page coordinates. `opener` is the button that opened it: it reads aria-expanded while the menu
+     * is up and gets the focus back when it closes. Rows may include headings (the select button's groups).
+     */
+    context(x: number, y: number, entries: readonly ContextMenuRow[], opener?: HTMLElement): void
   }
   /** The app's links (app/renderer/link-open.ts, link-menu.ts): one opener and one right-click menu for every surface. */
   links: {

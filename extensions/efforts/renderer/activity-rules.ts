@@ -51,7 +51,7 @@ const decisionTail = (s: string | undefined): { id: string; text: string } => {
 export function changeWords(e: ActivityEntry, w: ActivityWords = {}, pairedOwner = false): string | undefined {
   if (e.kind === 'note') return e.text ?? ''
   const { field, from, to } = e
-  if (field === 'desk-owner') return e.text ?? ''
+  if (field === 'desk-owner' || field === 'checklist') return e.text ?? ''
   switch (field) {
     case 'created': return `criou a frente ${quoted(to)}`
     case 'title': return `renomeou a frente: ${short(from)} → ${short(to)}`

@@ -5,7 +5,7 @@
 //   term.js     the terminal of "Espiar" (src/peek-term.ts, xterm.js), loaded by app.js only when a peek opens
 //   app.css     one sheet, in this order: the app's tokens (app/renderer/tokens.css) and its 12 hues (app/shared/palette.ts),
 //               the client's own screens (app.css), what the shared screen takes from the app's sheet (shell.css), the
-//               shared screen's own two sheets as they are (channels.css, regency.css), xterm's sheet, and the Regency's
+//               tether's select (app/renderer/select.css), the shared screen's own two sheets as they are (channels.css, regency.css), xterm's sheet, and the Regency's
 //               casing on the web (regency.css)
 //   index.html  the template with the relay written into <meta name="tether-relay"> and the CSP's connect-src
 //   manifest.webmanifest, icons/  what makes it installable (icons.mjs draws the PNGs)
@@ -71,6 +71,7 @@ const SHEETS = [
   undefined, // the 12 hues, generated
   join(here, 'app.css'),
   join(here, 'shell.css'),
+  join(repoRoot, 'app', 'renderer', 'select.css'),
   join(repoRoot, 'extensions', 'channels', 'renderer', 'channels.css'),
   join(repoRoot, 'extensions', 'regency', 'renderer', 'regency.css'),
   // The terminal's own sheet (the screen of "Espiar"); the web's casing of it comes after, in regency.css.

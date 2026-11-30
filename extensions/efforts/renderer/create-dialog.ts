@@ -3,6 +3,7 @@
 // the words of a refusal, or undefined when it was created.
 import type { Label } from '../rules.ts'
 import { labelChip } from './card.ts'
+import { createSelect } from '../../../app/renderer/select-button.ts'
 import { el } from './dom.ts'
 import type { AgentRef, DeskRef } from './host.ts'
 
@@ -37,13 +38,18 @@ export function openCreateDialog(host: HTMLElement, input: CreateInput, opener: 
     title.placeholder = 'O que precisa ser feito'
     title.maxLength = 200
     title.setAttribute('aria-required', 'true')
-    const owner = el('select', 'ef-input')
-    if (input.agents.length === 0) owner.append(new Option('Nenhum agente vivo', ''))
-    else owner.append(new Option('Escolha o dono', ''), ...input.agents.map(a => new Option(a.name, a.id)))
-    owner.setAttribute('aria-required', 'true')
-    const desk = el('select', 'ef-input')
-    desk.append(new Option('Sem mesa', ''), ...input.desks.map(d => new Option(d.name, d.id)))
-    desk.value = input.desks.some(d => d.id === input.desk) ? input.desk : ''
+    const owner = createSelect({
+      label: 'Dono', className: 'ef-input',
+      rows: input.agents.map(a => ({ value: a.id, label: a.name })),
+      value: '', placeholder: input.agents.length === 0 ? 'Nenhum agente vivo' : 'Escolha o dono',
+      disabled: input.agents.length === 0,
+    })
+    owner.element.setAttribute('aria-required', 'true')
+    const desk = createSelect({
+      label: 'Mesa', className: 'ef-input',
+      rows: [{ value: '', label: 'Sem mesa' }, ...input.desks.map(d => ({ value: d.id, label: d.name }))],
+      value: input.desks.some(d => d.id === input.desk) ? input.desk : '',
+    })
     const picked = new Set<string>()
     const labels = el('div', 'ef-pick')
     for (const l of input.labels) {
@@ -69,7 +75,7 @@ export function openCreateDialog(host: HTMLElement, input: CreateInput, opener: 
     create.type = 'submit'
     const actions = el('div', 'ef-actions')
     actions.append(cancel, create)
-    box.append(el('h2', 'ef-dialog-t', 'Nova frente'), field('Título', title), field('Dono', owner), field('Mesa', desk), field('Etiquetas', labels), err, actions)
+    box.append(el('h2', 'ef-dialog-t', 'Nova frente'), field('Título', title), field('Dono', owner.element), field('Mesa', desk.element), field('Etiquetas', labels), err, actions)
     veil.append(box)
     host.append(veil)
 

@@ -230,3 +230,14 @@ export function ownerState(agent: { alive: boolean; busy: boolean } | undefined,
 /** "1 decisão sua" / "N decisões suas". */
 export const decisionsLabel = (n: number): string => (n === 1 ? 'decisão sua' : 'decisões suas')
 export const effortsLabel = (n: number): string => `${n} ${n === 1 ? 'frente' : 'frentes'}`
+
+/** What a card says about the checklist: "3 de 7" for the milestones (agent list) and "2 para você" for what the person still owes. */
+export function checklistSigns(s: Pick<Summary, 'checklist'>): { marks?: string; user?: string } {
+  const c = s.checklist
+  if (!c) return {}
+  const out: { marks?: string; user?: string } = {}
+  if (c.agent.total > 0) out.marks = `${c.agent.done} de ${c.agent.total}`
+  const left = c.user.total - c.user.done
+  if (left > 0) out.user = `${left} para você`
+  return out
+}

@@ -1,6 +1,6 @@
 // The toolbar's overflow (DOM): measures the real widths (ResizeObserver, not a fixed breakpoint) and applies the plan of
 // toolbar-overflow-rules.ts. A collapsed icon gets `data-tb-collapsed` (display:none; every one is also an item of the ☰
-// menu); the search gets `.compact` (a magnifier icon, expanded by session-search.ts). Always on the bar: ☰, the bell, and
+// menu). Always on the bar: ☰, the bell, and
 // any icon showing an alert or state (connection down, a status icon in warn/error, a pressed toggle, a counter).
 import { planToolbar } from './toolbar-overflow-rules.ts'
 
@@ -17,7 +17,6 @@ function isPinned(el: HTMLElement): boolean {
 export function setupToolbarOverflow(bar: HTMLElement): { refresh(): void } {
   const left = bar.querySelector<HTMLElement>('.tb-left')!
   const right = bar.querySelector<HTMLElement>('.tb-right')!
-  const search = bar.querySelector<HTMLElement>('#session-search')!
   let frame = 0
 
   const pass = (): void => {
@@ -26,25 +25,17 @@ export function setupToolbarOverflow(bar: HTMLElement): { refresh(): void } {
     const inner = bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
     if (inner <= 0) return // hidden window: nothing is laid out
     const lefts = [...left.children] as HTMLElement[]
-    const rights = ([...right.children] as HTMLElement[]).filter(el => el !== search)
+    const rights = [...right.children] as HTMLElement[]
     // Natural widths first (synchronous: nothing paints in between).
-    for (const el of [...lefts, ...rights, search]) el.removeAttribute(ATTR)
+    for (const el of [...lefts, ...rights]) el.removeAttribute(ATTR)
     const gap = parseFloat(getComputedStyle(left).columnGap) || 0
-    const ss = getComputedStyle(search)
     const plan = planToolbar({
       inner, gap,
       left: lefts.map(el => ({ width: el.offsetWidth, pinned: isPinned(el) })),
       right: rights.map(el => ({ width: el.offsetWidth, pinned: isPinned(el) })),
-      searchFull: 180 + (parseFloat(ss.marginRight) || 0) + gap,
-      searchIcon: 30 + gap,
     })
     lefts.forEach((el, i) => el.toggleAttribute(ATTR, plan.collapsedLeft.includes(i)))
     rights.forEach((el, i) => el.toggleAttribute(ATTR, plan.collapsedRight.includes(i)))
-    search.toggleAttribute(ATTR, plan.hideSearch)
-    if (search.classList.contains('compact') !== plan.compactSearch) {
-      search.classList.toggle('compact', plan.compactSearch)
-      if (!plan.compactSearch) { search.classList.remove('expanded'); search.style.left = ''; search.style.width = '' }
-    }
   }
   const refresh = (): void => { if (!frame) frame = requestAnimationFrame(pass) }
 
