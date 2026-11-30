@@ -6,6 +6,7 @@ import type { MenuPin } from '../../app/renderer/ext-api.ts'
 import { controlTexts, type Control } from './control-rules.ts'
 import { PERSON_NAME, shortName } from './rules.ts'
 import { isPersonOwned } from './tab-rules.ts'
+import { DESK_ID } from './manifest.ts'
 
 /** What the pad knows of one tab. `place` is the desk the pane is in now (the Browser desk, or where the person took it). */
 export interface PadTab {
@@ -243,6 +244,14 @@ export function logoutDialog(): DialogSpec {
  */
 export function pillBadgeCount(waiting: readonly { paneInBrowserDesk: boolean }[]): number {
   return waiting.filter(w => !w.paneInBrowserDesk).length
+}
+
+/**
+ * Whether a tab's pane sits in the Browser desk. Asks the desk by id (`ui.panes.deskOf`), never by the desk's visible title, which
+ * is a label that can change; `deskOf` is undefined for a pane in the drawer, in a pad, or unknown, so none of those count.
+ */
+export function paneInBrowserDesk(deskOf: (paneId: string) => string | undefined, paneId: string): boolean {
+  return deskOf(paneId) === DESK_ID
 }
 
 // ---- the pad's sections ----
