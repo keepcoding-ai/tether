@@ -13,7 +13,7 @@ export interface WebPane extends Partial<PaneWork> {
   startEdit(): void
 }
 
-interface PaneType { id: string; work?: PaneWorkDeclaration; create(): WebPane }
+interface PaneType { id: string; focus?(id: string): void;work?: PaneWorkDeclaration; create(): WebPane }
 
 export interface Asked { name: string; args: unknown[]; resolve(v?: unknown): void; reject(e: Error): void }
 
@@ -46,11 +46,13 @@ export class BrowserHouse {
   readonly open = new Set<string>()
   type!: PaneType
   private readonly events = new Map<string, (...args: unknown[]) => void>()
-  private readonly waiting: Array<() => void> = []
+  private keys: Array<(ev: unknown) => void> = []
+  private readonly waiting:Array<() => void> = []
   private handles: Array<{ dispose(): void }> = []
 
   start(): void {
     const none = { dispose() {} }
+    Object.assign(page, { addEventListener: (type: string, l: (ev: unknown) => void) => { if (type === 'keydown') this.keys.push(l) } })
     const lists = new Set(['agents', 'controls', 'localNetworkOpen', 'uploadOpen', 'pageDialogOpen', 'downloads', 'closedList'])
     this.handles = activate(withRest({
       ipc: () => ({
@@ -68,6 +70,7 @@ export class BrowserHouse {
         },
       }),
       panes: withRest({
+        onDidChangeActive: (l: (...args: unknown[]) => void) => { if (!this.events.has('active')) this.events.set('active', l); return none },
         register: (t: PaneType) => { if (t.id === 'web') this.type = t; return none },
         all: () => [], describe: () => undefined, deskOf: () => undefined, personEmblem: () => undefined, refreshTab() {},
         find: (id: string) => (this.open.has(id) ? { id, api: { isMaximized: () => true } } : undefined),
@@ -82,9 +85,13 @@ export class BrowserHouse {
 
   stop(): void { for (const h of this.handles) h?.dispose?.() }
 
-  emit(name: 'tab' | 'control' | 'pageDialog' | 'pageDialogClosed', payload: TabInfo | ControlView | PageDialogAsk | string): void {
-    this.events.get(name)!(payload)
+  /** An event of main; `active` is the core's (the pane that came to the front). */
+  emit(name: 'tab' | 'control' | 'pageDialog' | 'pageDialogClosed' | 'pageKey' | 'active', payload: TabInfo | ControlView | PageDialogAsk | { id: string } | string, more?: string): void {
+    this.events.get(name)!(payload, more)
   }
+
+  /** Ctrl and this key, in the app. */
+  key(key: string): void { for (const l of this.keys) l({ key, ctrlKey: true, preventDefault() {} }) }
 
   /** Main answers for the tabs it was asked about. */
   answerTabs(): void { this.loading = false; for (const go of this.waiting.splice(0)) go() }

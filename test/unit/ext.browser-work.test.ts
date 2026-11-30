@@ -4,6 +4,7 @@
 import { afterEach, before, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { captureWork, readPending, restoreWork, suspendWork, workOf, type PendingItem } from '../../app/renderer/pane-work.ts'
+import { PaneLeave, type LeaveQuestion } from '../../app/renderer/pane-leave.ts'
 import type { ControlView } from '../../extensions/browser/control.ts'
 import { PERSON_OWNER, type TabInfo } from '../../extensions/browser/tab-rules.ts'
 import { BrowserHouse, loadBrowser, settle, type WebPane } from './support/browser-dom.ts'
@@ -135,12 +136,47 @@ describe('browser work: what the pane loses by itself', () => {
     assert.deepEqual([field(p).hidden, field(p).value], [false, URL_TYPED])
   })
 
-  test('a question of the app takes the focus and the address stays (its "Cancelar" must give it back)', async () => {
+  // A click on the tab's ×, a menu, another window and a drag of the tab are all this one event here: the field's blur comes
+  // before anyone asks what is pending. What each does in a real browser is for the E2E.
+  test('leaving the field keeps the address typed, before anyone asks what is pending', async () => {
     const p = await open()
     edit(p, URL_TYPED)
-    page.body.append(new FakeElement('dialog'))
     field(p).blur()
+    assert.deepEqual([field(p).hidden, field(p).value, labels(p)], [false, URL_TYPED, [ADDRESS]])
+  })
+
+  test('the real PaneLeave: blur, the question, "Cancelar" keeps it; blur and a move give it back, and nothing opens', async () => {
+    const id = `web:${MINE}`
+    let p = await open()
+    const questions: LeaveQuestion[] = []
+    const notices: unknown[] = []
+    const leave = new PaneLeave({
+      view: v => (v === id && panes.has(p) ? { id, title: 'Página', instance: p, work: house.type.work } : undefined),
+      isPinned: () => false,
+      ask: async q => { questions.push(q); return false },
+      notify: n => { notices.push(n) },
+      remove: () => { gone(p) },
+      hooks: [],
+      timer: () => () => {},
+    })
+    edit(p, URL_TYPED)
+    field(p).blur()
+    const closed = await leave.close({ actor: 'person', panes: () => [id] })
+    assert.equal(closed.stop?.reason, 'cancelled')
+    assert.deepEqual(questions.map(q => q.guides.map(g => g.labels)), [[[ADDRESS]]])
     assert.deepEqual([field(p).hidden, field(p).value], [false, URL_TYPED])
+
+    field(p).focus()
+    field(p).blur()
+    const before = p
+    const add = (): void => { p = house.pane(MINE); panes.add(p) }
+    const moved = await leave.move({ actor: 'person', units: () => [{ ids: [id], remove: () => { gone(p) }, add, back: add }] })
+    await settle()
+    assert.deepEqual([moved.ok, moved.held, questions.length, notices.length], [true, [], 1, 0])
+    assert.notEqual(p, before)
+    assert.deepEqual([field(p).hidden, field(p).value, labels(p)], [false, URL_TYPED, [ADDRESS]])
+    assert.notEqual(page.activeElement, field(p))
+    assert.equal(house.asked.length, 0, 'no address opens and no page closes')
   })
 
   test('the address comes back when the tab leaves her hands and returns', async () => {
@@ -192,9 +228,84 @@ describe('browser work: the address', () => {
     assert.deepEqual(pending(p).map(i => [i.label, i.movable]), [[ADDRESS, true]])
     field(p).fire('keydown', { key: 'Escape' })
     assert.deepEqual(pending(p), [])
+  })
+
+  test('with nothing typed (untouched, emptied, or back to what it was) the field closes when left', async () => {
+    const p = await open()
+    for (const text of [undefined, '', 'https://pagina.test/']) {
+      p.startEdit()
+      if (text !== undefined) { type(field(p), URL_TYPED); field(p).blur(); p.startEdit(); type(field(p), text) }
+      field(p).blur()
+      assert.deepEqual([field(p).hidden, pending(p).length, house.asked.length], [true, 0, 0])
+    }
+  })
+
+  test('open without the focus: the page moving, the history buttons and the pane coming to the front neither change it nor focus it', async () => {
+    const p = await open()
+    house.emit('tab', info(MINE, { canGoBack: true, canGoForward: true }))
     edit(p, URL_TYPED)
     field(p).blur()
-    assert.deepEqual([field(p).hidden, pending(p).length, house.asked.length], [true, 0, 0], 'the blur only closes the edition')
+    for (const nav of ['back', 'forward', 'reload']) at(p, `.br-web-nav[data-nav="${nav}"]`).click()
+    house.emit('tab', info(MINE, { url: 'https://outra.test/', loading: true }))
+    house.emit('active', { id: `web:${MINE}` })
+    house.emit('control', { tabId: MINE, control: 'user', holder: 'user', paused: false, why: 'own' } as ControlView)
+    await settle()
+    assert.deepEqual([field(p).hidden, field(p).value, labels(p)], [false, URL_TYPED, [ADDRESS]])
+    assert.equal(page.activeElement, null)
+    assert.equal(house.type.focus, undefined, 'the core has nothing to focus in it')
+  })
+
+  test('Ctrl+L, in the app or in the page, and the command go back to it with the same text and mark; Esc drops it', async () => {
+    const p = await open()
+    edit(p, URL_TYPED)
+    enter(p)
+    house.last('go').resolve('bad-url')
+    await settle()
+    house.emit('active', { id: `web:${MINE}` })
+    const back = [(): void => p.startEdit(), (): void => house.emit('pageKey', MINE, 'address'), (): void => house.key('l')]
+    for (const go of back) {
+      field(p).blur()
+      assert.equal(field(p).dataset.invalid, 'true', 'left, it keeps the mark')
+      go()
+      assert.equal(page.activeElement, field(p))
+      assert.deepEqual([field(p).value, field(p).dataset.invalid], [URL_TYPED, 'true'])
+    }
+    field(p).fire('keydown', { key: 'Escape' })
+    assert.deepEqual([field(p).hidden, pending(p)], [true, []])
+    p.startEdit()
+    assert.deepEqual([field(p).value, field(p).dataset.invalid], ['https://pagina.test/', undefined])
+  })
+
+  test('a refusal takes the focus only if it is still in the field or nowhere', async () => {
+    const p = await open()
+    const elsewhere = new FakeElement('input')
+    page.body.append(elsewhere)
+    const cases = [['field', true], ['body', true], ['other', false], ['page', false]] as const
+    for (const [where, takes] of cases) {
+      edit(p, URL_TYPED)
+      enter(p)
+      if (where !== 'field') { field(p).blur(); page.activeElement = where === 'other' ? elsewhere : page.body }
+      // The keyboard in the page (a native view) leaves the body active here, in a document without the focus.
+      page.hasFocus = () => where !== 'page'
+      house.last('go').resolve('bad-url')
+      await settle()
+      assert.equal(page.activeElement === field(p), takes, where)
+      assert.deepEqual([field(p).hidden, field(p).dataset.invalid], [false, 'true'])
+      field(p).fire('keydown', { key: 'Escape' })
+    }
+  })
+
+  test('left while it opens: opened, the field closes; what was put back to nothing closes too', async () => {
+    const p = await open()
+    for (const text of [URL_TYPED, '']) {
+      edit(p, URL_TYPED)
+      enter(p)
+      type(field(p), text)
+      field(p).blur()
+      house.last('go').resolve('ok')
+      await settle()
+      assert.deepEqual([field(p).hidden, pending(p)], [true, []])
+    }
   })
 
   test('the id changes with the text', async () => {
@@ -253,17 +364,6 @@ describe('browser work: the address', () => {
     assert.equal(restore(other, again), false)
     assert.equal(restore(other, { address: URL_TYPED }), false, 'something that is no draft')
     assert.deepEqual([field(other).hidden, pending(other).length], [true, 0])
-  })
-
-  test('the removal that fails: the blur did not close the field, and it counts again after', async () => {
-    const p = await open()
-    edit(p, URL_TYPED)
-    const undo = suspendWork(workOf(house.type.work, p))
-    field(p).blur()
-    undo()
-    assert.deepEqual(labels(p), [ADDRESS])
-    field(p).blur()
-    assert.deepEqual(labels(p), [])
   })
 
   test('opening it is an operation; the text sent is no draft, what is typed after it is', async () => {
