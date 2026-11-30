@@ -53,6 +53,15 @@ describe('pane work: reading what is pending', () => {
     assert.deepEqual(read, [item('a')])
   })
 
+  test('`mustSave` is kept only when it is true, through sums too', () => {
+    const items = [true, false, 1, undefined].map((mustSave, i) => ({ ...item(`${i}`), mustSave })) as unknown as PendingItem[]
+    const work: PaneWork = { pending: () => items, ...carrying }
+    const inner = sumWork(() => [{ key: 'own', work }])
+    for (const w of [work, inner, sumWork(() => [{ key: 'embedded', work: inner }])]) {
+      assert.deepEqual((pendingOf(w) as readonly PendingItem[]).map(i => 'mustSave' in i && i.mustSave), [true, false, false, false])
+    }
+  })
+
   test('nothing is movable without both `capture` and `restore`', () => {
     const pending = () => [item('a'), item('b', false)]
     assert.deepEqual(pendingOf({ pending }), [item('a', false), item('b', false)])

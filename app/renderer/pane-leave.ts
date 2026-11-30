@@ -8,6 +8,9 @@
 // and every hook, so also after a hook that waited; if something changed, what is left is prepared again (a hook that
 // already ran for an instance does not run for it again). Moving does not wait at all once it starts.
 //
+// What saves by itself (`mustSave`) is never in the question: if it shows up after saving, it is saved again, and if it
+// does not go away nothing else closes or moves ('unsaved').
+//
 // Requests that meet:
 //   - the same one (same panes, close or move, actor and `how`) joins the one in course and gets its result;
 //   - any other with a pane in common is refused whole ('busy'): it asks nothing and changes nothing. It does not wait in
@@ -189,6 +192,10 @@ interface Op {
   missing: Set<string>
   /** What may be lost of each instance: nothing, or what the person accepted. */
   accepted: Map<object, readonly PendingItem[]>
+  /** The panes that still had something to save (`mustSave`) when last looked at, after saving. */
+  owing: readonly string[]
+  /** How many times there were any since a pane last closed or moved; an answer does not start it over. */
+  resaves: number
   /** The hooks that already ran for each instance. */
   ran: Map<object, Set<CloseHook>>
   /** An agent's or a remote's: one for the whole request, since the other side waits only so long. */
@@ -234,7 +241,7 @@ export class PaneLeave {
     const { actor, how = '' } = request
     const op: Op = {
       kind, actor, how, signature: '', claimed: new Set(), promise: undefined as unknown as Promise<LeaveResult>, request,
-      units: [], done: new Set(), missing: new Set(), accepted: new Map(), ran: new Map(), deadline: undefined, holds: [],
+      units: [], done: new Set(), missing: new Set(), accepted: new Map(), owing: [], resaves: 0, ran: new Map(), deadline: undefined, holds: [],
     }
     let ids: readonly string[]
     try { ids = this.scope(op) } catch { return Promise.resolve(this.finish(op, stopOf(op, 'failed', [], { step: 'prepare' }))) }
@@ -244,17 +251,32 @@ export class PaneLeave {
     const twin = others.find(o => o.signature === op.signature)
     if (twin) return twin.promise
     const taken = ids.filter(id => others.some(o => o.claimed.has(id)))
-    if (taken.length > 0) return Promise.resolve(this.finish(op, stopOf(op, 'busy', taken)))
+    if (taken.length > 0) return Promise.resolve(this.finish(op, this.busy(others, taken)))
     this.ops.add(op)
     // Starts in a microtask: whatever it calls finds the request already in `ops`, with its promise.
     op.promise = Promise.resolve().then(() => this.run(op))
       .catch(() => stopOf(op, 'failed', [], { step: 'prepare' }))
       .then(stop => {
-        op.deadline?.cancel()
-        this.ops.delete(op)
+        this.ops.delete(op) // first: whatever fails from here on, its panes are free
+        quietly(() => op.deadline?.cancel())
         return this.finish(op, stop)
       })
     return op.promise
+  }
+
+  /** `taken` are in `others`' hands: what is in course and with which panes, by what their tabs already show. */
+  private busy(others: readonly Op[], taken: readonly string[]): Stop {
+    const kinds = new Set(others.filter(o => taken.some(id => o.claimed.has(id))).map(o => o.kind))
+    const what = kinds.size > 1 ? 'Outro fechamento ou outra mudança de lugar' : kinds.has('move') ? 'Outra mudança de lugar' : 'Outro fechamento'
+    const names = taken.slice(0, 3).map(id => {
+      try {
+        const title = this.deps.view(id)?.title.trim()
+        if (title) return `“${title}”`
+      } catch { /* the generic one */ }
+      return 'guia sem título'
+    })
+    const more = taken.length > names.length ? ` e mais ${taken.length - names.length}` : ''
+    return { reason: 'busy', at: taken, message: `${what} já está em andamento com: ${names.join(', ')}${more}.` }
   }
 
   /** The panes of the request now, each once. */
@@ -272,7 +294,7 @@ export class PaneLeave {
   private async run(op: Op): Promise<Stop | undefined> {
     let rounds = 0
     let progress = 0
-    while (rounds++ < MAX_ROUNDS) {
+    while (rounds++ < MAX_ROUNDS && op.resaves < MAX_ROUNDS) {
       const before = this.survey(op)
       if (!Array.isArray(before)) return before
       if (before.length === 0) return op.done.size > 0 ? undefined : stopOf(op, 'no-pane', [...op.claimed])
@@ -280,6 +302,7 @@ export class PaneLeave {
       if (unsaved.length > 0) return stopOf(op, 'unsaved', unsaved)
       const now = this.survey(op)
       if (!Array.isArray(now)) return now
+      if (owes(op, now)) continue // saves again, before any question
       if (!sameInstances(before, now)) continue // one that has just come in has not saved yet
       if (now.some(s => !covered(op, s))) {
         const losing = now.filter(s => s.items.length > 0)
@@ -294,16 +317,18 @@ export class PaneLeave {
       // No `await` from here to the commit's first check and what it allows: both commits start synchronously.
       const end = op.kind === 'close' ? await this.commitClose(op, now) : this.commitMove(op, now)
       if (end !== 'again') return end
-      if (op.done.size > progress) { progress = op.done.size; rounds = 0 }
+      if (op.done.size > progress) { progress = op.done.size; rounds = 0; op.resaves = 0 }
     }
+    if (op.owing.length > 0) return stopOf(op, 'unsaved', op.owing)
     return stopOf(op, 'changed', [...op.claimed].filter(id => !op.done.has(id)))
   }
 
   /** Every pane still to go and what it would lose, read now; or why the request stops here. */
   private survey(op: Op): Seat[] | Stop {
     const ids = this.scope(op).filter(id => !op.done.has(id)) // one closed and opened again meanwhile is another pane
-    const taken = ids.filter(id => [...this.ops].some(o => o !== op && o.claimed.has(id)))
-    if (taken.length > 0) return stopOf(op, 'busy', taken)
+    const others = [...this.ops].filter(o => o !== op)
+    const taken = ids.filter(id => others.some(o => o.claimed.has(id)))
+    if (taken.length > 0) return this.busy(others, taken)
     for (const id of ids) op.claimed.add(id)
     const views = ids.map(id => this.deps.view(id)).filter(v => v !== undefined)
     const pinned = views.filter(v => this.deps.isPinned(v.id)).map(v => v.id)
@@ -313,8 +338,9 @@ export class PaneLeave {
     return views.map(view => {
       const pending = readPending(view.work, view.instance)
       const items = contentItems(pending)
-      // Moving asks only about what cannot be given back; closing a pane also drops the drafts held for it.
-      if (op.kind === 'move') return { view, pending, items: items.filter(i => !i.movable) }
+      // Moving asks only about what cannot be given back (and saves what must be saved); closing a pane also drops the
+      // drafts held for it.
+      if (op.kind === 'move') return { view, pending, items: items.filter(i => !i.movable || i.mustSave) }
       const drafts = [...this.held].filter(h => h.id === view.id && h.draft)
       return { view, pending, items: [...items, ...drafts.map(h => ({ id: `held:${h.n}`, label: 'rascunho guardado que ainda não voltou', movable: true }))] }
     })
@@ -351,6 +377,7 @@ export class PaneLeave {
   private recheck(op: Op, left: readonly Seat[]): Stop | 'again' | undefined {
     const now = this.survey(op)
     if (!Array.isArray(now)) return now
+    if (owes(op, now)) return 'again'
     return sameInstances(left, now) && now.every(s => sameItems(s.items, op.accepted.get(s.view.instance) ?? [])) ? undefined : 'again'
   }
 
@@ -541,7 +568,14 @@ function isUnknown(item: PendingItem): boolean { return item.id === UNKNOWN_ID }
 
 /** One entry per item, repeated ones included, so a second item with the same id is still something new. */
 function keysOf(items: readonly PendingItem[]): string[] {
-  return items.map(i => JSON.stringify([i.id, i.label, i.movable])).sort()
+  return items.map(i => JSON.stringify([i.id, i.label, i.movable, i.mustSave === true])).sort()
+}
+
+/** Whether something here must still be saved. It stops the round, so such an item never gets to be asked about or accepted. */
+function owes(op: Op, seats: readonly Seat[]): boolean {
+  op.owing = seats.filter(s => s.items.some(i => i.mustSave)).map(s => s.view.id)
+  if (op.owing.length > 0) op.resaves++
+  return op.owing.length > 0
 }
 
 function sameItems(a: readonly PendingItem[], b: readonly PendingItem[]): boolean {
@@ -580,16 +614,18 @@ function questionOf(kind: Op['kind'], losing: readonly Seat[]): LeaveQuestion {
     : { kind, title: 'Mover mesmo assim?', message: 'Ao mover, isto pode se perder:', guides, cancel: 'Cancelar', confirm: 'Mover mesmo assim' }
 }
 
-function stopOf(op: Op, reason: LeaveReason, at: readonly string[], more: { step?: LeaveStep; refusal?: string; labels?: readonly string[] } = {}): Stop {
+/** 'busy' has its own (`PaneLeave.busy`). */
+type PlainReason = Exclude<LeaveReason, 'busy'>
+
+function stopOf(op: Op, reason: PlainReason,at: readonly string[], more: { step?: LeaveStep; refusal?: string; labels?: readonly string[] } = {}): Stop {
   const { labels, ...rest } = more
   return { reason, at, ...rest, message: messageOf(op, reason, labels) }
 }
 
-function messageOf(op: Op, reason: LeaveReason, labels: readonly string[] | undefined): string {
+function messageOf(op: Op, reason: PlainReason, labels: readonly string[] | undefined): string {
   const close = op.kind === 'close'
   switch (reason) {
     case 'pinned': return close ? 'Há uma guia fixa aqui. Ela não pode ser fechada.' : 'Há uma guia fixa aqui. Ela não pode ser movida.'
-    case 'busy': return 'Uma destas guias já está sendo fechada ou movida.'
     case 'unsaved': return labels
       ? `Isto pode se perder: ${labels.join(', ')}. Decida no computador.`
       : `Não deu para salvar. ${close ? 'Nada mais foi fechado.' : 'Nada mais foi movido.'}`
