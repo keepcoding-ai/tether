@@ -21,8 +21,11 @@
 // and the panes.
 import { captureWork, readPending, restoreWork, suspendWork, UNKNOWN_LABEL, workOf, type PaneWorkDeclaration, type Pending, type PendingItem } from './pane-work.ts'
 
-/** Who asked: only the person is asked back. */
-export type LeaveActor = 'person' | 'agent' | 'remote'
+/**
+ * Who asked: only the person is asked back. 'app' is the core moving a pane by itself, with the agent's rules; no extension,
+ * door or remote request may name it.
+ */
+export type LeaveActor = 'person' | 'agent' | 'remote' | 'app'
 
 /** A live pane. */
 export interface LeaveView {
@@ -198,7 +201,7 @@ interface Op {
   resaves: number
   /** The hooks that already ran for each instance. */
   ran: Map<object, Set<CloseHook>>
-  /** An agent's or a remote's: one for the whole request, since the other side waits only so long. */
+  /** Of whoever is not the person: one for the whole request, since the other side waits only so long. */
   deadline: Deadline | undefined
   holds: Held[]
 }
