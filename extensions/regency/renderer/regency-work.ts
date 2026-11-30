@@ -84,20 +84,22 @@ export class AnswerDrafts implements WorkSection {
     if (this.sending.has(key)) return
     const text = field()?.input.value ?? ''
     this.sending.set(key, { text, sent })
-    let ok = false
-    try { ok = await this.work.run('answer', 'resposta sendo enviada', answer) } catch { /* refused */ }
-    this.sending.delete(key)
-    if (this.work.ended) return
-    // Taken: only what was written after it is left. Refused: all of it is, where it was.
-    const now = field()
-    const a = this.away.get(key)
-    if (ok && now) now.input.value = textLeft(text, now.input.value, 0)
-    if (ok && a) {
-      const left = textLeft(text, a.text, 0)
-      if (left === '') this.away.delete(key)
-      else this.away.set(key, { ...a, text: left })
-    }
-    this.changed()
+    await this.work.run('answer', 'resposta sendo enviada', async () => {
+      let ok = false
+      try { ok = await answer() } catch { /* refused */ }
+      this.sending.delete(key)
+      if (this.work.ended) return
+      // Taken: only what was written after it is left. Refused: all of it is, where it was.
+      const now = field()
+      const a = this.away.get(key)
+      if (ok && now) now.input.value = textLeft(text, now.input.value, 0)
+      if (ok && a) {
+        const left = textLeft(text, a.text, 0)
+        if (left === '') this.away.delete(key)
+        else this.away.set(key, { ...a, text: left })
+      }
+      this.changed()
+    })
   }
 
   /** What was written for a decision that is not there. */

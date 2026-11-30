@@ -626,13 +626,18 @@ export class SystemView implements WorkSection {
     try { return await run() } finally { this.busy.delete(key); this.dirty() }
   }
 
-  /** Runs an act of a row, in progress until it ends. `form`: what its panel says is what is being sent. */
-  private async act<T>(key: string, kind: string, label: string, form: PanelForm | undefined, run: () => Promise<T>, unanswered: T): Promise<T> {
+  /**
+   * Runs an act of a row, in progress until `answered` has taken its answer (a refused text is back by then); not called
+   * once the pane is gone. `form`: what its panel says is what is being sent.
+   */
+  private async act<T>(key: string, kind: string, label: string, form: PanelForm | undefined, run: () => Promise<T>, unanswered: T, answered: (answer: T) => void): Promise<void> {
     if (form) this.lock(form, true)
-    try {
+    await this.work.run(kind, label, async () => {
+      let answer: T
       // An error of the act is not told as it is: it could quote what was typed.
-      return await this.work.run(kind, label, () => this.withBusy(key, () => run().catch(() => unanswered)))
-    } finally { if (form) this.lock(form, false) }
+      try { answer = await this.withBusy(key, () => run().catch(() => unanswered)) } finally { if (form) this.lock(form, false) }
+      if (!this.work.ended) answered(answer)
+    })
   }
 
   private lock(form: PanelForm, on: boolean): void {
@@ -658,14 +663,14 @@ export class SystemView implements WorkSection {
     // "Esperar" and "Forçar agora" are asked by the panel; only the second one sends its reason.
     const asker = opts ? kept?.panel : undefined
     const form = opts?.force !== undefined ? kept?.form : undefined
-    const r = await this.act<ProcAct>(key, 'proc', 'mudança no processo em andamento', form, () => this.host.proc(act, name, opts), { refusal: UNANSWERED })
-    if (this.work.ended) return
-    if ('ok' in r) { this.actDone(key, asker, act === 'hold' ? 'release' : act === 'release' ? 'hold' : undefined); return }
-    this.refused(key, form)
-    if (r.inUse && (act === 'stop' || act === 'restart')) {
-      const typed = typedIn(this.rows.get(key))
-      this.inUse(key, name, act, r.inUse, typed ? { reason: (typed.value as ReasonValue).reason, focus: true } : undefined)
-    } else this.say(key, r.refusal)
+    await this.act<ProcAct>(key, 'proc', 'mudança no processo em andamento', form, () => this.host.proc(act, name, opts), { refusal: UNANSWERED }, r => {
+      if ('ok' in r) { this.actDone(key, asker, act === 'hold' ? 'release' : act === 'release' ? 'hold' : undefined); return }
+      this.refused(key, form)
+      if (r.inUse && (act === 'stop' || act === 'restart')) {
+        const typed = typedIn(this.rows.get(key))
+        this.inUse(key, name, act, r.inUse, typed ? { reason: (typed.value as ReasonValue).reason, focus: true } : undefined)
+      } else this.say(key, r.refusal)
+    })
   }
 
   /**
@@ -808,20 +813,24 @@ export class SystemView implements WorkSection {
     const criterion = said.criterion.trim()
     if (nudge !== '') change.nudge = nudge
     if (remount || criterion !== '') change.criterion = criterion
-    const a = await this.act<RondaAnswer>(key, 'ronda', 'ronda sendo salva', form, () => this.host.setRonda(agentId, change), { ok: false, code: '', message: UNANSWERED })
-    if (this.work.ended) return
-    if (a.ok) { this.actDone(key, panel, remount ? 'ronda-remount' : 'ronda-off'); return }
-    this.refused(key, form)
-    const err = panel.querySelector<HTMLElement>('.rg-sr-err')
-    if (err && panel.isConnected) { err.textContent = refusalText(a.code, a.message); err.hidden = false }
-    else this.say(key, refusalText(a.code, a.message))
+    await this.act<RondaAnswer>(key, 'ronda', 'ronda sendo salva', form, () => this.host.setRonda(agentId, change), { ok: false, code: '', message: UNANSWERED }, a => {
+      if (a.ok) { this.actDone(key, panel, remount ? 'ronda-remount' : 'ronda-off'); return }
+      this.refused(key, form)
+      const err = panel.querySelector<HTMLElement>('.rg-sr-err')
+      if (err && panel.isConnected) { err.textContent = refusalText(a.code, a.message); err.hidden = false }
+      else this.say(key, refusalText(a.code, a.message))
+    })
   }
 
   /** Desligar: tried plainly; a ronda with a criterion asks first (the criterion shown), and only then goes with force. */
   private async rondaOff(key: string, agentId: string, force: boolean): Promise<void> {
     const asker = force ? this.rows.get(key)?.panel : undefined
-    const a = await this.act<RondaAnswer>(key, 'ronda-off', 'ronda sendo desligada', undefined, () => this.host.offRonda(agentId, force), { ok: false, code: '', message: UNANSWERED })
-    if (this.work.ended) return
+    await this.act<RondaAnswer>(key, 'ronda-off', 'ronda sendo desligada', undefined, () => this.host.offRonda(agentId, force), { ok: false, code: '', message: UNANSWERED }, a => {
+      this.rondaOffAnswered(key, agentId, asker, a)
+    })
+  }
+
+  private rondaOffAnswered(key: string, agentId: string, asker: HTMLElement | undefined, a: RondaAnswer): void {
     if (a.ok) { this.actDone(key, asker, 'ronda-on'); return }
     if (a.code !== 'ronda-criterion') { this.say(key, refusalText(a.code, a.message)); return }
     const r = this.rondaRow(agentId)
