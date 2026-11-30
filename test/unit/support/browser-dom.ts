@@ -21,7 +21,7 @@ let activate: (ui: unknown) => Array<{ dispose(): void }>
 
 export async function loadBrowser(): Promise<void> {
   ({ activate } = await loadView<{ activate: typeof activate }>('extensions/browser/renderer.ts'))
-  Object.assign(page, { createElementNS: (_ns: string, tag: string) => new FakeElement(tag), querySelector:(s: string) => page.body.querySelector(s) })
+  Object.assign(page, { createElementNS: (_ns: string, tag: string) => new FakeElement(tag) })
 }
 
 /** Lets what was answered run, and the timers of 0 ms. */
@@ -47,11 +47,17 @@ export class BrowserHouse {
   type!: PaneType
   private readonly events = new Map<string, (...args: unknown[]) => void>()
   private keys: Array<(ev: unknown) => void> = []
+  readonly windowFocused = new Set<() => void>()
   private readonly waiting:Array<() => void> = []
   private handles: Array<{ dispose(): void }> = []
 
   start(): void {
     const none = { dispose() {} }
+    page.hasFocus = () => true
+    Object.assign(window, {
+      addEventListener: (type: string, l: () => void) => { if (type === 'focus') this.windowFocused.add(l) },
+      removeEventListener: (type: string, l: () => void) => { if (type === 'focus') this.windowFocused.delete(l) },
+    })
     Object.assign(page, { addEventListener: (type: string, l: (ev: unknown) => void) => { if (type === 'keydown') this.keys.push(l) } })
     const lists = new Set(['agents', 'controls', 'localNetworkOpen', 'uploadOpen', 'pageDialogOpen', 'downloads', 'closedList'])
     this.handles = activate(withRest({
@@ -88,6 +94,13 @@ export class BrowserHouse {
   /** An event of main; `active` is the core's (the pane that came to the front). */
   emit(name: 'tab' | 'control' | 'pageDialog' | 'pageDialogClosed' | 'pageKey' | 'active', payload: TabInfo | ControlView | PageDialogAsk | { id: string } | string, more?: string): void {
     this.events.get(name)!(payload, more)
+  }
+
+  /** The app's window loses or gets the keyboard; losing it blurs the focused field, which stays the active element. */
+  windowFocus(on: boolean): void {
+    page.hasFocus = () => on
+    if (on) for (const l of [...this.windowFocused]) l()
+    else page.activeElement?.fire('blur')
   }
 
   /** Ctrl and this key, in the app. */
