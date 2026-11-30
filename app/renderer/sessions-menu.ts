@@ -1,6 +1,6 @@
 // The "Sessões" menu (DOM): ONE icon, ONE menu. Top to bottom: the summary, the polite pause (a batch on screen, or the
-// button that starts one), the sessions with no tab ("Sem guia": open, stop), the ended ones (reopen, forget), and the
-// footer ("Acompanhar…", "Esquecer todas as encerradas"). The model is sessions-rules.ts (and pause-rules.ts for the
+// button that starts one), who left the pause without being resumed ("Ver" opens the popup on it), the sessions with no tab
+// ("Sem guia": open, stop), the ended ones (reopen, forget), and the footer ("Acompanhar…", "Esquecer todas as encerradas"). The model is sessions-rules.ts (and pause-rules.ts for the
 // pause rows); main.ts feeds it through the host below and calls `refresh()` wherever the slots or the batch change.
 //
 // Invariant: opening, looking and navigating never have an effect. Clicking the icon only opens/closes; the focus lands
@@ -11,7 +11,7 @@ import type { RequestBody } from '../shared/api.ts'
 import { icon, KIND_ICON, type IconName } from './icons.ts'
 import { identityOf, markOf } from './agent-identity.ts'
 import { emblemOfPanel } from './tab-emblems.ts'
-import { canResume, entryText, entryTone, hasBatch, orderedEntries, summaryText } from './pause-rules.ts'
+import { canResume, entryText, entryTone, hasBatch, pauseBlocks, summaryText } from './pause-rules.ts'
 import { bulkCloseAction, OPEN_ELSEWHERE_LABEL, pauseAction, rowGroupOf, rowMenuPlan, sessionRows, sessionsCounter, sessionsSummary, type RowGroup, type SessionRow } from './sessions-rules.ts'
 import { placeEntries, type MenuSpec, type PlaceHost } from './place-menu.ts'
 
@@ -42,8 +42,8 @@ export interface SessionsMenuHost extends PlaceHost {
   confirmStopHeld(name: string, held: string): Promise<boolean>
   /** The single confirmation of "Esquecer todas as encerradas"; true = go ahead. */
   confirmForgetAll(count: number): Promise<boolean>
-  /** Opens the "Acompanhar…" popup. */
-  openFollow(): void
+  /** Opens the "Acompanhar…" popup, on the given session when there is one. */
+  openFollow(slotId?: string): void
   /** A dialog is on screen (then the footer buttons do not stack another one). */
   dialogOpen(): boolean
 }
@@ -384,7 +384,7 @@ export function createSessionsMenu(host: SessionsMenuHost): SessionsMenu {
     }
     sec.append(el('div', 'sx-note', summaryText(batch, Date.now())))
     const rows = el('div', 'sx-rows pz-rows')
-    for (const e of orderedEntries(batch)) rows.append(pauseRow(batch, e))
+    for (const e of pauseBlocks(batch).inPause) rows.append(pauseRow(batch, e))
     sec.append(rows)
     const ok = canResume(batch)
     const resume = button('primary', 'Retomar', 'arrow-clockwise', ok ? 'Pedir a cada agente que continue de onde parou' : 'Fica disponível quando todos tiverem parado')
@@ -396,6 +396,33 @@ export function createSessionsMenu(host: SessionsMenuHost): SessionsMenu {
     cancel.addEventListener('click', ev => { ev.stopPropagation(); void run({ t: 'pause-cancel' }) })
     const wrap = el('div', 'sx-actions'); wrap.append(resume, cancel)
     sec.append(wrap)
+    return sec
+  }
+
+  /** Who left the pause: the reason, never the note (it would be cut here); "Ver" opens the popup on it, where it is whole. */
+  function leftRow(e: PauseBatch['entries'][number]): HTMLElement {
+    const slotId = e.slotId
+    const name = host.titleOf(slotId) ?? slotId
+    const row = el('div', 'sx-row pz-row gone')
+    row.dataset.slot = slotId
+    const tx = el('div', 'tx')
+    const text = entryText(e, Date.now())
+    const cw = el('span', 'cw', text); cw.title = text
+    tx.append(el('span', 'tt', name), cw)
+    const what = e.note ? 'a nota inteira e o motivo' : 'o motivo'
+    const see = button('see', 'Ver', undefined, `Ver ${what} em Acompanhar`)
+    see.setAttribute('aria-label', `Ver ${what}: ${name}`)
+    see.addEventListener('click', ev => { ev.stopPropagation(); close(); host.openFollow(slotId) })
+    const acts = el('div', 'acts'); acts.append(see)
+    row.append(el('span', 'led'), tx, acts)
+    return row
+  }
+
+  function leftSection(left: PauseBatch['entries']): HTMLElement {
+    const sec = el('section', 'sx-left'); sec.dataset.group = 'left'
+    const body = el('div', 'sx-rows')
+    body.append(...left.map(leftRow))
+    sec.append(sectionTitle('Saíram da pausa', left.length), body)
     return sec
   }
 
@@ -423,11 +450,23 @@ export function createSessionsMenu(host: SessionsMenuHost): SessionsMenu {
 
     // Keep the scroll of the lists across the live re-renders.
     const scrolls = new Map<string, number>()
-    for (const sel of ['.sx-pause .sx-rows', '.sx-ended .sx-rows']) scrolls.set(sel, list.querySelector(sel)?.scrollTop ?? 0)
+    for (const sel of ['.sx-pause .sx-rows', '.sx-left .sx-rows', '.sx-ended .sx-rows']) scrolls.set(sel, list.querySelector(sel)?.scrollTop ?? 0)
+    const seeing = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('#sessions-list .sx-left .sx-row')?.dataset.slot
     list.replaceChildren()
     list.append(el('div', 'sx-hd', summary.header))
 
     list.append(pauseSection(batch))
+    // Shown also when only they are left, with no pause on the icon.
+    const left = pauseBlocks(host.batch()).left
+    if (left.length > 0) {
+      const sec = leftSection(left)
+      list.append(sec)
+      sec.querySelector('.sx-rows')!.scrollTop = scrolls.get('.sx-left .sx-rows') ?? 0
+      // A live re-render must not take the keyboard away from "Ver"; with its row gone, the menu keeps it.
+      const again = seeing === undefined ? undefined : sec.querySelector<HTMLElement>(`.sx-row[data-slot="${CSS.escape(seeing)}"] .see`)
+      again?.focus({ preventScroll: true })
+    }
+    if (seeing !== undefined && !list.contains(document.activeElement)) list.focus({ preventScroll: true })
 
     const rows = rowsNow()
     const free = freeRows(rows)

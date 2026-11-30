@@ -7,7 +7,8 @@
 //   for this extension only). A receipt that says `inside` folds a `delivered` line into the report file.
 // - The resume's notice: the core asks `resume-notice { slotId, batchId }` once per resume of an entry, after pause.json says
 //   the entry is stopped and being resumed. Same path and same distrust of the call; its body is fixed. It goes inside at once
-//   or not at all: one that had to queue is taken back, so it never arrives late.
+//   or not at all: one that had to queue is taken back, so it never arrives late. The answer says what is known to have
+//   happened to it (`unknown` when nothing does), never a guess.
 // - The verbs `pause ack|done|more`: the agent's answers, as MCP tools and behind the CLI's own `tether pause`. Each goes to
 //   the core (`api.pause.answer`, which only this extension has), for the caller's own slot and only when its identity was
 //   proven; the core decides and the reply is built from what it answers. The report file is never written with an answer.
@@ -43,6 +44,8 @@ export function activate(api: TetherDaemon): IDisposable[] {
   // Queued notices waiting for their receipt: id -> the report line's target. Bounded by the live entries (each item
   // settles as inside or dropped by its deadline).
   const waiting = new Map<string, { slotId: string; batchId: string }>()
+  // Slot -> the receipts heard while its resume notice is being delivered; gone once that call is over.
+  const telling = new Map<string, DeliveryReceipt[]>()
 
   const readBatch = async (): Promise<PauseBatch | undefined> => {
     const text = await api.io.tryReadText(pausePath(api.home)).catch(() => undefined)
@@ -63,6 +66,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
 
   out.push(api.delivery.enable())
   out.push(api.delivery.onDidDeliver((r: DeliveryReceipt) => {
+    telling.get(r.slotId)?.push(r)
     const w = waiting.get(r.id)
     if (!w) return
     waiting.delete(r.id)
@@ -116,9 +120,17 @@ export function activate(api: TetherDaemon): IDisposable[] {
     // A pause request still queued for this slot is over, and must not go ahead of this notice.
     for (const r of api.delivery.pending(slotId)) if (api.delivery.cancel(r.id)) waiting.delete(r.id)
     const from = new Date().toISOString()
-    const receipt = await api.delivery.deliver(slotId, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: PAUSE_RESUME_NOTICE_TEXT }, { paths: ['inside'], until: mark.until, pausePass: true })
-    if (receipt.state === 'queued') api.delivery.cancel(receipt.id)
-    return { state: receipt.state, from, at: receipt.at }
+    const heard: DeliveryReceipt[] = []
+    telling.set(slotId, heard)
+    try {
+      const receipt = await api.delivery.deliver(slotId, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: PAUSE_RESUME_NOTICE_TEXT }, { paths: ['inside'], until: mark.until, pausePass: true })
+      if (receipt.state !== 'queued' || api.delivery.cancel(receipt.id)) return { state: receipt.state, from, at: receipt.at }
+      // It left the queue before it could be taken back: its own receipt says how, if one was heard.
+      const left = heard.find((r) => r.id === receipt.id)
+      return left ? { state: left.state, from, at: left.at } : { state: 'unknown' }
+    } finally {
+      if (telling.get(slotId) === heard) telling.delete(slotId)
+    }
   }))
 
   /** The refusal of a caller whose identity was not proven: every verb is registered behind it, before its arguments are read. */

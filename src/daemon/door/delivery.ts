@@ -453,7 +453,7 @@ export class DeliveryService {
     const port = this.opts.port()
     if (!port) return
     let delivered = false
-    if (this.paused(slotId)) delivered = this.pumpPaused(slotId)
+    if (this.paused(slotId)) delivered = this.pumpPaused(port, slotId)
     else for (;;) {
       const item = this.queues.get(slotId)?.[0]
       if (!item) break
@@ -466,7 +466,7 @@ export class DeliveryService {
       if (this.claimed(slotId)) break
       const insideOk = !item.paths || item.paths.includes('inside')
       const terminalOk = !item.paths || item.paths.includes('terminal')
-      if (insideOk && this.opts.mcp.wakes(slotId) && this.opts.mcp.sendChannel(slotId, item.msg.body, deliveryMeta(item.msg, item.ext, item.id))) {
+      if (insideOk && this.sendInside(port, slotId, item)) {
         this.shift(item, 'inside')
       } else if (terminalOk && this.terminalReady(port, slotId)) {
         const outcome = await this.type(port, slotId, item)
@@ -483,19 +483,26 @@ export class DeliveryService {
    * A paused slot's queue: expired items drop and the pause's own notices go inside (a claim still holds them back); every
    * other item stays where it is, so the order holds for when the pause lets go. True when the queue changed.
    */
-  private pumpPaused(slotId: string): boolean {
+  private pumpPaused(port: SlotPort, slotId: string): boolean {
     let changed = false
     for (const item of [...(this.queues.get(slotId) ?? [])]) {
       if (item.until !== undefined && Date.parse(item.until) <= this.now()) {
         this.shift(item, 'dropped')
         changed = true
-      } else if (item.pass && (!item.paths || item.paths.includes('inside')) && !this.claimed(slotId) && this.opts.mcp.wakes(slotId)
-        && this.opts.mcp.sendChannel(slotId, item.msg.body, deliveryMeta(item.msg, item.ext, item.id))) {
+      } else if (item.pass && (!item.paths || item.paths.includes('inside')) && !this.claimed(slotId)
+        && this.sendInside(port, slotId, item)) {
         this.shift(item, 'inside')
         changed = true
       }
     }
     return changed
+  }
+
+  /** The one place anything goes inside: false when that path is not open. The port hears that something went, never what. */
+  private sendInside(port: SlotPort, slotId: string, item: QueuedItem): boolean {
+    if (!this.opts.mcp.wakes(slotId) || !this.opts.mcp.sendChannel(slotId, item.msg.body, deliveryMeta(item.msg, item.ext, item.id))) return false
+    port.sentInside?.(slotId)
+    return true
   }
 
   /** The static part of the terminal path: the pane is held by an agent and its process is alive (shared by `terminalReady` and `routeOf`). */

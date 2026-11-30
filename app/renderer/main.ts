@@ -61,7 +61,8 @@ import { StatusRegistry, statusViewsOf } from './status-rules.ts'
 import { StatusBar } from './status-bar.ts'
 import { setupBell } from './bell.ts'
 import { openMoveDialog } from './move-dialog.ts'
-import { openSessionsDialog, refreshSessionsDialog } from './sessions-dialog.ts'
+import { pauseFirstStep, pauseStartLoss } from './pause-rules.ts'
+import { openSessionsDialog, refreshSessionsDialog, type SessionsDialogOpening } from './sessions-dialog.ts'
 import { buildTree, DRAWER_SCOPE, type FrameViewJSON, type MoveMode, type MoveOp, type ScopeModel } from './move-rules.ts'
 import { drawerOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orphanedPanels, planRestore, withSystemDesk } from './layout.ts'
 import { resolveReturn, ReturnPlaces, type Destination, type Place } from './return-place-rules.ts'
@@ -1111,10 +1112,15 @@ async function settleClose(slot: SlotState, opts: { ask?: boolean } = {}): Promi
 async function onAsk(req: AskRequest): Promise<void> {
   switch (req.situation) {
     case 'quit-all': {
-      const answer = await askDialog(quitAllSituation(req.slots ?? [...slots.values()], procsStore.liveCount()))
-      if (answer.choice === 'pause-first') {
-        // Not leaving: start the batch and show it; main gets a cancel, so nothing quits.
+      const list = req.slots ?? [...slots.values()]
+      const loss = pauseStartLoss(pauseBatch, list)
+      const answer = await askDialog(quitAllSituation(list, procsStore.liveCount(), loss))
+      if (answer.choice === 'pause-first' || answer.choice === 'see-first') {
+        // Not leaving: main gets a cancel, so nothing quits. The batch starts and is shown, unless more would be lost by now
+        // than the dialog said (or the person asked to see it first): then it is only shown.
         window.tether.answer(req.askId, { choice: 'cancel', remember: false })
+        const step = pauseFirstStep(answer.choice, loss, pauseStartLoss(pauseBatch, slots.values()))
+        if (step.act === 'show') { openPauseDialog(step); return }
         const r = await window.tether.request({ t: 'pause-start' })
         if (r.t !== 'error') openPauseDialog()
         else console.warn(`tether: pedido de pausa recusado (${r.message})`)
@@ -3488,7 +3494,7 @@ function setupSessionsMenu(): void {
     heldOf: sessionHeldOf,
     confirmStopHeld: async (name, held) => (await askDialog(stopHeldSituation(name, held))).choice === 'close',
     confirmForgetAll: async count => (await askDialog(forgetEndedSituation(count))).choice === 'forget',
-    openFollow: openPauseDialog,
+    openFollow: slotId => openPauseDialog(slotId === undefined ? {} : { slotId }),
     dialogOpen,
   })
   sessionsMenu.refresh()
@@ -3502,7 +3508,7 @@ function setupSessionsMenu(): void {
 }
 
 /** The "Sessões" popup ("Acompanhar…" in the menu, or the palette): everything running, the pause, the resume. */
-function openPauseDialog(): void {
+function openPauseDialog(opening: SessionsDialogOpening = {}): void {
   sessionsMenu?.setOpen(false)
   openSessionsDialog({
     slots: () => slots.values(),
@@ -3512,7 +3518,7 @@ function openPauseDialog(): void {
     titleOf: slotId => { const s = slots.get(slotId); return s ? panelTitle(s) : undefined },
     request: async body => { const r = await window.tether.request(body); return r.t === 'error' ? r.message : undefined },
     openSlot: slotId => openSlot(slotId, true, true),
-  })
+  }, opening)
 }
 
 /** Where a session's tab is ("Mesa 1", "Gaveta", a pad's title), or undefined when it has none. */

@@ -80,6 +80,11 @@ export interface SlotPort {
    */
   paused?(slotId: string): boolean
   /**
+   * Something of the delivery's just went inside to the slot, whatever it was: called in the same step, for every one. What
+   * goes by the terminal is heard at `write`. Absent: nobody listens.
+   */
+  sentInside?(slotId: string): void
+  /**
    * An agent's answer to the pause, for the entry of a slot whose identity the caller proved. Checked and applied in one
    * synchronous transition, with the daemon's clock; resolves once pause.json was written. The door hands it to the `pause`
    * extension only (DoorPause). Absent: no pause here.

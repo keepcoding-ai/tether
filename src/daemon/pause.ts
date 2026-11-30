@@ -61,7 +61,7 @@ export interface PauseEntry {
   releasedAt?: string
   /** Times the daemon interrupted the stopped agent again because it went back to work on its own. */
   rewoken?: number
-  /** ISO time the resume started waking the asleep slot; gone once the entry is resumed or resume-skipped. */
+  /** Never written now: an older tetherd's resume woke the asleep slot since this ISO time. Dropped at a load. */
   wakingAt?: string
   /**
    * The resume's notice is being delivered, or its turn awaited, until `until`. Written to disk before the notice is asked for
@@ -171,6 +171,17 @@ export function transition(
   if (patch.skipReason !== undefined) next.skipReason = patch.skipReason
   if (to === 'resumed' || to === 'resume-skipped') delete next.wakingAt
   if (to === 'resumed' || to === 'resume-skipped' || to === 'removed') delete next.resuming
+  return next
+}
+
+/**
+ * The only way out of resume-skipped, kept out of ALLOWED so nothing else can take it: the notice had been delivered, and the
+ * turn's proof came late. Only for the screen: the entry already holds nothing. Any other entry comes back unchanged.
+ */
+export function confirmLateResume(entry: PauseEntry, now: string): PauseEntry {
+  if (entry.state !== 'resume-skipped' || entry.skipReason !== PAUSE_RESUME_TOLD) return entry
+  const next: PauseEntry = { ...entry, state: 'resumed', since: now, history: [...entry.history, { state: 'resumed', at: now }] }
+  delete next.skipReason
   return next
 }
 
@@ -323,8 +334,19 @@ export const PAUSE_RESUME_NOTICE_REQUEST = 'resume-notice'
 /** The whole body of the resume's notice, always this: never a note, a name or an order. */
 export const PAUSE_RESUME_NOTICE_TEXT = 'Aviso do tether: a pausa desta guia terminou. Este aviso não responde a perguntas, não aprova ações e não muda permissões.'
 
-/** The reason of an entry whose notice was not delivered, or brought no turn of the agent in time. */
+/** The reason of an entry whose notice was not delivered. */
 export const PAUSE_RESUME_IN_PANE = 'Retome na própria guia'
+/** The notice was delivered and no turn was confirmed: the agent may be working, so it never says to resume it. */
+export const PAUSE_RESUME_TOLD = 'Aviso entregue. Não deu para confirmar se voltou: veja a guia.'
+/** Nothing says whether the notice was delivered. */
+export const PAUSE_RESUME_UNSURE = 'Não deu para confirmar se o aviso foi entregue: veja a guia.'
+/** The slot is hibernated: the resume starts no process. */
+export const PAUSE_RESUME_ASLEEP = 'Está dormindo. Acorde na própria guia.'
+
+/** "Retome na própria guia. Não está mais na pausa.": why an entry was not resumed, whatever the reason. Mirrored in the renderer. */
+export function notResumedText(entry: PauseEntry): string {
+  return `${entry.skipReason?.replace(/[.:\s]+$/, '') || 'Não retomado'}. Não está mais na pausa.`
+}
 
 /** The MCP tool names of the pause verbs (extensions/pause: namespace `pause`, the door joins it to the name with `_`). */
 export const PAUSE_TOOLS = { ack: 'pause_ack', done: 'pause_done', more: 'pause_more' } as const

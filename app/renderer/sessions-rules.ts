@@ -2,9 +2,9 @@
 // summary, the bulk-close batch and the short Portuguese texts. Absorbs the old closed-slots model (groupClosed,
 // forgetEndedSituation). A "guia" is a tab (pane) showing the session.
 import type { SlotState } from '../../src/daemon/protocol.ts'
-import type { PauseBatch } from '../../src/daemon/pause.ts'
-import type { DialogSpec } from '../shared/dialog.ts'
-import { buttonTitle as pauseButtonTitle, counter as pauseCounter, hasBatch, isNotePending, notesOnly, orderedEntries, pauseAction } from './pause-rules.ts'
+import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
+import type { DialogChoice, DialogSpec } from '../shared/dialog.ts'
+import { buttonTitle as pauseButtonTitle, counter as pauseCounter, hasBatch, lossText, orderedEntries, pauseAction, pauseBlocks, type PauseLoss } from './pause-rules.ts'
 
 export { pauseAction }
 
@@ -341,6 +341,21 @@ export function pauseFirstConsequence(busy: number): string {
   return `${who} que pare no seu passo e abre o Acompanhar. Nada é encerrado agora.`
 }
 
+/**
+ * The pause's choices in the quit-all dialog: none with nobody mid-turn. When the pause would throw away notes or warnings of
+ * who left an earlier one, it says how many, and "Ver antes" opens the popup instead, with no pause and no quit.
+ */
+export function pauseFirstChoices(busy: number, loss?: PauseLoss): DialogChoice[] {
+  if (busy === 0) return []
+  const goes = loss ? lossText(loss) : ''
+  const first: DialogChoice = { id: 'pause-first', icon: 'pause', label: 'Pedir pausa gentil primeiro', consequence: pauseFirstConsequence(busy), tone: 'neutral' }
+  if (!goes) return [first]
+  return [
+    { ...first, consequence: `${first.consequence} ${goes}` },
+    { id: 'see-first', icon: 'eye', label: 'Ver antes', consequence: 'Não sai e não pede pausa: abre o Acompanhar com quem saiu da pausa.', tone: 'neutral' },
+  ]
+}
+
 // ---------- the "Sessões" popup (what is running, and what a pause or a resume would touch) ----------
 
 /** Last two segments of a folder, "work/tether": enough to tell sessions apart in a narrow list. */
@@ -360,7 +375,7 @@ export interface PopupGroup {
 
 const GROUP_OF: Record<Exclude<TurnState, 'ended'>, PopupGroupId> = { attention: 'attention', busy: 'busy', idle: 'idle' }
 const GROUP_TITLE: Record<PopupGroupId, string> = {
-  attention: 'Pedem atenção', busy: 'Em andamento', idle: 'Ociosas', pause: 'Na pausa', notes: 'Fora da pausa, com nota', outside: 'Fora da pausa',
+  attention: 'Pedem atenção', busy: 'Em andamento', idle: 'Ociosas', pause: 'Na pausa', notes: 'Saíram da pausa', outside: 'Fora da pausa',
 }
 
 /**
@@ -372,11 +387,11 @@ const GROUP_TITLE: Record<PopupGroupId, string> = {
 export function popupGroups(rows: readonly SessionRow[], batch: PauseBatch | null | undefined): PopupGroup[] {
   const live = rows.filter(r => r.state !== 'ended')
   const out: PopupGroup[] = []
-  const entries = batch && (hasBatch(batch) || notesOnly(batch)) ? orderedEntries(batch) : []
-  const notes = entries.filter(isNotePending).map(e => e.slotId)
+  const blocks = pauseBlocks(batch)
+  const notes = blocks.left.map(e => e.slotId)
   const noted = new Set(notes)
   if (hasBatch(batch)) {
-    const inBatch = entries.filter(e => !isNotePending(e)).map(e => e.slotId)
+    const inBatch = blocks.inPause.map(e => e.slotId)
     const member = new Set(inBatch)
     if (inBatch.length > 0) out.push({ id: 'pause', title: GROUP_TITLE.pause, slotIds: inBatch })
     if (notes.length > 0) out.push({ id: 'notes', title: GROUP_TITLE.notes, slotIds: notes })
@@ -430,16 +445,16 @@ export interface ResumePreview {
   /** Of those, how many have a note (it stays on the screen: the resume does not send it). */
   withNote: number
   skipped: { slotId: string; reason: string }[]
-  /** "Vão voltar: 3". */
+  /** "Vão sair da pausa: 3": everyone the resume takes out of it, told or not. It does not promise that they go back to work. */
   text: string
-  /** "1 não volta: ocupada", empty when everyone returns. */
+  /** Of those, who gets no notice: "Sem aviso: 1 (ocupada)"; empty when everyone gets it. */
   skippedText: string
 }
 
 /** Why the daemon would skip a resume right now (mirrors Server.resumeOne), in the short form shown to people. */
-function skipWhy(s: SessionSlot | undefined): string | undefined {
+function skipWhy(s: SessionSlot | undefined, e: PauseEntry): string | undefined {
   if (!s) return 'não existe mais'
-  if (!isLive(s)) return 'não está rodando'
+  if (!isLive(s)) return e.releasedAt !== undefined || s.want === 'asleep' ? 'dormindo' : 'não está rodando'
   if (s.turn === 'busy') return 'ocupada'
   if (s.attention === 'waiting') return 'esperando você'
   return undefined
@@ -513,7 +528,7 @@ export function deskChoices(desks: readonly { id: string; name: string }[], curr
   return desks.map((d, i) => ({ id: d.id, label: d.name.trim() || `Mesa ${i + 1}`, current: d.id === currentId }))
 }
 
-/** Before "Retomar": who goes back and who would be skipped, from the sessions' state right now. */
+/** Before "Retomar": who leaves the pause and who of them gets no notice, from the sessions' state right now. */
 export function resumePreview(batch: PauseBatch | null | undefined, slots: Iterable<SessionSlot>): ResumePreview {
   const bySlot = new Map<string, SessionSlot>()
   for (const s of slots) bySlot.set(s.slotId, s)
@@ -522,20 +537,21 @@ export function resumePreview(batch: PauseBatch | null | undefined, slots: Itera
   const skipped: ResumePreview['skipped'] = []
   for (const e of hasBatch(batch) ? orderedEntries(batch) : []) {
     if (e.state !== 'stopped' && e.state !== 'stopped-silent') continue
-    const why = skipWhy(bySlot.get(e.slotId))
+    const why = skipWhy(bySlot.get(e.slotId), e)
     if (why) { skipped.push({ slotId: e.slotId, reason: why }); continue }
     returning++
     if (e.state === 'stopped' && e.note) withNote++
   }
   let text: string
-  if (returning === 0) text = 'Nenhuma sessão volta agora'
-  else text = returning === 1 ? 'Vai voltar: 1' : `Vão voltar: ${returning}`
+  const leaving = returning + skipped.length
+  if (leaving === 0) text = 'Nenhuma sessão sai da pausa agora'
+  else text = leaving === 1 ? 'Vai sair da pausa: 1' : `Vão sair da pausa: ${leaving}`
   let skippedText = ''
   if (skipped.length > 0) {
     const counts = new Map<string, number>()
     for (const s of skipped) counts.set(s.reason, (counts.get(s.reason) ?? 0) + 1)
     const list = [...counts].map(([r, n]) => (skipped.length === 1 ? r : `${n} ${r}`)).join(', ')
-    skippedText = skipped.length === 1 ? `1 não volta: ${list}` : `${skipped.length} não voltam: ${list}`
+    skippedText = `Sem aviso: ${skipped.length} (${list})`
   }
   return { returning, withNote, skipped, text, skippedText }
 }

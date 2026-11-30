@@ -4,7 +4,7 @@
 // nothing is said to be noted without the daemon's word. `status` reads pause.json. Output in Portuguese.
 import { tetherHome } from '../core/paths.ts'
 import { DaemonError, type DaemonClient } from '../daemon/client.ts'
-import { derivedLabel, isLive, isStopped, NO_NOTE_TEXT, PAUSE_EXT, PAUSE_TOOLS } from '../daemon/pause.ts'
+import { derivedLabel, isLive, isStopped, NO_NOTE_TEXT, notResumedText, PAUSE_EXT, PAUSE_TOOLS } from '../daemon/pause.ts'
 import { readPauseFile } from '../daemon/pause-read.ts'
 import { parseArgs, UsageError } from './args.ts'
 import { askerOf } from './verb.ts'
@@ -103,8 +103,10 @@ export async function cmdPause(argv: string[], io: PauseIo): Promise<number> {
           if (e.more) l += `\n      mais tempo: ${e.more.minutes} min`
         }
         if (e.phrase) l += `\n      fazendo: ${e.phrase}`
+        const left = e.state === 'resume-skipped'
+        if (left) l += `\n      motivo: ${notResumedText(e)}`
         if (e.note) l += `\n      nota: ${e.note}`
-        else if (isStopped(e)) l += `\n      ${NO_NOTE_TEXT}`
+        else if (isStopped(e) || left) l += `\n      ${NO_NOTE_TEXT}`
         lines.push(l)
       }
       io.out(lines.join('\n') + '\n')

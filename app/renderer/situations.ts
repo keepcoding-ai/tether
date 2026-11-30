@@ -11,7 +11,8 @@ import { isUnsafe } from '../../src/core/unsafe.ts'
 import { KIND_ICON } from './icons.ts'
 import { identityOf } from './agent-identity-rules.ts'
 import { emblemOfPanel } from './tab-emblems.ts'
-import { pauseFirstConsequence } from './sessions-rules.ts'
+import type { PauseLoss } from './pause-rules.ts'
+import { pauseFirstChoices } from './sessions-rules.ts'
 
 /** "o Claude", "o soul", "o shell": the subject of every sentence about the panel. */
 const SUBJECT: Record<SlotKind, string> = agentTable('o shell', ui => `o ${ui.label}`, n => `o ${n}`)
@@ -101,9 +102,10 @@ export function backgroundLine(n: number): string[] {
 
 /**
  * "Sair e encerrar tudo…" from the menu. What it communicates: "this kills every agent and the daemon;
- * the thing you may actually want (keep them running) is just closing the window."
+ * the thing you may actually want (keep them running) is just closing the window." `loss`: what the pause it offers would
+ * throw away (pauseStartLoss).
  */
-export function quitAllSituation(slots: SlotState[], background = 0): DialogSpec {
+export function quitAllSituation(slots: SlotState[], background = 0, loss?: PauseLoss): DialogSpec {
   const live = slots.filter(isLive)
   const busy = live.filter(s => s.turn === 'busy').length
   const names = live.map(s => s.title ?? s.name ?? folderName(s.cwd))
@@ -120,7 +122,7 @@ export function quitAllSituation(slots: SlotState[], background = 0): DialogSpec
     context: { ...context, lines: [...context.lines, ...backgroundLine(background)] },
     choices: [
       { id: 'close-window', icon: 'app-window', label: 'Só fechar a janela', consequence: 'Os agentes continuam rodando no tetherd. Ao abrir o Tether de novo, tudo volta no lugar.', tone: 'safe' },
-      ...(busy > 0 ? [{ id: 'pause-first', icon: 'pause', label: 'Pedir pausa gentil primeiro', consequence: pauseFirstConsequence(busy), tone: 'neutral' as const }] : []),
+      ...pauseFirstChoices(busy, loss),
       { id: 'quit', icon: 'power', label: 'Encerrar tudo e sair', consequence: 'Todos os agentes e o tetherd são finalizados agora. As conversas ficam salvas e são retomadas quando o Tether abrir de novo.', tone: 'destructive' },
     ],
     cancelLabel: 'Cancelar',

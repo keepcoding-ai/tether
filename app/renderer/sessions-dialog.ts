@@ -1,6 +1,6 @@
 // The "Sessões" popup: the place to see everything that is running and to manage it. Left: the live sessions (with a tab
 // or without), grouped. Right: the selected one. Footer: without a pause, the preview of who would get the request and
-// the button that asks; with a pause, "2 de 3 já pararam" and, once everyone stopped, the preview of who goes back.
+// the button that asks; with a pause, "2 de 3 já pararam" and, once everyone stopped, the preview of who leaves the pause.
 //
 // Without a pause the groups are the turn states (Pedem atenção, Em andamento, Ociosas; the dot is the turn: orange =
 // attention, green = working, nothing = idle). With a pause the batch's sessions come first with the pause glyph (blue =
@@ -17,7 +17,7 @@ import type { RequestBody } from '../shared/api.ts'
 import { agentUi } from './agent-ui.ts'
 import { icon } from './icons.ts'
 import {
-  batchElapsedText, canRemoveEntry, canResume, entryText, entryTone, followSummary, hasBatch, isNotePending, notesOnly, noteText, notResumedText, shownEntry, tierOf, timeline,
+  batchElapsedText, canRemoveEntry, canResume, closeLeft, entryText, entryTone, followSummary, hasBatch, isNotePending, notesOnly, noteText, notResumedText, shownEntry, tierOf, timeline,
 } from './pause-rules.ts'
 import {
   liveMemoryTotal, pausePreview, popupGroups, resolvePopupSelection, resumePreview, sessionRows, shortFolder, type SessionRow,
@@ -45,9 +45,13 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
   return e
 }
 
+/** What the dialog opens on: a session (if it is listed), and something to say. Both only show. */
+export interface SessionsDialogOpening { slotId?: string; notice?: string }
+
 interface Live {
   dlg: HTMLDialogElement
   schedule(): void
+  show(opening: SessionsDialogOpening): void
 }
 
 let live: Live | undefined
@@ -60,9 +64,9 @@ export function refreshSessionsDialog(): void { live?.schedule() }
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
-export function openSessionsDialog(host: SessionsDialogHost): void {
-  if (live) { live.dlg.querySelector<HTMLElement>('.pd-row.sel, .pd-close')?.focus(); return }
-  const state = { sel: undefined as string | undefined, notice: undefined as string | undefined, busy: false, stopping: new Set<string>() }
+export function openSessionsDialog(host: SessionsDialogHost, opening: SessionsDialogOpening = {}): void {
+  if (live) { live.show(opening); live.dlg.querySelector<HTMLElement>('.pd-row.sel, .pd-close')?.focus(); return }
+  const state = { sel: opening.slotId, notice: opening.notice, busy: false, stopping: new Set<string>() }
 
   const dlg = el('dialog', 'ask pause-dlg')
   dlg.dataset.dialog = 'sessions'
@@ -284,11 +288,12 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
     prev.textContent = state.notice ?? (rp ? [rp.text, rp.skippedText].filter(Boolean).join(' · ') : '')
     const notes = notesOnly(v.batch)
     start.hidden = true; cancel.hidden = false; resume.hidden = notes
-    cancel.textContent = notes ? 'Fechar as notas' : 'Cancelar pausa'
-    cancel.title = notes ? 'Tirar estas notas da tela: nenhuma sessão está na pausa' : 'Desfazer o pedido: as sessões seguem como estavam'
+    const closing = notes ? closeLeft(v.batch) : { label: 'Cancelar pausa', title: 'Desfazer o pedido: as sessões seguem como estavam' }
+    cancel.textContent = closing.label
+    cancel.title = closing.title
     resume.disabled = !ok || state.busy
     resume.classList.toggle('ready', ok)
-    resume.title = ok ? 'Pedir a cada sessão que continue de onde parou' : 'Fica disponível quando não se espera mais por nenhuma'
+    resume.title = ok ? 'Avisar cada sessão de que a pausa terminou' : 'Fica disponível quando não se espera mais por nenhuma'
     cancel.disabled = state.busy
     prev.classList.toggle('notice', state.notice !== undefined)
   }
@@ -375,7 +380,15 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
   // The clock: elapsed times move every second without redrawing anything focusable.
   const ticker = setInterval(() => paintClock(view()), 1000)
 
-  live = { dlg, schedule }
+  live = {
+    dlg, schedule,
+    show: o => {
+      if (o.slotId === undefined && o.notice === undefined) return
+      state.sel = o.slotId ?? state.sel
+      state.notice = o.notice
+      refresh()
+    },
+  }
   document.body.append(dlg)
   resizer.observe(document.documentElement)
   refresh()

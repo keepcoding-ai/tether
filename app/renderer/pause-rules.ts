@@ -1,6 +1,7 @@
 // The polite-pause menu model, pure (the DOM lives in main.ts). Colours: blue = in progress, green = stopped,
 // grey = queued. Orange is reserved for attention and is never used here.
 import type { PauseBatch, PauseEntry, PauseEntryState } from '../../src/daemon/pause.ts'
+import type { SlotState } from '../../src/daemon/protocol.ts'
 // Type-only import: src/daemon/pause.ts reaches node:fs, which the renderer bundle cannot resolve, so the label rule
 // is mirrored below (the unit test pins it to derivedLabel).
 
@@ -23,7 +24,7 @@ const NO_NOTE_TEXT = 'Sem nota registrada. Veja a conversa na guia.'
 
 /** The note of an entry, or that there is none once it is not waited for; undefined while it is and has none. */
 export function noteText(e: PauseEntry): string | undefined {
-  return e.note || (STOPPED.has(e.state) ? NO_NOTE_TEXT : undefined)
+  return e.note || (STOPPED.has(e.state) || isNotePending(e) ? NO_NOTE_TEXT : undefined)
 }
 
 function unconfirmedLabel(e: PauseEntry): string {
@@ -58,14 +59,101 @@ export function shownEntry(batch: PauseBatch, slotId: string): PauseEntry | unde
   return e && notesOnly(batch) && !isNotePending(e) ? undefined : e
 }
 
-/** "Retome na própria guia. Não está mais na pausa.": why it was not resumed, whatever the reason. */
-export function notResumedText(e: PauseEntry): string {
-  return `${e.skipReason?.replace(/[.\s]+$/, '') || 'Não retomado'}. Não está mais na pausa.`
+/**
+ * The batch's entries on screen, in display order and each in one block only: who is in the pause, and who left it without
+ * being resumed (shown also when only they are left). The popup and the menu both draw from here.
+ */
+export function pauseBlocks(batch: PauseBatch | null | undefined): { inPause: PauseEntry[]; left: PauseEntry[] } {
+  if (!batch || batch.state === 'closed') return { inPause: [], left: [] }
+  const entries = orderedEntries(batch)
+  return { inPause: hasBatch(batch) ? entries.filter(e => !isNotePending(e)) : [], left: entries.filter(isNotePending) }
 }
 
+/** The button that clears those who left, once only they are there: it speaks of notes only when there is one. */
+export function closeLeft(batch: PauseBatch): { label: string; title: string } {
+  return batch.entries.some(e => isNotePending(e) && e.note)
+    ? { label: 'Fechar as notas', title: 'Tirar estas notas da tela: nenhuma sessão está na pausa' }
+    : { label: 'Fechar a lista', title: 'Tirar esta lista da tela: nenhuma sessão está na pausa' }
+}
+
+/** "Retome na própria guia. Não está mais na pausa.": why it was not resumed, whatever the reason (the daemon's mirror). */
+export function notResumedText(e: PauseEntry): string {
+  return `${e.skipReason?.replace(/[.:\s]+$/, '') || 'Não retomado'}. Não está mais na pausa.`
+}
+
+/** True for every reason (asleep, told, not told, unknown): it never says to resume one that may be back at work. */
 function notesOnlyText(batch: PauseBatch): string {
   const n = batch.entries.filter(isNotePending).length
-  return n === 1 ? '1 agente precisa ser retomado na própria guia e não está mais na pausa' : `${n} agentes precisam ser retomados na própria guia e não estão mais na pausa`
+  return n === 1 ? '1 agente saiu da pausa: veja a guia' : `${n} agentes saíram da pausa: veja cada guia`
+}
+
+// ---------- what a new pause would throw away ----------
+
+/** What the client knows of a slot that the daemon's choice looks at (Server.pauseStart without a list). */
+export type PauseCandidate = Pick<SlotState, 'slotId' | 'status'> & Partial<Pick<SlotState, 'kind' | 'turn' | 'want' | 'pid'>>
+
+export interface PauseLoss {
+  /** Entries that left the pause and would go: with a note, and without one (only the reason). */
+  notes: number
+  bare: number
+  /** In doubt whether the daemon would take some slot: no more than these, maybe fewer. */
+  upTo: boolean
+  /** Which ones: the slot and when its entry left, so another note of the same slot is another one. */
+  keys: string[]
+}
+
+/** The slot a key of PauseLoss is about. */
+const slotOfKey = (key: string): string => key.slice(0, key.lastIndexOf(' '))
+
+/**
+ * What a pause-start without a list, sent now, would throw away of those who left the pause. The daemon takes every agent
+ * mid-turn with a process, not asleep, not suspended and not already in the pause. With nobody left in the pause the batch is
+ * replaced and all of them go, if it takes anyone (else it refuses). Otherwise only the entries of the slots it takes again
+ * are replaced. A live slot whose process the client does not see (`pid`) counts, as "up to".
+ */
+export function pauseStartLoss(batch: PauseBatch | null | undefined, slots: Iterable<PauseCandidate>): PauseLoss {
+  const none: PauseLoss = { notes: 0, bare: 0, upTo: false, keys: [] }
+  const { left } = pauseBlocks(batch)
+  if (!batch || left.length === 0) return none
+  const taken = new Set(batch.entries.filter(e => !OUT_OF_PAUSE.has(e.state)).map(e => e.slotId))
+  const sure = new Map<string, boolean>()
+  for (const s of slots) {
+    if (s.turn !== 'busy' || s.kind === 'shell' || s.want === 'asleep' || s.want === 'suspended' || taken.has(s.slotId)) continue
+    if (s.pid !== undefined) sure.set(s.slotId, true)
+    else if (s.status === 'running' || s.status === 'starting' || s.status === 'queued') sure.set(s.slotId, false)
+  }
+  if (sure.size === 0) return none
+  const alone = notesOnly(batch)
+  const gone = alone ? left : left.filter(e => sure.has(e.slotId))
+  const notes = gone.filter(e => e.note).length
+  return {
+    notes,
+    bare: gone.length - notes,
+    upTo: alone ? ![...sure.values()].includes(true) : gone.some(e => sure.get(e.slotId) === false),
+    keys: gone.map(e => `${e.slotId} ${e.since}`),
+  }
+}
+
+/** "Descarta até 2 notas e 1 aviso sem nota da lista de quem saiu da pausa."; empty when nothing goes. */
+export function lossText(loss: PauseLoss): string {
+  const what: string[] = []
+  if (loss.notes > 0) what.push(loss.notes === 1 ? '1 nota' : `${loss.notes} notas`)
+  if (loss.bare > 0) what.push(loss.bare === 1 ? '1 aviso sem nota' : `${loss.bare} avisos sem nota`)
+  return what.length === 0 ? '' : `Descarta ${loss.upTo ? 'até ' : ''}${what.join(' e ')} da lista de quem saiu da pausa.`
+}
+
+/**
+ * The answer to an offer that said `said` would go, with what would go `now`: the pause starts only if nothing beyond what
+ * was said goes; else the popup opens, on the first one, and nothing starts.
+ */
+export function pauseFirstStep(choice: 'pause-first' | 'see-first', said: PauseLoss, now: PauseLoss): { act: 'start' | 'show'; slotId?: string; notice?: string } {
+  if (choice === 'see-first') {
+    const first = said.keys[0]
+    return first === undefined ? { act: 'show' } : { act: 'show', slotId: slotOfKey(first) }
+  }
+  const unsaid = now.keys.find(k => !said.keys.includes(k))
+  if (unsaid === undefined) return { act: 'start' }
+  return { act: 'show', slotId: slotOfKey(unsaid), notice: 'A pausa não foi pedida: ela descartaria mais do que o aviso dizia. Veja antes quem saiu da pausa.' }
 }
 
 export function stateTone(state: PauseEntryState): PauseTone {
@@ -172,7 +260,7 @@ export function entryLabel(e: PauseEntry, now: number): string {
 export function entryText(e: PauseEntry, now: number): string {
   if (e.state === 'stopped' && e.note && !isUnconfirmed(e)) return e.note
   if (STOPPED.has(e.state)) return `${entryLabel(e, now)}. ${noteText(e)}`
-  if (isNotePending(e)) return notResumedText(e)
+  if (isNotePending(e)) return e.note ? notResumedText(e) : `${notResumedText(e)} ${NO_NOTE_TEXT}`
   if (e.phrase && entryTone(e) === 'progress') return e.phrase
   return entryLabel(e, now)
 }
