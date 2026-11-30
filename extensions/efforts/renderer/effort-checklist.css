@@ -1,43 +1,43 @@
-/* The effort's checklist (effort-checklist.ts). Classes carry the prefix ef-ck; `data-tier` on the section is the pane's tier.
+/* The effort's checklist (effort-checklist.ts). Classes carry the prefix ef-cl (ef-ck is the count on the cards); `data-tier` on the section is the pane's tier.
    The rows are not buttons, so the Workbench's default for its controls (efforts.css) does not reach them. */
-.ef-ck { --ck-font: 13px; --ck-row: 28px; --ck-step: 18px; --ck-mark: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 20px; align-items: start; }
-.ef-ck-list { min-width: 0; }
-.ef-ck-h { display: flex; align-items: baseline; gap: 8px; padding: 0 6px 4px; }
-.ef-ck-t { margin: 0; font-size: var(--ck-font); font-weight: 600; }
-.ef-ck-count, .ef-ck-n { color: var(--fg-dim); font-size: calc(var(--ck-font) - 1px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ef-cl { --ck-font: 13px; --ck-row: 28px; --ck-step: 18px; --ck-mark: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 20px; align-items: start; }
+.ef-cl-list { min-width: 0; }
+.ef-cl-h { display: flex; align-items: baseline; gap: 8px; padding: 0 6px 4px; }
+.ef-cl-t { margin: 0; font-size: var(--ck-font); font-weight: 600; }
+.ef-cl-count, .ef-cl-n { color: var(--fg-dim); font-size: calc(var(--ck-font) - 1px); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.ef-ck-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; box-sizing: border-box; min-height: var(--ck-row); padding: calc((var(--ck-row) - 1.4em) / 2) 6px;
+.ef-cl-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; box-sizing: border-box; min-height: var(--ck-row); padding: calc((var(--ck-row) - 1.4em) / 2) 6px;
   padding-left: calc(6px + var(--ck-level, 0) * var(--ck-step)); border-radius: 6px; font-size: var(--ck-font); line-height: 1.4; cursor: pointer; user-select: none; }
-.ef-ck-row:hover { background: var(--bg-hover); }
-.ef-ck-row:focus { outline: none; }
-.ef-ck-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.ef-ck-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.ef-ck-n { flex: none; line-height: calc(var(--ck-font) * 1.4); }
+.ef-cl-row:hover { background: var(--bg-hover); }
+.ef-cl-row:focus { outline: none; }
+.ef-cl-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ef-cl-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ef-cl-n { flex: none; line-height: calc(var(--ck-font) * 1.4); }
 
 /* The state is a shape first (an empty box, a play, a tick), then a colour. */
-.ef-ck-mark { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; width: var(--ck-mark); height: var(--ck-mark);
+.ef-cl-mark { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; width: var(--ck-mark); height: var(--ck-mark);
   margin-top: calc((1.4em - var(--ck-mark)) / 2); border: 1.5px solid var(--fg-dim); border-radius: 4px; font-size: calc(var(--ck-mark) - 5px); }
-.ef-ck-row[data-state="doing"] .ef-ck-mark { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
-.ef-ck-row[data-state="done"] .ef-ck-mark { border-color: var(--ok); background: var(--ok); color: var(--bg); }
-.ef-ck-row[data-state="doing"]:not(.group) .ef-ck-text { font-weight: 600; }
-.ef-ck-row[data-state="doing"]:not(.group) .ef-ck-n { color: var(--accent); }
-.ef-ck-row[data-state="done"] .ef-ck-text { color: var(--fg-dim); }
+.ef-cl-row[data-state="doing"] .ef-cl-mark { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.ef-cl-row[data-state="done"] .ef-cl-mark { border-color: var(--ok); background: var(--ok); color: var(--bg); }
+.ef-cl-row[data-state="doing"]:not(.group) .ef-cl-text { font-weight: 600; }
+.ef-cl-row[data-state="doing"]:not(.group) .ef-cl-n { color: var(--accent); }
+.ef-cl-row[data-state="done"] .ef-cl-text { color: var(--fg-dim); }
 
 /* A group: the caret in the place of the box, a stronger text and its count. */
-.ef-ck-row.group .ef-ck-text { font-weight: 600; }
-.ef-ck-row.group .ef-ck-mark { border-color: transparent; background: none; color: var(--fg-dim); font-size: calc(var(--ck-mark) - 2px); }
-.ef-ck-row.group .ef-ck-mark svg.ph { transition: transform .12s; }
-.ef-ck-row.group[aria-expanded="false"] .ef-ck-mark svg.ph { transform: rotate(-90deg); }
-@media (prefers-reduced-motion: reduce) { .ef-ck-row.group .ef-ck-mark svg.ph { transition: none; } }
+.ef-cl-row.group .ef-cl-text { font-weight: 600; }
+.ef-cl-row.group .ef-cl-mark { border-color: transparent; background: none; color: var(--fg-dim); font-size: calc(var(--ck-mark) - 2px); }
+.ef-cl-row.group .ef-cl-mark svg.ph { transition: transform .12s; }
+.ef-cl-row.group[aria-expanded="false"] .ef-cl-mark svg.ph { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .ef-cl-row.group .ef-cl-mark svg.ph { transition: none; } }
 
 /* mobile: larger text and rows, a short step so six levels still leave room for the text */
-[data-tier="mobile"] > .ef-ck { --ck-font: 14px; --ck-row: 40px; --ck-step: 12px; --ck-mark: 18px; }
-[data-tier="tablet"] > .ef-ck { --ck-row: 32px; }
+[data-tier="mobile"] > .ef-cl { --ck-font: 14px; --ck-row: 40px; --ck-step: 12px; --ck-mark: 18px; }
+[data-tier="tablet"] > .ef-cl { --ck-row: 32px; }
 /* desktop and wide: the two lists side by side when both have steps */
-:is([data-tier="desktop"], [data-tier="wide"]) > .ef-ck:not(:has(> [hidden])) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
-[data-tier="wide"] > .ef-ck { --ck-font: 17px; --ck-row: 42px; --ck-step: 28px; --ck-mark: 22px; gap: 14px 40px; }
+:is([data-tier="desktop"], [data-tier="wide"]) > .ef-cl:not(:has(> [hidden])) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+[data-tier="wide"] > .ef-cl { --ck-font: 17px; --ck-row: 42px; --ck-step: 28px; --ck-mark: 22px; gap: 14px 40px; }
 
 @media (pointer: coarse) {
-  .ef-ck.ef-ck { --ck-row: 44px; }
+  .ef-cl.ef-cl { --ck-row: 44px; }
   .ef-place-checklist .ef-ep-doc-fold { min-height: 44px; }
 }

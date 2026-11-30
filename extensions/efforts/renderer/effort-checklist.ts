@@ -35,13 +35,13 @@ interface Asked { want: CheckState; saved?: CheckState; busy: boolean; after: nu
 interface Row { element: HTMLElement; paint(r: CheckRow): void }
 
 function createRow(id: string): Row {
-  const element = el('div', 'ef-ck-row')
+  const element = el('div', 'ef-cl-row')
   element.setAttribute('role', 'treeitem')
   element.dataset.item = id
   element.tabIndex = -1
-  const mark = el('span', 'ef-ck-mark')
-  const text = el('span', 'ef-ck-text')
-  const count = el('span', 'ef-ck-n')
+  const mark = el('span', 'ef-cl-mark')
+  const text = el('span', 'ef-cl-text')
+  const count = el('span', 'ef-cl-n')
   element.append(mark, text, count)
   let drawn = ''
   return {
@@ -74,7 +74,7 @@ function createRow(id: string): Row {
 export function createChecklist(deps: ChecklistDeps): ChecklistSection {
   const section = createSection(PLACES.checklist, 'Checklist', 'clique num passo para mudar o estado')
   section.element.hidden = true
-  section.body.classList.add('ef-ck')
+  section.body.classList.add('ef-cl')
 
   let effort = ''
   let last: Checklist = { agent: [], user: [] }
@@ -84,13 +84,13 @@ export function createChecklist(deps: ChecklistDeps): ChecklistSection {
   const nodes = new Map<string, Row>()
 
   const makeList = (list: CheckList) => {
-    const box = el('section', 'ef-ck-list')
+    const box = el('section', 'ef-cl-list')
     box.dataset.list = list
     box.hidden = true
-    const head = el('div', 'ef-ck-h')
-    const count = el('span', 'ef-ck-count')
-    head.append(el('h3', 'ef-ck-t', CHECK_LIST_LABEL[list]), count)
-    const tree = el('div', 'ef-ck-tree')
+    const head = el('div', 'ef-cl-h')
+    const count = el('span', 'ef-cl-count')
+    head.append(el('h3', 'ef-cl-t', CHECK_LIST_LABEL[list]), count)
+    const tree = el('div', 'ef-cl-tree')
     tree.setAttribute('role', 'tree')
     tree.setAttribute('aria-label', CHECK_LIST_LABEL[list])
     box.append(head, tree)
@@ -111,7 +111,7 @@ export function createChecklist(deps: ChecklistDeps): ChecklistSection {
     })
     return v
   }
-  const rowId = (ev: Event): string | undefined => (ev.target as HTMLElement).closest<HTMLElement>('.ef-ck-row')?.dataset.item
+  const rowId = (ev: Event): string | undefined => (ev.target as HTMLElement).closest<HTMLElement>('.ef-cl-row')?.dataset.item
   const views = { agent: makeList('agent'), user: makeList('user') }
 
   // ---- the gestures ------------------------------------------------------------------------------
@@ -164,20 +164,20 @@ export function createChecklist(deps: ChecklistDeps): ChecklistSection {
       for (const r of v.rows) nodes.get(r.item.id)!.element.tabIndex = r.item.id === tab ? 0 : -1
     }
   }
-  const shownIds = (): string[] => CHECK_LISTS.flatMap(l => views[l].rows.map(r => r.item.id))
 
   const paint = (): void => {
     const shown = withStates(last, new Map([...asked].map(([id, a]) => [id, a.want])))
     const count = asked.size === 0 ? counts : countChecklist(shown)
     const focused = section.body.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.item : undefined
-    const before = shownIds()
+    // A focused step that goes away gives the focus to a neighbour in its own list; one that moved to the other list keeps it.
+    const before = CHECK_LISTS.map(l => views[l].rows.map(r => r.item.id)).find(ids => focused !== undefined && ids.includes(focused)) ?? []
     for (const list of CHECK_LISTS) {
       const v = views[list]
       v.rows = checkRows(shown[list], closed)
       v.box.hidden = v.rows.length === 0
       v.count.textContent = tallyText(count[list])
     }
-    const after = shownIds()
+    const after = CHECK_LISTS.flatMap(l => views[l].rows.map(r => r.item.id))
     const keep = new Set(after)
     for (const [id, row] of nodes) if (!keep.has(id)) { row.element.remove(); nodes.delete(id) }
     for (const list of CHECK_LISTS) {
