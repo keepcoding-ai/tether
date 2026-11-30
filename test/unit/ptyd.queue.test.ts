@@ -5,6 +5,7 @@ import { connect, type Socket } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { encode, LineParser } from '../../src/daemon/ndjson.ts'
 import { ProcHost } from '../../src/procd/host.ts'
+import { loadXterm } from '../../extensions/for-agents/screen/loader.ts'
 import { identifyHost } from './host-auth.ts'
 import { PROCD_PROTOCOL_VERSION, type HostEvent, type HostReply } from '../../src/procd/protocol.ts'
 import { removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
@@ -20,6 +21,44 @@ const CHILD = [
   "});",
   "setInterval(() => {}, 1000)",
 ].join(' ')
+
+// FLOOD-CHECK-BEGIN
+/**
+ * The flood as a person would see it: the text of a fresh attach is drawn on a terminal (the vendored xterm, 100x30 like
+ * the spawn, scrollback for everything). The ConPTY may repaint a line (cursor moved, text written again, in pieces), so
+ * the raw stream is not compared line by line; the finished screen is. After the spaces at the end of each row are cut,
+ * the screen must hold L00000..L07999 in a row each, in order, each exactly 'L' + 5 digits + 92 'x', then END on the next
+ * row, with a single L00000 and a single L07999 on the whole screen. The raw text is still compared byte by byte with
+ * what the clients received (above): that is what catches a loss in transport.
+ */
+async function checkFlood(original: string): Promise<void> {
+  const { Terminal } = await loadXterm()
+  const term = new Terminal({ cols: 100, rows: 30, scrollback: 20_000, allowProposedApi: true })
+  const rows: string[] = []
+  try {
+    await new Promise<void>((resolve) => term.write(original, resolve))
+    const buf = term.buffer.active
+    for (let i = 0; i < buf.length; i++) rows.push((buf.getLine(i)?.translateToString(true) ?? '').replace(/ +$/, ''))
+  } finally {
+    term.dispose()
+  }
+  const around = (id: string): string => {
+    const o = Math.max(0, original.indexOf(id))
+    return JSON.stringify(original.slice(Math.max(0, o - 100), o + 100))
+  }
+  const count = (id: string): number => rows.filter((r) => r.includes(id)).length
+  assert.equal(count('L00000'), 1, 'one L00000 on the screen')
+  assert.equal(count('L07999'), 1, 'one L07999 on the screen')
+  const first = rows.findIndex((r) => r.includes('L00000'))
+  const pad = 'x'.repeat(92)
+  for (let i = 0; i < 8000; i++) {
+    const id = 'L' + String(i).padStart(5, '0')
+    const want = id + pad
+    if (rows[first + i] !== want) assert.fail('screen row ' + (first + i) + ' should be ' + id + ' + 92 x, it is ' + JSON.stringify(rows[first + i]) + '; original text around ' + id + ': ' + around(id))
+  }
+  if (rows[first + 8000] !== 'END') assert.fail('the row after L07999 should be END, it is ' + JSON.stringify(rows[first + 8000]) + '; original text around L07999: ' + around('L07999'))
+}
+// FLOOD-CHECK-END
 
 type Msg = HostReply | HostEvent
 class Wire {
@@ -164,7 +203,6 @@ describe('ptyd host queues: slow client, batching, input ceiling', () => {
     fast.notice({ t: 'write', name: 'p1', data: 'FLOOD\r' })
     await fol.follow(() => fol.text.includes('END'), 20_000, 'fast client saw END')
     assert.ok(host.stats().queuesDropped >= 1, 'the paused client queue was dropped')
-    console.log(`FASTLAGS ${fol.lags}`)
 
     // the slow client is still parked; the other one gets its echo promptly
     const before = fol.text.length
@@ -206,11 +244,7 @@ describe('ptyd host queues: slow client, batching, input ceiling', () => {
     assert.equal(f0.off! - f0.scrollback!.length, base, 'the ring starts where the first attach saw it')
     upTo(fol.text, fol.off, 'fast client')
     upTo(total, totalOff, 'slow client')
-    assert.ok(fullText.includes('END'), 'the fresh attach has END')
-    // (ConPTY may split a line with an escape sequence, so a line is recognised by its number alone)
-    const lines = [...fullText.matchAll(/L(\d{5})/g)].map((m) => Number(m[1]))
-    assert.equal(lines.length, 8000, 'the fresh attach has the 8000 lines')
-    assert.deepEqual(lines, Array.from({ length: 8000 }, (_, i) => i), 'each line once, in order (L00000 to L07999)')
+    await checkFlood(fullText)
   })
 
   test('writes in a burst leave as a few data events with a continuous off', async () => {
