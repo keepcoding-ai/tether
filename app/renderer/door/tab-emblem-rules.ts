@@ -1,7 +1,7 @@
 // The extensions' marks on a pane: emblems on its tab (TetherUi.panes.setEmblem / setEmblems), a thin line under its tab
 // (setTabLine), and a line in its status bar (setHeadItem). The first half of each is pure: who put which mark on which pane,
 // stable order (by extension id), everything goes with its extension. The second half is the DOM: it fills the `.ext-emblems`
-// container of every tab header (tab-header.ts), the line of the tab, and the `.ext-head` of every terminal panel's status bar
+// container of every tab header (pane-tab.ts), the line of the tab, and the `.ext-head` of every terminal panel's status bar
 // (panel.ts) from the boards. A tab header is one for every pane kind, and a pane that changes desk gets a new tab element, so
 // the painters watch the page for tabs and panels instead of asking each pane kind to call in: one that appears is painted at once.
 import type { PaneHeadItem, TabEmblem } from '../ext-api.ts'

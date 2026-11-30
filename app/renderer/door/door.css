@@ -1,5 +1,5 @@
 /* The marks an extension puts through the agent door: a seal on a desk pill (desk-switch.ts) and emblems on the right of a tab
-   (the `.ext-emblems` of tab-header.ts). The hue is a number (0-359, in general agentHue(slotId): teal to rose) in --seal-hue /
+   (the `.ext-emblems` of pane-tab.ts). The hue is a number (0-359, in general agentHue(slotId): teal to rose) in --seal-hue /
    --emblem-hue; the theme sets lightness and saturation (the --mark-* tokens, in tokens.css), so a hue reads the same on both.
    Theme tokens only otherwise. */
 
