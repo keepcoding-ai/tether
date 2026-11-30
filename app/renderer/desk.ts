@@ -505,7 +505,9 @@ export class Desk {
   get activePanel(): IDockviewPanel | undefined { return this.activeFrame?.dock.activePanel }
 
   getPanel(slotId: string): IDockviewPanel | undefined {
-    for (const f of this.frames.values()) { const p = f.dock.getPanel(slotId); if (p) return p }
+    // As in `panels`: a frame whose init is still to run has no dockview yet, so no panes. A pane being restored in an
+    // earlier frame may ask for its desk (an empty pane's chooser does); throwing here made dockview refuse the saved layout.
+    for (const f of this.frames.values()) { const p = (f.dock as DockviewApi | undefined)?.getPanel(slotId); if (p) return p }
     return undefined
   }
 
