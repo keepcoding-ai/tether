@@ -331,7 +331,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     await setInput(page, '#term-line-height', '1')
     await waitAppearance(page, { lineHeight: 1 })
     assert.equal((await hooks.options(page, first))!.lineHeight, 1)
-    assert.deepEqual(saved(home), { preset: 'catppuccin', font: 'ibm-plex-mono', fontWeight: 500, fontSize: 16, lineHeight: 1, ligatures: false })
+    assert.deepEqual(saved(home), { preset: 'catppuccin', font: 'ibm-plex-mono', fontWeight: 500, fontSize: 16, lineHeight: 1, ligatures: false, scrollback: 1000 })
 
     // Switching to Cascadia clamps the weight to its axis (200–700): 500 stays; the dialog shows the new range.
     await pickFont(page, 'cascadia-mono')
