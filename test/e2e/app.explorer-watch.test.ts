@@ -186,10 +186,11 @@ test('explorer 3: the tree follows the disk; reads only what is open; one handle
     assert.equal(after.tree, true, 'the tree kept the keyboard')
     assert.equal(after.active, 'm420.txt', 'the keyboard stayed on the same row')
     assert.equal((await snap(page)).rows.find(r => r.name === 'many')!.selected, true, 'the selection stayed')
-    // The folder row is far above the viewport (not in the DOM): scroll back up to it, then click it.
+    // The folder row is far above the viewport (not in the DOM): scroll back up to it, then click it with the mouse. Until the
+    // scroll event runs, the only `many` in the DOM is its sticky copy, whose click goes to the real row and closes nothing
+    // (app.explorer-sticky): the click waits for the real row, inside the scrolling element.
     await page.evaluate(() => { document.querySelector('.pad.shown .xp-scroll')!.scrollTop = 0 })
-    await page.waitForSelector(rowSel('many'))
-    await page.evaluate(() => { for (const n of document.querySelectorAll('.xp-row.xp-item[data-level="2"] > .xp-name')) if (n.textContent === 'many') n.click() })
+    await page.locator('.pad.shown .xp-scroll .xp-row.xp-item[data-level="2"] > .xp-name:text-is("many")').click()
     await until(page, 'the big folder closes', s => s.rows.every(r => !/^m\d{3}\.txt$/.test(r.name)))
     rmSync(join(F, 'many', 'm9999.txt'))
 
