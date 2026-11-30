@@ -8,6 +8,7 @@ import type { PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import { fileRef, kindOf, KIND_LABEL, sizeLabel, type FileKind } from '../attachments.ts'
 import type { Line, LineEventType, LineFile } from '../rules.ts'
 import type { ChannelSummary, MemberInfo, MessageReactions, PollState } from '../daemon/requests.ts'
+import { groupChannels, type GroupId } from './channel-groups.ts'
 import { quoteOf, type Quote } from './speech-refs.ts'
 
 /** The answer of the `history` request. `polls`: the state of each poll line of the page (open, or its result). */
@@ -511,12 +512,28 @@ export const titleOf = (t: MarksOf): string =>
 
 export interface PopRow { id: string; name: string; members: string; unread: number; toMe: number; text: string }
 
-/** The popover's rows: the open channels, the ones with a line for her first, then the most unread, then by name. */
-export function popRows(list: readonly ChannelSummary[], marksOf: (id: string) => MarksOf): PopRow[] {
-  return list.filter(c => !c.closed).map((c): PopRow => {
-    const m = marksOf(c.id)
-    const plain = Math.max(0, m.unread - m.toMe)
-    const text = m.toMe > 0 ? (m.toMe === 1 ? 'para você' : `${m.toMe} para você`) : plain > 0 ? unreadLabel(plain) : ''
-    return { id: c.id, name: c.name, members: membersCount(c.members), unread: m.unread, toMe: m.toMe, text }
-  }).sort((a, b) => (b.toMe > 0 ? 1 : 0) - (a.toMe > 0 ? 1 : 0) || b.unread - a.unread || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+const forYouText = (n: number): string => (n === 1 ? 'para você' : `${n} para você`)
+
+/** One group of the popover: its rows in the rule's order, and the sign of what it holds (what a folded header says). */
+export interface PopGroup { id: GroupId; label: string; rows: PopRow[]; toMe: number; unread: number; sign: string }
+
+/**
+ * The popover's groups: the open channels, grouped and ordered by the rule (channel-groups.ts); unread lines do not change the
+ * order. The sign of a group is "para você" when a line is for her, else the unread lines; empty when it holds neither.
+ */
+export function popGroups(list: readonly ChannelSummary[], marksOf: (id: string) => MarksOf): PopGroup[] {
+  return groupChannels(list.filter(c => !c.closed)).map((g): PopGroup => {
+    const rows = g.rows.map((c): PopRow => {
+      const m = marksOf(c.id)
+      const plain = Math.max(0, m.unread - m.toMe)
+      const text = m.toMe > 0 ? forYouText(m.toMe) : plain > 0 ? unreadLabel(plain) : ''
+      return { id: c.id, name: c.name, members: membersCount(c.members), unread: m.unread, toMe: m.toMe, text }
+    })
+    const toMe = rows.reduce((n, r) => n + r.toMe, 0)
+    const unread = rows.reduce((n, r) => n + Math.max(0, r.unread - r.toMe), 0)
+    return { id: g.id, label: g.label, rows, toMe, unread, sign: toMe > 0 ? forYouText(toMe) : unread > 0 ? unreadLabel(unread) : '' }
+  })
 }
+
+/** The popover's rows, all groups flattened in the rule's order (folding is a matter of the screen, not of the rows). */
+export const popRows = (list: readonly ChannelSummary[], marksOf: (id: string) => MarksOf): PopRow[] => popGroups(list, marksOf).flatMap(g => g.rows)
