@@ -7,6 +7,8 @@ import type { ElectronApplication, Page } from 'playwright-core'
 export const TOLERANCE = 0.5
 export const TAB_MIN = 112
 export const TAB_MAX = 200
+/** The least of a title that stays readable in a tab: two or three letters and the ellipsis. A shorter title shows whole. */
+export const TITLE_MIN = 32
 
 /** A piece of a tab, in px from the tab's own left and top. `ink` also covers what its children draw outside it. */
 export interface Part {
@@ -40,7 +42,8 @@ export interface TabReading {
   fontStyle: string
   textColor: string
   iconColor: string
-  text: { value: string; clipped: boolean; overflow: string; width: number; y: number }
+  /** `width` is what the title shows; `full` is what the whole text would take; `minWidth` is the title's own computed min-width. */
+  text: { value: string; clipped: boolean; overflow: string; width: number; y: number; full: number; minWidth: number }
   icon: { width: number; height: number; y: number; left: number; svg: string }
   close?: { width: number; height: number; glyph: number; y: number; right: number; visible: boolean; title: string; aria: string }
   pin: boolean
@@ -118,7 +121,7 @@ export function readTabs(page: Page, wait?: { id: string; selector: string; ms: 
         shadow: ts.boxShadow, background: ts.backgroundColor, dvBackground: ds.backgroundColor, dvImage: ds.backgroundImage,
         groupBackground: getComputedStyle(group).backgroundColor,
         font: `${xs.fontFamily} | ${xs.fontSize} | ${xs.fontWeight}`, fontStyle: xs.fontStyle, textColor: xs.color, iconColor: getComputedStyle(glyph).color,
-        text: { value: text.textContent ?? '', clipped: text.scrollWidth > text.clientWidth, overflow: xs.textOverflow, width: round(x.width), y: round((x.top + x.bottom) / 2 - t.top) },
+        text: { value: text.textContent ?? '', clipped: text.scrollWidth > text.clientWidth, overflow: xs.textOverflow, width: round(x.width), y: round((x.top + x.bottom) / 2 - t.top), full: text.scrollWidth, minWidth: parseFloat(xs.minWidth) || 0 },
         icon: { width: round(k.width), height: round(k.height), y: round((k.top + k.bottom) / 2 - t.top), left: round(k.left - t.left), svg: glyph.outerHTML },
         ...(close && c ? {
           close: {
@@ -164,8 +167,14 @@ export function checkTab(t: TabReading, where: string, problems: Problems): void
   if (!/^0px( 0px){3}$/.test(t.shape.border)) bad('border', t.shape.border)
   if (t.shape.outline !== 'none') bad('outline', t.shape.outline)
   if (!t.extLine && t.shadow !== 'none') bad('shadow', t.shadow)
-  if (t.box.minWidth !== `${TAB_MIN}px` || t.box.maxWidth !== `${TAB_MAX}px`) bad('width rule', `${t.box.minWidth}..${t.box.maxWidth}`)
-  if (t.box.width < TAB_MIN - TOLERANCE || t.box.width > TAB_MAX + TOLERANCE) bad('width', String(t.box.width))
+  // The width is judged by what is on screen. A tab is never narrower than TAB_MIN, and never wider than TAB_MAX unless
+  // there is no slack left: its title is already at its minimum width (a tab with many marks grows rather than hide them).
+  const titleAtMin = t.text.width <= t.text.minWidth + TOLERANCE
+  if (t.box.width < TAB_MIN - TOLERANCE) bad('width', `${t.box.width} is under ${TAB_MIN}`)
+  if (t.box.width > TAB_MAX + TOLERANCE && !titleAtMin) bad('width', `${t.box.width} is over ${TAB_MAX} with slack in the title (${t.text.width} of at least ${t.text.minWidth})`)
+  // The title keeps its least (or all of it, when it is shorter), however many marks the tab wears.
+  if (t.text.width < Math.min(TITLE_MIN, t.text.full) - TOLERANCE) bad('title width', `${t.text.width} of at least ${Math.min(TITLE_MIN, t.text.full)}`)
+  if (t.box.maxWidth !== `${TAB_MAX}px`) bad('width rule', `max-width ${t.box.maxWidth}`)
   if (t.text.overflow !== 'ellipsis') bad('text-overflow', t.text.overflow)
   if (!t.muted && t.fontStyle !== 'normal') bad('font style', t.fontStyle)
   // The active tab opens into its group's content: the same colour (a terminal's group is darker than the others, by its own rule).
