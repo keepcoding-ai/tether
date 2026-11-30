@@ -10,6 +10,8 @@ import { createRequire } from 'node:module'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { removeHome, tempHome, uniquePipe } from '../unit/daemon.basics.ts'
+import { guardAppEnv } from './app-env.ts'
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
@@ -46,9 +48,13 @@ ${stylesheets().map(f => `<link rel="stylesheet" href="${pathToFileURL(f).href}"
   writeFileSync(join(OUT, 'fixture.html'), page)
   writeFileSync(join(OUT, 'probe.js'), PROBE)
   const electronPath = require('electron') as string
+  const home = tempHome()
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_')) env[k] = v
-  const r = spawnSync(electronPath, [join(import.meta.dirname, 'css-probe-main.cjs'), join(OUT, 'fixture.html'), join(OUT, 'probe.js'), join(OUT, 'result.json'), join(OUT, 'shot')], { stdio: 'inherit', env, timeout: 50_000 })
+  env.TETHER_HOME = home
+  env.TETHER_PIPE = uniquePipe(home)
+  const r = spawnSync(electronPath, [`--user-data-dir=${join(home, 'electron-data')}`, join(import.meta.dirname, 'css-probe-main.cjs'), join(OUT, 'fixture.html'), join(OUT, 'probe.js'), join(OUT, 'result.json'), join(OUT, 'shot')], { stdio: 'inherit', env: guardAppEnv(env), timeout: 50_000 })
+  removeHome(home)
   assert.equal(r.status, 0, 'probe electron failed')
   const result = JSON.parse(readFileSync(join(OUT, 'result.json'), 'utf8')) as Record<string, Record<string, { color: string; font: string }>>
   for (const theme of ['light', 'dark']) {
