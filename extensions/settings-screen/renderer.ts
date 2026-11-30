@@ -7,7 +7,7 @@ import type { SettingValue } from '../../app/shared/vscode-configuration-registr
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { SETTINGS_SCREEN_LAYOUT } from './layouts.ts'
 import { manifest } from './manifest.ts'
-import { SettingsPanel, SettingsTab, type SettingsHost } from './panel.ts'
+import { SettingsPanel, settingsTab, type SettingsHost } from './panel.ts'
 
 export { manifest }
 
@@ -31,8 +31,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     // The file opens in a tab behind the card: the card's screen closes so the person sees it.
     openFile: () => { const peeked = ui.panes.peekedScreen(); if (peeked && panels.has(peeked)) ui.panes.close(peeked); void ui.configuration.openFile() },
     runCommand: id => { void ui.commands.run(id) },
-    onTabMenu: (id, ev) => ui.panes.showTabMenu(id, ev.clientX, ev.clientY),
-    onClose: id => ui.panes.close(id),
   }
 
   /**
@@ -68,7 +66,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   const type: PaneType = {
     ...SETTINGS_SCREEN_LAYOUT, hasSlot: false, icon: 'gear-six',
     create: () => tracked(new SettingsPanel(host)),
-    createTab: () => new SettingsTab(host),
+    tab: settingsTab(id => { ui.panes.close(id) }),
     has: id => panels.has(id),
     contextFlags: () => ['settings.screen'],
     tabMenu,

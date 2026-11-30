@@ -10,7 +10,8 @@
 //   src/vs/workbench/contrib/preferences/browser/settingsEditor2.ts (search box + TOC + tree, debounced search, "@modified"
 //     filter, empty result), settingsTree.ts (a renderer per type, the modified indicator, the reset action),
 //   media/settingsEditor2.css (the indicator bar at the row's left). MIT.
-import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
+import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import type { PaneTabSpec } from '../../app/renderer/ext-api.ts'
 import { icon, type IconName } from '../../app/renderer/icons.ts'
 import { createSelect, type SelectButton } from '../../app/renderer/select-button.ts'
 import { rangeRuns, wordFilter, type Range } from '../../app/renderer/word-filter.ts'
@@ -28,8 +29,6 @@ export interface SettingsHost {
   openFile(): void
   /** A section's action runs a command of the app ("Tema do tether…"). */
   runCommand(id: string): void
-  onTabMenu(id: string, ev: MouseEvent): void
-  onClose(id: string): void
 }
 
 /** Things a section does besides its settings: the core's dialogs that edit what the page does not edit as a value. */
@@ -477,32 +476,10 @@ function paintRuns(el: HTMLElement, text: string, ranges: Range[]): void {
   }))
 }
 
-/** The page's tab: a gear, the title, the ×; right-click opens the menu. */
-export class SettingsTab implements ITabRenderer {
-  readonly element: HTMLElement
-  private api: DockviewPanelApi | undefined
-  private readonly host: SettingsHost
-
-  constructor(host: SettingsHost) {
-    this.host = host
-    this.element = document.createElement('div')
-    this.element.className = 'tether-tab settings'
-    const kind = document.createElement('span'); kind.className = 'kind'; kind.append(icon('gear-six'))
-    const text = document.createElement('span'); text.className = 'text'; text.textContent = SETTINGS_TITLE
-    const close = document.createElement('button')
-    close.className = 'close'; close.title = 'Fechar'; close.setAttribute('aria-label', 'Fechar configurações')
-    close.append(icon('x'))
-    close.addEventListener('pointerdown', ev => ev.stopPropagation())
-    close.addEventListener('click', ev => { ev.stopPropagation(); if (this.api) this.host.onClose(this.api.id) })
-    this.element.append(kind, text, close)
-    this.element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); if (this.api) this.host.onTabMenu(this.api.id, ev) })
-    this.element.title = `${SETTINGS_TITLE}\nTodas as configurações do Tether e das extensões`
+/** The page's tab (data only, the core draws it): a gear, the title, the ×. */
+export function settingsTab(close: (id: string) => void): PaneTabSpec {
+  return {
+    describe: () => ({ icon: 'gear-six', title: SETTINGS_TITLE, tooltip: `${SETTINGS_TITLE}\nTodas as configurações do Tether e das extensões` }),
+    close: { label: 'Fechar', aria: 'Fechar configurações', run: close },
   }
-
-  init(params: TabPartInitParameters): void {
-    this.api = params.api
-    this.element.dataset.slot = params.api.id
-  }
-
-  dispose(): void {}
 }

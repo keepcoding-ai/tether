@@ -119,7 +119,7 @@ test('app settings screen: Ctrl+, and ≡ open it; a switch writes one key with 
     await page.waitForSelector('#peek .st-pane .st-item[data-key="ui.deskLine"]')
     await page.click('#peek .peek-open')
     await page.waitForSelector('#peek', { state: 'hidden' })
-    await page.waitForSelector('.tether-tab.settings')
+    await page.waitForSelector('.tether-tab[data-pane-type="settings"]')
     await page.waitForSelector('.st-pane .st-item[data-key="ui.deskLine"]')
     await until('the tab\'s page is listed', async () => !!(await snap(page)))
     let s = (await snap(page))!
@@ -207,7 +207,7 @@ test('app settings screen: Ctrl+, and ≡ open it; a switch writes one key with 
 
     // 8. Screenshots: the page in front, light and dark.
     await page.evaluate(() => window.__tether.runCommand('settings.show'))
-    await page.click('.tether-tab.settings')
+    await page.click('.tether-tab[data-pane-type="settings"]')
     await page.click('.st-item[data-key="ui.dimUnfocused"] .st-switch')
     await until('dim configured', async () => (await row(page, 'ui.dimUnfocused'))?.modifiedBar === true)
     await page.evaluate(() => window.tether.settingsSet('theme', 'light'))
