@@ -1,0 +1,664 @@
+// What a settings page would lose if it went away (extensions/settings-screen/work.ts), each instance by itself: what was
+// typed and not saved, what is in progress, and answers that come in any order. The real page runs on a stand-in one
+// (support/settings-dom.ts), with the clock in the test's hands. Read as the core reads it (app/renderer/pane-work.ts).
+import { afterEach, before, beforeEach, describe, mock, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { PaneLeave, type LeaveNotice, type LeaveQuestion, type LeaveResult, type LeaveView } from '../../app/renderer/pane-leave.ts'
+import { captureWork, readPending, restoreWork, workOf, type PendingItem } from '../../app/renderer/pane-work.ts'
+import {
+  control, entry, error, FLAG, hasRow, loadSettings, MODE, NAME, page, reset, settle, SettingsHouse, SIZE, sizeSchema, text, type,
+  type Screen,
+} from './support/settings-dom.ts'
+
+const SECRET = 'segredo-digitado'
+const DEADLINE = 500
+
+let house: SettingsHouse
+before(loadSettings)
+beforeEach(() => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  page.body.replaceChildren()
+  page.activeElement = null
+  house = new SettingsHouse()
+  house.start()
+})
+afterEach(() => { house.end(); mock.timers.reset() })
+
+const pending = (s: Screen): readonly PendingItem[] => {
+  const p = readPending('content', s)
+  if (p === 'unknown') throw new Error('the page did not answer')
+  return p
+}
+const labels = (s: Screen): string[] => pending(s).map(i => i.label)
+const capture = (s: Screen): unknown => captureWork(workOf('content', s), pending(s))?.value
+const restore = (s: Screen, draft: unknown): boolean => restoreWork(workOf('content', s), draft)
+const leaveField = (s: Screen, key: string): void => { page.activeElement = null; control(s, key).fire('change') }
+const enter = (s: Screen, key: string): void => { control(s, key).fire('keydown', { key: 'Enter' }) }
+const draftOf = async (key: string, value: string): Promise<unknown> => {
+  const s = await house.open()
+  type(s, key, value)
+  const draft = capture(s)
+  house.gone(s)
+  return draft
+}
+const addExtension = async (): Promise<void> => {
+  house.entries.push({ ...entry('extensions.x.on', { type: 'boolean', default: true }), node: 'x', nodeTitle: 'X' })
+  await house.changed()
+}
+
+describe('settings work: what was lost', () => {
+  test('an invalid text out of focus survives a repaint, with its error', async () => {
+    const s = await house.open()
+    type(s, SIZE, '999')
+    page.activeElement = null
+    await house.changed()
+    assert.equal(text(s, SIZE), '999')
+    assert.notEqual(error(s, SIZE), '')
+  })
+
+  test('a valid text waiting out of focus survives a repaint, and is saved', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    page.activeElement = null
+    await house.changed()
+    assert.equal(text(s, SIZE), '20')
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual(house.sent, [`${SIZE}=20`])
+  })
+
+  test('a valid text waiting survives a rebuilt list, and is saved once', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    await addExtension()
+    assert.equal(text(s, SIZE), '20')
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual(house.sent, [`${SIZE}=20`])
+  })
+
+  test('a refused text survives a repaint, with its error', async () => {
+    const s = await house.open()
+    type(s, NAME, SECRET)
+    leaveField(s, NAME)
+    await house.calls[0]!.refuse()
+    await house.changed()
+    assert.deepEqual([text(s, NAME), error(s, NAME)], [SECRET, 'Recusado.'])
+  })
+
+  test('a refusal does not take the error of a newer text', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    enter(s, SIZE)
+    type(s, SIZE, '999')
+    const own = error(s, SIZE)
+    await house.calls[0]!.refuse()
+    assert.deepEqual([text(s, SIZE), error(s, SIZE)], ['999', own])
+  })
+
+  test('back to the old value while another is being saved: the old value is what stays', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    enter(s, SIZE)
+    type(s, SIZE, '10')
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual(house.sent, [`${SIZE}=20`, `${SIZE}=10`])
+  })
+
+  test('↺ takes an invalid text out of the field of a setting already at its default', async () => {
+    const s = await house.open()
+    type(s, SIZE, '999')
+    page.activeElement = null
+    house.tells = false
+    reset(s, SIZE)
+    await house.calls[0]!.ok()
+    assert.equal(text(s, SIZE), '10')
+  })
+
+  test('nothing is written or drawn once the page is gone', async () => {
+    const s = await house.open()
+    const size = control(s, SIZE)
+    const flag = control(s, FLAG)
+    type(s, SIZE, '20')
+    type(s, NAME, 'a')
+    enter(s, NAME)
+    house.gone(s)
+    size.fire('change')
+    flag.click()
+    mock.timers.tick(DEADLINE)
+    await house.calls[0]!.refuse()
+    await s.refresh().catch(() => {})
+    assert.deepEqual([house.sent, error(s, NAME)], [[`${NAME}=a`], ''])
+  })
+})
+
+describe('settings work: what is pending', () => {
+  test('the type declares it, and the instance itself answers, before its init too', async () => {
+    assert.equal(house.type.work, 'content')
+    const raw = house.type.create()
+    assert.deepEqual(readPending(house.type.work, raw), [])
+    const a = await house.open()
+    const b = await house.open()
+    type(a, SIZE, '999')
+    assert.deepEqual([labels(a), labels(b)], [['não salvo: Tamanho'], []])
+    raw.dispose()
+  })
+
+  test('search is nothing; valid and invalid texts are pending, and the value in force is nothing again', async () => {
+    const s = await house.open()
+    const q = s.element.querySelector('.st-q')!
+    q.value = SECRET
+    q.fire('input')
+    assert.deepEqual([pending(s), capture(s)], [[], undefined])
+    for (const value of ['20', '999', '']) {
+      type(s, SIZE, value)
+      assert.deepEqual(pending(s).map(i => [i.label, i.movable, i.mustSave]), [['não salvo: Tamanho', true, undefined]])
+    }
+    for (const value of ['10', ' 10', '10.0']) {
+      type(s, SIZE, value)
+      assert.deepEqual(pending(s), [])
+      await house.changed()
+      assert.equal(text(s, SIZE), value, 'the field she is in is not rewritten')
+      type(s, SIZE, '999')
+    }
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual(house.sent, [])
+  })
+
+  test('each edit has another id', async () => {
+    const s = await house.open()
+    const seen = ['20', '21', '20'].map(v => { type(s, SIZE, v); return pending(s)[0]!.id })
+    assert.equal(new Set(seen).size, 3)
+  })
+
+  test('switches, selects and ↺ in progress are pending and not movable', async () => {
+    const s = await house.open()
+    control(s, FLAG).click()
+    reset(s, MODE)
+    assert.deepEqual(pending(s).map(i => [i.label, i.movable]), [['salvando: Chave', false], ['restaurando: Modo', false]])
+    await house.calls[0]!.ok()
+    await house.calls[1]!.ok()
+    assert.deepEqual(pending(s), [])
+  })
+
+  test('the value in force becomes what was typed: nothing is pending', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    house.put(SIZE, 20)
+    await house.changed()
+    assert.deepEqual(pending(s), [])
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual(house.sent, [])
+  })
+
+  for (const how of ['refuse', 'fail'] as const) {
+    test(`a write that does not work (${how}): the text is pending again, at no moment nothing, and is not sent again`, async () => {
+      const s = await house.open()
+      type(s, NAME, SECRET)
+      leaveField(s, NAME)
+      assert.deepEqual(labels(s), ['salvando: Nome'])
+      let empty = false
+      let watching = true
+      const watch = (): void => { if (pending(s).length === 0) empty = true; if (watching) queueMicrotask(watch) }
+      const answered = house.calls[0]![how](SECRET)
+      for (let i = 0; i < 20; i++) { await undefined; if (pending(s).length === 0) empty = true }
+      watching = false
+      watch()
+      await answered
+      assert.equal(empty, false)
+      assert.deepEqual([labels(s), text(s, NAME)], [['não salvo: Nome'], SECRET])
+      assert.notEqual(error(s, NAME), '')
+      if (how === 'fail') assert.equal(error(s, NAME).includes(SECRET), false, 'our own message quotes nothing')
+      leaveField(s, NAME)
+      enter(s, NAME)
+      assert.equal(await s.settle!(), true)
+      mock.timers.tick(DEADLINE)
+      assert.equal(house.calls.length, 1)
+    })
+  }
+
+  test('the typed value is in no id, label, param or log', async () => {
+    const said: unknown[] = []
+    const spies = (['log', 'warn', 'error', 'info', 'debug'] as const).map(m => mock.method(console, m, (...a: unknown[]) => { said.push(a) }))
+    try {
+      const s = await house.open()
+      type(s, NAME, SECRET)
+      said.push(pending(s))
+      leaveField(s, NAME)
+      said.push(pending(s))
+      await house.calls[0]!.fail(SECRET)
+      said.push(pending(s), error(s, NAME), (s as { toJSON?(): unknown }).toJSON?.())
+      const next = await house.open()
+      restore(next, capture(s))
+      said.push(pending(next), house.type)
+      const layout = (house.type as unknown as { optionsOf(p: object): object }).optionsOf({ id: 'settings:1' })
+      said.push(layout)
+    } finally { for (const x of spies) x.mock.restore() }
+    assert.equal(JSON.stringify(said).includes(SECRET), false)
+  })
+})
+
+describe('settings work: answers in any order', () => {
+  /** A is being saved, then B. */
+  const two = async (): Promise<Screen> => {
+    const s = await house.open()
+    type(s, NAME, 'A'); enter(s, NAME)
+    type(s, NAME, 'B'); enter(s, NAME)
+    return s
+  }
+
+  test('A and B are refused, in any order: B stays with its error', async () => {
+    for (const order of [[0, 1], [1, 0]]) {
+      house.calls = []
+      const s = await two()
+      for (const i of order) await house.calls[i]!.refuse(`erro ${i}`)
+      assert.deepEqual([text(s, NAME), error(s, NAME), labels(s)], ['B', 'erro 1', ['não salvo: Nome']])
+    }
+  })
+
+  test('B is saved, then A is refused: nothing is pending and there is no error', async () => {
+    const s = await two()
+    await house.calls[1]!.ok()
+    await house.calls[0]!.refuse()
+    assert.deepEqual([text(s, NAME), error(s, NAME), pending(s)], ['B', '', []])
+  })
+
+  test('B is refused, then A is saved: B stays pending with its error', async () => {
+    const s = await two()
+    await house.calls[1]!.refuse()
+    await house.calls[0]!.ok()
+    assert.deepEqual([text(s, NAME), error(s, NAME), labels(s)], ['B', 'Recusado.', ['não salvo: Nome']])
+  })
+
+  for (const tells of [true, false]) {
+    test(`typing while A is saved keeps the newer text, and it is saved (the change is told ${tells ? 'before' : 'after'} the answer)`, async () => {
+      const s = await house.open()
+      house.tells = tells
+      type(s, SIZE, '20'); enter(s, SIZE)
+      type(s, SIZE, '30')
+      page.activeElement = null
+      assert.deepEqual(labels(s), ['salvando: Tamanho', 'não salvo: Tamanho'])
+      await house.calls[0]!.ok()
+      await house.changed()
+      assert.deepEqual([text(s, SIZE), labels(s)], ['30', ['não salvo: Tamanho']])
+      mock.timers.tick(DEADLINE)
+      assert.deepEqual(house.sent, [`${SIZE}=20`, `${SIZE}=30`])
+    })
+  }
+
+  test('a list read before the save, that comes after its answer, brings the old value back to nothing', async () => {
+    const s = await house.open()
+    house.tells = false
+    house.loading = true
+    await house.changed() // this read has the old value
+    type(s, SIZE, '20'); enter(s, SIZE)
+    await house.calls[0]!.ok()
+    type(s, SIZE, '10')
+    await house.answerLists()
+    assert.deepEqual([text(s, SIZE), labels(s)], ['10', ['não salvo: Tamanho']])
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual(house.sent, [`${SIZE}=20`, `${SIZE}=10`])
+  })
+
+  test('the same text again while it is saved is not sent twice; refused, it is pending', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20'); enter(s, SIZE)
+    type(s, SIZE, '2'); type(s, SIZE, '20')
+    assert.deepEqual(labels(s), ['salvando: Tamanho'])
+    mock.timers.tick(DEADLINE)
+    assert.equal(house.calls.length, 1)
+    await house.calls[0]!.refuse()
+    assert.deepEqual([labels(s), error(s, SIZE)], [['não salvo: Tamanho'], 'Recusado.'])
+  })
+
+  test('↺ while saving: the save that fails late brings nothing back', async () => {
+    const s = await house.open()
+    type(s, NAME, 'A'); enter(s, NAME)
+    reset(s, NAME)
+    assert.deepEqual(labels(s), ['salvando: Nome', 'restaurando: Nome'])
+    await house.calls[1]!.ok()
+    await house.calls[0]!.refuse()
+    assert.deepEqual([text(s, NAME), error(s, NAME), pending(s)], ['nada', '', []])
+  })
+
+  test('↺ cancels what was waiting; typed while it restores, the newer text stays', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    reset(s, SIZE)
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual([house.sent, labels(s)], [[`${SIZE}:reset`], ['restaurando: Tamanho']])
+    type(s, SIZE, '30')
+    await house.calls[0]!.ok()
+    assert.deepEqual([text(s, SIZE), labels(s)], ['30', ['não salvo: Tamanho']])
+  })
+
+  test('↺ that does not work gives the text on the screen back as pending, and never saves it by itself', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    reset(s, SIZE)
+    await house.calls[0]!.refuse()
+    assert.deepEqual([text(s, SIZE), error(s, SIZE), labels(s)], ['20', 'Recusado.', ['não salvo: Tamanho']])
+    mock.timers.tick(DEADLINE)
+    assert.equal(await s.settle!(), true)
+    assert.equal(house.calls.length, 1)
+  })
+})
+
+describe('settings work: the list is rebuilt', () => {
+  test('another schema: the text is checked again', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    house.entries[0] = entry(SIZE, sizeSchema({ max: 15 }))
+    await house.changed()
+    assert.equal(text(s, SIZE), '20')
+    assert.match(error(s, SIZE), /15/)
+    mock.timers.tick(DEADLINE)
+    leaveField(s, SIZE)
+    assert.deepEqual([house.sent, labels(s)], [[], ['não salvo: Tamanho']])
+  })
+
+  test('the row goes: its text is still pending and captured, is not saved, and comes back with the row', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    const gone = house.entries.shift()!
+    await house.changed()
+    assert.equal(hasRow(s, SIZE), false)
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual([house.sent, labels(s), capture(s) !== undefined], [[], ['não salvo: Tamanho'], true])
+    house.entries.unshift(gone)
+    await house.changed()
+    assert.deepEqual([text(s, SIZE), labels(s)], ['20', ['não salvo: Tamanho']])
+  })
+
+  test('the field becomes a switch: the text waits, and comes back with a field', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    const was = house.entries[0]!
+    house.entries[0] = entry(SIZE, { type: 'boolean', default: false, title: 'Tamanho' })
+    await house.changed()
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual([house.sent, labels(s)], [[], ['não salvo: Tamanho']])
+    control(s, SIZE).click()
+    await house.calls[0]!.ok()
+    assert.deepEqual(labels(s), ['não salvo: Tamanho'])
+    house.entries[0] = was
+    await house.changed()
+    assert.equal(text(s, SIZE), '20')
+  })
+})
+
+describe('settings work: settle', () => {
+  test('saves at once what waits, once, and waits for it and for what begins meanwhile', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    type(s, NAME, 'A')
+    leaveField(s, NAME)
+    let done: boolean | undefined
+    void s.settle!().then(v => { done = v })
+    assert.deepEqual(house.sent, [`${NAME}=A`, `${SIZE}=20`])
+    control(s, FLAG).click()
+    await house.calls[0]!.ok()
+    await house.calls[1]!.ok()
+    assert.equal(done, undefined)
+    reset(s, MODE)
+    await house.calls[2]!.ok()
+    assert.equal(done, undefined)
+    await house.calls[3]!.ok()
+    assert.equal(done, true)
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual([house.calls.length, pending(s)], [4, []])
+  })
+
+  test('an invalid text does not stop it', async () => {
+    const s = await house.open()
+    type(s, SIZE, '999')
+    assert.equal(await s.settle!(), true)
+    assert.deepEqual([house.sent, labels(s)], [[], ['não salvo: Tamanho']])
+  })
+
+  test('with errors in the file, what is typed has no deadline and is not saved by it; leaving the field still tries', async () => {
+    house.errors = [{ message: 'x', offset: 0, length: 1 }]
+    const s = await house.open()
+    type(s, SIZE, '20')
+    assert.equal(await s.settle!(), true)
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual([house.sent, labels(s)], [[], ['não salvo: Tamanho']])
+    leaveField(s, SIZE)
+    assert.deepEqual(house.sent, [`${SIZE}=20`])
+  })
+})
+
+describe('settings work: restore', () => {
+  test('puts texts back, valid and invalid, and nothing she did not touch is saved', async () => {
+    const from = await house.open()
+    type(from, SIZE, '999')
+    type(from, NAME, 'A')
+    const draft = capture(from)
+    house.gone(from)
+    const s = await house.open()
+    const focus = control(s, FLAG)
+    focus.focus()
+    assert.equal(restore(s, draft), true)
+    assert.equal(page.activeElement, focus)
+    assert.deepEqual([text(s, SIZE), text(s, NAME), labels(s)], ['999', 'A', ['não salvo: Tamanho', 'não salvo: Nome']])
+    assert.notEqual(error(s, SIZE), '')
+    mock.timers.tick(DEADLINE)
+    assert.equal(await s.settle!(), true, 'settle')
+    control(s, NAME).fire('change') // with no edit
+    s.leaving!()()
+    await house.changed()
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual(house.sent, [])
+    type(s, NAME, 'AB')
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual(house.sent, [`${NAME}=AB`])
+  })
+
+  test('Enter in the field is an act of hers: it saves', async () => {
+    const draft = await draftOf(NAME, 'A')
+    const s = await house.open()
+    restore(s, draft)
+    enter(s, NAME)
+    assert.deepEqual(house.sent, [`${NAME}=A`])
+  })
+
+  test('before the list, or with no list: all is kept, pending and captured, then shown', async () => {
+    for (const broken of [false, true]) {
+      const draft = await draftOf(SIZE, '20')
+      house.loading = !broken
+      house.broken = broken
+      const raw = house.type.create()
+      assert.equal(restore(raw, draft), true)
+      assert.deepEqual(labels(raw), ['não salvo: Tamanho'])
+      const again = capture(raw)
+      raw.dispose()
+      const s = await house.open()
+      assert.equal(restore(s, again), true)
+      assert.deepEqual([labels(s), capture(s) !== undefined], [['não salvo: Tamanho'], true])
+      house.broken = false
+      if (broken) await house.changed()
+      else await house.answerLists()
+      assert.deepEqual([text(s, SIZE), labels(s)], ['20', ['não salvo: Tamanho']])
+      mock.timers.tick(DEADLINE)
+      assert.deepEqual(house.sent, [])
+    }
+  })
+
+  test('what she typed since is not written over: that part waits, and no other comes twice', async () => {
+    const from = await house.open()
+    type(from, SIZE, '20')
+    type(from, NAME, 'A')
+    const draft = capture(from)
+    house.gone(from)
+    const s = await house.open()
+    type(s, SIZE, '30')
+    assert.equal(restore(s, draft), false)
+    assert.deepEqual([text(s, SIZE), text(s, NAME)], ['30', 'A'])
+    type(s, NAME, 'nada')
+    assert.equal(restore(s, draft), false)
+    assert.equal(text(s, NAME), 'nada')
+    type(s, SIZE, '10')
+    assert.equal(restore(s, draft), true)
+    assert.equal(text(s, SIZE), '20')
+    type(s, SIZE, '10')
+    assert.equal(restore(s, draft), true)
+    assert.deepEqual([text(s, SIZE), pending(s)], ['10', []])
+  })
+
+  test('not while the field is being saved; never another thing, nor once the page is gone', async () => {
+    const draft = await draftOf(SIZE, '20')
+    const s = await house.open()
+    type(s, SIZE, '30'); enter(s, SIZE)
+    assert.equal(restore(s, draft), false)
+    for (const other of [undefined, null, {}, 'x']) assert.equal(restore(s, other), false)
+    house.gone(s)
+    assert.deepEqual([restore(s, draft), pending(s)], [false, []])
+  })
+
+  test('the value in force is other now: the text stays and nothing is saved over it', async () => {
+    const draft = await draftOf(SIZE, '20')
+    house.put(SIZE, 40)
+    const s = await house.open()
+    restore(s, draft)
+    house.put(SIZE, 50)
+    await house.changed()
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual([text(s, SIZE), labels(s), house.sent], ['20', ['não salvo: Tamanho'], []])
+  })
+
+  test('a refused text comes back with its error, and is not saved by leaving the field', async () => {
+    const from = await house.open()
+    type(from, NAME, 'A'); enter(from, NAME)
+    await house.calls[0]!.refuse()
+    const draft = capture(from)
+    house.gone(from)
+    const s = await house.open()
+    restore(s, draft)
+    leaveField(s, NAME)
+    assert.deepEqual([text(s, NAME), error(s, NAME), house.calls.length], ['A', 'Recusado.', 1])
+  })
+})
+
+describe('settings work: leaving', () => {
+  test('a change during the removal saves nothing; if the page stays, what waited waits again', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    const undo = s.leaving!()
+    leaveField(s, SIZE)
+    mock.timers.tick(DEADLINE * 2)
+    assert.deepEqual([house.sent, labels(s)], [[], ['não salvo: Tamanho']])
+    undo()
+    undo()
+    mock.timers.tick(DEADLINE - 1)
+    assert.deepEqual(house.sent, [])
+    mock.timers.tick(1)
+    assert.deepEqual(house.sent, [`${SIZE}=20`])
+  })
+
+  test('undone after the page is gone, it saves nothing', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    const undo = s.leaving!()
+    house.gone(s)
+    undo()
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual(house.sent, [])
+  })
+})
+
+/** The real PaneLeave over one real page; the rest is a stand-in. */
+class Leaving {
+  screen: Screen
+  open = true
+  questions: LeaveQuestion[] = []
+  notices: LeaveNotice[] = []
+  confirm = false
+  readonly leave = new PaneLeave({
+    view: (): LeaveView | undefined => (this.open ? { id: 'p', title: 'Configurações', instance: this.screen, work: house.type.work } : undefined),
+    isPinned: () => false,
+    ask: async q => { this.questions.push(q); return this.confirm },
+    notify: n => { this.notices.push(n) },
+    remove: () => { this.take() },
+    hooks: [],
+    timer: (ms, fn) => { const t = setTimeout(fn, ms); return () => { clearTimeout(t) } },
+  })
+
+  constructor(screen: Screen) { this.screen = screen }
+
+  /** The removal takes the focus out of the field, which tells a change. */
+  private take(): void {
+    if (hasRow(this.screen, SIZE)) control(this.screen, SIZE).fire('change')
+    house.gone(this.screen)
+    this.open = false
+  }
+
+  close(): Promise<LeaveResult> { return this.leave.close({ actor: 'person', panes: () => ['p'] }) }
+
+  move(): Promise<LeaveResult> {
+    const add = (): void => {
+      this.screen = house.type.create()
+      page.body.append(this.screen.element)
+      this.screen.init({ params: {}, title: '', api: { id: 'p', isActive: false, onDidActiveChange: () => ({ dispose() {} }) } })
+      this.open = true
+    }
+    return this.leave.move({ actor: 'person', units: () => [{ ids: ['p'], remove: () => { this.take() }, add, back: add }] })
+  }
+}
+
+describe('settings work: closing and moving for real', () => {
+  test('a valid text that waits: saved once, closed with no question', async () => {
+    const l = new Leaving(await house.open())
+    type(l.screen, SIZE, '20')
+    const closing = l.close()
+    await settle()
+    assert.equal(l.open, true)
+    await house.calls[0]!.ok()
+    assert.equal((await closing).ok, true)
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual([house.sent, l.questions], [[`${SIZE}=20`], []])
+  })
+
+  test('an invalid text: asks; Cancelar keeps it, and discarding closes', async () => {
+    const l = new Leaving(await house.open())
+    type(l.screen, SIZE, '999')
+    assert.equal((await l.close()).stop?.reason, 'cancelled')
+    assert.deepEqual([l.open, text(l.screen, SIZE), l.questions[0]!.guides[0]!.labels], [true, '999', ['não salvo: Tamanho']])
+    l.confirm = true
+    assert.equal((await l.close()).ok, true)
+    assert.deepEqual([l.open, house.sent], [false, []])
+  })
+
+  test('a refused save: asks, and the text stays with its error', async () => {
+    const l = new Leaving(await house.open())
+    type(l.screen, SIZE, '20')
+    const closing = l.close()
+    await settle()
+    await house.calls[0]!.refuse()
+    assert.equal((await closing).stop?.reason, 'cancelled')
+    assert.deepEqual([text(l.screen, SIZE), error(l.screen, SIZE), l.questions.length, house.calls.length], ['20', 'Recusado.', 1, 1])
+  })
+
+  test('a save with no answer keeps the pane open, with no question; once it answers, it closes', async () => {
+    const l = new Leaving(await house.open())
+    type(l.screen, SIZE, '20')
+    const closing = l.close()
+    await settle()
+    mock.timers.tick(5_000)
+    assert.equal((await closing).stop?.reason, 'unsaved')
+    assert.deepEqual([l.open, l.questions, labels(l.screen), l.notices.length], [true, [], ['salvando: Tamanho'], 1])
+    await house.calls[0]!.ok()
+    assert.equal((await l.close()).ok, true)
+    assert.equal(house.calls.length, 1)
+  })
+
+  test('moved with an invalid text: it is there, with no question, and nothing is saved', async () => {
+    const l = new Leaving(await house.open())
+    const before = l.screen
+    type(l.screen, SIZE, '999')
+    assert.equal((await l.move()).ok, true)
+    await settle()
+    assert.notEqual(l.screen, before)
+    assert.deepEqual([text(l.screen, SIZE), labels(l.screen)], ['999', ['não salvo: Tamanho']])
+    mock.timers.tick(DEADLINE)
+    assert.deepEqual([house.sent, l.questions], [[], []])
+    l.screen.dispose()
+  })
+})
