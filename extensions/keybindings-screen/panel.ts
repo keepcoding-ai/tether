@@ -454,7 +454,16 @@ export class KeybindingsPanel implements IContentRenderer, PaneWork {
   pending(): PendingItem[] {
     const rec = this.rec
     if (this.disposed || !rec || !this.isDraft(rec)) return []
-    return [{ id: `record:${rec.rev}`, label: `atalho não atribuído: ${rec.title}`, movable: true }]
+    return [{ id: `record:${rec.rev}`, label: `atalho não atribuído: ${rec.title}`, movable: this.carries(rec.command, rec.original) }]
+  }
+
+  /**
+   * Whether a dialog for this command and shortcut could be opened again now: the command is listed and the shortcut it
+   * replaces is found exactly once. The one check of `restore` and of `pending` (a move asks first when it is false). Cost:
+   * one scan of the command list and one of the table, a few hundred entries.
+   */
+  private carries(command: string, original: Identity | null): boolean {
+    return this.commandInfo(command) !== undefined && (original === null || this.identified(command, original).length === 1)
   }
 
   capture(): unknown {
@@ -476,14 +485,10 @@ export class KeybindingsPanel implements IContentRenderer, PaneWork {
     if (this.disposed || !(draft instanceof KeybindingsDraft) || draft.used) return false
     if (this.rec || this.confirming || this.dialogOpen()) return false
     const { state } = draft
-    const info = this.commandInfo(state.command)
-    if (!info) return false
-    let original: Identity | null = null
-    if (state.original) {
-      const found = this.identified(state.command, state.original)
-      if (found.length !== 1) return false
-      original = { keys: copyChords(found[0]!.keys), where: [...found[0]!.where] }
-    }
+    if (!this.carries(state.command, state.original)) return false
+    const info = this.commandInfo(state.command)!
+    const found = state.original ? this.identified(state.command, state.original)[0]! : undefined
+    const original: Identity | null = found ? { keys: copyChords(found.keys), where: [...found.where] } : null
     const rec: Recording = {
       ...state, title: info.title, original, chord: copyChords(state.chord), where: [...state.where], initialWhere: [...state.initialWhere],
       rev: ++this.revision, shown: '',

@@ -673,6 +673,38 @@ describe('keybindings work: closing and moving for real', () => {
     assert.deepEqual([labels(c), keys(a), keys(c)], [['atalho não atribuído: Comando Gama'], X, 'Ctrl+Alt+Z'])
   })
 
+  /** What makes the dialog impossible to open again, and what puts it right. */
+  const breaks: Array<[string, () => void, () => void]> = [
+    ['the shortcut it replaces is gone', () => { house.change([bind(ALPHA, 'Digit1'), bind(BETA, 'Digit3')]) }, () => { house.change([bind(ALPHA, 'Digit1'), bind(ALPHA, 'Digit2'), bind(BETA, 'Digit3')]) }],
+    ['the shortcut it replaces is there twice', () => { house.change([bind(ALPHA, 'Digit2'), bind(ALPHA, 'Digit2')]) }, () => { house.change([bind(ALPHA, 'Digit1'), bind(ALPHA, 'Digit2')]) }],
+    ['the command is gone', () => { house.commands = house.commands.filter(c => c.id !== ALPHA) }, () => { house.commands = [{ id: ALPHA, title: 'Comando Alfa', group: 'App' }] }],
+  ]
+
+  for (const [what, spoil, mend] of breaks) {
+    test(`${what}: the dialog is no longer movable, and is again when it is back`, async () => {
+      const s = await typed()
+      assert.deepEqual(pending(s).map(i => i.movable), [true])
+      const id = pending(s)[0]!.id
+      spoil()
+      assert.deepEqual(pending(s).map(i => [i.label, i.movable, i.id]), [[LABEL_ALPHA, false, id]])
+      mend()
+      assert.deepEqual(pending(s).map(i => i.movable), [true])
+    })
+
+    test(`${what}: a move asks first; Cancelar keeps the dialog and the keys, "Mover mesmo assim" writes nothing`, async () => {
+      const l = new Leaving()
+      const s = await l.add('p')
+      openDialog(s, ALPHA, 'edit', 1)
+      press(s, 'KeyX')
+      spoil()
+      assert.equal((await l.move('p')).stop?.reason, 'cancelled')
+      assert.deepEqual([l.questions.map(q => q.kind), l.questions[0]!.guides[0]!.labels, l.screens.get('p'), keys(s)], [['move'], [LABEL_ALPHA], s, X])
+      l.confirm = true
+      assert.equal((await l.move('p')).ok, true)
+      assert.deepEqual([l.questions.length, dialogOpen(l.screens.get('p')!), house.applied.length, house.writes], [2, false, 0, 0])
+    })
+  }
+
   test('a move of one screen leaves the other one\'s dialog alone', async () => {
     const l = new Leaving()
     const a = await l.add('a')
