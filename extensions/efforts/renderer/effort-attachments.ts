@@ -273,12 +273,12 @@ export function createAttachments(deps: AttachmentsDeps): Attachments {
   const save = async (name: string, text: string, to: string): Promise<void> => {
     if (!cur) return
     const effort = cur.effort.id
-    try {
-      await work.run('rename', 'nome do anexo sendo salvo', () => deps.acts.request('rename_attachment', { effort, from: name, to }))
-    } catch (e) {
-      say(attachRefusal(e as { code?: string; message?: string }))
-      if (!disposed && !startRename(name, text)) for (const p of partOf(name, text)) work.keep(p)
-    }
+    await work.saveField('rename', 'nome do anexo sendo salvo', async () => {
+      try { await deps.acts.request('rename_attachment', { effort, from: name, to }) } catch (e) {
+        say(attachRefusal(e as { code?: string; message?: string }))
+        if (!disposed && !startRename(name, text)) for (const p of partOf(name, text)) work.keep(p)
+      }
+    })
   }
   work.add({
     parts: () => [...renames].flatMap(([name, input]) => partOf(name, input.value)),

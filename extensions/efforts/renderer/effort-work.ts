@@ -48,8 +48,18 @@ class FieldsDraft {
 
 interface Waiting { n: number; part: Part; tried: boolean }
 
+/**
+ * How long one `settle` waits, for every save it waits for. It must be shorter than the core's `SETTLE_MS`
+ * (app/renderer/pane-leave.ts): past that one the pane stays open with no question.
+ */
+export const BLUR_SETTLE_LIMIT = 2_000
+
 export class EffortWork implements PaneWork {
   private readonly log = new WorkLog()
+  /** The saves of `saveField` in progress; none of these promises fails. */
+  private readonly saves = new Set<Promise<void>>()
+  /** Ends each `settle` that still waits. */
+  private readonly waits = new Set<() => void>()
   private readonly sections: WorkSection[] = []
   private waiting: Waiting[] = []
   private count = 0
@@ -70,13 +80,28 @@ export class EffortWork implements PaneWork {
     try { return await operation() } finally { done() }
   }
 
+  /**
+   * As `run`, for the save that a field begins by itself when it is left: the only kind that `settle` waits for. `operation`
+   * must also give a refused text back, so that it is never neither in progress nor in its place.
+   */
+  saveField(kind: string, label: string, operation: () => Promise<void>): Promise<void> {
+    const saving = this.run(kind, label, operation)
+    const end = (): void => { this.saves.delete(done) }
+    const done: Promise<void> = saving.then(end, end)
+    this.saves.add(done)
+    return saving
+  }
+
   /** Losing the focus must not save now: the pane is about to leave, or has left. Read by each field when its blur comes. */
   get blurOff(): boolean { return this.over || this.suspended > 0 }
 
   /** The pane was disposed: an operation that ends now touches nothing. */
   get ended(): boolean { return this.over }
 
-  end(): void { this.over = true }
+  end(): void {
+    this.over = true
+    for (const stop of this.waits) stop()
+  }
 
   /** Keeps a part whose place has just gone. */
   keep(part: Part): void {
@@ -124,6 +149,27 @@ export class EffortWork implements PaneWork {
       ...this.parts().flatMap(p => this.log.field(p.field, JSON.stringify(p.value), p.label)),
       ...this.waiting.map(w => ({ id: `left:${w.n}`, label: w.part.label, movable: true })),
     ]
+  }
+
+  /**
+   * Waits for the saves that fields have begun by themselves (`saveField`), up to `BLUR_SETTLE_LIMIT` in all; it starts,
+   * repeats and cancels nothing. Always true: what was refused and what has no answer yet are still pending, and go in the
+   * question.
+   */
+  async settle(): Promise<boolean> {
+    if (this.over || this.saves.size === 0) return true
+    let stopped = false
+    let stop = (): void => {}
+    const limit = new Promise<void>(resolve => { stop = () => { stopped = true; resolve() } })
+    const timer = setTimeout(stop, BLUR_SETTLE_LIMIT)
+    this.waits.add(stop)
+    try {
+      while (!stopped && this.saves.size > 0) await Promise.race([Promise.all(this.saves), limit])
+      return true
+    } finally {
+      clearTimeout(timer)
+      this.waits.delete(stop)
+    }
   }
 
   capture(): FieldsDraft | undefined {
@@ -219,6 +265,9 @@ export class ChannelSeat implements PaneWork {
     if (view === 'unknown') return view
     return [...view, ...this.waiting.map(w => ({ id: `left:${w.n}`, label: CHANNEL_LABEL, movable: true }))]
   }
+
+  /** The view's own, when it has one. */
+  async settle(): Promise<boolean> { return typeof this.view?.settle !== 'function' || await this.view.settle() === true }
 
   capture(): ChannelDrafts | undefined {
     const view = captureWork(this.view, pendingOf(this.view))

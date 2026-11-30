@@ -206,6 +206,7 @@ export class CenterSeats {
           const pending = s.seat.pending()
           return pending === 'unknown' ? pending : pending.map(i => ({ ...i, id: `${s.n}:${i.id}` }))
         },
+        settle: () => s.seat.settle(),
         capture: () => s.seat.capture(),
         restore: draft => s.seat.restore(draft),
         leaving: () => s.seat.leaving(),
