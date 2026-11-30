@@ -1,5 +1,6 @@
 // The efforts' pure rules: types, constants, validation and the Portuguese labels. No I/O lives here, so the store, the verbs and
 // the screen can share one source of truth. Nothing in the data holds an absolute path (the later sync needs that).
+import type { ChecklistCount } from './checklist-rules.ts'
 import type { CodeRef } from './code-rules.ts'
 
 export const USER = 'user'
@@ -69,6 +70,8 @@ export interface Summary {
   /** The oldest open decision, so a card needs no read to show the question. */
   question?: { id: string; text: string; askedByName: string }
   attachments: number
+  /** Leaf counts of the checklist (never the tree); absent when there are no steps. */
+  checklist?: ChecklistCount
   updated: string
   updatedBy: Who
 }
