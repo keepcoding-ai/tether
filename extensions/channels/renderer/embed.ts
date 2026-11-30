@@ -56,11 +56,22 @@ export interface ChannelEmbedSource extends ChannelEmbedActs {
   openSpeech?(channel: string, seq: number): boolean
 }
 
+/** What another extension tells the channels: which channels belong to one of its records (an effort's). */
+export interface LinkedChannels {
+  has(channelId: string): boolean
+  /** The set changed. Optional: a provider that never changes needs none. */
+  onDidChange?(listener: () => void): { dispose(): void }
+}
+
 export interface ChannelEmbedFeed extends ChannelEmbedActs {
   /** channels is on and publishing in this process. */
   readonly active: boolean
-  /** The channels the app knows, open and closed. */
+  /** The channels the app knows, open and closed; copies marked `linked` where a provider says so (the directory is never mutated). */
   list(): readonly ChannelSummary[]
+  /** The same list given, with the `linked` mark applied (copies for the marked ones, the others as they are). For readers of the directory. */
+  markLinked<T extends ChannelSummary>(list: readonly T[]): readonly T[]
+  /** Another extension says which channels are linked to its records. Works before or after the channels publish; the handle undoes it. */
+  provideLinked(provider: LinkedChannels): { dispose(): void }
   marksOf(channelId: string): EmbedMarks
   /** The list or the marks changed, or the feed turned on or off. A listener lives across publications. */
   onDidChange(listener: () => void): { dispose(): void }
@@ -90,9 +101,40 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
     sub = undefined
     source = undefined
   }
+  const providers = new Set<LinkedChannels>()
+  const isLinked = (id: string): boolean => {
+    for (const p of providers) { try { if (p.has(id)) return true } catch (e) { console.error('linked channels provider', e) } }
+    return false
+  }
+  const markLinked = <T extends ChannelSummary>(list: readonly T[]): readonly T[] => {
+    if (providers.size === 0) return list
+    let out: T[] | undefined
+    list.forEach((c, i) => {
+      if (c.linked === true || !isLinked(c.id)) return
+      out ??= [...list]
+      out[i] = { ...c, linked: true }
+    })
+    return out ?? list
+  }
   return {
     get active() { return source !== undefined },
-    list: () => source?.list() ?? [],
+    list: () => markLinked(source?.list() ?? []),
+    markLinked,
+    provideLinked(provider) {
+      providers.add(provider)
+      const sub = provider.onDidChange?.(notify)
+      notify()
+      let live = true
+      return {
+        dispose: () => {
+          if (!live) return
+          live = false
+          sub?.dispose()
+          providers.delete(provider)
+          notify()
+        },
+      }
+    },
     marksOf: (channelId) => source?.marksOf(channelId) ?? { ...NO_MARKS },
     onDidChange(listener) {
       listeners.add(listener)

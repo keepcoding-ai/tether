@@ -86,6 +86,7 @@ Se outro agente ou a pessoa abriu uma decisão que cabe a você:
 efforts_answer {"effort": "e_…", "decision": "d1", "answer": "Excluir, são devoluções"}
 efforts_answer {"effort": "e_…", "decision": "d1", "choice": 0}      // a primeira opção é 0
 efforts_unanswer {"effort": "e_…", "decision": "d1"}                 // desfaz uma resposta sua dada errada
+efforts_edit_decision {"effort": "e_…", "decision": "d1", "question": "…", "options": ["A", "B"]}   // corrige uma decisão ABERTA (o que faltar fica; "options": [] tira a lista; o texto antigo fica na Atividade)
 ```
 
 ### 6. Anexos e código

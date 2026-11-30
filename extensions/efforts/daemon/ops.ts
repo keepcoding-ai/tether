@@ -17,7 +17,7 @@ import type { CodeState } from './git.ts'
 import { giveDeskToOwner, refuseSystemDesk, releaseDesk, resolveDesk, withDesk, type DeskInfo } from './desk.ts'
 import { channelOfRoom, followOwner, followTitle, openChannel, roomOfChannel, tellAsker, type ChannelTie } from './channel.ts'
 import { LIST_MAX, type ActivityRead, type Attachment, type DeskLink, type ListQuery, type Patch } from './store.ts'
-import { answeredLine, contrastWarning, isSafeId, reopenedLine, isStatus, USER, type Author, type Decision, type Effort, type Label, type Status, type Summary } from '../rules.ts'
+import { answeredLine, contrastWarning, editedLine, revOf, isSafeId, reopenedLine, isStatus, USER, type Author, type Decision, type Effort, type Label, type Status, type Summary } from '../rules.ts'
 
 /** How many entries of Activity `read` brings. */
 export const READ_ACTIVITY = 20
@@ -250,7 +250,16 @@ export async function askDecision(ctx: EffortsCtx, by: Author, ref: string, ques
   return ctx.store.ask(await effortIdOf(ctx, ref), { question, ...(options ? { options } : {}) }, by)
 }
 
-export async function answerDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string, a: { answer?: string; choice?: number }): Promise<Decision> {
+/** Edits an open decision; whoever asked is told when someone else edited it (and only when something changed). */
+export async function editDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string, e: { question?: string; options?: string[]; rev?: number }): Promise<Decision> {
+  const id = await effortIdOf(ctx, ref)
+  const before = (await ctx.store.get(id).catch(() => undefined))?.decisions.find((x) => x.id === decision)
+  const d = await ctx.store.editDecision(id, decision, e, by)
+  if (by.id !== d.askedBy && revOf(d) !== (before ? revOf(before) : revOf(d))) await tellAskerOf(ctx, id, d, editedLine(by.name, d.question))
+  return d
+}
+
+export async function answerDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string, a: { answer?: string; choice?: number; rev?: number }): Promise<Decision> {
   const id = await effortIdOf(ctx, ref)
   const d = await ctx.store.answer(id, decision, a, by)
   await tellAskerOf(ctx, id, d, answeredLine(by.name, d.question, d.answer ?? ''))

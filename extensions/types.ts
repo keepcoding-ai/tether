@@ -34,6 +34,8 @@ export interface CommandContribution {
   when?: string
   /** An unavailable command's single key passes to the target instead of being swallowed. */
   keepKeyWhenUnavailable?: boolean
+  /** A held key runs it once (a toggle: one press, one toggle). */
+  ignoreRepeat?: boolean
 }
 
 /** A default keybinding (VS Code `contributes.keybindings`), in the key table's format: `ctrl` is the app modifier. */
@@ -177,8 +179,10 @@ export interface StatusContribution {
 export interface SystemDeskContribution {
   /** Lowercase, dotted, prefixed by the extension id: 'my-ext.main'. It is the key in layout.json, so it is unique across extensions by construction. */
   id: string
-  /** The pill's label and the "Ir para <title>" command. */
+  /** The pill's label, and the palette group of the command that opens and leaves the desk. */
   title: string
+  /** That command's title, for the article ("Abrir ou fechar a Regência"). Default: "Abrir ou fechar <title>". */
+  toggleTitle?: string
   /** An icon name of app/renderer/icons.ts; an unknown one draws the default. */
   icon?: string
   /** A hue name of the desk palette (app/shared/palette.ts); it tints the workbench line while the desk is shown. An unknown one draws the default hue. */
@@ -199,11 +203,17 @@ export interface PanePillContribution {
   /** An icon name of app/renderer/icons.ts; an unknown one draws the default. */
   icon: string
   paneId: string
-  /** Opens the pane when it is not open. */
+  /**
+   * Opens the pane when it is not open: the pill, and the pill's toggle, run it with PANE_PILL_OPEN as its argument, and then
+   * it only opens. Without that argument (the palette, a key) it may toggle the pill (TetherUi.panePills.toggle).
+   */
   command: string
   /** The system desk whose pill it follows; with that desk not there (or none named), it goes last. */
   after?: string
 }
+
+/** The argument a pane pill's command gets when it must only open the pane, never toggle it. */
+export const PANE_PILL_OPEN = 'pane-pill.open'
 
 export interface ExtensionManifest {
   /** Stable, lowercase, no dot: `note`, `quick-open`, `claude`. Prefixes IPC channels, settings and test hooks. */

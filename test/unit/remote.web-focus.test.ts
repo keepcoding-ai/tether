@@ -91,7 +91,8 @@ describe('the item held by its key', () => {
     assert.equal(itemKeyOf('wait', { target: 'channel:c1' }), 'wait:channel:c1')
     assert.equal(itemKeyOf('conv', { target: 'channel:c1' }), 'conv:channel:c1')
     assert.equal(itemKeyOf('chip', { filter: 'waiting' }), 'chip:waiting')
-    assert.equal(itemKeyOf('toggle', { action: 'closed' }), 'toggle:closed')
+    assert.equal(itemKeyOf('toggle', { action: 'conv-group:closed' }), 'toggle:conv-group:closed')
+    assert.notEqual(itemKeyOf('toggle', { action: 'conv-group:desk' }), itemKeyOf('toggle', { action: 'conv-group:talk' }), 'each group head is its own item')
     assert.equal(itemKeyOf('tree', { target: 'pane:p1' }), undefined)
   })
 

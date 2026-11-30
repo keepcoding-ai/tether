@@ -215,6 +215,75 @@ test('efforts effort pane: answered decisions sit behind a closed line', { timeo
     await page.waitForFunction(() => document.querySelector('.ef-ep-donetoggle')?.textContent?.trim() === 'Decisões (1)')
     assert.equal(await page.locator('.ef-ep-dec').count(), 0)
     assert.equal(await page.locator('.ef-ep-done').count(), 0)
+
+    // ---- f. "Editar": the person edits an open decision on the screen; an agent edits it under a draft, which stays ----
+    await request('ask', { effort: e2, question: 'Qual cor?', options: ['azul', 'verde'] })
+    await page.waitForSelector('.ef-ep-dec[data-decision="d2"]')
+    const edit = page.getByRole('button', { name: 'Editar a decisão: Qual cor?' })
+    await edit.click()
+    const form = page.locator('.ef-ep-form')
+    await form.waitFor()
+    assert.equal(await form.locator('[data-field="question"]').inputValue(), 'Qual cor?')
+    assert.equal(await form.locator('[data-field="options"]').inputValue(), 'azul\nverde')
+    await form.locator('[data-field="question"]').fill('Qual cor\npara a porta?')
+    await form.locator('[data-field="options"]').fill('azul\nverde\ncinza')
+    // The form shows two lines of question and four of options, inside the window.
+    const box = await page.evaluate(() => {
+      const h = (s: string): number => document.querySelector<HTMLElement>(`.ef-ep-form [data-field="${s}"]`)!.getBoundingClientRect().height
+      const f = document.querySelector('.ef-ep-form')!.getBoundingClientRect()
+      return { q: h('question'), o: h('options'), bottom: f.bottom, win: document.documentElement.clientHeight }
+    })
+    assert.ok(box.q >= 36 && box.o >= 72 && box.bottom < box.win, JSON.stringify(box))
+    await page.screenshot({ path: join(SHOTS, 'editar.png') })
+    await form.locator('button[type="submit"]').click()
+    await form.waitFor({ state: 'detached' })
+    await page.waitForFunction(() => document.querySelectorAll('.ef-ep-dec[data-decision="d2"] .ef-ep-opt').length === 3)
+    const savedOf = async (): Promise<{ question: string; options?: string[]; rev?: number }> =>
+      ((await request('read', { effort: e2 })).decisions as Array<{ id: string; question: string; options?: string[]; rev?: number }>).find(d => d.id === 'd2')!
+    let saved = await savedOf()
+    assert.deepEqual([saved.question, saved.options, saved.rev], ['Qual cor\npara a porta?', ['azul', 'verde', 'cinza'], 1], 'the line break survived the save')
+    // Changing only the options keeps the two-line question as it is (the form sends no question).
+    await page.locator('.ef-ep-dec[data-decision="d2"] .ef-ep-dec-edit').click()
+    await form.waitFor()
+    assert.equal(await form.locator('[data-field="question"]').inputValue(), 'Qual cor\npara a porta?')
+    await form.locator('[data-field="options"]').fill('azul\nverde\ncinza\nbranco')
+    await form.locator('button[type="submit"]').click()
+    await form.waitFor({ state: 'detached' })
+    await page.waitForFunction(() => document.querySelectorAll('.ef-ep-dec[data-decision="d2"] .ef-ep-opt').length === 4)
+    saved = await savedOf()
+    assert.deepEqual([saved.question, saved.options?.length, saved.rev], ['Qual cor\npara a porta?', 4, 2])
+    // Opening and saving with nothing changed asks for nothing: the rev stays.
+    await page.locator('.ef-ep-dec[data-decision="d2"] .ef-ep-dec-edit').click()
+    await form.waitFor()
+    await form.locator('button[type="submit"]').click()
+    await form.waitFor({ state: 'detached' })
+    assert.equal((await savedOf()).rev, 2, 'no change, no request')
+    // Back to three options for the rest of the step.
+    await request('edit_decision', { effort: e2, decision: 'd2', options: ['azul', 'verde', 'cinza'] })
+    await page.waitForFunction(() => document.querySelectorAll('.ef-ep-dec[data-decision="d2"] .ef-ep-opt').length === 3)
+
+    // A draft in "Outra resposta", with a selection; then an agent edits the question through the daemon.
+    const free = page.locator('.ef-ep-dec[data-decision="d2"] .ef-ep-free')
+    await free.click()
+    await free.fill('talvez uma cor quente')
+    await free.evaluate((t: HTMLTextAreaElement) => { t.setSelectionRange(6, 11) })
+    const entry = door.verbs.find('efforts', 'edit-decision')!
+    const by = { slotId: ana, state: doorApi.slots.get(ana)!, via: 'mcp' as const, proven: true }
+    const r = await door.verbs.run(entry, by, { effort: e2, decision: 'd2', question: 'Qual cor para a janela?', options: ['branco', 'preto'] })
+    assert.equal(r.isError, undefined, r.text)
+    await page.waitForFunction(() => /Qual cor para a janela\?/.test(document.querySelector('.ef-ep-dec[data-decision="d2"] .ef-ep-dec-q')?.textContent ?? ''))
+    const kept = await page.evaluate(() => {
+      const t = document.querySelector<HTMLTextAreaElement>('.ef-ep-dec[data-decision="d2"] .ef-ep-free')!
+      return { value: t.value, focused: document.activeElement === t, start: t.selectionStart, end: t.selectionEnd, options: document.querySelectorAll('.ef-ep-dec[data-decision="d2"] .ef-ep-opt').length }
+    })
+    assert.deepEqual(kept, { value: 'talvez uma cor quente', focused: true, start: 6, end: 11, options: 2 }, 'the draft, the focus and the selection came back to the new block')
+    await page.locator('.ef-ep-decs').scrollIntoViewIfNeeded()
+    await page.screenshot({ path: join(SHOTS, 'editada.png') })
+    // A click on the new block sends its revision: the answer goes through.
+    await page.locator('.ef-ep-dec[data-decision="d2"] .ef-ep-opt', { hasText: 'preto' }).click()
+    await page.waitForFunction(() => document.querySelector('.ef-ep-dec[data-decision="d2"]') === null)
+    const final = ((await request('read', { effort: e2 })).decisions as Array<{ id: string; answer?: string }>).find(d => d.id === 'd2')!
+    assert.equal(final.answer, 'preto')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

@@ -13,13 +13,15 @@ export interface EffortDecision {
   options?: string[]
   askedByName: string
   askedAt: string
+  /** The decision's revision this feed shows (0 when never edited): an answer sends it back. */
+  rev: number
 }
 
 /** An act of the feed: done, or refused in plain words (pt-BR, ready to show). */
 export type EffortAct = { ok: true } | { refusal: string }
 
 /** The answer to a decision: one of its options (by index) or a short text. */
-export interface EffortAnswer { choice?: number; answer?: string }
+export interface EffortAnswer { choice?: number; answer?: string; /** The revision the card showed; the daemon refuses the answer if the question changed since. */ rev?: number }
 
 /** How a row asked to open an effort: a click opens its tab; Alt peeks, Ctrl peeks large, Space peeks in the last size (on `over`). */
 export interface EffortOpenHow { alt: boolean; ctrl: boolean; space?: boolean; over?: HTMLElement }

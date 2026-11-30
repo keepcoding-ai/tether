@@ -64,7 +64,8 @@ import { openMoveDialog } from './move-dialog.ts'
 import { openSessionsDialog, refreshSessionsDialog } from './sessions-dialog.ts'
 import { buildTree, DRAWER_SCOPE, type FrameViewJSON, type MoveMode, type MoveOp, type ScopeModel } from './move-rules.ts'
 import { drawerOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orphanedPanels, planRestore, withSystemDesk } from './layout.ts'
-import { goToPill, litPill, PanePillRegistry, pillTargets, type PillTarget } from './system-pill-rules.ts'
+import { resolveReturn, ReturnPlaces, type Destination, type Place } from './return-place-rules.ts'
+import { goToPill, isInFront, litPill, PanePillRegistry, pillTargets, type PillTarget } from './system-pill-rules.ts'
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
 import { SideBars } from './sidebars.ts'
 import { otherSide, PadRegistry, panelIdsOfPad, padToggleCommand, SIDE_LABEL } from './sidebar-rules.ts'
@@ -244,6 +245,8 @@ const padRegistry = new PadRegistry()
 const statusRegistry = new StatusRegistry()
 /** The system desks the extensions declare (`contributes.systemDesks`), mirrored into the DeskSet by setupDock. */
 const systemDeskRegistry = new SystemDeskRegistry()
+/** The titles the manifests give the system desks' toggle commands (`toggleTitle`). */
+const systemToggleTitles = new Map<string, string>()
 /** The panes the extensions pin in the capsule (`contributes.panePills`). */
 const panePillRegistry = new PanePillRegistry(() => renderSystemPills())
 let statusBar: StatusBar | undefined
@@ -261,6 +264,7 @@ function setFocusedPad(pad: FramesPad | undefined): void {
   if (pad === focusedPad) return
   focusedPad = pad
   renderSystemPills()
+  schedulePlaceNote()
   scheduleKeyboardTab()
   for (const id of desks.allDeskIds) desks.desk(id)?.paintFocus()
   for (const p of framePads) p.desk.paintFocus()
@@ -273,6 +277,11 @@ function followFocus(ev: Event): void {
   if (box) { const pad = [...framePads].find(p => p.element === box); if (pad?.isVisible) setFocusedPad(pad); return }
   if (t?.closest?.('#dock')) setFocusedPad(undefined)
 }
+/** Where the toggles of the capsule's targets go back to (return-place-rules.ts). */
+const returnPlaces = new ReturnPlaces()
+let placeTimer: ReturnType<typeof setTimeout> | undefined
+/** A target is being brought forward: the drawer it closes was not closed by the person. */
+let goingToTarget = false
 /** Open/closed and the pane that gets the keyboard back (app/renderer/drawer-rules.ts). Never persisted: the app starts with the drawer closed. */
 let drawerState: DrawerState = CLOSED
 /** The element that had the keyboard when the drawer opened, for when it was not a pane. */
@@ -684,7 +693,7 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk'): DeskHost {
     },
     singleFrame: scope instanceof FramesPad,
     onEdge: (target, op, frameId, at) => onEdge(target, op, frameId, at, scope === 'drawer' ? drawer.desk : scope instanceof FramesPad ? scope.desk : undefined),
-    onActivePanelChange: () => { renderSystemPills(); noteActive(currentDesk().activePanel?.id); markSeenIfWatched(); notifyActivePane(); scheduleKeyboardTab() },
+    onActivePanelChange: () => { renderSystemPills(); schedulePlaceNote(); noteActive(currentDesk().activePanel?.id); markSeenIfWatched(); notifyActivePane(); scheduleKeyboardTab() },
     // The desks always paint the Foco de Mesa (it changes only by a click/focus in a desk); a pad with the keyboard and
     // the open drawer paint a neutral outline on their frame instead, never the desk colour.
     focusKind: () => scope === 'drawer' ? 'drawer' : scope instanceof FramesPad ? (focusedPad === scope ? 'keyboard' : 'none') : 'foco',
@@ -718,7 +727,7 @@ function setupDock(): void {
     move: (id, to) => desks.move(id, to),
     goToPill: id => {
       const target = fixedPills().find(t => t.id === id)
-      if (target) goToPill(target, { enterDesk: enterSystemDesk, hasPane: p => !!findPanel(p), revealPane, run: command => { void commands.run(command, 'menu') } })
+      if (target) { notePlace(); goToTarget(target) }
     },
     optionsMenu: (x, y, opener) => {
       // A radio pair: the leading icon is the mark (filled = chosen). A ui from before the setting reads as the default.
@@ -751,6 +760,7 @@ function setupDock(): void {
     onDesksChange: () => { renderStrip(); sidebars?.syncDesks(desks.allDeskIds); scheduleSave() },
     onBeforeSwitch: () => { surfaceHosts.suspendAll() },
     onSwitch: id => {
+      schedulePlaceNote()
       if (desks.desks.find(d => d.id === id)?.asleep) wakeDesk(id)
       focusActivePane(); notifyActivePane(); notifySystemDeskActive(); scheduleKeyboardTab()
       // A quick view docked on the desk that left the screen closes (peek.ts checkDock), once the switch has laid out.
@@ -1221,8 +1231,8 @@ function notifySystemDeskActive(): void {
 
 /**
  * Declares a system desk for this run: a complete desk outside the queue (no number, no rename, no reorder, not in the
- * next/previous cycle) with a pill in the capsule beside the Gaveta's and a "Ir para <title>" command. The pill always
- * goes to it; the command enters it and, again, goes back to the desk the person was on. What it holds is saved in `systemDesks` of
+ * next/previous cycle) with a pill in the capsule beside the Gaveta's and a "Abrir ou fechar <title>" command. The pill always
+ * goes to it; the command enters it and, again, goes back to the desk and pane the person was in. What it holds is saved in `systemDesks` of
  * layout.json under `id`, and reopens there the next time it is declared. Returns the function that takes it back
  * (undeclares it): the pill and the command go, the person leaves it for the desk they came from, its panels stop being
  * shown, and what it held stays in layout.json untouched.
@@ -1231,8 +1241,8 @@ function declareSystemDesk(decl: { id: string; title: string; icon?: IconName; c
   if (decl.icon) systemIcons.set(decl.id, decl.icon)
   desks.declareSystem({ id: decl.id, name: decl.title, ...(decl.color ? { color: decl.color } : {}) })
   const unregister = commands.register({
-    id: `desk.system.${decl.id}`, title: `Ir para ${decl.title}`, group: GROUP.desk, icon: decl.icon ?? 'cards',
-    run: () => desks.toggleSystem(decl.id),
+    id: `desk.system.${decl.id}`, title: systemToggleTitles.get(decl.id) ?? `Abrir ou fechar ${decl.title}`, group: decl.title, icon: decl.icon ?? 'cards', ignoreRepeat: true,
+    run: () => toggleTarget(decl.id),
   })
   return () => {
     unregister()
@@ -1255,6 +1265,93 @@ function enterSystemDesk(id: string): void {
   if (drawer.isOpen) setDrawerOpen(false)
   if (desks.activeDeskId === id) focusActivePane()
   else desks.switchTo(id)
+}
+
+function placeNow(): Place {
+  const pane = currentDesk().activePanel?.id
+  const deskPane = desks.activePanel?.id
+  const desk = desks.activeDeskId
+  return {
+    desk, index: desks.desks.findIndex(d => d.id === desk),
+    ...(pane !== undefined ? { pane } : {}), ...(deskPane !== undefined ? { deskPane } : {}), ...(drawer.isOpen ? { drawer: true as const } : {}),
+  }
+}
+
+/** Notes where the person is now, and drops the note waiting. */
+function notePlace(): void {
+  clearTimeout(placeTimer)
+  placeTimer = undefined
+  if (layoutRestored) returnPlaces.note(placeNow(), fixedPills(), desks.allDeskIds.length)
+}
+
+/**
+ * Notes the place once the navigation settles: entering a desk shows its old pane before the wanted one comes forward.
+ * A timer, not a frame: a hidden window has no frames.
+ */
+function schedulePlaceNote(): void {
+  if (layoutRestored) placeTimer ??= setTimeout(notePlace, 0)
+}
+
+function targetInFront(target: PillTarget, targets: readonly PillTarget[]): boolean {
+  return isInFront(target, targets, { drawerOpen: drawer.isOpen, desk: desks.activeDeskId, focused: currentDesk().activePanel?.id, deskPane: desks.activePanel?.id })
+}
+
+/** Brings a target forward (a pill's click, and its toggle's way in). The caller notes the place first. */
+function goToTarget(target: PillTarget): void {
+  const hadDrawer = drawer.isOpen
+  goingToTarget = true
+  try {
+    goToPill(target, { enterDesk: enterSystemDesk, hasPane: p => !!findPanel(p), revealPane, run: (command, arg) => { void commands.run(command, 'menu', arg) } })
+  } finally { goingToTarget = false }
+  // The drawer gives the focus back a frame later: to what came forward, not to the pane it was opened over.
+  if (hadDrawer && !drawer.isOpen) drawerState = { ...drawerState, returnTo: desks.activePanel?.id }
+  // Its pane may still be on its way (its extension waits for the daemon): what shows meanwhile is not a place.
+  if (target.pane !== undefined && !targetInFront(target, fixedPills())) returnPlaces.hold(placeNow())
+}
+
+/** "Abrir ou fechar" a target of the capsule: brings it forward, or goes back to where the person was. Nothing is closed or woken. */
+function toggleTarget(id: string): void {
+  const targets = fixedPills()
+  const target = targets.find(t => t.id === id)
+  if (!target) return
+  notePlace()
+  if (!targetInFront(target, targets)) { goToTarget(target); return }
+  const to = resolveReturn(returnPlaces.latest(target), target, targets, {
+    queue: desks.desks, system: desks.systemDesks.map(d => d.id), returnDesk: desks.returnDeskId,
+    panes: desk => desks.desk(desk)?.panels.map(p => p.id) ?? [],
+    active: desk => desks.desk(desk)?.activePanel?.id,
+    inDrawer,
+    inPad: (pane, desk, deskPane) => {
+      const pad = framePadOf(pane)
+      return !!pad && (pad.deskId === undefined || pad.deskId === desk) && (pad.panelId === undefined || pad.panelId === deskPane)
+    },
+  })
+  if (to) goBackTo(to)
+}
+
+/** Shows a place again. Unlike revealPane, it never starts an ended agent. */
+function goBackTo(to: Destination): void {
+  if (to.pane !== undefined && peekCard?.paneId === to.pane) peekCard.close({ restoreFocus: false })
+  const hadDrawer = drawer.isOpen
+  if (hadDrawer && to.in !== 'drawer') setDrawerOpen(false)
+  setFocusedPad(undefined)
+  if (to.desk !== desks.activeDeskId) desks.switchTo(to.desk)
+  if (to.deskPane !== undefined) desks.getPanel(to.deskPane)?.api.setActive()
+  if (to.in === 'drawer') setDrawerOpen(true)
+  // Closing the drawer (now or later) gives the focus back to this desk's pane.
+  if (hadDrawer || to.in === 'drawer') drawerState = { ...drawerState, returnTo: desks.activePanel?.id }
+  const pane = to.pane
+  if (pane === undefined) return
+  if (to.in === 'drawer') drawer.desk.getPanel(pane)?.api.setActive()
+  const pad = to.in === 'pad' ? framePadOf(pane) : undefined
+  if (pad) {
+    sidebars?.render() // a panel pad shows the pane that just became active
+    sidebars?.open(pad.padId, false)
+    pad.desk.getPanel(pane)?.api.setActive()
+    setFocusedPad(pad)
+  }
+  // After the frames the desk switch and the drawer asked for: this focus is the last one.
+  requestAnimationFrame(() => focusPane(pane))
 }
 
 function renderSystemPills(): void {
@@ -1848,6 +1945,9 @@ function setDrawerOpen(open: boolean): void {
   }
   document.body.classList.toggle('drawer-open', open)
   drawer.setOpen(open)
+  // The person closed it (no target is being opened over it): going back does not reopen it.
+  if (!open && !goingToTarget) { returnPlaces.forgetDrawer(desks.activeDeskId); notePlace() }
+  schedulePlaceNote()
   renderStrip()
   if (open) {
     if (drawer.desk.panels.length === 0) { void quickShell(); renderDrawerButton() }
@@ -3120,6 +3220,7 @@ async function restoreLayout(): Promise<void> {
   initEmblems(layoutFile.emblems, emblemHost)
   layoutRestored = true
   door.layoutRestored()
+  schedulePlaceNote()
   startSuspendSweep()
   scheduleKeyboardTab()
   recomputeProjects()
@@ -6014,7 +6115,10 @@ function contributeDeclared(manifest: ExtensionManifest, store: DisposableStore)
   // Pads: the strip draws them from the manifest; each gets its own toggle command (VS Code registers an "open" command per view container).
   for (const s of c.status ?? []) store.add(statusRegistry.declare({ ...s, extension: manifest.id }))
   // System desks: declared in the registry; the dock mirrors them into the DeskSet (and takes them back with the store).
-  for (const d of c.systemDesks ?? []) store.add(systemDeskRegistry.declare({ ...d, extension: manifest.id }))
+  for (const d of c.systemDesks ?? []) {
+    if (d.toggleTitle) systemToggleTitles.set(d.id, d.toggleTitle) // before the declaration, which may register the command
+    store.add(systemDeskRegistry.declare({ ...d, extension: manifest.id }))
+  }
   for (const p of c.panePills ?? []) store.add(panePillRegistry.declare(manifest.id, p))
   for (const p of c.pads ?? []) {
     store.add(padRegistry.register({ ...p, extension: manifest.id }))
@@ -6371,6 +6475,12 @@ function activateRendererExtensions(): void {
             },
           }
           return add(handle)
+        },
+      },
+      panePills: {
+        toggle: pillId => {
+          if (!manifest.contributes?.panePills?.some(p => p.id === pillId)) throw new Error(`ícone de guia não declarado no manifesto de ${id}: ${pillId}`)
+          toggleTarget(pillId)
         },
       },
       systemDesks: {

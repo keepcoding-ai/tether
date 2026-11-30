@@ -40,7 +40,7 @@ import { glyph, NOTICE_ICON } from './glyphs.ts'
 import { isPeekModifier } from '../../../app/renderer/link-open.ts'
 import { agentHue } from '../../../app/shared/agent-color.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
-import { channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
+import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
 import { MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
@@ -368,7 +368,7 @@ export function createChannelViews(host: ChannelHost) {
         members: () => (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name, muted: m.muted, path: m.path })),
         open: async args => { await this.ask('poll', { ...args }) },
       },
-      channels: () => openChannels().map(c => ({ name: c.name, current: c.id === this.channelId })),
+      channels: () => channelChoices(openChannels(), this.channelId),
     })
     /** The image viewer over the pane (A3): its images are the thumbnails of the conversation, in order. */
     private readonly viewer = createViewer({

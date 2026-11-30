@@ -241,6 +241,14 @@ body.no-tab-close .ch-tab .close { display: none; }
 .ch-pop { padding: 6px 0; font-size: 12.5px; }
 .ch-pop-head { margin: 0; padding: 6px 12px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
 .ch-pop-empty { margin: 0; padding: 8px 12px; color: var(--fg-dim); }
+.ch-pop-group { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 12px; border: 0; background: none; color: var(--fg-dim); font: inherit; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; text-align: left; cursor: pointer; }
+.ch-pop-group:hover, .ch-pop-group:focus-visible { background: var(--bg-hover); color: var(--fg); }
+.ch-pop-caret { display: inline-flex; flex: none; width: 12px; height: 12px; }
+.ch-pop-caret .ph { width: 12px; height: 12px; }
+.ch-pop-group-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-pop-group-count { font-weight: 400; font-variant-numeric: tabular-nums; }
+.ch-pop-group-sign { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; font-size: 11px; white-space: nowrap; }
+.ch-pop-group-sign.me { color: var(--x-alert); font-weight: 600; }
 .ch-pop-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 12px; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .ch-pop-row:hover, .ch-pop-row:focus-visible { background: var(--bg-hover); }
 .ch-pop-row svg.ph { width: 14px; height: 14px; flex: none; color: var(--fg-dim); }

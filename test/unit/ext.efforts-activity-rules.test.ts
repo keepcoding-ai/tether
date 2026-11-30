@@ -29,6 +29,8 @@ describe('activity rules', () => {
     assert.equal(words({ field: 'decision', from: 'd1: Qual cor?', to: 'd1: azul' }), 'respondeu a decisão d1: azul')
     const whole = 'Nenhuma das duas, penso diferente: um cinza grafite com acabamento fosco e detalhes em madeira clara'
     assert.equal(words({ field: 'decision', from: 'd1: Qual cor?', to: `d1: ${whole}` }), `respondeu a decisão d1: ${whole}`)
+    assert.equal(words({ field: 'decision-edit', from: 'd1: Qual cor?\n• azul', to: 'd1: Qual cor mesmo?\n• azul\n• verde' }), 'editou a decisão d1: Qual cor mesmo? (2 opções)')
+    assert.equal(words({ field: 'decision-edit', from: 'd1: Qual cor?', to: 'd1: Qual?' }), 'editou a decisão d1: Qual?')
     assert.equal(words({ field: 'channel', to: 'c_1' }), 'ligou o canal')
     assert.equal(words({ field: 'desk', to: 'd2' }), 'trocou a mesa')
     assert.equal(words({ field: 'desk', from: 'd2' }), 'tirou a frente da mesa')

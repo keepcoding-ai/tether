@@ -4,11 +4,13 @@ import type { GroupPanelPartInitParameters, IContentRenderer, ITabRenderer } fro
 import type { Disposable, TetherUi, TreePane } from '../../app/renderer/ext-api.ts'
 import { quickAbilities, type QuickFrame } from '../../app/renderer/quick-card-rules.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
+import { PANE_PILL_OPEN } from '../types.ts'
 import { tierOf } from '../regency/renderer/layout-rules.ts'
 import {
-  CMD, EFFORT_COMPONENT, EFFORT_LAYOUT, EFFORT_TAB, EFFORT_TYPE, WORKBENCH_COMPONENT, WORKBENCH_LAYOUT, WORKBENCH_PANE_ID, WORKBENCH_TAB, WORKBENCH_TITLE,
+  CMD, EFFORT_COMPONENT, EFFORT_LAYOUT, EFFORT_TAB, EFFORT_TYPE, WORKBENCH_COMPONENT, WORKBENCH_LAYOUT, WORKBENCH_PANE_ID, WORKBENCH_PILL_ID, WORKBENCH_TAB, WORKBENCH_TITLE,
 } from './manifest.ts'
 import { EffortsClient } from './renderer/client.ts'
+import { createLinkedChannels } from './renderer/linked.ts'
 import { openCreateDialog } from './renderer/create-dialog.ts'
 import { effortEmbeds, type WorkbenchPaneSpec } from './renderer/embed.ts'
 import { createEffortSource } from './renderer/embed-source.ts'
@@ -260,12 +262,18 @@ export function activate(ui: TetherUi): Disposable[] {
     createDesk: name => ui.desks.create({ name, stay: true }),
   }
 
+  // Tells the channels which of them are an effort's, from the feed already in memory (no request of its own).
+  const linked = createLinkedChannels(client)
+  const linkedHandle = channelEmbeds.provideLinked(linked)
+
   return [
     watch,
+    linkedHandle,
+    { dispose: () => { linked.dispose() } },
     effortEmbeds.publish(source),
     source,
     { dispose: () => { if (retryTimer !== undefined) clearTimeout(retryTimer); client.dispose() } },
-    ui.commands.registerCommand(CMD.openWorkbench, open),
+    ui.commands.registerCommand(CMD.openWorkbench, (_source, arg) => { if (arg === PANE_PILL_OPEN) open(); else ui.panePills.toggle(WORKBENCH_PILL_ID) }),
     ui.panes.register({
       ...WORKBENCH_LAYOUT, hasSlot: false, icon: 'squares-four',
       create: () => {

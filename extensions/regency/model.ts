@@ -107,6 +107,8 @@ export interface DecisionInput {
   askedByName: string
   /** ISO time it was asked. */
   askedAt?: string
+  /** The revision shown (edits so far); the card sends it back with the answer. Absent: the answer carries none. */
+  rev?: number
 }
 
 export interface EffortsInput {
@@ -142,7 +144,7 @@ export interface WaitingItem {
   /** The desk of a pane. */
   desk?: Target
   /** The decision asked (reason `decision`): its id, the question, the options (none: a short answer) and who asked. */
-  decision?: { id: string; question: string; options?: string[]; askedByName: string }
+  decision?: { id: string; question: string; options?: string[]; askedByName: string; rev?: number }
   /** The effort's owner, by name (reasons `decision` and `review`). */
   ownerName?: string
 }
@@ -174,6 +176,8 @@ export interface ConvRow {
   owner: string
   members: number
   marks: ChannelMarksInput
+  /** The channel is an effort's, by the summary's mark (all the web has) or by the efforts' list. */
+  linked?: true
   /** The channel is an effort's: the effort's status, worn as a seal beside the name. */
   effort?: { id: string; status: Status; label: string }
 }
@@ -402,7 +406,7 @@ function decisionItems(ef: EffortsInput): WaitingItem[] {
     items.push({
       key: `effort:${e.id}:decision:${d.id}`, target: { kind: 'effort', id: e.id }, reason: 'decision', label: e.title, said: d.question,
       ...(since !== undefined ? { since } : {}),
-      decision: { id: d.id, question: d.question, ...(d.options && d.options.length > 0 ? { options: [...d.options] } : {}), askedByName: d.askedByName },
+      decision: { id: d.id, question: d.question, ...(d.options && d.options.length > 0 ? { options: [...d.options] } : {}), askedByName: d.askedByName, ...(d.rev !== undefined ? { rev: d.rev } : {}) },
       ownerName: e.ownerName,
     })
   }
@@ -464,11 +468,20 @@ export function conversationsOf(input: RegencyInput): { open: ConvRow[]; closed:
       ...(ch.desk !== undefined ? { desk: { kind: 'desk' as const, id: ch.desk } } : {}),
       owner: ch.owner.kind === 'agent' ? ch.owner.name : YOU_NAME,
       members: ch.members, marks: { ...(input.channelMarks[ch.id] ?? NO_MARKS) },
+      ...(ch.linked === true || e ? { linked: true as const } : {}),
       ...(e ? { effort: { id: e.id, status: e.status, label: STATUS_LABEL[e.status] } } : {}),
     }
     ;(ch.closed ? closed : open).push(row)
   }
   return { open, closed }
+}
+
+/** What a folded list of channels tells of the rows it hides: the unread lines, and whether one has something for the person. */
+export function hiddenMarks(rows: readonly ConvRow[]): { unread: number; toMe: boolean } {
+  return {
+    unread: rows.reduce((n, c) => n + c.marks.unread, 0),
+    toMe: rows.some(c => c.marks.toMe + c.marks.asks + c.marks.owed > 0),
+  }
 }
 
 /** A pane's one state (app/shared/pane-state.ts), with its desk's sleep. */

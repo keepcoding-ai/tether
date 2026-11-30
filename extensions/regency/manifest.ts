@@ -46,6 +46,6 @@ export const manifest: ExtensionManifest = {
     keybindings: [
       { key: IMMERSION_KEY, command: CMD.immersion },
     ],
-    systemDesks: [{ id: DESK_ID, title: REGENCY_TITLE, icon: 'tree-view', color: 'purple', pane: REGENCY_PANE_ID }],
+    systemDesks: [{ id: DESK_ID, title: REGENCY_TITLE, toggleTitle: 'Abrir ou fechar a Regência', icon: 'tree-view', color: 'purple', pane: REGENCY_PANE_ID }],
   },
 }

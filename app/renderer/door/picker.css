@@ -53,6 +53,16 @@ dialog.picker .pk-field input[type="text"]:focus { outline: none; }
 /* A group's heading (PickItem.group: "Recentes", "Nesta mesa"), and the number key of the first nine rows while the filter is empty. */
 .pk-group { padding: 8px 10px 3px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); cursor: default; }
 .pk-num { flex: none; min-width: 18px; text-align: center; }
+/* A heading that opens and closes its group (PickSpec.folds): caret, name and count. `locked` while something is typed. */
+.pk-group.pk-fold { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+.pk-group.pk-fold:hover { background: var(--bg-hover); }
+.pk-group.pk-fold.selected { background: color-mix(in srgb, var(--accent) 16%, var(--bg-3)); color: var(--fg); }
+.pk-group.pk-fold.locked { cursor: default; }
+.pk-group.pk-fold.locked:hover { background: none; }
+.pk-caret { display: inline-flex; flex: none; width: 12px; height: 12px; }
+.pk-caret .ph { width: 12px; height: 12px; }
+.pk-group-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-group-count { flex: none; margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
 
 /* pick.many: a check box on each row (accent when marked), and the footer with the keys and the confirm button. */
 .pk-check { flex: none; width: 14px; height: 14px; box-sizing: border-box; border: 1.5px solid var(--fg-dim); border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; }
