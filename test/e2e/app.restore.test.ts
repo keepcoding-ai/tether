@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { connect, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -93,6 +93,8 @@ test('restore: panes painted before the daemon answers, loading stages, then ter
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-restoretest-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const gone = mkdtempSync(join(tmpdir(), 'tether-restoretest-gone-'))
   let daemon: Owned | undefined
   let app: ElectronApplication | undefined
@@ -154,13 +156,22 @@ test('restore: panes painted before the daemon answers, loading stages, then ter
 
     proxy.release()
     await page.waitForSelector('#conn.on', { timeout: 30_000 })
-    // The live panes lose their skeleton once their terminal has output; the gone one shows its error.
+    // The live panes lose their skeleton once their terminal has output.
     for (const id of okIds) {
       await page.evaluate(id => window.__tether.activate(id), id)
       await page.waitForFunction(id => /PS.*>/.test(window.__tether.text(id).replace(/\s+/g, '')), id, { timeout: 20_000 })
       await page.waitForFunction(id => document.querySelector(`.panel[data-slot-id="${id}"] .panel-loading`)?.hidden === true, id, { timeout: 5_000 })
     }
+    // The pane stopped on purpose (want 'ended') stays stopped; started by hand, as the person does, it shows its error.
     await page.evaluate(id => window.__tether.activate(id), goneId)
+    await page.waitForFunction(id => {
+      const o = document.querySelector(`.panel[data-slot-id="${id}"] .panel-overlay`)
+      return !!o && !o.hidden && /O shell terminou/.test(o.textContent ?? '')
+    }, goneId)
+    const ended = (await page.evaluate(() => window.__tether.slots())).find(s => s.slotId === goneId)
+    assert.deepEqual({ status: ended?.status, want: ended?.want, pid: ended?.pid }, { status: 'exited', want: 'ended', pid: undefined }, 'the stopped pane was not started')
+    await page.screenshot({ path: join(artifacts, 'restore-ended.png') })
+    await page.click(`.panel[data-slot-id="${goneId}"] .panel-overlay button[data-action="start"]`)
     await page.waitForFunction(id => {
       const p = document.querySelector(`.panel[data-slot-id="${id}"]`)
       const o = p?.querySelector('.panel-overlay')
