@@ -13,6 +13,7 @@ import {
 import { el, reconcile } from './dom.ts'
 import { PLACES, type EffortActs, type EffortRead } from './effort-rules.ts'
 import { createSection, type Section } from './effort-section.ts'
+import type { Part } from './effort-work.ts'
 import { glyph, type GlyphName } from './glyphs.ts'
 
 export interface CodeDeps {
@@ -47,7 +48,21 @@ export interface Code {
 
 const words = (e: unknown): string => (e as Error | undefined)?.message || 'Não foi possível fazer isso.'
 
+interface EditTyped { branch: string; delivery: string; pr: string }
+/** A repository's change being written, and the repository it was written over. */
+interface EditValue { over: CodeRef; typed: EditTyped }
+/** `sig` is the row's while its form is there: each form its own. */
+interface Edit { over: CodeRef; box: HTMLElement; sig: string; busy: boolean; typed(): EditTyped }
+
+interface AddTyped { folder: string; branch: string; delivery: string }
+interface Adding { busy: boolean; typed(): AddTyped }
+
+const EDIT = 'code:'
+const ADD = 'code-add'
+const textOf = (...said: string[]): string => said.map(s => s.trim()).filter(s => s !== '').join('\n')
+
 export function createCode(deps: CodeDeps): Code {
+  const { work } = deps.acts
   const section = createSection(PLACES.code,'Código', 'os repositórios e ramos do trabalho')
   const reload = el('button', 'ef-btn ef-cd-reload')
   reload.type = 'button'
@@ -75,8 +90,10 @@ export function createCode(deps: CodeDeps): Code {
   let disposed = false
   let reading = 0
   const open = new Set<string>()
-  let editing: string | undefined
-  let adding = false
+  /** The row being changed in place. */
+  let editing: Edit | undefined
+  let edits = 0
+  let adding: Adding | undefined
 
   const keyOf = (c: CodeRef): string => `${placeText(c.repo)}\u0000${c.branch}`
   const say = (text: string | undefined): void => { note.hidden = text === undefined; note.textContent = text ?? '' }
@@ -130,11 +147,23 @@ export function createCode(deps: CodeDeps): Code {
     return { wrap, input }
   }
 
-  const editForm = (c: CodeRef): HTMLElement => {
+  /** A repository is never in an id: each one changed here has a number instead. */
+  const numbers = new Map<string, number>()
+  const editPart = (c: CodeRef, typed: EditTyped): Part[] => {
+    if (!setArgs('', c, typed)) return []
+    const key = keyOf(c)
+    if (!numbers.has(key)) numbers.set(key, numbers.size + 1)
+    return [{ field: `${EDIT}${numbers.get(key)}`, label: 'mudança de código não salva', text: textOf(typed.branch, typed.delivery, typed.pr), value: { over: c, typed } satisfies EditValue }]
+  }
+
+  /** The change of a row starts (`typed`: with what had been written, over `c`); what was written in another row's waits. */
+  const startEdit = (c: CodeRef, typed?: EditTyped): void => {
+    const other = editing
+    if (other && !other.busy) for (const p of editPart(other.over, other.typed())) work.keep(p)
     const box = el('form', 'ef-cd-edit')
-    const b = field('Ramo do trabalho', c.branch, 'agent/…', 'branch')
-    const d = field('Ramo de entrega', c.delivery ?? '', 'vazio = o padrão do repositório', 'delivery')
-    const p = field('Pedido de mesclagem', c.pr ?? '', 'endereço (opcional)', 'pr')
+    const b = field('Ramo do trabalho', typed?.branch ?? c.branch, 'agent/…', 'branch')
+    const d = field('Ramo de entrega', typed?.delivery ?? c.delivery ?? '', 'vazio = o padrão do repositório', 'delivery')
+    const p = field('Pedido de mesclagem', typed?.pr ?? c.pr ?? '', 'endereço (opcional)', 'pr')
     const save = el('button', 'ef-btn solid', 'Salvar')
     save.type = 'submit'
     const cancel = el('button', 'ef-btn', 'Cancelar')
@@ -142,17 +171,31 @@ export function createCode(deps: CodeDeps): Code {
     const acts = el('div', 'ef-actions')
     acts.append(cancel, save)
     box.append(b.wrap, d.wrap, p.wrap, acts)
-    cancel.addEventListener('click', () => { editing = undefined; paint() })
-    box.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopPropagation(); editing = undefined; paint() } })
+    const mine: Edit = { over: c, box, sig: `editing ${++edits}`, busy: false, typed: () => ({ branch: b.input.value, delivery: d.input.value, pr: p.input.value }) }
+    const setBusy = (on: boolean): void => {
+      mine.busy = save.disabled = cancel.disabled = on
+      for (const f of [b, d, p]) f.input.readOnly = on
+    }
+    const dismiss = (): void => { if (!mine.busy) { editing = undefined; paint() } }
+    cancel.addEventListener('click', dismiss)
+    box.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopPropagation(); dismiss() } })
     box.addEventListener('submit', ev => {
       ev.preventDefault()
-      if (!cur) return
-      const args = setArgs(cur.effort.id, c, { branch: b.input.value, delivery: d.input.value, pr: p.input.value })
-      if (!args) { editing = undefined; paint(); return }
-      void refuse(() => deps.acts.request('code_set', args)).then(ok => { if (ok) { editing = undefined; void read(false) } })
+      if (!cur || mine.busy) return
+      const args = setArgs(cur.effort.id, c, mine.typed())
+      if (!args) { dismiss(); return }
+      setBusy(true)
+      void work.run('code-set', 'mudança de código sendo salva', () => refuse(() => deps.acts.request('code_set', args))).then(ok => {
+        setBusy(false)
+        if (ok) { if (editing === mine) editing = undefined; void read(false) }
+        // Its row went away meanwhile: what was refused waits in the pane's box.
+        else if (editing !== mine) for (const part of editPart(c, mine.typed())) work.keep(part)
+      })
     })
-    queueMicrotask(() => b.input.focus())
-    return box
+    editing = mine
+    open.add(keyOf(c))
+    paint()
+    if (!typed) queueMicrotask(() => b.input.focus())
   }
 
   const buildRow = (item: { c: CodeRef; state: CodeState; read: boolean }): HTMLElement => {
@@ -203,7 +246,7 @@ export function createCode(deps: CodeDeps): Code {
     }
     const where = state.worktree?.path ?? state.path
     if (where) detail.append(el('p', 'ef-mut ef-cd-where', `${state.worktree ? 'worktree' : 'repositório'}: ${where}`))
-    if (editing === key) { detail.append(editForm(c)); row.append(detail); return row }
+    if (editing && keyOf(editing.over) === key) { detail.append(editing.box); row.append(detail); return row }
     const acts = el('div', 'ef-cd-acts')
     const folder = terminalFolder(state)
     if (folder && deps.openTerminal) {
@@ -213,10 +256,10 @@ export function createCode(deps: CodeDeps): Code {
     }
     acts.append(button('Copiar ramo', 'copy', 'copy', () => { deps.copy?.(c.branch) }))
     if (href) acts.append(button('Abrir PR', 'arrow-square-out', 'pr', () => { deps.openExternal?.(href) }))
-    acts.append(button('Trocar…', 'pencil-simple', 'edit', () => { editing = key; paint() }))
+    acts.append(button('Trocar…', 'pencil-simple', 'edit', () => { startEdit(c) }))
     acts.append(button('Tirar', 'trash', 'remove', () => {
       if (!cur) return
-      void refuse(() => deps.acts.request('code_remove', removeArgs(cur!.effort.id, c))).then(ok => { if (ok) open.delete(key) })
+      void work.run('change', 'mudança em andamento', () => refuse(() => deps.acts.request('code_remove', removeArgs(cur!.effort.id, c)))).then(ok => { if (ok) open.delete(key) })
     }))
     detail.append(acts)
     row.append(detail)
@@ -224,19 +267,19 @@ export function createCode(deps: CodeDeps): Code {
   }
 
   // ---- "+ Repositório" --------------------------------------------------------------------------
-  const closeForm = (): void => { adding = false; form.hidden = true; form.replaceChildren(); addBtn.focus() }
-  const openForm = (): void => {
-    adding = true
+  const closeForm = (): void => { adding = undefined; form.hidden = true; form.replaceChildren(); addBtn.focus() }
+  /** `typed`: what had been written; the focus stays where it is then. */
+  const openForm = (typed?: AddTyped): void => {
     form.hidden = false
-    const folder = field('Pasta do repositório', '', 'C:\\…\\repositório', 'folder')
+    const folder = field('Pasta do repositório', typed?.folder ?? '', 'C:\\…\\repositório', 'folder')
     const pick = el('button', 'ef-btn ef-cd-pick')
     pick.type = 'button'
     pick.append(glyph('folder-open'), document.createTextNode('Escolher…'))
     pick.hidden = deps.pickFolder === undefined
     const row = el('div', 'ef-cd-folder')
     row.append(folder.wrap, pick)
-    const branch = field('Ramo do trabalho', '', 'agent/…', 'branch')
-    const delivery = field('Ramo de entrega (opcional)', '', 'vazio = o padrão do repositório', 'delivery')
+    const branch = field('Ramo do trabalho', typed?.branch ?? '', 'agent/…', 'branch')
+    const delivery = field('Ramo de entrega (opcional)', typed?.delivery ?? '', 'vazio = o padrão do repositório', 'delivery')
     const err = el('p', 'ef-err')
     err.setAttribute('role', 'alert')
     err.hidden = true
@@ -248,37 +291,78 @@ export function createCode(deps: CodeDeps): Code {
     acts.append(cancel, ok)
     form.replaceChildren(row, branch.wrap, delivery.wrap, err, acts)
     const fail = (t: string): void => { err.textContent = t; err.hidden = false }
+    const mine: Adding = { busy: false, typed: () => ({ folder: folder.input.value, branch: branch.input.value, delivery: delivery.input.value }) }
+    adding = mine
+    const setBusy = (on: boolean): void => {
+      mine.busy = ok.disabled = cancel.disabled = pick.disabled = on
+      for (const f of [folder, branch, delivery]) f.input.readOnly = on
+    }
     // The folder tells the branch it is on: it fills the field unless the person has typed there. Not a repository: nothing, no error.
-    let typed = false
+    let own = false
     let probing = 0
-    branch.input.addEventListener('input', () => { typed = true })
+    branch.input.addEventListener('input', () => { own = true })
     const suggest = (): void => {
       const path = folder.input.value.trim()
-      const mine = ++probing
+      const turn = ++probing
       if (path === '') return
       deps.acts.request('code_probe', { path }).then(x => {
         const r = x as { repo: boolean; branch?: string }
-        if (mine === probing && !typed && r.branch && branch.input.value === '') branch.input.value = r.branch
+        if (turn === probing && !own && !mine.busy && r.branch && branch.input.value === '') branch.input.value = r.branch
       }, () => { /* a suggestion only: no answer, no branch */ })
     }
     folder.input.addEventListener('change', suggest)
     pick.addEventListener('click', () => {
-      void deps.pickFolder?.().then(p => { if (p) { folder.input.value = p; suggest(); branch.input.focus() } }, (e: unknown) => { fail(words(e)) })
+      const choose = deps.pickFolder
+      if (!choose) return
+      void work.run('folder', 'escolha de pasta em andamento', choose).then(p => {
+        if (!p || mine.busy || adding !== mine) return
+        folder.input.value = p
+        suggest()
+        branch.input.focus()
+      }, (e: unknown) => { fail(words(e)) })
     })
-    cancel.addEventListener('click', closeForm)
-    form.onkeydown = ev => { if (ev.key === 'Escape') { ev.stopPropagation(); closeForm() } }
+    cancel.addEventListener('click', dismissForm)
+    form.onkeydown = ev => { if (ev.key === 'Escape') { ev.stopPropagation(); dismissForm() } }
     form.onsubmit = ev => {
       ev.preventDefault()
-      if (!cur) return
+      if (!cur || mine.busy) return
       const missing = addMissing(folder.input.value, branch.input.value)
       if (missing) { fail(missing); return }
       const args = addArgs(cur.effort.id, folder.input.value, branch.input.value, delivery.input.value)!
-      ok.disabled = true
-      deps.acts.request('code_add', args).then(() => { ok.disabled = false; closeForm(); void read(false) }, (e: unknown) => { ok.disabled = false; fail(words(e)) })
+      setBusy(true)
+      work.run('code-add', 'repositório sendo acrescentado', () => deps.acts.request('code_add', args))
+        .then(() => { closeForm(); void read(false) }, (e: unknown) => { setBusy(false); fail(words(e)) })
     }
-    folder.input.focus()
+    if (!typed) folder.input.focus()
   }
-  addBtn.addEventListener('click', () => { if (adding) closeForm(); else openForm() })
+  const dismissForm = (): void => { if (!adding?.busy) closeForm() }
+  addBtn.addEventListener('click', () => { if (adding) dismissForm(); else openForm() })
+
+  const addPart = (): Part[] => {
+    if (!adding || adding.busy) return []
+    const typed = adding.typed()
+    const text = textOf(typed.folder, typed.branch, typed.delivery)
+    return text === '' ? [] : [{ field: ADD, label: 'repositório não acrescentado', text, value: typed }]
+  }
+  work.add({
+    parts: () => [...(editing && !editing.busy ? editPart(editing.over, editing.typed()) : []), ...addPart()],
+    put: (part, byHand) => {
+      if (part.field === ADD) {
+        if (adding && (adding.busy || addPart().length > 0)) return false
+        openForm(part.value as AddTyped)
+        return true
+      }
+      if (!part.field.startsWith(EDIT)) return false
+      const { over, typed } = part.value as EditValue
+      const c = refs.find(r => keyOf(r) === keyOf(over))
+      if (!c || (editing && (editing.busy || editPart(editing.over, editing.typed()).length > 0))) return false
+      if ((c.delivery !== over.delivery || c.pr !== over.pr) && !byHand) return false
+      // A field she did not change is as it is now, not as it was.
+      const still = (text: string, was = '', now = ''): string => (text.trim() === was ? now : text)
+      startEdit(c, { branch: typed.branch, delivery: still(typed.delivery, over.delivery, c.delivery), pr: still(typed.pr, over.pr, c.pr) })
+      return true
+    },
+  })
 
   // ---- painting ---------------------------------------------------------------------------------
   function paint(): void {
@@ -289,7 +373,7 @@ export function createCode(deps: CodeDeps): Code {
     const sig = (it: (typeof items)[number]): string => {
       const key = keyOf(it.c)
       // A row being edited is not rebuilt under the person's hands.
-      if (editing === key) return 'editing'
+      if (editing && keyOf(editing.over) === key) return editing.sig
       return [open.has(key), it.read, JSON.stringify(it.state)].join('|')
     }
     reconcile(list, items, it => keyOf(it.c), sig, buildRow)
@@ -306,6 +390,10 @@ export function createCode(deps: CodeDeps): Code {
       const changed = sig !== refsSig
       refsSig = sig
       if (other) { states = undefined; open.clear(); editing = undefined }
+      if (editing && !refs.some(c => keyOf(c) === keyOf(editing!.over))) {
+        if (!editing.busy) for (const p of editPart(editing.over, editing.typed())) work.keep(p)
+        editing = undefined
+      }
       paint()
       if (first || other || changed) void read(false)
     },
@@ -323,7 +411,7 @@ export function createCode(deps: CodeDeps): Code {
           editing: r.querySelector('.ef-cd-edit') !== null,
         })),
         note: note.hidden ? '' : (note.textContent ?? ''),
-        adding,
+        adding: adding !== undefined,
         folded: !section.isOpen(),
       }
     },

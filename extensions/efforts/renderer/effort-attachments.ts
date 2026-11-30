@@ -8,6 +8,7 @@ import { ATTACH_MAX_BYTES, contentName, isImageType } from '../paste-rules.ts'
 import { el, reconcile } from './dom.ts'
 import type { EffortActs, EffortRead } from './effort-rules.ts'
 import { createSection, type Section } from './effort-section.ts'
+import type { Part } from './effort-work.ts'
 import { glyph } from './glyphs.ts'
 
 /** What the attachments ask of the system: the picker, a look at dropped files, thumbnails, the path of a dropped File. */
@@ -57,7 +58,15 @@ function base64Of(f: File): Promise<string> {
 /** Thumbnails kept in memory (small data: URLs); the oldest goes first. */
 const THUMB_CACHE = 60
 
+/** A name being written for an attachment, and the one it has. */
+interface RenameValue { name: string; text: string }
+
+const RENAME = 'attachment:'
+
 export function createAttachments(deps: AttachmentsDeps): Attachments {
+  const { work } = deps.acts
+  /** The whole of one gesture, from the files picked to the last one attached: it goes on after the pane is gone. */
+  const attaching = (all: () => Promise<void>): void => { void work.run('attach', 'anexos sendo guardados', all) }
   const section = createSection('ef-place-attachments', 'Anexos', 'os outros arquivos da pasta')
   const list = el('div', 'ef-at-list')
   const drop = el('div', 'ef-at-drop')
@@ -73,7 +82,6 @@ export function createAttachments(deps: AttachmentsDeps): Attachments {
   let cur: EffortRead | undefined
   let items: AttachmentItem[] = []
   let effortFile: string | undefined
-  let renaming: string | undefined
   let disposed = false
   const thumbs = new Map<string, string>()
   const asked = new Set<string>()
@@ -121,11 +129,11 @@ export function createAttachments(deps: AttachmentsDeps): Attachments {
   }
 
   add.addEventListener('click', () => {
-    void (async () => {
+    attaching(async () => {
       let picked: PickedFile[] = []
       try { picked = await deps.system.pick() } catch { say('Não foi possível abrir o seletor de arquivos.'); return }
       if (picked.length > 0) await attachAll(picked)
-    })()
+    })
   })
 
   /** Images with no file behind them (a print pasted, one dragged out of a browser): their bytes go to the daemon as content. */
@@ -152,8 +160,8 @@ export function createAttachments(deps: AttachmentsDeps): Attachments {
       else lost.push(f)
     }
     const paths = usablePaths(withPath.map(f => deps.system.pathOf(f)))
-    if (paths.length > 0) void deps.system.inspect(paths).then(attachAll)
-    if (pasted.length > 0) void attachContents(pasted)
+    if (paths.length > 0) attaching(async () => { await attachAll(await deps.system.inspect(paths)) })
+    if (pasted.length > 0) attaching(() => attachContents(pasted))
     if (lost.length > 0 && paths.length === 0 && pasted.length === 0) say('Esse arquivo não tem lugar no disco: salve-o e anexe o arquivo. (Só imagens coladas ou arrastadas entram sem arquivo.)')
     return files.length > 0
   }
@@ -208,41 +216,99 @@ export function createAttachments(deps: AttachmentsDeps): Attachments {
     out.title = 'Tirar (vai para a pasta escondida; nada é apagado)'
     out.setAttribute('aria-label', `Tirar ${i.name}`)
     out.append(glyph('trash'))
-    out.addEventListener('click', () => { if (cur) void deps.acts.act('detach', { effort: cur.effort.id, name: i.name }) })
-    rename.addEventListener('click', () => {
+    out.addEventListener('click', () => { if (cur) void work.run('change', 'mudança em andamento', () => deps.acts.act('detach', { effort: cur!.effort.id, name: i.name })) })
+    /** The name becomes a field; undefined when it is one already. */
+    const start = (text: string): HTMLInputElement | undefined => {
+      if (renames.has(i.name)) return undefined
       const input = el('input', 'ef-input ef-at-input')
       input.type = 'text'
-      input.value = i.name
+      input.value = text
       input.setAttribute('aria-label', `Novo nome de ${i.name}`)
       nm.replaceWith(input)
-      renaming = i.name
-      input.focus()
-      const dot = i.name.lastIndexOf('.')
-      input.setSelectionRange(0, dot > 0 ? dot : i.name.length)
+      renames.set(i.name, input)
+      row.dataset.sig = RENAMING
       let cancelled = false
       const finish = (): void => {
-        renaming = undefined
-        const to = cancelled ? undefined : renameTo(input.value, i.name)
+        if (work.blurOff || renames.get(i.name) !== input) return
+        renames.delete(i.name)
+        const text = input.value
+        const to = cancelled ? undefined : renameTo(text, i.name)
         if (input.isConnected) input.replaceWith(nm)
-        if (to !== undefined && cur) {
-          void deps.acts.request('rename_attachment', { effort: cur.effort.id, from: i.name, to }).catch((e: unknown) => { say(attachRefusal(e as { code?: string; message?: string })) })
-        }
+        if (to !== undefined && cur) void save(i.name, text, to)
       }
       input.addEventListener('keydown', ev => {
         if (ev.key === 'Enter') { ev.preventDefault(); input.blur() }
         else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelled = true; input.blur() }
       })
       input.addEventListener('blur', finish)
+      return input
+    }
+    starts.set(row, start)
+    rename.addEventListener('click', () => {
+      const input = start(i.name)
+      if (!input) return
+      input.focus()
+      const dot = i.name.lastIndexOf('.')
+      input.setSelectionRange(0, dot > 0 ? dot : i.name.length)
     })
     row.append(lead, nm, kind, size, rename, out)
     return row
   }
 
+  // ---- renaming: one field per row, by the attachment's name. A row with one is never rebuilt.
+  const RENAMING = 'renaming'
+  const starts = new WeakMap<HTMLElement, (text: string) => HTMLInputElement | undefined>()
+  const renames = new Map<string, HTMLInputElement>()
+  /** A name is never in an id: each one that was renamed here has a number instead. */
+  const numbers = new Map<string, number>()
+  const partOf = (name: string, text: string): Part[] => {
+    if (renameTo(text, name) === undefined) return []
+    if (!numbers.has(name)) numbers.set(name, numbers.size + 1)
+    return [{ field: `${RENAME}${numbers.get(name)}`, label: 'nome do anexo não salvo', text: `${name} → ${text}`, value: { name, text } satisfies RenameValue }]
+  }
+  const startRename = (name: string, text: string): boolean => {
+    const row = (Array.from(list.children) as HTMLElement[]).find(r => r.dataset.name === name)
+    return row !== undefined && starts.get(row)?.(text) !== undefined
+  }
+  const save = async (name: string, text: string, to: string): Promise<void> => {
+    if (!cur) return
+    const effort = cur.effort.id
+    try {
+      await work.run('rename', 'nome do anexo sendo salvo', () => deps.acts.request('rename_attachment', { effort, from: name, to }))
+    } catch (e) {
+      say(attachRefusal(e as { code?: string; message?: string }))
+      if (!disposed && !startRename(name, text)) for (const p of partOf(name, text)) work.keep(p)
+    }
+  }
+  work.add({
+    parts: () => [...renames].flatMap(([name, input]) => partOf(name, input.value)),
+    put: part => {
+      if (!part.field.startsWith(RENAME)) return false
+      const { name, text } = part.value as RenameValue
+      const open = renames.get(name)
+      if (!open) return startRename(name, text)
+      if (renameTo(open.value, name) !== undefined) return false
+      open.value = text
+      return true
+    },
+  })
+
   function paint(): void {
     section.setCount(items.length)
-    reconcile(list, items, i => i.name, i => `${i.size}|${i.modified}|${thumbs.has(`${i.name}|${i.modified}`) ? 't' : ''}`, buildRow)
+    const names = new Set(items.map(i => i.name))
+    for (const [name, input] of renames) {
+      if (names.has(name)) continue
+      renames.delete(name)
+      for (const p of partOf(name, input.value)) work.keep(p)
+    }
+    // A row that only changes place loses the focus on the way: that is not the person leaving the field.
+    const focused = [...renames.values()].find(input => input === document.activeElement)
+    const resume = work.leaving()
+    try {
+      reconcile(list, items, i => i.name, i => (renames.has(i.name) ? RENAMING : `${i.size}|${i.modified}|${thumbs.has(`${i.name}|${i.modified}`) ? 't' : ''}`), buildRow)
+      if (focused && focused !== document.activeElement) focused.focus({ preventScroll: true })
+    } finally { resume() }
     list.hidden = items.length === 0
-    if (!list.querySelector('.ef-at-input')) renaming = undefined
   }
 
   return {
@@ -263,7 +329,7 @@ export function createAttachments(deps: AttachmentsDeps): Attachments {
         thumbs: items.filter(i => thumbs.has(`${i.name}|${i.modified}`)).map(i => i.name),
         count: items.length,
         note: note.hidden ? '' : (note.textContent ?? ''),
-        renaming,
+        renaming: [...renames.keys()].at(-1),
         folded: !section.isOpen(),
       }
     },

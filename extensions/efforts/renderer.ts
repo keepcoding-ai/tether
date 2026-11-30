@@ -1,7 +1,7 @@
 // The efforts extension in the app: the Workbench pane (extensions/efforts/renderer/), drawn from the daemon's requests and events.
 // The one screen so far; the effort's own pane and the label editor come in the next steps (`openEffort` below is where they plug).
-import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
-import type { Disposable, PendingItem, TetherUi, TreePane } from '../../app/renderer/ext-api.ts'
+import type { IContentRenderer } from 'dockview-core'
+import type { Disposable, TetherUi, TreePane } from '../../app/renderer/ext-api.ts'
 import { quickAbilities, type QuickFrame } from '../../app/renderer/quick-card-rules.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { PANE_PILL_OPEN } from '../types.ts'
@@ -17,8 +17,8 @@ import { createEffortSource } from './renderer/embed-source.ts'
 import { bindIdentity } from './renderer/agent-line.ts'
 import { identityOf } from '../../app/renderer/agent-identity.ts'
 import { el } from './renderer/dom.ts'
-import { EffortPane } from './renderer/effort-pane.ts'
-import { effortIdOf, effortPaneId, effortParams, gestureOf, paneTitle, peekSize, type PeekSize } from './renderer/effort-rules.ts'
+import { EffortPaneShell, type EffortPane } from './renderer/effort-pane.ts'
+import { effortPaneId, effortParams, gestureOf, paneTitle, peekSize, type PeekSize } from './renderer/effort-rules.ts'
 import { effortTab, workbenchTab } from './renderer/tabs.ts'
 import type { EffortHost, OpenHow, WorkbenchHost } from './renderer/host.ts'
 import { WorkbenchPane } from './renderer/workbench-pane.ts'
@@ -28,41 +28,6 @@ export { manifest } from './manifest.ts'
 
 /** How many opens the test hook remembers. */
 const OPENED_MAX = 50
-
-/** The content the core creates before it knows the pane: it builds the effort's pane once `init` names the effort. */
-class EffortPaneShell implements IContentRenderer {
-  readonly element = el('div', 'ef-shell')
-  private pane: EffortPane | undefined
-  private readonly host: EffortHost
-  private readonly live: Set<EffortPane>
-
-  constructor(host: EffortHost, live: Set<EffortPane>) { this.host = host; this.live = live }
-
-  init(p: GroupPanelPartInitParameters): void {
-    const id = effortIdOf(p.params, p.api.id)
-    if (!id) return
-    this.pane = new EffortPane(this.host, id)
-    this.live.add(this.pane)
-    this.element.append(this.pane.element)
-    this.pane.init(p)
-  }
-
-  /** What closing or moving the effort would lose (pane-work.ts): the body being edited and a note being written. */
-  pending(): readonly PendingItem[] {
-    const s = this.pane?.snapshot()
-    if (!s) return []
-    return [
-      ...(s.body.editing ? [{ id: 'effort:body', label: 'texto da frente em edição', movable: false }] : []),
-      ...(s.activity.draft.trim() !== '' ? [{ id: 'effort:note', label: 'nota não enviada', movable: false }] : []),
-    ]
-  }
-
-  dispose(): void {
-    if (this.pane) { this.live.delete(this.pane); this.pane.dispose() }
-    this.pane = undefined
-    this.element.remove()
-  }
-}
 
 export function activate(ui: TetherUi): Disposable[] {
   const client = new EffortsClient(ui.daemon)
@@ -254,7 +219,7 @@ export function activate(ui: TetherUi): Disposable[] {
       },
       tab: effortTab({ close: id => { ui.panes.close(id) } }),
       has: id => [...effortPanes].some(p => effortPaneId(p.effortId) === id),
-      // The body being edited and a note being written live only in the pane (its content's `pending`).
+      // The instance answers for what it would lose (effort-pane.ts `pending`).
       work: 'content',
       // The common tab menu plus the effort's own row: where its EFFORT.md is (worked out by the daemon when asked).
       tabMenu: (id, x, y) => {

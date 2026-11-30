@@ -7,7 +7,7 @@ import { monaco, colorizeCode, defineTheme, THEME_NAME, tokenColorsCss, type Edi
 import { previewShell, readPreviewTokens, tokensCss } from '../../../app/renderer/preview-style.ts'
 import type { ColorScheme } from '../../../app/shared/theme.ts'
 import { el } from './dom.ts'
-import { bodyConflict, BODY_EMPTY } from './body-rules.ts'
+import { bodyConflict, bodyTyped, BODY_EMPTY } from './body-rules.ts'
 import type { EffortActs, EffortRead } from './effort-rules.ts'
 import { createSection, type Section } from './effort-section.ts'
 import { glyph } from './glyphs.ts'
@@ -30,6 +30,9 @@ export interface Body {
   snapshot(): BodySnapshot
   dispose(): void
 }
+
+/** A text being written, the body it was written over, and whether the notice of a change from outside was up. */
+interface BodyValue { text: string; base: string; conflict: boolean }
 
 const schemeNow = (): ColorScheme => (getComputedStyle(document.documentElement).colorScheme.includes('light') ? 'light' : 'dark')
 const FIT_CSS = 'html,body{background:transparent!important;overflow:hidden}body{padding:0 2px 6px!important;min-height:0!important}'
@@ -141,7 +144,8 @@ export function createBody(deps: BodyDeps): Body {
   /** The body the draft started from (or the one the person chose to keep her draft over). */
   let base = ''
   let conflict = false
-  let saving = false
+  /** The text being saved. */
+  let saving: string | undefined
   let disposed = false
 
   const editing = (): boolean => editor !== undefined
@@ -169,28 +173,38 @@ export function createBody(deps: BodyDeps): Body {
     if (current) { shown = undefined; show(current.body) }
   }
 
-  const doSave = async (): Promise<void> => {
-    if (!current || !editor || saving) return
-    saving = true
-    save.disabled = true
-    const text = draft()
-    const ok = await deps.acts.act('write', { effort: current.effort.id, body: text })
-    saving = false
-    save.disabled = false
-    if (!ok || disposed) return
-    if (current) current = { ...current, body: text }
-    leave()
+  const setSaving = (text: string | undefined): void => {
+    saving = text
+    save.disabled = cancel.disabled = text !== undefined
   }
 
-  const start = (): void => {
+  const doSave = async (): Promise<void> => {
+    if (!current || !editor || saving !== undefined) return
+    // Never over what came from outside: the notice asks first.
+    if (conflict) { keep.focus(); return }
+    const { effort: { id }, body: was } = current
+    const text = draft()
+    setSaving(text)
+    const ok = await deps.acts.work.run('body', 'texto sendo salvo', () => deps.acts.act('write', { effort: id, body: text }))
+    setSaving(undefined)
+    if (!ok || disposed) return
+    if (current.body === was) current = { ...current, body: text }
+    if (draft() === text) { leave(); return }
+    // What was written meanwhile is over the text just saved.
+    base = text
+    setConflict(bodyConflict(base, current.body, draft()))
+  }
+
+  /** `typed`: what had been written, and over what; the focus stays where it is then. */
+  const start = (typed?: BodyValue): void => {
     if (!current || editor) return
-    base = current.body
+    base = typed?.base ?? current.body
     view.element.hidden = true
     empty.hidden = true
     editorHost.hidden = false
     edit.hidden = true
     cancel.hidden = save.hidden = false
-    model = monaco.editor.createModel(current.body, 'markdown')
+    model = monaco.editor.createModel(typed?.text ?? current.body, 'markdown')
     const mono = getComputedStyle(document.documentElement).getPropertyValue('--mono')
     editor = monaco.editor.create(editorHost, {
       model, theme: defineTheme(schemeNow()), automaticLayout: true, minimap: { enabled: false }, wordWrap: 'on', wrappingIndent: 'same',
@@ -208,14 +222,31 @@ export function createBody(deps: BodyDeps): Body {
     editor.onDidContentSizeChange(size)
     size()
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => { void doSave() })
-    editor.focus()
+    if (typed) setConflict(typed.conflict || bodyConflict(typed.base, current.body, typed.text))
+    else editor.focus()
   }
+
+  deps.acts.work.add({
+    parts: () => {
+      if (!editor) return []
+      const text = draft()
+      if (!bodyTyped(text, base) || text === saving) return []
+      return [{ field: 'body', label: 'texto da frente não salvo', text, value: { text, base, conflict } satisfies BodyValue }]
+    },
+    put: part => {
+      if (part.field !== 'body' || !current || (editor && (bodyTyped(draft(), base) || saving !== undefined))) return false
+      if (editor) leave() // open and untouched
+      start(part.value as BodyValue)
+      section.setOpen(true)
+      return true
+    },
+  })
 
   // Ctrl+S saves from anywhere in the section while editing (the editor has its own binding; this one covers the buttons' focus).
   section.element.addEventListener('keydown', ev => {
     if (editor && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); void doSave() }
   })
-  edit.addEventListener('click', start)
+  edit.addEventListener('click', () => { start() })
   cancel.addEventListener('click', leave)
   save.addEventListener('click', () => { void doSave() })
   keep.addEventListener('click', () => { if (current) base = current.body; setConflict(false) })
@@ -237,6 +268,7 @@ export function createBody(deps: BodyDeps): Body {
       disposed = true
       editor?.dispose()
       model?.dispose()
+      editor = model = undefined
       view.dispose()
     },
   }
