@@ -138,7 +138,10 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
       create: () => new views.View() as unknown as IContentRenderer,
       tab,
       has: id => id.startsWith(CHANNEL_PANE_PREFIX) && tabOf(channelIdOfPane(id)) !== undefined,
-      // A speech or a poll being written lives only in the box.
+      work: 'content',
+      // Only for the door, until it goes by `work` too. It misses what `work` has: the reason of a vote, what is in progress, and
+      // all of a channel that is loading or closed (its box is not on the page). It also refuses for a form open and untouched,
+      // or a chip that only says why a file was refused.
       settle: id => {
         const box = tabOf(channelIdOfPane(id))?.snapshot().composer
         return !box || (box.text.trim() === '' && box.attach.chips.length === 0 && !box.poll.open)
