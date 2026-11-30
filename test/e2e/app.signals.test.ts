@@ -119,6 +119,26 @@ async function shot(app: ElectronApplication, name: string): Promise<string> {
   return file
 }
 
+/**
+ * The active desk's own colour, as the outline paints it. The active segment's background is no longer that colour (since c2bbddc2
+ * it is a 22% tint of it, color-mix); the colour itself is the segment's --seg-fill, the token behind the desk line and the outline
+ * (--desk-line-color). Serialised the way a border colour is, by painting it on a throwaway element's border.
+ */
+async function deskColour(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const seg = document.querySelector('#desk-switch .seg.on') as { style?: unknown } | null
+    if (!seg) throw new Error('no active desk segment')
+    const doc = document as unknown as { createElement(tag: string): { style: { cssText: string }; remove(): void }; body: { append(el: unknown): void } }
+    const fill = (window.getComputedStyle(seg) as unknown as { getPropertyValue(n: string): string }).getPropertyValue('--seg-fill').trim()
+    const probe = doc.createElement('div')
+    probe.style.cssText = `position:fixed;border:3px solid ${fill}`
+    doc.body.append(probe)
+    const colour = window.getComputedStyle(probe).borderTopColor
+    probe.remove()
+    return colour
+  })
+}
+
 /** What the signals paint on one frame of the visible desk, from computed styles. */
 function frameBorder(page: Page, frameIndex: number) {
   return page.evaluate(i => {
@@ -151,6 +171,8 @@ test('app signals: line, folder border and dim are independent and combinable (F
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-signals-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -180,7 +202,7 @@ test('app signals: line, folder border and dim are independent and combinable (F
     // 1. Defaults.
     assert.equal(await page.evaluate(() => window.__tether.deskLine()), true, 'the line is on by default')
     assert.deepEqual(await page.evaluate(() => window.__tether.signals()), { tabBorder: false, dimUnfocused: false, dimLevel: 'medium' })
-    const fill = await page.locator('#desk-switch .seg.on').evaluate(el => window.getComputedStyle(el).backgroundColor)
+    const fill = await deskColour(page)
     const plain = await frameBorder(page, fCrowd)
     for (const k of ['strip', 'tab', 'content'] as const) assert.equal(plain[k], 'none', `no folder border by default (${k})`)
     assert.equal(plain.veil, '0', 'no veil by default')
@@ -207,7 +229,7 @@ test('app signals: line, folder border and dim are independent and combinable (F
     // ... and the desk colour.
     await page.evaluate(() => window.__tether.recolorDesk(window.__tether.desks()[0]!.id, 'orange'))
     await sleep(300)
-    const fill2 = await page.locator('#desk-switch .seg.on').evaluate(el => window.getComputedStyle(el).backgroundColor)
+    const fill2 = await deskColour(page)
     assert.notEqual(fill2, fill)
     assert.ok((await frameBorder(page, fCrowd)).tab.includes(fill2), 'the outline takes the new desk colour')
     await page.evaluate(() => window.__tether.recolorDesk(window.__tether.desks()[0]!.id, 'purple'))
