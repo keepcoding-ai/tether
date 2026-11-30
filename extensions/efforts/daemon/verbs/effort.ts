@@ -1,4 +1,5 @@
 // The verbs on an effort itself: create, list, read, set, write, owner, close, reopen, tag. Thin shells over ops.ts.
+import { checklistLines } from '../../checklist-rules.ts'
 import {
   closeEffort, createEffort, listEfforts, readEffort, reopenEffort, setEffort, setOwner, tagEffort, writeBody,
 } from '../ops.ts'
@@ -76,6 +77,7 @@ export const readVerb: EffortVerbDef = {
       ...(e.now ? [`agora: ${e.now}`] : []), ...(e.next ? [`próximo: ${e.next}`] : []),
       ...(open.length ? [`decisões abertas: ${open.map((d) => `${d.id} ${d.question}`).join(' | ')}`] : []),
       ...(v.attachments.length ? [`anexos: ${v.attachments.map((a) => a.name).join(', ')}`] : []),
+      ...checklistLines(v.checklist),
       ...(v.body.trim() ? ['', v.body.trim()] : []),
       '', 'atividade:', ...v.activity.map((a) => `  ${a.at} ${a.byName}: ${a.kind === 'note' ? a.text : `${a.field}${a.to !== undefined ? ` → ${a.to}` : ''}`}`),
     ].join('\n')
