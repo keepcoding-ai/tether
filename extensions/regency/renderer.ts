@@ -870,7 +870,7 @@ export function activate(ui: TetherUi): Disposable[] {
     { dispose: () => newProcCard.close(false) },
     { dispose: () => toast.dispose() },
     ui.panes.register({
-      ...REGENCY_LAYOUT, hasSlot: false, icon: 'columns',
+      ...REGENCY_LAYOUT, hasSlot: false, icon: 'tree-view',
       create: () => { const p = new RegencyPane(host); panes.add(p); schedule(); return p },
       createTab: () => new RegencyTab((id, x, y) => { ui.panes.showTabMenu(id, x, y) }) as unknown as ITabRenderer,
       has: id => [...panes].some(p => p.id === id),

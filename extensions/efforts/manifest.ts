@@ -47,5 +47,6 @@ export const manifest: ExtensionManifest = {
   contributes: {
     paneTypes: [WORKBENCH_LAYOUT, EFFORT_LAYOUT],
     commands: [{ command: CMD.openWorkbench, title: 'Abrir a Bancada', category: 'Frentes', icon: 'squares-four' }],
+    panePills: [{ id: 'efforts.workbench', title: WORKBENCH_TITLE, icon: 'squares-four', paneId: WORKBENCH_PANE_ID, command: CMD.openWorkbench, after: 'regency.main' }],
   },
 }

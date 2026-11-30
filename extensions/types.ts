@@ -183,6 +183,26 @@ export interface SystemDeskContribution {
   icon?: string
   /** A hue name of the desk palette (app/shared/palette.ts); it tints the workbench line while the desk is shown. An unknown one draws the default hue. */
   color?: string
+  /** The desk's main pane: the pill also brings it forward, and is lit only while it is the active pane. Without one, the pill is lit while the desk is visible. */
+  pane?: string
+}
+
+/**
+ * A pill in the capsule, beside the system desks', that goes to one pane wherever it lives. It is lit while that pane is the
+ * active one; it goes away with the extension.
+ */
+export interface PanePillContribution {
+  /** Lowercase, dotted, prefixed by the extension id: 'my-ext.board'. */
+  id: string
+  /** The pill's label. */
+  title: string
+  /** An icon name of app/renderer/icons.ts; an unknown one draws the default. */
+  icon: string
+  paneId: string
+  /** Opens the pane when it is not open. */
+  command: string
+  /** The system desk whose pill it follows; with that desk not there (or none named), it goes last. */
+  after?: string
 }
 
 export interface ExtensionManifest {
@@ -215,6 +235,8 @@ export interface ExtensionManifest {
     status?: readonly StatusContribution[]
     /** System desks: complete desks outside the queue, with a pill in the capsule. */
     systemDesks?: readonly SystemDeskContribution[]
+    /** Pills in the capsule that go to a pane. */
+    panePills?: readonly PanePillContribution[]
   }
 }
 

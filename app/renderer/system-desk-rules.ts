@@ -13,6 +13,7 @@ export interface SystemDeskDescriptor {
   title: string
   icon?: string
   color?: string
+  pane?: string
   extension: string
 }
 
