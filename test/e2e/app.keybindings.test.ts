@@ -151,7 +151,7 @@ test('app keybindings: Ctrl+K Ctrl+S opens the screen, Ctrl+W recorded with its 
     await page.waitForSelector('#peek .kb-pane')
     await page.click('#peek .peek-open')
     await page.waitForSelector('#peek', { state: 'hidden' })
-    await page.waitForSelector('.tether-tab.keybindings')
+    await page.waitForSelector('.tether-tab[data-pane-type="keybindings"]')
     await page.waitForFunction(() => window.__tether.keybindings().length === 1 && !window.__tether.keybindings()[0]!.id.includes('peek'))
     const kb = (await screen(page))!
     assert.equal(await page.evaluate(() => window.__tether.activeId()), kb.id, 'the screen is the active pane')

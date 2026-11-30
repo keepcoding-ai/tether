@@ -6,7 +6,8 @@
 // binding is the app's (Terminal off = the key passes to the program); ↺ per row and "Restaurar todos os padrões…".
 // Fixed rows are shown, not edited: the editor's (Monaco), the native menu's, the pane's own clipboard keys.
 // Everything the person changes becomes the smallest keybindings.json (keybindings-rules.ts) through the host.
-import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
+import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import type { PaneTabSpec } from '../../app/renderer/ext-api.ts'
 import { chordHtml, escapeHtml } from '../../app/renderer/chord-pill.ts'
 import { prefixIssue, type FixedBinding, type KbCommandInfo, type KeybindingsFileInfo } from '../../app/renderer/keybindings-rules.ts'
 import { icon } from '../../app/renderer/icons.ts'
@@ -27,7 +28,6 @@ export interface KeybindingsHost {
   openFile(): void
   fixedBindings(): FixedBinding[]
   onTabMenu(id: string, ev: MouseEvent): void
-  onClose(id: string): void
 }
 
 type Filter = 'all' | 'bound' | 'unbound' | 'user' | 'conflict' | 'pass'
@@ -552,32 +552,10 @@ function hl(text: string, words: string[]): string {
   return out
 }
 
-/** The screen's tab: a keyboard, the title, the ×; right-click opens the menu. */
-export class KeybindingsTab implements ITabRenderer {
-  readonly element: HTMLElement
-  private api: DockviewPanelApi | undefined
-  private readonly host: KeybindingsHost
-
-  constructor(host: KeybindingsHost) {
-    this.host = host
-    this.element = document.createElement('div')
-    this.element.className = 'tether-tab keybindings'
-    const kind = document.createElement('span'); kind.className = 'kind'; kind.append(icon('keyboard'))
-    const text = document.createElement('span'); text.className = 'text'; text.textContent = KEYBINDINGS_TITLE
-    const close = document.createElement('button')
-    close.className = 'close'; close.title = 'Fechar'; close.setAttribute('aria-label', 'Fechar atalhos de teclado')
-    close.append(icon('x'))
-    close.addEventListener('pointerdown', ev => ev.stopPropagation())
-    close.addEventListener('click', ev => { ev.stopPropagation(); if (this.api) this.host.onClose(this.api.id) })
-    this.element.append(kind, text, close)
-    this.element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); if (this.api) this.host.onTabMenu(this.api.id, ev) })
-    this.element.title = `${KEYBINDINGS_TITLE}\nTodos os comandos e as teclas deles; duplo clique numa linha grava outra tecla`
+/** The screen's tab (data only, the core draws it): a keyboard, the title, the ×. */
+export function keybindingsTab(close: (id: string) => void): PaneTabSpec {
+  return {
+    describe: () => ({ icon: 'keyboard', title: KEYBINDINGS_TITLE, tooltip: `${KEYBINDINGS_TITLE}\nTodos os comandos e as teclas deles; duplo clique numa linha grava outra tecla` }),
+    close: { label: 'Fechar', aria: 'Fechar atalhos de teclado', run: close },
   }
-
-  init(params: TabPartInitParameters): void {
-    this.api = params.api
-    this.element.dataset.slot = params.api.id
-  }
-
-  dispose(): void {}
 }

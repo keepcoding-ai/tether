@@ -240,7 +240,7 @@ test('app keybindings-screen extension (F9 slice 3): on → the screen lists eve
     for (const id of ['pane.new', 'note.open', 'palette.quick-open', 'explorer.open-folder', 'keybindings.show']) assert.ok(commands.includes(id), `the screen lists ${id}`)
     // The screen opens in the peek card (never saved); "Abrir nesta mesa" makes it a tab, which the layout keeps.
     await page.click('#peek .peek-open')
-    await page.waitForSelector('.tether-tab.keybindings')
+    await page.waitForSelector('.tether-tab[data-pane-type="keybindings"]')
     await waitFor('the screen saved in layout.json', () => savedPanes(home).some(p => p.contentComponent === 'keybindings'))
     const saved = savedPanes(home).find(p => p.contentComponent === 'keybindings')!
     assert.match(saved.id, /^keybindings:/)
