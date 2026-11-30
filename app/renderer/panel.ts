@@ -1,8 +1,8 @@
 // One dockview panel = one slot: a header strip (agent, title, folder, status) over an xterm, plus an
 // overlay for the states that need the user (unconfirmed binding, error, exited, queued).
 // Attaches when its xterm mounts, streams `data`, sends `input`/`resize`, detaches when the xterm is released or on dispose.
-import { agentTable, isAgentUnavailable } from './agent-ui.ts'
-import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
+import { isAgentUnavailable } from './agent-ui.ts'
+import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
@@ -12,32 +12,26 @@ import { isModifierDown, isPeekModifier, openLink } from './link-open.ts'
 import { showLinkMenu } from './link-menu.ts'
 import { paneOfLink } from './link-menu-rules.ts'
 import { linkTargetOfUrl } from '../shared/links.ts'
-import { tabMark, tabMarkTip } from './turn-rules.ts'
 import { attentionLines, routedAttention } from './seal-rules.ts'
-import type { ErrorCode, SlotKind, SlotState, SlotStatus } from '../../src/daemon/protocol.ts'
+import type { ErrorCode, SlotState } from '../../src/daemon/protocol.ts'
 import type { DialogChoice } from '../shared/dialog.ts'
 import { terminalFontOptions, terminalTheme, type TerminalAppearance } from '../shared/terminal-theme.ts'
 import type { ColorScheme } from '../shared/theme.ts'
 import { renderChoices, roveWithArrows } from './dialog.ts'
 import { decodeOsc52 } from './clipboard.ts'
-import { createTabHeader } from './tab-header.ts'
-import { icon, KIND_ICON, setIcon, type IconName } from './icons.ts'
+import { icon, setIcon, type IconName } from './icons.ts'
 import { rondaLabel, rondaTooltip } from './ronda-rules.ts'
-import { afarTypingLeft } from './afar-rules.ts'
-import { createAfarMark, type AfarMark } from './afar-mark.ts'
 import { detailsOpen } from './pane-details.ts'
 import { IS_MAC, paneShortcutOf, shortcutHint } from './shortcuts.ts'
-import { folderName } from './situations.ts'
-import { slotTitle } from '../shared/agent-info.ts'
-import { loadingStage, type PaneHint } from './loading.ts'
-import { isMouseMotion, NO_SUSPEND_TIP, RESUMING_LABEL, SUSPENDED_LABEL, SUSPENDED_TIP } from './suspend.ts'
+import { hintParam, loadingStage, type PaneHint } from './loading.ts'
+import { isMouseMotion, RESUMING_LABEL, SUSPENDED_LABEL, SUSPENDED_TIP } from './suspend.ts'
 import { applyAppearance, loadTerminalFonts, TerminalAddons, terminalFontsLoaded, type TerminalRenderer } from './terminal-theme.ts'
-import { mountTabEmblem, setTabLetter } from './tab-emblems.ts'
-import { letterOf } from './agent-identity-rules.ts'
-import { agentHue } from '../shared/agent-color.ts'
 import { focusIfStillActive, followActive, type ActivePanelApi } from './focus-follow.ts'
 import { startProbe } from '../../src/core/perf-probe.ts'
 import { perfKey } from './perf-collector.ts'
+import { effectiveStatus, KIND_LABEL, NO_PROFILE_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
+
+export { effectiveStatus, KIND_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
 
 /** Key->echo probe: the main loads the page with ?probe when TETHER_PROBE=1. Off, a key costs one `if`. */
 export const PROBE = new URLSearchParams(location.search).has('probe')
@@ -68,41 +62,10 @@ export function createTerminal(appearance: TerminalAppearance, scheme: ColorSche
   return term
 }
 
-export const KIND_LABEL: Record<SlotKind, string> = agentTable('Shell', ui => ui.label, n => n)
-export const STATUS_LABEL: Record<SlotStatus, string> = {
-  running: 'rodando',
-  queued: 'na fila',
-  starting: 'iniciando…',
-  exited: 'encerrado',
-  unconfirmed: 'não confirmado',
-  error: 'erro',
-}
-
 export type SlotError = { code: ErrorCode; message: string }
 
 /** What the user can do from a panel overlay. */
 export type PanelAction = 'start' | 'resume' | 'new' | 'pick-folder' | 'close'
-
-/**
- * The status the panel shows. The daemon reports a slot whose binding was inferred (not confirmed by the
- * agent) as `exited`; starting it is refused until the user chooses, so the panel treats it as `unconfirmed`.
- */
-export function effectiveStatus(s: SlotState): SlotStatus {
-  if (s.status === 'exited' && s.binding && !s.binding.confirmed) return 'unconfirmed'
-  return s.status
-}
-
-/**
- * Text shown in the tab (next to the agent's icon): the slot name (chosen by the user: tab rename, CLI --name),
- * else the session title (set by the agent), else the folder name.
- */
-export function panelTitle(s: SlotState): string {
-  return slotTitle(s)
-}
-
-/** The unsafe marker (tab and header): the launch carries --dangerously-skip-permissions. */
-export const UNSAFE_LABEL = 'sem restrições'
-export const UNSAFE_TOOLTIP = 'Sem restrições: o Claude age sem pedir confirmação (--dangerously-skip-permissions).'
 
 /** The marker element: shield icon + (optionally) the label; hidden unless the slot is unsafe. */
 export function unsafeBadge(withLabel: boolean): HTMLElement {
@@ -114,19 +77,6 @@ export function unsafeBadge(withLabel: boolean): HTMLElement {
   if (withLabel) el.append(document.createTextNode(UNSAFE_LABEL))
   el.hidden = true
   return el
-}
-
-export function panelTooltip(s: SlotState): string {
-  const lines = [panelTitle(s), `${KIND_LABEL[s.kind]} · ${STATUS_LABEL[effectiveStatus(s)]}`, `Pasta: ${s.cwd}`, `Slot: ${s.slotId}`]
-  if (s.name && s.title) lines.push(`Título: ${s.title}`)
-  if (!s.profileName && !s.profileId) lines.push(`Perfil: ${NO_PROFILE_LABEL}`)
-  if (s.profileName) lines.push(`Perfil: ${s.profileName}`)
-  else if (s.profileId) lines.push(`Perfil: ${s.profileId} (apagado)`)
-  if (s.unsafe) lines.push(UNSAFE_TOOLTIP)
-  if (s.restarting) lines.push('Reiniciando com o novo perfil…')
-  if (s.binding?.sessionId) lines.push(`Sessão: ${s.binding.sessionId}`)
-  if (s.error) lines.push(`Erro: ${s.error.message}`)
-  return lines.join('\n')
 }
 
 /** A choice on a panel overlay: the same card as the dialog's, whose id is the panel action it fires. */
@@ -232,8 +182,6 @@ export interface PanelHost {
   getSlot(slotId: string): SlotState | undefined
   /** The seal a pane shows: the terminal's own merged with the extensions' (seal-rules.ts), and its tooltip lines. Without it, the slot's own. */
   attentionOf?(slotId: string): { level: 'done' | 'waiting' | undefined; lines: string[] }
-  /** The person clicked the pane's seal: the extensions that raised one hear it (the core focuses the pane when none listens). */
-  onSealClick?(slotId: string): void
   /** The error of the last refused `start` (cleared when the slot comes up). */
   getStartError(slotId: string): SlotError | undefined
   /** A `start` was sent and not answered yet: show "iniciando…" instead of "encerrado". */
@@ -242,15 +190,11 @@ export interface PanelHost {
   isAsleep?(slotId: string): boolean
   /** The app stopped the pane's idle agent to save resources (suspend.ts): it keeps its screen and resumes when used. */
   isSuspended?(slotId: string): boolean
-  /** The person marked the pane "Não suspender": the tab wears a discreet pin. */
-  isNoSuspend?(slotId: string): boolean
   /** The person's input before it goes to the pane: true when the host holds it (a suspended pane resuming). */
   takeInput?(slotId: string, data: string): boolean
   /** A click or a scroll in the pane's terminal (use of the pane; resumes a suspended one). */
   onUse?(slotId: string): void
   onAction(slotId: string, action: PanelAction): void
-  /** The user renamed the tab; an empty name removes the custom name (the session title shows again). */
-  onRename(slotId: string, name: string): void
   /** Keys the terminal must not swallow (app shortcuts); return true when handled here. */
   onKey(ev: KeyboardEvent, panel: TerminalPanel): boolean
   /** The scheme painted right now (new terminals start with it; setAppearance follows later switches). */
@@ -267,8 +211,6 @@ export interface PanelHost {
   onOpenLink(slotId: string, target: LinkTarget): void
   /** The status-bar toggle at the tab strip's right end (and Ctrl+Shift+H): show or hide the pane's header. */
   onToggleDetails(slotId: string): void
-  /** Right-click on a tab: the host shows the panel's context menu at the pointer. */
-  onTabMenu(slotId: string, ev: MouseEvent): void
   /** The daemon answered and its slot list is loaded. */
   isDaemonReady(): boolean
   /** Resolves once the daemon is ready (the pane attaches then). */
@@ -277,16 +219,6 @@ export interface PanelHost {
   fontsReady(): Promise<void>
   /** 1-based place in the start queue, when known. */
   queuePosition(slotId: string): number | undefined
-  /** The pane's terminal is lent to the peek card: its tab shows a discreet eye; the text is the eye's tooltip. */
-  lentTip?(slotId: string): string | undefined
-  /** Alt+click on the pane's tab: peek at it without activating the tab. */
-  onPeek?(slotId: string): void
-}
-
-/** The hint the layout keeps in a pane's params (main.ts addPanel/updateHint), when there is one. */
-function hintParam(params: Record<string, unknown> | undefined): PaneHint | undefined {
-  const h = params?.hint as PaneHint | undefined
-  return h && typeof h === 'object' && typeof h.kind === 'string' ? h : undefined
 }
 
 /** How long a running pane with an empty scrollback waits for its first output before showing the terminal anyway. */
@@ -294,8 +226,6 @@ const FIRST_OUTPUT_GRACE_MS = 1500
 /** The loading skeleton's fade-out (matches the CSS transition). */
 const LOADING_FADE_MS = 160
 
-/** The status bar's profile text: the profile's name, or what its absence means. */
-export const NO_PROFILE_LABEL = 'sem perfil'
 export const SWITCH_PROFILE_TOOLTIP = 'Trocar perfil…'
 export const OPEN_FOLDER_TOOLTIP = 'Abrir pasta no Explorer'
 export const COPY_FOLDER_TOOLTIP = 'Copiar pasta'
@@ -1085,184 +1015,5 @@ export class TerminalPanel implements IContentRenderer {
     const loan = this.loan
     this.loan = undefined
     loan?.lost()
-  }
-}
-
-/** Writes that skip an unchanged value (see SlotTab). */
-function setIfChanged(el: HTMLElement, text: string): void { if (el.textContent !== text) el.textContent = text }
-function setClass(el: HTMLElement, value: string): void { if (el.className !== value) el.className = value }
-function setAttr(el: HTMLElement, name: 'title', value: string): void { if (el.getAttribute(name) !== value) el.setAttribute(name, value) }
-
-/**
- * Tab: agent icon + title + unsafe shield + attention dot + status dot (not shown while running) + close button
- * (active tab and hover only); tooltip with folder, session id and status. The status-bar toggle and the pane
- * menu live at the strip's fixed right end (tab-strip.ts).
- *
- * Every DOM write skips an unchanged value: a write of the same value still queues a MutationObserver record, and the
- * tab strip re-measures its tabs (a forced layout) on any record of its header.
- */
-export class SlotTab implements ITabRenderer {
-  readonly element: HTMLElement
-  private unmountEmblem: (() => void) | undefined
-  private api: DockviewPanelApi | undefined
-  private readonly kind: HTMLElement
-  private readonly text: HTMLElement
-  private readonly dot: HTMLElement
-  private readonly unsafe: HTMLElement
-  private readonly ronda: HTMLElement
-  private readonly pin: HTMLElement
-  private readonly attn: HTMLElement
-  /** The eye while the pane's terminal is lent to the peek card. */
-  private readonly spied: HTMLElement
-  /** The phone while the pane is seen or typed into from afar (afar-rules.ts). */
-  private readonly afarMark: AfarMark
-  /** The one timer that ends "typing from afar" on this tab. */
-  private afarTimer: ReturnType<typeof setTimeout> | undefined
-  private disposers: Array<() => void> = []
-  private readonly host: PanelHost
-  /** What the layout file remembers of the pane, painted before the daemon answers. */
-  private hint: PaneHint | undefined
-  private readonly onClose: (slotId: string) => void
-
-  constructor(host: PanelHost, onClose: (slotId: string) => void) {
-    this.host = host
-    this.onClose = onClose
-    this.dot = document.createElement('span'); this.dot.className = 'dot'; this.dot.append(icon('circle-fill'))
-    this.unsafe = unsafeBadge(false)
-    this.ronda = document.createElement('span'); this.ronda.className = 'ronda-mark'; this.ronda.hidden = true; this.ronda.append(icon('timer'))
-    this.pin = document.createElement('span'); this.pin.className = 'pin-mark'; this.pin.hidden = true; this.pin.title = NO_SUSPEND_TIP; this.pin.append(icon('push-pin'))
-    this.attn = document.createElement('span'); this.attn.className = 'attn'
-    this.attn.addEventListener('click', () => { if (this.api) this.host.onSealClick?.(this.api.id) })
-    this.spied = document.createElement('span'); this.spied.className = 'peek-mark'; this.spied.hidden = true; this.spied.append(icon('eye'))
-    this.afarMark = createAfarMark()
-    const h = createTabHeader({
-      emblems: [this.attn, this.unsafe, this.ronda, this.pin, this.spied, this.afarMark.element], dot: this.dot,
-      close: { label: 'Fechar painel', onClose: () => { if (this.api) this.onClose(this.api.id) } },
-      onMenu: ev => { if (this.api) this.host.onTabMenu(this.api.id, ev) },
-      onDblClick: () => this.startRename(),
-      onPeek: () => { if (this.api) this.host.onPeek?.(this.api.id) },
-    })
-    this.element = h.element; this.kind = h.kind; this.text = h.text
-  }
-
-  init(params: TabPartInitParameters): void {
-    this.api = params.api
-    this.unmountEmblem?.()
-    this.unmountEmblem = mountTabEmblem(this.element.querySelector<HTMLElement>('.kind')!, params.api, params.params)
-    this.hint = hintParam(params.params)
-    // The tab strip's actions (tab-strip.ts) find the panel id of each tab through this attribute.
-    this.element.dataset.slot = params.api.id
-    this.disposers.push(params.api.onDidTitleChange(() => this.render()).dispose)
-    this.render()
-  }
-
-  render(): void {
-    if (!this.api) return
-    const s = this.host.getSlot(this.api.id)
-    if (!s && !this.host.isDaemonReady()) {
-      // Before the daemon answers: the layout's hint and a "starting" dot.
-      const hint = this.hint
-      setIcon(this.kind, hint ? KIND_ICON[hint.kind] ?? 'terminal-window' : 'question')
-      setTabLetter(this.api.id, hint ? { letter: letterOf(this.api.title ?? this.api.id), hue: agentHue(this.api.id) } : undefined)
-      setIfChanged(this.text, this.api.title ?? this.api.id)
-      setClass(this.dot, 'dot starting')
-      if (this.unsafe.hidden !== !hint?.unsafe) this.unsafe.hidden = !hint?.unsafe
-      if (!this.ronda.hidden) this.ronda.hidden = true
-      setAttr(this.element, 'title', `${this.api.title ?? this.api.id}\nConectando ao serviço…`)
-      return
-    }
-    setIcon(this.kind, s ? KIND_ICON[s.kind] ?? 'terminal-window' : 'question')
-    setTabLetter(this.api.id, s ? { letter: letterOf(this.api.title ?? this.api.id), hue: agentHue(this.api.id) } : undefined)
-    setIfChanged(this.text, this.api.title ?? this.api.id)
-    // A hibernated pane: a closed eye instead of the "ended" dot. A suspended one: a small leaf (it still counts as working).
-    const asleep = !!s && effectiveStatus(s) === 'exited' && !!this.host.isAsleep?.(this.api.id)
-    const suspended = !asleep && !!s && effectiveStatus(s) === 'exited' && !!this.host.isSuspended?.(this.api.id)
-    const glyph = asleep ? 'eye-closed' : suspended ? 'leaf' : ''
-    if (glyph !== (this.dot.dataset.glyph ?? '')) {
-      this.dot.dataset.glyph = glyph
-      this.dot.replaceChildren(icon(glyph || 'circle-fill'))
-    }
-    setClass(this.dot, `dot ${asleep ? 'asleep' : suspended ? 'suspended' : s ? effectiveStatus(s) : 'error'}`)
-    const dotTip = asleep ? 'Guia hibernada' : suspended ? SUSPENDED_TIP : ''
-    if (this.dot.title !== dotTip) this.dot.title = dotTip
-    if (this.unsafe.hidden !== !s?.unsafe) this.unsafe.hidden = !s?.unsafe
-    if (this.ronda.hidden !== !s?.ronda) this.ronda.hidden = !s?.ronda
-    const pinned = !!s && s.kind !== 'shell' && !!this.host.isNoSuspend?.(this.api.id)
-    if (this.pin.hidden !== !pinned) this.pin.hidden = !pinned
-    if (s?.ronda) setAttr(this.ronda, 'title', rondaTooltip(s.ronda).replace(/\nClique para desligar\.$/, ''))
-    const lentTip = this.host.lentTip?.(this.api.id)
-    if (this.spied.hidden !== !lentTip) this.spied.hidden = !lentTip
-    if (lentTip) setAttr(this.spied, 'title', lentTip)
-    if ((this.element.dataset.spied ?? '') !== (lentTip ? 'true' : '')) { if (lentTip) this.element.dataset.spied = 'true'; else delete this.element.dataset.spied }
-    this.paintAfar(s?.afar)
-    const att = this.host.attentionOf?.(this.api.id) ?? { level: s?.attention, lines: attentionLines(s?.attention, [], s?.attentionHeld) }
-    // Attention (the terminal's or an extension's seal) beats busy; the class keeps the level, data-mark says which mark.
-    // An attention that waits for an agent owner, not for the person: a diamond in the owner's colour (door.css), not the orange dot.
-    const routed = routedAttention(s, id => { const o = this.host.getSlot(id); return o ? panelTitle(o) : undefined }, att.level)
-    const mark = att.level ? 'attention' : routed ? 'routed' : tabMark(s)
-    setClass(this.attn, `attn${att.level ? ` ${att.level}` : routed ? ' routed' : mark ? ` ${mark}` : ''}`)
-    if (this.attn.dataset.mark !== mark) this.attn.dataset.mark = mark
-    const hue = routed ? String(routed.hue) : ''
-    if (this.attn.style.getPropertyValue('--attn-hue') !== hue) { if (hue) this.attn.style.setProperty('--attn-hue', hue); else this.attn.style.removeProperty('--attn-hue') }
-    setAttr(this.attn, 'title', att.level ? att.lines.join('\n') : routed ? routed.tooltip : tabMarkTip(s))
-    if (this.element.dataset.attention !== (att.level ?? '')) this.element.dataset.attention = att.level ?? ''
-    setAttr(this.element, 'title', s ? panelTooltip(s) + att.lines.map(l => `\n${l}`).join('') : `Slot ${this.api.id} (desconhecido)`)
-  }
-
-  /** The mark of a pane seen or typed into from afar; while "typing" shows, one timer repaints the tab when it ends. */
-  private paintAfar(afar: SlotState['afar']): void {
-    clearTimeout(this.afarTimer)
-    this.afarTimer = undefined
-    const now = Date.now()
-    this.afarMark.paint(afar, now)
-    const left = afarTypingLeft(afar, now)
-    if (left !== undefined) this.afarTimer = setTimeout(() => { this.afarTimer = undefined; this.render() }, left + 50)
-  }
-
-  /**
-   * Inline rename: an input takes the text's place with the current custom name (empty when the tab shows
-   * the session title or folder). Enter saves, Esc cancels, leaving the field saves; an empty name removes
-   * the custom one. The input swallows pointer and key events so dockview does not drag the tab and the
-   * app shortcuts stay quiet while typing.
-   */
-  startRename(): void {
-    if (!this.api || this.element.querySelector('input.rename')) return
-    const slot = this.host.getSlot(this.api.id)
-    if (!slot) return
-    const slotId = this.api.id
-    const input = document.createElement('input')
-    input.className = 'rename'
-    input.type = 'text'
-    input.value = slot.name ?? ''
-    input.placeholder = slot.title ?? folderName(slot.cwd)
-    input.title = 'Enter salva, Esc cancela; vazio volta ao título da sessão'
-    input.setAttribute('aria-label', 'Nome do painel')
-    let done = false
-    const finish = (save: boolean): void => {
-      if (done) return
-      done = true
-      const name = input.value.trim()
-      input.replaceWith(this.text)
-      if (save && name !== (slot.name ?? '')) this.host.onRename(slotId, name)
-    }
-    for (const type of ['pointerdown', 'mousedown', 'click', 'dblclick'] as const) input.addEventListener(type, ev => ev.stopPropagation())
-    input.addEventListener('keydown', ev => {
-      ev.stopPropagation()
-      if (ev.key === 'Enter') { ev.preventDefault(); finish(true) }
-      else if (ev.key === 'Escape') { ev.preventDefault(); finish(false) }
-    })
-    input.addEventListener('blur', () => finish(true))
-    this.text.replaceWith(input)
-    input.focus()
-    input.select()
-  }
-
-  dispose(): void {
-    clearTimeout(this.afarTimer)
-    this.afarTimer = undefined
-    this.unmountEmblem?.()
-    this.unmountEmblem = undefined
-    for (const d of this.disposers) d()
-    this.disposers = []
   }
 }

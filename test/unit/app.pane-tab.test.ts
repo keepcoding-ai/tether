@@ -260,4 +260,13 @@ describe('legacyTabType: who draws the tab during the migration', () => {
     assert.equal(drawn(r, 'gone:1', 'gone-tab'), 'terminal')
     assert.equal(drawn(r, 'new:1', 'new-tab'), undefined)
   })
+
+  test('with the terminal on `tab`, the core draws its tabs and the unknown ones; a type not moved yet still draws its own', () => {
+    const r = new PaneRegistry<PaneType>()
+    for (const t of [make('old', { createTab }), make('terminal', { idPrefix: '', tab: {} })]) r.register(t)
+    assert.equal(drawn(r, 'a1b2c3d4', 'terminal-tab'), undefined)
+    assert.equal(drawn(r, 'gone:1', 'gone-tab'), undefined)
+    assert.equal(r.bySaved({ id: 'gone:1' })?.id, 'terminal', 'and reads it as a terminal')
+    assert.equal(drawn(r, 'old:1', 'old-tab'), 'old')
+  })
 })
