@@ -54,12 +54,18 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   env.TETHER_E2E_HIDDEN = '1'
   delete env.TETHER_CLAUDE_ARGS
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
-  const page = await app.firstWindow()
-  page.setDefaultTimeout(10_000)
-  page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
-  page.on('console', m => { if (m.type() === 'error') console.error(`renderer console: ${m.text()}`) })
-  await page.waitForSelector('#conn.on', { timeout: 30_000 })
-  return { app, page }
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(10_000)
+    page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
+    page.on('console', m => { if (m.type() === 'error') console.error(`renderer console: ${m.text()}`) })
+    // 'attached', not visible: a narrow window collapses the icon by product decision.
+    await page.waitForSelector('#conn.on', { state: 'attached', timeout: 30_000 })
+    return { app, page }
+  } catch (e) {
+    await killElectron(app, root).catch(() => {})
+    throw e
+  }
 }
 
 /** The capsule's segments in DOM order, as desk ids. */
