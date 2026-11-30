@@ -118,13 +118,19 @@ export class WorkbenchForms implements WorkSection {
     }).then(() => { this.form = undefined })
   }
 
-  /** Answers with the words of a refusal, or undefined. */
+  /** Answers its form with the words of a refusal, or undefined; never once the pane is gone (nothing of it closes or gets the focus). */
   private send(kind: string, label: string, fallback: string, ask: () => Promise<unknown>): Promise<string | undefined> {
-    const answer = ask().then(() => undefined, (e: unknown) => (e as Error).message || fallback)
-    // One turn later than the form, which takes the same answer: there is never a moment when a refused text is neither
-    // in progress nor written in the form.
-    void this.deps.work.run(kind, label, () => answer.then(() => {}))
-    return answer
+    const { work } = this.deps
+    return new Promise(answer => {
+      void work.run(kind, label, async () => {
+        let refusal: string | undefined
+        try { await ask() } catch (e) { refusal = (e as Error).message || fallback }
+        if (work.ended) return
+        answer(refusal)
+        // The form takes the answer before the operation ends: a refused text is never neither in progress nor in the form.
+        await undefined
+      })
+    })
   }
 
   // ---------- WorkSection
