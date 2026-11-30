@@ -2,6 +2,7 @@
 // words of the owner's state, the arguments of each request, and what a click on a card means. No DOM here.
 import { isOpen, STATUSES, STATUS_LABEL, type Decision, type Effort, type Status } from '../rules.ts'
 import { OWNER_STATE_LABEL, type OwnerState } from './workbench-rules.ts'
+import type { SelectRow } from '../../../app/renderer/select-rules.ts'
 
 /** What the daemon's `read` gives (the part of it the pane uses; the body, attachments and activity are the next step's). */
 export interface EffortRead {
@@ -72,7 +73,20 @@ export function linkHref(link: string | undefined): string | undefined {
 }
 
 /** The five statuses, any of them reachable by anyone (no lock), each with its words. */
-export const STATUS_CHOICES: readonly { value: Status; text: string }[] = STATUSES.map(s => ({ value: s, text: STATUS_LABEL[s] }))
+/** The colour of each status' dot: the Workbench's own (views.css: the Mural's corner and dot). */
+const STATUS_DOT: Record<Status, string> = {
+  queued: 'var(--fg-dim)',
+  doing: 'var(--ok)',
+  stalled: 'var(--fg-dim)',
+  review: 'var(--accent)',
+  done: 'var(--fg-dim)',
+}
+
+/** The statuses as a select lists them: each with its dot, and a line before the one that ends the effort. */
+export const STATUS_ROWS: readonly SelectRow[] = STATUSES.flatMap((s): SelectRow[] => {
+  const option = { value: s, label: STATUS_LABEL[s], dot: STATUS_DOT[s] }
+  return s === 'done' ? ['sep', option] : [option]
+})
 
 /** The header's last button: "Concluir" until done, then "Reabrir". */
 export const closeVerb = (status: Status): 'close' | 'reopen' => (status === 'done' ? 'reopen' : 'close')

@@ -12,6 +12,7 @@
 //   media/settingsEditor2.css (the indicator bar at the row's left). MIT.
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
 import { icon, type IconName } from '../../app/renderer/icons.ts'
+import { createSelect, type SelectButton } from '../../app/renderer/select-button.ts'
 import { rangeRuns, wordFilter, type Range } from '../../app/renderer/word-filter.ts'
 import type { SettingEntry, SettingsList, SettingWriteResult } from '../../app/shared/api.ts'
 import type { SettingsError } from '../../app/shared/settings-file.ts'
@@ -49,12 +50,14 @@ interface Row {
   title: HTMLElement
   desc: HTMLElement
   err: HTMLElement
-  control: HTMLInputElement | HTMLSelectElement | HTMLButtonElement
+  control: HTMLInputElement | HTMLButtonElement | SelectButton
   /** The text typed and not written yet (an invalid number, or a valid one waiting for its debounce). */
   dirty: boolean
   error: string | null
   timer?: ReturnType<typeof setTimeout>
 }
+
+const elementOf = (c: Row['control']): HTMLElement => (c instanceof HTMLElement ? c : c.element)
 
 /** What a test reads of the page. */
 export interface SettingsSnapshot {
@@ -256,18 +259,19 @@ export class SettingsPanel implements IContentRenderer {
       el.append(head, ctl, err, key)
     } else {
       if (schema.type === 'string' && schema.enum) {
-        const sel = document.createElement('select'); sel.className = 'st-ctl st-select'
-        schema.enum.forEach((v, i) => { const o = document.createElement('option'); o.value = v; o.textContent = schema.enumLabels?.[i] ?? v; sel.append(o) })
+        const sel = createSelect({
+          label: settingTitle(entry), className: 'st-ctl st-select', value: '',
+          rows: schema.enum.map((v, i) => ({ value: v, label: schema.enumLabels?.[i] ?? v })),
+        })
         control = sel
-        const wrap = document.createElement('label'); wrap.className = 'st-selwrap'; wrap.append(sel, icon('caret-down', 'caret'))
-        ctl.append(wrap)
+        ctl.append(sel.element)
       } else {
         const inp = document.createElement('input'); inp.className = 'st-ctl st-input'; inp.spellcheck = false; inp.autocomplete = 'off'
         if (schema.type !== 'string') { inp.inputMode = schema.type === 'integer' ? 'numeric' : 'decimal'; inp.classList.add('num') }
+        inp.setAttribute('aria-label', settingTitle(entry))
         control = inp
         ctl.append(inp)
       }
-      control.setAttribute('aria-label', settingTitle(entry))
       el.append(head, desc, ctl, err, key)
     }
     const row: Row = { entry, el, title, desc, err, control, dirty: false, error: null }
@@ -286,8 +290,8 @@ export class SettingsPanel implements IContentRenderer {
         this.paintValue(row, next)
         this.write(row, next)
       })
-    } else if (c instanceof HTMLSelectElement) {
-      c.addEventListener('change', () => { if (!this.errors.length) this.write(row, c.value) })
+    } else if (!(c instanceof HTMLInputElement)) {
+      c.onChange = v => { if (!this.errors.length) this.write(row, v) }
     } else {
       const validate = createValidator(row.entry.schema)
       const flush = (): void => {
@@ -329,7 +333,7 @@ export class SettingsPanel implements IContentRenderer {
     const configured = isConfigured(entry)
     row.el.classList.toggle('modified', configured)
     // A field being typed in keeps its text; everything else shows the value in force.
-    if (!(row.dirty && document.activeElement === row.control)) { row.dirty = false; if (row.error && row.control instanceof HTMLInputElement) { row.error = null; this.paintError(row) } this.paintValue(row, entry.value) }
+    if (!(row.dirty && document.activeElement === elementOf(row.control))) { row.dirty = false; if (row.error && row.control instanceof HTMLInputElement) { row.error = null; this.paintError(row) } this.paintValue(row, entry.value) }
   }
 
   private paintValue(row: Row, value: SettingValue): void {
@@ -342,7 +346,7 @@ export class SettingsPanel implements IContentRenderer {
     row.err.hidden = !row.error
     row.err.textContent = row.error ?? ''
     row.el.classList.toggle('invalid', !!row.error)
-    row.control.setAttribute('aria-invalid', String(!!row.error))
+    elementOf(row.control).setAttribute('aria-invalid', String(!!row.error))
   }
 
   private paintBanner(): void {

@@ -10,6 +10,7 @@ import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, 
 import { chordHtml, escapeHtml } from '../../app/renderer/chord-pill.ts'
 import { prefixIssue, type FixedBinding, type KbCommandInfo, type KeybindingsFileInfo } from '../../app/renderer/keybindings-rules.ts'
 import { icon } from '../../app/renderer/icons.ts'
+import { createSelect } from '../../app/renderer/select-button.ts'
 import { chordLabel, chordOfEvent, defaultWhere, isModifierOnly, keysLabel, PREFIX_COMMAND, resolvedDefaults, sameKeys, WHERE_ALL, WHERE_LABEL, type Chord, type Keybinding, type KeyTable, type Where } from '../../app/renderer/shortcuts.ts'
 import { KEYBINDINGS_TITLE } from '../../app/shared/keybindings.ts'
 
@@ -78,6 +79,13 @@ export class KeybindingsPanel implements IContentRenderer {
   // state
   private query = ''
   private filter: Filter = 'all'
+  private readonly filterSel = createSelect({
+    label: 'Filtro', className: 'kb-filter', value: 'all',
+    rows: [
+      { value: 'all', label: 'Todos' }, { value: 'bound', label: 'Com atalho' }, { value: 'unbound', label: 'Sem atalho' },
+      { value: 'user', label: 'Alterados por você' }, { value: 'conflict', label: 'Em conflito' }, { value: 'pass', label: 'Que passam ao terminal' },
+    ],
+  })
   private recordSearch = false
   private recordKeys: Chord[] = []
   private recordAt = 0
@@ -111,10 +119,6 @@ export class KeybindingsPanel implements IContentRenderer {
               <button type="button" class="ib kb-clear" title="Limpar (Esc)" hidden></button>
               <button type="button" class="ib kb-rec" aria-pressed="false" title="Gravar teclas: tecle o atalho para buscar por ele (Alt+K)"></button>
             </div>
-            <label class="kb-sel"><select class="kb-filter" aria-label="Filtro">
-              <option value="all">Todos</option><option value="bound">Com atalho</option><option value="unbound">Sem atalho</option>
-              <option value="user">Alterados por você</option><option value="conflict">Em conflito</option><option value="pass">Que passam ao terminal</option>
-            </select><span class="caret"></span></label>
           </div>
           <div class="kb-banner err" hidden></div>
           <div class="kb-links"><span class="kb-count"></span><span class="sp"></span>
@@ -300,7 +304,8 @@ export class KeybindingsPanel implements IContentRenderer {
       else if (ev.altKey && ev.code === 'KeyK') { ev.preventDefault(); ev.stopPropagation(); this.setRecordSearch(true) }
     })
     el.querySelector('.kb-clear')!.addEventListener('click', () => { this.clearSearch(); this.input.focus() })
-    el.querySelector<HTMLSelectElement>('.kb-filter')!.addEventListener('change', ev => { this.filter = (ev.target as HTMLSelectElement).value as Filter; this.selected = 0; this.render() })
+    el.querySelector('.kb-row')!.append(this.filterSel.element)
+    this.filterSel.onChange = v => { this.filter = v as Filter; this.selected = 0; this.render() }
     el.querySelector('.kb-rec')!.addEventListener('click', () => this.setRecordSearch(!this.recordSearch))
     this.live.addEventListener('keydown', ev => {
       if (ev.key === 'Escape') { ev.stopPropagation(); this.setRecordSearch(false); return }
@@ -486,7 +491,7 @@ export class KeybindingsPanel implements IContentRenderer {
       const binding: Keybinding = { keys, command: c.id, where: [...where], source: 'user' }
       if (mode === 'edit' && cur) list[r.index] = binding; else list.push(binding)
       close()
-      this.filter = 'all'; this.element.querySelector<HTMLSelectElement>('.kb-filter')!.value = 'all'
+      this.filter = 'all'; this.filterSel.value = 'all'
       this.setBindings(c.id, list, others)
       this.toast(`<b>${escapeHtml(c.title)}</b> agora é ${chordHtml(keys)}`)
     }

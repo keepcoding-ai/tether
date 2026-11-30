@@ -35,7 +35,7 @@ const TV_PLACES: readonly (readonly [Place, string])[] = [
   ['file', '.ch-msgs .ch-msg-files button:is(.ch-shot, .ch-fcard)[data-path]'],
   ['older', '.ch-msgs > .ch-older'],
   ['reason', '.ch-msgs .ch-reason :is(input, button)'],
-  ['say', '.ch-say :is(textarea.ch-field, select.ch-dsel, button.ch-pollbtn, button.ch-send)'],
+  ['say', '.ch-say :is(textarea.ch-field, button.ch-dsel, button.ch-pollbtn, button.ch-send)'],
   ['form', '.ch-pf :is(input, button)'],
   ['out', '.rr-out .rr-out-b[data-act]'],
   ['lock', '.rr-top .rr-lock'],
@@ -82,13 +82,12 @@ function keyOf(e: HTMLElement): string | undefined {
 }
 
 const editable = (e: Element | null): boolean =>
-  e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || e instanceof HTMLSelectElement || (e instanceof HTMLElement && e.isContentEditable)
+  e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || (e instanceof HTMLElement && e.isContentEditable)
 
 /** Whether the caret of a field cannot go `dir` (a field that is not one says no). */
 function atEdge(e: Element | null, dir: Direction): boolean {
   if (e instanceof HTMLTextAreaElement) return caretAtEdge({ kind: 'area', value: e.value, start: e.selectionStart, end: e.selectionEnd }, dir)
   if (e instanceof HTMLInputElement) return caretAtEdge({ kind: 'text', value: e.value, start: e.selectionStart ?? 0, end: e.selectionEnd ?? 0 }, dir)
-  if (e instanceof HTMLSelectElement) return caretAtEdge({ kind: 'select', value: '', start: 0, end: 0 }, dir)
   return false
 }
 

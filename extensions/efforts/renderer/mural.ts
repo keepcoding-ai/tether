@@ -3,7 +3,8 @@
 // touched and a flag when the decision is the person's. A hover shows the quick acts. The cards are reconciled: a card that
 // changed is rebuilt and blinks once; the others keep their node. The times are rewritten by `tick`, with no redraw.
 import { createSelect } from '../../../app/renderer/select-button.ts'
-import { STATUS_LABEL, STATUSES, type Status, type Summary } from '../rules.ts'
+import { STATUS_LABEL, type Status, type Summary } from '../rules.ts'
+import { STATUS_ROWS } from './effort-rules.ts'
 import { codeMark, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
 import { el, reconcile } from './dom.ts'
 import { glyph } from './glyphs.ts'
@@ -75,7 +76,7 @@ function muralCard(s: Summary, ctx: DrawCtx, now: Date, acts: MuralActs): HTMLEl
   peekBtn.tabIndex = -1
   const sel = createSelect({
     label: 'Mudar o status', className: 'ef-sel ef-mc-sel', value: s.status,
-    rows: STATUSES.map(k => ({ value: k, label: STATUS_LABEL[k] })),
+    rows: STATUS_ROWS,
     onChange: v => { acts.setStatus(s.id, v as Status) },
   })
   sel.element.dataset.act = 'status'

@@ -5,7 +5,7 @@ import type { Summary } from '../rules.ts'
 import { ownerBlock } from './card.ts'
 import { el } from './dom.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
-import { askArgs, closeVerb, ownerStateText, STATUS_CHOICES, titleChange, type EffortActs, type EffortRead } from './effort-rules.ts'
+import { askArgs, closeVerb, ownerStateText, STATUS_ROWS, titleChange, type EffortActs, type EffortRead } from './effort-rules.ts'
 import { openForm, openPopover } from './effort-ui.ts'
 import { glyph } from './glyphs.ts'
 import type { AgentRef } from './host.ts'
@@ -36,7 +36,7 @@ export function createHeader(deps: HeaderDeps): Header {
   const cmds = el('div', 'ef-ep-cmds')
   const status = createSelect({
     label: 'Estado', className: 'ef-sel ef-ep-status', value: '',
-    rows: STATUS_CHOICES.map(c => ({ value: c.value, label: c.text })),
+    rows: STATUS_ROWS,
   })
   const ownerBox = el('span', 'ef-ep-owner')
   const swap = el('button', 'ef-btn ef-ep-swap')

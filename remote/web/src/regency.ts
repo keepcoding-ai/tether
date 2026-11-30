@@ -23,6 +23,7 @@ import { ManageUi } from './manage-view.ts'
 import { ChannelAfar } from './channel-afar.ts'
 import { channelAfarOf } from './channel-afar-rules.ts'
 import { createMenu } from './menu.ts'
+import { setSelectMenu } from '../../../app/renderer/select-button.ts'
 import type { Peeker } from './peek.ts'
 import { offersTerminal } from './peek-rules.ts'
 import { PeekView, type PeekFacts } from './peek-view.ts'
@@ -424,6 +425,8 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
 
   // The menu of a speech or a poll (the app's context menu): at the point, or a sheet on the phone.
   const menu = createMenu({ sheet: () => tier === 'mobile', tier: () => tier })
+  // The same menu is the list of the shared screens' selects ("para …", the ronda's interval).
+  setSelectMenu((x, y, rows, _opener, onClose) => ({ element: menu.open(x, y, rows, onClose), close: menu.close }))
   paintPush?.()
 
   // "Espiar" (RR6): one per casing, so a cut and the house back reopen the same terminal session under the same screen.
@@ -806,6 +809,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
       vv?.removeEventListener('resize', onViewport)
       endPress()
       menu.close()
+      setSelectMenu(undefined)
       focus.dispose()
       endSession()
       // Locked, revoked, another screen: the peek closes (its stream with it).

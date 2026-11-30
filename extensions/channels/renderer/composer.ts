@@ -5,6 +5,7 @@ import { engineOf } from '../../../app/renderer/agent-ui.ts'
 import { bareMark } from '../../../app/renderer/agent-identity.ts'
 import type { Identity } from '../../../app/renderer/agent-identity-rules.ts'
 import { ICON_NAMES, type IconName } from '../../../app/renderer/icons.ts'
+import { createSelect } from '../../../app/renderer/select-button.ts'
 import { glyph } from './glyphs.ts'
 import { addresseesOf, applyPick, filterChannelOptions, filterMentionOptions, HASH_TEXT, listTrigger, mentionToken, type ChannelChoice, type ListTrigger, type MentionOption } from './mentions.ts'
 import { createPollForm, type PollFormSnapshot } from './poll-form.ts'
@@ -160,8 +161,7 @@ function caretSpot(field: HTMLTextAreaElement, index: number): { left: number; t
 export function createComposer(opts: ComposerOptions): Composer {
   const element = el('div', 'ch-say')
   const head = el('div', 'ch-say-to')
-  const pick = el('select', 'ch-dsel')
-  pick.setAttribute('aria-label', 'Destinatário')
+  const pick = createSelect({ label: 'Destinatário', className: 'ch-dsel', rows: [], value: '' })
   const field = el('textarea', 'ch-field')
   field.rows = 2
   field.placeholder = SAY_PLACEHOLDER.on
@@ -179,7 +179,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   const sendBtn = el('button', 'ch-send')
   sendBtn.type = 'button'
   sendBtn.append(glyph('paper-plane-tilt'), document.createTextNode('Enviar'))
-  head.append('para ', pick)
+  head.append('para ', pick.element)
   // The poll: a button next to "Enviar" and the form pinned above the whole box. The box and its draft are not touched by it.
   const pollBtn = el('button', 'ch-pollbtn')
   pollBtn.type = 'button'
@@ -284,7 +284,7 @@ export function createComposer(opts: ComposerOptions): Composer {
 
   const paintPick = (): void => {
     const was = pick.value
-    pick.replaceChildren(new Option('todos', ''), ...names.map(n => new Option(n, n)))
+    pick.setOptions([{ value: '', label: 'todos' }, ...names.map(n => ({ value: n, label: n }))])
     pick.value = names.includes(was) ? was : ''
   }
   paintPick()
@@ -438,7 +438,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       paintEnabled()
     },
     snapshot: () => ({
-      text: field.value, picked: pick.value, options: [...pick.options].map(o => o.value), error: error.hidden ? '' : error.textContent ?? '', busy,
+      text: field.value, picked: pick.value, options: pick.options.map(o => o.value), error: error.hidden ? '' : error.textContent ?? '', busy,
       enabled, placeholder: field.placeholder, label: field.getAttribute('aria-label') ?? '', note: note.textContent ?? '',
       mention: {
         open: isOpen(),

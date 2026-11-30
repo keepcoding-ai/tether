@@ -577,8 +577,8 @@ dialog.rg-cr.rg-np[data-tier="mobile"] { width: 100vw; height: 100vh; height: 10
 .rg-sr-x { display: flex; flex-direction: column; gap: 7px; margin: 0 8px 8px 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); font-size: 12px; }
 .rg-sr-x.inuse, .rg-sr-x.ask { border-color: color-mix(in srgb, var(--warn) 50%, var(--border)); }
 .rg-sr-x label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--fg-dim); }
-.rg-sr-x input, .rg-sr-x select { height: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg); font: inherit; font-size: 12px; }
-.rg-sr-x input:focus-visible, .rg-sr-x select:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.rg-sr-x input { height: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg); font: inherit; font-size: 12px; }
+.rg-sr-x input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .rg-sr-msg { margin: 0; line-height: 1.4; }
 .rg-sr-msg.strong { font-weight: 600; }
 .rg-sr-uses { margin: 0; padding-left: 16px; color: var(--fg-dim); font-size: 11.5px; line-height: 1.45; }

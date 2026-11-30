@@ -47,6 +47,7 @@ import { quickCwd } from './drawer-cwd-rules.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { bulkCloseSituation, forgetEndedSituation, stopHeldSituation, turnState } from './sessions-rules.ts'
 import { closedSessionsOf, closedSignature, type ClosedSession } from './closed-sessions-rules.ts'
+import { setSelectMenu, type SelectMenu } from './select-button.ts'
 import { createSessionsMenu, type SessionsMenu } from './sessions-menu.ts'
 import { createQuickMenu, type QuickMenu } from './quick-menu.ts'
 import { setupToolbarOverflow } from './toolbar-overflow.ts'
@@ -3837,10 +3838,11 @@ function rowIcon(name: string): SVGSVGElement[] {
 /**
  * A floating menu at (x, y), closed by a click anywhere else, Esc, or picking an item. `opener` is the button that
  * opened it: it reads aria-expanded while the menu is up, and Esc (or a pick that leaves nothing focused) gives the
- * focus back to it. Keys: Up/Down (wrapping), Home/End, Enter/Space, Esc, Tab (closes).
+ * focus back to it. Keys: Up/Down (wrapping), Home/End, Enter/Space, Esc, Tab (closes). `onClose` runs however it closes.
+ * Opened from a modal dialog it lives inside the dialog, in the top layer: outside, it would be inert and under it.
  */
-function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpener?: HTMLElement): void {
-  if (menuCapture) { menuCapture.push(...items); return }
+function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpener?: HTMLElement, onClose?: () => void): SelectMenu | undefined {
+  if (menuCapture) { menuCapture.push(...items); return undefined }
   const opener = explicitOpener ?? menuOpener
   menuOpener = undefined
   const active = document.activeElement
@@ -3852,6 +3854,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const close = (refocus: boolean): void => {
     menu.remove(); document.removeEventListener('click', onDoc, true); document.removeEventListener('keydown', onKey, true)
     opener?.setAttribute('aria-expanded', 'false')
+    onClose?.()
     if (refocus && owner?.isConnected) owner.focus()
   }
   const onDoc = (ev: Event): void => { if (!menu.contains(ev.target as Node)) close(false) }
@@ -3912,7 +3915,9 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     return li
   }
   for (const item of items) menu.append(rowOf(item, false))
-  document.body.append(menu)
+  const modal = opener?.closest('dialog:modal')
+  ;(modal ?? document.body).append(menu)
+  if (modal) { menu.popover = 'manual'; menu.showPopover() }
   // Keep it on screen: measure, then clamp to the window.
   const r = menu.getBoundingClientRect()
   menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`
@@ -3920,6 +3925,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   document.addEventListener('click', onDoc, true)
   document.addEventListener('keydown', onKey, true)
   menu.querySelector<HTMLElement>('li[role^=menuitem]')?.focus()
+  return { element: menu, close: () => close(false) }
 }
 
 /**
@@ -6370,6 +6376,7 @@ manager = new ProfileManager({
   delete: id => window.tether.deleteProfile(id),
   reload: loadProfiles,
 })
+setSelectMenu((x, y, rows, opener, onClose) => showContextMenu(x, y, fromExtMenu(rows), opener, onClose))
 themeDialog = new TerminalThemeDialog({
   appearance: () => appearance,
   scheme: () => theme.scheme,

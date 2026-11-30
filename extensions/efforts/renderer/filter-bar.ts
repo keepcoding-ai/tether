@@ -2,7 +2,8 @@
 // passes), the pinned labels as chips (click adds or removes; Alt+click or the middle button leaves only that one, and again
 // brings all back), "Limpar", and "filtrados de total". The controls are built once; `update` only sets what changed.
 import { createSelect } from '../../../app/renderer/select-button.ts'
-import { STATUS_LABEL, STATUSES, type Label } from '../rules.ts'
+import type { Label } from '../rules.ts'
+import { STATUS_ROWS } from './effort-rules.ts'
 import { labelChip } from './card.ts'
 import { el } from './dom.ts'
 import { glyph } from './glyphs.ts'
@@ -35,7 +36,7 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
   const owner = createSelect({ label: 'Dono', className: 'ef-sel', rows: [{ value: '', label: 'Dono: todos' }], value: '', onChange: v => { change({ ...filter, owner: v }) } })
   const status = createSelect({
     label: 'Estado', className: 'ef-sel', value: '',
-    rows: [{ value: '', label: 'Estado: todos' }, ...STATUSES.map(s => ({ value: s, label: STATUS_LABEL[s] }))],
+    rows: [{ value: '', label: 'Estado: todos' }, ...STATUS_ROWS],
     onChange: v => { change({ ...filter, status: v as Filter['status'] }) },
   })
 

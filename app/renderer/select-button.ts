@@ -1,29 +1,38 @@
-// The tether's select: a button that shows the current choice and, on click, opens the tether's own menu (the context menu's look
-// and keys) anchored under it. It replaces the system <select>. The menu itself belongs to the core; an extension hands it over
-// once with `setSelectMenu` (its `ui.menus.context`), so this file never reaches into the core.
+// The tether's select: a button that shows the current choice and, on click, opens the tether's own menu under it. It is the one
+// select of the app, its extensions and the remote web (a system select is refused by test/unit/arch.native-select.test.ts).
+// The menu belongs to the page: the app hands over its context menu and the web its own, once, with `setSelectMenu`. This file
+// turns that menu into a select's list: dots, one choice (radio rows), place, keys, type to find.
 //
-// Keys: Space/Enter/ArrowDown on the button open it; in the menu Up/Down/Home/End/Enter/Esc are the menu's; with more than
-// FILTER_FROM options typing filters. Focus goes back to the button when the menu closes (the menu's own opener rule).
-// Touch: the tether's menu has no bottom-sheet mode, so on a coarse pointer it opens anchored with 44 px rows (css below).
+// Keys: Space, Enter, Up and Down on the button open it. In the list Up/Down/Home/End walk (a disabled option is skipped), Enter
+// or Space picks, Esc closes only the list, Tab closes it and goes on from the button. Typing goes to the option that starts
+// with it, or, with more than FILTER_FROM options, filters the list. The focus goes back to the button.
+// Looks: select.css. On the phone the web's menu is a sheet from the bottom and keeps its own place.
 import type { ContextMenuRow } from './ext-api.ts'
-import { FILTER_FROM, buttonText, filterLine, filterRows, filterable, isOption, nextQuery, optionsOf, startIndex } from './select-rules.ts'
+import { icon } from './icons.ts'
+import {
+  FILTER_FROM, GAP, TYPE_MS, buttonName, buttonText, filterLine, filterRows, filterable, findOption, isOption, nextQuery, optionsOf, placeList,
+  startIndex, stepTo, typeTo,
+} from './select-rules.ts'
 import type { SelectOption, SelectRow } from './select-rules.ts'
 
 export type { SelectOption, SelectRow } from './select-rules.ts'
 export { FILTER_FROM }
 
-/** How the select opens the tether's menu: page coordinates, the rows, and the button that opened it. */
-export type SelectMenuHost = (x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement) => void
+/** The open menu: its element (one child per row, in order) and how to close it. */
+export interface SelectMenu { readonly element: HTMLElement; close(): void }
+
+/** How the select opens the page's menu: page coordinates, the rows, the button that opened it, and what to call however it closes. */
+export type SelectMenuHost = (x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement, onClose: () => void) => SelectMenu | undefined
 
 let menuHost: SelectMenuHost | undefined
-/** Called once by the extension that owns the tether's menu. */
+/** Called once by the page that owns the menu (the app's window, the remote web). */
 export function setSelectMenu(host: SelectMenuHost | undefined): void { menuHost = host }
 
 export interface SelectInit {
   rows: readonly SelectRow[]
   value: string
   onChange?(value: string): void
-  /** The words of the button's name for a screen reader ("Dono"). */
+  /** What the select is about ("Dono"): a screen reader reads it with the current choice; `data-label` carries it. */
   label: string
   /** Shown when no option has the value. */
   placeholder?: string
@@ -33,7 +42,10 @@ export interface SelectInit {
 }
 
 export interface SelectButton {
+  /** Its DOM `value` always repeats the select's. */
   readonly element: HTMLButtonElement
+  /** The options there are, in order. */
+  readonly options: readonly SelectOption[]
   value: string
   disabled: boolean
   onChange: ((value: string) => void) | undefined
@@ -43,100 +55,223 @@ export interface SelectButton {
   focus(): void
 }
 
+const made = new WeakMap<Element, SelectButton>()
+/** The select behind a button found in the page. */
+export const selectOf = (element: Element | null | undefined): SelectButton | undefined => (element ? made.get(element) : undefined)
+
+function dotOf(color: string): HTMLElement {
+  const dot = document.createElement('span')
+  dot.className = 'tsel-d'
+  dot.setAttribute('aria-hidden', 'true')
+  dot.style.background = color
+  return dot
+}
+
 export function createSelect(init: SelectInit): SelectButton {
   const element = document.createElement('button')
   element.type = 'button'
   element.className = `tsel${init.className ? ` ${init.className}` : ''}`
   element.setAttribute('aria-haspopup', 'menu')
   element.setAttribute('aria-expanded', 'false')
-  element.setAttribute('aria-label', init.label)
+  element.dataset.label = init.label
+  const mark = document.createElement('span')
+  mark.className = 'tsel-m'
+  mark.setAttribute('aria-hidden', 'true')
   const text = document.createElement('span')
   text.className = 'tsel-t'
-  const caret = document.createElement('span')
-  caret.className = 'tsel-c'
+  const caret = icon('caret-down', 'tsel-c')
   caret.setAttribute('aria-hidden', 'true')
-  caret.textContent = '▾'
-  element.append(...(init.icon ? [init.icon] : []), text, caret)
+  element.append(...(init.icon ? [init.icon] : []), mark, text, caret)
 
   let rows = [...init.rows]
   let value = init.value
   let shown: SelectOption | undefined
+  let menu: SelectMenu | undefined
+  let release: (() => void) | undefined
+  /** The press under way began on the button with the list open: its click closes the list instead of opening it again. */
+  let closing = false
+
   const paint = (): void => {
-    text.textContent = buttonText(rows, value, shown, init.placeholder)
-    if (!element.dataset.keepTitle) element.title = text.textContent
-    element.classList.toggle('empty', !optionsOf(rows).some(o => o.value === value) && shown?.value !== value)
+    const current = findOption(rows, value) ?? (shown?.value === value ? shown : undefined)
+    const words = buttonText(rows, value, shown, init.placeholder)
+    text.textContent = words
+    text.style.fontFamily = current?.font ?? ''
+    mark.replaceChildren(...(current?.dot ? [dotOf(current.dot)] : []))
+    mark.hidden = !current?.dot
+    element.value = value
+    element.setAttribute('aria-label', buttonName(init.label, words))
+    if (!element.dataset.keepTitle) element.title = words
+    element.classList.toggle('empty', current === undefined)
+  }
+
+  /** The list is gone (closed by its page, or taken out by another menu): the listeners go and the button reads closed. */
+  const closed = (): void => {
+    release?.()
+    release = undefined
+    menu = undefined
+    element.setAttribute('aria-expanded', 'false')
   }
 
   const open = (): void => {
-    if (element.disabled || !menuHost) return
+    if (element.disabled || !menuHost || menu?.element.isConnected) return
+    closed()
     const entries: ContextMenuRow[] = rows.map((r): ContextMenuRow => {
       if (r === 'sep' || !isOption(r)) return r
       return { icon: r.icon ?? '', label: r.label, checked: r.value === value, disabled: r.disabled, ...(r.hint ? { hint: r.hint } : {}), run: () => pick(r.value) }
     })
     const box = element.getBoundingClientRect()
-    menuHost(box.left, box.bottom + 4, entries, element)
-    const menu = document.getElementById('ctx-menu')
-    if (!menu) return
-    menu.classList.add('tsel-menu')
-    menu.style.minWidth = `${Math.max(box.width, 160)}px`
-    const items = [...menu.children] as HTMLElement[]
-    // The core focuses the first row; start on the current one instead.
-    const at = startIndex(rows, value)
-    if (at >= 0) rowsOf(items)[at]?.focus()
-    if (filterable(rows)) attachFilter(menu, items)
+    const opened = menuHost(box.left, box.bottom + GAP, entries, element, closed)
+    if (!opened) return
+    menu = opened
+    element.setAttribute('aria-expanded', 'true')
+    release = dress(opened, box)
   }
-  // The rows of the menu that are options, in order (headings and separators are not).
-  const rowsOf = (items: HTMLElement[]): HTMLElement[] => items.filter(li => li.getAttribute('role')?.startsWith('menuitem'))
 
-  // Typing filters: the original rows stay in memory and the menu's children are swapped for the ones that still match.
-  function attachFilter(menu: HTMLElement, items: HTMLElement[]): void {
+  const shut = (): void => {
+    menu?.close()
+    element.focus()
+  }
+
+  /** The page's menu becomes the select's list; gives back what lets go of the listeners. */
+  function dress(opened: SelectMenu, box: DOMRect): () => void {
+    const list = opened.element
+    // The list as it opened: an update of the options while it is up shows the next time.
+    const drawn = [...rows]
+    const opts = optionsOf(drawn)
+    const nodes = [...list.children] as HTMLElement[]
+    const items = nodes.filter(n => n.getAttribute('role')?.startsWith('menuitem'))
+    list.classList.add('tsel-menu')
+    list.setAttribute('aria-label', init.label)
+    // Where one option has a dot, every option keeps its place, so the labels line up.
+    const dotted = opts.some(o => o.dot)
+    opts.forEach((o, i) => {
+      const item = items[i]
+      if (!item) return
+      item.setAttribute('role', 'menuitemradio')
+      if (o.font) item.style.fontFamily = o.font
+      if (o.tip) item.title = o.tip
+      if (dotted) item.prepend(dotOf(o.dot ?? 'transparent'))
+    })
+    const enabled = (n: HTMLElement): boolean => n.getAttribute('aria-disabled') !== 'true' && !n.hasAttribute('disabled')
+    const go = (n: HTMLElement | undefined): void => { n?.focus(); n?.scrollIntoView({ block: 'nearest' }) }
+
+    const filters = filterable(drawn)
     let query = ''
-    const line = document.createElement('li')
-    line.className = 'hd tsel-q'
-    line.setAttribute('role', 'presentation')
-    line.setAttribute('aria-live', 'polite')
-    line.textContent = filterLine('', 0)
-    menu.prepend(line)
-    // Row i of `rows` is child i of the menu: map each kept row back to its node.
-    const nodeOf = new Map<SelectRow, HTMLElement>()
-    rows.forEach((r, i) => { const n = items[i]; if (n && r !== 'sep') nodeOf.set(r, n) })
-    const onKey = (ev: KeyboardEvent): void => {
-      if (!menu.isConnected) { window.removeEventListener('keydown', onKey, true); return }
-      const q = nextQuery(query, ev)
-      if (q === undefined) return
-      // Before the menu's own handler (on document): a space typed into the filter must not pick the focused row.
-      ev.preventDefault()
-      ev.stopPropagation()
-      query = q
-      const kept = filterRows(rows, query)
+    const line = document.createElement(list.tagName === 'UL' ? 'li' : 'div')
+    if (filters) {
+      line.className = 'tsel-q'
+      line.setAttribute('role', 'presentation')
+      line.setAttribute('aria-live', 'polite')
+      line.textContent = filterLine('', 0)
+      list.prepend(line)
+    }
+
+    // The phone's sheet has its own place.
+    const anchored = list.dataset.form !== 'sheet'
+    if (anchored) {
+      list.style.minWidth = `${Math.min(Math.max(box.width, 160), window.innerWidth - GAP * 2)}px`
+      const at = placeList(box, { width: list.offsetWidth, height: list.offsetHeight }, { width: window.innerWidth, height: window.innerHeight })
+      list.style.left = `${at.left}px`
+      // By its foot when it is over the button, so a filtered (shorter) list stays by the button.
+      list.style.top = at.up ? 'auto' : `${box.bottom + GAP}px`
+      list.style.bottom = at.up ? `${window.innerHeight - box.top + GAP}px` : 'auto'
+      list.style.maxHeight = `${at.maxHeight}px`
+      if (filters) list.style.width = `${list.offsetWidth}px`
+    }
+    go(items[startIndex(drawn, value)])
+
+    /** The original rows stay in memory; the list's children are swapped for the ones that still match. */
+    const filter = (next: string): void => {
+      query = next
+      const kept = filterRows(drawn, query)
       line.textContent = filterLine(query, optionsOf(kept).length)
       // A separator has no identity of its own (the same string repeats), so it is drawn fresh.
-      const drawn = kept.map(r => {
-        if (r !== 'sep') return nodeOf.get(r)
-        const s = document.createElement('li'); s.className = 'sep'; s.setAttribute('role', 'separator'); return s
-      }).filter((n): n is HTMLElement => n !== undefined)
-      menu.replaceChildren(line, ...drawn)
-      rowsOf(drawn).find(li => li.getAttribute('aria-disabled') !== 'true')?.focus()
+      const sep = nodes[drawn.indexOf('sep')]
+      const left = kept.map(r => (r === 'sep' ? sep?.cloneNode(true) as HTMLElement | undefined : nodes[drawn.indexOf(r)])).filter(n => n !== undefined)
+      list.replaceChildren(line, ...left)
+      const first = items.find(n => n.isConnected && enabled(n))
+      if (first) go(first)
+    }
+
+    let typed = ''
+    let typedAt = 0
+    // On the window: before the menu's own keys, and before those of the dialog or pad around the button.
+    const onKey = (ev: KeyboardEvent): void => {
+      if (!list.isConnected) { closed(); return }
+      if (ev.isComposing) return
+      const bare = !ev.ctrlKey && !ev.metaKey && !ev.altKey
+      const up = items.filter(n => n.isConnected)
+      const at = up.indexOf(document.activeElement as HTMLElement)
+      const step = bare ? stepTo(up.map(enabled), at, ev.key) : undefined
+      if (step !== undefined) go(up[step])
+      else if (ev.key === 'Escape') shut()
+      else if (ev.key === 'Tab') {
+        // The browser's own Tab goes on from the button.
+        ev.stopPropagation()
+        shut()
+        return
+      } else if (filters) {
+        const next = nextQuery(query, ev)
+        if (next === undefined) return
+        filter(next)
+      } else {
+        if (ev.key === 'Backspace') return
+        const now = Date.now()
+        const next = nextQuery(now - typedAt < TYPE_MS ? typed : '', ev)
+        if (next === undefined) return
+        typed = next
+        typedAt = now
+        const to = typeTo(drawn, at, typed)
+        if (to >= 0) go(items[to])
+      }
+      ev.preventDefault()
+      ev.stopPropagation()
+    }
+    const onDown = (ev: Event): void => { closing = list.isConnected && ev.target instanceof Node && element.contains(ev.target) }
+    // The button moved away from its list (the window changed size, what holds the button scrolled): the list closes.
+    const onMove = (ev: Event): void => {
+      if (!list.isConnected) { closed(); return }
+      if (!anchored || (ev.type === 'scroll' && !(ev.target instanceof Node && ev.target.contains(element)))) return
+      shut()
     }
     window.addEventListener('keydown', onKey, true)
+    window.addEventListener('pointerdown', onDown, true)
+    window.addEventListener('resize', onMove)
+    window.addEventListener('scroll', onMove, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('resize', onMove)
+      window.removeEventListener('scroll', onMove, true)
+    }
   }
 
   function pick(next: string): void {
+    // The menu closed and left nothing focused: back to the button before the caller hears of it.
+    if (document.activeElement === null || document.activeElement === document.body) element.focus()
     if (next === value) return
     value = next
     paint()
     init.onChange?.(next)
   }
 
-  element.addEventListener('click', ev => { ev.preventDefault(); open() })
+  element.addEventListener('click', ev => {
+    ev.preventDefault()
+    const toggle = closing
+    closing = false
+    if (toggle) shut()
+    else open()
+  })
   element.addEventListener('keydown', ev => {
-    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); open() }
+    closing = false
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); ev.stopPropagation(); open() }
   })
   element.disabled = init.disabled === true
   paint()
 
   const api: SelectButton = {
     element,
+    get options() { return optionsOf(rows) },
     get value() { return value },
     set value(v: string) { value = v; paint() },
     get disabled() { return element.disabled },
@@ -147,5 +282,6 @@ export function createSelect(init: SelectInit): SelectButton {
     open,
     focus() { element.focus() },
   }
+  made.set(element, api)
   return api
 }
