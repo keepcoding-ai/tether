@@ -19,7 +19,7 @@ function fakeSource(channels: ChannelSummary[], marks: Record<string, EmbedMarks
     onDidChange: l => { listeners.add(l); return { dispose: () => { listeners.delete(l) } } },
     mount: (host, channelId, opts) => {
       mounts.push({ host, channelId, opts })
-      return { element: host, channelId, members: () => [], onDidChangeMembers: () => ({ dispose() {} }), focus() {}, dispose() {} } as EmbeddedChannel
+      return { element: host, channelId, members: () => [], onDidChangeMembers: () => ({ dispose() {} }), focus() {}, work: { pending: () => [] }, dispose() {} } as EmbeddedChannel
     },
     create: async name => {
       calls.push(['create', name])

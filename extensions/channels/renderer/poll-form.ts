@@ -1,6 +1,8 @@
 // The form that opens a poll (slice E4), pinned above the speaking box: question, kind (ok / não ok, or a choice of 2 to 6), who votes,
 // the deadline, the warning of who does not hear now. Enter opens, Esc cancels and gives the focus back to the box. The limits are
 // checked here (poll-form-rules.ts); the tether's refusals come back as a warning in the form and nothing typed is lost.
+import type { PendingItem } from '../../../app/renderer/pane-work.ts'
+import { pollChanged, type PollFormDraft, type WorkLog } from './channel-work.ts'
 import { glyph } from './glyphs.ts'
 import {
   DEADLINES, deafOf, deafText, deadlineMs, emptyDraft, footText, POLL_OPTIONS_MAX, POLL_OPTIONS_MIN, refusalText, validateDraft,
@@ -14,6 +16,8 @@ export interface PollFormOptions {
   open(args: PollArgs): Promise<void>
   /** The form closed (Esc, cancel, or the poll opened): the box takes the focus back. */
   closed(): void
+  /** Where the form says what it has and what it is doing. */
+  work: WorkLog
 }
 
 /** What a test reads of the form. */
@@ -50,8 +54,16 @@ export interface PollForm {
   readonly element: HTMLElement
   /** Opens the form (a question may come typed after `/enquete`). Already open: keeps what is there and takes the focus. */
   show(question?: string): void
-  hide(): void
-  isOpen(): boolean
+  /** The box went on or off: with it off, an open form is out of sight and keeps what it has. */
+  setEnabled(on: boolean): void
+  /** The members may be known now: the voters of a form put back (or back in sight) who are not among them go. */
+  membersChanged(): void
+  /** The item of what was typed, when it is something to lose. */
+  pending(): PendingItem[]
+  /** What an open form holds (not the poll being opened). */
+  capture(): PollFormDraft | undefined
+  /** Opens the form with a draft, without taking the focus. The members may not be known yet. */
+  restore(draft: PollFormDraft): void
   snapshot(): PollFormSnapshot
 }
 
@@ -66,6 +78,14 @@ export function createPollForm(opts: PollFormOptions): PollForm {
 
   let members: readonly PollMember[] = []
   let draft: PollDraft = emptyDraft()
+  /** What the draft was before the person changed it. */
+  let base: PollDraft = draft
+  /** The poll being opened. */
+  let opening: PollDraft | undefined
+  let open = false
+  let enabled = true
+  /** The voters are from before: checked once the members are known. */
+  let unchecked = false
   let busy = false
   let error = ''
   // Fields that were touched: an empty field says nothing before the person tried to open.
@@ -265,14 +285,30 @@ export function createPollForm(opts: PollFormOptions): PollForm {
     paintFoot()
   }
 
+  const paintOpen = (): void => { root.hidden = !open || !enabled }
+
   const hide = (): void => {
-    const was = !root.hidden
-    root.hidden = true
+    if (busy) return // the answer says whether what was typed may go
+    const was = open
+    open = false
+    paintOpen()
     error = ''
-    busy = false
     tried = false
     if (was) opts.closed()
   }
+
+  /** The members as they are now; the voters who are not among them go (once there is anyone to compare with). */
+  const checkMembers = (): void => {
+    members = opts.members()
+    if (members.length === 0) return
+    const here = (d: PollDraft): PollDraft => ({ ...d, called: d.called.filter(c => members.some(m => m.id === c)) })
+    draft = here(draft)
+    base = here(base)
+    if (opening) opening = here(opening)
+    unchecked = false
+  }
+
+  const changed = (): boolean => pollChanged(draft, opening ?? base)
 
   const submit = async (): Promise<void> => {
     if (busy) return
@@ -287,17 +323,22 @@ export function createPollForm(opts: PollFormOptions): PollForm {
       return
     }
     busy = true
+    opening = draft
+    const done = opts.work.begin('poll-open', 'abertura de enquete em andamento')
     paintFoot()
     try {
       await opts.open(args)
       busy = false
-      draft = emptyDraft()
-      hide()
+      // What was changed while it opened is another poll: it stays.
+      if (changed()) { base = opening ?? base; paintFoot() } else hide()
     } catch (e) {
       busy = false
       error = refusalText(codeOf(e))
       paintFoot()
       go.focus()
+    } finally {
+      opening = undefined
+      done()
     }
   }
 
@@ -318,27 +359,56 @@ export function createPollForm(opts: PollFormOptions): PollForm {
     }
   })
   q.addEventListener('input', () => { draft = { ...draft, question: q.value }; paintErrors(); paintFoot() })
-  cancel.addEventListener('click', () => { draft = emptyDraft(); hide() })
+  cancel.addEventListener('click', hide)
   go.addEventListener('click', () => void submit())
 
   return {
     element: root,
     show(question) {
-      members = opts.members()
-      if (root.hidden) {
-        draft = emptyDraft(members.map(m => m.id))
+      if (!open) {
+        members = opts.members()
+        draft = base = emptyDraft(members.map(m => m.id))
+        unchecked = false
         error = ''
         tried = false
-      } else draft = { ...draft, called: draft.called.filter(c => members.some(m => m.id === c)) }
+      } else checkMembers()
+      // Typed by the person (after `/enquete`): not part of the base.
       if (question !== undefined && question !== '') draft = { ...draft, question }
       q.value = draft.question
-      root.hidden = false
+      open = true
+      paintOpen()
       paint()
       q.focus()
       q.setSelectionRange(q.value.length, q.value.length)
     },
-    hide,
-    isOpen: () => !root.hidden,
+    setEnabled(on) {
+      if (on === enabled) return
+      enabled = on
+      if (on && open) { unchecked = true; this.membersChanged() }
+      paintOpen()
+    },
+    membersChanged() {
+      if (!open || !unchecked) return
+      checkMembers()
+      // Not the options: their fields may be in use.
+      paintChips()
+      paintErrors()
+      paintFoot()
+    },
+    pending: () => opts.work.field('poll', open ? JSON.stringify(draft) : '', open && changed() ? 'enquete não aberta' : undefined),
+    capture: () => !open || (opening && !changed()) ? undefined : { draft, base: opening ?? base },
+    restore(from) {
+      draft = from.draft
+      base = from.base
+      open = true
+      unchecked = true
+      error = ''
+      tried = false
+      checkMembers()
+      q.value = draft.question
+      paintOpen()
+      paint()
+    },
     snapshot: () => ({
       open: !root.hidden, question: q.value, kind: draft.kind, options: [...draft.options], includeYou: draft.includeYou,
       called: members.filter(m => draft.called.includes(m.id)).map(m => m.name), deadline: draft.deadline, other: draft.other,

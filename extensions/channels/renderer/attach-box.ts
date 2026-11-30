@@ -7,6 +7,7 @@
 // paste cites what it brought by itself; taking a chip out tells the box which number went (file-refs.ts renumbers the text).
 import { admit, APP_ATTACH_LIMITS, fileRef, kindOf, KIND_LABEL, refusalText, roomNote, screenshotName, sizeLabel, type AttachLimits, type FileRefusal, type FileSource } from '../attachments.ts'
 import type { AttachInfo } from '../ipc.ts'
+import type { WorkLog } from './channel-work.ts'
 import { glyph, type GlyphName } from './glyphs.ts'
 
 /** What the box needs of main and of the preload. */
@@ -55,8 +56,16 @@ export interface AttachBox {
   drop(dt: DataTransfer): boolean
   /** Adds files main looked at (the picker's or the paste's). */
   add(infos: readonly AttachInfo[]): void
-  /** The speech went: the chips go, the staged prints are deleted. */
+  /** The files that went in and are not on their way in a speech. */
+  unsent(): readonly AttachInfo[]
+  /** A speech leaves with the files there are: until `sent` or `unsend` they cannot be taken out (the ones added later can). */
+  sending(): void
+  /** The speech went: its chips go, its staged prints are deleted. */
   sent(): void
+  /** The speech did not go: its files are as the others again. */
+  unsend(): void
+  /** The files of a draft, main's records as another box held them. */
+  restore(files: readonly AttachInfo[]): void
   snapshot(): AttachSnapshot
 }
 
@@ -71,7 +80,7 @@ const KIND_GLYPH: Record<ReturnType<typeof kindOf>, GlyphName> = { image: 'file-
 
 interface Note { why: FileRefusal; lead: string; rest: string; name?: string }
 
-export function createAttachBox(deps: AttachDeps, changed: () => void, refs?: AttachRefs): AttachBox {
+export function createAttachBox(deps: AttachDeps, changed: () => void, work: WorkLog, refs?: AttachRefs): AttachBox {
   const limits = deps.limits ?? APP_ATTACH_LIMITS
   const chipsEl = el('div', 'ch-fchips')
   chipsEl.setAttribute('role', 'list')
@@ -80,6 +89,8 @@ export function createAttachBox(deps: AttachDeps, changed: () => void, refs?: At
   notesEl.setAttribute('role', 'alert')
   const roomEl = el('div', 'ch-roomnote')
   let files: AttachInfo[] = []
+  /** How many of them (the first ones) are on their way in a speech. */
+  let leaving = 0
   /** Files refused by their name (a secret): shown as a red chip until ✕ or the next attaching. */
   let bad: AttachInfo[] = []
   let notes: Note[] = []
@@ -123,6 +134,8 @@ export function createAttachBox(deps: AttachDeps, changed: () => void, refs?: At
     rm.title = refused ? 'Tirar' : 'Tirar anexo'
     rm.setAttribute('aria-label', `${refused ? 'Tirar' : 'Tirar anexo'} ${f.name}`)
     rm.append(glyph('x'))
+    // Its staged file would be deleted while the daemon copies it.
+    rm.disabled = !refused && n <= leaving
     rm.addEventListener('click', () => {
       let gone = 0
       if (refused) { bad = bad.filter(x => x !== f); notes = notes.filter(n => !(n.why === 'secret-file' && n.name === f.name)) } else {
@@ -179,13 +192,19 @@ export function createAttachBox(deps: AttachDeps, changed: () => void, refs?: At
     if (got.length) refs?.cite(got.map(f => refOf(f, files.indexOf(f) + 1)))
   }
 
+  /** Files on their way to the box: in progress until they are in it. */
+  const prepare = async <T>(coming: Promise<T>, take: (got: T) => void): Promise<void> => {
+    const done = work.begin('attach', 'anexo sendo preparado')
+    try { take(await coming) } finally { done() }
+  }
+
   // The first paint tells nobody: the box that owns these parts is still being built.
   paint(false)
   return {
     parts: [chipsEl, notesEl, roomEl],
     sources: () => files.map(f => ({ path: f.path, name: f.name })),
     count: () => files.length,
-    async pick() { add(await deps.pick()) },
+    pick: () => prepare(deps.pick(), add),
     add(infos) { add(infos) },
     paste(ev) {
       const dt = ev.clipboardData
@@ -193,10 +212,10 @@ export function createAttachBox(deps: AttachDeps, changed: () => void, refs?: At
       const inClip = [...dt.files]
       if (inClip.length === 0) return false
       const paths = inClip.map(f => deps.pathOf(f)).filter(p => p !== '')
-      if (paths.length > 0) { void deps.inspect(paths).then(pastedIn); return true }
+      if (paths.length > 0) { void prepare(deps.inspect(paths), pastedIn); return true }
       // A print (an image with no file behind it): main stages the clipboard's image. Text pasted with an image stays text.
       if (inClip.some(f => f.type.startsWith('image/')) && dt.getData('text/plain') === '') {
-        void deps.stageImage(screenshotName(new Date())).then(i => { if (i) pastedIn([i]) })
+        void prepare(deps.stageImage(screenshotName(new Date())), i => { if (i) pastedIn([i]) })
         return true
       }
       return false
@@ -204,15 +223,29 @@ export function createAttachBox(deps: AttachDeps, changed: () => void, refs?: At
     drop(dt) {
       const paths = [...dt.files].map(f => deps.pathOf(f)).filter(p => p !== '')
       if (paths.length === 0) return false
-      void deps.inspect(paths).then(add)
+      void prepare(deps.inspect(paths), add)
       return true
     },
+    unsent: () => files.slice(leaving),
+    sending() {
+      leaving = files.length
+      paint()
+    },
     sent() {
-      const staged = files.filter(f => f.staged).map(f => f.path)
+      const staged = files.slice(0, leaving).filter(f => f.staged).map(f => f.path)
       if (staged.length) deps.discard(staged)
-      files = []
+      files = files.slice(leaving)
+      leaving = 0
       bad = []
       notes = []
+      paint()
+    },
+    unsend() {
+      leaving = 0
+      paint()
+    },
+    restore(next) {
+      files = [...next]
       paint()
     },
     snapshot: () => ({

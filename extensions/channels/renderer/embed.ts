@@ -2,6 +2,7 @@
 // Pure: no DOM at runtime, no import of the renderer host; it knows nothing of its readers. The channels extension publishes
 // its directory, its marks and the mount of the channel's view here in `activate`; with channels off the feed is inactive:
 // `list()` is empty, `marksOf` says zero and `mount` gives `undefined`. The same pattern as for-agents/desk-owners.ts.
+import type { PaneWork } from '../../../app/renderer/pane-work.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { MemberRow } from './view-model.ts'
 
@@ -29,6 +30,8 @@ export interface EmbeddedChannel {
   onDidChangeMembers(listener: () => void): { dispose(): void }
   /** Puts the keyboard in the conversation. */
   focus(): void
+  /** What this very view would lose: who embeds it adds it to its own (pane-work.ts `sumWork`, with the channel's id in the key). */
+  readonly work: PaneWork
   /** Takes the view (and the members' column) out of the page; its reading place is kept like a closed tab's. */
   dispose(): void
 }
