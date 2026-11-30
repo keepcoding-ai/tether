@@ -81,7 +81,7 @@ export interface ChannelHost {
   channels(): readonly ChannelSummary[]
   /**
    * Puts the person's star on a channel (`on`) or takes it off; the list `channels()` is read again before it answers. Idempotent.
-   * A refusal comes in plain words, ready to show. Optional: a host without it (the web, for now) has no star row in the menu.
+   * A refusal comes in plain words, ready to show. Optional: a host without it (a device that may not) has no star row in the menu.
    */
   star?(channelId: string, on: boolean): Promise<{ ok: true } | { refusal: string }>
   /** An agent by its slot id: its engine, and whether a pane shows it (`placed: false`: its name peeks instead of going to a tab). */

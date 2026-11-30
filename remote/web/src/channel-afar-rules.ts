@@ -28,6 +28,21 @@ export function channelRefusal(code: string): string {
   return CHANNEL_CODES.has(code) ? (failedDialog('', code).message ?? '') : refusalWords(code)
 }
 
+/** The most the web waits for the list to show a star it just put (one wait, no loop): past it the screen follows the data. */
+export const STAR_WAIT_MS = 3000
+
+/** The sentence a star's refusal says in: the house is old (the portal or tetherd does not know the star), else the usual words. */
+export function starRefusal(code: string): string {
+  // `unknown-op`: the portal of that computer predates the star. `failed`: a newer portal over an older tetherd, which
+  // answers an unknown request with a plain failure (it cannot be told from another failure here).
+  if (code === 'unknown-op') return 'O tether deste computador ainda não sabe guardar favoritos. Atualize e reinicie o tether.'
+  if (code === 'failed') return 'O tether deste computador não conseguiu guardar o favorito. Se ele ainda não foi atualizado, atualize e reinicie o tether.'
+  return channelRefusal(code)
+}
+
+/** What the person is told when the star is kept but the list she reads cannot show it yet (the app, which publishes it, is closed). */
+export const STAR_KEPT_TEXT = 'Favorito guardado no tether. Ele aparece aqui quando o tether abrir na máquina.'
+
 /**
  * An app's dialog on the web's box: the title, the context, the message as the lead, the choices with their consequences,
  * the cancel (none when the dialog has only its answer, as "Entendi"). `proof`: the choices that travel with the proof of
