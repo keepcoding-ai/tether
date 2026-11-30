@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
 type Row = { root: string; path: string; name: string; level: number; kind: string; expanded: boolean; selected: boolean; focused: boolean }
@@ -110,6 +111,8 @@ test('explorer 3: the tree follows the disk; reads only what is open; one handle
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpBase, 'tether-explorer-watch-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const F = join(home, 'proj', 'watched')
   const M = join(home, 'proj', 'vanishing')
   for (const d of ['src', 'docs', 'many', 'node_modules/pkg']) mkdirSync(join(F, d), { recursive: true })
@@ -124,6 +127,7 @@ test('explorer 3: the tree follows the disk; reads only what is open; one handle
   try {
     let page: Page
     ;({ app, page } = await launch(home))
+    await confirmComputerOff(home)
     daemons.push(await claim((await page.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     await page.click(`#sidebar-left .sb-icon[data-pad="${PAD}"]`)
     await page.waitForSelector('.pad[data-pad="explorer.files"].shown .xp-empty')
