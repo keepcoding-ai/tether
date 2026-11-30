@@ -1,6 +1,6 @@
 /* The Regency (extensions/regency): one pane in three columns. Prefix rg-. Colours are the app's tokens; the orange
    (--x-alert) only means "needs the person". */
-.rg { height: 100%; min-height: 0; display: grid; grid-template-columns: 214px minmax(0, 1fr) 340px; background: var(--frame-bg); color: var(--fg); font-size: 12.5px; }
+.rg { height: 100%; min-height: 0; display: grid; grid-template-columns: var(--rg-left-w, 214px) minmax(0, 1fr) 340px; background: var(--frame-bg); color: var(--fg); font-size: 12.5px; }
 /* The secondary grey of the Regency, from the theme's own tokens: the text a quarter of the way to the column's background
    keeps 4.5:1 or more on every surface it sits on, the hovered row included (measured: dark 5.2:1, light 5.0:1 on --bg-hover;
    the theme's --fg-dim alone falls to 4.3:1 there). No opacity on text: it would take the contrast back below. */
@@ -61,6 +61,16 @@
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) :is(.rg-wait, .rg-conv, .rg-desk, .rg-pane, .rg-tg) { min-height: 44px; }
 .rg-col { min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .rg-left { border-right: 1px solid var(--border); background: var(--bg-2); }
+/* The divider over the left column's right edge (pane.ts writes --rg-left-w and hides it where the width is fixed). Out of
+   the grid, placed by .rg itself, so it does not scroll with the list: 1 px over the list's scrollbar, 1 over the border and
+   4 over the conversation. Under the conversation's own layers. */
+.rg > .rg-sash { position: absolute; z-index: 4; top: 0; bottom: 0; left: calc(var(--rg-left-w, 214px) - 2px); width: 6px; cursor: ew-resize; touch-action: none; outline: none; }
+.rg > .rg-sash::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: transparent; }
+.rg > .rg-sash:is(:hover, :focus-visible)::after, body.rg-left-resizing .rg > .rg-sash::after { background: var(--accent); }
+body.rg-left-resizing, body.rg-left-resizing * { cursor: ew-resize !important; user-select: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .rg > .rg-sash::after { transition: background var(--motion-fast) ease-out; }
+}
 .rg-right { border-left: 1px solid var(--border); background: var(--bg-2); }
 .rg-center { position: relative; overflow: hidden; background: var(--frame-bg); }
 /* Where the quick view docks (pane.ts quickAnchor): the conversation under its bar, which stays in reach. Takes no pointer. */
@@ -722,7 +732,7 @@ dialog.rg-cr.rg-np[data-tier="mobile"] { width: 100vw; height: 100vh; height: 10
 /* ---------------------------------------------------------------- the TV / wide (pane from 2560 px)
    The width works: who waits and the conversations; the conversation at a reading measure; the quick view as a fixed column
    beside it (the card fills it); the tree; the rail of "Sistema", always in view. No gap in the middle, nothing stretched. */
-.rg[data-tier="wide"][data-mode="manage"] { grid-template-columns: 300px 760px minmax(420px, 1fr) 380px 340px; }
+.rg[data-tier="wide"][data-mode="manage"] { grid-template-columns: var(--rg-left-w, 300px) 760px minmax(420px, 1fr) 380px 340px; }
 .rg[data-tier="wide"][data-mode="manage"] > .rg-qcol { display: flex; }
 .rg[data-tier="wide"][data-mode="manage"] > .rg-srail { display: flex; }
 /* "Sistema" has its rail here: the tree's foot does not carry it. */

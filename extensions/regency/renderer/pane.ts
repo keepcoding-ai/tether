@@ -22,6 +22,9 @@ import {
   foldAll, foldableIds, modeActionLabel, toggleEffortFold, unfoldAll, toggleGroup, toggleOneOpen, tierPlan, toggleCollapsed, toggleMembers, toggleMode, toggleWaitingFolded, treeColumnOf, type NarrowTab, type RegencyLayout, type RegencyMode, type RegencyView,
   type TabletSide, type Tier,
 } from './layout-rules.ts'
+import {
+  LEFT_MIN, leftDragEnd, leftDragMoved, leftKeyStep, leftTierOf, leftWidthOf, type LeftWidth, type LeftWidthStore,
+} from './left-width.ts'
 import { systemSummary } from '../system-rules.ts'
 import { paintSummary } from './summary-view.ts'
 import {
@@ -73,6 +76,8 @@ export interface RegencyHost {
    * the width of what it frames, so the ruler's breaks stay the screen's. Absent: the pane's width.
    */
   tierWidth?(): number
+  /** Where the person's width of the left column is kept. Absent: no divider, and each tier keeps its own width. */
+  readonly leftWidth?: LeftWidthStore
   /** The model narrowed by `q`, and the panes counted by state before any filter (the chips). */
   view(q: TreeQuery): { model: RegencyModel; counts: StateCounts }
   /** Space on a row of the tree, a click (or Space) on a pane or an agent in "Esperam você": the one place that opens a target's quick view. */
@@ -229,6 +234,14 @@ export class RegencyPane {
   /** The Regency is the visible desk. */
   private onScreen = false
   private readonly left = el('aside', 'rg-col rg-left')
+  /** The divider that sets the left column's width (only with `host.leftWidth`). */
+  private sash: HTMLElement | undefined
+  /** Takes the divider's listeners off (dispose). */
+  private readonly sashOff = new AbortController()
+  /** The left column as drawn now (undefined: its width cannot be adjusted here). */
+  private leftNow: LeftWidth | undefined
+  /** The drag of the divider in course; `width` is what the pointer asks, and only the screen follows it. */
+  private leftDrag: { pointerId: number; startX: number; from: number; moved: boolean; width: number | undefined } | undefined
   private readonly right = el('aside', 'rg-col rg-right')
   /** Immersion: the thin edges that stand for the side columns. */
   private readonly edgeLeft = el('button', 'rg-edge rg-edge-l')
@@ -393,6 +406,7 @@ export class RegencyPane {
     this.buildTiers()
     // The DOM order is the TV's columns' order; each tier shows and places what its design asks (regency.css).
     this.element.append(this.left, this.edgeLeft, this.sideSeg, this.center, this.quickCol, this.right, this.sysRail, this.sheetRail, this.edgeRight, this.modeBtn, this.tabBar)
+    if (this.host.leftWidth) this.buildSash(this.host.leftWidth)
     this.sysBtn.type = 'button'
     this.sysBtn.dataset.action = 'system'
     this.sysBtn.dataset.place = 'system'
@@ -500,7 +514,7 @@ export class RegencyPane {
     const step = tierStep(width)
     if (step) { if (this.element.dataset.step !== step) this.element.dataset.step = step }
     else delete this.element.dataset.step
-    if (this.element.dataset.tier === next) { this.placeQuickColumn(); return }
+    if (this.element.dataset.tier === next) { this.placeLeft(); return }
     const focusIn = this.focusPlace()
     const active = document.activeElement
     this.element.dataset.tier = next
@@ -511,7 +525,7 @@ export class RegencyPane {
     this.paintSide()
     this.paintColumn()
     this.paintSystem()
-    this.placeQuickColumn()
+    this.placeLeft()
     // A move of "Sistema" between its column and its rail takes the keyboard from it: it goes back to the same element.
     if (active instanceof HTMLElement && active !== document.activeElement && active.isConnected && this.element.contains(active)) active.focus({ preventScroll: true })
     // The new tier may fold away what has the keyboard (a tree row, on the phone): a repaint would then drop it to the body.
@@ -657,6 +671,104 @@ export class RegencyPane {
     if (this.tier === 'tablet' && tabletSideOf(this.state) !== 'tether') this.setSide('tether')
   }
 
+  /** The divider: a drag, a double click or its keys set the left column's width; `store` keeps it. */
+  private buildSash(store: LeftWidthStore): void {
+    const sash = el('div', 'rg-sash')
+    this.sash = sash
+    sash.hidden = true // until the pane has a width (placeLeft)
+    sash.tabIndex = 0
+    sash.title = 'Arraste ou use as setas para mudar a largura; duplo clique volta ao padrão'
+    sash.setAttribute('role', 'separator')
+    sash.setAttribute('aria-orientation', 'vertical')
+    sash.setAttribute('aria-label', 'Largura da coluna da esquerda')
+    sash.setAttribute('aria-valuemin', String(LEFT_MIN))
+    this.left.after(sash)
+    const signal = this.sashOff.signal
+    sash.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0 || this.leftDrag || !this.leftNow) return
+      ev.preventDefault()
+      sash.setPointerCapture(ev.pointerId)
+      this.leftDrag = { pointerId: ev.pointerId, startX: ev.clientX, from: this.leftNow.shown, moved: false, width: undefined }
+      document.body.classList.add('rg-left-resizing')
+    }, { signal })
+    sash.addEventListener('pointermove', ev => {
+      const d = this.leftDrag
+      if (!d || d.pointerId !== ev.pointerId) return
+      const dx = ev.clientX - d.startX
+      d.moved = leftDragMoved(d.moved, dx)
+      if (!d.moved) return
+      d.width = d.from + dx
+      this.placeLeft()
+    }, { signal })
+    sash.addEventListener('pointerup', ev => {
+      const d = this.leftDrag
+      if (!d || d.pointerId !== ev.pointerId) return
+      const keep = this.leftNow && leftDragEnd(d.moved, d.from, this.leftNow.shown)
+      this.dropLeftDrag()
+      if (keep !== undefined) store.set(keep)
+      this.placeLeft()
+    }, { signal })
+    // After a release the capture is lost too: by then the drag is over and there is nothing to undo.
+    for (const type of ['pointercancel', 'lostpointercapture'] as const) {
+      sash.addEventListener(type, ev => {
+        if (this.leftDrag?.pointerId !== ev.pointerId) return
+        this.dropLeftDrag()
+        this.placeLeft()
+      }, { signal })
+    }
+    sash.addEventListener('dblclick', ev => {
+      ev.preventDefault()
+      ev.stopPropagation()
+      this.dropLeftDrag()
+      store.clear()
+      this.placeLeft()
+    }, { signal })
+    sash.addEventListener('keydown', ev => {
+      const step = this.leftNow && leftKeyStep(ev, this.leftNow)
+      if (!step) return
+      ev.preventDefault()
+      ev.stopPropagation()
+      if (this.leftDrag || step.type === 'keep') return
+      if (step.type === 'clear') store.clear()
+      else store.set(step.width)
+      this.placeLeft()
+    }, { signal })
+  }
+
+  /** Ends the drag of the divider and keeps nothing; `placeLeft` then draws the choice again. */
+  private dropLeftDrag(): void {
+    if (!this.leftDrag) return
+    this.leftDrag = undefined
+    document.body.classList.remove('rg-left-resizing')
+  }
+
+  /**
+   * Draws the left column's width for this tier, mode and pane width, then the TV's quick column, which moves with it (its
+   * size may stay the same, so its observer would not tell).
+   */
+  private placeLeft(): void {
+    const { sash } = this
+    const store = this.host.leftWidth
+    if (sash && store) {
+      const tier = leftTierOf(this.tier, this.state.mode)
+      const width = this.element.clientWidth
+      if (!tier) {
+        this.dropLeftDrag()
+        this.leftNow = undefined
+        sash.hidden = true
+        this.element.style.removeProperty('--rg-left-w')
+      } else if (width > 0) { // 0: the pane is hidden, and what was drawn stays
+        const now = leftWidthOf(this.leftDrag?.width ?? store.get(), tier, width)
+        this.leftNow = now
+        this.element.style.setProperty('--rg-left-w', `${now.shown}px`)
+        sash.setAttribute('aria-valuemax', String(now.max))
+        sash.setAttribute('aria-valuenow', String(now.shown))
+        sash.hidden = false
+      }
+    }
+    this.placeQuickColumn()
+  }
+
   /**
    * TV: the docked card fills the quick view's column. The core docks it over the conversation (quickAnchor); regency.css,
    * on the TV only, moves it by these four values to the column (the card's own place and size come back on any other tier).
@@ -707,13 +819,13 @@ export class RegencyPane {
     if (this.state.mode === mode) return
     // The keyboard leaves a column that folds into an edge for the conversation, never for the page's body.
     const active = document.activeElement
-    const lost = active instanceof HTMLElement && (this.left.contains(active) || this.right.contains(active) || this.sysRail.contains(active))
+    const lost = active instanceof HTMLElement && (this.left.contains(active) || active === this.sash || this.right.contains(active) || this.sysRail.contains(active))
     this.setLayout(toggleMode(this.state))
     this.paintMode()
     this.setSheet(false, false)
     this.paintColumn()
     this.paintSystem()
-    this.placeQuickColumn()
+    this.placeLeft()
     if (lost && mode === 'immersion') this.focus()
   }
 
@@ -1085,6 +1197,8 @@ export class RegencyPane {
     this.clicks.cancel()
     document.removeEventListener('pointerdown', this.onOutside, true)
     for (const type of ['keydown', 'pointerdown']) window.removeEventListener(type, this.onInput, true)
+    this.sashOff.abort()
+    this.dropLeftDrag()
     this.ro?.disconnect()
     this.menuWatch?.disconnect()
     this.groupSub?.dispose()

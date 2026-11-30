@@ -32,6 +32,7 @@ import {
 import { effortEmbeds } from '../efforts/renderer/embed.ts'
 import { effortChannelOf } from './effort-click-rules.ts'
 import { DEFAULT_LAYOUT, layoutParams, modeActionLabel, type RegencyLayout } from './renderer/layout-rules.ts'
+import { createLeftWidthStore } from './renderer/left-width.ts'
 import { RegencyPane, type RegencyHost, type TreeQuery } from './renderer/pane.ts'
 import { regencyTab } from './renderer/tab.ts'
 import { targetOf } from './renderer/columns.ts'
@@ -720,6 +721,7 @@ export function activate(ui: TetherUi): Disposable[] {
   }
 
   const host: RegencyHost = {
+    leftWidth: createLeftWidthStore(),
     create: openCreate,
     system,
     view: viewOf,
