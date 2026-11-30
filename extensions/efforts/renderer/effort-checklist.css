@@ -1,6 +1,6 @@
 /* The effort's checklist (effort-checklist.ts). Classes carry the prefix ef-cl (ef-ck is the count on the cards); `data-tier` on the section is the pane's tier.
    The rows are not buttons, so the Workbench's default for its controls (efforts.css) does not reach them. */
-.ef-cl { --ck-font: 13px; --ck-row: 28px; --ck-step: 18px; --ck-mark: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 20px; align-items: start; }
+.ef-cl { --ck-font: 13px; --ck-row: 28px; --ck-step: 18px; --ck-mark: 16px; gap: 22px; }
 .ef-cl-list { min-width: 0; }
 .ef-cl-h { display: flex; align-items: baseline; gap: 8px; padding: 0 6px 4px; }
 .ef-cl-t { margin: 0; font-size: var(--ck-font); font-weight: 600; }
@@ -32,10 +32,11 @@
 
 /* mobile: larger text and rows, a short step so six levels still leave room for the text */
 [data-tier="mobile"] > .ef-cl { --ck-font: 14px; --ck-row: 40px; --ck-step: 12px; --ck-mark: 18px; }
+/* the width goes to the step's text: its state is still the play, the weight and the accessible name */
+[data-tier="mobile"] > .ef-cl .ef-cl-row:not(.group) .ef-cl-n { display: none; }
 [data-tier="tablet"] > .ef-cl { --ck-row: 32px; }
-/* desktop and wide: the two lists side by side when both have steps */
-:is([data-tier="desktop"], [data-tier="wide"]) > .ef-cl:not(:has(> [hidden])) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
-[data-tier="wide"] > .ef-cl { --ck-font: 17px; --ck-row: 42px; --ck-step: 28px; --ck-mark: 22px; gap: 14px 40px; }
+/* wide: read from afar */
+[data-tier="wide"] > .ef-cl { --ck-font: 17px; --ck-row: 42px; --ck-step: 28px; --ck-mark: 22px; gap: 32px; }
 
 @media (pointer: coarse) {
   .ef-cl.ef-cl { --ck-row: 44px; }
