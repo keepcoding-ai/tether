@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -29,6 +29,7 @@ type Hooks = {
 }
 declare const window: { __tether: Hooks; tether: { request(body: unknown): Promise<{ t: string; pause?: { entries: { slotId: string; state: string }[] } | null }> } }
 declare const document: { documentElement: { dataset: Record<string, string> }; querySelectorAll(s: string): { length: number } }
+declare function requestAnimationFrame(cb: () => void): number
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
@@ -55,9 +56,19 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   return { app, page }
 }
 
+/** Changes the theme the way the person does: the toolbar icon while it is on the bar; once the bar folds it into the ☰ menu (d58dbe54), ☰ → "Tema…" → the palette's "Tema: Claro/Escuro". */
 async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
-  await page.click('#btn-theme')
-  await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  // The toolbar re-plans on animation frames after a resize: let three of them pass, then read where the icon is.
+  await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r())))))
+  if (await page.locator('[data-tb-collapsed] #btn-theme, #btn-theme[data-tb-collapsed]').count() === 0) {
+    await page.click('#btn-theme')
+    await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  } else {
+    await page.click('#btn-menu')
+    await page.click('#app-menu > li.sub[data-submenu="tools"]') // "Ferramentas" holds "Tema…"
+    await page.click('#app-menu li[data-command="theme.pick"]')
+    await page.click(`#palette-list .pal-item[data-command="theme.${scheme}"]`)
+  }
   await page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
 }
 
@@ -128,6 +139,8 @@ test('sessions popup: live, pause, ready and many layouts in 4 tiers, light/dark
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-pausepop-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
