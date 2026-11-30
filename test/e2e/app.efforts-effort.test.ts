@@ -204,6 +204,8 @@ test('efforts effort pane: open by click, title, status, decision, owner, channe
     await page.waitForFunction(i => document.querySelector(`.ef-card[data-effort="${i}"] .ef-dm`) === null, e1)
     // The answer comes back: "Reabrir" opens the decision again (block and mark), and the old answer is in the Activity.
     await page.locator(`.ef-card[data-effort="${e1}"]`).click()
+    await page.getByRole('button', { name: /Decisões \(1\)/ }).click()
+    await page.locator('.ef-ep-done[data-answered="d1"] .ef-ep-done-b').click()
     await page.getByRole('button', { name: /Reabrir a decisão/ }).click()
     await waitEffort(e1, 'decision reopened', x => x.decisions.length === 1)
     await showWorkbench()
@@ -225,7 +227,8 @@ test('efforts effort pane: open by click, title, status, decision, owner, channe
     const freeRead = await request('read', { effort: e1 })
     assert.equal(freeRead.decisions[1].answer, 'Nenhuma das duas\num cinza grafite')
     assert.equal(freeRead.decisions[1].choice, undefined)
-    await page.waitForFunction(() => /Nenhuma das duas\s*um cinza grafite/.test(document.querySelector('.ef-ep-done')?.parentElement?.textContent ?? ''))
+    await page.locator('.ef-ep-done[data-answered="d2"] .ef-ep-done-b').click()
+    await page.waitForFunction(() => /Nenhuma das duas\s*um cinza grafite/.test(document.querySelector('.ef-ep-done[data-answered="d2"]')?.textContent ?? ''))
     await page.waitForFunction(() => /respondeu a decisão d2: Nenhuma das duas\s*um cinza grafite/.test(document.querySelector('.ef-ep')?.textContent ?? ''))
     await showWorkbench()
 
