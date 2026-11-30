@@ -570,11 +570,17 @@ export class Rig {
     },
   }
 
-  async note(path = this.path, extra: Record<string, unknown> = {}): Promise<Note> {
+  /** A note that has just been built: its file is still being read. */
+  build(path = this.path, extra: Record<string, unknown> = {}): Note {
     const n = new NotePanel(this.host)
     const api = { id: `note:${++seq}`, isActive: false, onDidActiveChange: () => none, setTitle() {} }
     n.init({ api, params: { note: { path, ...extra } } })
     this.open.add(n)
+    return n
+  }
+
+  async note(path = this.path, extra: Record<string, unknown> = {}): Promise<Note> {
+    const n = this.build(path, extra)
     await drain()
     return n
   }
