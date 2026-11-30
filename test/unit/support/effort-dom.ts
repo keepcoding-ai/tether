@@ -29,7 +29,7 @@ export const defineTheme = () => ''
 export const THEME_NAME = {}
 export const tokenColorsCss = () => ''
 `
-const monaco: Plugin = {
+export const monaco: Plugin = {
   name: 'monaco',
   setup(b) { b.onLoad({ filter: /app[\\/]renderer[\\/]monaco\.ts$/ }, () => ({ contents: MONACO, loader: 'js' })) },
 }
