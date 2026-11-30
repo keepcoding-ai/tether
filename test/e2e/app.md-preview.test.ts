@@ -8,7 +8,7 @@
 //   4. typing in the editor updates the preview; a change of the file from outside updates it (editor open, then closed);
 //   5. "abrir prévia ao lado": scrolling the editor scrolls the preview and the other way round; a double click in the
 //      preview puts the editor's cursor on that line;
-//   6. links: a relative one opens the file as a note, a web one goes to the system browser, an #anchor scrolls the preview;
+//   6. links: a relative one opens the file as a note, a web one opens a tab of the tether browser (never the system one; nothing leaves the machine), an #anchor scrolls the preview;
 //   7. the main process is killed and relaunched: the preview comes back, tied to the same file, same group;
 //   8. screenshots md-preview-{dark,light}.png.
 // Every kill goes through test/kill.ts (pid + creation time).
@@ -66,6 +66,8 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   env.TETHER_PIPE = pipe
   env.TETHER_HOME = home
   env.TETHER_E2E_HIDDEN = '1'
+  // The tether browser lives in this process (not a child of its own) so the test can reach its registry and its resolver.
+  env.TETHER_BROWSER_INPROCESS = '1'
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   const page = await app.firstWindow()
   page.setDefaultTimeout(15_000)
@@ -131,10 +133,13 @@ function sampleMarkdown(): string {
 }
 
 test('app md-preview: Ctrl+Shift+V, GFM, nothing hostile runs, live, scroll sync, links, kill and resume', async () => {
-  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  // TETHER_TEST_EXTENSIONS=1: the browser's main side hands its tab registry and its resolver to the test (as in app.browser-net).
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-mdp-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const base = mkdtempSync(join(tmpdir(), 'tether-mdp-files-'))
   const dir = join(base, 'notas')
   mkdirSync(join(dir, 'img'), { recursive: true })
@@ -155,6 +160,14 @@ test('app md-preview: Ctrl+Shift+V, GFM, nothing hostile runs, live, scroll sync
     // The system browser is never really launched: main's shell.openExternal is replaced by a recorder.
     await app.evaluate(({ shell }) => { (globalThis as { __opened?: string[] }).__opened = []; shell.openExternal = async (url: string) => { (globalThis as { __opened?: string[] }).__opened!.push(url) } })
     const externalOpened = (): Promise<string[]> => app!.evaluate(() => (globalThis as { __opened?: string[] }).__opened ?? [])
+    // A web link now opens in a tab of the tether's browser (d8df8548, a8a4934b), whose tabs load through the browser's egress proxy.
+    // The proxy resolves only what the test tells it: example.com is mapped to 127.0.0.1, an address a tab may not reach, and every
+    // other name fails, so the tab asks for the page and nothing leaves the machine (no lookup, no connection).
+    type BrowserTabs = { registry: { list(): { tabId: string; url: string }[]; close(id: string): void }; setTestHosts(hosts: Record<string, string[]>): Promise<void> }
+    const hookReady = async (): Promise<void> => waitUntil(() => app!.evaluate(() => (globalThis as { __browserTabs?: unknown }).__browserTabs !== undefined))
+    const browserTabs = (): Promise<{ tabId: string; url: string }[]> => app!.evaluate(() => (globalThis as unknown as { __browserTabs: BrowserTabs }).__browserTabs.registry.list().map(t => ({ tabId: t.tabId, url: t.url })))
+    await hookReady()
+    await app.evaluate((_e, hosts) => (globalThis as unknown as { __browserTabs: BrowserTabs }).__browserTabs.setTestHosts(hosts), { 'example.com': ['127.0.0.1'] })
 
     await createShell(page, dir)
     const [shell] = await page.evaluate(() => window.__tether.panelIds())
@@ -296,9 +309,20 @@ test('app md-preview: Ctrl+Shift+V, GFM, nothing hostile runs, live, scroll sync
     await page.waitForFunction(id => window.__tether.preview(id)!.scrollTop === 0, side.id)
     const web = (await linkRect('a[href^="https://example.com"]'))!
     await page.mouse.click(web.x + web.width / 2, web.y + web.height / 2)
-    await waitUntil(async () => (await externalOpened()).length === 1)
-    assert.deepEqual(await externalOpened(), ['https://example.com/pagina'], 'the web link went to the system browser')
-    opened.push(...(await externalOpened()))
+    await waitUntil(async () => (await browserTabs()).length === 1)
+    const webTab = (await browserTabs())[0]!
+    assert.equal(webTab.url, 'https://example.com/pagina', 'the web link opened this address in a tab of the tether browser')
+    assert.deepEqual(await externalOpened(), [], 'the system browser was not called')
+    opened.push(webTab.url)
+    // Close that tab now: it took the preview's place in its group, and a restored tab would load the page again after the restart
+    // (the resolver of the next run is not set yet). Then the preview is shown again, at the top, for the relative link.
+    await app.evaluate((_e, id) => { (globalThis as unknown as { __browserTabs: BrowserTabs }).__browserTabs.registry.close(id) }, webTab.tabId)
+    await waitUntil(async () => (await browserTabs()).length === 0)
+    await waitUntil(async () => (await page.locator('.tether-tab[data-pane-type="browser"]').count()) === 0)
+    await page.evaluate(id => window.__tether.activate(id), side.id)
+    await page.waitForFunction(id => (window.__tether.preview(id)?.blocks ?? 0) > 80, side.id)
+    await sideFrame().evaluate(() => window.scrollTo(0, 0))
+    await page.waitForFunction(id => window.__tether.preview(id)!.scrollTop === 0, side.id)
     const rel = (await linkRect('a[href="outro.md"]'))!
     await page.mouse.click(rel.x + rel.width / 2, rel.y + rel.height / 2)
     await page.waitForFunction(() => window.__tether.notes().some(n => /outro\.md$/.test(n.path)))
@@ -314,7 +338,8 @@ test('app md-preview: Ctrl+Shift+V, GFM, nothing hostile runs, live, scroll sync
     const heading = (await linkRect('#seção-final'))!
     const frameBox = (await page.locator(`.preview-panel[data-preview-id="${side.id}"] .preview-frame`).boundingBox())!
     assert.ok(heading.y >= frameBox.y && heading.y + heading.height <= frameBox.y + frameBox.height, `the anchor target is on screen in the preview (y ${heading.y}, frame ${frameBox.y}..${frameBox.y + frameBox.height})`)
-    assert.equal((await externalOpened()).length, 1, 'no other link went to the browser')
+    assert.deepEqual(await browserTabs(), [], 'no other link opened a browser tab')
+    assert.deepEqual(await externalOpened(), [], 'no link went to the system browser')
     assert.equal(await page.evaluate(() => window.__pwned), undefined)
 
     // 7. Kill the main process: the preview comes back, tied to the file.
