@@ -24,10 +24,10 @@ const closePopover = (): void => { document.dispatchEvent(new KeyboardEvent('key
 export function createStatus(ui: TetherUi, marks: Marks, list: () => readonly ChannelSummary[]): Disposable[] {
   /** What is for her in a channel: the lines addressed to her, the reactions that ask her and the polls that wait for her vote. */
   const marksOf = (id: string): { unread: number; toMe: number } => { const m = marks.of(id); return { unread: m.unread, toMe: m.toMe + marks.asksOf(id).length + marks.owedOf(id).length } }
+  /** The popover element the bar gave to `render` (one per icon, reused), to find the focus inside it. */
+  let shown: HTMLElement | undefined
   const render = (pop: HTMLElement): void => {
-    // A redraw while the popover is open (a choice or a link changed elsewhere) must not lose the focus: remember what had it.
-    const had = pop.contains(document.activeElement) ? (document.activeElement as HTMLElement) : undefined
-    const keep = had ? { channel: had.dataset.channel, group: had.dataset.group, more: had.classList.contains('ch-pop-more') } : undefined
+    shown = pop
     pop.replaceChildren()
     pop.classList.add('ch-pop')
     pop.append(el('h5', 'ch-pop-head', 'Canais'))
@@ -66,13 +66,24 @@ export function createStatus(ui: TetherUi, marks: Marks, list: () => readonly Ch
     more.type = 'button'
     more.addEventListener('click', () => { closePopover(); void ui.commands.run(CMD.open) })
     pop.append(more)
-    if (keep) {
-      const heads = [...pop.querySelectorAll<HTMLElement>('.ch-pop-group')]
-      const target = keep.more ? more
-        : (keep.channel !== undefined ? [...pop.querySelectorAll<HTMLElement>('.ch-pop-row')].find(r => r.dataset.channel === keep.channel) : undefined)
-          ?? heads.find(h => h.dataset.group === keep.group)
-      target?.focus()
-    }
+  }
+
+  /**
+   * Repaints the popover when it is open without losing the focus. The bar empties the popover before it calls `render`, so the
+   * focused element is noted here, before `update`, and given back after it (only if it fell to the body).
+   */
+  const redraw = (): void => {
+    const pop = shown
+    const had = pop && pop.contains(document.activeElement) ? (document.activeElement as HTMLElement) : undefined
+    const keep = had ? { channel: had.dataset.channel, group: had.dataset.group, more: had.classList.contains('ch-pop-more') } : undefined
+    handle.update()
+    if (!pop || !keep) return
+    const a = document.activeElement
+    if (a && a !== document.body) return
+    const target = keep.more ? pop.querySelector<HTMLElement>('.ch-pop-more')
+      : (keep.channel !== undefined ? [...pop.querySelectorAll<HTMLElement>('.ch-pop-row')].find(r => r.dataset.channel === keep.channel) : undefined)
+        ?? [...pop.querySelectorAll<HTMLElement>('.ch-pop-group')].find(h => h.dataset.group === keep.group)
+    target?.focus({ preventScroll: true })
   }
 
   const handle = ui.status.register({
@@ -92,5 +103,5 @@ export function createStatus(ui: TetherUi, marks: Marks, list: () => readonly Ch
   })
   // The popover redraws while open when the person's choice or a link changes (`update` repaints it only if it is open); both
   // subscriptions end with the extension.
-  return [handle, marks.onDidChange(() => handle.update()), channelGroupFolds.onDidChange(() => handle.update()), channelEmbeds.onDidChange(() => handle.update())]
+  return [handle, marks.onDidChange(redraw), channelGroupFolds.onDidChange(redraw), channelEmbeds.onDidChange(redraw)]
 }
