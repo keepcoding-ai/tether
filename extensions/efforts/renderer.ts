@@ -202,6 +202,8 @@ export function activate(ui: TetherUi): Disposable[] {
         return pane as unknown as IContentRenderer
       },
       tab: workbenchTab({ docked: () => effortEmbeds.docked() !== undefined, onDidChangeDock: l => effortEmbeds.onDidChangeDock(l), close: id => { ui.panes.close(id) } }),
+      // Each instance answers by itself, never by `live`.
+      work: 'content',
       has: id => id === WORKBENCH_PANE_ID && live !== undefined,
       // Its cards hold fields of their own; its content does not answer for them yet (pane-work.ts).
       work: 'content',

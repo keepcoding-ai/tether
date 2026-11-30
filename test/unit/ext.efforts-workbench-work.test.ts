@@ -45,7 +45,7 @@ const TITLE = '.ef-dialog input[aria-required]'
 const OWNER = '.ef-dialog [data-label="Dono"]'
 const DESK = '.ef-dialog [data-label="Mesa"]'
 const LABEL = '.ef-led'
-const TEXT = '.ef-led input[maxlength]'
+const TEXT = '.ef-led input[aria-required]'
 const has = (bench: { element: FakeElement }, selector: string): boolean => bench.element.querySelector(selector) !== null
 const value = (bench: { element: FakeElement }, selector: string): string | undefined => bench.element.querySelector(selector)?.value
 const words = (bench: { element: FakeElement }, selector: string): string => at(bench, `${selector} .tsel-t`).textContent
