@@ -69,7 +69,9 @@ test('app settings schema: type errors become markers, Ctrl+Space suggests regis
   const userDir = mkdtempSync(join(tmpdir(), 'tether-settingsschema-user-'))
   const settingsFile = join(userDir, 'settings.json')
   const otherFile = join(userDir, 'other.json')
-  writeFileSync(settingsFile, '{\n  // mine\n  "theme": "dark"\n}\n')
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  // (This is the file the app reads, TETHER_USER_DIR; `disabled` is read at start, so the rewrites below do not bring it back.)
+  writeFileSync(settingsFile, '{\n  // mine\n  "theme": "dark",\n  "extensions": { "disabled": ["computer"] }\n}\n')
   writeFileSync(otherFile, '{\n  "name": "x", "count": 3, "on": true, "none": null, // c\n  "list": ["a", 1]\n}\n')
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
@@ -115,9 +117,13 @@ test('app settings schema: type errors become markers, Ctrl+Space suggests regis
     await page.keyboard.insertText('"ext')
     await page.keyboard.press('Control+Space')
     await page.waitForSelector('.suggest-widget.visible')
-    await until('the suggestion', async () => /extensions\.note\.minimap/.test((await page.locator('.suggest-widget').textContent()) ?? ''))
+    // The list is virtualised (only the rows in view exist in the DOM) and every extension registers dotted keys, so `"ext`
+    // alone does not put minimap in view: check what is listed first, then narrow the word to the key itself.
+    await until('dotted keys are listed', async () => (await page.locator('.suggest-widget .monaco-list-row .label-name').count()) > 0)
     const labels = await page.locator('.suggest-widget .monaco-list-row .label-name').allTextContents()
     assert.ok(labels.length > 0 && labels.every(l => /^"?extensions\.\w/.test(l.trim())), `only dotted keys are suggested: ${JSON.stringify(labels)}`)
+    await page.keyboard.insertText('ensions.note.mini')
+    await until('the suggestion', async () => /extensions\.note\.minimap/.test((await page.locator('.suggest-widget').textContent()) ?? ''))
     await page.keyboard.press('Escape')
 
     // 3. An ordinary .json is coloured and carries no schema.
