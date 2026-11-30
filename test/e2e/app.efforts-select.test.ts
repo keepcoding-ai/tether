@@ -4,6 +4,9 @@
 //   2. Esc closes it, aria-expanded goes back to false and the focus returns to the button;
 //   3. Space opens it from the keyboard; the system <select> is gone from the Workbench;
 //   4. with more than eight options (the effort's "Mesa" with nine desks) typing filters the rows, and Enter picks the one left.
+//   5. the status: a dot on the button and on each row, a line before "Concluído", a letter finds, a second click closes, Tab goes on;
+//   6. "Nova frente": the list is over the dialog, Esc closes only the list, the keys pick the owner;
+//   7. in a narrow window the list stays inside it.
 // Run alone: node --test test/e2e/app.efforts-select.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,8 +15,8 @@ import { createRequire } from 'node:module'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { _electron, type ElectronApplication, type Page } from 'playwright-core'
-import { pickOption, selectText } from './select-kit.ts'
+import { _electron, type ElectronApplication, type Locator, type Page } from 'playwright-core'
+import { assertOnTop, pickOption, resizeTo, selectText, shootSelect } from './select-kit.ts'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
@@ -44,6 +47,12 @@ type Hooks = {
   createDesk(side: 'before' | 'after', relativeTo?: string): string
 }
 declare const window: { __tether: Hooks }
+
+/** The list scrolled to its last row. */
+async function assertLastSeen(row: Locator): Promise<void> {
+  const seen = await row.evaluate(li => { const r = li.getBoundingClientRect(), m = li.parentElement!.getBoundingClientRect(); return r.bottom <= m.bottom + 1 && r.top >= m.top - 1 })
+  assert.equal(seen, true, 'the last row is in view')
+}
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
@@ -205,6 +214,86 @@ test('efforts select: open, keys, pick, Esc, type to filter', { timeout: 420_000
     await page.screenshot({ path: join(SHOTS, 'seletor-filtro.png') })
     await page.keyboard.press('Escape')
     await page.locator('#ctx-menu').waitFor({ state: 'detached' })
+    await shootSelect(page, mesa, 'frente-mesa')
+
+    // ---- 5. the status select ----
+    console.log('step 5')
+    const menu = page.locator('#ctx-menu')
+    const focused = (): Promise<string | null> => page.evaluate(() => (document.activeElement as HTMLElement).textContent)
+    const status = page.locator('.ef-ep-status')
+    assert.equal(await status.getAttribute('aria-label'), 'Estado: Na fila', 'the name says the label and the choice')
+    assert.equal(await status.locator('.tsel-m .tsel-d').count(), 1, 'a dot on the button')
+    await status.click()
+    await menu.waitFor()
+    await assertOnTop(page)
+    assert.equal(await menu.locator('[role=menuitemradio] .tsel-d').count(), 5, 'a dot on each row')
+    assert.deepEqual(await menu.locator(':scope > li').evaluateAll(ls => ls.map(l => l.getAttribute('role') === 'separator' ? '--' : l.textContent)), ['Na fila', 'Andando', 'Parado', 'Para conferir', '--', 'Concluído'])
+    await page.keyboard.press('p')
+    assert.equal(await focused(), 'Parado')
+    await page.keyboard.press('p')
+    assert.equal(await focused(), 'Para conferir', 'the same letter walks')
+    await page.keyboard.press('End')
+    assert.equal(await focused(), 'Concluído')
+    await page.keyboard.press('Home')
+    assert.equal(await focused(), 'Na fila')
+    await status.click()
+    await menu.waitFor({ state: 'detached' })
+    assert.equal(await status.getAttribute('aria-expanded'), 'false', 'a click on the open select closes it')
+    await page.keyboard.press('ArrowDown')
+    await menu.waitFor()
+    await page.keyboard.press('Tab')
+    await menu.waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.activeElement !== document.body && !document.activeElement?.classList.contains('ef-ep-status')), true, 'Tab goes on from the button')
+    await status.focus()
+    await page.keyboard.press('Enter')
+    await menu.waitFor()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await menu.waitFor({ state: 'detached' })
+    await waitSnap('the status is written', x => col(x, 'doing').includes(e1))
+    assert.equal(await selectText(status), 'Andando')
+    await shootSelect(page, status, 'frente-estado')
+
+    // ---- 6. the dialog ----
+    console.log('step 6')
+    await page.evaluate(() => window.__tether.ext.efforts.open())
+    await page.locator('.ef-wb .ef-head .ef-btn.pri').click()
+    const owner = page.locator('.ef-dialog .tsel[data-label="Dono"]')
+    await owner.waitFor()
+    assert.equal(await selectText(owner), 'Escolha o dono')
+    await owner.focus()
+    await page.keyboard.press('Space')
+    await menu.waitFor()
+    await assertOnTop(page)
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'detached' })
+    assert.equal(await page.locator('.ef-dialog').count(), 1, 'Esc closed only the list')
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-label')), 'Dono')
+    await page.keyboard.press('ArrowDown')
+    await menu.waitFor()
+    await page.keyboard.press('b')
+    await page.keyboard.press('Enter')
+    await menu.waitFor({ state: 'detached' })
+    assert.equal(await selectText(owner), 'bia')
+    await shootSelect(page, owner, 'nova-frente-dono')
+    await shootSelect(page, page.locator('.ef-dialog .tsel[data-label="Mesa"]'), 'nova-frente-mesa')
+
+    // ---- 7. narrow ----
+    console.log('step 7')
+    await resizeTo(app, page, 420, 560)
+    const desk = page.locator('.ef-dialog .tsel[data-label="Mesa"]')
+    await desk.click()
+    await menu.waitFor()
+    await assertOnTop(page)
+    const last = menu.locator('[role=menuitemradio]').last()
+    await page.keyboard.press('End')
+    assert.equal(await last.evaluate(li => li === document.activeElement), true)
+    await assertLastSeen(last)
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'detached' })
+    await shootSelect(page, desk, 'estreita-nova-frente-mesa')
+    await page.keyboard.press('Escape')
+    await page.locator('.ef-dialog').waitFor({ state: 'detached' })
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

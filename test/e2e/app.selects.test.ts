@@ -1,40 +1,32 @@
-// E2E of the dialog <select>s (customizable select, appearance: base-select) in the Electron app, against the real
-// tetherd on a private home/pipe, hidden window:
-//   1. this Chromium supports base-select, and the dialog select renders with it (selectedcontent);
-//   2. the terminal font (in "Tema do tether…") opens, the keyboard picks a font and it lands in the appearance;
-//   3. disabled is muted; screenshots, light and dark: closed, hover, focused, open (clipped, disk is tight).
-// Every kill goes through test/kill.ts.
+// E2E of the tether's select (app/renderer/select-button.ts) on the core's screens, in the Electron app against the real
+// tetherd on a private home/pipe/user folder, hidden window:
+//   1. "Tema do tether…" (a modal dialog): the list is over the dialog, Esc closes only the list, the keyboard picks a font
+//      and it lands in the appearance, each row in its own face;
+//   2. "Configurações": a choice setting by the mouse and by the keyboard, its "Redefinir", the disabled look;
+//   3. "Atalhos de teclado": the filter.
+// With TETHER_SHOT_DIR set, each select open, dark and light. Every kill goes through test/kill.ts.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { assertOnTop, pickFont, pickOption, resizeTo, selectText, shootSelect } from './select-kit.ts'
 
 type Hooks = {
   connection(): { connected: boolean; pid?: number } | undefined
-  theme(): { setting: string; scheme: 'light' | 'dark' }
   terminalAppearance(): { font: string }
+  settingsScreen(): { rows: { key: string; value: unknown; configured: boolean; text: string }[] }[]
+  runCommand(id: string): Promise<string>
 }
-type El = {
-  matches(s: string): boolean
-  querySelector(s: string): unknown
-  querySelectorAll(s: string): ArrayLike<{ getBoundingClientRect(): { top: number; bottom: number; left: number; right: number } }>
-  blur(): void
-  disabled: boolean
-}
-declare const window: { __tether: Hooks; innerWidth: number; innerHeight: number }
-declare const document: { documentElement: { dataset: Record<string, string | undefined> } }
-declare const CSS: { supports(p: string, v: string): boolean }
-declare function getComputedStyle(el: unknown): { appearance: string; opacity: string }
+declare const window: { __tether: Hooks }
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
-const artifacts = join(root, 'test', 'e2e', 'artifacts')
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const pipe = `\\\\.\\pipe\\tether-selects-${process.pid}`
@@ -45,11 +37,12 @@ function pidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
 }
 
-async function launch(home: string): Promise<{ app: ElectronApplication; page: Page }> {
+async function launch(home: string, userDir: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.startsWith('CLAUDE')) env[k] = v
   env.TETHER_PIPE = pipe
   env.TETHER_HOME = home
+  env.TETHER_USER_DIR = userDir
   env.TETHER_E2E_HIDDEN = '1'
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   const page = await app.firstWindow()
@@ -58,93 +51,115 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   return { app, page }
 }
 
-const isOpen = (page: Page, sel: string): Promise<boolean> => page.locator(sel).evaluate(el => (el as unknown as El).matches(':open'))
-
-/** Clip around the select and, when open, its picker (top layer, outside the select's own box). */
-async function shot(page: Page, sel: string, name: string, pad = 10): Promise<void> {
-  const box = (await page.locator(sel).boundingBox())!
-  const picker = await page.locator(sel).evaluate(node => {
-    const el = node as unknown as El
-    if (!el.matches(':open')) return null
-    const rs = Array.from(el.querySelectorAll('option')).map(o => o.getBoundingClientRect())
-    return { top: Math.min(...rs.map(r => r.top)) - 6, bottom: Math.max(...rs.map(r => r.bottom)) + 6, left: Math.min(...rs.map(r => r.left)) - 6, right: Math.max(...rs.map(r => r.right)) + 6 }
-  })
-  let x0 = box.x, y0 = box.y, x1 = box.x + box.width, y1 = box.y + box.height
-  if (picker) { x0 = Math.min(x0, picker.left); y0 = Math.min(y0, picker.top); x1 = Math.max(x1, picker.right); y1 = Math.max(y1, picker.bottom) }
-  const vp = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
-  const x = Math.max(0, x0 - pad), y = Math.max(0, y0 - pad)
-  const clip = { x, y, width: Math.min(vp.width - x, x1 - x + pad), height: Math.min(vp.height - y, y1 - y + pad) }
-  await page.screenshot({ path: join(artifacts, name), clip })
-}
-
-async function shoot(page: Page, sel: string, prefix: string, scheme: string, optionIndex: number): Promise<void> {
-  await page.mouse.move(1, 500)
-  await page.locator(sel).evaluate(el => (el as unknown as El).blur())
-  await sleep(200)
-  await shot(page, sel, `${prefix}-closed-${scheme}.png`)
-  await page.hover(sel); await sleep(250)
-  await shot(page, sel, `${prefix}-hover-${scheme}.png`)
-  await page.mouse.move(1, 500)
-  await page.locator(sel).focus(); await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab'); await sleep(200)
-  await shot(page, sel, `${prefix}-focus-${scheme}.png`)
-  await page.click(sel); await sleep(300)
-  assert.equal(await isOpen(page, sel), true, `${sel} opens on click`)
-  await page.locator(`${sel} option`).nth(optionIndex).hover(); await sleep(200)
-  await shot(page, sel, `${prefix}-open-${scheme}.png`)
-  await page.keyboard.press('Escape'); await sleep(200)
-  assert.equal(await isOpen(page, sel), false, `${sel} closes on Escape`)
-}
-
-async function pick(page: Page, sel: string, opener: string, key: string): Promise<void> {
-  await page.locator(sel).focus()
-  await page.keyboard.press(opener); await sleep(250)
-  assert.equal(await isOpen(page, sel), true, `${opener} opens ${sel}`)
-  await page.keyboard.press(key)
-  await page.keyboard.press('Enter'); await sleep(150)
-}
-
-test('selects: base-select dialog trigger + menu-like picker, keyboard selection applies, light and dark', async () => {
+test('selects: the font dialog, the settings and the shortcuts use the tether\'s select, by mouse and keyboard', async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
-  mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-selectstest-'))
+  const userDir = mkdtempSync(join(tmpdir(), 'tether-selectstest-user-'))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
     let page: Page
-    ;({ app, page } = await launch(home))
+    ;({ app, page } = await launch(home, userDir))
     const daemonPid = (await page.evaluate(() => window.__tether.connection()))?.pid
     assert.ok(daemonPid && pidAlive(daemonPid), 'the app spawned a tetherd')
     daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
+    const menu = page.locator('#ctx-menu.tsel-menu')
+    const run = (id: string): Promise<unknown> => page.evaluate(c => window.__tether.runCommand(c), id)
 
-    // 1. Support in this Electron's Chromium, and the dialog select actually uses it.
-    assert.equal(await page.evaluate(() => CSS.supports('appearance', 'base-select')), true, 'appearance: base-select')
-    const s = await page.locator('#term-font').evaluate(el => ({ app: getComputedStyle(el).appearance, sc: !!(el as unknown as El).querySelector('selectedcontent') }))
-    assert.equal(s.app, 'base-select', '#term-font renders as base-select')
-    assert.ok(s.sc, '#term-font has a selectedcontent')
-
-    // 2. Terminal font, in its dialog.
-    await page.evaluate(() => (globalThis as unknown as { __tether: { runCommand(id: string): Promise<unknown> } }).__tether.runCommand('terminal.theme'))
+    // 1. The terminal font, in its modal dialog.
+    await run('terminal.theme')
     await page.waitForSelector('#dlg-term-theme[open]')
-    const font = '#term-font'
-    const before = (await page.evaluate(() => window.__tether.terminalAppearance())).font
-    const last = (await page.locator(`${font} option`).last().getAttribute('value'))!
-    assert.notEqual(last, before)
-    await pick(page, font, 'Enter', 'End')
-    await page.waitForFunction(f => window.__tether.terminalAppearance().font === f, last)
-    assert.equal(await page.inputValue(font), last, 'keyboard pick lands in the select and the appearance')
-    await page.selectOption(font, before)
+    const font = page.locator('#term-font')
+    const fontNow = async (): Promise<string> => (await page.evaluate(() => window.__tether.terminalAppearance())).font
+    const before = await fontNow()
+    await font.focus()
+    await page.keyboard.press('Enter')
+    await menu.waitFor()
+    await assertOnTop(page)
+    const faces = await menu.locator('[role=menuitemradio]').evaluateAll(ls => ls.map(l => (l as unknown as { style: { fontFamily: string } }).style.fontFamily))
+    assert.equal(new Set(faces).size, faces.length, 'each row is written in its own face')
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'detached' })
+    assert.equal(await page.locator('#dlg-term-theme[open]').count(), 1, 'Esc closed only the list')
+    assert.equal(await font.evaluate(b => b === b.ownerDocument.activeElement), true, 'the focus is back on the button')
+    await page.keyboard.press('Space')
+    await menu.waitFor()
+    await page.keyboard.press('End')
+    await page.keyboard.press('Enter')
+    await menu.waitFor({ state: 'detached' })
+    const picked = await font.getAttribute('value')
+    assert.notEqual(picked, before)
+    await page.waitForFunction(f => window.__tether.terminalAppearance().font === f, picked)
+    await pickFont(page, before)
     await page.waitForFunction(f => window.__tether.terminalAppearance().font === f, before)
+    await shootSelect(page, font, 'tema-fonte')
+    // A narrow, short window: the list stays inside it, scrolls, and reaches its last row without closing.
+    await resizeTo(app, page, 420, 300)
+    await font.scrollIntoViewIfNeeded()
+    await font.click()
+    await menu.waitFor()
+    await assertOnTop(page)
+    await page.keyboard.press('End')
+    const lastRow = await menu.locator('[role=menuitemradio]').last().evaluate(li => {
+      const r = li.getBoundingClientRect(), m = li.parentElement!.getBoundingClientRect()
+      return { focus: li === li.ownerDocument.activeElement, seen: r.top >= m.top - 1 && r.bottom <= m.bottom + 1 }
+    })
+    assert.deepEqual(lastRow, { focus: true, seen: true }, 'End reaches the last row and shows it')
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'detached' })
+    await shootSelect(page, font, 'estreita-tema-fonte')
+    await resizeTo(app, page, 1400, 860)
+    await page.locator('#btn-term-theme-done').click()
 
-    // 3. Disabled: muted.
-    await page.locator(font).evaluate(el => { (el as unknown as El).disabled = true })
-    assert.equal(await page.locator(font).evaluate(el => getComputedStyle(el).opacity), '0.45', 'disabled is muted')
-    await page.locator(font).evaluate(el => { (el as unknown as El).disabled = false })
-
-    for (const scheme of ['light', 'dark'] as const) {
-      await page.evaluate(s => { document.documentElement.dataset.theme = s }, scheme) // the dialog stays open
-      await shoot(page, font, 'select-font', scheme, 1)
+    // 2. The settings.
+    await run('settings.show')
+    const KEY = 'ui.dimLevel'
+    const item = page.locator(`.st-pane .st-item[data-key="${KEY}"]`)
+    const level = item.locator('.st-select')
+    await level.waitFor()
+    const row = () => page.evaluate(k => window.__tether.settingsScreen()[0]?.rows.find(r => r.key === k), KEY)
+    const until = async (what: string, ok: (r: { value: unknown; configured: boolean; text: string }) => boolean): Promise<void> => {
+      const end = Date.now() + 10_000
+      for (;;) {
+        const r = await row()
+        if (r && ok(r)) return
+        if (Date.now() > end) assert.fail(`never: ${what} (${JSON.stringify(r)})`)
+        await sleep(100)
+      }
     }
+    const first = (await row())!
+    const firstText = await selectText(level)
+    const other = firstText === 'Forte' ? 'Fraco' : 'Forte'
+    await level.scrollIntoViewIfNeeded()
+    await level.click()
+    await menu.waitFor()
+    await assertOnTop(page)
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'detached' })
+    assert.equal(await level.count(), 1, 'Esc closed only the list, not the settings card')
+    await pickOption(page, level, other)
+    await until('the mouse pick is written', r => r.configured && r.value !== first.value)
+    assert.equal(await selectText(level), other)
+    await shootSelect(page, level, 'configuracoes')
+    await item.locator('.st-reset').click()
+    await until('reset goes back to the default', r => !r.configured && r.value === first.value)
+    assert.equal(await selectText(level), firstText)
+    await level.focus()
+    await page.keyboard.press('ArrowDown')
+    await menu.waitFor()
+    await page.keyboard.press(other[0]!.toLowerCase())
+    await page.keyboard.press('Enter')
+    await until('the keyboard pick is written', r => r.configured && r.value !== first.value)
+
+    // 3. The shortcuts' filter.
+    await run('keybindings.show')
+    const filter = page.locator('.kb-filter')
+    await filter.waitFor()
+    assert.equal(await selectText(filter), 'Todos')
+    await shootSelect(page, filter, 'atalhos-filtro')
+    await pickOption(page, filter, 'Sem atalho')
+    assert.equal(await filter.getAttribute('value'), 'unbound')
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) {
@@ -154,7 +169,7 @@ test('selects: base-select dialog trigger + menu-like picker, keyboard selection
     const deadline = Date.now() + 10_000
     while (Date.now() < deadline && daemons.some(d => pidAlive(d.pid))) await sleep(200)
     for (let i = 0; i < 5; i++) {
-      try { rmSync(home, { recursive: true, force: true }); break } catch { await sleep(300) }
+      try { for (const d of [home, userDir]) rmSync(d, { recursive: true, force: true }); break } catch { await sleep(300) }
     }
   }
 })

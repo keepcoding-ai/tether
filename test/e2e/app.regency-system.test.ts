@@ -43,7 +43,7 @@ import type { RegencyLayout } from '../../extensions/regency/renderer/layout-rul
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
-import { pickOption } from './select-kit.ts'
+import { pickOption, shootSelect } from './select-kit.ts'
 
 type SysRow = { key: string; text: string; state?: string; acts: string[]; panel?: string }
 type SysSnap = { column: string; section: string; dot: { foot: boolean; edge: boolean; tip: string }; view: { section: string; paints: number; rows: SysRow[]; empty?: string; foot: string } }
@@ -409,6 +409,7 @@ test('regency system: the column, processes, record, in use, red dot, ronda, pro
     await page.click('.rg-sys-tab[data-section="ronda"]')
     await until('two agents, no ronda', async () => { const s = await sys(); return s.view.rows.filter(r => r.key.startsWith('ronda:') && /sem ronda/.test(r.text)).length === 2 })
     await act(`ronda:${a}`, 'ronda-on').click()
+    await shootSelect(page, row(`ronda:${a}`).locator('[data-field="interval"]'), 'regencia-ronda')
     await pickOption(page, row(`ronda:${a}`).locator('[data-field="interval"]'), 'a cada 10 min')
     await row(`ronda:${a}`).locator('[data-field="criterion"]').fill('bateria verde')
     await inPanel(`ronda:${a}`, 'ronda-go').click()
