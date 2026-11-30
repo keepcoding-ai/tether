@@ -5,14 +5,14 @@
 //   3. preset, font, weight, size and line height change every pane at once and land in settings.json;
 //   4. the light/dark pair follows the app theme; "Restaurar padrão" brings the defaults back;
 //   5. a choice survives killing the window by PID and relaunching;
-//   6. ligatures: on by default with Fira Code (panes and sample, pixel proof against the switch off), the switch
-//      follows the font (Cascadia: off and disabled; JetBrains Mono: off, enabled; Fira Code: on again), and an
-//      "off" choice survives a relaunch.
+//   6. ligatures: off by default with every font (panes and sample, pixel proof against the switch on), the switch
+//      takes the font's default when one is chosen, even if it was on (Cascadia: off and disabled; JetBrains Mono and
+//      Fira Code: off, enabled), and an "on" and an "off" choice survive a relaunch.
 // Screenshots are clipped to the dialog / the pane (disk is tight). Every kill goes through test/kill.ts.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -193,6 +193,8 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-termtheme-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   // The panels' cwd (not a repository): the note opened below is born in its .tether/notes, outside the repo.
   const work = mkdtempSync(join(tmpdir(), 'tether-termtheme-work-'))
   const daemons: Owned[] = []
@@ -215,7 +217,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     // A note, for the editor's look.
     assert.equal(await page.evaluate(() => window.__tether.runCommand('note.new')), 'ran')
     await page.waitForSelector('.note-panel .monaco-editor .view-lines')
-    await assertInterface(page, 'Fira Code', true)
+    await assertInterface(page, 'Fira Code', false)
     await sleep(400)
     await page.screenshot({ path: join(artifacts, 'terminal-theme-window.png') })
     assert.equal(await hooks.fontLoaded(page, '350 14px "Fira Code"'), true, 'Fira Code regular face loaded')
@@ -270,37 +272,41 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     await page.screenshot({ path: join(artifacts, `terminal-theme-dialog-${scheme0}.png`), clip: box })
     assert.ok(await savePaint(page, '#term-sample .xterm-screen', `terminal-theme-sample-${scheme0}.png`, 700, 130) > 500, 'the sample painted')
 
-    // 6a. Ligatures on by default (Fira Code); unchecking turns them off in every pane and in the sample, and the
+    // 6a. Ligatures off by default (Fira Code); checking turns them on in every pane and in the sample, and the
     // sample's pixels change (same font, same scheme: only the joined `=>`/`!=` differ). WebGL is reloaded, not lost.
-    assert.deepEqual(await ligaturesSwitch(page), { checked: true, disabled: false })
-    assert.equal(sample.ligatures, true, 'the sample has the ligatures addon')
+    assert.deepEqual(await ligaturesSwitch(page), { checked: false, disabled: false })
+    assert.equal(sample.ligatures, false, 'the sample has no ligatures addon')
     if (renderer === 'webgl') {
       const sampleSel = '#term-sample .xterm-screen'
+      const ligOff = (await hooks.paint(page, sampleSel, 700, 130))!
+      await savePaint(page, sampleSel, 'terminal-theme-sample-ligatures-off.png', 700, 130)
+      await page.check('#term-ligatures')
+      await waitAppearance(page, { ligatures: true })
+      assert.equal((saved(home) as TerminalAppearance).ligatures, true, 'settings.json has ligatures on')
+      await assertPanes(page, ids, { ...DEFAULT_APPEARANCE, ligatures: true }, 'Fira Code')
+      assert.equal((await hooks.sample(page))!.ligatures, true)
+      await assertInterface(page, 'Fira Code', true)
+      assert.equal((await hooks.options(page, first))!.renderer, 'webgl', 'WebGL is back after the ligatures change')
+      await sleep(400)
       const ligOn = (await hooks.paint(page, sampleSel, 700, 130))!
       await savePaint(page, sampleSel, 'terminal-theme-sample-ligatures-on.png', 700, 130)
+      assert.notEqual(ligOn.png, ligOff.png, 'the sample paints differently with ligatures')
       await page.uncheck('#term-ligatures')
       await waitAppearance(page, { ligatures: false })
       assert.equal((saved(home) as TerminalAppearance).ligatures, false, 'settings.json has ligatures off')
-      await assertPanes(page, ids, { ...DEFAULT_APPEARANCE, ligatures: false }, 'Fira Code')
-      assert.equal((await hooks.sample(page))!.ligatures, false)
       await assertInterface(page, 'Fira Code', false)
-      assert.equal((await hooks.options(page, first))!.renderer, 'webgl', 'WebGL is back after the ligatures change')
-      await sleep(400)
-      const ligOff = (await hooks.paint(page, sampleSel, 700, 130))!
-      await savePaint(page, sampleSel, 'terminal-theme-sample-ligatures-off.png', 700, 130)
-      assert.notEqual(ligOff.png, ligOn.png, 'the sample paints differently without ligatures')
-      await page.check('#term-ligatures')
-      await waitAppearance(page, { ligatures: true })
-      await assertInterface(page, 'Fira Code', true)
       await assertPanes(page, ids, DEFAULT_APPEARANCE, 'Fira Code')
       await sleep(400)
-      assert.equal((await hooks.paint(page, sampleSel, 700, 130))!.png, ligOn.png, 'checked again, the sample paints as it did')
+      assert.equal((await hooks.paint(page, sampleSel, 700, 130))!.png, ligOff.png, 'unchecked again, the sample paints as it did')
     }
 
-    // 3. Preset, font, weight, size, line height: every pane follows, settings.json remembers.
+    // 3. Preset, font, weight, size, line height: every pane follows, settings.json remembers. Ligatures are on here,
+    // so that the font without them, chosen below, has something to turn off.
+    await page.check('#term-ligatures')
+    await waitAppearance(page, { ligatures: true })
     await page.check('input[name=term-preset][value=catppuccin]')
     await waitAppearance(page, { preset: 'catppuccin' })
-    await assertPanes(page, ids, { ...DEFAULT_APPEARANCE, preset: 'catppuccin' }, 'Fira Code')
+    await assertPanes(page, ids, { ...DEFAULT_APPEARANCE, preset: 'catppuccin', ligatures: true }, 'Fira Code')
     assert.equal((saved(home) as TerminalAppearance).preset, 'catppuccin', 'settings.json has the preset')
     assert.equal((await hooks.sample(page))!.background, (await hooks.theme(page, first))!.background, 'the sample sits on the panes\' background')
 
@@ -333,7 +339,8 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     assert.equal(await page.locator('#term-weight').getAttribute('min'), '200')
     assert.ok((await hooks.options(page, first))!.fontFamily.startsWith('"Cascadia Mono Bundled"'))
 
-    // 6b. The switch takes the default of each font chosen: Cascadia none (disabled), JetBrains Mono off, Fira Code on.
+    // 6b. The switch takes the default of each font chosen: Cascadia none (disabled), JetBrains Mono off, Fira Code off
+    // (even coming from a font with ligatures turned on).
     assert.deepEqual(await ligaturesSwitch(page), { checked: false, disabled: true }, 'Cascadia Mono: off and disabled')
     await pickFont(page, 'jetbrains-mono')
     await waitAppearance(page, { font: 'jetbrains-mono' })
@@ -355,9 +362,16 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
       await savePaint(page, sampleSel, 'terminal-theme-sample-jetbrains-ligatures-on.png', 700, 130)
       assert.notEqual(jbOn.png, jbOff.png, 'JetBrains Mono (not installed) paints its ligatures')
     }
+    await page.check('#term-ligatures')
+    await waitAppearance(page, { font: 'jetbrains-mono', ligatures: true })
     await pickFont(page, 'fira-code')
+    await waitAppearance(page, { font: 'fira-code', ligatures: false })
+    assert.deepEqual(await ligaturesSwitch(page), { checked: false, disabled: false }, 'Fira Code: its default (off), not what JetBrains Mono had')
+    for (const id of ids) assert.equal((await hooks.options(page, id))!.ligatures, false, `${id}: ligatures off with the font's default`)
+    assert.equal((await hooks.sample(page))!.ligatures, false)
+    await page.check('#term-ligatures')
     await waitAppearance(page, { font: 'fira-code', ligatures: true })
-    assert.deepEqual(await ligaturesSwitch(page), { checked: true, disabled: false }, 'Fira Code: on again')
+    assert.deepEqual(await ligaturesSwitch(page), { checked: true, disabled: false }, 'Fira Code: turned on')
     for (const id of ids) assert.equal((await hooks.options(page, id))!.ligatures, true, `${id}: ligatures back on`)
     assert.equal((await hooks.sample(page))!.ligatures, true)
     await pickFont(page, 'cascadia-mono')
@@ -375,14 +389,17 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     await page.screenshot({ path: join(artifacts, `terminal-theme-dialog-${other}.png`), clip: box2 })
     assert.ok(await savePaint(page, '#term-sample .xterm-screen', `terminal-theme-sample-${other}.png`, 700, 130) > 500, 'the sample painted (other scheme)')
 
-    // "Restaurar padrão".
+    // "Restaurar padrão", from a font with ligatures turned on: they go off with the rest.
+    await pickFont(page, 'fira-code')
+    await page.check('#term-ligatures')
+    await waitAppearance(page, { font: 'fira-code', ligatures: true })
     await page.click('#btn-term-theme-reset')
     await waitAppearance(page, DEFAULT_APPEARANCE)
     await assertPanes(page, ids, DEFAULT_APPEARANCE, 'Fira Code')
     assert.deepEqual(saved(home), DEFAULT_APPEARANCE)
     assert.equal(await page.locator('input[name=term-preset]:checked').getAttribute('value'), 'github')
-    assert.deepEqual(await ligaturesSwitch(page), { checked: true, disabled: false }, 'reset: Fira Code with ligatures')
-    assert.equal((await hooks.sample(page))!.ligatures, true)
+    assert.deepEqual(await ligaturesSwitch(page), { checked: false, disabled: false }, 'reset: Fira Code without ligatures')
+    assert.equal((await hooks.sample(page))!.ligatures, false)
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => document.querySelector('#dlg-term-theme')?.open === false)
 
@@ -417,11 +434,30 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     await page.waitForSelector('.note-panel .monaco-editor .view-lines')
     await assertInterface(page, 'Ubuntu Sans Mono', false)
 
-    // 6c. Fira Code with ligatures turned off survives a relaunch: the panes open without the addon.
+    // 6c. Fira Code with ligatures turned on survives a relaunch (the panes open with the addon), and turned off too (without it).
     await page.evaluate(() => window.__tether.openTerminalTheme())
     await page.waitForSelector('#dlg-term-theme[open]')
     await pickFont(page, 'fira-code')
-    await waitAppearance(page, { font: 'fira-code', ligatures: true })
+    await waitAppearance(page, { font: 'fira-code', ligatures: false })
+    await page.check('#term-ligatures')
+    await waitAppearance(page, { ligatures: true })
+    await page.keyboard.press('Escape')
+    const firaOn: TerminalAppearance = { ...chosen, font: 'fira-code', ligatures: true }
+    assert.deepEqual(saved(home), firaOn)
+    await killElectron(app, root)
+    app = undefined
+    ;({ app, page } = await launch(home))
+    assert.deepEqual(await hooks.appearance(page), firaOn, 'comes back with ligatures on')
+    await page.waitForFunction(n => window.__tether.panelIds().length === n, ids.length + 1)
+    const withLigatures = (await page.evaluate(() => window.__tether.panelIds())).filter(id => ids.includes(id))
+    await page.waitForSelector('.note-panel .monaco-editor .view-lines')
+    await assertInterface(page, 'Fira Code', true)
+    await page.waitForFunction(ids => ids.every(id => window.__tether.termOptions(id)?.renderer === 'webgl' || window.__tether.termOptions(id)?.renderer === 'dom'), withLigatures)
+    await assertPanes(page, withLigatures, firaOn, 'Fira Code')
+    await page.evaluate(() => window.__tether.openTerminalTheme())
+    await page.waitForSelector('#dlg-term-theme[open]')
+    assert.deepEqual(await ligaturesSwitch(page), { checked: true, disabled: false })
+    assert.equal((await hooks.sample(page))!.ligatures, true)
     await page.uncheck('#term-ligatures')
     await waitAppearance(page, { ligatures: false })
     await page.keyboard.press('Escape')
@@ -446,8 +482,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     // A corrupt or foreign value in settings.json falls back to the defaults.
     await killElectron(app, root)
     app = undefined
-    const { writeFileSync } = await import('node:fs')
-    writeFileSync(join(home, 'settings.json'), JSON.stringify({ terminal: { preset: 'solarized', font: 'fira', fontSize: 'huge', ligatures: 'yes' } }))
+    writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] }, terminal: { preset: 'solarized', font: 'fira', fontSize: 'huge', ligatures: 'yes' } }))
     ;({ app, page } = await launch(home))
     assert.deepEqual(await hooks.appearance(page), DEFAULT_APPEARANCE, 'unknown ids → defaults')
   } finally {
