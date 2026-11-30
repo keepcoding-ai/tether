@@ -307,6 +307,9 @@ export class RegencyPane {
   private signature = ''
   private ro: ResizeObserver | undefined
   private disposed = false
+  /** The last thing the person used was the keyboard (undefined: nothing yet, the browser decides). */
+  private byKeys: boolean | undefined
+  private readonly onInput = (ev: Event): void => { this.byKeys = ev.type === 'keydown' }
 
   constructor(host: RegencyHost) {
     this.host = host
@@ -334,6 +337,7 @@ export class RegencyPane {
     if (p.keepTab === true) this.opened = true
     this.groupSub?.dispose()
     this.groupSub = channelGroupFolds.onDidChange(() => this.paint())
+    for (const type of ['keydown', 'pointerdown']) window.addEventListener(type, this.onInput, true)
     this.setShown(this.host.visible())
     this.left.setAttribute('aria-label', 'Esperam você e canais')
     this.efHost.hidden = true
@@ -491,10 +495,16 @@ export class RegencyPane {
     if (active && this.element.contains(active)) this.holdFocus()
   }
 
-  /** The pane itself takes the keyboard unless something visible in it has it. */
+  /**
+   * The pane itself takes the keyboard unless something visible in it has it. Its ring shows only when the person came by keys:
+   * on its own the browser also shows it after a click on what keeps the focus where it was (the capsule, from a terminal).
+   */
   private holdFocus(): void {
     const a = document.activeElement
-    if (!a || !this.element.contains(a) || a.getClientRects().length === 0) this.element.focus({ preventScroll: true })
+    if (!a || !this.element.contains(a) || a.getClientRects().length === 0) {
+      const how: FocusOptions & { focusVisible?: boolean } = { preventScroll: true, ...(this.byKeys === undefined ? {} : { focusVisible: this.byKeys }) }
+      this.element.focus(how)
+    }
   }
 
   /** Where the keyboard is among the side places (for the tier's change). */
@@ -1045,6 +1055,7 @@ export class RegencyPane {
   dispose(): void {
     this.disposed = true
     document.removeEventListener('pointerdown', this.onOutside, true)
+    for (const type of ['keydown', 'pointerdown']) window.removeEventListener(type, this.onInput, true)
     this.ro?.disconnect()
     this.menuWatch?.disconnect()
     this.groupSub?.dispose()

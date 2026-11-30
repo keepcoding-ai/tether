@@ -446,6 +446,38 @@ test('regency tiers: the tablet and the TV designs, and back to the desktop', { 
     for (const sel of ['.rg-side-seg', '.rg-trail', '.rg-qcol', '.rg-srail', '.rg-tabbar']) assert.equal(await shown(`.rg > ${sel}`), false, `${sel} out of the layout`)
     assert.equal(await shown('.rg-right .rg-reserved .rg-sys-open'), true, 'the foot carries "Sistema" again')
     assert.equal(await desk(), DESK, 'nothing came forward')
+
+    // ---- 4. the line the person goes to still turns the tablet's column; the automatic focus does not ----
+    console.log('step 4: the person\'s line')
+    await page.evaluate(() => window.__tether.ext.regency.select(undefined as unknown as string))
+    await until('no channel in the centre', async () => (await layout())?.channelId === undefined)
+    // The steps before left the side column on "Mesas": back to who waits, as a person who never turned it.
+    await widen(1024)
+    await until('the tablet, to turn the column back', async () => (await tiers()).tier === 'tablet')
+    await page.click('.rg-side-b[data-side="waiting"]')
+    await until('the column on who waits', async () => (await tiers()).side === 'waiting')
+    await widen(1500)
+    await until('the desktop to enter from', async () => (await tiers()).tier === 'desktop', 20_000)
+    await leave()
+    await enter()
+    await until('the keyboard is on the pane', async () => (await keyboard()).pane)
+    await widen(1024)
+    await until('the tablet by the automatic focus', async () => (await tiers()).tier === 'tablet')
+    await frames()
+    assert.equal((await tiers()).side, 'waiting', 'the automatic focus does not turn the column')
+    await page.screenshot({ path: join(SHOTS, 'tablet-entrada-sem-canal.png') })
+    await widen(1500)
+    await until('the desktop again', async () => (await tiers()).tier === 'desktop', 20_000)
+    // The person walks there by keys: Tab until the tree has the keyboard, then the arrows to the agent's line.
+    for (let i = 0; i < 60 && !((await keyboard()).column === 'right' && (await keyboard()).line); i++) await page.keyboard.press('Tab')
+    for (let i = 0; i < 10 && (await keyboard()).line !== `agent:${a}`; i++) await page.keyboard.press('ArrowDown')
+    assert.equal((await keyboard()).line, `agent:${a}`, 'she is on the line of the agent')
+    await widen(1024)
+    await until('the tablet by the person\'s line', async () => (await tiers()).tier === 'tablet')
+    await frames()
+    assert.equal((await tiers()).side, 'tether', 'the column follows the line the person is on')
+    const held = await keyboard()
+    assert.ok(held.column === 'right' && held.shows && held.line === `agent:${a}`, `the line keeps the keyboard, in view: ${JSON.stringify(held)}`)
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})
