@@ -150,7 +150,11 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     assert.match(texts[0]!, /canal da mesa · \d+ membros? · dono: /)
     const conferencia = texts.find(t => t.includes('#conferencia'))!
     assert.match(conferencia, /1 membro · dono: Você/)
-    assert.ok(texts.find(t => t.includes('#revisao'))?.includes('encerrado'), 'the closed one is listed apart in "Abrir canal…"')
+    // "Encerrados" is born folded (by decision): the person opens the group, then the closed one is listed.
+    await page.locator('dialog.picker li.pk-fold[data-group="Encerrados"]').click()
+    await page.waitForFunction(() => document.querySelector('dialog.picker li.pk-fold[data-group="Encerrados"]')?.getAttribute('aria-expanded') === 'true')
+    const textsOpen = await rows.allInnerTexts()
+    assert.ok(textsOpen.find(t => t.includes('#revisao'))?.includes('encerrado'), 'the closed one is listed apart in "Abrir canal…"')
     assert.equal(await page.locator('dialog.picker li.pk-item.selected').innerText().then(t => t.includes('#obra')), true, 'the featured row is the selected one')
     await page.screenshot({ path: join(SHOTS, 'seletor-abrir.png') })
     await page.keyboard.press('Enter')

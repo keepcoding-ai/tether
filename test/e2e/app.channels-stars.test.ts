@@ -194,8 +194,8 @@ test('channel stars: Regency, popover, picker, menu, close and reload', { timeou
       await until('the Regency desk is the active one', async () => (await page.evaluate(() => window.__tether.activeDesk())) === REGENCY_DESK, 30_000)
       // An effort's tab opens inside this very desk and covers the Regency's tab: the person clicks the Regency's tab (once).
       const list = page.locator('.rg-efforts').first()
-      await until('the Regency\'s pane is drawn', async () => (await list.count()) === 1 || (await page.locator('.dv-tab:has(.tether-tab.regency)').count()) === 1, 30_000)
-      if (!(await list.isVisible())) await page.locator('.dv-tab:has(.tether-tab.regency)').click()
+      await until('the Regency\'s pane is drawn', async () => (await list.count()) === 1 || (await page.locator('.dv-tab:has(.tether-tab[data-pane-type="regency"])').count()) === 1, 30_000)
+      if (!(await list.isVisible())) await page.locator('.dv-tab:has(.tether-tab[data-pane-type="regency"])').click()
       await until('the Regency\'s list is visible', async () => (await list.isVisible()), 30_000)
     }
 

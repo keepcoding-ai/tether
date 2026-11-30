@@ -34,6 +34,7 @@ type Hooks = {
   slots(): SlotState[]
   applyState(s: SlotState): void
   peekState(): { open: boolean; slotId?: string; routed: boolean }
+  runCommand(id: string): Promise<string>
   ext: { channels: { run(id: string, arg?: unknown): void } }
 }
 declare const window: { __tether: Hooks; innerWidth: number }
@@ -167,7 +168,8 @@ test('channels: an agent with no guia joins a channel (picker "Sem mesa", name p
       const s = window.__tether.slots().find(x => x.slotId === i)!
       window.__tether.applyState({ ...s, turn: 'idle', idleSince: new Date(Date.now() - 3 * 3_600_000).toISOString() } as unknown as SlotState)
     }, id)
-    await page.click('#btn-sessions')
+    // The button opens the quick menu now; the old menu ("Sem guia", bulk close) opens by its command.
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('sessions.menu')), 'ran')
     await page.waitForSelector('#sessions-list:not([hidden])')
     await idle(n); await idle(m)
     await page.waitForFunction(() => document.getElementById('sessions-bulk-close')?.textContent?.includes('Encerrar o ocioso sem guia'))

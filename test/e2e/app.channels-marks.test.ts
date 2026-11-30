@@ -243,15 +243,16 @@ test('channel marks: unread, "to you", the top bar icon and what makes them go',
     await speak(b, extra, 'só para constar')
     await speak(b, extra, 'e para você', [MODERATOR_NAME])
     await page.waitForTimeout(600)
-    assert.equal(await tab(extra).getAttribute('data-mark'), '', 'what the pane in front shows is already seen')
+    assert.equal(await tab(extra).locator('.tab-unread').count() + await tab(extra).locator('.tab-count').count(), 0, 'what the pane in front shows is already seen')
     assert.equal((await marks(extra)).seal, false)
-    assert.equal(await tab(conf).getAttribute('data-mark'), 'me', 'the other channel did not change')
+    assert.equal(await tab(conf).locator('.tab-count').count(), 1, 'the other channel did not change: the dot for her')
+    assert.equal(await tab(conf).locator('.tab-unread').count(), 1, 'the other channel did not change: the ring for the others')
 
     // ---- 4. the person comes back to the tab: the end is in view, every mark goes and `seen` reaches the daemon ----
     console.log('step 4')
     await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [conf, 'conferencia'] as const)
     await until('the conferencia is seen', async () => { const m = await marks(conf); return m.unread === 0 && !m.seal })
-    assert.equal(await tab(conf).getAttribute('data-mark'), '')
+    assert.equal(await tab(conf).locator('.tab-unread').count() + await tab(conf).locator('.tab-count').count(), 0)
     assert.equal((await status()).state, 'idle')
     assert.equal(await statusBtn.getAttribute('data-state'), 'idle')
     const last = (await view(conf))!.last
