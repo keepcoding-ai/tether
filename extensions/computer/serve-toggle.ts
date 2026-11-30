@@ -2,6 +2,7 @@
 // palette's pair "Ligar" / "Desligar o uso do computador" (one of the pair per pane, none for a shell). It writes the slot's own
 // `ext.computer.serve` (the daemon request `setServe`, daemon.ts), which the launch middleware reads at every start: it holds
 // from the pane's next start and nothing restarts (no notice: the menu item has no field for a description). Pure rules here; renderer.ts wires them.
+import type { DialogSpec } from '../../app/shared/dialog.ts'
 import { computerOn } from './rules.ts'
 
 export const SERVE_MENU_LABEL = 'Uso do computador'
@@ -27,6 +28,19 @@ export function serveMenuItem(p: ServePane): { label: string; checked: boolean; 
 
 /** Which command of the pair the palette shows for the pane: "Ligar" while it is off, "Desligar" while it is on. */
 export const serveCommandShown = (p: ServePane, id: string): boolean => (serveOn(p) ? id === SERVE_COMMAND_OFF : id === SERVE_COMMAND_ON)
+
+/** The notice when the request fails (an older tetherd has no `setServe`): shown once per failure; success says nothing. */
+export const SERVE_FAILED_LINE = 'Não deu para mudar o uso do computador desta guia. Reinicie o tether para usar isto.'
+export function serveFailedNotice(): DialogSpec {
+  return {
+    situation: 'computer-serve-failed',
+    tone: 'info',
+    icon: 'monitor',
+    title: 'Uso do computador',
+    message: SERVE_FAILED_LINE,
+    choices: [{ id: 'ok', icon: 'check', label: 'Entendi', consequence: 'Fecha este aviso.', tone: 'neutral' }],
+  }
+}
 
 /** The `setServe` request's arguments, or the reason they are refused. */
 export function parseSetServe(args: unknown): { slotId: string; on: boolean } {

@@ -276,7 +276,7 @@ describe('pause release and the resume of a released slot', () => {
       await waitUntil(() => b.events.at(-1)?.state === 'paused', 5_000, 'paused')
       rmSync(marker)
       await waitUntil(() => now(b, id)?.background === undefined, 10_000, 'background ended')
-      assert.equal(now(b, id)?.turn, 'busy', 'the turn is still kept busy for its waking')
+      // The pause guard interrupts the agent if it wakes to work; the turn's state is not asserted here.
       await sleep(4_500) // the screen stays quiet: the agent did not wake to work
       const mark = chunks(b.home, id).length
       await b.rec.client.request({ t: 'pause-resume' })

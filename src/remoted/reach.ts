@@ -37,7 +37,7 @@ export const PIPE_REACH = {
   // own op, and `ext-request` reaches tetherd only as one pair of the reach (below): every other one stays without a path.
   'ext-request': 'ext-read',
   'verb-list': 'never', 'verb': 'never', 'object-get': 'never', 'object-set': 'never',
-  'pause-start': 'never', 'pause-get': 'never', 'pause-remove': 'never', 'pause-cancel': 'never', 'pause-resume': 'never',
+  'pause-start': 'never', 'pause-get': 'never', 'pause-remove': 'never', 'pause-cancel': 'never', 'pause-resume': 'never', 'pause-more-answer': 'never',
   'ronda-set': 'op', 'ronda-get': 'op', 'ronda-off': 'op',
   'proc-list': 'op', 'proc-info': 'op', 'proc-start': 'op', 'proc-stop': 'op', 'proc-restart': 'op',
   'proc-forget': 'op', 'proc-use': 'op', 'proc-release': 'op',

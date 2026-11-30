@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import type { PauseBatch, PauseEntry, PauseEntryState } from '../../src/daemon/pause.ts'
 import { STILL_FINISHING_MS } from '../../src/daemon/pause.ts'
 import { derivedLabel } from '../../src/daemon/pause.ts'
-import { pauseAction, buttonTitle, entryLabel, canResume, counter, counterText, entryText, entryTone, hasBatch, orderedEntries, summaryText, toneColor, tierOf, stateLabel, formatElapsed, formatClock, timeline, resolveSelection, followSummary, batchElapsedText, canRemoveEntry } from '../../app/renderer/pause-rules.ts'
+import { pauseAction, buttonTitle, entryLabel, canResume, counter, counterText, entryText, entryTone, hasBatch, orderedEntries, summaryText, toneColor, tierOf, stateLabel, formatElapsed, formatClock, timeline, resolveSelection, followSummary, batchElapsedText, canRemoveEntry, agentPauseState, pausedCount } from '../../app/renderer/pause-rules.ts'
 
 const T0 = '2026-01-01T00:00:00.000Z'
 const t0 = Date.parse(T0)
@@ -73,6 +73,68 @@ describe('label parity', () => {
   test('the renderer mirror matches derivedLabel for every state, before and after 5 minutes', () => {
     const states: PauseEntryState[] = ['queued', 'listening', 'delivered', 'preparing', 'stopped', 'stopped-silent', 'removed', 'resumed', 'resume-skipped']
     for (const s of states) for (const dt of [0, STILL_FINISHING_MS]) assert.equal(entryLabel(entry('a', s), t0 + dt), derivedLabel(entry('a', s), t0 + dt))
+  })
+})
+
+describe('label parity, new labels', () => {
+  test('the mirror follows derivedLabel precedence for the interrupt, with-user, background and more-time notes', () => {
+    const more = { minutes: 5, at: T0 }
+    const cases: PauseEntry[] = [
+      entry('a', 'stopped-silent', { interruptedAt: T0 }),
+      entry('a', 'stopped', { interruptedAt: T0 }),
+      entry('a', 'preparing', { withUser: true }),
+      entry('a', 'preparing', { withUser: true, background: 2, more }),
+      entry('a', 'delivered', { background: 2, more }),
+      entry('a', 'delivered', { background: 0, more }),
+      entry('a', 'listening', { more }),
+      entry('a', 'queued', { withUser: true, more }),
+      entry('a', 'stopped', { withUser: true, background: 1, more }),
+    ]
+    for (const e of cases) for (const dt of [0, STILL_FINISHING_MS]) assert.equal(entryLabel(e, t0 + dt), derivedLabel(e, t0 + dt), `${e.state} ${JSON.stringify(e)}`)
+    assert.equal(entryLabel(cases[0]!, t0), 'Interrompido no prazo')
+    assert.equal(entryLabel(cases[2]!, t0), 'Com você')
+    assert.equal(entryLabel(cases[4]!, t0), 'Fechando agentes de fundo')
+    assert.equal(entryLabel(cases[6]!, t0), 'Pediu mais tempo')
+  })
+})
+
+describe('agentPauseState and pausedCount', () => {
+  const st = (e: PauseEntry | undefined, state: PauseBatch['state'] = 'pausing') => agentPauseState(e ? batch([e], state) : batch([], state), 'a', t0)
+  test('none: no batch, closed batch, no entry, and entries out of the pause', () => {
+    assert.deepEqual(agentPauseState(null, 'a', t0), { kind: 'none', label: '' })
+    assert.deepEqual(agentPauseState(undefined, 'a', t0), { kind: 'none', label: '' })
+    assert.deepEqual(st(entry('a', 'preparing'), 'closed'), { kind: 'none', label: '' })
+    assert.deepEqual(st(undefined), { kind: 'none', label: '' })
+    for (const s of ['removed', 'resumed', 'resume-skipped'] as const) assert.deepEqual(st(entry('a', s)), { kind: 'none', label: '' }, s)
+  })
+  test('waking wins over everything else', () => {
+    const r = st(entry('a', 'stopped', { wakingAt: T0, releasedAt: T0, note: 'n' } as Partial<PauseEntry>))
+    assert.equal(r.kind, 'waking')
+    assert.equal(r.label, 'acordando…')
+    assert.equal(r.note, 'n')
+  })
+  test('asleep: stopped or stopped-silent with releasedAt', () => {
+    for (const s of ['stopped', 'stopped-silent'] as const) assert.deepEqual(st(entry('a', s, { releasedAt: T0 })), { kind: 'asleep', label: 'dormindo' })
+  })
+  test('stopped: without releasedAt, carrying the note', () => {
+    assert.deepEqual(st(entry('a', 'stopped-silent')), { kind: 'stopped', label: 'parado' })
+    assert.deepEqual(st(entry('a', 'stopped', { note: 'Parei no passo 3' })), { kind: 'stopped', label: 'parado', note: 'Parei no passo 3' })
+  })
+  test('asked-more: live with an unanswered extension', () => {
+    const r = st(entry('a', 'preparing', { deadlineAt: T0, more: { minutes: 7, reason: 'testes', at: T0 } }))
+    assert.deepEqual(r, { kind: 'asked-more', label: 'parando… pediu mais 7 min', deadlineAt: T0, moreMinutes: 7, moreReason: 'testes' })
+  })
+  test('stopping: live, plain or with an answered extension; queued counts as live', () => {
+    assert.deepEqual(st(entry('a', 'queued')), { kind: 'stopping', label: 'parando…' })
+    assert.deepEqual(st(entry('a', 'delivered', { deadlineAt: T0 })), { kind: 'stopping', label: 'parando…', deadlineAt: T0 })
+    const answered = { minutes: 5, at: T0, answer: 'accepted' } as unknown as PauseEntry['more']
+    assert.deepEqual(st(entry('a', 'listening', { more: answered })), { kind: 'stopping', label: 'parando…', moreMinutes: 5, moreAnswer: 'accepted' })
+  })
+  test('pausedCount counts entries whose kind is not none', () => {
+    const b = batch([entry('a', 'preparing'), entry('b', 'stopped'), entry('c', 'removed'), entry('d', 'resumed'), entry('e', 'queued')])
+    assert.equal(pausedCount(b), 3)
+    assert.equal(pausedCount(batch([entry('a', 'stopped')], 'closed')), 0)
+    assert.equal(pausedCount(null), 0)
   })
 })
 

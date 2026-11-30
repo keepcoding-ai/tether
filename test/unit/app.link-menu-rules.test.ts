@@ -16,8 +16,16 @@ describe('link menu rows', () => {
   test('a pane link of a slot the app does not know cannot be peeked', () => {
     assert.deepEqual(labels(linkMenuPlan({ kind: 'tether', url: 'tether://tab/abc123' }, { ...facts, peekable: false })), ['Abrir em guia [Ctrl+clique]', '-', 'Copiar link'])
   })
-  test('a note link', () => {
-    assert.deepEqual(labels(linkMenuPlan({ kind: 'tether', url: 'tether://note?path=C%3A%2Fa%2Fb.md' }, facts)), ['Abrir em guia [Ctrl+clique]', 'Abrir ao lado', '-', 'Copiar link'])
+  test('a note link: peek and view right after open', () => {
+    assert.deepEqual(labels(linkMenuPlan({ kind: 'tether', url: 'tether://note?path=C%3A%2Fa%2Fb.md' }, facts)),
+      ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado', '-', 'Copiar link'])
+    assert.deepEqual(labels(linkMenuPlan({ kind: 'tether', url: 'tether://note?path=C%3A%2Fa%2Fb.md' }, { ...facts, peekable: false })), ['Abrir em guia [Ctrl+clique]', 'Abrir ao lado', '-', 'Copiar link'])
+  })
+  test('a channel link: open, peek, view, copy; without a preview only open and copy', () => {
+    const plan = linkMenuPlan({ kind: 'channel', id: 'c1' }, facts)
+    assert.deepEqual(labels(plan), ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-', 'Copiar link'])
+    assert.deepEqual(plan.map(l => (l === 'sep' ? '-' : l.action)), ['follow', 'peek', 'view', '-', 'copy'])
+    assert.deepEqual(labels(linkMenuPlan({ kind: 'channel', id: 'c1' }, { ...facts, peekable: false })), ['Abrir em guia [Ctrl+clique]', '-', 'Copiar link'])
   })
   test('an external link with no browser connected to the Bridge: outside the tether and copy', () => {
     assert.deepEqual(labels(linkMenuPlan({ kind: 'external', url: 'http://localhost:9/x' }, facts)), ['Abrir fora do tether [botão do meio]', '-', 'Copiar link'])
@@ -29,15 +37,15 @@ describe('link menu rows', () => {
     assert.deepEqual(plan.map(l => (l === 'sep' ? '-' : l.action)), ['external', 'bridge', '-', 'copy'])
     assert.equal(labels(linkMenuPlan({ kind: 'external', url: 'http://x.y' }, { ...facts, bridgeBrowser: 'Edge' }))[1], 'Abrir no Edge pelo Bridge')
   })
-  test('the tether browser rows come only with the opener published, right after the outside row and before the Bridge row', () => {
+  test('with the tether browser an address opens in a tab of it: open, peek, view, beside, then outside and the Bridge', () => {
     const link = { kind: 'external', url: 'https://a.b/' } as const
-    assert.ok(!labels(linkMenuPlan(link, facts)).some(l => l.includes('navegador do tether')))
+    assert.ok(!labels(linkMenuPlan(link, facts)).some(l => l.startsWith('Abrir em guia')), 'no tether browser: no tab')
     const plan = linkMenuPlan(link, { ...facts, tetherBrowser: true, bridgeBrowser: 'Chrome' })
-    assert.deepEqual(plan.map(l => (l === 'sep' ? '-' : l.action)), ['external', 'browser', 'browser-side', 'bridge', '-', 'copy'])
-    assert.deepEqual(labels(plan).slice(0, 3), ['Abrir fora do tether [botão do meio]', 'Abrir no navegador do tether', 'Abrir ao lado'])
-    for (const target of [{ kind: 'tether', url: 'tether://tab/abc' }, { kind: 'channel', id: 'c1' }, { kind: 'file', path: 'C:/a/b.ts' }] as const) {
-      assert.ok(!labels(linkMenuPlan(target, { ...facts, tetherBrowser: true })).some(l => l.includes('navegador do tether')), target.kind)
-    }
+    assert.deepEqual(plan.map(l => (l === 'sep' ? '-' : l.action)), ['follow', 'peek', 'view', 'browser-side', 'external', 'bridge', '-', 'copy'])
+    assert.deepEqual(labels(plan).slice(0, 5), ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]'])
+    assert.ok(!labels(plan).some(l => l.includes('navegador do tether')), 'the old row is gone')
+    // The browser without its quick view: the tab rows, no peek.
+    assert.deepEqual(linkMenuPlan(link, { ...facts, peekable: false, tetherBrowser: true }).map(l => (l === 'sep' ? '-' : l.action)), ['follow', 'browser-side', 'external', '-', 'copy'])
   })
   test('the Bridge row belongs to http(s) links only', () => {
     const f = { ...facts, bridgeBrowser: 'Chrome' }
@@ -48,13 +56,15 @@ describe('link menu rows', () => {
   test('a file and a folder', () => {
     // No folder of reference, no explorer: only the rows that always make sense.
     assert.deepEqual(labels(linkMenuPlan({ kind: 'file', path: 'C:/a/b.ts' }, facts)),
+      ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar na pasta do sistema', '-', 'Copiar caminho'])
+    assert.deepEqual(labels(linkMenuPlan({ kind: 'file', path: 'C:/a/b.ts' }, { ...facts, peekable: false })),
       ['Abrir em guia [Ctrl+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar na pasta do sistema', '-', 'Copiar caminho'])
     assert.deepEqual(labels(linkMenuPlan({ kind: 'file', path: 'C:/a', isDirectory: true }, facts)), ['Abrir fora do tether [botão do meio]', '-', 'Copiar caminho'])
   })
   test('a file under the tab folder gets the full list, in the approved order', () => {
     const plan = linkMenuPlan({ kind: 'file', path: 'C:/proj/src/a.ts', position: { line: 4 } }, { ...facts, explorerRoots: ['C:/proj'], baseDir: 'C:\\proj' })
     assert.deepEqual(labels(plan), [
-      'Abrir em guia [Ctrl+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar no explorador do tether', 'Mostrar na pasta do sistema', '-', 'Copiar caminho', 'Copiar caminho relativo',
+      'Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar no explorador do tether', 'Mostrar na pasta do sistema', '-', 'Copiar caminho', 'Copiar caminho relativo',
     ])
   })
   test('the relative row is absent with no folder, outside it, or on the folder itself', () => {

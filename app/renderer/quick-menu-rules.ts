@@ -128,3 +128,13 @@ export function searchModel(rows: readonly SessionRow[], s: SessionsSummary | un
 export function formatMB(mb: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1).replace('.', ',')} GB` : `${Math.round(mb)} MB`
 }
+
+/** How the daemon met the quick menu's `sessions-summary` probe: an older tetherd answers an error ("mensagem desconhecida"). */
+export type ProbeOutcome = 'ok' | 'error' | 'rejected' | 'timeout'
+/** How long the probe waits before the Sessions button gives up on the quick menu. */
+export const PROBE_TIMEOUT_MS = 2000
+
+/** The Sessions button opens the quick menu only on a daemon that answered the summary; anything else gets the old menu. */
+export function menuFor(outcome: ProbeOutcome): 'quick' | 'old' {
+  return outcome === 'ok' ? 'quick' : 'old'
+}

@@ -24,7 +24,7 @@ import { cliScript } from '../core/tab-env.ts'
 import { RONDA_MCP_SERVER as RONDA_SERVER_NAME, RondaChannel, showsConfirm, type RondaChannelAgent } from './ronda-channel.ts'
 import type { ChannelConfirm } from '../agents/registry.ts'
 import { applyChange, buildChannelText, criterionStimulus, ENV_RONDA_TEST_SECONDS, flatText, parseRonda, RondaError, type Ronda } from './ronda.ts'
-import { applyReportLine, buildRequestText, buildResumeText, canTransition, dueEntries, isLive, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, PAUSE_EXT, PAUSE_NOTICE_REQUEST, requestDeadlineOf, transition, type PauseBatch, type PauseEntry } from './pause.ts'
+import { answerMore, applyReportLine, buildRequestText, buildResumeText, canTransition, dueEntries, isLive, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, PAUSE_EXT, PAUSE_NOTICE_REQUEST, requestDeadlineOf, transition, type PauseBatch, type PauseEntry } from './pause.ts'
 import { isProfileAgent, isUnsafe, ProfileError, ProfileStore, slotProfile, snapshotProfile, type Profile, type ProfileInput, type SlotProfile } from '../core/profile.ts'
 import { readEventsFrom, scanSlotsAsync } from '../core/store-async.ts'
 import { assertSlotId, currentBinding, parseEventLine, parseEvents, parseRunInfo, parseSlotMeta, randomSlotId, serializeMeta, serializeRun, SLOT_ID_RE, type EventsRead, type SlotsScan } from '../core/store-model.ts'
@@ -342,6 +342,8 @@ interface Slot {
   attentionGen?: number
   /** Generation of the pause report read (see attentionGen). */
   pauseGen?: number
+  /** The agent itself was working (turn busy, not just delegating) at the last state broadcast: the pause guard's edge. */
+  pauseWorking?: boolean
   /** A subagent-marker refresh in flight; names that change meanwhile wait in `bgCarry` for the next pass. */
   bgRunning?: true
   bgCarry?: Set<string>
@@ -2363,6 +2365,11 @@ class DaemonImpl implements Daemon {
     this.door.stateChanged(state)
     // A due ronda goes as soon as the agent turns idle, not at the next retry.
     if (slot.rondaDue && this.rondaBlocker(slot) === undefined) setImmediate(() => this.rondaTick(slot))
+    // The pause guard sees the agent start working: checked once the caller's synchronous step is over.
+    const working = slot.attention.turn === 'busy' && !slot.attention.delegating
+    const rose = working && !slot.pauseWorking
+    slot.pauseWorking = working
+    if (rose && this.batch) queueMicrotask(() => this.pauseGuard(slot))
   }
 
   private async onLine(client: Client, value: Record<string, unknown> | undefined, raw: string): Promise<void> {
@@ -2652,6 +2659,8 @@ class DaemonImpl implements Daemon {
         { const pause = this.pauseCancel(); await this.flushPause(); return { t: 'ok', id, pause } }
       case 'pause-resume':
         { const pause = this.pauseResume(req.slotIds); await this.flushPause(); return { t: 'ok', id, pause } }
+      case 'pause-more-answer':
+        { const pause = this.pauseMoreAnswer(req.slotId, req.accept); await this.flushPause(); return { t: 'ok', id, pause } }
       case 'ronda-set': {
         const slot = this.slot(req.slotId)
         const unavailable = this.rondaUnavailable(slot)
@@ -3396,6 +3405,61 @@ class DaemonImpl implements Daemon {
     return batch
   }
 
+  /** The person's answer to an entry's `more`: recorded; a denial makes a live entry due now (the tick interrupts it). */
+  private pauseMoreAnswer(slotId: unknown, accept: unknown): PauseBatch {
+    const batch = this.activeBatch()
+    if (typeof accept !== 'boolean') throw new RequestError('bad-request', 'accept deve ser verdadeiro ou falso')
+    const entry = batch.entries.find((e) => e.slotId === slotId)
+    if (!entry) throw new RequestError('bad-request', `slot fora do lote: ${String(slotId)}`)
+    if (!entry.more) throw new RequestError('bad-request', `o agente do slot ${entry.slotId} não pediu mais tempo`)
+    this.setPauseEntry(batch, entry.slotId, (e) => answerMore(e, accept, new Date().toISOString()))
+    this.savePause()
+    this.log(`pause ${batch.id}: extra time of ${entry.slotId} ${accept ? 'accepted' : 'denied'}`)
+    return batch
+  }
+
+  /** Interruptions of one entry by the pause guard; past this the guard only logs. */
+  private static readonly PAUSE_REWAKE_MAX = 5
+  /** Slot -> id of the batch whose guard cap was already logged for it, so the cap is logged once per entry. */
+  private readonly pauseRewakeCapped = new Map<string, string>()
+
+  /**
+   * The pause guard: an agent whose entry is stopped, still awake, starts working again without the daemon's resume (a
+   * background agent's result wakes it). When the person is typing there she put it to work: the entry turns resumed and
+   * the slot's queue is let go. Otherwise it gets the deadline's interrupt again, up to PAUSE_REWAKE_MAX times per entry.
+   * Called from broadcastState on the rising edge of "working", after the caller's step; a lookup in the batch, no scan.
+   */
+  private pauseGuard(slot: Slot): void {
+    const batch = this.batch
+    if (!batch || batch.state === 'closed') return
+    const slotId = slot.meta.slotId
+    const entry = batch.entries.find((e) => e.slotId === slotId)
+    if (!entry || (entry.state !== 'stopped' && entry.state !== 'stopped-silent')) return
+    if (entry.releasedAt !== undefined || this.resuming.has(slotId) || this.pauseReleasing.has(slotId)) return
+    if (this.slotMap.get(slotId) !== slot || !isAlive(slot) || !slot.pauseWorking) return
+    if (this.door.userFree?.(slotId) === false) {
+      this.setPauseEntry(batch, slotId, (e) => transition(e, 'resumed', new Date().toISOString()))
+      const closed = this.closeIfSpent(batch)
+      this.savePause()
+      if (closed) this.batch = undefined
+      this.door.pauseReleased?.(closed ? undefined : [slotId])
+      this.log(`pause ${batch.id}: slot ${slotId} went back to work with the person typing there; taken as resumed by hand`)
+      return
+    }
+    const count = entry.rewoken ?? 0
+    if (count >= DaemonImpl.PAUSE_REWAKE_MAX) {
+      if (this.pauseRewakeCapped.get(slotId) !== batch.id) {
+        this.pauseRewakeCapped.set(slotId, batch.id)
+        this.log(`pause ${batch.id}: slot ${slotId} went back to work again; ${DaemonImpl.PAUSE_REWAKE_MAX} interrupts already, left running`)
+      }
+      return
+    }
+    this.interruptForPause(slot)
+    this.setPauseEntry(batch, slotId, (e) => ({ ...e, rewoken: count + 1 }))
+    this.savePause()
+    this.log(`pause ${batch.id}: slot ${slotId} went back to work while stopped; interrupted again (${count + 1}/${DaemonImpl.PAUSE_REWAKE_MAX})`)
+  }
+
   /** 3 at a time. A failure on one slot never stops the others. */
   private async runResume(batch: PauseBatch, slotIds: string[]): Promise<void> {
     try {
@@ -3424,8 +3488,9 @@ class DaemonImpl implements Daemon {
     const slot = this.slotMap.get(slotId)
     // A slot asleep (released by the pause, or hibernated since) is started, in the same session, and waited for; the entry
     // keeps holding the slot meanwhile, so nothing queued for it goes before the note.
-    const wake = slot && !isAlive(slot) && (first.releasedAt !== undefined || slot.meta.want === 'asleep')
-      ? await this.wakeForResume(slot) : undefined
+    const asleep = slot !== undefined && !isAlive(slot) && (first.releasedAt !== undefined || slot.meta.want === 'asleep')
+    if (asleep && this.setPauseEntry(batch, slotId, (e) => ({ ...e, wakingAt: new Date().toISOString() }))) this.savePause()
+    const wake = asleep ? await this.wakeForResume(slot) : undefined
     const idx = batch.entries.findIndex((e) => e.slotId === slotId)
     const entry = batch.entries[idx]
     if (!entry || (entry.state !== 'stopped' && entry.state !== 'stopped-silent') || this.batch !== batch) return

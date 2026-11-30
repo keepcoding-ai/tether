@@ -247,15 +247,16 @@ export class DeskSet {
   /**
    * Moves a pane to desk `to` (a tab in the target's active frame). The pane is removed first, so its terminal
    * detaches before the new one attaches (the daemon keeps one subscription per client and slot); if the add
-   * fails, the pane goes back where it was. The slot's process is never touched.
+   * fails, the pane goes back where it was. The slot's process is never touched. `inactive`: the target keeps its active tab.
    */
-  movePanel(slotId: string, to: string): boolean {
+  movePanel(slotId: string, to: string, opts?: { inactive?: boolean }): boolean {
     const from = this.deskOf(slotId)
     const target = this.mounted.get(to)?.desk
     const source = from ? this.mounted.get(from)!.desk : undefined
     const panel = source?.getPanel(slotId)
     if (!source || !target || !panel || from === to) return false
-    if (!transferPanel(source, target, slotId, this.host.paneOptions(panel))) return false
+    const options = this.host.paneOptions(panel)
+    if (!transferPanel(source, target, slotId, opts?.inactive ? { ...options, inactive: true } as AddPanelOptions : options)) return false
     this.host.onDesksChange()
     return true
   }

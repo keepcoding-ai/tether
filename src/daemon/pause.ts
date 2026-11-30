@@ -36,7 +36,7 @@ export interface PauseEntry {
   /** ISO time when this entry's deadline runs out. */
   deadlineAt?: string
   /** The one extension granted; present means it was already used. */
-  more?: { minutes: number; reason?: string; at: string }
+  more?: { minutes: number; reason?: string; at: string; answer?: 'accepted' | 'denied' }
   /** ISO time the daemon interrupted the agent at the deadline. */
   interruptedAt?: string
   /** At the deadline the person was typing in the slot, so the daemon did not interrupt. */
@@ -47,6 +47,10 @@ export interface PauseEntry {
   release?: boolean
   /** ISO time the daemon hibernated the slot for `release` (the entry stays stopped and keeps the note). */
   releasedAt?: string
+  /** Times the daemon interrupted the stopped agent again because it went back to work on its own. */
+  rewoken?: number
+  /** ISO time the resume started waking the asleep slot; gone once the entry is resumed or resume-skipped. */
+  wakingAt?: string
 }
 
 export interface PauseBatch {
@@ -126,6 +130,7 @@ export function transition(
   if (patch.phrase !== undefined) next.phrase = patch.phrase
   if (patch.note !== undefined) next.note = patch.note
   if (patch.skipReason !== undefined) next.skipReason = patch.skipReason
+  if (to === 'resumed' || to === 'resume-skipped') delete next.wakingAt
   return next
 }
 
@@ -178,6 +183,18 @@ export function markInterrupted(entry: PauseEntry, now: string, note?: string): 
   const next = transition(entry, 'stopped-silent', now, note === undefined ? {} : { note })
   next.interruptedAt = now
   delete next.withUser
+  return next
+}
+
+/**
+ * The person's answer to the extension the agent asked for. Accepting only records it (the extension already counts);
+ * denying records it and, on a live entry, moves the deadline to `now`, so the next tick interrupts it as at any deadline.
+ * An entry without `more` comes back unchanged.
+ */
+export function answerMore(entry: PauseEntry, accept: boolean, now: string): PauseEntry {
+  if (!entry.more) return entry
+  const next: PauseEntry = { ...entry, more: { ...entry.more, answer: accept ? 'accepted' : 'denied' } }
+  if (!accept && isLive(entry)) next.deadlineAt = now
   return next
 }
 

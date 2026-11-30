@@ -203,3 +203,18 @@ export function summaryOf(e: Effort, openDecisions: number, attachments: number,
     attachments, updated: e.updated, updatedBy: e.updatedBy,
   }
 }
+
+/** The longest answer a channel line carries; a longer one is cut (the whole answer stays in the effort). */
+export const ANSWER_LINE_MAX = 600
+
+/** The line the tether speaks to whoever asked, when a decision is answered. */
+export function answeredLine(by: string, question: string, answer: string): string {
+  const full = answer.length <= ANSWER_LINE_MAX
+  const text = full ? answer : `${answer.slice(0, ANSWER_LINE_MAX).trimEnd()}… (a resposta inteira está na frente)`
+  return `${by} respondeu a decisão «${question}»: ${text}`
+}
+
+/** The line the tether speaks to whoever asked, when a decision is opened again. */
+export function reopenedLine(by: string, question: string): string {
+  return `${by} reabriu a decisão «${question}»`
+}

@@ -393,6 +393,11 @@ export type Request =
   /** Resume the stopped entries (all, or those of `slotIds`) through the PTY, 3 at a time. Reply: `pause` (state resuming). */
   | { t: 'pause-resume'; id: number; slotIds?: string[] }
   /**
+   * The person's answer to the extra time the slot's agent asked for (`more`): `accept` records it; a denial records it and
+   * moves a live entry's deadline to now, so it is interrupted at the next tick. Reply: `pause` (the batch).
+   */
+  | { t: 'pause-more-answer'; id: number; slotId: string; accept: boolean }
+  /**
    * Switch the slot's ronda on or reassemble it: `interval` (10m, 1h; undefined keeps, 20m when new), `nudge`/`criterion`
    * (undefined keeps, '' clears). One per slot. Reply: `ronda` and `rondaOutcome`.
    */
