@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
-import { claim, killOwned, type Owned } from '../kill.ts'
+import { claim, findProcesses, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 
 type Group = { key: string; panel: string; name: string; state: string; loose: boolean; guides: { id: string; title: string; detail: string }[] }
@@ -170,7 +170,8 @@ test("panel pad manager: the pad's guides grouped by owner; focus, close, move b
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(tmpBase, { recursive: true })
   const home = mkdtempSync(join(tmpBase, 'home-'))
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['explorer'] } }))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['explorer', 'computer'] } }))
   const note1 = join(home, 'lembrete.md'), note2 = join(home, 'outra.md'), note3 = join(home, 'de-b.md')
   writeFileSync(note1, 'lembrar do bug do cwd\n')
   writeFileSync(note2, 'segunda nota\n')
@@ -366,6 +367,11 @@ test("panel pad manager: the pad's guides grouped by owner; focus, close, move b
     if (app) await killElectron(app, root).catch(() => {})
     for (const p of daemons) await killOwned(p, { tree: true })
     for (let i = 0; i < 20 && daemons.some(p => pidAlive(p.pid)); i++) await sleep(500)
+    // The pane host outlives its daemon by design. killOwned only closes hosts of a home named <tmp>/tether-* (kill.ts testHomeOfDaemon);
+    // this home is <tmpBase>/home-*, so its host is closed here, by identity (pid + creation time), also when the test failed.
+    try {
+      for (const p of await findProcesses({ name: process.platform === 'win32' ? 'tether-ptyd.exe' : 'node', cmdIncludes: home })) await killOwned(p, { tree: true })
+    } catch (e) { console.error(String(e)) }
     for (let i = 0; i < 5; i++) { try { rmSync(home, { recursive: true, force: true }); break } catch { await sleep(300) } }
   }
 })
