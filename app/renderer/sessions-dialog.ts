@@ -17,7 +17,7 @@ import type { RequestBody } from '../shared/api.ts'
 import { agentUi } from './agent-ui.ts'
 import { icon } from './icons.ts'
 import {
-  batchElapsedText, canRemoveEntry, canResume, entryText, entryTone, followSummary, hasBatch, tierOf, timeline,
+  batchElapsedText, canRemoveEntry, canResume, entryText, entryTone, followSummary, hasBatch, isNotePending, notesOnly, notResumedText, shownEntry, tierOf, timeline,
 } from './pause-rules.ts'
 import {
   liveMemoryTotal, pausePreview, popupGroups, resolvePopupSelection, resumePreview, sessionRows, shortFolder, type SessionRow,
@@ -95,8 +95,7 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
   sum.append(line, prev)
   const start = el('button', 'primary pd-start'); start.type = 'button'; start.id = 'pd-pause-start'
   start.title = 'Pede a cada sessão em andamento que pare no seu passo; ninguém é interrompido'
-  const cancel = el('button', 'pd-cancel'); cancel.type = 'button'; cancel.append('Cancelar pausa')
-  cancel.title = 'Desfazer o pedido: as sessões seguem como estavam'
+  const cancel = el('button', 'pd-cancel'); cancel.type = 'button' // its label is drawFoot's
   const resume = el('button', 'primary pd-resume'); resume.type = 'button'; resume.append(icon('arrow-clockwise'), 'Retomar')
   foot.append(sum, el('span', 'spacer'), start, cancel, resume)
 
@@ -106,11 +105,11 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
   interface View { rows: Map<string, SessionRow>; batch: PauseBatch | null; groups: ReturnType<typeof popupGroups> }
   function view(): View {
     const b = host.batch()
-    const batch = hasBatch(b) ? b : null
+    const batch = b && (hasBatch(b) || notesOnly(b)) ? b : null
     const rows = sessionRows(host.slots(), host.hasTab, Date.now())
     return { rows: new Map(rows.map(r => [r.slotId, r])), batch, groups: popupGroups(rows, batch) }
   }
-  const entryOf = (v: View, slotId: string | undefined): PauseEntry | undefined => v.batch && slotId ? v.batch.entries.find(e => e.slotId === slotId && e.state !== 'removed') : undefined
+  const entryOf = (v: View, slotId: string | undefined): PauseEntry | undefined => v.batch && slotId ? shownEntry(v.batch, slotId) : undefined
   const nameOf = (v: View, slotId: string): string => host.titleOf(slotId) ?? v.rows.get(slotId)?.name ?? slotId
 
   /** The line under a name: a pause entry says its pause state; a session says its turn, where it is and its folder. */
@@ -141,8 +140,10 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
         const on = slotId === state.sel
         row.classList.toggle('sel', on)
         row.setAttribute('aria-selected', String(on))
-        const mark = e ? el('span', 'pg') : el('span', 'led')
-        if (e) mark.append(icon('pause'))
+        // Who was not resumed is out of the pause: no pause glyph.
+        const inPause = e !== undefined && !isNotePending(e)
+        const mark = inPause ? el('span', 'pg') : el('span', 'led')
+        if (inPause) mark.append(icon('pause'))
         const tx = el('span', 'tx')
         const cw = el('span', 'cw', lineOf(v, slotId, now)); cw.title = r?.slot.cwd ?? ''
         tx.append(el('span', 'nm', nameOf(v, slotId)), cw)
@@ -162,7 +163,7 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
       const text = lineOf(v, slotId, now)
       if (cw && cw.textContent !== text) cw.textContent = text
     }
-    sumAge.textContent = v.batch ? batchElapsedText(v.batch, now) : ''
+    sumAge.textContent = v.batch && !notesOnly(v.batch) ? batchElapsedText(v.batch, now) : ''
     const e = entryOf(v, state.sel)
     const tl = detail.querySelector<HTMLElement>('.pd-tl')
     if (e && tl) tl.replaceChildren(...timelineRows(e, now))
@@ -214,7 +215,7 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
     const now = Date.now()
     const tone = e ? entryTone(e) : r!.state
     const hd = el('div', `pd-dh ${tone}`)
-    hd.append(e ? (() => { const g = el('span', 'pg'); g.append(icon('pause')); return g })() : el('span', 'led'), el('h3', undefined, nameOf(v, slotId)),
+    hd.append(e && !isNotePending(e) ? (() => { const g = el('span', 'pg'); g.append(icon('pause')); return g })() : el('span', 'led'), el('h3', undefined, nameOf(v, slotId)),
       el('span', 'pd-state', e ? timeline(e, now).at(-1)?.label ?? '' : cap(r!.text)))
     detail.append(hd)
 
@@ -231,7 +232,7 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
     if (e) {
       if (e.phrase && entryTone(e) === 'progress') detail.append(note('Agora', e.phrase, 'phrase'))
       if (e.note) detail.append(note('Nota para retomar', e.note, 'resume'))
-      if (e.state === 'resume-skipped') detail.append(note('Por que não retomou', e.skipReason ?? 'Sem motivo registrado.', 'skip'))
+      if (isNotePending(e)) detail.append(note('Por que não retomou', notResumedText(e), 'skip'))
       detail.append(el('h4', 'pd-h', 'Linha do tempo'))
       const tl = el('ol', 'pd-tl')
       tl.append(...timelineRows(e, now))
@@ -280,7 +281,10 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
     const ok = canResume(v.batch)
     const rp = ok ? resumePreview(v.batch, slots) : undefined
     prev.textContent = state.notice ?? (rp ? [rp.text, rp.skippedText].filter(Boolean).join(' · ') : '')
-    start.hidden = true; cancel.hidden = false; resume.hidden = false
+    const notes = notesOnly(v.batch)
+    start.hidden = true; cancel.hidden = false; resume.hidden = notes
+    cancel.textContent = notes ? 'Fechar as notas' : 'Cancelar pausa'
+    cancel.title = notes ? 'Tirar estas notas da tela: nenhuma sessão está na pausa' : 'Desfazer o pedido: as sessões seguem como estavam'
     resume.disabled = !ok || state.busy
     resume.classList.toggle('ready', ok)
     resume.title = ok ? 'Pedir a cada sessão que continue de onde parou' : 'Fica disponível quando todas tiverem parado'

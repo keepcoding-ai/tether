@@ -6,7 +6,6 @@ import type { LaunchPlan } from '../../agents/types.ts'
 import type { SlotMeta } from '../../core/event.ts'
 import type { RondaChannelAgent } from '../ronda-channel.ts'
 import type { ErrorCode, Event, Reply, ScreenRead, SlotKind, SlotState } from '../protocol.ts'
-import type { DeliveryClaim } from './types.ts'
 
 /** A refusal from door code; the server answers it with its own code (an unknown error is `bad-request`). */
 export class DoorError extends Error {
@@ -144,8 +143,6 @@ export interface DoorSeams {
   deskRequest?(ref: string | undefined, asker?: { slotId: string; key?: string }, auto?: boolean): { paneRequest: { deskId: string }; opened?: () => void } | undefined
   /** A typist of an extension reserved the slot's window (DoorDelivery.claim), or it is settling after one: the ronda waits. */
   claimed?(slotId: string): boolean
-  /** A claim of the core's own on the slot's window (DoorDelivery.claim): the daemon types first, the queue goes after the settle. */
-  claim?(slotId: string, why: string): DeliveryClaim
   /** The polite pause let go of these slots (`SlotPort.paused` turned false); without a list, of any slot: their queues are looked at again. */
   pauseReleased?(slotIds?: readonly string[]): void
   /** The person is not typing in the slot now (the delivery's user interlock, the same `slots.userFree` the extensions read). Absent: free. */

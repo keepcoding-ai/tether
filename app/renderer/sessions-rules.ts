@@ -4,7 +4,7 @@
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import type { DialogSpec } from '../shared/dialog.ts'
-import { buttonTitle as pauseButtonTitle, counter as pauseCounter, hasBatch, orderedEntries, pauseAction } from './pause-rules.ts'
+import { buttonTitle as pauseButtonTitle, counter as pauseCounter, hasBatch, isNotePending, notesOnly, orderedEntries, pauseAction } from './pause-rules.ts'
 
 export { pauseAction }
 
@@ -349,38 +349,44 @@ export function shortFolder(cwd: string): string {
   return parts.length <= 2 ? parts.join('/') || cwd : parts.slice(-2).join('/')
 }
 
-export type PopupGroupId = 'attention' | 'busy' | 'idle' | 'pause' | 'outside'
+export type PopupGroupId = 'attention' | 'busy' | 'idle' | 'pause' | 'notes' | 'outside'
 
 export interface PopupGroup {
   id: PopupGroupId
   title: string
-  /** Display order. The pause group lists the batch's entries (a session may be gone from the slots); the others, live sessions. */
+  /** Display order. The pause and notes groups list the batch's entries (a session may be gone from the slots); the others, live sessions. */
   slotIds: string[]
 }
 
 const GROUP_OF: Record<Exclude<TurnState, 'ended'>, PopupGroupId> = { attention: 'attention', busy: 'busy', idle: 'idle' }
 const GROUP_TITLE: Record<PopupGroupId, string> = {
-  attention: 'Pedem atenção', busy: 'Em andamento', idle: 'Ociosas', pause: 'Na pausa', outside: 'Fora da pausa',
+  attention: 'Pedem atenção', busy: 'Em andamento', idle: 'Ociosas', pause: 'Na pausa', notes: 'Fora da pausa, com nota', outside: 'Fora da pausa',
 }
 
 /**
  * The popup's groups from the rows (sessionRows order; ended ones are not shown here). Without a pause: attention, busy,
  * idle. With one: the batch's sessions first ("Na pausa", in the pause's order), then every other live session together
- * ("Fora da pausa"). Empty groups are left out.
+ * ("Fora da pausa"). Who was not resumed is out of the pause, in a group of its own; when only those are left there is no
+ * pause, and the others are grouped as without one. Empty groups are left out.
  */
 export function popupGroups(rows: readonly SessionRow[], batch: PauseBatch | null | undefined): PopupGroup[] {
   const live = rows.filter(r => r.state !== 'ended')
   const out: PopupGroup[] = []
+  const entries = batch && (hasBatch(batch) || notesOnly(batch)) ? orderedEntries(batch) : []
+  const notes = entries.filter(isNotePending).map(e => e.slotId)
+  const noted = new Set(notes)
   if (hasBatch(batch)) {
-    const inBatch = orderedEntries(batch).map(e => e.slotId)
+    const inBatch = entries.filter(e => !isNotePending(e)).map(e => e.slotId)
     const member = new Set(inBatch)
     if (inBatch.length > 0) out.push({ id: 'pause', title: GROUP_TITLE.pause, slotIds: inBatch })
-    const rest = live.filter(r => !member.has(r.slotId)).map(r => r.slotId)
+    if (notes.length > 0) out.push({ id: 'notes', title: GROUP_TITLE.notes, slotIds: notes })
+    const rest = live.filter(r => !member.has(r.slotId) && !noted.has(r.slotId)).map(r => r.slotId)
     if (rest.length > 0) out.push({ id: 'outside', title: GROUP_TITLE.outside, slotIds: rest })
     return out
   }
+  if (notes.length > 0) out.push({ id: 'notes', title: GROUP_TITLE.notes, slotIds: notes })
   for (const id of ['attention', 'busy', 'idle'] as const) {
-    const slotIds = live.filter(r => r.state !== 'ended' && GROUP_OF[r.state] === id).map(r => r.slotId)
+    const slotIds = live.filter(r => r.state !== 'ended' && GROUP_OF[r.state] === id && !noted.has(r.slotId)).map(r => r.slotId)
     if (slotIds.length > 0) out.push({ id, title: GROUP_TITLE[id], slotIds })
   }
   return out
@@ -421,10 +427,10 @@ export function pausePreview(slots: Iterable<SessionSlot>): PausePreview {
 
 export interface ResumePreview {
   returning: number
-  /** Of those, how many have a note to resume from. */
+  /** Of those, how many have a note (it stays on the screen: the resume does not send it). */
   withNote: number
   skipped: { slotId: string; reason: string }[]
-  /** "Vão voltar: 3, cada uma com sua nota". */
+  /** "Vão voltar: 3". */
   text: string
   /** "1 não volta: ocupada", empty when everyone returns. */
   skippedText: string
@@ -507,7 +513,7 @@ export function deskChoices(desks: readonly { id: string; name: string }[], curr
   return desks.map((d, i) => ({ id: d.id, label: d.name.trim() || `Mesa ${i + 1}`, current: d.id === currentId }))
 }
 
-/** Before "Retomar": who goes back (and with which note) and who would be skipped, from the sessions' state right now. */
+/** Before "Retomar": who goes back and who would be skipped, from the sessions' state right now. */
 export function resumePreview(batch: PauseBatch | null | undefined, slots: Iterable<SessionSlot>): ResumePreview {
   const bySlot = new Map<string, SessionSlot>()
   for (const s of slots) bySlot.set(s.slotId, s)
@@ -523,8 +529,7 @@ export function resumePreview(batch: PauseBatch | null | undefined, slots: Itera
   }
   let text: string
   if (returning === 0) text = 'Nenhuma sessão volta agora'
-  else if (withNote === returning) text = returning === 1 ? 'Vai voltar: 1, com a sua nota' : `Vão voltar: ${returning}, cada uma com sua nota`
-  else text = returning === 1 ? 'Vai voltar: 1, sem nota' : `Vão voltar: ${returning} · ${withNote} com nota`
+  else text = returning === 1 ? 'Vai voltar: 1' : `Vão voltar: ${returning}`
   let skippedText = ''
   if (skipped.length > 0) {
     const counts = new Map<string, number>()

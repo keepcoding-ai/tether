@@ -1,10 +1,13 @@
-// The polite pause on the agent door (tetherd). Two jobs, no state of its own beyond a bounded dedupe set:
+// The polite pause on the agent door (tetherd). Three jobs, no state of its own beyond bounded dedupes:
 //
 // - The notice: the core asks `notice { slotId, batchId }` once per live entry it creates, after pause.json and the slot's
 //   request file are on disk. The text and the deadline come from those files, never from the call (any pipe client can send
 //   an ext-request), and an entry is noticed once. It goes inside only (typing into an agent would wake it out of turn) and is
 //   dropped at the entry's deadline. It is the one delivery that passes the pause's hold on the slot (`pausePass`, honored
 //   for this extension only). A receipt that says `inside` folds a `delivered` line into the report file.
+// - The resume's notice: the core asks `resume-notice { slotId, batchId }` once per resume of an entry, after pause.json says
+//   the entry is stopped and being resumed. Same path and same distrust of the call; its body is fixed. It goes inside at once
+//   or not at all: one that had to queue is taken back, so it never arrives late.
 // - The verbs `pause ack|done|more`: the agent's answers as MCP tools. Each appends the same line the CLI (`tether pause`)
 //   appends to the caller's own report file, so the file stays the one source the core folds; the reply is the model's fold
 //   of that file plus the new line. The CLI exit is left out: `tether pause` is the core's own command there.
@@ -14,7 +17,7 @@ import { pausePath, slotPauseReportPath, slotPauseRequestPath } from '../../src/
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import type { DeliveryReceipt, VerbCaller, VerbContribution, VerbResult } from '../../src/daemon/door/types.ts'
 import {
-  applyReportLine, clockOf, isLive, MORE_MAX_MS, PAUSE_NOTICE_REQUEST, parsePauseFile,
+  applyReportLine, clockOf, isLive, MORE_MAX_MS, PAUSE_NOTICE_REQUEST, PAUSE_RESUME_NOTICE_REQUEST, PAUSE_RESUME_NOTICE_TEXT, parsePauseFile,
   type PauseBatch, type PauseEntry, type PauseReportLine,
 } from '../../src/daemon/pause.ts'
 
@@ -98,6 +101,33 @@ export function activate(api: TetherDaemon): IDisposable[] {
     if (receipt.state === 'inside') markDelivered(slotId, batchId)
     else if (receipt.state === 'queued') waiting.set(receipt.id, { slotId, batchId })
     return { state: receipt.state }
+  }))
+
+  // A resume mark from before this activation belongs to an earlier run of tetherd: it sends nothing.
+  const activatedAt = Date.now()
+  // The last resume mark noticed per slot, of one batch only: one notice per resume.
+  let resumedBatch: string | undefined
+  const resumed = new Map<string, string>()
+
+  out.push(api.requests.handle<{ slotId?: unknown; batchId?: unknown }>(PAUSE_RESUME_NOTICE_REQUEST, async (args) => {
+    const slotId = typeof args?.slotId === 'string' ? args.slotId : undefined
+    const batchId = typeof args?.batchId === 'string' ? args.batchId : undefined
+    if (!slotId || !batchId) return { state: 'refused', reason: 'bad-args' }
+    const batch = await readBatch()
+    const entry = batch?.id === batchId ? batch.entries.find((e) => e.slotId === slotId) : undefined
+    const mark = entry?.state === 'stopped' || entry?.state === 'stopped-silent' ? entry.resuming : undefined
+    if (!mark) return { state: 'refused', reason: 'not-resuming' }
+    // Written so that an unreadable date refuses too.
+    if (!(Date.parse(mark.at) >= activatedAt) || !(Date.parse(mark.until) > Date.now())) return { state: 'refused', reason: 'stale-mark' }
+    if (resumedBatch !== batchId) { resumedBatch = batchId; resumed.clear() }
+    if (resumed.get(slotId) === mark.at) return { state: 'refused', reason: 'already-noticed' }
+    resumed.set(slotId, mark.at)
+    // A pause request still queued for this slot is over, and must not go ahead of this notice.
+    for (const r of api.delivery.pending(slotId)) if (api.delivery.cancel(r.id)) waiting.delete(r.id)
+    const from = new Date().toISOString()
+    const receipt = await api.delivery.deliver(slotId, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: PAUSE_RESUME_NOTICE_TEXT }, { paths: ['inside'], until: mark.until, pausePass: true })
+    if (receipt.state === 'queued') api.delivery.cancel(receipt.id)
+    return { state: receipt.state, from, at: receipt.at }
   }))
 
   /** The caller's entry, folded, or the error that answers the call. */

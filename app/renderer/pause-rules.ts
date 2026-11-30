@@ -14,9 +14,36 @@ export function activeEntries(batch: PauseBatch): PauseEntry[] {
   return batch.entries.filter(e => e.state !== 'removed')
 }
 
+/** A slot that was not resumed is out of the pause (nothing holds it); its entry stays only for the note and the reason. */
+export function isNotePending(e: PauseEntry): boolean {
+  return e.state === 'resume-skipped'
+}
+
+/** Nobody is in the pause any more: the batch is there only for the notes of who was not resumed. */
+export function notesOnly(batch: PauseBatch): boolean {
+  return batch.state !== 'closed' && batch.entries.some(isNotePending)
+    && batch.entries.every(e => isNotePending(e) || e.state === 'removed' || e.state === 'resumed')
+}
+
+/** The slot's entry as the popup shows it: not a removed one, and only the pending notes once nobody is in the pause. */
+export function shownEntry(batch: PauseBatch, slotId: string): PauseEntry | undefined {
+  const e = batch.entries.find(x => x.slotId === slotId && x.state !== 'removed')
+  return e && notesOnly(batch) && !isNotePending(e) ? undefined : e
+}
+
+/** "Retome na própria guia. Não está mais na pausa.": why it was not resumed, whatever the reason. */
+export function notResumedText(e: PauseEntry): string {
+  return `${e.skipReason?.replace(/[.\s]+$/, '') || 'Não retomado'}. Não está mais na pausa.`
+}
+
+function notesOnlyText(batch: PauseBatch): string {
+  const n = batch.entries.filter(isNotePending).length
+  return n === 1 ? '1 agente precisa ser retomado na própria guia e não está mais na pausa' : `${n} agentes precisam ser retomados na própria guia e não estão mais na pausa`
+}
+
 export function stateTone(state: PauseEntryState): PauseTone {
   if (IN_PROGRESS.has(state)) return 'progress'
-  if (STOPPED.has(state) || state === 'resumed' || state === 'resume-skipped') return 'stopped'
+  if (STOPPED.has(state) || state === 'resumed') return 'stopped'
   if (state === 'queued') return 'queued'
   return 'gone'
 }
@@ -40,16 +67,16 @@ export function orderedEntries(batch: PauseBatch): PauseEntry[] {
     .map(x => x.e)
 }
 
-/** Stopped over total, among the active entries. */
+/** Stopped over total, among the active entries that were not left out of the resume. */
 export function counter(batch: PauseBatch | null | undefined): { stopped: number; total: number } {
   if (!batch) return { stopped: 0, total: 0 }
-  const act = activeEntries(batch)
+  const act = activeEntries(batch).filter(e => !isNotePending(e))
   return { stopped: act.filter(e => entryTone(e) === 'stopped').length, total: act.length }
 }
 
-/** Whether a batch is on screen (the button opens the menu instead of starting a pause). */
+/** Whether there is a pause (the button opens the menu instead of starting one). A batch with only notes left is not one. */
 export function hasBatch(batch: PauseBatch | null | undefined): batch is PauseBatch {
-  return !!batch && batch.state !== 'closed'
+  return !!batch && batch.state !== 'closed' && !notesOnly(batch)
 }
 
 /** Text beside the pause icon: empty with no batch, "2/5" with one. */
@@ -103,12 +130,14 @@ export function entryLabel(e: PauseEntry, now: number): string {
 /** The line beside the name: what the agent said while in progress, the note it left when stopped, else the label. */
 export function entryText(e: PauseEntry, now: number): string {
   if (e.state === 'stopped' && e.note) return e.note
+  if (isNotePending(e)) return notResumedText(e)
   if (e.phrase && entryTone(e) === 'progress') return e.phrase
   return entryLabel(e, now)
 }
 
 /** Header summary of the menu. */
 export function summaryText(batch: PauseBatch, now: number): string {
+  if (notesOnly(batch)) return `${notesOnlyText(batch)}.`
   const c = counter(batch)
   if (batch.state === 'resuming') return 'Retomando os agentes, um passo de cada vez'
   if (c.total === 0) return 'Ninguém na pausa'
@@ -223,6 +252,7 @@ export function resolveSelection(batch: PauseBatch | null | undefined, slotId: s
 
 /** Footer line: "3 de 5 já pararam". */
 export function followSummary(batch: PauseBatch | null | undefined): string {
+  if (batch && notesOnly(batch)) return notesOnlyText(batch)
   if (!hasBatch(batch)) return 'Nenhuma pausa em andamento'
   const c = counter(batch)
   if (batch.state === 'resuming') return 'Retomando os agentes, um passo de cada vez'

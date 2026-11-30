@@ -13,7 +13,7 @@
 // A slot in a polite pause (SlotPort.paused, the daemon's batch) gets nothing by any path: every delivery waits in its queue,
 // in order, and the wait does not resume a suspended pane. Only the pause's own notice (`pass`, set for the `pause` extension
 // alone) goes, inside, ahead of what waits; expired items still drop. When the pause lets go (DoorSeams.pauseReleased) the
-// queue is looked at again; on a resume the daemon types its note under a claim, so the queue goes after the note settled.
+// queue is looked at again; a resume types nothing, and lets go only once its notice brought a turn or was given up.
 // The tether never types over the user: no `held`, no terminal path, ever.
 //
 // The queue is looked at again only at edges that already exist, with no timer per slot: a slot's state went out

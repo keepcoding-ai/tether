@@ -300,7 +300,7 @@ describe('resume: only a turn the agent reports after the delivery counts', () =
     assert.deepEqual([last(b, id)!.state, last(b, id)!.skipReason], ['resume-skipped', IN_PANE])
     rmSync(echoLog(b.home, id) + '.ready', { force: true })
     b.onSend = undefined
-    await b.rec.client.request({ t: 'start', slotId: id })
+    await b.rec.client.request({ t: 'start', slotId: id, choice: 'new' }) // the fake registers no session
     await waitUntil(() => existsSync(echoLog(b.home, id) + '.ready') && now(b, id)?.status === 'running', 30_000, 'running again')
     await turn(b, id, 'start')
     assert.equal(last(b, id)!.state, 'resume-skipped')
@@ -467,6 +467,7 @@ describe('a batch left with resume-skipped entries only', () => {
     const c = await boot({ home: b.home, turnMs: 800 })
     assert.deepEqual(await getBatch(c), left, 'the same batch after the restart')
     assert.equal(inside(c).pauseHolds(id) || inside(c).pauseHolds(idle), false)
+    for (const x of [id, idle]) await c.rec.client.request({ t: 'start', slotId: x, choice: 'new' })
     await waitUntil(() => [id, idle].every((x) => existsSync(echoLog(c.home, x) + '.ready') && now(c, x)?.status === 'running'), 30_000, 'running again')
     await assert.rejects(c.rec.client.request({ t: 'pause-start' }), isErr('bad-request'), 'nobody is working: refused')
     assert.deepEqual(await getBatch(c), left, 'the refused start kept the notes')

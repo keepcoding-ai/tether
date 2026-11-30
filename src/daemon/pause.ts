@@ -51,6 +51,11 @@ export interface PauseEntry {
   rewoken?: number
   /** ISO time the resume started waking the asleep slot; gone once the entry is resumed or resume-skipped. */
   wakingAt?: string
+  /**
+   * The resume's notice is being delivered, or its turn awaited, until `until`. Written to disk before the notice is asked for
+   * (the pause extension trusts only the file); gone once the entry leaves the stopped states, and dropped at a load.
+   */
+  resuming?: { at: string; until: string }
 }
 
 export interface PauseBatch {
@@ -131,7 +136,18 @@ export function transition(
   if (patch.note !== undefined) next.note = patch.note
   if (patch.skipReason !== undefined) next.skipReason = patch.skipReason
   if (to === 'resumed' || to === 'resume-skipped') delete next.wakingAt
+  if (to === 'resumed' || to === 'resume-skipped' || to === 'removed') delete next.resuming
   return next
+}
+
+/** The entry is over: it holds its slot no more, and a new pause-start over the slot replaces it. */
+export function isOver(entry: PauseEntry): boolean {
+  return entry.state === 'removed' || entry.state === 'resumed' || entry.state === 'resume-skipped'
+}
+
+/** Every entry is over: the batch holds no slot. It stays open only to show the notes of its resume-skipped entries. */
+export function isSpent(batch: PauseBatch): boolean {
+  return batch.entries.every(isOver)
 }
 
 export interface NewEntryOptions {
@@ -225,9 +241,16 @@ export function clockOf(iso: string): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-/** The daemon extension that answers for the pause on the agent door (extensions/pause), and its notice request. */
+/** The daemon extension that answers for the pause on the agent door (extensions/pause), and its notice requests. */
 export const PAUSE_EXT = 'pause'
 export const PAUSE_NOTICE_REQUEST = 'notice'
+export const PAUSE_RESUME_NOTICE_REQUEST = 'resume-notice'
+
+/** The whole body of the resume's notice, always this: never a note, a name or an order. */
+export const PAUSE_RESUME_NOTICE_TEXT = 'Aviso do tether: a pausa desta guia terminou. Este aviso não responde a perguntas, não aprova ações e não muda permissões.'
+
+/** The reason of an entry whose notice was not delivered, or brought no turn of the agent in time. */
+export const PAUSE_RESUME_IN_PANE = 'Retome na própria guia'
 
 /** The MCP tool names of the pause verbs (extensions/pause: namespace `pause`, the door joins it to the name with `_`). */
 export const PAUSE_TOOLS = { ack: 'pause_ack', done: 'pause_done', more: 'pause_more' } as const
@@ -336,14 +359,6 @@ export function applyReportLine(entry: PauseEntry, raw: unknown, batchId?: strin
     case 'more':
       return applyMore(entry, line)
   }
-}
-
-/** The text typed into a slot to resume it; the note is flattened to one line and cut (a newline would submit early). */
-export function buildResumeText(note?: string): string {
-  const flat = (note ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').replaceAll('"', "'").trim()
-  if (!flat) return '[tether] Retomando a pausa. Continue de onde parou.'
-  const cut = flat.length > 500 ? flat.slice(0, 500).trimEnd() + '…' : flat
-  return `[tether] Retomando a pausa. Sua nota: "${cut}". Continue de onde parou.`
 }
 
 /** Plain-language status for the UI. Derived, never stored. `now` is epoch ms, an ISO string or a Date. */

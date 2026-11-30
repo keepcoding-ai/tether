@@ -24,7 +24,11 @@ import { cliScript } from '../core/tab-env.ts'
 import { RONDA_MCP_SERVER as RONDA_SERVER_NAME, RondaChannel, showsConfirm, type RondaChannelAgent } from './ronda-channel.ts'
 import type { ChannelConfirm } from '../agents/registry.ts'
 import { applyChange, buildChannelText, criterionStimulus, ENV_RONDA_TEST_SECONDS, flatText, parseRonda, RondaError, type Ronda } from './ronda.ts'
-import { answerMore, applyReportLine, buildRequestText, buildResumeText, canTransition, dueEntries, isLive, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, PAUSE_EXT, PAUSE_NOTICE_REQUEST, requestDeadlineOf, transition, type PauseBatch, type PauseEntry } from './pause.ts'
+import {
+  answerMore, applyReportLine, buildRequestText, canTransition, dueEntries, isLive, isOver, isSpent, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs,
+  parsePauseFile, PAUSE_EXT, PAUSE_NOTICE_REQUEST, PAUSE_RESUME_IN_PANE, PAUSE_RESUME_NOTICE_REQUEST, requestDeadlineOf, transition, type PauseBatch, type PauseEntry,
+} from './pause.ts'
+import { PAUSE_RESUME_TURN_MS, TurnStartWatch } from './pause-turn.ts'
 import { isProfileAgent, isUnsafe, ProfileError, ProfileStore, slotProfile, snapshotProfile, type Profile, type ProfileInput, type SlotProfile } from '../core/profile.ts'
 import { readEventsFrom, scanSlotsAsync } from '../core/store-async.ts'
 import { assertSlotId, currentBinding, parseEventLine, parseEvents, parseRunInfo, parseSlotMeta, randomSlotId, serializeMeta, serializeRun, SLOT_ID_RE, type EventsRead, type SlotsScan } from '../core/store-model.ts'
@@ -69,7 +73,6 @@ import { osUser, ProcManager, type GuardOptions } from './proc-manager.ts'
 import { AfarCaps } from './afar-caps.ts'
 import { ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from './procs.ts'
 import { DoorHost } from './door/host.ts'
-import { typingOf } from './door/typing.ts'
 import { DoorError, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
 
 /** The person's typing is written to the slot's meta at most this often. */
@@ -119,7 +122,7 @@ const HYDRATE_CONCURRENCY = 6
 const TITLE_LOOKUPS = 4
 /** A subagent marker older than this no longer counts (its SubagentStop was lost: a crash, a kill). */
 const BG_MAX_AGE_MS = 6 * 60 * 60_000
-/** Pause resume: slots typed into at once (the gap between the text and the Enter is the engine's typing). */
+/** Pause resume: slots noticed (and awaited) at once. */
 const PAUSE_RESUME_PARALLEL = 3
 /** Pause deadline: a slot the person is typing in (or whose process is still coming up) is tried again after this long. */
 const PAUSE_RETRY_MS = 5_000
@@ -191,6 +194,8 @@ export interface DaemonOptions {
   killWaitCapMs?: number
   /** Overrides PAUSE_RESUME_READY_MS (tests). */
   pauseResumeReadyMs?: number
+  /** Overrides PAUSE_RESUME_TURN_MS (tests). */
+  pauseResumeTurnMs?: number
   /** How often live slots' memory is sampled (default MEMORY_INTERVAL_MS); 0 turns the sampler off (tests). */
   memoryIntervalMs?: number
   /** Ronda intervals in seconds are accepted (tests); default: TETHER_RONDA_TEST_SECONDS=1 in the daemon's env. */
@@ -298,6 +303,13 @@ class RequestError extends Error {
 /** Typing in a slot (as the app's gestures see it) blocks the remote client's stop, restart and forget of it (RR6 B-4); other clients are not held. */
 function refuseWithUser(door: DoorSeams, client: { kind?: string }, slotId: unknown): void {
   if (client.kind === 'remote' && typeof slotId === 'string' && door.userFree?.(slotId) === false) throw new RequestError('with-user', 'a pessoa está usando esta guia agora')
+}
+
+/** One resume of one slot of a pause batch. `watch`: its wait for a turn, from right before the notice. */
+interface ResumeJob {
+  readonly batch: PauseBatch
+  readonly slotId: string
+  watch?: TurnStartWatch
 }
 
 interface Slot {
@@ -496,6 +508,7 @@ class DaemonImpl implements Daemon {
   private readonly minAgentAgeMs: number
   private readonly killWaitCapMs: number
   private readonly pauseResumeReadyMs: number
+  private readonly pauseResumeTurnMs: number
   private readonly titlePollMs: number | undefined
   private readonly memoryIntervalMs: number
   private readonly rondaAllowSeconds: boolean
@@ -523,6 +536,8 @@ class DaemonImpl implements Daemon {
   private sessionsPushedAt = 0
   /** The pause batch (<home>/pause.json); a closed one is kept on disk but not here. */
   private batch: PauseBatch | undefined
+  /** The batch loaded at boot had a resume of an earlier run cut short (see loadPause): the disk still has it. */
+  private pauseRepaired = false
   /** This process' OS start time: goes into every run file so a later tetherd can tell this one is gone. */
   private startedAt = new Date().toISOString()
   /** Background processes (tether proc): the model and the link to tether-procd. */
@@ -564,6 +579,7 @@ class DaemonImpl implements Daemon {
     this.minAgentAgeMs = opts.minAgentAgeMs ?? MIN_AGENT_AGE_MS
     this.killWaitCapMs = opts.killWaitCapMs ?? KILL_WAIT_CAP_MS
     this.pauseResumeReadyMs = opts.pauseResumeReadyMs ?? PAUSE_RESUME_READY_MS
+    this.pauseResumeTurnMs = opts.pauseResumeTurnMs ?? PAUSE_RESUME_TURN_MS
     this.titlePollMs = opts.titlePollMs
     this.memoryIntervalMs = opts.memoryIntervalMs ?? MEMORY_INTERVAL_MS
     this.rondaAllowSeconds = opts.rondaAllowSeconds ?? process.env[ENV_RONDA_TEST_SECONDS] === '1'
@@ -774,8 +790,9 @@ class DaemonImpl implements Daemon {
       this.pipeKey = fillKeyFile(pipeKeyPath(this.home), staged)
       await this.pipeKey
       servePipeHome(this.pipe, this.home)
-      // The pause deadlines run only in the tetherd that won the pipe: a loser never interrupts anyone.
-      this.armPause()
+      // The pause deadlines run only in the tetherd that won the pipe: a loser never interrupts anyone, nor rewrites pause.json.
+      if (this.pauseRepaired) this.savePause()
+      else this.armPause()
       // An open home is not refused (the key file carries its own checked ACL), but what else it holds (profiles.json with
       // its values) is as open as the folder. Said once per boot, by the tetherd that won the pipe and serves (a loser exits
       // with its own last line), off the boot's path.
@@ -1274,6 +1291,7 @@ class DaemonImpl implements Daemon {
     if (this.memoryKick) clearTimeout(this.memoryKick)
     if (this.sessionsTimer) { clearTimeout(this.sessionsTimer); this.sessionsTimer = undefined }
     if (this.pauseTimer) { clearTimeout(this.pauseTimer); this.pauseTimer = undefined }
+    this.dropResumes()
     for (const s of this.slotMap.values()) { if (s.rondaTimer) clearTimeout(s.rondaTimer); this.afarBurstClose(s) }
     this.queue.length = 0
     // Background processes live in tether-procd and outlive this daemon: only the connection to it closes.
@@ -1832,6 +1850,7 @@ class DaemonImpl implements Daemon {
       meta.want = 'run'
       this.saveMeta(meta)
     }
+    this.resuming.get(meta.slotId)?.watch?.end() // another run: the watched one is over
     slot.spawnedAt = new Date().toISOString()
     slot.runUnsafe = isUnsafe(plan.args)
     const hosted = this.panelHostOn
@@ -1928,6 +1947,7 @@ class DaemonImpl implements Daemon {
     this.dropInput(slot)
     this.afarBurstClose(slot)
     this.log(`slot ${meta.slotId}: exited (code ${exit.exitCode})`)
+    this.resuming.get(meta.slotId)?.watch?.end()
     this.forgetRun(meta.slotId)
     this.rondaChannel.revoke(meta.slotId)
     this.door.exited(meta.slotId)
@@ -2887,6 +2907,7 @@ class DaemonImpl implements Daemon {
     await this.stopSlot(slot)
     this.afarBurstClose(slot)
     this.slotMap.delete(slot.meta.slotId)
+    this.resuming.get(slot.meta.slotId)?.watch?.end()
     this.sessions.remove(slot.meta.slotId)
     this.sessionStates.delete(slot.meta.slotId)
     this.noteSessionsChanged()
@@ -3163,6 +3184,8 @@ class DaemonImpl implements Daemon {
       if (!report || (slot.attentionReportTs && report.ts <= slot.attentionReportTs)) return
       slot.attentionReportTs = report.ts
       if (!isAlive(slot) || (slot.spawnedAt && report.ts < slot.spawnedAt)) return
+      // The report itself, whether or not it changes the attention below.
+      if (report.kind !== 'waiting') this.reportToResume(slot, report.kind, report.ts)
       if (slot.attention.hook(report.kind, report.reason)) this.broadcastState(slot)
       this.scheduleWake(slot)
     }, () => undefined) // no file (yet): nothing to apply
@@ -3180,6 +3203,8 @@ class DaemonImpl implements Daemon {
     let changed = false
     for (const report of reports) {
       if (slot.spawnedAt && report.ts < slot.spawnedAt) continue
+      // Only its start: the events file keeps every line, so a short turn's is never lost.
+      if (report.kind === 'turn' && report.state === 'busy') this.reportToResume(slot, 'start', report.ts)
       const moved = report.kind === 'turn' ? slot.attention.signal(report.state) : slot.attention.waitSignal(report.state, report.reason)
       if (moved) changed = true
     }
@@ -3270,9 +3295,6 @@ class DaemonImpl implements Daemon {
   /** Entries still waiting for the agent (the request file stays until they are out of these states). */
   private static readonly PAUSE_LIVE: ReadonlySet<string> = new Set(['queued', 'listening', 'delivered', 'preparing'])
 
-  /** Entries that are over: a new pause-start over their slot replaces them with a fresh entry. */
-  private static readonly PAUSE_REPLACEABLE: ReadonlySet<string> = new Set(['removed', 'resumed', 'resume-skipped'])
-
   /**
    * The active batch holds the slot: nothing reaches it (the door's delivery and the ronda) until the pause lets go. An entry
    * holds until it is removed, resumed or resume-skipped; a general pause (`scope: 'all'`) also holds every agent slot without
@@ -3282,8 +3304,9 @@ class DaemonImpl implements Daemon {
     const batch = this.batch
     if (!batch || batch.state === 'closed') return false
     const entry = batch.entries.find((e) => e.slotId === slotId)
-    if (entry) return !DaemonImpl.PAUSE_REPLACEABLE.has(entry.state)
-    if (batch.scope !== 'all') return false
+    if (entry) return !isOver(entry)
+    // A spent batch is there only for its notes: it holds nobody, whatever its scope.
+    if (batch.scope !== 'all' || isSpent(batch)) return false
     const slot = this.slotMap.get(slotId)
     return slot !== undefined && slot.meta.agent !== 'shell'
   }
@@ -3296,8 +3319,9 @@ class DaemonImpl implements Daemon {
   private pauseStart(slotIds: unknown, deadlineMs?: unknown, release?: unknown): PauseBatch {
     if (slotIds !== undefined && (!Array.isArray(slotIds) || slotIds.some((x) => typeof x !== 'string'))) throw new RequestError('bad-request', 'slotIds deve ser uma lista de ids')
     if (release !== undefined && typeof release !== 'boolean') throw new RequestError('bad-request', 'release deve ser verdadeiro ou falso')
-    const active = this.batch && this.batch.state !== 'closed' ? this.batch : undefined
-    const taken = new Set((active?.entries ?? []).filter((e) => !DaemonImpl.PAUSE_REPLACEABLE.has(e.state)).map((e) => e.slotId))
+    // A spent batch (notes only) takes no one in: the new pause closes it, once this request is known to be good.
+    const active = this.batch && this.batch.state !== 'closed' && !isSpent(this.batch) ? this.batch : undefined
+    const taken = new Set((active?.entries ?? []).filter((e) => !isOver(e)).map((e) => e.slotId))
     const pausable = (s: Slot): boolean => s.meta.agent !== 'shell' && isAlive(s) && s.meta.want !== 'asleep' && s.meta.want !== 'suspended'
     const chosen: Slot[] = (slotIds === undefined
       ? [...this.slotMap.values()].filter((s) => s.attention.turn === 'busy' && pausable(s))
@@ -3327,6 +3351,7 @@ class DaemonImpl implements Daemon {
       if (slotIds === undefined) batch.scope = 'all'
       if (batch.state === 'paused' && entries.some(isLive)) batch.state = 'pausing'
     } else {
+      if (this.batch) { this.batch.state = 'closed'; this.savePause() }
       batch = {
         v: 1,
         id: `p-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -3353,20 +3378,20 @@ class DaemonImpl implements Daemon {
     if (idx < 0) throw new RequestError('unknown-slot', `slot fora do lote: ${String(slotId)}`)
     const entry = batch.entries[idx]!
     if (!canTransition(entry.state, 'removed')) throw new RequestError('bad-request', `o slot ${entry.slotId} já está em "${entry.state}" e não sai mais do lote`)
-    batch.entries[idx] = transition(entry, 'removed', new Date().toISOString())
+    this.dropResumes(entry.slotId)
     this.clearPauseRequest(entry.slotId)
-    this.settlePause(batch)
-    const closed = this.closeIfSpent(batch)
-    this.savePause()
-    if (closed) this.batch = undefined
-    this.door.pauseReleased?.(closed ? undefined : [entry.slotId])
+    this.endPauseEntry(batch, entry.slotId, 'removed')
     return batch
   }
 
   /** Drops the batch. Agents that already got the request carry on as they see fit; there is just no resume. */
   private pauseCancel(): PauseBatch {
     const batch = this.activeBatch()
-    for (const e of batch.entries) this.clearPauseRequest(e.slotId)
+    this.dropResumes()
+    for (const e of batch.entries) {
+      this.clearPauseRequest(e.slotId)
+      delete e.resuming
+    }
     batch.state = 'closed'
     this.savePause()
     this.batch = undefined
@@ -3380,15 +3405,36 @@ class DaemonImpl implements Daemon {
     return this.batch
   }
 
-  /** The batch is spent when nothing is awaited and nothing is left to resume. */
-  private closeIfSpent(batch: PauseBatch): boolean {
-    const pending = batch.entries.some((e) => DaemonImpl.PAUSE_LIVE.has(e.state) || e.state === 'stopped' || e.state === 'stopped-silent')
-    if (!pending) batch.state = 'closed'
-    return !pending
+  /**
+   * Every way an entry ends: it lets go of its slot. The last one to end spends the batch, which lets go of every slot, once
+   * (nothing brings a spent batch back: a new pause-start replaces it). A spent batch closes, unless some entry was not
+   * resumed: then it stays, 'paused' and holding nobody, so its notes are still seen until the person cancels it or starts
+   * another pause.
+   */
+  private endPauseEntry(batch: PauseBatch, slotId: string, to: 'removed' | 'resumed' | 'resume-skipped', skipReason?: string): void {
+    this.setPauseEntry(batch, slotId, (e) => transition(e, to, new Date().toISOString(), skipReason === undefined ? {} : { skipReason }))
+    this.settlePause(batch)
+    const spent = isSpent(batch)
+    if (spent) batch.state = batch.entries.some((e) => e.state === 'resume-skipped') ? 'paused' : 'closed'
+    this.savePause()
+    if (batch.state === 'closed') this.batch = undefined
+    this.door.pauseReleased?.(spent ? undefined : [slotId])
   }
 
-  /** In-flight resumes, so two requests never type into the same slot twice. */
-  private readonly resuming = new Set<string>()
+  /**
+   * In-flight resumes, one per slot of the current batch. A resume is still good only while its own job is the one here: a
+   * cancel, a removal or the teardown takes the job out (dropResumes), so an old one never touches the pause that follows.
+   */
+  private readonly resuming = new Map<string, ResumeJob>()
+
+  /** Drops the resume of a slot (all, without one): its wait ends, and what it still does changes nothing. */
+  private dropResumes(slotId?: string): void {
+    for (const id of slotId === undefined ? [...this.resuming.keys()] : [slotId]) {
+      const job = this.resuming.get(id)
+      this.resuming.delete(id)
+      job?.watch?.end()
+    }
+  }
 
   private pauseResume(slotIds: unknown): PauseBatch {
     const batch = this.activeBatch()
@@ -3398,10 +3444,11 @@ class DaemonImpl implements Daemon {
       .filter((e) => (e.state === 'stopped' || e.state === 'stopped-silent') && (!only || only.has(e.slotId)) && !this.resuming.has(e.slotId))
       .map((e) => e.slotId)
     if (targets.length === 0) throw new RequestError('bad-request', 'nenhum agente parado para retomar')
-    for (const id of targets) this.resuming.add(id)
+    const jobs = targets.map((id): ResumeJob => ({ batch, slotId: id }))
+    for (const job of jobs) this.resuming.set(job.slotId, job)
     if (batch.state === 'paused') batch.state = 'resuming'
     this.savePause()
-    void this.runResume(batch, targets)
+    void this.runResume(batch, jobs)
     return batch
   }
 
@@ -3438,11 +3485,7 @@ class DaemonImpl implements Daemon {
     if (entry.releasedAt !== undefined || this.resuming.has(slotId) || this.pauseReleasing.has(slotId)) return
     if (this.slotMap.get(slotId) !== slot || !isAlive(slot) || !slot.pauseWorking) return
     if (this.door.userFree?.(slotId) === false) {
-      this.setPauseEntry(batch, slotId, (e) => transition(e, 'resumed', new Date().toISOString()))
-      const closed = this.closeIfSpent(batch)
-      this.savePause()
-      if (closed) this.batch = undefined
-      this.door.pauseReleased?.(closed ? undefined : [slotId])
+      this.endPauseEntry(batch, slotId, 'resumed')
       this.log(`pause ${batch.id}: slot ${slotId} went back to work with the person typing there; taken as resumed by hand`)
       return
     }
@@ -3461,75 +3504,99 @@ class DaemonImpl implements Daemon {
   }
 
   /** 3 at a time. A failure on one slot never stops the others. */
-  private async runResume(batch: PauseBatch, slotIds: string[]): Promise<void> {
+  private async runResume(batch: PauseBatch, jobs: ResumeJob[]): Promise<void> {
+    const drop = (job: ResumeJob): void => { if (this.resuming.get(job.slotId) === job) this.dropResumes(job.slotId) }
     try {
-      for (let i = 0; i < slotIds.length; i += PAUSE_RESUME_PARALLEL) {
-        if (this.batch !== batch || batch.state === 'closed') return
-        await Promise.all(slotIds.slice(i, i + PAUSE_RESUME_PARALLEL).map((id) =>
-          this.resumeOne(batch, id).catch((e: Error) => this.log(`pause: resume of ${id} failed: ${e.message}`))))
+      for (let i = 0; i < jobs.length; i += PAUSE_RESUME_PARALLEL) {
+        if (this.batch !== batch) return
+        await Promise.all(jobs.slice(i, i + PAUSE_RESUME_PARALLEL).map((job) => this.resumeOne(job)
+          .catch((e: Error) => this.log(`pause: resume of ${job.slotId} failed: ${e.message}`))
+          .finally(() => drop(job))))
       }
     } finally {
-      for (const id of slotIds) this.resuming.delete(id)
-      if (this.batch === batch && batch.state !== 'closed') {
-        const closed = this.closeIfSpent(batch)
+      for (const job of jobs) drop(job)
+      if (this.batch === batch && batch.state === 'resuming' && this.resuming.size === 0 && !this.closing) {
         // Entries added while resuming may still be awaited: then the batch is pausing again.
-        if (!closed && batch.state === 'resuming' && this.resuming.size === 0) batch.state = batch.entries.some((e) => DaemonImpl.PAUSE_LIVE.has(e.state)) ? 'pausing' : 'paused'
+        batch.state = batch.entries.some((e) => DaemonImpl.PAUSE_LIVE.has(e.state)) ? 'pausing' : 'paused'
         this.savePause()
-        if (closed) { this.batch = undefined; this.door.pauseReleased?.() }
       }
     }
   }
 
-  private async resumeOne(batch: PauseBatch, slotId: string): Promise<void> {
-    // A release still hibernating the slot finishes first: the resume then wakes it instead of typing into a dying process.
+  /** The entry a resume may still act on; undefined once its job is no longer the slot's, or the entry is not stopped. Asked after every await. */
+  private resumable(job: ResumeJob): PauseEntry | undefined {
+    if (this.closing || this.batch !== job.batch || this.resuming.get(job.slotId) !== job) return undefined
+    const entry = job.batch.entries.find((e) => e.slotId === job.slotId)
+    return entry?.state === 'stopped' || entry?.state === 'stopped-silent' ? entry : undefined
+  }
+
+  /**
+   * Nothing is written to the terminal: the agent is told through its channel that the pause ended, and the entry is resumed
+   * only when the agent reports a turn. Until this ends the entry holds the slot, so nothing queued goes before the notice.
+   */
+  private async resumeOne(job: ResumeJob): Promise<void> {
+    const { batch, slotId } = job
+    // A release still hibernating the slot finishes first: the resume then wakes it instead of telling a dying process.
     await this.pauseReleasing.get(slotId)
-    const first = batch.entries.find((e) => e.slotId === slotId)
-    if (!first || (first.state !== 'stopped' && first.state !== 'stopped-silent') || this.batch !== batch) return
+    const first = this.resumable(job)
+    if (!first) return
     const slot = this.slotMap.get(slotId)
-    // A slot asleep (released by the pause, or hibernated since) is started, in the same session, and waited for; the entry
-    // keeps holding the slot meanwhile, so nothing queued for it goes before the note.
+    // A slot asleep (released by the pause, or hibernated since) is started, in the same session, and waited for.
     const asleep = slot !== undefined && !isAlive(slot) && (first.releasedAt !== undefined || slot.meta.want === 'asleep')
     if (asleep && this.setPauseEntry(batch, slotId, (e) => ({ ...e, wakingAt: new Date().toISOString() }))) this.savePause()
     const wake = asleep ? await this.wakeForResume(slot) : undefined
-    const idx = batch.entries.findIndex((e) => e.slotId === slotId)
-    const entry = batch.entries[idx]
-    if (!entry || (entry.state !== 'stopped' && entry.state !== 'stopped-silent') || this.batch !== batch) return
+    if (!this.resumable(job)) return
     const skip = wake ?? (!slot ? 'o slot não existe mais'
       : !isAlive(slot) ? 'o processo do slot não está rodando'
       : this.busyForResume(slot) ? 'o agente está ocupado com outro turno'
       : slot.attention.value === 'waiting' ? 'o agente está esperando uma resposta sua'
       : undefined)
-    const now = (): string => new Date().toISOString()
     if (skip || !slot) {
-      batch.entries[idx] = transition(entry, 'resume-skipped', now(), { skipReason: skip ?? 'slot indisponível' })
-      this.savePause()
-      this.door.pauseReleased?.([slotId])
+      this.endPauseEntry(batch, slotId, 'resume-skipped', skip ?? 'slot indisponível')
       return
     }
-    // Typed as the engine types (door/typing.ts: text and Enter in separate chunks, the engine's wait between them), and told
-    // to the door at each write: the delivery's interlock sees it, so a delivery never lands between the text and the Enter.
-    // Under a claim of the slot's window: the entry stops holding the slot once resumed, and what waited for it starts only
-    // after the claim's settle, so the note is the first thing the agent gets.
-    const claim = this.door.claim?.(slotId, 'retomada da pausa')
-    let typed = false
-    try {
-      const agent = slot.meta.agent === 'shell' ? undefined : agentRegistry.get(slot.meta.agent)
-      const chunks = typingOf(agent).submit(buildResumeText(entry.note))
-      for (let i = 0; i < chunks.length; i++) {
-        const chunk = chunks[i]!
-        if (chunk.waitMs && chunk.waitMs > 0) await sleep(chunk.waitMs)
-        if (i > 0 && !isAlive(slot)) break
-        slot.pty?.write(chunk.data)
-        typed = true
-        if (i > 0 && slot.attention.input(chunk.data)) this.broadcastState(slot)
-        this.door.input(slotId, chunk.data, 'agent')
-      }
-      batch.entries[idx] = transition(batch.entries[idx]!, 'resumed', now())
-      this.savePause()
-    } finally {
-      claim?.release(typed)
+    const started = await this.noticeResume(job, slot)
+    if (!this.resumable(job)) return
+    if (started) this.endPauseEntry(batch, slotId, 'resumed')
+    else this.endPauseEntry(batch, slotId, 'resume-skipped', PAUSE_RESUME_IN_PANE)
+    this.log(`pause ${batch.id}: resume of ${slotId}: ${started ? 'a turn started' : 'no turn confirmed; left for the person to resume there'}`)
+  }
+
+  /**
+   * Tells the agent, once and only through the pause extension (inside), that the pause ended, and waits for its own report of
+   * a turn in this same run (see TurnStartWatch). False when the notice did not go inside or no turn was reported in time.
+   */
+  private async noticeResume(job: ResumeJob, slot: Slot): Promise<boolean> {
+    const { batch, slotId } = job
+    const handler = this.door.requestHandler('ext-request')
+    if (!handler) return false
+    const at = Date.now()
+    const watch = job.watch = new TurnStartWatch(slot.spawnedAt, this.pauseResumeTurnMs)
+    this.setPauseEntry(batch, slotId, (e) => ({ ...e, resuming: { at: new Date(at).toISOString(), until: new Date(at + this.pauseResumeTurnMs).toISOString() } }))
+    this.savePause()
+    const tell = async (): Promise<void> => {
+      // The extension reads the mark from pause.json: a write that failed leaves it without one, and it refuses.
+      await this.store.flush(pausePath(this.home))
+      if (watch.ended || !this.resumable(job)) return
+      const a = slot.attention
+      const idle = a.turn === 'idle' && a.background === 0 && a.wakeDueAt() === undefined
+      const body = await handler({ t: 'ext-request', id: 0, ext: PAUSE_EXT, name: PAUSE_RESUME_NOTICE_REQUEST, args: { slotId, batchId: batch.id } }, { client: 'tetherd' })
+      const r = body?.result as { state?: unknown; from?: unknown; at?: unknown } | undefined
+      this.log(`pause ${batch.id}: resume notice to ${slotId}: ${String(r?.state ?? 'no receipt')}`)
+      if (r?.state === 'inside' && typeof r.from === 'string' && typeof r.at === 'string') watch.delivered(r.from, r.at, idle)
+      else watch.end()
     }
-    this.door.pauseReleased?.([slotId])
+    tell().catch((e: Error) => {
+      this.log(`pause ${batch.id}: resume notice to ${slotId} not delivered: ${e.message}`)
+      watch.end()
+    })
+    return watch.result
+  }
+
+  /** A turn report of the agent itself, for the resume that may be waiting for it: one lookup, nothing kept without one. */
+  private reportToResume(slot: Slot, kind: 'start' | 'done', ts: string): void {
+    const watch = this.resuming.get(slot.meta.slotId)?.watch
+    if (watch && watch.run === slot.spawnedAt) watch.report(kind, ts)
   }
 
   /**
@@ -3569,7 +3636,7 @@ class DaemonImpl implements Daemon {
     return undefined
   }
 
-  /** Releases in flight (slot -> its hibernate), so a resume never types into a slot being put to sleep. */
+  /** Releases in flight (slot -> its hibernate), so a resume never goes to a slot being put to sleep. */
   private readonly pauseReleasing = new Map<string, Promise<void>>()
 
   /**
@@ -3796,6 +3863,17 @@ class DaemonImpl implements Daemon {
     const batch = await this.executor.run('readText', [pausePath(this.home)]).then(parsePauseFile, () => undefined)
     if (!batch || batch.state === 'closed') return
     this.batch = batch
+    // No resume outlives the tetherd that ran it: what it left is dropped here, and from the disk once this one owns the pipe.
+    for (const e of batch.entries) {
+      if (e.resuming === undefined && e.wakingAt === undefined) continue
+      delete e.resuming
+      delete e.wakingAt
+      this.pauseRepaired = true
+    }
+    if (batch.state === 'resuming') {
+      batch.state = batch.entries.some((e) => DaemonImpl.PAUSE_LIVE.has(e.state)) ? 'pausing' : 'paused'
+      this.pauseRepaired = true
+    }
     // The request file may be gone or stale after a crash: entries still listening get it again.
     for (const e of batch.entries) if (e.state === 'listening') this.writePauseRequest(batch, e)
     // Its deadline timer is armed once this tetherd owns the pipe (boot); a deadline that ran out meanwhile is due at once.
