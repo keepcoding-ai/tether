@@ -24,6 +24,8 @@ import { applySchemeTheme, colorizeSpans, defineTheme, type Editor, languageIdFo
 import { lineTokensFromSpans } from './md-editor/code-tokens.ts'
 import { focusIfStillActive, followActive } from './focus-follow.ts'
 import { chordFromLabel, EDITOR_GROUP, editorCommandId } from './note-rules.ts'
+import { notePending, settleNote, type NoteWorkState } from './note-work.ts'
+import type { PaneWork, PendingItem } from './pane-work.ts'
 import { terminalFontOptions, type TerminalAppearance } from '../shared/terminal-theme.ts'
 import type { ColorScheme } from '../shared/theme.ts'
 import type { NoteRead, NoteWritten } from '../shared/api.ts'
@@ -263,7 +265,7 @@ function noticeRow(kind: string): NoticeRow {
   }
 }
 
-export class NotePanel implements IContentRenderer {
+export class NotePanel implements IContentRenderer, PaneWork {
   readonly element: HTMLElement
   id = ''
   path = ''
@@ -332,6 +334,8 @@ export class NotePanel implements IContentRenderer {
   private loading = false
   private focused = false
   private watching = false
+  /** NoteWorkState.revision. */
+  private revision = 0
   private readonly disposers: Array<{ dispose(): void }> = []
 
   constructor(host: NoteHost) {
@@ -1356,22 +1360,17 @@ export class NotePanel implements IContentRenderer {
   }
 
   /** Writes what is pending and says whether all of it is on disk (false: a failed write, an open conflict, still being typed). */
-  async settle(): Promise<boolean> {
-    for (let i = 0; i < 3 && !this.conflictOpen && (this.dirty || this.saving); i++) await this.save()
-    return this.disposed || (!this.conflictOpen && !this.dirty && !this.saving)
+  settle(): Promise<boolean> {
+    return settleNote(() => this.workState(), () => this.save())
   }
 
-  /** Grows with every change of the text: the id of what is pending changes with it (pane-work.ts). */
-  private revision = 0
+  pending(): readonly PendingItem[] { return notePending(this.workState()) }
 
-  /** What closing or moving the note would lose (pane-work.ts): at most one item, which `settle` saves. Nothing is movable. */
-  pending(): readonly PendingItem[] {
-    if (!this.loaded || this.disposed) return []
-    const item = (kind: string, label: string): PendingItem[] => [{ id: `note:${kind}:${this.revision}`, label, movable: false, mustSave: true }]
-    if (this.conflictOpen) return item('conflict', 'conflito com o arquivo no disco')
-    if (this.saving) return item('saving', 'gravação em andamento')
-    if (this.dirty) return item('text', 'texto não salvo')
-    return []
+  private workState(): NoteWorkState {
+    return {
+      loaded: this.loaded, disposed: this.disposed, dirty: this.dirty, saving: this.saving !== undefined,
+      conflict: this.conflictOpen, saveFailed: this.lastError !== undefined, revision: this.revision,
+    }
   }
 
   /** The page is going away: whatever is pending is sent now (fire-and-forget; main writes it), except over a version of the file it cannot check first. */
@@ -1412,6 +1411,7 @@ export class NotePanel implements IContentRenderer {
       if (!r.ok && !r.missing) { panel.readFailed(file, r.message); return }
       this.readWorked(file)
       if (!r.ok) return
+      if (r.text !== panel.text && r.text !== conflict.shown) for (const p of file.panels) p.revision++
       file.conflict = r.text === panel.text ? undefined : { ...conflict, shown: r.text }
       if (!file.conflict) this.markSaved(file, r.text)
       return
@@ -1446,6 +1446,8 @@ export class NotePanel implements IContentRenderer {
   }
 
   private openConflict(file: NoteFile, shown: string): void {
+    // The same version asked about again is not something new.
+    if (file.conflict?.shown !== shown) for (const p of file.panels) p.revision++
     file.conflict = { shown, asking: false, postponed: false }
     file.overwrite = undefined
     file.unconfirmed = [] // someone else wrote: the next answer is judged against `shown` alone
