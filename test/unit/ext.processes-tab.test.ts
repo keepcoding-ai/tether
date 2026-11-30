@@ -40,6 +40,12 @@ describe('processTab', () => {
     const tab = processTab({ get: n => (n === 'a' ? proc('running') : undefined), onDidChange: () => ({ dispose() {} }), close: id => { closed.push(id) } })
     assert.equal(tab.describe?.({ id: 'process:a', title: 'a', params: {} }).title, 'a')
     assert.equal(tab.describe?.({ id: 'process:z', title: 'z', params: {} }).tooltip, `z: ${FORGOTTEN}`)
+    // a renamed pane: the tab shows the new title, but the state and the tooltip are still the process' own
+    const renamed = tab.describe?.({ id: 'process:a', title: 'Servidor', params: { name: 'a' } })
+    assert.equal(renamed?.title, 'Servidor')
+    assert.match(renamed?.tooltip ?? '', /^a: rodando/)
+    assert.deepEqual(renamed?.marks?.[0]?.kind === 'process' && renamed.marks[0].state, 'live')
+    assert.equal(tab.describe?.({ id: 'process:a', title: undefined, params: {} }).title, 'a')
     tab.close?.run('process:a')
     assert.deepEqual(closed, ['process:a'])
     assert.equal(tab.close?.label, 'Fechar painel')
