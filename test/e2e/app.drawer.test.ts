@@ -31,6 +31,7 @@ type Hooks = {
   text(id: string): string
   connection(): { connected: boolean; pid?: number } | undefined
   activeDesk(): string
+  desks(): { id: string }[]
   deskOf(slotId: string): string | undefined
   switchDesk(id: string): void
   applyState(slot: SlotState): void
@@ -144,8 +145,9 @@ test('drawer: toggle, quick shell, output while closed, Esc rule, backdrop, move
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-drawer-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
   // The browser extension adds a system desk and a left pad of its own (its own E2E); this one counts without them.
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser'] } }))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser', 'computer'] } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -244,10 +246,14 @@ test('drawer: toggle, quick shell, output while closed, Esc rule, backdrop, move
     console.log('step 4')
     await openDrawer(page)
     const desk1 = await page.evaluate(() => window.__tether.activeDesk())
+    // Every mounted desk: the one the person has and the system desks (the Regency's, e.g.), which are always there.
+    const layers = (): Promise<(string | null)[]> => page.locator('.desk-layer').evaluateAll(els => els.map(e => e.getAttribute('data-desk')))
+    const layersBefore = await layers()
+    assert.deepEqual(await page.evaluate(() => window.__tether.desks().map(d => d.id)), [desk1], 'the person has one desk')
     await page.keyboard.press('Control+Shift+N')
     await page.keyboard.press('Control+Tab')
     await sleep(200)
-    assert.deepEqual([await page.evaluate(() => window.__tether.activeDesk()), await page.evaluate(() => document.querySelectorAll('.desk-layer').length)], [desk1, 1], 'no desk was created or switched behind the drawer')
+    assert.deepEqual([await page.evaluate(() => window.__tether.activeDesk()), await page.evaluate(() => window.__tether.desks().map(d => d.id)), await layers()], [desk1, [desk1], layersBefore], 'no desk was created or switched behind the drawer')
     await page.mouse.click(300, 300) // inside the panel
     await sleep(300)
     assert.equal((await h.drawer(page)).open, true, 'a click inside does not close it')
