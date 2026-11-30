@@ -13,6 +13,7 @@ import type { Command } from './commands.ts'
 import { setIcon } from './icons.ts'
 import { installNoteLinkMenu } from './monaco-links.ts'
 import { defineTheme, type Editor, monaco, THEME_NAME, type ViewState } from './monaco.ts'
+import { focusIfStillActive, followActive } from './focus-follow.ts'
 import { chordFromLabel, EDITOR_GROUP, editorCommandId } from './note-rules.ts'
 import { terminalFontOptions, type TerminalAppearance } from '../shared/terminal-theme.ts'
 import type { ColorScheme } from '../shared/theme.ts'
@@ -158,7 +159,7 @@ export class NotePanel implements IContentRenderer {
     this.wordWrapOverride = note.wordWrap
     this.initialView = note.view
     this.createEditor()
-    this.disposers.push(params.api.onDidActiveChange(({ isActive }) => { if (isActive) requestAnimationFrame(() => this.focus()) }))
+    this.disposers.push(followActive(params.api, () => this.focus()))
     void this.load()
   }
 
@@ -277,7 +278,7 @@ export class NotePanel implements IContentRenderer {
     this.watch()
     this.host.onSourceChange(this)
     if (this.pendingReveal) { const p = this.pendingReveal; this.pendingReveal = undefined; this.reveal(p) }
-    if (this.api?.isActive) requestAnimationFrame(() => this.focus())
+    if (this.api) focusIfStillActive(this.api, () => this.focus())
   }
 
   private pendingReveal: LineColumn | undefined

@@ -12,6 +12,7 @@
 //   media/settingsEditor2.css (the indicator bar at the row's left). MIT.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { PaneTabSpec } from '../../app/renderer/ext-api.ts'
+import { followActive } from '../../app/renderer/focus-follow.ts'
 import { icon, type IconName } from '../../app/renderer/icons.ts'
 import { createSelect, type SelectButton } from '../../app/renderer/select-button.ts'
 import { rangeRuns, wordFilter, type Range } from '../../app/renderer/word-filter.ts'
@@ -131,7 +132,7 @@ export class SettingsPanel implements IContentRenderer {
     this.id = params.api.id
     this.element.dataset.settingsId = this.id
     void this.refresh()
-    this.disposers.push(params.api.onDidActiveChange(({ isActive }) => { if (isActive) requestAnimationFrame(() => this.focus()) }))
+    this.disposers.push(followActive(params.api, () => this.focus()))
   }
 
   focus(): void {

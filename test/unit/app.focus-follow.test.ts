@@ -2,9 +2,9 @@
 // a panel that gets focus makes its group active, and `onDidActiveChange` fires only when a panel's state changes.
 // Several activations inside one frame (a layout restore, panes activated in a row while frames are throttled) must
 // leave the keyboard on the last one, and keystrokes typed afterwards must reach it.
-import { test } from 'node:test'
+import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { followActive, type ActivePanelApi, type FrameFn } from '../../app/renderer/focus-follow.ts'
+import { focusIfStillActive, followActive, mayAutoFocus, RENAME_FIELD_SELECTOR, type ActivePanelApi, type FrameFn } from '../../app/renderer/focus-follow.ts'
 
 /** A dockview stand-in: panels, the active one, the focused one, and a frame queue run by hand. */
 function dock(ids: string[], follow: (api: ActivePanelApi, focus: () => void, frame: FrameFn) => void) {
@@ -84,4 +84,50 @@ test('a click on another pane after the activations keeps the keyboard there', (
   for (let i = 0; i < 5; i++) d.runFrame()
   assert.equal(d.focused, 'a')
   assert.equal(d.pendingFrames, 0)
+})
+
+// The focus that comes on its own never takes the keyboard from a tab's rename field (it saves on blur; a note's renames the file).
+describe('automatic focus and the rename field', () => {
+  const field = { closest: (s: string) => (s === RENAME_FIELD_SELECTOR ? {} : null) }
+  const other = { closest: () => null }
+  const manual = () => {
+    const frames: (() => void)[] = []
+    return { frame: ((fn: () => void) => { frames.push(fn) }) as FrameFn, run: () => { for (const fn of frames.splice(0)) fn() } }
+  }
+
+  test('mayAutoFocus: refuses a rename field, allows anything else or nothing', () => {
+    assert.equal(mayAutoFocus(field), false)
+    assert.equal(mayAutoFocus(other), true)
+    assert.equal(mayAutoFocus(null), true)
+    assert.equal(mayAutoFocus(undefined), true)
+  })
+
+  test('a field opened after the focus was queued and before its frame keeps the keyboard', () => {
+    const f = manual()
+    let active: typeof field | typeof other = other
+    let focused = 0
+    focusIfStillActive({ isActive: true }, () => { focused++ }, f.frame, () => active) // text loaded / tab activated
+    active = field // the person opens the rename and types
+    f.run()
+    assert.equal(focused, 0)
+  })
+
+  test('a panel that stopped being active before the frame does not focus', () => {
+    const f = manual()
+    const api = { isActive: true }
+    let focused = 0
+    focusIfStillActive(api, () => { focused++ }, f.frame, () => other)
+    api.isActive = false
+    f.run()
+    assert.equal(focused, 0)
+  })
+
+  test('no field open: the focus comes in the next frame, as before', () => {
+    const f = manual()
+    let focused = 0
+    focusIfStillActive({ isActive: true }, () => { focused++ }, f.frame, () => other)
+    assert.equal(focused, 0)
+    f.run()
+    assert.equal(focused, 1)
+  })
 })

@@ -8,6 +8,7 @@
 //     the editor, links open where they should (browser, anchor, file) and relative images load from the note's folder;
 //   - the pane remembers its file and where it was scrolled in its params; the next launch reopens it.
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import { followActive } from './focus-follow.ts'
 import { setIcon } from './icons.ts'
 import { colorizeCode, tokenColorsCss } from './monaco.ts'
 import type { NoteIo, NotePanel } from './note-panel.ts'
@@ -131,7 +132,7 @@ export class PreviewPanel implements IContentRenderer, PreviewPane {
     }
     this.path = preview.path
     this.line = preview.line
-    this.disposers.push(params.api.onDidActiveChange(({ isActive }) => { if (isActive) requestAnimationFrame(() => this.focus()) }))
+    this.disposers.push(followActive(params.api, () => this.focus()))
     this.frame.addEventListener('load', () => this.onFrameLoad())
     this.frame.srcdoc = previewShell()
     this.watch()

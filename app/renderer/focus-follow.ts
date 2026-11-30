@@ -15,12 +15,32 @@ export type FrameFn = (fn: () => void) => unknown
 
 const nextFrame: FrameFn = fn => requestAnimationFrame(fn)
 
-/** Focuses on the next frame, only if the panel is still active then. */
-export function focusIfStillActive(api: Pick<ActivePanelApi, 'isActive'>, focus: () => void, frame: FrameFn = nextFrame): void {
-  frame(() => { if (api.isActive) focus() })
+/** The tab's rename field: while the keyboard is in it, typing is a name that saves on blur (a note's renames the file). */
+export const RENAME_FIELD_SELECTOR = '.tether-tab input.rename'
+
+/** The element that holds the keyboard (what `mayAutoFocus` looks at); injectable so the module stays testable without DOM. */
+export type ActiveElementFn = () => { closest(selector: string): unknown } | null | undefined
+
+const documentActive: ActiveElementFn = () => (typeof document === 'undefined' ? null : document.activeElement)
+
+/**
+ * May a focus that comes on its own (activation, text loaded) take the keyboard? Not from a tab's rename field.
+ * What the person asks for (click, command) does not ask this. `active` is `document.activeElement`.
+ */
+export function mayAutoFocus(active: { closest(selector: string): unknown } | null | undefined): boolean {
+  return !active?.closest(RENAME_FIELD_SELECTOR)
+}
+
+/** Focuses on the next frame, only if the panel is still active then and no rename field holds the keyboard then. */
+export function focusIfStillActive(
+  api: Pick<ActivePanelApi, 'isActive'>, focus: () => void, frame: FrameFn = nextFrame, active: ActiveElementFn = documentActive,
+): void {
+  frame(() => { if (api.isActive && mayAutoFocus(active())) focus() })
 }
 
 /** Every activation of the panel moves the keyboard to it (on the next frame, if it is still active). */
-export function followActive(api: ActivePanelApi, focus: () => void, frame: FrameFn = nextFrame): { dispose(): void } {
-  return api.onDidActiveChange(({ isActive }) => { if (isActive) focusIfStillActive(api, focus, frame) })
+export function followActive(
+  api: ActivePanelApi, focus: () => void, frame: FrameFn = nextFrame, active: ActiveElementFn = documentActive,
+): { dispose(): void } {
+  return api.onDidActiveChange(({ isActive }) => { if (isActive) focusIfStillActive(api, focus, frame, active) })
 }

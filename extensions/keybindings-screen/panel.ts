@@ -9,6 +9,7 @@
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { PaneTabSpec } from '../../app/renderer/ext-api.ts'
 import { chordHtml, escapeHtml } from '../../app/renderer/chord-pill.ts'
+import { followActive } from '../../app/renderer/focus-follow.ts'
 import { prefixIssue, type FixedBinding, type KbCommandInfo, type KeybindingsFileInfo } from '../../app/renderer/keybindings-rules.ts'
 import { icon } from '../../app/renderer/icons.ts'
 import { createSelect } from '../../app/renderer/select-button.ts'
@@ -147,7 +148,7 @@ export class KeybindingsPanel implements IContentRenderer {
     this.id = params.api.id
     this.element.dataset.keybindingsId = this.id
     this.render()
-    this.disposers.push(params.api.onDidActiveChange(({ isActive }) => { if (isActive) requestAnimationFrame(() => this.focus()) }))
+    this.disposers.push(followActive(params.api, () => this.focus()))
   }
 
   focus(): void {

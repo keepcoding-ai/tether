@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { noteNameSelection, noteTab, previewTab } from '../../app/renderer/note-tab.ts'
-
 const host = (dirty: boolean, name: string | undefined) => ({ isDirty: () => dirty, nameOf: () => name, rename: () => {}, close: () => {} })
 
 describe('note tab', () => {
