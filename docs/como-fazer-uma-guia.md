@@ -102,7 +102,7 @@ Acrescente uma opção ao contrato em `pane-tab-rules.ts`: dado e ação, desenh
 
 `node --test test/unit/arch.pane-tab.test.ts` (roda também em `npm test`). Barra: (A) desenhar aba fora de `pane-tab.ts`; (B) extensão que nomeia ou muda a aba (`tether-tab`, `dv-tab`, `.tab-*`, `data-pane-type`); (C) elemento, estilo, HTML ou cor livre no contrato (ações são funções e continuam valendo); (D) CSS de extensão que alcança a aba; (E) CSS do núcleo que estiliza a aba por tipo; (F) `PaneType` com outro jeito de dar aba que não seja `tab`. A mensagem de falha diz o conserto.
 
-Prova por imagem: `test/e2e/app.tab-gallery.test.ts` (em escrita) abre os tipos lado a lado e mede cada aba contra a do terminal. Um tipo novo precisa entrar ali. Rode só ele: `node --test test/e2e/app.tab-gallery.test.ts`.
+Prova por imagem: `test/e2e/app.tab-gallery.test.ts` abre os tipos lado a lado e mede cada aba contra a do terminal. Um tipo novo precisa entrar ali. Rode só ele: `node --test test/e2e/app.tab-gallery.test.ts`.
 
 ## 8. Antes de entregar
 
