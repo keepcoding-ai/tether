@@ -1087,6 +1087,11 @@ export interface TetherUi {
   attention: {
     raise(opts: AttentionRaise): AttentionHandle
   }
+  /** The extension's own pane pills (`contributes.panePills`; another id throws). */
+  panePills: {
+    /** Brings the pill's pane forward (opening it by the pill's command, with PANE_PILL_OPEN); already in front, goes back to where the person was. */
+    toggle(id: string): void
+  }
   systemDesks: {
     /** The badge on this system desk's pill (count, attention flag, tooltip); an empty badge or a zero count clears it. */
     setBadge(id: string, badge: Badge | undefined): void
