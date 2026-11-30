@@ -19,6 +19,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   /** Applies the bindings in force and writes the smallest file for them (the core's watcher echoes it back). */
   function change(bindings: Keybinding[]): void {
     ui.keybindings.apply(bindings)
+    // The file's echo comes later (and not at all when the write fails): every screen, a dialog open in it too, shows the table now in force.
+    for (const p of panels.values()) p.refresh()
     void ipc.invoke('write', formatKeybindingsFile(overridesFor(bindings))).then(r => { if (!r.ok) console.error(`keybindings.json: ${r.message}`) })
   }
 
@@ -81,6 +83,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   const type: PaneType = {
     // The tab's icon: the hidden-tabs list and the peek card's header show it too.
     ...KEYBINDINGS_SCREEN_LAYOUT, hasSlot: false, icon: 'keyboard',
+    // The instance answers what the open recording dialog would lose (panel.ts, PaneWork).
+    work: 'content',
     create: () => tracked(new KeybindingsPanel(host)),
     tab: keybindingsTab(id => { ui.panes.close(id) }),
     has: id => panels.has(id),
