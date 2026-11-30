@@ -25,6 +25,7 @@ import { registerChannelRequests } from '../../extensions/channels/daemon/reques
 import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { USER } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -34,7 +35,7 @@ type Hooks = {
   switchDesk(id: string): void
   movePaneToDesk(slotId: string, deskId: string): void
   peek(slotId: string): void
-  peekState(): { open: boolean; slotId?: string; routed: boolean; lent: boolean }
+  peekState(): { open: boolean; slotId?: string; routed: boolean; lent: boolean; pane?: string; paneLent?: boolean }
   ext: { channels: { run(id: string, arg?: unknown): void } }
 }
 declare const window: { __tether: Hooks }
@@ -64,6 +65,8 @@ test('cartão de espiar: o foco volta à caixa de fala do canal e a quem abriu o
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = tempHome()
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const pipe = uniquePipe(home)
   const logs: string[] = []
   const door = new DoorHost({ log: m => logs.push(m) })
@@ -116,10 +119,13 @@ test('cartão de espiar: o foco volta à caixa de fala do canal e a quem abriu o
 
     let page: Page
     ;({ app, page } = await launch(home, pipe))
+    await confirmComputerOff(home)
     await page.waitForFunction(() => typeof window.__tether.ext?.channels?.run === 'function')
     for (const id of [a, b]) await page.waitForFunction(p => window.__tether.panelIds().includes(p), id)
     const pane = (id: string) => page.locator(`.ch-pane[data-channel="${id}"]`)
     const waitPeek = (id: string): Promise<unknown> => page.waitForFunction(s => { const p = window.__tether.peekState(); return p.open && p.slotId === s }, id)
+    /** The menu's "Espiar" lends the guia itself to the card (5ca0671f): the state says which guia, not a session. */
+    const waitPanePeek = (id: string): Promise<unknown> => page.waitForFunction(s => { const p = window.__tether.peekState(); return p.open && p.pane === s && p.paneLent === true }, id)
     const waitClosed = (): Promise<unknown> => page.waitForSelector('#peek', { state: 'hidden' })
 
     // b's guia goes to another desk (so peeking at it opens the card); the channel stays where it is.
@@ -154,7 +160,9 @@ test('cartão de espiar: o foco volta à caixa de fala do canal e a quem abriu o
     await page.waitForSelector('#ctx-menu li')
     await page.locator('#ctx-menu li[role^=menuitem]', { hasText: /^\s*Espiar/ }).first().focus()
     await page.keyboard.press('Enter')
-    await waitPeek(b)
+    await waitPanePeek(b)
+    // As in step 1: the card hands the keyboard to its content on the next animation frame.
+    await page.waitForFunction(() => !!document.activeElement?.closest('#peek'))
     await page.keyboard.press('Control+Shift+O')
     await waitClosed()
     assert.equal(await inPane(), true, 'the keyboard is back in the channel\'s pane, where the menu was opened from')
