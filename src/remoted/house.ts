@@ -1128,6 +1128,7 @@ export class House {
       case 'channels.close':
       case 'channels.reopen':
       case 'channels.poll-close':
+      case 'channels.star':
         return this.#extWrite(s, line.name, req, body)
       case 'channels.file': return this.#fileRead(s, body)
       case 'channels.upload': return this.#upload(s, body)

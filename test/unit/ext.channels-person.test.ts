@@ -109,7 +109,8 @@ describe('channels requests: the person talks from afar', () => {
 
   test("the talking and managing requests are exactly the channels' pairs of EXT_WRITES (what the portal may send and tetherd lets through)", () => {
     const pairs = Object.values(EXT_WRITES).filter((p) => p.ext === 'channels').map((p) => p.name).sort()
-    assert.deepEqual(pairs, [...PERSON, ...MANAGE].sort())
+    // `star`, her own preference, has the gate `person` and its own test (ext.channels-star.test.ts).
+    assert.deepEqual(pairs, [...PERSON, ...MANAGE, 'star'].sort())
     // Besides the channels' pairs, only the Regency's writes (the bridge of acts, RR5 5.1; the creation, RR5 5.3) are write pairs.
     assert.equal((Object.values(EXT_WRITES) as { ext: string; name: string }[]).every((p) => p.ext === 'channels' || (p.ext === 'regency' && (p.name === 'act' || p.name === 'create'))), true)
     for (const name of MANAGE) assert.equal(REMOTE_EXT_PAIRS.some((p) => p.ext === 'channels' && p.name === name), true, `${name}: in the reach`)
@@ -117,7 +118,7 @@ describe('channels requests: the person talks from afar', () => {
 
   test('every request the file registers is either talking or managing or a read: none escapes the lists', () => {
     const b = bench()
-    // `star` is the person's too (gate `person`); its pair of EXT_WRITES comes with the remote operation `channels.star`.
+    // `star` is the person's too (gate `person`); its pair of EXT_WRITES is the remote operation `channels.star`.
     const known = new Set<string>([...PERSON, ...MANAGE, 'star', 'list', 'members', 'history', 'asks', 'marks'])
     assert.deepEqual([...b.handlers.keys()].filter((n) => !known.has(n)), [])
     b.done()

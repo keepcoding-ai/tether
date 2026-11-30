@@ -738,6 +738,8 @@ function seenMark(s: WriteSource): SeenMark {
 export interface ChannelMade { channel: string; name: string }
 /** A join, a mute or an unmute: whether it was so already (nothing changed, no line). */
 export interface ChannelAlready { already: boolean }
+/** The person's star on a channel, as it is after the act. */
+export interface ChannelStarred { starred: boolean }
 /** A poll closed by the person: its card as channels.page draws it, with the result. */
 export interface PollClosedState { state: PagePollState }
 const MADE_ID_RE = /^[\w.:-]{1,64}$/
@@ -751,6 +753,7 @@ function channelMade(s: WriteSource): ChannelMade {
   }
 }
 const channelAlready = (s: WriteSource): ChannelAlready => ({ already: rec(s.answer).already === true })
+const channelStarred = (s: WriteSource): ChannelStarred => ({ starred: rec(s.answer).starred === true })
 const channelActed = (_: WriteSource): Record<string, never> => ({})
 function pollClosedState(s: WriteSource): PollClosedState {
   const a = rec(s.answer)
@@ -1221,6 +1224,7 @@ export const RESULTS = {
   'channels.close': channelActed,
   'channels.reopen': channelActed,
   'channels.poll-close': pollClosedState,
+  'channels.star': channelStarred,
   'regency.tree': regencyTree,
   'agents.stop': slotActed,
   'agents.start': slotActed,
