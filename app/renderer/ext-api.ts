@@ -657,6 +657,11 @@ export interface TetherUi {
     /** Reads `PaneType.tab` of a pane again and redraws its tab if something differs; nothing for a pane with no tab. */
     refreshTab(paneId: string): void
     /**
+     * Opens the rename field on that pane's tab (`PaneType.tab.rename`), as the double click does, whichever pane is active.
+     * It neither activates nor reveals the pane. False when its tab is not the core's, or has nothing to rename now.
+     */
+    startRename(paneId: string): boolean
+    /**
      * Closes the pane of a slot, as an extension that already asked the person (its own dialog), with no further question.
      * `process: 'keep'` (the default) leaves the agent running without a pane ("Rodando sem painel", reopenable); 'stop'
      * stops it first. A pane with no slot just closes. Remembered for "reabrir o último painel fechado". Resolves once done.

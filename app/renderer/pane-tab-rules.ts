@@ -331,6 +331,14 @@ export class TabLife {
   }
 }
 
+/**
+ * Whether only the pane's type renames it (a note renames its file), so a name given from outside its tab is refused. A slot's
+ * pane also has its tab's rename, but the same name goes through the daemon from anywhere.
+ */
+export function hasOwnRename(type: { rename?: unknown; tab?: PaneTabSpec | undefined } | undefined, hasSlot: boolean): boolean {
+  return !!type?.rename || (!hasSlot && !!type?.tab?.rename)
+}
+
 /** What the rename writes: the trimmed text, or undefined when it is the one it started with (or the person cancelled). */
 export function renamed(from: PaneTabRename, typed: string, save: boolean): string | undefined {
   const value = typed.trim()

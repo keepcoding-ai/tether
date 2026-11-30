@@ -369,7 +369,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       { icon: 'plus', label: ui.panes.newPanelLabel, run: () => ui.panes.newPanelDialog(id) },
       { icon: 'note-pencil', label: 'Nova nota', run: () => { void newNote() } },
       'sep',
-      { icon: 'pencil-simple', label: 'Renomear…', run: () => { void ui.commands.run('pane.rename') } },
+      { icon: 'pencil-simple', label: 'Renomear…', run: () => { ui.panes.startRename(id) } },
       { icon: 'map-trifold', label: 'Minimapa neste editor', checked: note.minimapEnabled(), run: () => note.setMinimapOverride(!note.minimapEnabled()) },
       { icon: 'list-numbers', label: 'Números de linha neste editor', checked: note.lineNumbersEnabled(), run: () => note.setLineNumbersOverride(!note.lineNumbersEnabled()) },
       { icon: 'arrow-elbow-down-left', label: 'Quebra de linha neste editor', checked: note.wordWrapEnabled(), run: () => note.setWordWrapOverride(!note.wordWrapEnabled()) },

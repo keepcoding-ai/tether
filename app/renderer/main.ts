@@ -75,6 +75,7 @@ import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { TabStripActions } from './tab-strip.ts'
 import { legacyTabType, liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
+import { hasOwnRename } from './pane-tab-rules.ts'
 import { slotTabLetter, terminalTab } from './terminal-tab.ts'
 import { tabMark, tabMarkTip } from './turn-rules.ts'
 import { lendRefusal, paneLendPlan, type LendRefusal, type LoanState } from './pane-loan-rules.ts'
@@ -2827,12 +2828,14 @@ async function renamePaneTo(id: string, name: string): Promise<boolean> {
   if (slots.has(id)) return renameSlot(id, name.trim())
   const panel = findPanel(id)
   const clean = name.trim()
-  const type = liveTypeOf(paneTypes, id)
-  if (!panel || !clean || type?.rename || type?.tab?.rename) return false
+  if (!panel || !clean || hasOwnRename(liveTypeOf(paneTypes, id), false)) return false
   panel.api.setTitle(clean)
   scheduleSave()
   return true
 }
+
+/** The rename field on that pane's tab (the menus, F2, TetherUi.panes.startRename); false when it has none to open. */
+function startTabRename(id: string): boolean { return paneTabs.get(id)?.startRename() ?? false }
 
 // ---------- starting slots ----------
 
@@ -4063,7 +4066,7 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
   })
   if (!opts.rename && !opts.extra?.length && !opts.goLast) return [focus, close, SEP, ...rest]
   // A pane type with its own rename (the note renames its file) keeps its row.
-  const renameRun = opts.rename && !liveTypeOf(paneTypes, id)?.rename ? opts.rename : undefined
+  const renameRun = opts.rename && !hasOwnRename(liveTypeOf(paneTypes, id), slots.has(id)) ? opts.rename : undefined
   const renameRow = renameRun ? { icon: 'pencil-simple' as const, label: 'Renomear…', run: () => renameRun() } : undefined
   const full = opts.goLast ? {
     go: { ...focus, label: GO_PANE_LABEL },
@@ -4165,7 +4168,7 @@ function slotMenuEntries(slot: SlotState): MenuEntry[] {
     { icon: 'square-half', label: 'Novo painel na borda do quadro…', run: () => { void openNewDialog({ reference: slotId, target: { level: 'frame', placement: 'right' } }) } },
     { icon: 'columns', label: `${NEW_FRAME_LABEL}…`, run: () => { void openNewDialog({ reference: slotId, target: { level: 'desk', placement: 'right' } }) } },
     SEP,
-    { icon: 'pencil-simple', label: 'Renomear…', run: () => { paneTabs.get(slotId)?.startRename() } },
+    { icon: 'pencil-simple', label: 'Renomear…', run: () => { startTabRename(slotId) } },
     { icon: 'sliders-horizontal', label: 'Trocar perfil…', standalone: true, run: () => { void switchProfile(slotId) } },
     ...restartMenuEntry(slotId),
     ...suspendMenuEntry(slotId),
@@ -4914,7 +4917,7 @@ const commandHost: CommandHost = {
   splitEmpty: (target, origin) => splitEmpty(target, origin),
   newEmptyDesk: () => newEmptyDesk(),
   activePane: scope => { const id = scope === 'desk' ? currentDesk().activePanel?.id : commandPaneId(); return id && (slots.has(id) || liveTypeOf(paneTypes, id)) ? id : undefined },
-  renamePane: id => { if (!paneTabs.get(id)?.startRename()) liveTypeOf(paneTypes, id)?.rename?.(id) },
+  renamePane: id => { if (!startTabRename(id)) liveTypeOf(paneTypes, id)?.rename?.(id) },
   switchProfile: id => { if (slots.has(id)) void switchProfile(id) },
   restartAgent: id => { if (slots.has(id)) void restartAgent(id) },
   asleepMenu: () => {
@@ -5739,7 +5742,7 @@ function setupTestHooks(): void {
     detachPane: slotId => { void closePanel(slotId, { ask: false }) },
     describePane: id => describePane(id),
     fontSize: () => appearance.fontSize,
-    startRename: slotId => { paneTabs.get(slotId)?.startRename() },
+    startRename: slotId => { startTabRename(slotId) },
     profiles: () => profiles,
     openProfiles,
     switchProfile: slotId => { void switchProfile(slotId) },
@@ -6094,6 +6097,7 @@ function activateRendererExtensions(): void {
         emblemMenu: (paneId, x, y) => { if (findPanel(paneId)) openEmblemMenu(paneId, x, y) },
         rename: (paneId, name) => renamePaneTo(paneId, name),
         refreshTab: paneId => paneTabs.get(paneId)?.refresh(),
+        startRename: paneId => startTabRename(paneId),
         closeGuide: (paneId, opts) => door.closeGuide(paneId, opts?.process),
         closeSlotless: paneId => door.closeSlotless(paneId),
         moveQuiet: (paneId, from, to) => door.moveQuiet(paneId, from, to),

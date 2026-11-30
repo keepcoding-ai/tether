@@ -136,15 +136,15 @@ test('espiar pela aba: Alt+clique numa aba de fundo abre o cartão sem ativá-la
     await page.evaluate(p => window.__tether.openNote(p), notePath)
     await page.waitForFunction(() => window.__tether.notes().length === 1)
     const noteId = await page.evaluate(() => window.__tether.notes()[0]!.id)
-    const noteTab = page.locator('.tether-tab.note')
+    const noteTab = page.locator('.tether-tab[data-pane-type="note"]')
     await noteTab.waitFor()
     await createShell(page, home) // the note goes to the background of its group
-    await page.waitForFunction(() => document.querySelector('.tether-tab.note')?.closest('.dv-tab')?.classList.contains('dv-active-tab') === false)
+    await page.waitForFunction(() => document.querySelector('.tether-tab[data-pane-type="note"]')?.closest('.dv-tab')?.classList.contains('dv-active-tab') === false)
     await noteTab.click({ modifiers: ['Alt'] })
     await page.waitForSelector('#peek[data-open="true"]')
     await page.waitForFunction(id => { const s = window.__tether.peekState(); return s.open && s.pane === id && s.paneLent === true }, noteId)
     await page.waitForSelector('#peek .note-panel .monaco-editor')
-    assert.equal(await page.evaluate(() => document.querySelector('.tether-tab.note')?.closest('.dv-tab')?.classList.contains('dv-active-tab')), false, 'the note tab was not activated by the Alt+click')
+    assert.equal(await page.evaluate(() => document.querySelector('.tether-tab[data-pane-type="note"]')?.closest('.dv-tab')?.classList.contains('dv-active-tab')), false, 'the note tab was not activated by the Alt+click')
     await page.click('#peek .peek-close')
     await page.waitForSelector('#peek', { state: 'hidden' })
 

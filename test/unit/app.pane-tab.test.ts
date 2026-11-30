@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  MARK_ORDER, planMarks, planSeal, renamed, repaintWait, TabLife, tabPlan,
+  hasOwnRename, MARK_ORDER, planMarks, planSeal, renamed, repaintWait, TabLife, tabPlan,
   type PaneTabFacts, type PaneTabMark, type PaneTabPane, type PaneTabSpec, type PaneTabView, type TabPlan, type TabType,
 } from '../../app/renderer/pane-tab-rules.ts'
 import { legacyTabType, PaneRegistry, type PaneType } from '../../app/renderer/pane-registry.ts'
@@ -224,6 +224,15 @@ test('renamed: only a changed text the person did not cancel, trimmed (empty is 
   assert.equal(renamed(from, ' nota.md ', true), undefined)
   assert.equal(renamed(from, 'outra.md', false), undefined)
   assert.equal(renamed(from, '  ', true), '')
+})
+
+test('hasOwnRename: a note refuses a name from outside its tab; a slot\'s pane and a pane with no rename take it', () => {
+  const tab: PaneTabSpec = { rename: { begin: () => undefined, commit() {} } }
+  assert.equal(hasOwnRename({ tab }, false), true, 'the note')
+  assert.equal(hasOwnRename({ tab }, true), false, 'the terminal: the manager keeps its row')
+  assert.equal(hasOwnRename({ rename() {} }, false), true, 'a type with a rename of its own')
+  assert.equal(hasOwnRename({ tab: {} }, false), false)
+  assert.equal(hasOwnRename(undefined, false), false)
 })
 
 describe('legacyTabType: who draws the tab during the migration', () => {
