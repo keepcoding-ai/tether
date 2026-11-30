@@ -1,9 +1,10 @@
 // Which tabs a pane's tab strip shows, pure and unit-tested (the DOM side is tab-strip.ts).
 //
-// Tabs shrink down to a minimum width; when even that does not fit, the strip keeps a subset and one fixed
-// "+N" at the right lists the rest. The active tab never leaves. Who leaves first is the tab used longest
-// ago, and picking a tab in the "+N" puts it in place of the visible tab used longest ago; the others stay.
-// Fitting is asked of an oracle (the DOM measures the real strip), so shrinking and titles need no model here.
+// A tab is as wide as what it shows and does not shrink beside another: when they do not all fit, the strip
+// keeps a subset and one fixed "+N" at the right lists the rest. The active tab never leaves; only when it is
+// alone may its title shrink (`aloneTab`). Who leaves first is the tab used longest ago, and picking a tab in
+// the "+N" puts it in place of the visible tab used longest ago (a wider one may send another out).
+// Fitting is asked of an oracle (the DOM measures the real strip), so widths and titles need no model here.
 
 /** Use stamps per panel id (bigger = more recent). A tab never used counts by its place: earlier wins. */
 export type TabUse = ReadonlyMap<string, number>
@@ -30,6 +31,15 @@ export function fitTabs(order: readonly string[], active: string | undefined, us
     vis = vis.filter(id => id !== out)
   }
   return vis
+}
+
+/**
+ * The one tab that may shrink: the active one, when no other is visible. `fitTabs` only asks about two tabs or
+ * more, so while the strip measures this is always undefined. It does not depend on a width (a tab that may
+ * shrink keeps its own while there is room), so shrinking cannot change who may shrink.
+ */
+export function aloneTab(visible: readonly string[], active: string | undefined): string | undefined {
+  return visible.length === 1 && visible[0] === active ? active : undefined
 }
 
 /** The tabs the "+N" lists: every tab not visible, in the strip's order. */

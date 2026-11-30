@@ -73,7 +73,7 @@ import { planPadLink } from './pad-link-rules.ts'
 import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameMeta, savedFramePanes, type FrameSnapshot, type SavedFramePane, type FrameSource, type PanelFrameMeta, type PanelFrameTree } from './panel-frames.ts'
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
-import { TabStripActions } from './tab-strip.ts'
+import { remeasureTabStrips, TabStripActions } from './tab-strip.ts'
 import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
 import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
@@ -594,7 +594,11 @@ function applyUi(next: UiSettings): void {
   // The chat's text scale: the channels' CSS multiplies its base size by this (the window zoom is main's: setZoomFactor).
   document.documentElement.style.setProperty('--ch-text-scale', String(ui.chatTextScale / 100))
   document.body.classList.toggle('tab-border', ui.tabBorder)
-  document.body.classList.toggle('no-tab-close', !ui.tabClose)
+  if (document.body.classList.contains('no-tab-close') === ui.tabClose) {
+    document.body.classList.toggle('no-tab-close', !ui.tabClose)
+    // Every tab got narrower or wider, with nothing changed in the strips.
+    remeasureTabStrips()
+  }
   // ui.padsFollowFocus changes which pad a side bar shows.
   sidebars?.render()
   const iconOnly = document.body.classList.contains('fixed-icon-only')

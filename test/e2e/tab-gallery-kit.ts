@@ -6,7 +6,8 @@ import type { ElectronApplication, Page } from 'playwright-core'
 /** Half a CSS pixel: less than that is rounding, more is a tab that does not match. */
 export const TOLERANCE = 0.5
 export const TAB_MIN = 112
-export const TAB_MAX = 200
+/** The most of a title a tab shows; the tab itself has no limit. */
+export const TITLE_MAX = 160
 /** The least of a title that stays readable in a tab: two or three letters and the ellipsis. A shorter title shows whole. */
 export const TITLE_MIN = 24
 
@@ -28,8 +29,12 @@ export interface TabReading {
   active: boolean
   activeGroup: boolean
   hover: boolean
+  /** No other tab is visible in its strip. */
+  alone: boolean
+  /** What the strip shows of its tabs, on the window's x: anything past it is cut. */
+  strip: { left: number; right: number }
   /** `.dv-tab` and `.tether-tab`. */
-  box: { width: number; height: number; tabHeight: number; minWidth: string; maxWidth: string }
+  box: { width: number; height: number; tabHeight: number; minWidth: string; maxWidth: string; shrink: string }
   /** The shape of both: every radius and border, plus the outline of the tab. */
   shape: { radius: string; border: string; outline: string; dvRadius: string; dvBorder: string }
   shadow: string
@@ -42,8 +47,8 @@ export interface TabReading {
   fontStyle: string
   textColor: string
   iconColor: string
-  /** `width` is what the title shows; `full` is what the whole text would take; `minWidth` is the title's own computed min-width. */
-  text: { value: string; clipped: boolean; overflow: string; width: number; y: number; full: number; minWidth: number }
+  /** `width` is what the title shows; `full` is what the whole text would take; `maxWidth` is the title's own computed max-width. */
+  text: { value: string; clipped: boolean; overflow: string; width: number; y: number; full: number; maxWidth: string }
   icon: { width: number; height: number; y: number; left: number; svg: string }
   close?: { width: number; height: number; glyph: number; y: number; right: number; visible: boolean; title: string; aria: string }
   pin: boolean
@@ -65,6 +70,8 @@ export function readTabs(page: Page, wait?: { id: string; selector: string; ms: 
     if (w) {
       const end = Date.now() + w.ms
       while (Date.now() < end && !document.querySelector(`.tether-tab[data-slot="${CSS.escape(w.id)}"] ${w.selector}`)) await new Promise(r => requestAnimationFrame(r))
+      // What came changed the tab's width: the strip measures itself within this frame.
+      await new Promise(r => requestAnimationFrame(r))
     }
     const round = (n: number): number => Math.round(n * 100) / 100
     // What the whole title would take on one line (a ghost with the title's font; the title itself may wrap or clip).
@@ -88,6 +95,8 @@ export function readTabs(page: Page, wait?: { id: string; selector: string; ms: 
       if (!dv || !group || !seen(dv) || !dv.checkVisibility({ visibilityProperty: true })) continue
       const t = tab.getBoundingClientRect()
       const d = dv.getBoundingClientRect()
+      const list = dv.parentElement!
+      const strip = (list.closest('.dv-scrollable') ?? list).getBoundingClientRect()
       const ts = getComputedStyle(tab)
       const ds = getComputedStyle(dv)
       const text = tab.querySelector<HTMLElement>('.text')
@@ -131,12 +140,14 @@ export function readTabs(page: Page, wait?: { id: string; selector: string; ms: 
       out.push({
         id: tab.dataset.slot ?? '', type: tab.dataset.paneType ?? '',
         active: dv.classList.contains('dv-active-tab'), activeGroup: group.classList.contains('dv-active-group'), hover: tab.matches(':hover'),
-        box: { width: round(d.width), height: round(d.height), tabHeight: round(t.height), minWidth: ds.minWidth, maxWidth: ds.maxWidth },
+        alone: [...list.children].filter(el => el.classList.contains('dv-tab') && seen(el)).length === 1,
+        strip: { left: strip.left, right: strip.right },
+        box: { width: round(d.width), height: round(d.height), tabHeight: round(t.height), minWidth: ds.minWidth, maxWidth: ds.maxWidth, shrink: ds.flexShrink },
         shape: { radius: radius(ts), border: border(ts), outline: ts.outlineStyle, dvRadius: radius(ds), dvBorder: border(ds) },
         shadow: ts.boxShadow, background: ts.backgroundColor, dvBackground: ds.backgroundColor, dvImage: ds.backgroundImage,
         groupBackground: getComputedStyle(group).backgroundColor,
         font: `${xs.fontFamily} | ${xs.fontSize} | ${xs.fontWeight}`, fontStyle: xs.fontStyle, textColor: xs.color, iconColor: getComputedStyle(glyph).color,
-        text: { value: text.textContent ?? '', clipped: whole > text.clientWidth + 0.5, overflow: xs.textOverflow, width: round(x.width), y: round((x.top + x.bottom) / 2 - t.top), full: whole, minWidth: parseFloat(xs.minWidth) || 0 },
+        text: { value: text.textContent ?? '', clipped: whole > text.clientWidth + 0.5, overflow: xs.textOverflow, width: round(x.width), y: round((x.top + x.bottom) / 2 - t.top), full: whole, maxWidth: xs.maxWidth },
         icon: { width: round(k.width), height: round(k.height), y: round((k.top + k.bottom) / 2 - t.top), left: round(k.left - t.left), svg: glyph.outerHTML },
         ...(close && c ? {
           close: {
@@ -182,14 +193,16 @@ export function checkTab(t: TabReading, where: string, problems: Problems): void
   if (!/^0px( 0px){3}$/.test(t.shape.border)) bad('border', t.shape.border)
   if (t.shape.outline !== 'none') bad('outline', t.shape.outline)
   if (!t.extLine && t.shadow !== 'none') bad('shadow', t.shadow)
-  // The width is judged by what is on screen. A tab is never narrower than TAB_MIN, and never wider than TAB_MAX unless
-  // there is no slack left: its title is already at its minimum width (a tab with many marks grows rather than hide them).
-  const titleAtMin = t.text.width <= t.text.minWidth + TOLERANCE
+  // The width is judged by what is on screen. A tab is never narrower than TAB_MIN and has no limit of its own: only its
+  // title has one.
   if (t.box.width < TAB_MIN - TOLERANCE) bad('width', `${t.box.width} is under ${TAB_MIN}`)
-  if (t.box.width > TAB_MAX + TOLERANCE && !titleAtMin) bad('width', `${t.box.width} is over ${TAB_MAX} with slack in the title (${t.text.width} of at least ${t.text.minWidth})`)
-  // The title keeps its least (or all of it, when it is shorter), however many marks the tab wears.
-  if (t.text.width < Math.min(TITLE_MIN, t.text.full) - TOLERANCE) bad('title width', `${t.text.width} of at least ${Math.min(TITLE_MIN, t.text.full)}`)
-  if (t.box.maxWidth !== `${TAB_MAX}px`) bad('width rule', `max-width ${t.box.maxWidth}`)
+  if (t.box.maxWidth !== 'none') bad('width rule', `max-width ${t.box.maxWidth}`)
+  if (t.text.maxWidth !== `${TITLE_MAX}px`) bad('title width rule', `max-width ${t.text.maxWidth}`)
+  if (t.text.width > TITLE_MAX + TOLERANCE) bad('title width', `${t.text.width} is over ${TITLE_MAX}`)
+  // Beside another tab the title has all of its width (up to its most); alone, it keeps its least, however many marks.
+  const due = Math.min(t.alone ? TITLE_MIN : TITLE_MAX, t.text.full)
+  if (t.text.width < due - TOLERANCE) bad(t.alone ? 'title width' : 'title shrunk beside another tab', `${t.text.width} of at least ${due}`)
+  if (t.box.shrink !== (t.alone ? '1' : '0')) bad('shrink rule', `flex-shrink ${t.box.shrink}, alone ${t.alone}`)
   if (t.text.overflow !== 'ellipsis') bad('text-overflow', t.text.overflow)
   if (!t.muted && t.fontStyle !== 'normal') bad('font style', t.fontStyle)
   // The active tab opens into its group's content: the same colour (a terminal's group is darker than the others, by its own rule).
@@ -207,6 +220,9 @@ export function checkTab(t: TabReading, where: string, problems: Problems): void
     if (p.glyphY !== undefined && !near(p.glyphY, mid)) bad(`${name} glyph centre`, `${p.glyphY}, the tab's is ${mid}`)
     if (p.inkLeft < -TOLERANCE || p.inkRight > t.screen.width + TOLERANCE || p.inkTop < -TOLERANCE || p.inkBottom > t.box.tabHeight + TOLERANCE) {
       bad(`${name} outside the tab`, `x ${p.inkLeft}..${p.inkRight} of ${t.screen.width}, y ${p.inkTop}..${p.inkBottom} of ${t.box.tabHeight}`)
+    }
+    if (t.screen.left + p.inkLeft < t.strip.left - TOLERANCE || t.screen.left + p.inkRight > t.strip.right + TOLERANCE) {
+      bad(`${name} cut by the strip`, `x ${t.screen.left + p.inkLeft}..${t.screen.left + p.inkRight} of ${t.strip.left}..${t.strip.right}`)
     }
     if (previous && p.inkLeft < previous.inkRight - TOLERANCE) bad(`${name} over ${previous.what}`, `starts at ${p.inkLeft}, the other ends at ${previous.inkRight}`)
     // The icon repeats the title's kind and the letter repeats the name; everything else says something of its own.
