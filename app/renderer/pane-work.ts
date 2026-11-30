@@ -10,12 +10,15 @@
  * One thing that would be lost. `id` is stable while the pending content stays the same and changes with it (a field plus a
  * local revision): it is how something new is noticed right before a removal. `label` is short, in Portuguese, without
  * what was typed ("mensagem não enviada"). `movable: false`: it cannot be given back, so moving asks first (an operation
- * in progress, an answer to a page's `prompt()`, an environment variable's value).
+ * in progress, an answer to a page's `prompt()`, an environment variable's value). `mustSave`: it saves by itself (through
+ * `settle`), so the person is never asked to discard it: until it is saved the pane neither closes nor moves, whatever
+ * `movable` says.
  */
 export interface PendingItem {
   id: string
   label: string
   movable: boolean
+  mustSave?: true
 }
 
 /** What is pending, or that there is no way to know (which always asks). */
@@ -69,9 +72,9 @@ export function pendingOf(work: PaneWork | undefined): Pending {
     const carries = canCarry(work)
     const out: PendingItem[] = []
     for (const item of answer as Array<Partial<PendingItem> | null | undefined>) {
-      const { id, label, movable } = item ?? {}
+      const { id, label, movable, mustSave } = item ?? {}
       if (typeof id !== 'string' || id === '' || typeof label !== 'string') return 'unknown'
-      out.push({ id, label, movable: movable === true && carries })
+      out.push({ id, label, movable: movable === true && carries, ...(mustSave === true ? { mustSave } : {}) })
     }
     return out
   } catch { return 'unknown' }
