@@ -55,7 +55,7 @@ import {
   ACTION_FRESH_MS as PAD_ACTION_FRESH_MS, type ActionKind, brakeableIds, buildPad, CLOSED_SECTION_KEY, withPersonAgent, groupHead, hostOf, isEnded, type LastAction, logoutDialog, type MainAgentView, oldestAsking,
   PAD_ACTIVE, PAD_CLOSE_ALL_ENDED, PAD_ENDED, PAD_NONE_OF_AGENT, PAD_WITH_YOU, type PadAgentInfo, padBadge, type PadGroup, type PadGroupMenuId, padGroupMenu,
   padMenu, type PadMenuId, type PadModel, padOnlyAgent, padSections, type PadSectionId, padSeeAgent, type PadTab, type PadViewState, padViewStateOf, padWhere,
-  pillBadgeCount, resolveAgent, rowStateText, shortAddress, toggleCollapsed,
+  paneInBrowserDesk, pillBadgeCount, resolveAgent, rowStateText, shortAddress, toggleCollapsed,
 } from './pad-rules.ts'
 import { type ClosedTab, closedByText, closedGroups, PAD_CLEAR_CLOSED, PAD_CLOSED, PAD_REOPEN } from './closed-rules.ts'
 import { DESK_ID, DESK_TITLE, NEW_TAB_COMMAND_ID, PAD_ID, WEB_COMPONENT, WEB_PANE_PREFIX, WEB_TAB, manifest } from './manifest.ts'
@@ -1531,7 +1531,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       }
     }
     const waiting = [...controls.values()].filter(c => c.holder === 'user' && (c.ask || c.askExpired))
-    const inDesk = (c: ControlView): boolean => !!ui.panes.find(paneIdOf(c.tabId)) && ui.panes.describe(paneIdOf(c.tabId))?.place === 'Browser'
+    const inDesk = (c: ControlView): boolean => paneInBrowserDesk(ui.panes.deskOf, paneIdOf(c.tabId))
     const badge = waiting.length ? { count: pillBadgeCount(waiting.map(c => ({ paneInBrowserDesk: inDesk(c) }))), attention: true, tooltip: sealText(waiting[0]!, panels.get(paneIdOf(waiting[0]!.tabId))?.saved?.ownerSlotId) } : undefined
     ui.systemDesks.setBadge(DESK_ID, badge)
     refreshPad()
