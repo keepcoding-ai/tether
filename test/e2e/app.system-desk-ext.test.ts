@@ -127,7 +127,7 @@ test('systemDesks: contribution point, undeclare, extension off and on', { timeo
     // ---- 1. extension on ----
     console.log('step 1')
     assert.deepEqual(await h.pills(page), [{ id: SYS, text: 'Prova', pressed: 'false', after: 'btn-drawer' }])
-    assert.ok(await page.evaluate(id => window.__tether.commands().some(c => c.id === `desk.system.${id}` && c.title === 'Ir para Prova'), SYS))
+    assert.ok(await page.evaluate(id => window.__tether.commands().some(c => c.id === `desk.system.${id}` && c.title === 'Abrir ou fechar Prova'), SYS))
     assert.deepEqual(await page.evaluate(() => Object.keys(window.__tether.layout().systemDesks).filter(k => k !== 'browser.desk' && k !== 'regency.main')), [SYS])
     assert.deepEqual(await h.deskIds(page), [d1], 'the queue does not list it')
     const queueLine = await h.line(page)
