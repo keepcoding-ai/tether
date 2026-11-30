@@ -125,3 +125,6 @@
 .ef-wb[data-tier="wide"] .ef-stat b { font-size: 40px; }
 .ef-wb[data-tier="wide"] .ef-stat span { font-size: 14px; }
 .ef-wb[data-tier="wide"] .ef-pboxes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+
+.ef-ck { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--fg-dim); white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
+.ef-ck-u { color: var(--x-alert); }
