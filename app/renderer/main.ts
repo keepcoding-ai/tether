@@ -28,7 +28,7 @@ import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-
 import type { PaletteMode } from './palette-rules.ts'
 import { beginPaneDrag, type Desk, type DeskHost, transferFrame, transferPanel } from './desk.ts'
 import { DeskSet } from './desk-set.ts'
-import { createPaneClose } from './pane-exits.ts'
+import { createPaneClose, createPaneMover } from './pane-exits.ts'
 import { personBirth } from './person-desk-rules.ts'
 import { mergeFolders, mergeProfiles, suggestFolder, suggestNoteDestination, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { DeskInfo as AffinityDesk } from '../../src/core/desk-affinity.ts'
@@ -338,6 +338,29 @@ const { closePanel, closeGuideQuiet, closeGuide, closeSlotless, removeAnyPanel, 
   },
   ask: spec => askDialog(spec),
   request: body => window.tether.request(body),
+})
+
+const { runMove } = createPaneMover({
+  panels: allPanels,
+  find: findPanel,
+  paneOptions: panel => desks.paneOptions(panel),
+  scopeOf,
+  scopeDesk,
+  scopePad,
+  activeDesk: () => desks.active,
+  activeDeskId: () => desks.activeDeskId,
+  drawerOpen: () => drawer.isOpen,
+  closeDrawerTo: returnTo => {
+    drawerState = { ...drawerState, returnTo }
+    setDrawerOpen(false)
+  },
+  openPad: padId => { sidebars?.open(padId, false) },
+  focusPane,
+  refreshSessions,
+  renderStrip,
+  scheduleSave,
+  failedSituation: moveFailedSituation,
+  ask: spec => askDialog(spec),
 })
 
 // ---------- commands ----------
@@ -2755,108 +2778,6 @@ async function openMove(slotId: string, mode?: MoveMode): Promise<void> {
     ...(mode ? { mode } : {}),
   })
   if (op) await runMove(op, slotId)
-}
-
-const DOCK_POSITION = { left: 'left', right: 'right', above: 'top', below: 'bottom', within: 'center' } as const
-
-/**
- * Runs a move. A pane is removed and re-added (its terminal detaches and attaches again: same slot, process, PID
- * and scrollback; the daemon is never asked to do anything), or moved by dockview inside its own frame; a frame is
- * taken (its dockview JSON) and loaded elsewhere. Any failure puts things back where they were; whatever happens,
- * every pane that was open is still open afterwards (a lost one is re-added to where it came from). The result is
- * saved as a person's change.
- */
-async function runMove(op: MoveOp, slotId: string): Promise<boolean> {
-  const before = allPanels().map(p => ({ id: p.id, options: desks.paneOptions(p), scope: scopeOf(p.id) }))
-  let error: string | undefined
-  try { applyMove(op) } catch (err) { error = err instanceof Error ? err.message : String(err) }
-  for (const p of before) {
-    if (findPanel(p.id)) continue
-    console.error(`mover: o painel ${p.id} sumiu; reaberto onde estava`)
-    try { (scopeDesk(p.scope ?? '') ?? desks.active).addPanel(p.options) } catch (err) { console.error(`mover: não foi possível reabrir ${p.id}`, err) }
-    error ??= 'Um painel não chegou ao destino.'
-  }
-  refreshSessions()
-  renderStrip()
-  scheduleSave()
-  if (error) {
-    await askDialog(moveFailedSituation(error))
-    return false
-  }
-  // Out of the drawer onto the desk behind it: the drawer closes and the moved pane gets the keyboard.
-  if (op.from === DRAWER_SCOPE && op.scope === desks.activeDeskId && drawer.isOpen) {
-    drawerState = { ...drawerState, returnTo: slotId }
-    setDrawerOpen(false)
-    return true
-  }
-  // Into a pad: it opens on its side bar, so the pane is seen where it went.
-  const pad = scopePad(op.scope)
-  if (pad && !drawer.isOpen) sidebars?.open(pad.padId, false)
-  const visible = op.scope === (drawer.isOpen ? DRAWER_SCOPE : desks.activeDeskId) || (!!pad && !drawer.isOpen)
-  if (visible && op.op.startsWith('pane')) { findPanel(slotId)?.api.setActive(); focusPane(slotId) }
-  return true
-}
-
-/** One move (throws, having put things back, when it cannot be done). */
-function applyMove(op: MoveOp): void {
-  const source = scopeDesk(op.from)
-  const target = scopeDesk(op.scope)
-  if (!source || !target) throw new Error('A mesa de destino não existe mais.')
-  if (op.op === 'pane-beside' || op.op === 'pane-new-frame') {
-    const panel = source.getPanel(op.slotId)
-    const srcFrame = source.frameOf(op.slotId)
-    if (!panel || !srcFrame) throw new Error('O painel não está mais lá.')
-    if (op.op === 'pane-beside') {
-      const frame = target.frames.get(op.frameId)
-      const ref = frame?.dock.getPanel(op.reference)
-      if (!frame || !ref) throw new Error('O quadro de destino mudou; abra o Mover… de novo.')
-      if (frame === srcFrame) {
-        // Same frame: dockview moves the pane itself (nothing is re-created).
-        panel.api.moveTo({ group: ref.group, position: DOCK_POSITION[op.direction] })
-      } else {
-        const direction = op.direction
-        movePaneOut(source, srcFrame, panel, options => { frame.dock.addPanel(Object.assign({}, options, { position: { referencePanel: op.reference, direction } }) as AddPanelOptions) })
-      }
-      target.focusFrame(frame.id)
-    } else {
-      movePaneOut(source, srcFrame, panel, options => {
-        const frame = target.frameForNew(op.direction)
-        frame.dock.addPanel(options)
-        target.focusFrame(frame.id)
-      })
-    }
-    return
-  }
-  if (!source.frames.has(op.frameId)) throw new Error('O quadro não está mais lá.')
-  if (op.op === 'frame-beside' && !target.frames.has(op.referenceFrame)) throw new Error('O quadro de destino mudou; abra o Mover… de novo.')
-  const view = source.takeFrame(op.frameId)!
-  try {
-    const frame = op.op === 'frame-beside' ? target.addFrameBeside(op.referenceFrame, op.direction) : target.frameForNew(op.direction)
-    target.loadView(frame, view)
-    target.focusFrame(frame.id)
-  } catch (err) {
-    console.error(`mover quadro ${op.frameId}: falhou, voltando ao lugar de origem`, err)
-    // The emptied frame is still there (it goes in a microtask): the frame comes back into it, else at the edge.
-    const back = source.frames.get(op.frameId)
-    if (back && back.dock.panels.length === 0) source.loadView(back, view)
-    else source.putFrame(view)
-    throw err
-  }
-}
-
-/** Removes a pane and runs `add` elsewhere; if that throws, the pane goes back to its group (or its frame, or its desk). */
-function movePaneOut(source: Desk, srcFrame: NonNullable<ReturnType<Desk['frameOf']>>, panel: IDockviewPanel, add: (options: AddPanelOptions) => void): void {
-  const options = desks.paneOptions(panel)
-  const groupId = panel.group.id
-  source.removePanel(panel)
-  try { add(options) } catch (err) {
-    console.error(`mover painel ${panel.id}: falhou, voltando ao lugar de origem`, err)
-    const group = srcFrame.dock.groups.find(g => g.id === groupId)
-    if (group) srcFrame.dock.addPanel(Object.assign({}, options, { position: { referenceGroup: group } }) as AddPanelOptions)
-    else if (source.frames.has(srcFrame.id)) srcFrame.dock.addPanel(options)
-    else source.addPanel(options)
-    throw err
-  }
 }
 
 /** Custom name of a slot (empty removes it): the daemon stores it in the slot's meta and broadcasts the state. */
