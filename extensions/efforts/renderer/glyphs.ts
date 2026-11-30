@@ -1,6 +1,7 @@
 // The icons the Workbench draws: Phosphor's own files imported here (the core's table is closed to extensions), the core's table
 // for the rest, and the label icons from the emblem catalog by name (always beside the text, never alone).
 import caretDown from '@phosphor-icons/core/assets/regular/caret-down.svg'
+import caretRight from '@phosphor-icons/core/assets/regular/caret-right.svg'
 import desktop from '@phosphor-icons/core/assets/regular/desktop.svg'
 import kanban from '@phosphor-icons/core/assets/regular/kanban.svg'
 import paperclip from '@phosphor-icons/core/assets/regular/paperclip.svg'
@@ -31,7 +32,7 @@ import gitBranch from '@phosphor-icons/core/assets/regular/git-branch.svg'
 
 const LOCAL = {
   'arrow-square-out': arrowSquareOut, 'arrows-clockwise': arrowsClockwise, 'cloud-slash': cloudSlash, copy, 'folder-open': folderOpen, 'git-branch': gitBranch,
-  'caret-down': caretDown, desktop, kanban, paperclip, plus, rows, wall, x: xMark,
+  'caret-down': caretDown, 'caret-right': caretRight, desktop, kanban, paperclip, plus, rows, wall, x: xMark,
   check, funnel, 'file-code': fileCode, 'upload-simple': uploadSimple, 'file-text': fileText, flag, question, 'sidebar-simple': sidebarSimple, 'user-switch': userSwitch,
 } as const
 export type LocalGlyph = keyof typeof LOCAL

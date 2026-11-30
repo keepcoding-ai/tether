@@ -90,9 +90,14 @@ export function openDecisions(all: readonly Decision[]): Decision[] {
   return all.filter(isOpen).sort((a, b) => (a.askedAt < b.askedAt ? -1 : a.askedAt > b.askedAt ? 1 : a.id < b.id ? -1 : 1))
 }
 
-/** The decisions already answered, oldest answer first (each can be reopened). */
+/** The decisions already answered, newest answer first; on a tie the higher id number first (d10 before d9). Each can be reopened. */
 export function answeredDecisions(all: readonly Decision[]): Decision[] {
-  return all.filter(d => !isOpen(d)).sort((a, b) => ((a.answeredAt ?? '') < (b.answeredAt ?? '') ? -1 : 1))
+  const num = (id: string): number => Number(/\d+/.exec(id)?.[0] ?? 0)
+  return all.filter(d => !isOpen(d)).sort((a, b) => {
+    const x = a.answeredAt ?? ''
+    const y = b.answeredAt ?? ''
+    return x !== y ? (x < y ? 1 : -1) : num(b.id) - num(a.id)
+  })
 }
 
 /** One option per line, blanks and repeats dropped. */
