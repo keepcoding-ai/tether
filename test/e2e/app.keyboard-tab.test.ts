@@ -161,6 +161,8 @@ test('tab marks: one keyboard mark on the tab of the pane with the keyboard (des
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-kbtab-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const base = mkdtempSync(join(tmpdir(), 'tether-kbt-'))
   const file = join(base, 'nota.md')
   writeFileSync(file, '# nota\n')
@@ -247,6 +249,12 @@ test('tab marks: one keyboard mark on the tab of the pane with the keyboard (des
     await page.waitForFunction(id => window.__tether.drawer().panes.includes(id), dr)
     if (await page.evaluate(() => window.__tether.drawer().open)) await page.evaluate(() => window.__tether.closeDrawer())
     await page.waitForFunction(() => !window.__tether.drawer().open)
+    // The moved pane took the keyboard with it; its neighbour on the desk gets it on the next frame (focus-follow.ts).
+    await page.waitForFunction(dr => {
+      const g = document.activeElement?.closest('.dv-content-container')?.closest('.dv-groupview')
+      const id = g?.querySelector('.dv-tab.dv-active-tab .tether-tab')?.getAttribute('data-slot')
+      return !!id && id !== dr
+    }, dr, { timeout: 5000 })
     const back = (await marks(page)).focused!
     await expectMark(page, back, '6 drawer closed')
     await page.evaluate(() => window.__tether.openDrawer())
