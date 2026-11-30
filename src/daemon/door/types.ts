@@ -4,6 +4,7 @@
 // with `door-unavailable` while registrations still work.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Placement } from '../../core/desk-affinity.ts'
+import type { PauseAnswer, PauseAnswerResult } from '../pause.ts'
 import type { DeskMap, DeskMapDesk, ObjectKind, ScreenRead, SlotHold, SlotKind, SlotState } from '../protocol.ts'
 
 export type { DeskMap, DeskMapDesk, ObjectKind, ScreenRead, SlotHold }
@@ -377,8 +378,19 @@ export interface DoorEvents {
   emit(name: string, payload?: unknown): void
 }
 
+// ---- 9. the polite pause -----------------------------------------------------------------------
+
+export interface DoorPause {
+  /**
+   * Hands the daemon an agent's answer to the pause. For the `pause` extension only, which proves the caller first and takes
+   * the slot from it, never from an argument; any other extension is refused with `door-denied`.
+   */
+  answer(answer: PauseAnswer): Promise<PauseAnswerResult>
+}
+
 /** What one daemon extension gets of the door (spread into TetherDaemon). */
 export interface DoorApi {
+  pause: DoorPause
   slots: DoorSlots
   desks: DoorDesks
   verbs: DoorVerbs

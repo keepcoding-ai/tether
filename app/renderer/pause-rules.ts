@@ -4,10 +4,37 @@ import type { PauseBatch, PauseEntry, PauseEntryState } from '../../src/daemon/p
 // Type-only import: src/daemon/pause.ts reaches node:fs, which the renderer bundle cannot resolve, so the label rule
 // is mirrored below (the unit test pins it to derivedLabel).
 
-export type PauseTone = 'progress' | 'stopped' | 'queued' | 'gone'
+/** `unconfirmed`: no longer waited for, but nothing proves it stopped. It has the plain grey, never the green of a stop. */
+export type PauseTone = 'progress' | 'stopped' | 'unconfirmed' | 'queued' | 'gone'
 
 const IN_PROGRESS = new Set(['listening', 'delivered', 'preparing'])
+/** No longer waited for; whether the stop is confirmed is `isUnconfirmed`'s to say. */
 const STOPPED = new Set(['stopped', 'stopped-silent'])
+
+/** Out of the wait without a proof that it stopped (any mark, a reason this version does not know included). */
+export function isUnconfirmed(e: PauseEntry): boolean {
+  return STOPPED.has(e.state) && e.unconfirmed !== undefined
+}
+
+const UNCONFIRMED_LABEL = 'Não deu para confirmar'
+
+/** Shown apart from the state of an entry that is not waited for and has no note. */
+const NO_NOTE_TEXT = 'Sem nota registrada. Veja a conversa na guia.'
+
+/** The note of an entry, or that there is none once it is not waited for; undefined while it is and has none. */
+export function noteText(e: PauseEntry): string | undefined {
+  return e.note || (STOPPED.has(e.state) ? NO_NOTE_TEXT : undefined)
+}
+
+function unconfirmedLabel(e: PauseEntry): string {
+  switch (e.unconfirmed) {
+    case 'turn': return `${UNCONFIRMED_LABEL}: ${e.note ? 'a nota chegou, mas o fim do turno ainda não' : 'o agente voltou a trabalhar e o fim do turno ainda não chegou'}`
+    case 'background': return `${UNCONFIRMED_LABEL}: não dá para saber se ainda há agentes ou comandos de fundo`
+    case 'interrupted': return `${UNCONFIRMED_LABEL}: a interrupção foi enviada, mas a parada não foi confirmada`
+    case 'exit': return `${UNCONFIRMED_LABEL}: o tether não viu o processo desta guia terminar`
+    default: return UNCONFIRMED_LABEL
+  }
+}
 
 /** Entries that still take part in the pause (removed ones are out of the batch). */
 export function activeEntries(batch: PauseBatch): PauseEntry[] {
@@ -49,7 +76,7 @@ export function stateTone(state: PauseEntryState): PauseTone {
 }
 
 export function entryTone(e: PauseEntry): PauseTone {
-  return stateTone(e.state)
+  return isUnconfirmed(e) ? 'unconfirmed' : stateTone(e.state)
 }
 
 /** CSS variable of the tone. */
@@ -57,9 +84,9 @@ export function toneColor(t: PauseTone): string {
   return t === 'progress' ? 'var(--accent)' : t === 'stopped' ? 'var(--ok)' : 'var(--fg-dim)'
 }
 
-const RANK: Record<PauseTone, number> = { progress: 0, queued: 1, stopped: 2, gone: 3 }
+const RANK: Record<PauseTone, number> = { progress: 0, queued: 1, unconfirmed: 2, stopped: 3, gone: 4 }
 
-/** Rows in display order: in progress, queued, stopped (stable inside each group); removed entries are left out. */
+/** Rows in display order: in progress, queued, not confirmed, stopped (stable inside each group); removed entries are left out. */
 export function orderedEntries(batch: PauseBatch): PauseEntry[] {
   return activeEntries(batch)
     .map((e, i) => ({ e, i }))
@@ -67,11 +94,16 @@ export function orderedEntries(batch: PauseBatch): PauseEntry[] {
     .map(x => x.e)
 }
 
-/** Stopped over total, among the active entries that were not left out of the resume. */
+/** Stopped (confirmed) over total, among the active entries that were not left out of the resume. */
 export function counter(batch: PauseBatch | null | undefined): { stopped: number; total: number } {
   if (!batch) return { stopped: 0, total: 0 }
   const act = activeEntries(batch).filter(e => !isNotePending(e))
   return { stopped: act.filter(e => entryTone(e) === 'stopped').length, total: act.length }
+}
+
+/** How many are not waited for and could not be confirmed: in the counter's total, never among its stopped. */
+function unconfirmedCount(batch: PauseBatch): number {
+  return batch.entries.filter(isUnconfirmed).length
 }
 
 /** Whether there is a pause (the button opens the menu instead of starting one). A batch with only notes left is not one. */
@@ -91,10 +123,15 @@ export function buttonTitle(batch: PauseBatch | null | undefined): string {
   const c = counter(batch)
   if (batch.state === 'resuming') return c.total === 1 ? 'Retomando o agente' : `Retomando os agentes (${c.total})`
   if (c.total > 0 && c.stopped === c.total) return c.total === 1 ? 'Pausa pronta: o agente parou' : `Pausa pronta: ${c.stopped} de ${c.total} pararam`
+  const unsure = unconfirmedCount(batch)
+  if (unsure > 0) {
+    if (c.total === 1) return 'Pausa: não deu para confirmar se o agente parou'
+    return `${c.stopped + unsure === c.total ? 'Pausa' : 'Pausa em andamento'}: ${c.stopped} de ${c.total} pararam; não deu para confirmar ${unsure}`
+  }
   return c.total === 1 ? 'Pausa em andamento: o agente ainda não parou' : `Pausa em andamento: ${c.stopped} de ${c.total} pararam`
 }
 
-/** Resume is enabled when there is something to resume and every active agent has stopped. */
+/** Resume is enabled when there is something to resume and nobody is waited for, confirmed or not: no agent gets stuck in the pause. */
 export function canResume(batch: PauseBatch | null | undefined): boolean {
   if (!hasBatch(batch) || batch.state === 'resuming') return false
   const act = activeEntries(batch).filter(e => e.state !== 'resumed' && e.state !== 'resume-skipped')
@@ -105,7 +142,8 @@ export function canResume(batch: PauseBatch | null | undefined): boolean {
 const STILL_FINISHING_MS = 5 * 60 * 1000
 
 export function entryLabel(e: PauseEntry, now: number): string {
-  // Same precedence as the daemon's derivedLabel: the interrupt, then the live-only notes, then the plain state.
+  // Same precedence as the daemon's derivedLabel: the missing proof, the interrupt, then the live-only notes, then the plain state.
+  if (isUnconfirmed(e)) return unconfirmedLabel(e)
   if (e.state === 'stopped-silent' && e.interruptedAt !== undefined) return 'Interrompido no prazo'
   if (e.state === 'listening' || e.state === 'delivered' || e.state === 'preparing') {
     if (e.withUser) return 'Com você'
@@ -119,17 +157,21 @@ export function entryLabel(e: PauseEntry, now: number): string {
     case 'preparing':
       if (now - Date.parse(e.since) >= STILL_FINISHING_MS) return 'Ainda finalizando'
       return e.state === 'delivered' ? 'Pedido recebido' : 'Preparando para parar'
-    case 'stopped': return 'Parou'
-    case 'stopped-silent': return 'Parou sem nota'
+    case 'stopped':
+    case 'stopped-silent': return 'Parou'
     case 'removed': return 'Fora do lote'
     case 'resumed': return 'Retomado'
     case 'resume-skipped': return 'Não retomado'
   }
 }
 
-/** The line beside the name: what the agent said while in progress, the note it left when stopped, else the label. */
+/**
+ * The line beside the name: what the agent said while in progress, the note of a confirmed stop, else the label. Out of the
+ * wait the state and the note (or that there is none) both show: neither hides the other.
+ */
 export function entryText(e: PauseEntry, now: number): string {
-  if (e.state === 'stopped' && e.note) return e.note
+  if (e.state === 'stopped' && e.note && !isUnconfirmed(e)) return e.note
+  if (STOPPED.has(e.state)) return `${entryLabel(e, now)}. ${noteText(e)}`
   if (isNotePending(e)) return notResumedText(e)
   if (e.phrase && entryTone(e) === 'progress') return e.phrase
   return entryLabel(e, now)
@@ -142,8 +184,10 @@ export function summaryText(batch: PauseBatch, now: number): string {
   if (batch.state === 'resuming') return 'Retomando os agentes, um passo de cada vez'
   if (c.total === 0) return 'Ninguém na pausa'
   if (c.stopped === c.total) return c.total === 1 ? 'O agente parou. Pronto para retomar quando quiser.' : `Os ${c.total} agentes pararam. Prontos para retomar quando quiser.`
+  const unsure = unconfirmedCount(batch)
+  if (unsure > 0 && c.stopped + unsure === c.total) return c.total === 1 ? 'Não deu para confirmar se o agente parou.' : `${c.stopped} de ${c.total} pararam. Não deu para confirmar ${unsure}.`
   const finishing = activeEntries(batch).filter(e => entryLabel(e, now) === 'Ainda finalizando').length
-  const base = `${c.stopped} de ${c.total} pararam, os outros estão terminando o passo`
+  const base = `${c.stopped} de ${c.total} pararam, ${unsure > 0 ? `não deu para confirmar ${unsure}, ` : ''}os outros estão terminando o passo`
   return finishing > 0 ? `${base} (${finishing} ainda finalizando)` : base
 }
 
@@ -177,8 +221,8 @@ export function stateLabel(state: PauseEntryState): string {
     case 'listening': return 'Pedido enviado'
     case 'delivered': return 'Pedido recebido'
     case 'preparing': return 'Preparando para parar'
-    case 'stopped': return 'Parou'
-    case 'stopped-silent': return 'Parou sem nota'
+    case 'stopped':
+    case 'stopped-silent': return 'Parou'
     case 'removed': return 'Fora do lote'
     case 'resumed': return 'Retomado'
     case 'resume-skipped': return 'Não retomado'
@@ -229,10 +273,12 @@ export function timeline(e: PauseEntry, now: number): TimelineItem[] {
     const end = current ? now : Date.parse(raw[i + 1]!.at)
     const durationMs = Math.max(0, end - start)
     const span = durationMs < 1000 && !current ? 'menos de 1 s' : formatElapsed(durationMs)
+    // The mark is the entry's, not each step's: while it is there, no stop of its history is shown as one.
+    const unsure = STOPPED.has(h.state) && e.unconfirmed !== undefined
     return {
       state: h.state,
-      label: current ? entryLabel(e, now) : stateLabel(h.state),
-      tone: stateTone(h.state),
+      label: current ? entryLabel(e, now) : unsure ? UNCONFIRMED_LABEL : stateLabel(h.state),
+      tone: unsure ? 'unconfirmed' : stateTone(h.state),
       at: h.at,
       clock: formatClock(h.at),
       durationMs,
@@ -257,7 +303,8 @@ export function followSummary(batch: PauseBatch | null | undefined): string {
   const c = counter(batch)
   if (batch.state === 'resuming') return 'Retomando os agentes, um passo de cada vez'
   if (c.total === 0) return 'Ninguém na pausa'
-  return c.total === 1 ? `${c.stopped} de 1 já parou` : `${c.stopped} de ${c.total} já pararam`
+  const unsure = unconfirmedCount(batch)
+  return `${c.stopped} de ${c.total} ${c.total === 1 ? 'já parou' : 'já pararam'}${unsure > 0 ? ` · não deu para confirmar ${unsure}` : ''}`
 }
 
 /** How long the pause has been going, "Pausa há 4 min 12 s". */
@@ -276,7 +323,8 @@ export function canRemoveEntry(batch: PauseBatch, e: PauseEntry): boolean {
 type PauseMore = NonNullable<PauseEntry['more']> & { answer?: 'accepted' | 'denied' }
 type PauseEntryExt = Omit<PauseEntry, 'more'> & { more?: PauseMore; wakingAt?: string; rewoken?: boolean }
 
-export type AgentPauseKind = 'none' | 'stopping' | 'asked-more' | 'stopped' | 'asleep' | 'waking'
+/** `unconfirmed`: no longer waited for, and nothing proves it stopped (the label says why). It is neither `stopped` nor `asleep`. */
+export type AgentPauseKind = 'none' | 'stopping' | 'asked-more' | 'stopped' | 'unconfirmed' | 'asleep' | 'waking'
 
 export interface AgentPauseState {
   kind: AgentPauseKind
@@ -306,6 +354,7 @@ export function agentPauseState(batch: PauseBatch | null | undefined, slotId: st
   }
   if (e.note) out.note = e.note
   if (e.wakingAt) return { ...out, kind: 'waking', label: 'acordando…' }
+  if (isUnconfirmed(e)) return { ...out, kind: 'unconfirmed', label: unconfirmedLabel(e) }
   if (STOPPED.has(e.state)) return e.releasedAt ? { ...out, kind: 'asleep', label: 'dormindo' } : { ...out, kind: 'stopped', label: 'parado' }
   if (e.deadlineAt !== undefined) out.deadlineAt = e.deadlineAt
   if (e.more && e.more.answer === undefined) return { ...out, kind: 'asked-more', label: `parando… pediu mais ${e.more.minutes} min` }

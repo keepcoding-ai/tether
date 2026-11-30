@@ -8,17 +8,18 @@
 // - The resume's notice: the core asks `resume-notice { slotId, batchId }` once per resume of an entry, after pause.json says
 //   the entry is stopped and being resumed. Same path and same distrust of the call; its body is fixed. It goes inside at once
 //   or not at all: one that had to queue is taken back, so it never arrives late.
-// - The verbs `pause ack|done|more`: the agent's answers as MCP tools. Each appends the same line the CLI (`tether pause`)
-//   appends to the caller's own report file, so the file stays the one source the core folds; the reply is the model's fold
-//   of that file plus the new line. The CLI exit is left out: `tether pause` is the core's own command there.
+// - The verbs `pause ack|done|more`: the agent's answers, as MCP tools and behind the CLI's own `tether pause`. Each goes to
+//   the core (`api.pause.answer`, which only this extension has), for the caller's own slot and only when its identity was
+//   proven; the core decides and the reply is built from what it answers. The report file is never written with an answer.
+//   The key separates one agent from another: not a subagent from its agent, nor a hostile process of the same user.
 import { dirname } from 'node:path'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { pausePath, slotPauseReportPath, slotPauseRequestPath } from '../../src/core/paths.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import type { DeliveryReceipt, VerbCaller, VerbContribution, VerbResult } from '../../src/daemon/door/types.ts'
 import {
-  applyReportLine, clockOf, isLive, MORE_MAX_MS, PAUSE_NOTICE_REQUEST, PAUSE_RESUME_NOTICE_REQUEST, PAUSE_RESUME_NOTICE_TEXT, parsePauseFile,
-  type PauseBatch, type PauseEntry, type PauseReportLine,
+  clockOf, MORE_MAX_MS, PAUSE_NOTICE_REQUEST, PAUSE_RESUME_NOTICE_REQUEST, PAUSE_RESUME_NOTICE_TEXT, parsePauseFile,
+  type PauseAnswer, type PauseBatch, type PauseReportLine,
 } from '../../src/daemon/pause.ts'
 
 export { manifest } from './manifest.ts'
@@ -30,8 +31,6 @@ export const INSTRUCTIONS = [
   'Responda com estas ferramentas: `pause_ack` ao ler (o que está fazendo e onde vai parar), `pause_done` ao parar (a nota de retomada: onde parou e o próximo passo) e `pause_more` uma vez só, se o prazo não der (minutos, até 10, e o motivo).',
   'A pausa não é ordem de abandonar o trabalho: é um pedido de parar num ponto seguro dentro do prazo. No fim do prazo, quem não parou é interrompido.',
 ].join('\n')
-
-type Kind = 'ack' | 'done' | 'more'
 
 const fail = (text: string): VerbResult => ({ text, isError: true })
 
@@ -49,14 +48,6 @@ export function activate(api: TetherDaemon): IDisposable[] {
     const text = await api.io.tryReadText(pausePath(api.home)).catch(() => undefined)
     const batch = text === undefined ? undefined : parsePauseFile(text)
     return batch && batch.state !== 'closed' ? batch : undefined
-  }
-
-  /** The entry as the core will see it once it folds the report file (the same idempotent replay it does). */
-  const foldedEntry = async (batch: PauseBatch, entry: PauseEntry): Promise<PauseEntry> => {
-    const text = await api.io.tryReadText(slotPauseReportPath(api.home, entry.slotId)).catch(() => undefined)
-    let e = entry
-    for (const raw of (text ?? '').split('\n')) if (raw.trim()) e = applyReportLine(e, raw, batch.id)
-    return e
   }
 
   const appendLine = async (slotId: string, line: PauseReportLine): Promise<void> => {
@@ -130,36 +121,36 @@ export function activate(api: TetherDaemon): IDisposable[] {
     return { state: receipt.state, from, at: receipt.at }
   }))
 
-  /** The caller's entry, folded, or the error that answers the call. */
-  const callerEntry = async (caller: VerbCaller): Promise<{ batch: PauseBatch; entry: PauseEntry } | VerbResult> => {
+  /** The refusal of a caller whose identity was not proven: every verb is registered behind it, before its arguments are read. */
+  const unproven = (caller: VerbCaller): VerbResult | undefined => (caller.proven
+    ? undefined
+    : fail('Não deu para confirmar que este pedido vem da própria guia: nada foi registrado. Responda de dentro dela.'))
+
+  const answer = async (kind: PauseAnswer['kind'], caller: VerbCaller, text: string, minutes?: number): Promise<VerbResult> => {
     const batch = await readBatch()
     if (!batch) return fail('Não há pausa em andamento: nada foi anotado.')
-    const entry = batch.entries.find((e) => e.slotId === caller.slotId)
-    if (!entry) return fail('Você não está nesta pausa: nada foi anotado.')
-    return { batch, entry: await foldedEntry(batch, entry) }
-  }
-
-  const answer = async (kind: Kind, caller: VerbCaller, text: string, minutes?: number): Promise<VerbResult> => {
-    const found = await callerEntry(caller)
-    if (!('batch' in found)) return found
-    const { batch, entry } = found
-    const open = isLive(entry) || (kind === 'done' && entry.state === 'stopped-silent')
-    if (!open) return fail(`Sua parte nesta pausa já terminou (${entry.state}): nada foi anotado.`)
-    if (kind === 'more' && entry.more) {
-      return { text: `A extensão de prazo já foi usada (${entry.more.minutes} min): o prazo segue até ${clockOf(entry.deadlineAt ?? new Date().toISOString())}. Pare num ponto seguro e mande pause_done.`, data: { granted: 0, deadlineAt: entry.deadlineAt } }
+    const r = await api.pause.answer({ slotId: caller.slotId, batchId: batch.id, kind, text, ...(minutes === undefined ? {} : { minutes }) })
+    const was = r.entry
+    if (!r.ok) {
+      switch (r.reason) {
+        case 'no-pause': return fail('Não há pausa em andamento: nada foi anotado.')
+        case 'not-in-pause': return fail('Você não está nesta pausa: nada foi anotado.')
+        case 'over': return fail(`Sua parte nesta pausa já terminou (${was?.state ?? ''}): nada foi anotado.`)
+        case 'more-used':
+          return { ...fail(`A extensão de prazo já foi usada (${was?.more?.minutes ?? 0} min): o prazo segue até ${clockOf(was?.deadlineAt ?? new Date().toISOString())}. Pare num ponto seguro e mande pause_done.`), data: { granted: 0, deadlineAt: was?.deadlineAt } }
+        case 'unchanged':
+          // ack: the agent already said what it is doing. Any other kind was not taken (the machine's clock went back).
+          return kind === 'ack'
+            ? { text: 'Já estava anotado o que você está fazendo. Ao parar, mande pause_done com a nota de retomada.', data: { state: was?.state } }
+            : fail('O tether não aceitou esta resposta agora: nada foi registrado.')
+      }
     }
-    const line: PauseReportLine = { ts: new Date().toISOString(), batchId: batch.id, kind, text, ...(kind === 'more' ? { minutes } : {}) }
-    const next = applyReportLine(entry, line, batch.id)
-    if (next === entry) {
-      // ack only: the agent already said what it is doing; the line would change nothing.
-      return { text: 'Já estava anotado o que você está fazendo. Ao parar, mande pause_done com a nota de retomada.', data: { state: entry.state } }
-    }
-    await appendLine(caller.slotId, line)
+    const next = r.entry
     switch (kind) {
       case 'ack':
         return { text: `Anotado: você está preparando a parada. O prazo vai até ${next.deadlineAt ? clockOf(next.deadlineAt) : 'o fim combinado'}; ao parar, mande pause_done.`, data: { state: next.state, deadlineAt: next.deadlineAt } }
       case 'done':
-        return { text: 'Anotado: parada registrada com a sua nota. Encerre o turno; a pessoa retoma você com esta nota.', data: { state: next.state } }
+        return { text: 'Anotado: nota de parada registrada. Encerre o turno. A nota fica na tela do tether e não é enviada a você quando a pausa terminar.', data: { state: next.state } }
       case 'more': {
         const granted = next.more?.minutes ?? 0
         return { text: `Anotado: mais ${granted} ${granted === 1 ? 'minuto concedido' : 'minutos concedidos'}; o prazo agora vai até ${clockOf(next.deadlineAt!)}. Essa extensão vale uma vez só.`, data: { granted, deadlineAt: next.deadlineAt } }
@@ -171,7 +162,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
 
   const verbs: VerbContribution[] = [
     {
-      ns: PAUSE_NS, name: 'ack', exits: ['mcp'],
+      ns: PAUSE_NS, name: 'ack', positional: ['text'],
       description: 'Answer a polite pause request of the tether as soon as you read it: say what you are doing and where you will stop. Acts only on your own entry.',
       help: 'responde ao pedido de pausa: o que está fazendo e onde vai parar',
       input: { type: 'object', properties: { text: { type: 'string', description: 'What you are doing and where you will stop.' } }, required: ['text'], additionalProperties: false },
@@ -181,7 +172,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
       },
     },
     {
-      ns: PAUSE_NS, name: 'done', exits: ['mcp'],
+      ns: PAUSE_NS, name: 'done', positional: ['text'],
       description: 'Tell the tether you stopped for the polite pause, with the resume note (where you stopped and the next step); then end your turn. Acts only on your own entry.',
       help: 'avisa que parou, com a nota de retomada',
       input: { type: 'object', properties: { text: { type: 'string', description: 'The resume note: where you stopped and the next step.' } }, required: ['text'], additionalProperties: false },
@@ -191,7 +182,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
       },
     },
     {
-      ns: PAUSE_NS, name: 'more', exits: ['mcp'],
+      ns: PAUSE_NS, name: 'more', positional: ['minutes', 'text'],
       description: `Ask once for more time to reach a safe stop in a polite pause: minutes (at most ${MORE_MAX_MS / 60_000}) and the reason. Acts only on your own entry.`,
       help: 'pede mais tempo uma vez: minutos (até 10) e o motivo',
       input: {
@@ -212,7 +203,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
       },
     },
   ]
-  for (const v of verbs) out.push(api.verbs.register(v))
+  for (const v of verbs) out.push(api.verbs.register({ ...v, run: (caller, args) => unproven(caller) ?? v.run(caller, args) }))
   out.push(api.verbs.instructions(INSTRUCTIONS))
   return out
 }

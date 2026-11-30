@@ -7,7 +7,8 @@ import { DisposableStore, toDisposable, type IDisposable } from '../../../app/sh
 import type { LaunchPlan } from '../../agents/types.ts'
 import type { SlotMeta } from '../../core/event.ts'
 import type { SlotState } from '../protocol.ts'
-import { DoorError, type DoorRequestHandler, type DoorSeams, type InputMark, type InputOrigin, type LaunchContext, type LaunchGrant, type SlotPort } from './port.ts'
+import { PAUSE_EXT } from '../pause.ts'
+import { DoorError, doorUnavailable, type DoorRequestHandler, type DoorSeams, type InputMark, type InputOrigin, type LaunchContext, type LaunchGrant, type SlotPort } from './port.ts'
 import { DeliveryService } from './delivery.ts'
 import { DeskService } from './desks.ts'
 import { ExtRequestService } from './ext-requests.ts'
@@ -17,7 +18,7 @@ import { ObjectService } from './objects.ts'
 import { SlotKeys } from './slot-key.ts'
 import { SlotsService } from './slots.ts'
 import { SuspendWaker } from './suspend.ts'
-import { ENV_SLOT_KEY, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
+import { ENV_SLOT_KEY, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPause, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
 import { VerbRegistry } from './verbs.ts'
 
 export interface DoorHostOptions {
@@ -213,7 +214,14 @@ export class DoorHost implements DoorSeams {
     const objects: DoorObjects = this.objects.apiFor(ext, own)
     const requests: DoorRequests = this.extRequests.requestsFor(ext, own)
     const events: DoorEvents = this.extRequests.eventsFor(ext, own)
-    return { slots, desks, verbs, delivery, attention, objects, requests, events }
+    const pause: DoorPause = {
+      answer: async (answer) => {
+        if (ext !== PAUSE_EXT) throw new DoorError('door-denied', `só a extensão ${PAUSE_EXT} entrega respostas à pausa (pedido de ${ext})`)
+        if (own.isDisposed || !this.portRef?.pauseAnswer) throw doorUnavailable('pausa')
+        return this.portRef.pauseAnswer(answer)
+      },
+    }
+    return { slots, desks, verbs, delivery, attention, objects, requests, events, pause }
   }
 
   /** Logs through tetherd's log (for the services the next slices add). */

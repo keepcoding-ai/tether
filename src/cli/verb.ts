@@ -5,6 +5,7 @@
 //   --json           print the verb's structured data as JSON instead of its text
 //   --slot <id>      the slot the call is made for (default: this terminal's, TETHER_SLOT_ID)
 import { DaemonError, type DaemonClient } from '../daemon/client.ts'
+import { PAUSE_EXT } from '../daemon/pause.ts'
 import { ENV_SLOT_KEY } from '../daemon/door/types.ts'
 import { ENV_SLOT } from '../agents/types.ts'
 import { parseArgs, UsageError } from './args.ts'
@@ -114,12 +115,15 @@ export function describeVerbs(verbs: readonly VerbInfo[]): string {
   return verbs.map((v) => `  ${usage(v).padEnd(42)} ${v.help}\n`).join('')
 }
 
+/** Namespaces the CLI answers with a command of its own (cli/pause.ts), already in its usage. */
+const OWN_COMMANDS: ReadonlySet<string> = new Set([PAUSE_EXT])
+
 /** The contributed verbs, formatted for `tether help`; '' when tetherd is not up or none is registered. */
 export async function verbsHelp(connect: () => Promise<DaemonClient | undefined>): Promise<string> {
   const client = await connect()
   if (!client) return ''
   try {
-    const verbs = (await client.request({ t: 'verb-list' })).verbs ?? []
+    const verbs = ((await client.request({ t: 'verb-list' })).verbs ?? []).filter((v) => !OWN_COMMANDS.has(v.ns))
     return verbs.length ? `\nverbos de extensões:\n${describeVerbs(verbs)}` : ''
   } catch { return '' } finally { client.close() }
 }

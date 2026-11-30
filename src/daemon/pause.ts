@@ -14,6 +14,13 @@ export type PauseEntryState =
 
 export type PauseBatchState = 'pausing' | 'paused' | 'resuming' | 'closed'
 
+/**
+ * Why a stopped entry's stop is not confirmed. `turn`: a note came, or the agent went back to work, and no turn end was reported
+ * since. `background`: nothing says that no agent or command runs in the background. `interrupted`: the deadline's interrupt
+ * was sent, which proves nothing. `exit`: there is no live process, and this daemon did not see the run end.
+ */
+export type PauseUnconfirmed = 'turn' | 'background' | 'interrupted' | 'exit'
+
 export interface PauseHistoryItem {
   state: PauseEntryState
   at: string
@@ -29,8 +36,13 @@ export interface PauseEntry {
   history: PauseHistoryItem[]
   /** What the agent said it is doing (ack). */
   phrase?: string
-  /** Resume note (done, or the fallback text of a silent stop). */
+  /** Resume note: what the agent's own `done` answer says. One an older daemon wrote may be the agent's last words: shown, trusted for nothing. */
   note?: string
+  /**
+   * The stopped states only say that the agent is no longer waited for. The stop is confirmed only in one of them and without
+   * this field: any value in it, a reason this version does not know included, means it is not.
+   */
+  unconfirmed?: PauseUnconfirmed
   /** Why a resume was skipped (resume-skipped only). */
   skipReason?: string
   /** ISO time when this entry's deadline runs out. */
@@ -41,7 +53,7 @@ export interface PauseEntry {
   interruptedAt?: string
   /** At the deadline the person was typing in the slot, so the daemon did not interrupt. */
   withUser?: boolean
-  /** Background agents still alive (last report). */
+  /** Background work still running, for the label only: the larger of what the last turn end said and the subagent markers. */
   background?: number
   /** Once stopped, hibernate the slot. */
   release?: boolean
@@ -79,6 +91,28 @@ export interface PauseReportLine {
   /** `stop` only: background agents still alive. */
   background?: number
 }
+
+/** An agent's answer to the pause, for the entry of the slot whose identity was proven. */
+export interface PauseAnswer {
+  slotId: string
+  batchId: string
+  kind: 'ack' | 'done' | 'more'
+  text: string
+  /** `more` only: minutes asked for. */
+  minutes?: number
+}
+
+/**
+ * Why an answer was not taken: `no-pause` (no open pause, or not that batch), `not-in-pause`, `over` (the entry takes it no
+ * more), `more-used`, `unchanged` (it would change nothing: the agent already said it).
+ */
+export type PauseAnswerRefusal = 'no-pause' | 'not-in-pause' | 'over' | 'more-used' | 'unchanged'
+
+/** The entry after the answer, or the refusal with the entry as it is (when there is one). */
+export type PauseAnswerResult = { ok: true; entry: PauseEntry } | { ok: false; reason: PauseAnswerRefusal; entry?: PauseEntry }
+
+/** How far ahead of the daemon's clock a date read from a file may be. */
+export const REPORT_CLOCK_SKEW_MS = 5_000
 
 /** After this long in delivered/preparing the label turns into "still finishing". */
 export const STILL_FINISHING_MS = 5 * 60 * 1000
@@ -165,9 +199,39 @@ export function newEntry(slotId: string, kind: string, now: string, sessionId?: 
   if (opts.idle) {
     // Built here rather than through transition(): queued -> stopped stays out of ALLOWED, so only birth can do it.
     entry.state = 'stopped'
+    entry.unconfirmed = 'background'
     entry.history.push({ state: 'stopped', at: now })
   }
   return entry
+}
+
+/** Born stopped (see newEntry's `idle`), rather than stopped since. */
+export function bornStopped(entry: PauseEntry): boolean {
+  return entry.history[1]?.state === 'stopped' && entry.history[0]?.state === 'queued'
+}
+
+/** When the entry was born, in ms. */
+export function bornAt(entry: PauseEntry): number {
+  return Date.parse(entry.history[0]?.at ?? entry.since)
+}
+
+/** A date read from a file that is not ahead of `now` (but for the clock skew); false for an unreadable one. */
+export function notAhead(ts: string, now: number): boolean {
+  return Date.parse(ts) <= now + REPORT_CLOCK_SKEW_MS
+}
+
+/** No longer waited for: whether the stop is confirmed is `unconfirmed`'s to say. */
+export function isStopped(entry: PauseEntry): boolean {
+  return entry.state === 'stopped' || entry.state === 'stopped-silent'
+}
+
+/** Marks a stopped entry as not confirmed, for `why`, or as confirmed (no `why`); unchanged when it already is, or is not stopped. */
+export function markUnconfirmed(entry: PauseEntry, why?: PauseUnconfirmed): PauseEntry {
+  if (!isStopped(entry) || entry.unconfirmed === why) return entry
+  const next = { ...entry }
+  if (why === undefined) delete next.unconfirmed
+  else next.unconfirmed = why
+  return next
 }
 
 export function isLive(entry: PauseEntry): boolean {
@@ -193,11 +257,21 @@ export function dueEntries(batch: PauseBatch, now: number | string | Date): Paus
   return batch.entries.filter((e) => isLive(e) && e.deadlineAt !== undefined && Date.parse(e.deadlineAt) <= t)
 }
 
-/** Live -> stopped-silent at the deadline, keeping the last words as the note. Non-live entries come back unchanged. */
-export function markInterrupted(entry: PauseEntry, now: string, note?: string): PauseEntry {
+/** Live -> stopped-silent at the deadline, the agent interrupted: no note, and not confirmed. Non-live entries come back unchanged. */
+export function markInterrupted(entry: PauseEntry, now: string): PauseEntry {
   if (!isLive(entry)) return entry
-  const next = transition(entry, 'stopped-silent', now, note === undefined ? {} : { note })
+  const next = transition(entry, 'stopped-silent', now)
   next.interruptedAt = now
+  next.unconfirmed = 'interrupted'
+  delete next.withUser
+  return next
+}
+
+/** Live -> stopped-silent at the deadline with no process to interrupt; confirmed only when its exit was `seen`. */
+export function markGone(entry: PauseEntry, now: string, seen: boolean): PauseEntry {
+  if (!isLive(entry)) return entry
+  const next = transition(entry, 'stopped-silent', now)
+  if (!seen) next.unconfirmed = 'exit'
   delete next.withUser
   return next
 }
@@ -328,8 +402,7 @@ export function applyReportLine(entry: PauseEntry, raw: unknown, batchId?: strin
   const line = parseLine(raw)
   if (!line) return entry
   if (line.batchId !== undefined && batchId !== undefined && line.batchId !== batchId) return entry
-  const born = Date.parse(entry.history[0]?.at ?? entry.since)
-  if (Date.parse(line.ts) < born) return entry
+  if (Date.parse(line.ts) < bornAt(entry)) return entry
   const state = entry.state
   const live = isLive(entry)
   const note = line.text === undefined ? {} : { note: line.text }
@@ -345,6 +418,7 @@ export function applyReportLine(entry: PauseEntry, raw: unknown, batchId?: strin
     case 'done': {
       if (!live && state !== 'stopped-silent') return entry
       const next = transition(entry, 'stopped', line.ts, note)
+      next.unconfirmed = 'turn' // the note is not a proof: the agent is still in the turn that sent it
       delete next.withUser
       return next
     }
@@ -353,6 +427,7 @@ export function applyReportLine(entry: PauseEntry, raw: unknown, batchId?: strin
       // A turn ended but background agents are still running: the agent is not stopped yet.
       if (line.background !== undefined && line.background > 0) return { ...entry, background: line.background }
       const next = transition(entry, 'stopped-silent', line.ts, note)
+      next.unconfirmed = 'background'
       if (next.background !== undefined) next.background = 0
       return next
     }
@@ -361,9 +436,45 @@ export function applyReportLine(entry: PauseEntry, raw: unknown, batchId?: strin
   }
 }
 
+/** Whether the entry's state still takes an answer of this kind (a `more` already used is another matter). */
+export function takesAnswer(entry: PauseEntry, kind: PauseAnswer['kind']): boolean {
+  return isLive(entry) || (kind === 'done' && entry.state === 'stopped-silent')
+}
+
+/**
+ * One line of the report file, which any process of the user may write: it has no authority. Only a `delivered` that names
+ * this batch, dated between the entry's birth and `now`, counts, and only for the label. `ignored`: what another line of
+ * this entry's time was (its kind, or 'unreadable'), for the log; never its text. Lines from before the entry are history.
+ */
+export function applyFileLine(entry: PauseEntry, raw: string, batchId: string, now: number): { entry: PauseEntry; ignored?: string } {
+  const line = parseLine(raw)
+  if (!line) return { entry, ignored: 'unreadable' }
+  if (Date.parse(line.ts) < bornAt(entry)) return { entry }
+  if (line.kind !== 'delivered' || line.batchId !== batchId || !notAhead(line.ts, now)) return { entry, ignored: line.kind }
+  return { entry: applyReportLine(entry, { ts: new Date(line.ts).toISOString(), batchId, kind: 'delivered' }, batchId) }
+}
+
+export const UNCONFIRMED_LABEL = 'Não deu para confirmar'
+
+/** Shown apart from the state of an entry that is not waited for and has no note. */
+export const NO_NOTE_TEXT = 'Sem nota registrada. Veja a conversa na guia.'
+
+/** "Não deu para confirmar: <why>"; only the first part for a reason this version does not know. */
+function unconfirmedLabel(entry: PauseEntry): string {
+  switch (entry.unconfirmed) {
+    // Without a note the mark can only come from the agent going back to work.
+    case 'turn': return `${UNCONFIRMED_LABEL}: ${entry.note ? 'a nota chegou, mas o fim do turno ainda não' : 'o agente voltou a trabalhar e o fim do turno ainda não chegou'}`
+    case 'background': return `${UNCONFIRMED_LABEL}: não dá para saber se ainda há agentes ou comandos de fundo`
+    case 'interrupted': return `${UNCONFIRMED_LABEL}: a interrupção foi enviada, mas a parada não foi confirmada`
+    case 'exit': return `${UNCONFIRMED_LABEL}: o tether não viu o processo desta guia terminar`
+    default: return UNCONFIRMED_LABEL
+  }
+}
+
 /** Plain-language status for the UI. Derived, never stored. `now` is epoch ms, an ISO string or a Date. */
 export function derivedLabel(entry: PauseEntry, now: number | string | Date): string {
   const t = toMs(now)
+  if (isStopped(entry) && entry.unconfirmed !== undefined) return unconfirmedLabel(entry)
   if (entry.state === 'stopped-silent' && entry.interruptedAt !== undefined) return 'Interrompido no prazo'
   if (isLive(entry)) {
     if (entry.withUser) return 'Com você'
@@ -377,8 +488,8 @@ export function derivedLabel(entry: PauseEntry, now: number | string | Date): st
     case 'preparing':
       if (t - Date.parse(entry.since) >= STILL_FINISHING_MS) return 'Ainda finalizando'
       return entry.state === 'delivered' ? 'Pedido recebido' : 'Preparando para parar'
-    case 'stopped': return 'Parou'
-    case 'stopped-silent': return 'Parou sem nota'
+    case 'stopped':
+    case 'stopped-silent': return 'Parou'
     case 'removed': return 'Fora do lote'
     case 'resumed': return 'Retomado'
     case 'resume-skipped': return 'Não retomado'

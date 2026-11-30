@@ -10,7 +10,7 @@ import { chmod, mkdir, readFile, stat as statAsync } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { isAbsolute, join } from 'node:path'
-import { AttentionState, IDLE_MS, attentionOptions, parseAttentionReport, parseSoulReports, type SoulReport } from './attention.ts'
+import { AttentionState, IDLE_MS, attentionOptions, parseAttentionReport, parseSoulReports, type BackgroundWork, type HookKind, type SoulReport } from './attention.ts'
 import { memoryChanged, sampleProcessTable, treeBytes } from './memory.ts'
 import '../agents/load.ts'
 import { agentChoices, agentRegistry, isAgentName } from '../agents/registry.ts'
@@ -25,8 +25,9 @@ import { RONDA_MCP_SERVER as RONDA_SERVER_NAME, RondaChannel, showsConfirm, type
 import type { ChannelConfirm } from '../agents/registry.ts'
 import { applyChange, buildChannelText, criterionStimulus, ENV_RONDA_TEST_SECONDS, flatText, parseRonda, RondaError, type Ronda } from './ronda.ts'
 import {
-  answerMore, applyReportLine, buildRequestText, canTransition, dueEntries, isLive, isOver, isSpent, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs,
-  parsePauseFile, PAUSE_EXT, PAUSE_NOTICE_REQUEST, PAUSE_RESUME_IN_PANE, PAUSE_RESUME_NOTICE_REQUEST, requestDeadlineOf, transition, type PauseBatch, type PauseEntry,
+  answerMore, applyFileLine, applyReportLine, bornAt, bornStopped, buildRequestText, canTransition, dueEntries, isLive, isOver, isSpent, isStopped, markGone, markInterrupted,
+  markUnconfirmed, markWithUser, newEntry, normalizeDeadlineMs, notAhead, parsePauseFile, PAUSE_EXT, PAUSE_NOTICE_REQUEST, PAUSE_RESUME_IN_PANE, PAUSE_RESUME_NOTICE_REQUEST,
+  requestDeadlineOf, takesAnswer, transition, type PauseAnswer, type PauseAnswerResult, type PauseBatch, type PauseEntry, type PauseUnconfirmed,
 } from './pause.ts'
 import { PAUSE_RESUME_TURN_MS, TurnStartWatch } from './pause-turn.ts'
 import { isProfileAgent, isUnsafe, ProfileError, ProfileStore, slotProfile, snapshotProfile, type Profile, type ProfileInput, type SlotProfile } from '../core/profile.ts'
@@ -41,7 +42,6 @@ import { clientProof, daemonProof, discardKeyFile, fillKeyFile, folderIsPrivate,
 import { isPortalCredential } from './handshake.ts'
 import { SessionsIndex } from './sessions-index.ts'
 import { runQuery } from './sessions-query.ts'
-import { LAST_ANSWER_REQUEST } from '../remote/peek.ts'
 import { PIPE_REACH, remoteMayAct, remoteMayObserve, remoteMayRequest, remoteMaySend } from '../remoted/reach.ts'
 import {
   KILL_WAIT_CAP_MS,
@@ -126,8 +126,6 @@ const BG_MAX_AGE_MS = 6 * 60 * 60_000
 const PAUSE_RESUME_PARALLEL = 3
 /** Pause deadline: a slot the person is typing in (or whose process is still coming up) is tried again after this long. */
 const PAUSE_RETRY_MS = 5_000
-/** Pause deadline: the last-answer read of an interrupted agent gives up after this long (the entry closes without a note). */
-const PAUSE_LAST_ANSWER_MS = 5_000
 /**
  * Pause resume of a released (hibernated) slot: how long the woken agent has to be ready for text. Covers the start queue,
  * the terminal host coming up (PANEL_HOST_ENSURE_MS) and the ready fallback (READY_FALLBACK_MS), with room for a loaded machine.
@@ -305,6 +303,24 @@ function refuseWithUser(door: DoorSeams, client: { kind?: string }, slotId: unkn
   if (client.kind === 'remote' && typeof slotId === 'string' && door.userFree?.(slotId) === false) throw new RequestError('with-user', 'a pessoa está usando esta guia agora')
 }
 
+/**
+ * The agent's own last report of a turn's end in the slot's run, until it starts another turn. Only its reports count (the hook's
+ * file, the soul's `turn` events), never a turn the tether marked by itself nor the Enter / quiet heuristic. They come from
+ * files any process of the user may write: they say how the slot is, not who wrote them.
+ */
+interface TurnEnd {
+  /** When the agent says it ended (ms epoch). */
+  at: number
+  /** The process run that reported it (`spawnedAt`). */
+  run: string | undefined
+  /** What it says runs in the background; absent means unknown, never none. */
+  work?: BackgroundWork
+  /** No other report of the agent came after it. */
+  last: boolean
+  /** Subagents were seen running, or the agent may be waking from them: only a later end or the wake fallback says more. */
+  waits?: true
+}
+
 /** One resume of one slot of a pause batch. `watch`: its wait for a turn, from right before the notice. */
 interface ResumeJob {
   readonly batch: PauseBatch
@@ -352,8 +368,14 @@ interface Slot {
   attentionReportTs?: string
   /** Generation of the attention report read: a read that finishes after a newer one started is dropped. */
   attentionGen?: number
+  /** The last end of a turn the agent reported in this run (see TurnEnd). */
+  turnEnd?: TurnEnd
+  /** How the last run ended: true = its exit was seen; false = made up by this daemon (a lost connection, a kill with no answer). Undefined: it has not ended here. */
+  exitSeen?: boolean
   /** Generation of the pause report read (see attentionGen). */
   pauseGen?: number
+  /** The entry (batch and birth) whose first ignored line of the report file was logged. */
+  pauseIgnoredOf?: string
   /** The agent itself was working (turn busy, not just delegating) at the last state broadcast: the pause guard's edge. */
   pauseWorking?: boolean
   /** A subagent-marker refresh in flight; names that change meanwhile wait in `bgCarry` for the next pass. */
@@ -704,6 +726,7 @@ class DaemonImpl implements Daemon {
       broadcastState: (slotId) => this.broadcastState(this.slot(slotId)),
       broadcast: (event) => this.broadcast(event),
       paused: (slotId) => this.pauseHolds(slotId),
+      pauseAnswer: (answer) => this.pauseAnswer(answer),
     }
   }
 
@@ -1261,6 +1284,7 @@ class DaemonImpl implements Daemon {
       for (const data of pending) this.paneData(slot, data, true)
       this.watchTitle(slot)
       this.kickMemory()
+      void this.readAdoptedEnd(slot)
     } catch (e) {
       this.log(`slot ${meta.slotId}: adopting pid ${a.run.pid} failed (${(e as Error).message}); left running in the host`)
       if (!ended && slot.pty === undefined) { slot.status = a.prior.status; slot.error = a.prior.error }
@@ -1851,6 +1875,9 @@ class DaemonImpl implements Daemon {
       this.saveMeta(meta)
     }
     this.resuming.get(meta.slotId)?.watch?.end() // another run: the watched one is over
+    slot.turnEnd = undefined
+    slot.exitSeen = undefined
+    this.pauseUnproven(meta.slotId, 'background') // what was proved was of the other run
     slot.spawnedAt = new Date().toISOString()
     slot.runUnsafe = isUnsafe(plan.args)
     const hosted = this.panelHostOn
@@ -1958,6 +1985,10 @@ class DaemonImpl implements Daemon {
     slot.memoryMB = undefined
     slot.attention.reset()
     this.clearBackground(meta.slotId)
+    slot.turnEnd = undefined
+    slot.exitSeen = exit.exitCode !== -1 // -1 is what the pty and its host make up when no exit came
+    if (!slot.exitSeen) this.pauseUnproven(meta.slotId, 'exit')
+    this.pauseTurnEnded(slot, 'report') // nothing of it runs in the background any more: the label follows
     if (slot.wakeTimer) { clearTimeout(slot.wakeTimer); slot.wakeTimer = undefined }
     this.markEnded(slot)
     if (slot.attentionTimer) clearTimeout(slot.attentionTimer)
@@ -3052,7 +3083,8 @@ class DaemonImpl implements Daemon {
             for (const m of markers.values()) if (m >= since - 1000 && now - m < BG_MAX_AGE_MS) n++
             if (slot.attention.setBackground(n, now)) {
               this.broadcastState(slot)
-              if (n === 0) this.pauseBackgroundEnded(slotId)
+              // An entry already stopped may have been waiting for them to be released.
+              if (n === 0 && this.batch) this.releaseIfDue(this.batch, slotId)
             }
             this.scheduleWake(slot)
           }
@@ -3060,6 +3092,8 @@ class DaemonImpl implements Daemon {
           slot.bgCarry = undefined
           if (names === undefined) break
         }
+        slot.bgRunning = undefined // the markers are current: a turn end that waited for them is judged now
+        this.pauseTurnEnded(slot, 'markers')
       } catch (e) {
         this.log(`slot ${slotId}: cannot refresh its subagent markers: ${(e as Error).message}`)
       } finally {
@@ -3075,7 +3109,9 @@ class DaemonImpl implements Daemon {
     if (due === undefined) return
     slot.wakeTimer = setTimeout(perf.wrap('timer:wake', () => {
       slot.wakeTimer = undefined
-      if (slot.attention.wakeExpired(Date.now())) this.broadcastState(slot)
+      if (!slot.attention.wakeExpired(Date.now())) return
+      this.broadcastState(slot)
+      this.pauseTurnEnded(slot, 'wake')
     }), Math.max(50, due - Date.now()))
     slot.wakeTimer.unref()
   }
@@ -3188,6 +3224,8 @@ class DaemonImpl implements Daemon {
       if (report.kind !== 'waiting') this.reportToResume(slot, report.kind, report.ts)
       if (slot.attention.hook(report.kind, report.reason)) this.broadcastState(slot)
       this.scheduleWake(slot)
+      this.noteTurn(slot, report.kind, report.ts, report.background)
+      this.pauseTurnEnded(slot, 'report')
     }, () => undefined) // no file (yet): nothing to apply
   }
 
@@ -3205,10 +3243,13 @@ class DaemonImpl implements Daemon {
       if (slot.spawnedAt && report.ts < slot.spawnedAt) continue
       // Only its start: the events file keeps every line, so a short turn's is never lost.
       if (report.kind === 'turn' && report.state === 'busy') this.reportToResume(slot, 'start', report.ts)
+      // An `idle` alone does not say what runs in the background: it is an end, never a proof.
+      this.noteTurn(slot, report.kind !== 'turn' ? 'waiting' : report.state === 'busy' ? 'start' : 'done', report.ts)
       const moved = report.kind === 'turn' ? slot.attention.signal(report.state) : slot.attention.waitSignal(report.state, report.reason)
       if (moved) changed = true
     }
     if (changed) this.broadcastState(slot)
+    this.pauseTurnEnded(slot, 'report') // once, after the last: an end followed by a start is not one
   }
 
   /** Arms the idle heuristic's timer (soul) for the slot's next due time. */
@@ -3338,7 +3379,8 @@ class DaemonImpl implements Daemon {
     const entries = chosen.map((s) => {
       const idle = slotIds !== undefined && s.attention.turn !== 'busy'
       const e = newEntry(s.meta.slotId, s.meta.agent, now, s.binding?.sessionId, idle ? { ...opts, idle: true } : opts)
-      return idle ? e : transition(e, 'listening', now)
+      if (!idle) return transition(e, 'listening', now)
+      return this.endProves(s, this.turnEndOf(s, e)) ? markUnconfirmed(e) : e
     })
     let batch: PauseBatch
     if (active) {
@@ -3640,14 +3682,15 @@ class DaemonImpl implements Daemon {
   private readonly pauseReleasing = new Map<string, Promise<void>>()
 
   /**
-   * Hibernates the slot of an entry that asked for `release`, once it is stopped (with its note on the entry and the batch on
-   * disk): the same stop as `why: 'hibernate'`, so only a start wakes it. Waits for the slot's background agents unless the
-   * entry was interrupted at the deadline (stopping the process ends them too); `pauseBackgroundEnded` calls again when they
-   * end. A slot the person is typing in stays stopped and awake. Called at every way an entry stops; a no-op otherwise.
+   * Hibernates the slot of an entry that asked for `release`, once its stop is confirmed (with its note on the entry and the
+   * batch on disk): the same stop as `why: 'hibernate'`, so only a start wakes it. A stop that is not confirmed never ends the
+   * process; this is called again when the proof comes. Waits for the slot's background agents. A slot the person is typing
+   * in stays stopped and awake. Called at every way an entry stops; a no-op otherwise.
    */
   private releaseIfDue(batch: PauseBatch, slotId: string): void {
     const entry = batch.entries.find((e) => e.slotId === slotId)
     if (!entry?.release || entry.releasedAt !== undefined || (entry.state !== 'stopped' && entry.state !== 'stopped-silent')) return
+    if (entry.unconfirmed !== undefined) return
     if (this.batch !== batch || this.resuming.has(slotId) || this.pauseReleasing.has(slotId)) return
     const slot = this.slotMap.get(slotId)
     if (!slot || !isAlive(slot) || slot.meta.want === 'asleep') return
@@ -3751,18 +3794,15 @@ class DaemonImpl implements Daemon {
 
   /**
    * The due entries: one the person is typing in is marked withUser and tried again later; one whose process is still coming
-   * up waits too; otherwise the agent gets the engine's interrupt (Esc), its last answer becomes the note, and the entry is
-   * stopped-silent. A slot with no live process is closed the same way, without a note.
+   * up waits too; otherwise the agent gets the engine's interrupt (Esc) and the entry is stopped-silent, without a note and
+   * not confirmed. A slot with no live process is closed without an interrupt, confirmed only if its exit was seen.
    */
   private async pauseDue(): Promise<void> {
     const batch = this.batch
     this.pauseDeferred.clear()
     if (!batch || batch.state === 'closed' || this.closing) return
     this.pauseRetryAt = Date.now() + PAUSE_RETRY_MS
-    // The batch may be cancelled or closed while an agent's last answer is read.
-    const gone = (): boolean => this.batch !== batch || (batch.state as string) === 'closed' || this.closing
     for (const due of dueEntries(batch, Date.now())) {
-      if (gone()) return
       const slotId = due.slotId
       const slot = this.slotMap.get(slotId)
       if (slot && this.awaitsPty(slot)) { this.pauseDeferred.add(slotId); continue }
@@ -3775,18 +3815,14 @@ class DaemonImpl implements Daemon {
         }
         continue
       }
-      let note: string | undefined
-      if (alive) {
-        this.interruptForPause(slot)
-        note = await this.lastAnswerForPause(slotId)
-        if (gone()) return
-      }
-      const after = this.setPauseEntry(batch, slotId, (e) => markInterrupted(e, new Date().toISOString(), note))
+      if (alive) this.interruptForPause(slot)
+      const at = new Date().toISOString()
+      const after = this.setPauseEntry(batch, slotId, (e) => (alive ? markInterrupted(e, at) : markGone(e, at, slot?.exitSeen === true)))
       if (!after || isLive(after)) continue
       this.clearPauseRequest(slotId)
       this.settlePause(batch)
       this.savePause()
-      this.log(`pause ${batch.id}: slot ${slotId} interrupted at the deadline${alive ? '' : ' (no live process)'}`)
+      this.log(`pause ${batch.id}: slot ${slotId} ${alive ? 'interrupted at the deadline' : `past the deadline with no live process${slot?.exitSeen ? '' : ' (its exit was not seen)'}`}`)
       this.releaseIfDue(batch, slotId)
     }
   }
@@ -3804,53 +3840,169 @@ class DaemonImpl implements Daemon {
 
   /**
    * The engine's interrupt, the same key every conductor sends (Esc), written by the daemon itself: no owner, no write gate.
-   * No engine reports an interrupted turn, so the turn is closed here, as `agents interrupt` does once it sees the stop.
+   * No engine reports an interrupted turn, so the turn is closed here, as `agents interrupt` does once it sees the stop. It
+   * proves nothing: only an end the agent reports after it may.
    */
   private interruptForPause(slot: Slot): void {
     const esc = '\x1b'
+    slot.turnEnd = undefined
     slot.pty?.write(esc)
     if (slot.attention.input(esc)) this.broadcastState(slot)
     this.door.input(slot.meta.slotId, esc, 'agent')
     if (slot.attention.hook('done')) this.broadcastState(slot)
   }
 
+  // ---- the agent's answers and the proof of its stop ---------------------------------------------
+
   /**
-   * The agent's last answer from the same source as `agents last-answer` (the for-agents read, through its extension
-   * request); undefined when that extension is off, there is no answer, or the read fails or takes too long.
+   * An agent's answer (SlotPort.pauseAnswer): the pause extension proved the caller and took the slot from it. Taken or
+   * refused in one synchronous step, so two at once never both count; resolves once the batch was written.
    */
-  private async lastAnswerForPause(slotId: string): Promise<string | undefined> {
-    const handler = this.door.requestHandler('ext-request')
-    if (!handler) return undefined
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      const read = Promise.resolve(handler({ t: 'ext-request', id: 0, ext: 'for-agents', name: LAST_ANSWER_REQUEST, args: { slotId } }, { client: 'tetherd' }))
-      const late = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), PAUSE_LAST_ANSWER_MS); timer.unref() })
-      const body = await Promise.race([read, late])
-      const text = (body?.result as { text?: unknown } | undefined)?.text
-      return typeof text === 'string' && text.trim() ? text : undefined
-    } catch {
-      return undefined
-    } finally {
-      if (timer) clearTimeout(timer)
+  private async pauseAnswer(answer: PauseAnswer): Promise<PauseAnswerResult> {
+    const result = this.takeAnswer(answer)
+    if (result.ok) await this.flushPause()
+    return result
+  }
+
+  private takeAnswer({ slotId, batchId, kind, text, minutes }: PauseAnswer): PauseAnswerResult {
+    const batch = this.batch
+    if (!batch || batch.state === 'closed' || batch.id !== batchId || this.closing) return { ok: false, reason: 'no-pause' }
+    const entry = batch.entries.find((e) => e.slotId === slotId)
+    if (!entry) return { ok: false, reason: 'not-in-pause' }
+    if (!takesAnswer(entry, kind)) return { ok: false, reason: 'over', entry }
+    if (kind === 'more' && entry.more) return { ok: false, reason: 'more-used', entry }
+    const line = { ts: new Date().toISOString(), batchId, kind, text, ...(kind === 'more' ? { minutes } : {}) }
+    const next = this.setPauseEntry(batch, slotId, (e) => applyReportLine(e, line, batchId))
+    if (!next) return { ok: false, reason: 'unchanged', entry }
+    // Whoever sends the note is in a turn: an end reported before it is not the end of that one.
+    const slot = this.slotMap.get(slotId)
+    if (kind === 'done' && slot) slot.turnEnd = undefined
+    if (!DaemonImpl.PAUSE_LIVE.has(next.state)) this.clearPauseRequest(slotId)
+    this.settlePause(batch)
+    this.savePause()
+    this.releaseIfDue(batch, slotId)
+    return { ok: true, entry: next }
+  }
+
+  /** The agent itself reported (in the slot's current run): its last end of a turn is kept until it starts another. */
+  private noteTurn(slot: Slot, kind: HookKind, ts: string, work?: BackgroundWork): void {
+    if (kind === 'waiting') {
+      if (slot.turnEnd) slot.turnEnd.last = false
+      return
     }
+    slot.turnEnd = undefined
+    if (kind === 'start') this.pauseUnproven(slot.meta.slotId, 'turn')
+    else if (notAhead(ts, Date.now())) slot.turnEnd = { at: Date.parse(ts), run: slot.spawnedAt, last: true, ...(work ? { work } : {}) }
   }
 
   /**
-   * The slot's background agents all ended: an entry that stayed live only for them (a `stop` came with background > 0)
-   * closes as a stop without a note, the same as the `stop` line would with no background.
+   * The slot's turn end, when it is about this entry: of the run that is up now, and no older than the entry. One that was
+   * born stopped was idle already: there the end may be older, if it is the agent's last report.
    */
-  private pauseBackgroundEnded(slotId: string): void {
+  private turnEndOf(slot: Slot, entry: PauseEntry): TurnEnd | undefined {
+    const end = slot.turnEnd
+    if (!end || !isAlive(slot) || end.run !== slot.spawnedAt) return undefined
+    return end.at >= bornAt(entry) || (end.last && bornStopped(entry)) ? end : undefined
+  }
+
+  /** How many subagent markers the slot has, whatever their age: one too old to keep the turn busy is still not proof of none. */
+  private markersLeft(slot: Slot): number {
+    return Math.max(slot.attention.background, this.bgMarkers.get(slot.meta.slotId)?.size ?? 0)
+  }
+
+  /** A marker changed and was not read yet. */
+  private markersPending(slot: Slot): boolean {
+    return slot.bgRunning === true || this.pending.has(`${slot.meta.slotId}.bg`)
+  }
+
+  /** The agent is in no turn, has no subagent and is not waking from one. */
+  private turnQuiet(slot: Slot): boolean {
+    return slot.attention.turn === 'idle' && this.markersLeft(slot) === 0 && slot.attention.wakeDueAt() === undefined
+  }
+
+  /** The one proof of a stop: an end that says nothing runs in the background, with nothing known here that says otherwise. */
+  private endProves(slot: Slot, end: TurnEnd | undefined): boolean {
+    return end?.work !== undefined && end.work.tasks === 0 && end.work.crons === 0 && !end.waits
+      && this.turnQuiet(slot) && this.bgMarkers.has(slot.meta.slotId) && !this.markersPending(slot)
+  }
+
+  /** What confirmed the slot's stop no longer holds. An entry being resumed is left alone: it leaves the stopped states. */
+  private pauseUnproven(slotId: string, why: PauseUnconfirmed): void {
     const batch = this.batch
-    if (!batch || batch.state === 'closed') return
-    const after = this.setPauseEntry(batch, slotId, (e) =>
-      isLive(e) && (e.background ?? 0) > 0 ? applyReportLine(e, { ts: new Date().toISOString(), batchId: batch.id, kind: 'stop', background: 0 }, batch.id) : e)
-    // An entry already stopped (a `done` while they ran) may have been waiting for them to be released.
-    if (!after) { this.releaseIfDue(batch, slotId); return }
-    if (!DaemonImpl.PAUSE_LIVE.has(after.state)) this.clearPauseRequest(slotId)
+    if (!batch || batch.state === 'closed' || this.closing || this.resuming.has(slotId)) return
+    if (this.setPauseEntry(batch, slotId, (e) => (e.unconfirmed === undefined ? markUnconfirmed(e, why) : e))) this.savePause()
+  }
+
+  /**
+   * Judges the slot's entry by the end of a turn its agent reported and by what the daemon follows, after either changed. `by`:
+   * a report of the agent, the subagent markers (read again), or the wake fallback, which may end the wait and never proves.
+   * A live entry whose agent has work in the background stays live and shows how much; otherwise it is no longer waited for,
+   * confirmed only with the proof. A stopped one gains or keeps its mark. Nothing happens without an end about this entry,
+   * but for the count, which follows the markers so the label never gets stuck.
+   */
+  private pauseTurnEnded(slot: Slot, by: 'report' | 'markers' | 'wake'): void {
+    const batch = this.batch
+    const slotId = slot.meta.slotId
+    if (!batch || batch.state === 'closed' || this.closing || this.slotMap.get(slotId) !== slot) return
+    const entry = batch.entries.find((e) => e.slotId === slotId)
+    if (!entry) return
+    const end = this.turnEndOf(slot, entry)
+    const markers = this.markersLeft(slot)
+    const said = end?.work ? end.work.tasks + end.work.crons : 0
+    if (end && (markers > 0 || slot.attention.wakeDueAt() !== undefined)) end.waits = true
+
+    if (isStopped(entry)) {
+      if (this.endProves(slot, end)) {
+        if (!this.setPauseEntry(batch, slotId, (e) => markUnconfirmed(e))) return
+        this.savePause()
+        this.log(`pause ${batch.id}: the stop of ${slotId} is confirmed`)
+        this.releaseIfDue(batch, slotId)
+        return
+      }
+      if (markers > 0) this.pauseUnproven(slotId, 'background')
+      // The end it waited for came, and does not prove it.
+      if (end && entry.unconfirmed === 'turn' && !this.markersPending(slot) && this.setPauseEntry(batch, slotId, (e) => markUnconfirmed(e, 'background'))) this.savePause()
+      return
+    }
+
+    if (!isLive(entry)) return
+    const shown = end ? Math.max(said, markers) : entry.background ? markers : 0
+    if (shown !== (entry.background ?? 0)) {
+      this.setPauseEntry(batch, slotId, (e) => ({ ...e, background: shown }))
+      this.savePause()
+    }
+    if (!end || said > 0 || !this.turnQuiet(slot) || this.markersPending(slot) || (end.waits && by !== 'wake')) return
+    const proved = this.endProves(slot, end)
+    const after = this.setPauseEntry(batch, slotId, (e) => {
+      const stopped = applyReportLine(e, { ts: new Date().toISOString(), batchId: batch.id, kind: 'stop' }, batch.id)
+      return proved ? markUnconfirmed(stopped) : stopped
+    })
+    if (!after || isLive(after)) return
+    this.clearPauseRequest(slotId)
     this.settlePause(batch)
     this.savePause()
-    this.log(`pause ${batch.id}: slot ${slotId} stopped once its background agents ended`)
+    this.log(`pause ${batch.id}: slot ${slotId} ended its turn${proved ? '' : '; the stop is not confirmed'}`)
     this.releaseIfDue(batch, slotId)
+  }
+
+  /**
+   * An adopted run (tetherd restarted): the end its agent may have reported while no daemon was up. Only the hook's last report
+   * counts, of this run, and only for the entry: the attention is not rebuilt. What was known before the restart is gone, so
+   * it counts for a live entry that had no background work to wait for, or for a stopped one if reported after it stopped;
+   * any other waits for a new report (or the deadline).
+   */
+  private async readAdoptedEnd(slot: Slot): Promise<void> {
+    const slotId = slot.meta.slotId
+    const entryOf = (): PauseEntry | undefined => this.batch?.entries.find((e) => e.slotId === slotId && (isLive(e) || isStopped(e)))
+    if (!entryOf()) return
+    const gen = slot.attentionGen
+    this.fsProbe?.('attention:read', slotId)
+    const report = await this.executor.run('readText', [slotAttentionPath(this.home, slotId)]).then(parseAttentionReport, () => undefined)
+    const entry = entryOf()
+    if (!entry || report?.kind !== 'done' || slot.attentionGen !== gen || !isAlive(slot) || (slot.spawnedAt && report.ts < slot.spawnedAt)) return
+    if (isLive(entry) ? entry.background !== undefined : Date.parse(report.ts) < Date.parse(entry.since)) return
+    this.noteTurn(slot, 'done', report.ts, report.background)
+    this.pauseTurnEnded(slot, 'report')
   }
 
   /** Barrier of the pause requests: pause.json and the request files are on disk before the reply. */
@@ -3874,6 +4026,12 @@ class DaemonImpl implements Daemon {
       batch.state = batch.entries.some((e) => DaemonImpl.PAUSE_LIVE.has(e.state)) ? 'pausing' : 'paused'
       this.pauseRepaired = true
     }
+    // No confirmation outlives it either (an older tetherd had none, and the agent may have gone back to work meanwhile).
+    batch.entries.forEach((e, i) => {
+      if (!isStopped(e) || e.unconfirmed !== undefined) return
+      batch.entries[i] = markUnconfirmed(e, e.interruptedAt === undefined ? 'background' : 'interrupted')
+      this.pauseRepaired = true
+    })
     // The request file may be gone or stale after a crash: entries still listening get it again.
     for (const e of batch.entries) if (e.state === 'listening') this.writePauseRequest(batch, e)
     // Its deadline timer is armed once this tetherd owns the pipe (boot); a deadline that ran out meanwhile is due at once.
@@ -3893,8 +4051,8 @@ class DaemonImpl implements Daemon {
 
   /**
    * Reads the slot's report file (executor) and folds it into its entry; a read that finishes after a newer one started is
-   * dropped. The whole file is replayed each time: applyReportLine ignores lines of other batches, older than the entry, or
-   * that no longer apply, so replaying is idempotent.
+   * dropped. The whole file is replayed each time: applyFileLine takes only a `delivered`, for the label, once, so replaying is
+   * idempotent. The file has no authority: the agent's answers come through `pauseAnswer`.
    */
   private applyPauseReports(slotId: string): void {
     const slot = this.slotMap.get(slotId)
@@ -3914,23 +4072,22 @@ class DaemonImpl implements Daemon {
     if (idx < 0) return
     const before = batch.entries[idx]!
     let entry = before
-    // One transition per broadcast, so clients see delivered, preparing, stopped in order even when the lines arrive together.
-    const steps: PauseEntry[] = []
-    // The daemon knows the slot's background agents: a `stop` that does not say gets that count, so it is not taken as a stop.
-    const background = this.slotMap.get(slotId)?.attention.background ?? 0
+    let ignored: string | undefined
     for (const line of text.split('\n')) {
       if (!line.trim()) continue
-      const next = applyReportLine(entry, background > 0 ? withBackground(line, background) : line, batch.id)
-      if (next !== entry) { entry = next; steps.push(next) }
+      const r = applyFileLine(entry, line, batch.id, Date.now())
+      entry = r.entry
+      ignored ??= r.ignored
     }
-    if (steps.length === 0) return
-    for (const step of steps) {
-      batch.entries[idx] = step
-      this.settlePause(batch)
-      this.savePause()
+    const slot = this.slotMap.get(slotId)
+    const key = `${batch.id} ${bornAt(before)}`
+    if (ignored !== undefined && slot && slot.pauseIgnoredOf !== key) {
+      slot.pauseIgnoredOf = key
+      this.log(`pause ${batch.id}: a line of the report file of ${slotId} was ignored (${ignored}): the file does not answer for the agent`)
     }
-    if (!DaemonImpl.PAUSE_LIVE.has(entry.state)) this.clearPauseRequest(slotId)
-    this.releaseIfDue(batch, slotId)
+    if (entry === before) return
+    batch.entries[idx] = entry
+    this.savePause()
   }
 
   /** The batch is 'paused' once no entry is still being waited for. */
@@ -3962,15 +4119,6 @@ class DaemonImpl implements Daemon {
 
 function isKind(x: unknown): x is SlotKind {
   return x === 'shell' || isAgentName(x)
-}
-
-/** A pause report line, with `background` filled in when it is a `stop` that does not carry one; any other line as it came. */
-function withBackground(line: string, background: number): unknown {
-  let x: unknown
-  try { x = JSON.parse(line) } catch { return line }
-  if (typeof x !== 'object' || x === null || Array.isArray(x)) return line
-  const o = x as Record<string, unknown>
-  return o.kind === 'stop' && o.background === undefined ? { ...o, background } : line
 }
 
 /** The slot's process is up (spawned and not exited). */

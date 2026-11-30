@@ -324,8 +324,23 @@ export function parseSoulReports(text: string): SoulReport[] {
   return out
 }
 
-/** The hook's file (<home>/slots/<id>.attention): `{ ts, kind: start|done|waiting, sessionId?, reason? }`; undefined when unreadable. */
-export interface AttentionReport { ts: string; kind: HookKind; sessionId?: string; reason?: string }
+/** How much the engine says runs in the background or is scheduled in the session: counts only. */
+export interface BackgroundWork { tasks: number; crons: number }
+
+/**
+ * The hook's file (<home>/slots/<id>.attention): `{ ts, kind: start|done|waiting, sessionId?, reason?, background? }`; undefined
+ * when unreadable. `background` (a `done` only): absent means unknown, never none. The file is any process of the user's to
+ * write: it helps to know the state and proves no identity.
+ */
+export interface AttentionReport { ts: string; kind: HookKind; sessionId?: string; reason?: string; background?: BackgroundWork }
+
+/** Both counts, whole and not negative; anything else is as if nothing had been said. */
+function parseBackgroundWork(x: unknown): BackgroundWork | undefined {
+  if (typeof x !== 'object' || x === null) return undefined
+  const { tasks, crons } = x as Record<string, unknown>
+  const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
+  return count(tasks) && count(crons) ? { tasks, crons } : undefined
+}
 
 export function parseAttentionReport(text: string): AttentionReport | undefined {
   let x: unknown
@@ -333,5 +348,11 @@ export function parseAttentionReport(text: string): AttentionReport | undefined 
   if (!x || typeof x !== 'object' || Array.isArray(x)) return undefined
   const r = x as Record<string, unknown>
   if (typeof r.ts !== 'string' || (r.kind !== 'done' && r.kind !== 'waiting' && r.kind !== 'start')) return undefined
-  return { ts: r.ts, kind: r.kind, ...(typeof r.sessionId === 'string' ? { sessionId: r.sessionId } : {}), ...(typeof r.reason === 'string' && r.reason ? { reason: r.reason } : {}) }
+  const background = r.kind === 'done' ? parseBackgroundWork(r.background) : undefined
+  return {
+    ts: r.ts, kind: r.kind,
+    ...(typeof r.sessionId === 'string' ? { sessionId: r.sessionId } : {}),
+    ...(typeof r.reason === 'string' && r.reason ? { reason: r.reason } : {}),
+    ...(background ? { background } : {}),
+  }
 }

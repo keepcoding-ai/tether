@@ -68,9 +68,10 @@ export const USAGE = `uso: tether <comando> [opções]
   daemon <status|restart|stop> [--force]
                                       gerencia o tetherd (restart/stop encerram todos os agentes; os apps
                                       reconectam; recusado de dentro de um slot dele sem --force)
-  pause ack "<frase>"                 avisa que você está preparando a parada (pausa gentil;
-                                      dentro de um painel, ou com --slot)
-  pause done "<nota>"                 registra a parada, com a nota de retomada
+  pause ack "<frase>"                 avisa que você está preparando a parada (pausa gentil; as
+                                      respostas só valem de dentro da própria guia)
+  pause done "<nota>"                 registra a nota de parada
+  pause more <minutos> "<motivo>"     pede mais tempo, uma vez só
   pause status [--json]               mostra a pausa em andamento, slot a slot
   ronda [intervalo] [--nudge "<texto>"] [--criterion "<critério>"]
                                       liga a ronda deste painel (padrão 20m) ou a remonta: o
@@ -158,7 +159,7 @@ export async function main(argv: string[]): Promise<number> {
       case 'profiles': return await cmdProfiles(rest)
       case 'profile': return await cmdProfile(rest)
       case 'daemon': return await cmdDaemon(rest)
-      case 'pause': return await cmdPause(rest, { out, err, env: process.env })
+      case 'pause': return await cmdPause(rest, { out, err, env: process.env, connect: () => tryConnect(context()) })
       case 'ronda': return await cmdRonda(rest, { out, err, env: process.env, connect: () => tryConnect(context()) })
       case 'sync': return await cmdSync(rest, { out, err, env: process.env, connect: () => tryConnect(context()) })
       case 'remote': return await cmdRemote(rest, { out, err, env: process.env, home: context().home, connect: () => tryConnect(context()) })

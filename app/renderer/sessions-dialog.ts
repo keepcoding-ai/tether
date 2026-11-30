@@ -4,7 +4,7 @@
 //
 // Without a pause the groups are the turn states (Pedem atenção, Em andamento, Ociosas; the dot is the turn: orange =
 // attention, green = working, nothing = idle). With a pause the batch's sessions come first with the pause glyph (blue =
-// stopping, green = stopped, grey = queued) and their timeline; the other live sessions stay in "Fora da pausa".
+// stopping, green = stopped, grey = queued or not confirmed) and their timeline; the other live sessions stay in "Fora da pausa".
 //
 // Invariant: opening, looking and selecting never have an effect. Every effect is born from a labelled button (Abrir,
 // Encerrar, Tirar da fila, Pedir pausa, Retomar, Cancelar pausa). It is a `dialog.ask`, so `dialogOpen()` keeps the
@@ -17,7 +17,7 @@ import type { RequestBody } from '../shared/api.ts'
 import { agentUi } from './agent-ui.ts'
 import { icon } from './icons.ts'
 import {
-  batchElapsedText, canRemoveEntry, canResume, entryText, entryTone, followSummary, hasBatch, isNotePending, notesOnly, notResumedText, shownEntry, tierOf, timeline,
+  batchElapsedText, canRemoveEntry, canResume, entryText, entryTone, followSummary, hasBatch, isNotePending, notesOnly, noteText, notResumedText, shownEntry, tierOf, timeline,
 } from './pause-rules.ts'
 import {
   liveMemoryTotal, pausePreview, popupGroups, resolvePopupSelection, resumePreview, sessionRows, shortFolder, type SessionRow,
@@ -231,7 +231,8 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
     }
     if (e) {
       if (e.phrase && entryTone(e) === 'progress') detail.append(note('Agora', e.phrase, 'phrase'))
-      if (e.note) detail.append(note('Nota para retomar', e.note, 'resume'))
+      const said = noteText(e)
+      if (said) detail.append(note(e.note ? 'Nota para retomar' : 'Nota', said, 'resume'))
       if (isNotePending(e)) detail.append(note('Por que não retomou', notResumedText(e), 'skip'))
       detail.append(el('h4', 'pd-h', 'Linha do tempo'))
       const tl = el('ol', 'pd-tl')
@@ -287,7 +288,7 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
     cancel.title = notes ? 'Tirar estas notas da tela: nenhuma sessão está na pausa' : 'Desfazer o pedido: as sessões seguem como estavam'
     resume.disabled = !ok || state.busy
     resume.classList.toggle('ready', ok)
-    resume.title = ok ? 'Pedir a cada sessão que continue de onde parou' : 'Fica disponível quando todas tiverem parado'
+    resume.title = ok ? 'Pedir a cada sessão que continue de onde parou' : 'Fica disponível quando não se espera mais por nenhuma'
     cancel.disabled = state.busy
     prev.classList.toggle('notice', state.notice !== undefined)
   }

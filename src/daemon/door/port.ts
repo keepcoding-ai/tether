@@ -4,6 +4,7 @@
 import type { AgentContribution } from '../../agents/registry.ts'
 import type { LaunchPlan } from '../../agents/types.ts'
 import type { SlotMeta } from '../../core/event.ts'
+import type { PauseAnswer, PauseAnswerResult } from '../pause.ts'
 import type { RondaChannelAgent } from '../ronda-channel.ts'
 import type { ErrorCode, Event, Reply, ScreenRead, SlotKind, SlotState } from '../protocol.ts'
 
@@ -78,6 +79,12 @@ export interface SlotPort {
    * at every delivery, so it is cheap (no scan of the slots, no disk). Absent: never paused.
    */
   paused?(slotId: string): boolean
+  /**
+   * An agent's answer to the pause, for the entry of a slot whose identity the caller proved. Checked and applied in one
+   * synchronous transition, with the daemon's clock; resolves once pause.json was written. The door hands it to the `pause`
+   * extension only (DoorPause). Absent: no pause here.
+   */
+  pauseAnswer?(answer: PauseAnswer): Promise<PauseAnswerResult>
 }
 
 /** What a door request handler sees of the client that asked. */
