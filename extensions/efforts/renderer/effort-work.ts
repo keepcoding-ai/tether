@@ -74,10 +74,37 @@ export class EffortWork implements PaneWork {
 
   add(section: WorkSection): void { this.sections.push(section) }
 
-  /** Runs an operation, in progress until it ends (and so is each of its steps, with nothing seen as over in between). */
+  /**
+   * Runs an operation, in progress until it ends (and so is each of its steps, with nothing seen as over in between). What a
+   * refusal gives back goes back inside `operation`: after `run` there is a moment with neither of the two pending.
+   */
   async run<T>(kind: string, label: string, operation: () => Promise<T>): Promise<T> {
     const done = this.log.begin(kind, label)
     try { return await operation() } finally { done() }
+  }
+
+  /**
+   * As `run`, for what a form sends: the form has taken the answer (its text is its own again, or it closed) before the
+   * operation ends. The form must get this very promise and call `then` on it at once: what waits for a promise runs in
+   * order, and the operation is the last to wait for it. Through an `async` function it would be another promise, later.
+   * Never answers once the pane is gone: nothing of its form closes or takes the focus.
+   */
+  runForm(kind: string, label: string, operation: () => Promise<string | undefined>): Promise<string | undefined> {
+    let resolve: (refusal: string | undefined) => void
+    let reject: (error: unknown) => void
+    const answer = new Promise<string | undefined>((yes, no) => { resolve = yes; reject = no })
+    void this.run(kind, label, async () => {
+      try {
+        const refusal = await operation()
+        if (this.over) return
+        resolve(refusal)
+      } catch (e) {
+        if (this.over) return
+        reject(e)
+      }
+      await answer.then(() => {}, () => {})
+    })
+    return answer
   }
 
   /**
