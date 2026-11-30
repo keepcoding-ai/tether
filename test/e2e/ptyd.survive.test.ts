@@ -69,7 +69,7 @@ test('P2: 3 hosted panes outlive a force-killed tetherd and a new tetherd adopts
 
     // The app's way: straight to the host.
     const out = new Map<string, string>(ids.map(id => [id, '']))
-    link = new PanelLink({ pipe: ptydPipe, onData: (id, d) => { if (out.has(id)) out.set(id, out.get(id)! + d) } })
+    link = new PanelLink({ pipe: ptydPipe, home, onData: (id, d) => { if (out.has(id)) out.set(id, out.get(id)! + d) } })
     await link.start()
     assert.ok(link.connected)
     for (const id of ids) out.set(id, (await link.attach(id)).scrollback)

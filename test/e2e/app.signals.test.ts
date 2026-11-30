@@ -18,6 +18,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 
@@ -33,6 +34,7 @@ type Hooks = {
   signals(): { tabBorder: boolean; dimUnfocused: boolean; dimLevel: string }
   connection(): { connected: boolean; pid?: number } | undefined
   drawer(): { open: boolean; panes: string[] }
+  duplicate(slotId: string, direction: string, level?: string): void
 }
 declare const window: { __tether: Hooks; getComputedStyle(el: unknown, pseudo?: string): { boxShadow: string; opacity: string; backgroundColor: string; backgroundImage: string; content: string; borderTopWidth: string; borderLeftWidth: string; borderRightWidth: string; borderBottomWidth: string; borderTopColor: string; borderLeftColor: string; borderBottomColor: string } }
 declare const document: { querySelector(s: string): unknown; querySelectorAll(s: string): ArrayLike<unknown> & { length: number } }
@@ -46,6 +48,9 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const pipe = `\\\\.\\pipe\\tether-signals-${process.pid}`
 const daemonMain = join(root, 'src', 'daemon', 'main.ts')
+
+/** The saved settings.json as the app reads it: dotted keys (what it writes) and nested objects both land in one values tree. */
+const savedSettings = (home: string): Record<string, unknown> => parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 function pidAlive(pid: number): boolean {
@@ -119,6 +124,42 @@ async function shot(app: ElectronApplication, name: string): Promise<string> {
   return file
 }
 
+/**
+ * The active desk's own colour, as the outline paints it. The active segment's background is no longer that colour (since c2bbddc2
+ * it is a 22% tint of it, color-mix); the colour itself is the segment's --seg-fill, the token behind the desk line and the outline
+ * (--desk-line-color). Serialised the way a border colour is, by painting it on a throwaway element's border.
+ */
+async function deskColour(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const seg = document.querySelector('#desk-switch .seg.on') as { style?: unknown } | null
+    if (!seg) throw new Error('no active desk segment')
+    const doc = document as unknown as { createElement(tag: string): { style: { cssText: string }; remove(): void }; body: { append(el: unknown): void } }
+    const fill = (window.getComputedStyle(seg) as unknown as { getPropertyValue(n: string): string }).getPropertyValue('--seg-fill').trim()
+    const probe = doc.createElement('div')
+    probe.style.cssText = `position:fixed;border:3px solid ${fill}`
+    doc.body.append(probe)
+    const colour = window.getComputedStyle(probe).borderTopColor
+    probe.remove()
+    return colour
+  })
+}
+
+/** Each pane group of a frame of the visible desk: whether it is its frame's active group and the opacity of its veil (::after; the dim's unit is the group, f6417e56). */
+function groupVeils(page: Page, frameIndex: number) {
+  return page.evaluate(i => {
+    const frame = document.querySelectorAll('.desk-layer:not(.inactive) .frame:has(> .frame-dock)')[i] as unknown as { querySelectorAll(s: string): ArrayLike<{ classList: { contains(c: string): boolean } }> }
+    return Array.from(frame.querySelectorAll('.dv-groupview')).map(g => ({ active: g.classList.contains('dv-active-group'), veil: Number(window.getComputedStyle(g, '::after').opacity) }))
+  }, frameIndex)
+}
+
+/** Polls the groups of both frames until `check` holds (the veil fades over --motion-fast), else fails with what it saw. */
+async function untilVeils(page: Page, what: string, lone: number, crowd: number, check: (v: { lone: { active: boolean; veil: number }[]; crowd: { active: boolean; veil: number }[] }) => boolean): Promise<void> {
+  const deadline = Date.now() + 10_000
+  let seen = { lone: await groupVeils(page, lone), crowd: await groupVeils(page, crowd) }
+  while (!check(seen) && Date.now() < deadline) { await sleep(100); seen = { lone: await groupVeils(page, lone), crowd: await groupVeils(page, crowd) } }
+  assert.ok(check(seen), `${what}: ${JSON.stringify(seen)}`)
+}
+
 /** What the signals paint on one frame of the visible desk, from computed styles. */
 function frameBorder(page: Page, frameIndex: number) {
   return page.evaluate(i => {
@@ -141,7 +182,7 @@ function frameBorder(page: Page, frameIndex: number) {
       otherTab: border(group.querySelector('.dv-tab.dv-inactive-tab'), '::before'),
       actions: g(group.querySelector('.tab-actions'))?.boxShadow ?? 'none',
       content: border(group.querySelector(':scope > .dv-content-container'), '::after'),
-      veil: g(frame, '::after')?.opacity ?? '',
+      veil: g(group, '::after')?.opacity ?? '', // the dim's unit is the pane group, not the frame (f6417e56): its ::after
     }
   }, frameIndex)
 }
@@ -151,6 +192,8 @@ test('app signals: line, folder border and dim are independent and combinable (F
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-signals-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -180,7 +223,7 @@ test('app signals: line, folder border and dim are independent and combinable (F
     // 1. Defaults.
     assert.equal(await page.evaluate(() => window.__tether.deskLine()), true, 'the line is on by default')
     assert.deepEqual(await page.evaluate(() => window.__tether.signals()), { tabBorder: false, dimUnfocused: false, dimLevel: 'medium' })
-    const fill = await page.locator('#desk-switch .seg.on').evaluate(el => window.getComputedStyle(el).backgroundColor)
+    const fill = await deskColour(page)
     const plain = await frameBorder(page, fCrowd)
     for (const k of ['strip', 'tab', 'content'] as const) assert.equal(plain[k], 'none', `no folder border by default (${k})`)
     assert.equal(plain.veil, '0', 'no veil by default')
@@ -207,7 +250,7 @@ test('app signals: line, folder border and dim are independent and combinable (F
     // ... and the desk colour.
     await page.evaluate(() => window.__tether.recolorDesk(window.__tether.desks()[0]!.id, 'orange'))
     await sleep(300)
-    const fill2 = await page.locator('#desk-switch .seg.on').evaluate(el => window.getComputedStyle(el).backgroundColor)
+    const fill2 = await deskColour(page)
     assert.notEqual(fill2, fill)
     assert.ok((await frameBorder(page, fCrowd)).tab.includes(fill2), 'the outline takes the new desk colour')
     await page.evaluate(() => window.__tether.recolorDesk(window.__tether.desks()[0]!.id, 'purple'))
@@ -240,7 +283,7 @@ test('app signals: line, folder border and dim are independent and combinable (F
       await page.waitForFunction(k => window.__tether.signals()[k as 'tabBorder'], key)
     }
     await sleep(500)
-    const ui = JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')).ui
+    const ui = savedSettings(home).ui as Record<string, unknown>
     assert.equal(ui.tabBorder, true, 'settings.json ui.tabBorder')
     assert.equal(ui.dimUnfocused, true, 'settings.json ui.dimUnfocused')
     await setModes(page, { line: true, border: false, dim: false })
@@ -253,8 +296,8 @@ test('app signals: line, folder border and dim are independent and combinable (F
       await sleep(350)
     }
     const veilOf = async (): Promise<{ opacity: number; color: string }> => page.evaluate(i => {
-      const frame = document.querySelectorAll('.desk-layer:not(.inactive) .frame:has(> .frame-dock)')[i]
-      const st = window.getComputedStyle(frame, '::after')
+      const group = document.querySelectorAll('.desk-layer:not(.inactive) .frame:has(> .frame-dock) .dv-groupview.dv-active-group')[i]
+      const st = window.getComputedStyle(group, '::after')
       return { opacity: Number(st.opacity), color: st.backgroundColor }
     }, fLone)
     await focusFrame(page, fCrowd)
@@ -271,7 +314,7 @@ test('app signals: line, folder border and dim are independent and combinable (F
     assert.ok(Math.abs(strong.opacity - 0.45) < 0.01, `forte is .45: ${strong.opacity}`)
     assert.equal(weak.color, strong.color, 'the veil colour does not change with the level')
     assert.notEqual(strong.color, 'rgb(0, 0, 0)', 'the veil is the desk background, not black')
-    assert.equal(JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')).ui.dimLevel, 'strong', 'settings.json ui.dimLevel')
+    assert.equal((savedSettings(home).ui as Record<string, unknown>).dimLevel, 'strong', 'settings.json ui.dimLevel')
     // Palette: "Esmaecer: fraco" picks the level too.
     await page.keyboard.press('Control+Shift+P')
     await page.waitForFunction(() => (window.__tether as unknown as { palette(): { open: boolean } }).palette().open)
@@ -342,6 +385,24 @@ test('app signals: line, folder border and dim are independent and combinable (F
       }
     }
     console.log(files.join('\n'))
+
+    // 7. A frame with two groups: the dim is per group, so only the active group of the frame with the focus stays clear.
+    await setModes(page, { line: true, border: false, dim: true })
+    await level('ui.dim-medium', 'medium')
+    await focusFrame(page, fLone)
+    const loneId = (await page.evaluate(() => window.__tether.activeId()))!
+    page.evaluate(id => window.__tether.duplicate(id, 'right'), loneId).catch(() => {})
+    await page.waitForFunction(i => (document.querySelectorAll('.desk-layer:not(.inactive) .frame:has(> .frame-dock)')[i] as unknown as { querySelectorAll(s: string): { length: number } }).querySelectorAll('.dv-groupview').length === 2, fLone)
+    const veiled = (g: { veil: number }): boolean => Math.abs(g.veil - 0.32) < 0.01 // médio
+    const clear = (g: { veil: number }): boolean => g.veil === 0
+    await focusFrame(page, fCrowd)
+    await untilVeils(page, 'the focus is in the other frame: its group is clear and both groups of this frame are veiled', fLone, fCrowd,
+      v => v.crowd.length === 1 && clear(v.crowd[0]!) && v.lone.length === 2 && v.lone.every(veiled))
+    for (const which of [0, 1]) {
+      await page.locator('.desk-layer:not(.inactive) .frame:has(> .frame-dock)').nth(fLone).locator('.dv-groupview').nth(which).locator('.panel-term:visible').first().click()
+      await untilVeils(page, `the focus is in group ${which} of the frame: only that group is clear, its sibling and the other frame are veiled`, fLone, fCrowd,
+        v => v.lone.length === 2 && clear(v.lone[which]!) && veiled(v.lone[1 - which]!) && v.lone[which]!.active && v.crowd.every(veiled))
+    }
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) {

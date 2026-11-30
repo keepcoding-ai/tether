@@ -8,9 +8,13 @@ import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import {
-  activityOf, addCode, answerDecision, unanswerDecision, askDecision, attachAny, authorOf, closeEffort, codeMany, codeOf, codeProbe, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
+  activityOf, addCode, answerDecision, editDecision, unanswerDecision, askDecision, attachAny, authorOf, closeEffort, codeMany, codeOf, codeProbe, createEffort, detachFile, labelsOf, listEfforts, noteEffort,
   pathOfEffort, readEffort, removeCode, removeLabel, renameAttachment, reopenEffort, saveLabel, setCode, setEffort, setOwner, tagEffort, writeBody, type EffortsCtx,
 } from './ops.ts'
+import { withChannelInfo } from './channel.ts'
+import { checkEffort } from './checklist.ts'
+import { checkOpOf } from './verbs/check.ts'
+import { editOptionsOf } from './verbs/talk.ts'
 import { repoArg } from './verbs/code.ts'
 import { clearable, clearableList, optFlag, optInt, optString, optStrings, refuse, wantString } from './verbs/common.ts'
 import { USER, type Author } from '../rules.ts'
@@ -22,7 +26,11 @@ const defined = <T extends Record<string, unknown>>(o: T): Partial<T> =>
 
 /** The requests, by name: each one the verb of the same name does. */
 export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
-  ['list', (c, _by, a) => listEfforts(c, defined({ status: optString(a, 'status'), owner: optString(a, 'owner'), desk: optString(a, 'desk'), labels: optStrings(a, 'labels'), limit: optInt(a, 'limit'), cursor: optString(a, 'cursor') }))],
+  ['list', async (c, _by, a) => {
+    const page = await listEfforts(c, defined({ status: optString(a, 'status'), owner: optString(a, 'owner'), desk: optString(a, 'desk'), labels: optStrings(a, 'labels'), limit: optInt(a, 'limit'), cursor: optString(a, 'cursor') }))
+    // Only the screen's: the verb's list does not carry it.
+    return { ...page, efforts: page.efforts.map((s) => withChannelInfo(c.store, s)) }
+  }],
   ['read', (c, _by, a) => readEffort(c, wantString(a, 'effort'))],
   ['create', (c, by, a) => createEffort(c, by, {
     title: wantString(a, 'title'),
@@ -43,7 +51,8 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['reopen', (c, by, a) => reopenEffort(c, by, wantString(a, 'effort'))],
   ['tag', (c, by, a) => tagEffort(c, by, wantString(a, 'effort'), optStrings(a, 'add') ?? [], optStrings(a, 'remove') ?? [])],
   ['ask', (c, by, a) => askDecision(c, by, wantString(a, 'effort'), wantString(a, 'question'), optStrings(a, 'options'))],
-  ['answer', (c, by, a) => answerDecision(c, by, wantString(a, 'effort'), wantString(a, 'decision'), defined({ answer: optString(a, 'answer'), choice: optInt(a, 'choice') }))],
+  ['answer', (c, by, a) => answerDecision(c, by, wantString(a, 'effort'), wantString(a, 'decision'), defined({ answer: optString(a, 'answer'), choice: optInt(a, 'choice'), rev: optInt(a, 'rev') }))],
+  ['edit_decision', (c, by, a) => editDecision(c, by, wantString(a, 'effort'), wantString(a, 'decision'), defined({ question: optString(a, 'question'), options: editOptionsOf(a), rev: optInt(a, 'rev') }))],
   ['unanswer', (c, by, a) => unanswerDecision(c, by, wantString(a, 'effort'), wantString(a, 'decision'))],
   ['note', (c, by, a) => noteEffort(c, by, wantString(a, 'effort'), wantString(a, 'text'))],
   ['activity', (c, _by, a) => activityOf(c, wantString(a, 'effort'), defined({ limit: optInt(a, 'limit'), before: optInt(a, 'before') }))],
@@ -63,6 +72,7 @@ export const EFFORT_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['code', (c, _by, a) => codeOf(c, wantString(a, 'effort'), optFlag(a, 'fresh'))],
   ['code_probe', (c, _by, a) => codeProbe(c, wantString(a, 'path'))],
   ['code_many', (c, _by, a) => codeMany(c, optStrings(a, 'efforts') ?? [], optFlag(a, 'fresh'))],
+  ['check', (c, by, a) => checkEffort(c, by, wantString(a, 'effort'), checkOpOf(a))],
 ]
 
 const asRecord = (args: unknown): Record<string, unknown> => {

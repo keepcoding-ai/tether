@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -32,6 +32,8 @@ test('app note links: Ctrl+click on a tether://tab link activates that tab; a pl
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-notelinks-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const repo = mkdtempSync(join(tmpdir(), 'tether-notelinks-repo-'))
   mkdirSync(join(repo, '.git'))
   const daemons: Owned[] = []
@@ -71,11 +73,15 @@ test('app note links: Ctrl+click on a tether://tab link activates that tab; a pl
     if (await dlg.count()) { await dlg.locator('button.choice').first().click() }
     await page.locator('.note-panel .monaco-editor').first().click()
     await page.keyboard.type(`> Guia do agente: tether://tab/${tabId}`)
-    await page.waitForTimeout(800) // Monaco's link detection settles
+    // Monaco looks for links at least 1 s after the typing (links.js, LinkDetector): the link itself says it is done.
+    const link = page.locator('.note-panel .monaco-editor .view-line .detected-link', { hasText: `tether://tab/${tabId}` })
+    await link.waitFor({ timeout: 10_000 })
     assert.notEqual(await page.evaluate(() => window.__tether.activeId()), tabId, 'the note is the active panel')
 
-    const box = (await page.locator('.note-panel .monaco-editor .view-line').first().boundingBox())!
-    const x = box.x + 150, y = box.y + box.height / 2
+    // The middle of the link as Monaco detected it: a fixed distance from the line's start misses it when the editor's font changes.
+    assert.equal(await link.count(), 1, 'the editor detected the link, once')
+    const box = (await link.boundingBox())!
+    const x = box.x + box.width / 2, y = box.y + box.height / 2
     await page.mouse.click(x, y) // plain click: only places the caret
     await page.waitForTimeout(300)
     assert.notEqual(await page.evaluate(() => window.__tether.activeId()), tabId, 'a plain click does not follow')

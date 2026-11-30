@@ -5,6 +5,7 @@
 //   <home>/efforts/labels.json           { version: 1, labels: Label[] }
 //   <home>/efforts/<id>/EFFORT.md        front matter + markdown body; the truth of the effort (a hand edit counts)
 //   <home>/efforts/<id>/decisions.json   { version: 1, decisions: Decision[] }
+//   <home>/efforts/<id>/checklist.json   { version: 1, seq, agent: CheckItem[], user: CheckItem[] }   (checklist-rules.ts)
 //   <home>/efforts/<id>/activity.jsonl   one JSON line per entry; only grows
 //   <home>/efforts/<id>/attachments/     the files; a removed one goes to attachments/.removed/ (nothing is deleted)
 //
@@ -14,9 +15,11 @@ import { constants } from 'node:fs'
 import { copyFile, writeFile } from 'node:fs/promises'
 import { join, resolve as resolvePath } from 'node:path'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
+import { applyCheck, checklistOf, countChecklist, normalizeChecklist, type CheckItem, type Checklist, type ChecklistCount, type ChecklistDoc, type CheckOp } from '../checklist-rules.ts'
 import { codeLabel, normalizeCodeRef, repoKey, CODE_MAX, type CodeRef } from '../code-rules.ts'
 import { readEffort, writeEffort } from '../frontmatter.ts'
 import {
+  DECISION_CHANGED_ANSWER, DECISION_CHANGED_EDIT, decisionActivityText, revOf,
   defaultRandom, EffortError, isColor, isOpen, isSafeId, isStatus, newEffortId, newLabelId, numberedName, oneLine, REMOVED_DIR,
   safeAttachmentName, summaryOf, type ActivityEntry, type Author, type Decision, type Effort, type Label, type PatchField, type Status, type Summary,
 } from '../rules.ts'
@@ -54,6 +57,8 @@ export interface CreateInput {
 export type Patch = Partial<Record<Exclude<PatchField, 'labels' | 'code'>, string | null>> & { labels?: string[] | null; code?: CodeRef[] | null }
 export interface LabelInput { id?: string; text: string; icon?: string; fg: string; bg: string; pinned?: boolean }
 export interface Attachment { name: string; size: number; modified: string }
+/** What a gesture on the checklist gives back: the step it touched (as it is now; as it was, for `remove`) and the lists after it. */
+export interface CheckOutcome { item: CheckItem; changed: boolean; checklist: Checklist; checklistCount: ChecklistCount }
 export type ChangeEvent = { kind: 'effort'; id: string; summary?: Summary } | { kind: 'labels' }
 /** An entry as read back: `n` is its line number in activity.jsonl (1-based), the cursor of `before`. */
 export type ActivityRead = ActivityEntry & { n: number }
@@ -72,15 +77,25 @@ export interface EffortsStore {
   /** Replaces the record; undefined clears it. */
   setDeskLink(id: string, link: DeskLink | undefined): Promise<void>
   list(q?: ListQuery): Promise<{ efforts: Summary[]; next?: string }>
-  get(id: string): Promise<{ effort: Effort; body: string; decisions: Decision[] } | undefined>
-  create(input: CreateInput, who: Author): Promise<Effort>
+  get(id: string): Promise<{ effort: Effort; body: string; decisions: Decision[]; checklist: Checklist; checklistCount: ChecklistCount } | undefined>
+  /** `channelPending`: the caller makes its channel next and says when it ended (`channelSettled`), however it did. */
+  create(input: CreateInput, who: Author, opts?: { channelPending?: boolean }): Promise<Effort>
+  /** The effort's channel is being made now. In memory only: after a restart no effort is. */
+  channelPending(id: string): boolean
+  /** The making of the channel ended, with one or not: announced, so a screen that waits for it knows. */
+  channelSettled(id: string): void
   update(id: string, patch: Patch, who: Author): Promise<{ effort: Effort; changes: ActivityEntry[] }>
   writeBody(id: string, body: string, who: Author): Promise<Effort>
   ask(id: string, q: { question: string; options?: string[] }, who: Author): Promise<Decision>
-  answer(id: string, decisionId: string, a: { answer?: string; choice?: number }, who: Author): Promise<Decision>
+  /** Edits an OPEN decision's question and/or options (`options` replaces the list, `[]` removes it). `rev`, when sent, must be the current one (else `decision-changed`). */
+  editDecision(id: string, decisionId: string, e: { question?: string; options?: string[]; rev?: number }, who: Author): Promise<Decision>
+  /** `rev`, when sent, must be the decision's current one (else `decision-changed`, nothing written). */
+  answer(id: string, decisionId: string, a: { answer?: string; choice?: number; rev?: number }, who: Author): Promise<Decision>
   /** Takes an answer back: the decision is open again and the old answer goes to the Activity (`decision-reopen`, `from` = `d1: <answer>`). */
   unanswer(id: string, decisionId: string, who: Author): Promise<Decision>
   note(id: string, text: string, who: Author): Promise<ActivityEntry>
+  /** One gesture on the checklist (checklist-rules.ts `applyCheck`); a gesture that changes something goes to the Activity (`field: 'checklist'`). */
+  check(id: string, op: CheckOp, who: Author): Promise<CheckOutcome>
   /** The daemon's word about the ownership of a desk: a change entry `field: 'desk-owner'` (`from`/`to` are owner names), with the readable `text`. */
   deskOwner(id: string, e: { text: string; from?: string; to?: string }, who: Author): Promise<ActivityEntry>
   activity(id: string, q?: { limit?: number; before?: number }): Promise<ActivityRead[]>
@@ -121,6 +136,8 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
   const index = new Map<string, Summary>()
   const listeners = new Set<(e: ChangeEvent) => void>()
   const chains = new Map<string, Promise<unknown>>()
+  /** The efforts whose channel is being made (`channelPending`); never in a summary, so never in index.json. */
+  const makingChannel = new Set<string>()
   let labelsCache: Label[] | undefined
 
   const emit = (e: ChangeEvent): void => {
@@ -155,6 +172,10 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
   const writeDecisions = (id: string, decisions: Decision[]): Promise<void> =>
     io.writeTextAtomic(file(id, 'decisions.json'), JSON.stringify({ version: STORE_VERSION, decisions }, null, 1) + '\n')
 
+  const readChecklist = async (id: string): Promise<ChecklistDoc> => normalizeChecklist(await readJson<unknown>(file(id, 'checklist.json')))
+  const writeChecklist = (id: string, doc: ChecklistDoc): Promise<void> =>
+    io.writeTextAtomic(file(id, 'checklist.json'), JSON.stringify({ version: STORE_VERSION, ...doc }, null, 1) + '\n')
+
   async function listAttachments(id: string): Promise<Attachment[]> {
     let entries: Array<{ name: string; isFile: boolean }>
     try { entries = await io.readdir(file(id, 'attachments')) } catch (e) { if (missing(e)) return []; throw e }
@@ -177,9 +198,12 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
   }
 
   async function summarize(effort: Effort): Promise<Summary> {
-    const [decisions, attachments] = await Promise.all([readDecisions(effort.id), listAttachments(effort.id)])
+    const [decisions, attachments, checklist] = await Promise.all([readDecisions(effort.id), listAttachments(effort.id), readChecklist(effort.id)])
     const open = decisions.filter(isOpen).sort((a, b) => (a.askedAt < b.askedAt ? -1 : a.askedAt > b.askedAt ? 1 : 0))
-    return summaryOf(effort, open.length, attachments.length, open[0])
+    const count = countChecklist(checklist)
+    const s: Summary = summaryOf(effort, open.length, attachments.length, open[0])
+    if (count.agent.total + count.user.total > 0) s.checklist = count
+    return s
   }
 
   async function rebuild(): Promise<void> {
@@ -275,10 +299,11 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
         return undefined
       }
       await sync(cur.effort, true)
-      return { effort: cur.effort, body: cur.body, decisions: await readDecisions(id) }
+      const [decisions, checklist] = await Promise.all([readDecisions(id), readChecklist(id)])
+      return { effort: cur.effort, body: cur.body, decisions, checklist: checklistOf(checklist), checklistCount: countChecklist(checklist) }
     },
 
-    async create(input, who) {
+    async create(input, who, o) {
       await ready
       const title = oneLine(input.title ?? '')
       if (title === '') throw new EffortError('bad-title')
@@ -300,12 +325,27 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
         put('desk', line(input.desk)); put('now', line(input.now)); put('next', line(input.next)); put('link', line(input.link))
         put('requestFrom', line(input.requestFrom))
         if ((input.request ?? '').trim() !== '') effort.request = input.request
-        await io.mkdirp(dir(id))
-        await io.writeTextAtomic(file(id, 'EFFORT.md'), writeEffort(effort, input.body ?? ''))
-        await activityAppend(id, who, [{ kind: 'change', field: 'created', to: title }])
-        await sync(effort, true)
+        // Before the effort is announced: its first summary already says the channel is on its way.
+        if (o?.channelPending) makingChannel.add(id)
+        try {
+          await io.mkdirp(dir(id))
+          await io.writeTextAtomic(file(id, 'EFFORT.md'), writeEffort(effort, input.body ?? ''))
+          await activityAppend(id, who, [{ kind: 'change', field: 'created', to: title }])
+          await sync(effort, true)
+        } catch (e) {
+          makingChannel.delete(id) // the caller never gets the effort, so it cannot say that its channel ended
+          throw e
+        }
         return effort
       })
+    },
+
+    channelPending: (id) => makingChannel.has(id),
+
+    channelSettled(id) {
+      if (!makingChannel.delete(id)) return
+      const summary = index.get(id)
+      if (summary) emit({ kind: 'effort', id, summary })
     },
 
     update(id, patch, who) {
@@ -392,12 +432,34 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
       })
     },
 
+    editDecision(id, decisionId, e, who) {
+      return mutate(id, who, async (cur) => {
+        const decisions = await readDecisions(id)
+        const d = decisions.find((x) => x.id === decisionId)
+        if (!d) throw new EffortError('no-decision')
+        if (!isOpen(d)) throw new EffortError('already-answered')
+        if (e.rev !== undefined && e.rev !== revOf(d)) throw new EffortError('decision-changed', DECISION_CHANGED_EDIT)
+        const question = e.question === undefined ? d.question : e.question.trim()
+        if (question === '') throw new EffortError('bad-question')
+        const options = e.options === undefined ? (d.options ?? []) : e.options.map((o) => o.trim()).filter((o) => o !== '')
+        const was = decisionActivityText(d)
+        const same = question === d.question && options.length === (d.options ?? []).length && options.every((o, i) => o === d.options![i])
+        if (same) return { result: d, entries: [] }
+        d.question = question
+        if (options.length > 0) d.options = options; else delete d.options
+        d.rev = revOf(d) + 1
+        await writeDecisions(id, decisions)
+        return { result: d, entries: [{ kind: 'change', field: 'decision-edit', from: was, to: decisionActivityText(d) }], effort: cur.effort }
+      })
+    },
+
     answer(id, decisionId, a, who) {
       return mutate(id, who, async (cur) => {
         const decisions = await readDecisions(id)
         const d = decisions.find((x) => x.id === decisionId)
         if (!d) throw new EffortError('no-decision')
         if (!isOpen(d)) throw new EffortError('already-answered')
+        if (a.rev !== undefined && a.rev !== revOf(d)) throw new EffortError('decision-changed', DECISION_CHANGED_ANSWER)
         let text = a.answer?.trim() ?? ''
         if (a.choice !== undefined) {
           if (!Number.isInteger(a.choice) || a.choice < 0 || a.choice >= (d.options?.length ?? 0)) throw new EffortError('bad-answer', 'choice out of range')
@@ -437,6 +499,16 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
         if (t === '') throw new EffortError('bad-text')
         return { result: { at: '', by: who.id, byName: who.name, kind: 'note', text: t } as ActivityEntry, entries: [{ kind: 'note', text: t }], effort: cur.effort }
       }).then((e) => ({ ...e, at: (index.get(id)?.updated ?? e.at) }))
+    },
+
+    check(id, op, who) {
+      return mutate(id, who, async (cur) => {
+        const r = applyCheck(await readChecklist(id), op, { by: who.id, byName: who.name, at: stamp() })
+        const result: CheckOutcome = { item: r.item, changed: r.entry !== undefined, checklist: checklistOf(r.doc), checklistCount: countChecklist(r.doc) }
+        if (!r.entry) return { result, entries: [] }
+        await writeChecklist(id, r.doc)
+        return { result, entries: [r.entry], effort: cur.effort }
+      })
     },
 
     deskLink(id) {

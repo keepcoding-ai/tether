@@ -117,6 +117,8 @@ function channel(c: ChannelSummary): ChannelSummary {
   }
   const closed = c?.closed
   if (closed && typeof closed === 'object') out.closed = { at: str(closed.at, 32), by: str(closed.by, ID_MAX) }
+  if (c?.linked === true) out.linked = true
+  if (c?.starred === true) out.starred = true
   return out
 }
 

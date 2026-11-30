@@ -2,7 +2,7 @@
 // no import of the renderer host; it knows nothing of its readers. The efforts extension publishes its source here in
 // `activate` (embed-source.ts); with efforts off the feed is inactive: `available()` is false, the lists are empty and the acts
 // are refused. The same pattern as channels/renderer/embed.ts (`channelEmbeds`).
-import type { Summary } from '../rules.ts'
+import type { ScreenSummary } from '../rules.ts'
 
 /** An open decision of an effort, with the effort and who asked. */
 export interface EffortDecision {
@@ -13,13 +13,15 @@ export interface EffortDecision {
   options?: string[]
   askedByName: string
   askedAt: string
+  /** The decision's revision this feed shows (0 when never edited): an answer sends it back. */
+  rev: number
 }
 
 /** An act of the feed: done, or refused in plain words (pt-BR, ready to show). */
 export type EffortAct = { ok: true } | { refusal: string }
 
 /** The answer to a decision: one of its options (by index) or a short text. */
-export interface EffortAnswer { choice?: number; answer?: string }
+export interface EffortAnswer { choice?: number; answer?: string; /** The revision the card showed; the daemon refuses the answer if the question changed since. */ rev?: number }
 
 /** How a row asked to open an effort: a click opens its tab; Alt peeks, Ctrl peeks large, Space peeks in the last size (on `over`). */
 export interface EffortOpenHow { alt: boolean; ctrl: boolean; space?: boolean; over?: HTMLElement }
@@ -41,7 +43,7 @@ export interface WorkbenchDock {
 export interface EffortEmbedSource {
   /** The efforts' daemon answered once (before that, the lists are not the truth yet). */
   loaded(): boolean
-  list(): readonly Summary[]
+  list(): readonly ScreenSummary[]
   decisions(): readonly EffortDecision[]
   /** The list or the decisions changed. */
   onDidChange(listener: () => void): { dispose(): void }
@@ -61,7 +63,7 @@ export interface EffortEmbedSource {
 export interface EffortEmbedFeed {
   /** efforts is on in this process and its daemon answered. */
   available(): boolean
-  list(): readonly Summary[]
+  list(): readonly ScreenSummary[]
   decisions(): readonly EffortDecision[]
   /** The list or the decisions changed, or the feed turned on or off. A listener lives across publications. */
   onDidChange(listener: () => void): { dispose(): void }
@@ -77,6 +79,8 @@ export interface EffortEmbedFeed {
   dock(home: WorkbenchDock): { dispose(): void }
   /** The home given now, if any (efforts reads it). */
   docked(): WorkbenchDock | undefined
+  /** The home changed (given, replaced or taken back). Apart from `onDidChange` on purpose: that one makes the Regency re-ensure the Workbench. */
+  onDidChangeDock(listener: () => void): { dispose(): void }
 }
 
 export interface EffortEmbedPublisher extends EffortEmbedFeed {
@@ -93,6 +97,10 @@ export function createEffortEmbeds(): EffortEmbedPublisher {
   let home: WorkbenchDock | undefined
   const notify = (): void => {
     for (const l of [...listeners]) { try { l() } catch (e) { console.error('effort embeds listener', e) } }
+  }
+  const dockListeners = new Set<() => void>()
+  const notifyDock = (): void => {
+    for (const l of [...dockListeners]) { try { l() } catch (e) { console.error('effort embeds dock listener', e) } }
   }
   const unpublish = (): void => {
     sub?.dispose()
@@ -115,10 +123,14 @@ export function createEffortEmbeds(): EffortEmbedPublisher {
     workbench: () => source?.workbench(),
     belongs: paneId => source?.belongs(paneId) ?? false,
     dock(next) {
-      home = next
-      return { dispose: () => { if (home === next) home = undefined } }
+      if (home !== next) { home = next; notifyDock() }
+      return { dispose: () => { if (home === next) { home = undefined; notifyDock() } } }
     },
     docked: () => home,
+    onDidChangeDock(listener) {
+      dockListeners.add(listener)
+      return { dispose: () => { dockListeners.delete(listener) } }
+    },
     publish(next) {
       unpublish()
       source = next

@@ -14,6 +14,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { FAKE_SOUL_CMD } from './browser-kit.ts'
@@ -62,7 +63,8 @@ function savedPanes(home: string): SavedPanel[] {
     return file.desks.flatMap(d => Object.values(d.frames.views).flatMap(v => Object.values(v.panels)))
   } catch { return [] }
 }
-const settings = (home: string): Record<string, unknown> => JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')) as Record<string, unknown>
+// The product writes flat keys ("extensions.disabled") and reads both forms; read the file the way the product does. An empty list is still written, so [] is required, not "absent".
+const settings = (home: string): Record<string, unknown> => parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value
 const disabled = (home: string): unknown => (settings(home).extensions as { disabled?: unknown } | undefined)?.disabled
 
 async function waitFor(what: string, check: () => boolean, ms = 10_000): Promise<void> {
@@ -113,7 +115,7 @@ test('app note extension (F9 slice 1): off → restart → placeholder keeps the
     // ---------- 2. restarted with the note off ----------
     ;({ app, page } = await launch(home))
     // The "Extensões" tab was active when the app went down and comes back active; the note's tab sits beside it.
-    const offTab = page.locator(`.tether-tab.ext-off[data-slot="${saved.id}"]`)
+    const offTab = page.locator(`.tether-tab[data-slot="${saved.id}"]`)
     await offTab.waitFor()
     assert.equal(await offTab.locator('.text').innerText(), 'ideia.md', 'the tab keeps the title')
     await offTab.click()
@@ -240,7 +242,7 @@ test('app keybindings-screen extension (F9 slice 3): on → the screen lists eve
     for (const id of ['pane.new', 'note.open', 'palette.quick-open', 'explorer.open-folder', 'keybindings.show']) assert.ok(commands.includes(id), `the screen lists ${id}`)
     // The screen opens in the peek card (never saved); "Abrir nesta mesa" makes it a tab, which the layout keeps.
     await page.click('#peek .peek-open')
-    await page.waitForSelector('.tether-tab.keybindings')
+    await page.waitForSelector('.tether-tab[data-pane-type="keybindings"]')
     await waitFor('the screen saved in layout.json', () => savedPanes(home).some(p => p.contentComponent === 'keybindings'))
     const saved = savedPanes(home).find(p => p.contentComponent === 'keybindings')!
     assert.match(saved.id, /^keybindings:/)
@@ -252,7 +254,7 @@ test('app keybindings-screen extension (F9 slice 3): on → the screen lists eve
     ;({ app, page } = await launch(home))
     const errors: string[] = []
     page.on('pageerror', e => errors.push(String(e)))
-    const offTab = page.locator(`.tether-tab.ext-off[data-slot="${saved.id}"]`)
+    const offTab = page.locator(`.tether-tab[data-slot="${saved.id}"]`)
     await offTab.waitFor()
     await offTab.click()
     await page.locator(`.ext-off-pane[data-extension-off-id="${saved.id}"]`).waitFor()

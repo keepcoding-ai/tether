@@ -8,7 +8,7 @@ import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { KeybindingsScreenChannels } from './ipc.ts'
 import { KEYBINDINGS_SCREEN_LAYOUT } from './layouts.ts'
 import { manifest } from './manifest.ts'
-import { KeybindingsPanel, KeybindingsTab, type KeybindingsHost } from './panel.ts'
+import { KeybindingsPanel, keybindingsTab, type KeybindingsHost } from './panel.ts'
 
 export { manifest }
 
@@ -41,7 +41,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     openFile,
     fixedBindings: () => ui.keybindings.fixed(),
     onTabMenu: (id, ev) => ui.panes.showTabMenu(id, ev.clientX, ev.clientY),
-    onClose: id => ui.panes.close(id),
   }
 
   /**
@@ -83,7 +82,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     // The tab's icon: the hidden-tabs list and the peek card's header show it too.
     ...KEYBINDINGS_SCREEN_LAYOUT, hasSlot: false, icon: 'keyboard',
     create: () => tracked(new KeybindingsPanel(host)),
-    createTab: () => new KeybindingsTab(host),
+    tab: keybindingsTab(id => { ui.panes.close(id) }),
     has: id => panels.has(id),
     contextFlags: () => ['keybindings.screen'],
     tabMenu,

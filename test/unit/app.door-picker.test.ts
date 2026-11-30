@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DoorHost } from '../../app/renderer/door/host.ts'
 import { engineOf, registerAgentUi } from '../../app/renderer/agent-ui.ts'
-import { confirmText, groupHeading, hasEngineColumn, manyChosen, manyCount, manyFooter, manyOptions, moveSelection, numberedRow, orderedItems, rankPicks, reselect, runList, runMany, runSteps, toggleMark, PICK_PAGE, type Ask, type AskContext, type PickAnswer } from '../../app/renderer/door/picker-rules.ts'
+import { confirmText, foldKey, groupHeading, hasEngineColumn, headingName, manyChosen, manyCount, manyFooter, manyOptions, moveLine, moveSelection, numberedRow, orderedItems, pickLines, rankPicks, reselect, reselectLine, runList, runMany, runSteps, spotOf, toggleMark, PICK_PAGE, type Ask, type AskContext, type PickAnswer, type PickHeading, type PickLine } from '../../app/renderer/door/picker-rules.ts'
 import type { PickItem, PickSpec } from '../../app/renderer/ext-api.ts'
 
 const it = (value: string, label = value, detail?: string): PickItem<string> => ({ value, label, ...(detail ? { detail } : {}) })
@@ -201,6 +201,84 @@ describe('pick.many rules', () => {
     assert.equal(asked[0]!.ctx.many?.confirmLabel, 'Juntar')
     assert.equal(await runMany(scripted({ kind: 'close' }).ask, spec), undefined)
     assert.equal(await runMany(scripted({ kind: 'back' }).ask, spec), undefined)
+  })
+})
+
+describe('groups that open and close (folds)', () => {
+  const g = (value: string, group?: string): PickItem<string> => ({ value, label: value, ...(group ? { group } : {}) })
+  const top = g('top', 'A')
+  const items = [g('a1', 'A'), top, g('b1', 'B'), g('a2', 'A'), g('solto'), g('b2', 'B')]
+  const folding = (...shut: string[]) => {
+    const closed = new Set(shut)
+    const calls: string[] = []
+    return { calls, closed: (x: string) => closed.has(x), set: (x: string, c: boolean) => { calls.push(x); if (c) closed.add(x); else closed.delete(x) } }
+  }
+  const show = (lines: PickLine<string>[]): string[] => lines.map(l => (l.kind === 'group' ? `${l.open ? 'v' : '>'}${l.group}(${l.count})` : `${l.index}:${l.row.item.label}/${l.level}`))
+  const lines = (query: string, folds: ReturnType<typeof folding>, featured: PickItem<string> | undefined = top) => pickLines(rankPicks(featured, items, query), query, folds)
+
+  test('an open group shows its items and a closed one only its heading; the featured item is in no group and no count; numbers skip headings', () => {
+    assert.deepEqual(show(lines('', folding())), ['0:top/1', 'vA(2)', '1:a1/2', '2:a2/2', 'vB(2)', '3:b1/2', '4:b2/2', '5:solto/1'])
+    assert.deepEqual(show(lines('', folding('A'))), ['0:top/1', '>A(2)', 'vB(2)', '1:b1/2', '2:b2/2', '3:solto/1'])
+  })
+
+  test('a query goes through closed groups, counts results and locks the headings; blank text is no query', () => {
+    const folds = folding('A', 'B')
+    const found = lines('b', folds)
+    assert.deepEqual(show(found), ['vB(2)', '0:b1/2', '1:b2/2'])
+    assert.equal(foldKey(found[0], 'Enter', 'b'), undefined)
+    assert.equal(moveLine(found, 1, 'ArrowUp'), 2, 'the selection never stops on a locked heading')
+    assert.equal(moveLine(found, 2, 'ArrowDown'), 1)
+    assert.equal(reselectLine(found, { group: 'B' }), 1, 'typing takes the selection from a heading to a result')
+    assert.deepEqual(folds.calls, [])
+    assert.deepEqual(show(lines(' ', folds)), ['0:top/1', '>A(2)', '>B(2)', '1:solto/1'])
+    assert.equal(headingName(found[0] as PickHeading), 'B, 2 resultados')
+  })
+
+  test('the first selection: the previous item when visible, else the featured, else the first item, else the first heading', () => {
+    assert.equal(reselectLine(lines('', folding()), { item: g('b1') }), 5)
+    assert.equal(reselectLine(lines('', folding('B')), { item: g('b1') }), 0)
+    assert.equal(reselectLine(pickLines(rankPicks(undefined, items, ''), '', folding('A')), undefined), 2)
+    const shut = pickLines(rankPicks(undefined, [g('a1', 'A'), g('b1', 'B')], ''), '', folding('A', 'B'))
+    assert.deepEqual(show(shut), ['>A(1)', '>B(1)'])
+    assert.equal(reselectLine(shut, undefined), 0)
+    assert.equal(moveLine(shut, 0, 'ArrowDown'), 1)
+    assert.equal(headingName(shut[0] as PickHeading), 'A, 1 item')
+  })
+
+  test('after a toggle the selection stays on the heading', () => {
+    const folds = folding('A')
+    const before = lines('', folds)
+    folds.set('A', false)
+    const after = lines('', folds)
+    assert.equal(reselectLine(after, spotOf(before[2])), 4, 'B moved down, the selection with it')
+    assert.equal(reselectLine(after, spotOf(before[1])), 1)
+  })
+
+  test('Enter toggles, right opens, left closes; the side keys are the text cursor\'s with text in the field or on an item', () => {
+    const [item, shut, open] = lines('', folding('A'))
+    assert.equal(foldKey(shut, 'Enter', ''), false)
+    assert.equal(foldKey(open, 'Enter', ''), true)
+    assert.equal(foldKey(shut, 'ArrowRight', ''), false)
+    assert.equal(foldKey(open, 'ArrowLeft', ''), true)
+    assert.equal(foldKey(open, 'ArrowLeft', ' '), undefined)
+    assert.equal(foldKey(open, 'x', ''), undefined)
+    assert.equal(foldKey(item, 'ArrowLeft', ''), undefined)
+  })
+
+  test('the created row is last and in no group, whatever its item says', () => {
+    const rows = [...rankPicks(undefined, items, 'b1'), { item: g('novo', 'B'), featured: false, runs: [], created: true }]
+    assert.deepEqual(show(pickLines(rows, 'b1', folding('B'))), ['vB(1)', '0:b1/2', '1:novo/1'])
+  })
+
+  test('without folds the lines are the rows, and they move and reselect as the rows do', () => {
+    const rows = rankPicks(top, items, '')
+    const plain = pickLines(rows, '', undefined)
+    assert.deepEqual(plain.map(l => l.kind === 'item' && l.row), rows)
+    for (const key of ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'x']) {
+      rows.forEach((_, i) => assert.equal(moveLine(plain, i, key), moveSelection(i, rows.length, key)))
+    }
+    for (const item of [...items, g('z')]) assert.equal(reselectLine(plain, { item }), reselect(rows, item))
+    assert.equal(foldKey(plain[0], 'Enter', ''), undefined)
   })
 })
 

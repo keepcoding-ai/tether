@@ -61,6 +61,7 @@ import type { PaneSnapshot } from '../../extensions/channels/renderer/channel-pa
 import type { RegencyModel, StateCounts, TreeFilter } from '../../extensions/regency/model.ts'
 import type { RegencyLayout } from '../../extensions/regency/renderer/layout-rules.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 import { DESK_TITLE } from '../../extensions/browser/manifest.ts'
 
@@ -124,12 +125,15 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   env.TETHER_PIPE = pipe
   env.TETHER_HOME = home
   env.TETHER_E2E_HIDDEN = '1'
+  // computer is off: while on, the app registers a real global Windows shortcut (Ctrl+Alt+Esc) on the person's machine.
+  turnComputerOff(home)
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   const page = await app.firstWindow()
   page.setDefaultTimeout(15_000)
   page.on('pageerror', e => console.error(`renderer error: ${e.stack}`))
   page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.error(`renderer ${m.type()}: ${m.text()}`) })
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  await confirmComputerOff(home)
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1500, 900) })
   await page.waitForFunction(() => typeof window.__tether.ext?.regency?.model === 'function')
   return { app, page }
@@ -242,7 +246,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     assert.ok(pill, 'the pill is in the capsule')
     assert.match(pill.text ?? '', /Regência/)
     assert.equal(pill.prev, 'browser.desk', 'right after Browser')
-    assert.ok(await page.evaluate(d => window.__tether.commands().some(c => c.id === `desk.system.${d}` && c.title === 'Ir para Regência'), DESK))
+    assert.ok(await page.evaluate(d => window.__tether.commands().some(c => c.id === `desk.system.${d}` && c.title === 'Abrir ou fechar a Regência'), DESK))
     await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
     await page.waitForFunction(q => window.__tether.activeDesk() === q, queueDesk)
     await page.evaluate(d => window.__tether.runCommand(`desk.system.${d}`), DESK)
@@ -1036,7 +1040,23 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     // "Hibernar guia", then "Despertar guia"; asleep, "Falar com" is off and says why, and the row has no "Falar com" button.
     await bRow.click({ button: 'right' })
     await menu.waitFor()
-    await pick('Hibernar guia')
+    // Right after the click, in the same task (so the stop has no answer yet and the process is still alive), the row's menu
+    // is opened again: "Despertar guia" is there and "Hibernar guia" is not.
+    const going = await page.evaluate(key => {
+      const d = (globalThis as any).document
+      const rows = (): { el: any; label: string }[] => [...d.querySelectorAll('#ctx-menu li[role^="menuitem"]')].map((el: any) => ({
+        el, label: [...el.childNodes].filter((n: any) => n.nodeType === 3).map((n: any) => n.textContent ?? '').join('').trim(),
+      }))
+      const row = rows().find(r => r.label === 'Hibernar guia')
+      if (!row) return { error: 'no "Hibernar guia"', labels: rows().map(r => r.label) }
+      row.el.click()
+      const opened = window.__tether.ext.regency.menu(key)
+      return { opened, labels: rows().map(r => r.label) }
+    }, bk2)
+    assert.ok(going.labels.includes('Despertar guia') && !going.labels.includes('Hibernar guia'), `right after hibernating: "Despertar guia" and no "Hibernar guia": ${JSON.stringify(going)}`)
+    await menu.waitFor()
+    await page.screenshot({ path: join(SHOTS, 'menu-hibernando.png') })
+    await closeMenu()
     await until('b asleep', async () => (await treePaneOf(b))?.asleep === true)
     await stays('pane sleep')
     await until('asleep, no "Falar com" button', async () => (await bRow.locator('[data-action="row-talk"]').count()) === 0)
@@ -1408,7 +1428,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     await page.waitForSelector('#peek', { state: 'hidden' })
     assert.equal(await loanOf(b), 'home', 'b is back in its tab')
     assert.equal(await countOf('.peek-lent'), 0)
-    assert.equal(await countOf('.peek-tab-eye'), 0)
+    assert.equal(await countOf('.peek-mark'), 0)
     assert.equal(await focusedKey(), bKey, 'the keyboard on the row')
     // A note of a queue desk, by Space; closed by its ✕.
     const notePath = join(home, 'regencia.md')

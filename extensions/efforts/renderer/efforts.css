@@ -1,7 +1,8 @@
 /* The efforts' Workbench. Classes carry the prefix ef-; colours come from the theme's tokens (light and dark) and the palette's --x-{hue}. */
 .ef-wb { height: 100%; display: flex; flex-direction: column; min-width: 0; background: var(--bg); color: var(--fg); font: 13px var(--ui); position: relative; }
 .ef-wb [hidden] { display: none !important; }
-.ef-wb button, .ef-wb select, .ef-wb input { font: inherit; color: inherit; }
+/* A default for the Workbench's own controls. The mounted channel (.ch-pane and its members column, moved into .ef-ep-members) is left out so its classes (.ch-send...) keep their font and colour; :where() keeps the specificity at (0,1,1). */
+.ef-wb :is(button, input):where(:not(.ch-pane *, .ef-ep-members *)) { font: inherit; color: inherit; }
 .ef-wb svg.ph { width: 1em; height: 1em; flex: none; fill: currentColor; }
 .ef-mut { color: var(--fg-dim); }
 
@@ -138,30 +139,23 @@
 /* Outside the Workbench (the Regency's "+"): the dialog's own layer over the window. */
 .ef-layer { position: fixed; inset: 0; z-index: 900; color: var(--fg); font: 13px var(--ui); }
 .ef-layer [hidden] { display: none !important; }
-.ef-layer button, .ef-layer select, .ef-layer input { font: inherit; color: inherit; }
+.ef-layer button, .ef-layer input { font: inherit; color: inherit; }
 .ef-layer svg.ph { width: 1em; height: 1em; flex: none; fill: currentColor; }
-.ef-tab-pin { display: inline-flex; margin-left: auto; padding: 0 4px; color: var(--fg-dim); line-height: 0; }
 .ef-veil { position: absolute; inset: 0; z-index: 30; display: grid; place-items: start center; padding-top: 12vh; background: color-mix(in srgb, var(--bg) 55%, transparent); }
 .ef-dialog { width: min(440px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); box-shadow: var(--shadow); }
 .ef-dialog-t { margin: 0; font-size: 14px; }
 .ef-field { display: flex; flex-direction: column; gap: 4px; }
+.ef-field .tsel { width: 100%; height: 28px; }
 .ef-field-k { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--fg-dim); }
 .ef-input { height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+/* A form field asked for `rows` lines (the decision edit): the 28px of .ef-input would cut it. */
+textarea.ef-input.ef-ep-tall { height: auto; padding: 4px 8px; line-height: 1.4; resize: vertical; max-height: 30vh; }
 .ef-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .ef-pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .ef-pickbtn { padding: 2px; border: 0; border-radius: 6px; background: none; opacity: .55; cursor: pointer; }
 .ef-pickbtn[aria-pressed="true"] { opacity: 1; box-shadow: 0 0 0 1.5px var(--fg); }
 .ef-err { margin: 0; color: var(--err); font-size: 12px; }
 .ef-actions { display: flex; justify-content: flex-end; gap: 6px; }
-
-/* tab */
-.ef-tab { display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 2px 0 8px; font: 12.5px var(--ui); }
-.ef-tab svg.ph { width: 13px; height: 13px; flex: none; }
-.ef-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ef-tab .close { background: none; border: 0; padding: 2px; margin-left: auto; color: var(--fg-dim); line-height: 0; border-radius: 3px; display: inline-flex; flex: none; visibility: hidden; cursor: pointer; }
-.ef-tab .close:hover { background: var(--bg-hover-2); color: var(--fg); }
-.dv-active-tab .ef-tab .close, .ef-tab:hover .close, .ef-tab .close:focus-visible { visibility: inherit; }
-body.no-tab-close .ef-tab .close { display: none; }
 
 /* label popover: search, rows with count, pin and pencil, "Nova label" */
 .ef-pop { width: 290px; }
@@ -380,10 +374,24 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-code-mark { display: inline-flex; align-items: center; flex: none; font-size: 13px; color: var(--accent); }
 .ef-code-mark[data-signal="unsent"] { color: var(--warn, var(--fg-dim)); }
 
-.ef-ep-donelist { display: flex; flex-direction: column; gap: 4px; }
-.ef-ep-done { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); font-size: 12px; }
+.ef-ep-donewrap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ef-ep-donewrap[hidden], .ef-ep-donelist[hidden] { display: none; }
+.ef-ep-donetoggle { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 2px; background: none; border: 0; color: var(--fg-dim); font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
+.ef-ep-donetoggle:hover { color: var(--fg); }
+.ef-ep-caret { display: inline-flex; flex: none; }
+.ef-ep-donelist { display: flex; flex-direction: column; min-width: 0; }
+.ef-ep-done { min-width: 0; border-top: 1px solid var(--border); font-size: 12px; }
+.ef-ep-done-b { display: block; width: 100%; min-width: 0; padding: 6px 2px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ef-ep-done-tx { display: flex; flex-direction: column; min-width: 0; }
+.ef-ep-done-q, .ef-ep-done-a { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ef-ep-done-q { font-weight: 600; }
-.ef-ep-done-tx { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ef-ep-done-b[aria-expanded="true"] .ef-ep-done-q, .ef-ep-done-b[aria-expanded="true"] .ef-ep-done-a { white-space: pre-wrap; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.ef-ep-done-d { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 0 2px 8px; min-width: 0; }
+.ef-ep-done-by { min-width: 0; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .ef-ep-donetoggle, .ef-ep-done-b, .ef-ep-reopen, .ef-ep-dec-edit { min-height: 44px; } }
+/* The discreet "Editar" at the end of an open decision's header. */
+.ef-ep-dec-edit { margin-left: auto; min-width: 44px; font-size: 12px; background: transparent; border-color: transparent; color: var(--fg-dim); }
+.ef-ep-dec-edit:hover, .ef-ep-dec-edit:focus-visible { color: inherit; }
 
 /* ---- the header and the filter bar by tier (the pane's width, read from data-tier on .ef-wb; never the window's) ---- */
 .ef-fctl { display: contents; }
@@ -465,7 +473,7 @@ body.no-tab-close .ef-tab .close { display: none; }
 .ef-board { display: flex; flex-wrap: nowrap; }
 .ef-col { flex: 1 1 0; }
 .ef-col.empty { flex: 0 0 84px; }
-.ef-tabs, .ef-wide-only { display: none; }
+.ef-col-tabs, .ef-wide-only { display: none; }
 
 /* Kanban, wide: the five, and each card also shows the next step (and the now behind a decision). */
 .ef-wb[data-tier="wide"] .ef-wide-only { display: flex; flex-direction: column; gap: 4px; }
@@ -481,12 +489,12 @@ body.no-tab-close .ef-tab .close { display: none; }
 
 /* Kanban, mobile: a tab per state with its count, and the open state's column alone, full width. */
 .ef-wb[data-tier="mobile"] .ef-board { flex-wrap: wrap; gap: 8px; }
-.ef-wb[data-tier="mobile"] .ef-tabs { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 0 100%; }
-.ef-tab { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg-dim); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.ef-tab-n { font-variant-numeric: tabular-nums; }
-.ef-tab.empty { opacity: .65; }
-.ef-tab[aria-selected="true"] { color: var(--fg); background: var(--bg-3); border-color: var(--accent); opacity: 1; }
-.ef-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ef-wb[data-tier="mobile"] .ef-col-tabs { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 0 100%; }
+.ef-col-tab { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg-dim); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.ef-col-tab-n { font-variant-numeric: tabular-nums; }
+.ef-col-tab.empty { opacity: .65; }
+.ef-col-tab[aria-selected="true"] { color: var(--fg); background: var(--bg-3); border-color: var(--accent); opacity: 1; }
+.ef-col-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ef-wb[data-tier="mobile"] .ef-col { display: none; }
 .ef-wb[data-tier="mobile"] .ef-col.active { display: block; flex: 1 1 100%; }
 .ef-wb[data-tier="mobile"] .ef-col.active.empty { border-style: solid; background: var(--bg-2); }

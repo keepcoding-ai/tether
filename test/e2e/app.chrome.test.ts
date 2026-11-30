@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -78,11 +79,14 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   env.TETHER_PIPE = pipe
   env.TETHER_HOME = home
   env.TETHER_E2E_HIDDEN = '1'
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   const page = await app.firstWindow()
   page.setDefaultTimeout(10_000)
   page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  await confirmComputerOff(home)
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
   return { app, page }
 }
@@ -104,10 +108,20 @@ async function focusPane(page: Page, id: string): Promise<void> {
   await page.waitForFunction(id => window.__tether.activeId() === id, id)
 }
 
+/** Changes the theme the way the person does: the toolbar icon while it is on the bar; once the bar folds it into the ☰ menu (d58dbe54), ☰ → "Tema…" → the palette's "Tema: Claro/Escuro". */
 async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
-  await page.click('#btn-theme')
-  await page.waitForSelector('#theme-menu:not([hidden])')
-  await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  // The toolbar re-plans on animation frames after a resize: let three of them pass, then read where the icon is.
+  await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r())))))
+  if (await page.locator('[data-tb-collapsed] #btn-theme, #btn-theme[data-tb-collapsed]').count() === 0) {
+    await page.click('#btn-theme')
+    await page.waitForSelector('#theme-menu:not([hidden])')
+    await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  } else {
+    await page.click('#btn-menu')
+    await page.click('#app-menu > li.sub[data-submenu="tools"]') // "Ferramentas" holds "Tema…"
+    await page.click('#app-menu li[data-command="theme.pick"]')
+    await page.click(`#palette-list .pal-item[data-command="theme.${scheme}"]`)
+  }
   await page.waitForFunction(s => (document.documentElement as { dataset: Record<string, string> }).dataset.theme === s, scheme)
   await page.mouse.move(400, 300) // inside a card, away from its edges: no "+" in the screenshot
   await sleep(300)
@@ -278,7 +292,13 @@ test('app chrome: tokens, cards, toolbar and desk capsule (phase 4, slices 1 to 
 
     // Geometry: the full --gap between the cards, flush against the icon strip (pads closed), --gap at the bottom.
     const desk = (await rects(page, '.desk-layer.desk:not(.inactive), .desk-layer:not(.inactive) > .desk'))[0]!
-    const cards = (await rects(page, '.desk-layer:not(.inactive) .frame-dock')).sort((x, y) => x.left - y.left)
+    // A split frame is not the card (50977da0): each of its groups is one, inset by half a --gap, so its edges are the groups'.
+    const cards = (await page.locator('.desk-layer:not(.inactive) .frame-dock').evaluateAll(els => els.map(e => {
+      const f = e as unknown as { querySelector(s: string): unknown; querySelectorAll(s: string): Iterable<{ getBoundingClientRect(): Rect }>; getBoundingClientRect(): Rect }
+      const rs = f.querySelector('.dv-sash') ? [...f.querySelectorAll('.dv-groupview')].map(g => g.getBoundingClientRect()) : [f.getBoundingClientRect()]
+      const left = Math.min(...rs.map(r => r.left)), top = Math.min(...rs.map(r => r.top)), right = Math.max(...rs.map(r => r.right)), bottom = Math.max(...rs.map(r => r.bottom))
+      return { left, top, right, bottom, width: right - left, height: bottom - top }
+    }))).sort((x, y) => x.left - y.left)
     assert.equal(cards.length, 2, 'two cards')
     assert.ok(Math.abs(cards[1]!.left - cards[0]!.right - 8) <= 1, `gap between cards: ${cards[1]!.left - cards[0]!.right}`)
     // Pad closed (icon strip showing): the outermost frame is flush with the strip, so no gap on that side.

@@ -225,7 +225,7 @@ test('search: the replace preview (diff beside the pad, reused, follows the repl
     assert.equal(p.language, 'typescript')
     assert.equal(p.line, 1)
     assert.ok(inView(p.visible?.modified, 1), `line 1 in view: ${JSON.stringify(p.visible)}`)
-    assert.equal(await page.locator('.srp-tab').count(), 1, 'one tab of the preview')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="search.replace-preview"]').count(), 1, 'one tab of the preview')
     assert.ok(await treeHasKeyboard(page), 'the keyboard stays in the results tree')
     assert.equal(await noteOf(page, P('a.ts')), undefined, 'the file itself is not opened')
     const id = p.id
@@ -317,7 +317,7 @@ test('search: the replace preview (diff beside the pad, reused, follows the repl
     await page.click(`${PAD_SEL} .srw-arrow`) // the replace field closes
     await page.waitForSelector(FIELD('Substituir'), { state: 'hidden' })
     await until('closing the replace field closes the preview', () => preview(page), x => x.panes.length === 0)
-    assert.equal(await page.locator('.srp-tab').count(), 0)
+    assert.equal(await page.locator('.tether-tab[data-pane-type="search.replace-preview"]').count(), 0)
     s = await settled(page)
     await clickRow(page, rowOf(s, r => r.kind === 'match' && r.after === ' three').id)
     await until('the field closed: the file opens', () => noteOf(page, P('cl3.txt')), n => n !== undefined)
@@ -347,7 +347,7 @@ test('search: the replace preview (diff beside the pad, reused, follows the repl
     await previewOf(page, P('b.txt'), 'the preview before closing its tab', x => x.modified === 'other Q2\n')
     // Closed previews' models go MODEL_GRACE_MS after their pane: then only this pane's two are left.
     await until("only the preview's two models", () => previewModels(page), m => m.length === 2, 5_000)
-    await page.click('.srp-tab .close')
+    await page.click('.tether-tab[data-pane-type="search.replace-preview"] .close')
     await until('the tab closed', () => preview(page), x => x.panes.length === 0)
     await until('no preview model left in Monaco', () => previewModels(page), m => m.length === 0, 5_000)
 
@@ -369,7 +369,7 @@ test('search: the replace preview (diff beside the pad, reused, follows the repl
     ;({ app, page } = await launch(home))
     await sleep(2_000)
     assert.deepEqual((await preview(page)).panes, [], 'the preview does not come back')
-    assert.equal(await page.locator('.srp-tab').count(), 0, 'not even as an empty tab')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="search.replace-preview"]').count(), 0, 'not even as an empty tab')
     assert.deepEqual(await previewModels(page), [], 'no preview model after the relaunch')
     await until('layout.json saved without it', () => read(join(home, 'layout.json')), t => !t.includes(PREVIEW_SCHEME), 10_000)
   } finally {

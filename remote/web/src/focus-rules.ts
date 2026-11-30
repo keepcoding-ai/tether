@@ -6,7 +6,12 @@ export type Direction = 'up' | 'down' | 'left' | 'right'
 
 export interface Rect { left: number; top: number; right: number; bottom: number }
 
-export interface Item { key: string; rect: Rect }
+export interface Item {
+  key: string
+  rect: Rect
+  /** The item is a button beside a row (a channel's star): the row's key. Only its own row leads to it, going sideways. */
+  row?: string
+}
 
 export const DIRECTIONS: Readonly<Record<string, Direction>> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }
 
@@ -23,16 +28,20 @@ const overlap = (a0: number, a1: number, b0: number, b1: number): boolean => Mat
  * The neighbour of `from` in `dir`, or undefined at the border (the focus never leaves the screen's items). A neighbour lies
  * wholly past `from`'s edge in that direction; the nearest wins, measured along the direction plus the distance across it
  * (weighted). Going up or down keeps to what shares the column (overlaps across): the foot of a short column does not jump
- * into the middle of the next one. Going sideways takes the nearest item of the next column, aligned or not.
+ * into the middle of the next one. Going sideways takes the nearest item of the next column, aligned or not. A row's
+ * button is one step beside its row and nothing else's neighbour; up and down from it go on as from the row.
  */
 export function neighbourOf(fromItem: Item, items: readonly Item[], dir: Direction): string | undefined {
-  const from = fromItem.rect
   const vertical = dir === 'up' || dir === 'down'
+  const start = vertical && fromItem.row !== undefined ? items.find(it => it.key === fromItem.row) ?? fromItem : fromItem
+  const from = start.rect
+  const row = fromItem.row ?? fromItem.key
   let best: string | undefined
   let bestScore = Infinity
   for (const it of items) {
     const r = it.rect
-    if (it.key === fromItem.key) continue
+    if (it.key === fromItem.key || it.key === start.key) continue
+    if (it.row !== undefined && (vertical || it.row !== row)) continue
     const past = dir === 'right' ? r.left >= from.right - SLACK
       : dir === 'left' ? r.right <= from.left + SLACK
         : dir === 'down' ? r.top >= from.bottom - SLACK
@@ -57,17 +66,18 @@ export interface ItemFacts {
   target?: string
   /** `data-filter` of a chip. */
   filter?: string
-  /** `data-action` of a toggle ("Encerrados"). */
+  /** `data-action` of a toggle of the channels ("Canais", the head of a group). */
   action?: string
   /**
    * The name of an item of the open channel, as the page tells it (only the TV walks them): a speech or a poll's card by its
-   * seq, an option by its card and number, a part of the speaking box, a button of a speech on its way, "Trancar".
+   * seq, an option by its card and number, a part of the speaking box, a button of a speech on its way, "Trancar". A star
+   * (every tier walks to it) goes by its channel.
    */
   id?: string
 }
 
 /** The places of the Regency (every tier walks them) and of the open channel (the TV's, where nothing else reaches them). */
-export type Place = 'wait' | 'conv' | 'tree' | 'chip' | 'toggle' | ChannelPlace
+export type Place = 'wait' | 'conv' | 'star' | 'tree' | 'chip' | 'toggle' | ChannelPlace
 export type ChannelPlace = 'msg' | 'card' | 'opt' | 'older' | 'say' | 'out' | 'lock' | 'form' | 'reason' | 'file' | 'new' | 'bar'
 
 /**
@@ -90,8 +100,8 @@ export function initialKeyOf(keys: readonly string[]): string | undefined {
   return keys.find(k => k.startsWith('wait:')) ?? keys.find(k => k.startsWith('conv:')) ?? keys.find(k => !isGesture(k)) ?? keys[0]
 }
 
-/** The gestures of the casing ("Trancar", "+ Novo", the channel's bar, the fold headers): never the first focus while there is content. */
-const isGesture = (k: string): boolean => k.startsWith('lock:') || k.startsWith('new:') || k.startsWith('bar:') || k.startsWith('toggle:')
+/** The gestures of the casing ("Trancar", "+ Novo", the channel's bar, the fold headers) and the stars: never the first focus while there is content. */
+const isGesture = (k: string): boolean => k.startsWith('lock:') || k.startsWith('new:') || k.startsWith('bar:') || k.startsWith('toggle:') || k.startsWith('star:')
 
 /** The casing's own items: there from the first paint, they are not the house's content and never take the first focus. */
 const isCasing = (k: string): boolean => k.startsWith('chip:') || isGesture(k)

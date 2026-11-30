@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 import { ptydEnv, stopPtyd } from './ptyd-driver.ts'
 
@@ -74,11 +75,14 @@ const show = (what: string, r: Record<string, number>): void => {
 
 test('layout: a state event or an output chunk that changes nothing on screen reads no geometry', { timeout: 300_000 }, async () => {
   const home = mkdtempSync(join(tmpdir(), 'tether-layout-cost-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
     let page: Page
     ;({ app, page } = await launch(home))
+    await confirmComputerOff(home)
     const daemonPid = (await page.evaluate(() => window.__tether.connection()))!.pid!
     daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
     for (let i = 1; i < DESKS; i++) await page.keyboard.press('Control+Shift+N')

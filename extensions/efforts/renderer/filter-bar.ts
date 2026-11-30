@@ -1,7 +1,9 @@
 // The filter bar, the same over the Kanban and the List: Owner, Status, Label (several at once: an effort with ANY of them
 // passes), the pinned labels as chips (click adds or removes; Alt+click or the middle button leaves only that one, and again
 // brings all back), "Limpar", and "filtrados de total". The controls are built once; `update` only sets what changed.
-import { STATUS_LABEL, STATUSES, type Label } from '../rules.ts'
+import { createSelect } from '../../../app/renderer/select-button.ts'
+import type { Label } from '../rules.ts'
+import { STATUS_ROWS } from './effort-rules.ts'
 import { labelChip } from './card.ts'
 import { el } from './dom.ts'
 import { glyph } from './glyphs.ts'
@@ -31,13 +33,12 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
   element.setAttribute('aria-label', 'Filtro')
   let filter: Filter = { owner: '', status: '', labels: [], decisions: false }
 
-  const owner = el('select', 'ef-sel')
-  owner.setAttribute('aria-label', 'Dono')
-  const status = el('select', 'ef-sel')
-  status.setAttribute('aria-label', 'Estado')
-  status.append(new Option('Estado: todos', ''), ...STATUSES.map(s => new Option(STATUS_LABEL[s], s)))
-  owner.addEventListener('change', () => { change({ ...filter, owner: owner.value }) })
-  status.addEventListener('change', () => { change({ ...filter, status: status.value as Filter['status'] }) })
+  const owner = createSelect({ label: 'Dono', className: 'ef-sel', rows: [{ value: '', label: 'Dono: todos' }], value: '', onChange: v => { change({ ...filter, owner: v }) } })
+  const status = createSelect({
+    label: 'Estado', className: 'ef-sel', value: '',
+    rows: [{ value: '', label: 'Estado: todos' }, ...STATUS_ROWS],
+    onChange: v => { change({ ...filter, status: v as Filter['status'] }) },
+  })
 
   const wrap = el('div', 'ef-lbwrap')
   const lbBtn = el('button', 'ef-fbtn')
@@ -76,7 +77,7 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
   const sheetDone = el('button', 'ef-btn pri ef-fsheet-x', 'Pronto')
   sheetDone.type = 'button'
   sheetHead.append(el('b', '', 'Filtros'), sheetDone)
-  ctl.append(sheetHead, owner, status, wrap, clear)
+  ctl.append(sheetHead, owner.element, status.element, wrap, clear)
   const more = el('button', 'ef-fmore')
   more.type = 'button'
   more.hidden = true
@@ -234,12 +235,12 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
       const osig = owners.map(o => `${o.id}\u0001${o.name}`).join('\u0002')
       if (osig !== ownersSig) {
         ownersSig = osig
-        owner.replaceChildren(new Option('Dono: todos', ''), ...owners.map(o => new Option(o.name, o.id)))
+        owner.setOptions([{ value: '', label: 'Dono: todos' }, ...owners.map(o => ({ value: o.id, label: o.name }))])
       }
       owner.value = next.owner
       status.value = next.status
-      owner.classList.toggle('on', next.owner !== '')
-      status.classList.toggle('on', next.status !== '')
+      owner.element.classList.toggle('on', next.owner !== '')
+      status.element.classList.toggle('on', next.status !== '')
       const k = next.labels.length
       lbBtn.classList.toggle('on', k > 0)
       lbCount.hidden = k === 0

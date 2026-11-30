@@ -4,7 +4,8 @@
 import type { Summary } from '../rules.ts'
 import { ownerBlock } from './card.ts'
 import { el } from './dom.ts'
-import { askArgs, closeVerb, ownerStateText, STATUS_CHOICES, titleChange, type EffortActs, type EffortRead } from './effort-rules.ts'
+import { createSelect } from '../../../app/renderer/select-button.ts'
+import { askArgs, closeVerb, DECISION_FIELDS, ownerStateText, STATUS_ROWS, titleChange, type EffortActs, type EffortRead } from './effort-rules.ts'
 import { openForm, openPopover } from './effort-ui.ts'
 import { glyph } from './glyphs.ts'
 import type { AgentRef } from './host.ts'
@@ -33,9 +34,10 @@ export function createHeader(deps: HeaderDeps): Header {
   title.maxLength = 200
   title.setAttribute('aria-label', 'Título da frente')
   const cmds = el('div', 'ef-ep-cmds')
-  const status = el('select', 'ef-sel ef-ep-status')
-  status.setAttribute('aria-label', 'Estado')
-  for (const c of STATUS_CHOICES) status.append(new Option(c.text, c.value))
+  const status = createSelect({
+    label: 'Estado', className: 'ef-sel ef-ep-status', value: '',
+    rows: STATUS_ROWS,
+  })
   const ownerBox = el('span', 'ef-ep-owner')
   const swap = el('button', 'ef-btn ef-ep-swap')
   swap.type = 'button'
@@ -49,7 +51,7 @@ export function createHeader(deps: HeaderDeps): Header {
   close.type = 'button'
   const right = el('div', 'ef-head-r')
   right.append(ask, close)
-  cmds.append(status, ownerBox, swapWrap, right)
+  cmds.append(status.element, ownerBox, swapWrap, right)
   // What the code leaves behind, beside the button that concludes (it never stops the click).
   const reminderLine = el('p', 'ef-ep-sobrou')
   reminderLine.hidden = true
@@ -72,11 +74,11 @@ export function createHeader(deps: HeaderDeps): Header {
     void deps.acts.act('set', { effort: cur.effort.id, title: c.save }).then(ok => { if (!ok && cur) title.value = cur.effort.title })
   })
 
-  status.addEventListener('change', () => {
+  status.onChange = value => {
     if (!cur) return
     const was = cur.effort.status
-    void deps.acts.act('set', { effort: cur.effort.id, status: status.value }).then(ok => { if (!ok) status.value = was })
-  })
+    void deps.acts.act('set', { effort: cur.effort.id, status: value }).then(ok => { if (!ok) status.value = was })
+  }
 
   close.addEventListener('click', () => {
     if (cur) void deps.acts.act(closeVerb(cur.effort.status), { effort: cur.effort.id })
@@ -96,10 +98,7 @@ export function createHeader(deps: HeaderDeps): Header {
     const effort = cur.effort.id
     void openForm(deps.acts.root, {
       title: 'Abrir decisão', submitText: 'Abrir decisão',
-      fields: [
-        { key: 'question', label: 'Pergunta', kind: 'text', placeholder: 'O que precisa ser decidido' },
-        { key: 'options', label: 'Opções (opcional)', kind: 'area', placeholder: 'Uma por linha', hint: 'Sem opções, a resposta é um texto livre.' },
-      ],
+      fields: DECISION_FIELDS,
       async submit(v) {
         const args = askArgs(effort, v.question ?? '', v.options ?? '')
         if (!args) return 'Escreva a pergunta.'
@@ -125,7 +124,7 @@ export function createHeader(deps: HeaderDeps): Header {
       crumbRoom.textContent = r.room ? ` #${r.room}` : ''
       crumbRoom.hidden = !r.room
       if (document.activeElement !== title) title.value = e.title
-      if (document.activeElement !== status) status.value = e.status
+      status.value = e.status
       const st: OwnerState = ownerState(deps.agentState(e.owner), e.status)
       const ctx = { ownerState: () => st }
       const who = ownerBlock(e as unknown as Summary, ctx, false)

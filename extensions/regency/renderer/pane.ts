@@ -10,10 +10,12 @@ import { quickAbilities, type QuickFrame } from '../../../app/renderer/quick-car
 import type { IdentityInput } from '../../../app/renderer/agent-identity.ts'
 import type { ContextMenuEntry } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../../channels/daemon/requests.ts'
+import { channelGroupFolds, GROUP_IDS } from '../../channels/renderer/channel-groups.ts'
 import type { EmbeddedChannel, EmbedOptions } from '../../channels/renderer/embed.ts'
 import type { RegencyModel, StateCounts, Target, TreeFilter } from '../model.ts'
-import { CLOSED_ID, DEFAULT_FILTER, TREE_FILTERS, modelSignature, narrows, safeName } from '../model.ts'
+import { CLOSED_ID, DEFAULT_FILTER, TREE_FILTERS, channelPlaceOf, modelSignature, narrows, safeName } from '../model.ts'
 import type { CreateFixed } from '../create-rules.ts'
+import { EffortClicks, type EffortChannel } from '../effort-click-rules.ts'
 import {
   DEFAULT_LAYOUT, backToTether, layoutOnTier, layoutParams, openSystemOn, openingTab, otherSide, readLayout, rightColumnOf, selectChannel,
   resetFilter, setFilter, setNarrowTab, setSystemSection, setTabletSide, setView, systemSectionOf, systemShownOf, tabletSideOf, tierOf, tierStep,
@@ -23,9 +25,9 @@ import {
 import { systemSummary } from '../system-rules.ts'
 import { paintSummary } from './summary-view.ts'
 import {
-  el, glyph, paintConversations, paintEfforts, paintFaces, paintTree, paintWaiting, targetOf, type ColumnsContext,
+  el, glyph, paintConversations, paintEfforts, paintFaces, paintFavorites, paintTree, paintWaiting, targetOf, type ColumnsContext,
 } from './columns.ts'
-import { flatRows, paneRowKey, treeKeyStep, type FlatRow } from './tree-keys.ts'
+import { entersPane, flatRows, paneRowKey, treeKeyStep, type FlatRow } from './tree-keys.ts'
 import { SystemView, type SystemViewHost } from './system-view.ts'
 import type { SystemSection } from '../system-rules.ts'
 
@@ -36,12 +38,14 @@ export interface TreeQuery { collapsed: readonly string[]; filter: TreeFilter; q
 export interface RegencyEffortActs {
   /** Opens the effort's tab (the row menu's "Abrir como guia"); Alt peeks it; Ctrl peeks it large. */
   open(effortId: string, how: { alt: boolean; ctrl: boolean }): void
-  /** The effort's channel, when it has one known here (a plain click chooses it in the centre). */
-  channelOf(effortId: string): string | undefined
+  /** The effort's channel as it is known here: a plain click chooses it in the centre, waits for it, or opens the tab. */
+  channelOf(effortId: string): EffortChannel
+  /** A click that waited for the channel ended with nothing open: says why, without taking the keyboard. */
+  clickFailed(why: 'late' | 'none'): void
   /** Space on a row: the quick view, in the last size. */
   peek(effortId: string): void
   create(opener: HTMLElement | undefined): void
-  answer(effortId: string, decisionId: string, a: { choice?: number; answer?: string }): void
+  answer(effortId: string, decisionId: string, a: { choice?: number; answer?: string; rev?: number }): void
   accept(effortId: string): void
 }
 
@@ -99,6 +103,12 @@ export interface RegencyHost {
   /** Which panes wear the mark now and which one (part of the paint signature, so a mark appearing or ending repaints). */
   afarKey?(): string
   channel(id: string): ChannelSummary | undefined
+  /**
+   * Puts the person's star on a channel (`on`) or takes it off. It settles once the house answered and, refused, the person
+   * was told why (the host says it); until then the pane asks nothing more of this channel, and it draws the star by the
+   * data alone. Read at each paint: absent, no line has the button and one with a star shows a plain sign.
+   */
+  readonly star?: ((channelId: string, on: boolean) => Promise<void>) | undefined
   /** The open channels, for "Escolher conversa…". */
   openChannels(): readonly ChannelSummary[]
   mount(host: HTMLElement, channelId: string, opts: EmbedOptions): EmbeddedChannel | undefined
@@ -159,6 +169,32 @@ const FILTERS: Record<TreeFilter, { label: string; tip: string }> = {
   asleep: { label: 'Hibernando', tip: 'Só as guias e mesas hibernando' },
 }
 
+/**
+ * Where the keyboard is in a line of "Favoritos", "Frentes" or "Canais": its channel (what it keeps from section to section;
+ * an effort with none, its target), the button of the line it is on (none: the row), the row's group in "Canais" and the
+ * section the line was in.
+ */
+interface LineSpot { channel?: string; target?: string; part?: string; group?: string; section?: HTMLElement | null }
+
+function spotOf(line: HTMLElement, focused: HTMLElement): LineSpot {
+  const row = line.querySelector<HTMLElement>('[data-target]')
+  const part = focused.closest<HTMLElement>('[data-part]')?.dataset.part
+  return {
+    section: line.parentElement,
+    ...(line.dataset.channel !== undefined ? { channel: line.dataset.channel } : {}),
+    ...(row?.dataset.target !== undefined ? { target: row.dataset.target } : {}),
+    ...(part !== undefined ? { part } : {}),
+    ...(row?.dataset.group !== undefined ? { group: row.dataset.group } : {}),
+  }
+}
+
+/** The line of a spot among `lines`: the same row first (a closed channel and its effort are two), else the same channel's. */
+const lineAt = (lines: readonly HTMLElement[], spot: LineSpot): HTMLElement | undefined =>
+  lines.find(l => spot.target !== undefined && l.querySelector<HTMLElement>('[data-target]')?.dataset.target === spot.target)
+  ?? lines.find(l => spot.channel !== undefined && l.dataset.channel === spot.channel)
+
+const shows = (e: HTMLElement): boolean => e.getClientRects().length > 0
+
 export class RegencyPane {
   readonly element: HTMLElement
   /** The layout kept in the pane's parameters (`layout` is dockview's resize hook). */
@@ -188,6 +224,8 @@ export class RegencyPane {
   private readonly edgeSys = el('button', 'rg-edge-b rg-edge-sys')
   private readonly edgeSysDot = el('span', 'rg-sys-dot')
   private readonly sysView: SystemView
+  /** The plain clicks on efforts, and the one that waits for its channel. */
+  private readonly clicks: EffortClicks
   /** The Regency is the visible desk. */
   private onScreen = false
   private readonly left = el('aside', 'rg-col rg-left')
@@ -236,11 +274,20 @@ export class RegencyPane {
   private opened = false
   private embed: EmbeddedChannel | undefined
   private embedSub: { dispose(): void } | undefined
-  private closedOpen = false
+  /** The groups of "Canais" folded or opened, here or on another screen. */
+  private groupSub: { dispose(): void } | undefined
   /** "N guias paradas" open (a moment's look: not kept). */
   private stalledOpen = false
   /** The "Efforts" section, between "Esperam você" and "Canais" (hidden with efforts off). */
   private readonly efHost = el('div', 'rg-efforts')
+  /** "Favoritos", between "Esperam você" and "Frentes" (hidden while empty); on the phone, over "Canais". */
+  private readonly favHost = el('div', 'rg-favs')
+  /** The phone's lists over the conversation ("Favoritos" and "Canais", scrolling as one); empty on a wider pane. */
+  private readonly listsHost = el('div', 'rg-lists')
+  /** The channels whose star was asked and not answered yet: one request at a time for each. */
+  private readonly starring = new Set<string>()
+  /** The model of the last paint (the keyboard asks it where a line went). */
+  private painted: RegencyModel | undefined
   /**
    * A row just made (a session reopened from "Fechadas", a pane or a desk of "+ Novo"): it gets a brief highlight once the
    * tree draws it, by its targets (`agent:<id>`, `pane:<id>`, `desk:<id>`); `focus`: and the keyboard.
@@ -265,17 +312,36 @@ export class RegencyPane {
   private signature = ''
   private ro: ResizeObserver | undefined
   private disposed = false
+  /** The last thing the person used was the keyboard (undefined: nothing yet, the browser decides). */
+  private byKeys: boolean | undefined
+  private readonly onInput = (ev: Event): void => { this.byKeys = ev.type === 'keydown' }
 
   constructor(host: RegencyHost) {
     this.host = host
     this.element = el('div', 'rg')
+    this.element.tabIndex = -1 // takes the keyboard on an entry with no channel and when nothing in it can (`holdFocus`); outside the Tab order
+    this.element.setAttribute('role', 'group') // a name for when it has the keyboard; the landmark is already the frame's
+    this.element.setAttribute('aria-label', 'Regência')
     this.element.dataset.tier = 'desktop'
     if (host.readOnly) this.element.dataset.readonly = ''
     this.sysView = new SystemView(host.system, {
       back: () => this.closeSystem(true),
       select: section => this.setSystemSection(section),
     })
+    this.clicks = new EffortClicks({
+      channelOf: id => host.efforts?.channelOf(id) ?? { is: 'off' },
+      openChannel: id => this.showChannel(id),
+      openTab: id => { host.efforts?.open(id, { alt: false, ctrl: false }) },
+      here: () => !this.disposed && host.visible() && shows(this.element),
+      failed: why => { host.efforts?.clickFailed(why) },
+      // Hidden, nothing is painted: the next paint draws it.
+      changed: () => { this.signature = ''; if (this.onScreen) this.paint() },
+      after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t) },
+    })
   }
+
+  /** The person went somewhere else (a quick view, another tab, a desk): the click that waits for a channel is dropped. */
+  cancelClick(): void { this.clicks.cancel() }
 
   get id(): string | undefined { return this.api?.id }
 
@@ -287,15 +353,22 @@ export class RegencyPane {
     this.api = p.api
     this.state = readLayout(p.params)
     if (p.keepTab === true) this.opened = true
+    this.groupSub?.dispose()
+    this.groupSub = channelGroupFolds.onDidChange(() => this.paint())
+    for (const type of ['keydown', 'pointerdown']) window.addEventListener(type, this.onInput, true)
     this.setShown(this.host.visible())
     this.left.setAttribute('aria-label', 'Esperam você e canais')
     this.efHost.hidden = true
-    this.left.append(this.waitHost, this.efHost, this.convHost)
+    this.favHost.hidden = true
+    this.left.append(this.waitHost, this.favHost, this.efHost, this.convHost)
     this.center.setAttribute('aria-label', 'Canal')
     this.embedHost.hidden = true
     this.closedBar.hidden = true
     this.quickHost.setAttribute('aria-hidden', 'true')
-    this.center.append(this.closedBar, this.embedHost, this.voidBox, this.quickHost)
+    this.center.append(this.listsHost, this.closedBar, this.embedHost, this.voidBox, this.quickHost)
+    // Using what the centre shows is choosing it: a channel that comes later does not take its place. (A click on an effort of
+    // the lists the phone has here comes after these, so it waits as it should.)
+    for (const type of ['pointerdown', 'keydown'] as const) this.center.addEventListener(type, () => this.clicks.cancel(), true)
     this.right.setAttribute('aria-label', 'Neste canal e as mesas')
     this.membersHead.type = 'button'
     this.membersHead.dataset.action = 'members'
@@ -346,8 +419,8 @@ export class RegencyPane {
       this.focusRow(r.dataset.key!)
       this.openMenu(target, r, { x: ev.clientX, y: ev.clientY })
     })
-    // An effort's line (section or card): its menu, the way to open it as a tab.
-    this.left.addEventListener('contextmenu', ev => {
+    // An effort's line (a section's, in the left column or over the phone's conversation, or a card): its menu.
+    this.element.addEventListener('contextmenu', ev => {
       const r = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.rg-ef[data-target], .rg-wait[data-target]') : null
       const target = targetOf(r?.dataset.target)
       if (!r || target?.kind !== 'effort') return
@@ -357,6 +430,8 @@ export class RegencyPane {
     this.ro = new ResizeObserver(() => {
       const w = this.host.tierWidth?.() ?? this.element.clientWidth
       if (w > 0) this.applyTier(w)
+      // Another tab came over the pane.
+      if (!shows(this.element)) this.clicks.cancel()
       this.placeConversations()
     })
     this.ro.observe(this.element)
@@ -439,6 +514,20 @@ export class RegencyPane {
     this.placeQuickColumn()
     // A move of "Sistema" between its column and its rail takes the keyboard from it: it goes back to the same element.
     if (active instanceof HTMLElement && active !== document.activeElement && active.isConnected && this.element.contains(active)) active.focus({ preventScroll: true })
+    // The new tier may fold away what has the keyboard (a tree row, on the phone): a repaint would then drop it to the body.
+    if (active && this.element.contains(active)) this.holdFocus()
+  }
+
+  /**
+   * The pane itself takes the keyboard unless something visible in it has it. Its ring shows only when the person came by keys:
+   * on its own the browser also shows it after a click on what keeps the focus where it was (the capsule, from a terminal).
+   */
+  private holdFocus(): void {
+    const a = document.activeElement
+    if (!a || !this.element.contains(a) || a.getClientRects().length === 0) {
+      const how: FocusOptions & { focusVisible?: boolean } = { preventScroll: true, ...(this.byKeys === undefined ? {} : { focusVisible: this.byKeys }) }
+      this.element.focus(how)
+    }
   }
 
   /** Where the keyboard is among the side places (for the tier's change). */
@@ -633,13 +722,15 @@ export class RegencyPane {
   /** The phone's place shown (kept in the layout as `narrowTab`). */
   setTab(tab: NarrowTab): void {
     if (this.state.narrowTab === tab) return
+    this.clicks.cancel()
     this.setLayout(setNarrowTab(this.state, tab))
     this.paintTabs()
   }
 
-  /** Paints what changed since the last paint (the model, the chosen channel, "Encerrados"). */
+  /** Paints what changed since the last paint (the model, the chosen channel, the folds). */
   paint(): void {
     if (this.disposed || !this.api) return
+    this.clicks.check() // every change of the efforts or of the channels comes here
     this.syncCenter()
     this.paintSystem()
     const { model, counts } = this.host.view({ collapsed: this.modelFolds, filter: this.state.filter, query: this.query, effortFolds: this.state.effortFolds ?? [] })
@@ -654,10 +745,11 @@ export class RegencyPane {
     const view = this.state.view
     // The minute is in the signature while "Fechadas" shows lines: their "há 5 min" ages.
     const minute = model.closed.rows.length > 0 ? Math.floor(Date.now() / 60_000) : 0
-    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${this.closedOpen}|${this.stalledOpen}|${ctx.waitingFolded}|${ctx.channelsFolded}|${ctx.loading}|${view}|${minute}|${this.host.afarKey?.() ?? ''}`
+    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${GROUP_IDS.filter(g => ctx.groupClosed(g)).join()}|${ctx.canStar}|${ctx.canOpenEffort}|${ctx.clickedEffort ?? ''}|${ctx.convsOpen}|${this.stalledOpen}|${ctx.waitingFolded}|${ctx.channelsFolded}|${ctx.loading}|${view}|${minute}|${this.host.afarKey?.() ?? ''}`
     if (sig === this.signature) return
     this.signature = sig
     this.paints++
+    this.painted = model
     this.waitingCount = model.waiting.length
     this.paintCounts()
     const narrowed = narrows(this.state.filter) ||this.query.trim() !== ''
@@ -666,19 +758,26 @@ export class RegencyPane {
     if (holdTree) this.signature = ''
     this.keepFocus(() => {
       // A short answer being typed in a decision card survives the repaint (its text, and the keyboard).
-      const drafts = new Map<string, { value: string; focused: boolean }>()
+      // Keyed by effort and decision (d1 exists in every effort); the card is redone when its decision is edited, the draft stays.
+      const draftKey = (inp: HTMLTextAreaElement): string => {
+        const card = inp.closest<HTMLElement>('[data-decision]')
+        return card ? `${card.dataset.target ?? ''}\u0001${card.dataset.decision}` : ''
+      }
+      const drafts = new Map<string, { value: string; focused: boolean; start: number; end: number }>()
       for (const inp of this.waitHost.querySelectorAll<HTMLTextAreaElement>('.rg-dec-in')) {
-        const id = inp.closest<HTMLElement>('[data-decision]')?.dataset.decision
-        if (id && (inp.value !== '' || inp === document.activeElement)) drafts.set(id, { value: inp.value, focused: inp === document.activeElement })
+        const key = draftKey(inp)
+        if (key && (inp.value !== '' || inp === document.activeElement)) drafts.set(key, { value: inp.value, focused: inp === document.activeElement, start: inp.selectionStart, end: inp.selectionEnd })
       }
       paintWaiting(this.waitHost, model, ctx)
       for (const inp of this.waitHost.querySelectorAll<HTMLTextAreaElement>('.rg-dec-in')) {
-        const d = drafts.get(inp.closest<HTMLElement>('[data-decision]')?.dataset.decision ?? '')
+        const d = drafts.get(draftKey(inp))
         if (!d) continue
         inp.value = d.value
         if (d.focused) inp.focus({ preventScroll: true })
+        inp.setSelectionRange(d.start, d.end)
       }
-      paintEfforts(this.efHost, model)
+      paintFavorites(this.favHost, model, ctx)
+      paintEfforts(this.efHost, model, ctx)
       paintConversations(this.convHost, model, ctx)
       if (holdTree) return
       paintTree(this.treeHost, model, { ...ctx, view, narrowed })
@@ -687,6 +786,8 @@ export class RegencyPane {
     this.paintRoving()
     this.markQuick()
     this.markEffortSelected()
+    this.markClicked()
+    this.markStarring()
     this.showFresh()
     const ch = this.state.channelId ? this.host.channel(this.state.channelId) : undefined
     this.closedBar.hidden = !(ch?.closed)
@@ -784,6 +885,7 @@ export class RegencyPane {
   setShown(on: boolean): void {
     this.element.classList.toggle('off', !on)
     this.onScreen = on
+    if (!on) this.clicks.cancel()
     this.sysView.setShown(on && systemShownOf(this.state, this.tier))
   }
 
@@ -795,7 +897,8 @@ export class RegencyPane {
    */
   openSystemColumn(section?: SystemSection): void {
     const tier = this.tier
-    const had = this.right.contains(document.activeElement) || this.sysRail.contains(document.activeElement)
+    // On the pane itself the keyboard is on nothing yet: it goes to what was opened, as from the page's body.
+    const had = this.right.contains(document.activeElement) || this.sysRail.contains(document.activeElement) || document.activeElement === this.element
     this.setLayout(openSystemOn(this.state, tier, section))
     if (tier === 'tablet') { this.setSheet(false, false); this.paintSide() }
     this.paintColumn()
@@ -860,6 +963,7 @@ export class RegencyPane {
 
   /** Chooses the channel in the centre (undefined clears it). */
   select(channelId: string | undefined): void {
+    this.clicks.cancel()
     if (this.state.channelId === channelId) return
     this.setLayout(selectChannel(this.state, channelId))
     this.signature = ''
@@ -948,16 +1052,42 @@ export class RegencyPane {
     this.focusRow(key)
   }
 
+  /**
+   * The automatic focus: the channel in the centre; with none, the pane itself (or what in it already has the keyboard), never
+   * a line. A line would count as the person's place when the width changes (`layoutOnTier`); from the pane, the first arrow
+   * or Tab goes in (`onEntryKey`).
+   */
   focus(): void {
     if (this.embed) this.embed.focus()
-    else this.element.querySelector<HTMLElement>('[data-target]')?.focus({ preventScroll: true })
+    this.holdFocus()
+  }
+
+  /** Where the first arrow goes: the first line on screen, else the first control. */
+  private firstStop(): HTMLElement | undefined {
+    const first = (sel: string): HTMLElement | undefined => [...this.element.querySelectorAll<HTMLElement>(sel)].find(shows)
+    return first('[data-target][tabindex]') ?? first('button:not(:disabled), input:not(:disabled), textarea:not(:disabled)')
+  }
+
+  /** A key with the keyboard on the pane itself: a plain arrow goes in; where that is the tree, its own keys work too. */
+  private onEntryKey(ev: KeyboardEvent): void {
+    const first = this.firstStop()
+    if (!first) return
+    if (entersPane(ev)) {
+      ev.preventDefault()
+      ev.stopPropagation()
+      first.focus({ preventScroll: true })
+      first.scrollIntoView({ block: 'nearest' })
+    } else if (this.treeHost.contains(first)) this.onTreeKey(ev, this.element) // on no row: Ctrl+F, Esc, Home and End
   }
 
   dispose(): void {
     this.disposed = true
+    this.clicks.cancel()
     document.removeEventListener('pointerdown', this.onOutside, true)
+    for (const type of ['keydown', 'pointerdown']) window.removeEventListener(type, this.onInput, true)
     this.ro?.disconnect()
     this.menuWatch?.disconnect()
+    this.groupSub?.dispose()
     this.sysView.dispose()
     this.dropEmbed()
     this.host.gone(this)
@@ -1217,24 +1347,30 @@ export class RegencyPane {
       lines: id => this.host.lines(id),
       afar: id => this.host.afar?.(id),
       selected: this.state.channelId,
-      closedOpen: this.closedOpen,
+      groupClosed: id => channelGroupFolds.isClosed(id),
       ...(this.tier !== 'mobile' ? { waitingFolded: this.state.waitingFolded === true } : {}),
       loading: this.host.loading(),
       ...(this.tier === 'mobile' ? { convsOpen: this.convsOpen || !this.state.channelId } : {}),
       stalledOpen: this.stalledOpen,
       channelsFolded: (this.state.effortFolds ?? []).includes('channels'),
+      canStar: this.host.star !== undefined,
+      canOpenEffort: this.host.efforts !== undefined,
+      clickedEffort: this.clicks.waiting,
     }
   }
 
   /**
-   * The phone keeps "Esperam você" for who waits: "Conversas" moves over the conversation (the tab "Conversa"), and back to
-   * the left column on a wider pane.
+   * The phone keeps "Esperam você" for who waits: "Favoritos" and "Conversas" move over the conversation (the tab
+   * "Conversa"), and back to the left column on a wider pane. The move keeps the keyboard where it was in them.
    */
   private placeConversations(): void {
     const phone = this.tier === 'mobile'
-    if (phone && this.convHost.parentElement !== this.center) this.center.prepend(this.convHost)
-    else if (!phone && this.convHost.parentElement !== this.left) this.efHost.after(this.convHost)
-    else return
+    if (phone === (this.convHost.parentElement === this.listsHost)) return
+    const active = document.activeElement
+    const held = active instanceof HTMLElement && (this.favHost.contains(active) || this.convHost.contains(active)) ? active : undefined
+    if (phone) this.listsHost.append(this.favHost, this.convHost)
+    else { this.waitHost.after(this.favHost); this.efHost.after(this.convHost) }
+    if (held && document.activeElement === document.body) held.focus({ preventScroll: true })
     this.repaint()
   }
 
@@ -1308,41 +1444,129 @@ export class RegencyPane {
   }
 
   /**
-   * A repaint replaces the rows: the focused one is found again in the same list (the tree by its row key, the others by
-   * target) and gets the keyboard back; a tree row that went leaves it on the row now in its place. The columns' scroll is
-   * kept. The tools are never replaced, so the search field keeps its text, caret and focus by itself.
+   * A repaint replaces the rows: the focused one is found again (the tree's by its row key; a line of the sections by its
+   * channel, whatever section it went to, on the same button of it; the others by target in the same list) and gets the
+   * keyboard back; a tree row that went leaves it on the row now in its place. The columns' scroll is kept. The tools are
+   * never replaced, so the search field keeps its text, caret and focus by itself.
    */
   private keepFocus(paint: () => void): void {
     const active = document.activeElement
     const within = active instanceof HTMLElement && this.element.contains(active) ? active : undefined
     // A row's button with the keyboard counts as its row (the row is what comes back).
     const inside = within?.closest<HTMLElement>('.rg-tree [data-key]') ?? within
-    const list = inside ? [this.waitHost, this.efHost, this.convHost, this.treeHost].find(h => h.contains(inside)) : undefined
+    const list = inside ? [this.waitHost, this.favHost, this.efHost, this.convHost, this.treeHost].find(h => h.contains(inside)) : undefined
     const key = inside?.dataset.key
     const target = inside?.dataset.target
     const at = list === this.treeHost && key ? [...this.treeHost.querySelectorAll('[data-key]')].indexOf(inside!) : -1
-    const scroll = [this.left.scrollTop, this.right.scrollTop] as const
+    const lineEl = list === this.waitHost || list === this.treeHost ? undefined : inside?.closest<HTMLElement>('.rg-line')
+    const spot: LineSpot | undefined = lineEl ? spotOf(lineEl, inside!) : undefined
+    const scrolled = [this.left, this.right, this.listsHost].map(e => [e, e.scrollTop] as const)
     paint()
-    if (this.left.scrollTop !== scroll[0]) this.left.scrollTop = scroll[0]
-    if (this.right.scrollTop !== scroll[1]) this.right.scrollTop = scroll[1]
-    if (!inside || !list || inside.isConnected || (!key && !target)) return
+    for (const [e, top] of scrolled) if (e.scrollTop !== top) e.scrollTop = top
+    const action = inside && list && list !== this.waitHost && list !== this.treeHost ? inside.dataset.action : undefined
+    if (!inside || !list || inside.isConnected || (!key && !target && !action)) return
     // Only when the keyboard fell to the page's body with the row it was on: nothing else is ever taken.
     if (document.activeElement && document.activeElement !== document.body) return
+    if (spot) { this.focusLine(spot); return }
     let again: HTMLElement | undefined
     if (list === this.treeHost) {
       const rows = [...this.treeHost.querySelectorAll<HTMLElement>('[data-key]')]
       again = rows.find(r => r.dataset.key === key) ?? (at >= 0 ? rows[Math.min(at, rows.length - 1)] : undefined)
       if (again) this.focusKey = again.dataset.key
+    } else if (action) {
+      again = [...list.querySelectorAll<HTMLElement>('[data-action]')].find(e => e.dataset.action === action)
+      // "Favoritos" (or a group) went with its head: the keyboard goes to the next one.
+      if (!again || !shows(again)) { this.focusSomeHead(list); return }
     } else {
       again = [...list.querySelectorAll<HTMLElement>('[data-target]')].find(e => e.dataset.target === target)
     }
     again?.focus({ preventScroll: true })
   }
 
+  /**
+   * Gives the keyboard to a line, on the same button of it (or its row, when the button is not there any more). Hidden in a
+   * fold (or on another place of the phone), it goes to the nearest head that shows: of its group, of its section, else of
+   * the list the line was in. The column scrolls to it only when it went to another section and the person walks by keys:
+   * a repaint in place, or a star put by the pointer, moves nothing under her. Only called when nothing has the keyboard.
+   */
+  private focusLine(spot: LineSpot): void {
+    const take = (to: HTMLElement): void => {
+      to.focus({ preventScroll: true })
+      if (!spot.section?.contains(to) && to.matches(':focus-visible')) to.scrollIntoView({ block: 'nearest' })
+    }
+    const there = lineAt(this.lineEls().filter(shows), spot)
+    if (there) {
+      const part = spot.part ? there.querySelector<HTMLElement>(`button[data-part="${spot.part}"]`) : null
+      const to = part ?? there.querySelector<HTMLElement>('[data-target]')
+      if (to) take(to)
+      return
+    }
+    const place = spot.channel !== undefined && this.painted ? channelPlaceOf(this.painted, spot.channel) : undefined
+    const heads = place?.at === 'star' ? ['.rg-fav-tg', '.rg-convs-tg']
+      : place?.at === 'effort' ? [`.rg-efg[data-status="${place.status}"]`, '.rg-ef-tg']
+        : place ? [`.rg-cg[data-group="${place.group}"]`, '.rg-chan-tg', '.rg-convs-tg']
+          : spot.group ? [`.rg-cg[data-group="${spot.group}"]`] : []
+    for (const sel of heads) {
+      const head = this.element.querySelector<HTMLElement>(sel)
+      if (head && shows(head)) { take(head); return }
+    }
+    this.focusSomeHead(this.favHost)
+  }
+
+  /** The first head on screen, the ones of `list` first. */
+  private focusSomeHead(list: HTMLElement): void {
+    const head = [list, this.favHost, this.convHost, this.efHost]
+      .flatMap(h => [...h.querySelectorAll<HTMLElement>('.rg-tg')]).find(shows)
+    head?.focus({ preventScroll: true })
+  }
+
+  private lineEls(): HTMLElement[] {
+    return [this.favHost, this.efHost, this.convHost].flatMap(h => [...h.querySelectorAll<HTMLElement>('.rg-line')])
+  }
+
+  /**
+   * The star of a channel, put or taken (the line's button, or the row's menu): one request at a time for each channel, and
+   * nothing is drawn before the data says it. If the repaint it caused, or the notice of a refusal, left nothing with the
+   * keyboard, and it was on the channel's line (or nowhere: a menu's pick just closed it), it goes back to the line.
+   */
+  toggleStar(channelId: string): void {
+    const star = this.host.star
+    const channel = this.host.channel(channelId)
+    if (!star || !channel || this.starring.has(channelId)) return
+    const active = document.activeElement
+    const from = active instanceof HTMLElement ? this.lineEls().find(l => l.contains(active)) : undefined
+    const spot: LineSpot | undefined = from?.dataset.channel === channelId ? spotOf(from, active as HTMLElement)
+      : active === document.body ? { channel: channelId } : undefined
+    this.starring.add(channelId)
+    this.markStarring()
+    void Promise.resolve().then(() => star.call(this.host, channelId, channel.starred !== true))
+      .catch(e => { console.error('regência: estrela', e) })
+      .then(() => {
+        this.starring.delete(channelId)
+        if (this.disposed) return
+        this.markStarring()
+        // After the repaint of the change (a frame) and the notice's own return of the keyboard.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (!spot || this.disposed || !this.host.visible()) return
+          if (document.activeElement === document.body) this.focusLine(spot)
+        }))
+      })
+  }
+
+  /** The star buttons whose channel is being answered say so (they keep the keyboard: never disabled). */
+  private markStarring(): void {
+    for (const l of this.lineEls()) {
+      const b = l.querySelector<HTMLElement>('button[data-part="star"]')
+      if (!b) continue
+      if (l.dataset.channel !== undefined && this.starring.has(l.dataset.channel)) b.setAttribute('aria-busy', 'true')
+      else b.removeAttribute('aria-busy')
+    }
+  }
+
   private onClick(ev: MouseEvent): void {
     const t = ev.target instanceof Element ? ev.target : null
-    // The centre is the conversation's own; on the phone "Conversas" sits in it and stays the Regency's.
-    if (!t || t.closest('.rg-center') && !t.closest('.rg-void [data-action]') && !t.closest('.rg-convs')) return
+    // The centre is the conversation's own; on the phone "Favoritos" and "Conversas" sit in it and stay the Regency's.
+    if (!t || t.closest('.rg-center') && !t.closest('.rg-void [data-action]') && !t.closest('.rg-lists')) return
     if (t.closest('.rg-members-host') || t.closest('.rg-rename')) return
     const button = t.closest<HTMLElement>('[data-action]')
     const action = button?.dataset.action
@@ -1353,6 +1577,8 @@ export class RegencyPane {
       this.host.rowMenu({ kind: 'desk', id: action.slice(6) }, button, { x: Math.round(r.left), y: Math.round(r.bottom + 2) })
       return
     }
+    // A line's own buttons, beside its row: neither opens the row.
+    if (button && (action === 'star' || action === 'effort-tab')) { this.lineAct(action, button); return }
     if (button && action?.startsWith('ef-')) { this.effortAct(action, button); return }
     if (action === 'efforts-new') { this.host.efforts?.create(button ?? undefined); return }
     if (action) { this.act(action); return }
@@ -1366,13 +1592,29 @@ export class RegencyPane {
     if (row) this.activate(row, t.closest('.rg-caret') !== null)
   }
 
+  /** A button of a line: the star of its channel, or its effort's tab (the menu's "Abrir como guia"). */
+  private lineAct(action: 'star' | 'effort-tab', button: HTMLElement): void {
+    const l = button.closest<HTMLElement>('.rg-line')
+    if (!l) return
+    if (action === 'star') { if (l.dataset.channel !== undefined) this.toggleStar(l.dataset.channel); return }
+    const target = targetOf(l.querySelector<HTMLElement>('[data-target]')?.dataset.target)
+    if (target?.kind !== 'effort') return
+    this.clicks.cancel()
+    this.host.efforts?.open(target.id, { alt: false, ctrl: false })
+  }
+
   /**
-   * A click on an effort: with Alt or Ctrl the peek (the host's); plain, its channel in the centre, as a channel's row does (on the
-   * phone it takes the person to the conversation). An effort with no channel opens its tab, as before.
+   * A click on an effort: with Alt or Ctrl the peek (the host's); plain, its channel in the centre. A channel on its way is
+   * waited for (effort-click-rules.ts); an effort with no channel opens its tab.
    */
   private clickEffort(id: string, how: { alt: boolean; ctrl: boolean }): void {
-    const channel = how.alt || how.ctrl ? undefined : this.host.efforts?.channelOf(id)
-    if (!channel) { this.host.efforts?.open(id, how); return }
+    if (!how.alt && !how.ctrl) { this.clicks.click(id); return }
+    this.clicks.cancel()
+    this.host.efforts?.open(id, how)
+  }
+
+  /** An effort's channel in the centre, as a channel's row does (on the phone it takes the person to the conversation). */
+  private showChannel(channel: string): void {
     const phone = this.tier === 'mobile'
     if (phone) { this.convsOpen = false; this.setTab('conversation') }
     this.select(channel)
@@ -1384,15 +1626,26 @@ export class RegencyPane {
     const chosen = this.state.channelId
     for (const r of this.element.querySelectorAll<HTMLElement>('.rg-ef[data-target]')) {
       const id = targetOf(r.dataset.target)?.id
-      const on = chosen !== undefined && id !== undefined && this.host.efforts?.channelOf(id) === chosen
+      const ch = chosen !== undefined && id !== undefined ? this.host.efforts?.channelOf(id) : undefined
+      const on = ch?.is === 'known' && ch.id === chosen
       if (on) r.setAttribute('aria-current', 'true')
       else r.removeAttribute('aria-current')
     }
   }
 
+  /** What stands for the effort whose click waits for its channel (its line, a card, its desk's seal) says it is busy. */
+  private markClicked(): void {
+    const id = this.clicks.waiting
+    for (const r of this.element.querySelectorAll<HTMLElement>('[data-target^="effort:"]')) {
+      if (id !== undefined && targetOf(r.dataset.target)?.id === id) r.setAttribute('aria-busy', 'true')
+      else r.removeAttribute('aria-busy')
+    }
+  }
+
   private onKey(ev: KeyboardEvent): void {
     const t = ev.target instanceof HTMLElement ? ev.target : null
-    if (!t || t.closest('.rg-center') && !t.closest('.rg-convs')) return
+    if (!t || t.closest('.rg-center') && !t.closest('.rg-lists')) return
+    if (t === this.element) { this.onEntryKey(ev); return }
     if (t === this.searchInput) { this.onSearchKey(ev); return }
     if (t.dataset.key && this.treeHost.contains(t)) { this.onTreeKey(ev, t); return }
     if (t.matches('.rg-dec-in')) {
@@ -1407,7 +1660,7 @@ export class RegencyPane {
     const effort = targetOf(t.dataset.target)
     if (effort?.kind === 'effort') {
       ev.preventDefault()
-      if (ev.key === ' ') this.host.efforts?.peek(effort.id)
+      if (ev.key === ' ') { this.clicks.cancel(); this.host.efforts?.peek(effort.id) }
       else this.clickEffort(effort.id, { alt: false, ctrl: false })
       return
     }
@@ -1485,6 +1738,7 @@ export class RegencyPane {
    * the row a repaint replaced is found again, or the one now in its place).
    */
   openCreate(fixed: CreateFixed, rowKey?: string): void {
+    this.clicks.cancel()
     const at = rowKey ? this.rows.findIndex(r => r.key === rowKey) : -1
     this.host.create(fixed, () => {
       if (this.disposed) return
@@ -1502,12 +1756,14 @@ export class RegencyPane {
     if (action === 'ef-accept') { acts.accept(target.id); return }
     const decision = card.dataset.decision
     if (!decision) return
-    if (action === 'ef-choice') acts.answer(target.id, decision, { choice: Number(button.dataset.choice) })
+    // The revision the card shows goes with the answer: if the question was edited since, the daemon refuses it.
+    const rev = card.dataset.rev === undefined ? {} : { rev: Number(card.dataset.rev) }
+    if (action === 'ef-choice') acts.answer(target.id, decision, { choice: Number(button.dataset.choice), ...rev })
     else if (action === 'ef-answer') {
       const input = card.querySelector<HTMLTextAreaElement>('.rg-dec-in')
       const text = input?.value.trim() ?? ''
       if (text === '') { input?.focus(); return }
-      acts.answer(target.id, decision, { answer: text })
+      acts.answer(target.id, decision, { answer: text, ...rev })
     }
   }
 
@@ -1557,7 +1813,13 @@ export class RegencyPane {
       this.repaint()
       return
     }
-    if (action === 'closed') { this.closedOpen = !this.closedOpen; this.signature = ''; this.paint() }
+    if (action.startsWith('conv-group:')) {
+      const id = GROUP_IDS.find(g => g === action.slice('conv-group:'.length))
+      if (!id) return
+      // The guard tells every screen, this pane included: the repaint is done when `set` returns.
+      channelGroupFolds.set(id, !channelGroupFolds.isClosed(id))
+      ;(id === 'star' ? this.favHost : this.convHost).querySelector<HTMLElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true })
+    }
     else if (action === 'waiting-fold') {
       this.setLayout(toggleWaitingFolded(this.state))
       this.signature = ''

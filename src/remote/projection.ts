@@ -738,6 +738,8 @@ function seenMark(s: WriteSource): SeenMark {
 export interface ChannelMade { channel: string; name: string }
 /** A join, a mute or an unmute: whether it was so already (nothing changed, no line). */
 export interface ChannelAlready { already: boolean }
+/** The person's star on a channel, as it is after the act. */
+export interface ChannelStarred { starred: boolean }
 /** A poll closed by the person: its card as channels.page draws it, with the result. */
 export interface PollClosedState { state: PagePollState }
 const MADE_ID_RE = /^[\w.:-]{1,64}$/
@@ -751,6 +753,7 @@ function channelMade(s: WriteSource): ChannelMade {
   }
 }
 const channelAlready = (s: WriteSource): ChannelAlready => ({ already: rec(s.answer).already === true })
+const channelStarred = (s: WriteSource): ChannelStarred => ({ starred: rec(s.answer).starred === true })
 const channelActed = (_: WriteSource): Record<string, never> => ({})
 function pollClosedState(s: WriteSource): PollClosedState {
   const a = rec(s.answer)
@@ -808,6 +811,8 @@ export interface RemoteChannel {
   members: number
   seenByUser: number
   createdAt: string
+  linked?: true
+  starred?: true
 }
 export interface RemoteChannelMarks { unread: number; toMe: number; asks: number; owed: number; first?: { why: (typeof FIRST_WHY)[number]; text: string } }
 export interface RemoteAgent { id: string; kind: string; name: string; emblem?: { name: string; color: string; icon: string }; folderLabel?: string }
@@ -888,6 +893,8 @@ function remoteChannel(v: unknown, home: string | undefined): RemoteChannel {
       desk: typeof c.desk === 'string' ? idOf(c.desk) : undefined,
       ownerEnded: c.ownerEnded ? { at: iso(ended.at) ?? '', name: label(ended.name, 64, home), why: oneOf(ended.why, ['forgotten', 'left', 'removed'] as const) ?? 'removed' } : undefined,
       closed: c.closed ? { at: iso(closed.at) ?? '', by: whoOf(closed.by) } : undefined,
+      linked: c.linked === true ? true : undefined,
+      starred: c.starred === true ? true : undefined,
     },
   )
 }
@@ -1217,6 +1224,7 @@ export const RESULTS = {
   'channels.close': channelActed,
   'channels.reopen': channelActed,
   'channels.poll-close': pollClosedState,
+  'channels.star': channelStarred,
   'regency.tree': regencyTree,
   'agents.stop': slotActed,
   'agents.start': slotActed,

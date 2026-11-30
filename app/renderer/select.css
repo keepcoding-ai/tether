@@ -1,0 +1,30 @@
+/* The tether's select (select-button.ts): the button and what it adds to the host's menu. One sheet for the app (index.html) and
+   the remote web (remote/web/build.mjs). Colours are tokens; an option's dot brings its own token. */
+.tsel { box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-width: 0; height: 28px; padding: 0 9px; font: 12.5px var(--ui); color: var(--fg);
+  text-align: left; cursor: pointer; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); transition: background-color .12s, border-color .12s; }
+.tsel:hover:not(:disabled) { background: var(--bg-hover); }
+.tsel:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.tsel[aria-expanded="true"] { border-color: var(--accent); }
+.tsel:disabled { opacity: .5; cursor: default; }
+.tsel.empty .tsel-t { color: var(--fg-dim); }
+.tsel-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsel-m { display: inline-flex; flex: none; }
+.tsel-m[hidden] { display: none; }
+.tsel-d { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.tsel svg.tsel-c { flex: none; width: 11px; height: 11px; fill: currentColor; color: var(--fg-dim); transition: rotate .12s; }
+.tsel[aria-expanded="true"] svg.tsel-c { rotate: 180deg; }
+
+/* The list. Two ids' worth of weight (#ctx-menu and the class) over the host's own menu rules. */
+#ctx-menu.tsel-menu { box-sizing: border-box; z-index: 1000; max-width: calc(100vw - 8px); overflow: hidden auto; color: var(--fg); }
+#ctx-menu.tsel-menu:not([data-form="sheet"]) { right: auto; padding: 5px; border-radius: 9px; }
+#ctx-menu.tsel-menu:not([data-form="sheet"]) [role="menuitemradio"] { gap: 10px; min-height: 32px; box-sizing: border-box; padding: 5px 10px; border-radius: 6px; font-size: 13px; overflow-wrap: anywhere; }
+#ctx-menu.tsel-menu [role="menuitemradio"][aria-checked="true"] { background: var(--bg-hover); }
+#ctx-menu.tsel-menu [role="menuitemradio"]:is(:focus, :hover):not([aria-disabled="true"]) { background: var(--bg-hover-2); }
+#ctx-menu.tsel-menu [role="menuitemradio"] .ctx-check { width: 14px; height: 14px; flex: none; color: var(--accent); }
+#ctx-menu.tsel-menu [role="separator"] { margin: 6px 8px; }
+#ctx-menu.tsel-menu .tsel-q { position: sticky; top: -5px; z-index: 1; padding: 6px 10px; font-size: 11px; font-weight: 600; color: var(--fg-dim); background: var(--bg-3); cursor: default; }
+@media (pointer: coarse) {
+  .tsel { min-height: 44px; }
+  #ctx-menu.tsel-menu:not([data-form="sheet"]) [role="menuitemradio"] { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .tsel, .tsel svg.tsel-c { transition: none; } }

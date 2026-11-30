@@ -117,7 +117,7 @@ test('app image-preview: png and svg open in the viewer; zoom keys; "Ver código
     assert.match(pngView!.status, /^10 × 10 px · \d+ B · 100%$/)
     assert.equal((await page.evaluate(() => window.__tether.notes())).length, 0, 'an image is not a note')
     assert.deepEqual(await app.evaluate(() => (globalThis as unknown as { __paths: string[] }).__paths), [], 'not handed to the system')
-    assert.equal(await page.locator('.tether-tab.preview .text').innerText(), 'Prévia: dot.png')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="image-preview"] .text').innerText(), 'Prévia: dot.png')
 
     // 2. The svg: a picture through <img>; its script did not run and its markup is not in the DOM.
     await page.evaluate(p => window.__tether.openFile(p), svg)

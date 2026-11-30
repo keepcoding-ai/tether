@@ -50,6 +50,7 @@ export type LooseCause = 'closed' | 'lost'
 
 export type { IDisposable as Disposable } from '../shared/vscode-lifecycle.ts'
 export type { PaneType } from './pane-registry.ts'
+export type { PaneTabMark, PaneTabPane, PaneTabRename, PaneTabSpec, PaneTabStatus, PaneTabView } from './pane-tab-rules.ts'
 export type { PaletteModeProvider, PaletteSearch } from './palette.ts'
 export type { ProjectFolder } from './workspace.ts'
 export type { AgentUi } from './agent-ui.ts'
@@ -503,11 +504,18 @@ export interface PickSpec<T> {
    * picker asks for a new name: its `value` is what the picker resolves with (usually the text itself).
    */
   create?: (query: string) => PickItem<T> | undefined
+  /**
+   * Makes every group heading open and close its group. The key is the text of `PickItem.group`. The caller keeps the choice:
+   * the picker reads `closed` each time it draws, and calls `set` when the person opens or closes a group, reading `closed`
+   * again right after (so `set` must take effect synchronously). While something is typed the results of every group show and
+   * `set` is never called. Works in `pick.list` and in each step of `pick.steps`; `pick.many` ignores it. Absent: plain headings.
+   */
+  folds?: { closed(group: string): boolean; set(group: string, closed: boolean): void }
 }
 
 /**
  * A spec for `pick.many`: the same rows, groups, emblems, details and filter as `pick.list`. `create` is ignored (a typed
- * name is one value, not a mark). The number keys are off (a digit types).
+ * name is one value, not a mark), and so is `folds` (the headings stay plain). The number keys are off (a digit types).
  */
 export interface PickManySpec<T> extends PickSpec<T> {
   /** The verb on the confirm button, which adds the count ("Juntar 2"). Default: "Confirmar". */
@@ -653,12 +661,35 @@ export interface TetherUi {
      * (a note renames its file), or the daemon's refusal.
      */
     rename(paneId: string, name: string): Promise<boolean>
+    /** Reads `PaneType.tab` of a pane again and redraws its tab if something differs; nothing for a pane with no tab. */
+    refreshTab(paneId: string): void
+    /**
+     * Opens the rename field on that pane's tab (`PaneType.tab.rename`), as the double click does, whichever pane is active.
+     * A tab out of view (another desk, the drawer, a pad, the "+N", behind another tab) comes forward first, without
+     * starting a stopped agent; one in view stays as it is. Resolves true once the field is open. False, with nothing
+     * changed, when the pane has no tab or its tab has nothing to rename now, when the pane is in the quick view or a modal
+     * one is open, and when its desk is hibernated (entering it would wake it). Also false when the tab could not be shown.
+     */
+    startRename(paneId: string): Promise<boolean>
     /**
      * Closes the pane of a slot, as an extension that already asked the person (its own dialog), with no further question.
      * `process: 'keep'` (the default) leaves the agent running without a pane ("Rodando sem painel", reopenable); 'stop'
      * stops it first. A pane with no slot just closes. Remembered for "reabrir o último painel fechado". Resolves once done.
      */
     closeGuide(paneId: string, opts?: { process?: 'keep' | 'stop' }): Promise<void>
+    /**
+     * Closes a pane with no slot (a note, a preview, a channel's tab), as an extension acting for an owner: what its tab's ×
+     * does, with no question and nothing brought forward, once `PaneType.settle` has its content safe. Resolves with
+     * 'closed', 'no-pane' (no such pane, or one with a slot) or 'unsaved' (the content could not be saved: it stays open).
+     */
+    closeSlotless(paneId: string): Promise<'closed' | 'no-pane' | 'unsaved'>
+    /**
+     * Moves a pane of desk `from` to desk `to`, as an extension acting for an owner: with its own pad, or from a desk pad to
+     * the other desk's same pad. Nothing comes forward and nothing starts: a pane put to sleep with its desk stays hibernated
+     * and waking a desk no longer wakes it. Resolves with 'moved', 'already' (in `to`), 'no-pane' (not in `from`), 'no-desk',
+     * 'desk-asleep' (`to` is hibernated), 'in-pad' (it lives in another pane's pad), 'unsaved' or 'cannot' (it stays put).
+     */
+    moveQuiet(paneId: string, from: string, to: string): Promise<'moved' | 'already' | 'no-pane' | 'no-desk' | 'desk-asleep' | 'in-pad' | 'unsaved' | 'cannot'>
     /**
      * "Hibernar guia" for the pane of a slot, as an extension acting for an owner, with no question and without bringing it
      * forward: its process stops and the pane sleeps (not started on launch) until a `start` wakes it. Resolves with
@@ -863,8 +894,11 @@ export interface TetherUi {
   menus: {
     /** An item of the ≡ menu; the core fixes the group order (app/renderer/app-menu.ts APP_MENU_GROUPS). */
     app(item: MenuItem<CommandContext>): IDisposable
-    /** A floating context menu at page coordinates. */
-    context(x: number, y: number, entries: ContextMenuEntry[]): void
+    /**
+     * A floating context menu at page coordinates. `opener` is the button that opened it: it reads aria-expanded while the menu
+     * is up and gets the focus back when it closes. Rows may include headings (the select button's groups).
+     */
+    context(x: number, y: number, entries: readonly ContextMenuRow[], opener?: HTMLElement): void
   }
   /** The app's links (app/renderer/link-open.ts, link-menu.ts): one opener and one right-click menu for every surface. */
   links: {
@@ -1070,6 +1104,11 @@ export interface TetherUi {
    */
   attention: {
     raise(opts: AttentionRaise): AttentionHandle
+  }
+  /** The extension's own pane pills (`contributes.panePills`; another id throws). */
+  panePills: {
+    /** Brings the pill's pane forward (opening it by the pill's command, with PANE_PILL_OPEN); already in front, goes back to where the person was. */
+    toggle(id: string): void
   }
   systemDesks: {
     /** The badge on this system desk's pill (count, attention flag, tooltip); an empty badge or a zero count clears it. */

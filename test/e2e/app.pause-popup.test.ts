@@ -1,6 +1,7 @@
-// E2E of the "Sessões" popup (what is running + the polite pause), no Claude needed (powershell panes stand in for the agents;
-// their turn, attention and idleness are fed with window.__tether.applyState). Opens it with the palette command (the old id
-// pause.manage still works as an alias) in these situations, in the four tiers (500/900/1250/1280/2600 px wide), light and dark:
+// E2E of the "Sessões" popup (what is running + the polite pause), no real agent needed: three powershell panes and three
+// agent panes running an inert stand-in (TETHER_SOUL_CMD; the pause takes agents only, never a shell). What the screen shows (turn,
+// attention, idleness) is fed with window.__tether.applyState; before the pause the three agents are mid-turn in the daemon too.
+// Opens it with the palette command (the old id pause.manage still works as an alias) in these situations, in the four tiers (500/900/1250/1280/2600 px wide), light and dark:
 //   empty (no session) · live (1 pede atenção + 2 em andamento + 3 ociosas, with and without a tab, no pause: the preview of who
 //   gets the request) · pause (3 sessions in the batch with the pause glyph + the others "Fora da pausa") · ready (everyone
 //   stopped: the preview of who goes back) · many (20 live sessions: the list scrolls, the footer stays).
@@ -10,12 +11,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { cmdPause } from '../../src/cli/pause.ts'
+import { slotEventsPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
@@ -27,8 +29,9 @@ type Hooks = {
   connection(): { pid?: number } | undefined
   runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
 }
-declare const window: { __tether: Hooks; tether: { request(body: unknown): Promise<{ t: string; pause?: { entries: { slotId: string; state: string }[] } | null }> } }
+declare const window: { __tether: Hooks; tether: { request(body: unknown): Promise<{ t: string; message?: string; slots?: SlotState[]; pause?: { entries: { slotId: string; state: string }[] } | null }> } }
 declare const document: { documentElement: { dataset: Record<string, string> }; querySelectorAll(s: string): { length: number } }
+declare function requestAnimationFrame(cb: () => void): number
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
@@ -46,6 +49,9 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE')) env[k] = v
   env.TETHER_PIPE = pipe; env.TETHER_HOME = home; env.TETHER_E2E_HIDDEN = '1'
+  const agent = join(home, 'fake-agent.cjs')
+  writeFileSync(agent, 'setInterval(() => {}, 1000)\n')
+  env.TETHER_SOUL_CMD = `"${process.execPath}" "${agent}"`
   delete env.TETHER_CLAUDE_ARGS
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   const page = await app.firstWindow()
@@ -55,19 +61,29 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   return { app, page }
 }
 
+/** Changes the theme the way the person does: the toolbar icon while it is on the bar; once the bar folds it into the ☰ menu (d58dbe54), ☰ → "Tema…" → the palette's "Tema: Claro/Escuro". */
 async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
-  await page.click('#btn-theme')
-  await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  // The toolbar re-plans on animation frames after a resize: let three of them pass, then read where the icon is.
+  await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r())))))
+  if (await page.locator('[data-tb-collapsed] #btn-theme, #btn-theme[data-tb-collapsed]').count() === 0) {
+    await page.click('#btn-theme')
+    await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  } else {
+    await page.click('#btn-menu')
+    await page.click('#app-menu > li.sub[data-submenu="tools"]') // "Ferramentas" holds "Tema…"
+    await page.click('#app-menu li[data-command="theme.pick"]')
+    await page.click(`#palette-list .pal-item[data-command="theme.${scheme}"]`)
+  }
   await page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
 }
 
-/** A PowerShell in the visible desk through the chooser; returns its slot id once it runs. */
-async function createShell(page: Page, cwd: string): Promise<string> {
+/** A pane of `kind` in the visible desk through the chooser; returns its slot id once it runs. */
+async function createPane(page: Page, cwd: string, kind: 'powershell' | 'soul'): Promise<string> {
   const before = await page.evaluate(() => window.__tether.panelIds())
   await page.click('#btn-new')
   await page.waitForSelector('#dlg-new[open]')
   await page.fill('#dlg-new .ch-path-input', cwd)
-  await page.click('#dlg-new .ch-item[data-id="powershell"]')
+  await page.click(`#dlg-new .ch-item[data-id="${kind}"]`)
   await page.click('#dlg-new .btn.primary.go')
   await page.waitForFunction(() => document.querySelectorAll('#dlg-new[open]').length === 0)
   await page.waitForFunction(n => window.__tether.panelIds().length === n, before.length + 1)
@@ -128,6 +144,8 @@ test('sessions popup: live, pause, ready and many layouts in 4 tiers, light/dark
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-pausepop-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -183,10 +201,10 @@ test('sessions popup: live, pause, ready and many layouts in 4 tiers, light/dark
       assert.match((await page.locator(`${dlgSel} .pd-empty`).textContent())!, /Nenhuma sessão em andamento/)
     })
 
-    // ---------- six shells: 1 atenção · 2 em andamento · 3 ociosas, with and without a tab ----------
+    // ---------- three shells (s0, s4, s5) and three agents (s1, s2, s3): 1 atenção · 2 em andamento · 3 ociosas, with and without a tab ----------
     await resize(1280)
     const ids: string[] = []
-    for (let i = 0; i < 6; i++) ids.push(await createShell(page, home))
+    for (const kind of ['powershell', 'soul', 'soul', 'soul', 'powershell', 'powershell'] as const) ids.push(await createPane(page, home, kind))
     const [s0, s1, s2, s3, s4, s5] = ids as [string, string, string, string, string, string]
     await detachPane(page, s2); await detachPane(page, s4); await detachPane(page, s5)
     const names = ['api de pedidos', 'relatório mensal', 'migração do banco', 'documentação', 'site institucional', 'testes do app']
@@ -254,8 +272,15 @@ test('sessions popup: live, pause, ready and many layouts in 4 tiers, light/dark
     }, live)
 
     // ---------- pause: three of the working sessions are in the batch ----------
-    await feed(page, s3, { turn: 'busy' })
-    await page.evaluate(ids => window.tether.request({ t: 'pause-start', slotIds: ids }), [s1, s2, s3])
+    // The daemon decides who enters the pause by its own state: the agents report a turn the way soul does (a line in the slot's events file).
+    const working = [s1, s2, s3]
+    for (const id of working) appendFileSync(slotEventsPath(home, id), JSON.stringify({ v: 1, ts: new Date().toISOString(), slotId: id, agent: 'soul', kind: 'turn', source: 'turn', state: 'busy', sessionId: `session-${id}`, cwd: home }) + '\n')
+    const busyInDaemon = async (): Promise<string[]> => ((await page.evaluate(() => window.tether.request({ t: 'list' }))).slots ?? []).filter(s => s.turn === 'busy').map(s => s.slotId)
+    for (let i = 0; i < 40 && (await busyInDaemon()).length < working.length; i++) await sleep(250)
+    assert.deepEqual((await busyInDaemon()).sort(), [...working].sort(), 'the three agents, and only they, are mid-turn in the daemon')
+    const started = await page.evaluate(ids => window.tether.request({ t: 'pause-start', slotIds: ids }), working)
+    assert.equal(started.t, 'ok', `pause-start: ${started.message}`)
+    assert.deepEqual(started.pause?.entries.map(e => e.slotId).sort(), [...working].sort(), 'the three agents are in the pause')
     const say = async (slot: string, kind: 'ack' | 'done', text: string): Promise<void> => {
       let err = ''
       await cmdPause([kind, text], { out: () => {}, err: t => { err += t }, env: { TETHER_HOME: home, TETHER_SLOT_ID: slot } })

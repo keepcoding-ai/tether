@@ -78,7 +78,7 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
 const h = {
   active: (page: Page) => page.evaluate(() => window.__tether.activeDesk()),
   deskIds: (page: Page) => page.evaluate(() => window.__tether.desks().map(d => d.id)),
-  pills: (page: Page) => page.evaluate(() => [...document.querySelectorAll('#desk-switch .seg.sys')].map(el => ({ id: el.getAttribute('data-system'), text: el.textContent, pressed: el.getAttribute('aria-pressed'), after: el.previousElementSibling?.id ?? '' }))),
+  pills: (page: Page) => page.evaluate(() => [...document.querySelectorAll('#desk-switch .seg.sys')].map(el => ({ id: el.getAttribute('data-system'), text: el.textContent, pressed: el.getAttribute('aria-current'), after: el.previousElementSibling?.id ?? '' }))),
   segsOn: (page: Page) => page.evaluate(() => document.querySelectorAll('#desk-switch .desk-segs .seg.on').length),
   file: (home: string) => JSON.parse(readFileSync(join(home, 'layout.json'), 'utf8')) as FileLayout,
   filePanes: (home: string) => Object.values(h.file(home).systemDesks[SYS]!.frames.views).flatMap(v => Object.keys(v.panels)),
@@ -109,7 +109,7 @@ test('system desk: pill, toggle, outside the queue, moves, persistence', { timeo
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-sysdesk-'))
   // This test proves the bare mechanism: the product's own system desk (browser.desk) stays out.
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser'] } }))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser', 'regency', 'efforts'] } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -131,7 +131,7 @@ test('system desk: pill, toggle, outside the queue, moves, persistence', { timeo
     await page.evaluate(id => { window.__tether.declareSystemDesk({ id, title: 'Teste', icon: 'terminal-window' }) }, SYS)
     assert.deepEqual(await h.pills(page), [{ id: SYS, text: 'Teste', pressed: 'false', after: 'btn-drawer' }])
     assert.deepEqual(await h.deskIds(page), [d1, d2], 'the queue does not list it')
-    assert.ok(await page.evaluate(() => window.__tether.commands().some(c => c.id === 'desk.system.test-sys' && c.title === 'Ir para Teste')))
+    assert.ok(await page.evaluate(() => window.__tether.commands().some(c => c.id === 'desk.system.test-sys' && c.title === 'Abrir ou fechar Teste')))
     assert.deepEqual(await page.evaluate(() => Object.keys(window.__tether.layout().systemDesks)), [SYS])
 
     // ---- 3. enter and leave ----
@@ -143,7 +143,10 @@ test('system desk: pill, toggle, outside the queue, moves, persistence', { timeo
     assert.equal(await page.evaluate(id => document.querySelectorAll(`.desk-layer[data-desk="${id}"]:not(.inactive)`).length, SYS), 1)
     await page.screenshot({ path: join(artifacts, 'system-desk-on.png') })
     await page.click(`#desk-switch .seg.sys[data-system="${SYS}"]`)
-    assert.equal(await h.active(page), d1, 'back to the desk the person was on')
+    assert.equal(await h.active(page), SYS, 'the pill again stays there')
+    assert.equal((await h.pills(page))[0]!.pressed, 'true')
+    await page.evaluate(() => window.__tether.runCommand('desk.system.test-sys'))
+    assert.equal(await h.active(page), d1, 'the command goes back to the desk the person was on')
     assert.equal((await h.pills(page))[0]!.pressed, 'false')
     await page.evaluate(id => window.__tether.switchDesk(id), d2)
     await page.evaluate(() => window.__tether.runCommand('desk.system.test-sys'))

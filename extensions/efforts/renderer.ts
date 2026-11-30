@@ -1,21 +1,23 @@
 // The efforts extension in the app: the Workbench pane (extensions/efforts/renderer/), drawn from the daemon's requests and events.
 // The one screen so far; the effort's own pane and the label editor come in the next steps (`openEffort` below is where they plug).
-import type { GroupPanelPartInitParameters, IContentRenderer, ITabRenderer } from 'dockview-core'
+import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { Disposable, TetherUi, TreePane } from '../../app/renderer/ext-api.ts'
 import { quickAbilities, type QuickFrame } from '../../app/renderer/quick-card-rules.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
+import { PANE_PILL_OPEN } from '../types.ts'
 import { tierOf } from '../regency/renderer/layout-rules.ts'
 import {
-  CMD, EFFORT_COMPONENT, EFFORT_LAYOUT, EFFORT_TAB, EFFORT_TYPE, WORKBENCH_COMPONENT, WORKBENCH_LAYOUT, WORKBENCH_PANE_ID, WORKBENCH_TAB, WORKBENCH_TITLE,
+  CMD, EFFORT_COMPONENT, EFFORT_LAYOUT, EFFORT_TAB, EFFORT_TYPE, WORKBENCH_COMPONENT, WORKBENCH_LAYOUT, WORKBENCH_PANE_ID, WORKBENCH_PILL_ID, WORKBENCH_TAB, WORKBENCH_TITLE,
 } from './manifest.ts'
 import { EffortsClient } from './renderer/client.ts'
+import { createLinkedChannels } from './renderer/linked.ts'
 import { openCreateDialog } from './renderer/create-dialog.ts'
 import { effortEmbeds, type WorkbenchPaneSpec } from './renderer/embed.ts'
 import { createEffortSource } from './renderer/embed-source.ts'
 import { el } from './renderer/dom.ts'
 import { EffortPane } from './renderer/effort-pane.ts'
 import { effortIdOf, effortPaneId, effortParams, gestureOf, paneTitle, peekSize, type PeekSize } from './renderer/effort-rules.ts'
-import { glyph } from './renderer/glyphs.ts'
+import { effortTab, workbenchTab } from './renderer/tabs.ts'
 import type { EffortHost, OpenHow, WorkbenchHost } from './renderer/host.ts'
 import { WorkbenchPane } from './renderer/workbench-pane.ts'
 import { defaultState, stateParams } from './renderer/workbench-rules.ts'
@@ -24,71 +26,6 @@ export { manifest } from './manifest.ts'
 
 /** How many opens the test hook remembers. */
 const OPENED_MAX = 50
-
-type TabMenuOpener = (paneId: string, x: number, y: number) => void
-
-/** Right-click on a tab opens the common tab menu (close, move, copy link...); the core's own tabs do the same through `createTabHeader`. */
-function wireTabMenu(element: HTMLElement, paneId: string, open: TabMenuOpener): void {
-  element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); open(paneId, ev.clientX, ev.clientY) })
-}
-
-class WorkbenchTab implements ITabRenderer {
-  readonly element = el('div', 'ef-tab')
-  private readonly close = el('button', 'close')
-  private readonly onClose: (paneId: string) => void
-
-  private readonly onMenu: TabMenuOpener
-
-  constructor(onClose: (paneId: string) => void, onMenu: TabMenuOpener) { this.onClose = onClose; this.onMenu = onMenu }
-
-  init(p: GroupPanelPartInitParameters): void {
-    const paneId = p.api.id
-    wireTabMenu(this.element, paneId, this.onMenu)
-    // With a home given (the Regency's desk) the Workbench is a fixed tab there: the pin says so, there is no close.
-    if (effortEmbeds.docked()) {
-      const pin = el('span', 'ef-tab-pin')
-      pin.title = 'Guia fixa da Regência'
-      pin.append(glyph('push-pin'))
-      this.element.append(glyph('kanban'), el('span', 'ef-tab-title', WORKBENCH_TITLE), pin)
-      return
-    }
-    this.close.title = 'Fechar painel'
-    this.close.setAttribute('aria-label', 'Fechar painel')
-    this.close.append(glyph('x'))
-    this.close.addEventListener('pointerdown', ev => { ev.stopPropagation() })
-    this.close.addEventListener('click', ev => { ev.stopPropagation(); this.onClose(paneId) })
-    this.element.append(glyph('kanban'), el('span', 'ef-tab-title', WORKBENCH_TITLE), this.close)
-  }
-
-  dispose(): void {}
-}
-
-/** The effort's tab: the flag, the effort's title (it follows the pane's title) and the close button. */
-class EffortTab implements ITabRenderer {
-  readonly element = el('div', 'ef-tab')
-  private readonly title = el('span', 'ef-tab-title')
-  private readonly close = el('button', 'close')
-  private readonly onClose: (paneId: string) => void
-
-  private readonly onMenu: TabMenuOpener
-
-  constructor(onClose: (paneId: string) => void, onMenu: TabMenuOpener) { this.onClose = onClose; this.onMenu = onMenu }
-
-  init(p: GroupPanelPartInitParameters): void {
-    const paneId = p.api.id
-    wireTabMenu(this.element, paneId, this.onMenu)
-    this.close.title = 'Fechar painel'
-    this.close.setAttribute('aria-label', 'Fechar painel')
-    this.close.append(glyph('x'))
-    this.close.addEventListener('pointerdown', ev => { ev.stopPropagation() })
-    this.close.addEventListener('click', ev => { ev.stopPropagation(); this.onClose(paneId) })
-    this.title.textContent = p.api.title ?? p.title ?? 'Frente'
-    p.api.onDidTitleChange(() => { this.title.textContent = p.api.title ?? '' })
-    this.element.append(glyph('flag'), this.title, this.close)
-  }
-
-  dispose(): void {}
-}
 
 /** The content the core creates before it knows the pane: it builds the effort's pane once `init` names the effort. */
 class EffortPaneShell implements IContentRenderer {
@@ -193,6 +130,10 @@ export function activate(ui: TetherUi): Disposable[] {
     id: WORKBENCH_PANE_ID, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB, title: WORKBENCH_TITLE, params: stateParams(defaultState()),
   })
   // With a home given (the Regency's desk), "Abrir a Workbench" reveals it there; else one on the current desk.
+  const openLoose = (): void => {
+    if (!ui.panes.find(WORKBENCH_PANE_ID)) ui.panes.open(workbenchSpec())
+    ui.panes.reveal(WORKBENCH_PANE_ID) // opening alone does not give it the keyboard
+  }
   let waitingHome: { dispose(): void } | undefined
   const open = (): void => {
     const home = effortEmbeds.docked()
@@ -206,13 +147,12 @@ export function activate(ui: TetherUi): Disposable[] {
         if (!client.loaded) return
         sub.dispose()
         waitingHome = undefined
-        if (!effortEmbeds.docked()?.reveal()) ui.panes.open(workbenchSpec())
+        if (!effortEmbeds.docked()?.reveal()) openLoose()
       })
       waitingHome = sub
       return
     }
-    if (ui.panes.find(WORKBENCH_PANE_ID)) { ui.panes.reveal(WORKBENCH_PANE_ID); return }
-    ui.panes.open(workbenchSpec())
+    openLoose()
   }
 
   /** "Novo effort" outside the Workbench (the Regency's "+"): the same dialog, over the window. */
@@ -257,22 +197,32 @@ export function activate(ui: TetherUi): Disposable[] {
     createDesk: name => ui.desks.create({ name, stay: true }),
   }
 
+  // Tells the channels which of them are an effort's, from the feed already in memory (no request of its own).
+  const linked = createLinkedChannels(client)
+  const linkedHandle = channelEmbeds.provideLinked(linked)
+
   return [
     watch,
+    linkedHandle,
+    { dispose: () => { linked.dispose() } },
     effortEmbeds.publish(source),
     source,
     { dispose: () => { if (retryTimer !== undefined) clearTimeout(retryTimer); client.dispose() } },
-    ui.commands.registerCommand(CMD.openWorkbench, open),
+    ui.commands.registerCommand(CMD.openWorkbench, (_source, arg) => { if (arg === PANE_PILL_OPEN) open(); else ui.panePills.toggle(WORKBENCH_PILL_ID) }),
     ui.panes.register({
       ...WORKBENCH_LAYOUT, hasSlot: false, icon: 'squares-four',
       create: () => {
         client.start()
         const pane = new WorkbenchPane(host, () => { if (live === pane) live = undefined })
+        pane.element.tabIndex = -1 // takes the keyboard when revealed (`focus` below), outside the Tab order
+        pane.element.style.outline = 'none'
         live = pane
         return pane as unknown as IContentRenderer
       },
-      createTab: () => new WorkbenchTab(id => { ui.panes.close(id) }, (id, x, y) => { ui.panes.showTabMenu(id, x, y) }) as unknown as ITabRenderer,
+      tab: workbenchTab({ docked: () => effortEmbeds.docked() !== undefined, onDidChangeDock: l => effortEmbeds.onDidChangeDock(l), close: id => { ui.panes.close(id) } }),
       has: id => id === WORKBENCH_PANE_ID && live !== undefined,
+      // A control of it that already has the keyboard keeps it.
+      focus: () => { if (live && !live.element.contains(document.activeElement)) live.element.focus({ preventScroll: true }) },
       tabMenu: (_id, x, y) => {
         if (effortEmbeds.docked()) ui.menus.context(x, y, [{ icon: 'push-pin', label: 'A Bancada é uma guia fixa da Regência', disabled: true, run: () => {} }])
       },
@@ -283,8 +233,10 @@ export function activate(ui: TetherUi): Disposable[] {
         client.start()
         return new EffortPaneShell(effortHost, effortPanes) as unknown as IContentRenderer
       },
-      createTab: () => new EffortTab(id => { ui.panes.close(id) }, (id, x, y) => { ui.panes.showTabMenu(id, x, y) }) as unknown as ITabRenderer,
+      tab: effortTab({ close: id => { ui.panes.close(id) } }),
       has: id => [...effortPanes].some(p => effortPaneId(p.effortId) === id),
+      // The body being edited and a note being written live only in the pane.
+      settle: id => [...effortPanes].filter(p => effortPaneId(p.effortId) === id).map(p => p.snapshot()).every(s => !s.body.editing && s.activity.draft.trim() === ''),
       // The common tab menu plus the effort's own row: where its EFFORT.md is (worked out by the daemon when asked).
       tabMenu: (id, x, y) => {
         const effort = [...effortPanes].find(p => effortPaneId(p.effortId) === id)?.effortId

@@ -204,16 +204,22 @@ test('drag tabs between frames: reorder, into a frame, its edge, a note, a pad a
     console.log('step 1')
     const a = await createShell(page, work)
     await focusTerm(page, a)
+    // Hidden terminals get no output on purpose: mark each one right after creating it, while still visible.
+    await pidsOf(page, [a])
+    await mark(page, a, 'marca-a')
     await page.keyboard.press('Alt+Shift+ArrowRight')
     await page.waitForFunction(() => window.__tether.frameIds().length === 2)
     const b = (await h.ids(page)).find(id => id !== a)!
+    await pidsOf(page, [b])
+    await mark(page, b, 'marca-b')
     await focusTerm(page, a)
     const c = await createShell(page, work)
+    await pidsOf(page, [c])
+    await mark(page, c, 'marca-c')
     assert.equal(await h.frameOf(page, a), 'frame-1')
     assert.equal(await h.frameOf(page, c), 'frame-1')
     assert.equal(await h.frameOf(page, b), 'frame-2')
     const pids = await pidsOf(page, [a, b, c])
-    for (const [id, t] of [[a, 'marca-a'], [b, 'marca-b'], [c, 'marca-c']] as const) await mark(page, id, t)
     assert.deepEqual(await deskShape(page), { 'frame-1': [a, c], 'frame-2': [b] })
 
     // ---- 2. reorder inside frame-1 (dockview's own drag) ----
@@ -228,8 +234,8 @@ test('drag tabs between frames: reorder, into a frame, its edge, a note, a pad a
     assert.deepEqual(await deskShape(page), { 'frame-1': [c], 'frame-2': [b, a] })
     assert.equal(await h.activeId(page), a, 'the moved tab is the active pane')
     assert.equal(await h.activeFrame(page), 'frame-2', 'its frame is the focused frame')
-    await page.waitForFunction(() => document.querySelectorAll('#dock .frame.focused').length === 1)
-    assert.ok(await h.rect(page, `#dock .frame.focused ${tab(a)}`), 'the F6 signal is on the target frame')
+    await page.waitForFunction(() => document.querySelectorAll('#dock .desk-layer:not(.inactive) .frame.focused').length === 1)
+    assert.ok(await h.rect(page, `#dock .desk-layer:not(.inactive) .frame.focused ${tab(a)}`), 'the F6 signal is on the target frame')
     await page.waitForFunction(a => document.activeElement?.closest('.panel')?.getAttribute('data-slot-id') === a, a)
     await page.screenshot({ path: join(artifacts, 'frame-drag-center-done.png') })
 
@@ -270,14 +276,14 @@ test('drag tabs between frames: reorder, into a frame, its edge, a note, a pad a
     await drag(page, await point(page, tab(a)), await point(page, groupContent(seed, '.pad-frames')), join(artifacts, 'frame-drag-pad.png'))
     await page.waitForFunction(a => window.__tether.padFrames().some(p => p.panes.includes(a)), a)
     assert.equal(await h.frameOf(page, a), undefined, 'a left the desk')
-    await page.waitForFunction(() => document.querySelectorAll('.pad-frames .frame.kbd-focused').length === 1 && document.querySelectorAll('.pad-frames .frame.focused').length === 0 && document.querySelectorAll('#dock .frame.focused').length === 1)
+    await page.waitForFunction(() => document.querySelectorAll('.pad-frames .frame.kbd-focused').length === 1 && document.querySelectorAll('.pad-frames .frame.focused').length === 0 && document.querySelectorAll('#dock .desk-layer:not(.inactive) .frame.focused').length === 1)
     await page.waitForFunction(a => document.activeElement?.closest('.panel')?.getAttribute('data-slot-id') === a, a)
     await mark(page, a, 'na-prancheta')
     await page.screenshot({ path: join(artifacts, 'frame-drag-pad-done.png') })
     // Grab the tab by its start: in a narrow group a long title is clipped and its middle sits under the group's actions.
     await drag(page, await point(page, tab(a), 0.15, 0.5), await point(page, groupContent(c), 0.94, 0.5))
     await page.waitForFunction(a => window.__tether.frameOf(a) === 'frame-1', a)
-    await page.waitForFunction(() => document.querySelectorAll('.pad-frames .frame.kbd-focused').length === 0 && document.querySelectorAll('#dock .frame.focused').length === 1)
+    await page.waitForFunction(() => document.querySelectorAll('.pad-frames .frame.kbd-focused').length === 0 && document.querySelectorAll('#dock .desk-layer:not(.inactive) .frame.focused').length === 1)
     await page.waitForFunction(a => document.activeElement?.closest('.panel')?.getAttribute('data-slot-id') === a, a)
     assert.deepEqual((await deskShape(page))['frame-1'], [[b], [c, note.id], [a]])
 

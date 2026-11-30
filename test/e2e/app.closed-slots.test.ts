@@ -16,11 +16,14 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
+import { formatMemory } from '../../app/renderer/sessions-rules.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
   panelIds(): string[]
+  runCommand(id: string): Promise<string>
   slots(): SlotState[]
   applyState(slot: SlotState): void
   connection(): { connected: boolean; pid?: number } | undefined
@@ -84,20 +87,24 @@ async function closePane(page: Page, slotId: string, choice: 'detach' | 'stop'):
   await page.waitForFunction(id => !window.__tether.panelIds().includes(id), slotId)
 }
 
+// The button opens the quick menu now; the old menu (this test's subject) opens by its command, and Escape closes it.
 const openMenu = async (page: Page): Promise<void> => {
-  if (await page.locator('#sessions-list').isHidden()) await toggle(page)
+  if (await page.locator('#sessions-list').isHidden()) assert.equal(await page.evaluate(() => window.__tether.runCommand('sessions.menu')), 'ran')
   await page.waitForSelector('#sessions-list:not([hidden])')
 }
-// At 400 px the toolbar's left icons run under the desk switch (existing layout), so the narrow capture toggles by script.
-const toggle = (page: Page): Promise<void> => page.evaluate(() => (document.getElementById('btn-sessions') as unknown as { click(): void }).click())
 const closeMenu = async (page: Page): Promise<void> => {
-  if (await page.locator('#sessions-list').isVisible()) await toggle(page)
+  if (await page.locator('#sessions-list').isVisible()) { await page.locator('#sessions-list').focus(); await page.keyboard.press('Escape') }
   await page.waitForSelector('#sessions-list', { state: 'hidden' })
 }
 const row = (page: Page, slotId: string) => page.locator(`#sessions-list .sx-row[data-slot="${slotId}"]`)
 const counter = (page: Page): Promise<string> => page.evaluate(() => { const c = document.getElementById('sessions-count')!; return c.hidden ? '' : c.textContent! })
 const header = async (page: Page): Promise<string> => (await page.locator('#sessions-list .sx-hd').textContent())!.replace(/\s+/g, ' ').trim()
 const title = (page: Page): Promise<string | null> => page.getAttribute('#btn-sessions', 'title')
+/** The daemon reads a session's memory a few seconds after it starts, and the summary says the total of the sessions without a tab. Waits for their reading, so the text is one. */
+async function measured(page: Page, ids: string[]): Promise<string> {
+  await page.waitForFunction(ids => ids.every(id => window.__tether.slots().find(s => s.slotId === id)?.memoryMB !== undefined), ids)
+  return formatMemory((await slotsOf(page)).filter(s => ids.includes(s.slotId)).reduce((mb, s) => mb + s.memoryMB!, 0))
+}
 const ago = (ms: number): string => new Date(Date.now() - ms).toISOString()
 
 /** Feeds the renderer the slot as the daemon would report it: idle for hours (no waiting 10 minutes), busy, or asking attention. */
@@ -110,10 +117,20 @@ async function inject(page: Page, slotId: string, patch: Partial<SlotState>): Pr
   }, [slotId, patch] as const)
 }
 
+/** Changes the theme the way the person does: the toolbar icon while it is on the bar; once the bar folds it into the ☰ menu (d58dbe54), ☰ → "Ferramentas" → "Tema…" → the palette's "Tema: Claro/Escuro". */
 async function setTheme(page: Page, scheme: 'dark' | 'light'): Promise<void> {
   await closeMenu(page)
-  await page.click('#btn-theme')
-  await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  // The toolbar re-plans on animation frames after a resize: let three of them pass, then read where the icon is.
+  await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r())))))
+  if (await page.locator('[data-tb-collapsed] #btn-theme, #btn-theme[data-tb-collapsed]').count() === 0) {
+    await page.click('#btn-theme')
+    await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  } else {
+    await page.click('#btn-menu')
+    await page.click('#app-menu > li.sub[data-submenu="tools"]')
+    await page.click('#app-menu li[data-command="theme.pick"]')
+    await page.click(`#palette-list .pal-item[data-command="theme.${scheme}"]`)
+  }
   await page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
 }
 
@@ -122,12 +139,15 @@ test('sessões: sem guia, abrir, encerrar guarda a conversa, encerradas, esquece
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-sessions-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const cwd = home
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
     let page: Page
     ;({ app, page } = await launch(home))
+    await confirmComputerOff(home)
     daemons.push(await claim((await page.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
     const pidOf = async (id: string): Promise<number> => (await slotsOf(page)).find(s => s.slotId === id)!.pid!
@@ -145,11 +165,12 @@ test('sessões: sem guia, abrir, encerrar guarda a conversa, encerradas, esquece
     const pidA = await pidOf(a)
     await closePane(page, a, 'detach')
     assert.ok(pidAlive(pidA), 'the shell runs on after the pane closes')
-    assert.equal(await title(page), 'Sessões: 1 sem guia')
+    const memA = await measured(page, [a])
+    assert.equal(await title(page), `Sessões: 1 sem guia · ${memA}`)
     assert.equal(await counter(page), '1', 'an idle session without a tab shows the neutral total')
     await openMenu(page)
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'sessions-list', 'the focus lands on the container')
-    assert.equal(await header(page), '1 sem guia')
+    assert.equal(await header(page), `1 sem guia · ${memA}`)
     assert.equal(await page.locator('#sessions-list .sx-free .sx-gt span').first().textContent(), 'Sem guia')
     assert.equal(await page.locator('#sessions-list .sx-ended').count(), 0, 'no ended section yet')
     assert.equal(await page.locator('#sessions-list .sx-free .sx-row').count(), 1)
@@ -232,9 +253,10 @@ test('sessões: sem guia, abrir, encerrar guarda a conversa, encerradas, esquece
       await closePane(page, id, 'detach')
     }
     const pids = await Promise.all(running.map(pidOf))
-    assert.equal(await title(page), 'Sessões: 3 sem guia · 3 encerradas')
+    const mem3 = await measured(page, running)
+    assert.equal(await title(page), `Sessões: 3 sem guia · ${mem3} · 3 encerradas`)
     await openMenu(page)
-    assert.equal(await header(page), '3 sem guia · 3 encerradas')
+    assert.equal(await header(page), `3 sem guia · ${mem3} · 3 encerradas`)
     const dlg = page.locator('dialog[open][data-dialog="forget-ended"]')
     await page.locator('#sessions-forget-all').click()
     await dlg.waitFor()
@@ -255,17 +277,14 @@ test('sessões: sem guia, abrir, encerrar guarda a conversa, encerradas, esquece
     console.log('step 6')
     for (const id of running) await inject(page, id, { idleSince: ago(3 * 3_600_000) })
     const before = JSON.stringify((await slotsOf(page)).map(s => [s.slotId, s.status]))
-    await page.click('#btn-sessions')
-    await page.waitForSelector('#sessions-list:not([hidden])')
+    await openMenu(page)
     await page.keyboard.press('Enter')
     await page.keyboard.press('Space')
     await sleep(500)
     assert.equal(await page.locator('#sessions-list').isHidden(), false, 'Enter on the container does not close or act')
     assert.equal(await page.locator('dialog[open]').count(), 0)
-    await page.click('#btn-sessions')
-    await page.waitForSelector('#sessions-list', { state: 'hidden' })
-    await page.click('#btn-sessions')
-    await page.waitForSelector('#sessions-list:not([hidden])')
+    await closeMenu(page)
+    await openMenu(page)
     await sleep(500)
     assert.equal(JSON.stringify((await slotsOf(page)).map(s => [s.slotId, s.status])), before, 'opening and closing changed nothing')
     for (const pid of pids) assert.ok(pidAlive(pid))
@@ -273,14 +292,15 @@ test('sessões: sem guia, abrir, encerrar guarda a conversa, encerradas, esquece
 
     // ---- 8. screenshots: attention (orange), working (green), idle; light/dark at 1280 and 400 ----
     console.log('step 8')
-    await inject(page, running[0]!, { attention: 'waiting', idleSince: ago(3_600_000) })
-    await inject(page, running[1]!, { turn: 'busy' })
-    await inject(page, running[2]!, { idleSince: ago(3 * 3_600_000) })
     for (let i = 0; i < 2; i++) {
       const id = await createShell(page, cwd)
       await closePane(page, id, 'stop')
       await exited(id)
     }
+    // A memory reading resends the session's real state, over the injected one: the first one (step 5) is past.
+    await inject(page, running[0]!, { attention: 'waiting', idleSince: ago(3_600_000) })
+    await inject(page, running[1]!, { turn: 'busy' })
+    await inject(page, running[2]!, { idleSince: ago(3 * 3_600_000) })
     await closeMenu(page)
     assert.equal(await counter(page), '3', 'the orange 3: the total of live sessions without a tab, toned by the one asking attention')
     assert.equal(await page.locator('#sessions-count .c-attention').count(), 1)

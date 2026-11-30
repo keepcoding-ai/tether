@@ -35,6 +35,7 @@ import { join } from 'node:path'
 import type { ElectronApplication, Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 import { FAKE_SOUL_CMD as FAKE_SOUL, cleanEnv, daemonMain, electronPath, launchHidden, pidAlive, rawCdp, root, serverMjs, sleep, inBrowser } from './browser-kit.ts'
 
@@ -165,6 +166,8 @@ test('browser control: take, pause, shield, help request with the clean hand-off
   process.env.TETHER_SOUL_CMD = FAKE_SOUL
   const home = mkdtempSync(join(tmpdir(), 'tether-brcontrol-'))
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { browser: { localNetwork: 'allow' } } }))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const keysDir = join(home, 'browser', 'keys')
   mkdirSync(keysDir, { recursive: true })
   const daemons: Owned[] = []
@@ -173,6 +176,7 @@ test('browser control: take, pause, shield, help request with the clean hand-off
   try {
     let win: Page
     ;({ app, page: win } = await launchHidden(home, pipe))
+    await confirmComputerOff(home)
     win.on('pageerror', e => console.error(`renderer error: ${e.message}`))
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     const T = app
@@ -244,9 +248,10 @@ test('browser control: take, pause, shield, help request with the clean hand-off
 
     // ---- 3. the shield answers a click in the bar ----
     await win.evaluate(id => window.__tether.browserReveal(id), `web:${tabId}`)
-    await until('shield shown', async () => T.evaluate(({ webContents }) => webContents.getAllWebContents().some(w => w.getURL().startsWith('data:text/html'))))
+    // The shield is a page of the browser's own process (c55772ab), not of the app's main.
+    await until('shield shown', async () => inBrowser(T, ({ webContents }: typeof import('electron')) => webContents.getAllWebContents().some(w => w.getURL().startsWith('data:text/html'))))
     await sleep(500)
-    await T.evaluate(({ webContents }) => {
+    await inBrowser(T, ({ webContents }: typeof import('electron')) => {
       for (const w of webContents.getAllWebContents()) if (w.getURL().startsWith('data:text/html')) {
         w.sendInputEvent({ type: 'mouseDown', x: 30, y: 30, button: 'left', clickCount: 1 })
         w.sendInputEvent({ type: 'mouseUp', x: 30, y: 30, button: 'left', clickCount: 1 })
@@ -420,6 +425,8 @@ test('browser accounts and help requests: logout of all accounts, tray, pill and
   const host = new URL(base).host
   const home = mkdtempSync(join(tmpdir(), 'tether-brlogin-'))
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { browser: { localNetwork: 'allow' } } }))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const previous = process.env.TETHER_SOUL_CMD
   process.env.TETHER_SOUL_CMD = FAKE_SOUL
   const daemons: Owned[] = []
@@ -427,6 +434,7 @@ test('browser accounts and help requests: logout of all accounts, tray, pill and
   try {
     let win: Page
     ;({ app, page: win } = await launchHidden(home, `\\\\.\\pipe\\tether-brlogin-${process.pid}`))
+    await confirmComputerOff(home)
     win.on('pageerror', e => console.error(`renderer error: ${e.message}`))
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     const T = app

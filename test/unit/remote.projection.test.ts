@@ -403,6 +403,13 @@ describe('the reads of an extension, by allow list', () => {
     assert.deepEqual(regencyTree({ view: 7, channels: true }).input.desks, { desks: [] }, 'an odd answer is an empty tree')
   })
 
+  test('regency.tree: a channel is starred only when the mark is exactly true', () => {
+    const channel = (starred: unknown) =>
+      regencyTree({ view: { input: { channels: [{ id: 'c1', starred }] }, live: true }, channels: true }).input.channels[0]!
+    assert.equal(channel(true).starred, true)
+    for (const v of [false, undefined, null, 1, 'true', MARKER, { on: true }]) assert.equal('starred' in channel(v), false, String(v))
+  })
+
   // RR3 gate O-3: a line's body kept the format characters (Trojan Source): bidi overrides and isolates, zero-width ones.
   test('bidi and zero-width characters out of a line\'s body and of the names; an emoji sequence keeps its joiner', () => {
     const coder = '\u{1F469}‍\u{1F4BB}'

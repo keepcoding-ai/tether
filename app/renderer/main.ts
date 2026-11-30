@@ -19,7 +19,7 @@ import { ChordPill } from './chord-pill.ts'
 import { mergeKeybindings, parseKeybindingsFile, type FixedBinding, type KbCommandInfo, type KeybindingsFileInfo } from './keybindings-rules.ts'
 import type { KeybindingsFileState } from '../shared/keybindings.ts'
 import { EMPTY_COMPONENT, EMPTY_TAB, EMPTY_TITLE, newEmptyPanelId, withEmpty, type EmptyOrigin } from '../shared/empty.ts'
-import { EmptyPanel, EmptyTab, type EmptyHost, type EmptySnapshot } from './empty-panel.ts'
+import { EmptyPanel, emptyTab, type EmptyHost, type EmptySnapshot } from './empty-panel.ts'
 import { type Choice, CHOICE_PREFIX, choiceOf, chooserItems, contributeChooser, rememberProfile } from './chooser-rules.ts'
 import { createItemsOf } from './create-items.ts'
 import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } from './chooser.ts'
@@ -34,7 +34,7 @@ import type { DeskInfo as AffinityDesk } from '../../src/core/desk-affinity.ts'
 import { SurfaceHosts, type FreezeTiming } from './surface-host.ts'
 import { DeskSwitch, sealNode, type DeskAttention } from './desk-switch.ts'
 import type { OverflowSeal } from './desk-switch-rules.ts'
-import { attentionLines, BadgeBoard, effectiveAttention, SealBoard, type AttentionHandle } from './seal-rules.ts'
+import { attentionLines, BadgeBoard, effectiveAttention, routedAttention, SealBoard, type AttentionHandle } from './seal-rules.ts'
 import { deskMark, markAttention, routedHue, type DeskMark } from './desk-mark.ts'
 import { deskTokens, readDeskColor, type DeskHue } from './desks.ts'
 import { DEFAULT_UI, DIM_LEVELS, stepTextScale, TEXT_SCALE_DEFAULT, type UiSettings, type DimLevel } from '../shared/ui-settings.ts'
@@ -47,6 +47,7 @@ import { quickCwd } from './drawer-cwd-rules.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { bulkCloseSituation, forgetEndedSituation, stopHeldSituation, turnState } from './sessions-rules.ts'
 import { closedSessionsOf, closedSignature, type ClosedSession } from './closed-sessions-rules.ts'
+import { setSelectMenu, type SelectMenu } from './select-button.ts'
 import { createSessionsMenu, type SessionsMenu } from './sessions-menu.ts'
 import { createQuickMenu, type QuickMenu } from './quick-menu.ts'
 import { setupToolbarOverflow } from './toolbar-overflow.ts'
@@ -63,6 +64,8 @@ import { openMoveDialog } from './move-dialog.ts'
 import { openSessionsDialog, refreshSessionsDialog } from './sessions-dialog.ts'
 import { buildTree, DRAWER_SCOPE, type FrameViewJSON, type MoveMode, type MoveOp, type ScopeModel } from './move-rules.ts'
 import { drawerOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orphanedPanels, planRestore, withSystemDesk } from './layout.ts'
+import { resolveReturn, ReturnPlaces, type Destination, type Place } from './return-place-rules.ts'
+import { goToPill, isInFront, litPill, PanePillRegistry, pillTargets, type PillTarget } from './system-pill-rules.ts'
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
 import { SideBars } from './sidebars.ts'
 import { otherSide, PadRegistry, panelIdsOfPad, padToggleCommand, SIDE_LABEL } from './sidebar-rules.ts'
@@ -72,6 +75,10 @@ import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { TabStripActions } from './tab-strip.ts'
 import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
+import { PaneTab, type PaneTabHost } from './pane-tab.ts'
+import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
+import { slotTabLetter, terminalTab } from './terminal-tab.ts'
+import { tabMark, tabMarkTip } from './turn-rules.ts'
 import { lendRefusal, paneLendPlan, type LendRefusal, type LoanState } from './pane-loan-rules.ts'
 import { lentNoticeElement, PaneShell, type ShellLoan } from './pane-shell.ts'
 import { lendFresh } from './pane-fresh.ts'
@@ -82,7 +89,7 @@ import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
 import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ContextMenuEntry, ContextMenuRow, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
 import { DESK_PLACE_LABEL, EMBLEM_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
-import { DisabledPane, DisabledTab, type DisabledPaneHost } from './disabled-pane.ts'
+import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
 import { DisposableStore, toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
@@ -110,8 +117,8 @@ import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange
 import type { CreateResult, DeskTree, DeskView, PaneInfo, PeekNewSpec, PickItem } from './ext-api.ts'
 import { deskTreeOf, type TreePaneFacts } from './desk-tree-rules.ts'
 import type { DeskInfo } from './desks.ts'
-import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep } from './door/host.ts'
-import { ExtensionsPanel, ExtensionsTab, type ExtensionsHost } from './extensions-panel.ts'
+import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep, type PaneMove } from './door/host.ts'
+import { ExtensionsPanel, extensionsTab, type ExtensionsHost } from './extensions-panel.ts'
 import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, personEmblemOf } from './tab-emblems.ts'
 import { identityOf, markOf } from './agent-identity.ts'
 import { letterOf } from './agent-identity-rules.ts'
@@ -126,7 +133,7 @@ import type { MenuSpec, PlaceHost } from './place-menu.ts'
 import { cardHoldsKeys, commandAim, lentNotice, paneKindLabel, paneLentNotice, paneOwns, paneRoute, PEEK_CLOSE_COMMAND, peekEscAction, peekHeader, peekKeeps, peekRoute, screenOwns, tabInView, type CardKeyboard, type TabPlace } from './peek-rules.ts'
 import { installPerfCollector, perfData } from './perf-collector.ts'
 import { extendProbe } from '../../src/core/perf-probe.ts'
-import { effectiveStatus, KIND_LABEL, SlotTab, STATUS_LABEL, TerminalPanel, panelTitle, type PanelAction, type PanelHost, type SlotError } from './panel.ts'
+import { effectiveStatus, KIND_LABEL, STATUS_LABEL, TerminalPanel, panelTitle, type PanelAction, type PanelHost, type SlotError } from './panel.ts'
 import { defaultOf, ProfileManager } from './profiles.ts'
 import { chordOn, contributeKeybindings, formatKeys, keybindingEntries, keyTable, KeyTable, PANE_SHORTCUTS, setKeyTable, shortcutHint, TERMINAL_INPUTS, terminalInputOf, type Keybinding } from './shortcuts.ts'
 import { associateLinksFailedSituation, associateLinksSituation, closedTabSituation, linksAssociatedSituation, missingTabSituation } from './situations.ts'
@@ -138,6 +145,7 @@ import { loadTerminalFonts, TerminalThemeDialog, terminalFontsLoaded } from './t
 import { restartDaemonSituation, trayFirstCloseSituation } from './tray-situations.ts'
 import { ALLOW_SUSPEND_LABEL, AUTO_SUSPEND_OFF, canSuspendNow, DEFAULT_SUSPEND, isBusyTurn, NO_SUSPEND_LABEL, normalizeSuspend, SUSPEND_SWEEP_MS, SuspendBook, sweepSuspend, type SuspendCandidate, type SuspendOutcome, type SuspendSettings } from './suspend.ts'
 import { appStartsPane, reconcileLayoutWants, wantMark, type WantMark } from './slot-want.ts'
+import { HibernationStops, offersHibernate } from './hibernate-rules.ts'
 import { watchOverlays } from './overlay-freeze.ts'
 
 const COMPONENT = TERMINAL_COMPONENT
@@ -148,7 +156,8 @@ const slots = new Map<string, SlotState>()
 /** Agent names the screen saw, plus the daemon's last-seen registry (asked at boot): `ui.agents.nameOf`. */
 const agentNames = new AgentNamesView()
 const panels = new Map<string, TerminalPanel>()
-const tabs = new Map<string, SlotTab>()
+/** The tab of every pane (pane-tab.ts). */
+const paneTabs = new Map<string, PaneTab>()
 /** Badges the extensions put on their pads' icons and system desks' pills (seal-rules.ts). */
 const badges = new BadgeBoard()
 /** Attention seals the extensions raised on panes. */
@@ -177,6 +186,8 @@ const door = new DoorHost({
   slot: slotId => slots.get(slotId),
   ownerName: slotId => { const o = slots.get(slotId); return o ? panelTitle(o) : undefined },
   closeGuide: (paneId, process) => closeGuideQuiet(paneId, process),
+  closeSlotless: paneId => closeSlotlessSettled(paneId),
+  moveQuiet: (paneId, from, to) => movePaneQuiet(paneId, from, to),
   hibernate: async slotId => {
     const s = slots.get(slotId)
     if (!s || !findPanel(slotId)) return 'no-pane'
@@ -235,6 +246,10 @@ const padRegistry = new PadRegistry()
 const statusRegistry = new StatusRegistry()
 /** The system desks the extensions declare (`contributes.systemDesks`), mirrored into the DeskSet by setupDock. */
 const systemDeskRegistry = new SystemDeskRegistry()
+/** The titles the manifests give the system desks' toggle commands (`toggleTitle`). */
+const systemToggleTitles = new Map<string, string>()
+/** The panes the extensions pin in the capsule (`contributes.panePills`). */
+const panePillRegistry = new PanePillRegistry(() => renderSystemPills())
 let statusBar: StatusBar | undefined
 const padTypes = new Map<string, PadType>()
 let sidebars: SideBars | undefined
@@ -249,6 +264,8 @@ let focusedPad: FramesPad | undefined
 function setFocusedPad(pad: FramesPad | undefined): void {
   if (pad === focusedPad) return
   focusedPad = pad
+  renderSystemPills()
+  schedulePlaceNote()
   scheduleKeyboardTab()
   for (const id of desks.allDeskIds) desks.desk(id)?.paintFocus()
   for (const p of framePads) p.desk.paintFocus()
@@ -261,6 +278,11 @@ function followFocus(ev: Event): void {
   if (box) { const pad = [...framePads].find(p => p.element === box); if (pad?.isVisible) setFocusedPad(pad); return }
   if (t?.closest?.('#dock')) setFocusedPad(undefined)
 }
+/** Where the toggles of the capsule's targets go back to (return-place-rules.ts). */
+const returnPlaces = new ReturnPlaces()
+let placeTimer: ReturnType<typeof setTimeout> | undefined
+/** A target is being brought forward: the drawer it closes was not closed by the person. */
+let goingToTarget = false
 /** Open/closed and the pane that gets the keyboard back (app/renderer/drawer-rules.ts). Never persisted: the app starts with the drawer closed. */
 let drawerState: DrawerState = CLOSED
 /** The element that had the keyboard when the drawer opened, for when it was not a pane. */
@@ -447,16 +469,13 @@ const $ =<T extends HTMLElement>(id: string): T => {
 const host: PanelHost = {
   getSlot: id => slots.get(id),
   isAsleep: id => asleepPanes.has(id),
-  isSuspended: id => suspended.has(id) || suspended.isResuming(id),
-  isNoSuspend: id => suspended.isNoSuspend(id),
+  isSuspended: id => isSuspendedPane(id),
   takeInput: (id, data) => suspendInput(id, data),
   onUse: id => suspendUse(id),
   attentionOf: id => ({ level: paneAttention(id), lines: attentionLines(slots.get(id)?.attention, seals.messages(id), slots.get(id)?.attentionHeld) }),
-  onSealClick: id => activateSeals(id),
   getStartError: id => startErrors.get(id),
   isStartPending: id => pendingStarts.has(id),
   onAction: (id, action) => { void onPanelAction(id, action) },
-  onRename: (id, name) => { void renameSlot(id, name) },
   onKey: (ev, panel) => {
     if (ev.type !== 'keydown') return false
     if (ev.key === 'Escape' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) {
@@ -486,13 +505,37 @@ const host: PanelHost = {
   onOpenFolder: id => openFolder(id),
   onCopyFolder: id => copyFolder(id),
   onOpenLink: (id, target) => openLink(target, { slotId: id }),
-  onTabMenu: (id, ev) => showTabMenu(id, ev.clientX, ev.clientY),
   isDaemonReady: () => daemonIsReady,
   daemonReady: () => daemonReadyPromise,
   fontsReady: () => appearanceReady,
   queuePosition: id => queue.position(id),
-  lentTip: id => peekCard?.lentSlot === id ? lentNotice('').tip : peekCard?.lentPane === id ? paneLentNotice('').tip : undefined,
-  onPeek: id => peek(id),
+  renameHoldsKeyboard: () => renameRevealing || !!document.activeElement?.closest('.tether-tab input.rename'),
+}
+
+/** The app stopped the pane's idle agent, or is bringing it back. */
+function isSuspendedPane(id: string): boolean { return suspended.has(id) || suspended.isResuming(id) }
+
+const paneTabHost: PaneTabHost = {
+  typeOf: pane => paneTypes.bySaved(pane),
+  // Read from inside the tab's `init` too, when the pane is not in the dockview yet: nothing here looks it up.
+  factsOf: pane => {
+    const s = slots.get(pane.id)
+    const level = paneAttention(pane.id)
+    return {
+      attention: {
+        level,
+        lines: attentionLines(s?.attention, seals.messages(pane.id), s?.attentionHeld),
+        routed: routedAttention(s, id => { const o = slots.get(id); return o ? panelTitle(o) : undefined }, level),
+        busy: tabMark(s) === 'busy' ? tabMarkTip(s) : undefined,
+      },
+      lentTip: peekCard?.lentSlot === pane.id ? lentNotice('').tip : peekCard?.lentPane === pane.id ? paneLentNotice('').tip : undefined,
+      letter: slotTabLetter(pane, s, daemonIsReady),
+      emblemOf: id => personEmblemOf(findPanel(id)?.params),
+    }
+  },
+  close: id => { void closePanel(id) },
+  showMenu: (id, x, y) => showTabMenu(id, x, y),
+  activateSeals: id => activateSeals(id),
 }
 
 // ---------- font size ----------
@@ -609,17 +652,14 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk'): DeskHost {
         const shell: PaneShell = tracked(new PaneShell(type.create()), paneShells, () => shell.id)
         return shell
       },
-      createTabComponent: ({ name }) => {
-        const type = paneTypes.byTab(name)
-        if (!type?.createTab) throw new Error(`aba de painel desconhecida: ${name}`)
-        return type.createTab()
-      },
+      // Whatever the saved tab name: the tab finds its type in `init`, by the pane's id and params (paneTabHost.typeOf).
+      createTabComponent: () => trackedTab(new PaneTab(paneTabHost), paneTabs),
       // The tab strip measures its own overflow ("+N", tab-strip.ts): dockview's scroll-based list is off.
       disableTabsOverflowList: true,
       createRightHeaderActionComponent: () => new TabStripActions({
         describe: id => {
           const s = slots.get(id)
-          return { icon: s ? KIND_ICON[s.kind] ?? 'terminal-window' : (liveTypeOf(paneTypes, id)?.icon as IconName | undefined) ?? 'question', label: findPanel(id)?.api.title ?? id, attention: !!paneAttention(id), busy: s?.turn === 'busy' }
+          return { icon: paneTabs.get(id)?.icon ?? (liveTypeOf(paneTypes, id)?.icon as IconName | undefined) ?? 'question', label: findPanel(id)?.api.title ?? id, attention: !!paneAttention(id), busy: s?.turn === 'busy' }
         },
         showHidden: (x, y, list, pick, opener) => showContextMenu(x, y, list.map(t => ({ icon: t.icon, label: t.label, attention: t.attention, run: () => pick(t.id) })), opener),
         isAsleep: id => asleepPanes.has(id),
@@ -655,7 +695,7 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk'): DeskHost {
     },
     singleFrame: scope instanceof FramesPad,
     onEdge: (target, op, frameId, at) => onEdge(target, op, frameId, at, scope === 'drawer' ? drawer.desk : scope instanceof FramesPad ? scope.desk : undefined),
-    onActivePanelChange: () => { noteActive(currentDesk().activePanel?.id); markSeenIfWatched(); notifyActivePane(); scheduleKeyboardTab() },
+    onActivePanelChange: () => { renderSystemPills(); schedulePlaceNote(); noteActive(currentDesk().activePanel?.id); markSeenIfWatched(); notifyActivePane(); scheduleKeyboardTab() },
     // The desks always paint the Foco de Mesa (it changes only by a click/focus in a desk); a pad with the keyboard and
     // the open drawer paint a neutral outline on their frame instead, never the desk colour.
     focusKind: () => scope === 'drawer' ? 'drawer' : scope instanceof FramesPad ? (focusedPad === scope ? 'keyboard' : 'none') : 'foco',
@@ -687,7 +727,10 @@ function setupDock(): void {
     overflowMenu: (entries, x, y, pick, opener) => showContextMenu(x, y, entries.map(e => ({ icon: 'cards' as const, label: e.attention > 0 ? `${e.name} (${e.attention})` : e.name, ...overflowSealsTrail(e.seals), run: () => pick(e.id) })), opener),
     hint: position => shortcutHint(`desk.go.${position}`),
     move: (id, to) => desks.move(id, to),
-    toggleSystem: id => desks.toggleSystem(id),
+    goToPill: id => {
+      const target = fixedPills().find(t => t.id === id)
+      if (target) { notePlace(); goToTarget(target) }
+    },
     optionsMenu: (x, y, opener) => {
       // A radio pair: the leading icon is the mark (filled = chosen). A ui from before the setting reads as the default.
       const label = ui.fixedDeskLabel ?? DEFAULT_UI.fixedDeskLabel
@@ -719,6 +762,7 @@ function setupDock(): void {
     onDesksChange: () => { renderStrip(); sidebars?.syncDesks(desks.allDeskIds); scheduleSave() },
     onBeforeSwitch: () => { surfaceHosts.suspendAll() },
     onSwitch: id => {
+      schedulePlaceNote()
       if (desks.desks.find(d => d.id === id)?.asleep) wakeDesk(id)
       focusActivePane(); notifyActivePane(); notifySystemDeskActive(); scheduleKeyboardTab()
       // A quick view docked on the desk that left the screen closes (peek.ts checkDock), once the switch has laid out.
@@ -1106,7 +1150,7 @@ async function onAsk(req: AskRequest): Promise<void> {
 
 function renderSlot(slotId: string): void {
   panels.get(slotId)?.render()
-  tabs.get(slotId)?.render()
+  paneTabs.get(slotId)?.refresh()
 }
 
 // ---------- desks ----------
@@ -1155,7 +1199,7 @@ function paneAttention(id: string): 'done' | 'waiting' | undefined {
 
 /** Seals or badges changed: tabs, pills, pad icons and the drawer button are drawn again. */
 function refreshSeals(): void {
-  for (const t of tabs.values()) t.render()
+  for (const t of paneTabs.values()) t.refresh()
   for (const p of panels.values()) p.render()
   renderStrip()
   sidebars?.render()
@@ -1189,8 +1233,8 @@ function notifySystemDeskActive(): void {
 
 /**
  * Declares a system desk for this run: a complete desk outside the queue (no number, no rename, no reorder, not in the
- * next/previous cycle) with a pill in the capsule beside the Gaveta's and a "Ir para <title>" command. The pill, or the
- * command, enters it and, again, goes back to the desk the person was on. What it holds is saved in `systemDesks` of
+ * next/previous cycle) with a pill in the capsule beside the Gaveta's and a "Abrir ou fechar <title>" command. The pill always
+ * goes to it; the command enters it and, again, goes back to the desk and pane the person was in. What it holds is saved in `systemDesks` of
  * layout.json under `id`, and reopens there the next time it is declared. Returns the function that takes it back
  * (undeclares it): the pill and the command go, the person leaves it for the desk they came from, its panels stop being
  * shown, and what it held stays in layout.json untouched.
@@ -1199,8 +1243,8 @@ function declareSystemDesk(decl: { id: string; title: string; icon?: IconName; c
   if (decl.icon) systemIcons.set(decl.id, decl.icon)
   desks.declareSystem({ id: decl.id, name: decl.title, ...(decl.color ? { color: decl.color } : {}) })
   const unregister = commands.register({
-    id: `desk.system.${decl.id}`, title: `Ir para ${decl.title}`, group: GROUP.desk, icon: decl.icon ?? 'cards',
-    run: () => desks.toggleSystem(decl.id),
+    id: `desk.system.${decl.id}`, title: systemToggleTitles.get(decl.id) ?? `Abrir ou fechar ${decl.title}`, group: decl.title, icon: decl.icon ?? 'cards', ignoreRepeat: true,
+    run: () => toggleTarget(decl.id),
   })
   return () => {
     unregister()
@@ -1213,10 +1257,121 @@ function declareSystemDesk(decl: { id: string; title: string; icon?: IconName; c
   }
 }
 
+/** The capsule's fixed pills now, in order. */
+function fixedPills(): PillTarget[] {
+  return pillTargets(desks.systemDesks.map(d => { const pane = systemDeskRegistry.get(d.id)?.pane; return { id: d.id, ...(pane ? { pane } : {}) } }), panePillRegistry.all())
+}
+
+/** A system desk to the front (the open drawer closes); already the visible one, the keyboard goes to its active pane. */
+function enterSystemDesk(id: string): void {
+  if (drawer.isOpen) setDrawerOpen(false)
+  if (desks.activeDeskId === id) focusActivePane()
+  else desks.switchTo(id)
+}
+
+function placeNow(): Place {
+  const pane = currentDesk().activePanel?.id
+  const deskPane = desks.activePanel?.id
+  const desk = desks.activeDeskId
+  return {
+    desk, index: desks.desks.findIndex(d => d.id === desk),
+    ...(pane !== undefined ? { pane } : {}), ...(deskPane !== undefined ? { deskPane } : {}), ...(drawer.isOpen ? { drawer: true as const } : {}),
+  }
+}
+
+/** Notes where the person is now, and drops the note waiting. */
+function notePlace(): void {
+  clearTimeout(placeTimer)
+  placeTimer = undefined
+  if (layoutRestored) returnPlaces.note(placeNow(), fixedPills(), desks.allDeskIds.length)
+}
+
+/**
+ * Notes the place once the navigation settles: entering a desk shows its old pane before the wanted one comes forward.
+ * A timer, not a frame: a hidden window has no frames.
+ */
+function schedulePlaceNote(): void {
+  if (layoutRestored) placeTimer ??= setTimeout(notePlace, 0)
+}
+
+function targetInFront(target: PillTarget, targets: readonly PillTarget[]): boolean {
+  return isInFront(target, targets, { drawerOpen: drawer.isOpen, desk: desks.activeDeskId, focused: currentDesk().activePanel?.id, deskPane: desks.activePanel?.id })
+}
+
+/** Brings a target forward (a pill's click, and its toggle's way in). The caller notes the place first. */
+function goToTarget(target: PillTarget): void {
+  const hadDrawer = drawer.isOpen
+  goingToTarget = true
+  try {
+    goToPill(target, { enterDesk: enterSystemDesk, hasPane: p => !!findPanel(p), revealPane, run: (command, arg) => { void commands.run(command, 'menu', arg) } })
+  } finally { goingToTarget = false }
+  // The drawer gives the focus back a frame later: to what came forward, not to the pane it was opened over.
+  if (hadDrawer && !drawer.isOpen) drawerState = { ...drawerState, returnTo: desks.activePanel?.id }
+  // Its pane may still be on its way (its extension waits for the daemon): what shows meanwhile is not a place.
+  if (target.pane !== undefined && !targetInFront(target, fixedPills())) returnPlaces.hold(placeNow())
+}
+
+/** "Abrir ou fechar" a target of the capsule: brings it forward, or goes back to where the person was. Nothing is closed or woken. */
+function toggleTarget(id: string): void {
+  const targets = fixedPills()
+  const target = targets.find(t => t.id === id)
+  if (!target) return
+  notePlace()
+  if (!targetInFront(target, targets)) { goToTarget(target); return }
+  const to = resolveReturn(returnPlaces.latest(target), target, targets, {
+    queue: desks.desks, system: desks.systemDesks.map(d => d.id), returnDesk: desks.returnDeskId,
+    panes: desk => desks.desk(desk)?.panels.map(p => p.id) ?? [],
+    active: desk => desks.desk(desk)?.activePanel?.id,
+    inDrawer,
+    inPad: (pane, desk, deskPane) => {
+      const pad = framePadOf(pane)
+      return !!pad && (pad.deskId === undefined || pad.deskId === desk) && (pad.panelId === undefined || pad.panelId === deskPane)
+    },
+  })
+  if (to) goBackTo(to)
+}
+
+/** Shows a place again. Unlike revealPane, it never starts an ended agent. */
+function goBackTo(to: Destination): void {
+  if (to.pane !== undefined && peekCard?.paneId === to.pane) peekCard.close({ restoreFocus: false })
+  const hadDrawer = drawer.isOpen
+  if (hadDrawer && to.in !== 'drawer') setDrawerOpen(false)
+  setFocusedPad(undefined)
+  if (to.desk !== desks.activeDeskId) desks.switchTo(to.desk)
+  if (to.deskPane !== undefined) desks.getPanel(to.deskPane)?.api.setActive()
+  if (to.in === 'drawer') setDrawerOpen(true)
+  // Closing the drawer (now or later) gives the focus back to this desk's pane.
+  if (hadDrawer || to.in === 'drawer') drawerState = { ...drawerState, returnTo: desks.activePanel?.id }
+  const pane = to.pane
+  if (pane === undefined) return
+  if (to.in === 'drawer') drawer.desk.getPanel(pane)?.api.setActive()
+  const pad = to.in === 'pad' ? framePadOf(pane) : undefined
+  if (pad) {
+    sidebars?.render() // a panel pad shows the pane that just became active
+    sidebars?.open(pad.padId, false)
+    pad.desk.getPanel(pane)?.api.setActive()
+    setFocusedPad(pad)
+  }
+  // After the frames the desk switch and the drawer asked for: this focus is the last one.
+  requestAnimationFrame(() => focusPane(pane))
+}
+
+function renderSystemPills(): void {
+  if (!strip || !desks) return
+  const targets = fixedPills()
+  const lit = litPill(targets, { desk: desks.activeDeskId, focused: currentDesk()?.activePanel?.id, deskPane: desks.activePanel?.id })
+  strip.renderSystem(targets.map(t => {
+    if (t.kind === 'pane') return { id: t.id, title: t.title, icon: t.icon as IconName, active: t.id === lit }
+    const icon = systemIcons.get(t.id)
+    const badge = badges.get(t.id)
+    return { id: t.id, title: deskName(t.id), ...(icon ? { icon } : {}), active: t.id === lit, attention: deskAttention(t.id), ...(badge ? { badge } : {}) }
+  }))
+}
+
 function renderStrip(): void {
   if (!strip || !desks) return
   strip.render(desks.desks, desks.activeDeskId, deskMarkOf)
-  strip.renderSystem(desks.systemDesks.map(d => ({ id: d.id, title: d.name, ...(systemIcons.has(d.id) ? { icon: systemIcons.get(d.id)! } : {}), active: d.id === desks.activeDeskId, attention: deskAttention(d.id), ...(badges.get(d.id) ? { badge: badges.get(d.id)! } : {}) })))
+  renderSystemPills()
   const active = desks.desks.find(d => d.id === desks.activeDeskId)
   // On the workbench: the line spans the window (over the side bars) and the pads' frames take the colour for the F6 outline.
   // A system desk showing tints the line with its own colour, not with the last queue desk's.
@@ -1245,6 +1400,7 @@ function markSeenIfWatched(): void {
 
 /** The keyboard to a pane, whatever it is: a terminal or a note. */
 function focusPane(id: string): void {
+  if (renameRevealing) return // the keyboard goes to the rename's field (startTabRename)
   const own = panels.get(id) ?? empties.get(id) ?? extensionsPanels.get(id)
   if (own) { own.focus(); return }
   liveTypeOf(paneTypes, id)?.focus?.(id)
@@ -1339,9 +1495,9 @@ async function hibernatePanes(ids: string[], where: string, before?: () => void,
   scheduleSave()
   // The slot keeps the intent (want 'asleep'): a live one through its stop, a stopped one (suspended, ended) through set-want.
   await Promise.all(states.map(s => isLiveSlot(s)
-    ? window.tether.request({ t: 'stop', slotId: s.slotId, why: 'hibernate' })
+    ? hibernations.run(s.slotId, () => window.tether.request({ t: 'stop', slotId: s.slotId, why: 'hibernate' }), () => { renderSlot(s.slotId); refreshSessions() })
     : s.want === 'asleep' ? undefined : window.tether.request({ t: 'set-want', slotId: s.slotId, want: 'asleep' })))
-  for (const s of states) { panels.get(s.slotId)?.render(); tabs.get(s.slotId)?.render() }
+  for (const s of states) renderSlot(s.slotId)
   refreshSessions()
 }
 
@@ -1409,10 +1565,10 @@ function noSuspendMenuEntry(slotId: string): MenuEntry[] {
   return [{ icon: 'push-pin', label: on ? ALLOW_SUSPEND_LABEL : NO_SUSPEND_LABEL, checked: on, run: () => setNoSuspend(slotId, !on) }]
 }
 
-/** "Hibernar guia": a live pane that is not restarting or stopping. */
+/** "Hibernar guia": a live pane that is not restarting or stopping, nor already on its way to sleep. */
 function hibernateMenuEntry(slotId: string): MenuEntry[] {
   const slot = slots.get(slotId)
-  if (!slot || !(isLiveSlot(slot) || suspended.has(slotId)) || slot.restarting || slot.stopping) return []
+  if (!slot || !offersHibernate(slot, suspended.has(slotId), hibernations.has(slotId))) return []
   return [{ icon: 'moon', label: 'Hibernar guia', run: () => { void hibernatePanes([slotId], `da guia "${panelTitle(slot)}"`) } }]
 }
 
@@ -1524,10 +1680,63 @@ function deskTree(): DeskTree {
 /** Where the extensions' group goes in a desk pill's menu: before the first of these that is there. */
 const DESK_MENU_ANCHORS = ['Hibernar mesa', 'Fechar mesa…']
 
-function movePaneToDesk(slotId: string, to: string): boolean {
-  if (!desks.movePanel(slotId, to)) return false
+function movePaneToDesk(slotId: string, to: string, opts?: { inactive?: boolean }): boolean {
+  if (!desks.movePanel(slotId, to, opts)) return false
   refreshSessions(); renderStrip()
   return true
+}
+
+/**
+ * Moving a pane for an owner (the door): what is typed in it is saved first, nothing comes forward and nothing starts. The
+ * mark of having slept with its desk goes, from the panes of its pad too: hibernated stays hibernated, and waking the new
+ * desk does not wake it.
+ */
+async function movePaneQuiet(id: string, from: string, to: string): Promise<PaneMove> {
+  /** Why the pane cannot go; asked again after the save, since the person may have changed something meanwhile. */
+  const refusal = (): PaneMove | undefined => {
+    if (!desks.desk(to) || desks.isSystem(to)) return 'no-desk'
+    if (desks.desks.find(d => d.id === to)?.asleep) return 'desk-asleep'
+    const pad = framePadOf(id)
+    // A frame whose view was never mounted is always a panel pad's (frameOwnerOf), so its panes are another pane's.
+    if (pad?.panelId !== undefined || (!findPanel(id) && savedFrameTabs().some(p => p.id === id))) return 'in-pad'
+    const at = pad ? pad.deskId : desks.deskOf(id)
+    return at === to ? 'already' : at === from ? undefined : 'no-pane'
+  }
+  const first = refusal()
+  if (first) return first
+  if (!(await settledContent(id))) return 'unsaved'
+  const now = refusal()
+  if (now) return now
+  const travelers = [id, ...[...framePads].filter(p => p.panelId === id).flatMap(p => p.desk.panels.map(x => x.id))]
+  const pad = framePadOf(id)
+  const panel = pad?.desk.getPanel(id)
+  const keepView = viewKeeper(id)
+  let moved = false
+  if (pad && panel) {
+    const target = scopePad(padScope(pad.padId, to))
+    if (target) moved = transferPanel(pad.desk, target.desk, id, { ...desks.paneOptions(panel), ...(target.desk.panels.length ? { inactive: true } : {}) } as AddPanelOptions)
+    if (moved) { refreshSessions(); renderStrip() }
+  } else moved = movePaneToDesk(id, to, { inactive: desks.desk(to)!.panels.length > 0 })
+  if (moved) for (const t of travelers) deskSleptPanes.delete(t)
+  keepView()
+  scheduleSave()
+  return moved ? 'moved' : 'cannot'
+}
+
+/**
+ * The focused frame and the keyboard as they are before pane `leaving` goes. The function puts them back if its removal gave
+ * them to the tab that took its place, once now and once after that tab's own focus (focus-follow.ts: the next frame).
+ */
+function viewKeeper(leaving: string): () => void {
+  const desk = currentDesk()
+  const active = desk.activePanel?.id
+  const el = document.activeElement
+  const restore = (): void => {
+    const frame = active !== undefined && active !== leaving ? desk.frameOf(active) : undefined
+    if (frame && desk.activeFrame !== frame) desk.focusFrame(frame.id)
+    if (el instanceof HTMLElement && el !== document.body && el.isConnected && document.activeElement !== el) el.focus()
+  }
+  return () => { restore(); requestAnimationFrame(restore) }
 }
 
 function moveFrameToDesk(slotId: string, to: string): void {
@@ -1738,6 +1947,9 @@ function setDrawerOpen(open: boolean): void {
   }
   document.body.classList.toggle('drawer-open', open)
   drawer.setOpen(open)
+  // The person closed it (no target is being opened over it): going back does not reopen it.
+  if (!open && !goingToTarget) { returnPlaces.forgetDrawer(desks.activeDeskId); notePlace() }
+  schedulePlaceNote()
   renderStrip()
   if (open) {
     if (drawer.desk.panels.length === 0) { void quickShell(); renderDrawerButton() }
@@ -1756,7 +1968,7 @@ function focusDrawer(): void {
 }
 
 function restoreFocusAfterClose(): void {
-  if (drawer.isOpen) return
+  if (drawer.isOpen || renameRevealing) return // closed to show a tab being renamed: that one stays in front
   const target = focusAfterClose(drawerState.returnTo, id => desks.getPanel(id) !== undefined, desks.activePanel?.id)
   if (target) {
     desks.getPanel(target)?.api.setActive()
@@ -1906,24 +2118,8 @@ function wakeQuickPane(paneId: string, what: 'desk' | 'pane'): Promise<string | 
   return startSlot(paneId).then(said)
 }
 
-/** A pane's tab shows the discreet eye while its content is in the card (a slot's tab draws its own: SlotTab, lentTip). */
-function paintPaneEye(paneId: string, lent: boolean): void {
-  if (slots.has(paneId)) { tabs.get(paneId)?.render(); return }
-  const tab = findPanel(paneId)?.view.tab.element
-  if (!tab) return
-  let eye = tab.querySelector<HTMLElement>(':scope > .peek-tab-eye')
-  if (lent && !eye) {
-    eye = document.createElement('span')
-    eye.className = 'peek-tab-eye'
-    eye.title = paneLentNotice('').tip
-    eye.append(icon('eye'))
-    tab.insertBefore(eye, tab.querySelector(':scope > .close, :scope > button.close'))
-    tab.dataset.spied = 'true'
-  } else if (!lent) {
-    eye?.remove()
-    delete tab.dataset.spied
-  }
-}
+/** A pane's content went to the card or came back: its tab shows or drops the discreet eye (lentTip in paneTabHost.factsOf). */
+function paintPaneEye(paneId: string): void { paneTabs.get(paneId)?.refresh() }
 
 /** The element that owns the context menu whose item is running right now (set around `item.run()`): where a peek the item opens gives the keyboard back. */
 let menuRunOwner: HTMLElement | undefined
@@ -2174,7 +2370,7 @@ function peekHost(): PeekHost {
     }),
     openHere: slotId => revealPane(slotId),
     goToTab: slotId => revealPane(slotId),
-    onLendChange: slotId => { tabs.get(slotId)?.render() },
+    onLendChange: slotId => { paneTabs.get(slotId)?.refresh() },
     closeHint: () => shortcutHint(PEEK_CLOSE_COMMAND),
     toggleHint: () => shortcutHint('drawer.toggle'),
     lendPane,
@@ -2528,18 +2724,25 @@ function mountFrame(key: string): boolean {
 /**
  * "Focar guia": a pane of a frame to the front, active and focused. Its owner comes forward with it (a panel pad shows
  * its owner's frame); a closed owner is reopened first (its slot resumes), since only a live panel's frame can be shown.
+ * `start: false` shows them without starting a stopped slot (the pane's or its owner's). `shown` runs right after the pane
+ * was brought to the front; false (and no `shown`) when it cannot be.
  */
-function focusGuide(id: string): void {
+function focusGuide(id: string, opts: { start?: boolean; shown?: () => void } = {}): boolean {
+  const show = (): void => { revealPane(id, opts.start); opts.shown?.() }
   const pad = framePadOf(id)
   const owner = pad?.panelId
-  if (!pad || !owner || findPanel(owner)) { revealPane(id); return }
-  if (!liveTypeOf(paneTypes, owner)?.closedEntry?.(owner)?.reopen()) return
+  if (!pad || !owner || findPanel(owner)) { show(); return true }
+  const closed = liveTypeOf(paneTypes, owner)?.closedEntry?.(owner)
+  if (!closed) return false
+  if (opts.start === false && slots.has(owner)) openSlot(owner, false)
+  else if (!closed.reopen()) return false
   toldLoose?.delete(frameKeyOf(pad.padId, owner))
   afterFrames()
   // The reopened panel may take a few frames to be placed; the pane goes to the front once its owner is there.
   let tries = 60
-  const wait = (): void => { if (findPanel(owner) || --tries <= 0) revealPane(id); else requestAnimationFrame(wait) }
+  const wait = (): void => { if (findPanel(owner) || --tries <= 0) show(); else requestAnimationFrame(wait) }
   requestAnimationFrame(wait)
+  return true
 }
 
 /** "Fechar guia": the pane closes the way its tab's × closes it (a slot's pane asks what to do with the process). */
@@ -2719,10 +2922,41 @@ async function renamePaneTo(id: string, name: string): Promise<boolean> {
   if (slots.has(id)) return renameSlot(id, name.trim())
   const panel = findPanel(id)
   const clean = name.trim()
-  if (!panel || !clean || liveTypeOf(paneTypes, id)?.rename) return false
+  if (!panel || !clean || hasOwnRename(liveTypeOf(paneTypes, id), false)) return false
   panel.api.setTitle(clean)
   scheduleSave()
   return true
+}
+
+/** A tab out of view is coming forward to be renamed: no pane takes the keyboard until its field opens. */
+let renameRevealing = false
+
+/**
+ * The rename field on that pane's tab (the menus, F2, TetherUi.panes.startRename). A tab in view opens it at once; one out of
+ * view comes forward first ("Focar guia", but starting nothing). False, with the screen as it was, when there is no field to
+ * open or showing the tab would close its quick view or wake its desk (renameRoute).
+ */
+async function startTabRename(id: string): Promise<boolean> {
+  const tab = paneTabs.get(id)
+  const panel = findPanel(id)
+  if (!tab || !panel) return false
+  const desk = paneDeskOf(id)
+  const route = renameRoute({
+    canRename: tab.canRename(),
+    inView: tabInView(tabPlaceOf(id, panel)),
+    behindCard: !!peekCard?.isOpen && (peekCard.isModal || [peekCard.paneId, peekCard.slotId].includes(id)),
+    wakesDesk: desk?.asleep === true && desk.id !== desks.activeDeskId,
+  })
+  if (route === 'open') return tab.startRename()
+  if (route === 'none' || renameRevealing) return false
+  renameRevealing = true
+  try {
+    if (!await new Promise<boolean>(done => { if (!focusGuide(id, { start: false, shown: () => done(true) })) done(false) })) return false
+    // The reveal hands the keyboard over on the next frame: asked for after it, this comes last in that frame.
+    await new Promise(next => requestAnimationFrame(next))
+    const shown = findPanel(id)
+    return !!shown && tabInView(tabPlaceOf(id, shown)) && (paneTabs.get(id)?.startRename() ?? false)
+  } finally { renameRevealing = false }
 }
 
 // ---------- starting slots ----------
@@ -2971,6 +3205,7 @@ async function restoreLayout(): Promise<void> {
   initEmblems(layoutFile.emblems, emblemHost)
   layoutRestored = true
   door.layoutRestored()
+  schedulePlaceNote()
   startSuspendSweep()
   scheduleKeyboardTab()
   recomputeProjects()
@@ -3034,7 +3269,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
     daemonIsReady = true
     resolveDaemonReady()
     for (const p of panels.values()) p.render()
-    for (const t of tabs.values()) t.render()
+    for (const t of paneTabs.values()) t.refresh()
   } else {
     // Reconnected (the daemon was restarted): hide panels it no longer knows, re-attach the rest. An empty
     // list is not trusted, and hiding is not a change the person made: the saved layout stays as it was.
@@ -3045,7 +3280,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
     await discardPendingSave()
     for (const p of panels.values()) { p.render(); void p.reattach() }
     recomputeProjects()
-    for (const t of tabs.values()) t.render()
+    for (const t of paneTabs.values()) t.refresh()
     refreshSessions()
   }
   autoStartPanels()
@@ -3057,6 +3292,8 @@ async function onConnection(state: ConnectionState): Promise<void> {
 let asleepPanes = new Set<string>()
 /** Panes put to sleep by their desk's hibernation (layout `deskSleptPanes`): the ones waking the desk resumes. */
 let deskSleptPanes = new Set<string>()
+/** Panes whose hibernation's stop the daemon has not answered: "Hibernar guia" is not offered (hibernate-rules.ts). */
+const hibernations = new HibernationStops()
 
 // ---------- panes suspended to save resources (app/renderer/suspend.ts) ----------
 
@@ -3336,10 +3573,10 @@ function reopenBackPanel(slotId: string, s: SlotState): IDockviewPanel {
  * A pane to the front and focused, wherever it lives — any desk, the drawer, a pad (of a desk or global): a slot's pane
  * through openSlot (which also restarts an ended agent), any other the same way: its place opens, its tab is activated.
  */
-function revealPane(id: string): void {
+function revealPane(id: string, start = true): void {
   // The pane in the quick view goes back to its tab first: what comes forward is the tab whole.
   if (peekCard?.paneId === id) peekCard.close({ restoreFocus: false })
-  if (slots.has(id)) { openSlot(id); requestAnimationFrame(() => focusPane(id)); return }
+  if (slots.has(id)) { openSlot(id, start); requestAnimationFrame(() => focusPane(id)); return }
   const panel = findPanel(id)
   if (!panel) return
   if (drawer.desk.getPanel(id)) {
@@ -3782,10 +4019,11 @@ function rowIcon(name: string): SVGSVGElement[] {
 /**
  * A floating menu at (x, y), closed by a click anywhere else, Esc, or picking an item. `opener` is the button that
  * opened it: it reads aria-expanded while the menu is up, and Esc (or a pick that leaves nothing focused) gives the
- * focus back to it. Keys: Up/Down (wrapping), Home/End, Enter/Space, Esc, Tab (closes).
+ * focus back to it. Keys: Up/Down (wrapping), Home/End, Enter/Space, Esc, Tab (closes). `onClose` runs however it closes.
+ * Opened from a modal dialog it lives inside the dialog, in the top layer: outside, it would be inert and under it.
  */
-function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpener?: HTMLElement): void {
-  if (menuCapture) { menuCapture.push(...items); return }
+function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpener?: HTMLElement, onClose?: () => void): SelectMenu | undefined {
+  if (menuCapture) { menuCapture.push(...items); return undefined }
   const opener = explicitOpener ?? menuOpener
   menuOpener = undefined
   const active = document.activeElement
@@ -3797,6 +4035,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const close = (refocus: boolean): void => {
     menu.remove(); document.removeEventListener('click', onDoc, true); document.removeEventListener('keydown', onKey, true)
     opener?.setAttribute('aria-expanded', 'false')
+    onClose?.()
     if (refocus && owner?.isConnected) owner.focus()
   }
   const onDoc = (ev: Event): void => { if (!menu.contains(ev.target as Node)) close(false) }
@@ -3857,7 +4096,9 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     return li
   }
   for (const item of items) menu.append(rowOf(item, false))
-  document.body.append(menu)
+  const modal = opener?.closest('dialog:modal')
+  ;(modal ?? document.body).append(menu)
+  if (modal) { menu.popover = 'manual'; menu.showPopover() }
   // Keep it on screen: measure, then clamp to the window.
   const r = menu.getBoundingClientRect()
   menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`
@@ -3865,6 +4106,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   document.addEventListener('click', onDoc, true)
   document.addEventListener('keydown', onKey, true)
   menu.querySelector<HTMLElement>('li[role^=menuitem]')?.focus()
+  return { element: menu, close: () => close(false) }
 }
 
 /**
@@ -3949,7 +4191,7 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
   })
   if (!opts.rename && !opts.extra?.length && !opts.goLast) return [focus, close, SEP, ...rest]
   // A pane type with its own rename (the note renames its file) keeps its row.
-  const renameRun = opts.rename && !liveTypeOf(paneTypes, id)?.rename ? opts.rename : undefined
+  const renameRun = opts.rename && !hasOwnRename(liveTypeOf(paneTypes, id), slots.has(id)) ? opts.rename : undefined
   const renameRow = renameRun ? { icon: 'pencil-simple' as const, label: 'Renomear…', run: () => renameRun() } : undefined
   const full = opts.goLast ? {
     go: { ...focus, label: GO_PANE_LABEL },
@@ -4051,7 +4293,7 @@ function slotMenuEntries(slot: SlotState): MenuEntry[] {
     { icon: 'square-half', label: 'Novo painel na borda do quadro…', run: () => { void openNewDialog({ reference: slotId, target: { level: 'frame', placement: 'right' } }) } },
     { icon: 'columns', label: `${NEW_FRAME_LABEL}…`, run: () => { void openNewDialog({ reference: slotId, target: { level: 'desk', placement: 'right' } }) } },
     SEP,
-    { icon: 'pencil-simple', label: 'Renomear…', run: () => tabs.get(slotId)?.startRename() },
+    { icon: 'pencil-simple', label: 'Renomear…', run: () => { void startTabRename(slotId) } },
     { icon: 'sliders-horizontal', label: 'Trocar perfil…', standalone: true, run: () => { void switchProfile(slotId) } },
     ...restartMenuEntry(slotId),
     ...suspendMenuEntry(slotId),
@@ -4293,8 +4535,6 @@ const emptyHost: EmptyHost = {
     p.api.updateParameters(withEmpty(panel.cwd || undefined, panel.origin))
     scheduleSave()
   },
-  onTabMenu: (id, ev) => showTabMenu(id, ev.clientX, ev.clientY),
-  onClose: id => { const p = findPanel(id); if (p) removeAnyPanel(p) },
 }
 
 /**
@@ -4513,6 +4753,31 @@ function closeSlotless(id: string): void {
   if (panel) { closedByPerson.add(id); removeAnyPanel(panel) }
 }
 
+/** How long a pane's content has to be saved; shorter than the daemon's wait (SLEEP_ANSWER_MS), so no pane closes after 'no-app'. */
+const SETTLE_MS = 5_000
+
+/** Whether what is typed in a pane is safe now (saved in time, or nothing to lose). */
+async function settledContent(id: string): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), SETTLE_MS) })
+  const safe = await Promise.race([liveTypeOf(paneTypes, id)?.settle?.(id) ?? true, late])
+  clearTimeout(timer)
+  return safe
+}
+
+/** `closeSlotless` for an owner (the door): the pane's content is saved first, and the pane stays open when it cannot be. */
+async function closeSlotlessSettled(id: string): Promise<'closed' | 'no-pane' | 'unsaved'> {
+  if (slots.has(id)) return 'no-pane'
+  if (!findPanel(id)) {
+    // A pane kept in a pad frame never shown: its view is built (hidden), so it closes like any other.
+    const saved = savedFrameTabs().find(p => p.id === id)
+    if (!saved || !mountFrame(saved.key) || !findPanel(id)) return 'no-pane'
+  }
+  if (!(await settledContent(id))) return 'unsaved'
+  if (!findPanel(id)) return 'no-pane'
+  closeSlotless(id)
+  return 'closed'
+}
 
 // ---------- reopen the last closed pane (Ctrl+Shift+T) ----------
 // What closing leaves behind, newest last: a slot (it stays in the tetherd, "Rodando sem painel" / "Encerrados", and
@@ -4777,7 +5042,7 @@ const commandHost: CommandHost = {
   splitEmpty: (target, origin) => splitEmpty(target, origin),
   newEmptyDesk: () => newEmptyDesk(),
   activePane: scope => { const id = scope === 'desk' ? currentDesk().activePanel?.id : commandPaneId(); return id && (slots.has(id) || liveTypeOf(paneTypes, id)) ? id : undefined },
-  renamePane: id => { const type = liveTypeOf(paneTypes, id); if (type?.rename) type.rename(id); else tabs.get(id)?.startRename() },
+  renamePane: id => { void startTabRename(id).then(opened => { if (!opened) liveTypeOf(paneTypes, id)?.rename?.(id) }) },
   switchProfile: id => { if (slots.has(id)) void switchProfile(id) },
   restartAgent: id => { if (slots.has(id)) void restartAgent(id) },
   asleepMenu: () => {
@@ -4790,7 +5055,7 @@ const commandHost: CommandHost = {
   toggleUnread: id => { const s = slots.get(id); if (s) void setUnread(id, !s.attentionHeld) },
   suspendPane: id => { void suspendPane(id) },
   toggleNoSuspend: id => setNoSuspend(id, !suspended.isNoSuspend(id)),
-  hibernatePane: id => { const s = slots.get(id); if (s && (isLiveSlot(s) || suspended.has(id))) void hibernatePanes([id], `da guia "${panelTitle(s)}"`) },
+  hibernatePane: id => { const s = slots.get(id); if (s && (isLiveSlot(s) || suspended.has(id)) && !hibernations.has(id)) void hibernatePanes([id], `da guia "${panelTitle(s)}"`) },
   toggleDetails: id => { if (slots.has(id)) togglePaneDetails(id) },
   copyLink: id => copyPaneLink(id),
   copyFolder: id => { const f = liveTypeOf(paneTypes, id)?.folderOf?.(id); if (f) window.tether.writeClipboard(f); else if (slots.has(id)) copyFolder(id) },
@@ -4988,8 +5253,6 @@ const extensionsHost: ExtensionsHost = {
   },
   setEnabled: async (id, on) => { await window.tether.setExtensionEnabled(id, on) },
   relaunch: () => window.tether.command('relaunch-app'),
-  onTabMenu: (id, ev) => showTabMenu(id, ev.clientX, ev.clientY),
-  onClose: id => { void closePanel(id) },
 }
 
 const dispatcher = new ChordDispatcher({
@@ -5256,19 +5519,22 @@ function setupUi(): void {
       }
     }
   }, true)
-  // Alt+click on the tab of any pane that is not a slot's (a slot's tab, SlotTab, has its own) opens that pane's quick view.
-  // The pointerdown is stopped from activating the tab (dockview activates unless it is already defaultPrevented); the peek runs on the click.
+  // Alt+click on the tab of any pane opens its quick view: a slot's as the agent's card (peek), any other as its pane (peekPane).
+  // The pointerdown is stopped from activating the tab (dockview activates unless it is already defaultPrevented); the peek
+  // runs on the click, so a drag that began on the tab never peeks. This runs before the tab's own buttons and the rename's
+  // field, which keep their clicks (ownsPress).
   const peekTabOf = (ev: MouseEvent): string | undefined => {
-    if (!isPeekClick(ev) || !(ev.target instanceof Element)) return undefined
-    // dockview's own tab wraps every tab renderer (the core's `.tether-tab`, a channel's `.ch-tab`, an extension's own).
+    if (!isPeekClick(ev) || !(ev.target instanceof Element) || ownsPress(ev.target)) return undefined
+    // dockview's own tab wraps the core's (`.tether-tab`).
     const tabEl = ev.target.closest('.dv-tab')
-    const id = tabEl ? allPanels().find(p => p.view.tab.element === tabEl || p.view.tab.element.contains(tabEl) || tabEl.contains(p.view.tab.element))?.id : undefined
-    return id && !slots.has(id) ? id : undefined
+    return tabEl ? allPanels().find(p => p.view.tab.element === tabEl || p.view.tab.element.contains(tabEl) || tabEl.contains(p.view.tab.element))?.id : undefined
   }
   document.addEventListener('pointerdown', ev => { if (peekTabOf(ev)) ev.preventDefault() }, true)
   document.addEventListener('click', ev => {
     const id = peekTabOf(ev)
-    if (id) { ev.preventDefault(); ev.stopPropagation(); peekPane(id, { from: ev.target instanceof HTMLElement ? ev.target : undefined }) }
+    if (!id) return
+    ev.preventDefault(); ev.stopPropagation()
+    if (slots.has(id)) peek(id); else peekPane(id, { from: ev.target instanceof HTMLElement ? ev.target : undefined })
   }, true)
   // Esc outside a terminal closes the drawer (the dispatcher left it alone: no chord was pending); after it, the builder
   // mode's (a lower priority: an Esc the drawer, a popup, a menu or a dialog took never leaves the builder).
@@ -5600,7 +5866,7 @@ function setupTestHooks(): void {
     detachPane: slotId => { void closePanel(slotId, { ask: false }) },
     describePane: id => describePane(id),
     fontSize: () => appearance.fontSize,
-    startRename: slotId => tabs.get(slotId)?.startRename(),
+    startRename: slotId => { void startTabRename(slotId) },
     profiles: () => profiles,
     openProfiles,
     switchProfile: slotId => { void switchProfile(slotId) },
@@ -5746,20 +6012,24 @@ function registerCorePaneTypes(): void {
   paneTypes.register(live(emptyPaneLayout, {
     icon: 'plus',
     create: () => { const p: EmptyPanel = tracked(new EmptyPanel(emptyHost), empties, () => p.id); return p },
-    createTab: () => new EmptyTab(emptyHost),
+    tab: emptyTab(id => { const p = findPanel(id); if (p) removeAnyPanel(p) }),
     has: id => empties.has(id),
     cwdOf: id => empties.get(id)?.cwd || undefined,
   }))
   paneTypes.register(live(extensionsLayout, {
     icon: 'puzzle-piece',
     create: () => { const p: ExtensionsPanel = tracked(new ExtensionsPanel(extensionsHost), extensionsPanels, () => p.id); return p },
-    createTab: () => new ExtensionsTab(extensionsHost),
+    tab: extensionsTab(id => { void closePanel(id) }),
     has: id => extensionsPanels.has(id),
   }))
   paneTypes.register(live(terminalLayout, {
     icon: 'terminal',
     create: () => { const p: TerminalPanel = peekYieldsTo(tracked(new TerminalPanel(host), panels, () => p.slotId)); return p },
-    createTab: () => trackedTab(new SlotTab(host, id => { void closePanel(id) }), tabs),
+    tab: terminalTab({
+      stateOf: id => ({ slot: slots.get(id), daemonReady: daemonIsReady, asleep: asleepPanes.has(id), suspended: isSuspendedPane(id), noSuspend: suspended.isNoSuspend(id) }),
+      close: id => { void closePanel(id) },
+      rename: (id, name) => { void renameSlot(id, name) },
+    }),
     has: id => slots.has(id),
     cwdOf: id => slots.get(id)?.cwd,
     // Reopening a slot resumes it, as the closed-slots menu does; it makes sense while the slot exists without a pane.
@@ -5832,7 +6102,11 @@ function contributeDeclared(manifest: ExtensionManifest, store: DisposableStore)
   // Pads: the strip draws them from the manifest; each gets its own toggle command (VS Code registers an "open" command per view container).
   for (const s of c.status ?? []) store.add(statusRegistry.declare({ ...s, extension: manifest.id }))
   // System desks: declared in the registry; the dock mirrors them into the DeskSet (and takes them back with the store).
-  for (const d of c.systemDesks ?? []) store.add(systemDeskRegistry.declare({ ...d, extension: manifest.id }))
+  for (const d of c.systemDesks ?? []) {
+    if (d.toggleTitle) systemToggleTitles.set(d.id, d.toggleTitle) // before the declaration, which may register the command
+    store.add(systemDeskRegistry.declare({ ...d, extension: manifest.id }))
+  }
+  for (const p of c.panePills ?? []) store.add(panePillRegistry.declare(manifest.id, p))
   for (const p of c.pads ?? []) {
     store.add(padRegistry.register({ ...p, extension: manifest.id }))
     store.add(toDisposable(commands.register({
@@ -5850,15 +6124,13 @@ function registerPlaceholders(manifest: ExtensionManifest, failed: boolean): voi
   const placeholderHost: DisabledPaneHost = {
     extension: () => ({ name: manifest.displayName, failed }),
     showExtensions: () => openExtensions(),
-    onTabMenu: (id, x, y) => showTabMenu(id, x, y),
-    onClose: id => closeSlotless(id),
   }
   for (const t of manifest.contributes?.paneTypes ?? []) {
     if (paneTypes.get(t.id)) continue
     paneTypes.register({
       ...t, hasSlot: false, icon: 'puzzle-piece',
       create: () => { const p: DisabledPane = tracked(new DisabledPane(placeholderHost), placeholders, () => p.id); return p },
-      createTab: () => new DisabledTab(placeholderHost),
+      tab: disabledTab(id => closeSlotless(id)),
       has: id => placeholders.has(id) && (!t.owns || paneTypes.bySaved({ id, params: findPanel(id)?.params }) === paneTypes.get(t.id)),
       focus: id => placeholders.get(id)?.focus(),
       tabMenu: (id, x, y) => showContextMenu(x, y, [
@@ -5951,7 +6223,11 @@ function activateRendererExtensions(): void {
         personEmblem: paneId => { const p = findPanel(paneId); return p ? personEmblemOf(p.params) : undefined },
         emblemMenu: (paneId, x, y) => { if (findPanel(paneId)) openEmblemMenu(paneId, x, y) },
         rename: (paneId, name) => renamePaneTo(paneId, name),
+        refreshTab: paneId => paneTabs.get(paneId)?.refresh(),
+        startRename: paneId => startTabRename(paneId),
         closeGuide: (paneId, opts) => door.closeGuide(paneId, opts?.process),
+        closeSlotless: paneId => door.closeSlotless(paneId),
+        moveQuiet: (paneId, from, to) => door.moveQuiet(paneId, from, to),
         hibernate: paneId => door.hibernate(paneId),
         suspend: paneId => door.suspend(paneId),
         tabMenu: (provider, opts) => add(door.paneMenu(id, provider, opts)),
@@ -6075,7 +6351,7 @@ function activateRendererExtensions(): void {
       },
       menus: {
         app: (item: RegistryMenuItem<CommandContext>) => add(menuRegistry.appendMenuItem(MenuId.App, item as RegistryMenuItem)),
-        context: (x, y, entries: ContextMenuEntry[]) => showContextMenu(x, y, fromExtMenu(entries)),
+        context: (x, y, entries: readonly ContextMenuRow[], opener) => showContextMenu(x, y, fromExtMenu(entries), opener),
       },
       links: {
         follow: (target, origin) => openLink(target, origin),
@@ -6188,6 +6464,12 @@ function activateRendererExtensions(): void {
           return add(handle)
         },
       },
+      panePills: {
+        toggle: pillId => {
+          if (!manifest.contributes?.panePills?.some(p => p.id === pillId)) throw new Error(`ícone de guia não declarado no manifesto de ${id}: ${pillId}`)
+          toggleTarget(pillId)
+        },
+      },
       systemDesks: {
         setBadge: (deskId, badge) => { ownSystemDesk(deskId); if (badges.set(id, deskId, badge)) renderStrip() },
         toggle: deskId => { ownSystemDesk(deskId); desks.toggleSystem(deskId) },
@@ -6288,6 +6570,7 @@ manager = new ProfileManager({
   delete: id => window.tether.deleteProfile(id),
   reload: loadProfiles,
 })
+setSelectMenu((x, y, rows, opener, onClose) => showContextMenu(x, y, fromExtMenu(rows), opener, onClose))
 themeDialog = new TerminalThemeDialog({
   appearance: () => appearance,
   scheme: () => theme.scheme,

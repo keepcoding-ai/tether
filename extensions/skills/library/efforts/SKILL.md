@@ -51,6 +51,20 @@ efforts_set  {"effort": "e_…", "now": "montando o resumo", "next": "gráficos 
 
 A nota é para quem assumir depois de você, ou para a pessoa que abrir a frente: o que foi feito, o que foi descoberto, onde estão as coisas. Não é diário de cada comando. `efforts_set` com `""` num campo o limpa.
 
+Trabalho de vários passos: mantenha o checklist da frente, um gesto por chamada. `agent` são os seus marcos; `user` é o que fica para a pessoa fazer (não cobre).
+
+```
+efforts_check {"effort": "e_…", "op": "add", "text": "Montar o resumo"}                    // list "agent" é o padrão; a resposta traz o id (s1…)
+efforts_check {"effort": "e_…", "op": "add", "text": "Gráfico por região", "parent": "s1"}  // s1 vira grupo
+efforts_check {"effort": "e_…", "op": "set", "item": "s2", "state": "doing"}               // queued, doing ou done
+```
+
+Cada lista é marcada por quem faz o trabalho. Você nunca marca `user`: só a pessoa marca, e o passo nasce a fazer (`add` sem `state`); ali você acrescenta, renomeia, move e tira. A pessoa nunca marca nem altera `agent`. Só troca de lista o passo a fazer, com tudo dentro dele a fazer. 
+
+Você também não muda o que a marca da pessoa quer dizer. Em `user`, um passo feito, ou um grupo com algo feito dentro, fica com o mesmo texto e o mesmo pai (só muda de ordem entre os irmãos), e um passo feito não recebe passos dentro. Tirar ou mover um passo a fazer é recusado quando algum grupo passaria a aparecer como feito. Se o trabalho mudou, acrescente outro passo, a fazer. Tirar um passo feito, ou um grupo inteiro, pode, desde que nenhum grupo acima passe a feito.
+
+`rename`, `move` e `remove` ajustam. O estado de um grupo vem dos passos dentro dele: marque os passos, não o grupo. O progresso conta só os passos sem filhos.
+
 ### 3. Status
 
 `doing` enquanto trabalha; `stalled` quando está parado esperando algo (diga o quê em `now` ou numa nota); `queued` se ainda não começou. `review` e `done` vêm do fechamento (passo 6). Uma frente em `doing` sem nota nova há muito tempo parece abandonada: ou anote, ou mude o status para o que é verdade.
@@ -76,6 +90,7 @@ Se outro agente ou a pessoa abriu uma decisão que cabe a você:
 efforts_answer {"effort": "e_…", "decision": "d1", "answer": "Excluir, são devoluções"}
 efforts_answer {"effort": "e_…", "decision": "d1", "choice": 0}      // a primeira opção é 0
 efforts_unanswer {"effort": "e_…", "decision": "d1"}                 // desfaz uma resposta sua dada errada
+efforts_edit_decision {"effort": "e_…", "decision": "d1", "question": "…", "options": ["A", "B"]}   // corrige uma decisão ABERTA (o que faltar fica; "options": [] tira a lista; o texto antigo fica na Atividade)
 ```
 
 ### 6. Anexos e código

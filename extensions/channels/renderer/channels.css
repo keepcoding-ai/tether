@@ -111,7 +111,7 @@
 .ch-composer-slot:empty { display: none; }
 .ch-say { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--frame-bg); }
 .ch-say-to { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--fg-dim); }
-.ch-dsel { height: 24px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: 12px var(--ui); max-width: 100%; }
+.ch-dsel { height: 26px; font-size: 12px; }
 .ch-field { box-sizing: border-box; width: 100%; min-height: 52px; max-height: 160px; resize: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: calc(13px * var(--ch-text-scale, 1))/1.45 var(--ui); }
 /* The "@" list floats over the box, above the caret's line. A mark ("calado", "não ouve agora") is dim, like the member list's. */
 .ch-say { position: relative; }
@@ -154,7 +154,7 @@
 .ch-reply-x { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
 .ch-reply-x:hover { background: var(--bg-hover); color: var(--fg); }
 .ch-reply-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ch-field:focus-visible, .ch-dsel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ch-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-say-error { font-size: 12px; color: var(--fg-dim); border-left: 3px solid var(--fg-dim); padding: 2px 8px; }
 .ch-say-error[hidden] { display: none; }
 .ch-say-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--fg-dim); }
@@ -214,14 +214,6 @@ button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .ch-state[data-tone="on"]::before { background: var(--ok); }
 .ch-state[data-tone="wait"]::before { background: var(--warn); }
 
-.ch-tab { display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 2px; font: 12.5px var(--ui); }
-.ch-tab svg.ph { width: 13px; height: 13px; flex: none; }
-.ch-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ch-tab .close { background: none; border: 0; padding: 2px; margin-left: auto; color: var(--fg-dim); line-height: 0; border-radius: 3px; display: inline-flex; flex: none; visibility: hidden; cursor: pointer; }
-.ch-tab .close:hover { background: var(--bg-hover-2); color: var(--fg); }
-.dv-active-tab .ch-tab .close, .ch-tab:hover .close, .ch-tab .close:focus-visible { visibility: inherit; }
-body.no-tab-close .ch-tab .close { display: none; }
-
 /* U3, the marks. The only orange of the channels is what is said to the person (P1): the bar "novas para você", the "para você" of
    a line, the popover row and the seal the app draws on the tab. Lines for everyone are the quiet ring (no colour, no number). */
 .ch-msg.ch-flash { animation: ch-flash 1.8s ease-out; }
@@ -230,17 +222,32 @@ body.no-tab-close .ch-tab .close { display: none; }
 .ch-newbar.me { background: var(--x-alert); color: var(--x-alert-foreground, var(--bg)); }
 .ch-msg.to-me .ch-dest { color: var(--x-alert); font-weight: 600; }
 .ch-ring { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--fg-dim); flex: none; display: inline-block; box-sizing: border-box; opacity: .85; }
-
-.ch-tab .ch-ring, .ch-tab .ch-att { margin-left: 2px; }
-.ch-tab .ch-ring[hidden], .ch-tab .ch-att[hidden] { display: none; }
-.ch-tab .ch-att { margin-left: 4px; }
-.ch-att { min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; flex: none; background: var(--x-alert); color: var(--x-alert-foreground, var(--bg)); font: 700 10.5px/16px var(--ui); text-align: center; display: inline-block; }
 .ch-unseen { color: var(--x-alert); }
 .ch-unseen::before, .ch-unseen::after { border-color: color-mix(in srgb, var(--x-alert) 50%, transparent); }
 
 .ch-pop { padding: 6px 0; font-size: 12.5px; }
 .ch-pop-head { margin: 0; padding: 6px 12px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
 .ch-pop-empty { margin: 0; padding: 8px 12px; color: var(--fg-dim); }
+.ch-pop-group { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 12px; border: 0; background: none; color: var(--fg-dim); font: inherit; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; text-align: left; cursor: pointer; }
+.ch-pop-group:hover, .ch-pop-group:focus-visible { background: var(--bg-hover); color: var(--fg); }
+.ch-pop-caret { display: inline-flex; flex: none; width: 12px; height: 12px; }
+.ch-pop-caret .ph { width: 12px; height: 12px; }
+.ch-pop-group-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-pop-group-count { font-weight: 400; font-variant-numeric: tabular-nums; }
+.ch-pop-group-sign { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; font-size: 11px; white-space: nowrap; }
+.ch-pop-group-sign.me { color: var(--x-alert); font-weight: 600; }
+.ch-pop-item { display: flex; align-items: stretch; }
+.ch-pop-item:hover, .ch-pop-item:focus-within { background: var(--bg-hover); }
+.ch-pop-item > .ch-pop-row { flex: 1 1 auto; width: auto; min-width: 0; }
+.ch-pop-star { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; padding: 0; border: 0; background: none; color: var(--fg-dim); cursor: pointer; }
+.ch-pop-star svg.ph { width: 14px; height: 14px; }
+.ch-pop-star:hover, .ch-pop-star:focus-visible { color: var(--fg); }
+.ch-pop-star:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ch-pop-star[aria-pressed="true"] { color: var(--accent); }
+/* Without a star the button waits: it shows on hover and on focus (Tab reaches it); on touch it is always there. */
+.ch-pop-star[aria-pressed="false"] { opacity: 0; }
+.ch-pop-item:hover .ch-pop-star, .ch-pop-item:focus-within .ch-pop-star { opacity: 1; }
+@media (hover: none) { .ch-pop-star[aria-pressed="false"] { opacity: 1; } }
 .ch-pop-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 12px; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .ch-pop-row:hover, .ch-pop-row:focus-visible { background: var(--bg-hover); }
 .ch-pop-row svg.ph { width: 14px; height: 14px; flex: none; color: var(--fg-dim); }

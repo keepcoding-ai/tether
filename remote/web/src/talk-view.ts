@@ -7,6 +7,7 @@
 //   - on a touch screen, Enter breaks the line (the button sends); with a keyboard, Enter sends and Shift+Enter breaks.
 // The box itself is the app's (extensions/channels/renderer/composer.ts): this file finds it by its classes and only adds.
 import { icon, type IconName } from '../../../app/renderer/icons.ts'
+import { selectOf, type SelectButton } from '../../../app/renderer/select-button.ts'
 import type { Talker } from './talk.ts'
 import { counterOf, SAY_TEXT_MAX, whyText, type OutItem } from './talk-rules.ts'
 import { el } from './ui-lite.ts'
@@ -43,7 +44,7 @@ export function mountTalkView(o: TalkViewOptions): { dispose(): void } {
   foot?.prepend(strip, said)
 
   let field: HTMLTextAreaElement | undefined
-  let pick: HTMLSelectElement | undefined
+  let pick: SelectButton | undefined
   let counter: HTMLElement | undefined
   let overSaid = false
   let lastSaid = ''
@@ -179,7 +180,7 @@ export function mountTalkView(o: TalkViewOptions): { dispose(): void } {
     const it = talker.take(id)
     if (!it || !field) return
     field.value = field.value.trim() === '' ? it.text : `${field.value}\n${it.text}`
-    if (pick && it.to.length === 1 && [...pick.options].some(op => op.value === it.to[0])) pick.value = it.to[0]!
+    if (pick && it.to.length === 1 && pick.options.some(op => op.value === it.to[0])) pick.value = it.to[0]!
     field.dispatchEvent(new Event('input', { bubbles: true }))
     field.focus()
     field.setSelectionRange(field.value.length, field.value.length)
@@ -191,7 +192,7 @@ export function mountTalkView(o: TalkViewOptions): { dispose(): void } {
     const f = say.querySelector<HTMLTextAreaElement>('textarea.ch-field')
     if (!f) return
     field = f
-    pick = say.querySelector<HTMLSelectElement>('select.ch-dsel') ?? undefined
+    pick = selectOf(say.querySelector('.ch-dsel'))
     const draft = talker.draft(channelId)
     if (draft && f.value === '') f.value = draft
     counter = el('span', 'rr-count')

@@ -1,7 +1,9 @@
 // The effort pane's pure rules: what the person may edit in place, which decisions stand at the top and in what order, the
 // words of the owner's state, the arguments of each request, and what a click on a card means. No DOM here.
+import type { Checklist, ChecklistCount } from '../checklist-rules.ts'
 import { isOpen, STATUSES, STATUS_LABEL, type Decision, type Effort, type Status } from '../rules.ts'
 import { OWNER_STATE_LABEL, type OwnerState } from './workbench-rules.ts'
+import type { SelectRow } from '../../../app/renderer/select-rules.ts'
 
 /** What the daemon's `read` gives (the part of it the pane uses; the body, attachments and activity are the next step's). */
 export interface EffortRead {
@@ -11,6 +13,9 @@ export interface EffortRead {
   attachments: unknown[]
   activity: unknown[]
   room?: string
+  /** The checklist's two trees and their leaf counts; absent from a tetherd older than the checklist. */
+  checklist?: Checklist
+  checklistCount?: ChecklistCount
 }
 
 /** What the sections ask of the pane: one act of the daemon (false after telling the person why it failed). */
@@ -71,8 +76,11 @@ export function linkHref(link: string | undefined): string | undefined {
   } catch { return undefined }
 }
 
-/** The five statuses, any of them reachable by anyone (no lock), each with its words. */
-export const STATUS_CHOICES: readonly { value: Status; text: string }[] = STATUSES.map(s => ({ value: s, text: STATUS_LABEL[s] }))
+/** The five statuses as a select lists them, any of them reachable by anyone (no lock): each with its dot (tokens.css: --effort-*), and a line before the one that ends the effort. */
+export const STATUS_ROWS: readonly SelectRow[] = STATUSES.flatMap((s): SelectRow[] => {
+  const option = { value: s, label: STATUS_LABEL[s], dot: `var(--effort-${s})` }
+  return s === 'done' ? ['sep', option] : [option]
+})
 
 /** The header's last button: "Concluir" until done, then "Reabrir". */
 export const closeVerb = (status: Status): 'close' | 'reopen' => (status === 'done' ? 'reopen' : 'close')
@@ -82,9 +90,14 @@ export function openDecisions(all: readonly Decision[]): Decision[] {
   return all.filter(isOpen).sort((a, b) => (a.askedAt < b.askedAt ? -1 : a.askedAt > b.askedAt ? 1 : a.id < b.id ? -1 : 1))
 }
 
-/** The decisions already answered, oldest answer first (each can be reopened). */
+/** The decisions already answered, newest answer first; on a tie the higher id number first (d10 before d9). Each can be reopened. */
 export function answeredDecisions(all: readonly Decision[]): Decision[] {
-  return all.filter(d => !isOpen(d)).sort((a, b) => ((a.answeredAt ?? '') < (b.answeredAt ?? '') ? -1 : 1))
+  const num = (id: string): number => Number(/\d+/.exec(id)?.[0] ?? 0)
+  return all.filter(d => !isOpen(d)).sort((a, b) => {
+    const x = a.answeredAt ?? ''
+    const y = b.answeredAt ?? ''
+    return x !== y ? (x < y ? 1 : -1) : num(b.id) - num(a.id)
+  })
 }
 
 /** One option per line, blanks and repeats dropped. */
@@ -106,11 +119,59 @@ export function askArgs(effort: string, question: string, optionsText: string): 
   return { effort, question: q, ...(options.length > 0 ? { options } : {}) }
 }
 
-/** The arguments of an answer: by option (its index) or by free text (undefined while empty). */
-export function answerArgs(effort: string, decision: string, a: { choice: number } | { text: string }): { effort: string; decision: string; choice?: number; answer?: string } | undefined {
-  if ('choice' in a) return { effort, decision, choice: a.choice }
+/** The two fields of the decision form ("Abrir decisão" and "Editar"): the same words in both. */
+export const DECISION_FIELDS = [
+  { key: 'question', label: 'Pergunta', kind: 'text', placeholder: 'O que precisa ser decidido' },
+  { key: 'options', label: 'Opções (opcional)', kind: 'area', placeholder: 'Uma por linha', hint: 'Sem opções, a resposta é um texto livre.' },
+] as const
+
+/** The arguments of an answer: by option (its index) or by free text (undefined while empty). `rev` is the revision the screen shows. */
+export function answerArgs(effort: string, decision: string, a: { choice: number } | { text: string }, rev?: number): { effort: string; decision: string; choice?: number; answer?: string; rev?: number } | undefined {
+  const r = rev === undefined ? {} : { rev }
+  if ('choice' in a) return { effort, decision, choice: a.choice, ...r }
   const t = a.text.trim()
-  return t === '' ? undefined : { effort, decision, answer: t }
+  return t === '' ? undefined : { effort, decision, answer: t, ...r }
+}
+
+const lineTrim = (s: string): string[] => s.split(/\r?\n/).map(l => l.trim())
+
+/**
+ * The options as the person left them in the one-per-line field of "Editar": each line trimmed, blank lines dropped, nothing else
+ * touched (no repeats removed, no inner spaces squeezed). An option of the decision that had line breaks (the field shows each of
+ * its lines apart) comes back whole when its lines are still together.
+ */
+export function editedOptions(text: string, initial: readonly string[]): string[] {
+  const lines = lineTrim(text)
+  const multi = initial.filter(o => /\n/.test(o)).map(o => ({ o, lines: lineTrim(o) }))
+  const out: string[] = []
+  for (let i = 0; i < lines.length;) {
+    const whole = multi.find(m => m.lines.every((l, k) => lines[i + k] === l))
+    if (whole) { out.push(whole.o); i += whole.lines.length; continue }
+    if (lines[i] !== '') out.push(lines[i]!)
+    i++
+  }
+  return out
+}
+
+/** The text the options field starts with. */
+export const optionsFieldText = (options: readonly string[] | undefined): string => (options ?? []).join('\n')
+
+export interface EditArgs { effort: string; decision: string; rev: number; question?: string; options?: string[] }
+
+/**
+ * What "Editar" asks of the daemon: only the field the person really changed (the question keeps its line breaks, trimmed; no
+ * options left sends `[]`). 'empty' while the question is blank; 'same' when nothing changed (no request).
+ */
+export function editChange(
+  effort: string, decision: string, initial: { question: string; options?: readonly string[] }, draft: { question: string; optionsText: string }, rev: number,
+): EditArgs | 'empty' | 'same' {
+  const question = draft.question.trim()
+  if (question === '') return 'empty'
+  const was = initial.options ?? []
+  const options = editedOptions(draft.optionsText, was)
+  const sameOptions = options.length === was.length && options.every((o, i) => o === was[i])
+  if (question === initial.question && sameOptions) return 'same'
+  return { effort, decision, rev, ...(question !== initial.question ? { question } : {}), ...(sameOptions ? {} : { options }) }
 }
 
 /** "Voltar com um pedido": the person's words (undefined while empty). */
@@ -124,8 +185,8 @@ export const ownerStateText = (state: OwnerState): string => OWNER_STATE_LABEL[s
 /** The tab's title: the effort's own. */
 export const paneTitle = (title: string | undefined): string => (title && title !== '' ? title : 'Frente')
 
-/** The class of the places of the pane's document, in order (code sits between the attachments and the activity). */
-export const PLACES = { body: 'ef-place-body', attachments: 'ef-place-attachments', code: 'ef-place-code', activity: 'ef-place-activity' } as const
+/** The class of the places of the pane's document, in order (the checklist opens it, code sits between the attachments and the activity). */
+export const PLACES = { checklist: 'ef-place-checklist', body: 'ef-place-body', attachments: 'ef-place-attachments', code: 'ef-place-code', activity: 'ef-place-activity' } as const
 
 // ---- the Workbench's gestures ------------------------------------------------------------------------
 

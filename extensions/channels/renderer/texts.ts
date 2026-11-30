@@ -3,8 +3,9 @@
 // membro, moderador, calado).
 import { agentHue } from '../../../app/shared/agent-color.ts'
 import type { DialogSpec } from '../../../app/shared/dialog.ts'
-import type { PaneEmblem, PickItem } from '../../../app/renderer/ext-api.ts'
+import type { PaneEmblem, PickItem, PickSpec } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
+import { GROUP_IDS, GROUP_LABELS, channelGroupFolds, createGroupFolds, groupChannels, type GroupFolds, type GroupId } from './channel-groups.ts'
 import { isRoomName } from '../rules.ts'
 import { membersCount, type EmblemReader, type MembersAnswer } from './view-model.ts'
 
@@ -67,18 +68,29 @@ export function channelItem(c: ChannelSummary): PickItem<string> {
 }
 
 /**
- * The first step: the desk's own channel on top (featured) when the scope keeps it and it is open, then the open channels,
- * then the closed ones apart. Rows keep the daemon's order.
+ * The first step: the desk's own channel on top (featured, outside the groups) when the scope keeps it and it is open, then
+ * the groups (Conversas, Mesas, Efforts, Encerrados), each in the rule's order (channel-groups.ts).
  */
 export function channelPick(list: readonly ChannelSummary[], scope: ChannelScope, deskId: string | undefined): { featured?: PickItem<string>; items: PickItem<string>[] } {
   const kept = inScope(list, scope)
   const here = deskId === undefined ? undefined : kept.find(c => c.desk === deskId && !c.closed)
   const rest = kept.filter(c => c !== here)
-  const items = [
-    ...rest.filter(c => !c.closed).map(c => ({ ...channelItem(c), group: 'Canais abertos' })),
-    ...rest.filter(c => c.closed).map(c => ({ ...channelItem(c), group: 'Encerrados' })),
-  ]
+  const items = groupChannels(rest).flatMap(g => g.rows.map(c => ({ ...channelItem(c), group: g.label })))
   return { ...(here ? { featured: channelItem(here) } : {}), items }
+}
+
+/** A guard of the groups that lives in memory only: every group starts open and nothing is kept (the "Reabrir" picker). */
+export function openGroupFolds(): GroupFolds {
+  return createGroupFolds({ storage: () => ({ getItem: () => '[]', setItem: () => {} }) })
+}
+
+/** A `GroupFolds` (default: the kept choice) as the picker's `folds`: the picker speaks the group's label, the guard its id. */
+export function pickFolds(folds: GroupFolds = channelGroupFolds): NonNullable<PickSpec<string>['folds']> {
+  const idOf = (label: string): GroupId | undefined => GROUP_IDS.find(id => GROUP_LABELS[id] === label)
+  return {
+    closed: label => { const id = idOf(label); return id !== undefined && folds.isClosed(id) },
+    set: (label, closed) => { const id = idOf(label); if (id !== undefined) folds.set(id, closed) },
+  }
 }
 
 /** A channel the person named (by id, or by the name with or without the `#`). */
@@ -268,9 +280,14 @@ export const refusalWords = (code: string): string => REFUSALS[code] ?? `Não fo
 /** `reason` is the daemon's own message, told together with the plain words. */
 export function failedDialog(what: string, code: string, reason?: string): DialogSpec {
   const words = refusalWords(code)
+  return refusedDialog(what, reason !== undefined && reason !== '' ? `${words} O tetherd respondeu: ${reason}` : words)
+}
+
+/** A refusal already in plain words (the feed's acts answer so): the same dialog as `failedDialog`. */
+export function refusedDialog(what: string, message: string): DialogSpec {
   return {
     situation: 'channels.failed', tone: 'warn', icon: 'shield-warning',
-    title: what, message: reason !== undefined && reason !== '' ? `${words} O tetherd respondeu: ${reason}` : words,
+    title: what, message,
     choices: [{ id: 'ok', icon: 'check', label: 'Entendi', consequence: 'Nada foi alterado.', tone: 'safe' }],
   }
 }
@@ -401,7 +418,7 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
   ]
 }
 
-export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'closePane' | 'close' | 'reopen'
+export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'star' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'closePane' | 'close' | 'reopen'
 
 /** A row of the channel's menu: an act the pane runs (`id`), a line of information, or a separator. */
 export type ChannelMenuEntry =
@@ -409,8 +426,20 @@ export type ChannelMenuEntry =
   | 'sep'
   | { id: ChannelMenuId; icon: string; label: string; danger?: boolean; checked?: boolean; disabled?: boolean }
 
-/** What the pane knows that the daemon does not: whether the members column is open now. */
-export interface ChannelMenuView { membersOpen: boolean }
+/**
+ * What the pane knows that the daemon does not: whether the members column is open now, and the star: `star` is present only
+ * where the host can star (`on` is the channel's CURRENT state); without it the menu has no star row.
+ */
+export interface ChannelMenuView { membersOpen: boolean; star?: { on: boolean } }
+
+/** The star's rows of the channel's menu and the words of its buttons (the popover's too). */
+export const STAR_TEXT = {
+  put: 'Pôr nos favoritos',
+  take: 'Tirar dos favoritos',
+  putNamed: (name: string): string => `Pôr #${name} nos favoritos`,
+  takeNamed: (name: string): string => `Tirar #${name} dos favoritos`,
+  failed: 'Favoritar canal',
+} as const
 
 /**
  * The channel's one menu (plan 2.5), drawn for the tab (right click) and for the bar's "⋯": two lines of information, the gestures,
@@ -430,6 +459,7 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   if (!closed) rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu })
   if (count > 0) rows.push({ id: 'members', icon: 'sidebar-simple', label: PANE_TEXT.members, checked: view.membersOpen })
   rows.push({ id: 'toEnd', icon: 'arrow-line-down', label: PANE_TEXT.toEnd })
+  if (view.star) rows.push(view.star.on ? { id: 'star', icon: 'star-fill', label: STAR_TEXT.take } : { id: 'star', icon: 'star', label: STAR_TEXT.put })
   if (!closed) {
     rows.push({ id: 'mute', icon: ICON.mute, label: 'Calar agente…', ...(nobody ? { disabled: true } : {}) })
     if (muted > 0) rows.push({ id: 'unmute', icon: ICON.unmute, label: 'Devolver a voz…' })

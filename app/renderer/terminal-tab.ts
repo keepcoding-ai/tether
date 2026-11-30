@@ -1,0 +1,94 @@
+// What a terminal's tab shows and does (PaneType.tab of the terminal): a slot read into a view. Pure (no DOM, unit-tested);
+// the core draws it (pane-tab.ts) and adds what it knows of any pane: the attention, the quick view's eye, the letter.
+import { agentHue } from '../shared/agent-color.ts'
+import { folderNameOf } from '../shared/agent-info.ts'
+import type { SlotState } from '../../src/daemon/protocol.ts'
+import { letterOf } from './agent-identity-rules.ts'
+import { engineOf } from './agent-ui.ts'
+import type { IconName } from './icons.ts'
+import { hintParam } from './loading.ts'
+import type { PaneTabFacts, PaneTabMark, PaneTabPane, PaneTabSpec, PaneTabView } from './pane-tab-rules.ts'
+import { rondaTooltip } from './ronda-rules.ts'
+import { effectiveStatus, panelTooltip } from './slot-text.ts'
+import { SUSPENDED_TIP } from './suspend.ts'
+
+/** What the app knows of a terminal's pane, besides what its layout keeps. */
+export interface SlotTabState {
+  slot: SlotState | undefined
+  /** The daemon answered and its slot list is loaded: from then on, a slot that is not there is unknown. */
+  daemonReady: boolean
+  /** The pane was hibernated on purpose. */
+  asleep: boolean
+  /** The app stopped the idle agent to save resources; it resumes when used. */
+  suspended: boolean
+  /** The person marked the pane "Não suspender". */
+  noSuspend: boolean
+}
+
+const iconOf = (kind: string): IconName => engineOf(kind).icon as IconName
+
+/** The ronda's tooltip on the tab, where a click does not turn it off (the status bar's chip does). */
+const rondaTip = (r: NonNullable<SlotState['ronda']>, now?: number): string => rondaTooltip(r, now).replace(/\nClique para desligar\.$/, '')
+
+/** The view of a terminal's tab. The title is the pane's. */
+export function slotTabView(pane: PaneTabPane, { slot: s, daemonReady, asleep, suspended, noSuspend }: SlotTabState, now?: number): PaneTabView {
+  if (!s && !daemonReady) {
+    // Before the daemon answers: what the layout remembers of the pane, and a "starting" dot.
+    const hint = hintParam(pane.params)
+    return {
+      icon: hint ? iconOf(hint.kind) : 'question',
+      tooltip: `${pane.title ?? pane.id}\nConectando ao serviço…`,
+      status: { kind: 'starting' },
+      marks: hint?.unsafe ? [{ kind: 'unsafe' }] : [],
+    }
+  }
+  if (!s) return { icon: 'question', tooltip: `Slot ${pane.id} (desconhecido)`, status: { kind: 'error' } }
+  const status = effectiveStatus(s)
+  const marks: PaneTabMark[] = []
+  if (s.unsafe) marks.push({ kind: 'unsafe' })
+  if (s.ronda) marks.push({ kind: 'ronda', tip: rondaTip(s.ronda, now) })
+  if (noSuspend && s.kind !== 'shell') marks.push({ kind: 'no-suspend' }) // a shell is never suspended
+  if (s.afar) marks.push({ kind: 'afar', afar: s.afar })
+  return {
+    icon: iconOf(s.kind),
+    tooltip: panelTooltip(s),
+    // A hibernated pane: a closed eye instead of the "ended" dot. A suspended one: a small leaf (it still counts as working).
+    status: status === 'exited' && asleep ? { kind: 'asleep', tip: 'Guia hibernada' }
+      : status === 'exited' && suspended ? { kind: 'suspended', tip: SUSPENDED_TIP }
+      : { kind: status },
+    marks,
+  }
+}
+
+/** The agent's letter, for a tab without the person's emblem: a known slot, or what the layout remembers before the daemon answers. */
+export function slotTabLetter(pane: PaneTabPane, slot: SlotState | undefined, daemonReady: boolean): PaneTabFacts['letter'] {
+  if (!slot && (daemonReady || !hintParam(pane.params))) return undefined
+  return { letter: letterOf(pane.title ?? pane.id), hue: agentHue(pane.id) }
+}
+
+export interface TerminalTabHost {
+  stateOf(id: string): SlotTabState
+  /** The ×: it may ask, and stop the process. */
+  close(id: string): void
+  /** An empty name removes the custom one (the session's title shows again). */
+  rename(id: string, name: string): void
+}
+
+/** The terminal's tab. */
+export function terminalTab(host: TerminalTabHost): PaneTabSpec {
+  return {
+    describe: pane => slotTabView(pane, host.stateOf(pane.id)),
+    close: { label: 'Fechar painel', run: id => host.close(id) },
+    rename: {
+      // The custom name is what is edited: empty while the tab shows the session's title or the folder.
+      begin: id => {
+        const s = host.stateOf(id).slot
+        return s && {
+          value: s.name ?? '', placeholder: s.title ?? folderNameOf(s.cwd),
+          hint: 'Enter salva, Esc cancela; vazio volta ao título da sessão', aria: 'Nome do painel',
+        }
+      },
+      commit: (id, value) => host.rename(id, value),
+    },
+  }
+}

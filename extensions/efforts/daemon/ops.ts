@@ -11,12 +11,13 @@ import { refuse } from '../../channels/daemon/verbs/common.ts'
 import type { DeskPort } from '../../for-agents/daemon.ts'
 import type { PlaceRef } from '../../../src/core/sync/places-core.ts'
 import { CODE_MAX, codeLabel, isBranchName, sameRepo, type CodeRef } from '../code-rules.ts'
+import type { Checklist, ChecklistCount } from '../checklist-rules.ts'
 import type { CodeKit } from './code.ts'
 import type { CodeState } from './git.ts'
 import { giveDeskToOwner, refuseSystemDesk, releaseDesk, resolveDesk, withDesk, type DeskInfo } from './desk.ts'
-import { channelOfRoom, followOwner, followTitle, openChannel, roomOfChannel, type ChannelTie } from './channel.ts'
+import { channelOfRoom, followOwner, followTitle, openChannel, roomOfChannel, tellAsker, type ChannelTie } from './channel.ts'
 import { LIST_MAX, type ActivityRead, type Attachment, type DeskLink, type ListQuery, type Patch } from './store.ts'
-import { contrastWarning, isSafeId, isStatus, USER, type Author, type Decision, type Effort, type Label, type Status, type Summary } from '../rules.ts'
+import { answeredLine, contrastWarning, editedLine, revOf, isSafeId, reopenedLine, isStatus, USER, type Author, type Decision, type Effort, type Label, type Status, type Summary } from '../rules.ts'
 
 /** How many entries of Activity `read` brings. */
 export const READ_ACTIVITY = 20
@@ -121,9 +122,13 @@ export async function createEffort(ctx: EffortsCtx, by: Author, a: CreateArgs): 
     ...(a.next !== undefined ? { next: a.next } : {}), ...(a.link !== undefined ? { link: a.link } : {}),
     ...(a.request !== undefined ? { request: a.request } : {}), ...(a.requestFrom !== undefined ? { requestFrom: a.requestFrom } : {}),
     ...(a.body !== undefined ? { body: a.body } : {}),
-  }, by)
-  if (effort.desk) await ctx.store.setDeskLink(effort.id, { desk: effort.desk })
-  return openChannel(ctx, effort, by)
+  }, by, { channelPending: true })
+  try {
+    if (effort.desk) await ctx.store.setDeskLink(effort.id, { desk: effort.desk })
+    return await openChannel(ctx, effort, by)
+  } finally {
+    ctx.store.channelSettled(effort.id)
+  }
 }
 
 export interface ListArgs { status?: string; owner?: string; desk?: string; labels?: string[]; limit?: number; cursor?: string }
@@ -147,6 +152,9 @@ export interface EffortView {
   decisions: Decision[]
   attachments: Attachment[]
   activity: ActivityRead[]
+  /** The two lists of steps and the count of each (only leaves count); the store gives them with the effort. */
+  checklist: Checklist
+  checklistCount: ChecklistCount
   /** The channel's room, when it has one. */
   room?: string
 }
@@ -246,12 +254,33 @@ export async function askDecision(ctx: EffortsCtx, by: Author, ref: string, ques
   return ctx.store.ask(await effortIdOf(ctx, ref), { question, ...(options ? { options } : {}) }, by)
 }
 
-export async function answerDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string, a: { answer?: string; choice?: number }): Promise<Decision> {
-  return ctx.store.answer(await effortIdOf(ctx, ref), decision, a, by)
+/** Edits an open decision; whoever asked is told when someone else edited it (and only when something changed). */
+export async function editDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string, e: { question?: string; options?: string[]; rev?: number }): Promise<Decision> {
+  const id = await effortIdOf(ctx, ref)
+  const before = (await ctx.store.get(id).catch(() => undefined))?.decisions.find((x) => x.id === decision)
+  const d = await ctx.store.editDecision(id, decision, e, by)
+  if (by.id !== d.askedBy && revOf(d) !== (before ? revOf(before) : revOf(d))) await tellAskerOf(ctx, id, d, editedLine(by.name, d.question))
+  return d
+}
+
+export async function answerDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string, a: { answer?: string; choice?: number; rev?: number }): Promise<Decision> {
+  const id = await effortIdOf(ctx, ref)
+  const d = await ctx.store.answer(id, decision, a, by)
+  await tellAskerOf(ctx, id, d, answeredLine(by.name, d.question, d.answer ?? ''))
+  return d
+}
+
+/** The tether tells whoever asked the decision, in the effort's channel (never fails the act). */
+async function tellAskerOf(ctx: EffortsCtx, id: string, d: Decision, body: string): Promise<void> {
+  const cur = await ctx.store.get(id).catch(() => undefined)
+  if (cur) await tellAsker(ctx, cur.effort, d.askedBy, body)
 }
 
 export async function unanswerDecision(ctx: EffortsCtx, by: Author, ref: string, decision: string): Promise<Decision> {
-  return ctx.store.unanswer(await effortIdOf(ctx, ref), decision, by)
+  const id = await effortIdOf(ctx, ref)
+  const d = await ctx.store.unanswer(id, decision, by)
+  await tellAskerOf(ctx, id, d, reopenedLine(by.name, d.question))
+  return d
 }
 
 export async function noteEffort(ctx: EffortsCtx, by: Author, ref: string, text: string) {

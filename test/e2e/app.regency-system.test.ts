@@ -42,7 +42,9 @@ import { USER } from '../../extensions/channels/rules.ts'
 import type { RegencyLayout } from '../../extensions/regency/renderer/layout-rules.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
+import { pickOption, shootSelect } from './select-kit.ts'
 
 type SysRow = { key: string; text: string; state?: string; acts: string[]; panel?: string }
 type SysSnap = { column: string; section: string; dot: { foot: boolean; edge: boolean; tip: string }; view: { section: string; paints: number; rows: SysRow[]; empty?: string; foot: string } }
@@ -103,6 +105,8 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   env.TETHER_PIPE = pipe
   env.TETHER_HOME = home
   env.TETHER_E2E_HIDDEN = '1'
+  // computer is off: while on, the app registers a real global Windows shortcut (Ctrl+Alt+Esc) on the person's machine.
+  turnComputerOff(home)
   delete env.NODE_TEST_CONTEXT
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   const page = await app.firstWindow()
@@ -110,6 +114,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   page.on('pageerror', e => console.error(`renderer error: ${e.stack}`))
   page.on('console', m => { if (m.type() === 'error') console.error(`renderer console: ${m.text()}`) })
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  await confirmComputerOff(home)
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1500, 900) })
   await page.waitForFunction(() => typeof window.__tether.ext?.regency?.system === 'function')
   return { app, page }
@@ -408,7 +413,8 @@ test('regency system: the column, processes, record, in use, red dot, ronda, pro
     await page.click('.rg-sys-tab[data-section="ronda"]')
     await until('two agents, no ronda', async () => { const s = await sys(); return s.view.rows.filter(r => r.key.startsWith('ronda:') && /sem ronda/.test(r.text)).length === 2 })
     await act(`ronda:${a}`, 'ronda-on').click()
-    await row(`ronda:${a}`).locator('[data-field="interval"]').selectOption('10m')
+    await shootSelect(page, row(`ronda:${a}`).locator('[data-field="interval"]'), 'regencia-ronda')
+    await pickOption(page, row(`ronda:${a}`).locator('[data-field="interval"]'), 'a cada 10 min')
     await row(`ronda:${a}`).locator('[data-field="criterion"]').fill('bateria verde')
     await inPanel(`ronda:${a}`, 'ronda-go').click()
     await until('ronda on', async () => { const r = await rowOf(`ronda:${a}`); return /a cada 10 min/.test(r?.text ?? '') && /até "bateria verde"/.test(r?.text ?? '') && !r?.panel })
@@ -427,7 +433,7 @@ test('regency system: the column, processes, record, in use, red dot, ronda, pro
     assert.equal(await page.evaluate(() => (document.activeElement as { dataset?: Record<string, string> } | null)?.dataset?.field), 'nudge', 'the field keeps the keyboard')
     assert.equal(await nudge.inputValue(), 'olhe a fila', 'and its text')
     await page.keyboard.type(' de novo')
-    await row(`ronda:${a}`).locator('[data-field="interval"]').selectOption('30m')
+    await pickOption(page, row(`ronda:${a}`).locator('[data-field="interval"]'), 'a cada 30 min')
     await inPanel(`ronda:${a}`, 'ronda-go').click()
     await until('remounted', async () => /a cada 30 min/.test((await rowOf(`ronda:${a}`))?.text ?? ''))
     const slotRonda = await page.evaluate(s => window.tether.request({ t: 'ronda-get', slotId: s }), a) as { ronda?: { nudge?: string; criterion?: string } }

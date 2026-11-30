@@ -13,6 +13,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 
@@ -73,7 +74,8 @@ async function expectShown(page: Page, shown: boolean[], what: string): Promise<
     .catch(async () => { throw new Error(`${what}: ${JSON.stringify(await state(page))}`) })
   return state(page)
 }
-const savedSetting = (home: string): unknown => JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')).extensions?.note?.lineNumbers
+// The product writes flat keys ("extensions.note.lineNumbers") and reads both forms; read the file the way the product does. A value is still required: an absent key fails.
+const savedSetting = (home: string): unknown => (parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value as { extensions?: { note?: Record<string, unknown> } }).extensions?.note?.lineNumbers
 async function settingIs(home: string, want: unknown): Promise<void> {
   for (let i = 0; i < 50 && savedSetting(home) !== want; i++) await sleep(100)
   assert.equal(savedSetting(home), want, 'settings.json extensions.note.line-numbers')
@@ -95,6 +97,8 @@ test('app note: line numbers toggled in general and per editor, remembered acros
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-linenumbers-'))
+  // computer is off: while on, the app registers a real global Windows shortcut (Ctrl+Alt+Esc) on the person's machine.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const dir = mkdtempSync(join(tmpdir(), 'tether-linenumbers-dir-'))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined

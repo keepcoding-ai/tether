@@ -7,8 +7,8 @@
 //   - scroll is synced both ways by source line (the blocks carry `data-line`), a double click goes to the line in
 //     the editor, links open where they should (browser, anchor, file) and relative images load from the note's folder;
 //   - the pane remembers its file and where it was scrolled in its params; the next launch reopens it.
-import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
-import { createTabHeader } from './tab-header.ts'
+import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import { followActive } from './focus-follow.ts'
 import { setIcon } from './icons.ts'
 import { colorizeCode, tokenColorsCss } from './monaco.ts'
 import type { NoteIo, NotePanel } from './note-panel.ts'
@@ -25,7 +25,6 @@ import { lineAtOffset, offsetOfLine, type LineBlock } from '../shared/markdown-s
 import { previewParams, previewTitle } from '../shared/preview.ts'
 import { terminalFontOptions, type TerminalAppearance } from '../shared/terminal-theme.ts'
 import type { ColorScheme } from '../shared/theme.ts'
-import { mountTabEmblem } from './tab-emblems.ts'
 
 /** How long after the last keystroke the preview is drawn again. */
 export const PREVIEW_DEBOUNCE_MS = 150
@@ -50,7 +49,6 @@ export interface PreviewHost {
   revealSource(panel: PreviewPanel, line: number): void
   /** Right-click on the tab, or inside the frame: the pane menu at page coordinates. */
   onTabMenu(id: string, x: number, y: number): void
-  onClose(id: string): void
 }
 
 /** What a test reads of a preview. */
@@ -134,7 +132,7 @@ export class PreviewPanel implements IContentRenderer, PreviewPane {
     }
     this.path = preview.path
     this.line = preview.line
-    this.disposers.push(params.api.onDidActiveChange(({ isActive }) => { if (isActive) requestAnimationFrame(() => this.focus()) }))
+    this.disposers.push(followActive(params.api, () => this.focus()))
     this.frame.addEventListener('load', () => this.onFrameLoad())
     this.frame.srcdoc = previewShell()
     this.watch()
@@ -481,46 +479,3 @@ export class PreviewPanel implements IContentRenderer, PreviewPane {
   }
 }
 
-/** The preview's tab: the eye, "Prévia: nome.md", the ×; right-click opens the pane menu. */
-export class PreviewTab implements ITabRenderer {
-  readonly element: HTMLElement
-  private unmountEmblem: (() => void) | undefined
-  private api: DockviewPanelApi | undefined
-  private readonly text: HTMLElement
-  private readonly host: PreviewHost
-  private disposers: Array<{ dispose(): void }> = []
-
-  constructor(host: PreviewHost) {
-    this.host = host
-    const h = createTabHeader({
-      className: 'note preview', glyph: 'eye',
-      close: { label: 'Fechar prévia', onClose: () => { if (this.api) this.host.onClose(this.api.id) } },
-      onMenu: ev => { if (this.api) this.host.onTabMenu(this.api.id, ev.clientX, ev.clientY) },
-    })
-    this.element = h.element; this.text = h.text
-  }
-
-  init(params: TabPartInitParameters): void {
-    this.api = params.api
-    this.unmountEmblem?.()
-    this.unmountEmblem = mountTabEmblem(this.element.querySelector<HTMLElement>('.kind')!, params.api, params.params)
-    this.element.dataset.slot = params.api.id
-    this.disposers.push(params.api.onDidTitleChange(() => this.render()))
-    this.render()
-  }
-
-  render(): void {
-    if (!this.api) return
-    const preview = previewParams(this.api.getParameters?.() ?? undefined)
-    const path = preview?.path
-    this.text.textContent = this.api.title ?? this.api.id
-    this.element.title = `${this.api.title ?? this.api.id}\n${preview?.kind === 'html' ? 'Prévia de HTML' : 'Prévia de markdown'}${path ? `\n${path}` : ''}`
-  }
-
-  dispose(): void {
-    this.unmountEmblem?.()
-    this.unmountEmblem = undefined
-    for (const d of this.disposers) d.dispose()
-    this.disposers = []
-  }
-}

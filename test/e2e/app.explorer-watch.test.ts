@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
 type Row = { root: string; path: string; name: string; level: number; kind: string; expanded: boolean; selected: boolean; focused: boolean }
@@ -110,6 +111,8 @@ test('explorer 3: the tree follows the disk; reads only what is open; one handle
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpBase, 'tether-explorer-watch-'))
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const F = join(home, 'proj', 'watched')
   const M = join(home, 'proj', 'vanishing')
   for (const d of ['src', 'docs', 'many', 'node_modules/pkg']) mkdirSync(join(F, d), { recursive: true })
@@ -124,6 +127,7 @@ test('explorer 3: the tree follows the disk; reads only what is open; one handle
   try {
     let page: Page
     ;({ app, page } = await launch(home))
+    await confirmComputerOff(home)
     daemons.push(await claim((await page.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     await page.click(`#sidebar-left .sb-icon[data-pad="${PAD}"]`)
     await page.waitForSelector('.pad[data-pad="explorer.files"].shown .xp-empty')
@@ -182,10 +186,11 @@ test('explorer 3: the tree follows the disk; reads only what is open; one handle
     assert.equal(after.tree, true, 'the tree kept the keyboard')
     assert.equal(after.active, 'm420.txt', 'the keyboard stayed on the same row')
     assert.equal((await snap(page)).rows.find(r => r.name === 'many')!.selected, true, 'the selection stayed')
-    // The folder row is far above the viewport (not in the DOM): scroll back up to it, then click it.
+    // The folder row is far above the viewport (not in the DOM): scroll back up to it, then click it with the mouse. Until the
+    // scroll event runs, the only `many` in the DOM is its sticky copy, whose click goes to the real row and closes nothing
+    // (app.explorer-sticky): the click waits for the real row, inside the scrolling element.
     await page.evaluate(() => { document.querySelector('.pad.shown .xp-scroll')!.scrollTop = 0 })
-    await page.waitForSelector(rowSel('many'))
-    await page.evaluate(() => { for (const n of document.querySelectorAll('.xp-row.xp-item[data-level="2"] > .xp-name')) if (n.textContent === 'many') n.click() })
+    await page.locator('.pad.shown .xp-scroll .xp-row.xp-item[data-level="2"] > .xp-name:text-is("many")').click()
     await until(page, 'the big folder closes', s => s.rows.every(r => !/^m\d{3}\.txt$/.test(r.name)))
     rmSync(join(F, 'many', 'm9999.txt'))
 

@@ -7,7 +7,7 @@ import { readCodexScreen } from '../../extensions/conductor-codex/screen.ts'
 import type { ConductorContext, ScreenText } from '../../extensions/for-agents/conductor-api.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
-const load = (name: string): string[] => readFileSync(new URL(`../fixtures/codex/${name}`, import.meta.url), 'utf8').split('\n')
+const load = (name: string): string[] => readFileSync(new URL(`../fixtures/codex/${name}`, import.meta.url), 'utf8').split(/\r?\n/) // a Windows checkout has CRLF; a screen's rows never end in \r
 const CARD = load('mcp-card-screen.txt')
 const CARD_AFTER_TURN = load('mcp-card-screen-2.txt')
 // The same card with the selection (`›`) moved to another row.

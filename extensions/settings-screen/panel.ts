@@ -10,8 +10,11 @@
 //   src/vs/workbench/contrib/preferences/browser/settingsEditor2.ts (search box + TOC + tree, debounced search, "@modified"
 //     filter, empty result), settingsTree.ts (a renderer per type, the modified indicator, the reset action),
 //   media/settingsEditor2.css (the indicator bar at the row's left). MIT.
-import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
+import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import type { PaneTabSpec } from '../../app/renderer/ext-api.ts'
+import { followActive } from '../../app/renderer/focus-follow.ts'
 import { icon, type IconName } from '../../app/renderer/icons.ts'
+import { createSelect, type SelectButton } from '../../app/renderer/select-button.ts'
 import { rangeRuns, wordFilter, type Range } from '../../app/renderer/word-filter.ts'
 import type { SettingEntry, SettingsList, SettingWriteResult } from '../../app/shared/api.ts'
 import type { SettingsError } from '../../app/shared/settings-file.ts'
@@ -27,8 +30,6 @@ export interface SettingsHost {
   openFile(): void
   /** A section's action runs a command of the app ("Tema do tether…"). */
   runCommand(id: string): void
-  onTabMenu(id: string, ev: MouseEvent): void
-  onClose(id: string): void
 }
 
 /** Things a section does besides its settings: the core's dialogs that edit what the page does not edit as a value. */
@@ -49,12 +50,14 @@ interface Row {
   title: HTMLElement
   desc: HTMLElement
   err: HTMLElement
-  control: HTMLInputElement | HTMLSelectElement | HTMLButtonElement
+  control: HTMLInputElement | HTMLButtonElement | SelectButton
   /** The text typed and not written yet (an invalid number, or a valid one waiting for its debounce). */
   dirty: boolean
   error: string | null
   timer?: ReturnType<typeof setTimeout>
 }
+
+const elementOf = (c: Row['control']): HTMLElement => (c instanceof HTMLElement ? c : c.element)
 
 /** What a test reads of the page. */
 export interface SettingsSnapshot {
@@ -129,7 +132,7 @@ export class SettingsPanel implements IContentRenderer {
     this.id = params.api.id
     this.element.dataset.settingsId = this.id
     void this.refresh()
-    this.disposers.push(params.api.onDidActiveChange(({ isActive }) => { if (isActive) requestAnimationFrame(() => this.focus()) }))
+    this.disposers.push(followActive(params.api, () => this.focus()))
   }
 
   focus(): void {
@@ -256,18 +259,19 @@ export class SettingsPanel implements IContentRenderer {
       el.append(head, ctl, err, key)
     } else {
       if (schema.type === 'string' && schema.enum) {
-        const sel = document.createElement('select'); sel.className = 'st-ctl st-select'
-        schema.enum.forEach((v, i) => { const o = document.createElement('option'); o.value = v; o.textContent = schema.enumLabels?.[i] ?? v; sel.append(o) })
+        const sel = createSelect({
+          label: settingTitle(entry), className: 'st-ctl st-select', value: '',
+          rows: schema.enum.map((v, i) => ({ value: v, label: schema.enumLabels?.[i] ?? v })),
+        })
         control = sel
-        const wrap = document.createElement('label'); wrap.className = 'st-selwrap'; wrap.append(sel, icon('caret-down', 'caret'))
-        ctl.append(wrap)
+        ctl.append(sel.element)
       } else {
         const inp = document.createElement('input'); inp.className = 'st-ctl st-input'; inp.spellcheck = false; inp.autocomplete = 'off'
         if (schema.type !== 'string') { inp.inputMode = schema.type === 'integer' ? 'numeric' : 'decimal'; inp.classList.add('num') }
+        inp.setAttribute('aria-label', settingTitle(entry))
         control = inp
         ctl.append(inp)
       }
-      control.setAttribute('aria-label', settingTitle(entry))
       el.append(head, desc, ctl, err, key)
     }
     const row: Row = { entry, el, title, desc, err, control, dirty: false, error: null }
@@ -286,8 +290,8 @@ export class SettingsPanel implements IContentRenderer {
         this.paintValue(row, next)
         this.write(row, next)
       })
-    } else if (c instanceof HTMLSelectElement) {
-      c.addEventListener('change', () => { if (!this.errors.length) this.write(row, c.value) })
+    } else if (!(c instanceof HTMLInputElement)) {
+      c.onChange = v => { if (!this.errors.length) this.write(row, v) }
     } else {
       const validate = createValidator(row.entry.schema)
       const flush = (): void => {
@@ -329,7 +333,7 @@ export class SettingsPanel implements IContentRenderer {
     const configured = isConfigured(entry)
     row.el.classList.toggle('modified', configured)
     // A field being typed in keeps its text; everything else shows the value in force.
-    if (!(row.dirty && document.activeElement === row.control)) { row.dirty = false; if (row.error && row.control instanceof HTMLInputElement) { row.error = null; this.paintError(row) } this.paintValue(row, entry.value) }
+    if (!(row.dirty && document.activeElement === elementOf(row.control))) { row.dirty = false; if (row.error && row.control instanceof HTMLInputElement) { row.error = null; this.paintError(row) } this.paintValue(row, entry.value) }
   }
 
   private paintValue(row: Row, value: SettingValue): void {
@@ -342,7 +346,7 @@ export class SettingsPanel implements IContentRenderer {
     row.err.hidden = !row.error
     row.err.textContent = row.error ?? ''
     row.el.classList.toggle('invalid', !!row.error)
-    row.control.setAttribute('aria-invalid', String(!!row.error))
+    elementOf(row.control).setAttribute('aria-invalid', String(!!row.error))
   }
 
   private paintBanner(): void {
@@ -473,32 +477,10 @@ function paintRuns(el: HTMLElement, text: string, ranges: Range[]): void {
   }))
 }
 
-/** The page's tab: a gear, the title, the ×; right-click opens the menu. */
-export class SettingsTab implements ITabRenderer {
-  readonly element: HTMLElement
-  private api: DockviewPanelApi | undefined
-  private readonly host: SettingsHost
-
-  constructor(host: SettingsHost) {
-    this.host = host
-    this.element = document.createElement('div')
-    this.element.className = 'tether-tab settings'
-    const kind = document.createElement('span'); kind.className = 'kind'; kind.append(icon('gear-six'))
-    const text = document.createElement('span'); text.className = 'text'; text.textContent = SETTINGS_TITLE
-    const close = document.createElement('button')
-    close.className = 'close'; close.title = 'Fechar'; close.setAttribute('aria-label', 'Fechar configurações')
-    close.append(icon('x'))
-    close.addEventListener('pointerdown', ev => ev.stopPropagation())
-    close.addEventListener('click', ev => { ev.stopPropagation(); if (this.api) this.host.onClose(this.api.id) })
-    this.element.append(kind, text, close)
-    this.element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); if (this.api) this.host.onTabMenu(this.api.id, ev) })
-    this.element.title = `${SETTINGS_TITLE}\nTodas as configurações do Tether e das extensões`
+/** The page's tab (data only, the core draws it): a gear, the title, the ×. */
+export function settingsTab(close: (id: string) => void): PaneTabSpec {
+  return {
+    describe: () => ({ icon: 'gear-six', title: SETTINGS_TITLE, tooltip: `${SETTINGS_TITLE}\nTodas as configurações do Tether e das extensões` }),
+    close: { label: 'Fechar', aria: 'Fechar configurações', run: close },
   }
-
-  init(params: TabPartInitParameters): void {
-    this.api = params.api
-    this.element.dataset.slot = params.api.id
-  }
-
-  dispose(): void {}
 }

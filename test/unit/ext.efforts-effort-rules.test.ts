@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { Decision } from '../../extensions/efforts/rules.ts'
 import {
-  answerArgs, askArgs, closeVerb, effortIdOf, effortPaneId, gestureOf, linkHref, neighbourCard, openDecisions, ownerStateText, paneTitle, parseOptions,
-  peekSize, sendBackText, showReview, STATUS_CHOICES, textChange, titleChange,
+  answeredDecisions, answerArgs, askArgs, closeVerb, editChange, editedOptions, optionsFieldText, effortIdOf, effortPaneId, gestureOf, linkHref, neighbourCard, openDecisions, ownerStateText, paneTitle, parseOptions,
+  peekSize, sendBackText, showReview, STATUS_ROWS, textChange, titleChange,
 } from '../../extensions/efforts/renderer/effort-rules.ts'
 
 const dec = (id: string, askedAt: string, extra: Partial<Decision> = {}): Decision => ({ id, question: `q ${id}`, askedBy: 'a1', askedByName: 'Ana', askedAt, ...extra })
@@ -39,7 +39,8 @@ describe('effort pane rules', () => {
   })
 
   test('the five statuses are all choices; Concluir becomes Reabrir at done; Conferir only at review', () => {
-    assert.deepEqual(STATUS_CHOICES.map(s => s.value), ['queued', 'doing', 'stalled', 'review', 'done'])
+    assert.deepEqual(STATUS_ROWS.map(r => (r === 'sep' ? r : 'value' in r ? r.value : '?')), ['queued', 'doing', 'stalled', 'review', 'sep', 'done'])
+    assert.deepEqual(STATUS_ROWS.flatMap(r => (r !== 'sep' && 'value' in r ? [r.dot] : [])), ['queued', 'doing', 'stalled', 'review', 'done'].map(s => `var(--effort-${s})`), 'every dot is a token of the one map')
     assert.equal(closeVerb('doing'), 'close')
     assert.equal(closeVerb('done'), 'reopen')
     assert.equal(showReview('review'), true)
@@ -49,6 +50,12 @@ describe('effort pane rules', () => {
   test('the open decisions stand oldest first; the answered ones leave', () => {
     const list = [dec('b', '2026-11-29T10:00:00Z'), dec('a', '2026-11-29T09:00:00Z'), dec('c', '2026-11-29T08:00:00Z', { answeredAt: '2026-11-29T08:30:00Z', answer: 'x' })]
     assert.deepEqual(openDecisions(list).map(d => d.id), ['a', 'b'])
+  })
+
+  test('the answered decisions stand newest answer first; d10 before d9 on a tie; open ones are out', () => {
+    const at = (id: string, answeredAt: string): Decision => dec(id, '2026-11-29T08:00:00Z', { answeredAt, answer: 'x' })
+    const list = [at('d9', '2026-11-29T09:00:00Z'), at('d1', '2026-11-29T07:00:00Z'), at('d10', '2026-11-29T09:00:00Z'), at('d3', '2026-11-29T11:00:00Z'), dec('d4', '2026-11-29T08:00:00Z')]
+    assert.deepEqual(answeredDecisions(list).map(d => d.id), ['d3', 'd10', 'd9', 'd1'])
   })
 
   test('options are one per line, no blanks and no repeats', () => {
@@ -66,6 +73,25 @@ describe('effort pane rules', () => {
     assert.deepEqual(answerArgs('e', 'd', { choice: 0 }), { effort: 'e', decision: 'd', choice: 0 })
     assert.deepEqual(answerArgs('e', 'd', { text: ' ok ' }), { effort: 'e', decision: 'd', answer: 'ok' })
     assert.equal(answerArgs('e', 'd', { text: ' ' }), undefined)
+    // The screen sends the revision it shows (0 included); the edit sends [] to remove the options.
+    assert.deepEqual(answerArgs('e', 'd', { choice: 0 }, 0), { effort: 'e', decision: 'd', choice: 0, rev: 0 })
+    assert.deepEqual(answerArgs('e', 'd', { text: 'ok' }, 3), { effort: 'e', decision: 'd', answer: 'ok', rev: 3 })
+    const init = { question: 'Linha um\nlinha dois', options: ['a', 'b  c', 'a'] }
+    const same = { question: 'Linha um\nlinha dois', optionsText: 'a\nb  c\na' }
+    assert.equal(editChange('e', 'd', init, { ...same, question: '  ' }, 0), 'empty')
+    assert.equal(editChange('e', 'd', init, same, 0), 'same', 'nothing changed: no request')
+    assert.equal(editChange('e', 'd', init, { ...same, optionsText: '\na\n b  c \n\na\n' }, 0), 'same', 'blank lines and edge spaces are not a change')
+    // Only the question changed: no `options`; the line breaks stay (trim only).
+    assert.deepEqual(editChange('e', 'd', init, { ...same, question: ' Linha um\nlinha 2\n\nterceira ' }, 2), { effort: 'e', decision: 'd', rev: 2, question: 'Linha um\nlinha 2\n\nterceira' })
+    // Only the options changed: no `question` (a multi-line question is not flattened); repeats and inner spaces of the list are kept.
+    assert.deepEqual(editChange('e', 'd', init, { ...same, optionsText: 'a\nb  c\na\nd' }, 1), { effort: 'e', decision: 'd', rev: 1, options: ['a', 'b  c', 'a', 'd'] })
+    // All the options removed: `[]`.
+    assert.deepEqual(editChange('e', 'd', init, { ...same, optionsText: ' \n' }, 0), { effort: 'e', decision: 'd', rev: 0, options: [] })
+    // An option that has a line break stays one option while its lines stay together.
+    const multi = { question: 'Q?', options: ['x\ny', 'z'] }
+    assert.equal(editChange('e', 'd', multi, { question: 'Q?', optionsText: optionsFieldText(multi.options) }, 0), 'same')
+    assert.deepEqual(editedOptions('x\ny\nz\nw', multi.options), ['x\ny', 'z', 'w'])
+    assert.deepEqual(editedOptions('x\nz', multi.options), ['x', 'z'])
     assert.equal(sendBackText('  '), undefined)
     assert.equal(sendBackText(' falta X '), 'falta X')
   })

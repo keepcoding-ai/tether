@@ -15,6 +15,7 @@ import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { pickOption, selectText } from './select-kit.ts'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
@@ -145,12 +146,16 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     await card.waitFor()
     await until('the card says Obra', async () => (await card.locator('.ef-desk-nm').innerText()) === 'Obra')
     await card.click()
-    const sel = page.locator('.ef-pr-v select[aria-label="Mesa"]')
+    const sel = page.locator('.ef-pr-v .tsel[data-label="Mesa"]')
     await sel.waitFor()
-    await until('the property says Obra', async () => (await sel.locator('option:checked').innerText()) === 'Obra')
+    await until('the property says Obra', async () => (await selectText(sel)) === 'Obra')
     assert.equal(await page.locator('.ef-pr-deskrule').isVisible(), true)
     assert.equal(await page.locator('.ef-pr-deskrule').innerText(), 'o dono da frente manda nesta mesa')
-    assert.equal((await sel.locator('option').allInnerTexts()).filter(x => x === 'Sem mesa').length, 1, 'the option "Sem mesa" is offered')
+    await sel.click()
+    await page.locator('#ctx-menu').waitFor()
+    assert.equal((await page.locator('#ctx-menu li[role^=menuitem]').allInnerTexts()).filter(x => x.trim() === 'Sem mesa').length, 1, 'the option "Sem mesa" is offered')
+    await page.keyboard.press('Escape')
+    await page.locator('#ctx-menu').waitFor({ state: 'detached' })
     await page.screenshot({ path: join(SHOTS, 'propriedade-mesa.png') })
 
     // The daemon's word on the desk (no agents extension here) is a line with the desk's icon, kept by "Mudanças".
@@ -166,7 +171,7 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     console.log('step 2')
     // The card's click opened the effort's tab on the Regency's desk, which stays in front.
     assert.equal(await page.evaluate(() => window.__tether.activeDesk()), DESK, 'the effort opened on the Regency desk')
-    await page.locator('.dv-tab:has(.tether-tab.regency)').click()
+    await page.locator('.dv-tab:has(.tether-tab[data-pane-type="regency"])').click()
     // The Regency's pane is narrow beside the effort's tab: the tree sits in its "Mesas" place.
     if (await page.locator('.rg-tab[data-tab="tether"]').isVisible()) await page.locator('.rg-tab[data-tab="tether"]').click()
     const seal = page.locator(`.rg-group[data-desk="${deskId}"] .rg-desk-ef`)
@@ -185,8 +190,8 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     // The effort's tab lives on the Regency's desk (opened from the Workbench), not on "Obra": the empty desk closes without asking.
     assert.equal(await page.locator('dialog.ask[data-dialog="close-desk"][open]').count(), 0, 'nothing to ask: the tab is not on the closed desk')
     await until('the daemon lost the desk', async () => doorApi.desks.map()?.desks.some(d => d.id === deskId) !== true)
-    await until('the property says mesa apagada', async () => (await sel.evaluate((s: HTMLSelectElement) => s.selectedOptions[0]?.textContent ?? '(none)')) === 'mesa apagada').catch(async e => {
-      console.error(await sel.evaluate((s: HTMLSelectElement) => `${s.outerHTML} idx=${s.selectedIndex} focus=${document.activeElement === s}`))
+    await until('the property says mesa apagada', async () => (await selectText(sel)) === 'mesa apagada').catch(async e => {
+      console.error(await sel.evaluate(s => `${s.outerHTML} focus=${document.activeElement === s}`))
       throw e
     })
     assert.equal(await sel.getAttribute('title'), deskId, 'the id stays in the tooltip')
@@ -204,12 +209,16 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     const card2 = page.locator(`.ef-card[data-effort="${eid2}"]`)
     await card2.waitFor()
     await card2.click()
-    const sel2 = page.locator('.ef-pr-v select[aria-label="Mesa"]')
+    const sel2 = page.locator('.ef-pr-v .tsel[data-label="Mesa"]')
     await sel2.waitFor()
-    assert.equal((await sel2.locator('option').allInnerTexts()).at(-1), 'Nova mesa para esta frente', 'the option is the last one')
+    await sel2.click()
+    await page.locator('#ctx-menu').waitFor()
+    assert.equal((await page.locator('#ctx-menu li[role^=menuitem]').allInnerTexts()).at(-1)?.trim(), 'Nova mesa para esta frente', 'the option is the last one')
+    await page.keyboard.press('Escape')
+    await page.locator('#ctx-menu').waitFor({ state: 'detached' })
     const before = await page.evaluate(() => window.__tether.desks().map(d => d.id))
     const front = await page.evaluate(() => window.__tether.activeDesk())
-    await sel2.selectOption({ label: 'Nova mesa para esta frente' })
+    await pickOption(page, sel2, 'Nova mesa para esta frente')
     await until('a desk named by the title is at the end of the row', async () => {
       const ds = await page.evaluate(() => window.__tether.desks().map(d => ({ id: d.id, name: d.name })))
       return ds.length === before.length + 1 && ds.at(-1)?.name === 'Mapa do terreno'
@@ -220,7 +229,7 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
       console.error('deskerr:', await page.locator('.ef-pr-deskerr').allInnerTexts(), 'map:', JSON.stringify(doorApi.desks.map()?.desks), 'made:', made)
       throw e
     })
-    await until('the property shows the new desk', async () => (await sel2.locator('option:checked').innerText()) === 'Mapa do terreno')
+    await until('the property shows the new desk', async () => (await selectText(sel2)) === 'Mapa do terreno')
     await page.screenshot({ path: join(SHOTS, 'nova-mesa-do-effort.png') })
   } finally {
     contribution.channels = savedChannels

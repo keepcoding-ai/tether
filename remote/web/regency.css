@@ -51,11 +51,11 @@
    On while the person walks by keys (`data-keys`: by default on the TV, after an arrow anywhere; a pointer turns it off).
    The pane's parts are zoomed on the TV (1.6): the ring is set in their units, so it lands at 4 px on the screen. Inset, so
    the columns' own clipping never cuts it. */
-.rr[data-keys] :is(.rg-wait, .rg-conv, .rg-convs .rg-tg, .rg-chip, .rg-tree [data-key]):focus {
+.rr[data-keys] :is(.rg-wait, .rg-conv, :is(.rg-favs, .rg-convs) .rg-tg, .rg-line > .rg-lb, .rg-chip, .rg-tree [data-key]):focus {
   outline: 3px solid var(--accent); outline-offset: -3px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
   position: relative; z-index: 2;
 }
-.rr[data-keys] .rg[data-tier="wide"] :is(.rg-wait, .rg-conv, .rg-convs .rg-tg, .rg-chip, .rg-tree [data-key]):focus {
+.rr[data-keys] .rg[data-tier="wide"] :is(.rg-wait, .rg-conv, :is(.rg-favs, .rg-convs) .rg-tg, .rg-line > .rg-lb, .rg-chip, .rg-tree [data-key]):focus {
   outline-width: 2.5px; outline-offset: -2.5px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -203,6 +203,9 @@
 /* Phone: the targets stay 44 px on the glass (the pane's own 44 px, scaled, would be 53): the rows give the scale back. */
 .rr .rg[data-tier="mobile"] :is(.rg-wait, .rg-conv, .rg-desk, .rg-pane, .rg-agent, .rg-tg, .rg-cl-head, .rg-cl) { min-height: 37px; }
 .rr .rg[data-tier="mobile"] :is(.rg-chip, .rg-seg-b) { height: 34px; }
+/* The line's buttons (the star, the effort's tab): the pane gives them 44 wide; under the zoom that is 53, so 37 here. They are always
+   there on a touch screen (the pane's own rule), the empty star included. */
+.rr .rg[data-tier="mobile"] .rg-lb { width: 37px; min-height: 37px; }
 .rr .rg[data-tier="mobile"] :is(.rg-hd-b, .rg-search-x) { width: 37px; height: 37px; }
 .rr .rg[data-tier="mobile"] .rg-search { height: 38px; }
 /* The heading of "Mesas" has no room for the view's switch beside the title (and "às 14:32"): it goes under, whole width, as on the tablet. */

@@ -60,7 +60,6 @@
   border: 0;
   background: var(--frame-bg);
 }
-.tether-tab.preview .dot { display: none; }
 
 /* The HTML preview (app/renderer/html-preview-panel.ts): a thin strip with the file and its actions, then the page. The page is the
    author's: nothing here styles it; the webview is only given the room. */
@@ -100,16 +99,6 @@
 .html-preview .note-state .card .i svg { width: 28px; height: 28px; }
 .html-preview .note-state .card h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--fg); }
 .html-preview .note-state .card p { margin: 0; font-size: 12px; word-break: break-all; }
-
-/* The tab: the dirty dot (unsaved text still in the debounce) replaces the status dot's place. */
-.tether-tab.note .dot { display: none; }
-.tether-tab.note .dirty {
-  width: 7px; height: 7px; border-radius: 50%;
-  background: var(--fg-dim);
-  flex: none;
-  margin-left: 2px;
-}
-.tether-tab.note .dirty[hidden] { display: none; }
 
 /* Monaco's context menu and widgets sit over dockview's layers. */
 .monaco-editor .context-view { z-index: 50; }

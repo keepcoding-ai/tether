@@ -93,6 +93,8 @@ test('app note destination: .tether cut, Notas do projeto / Minhas notas / Outro
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-note-dest-'))
+  // computer is off: while on, the app registers a real global Windows shortcut (Ctrl+Alt+Esc) on the person's machine.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const work = mkdtempSync(join(tmpdir(), 'tether-note-dest-work-'))
   const inside = join(work, '.tether', 'notes')
   const chosen = join(work, 'escolhida')
@@ -153,6 +155,10 @@ test('app note destination: .tether cut, Notas do projeto / Minhas notas / Outro
     await noDialog(page)
     await page.waitForSelector('.st-item[data-key="extensions.note.personalFolder"].st-flash')
     await page.waitForFunction(() => (document.activeElement as HTMLElement | null)?.closest('.st-item')?.getAttribute('data-key') === 'extensions.note.personalFolder')
+    // The settings screen is a modal peek card (c5055fd4) and covers the toolbar: the person closes it with its close button (Esc inside
+    // the content never closes the card, app.peek-screens), and the next step starts only once the card is gone.
+    await page.click('#peek .peek-close')
+    await page.waitForSelector('#peek', { state: 'hidden' })
 
     // 4. Outro: exactly in the chosen folder; the next chooser comes back on Outro with it.
     await openPopup(page)
@@ -171,7 +177,8 @@ test('app note destination: .tether cut, Notas do projeto / Minhas notas / Outro
     await shot(app, 'note-dest-other')
     await page.keyboard.press('Enter')
     await noDialog(page)
-    await page.waitForFunction(() => window.__tether.panelIds().length >= 3)
+    // Exactly the shell and the new note: the settings screen of step 3 is a peek card (c5055fd4), no longer a tab that counted here.
+    await page.waitForFunction(() => window.__tether.panelIds().length === 2)
     assert.equal(readdirSync(chosen).filter(f => f.endsWith('.md')).length, 1, 'the note is in the chosen folder itself')
     assert.ok(!existsSync(join(chosen, '.tether')), 'no .tether/notes under it')
 
@@ -186,7 +193,7 @@ test('app note destination: .tether cut, Notas do projeto / Minhas notas / Outro
     await page.locator(`${D} .ch-q`).focus()
     await page.keyboard.press('Enter')
     await noDialog(page)
-    await page.waitForFunction(() => window.__tether.panelIds().length >= 4)
+    await page.waitForFunction(() => window.__tether.panelIds().length === 3)
     assert.equal(readdirSync(inside).filter(f => f.endsWith('.md')).length, 1, 'the note is in <pasta>/.tether/notes')
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))

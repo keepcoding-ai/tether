@@ -120,14 +120,14 @@ describe('efforts verbs and requests (M1 T2)', () => {
   const ask = (name: string, args: Record<string, unknown>, client = 'app'): Promise<any> => handlers.get(name)!(args, { client })
   const okd = (r: VerbResult): Record<string, any> => { assert.equal(r.isError, undefined, r.text); return data(r) }
 
-  const NAMES = ['create', 'list', 'read', 'set', 'write', 'owner', 'close', 'reopen', 'tag', 'ask', 'answer', 'unanswer', 'note', 'activity', 'labels', 'label', 'unlabel', 'attach', 'rename-attachment', 'detach', 'path', 'code-add', 'code-set', 'code-remove', 'code', 'code-many', 'code-probe']
+  const NAMES = ['create', 'list', 'read', 'set', 'write', 'owner', 'close', 'reopen', 'tag', 'ask', 'answer', 'unanswer', 'edit-decision', 'note', 'activity', 'labels', 'label', 'unlabel', 'attach', 'rename-attachment', 'detach', 'path', 'code-add', 'code-set', 'code-remove', 'code', 'code-many', 'code-probe', 'check']
   /** The requests carry the same names, `rename_attachment` with an underscore (a request's name has no hyphen rule). */
   const REQUESTS = NAMES.map((n) => n.replace(/-/g, '_'))
   let A: string, B: string
   let id: string
   let room: string
 
-  test('the table: 27 verbs on both exits, the requests of the same names, and the paragraph of the instructions', async () => {
+  test('the table: 28 verbs on both exits, the requests of the same names, and the paragraph of the instructions', async () => {
     A = await running('efforts-a')
     B = await running('efforts-b')
     assert.deepEqual(EFFORT_VERBS.map((v) => v.name), NAMES)
@@ -192,12 +192,40 @@ describe('efforts verbs and requests (M1 T2)', () => {
     const d = await ask('answer', { effort: id, decision: 'd1', choice: 1 })
     assert.equal(d.answer, 'laje')
     assert.equal(d.answeredBy, 'user')
+    // The tether tells whoever asked (A), in the effort's channel, as its own line addressed to A.
+    const chId = (await ctx.store.get(id))!.effort.channel!
+    const told = (await ch.store.history(chId, undefined, 5)).filter((l) => l.from.id === 'tether' && l.kind === 'message')
+    assert.equal(told.length, 1)
+    assert.match(told[0]!.body, /respondeu a decisão «Telha ou laje\?»: laje$/)
+    assert.deepEqual(told[0]!.to, [ch.nameOf(A)])
     assert.equal((await ask('close', { effort: id })).status, 'done')
     assert.equal(okd(await call(B, 'reopen', { effort: id })).effort.status, 'doing')
     assert.equal(okd(await call(A, 'close', { effort: id })).effort.status, 'review')
     assert.equal(codeOf(await call(A, 'answer', { effort: id, decision: 'd1', answer: 'outra' })), 'already-answered')
     assert.equal(codeOf(await call(A, 'set', { effort: id, status: 'nada' })), 'bad-status')
     assert.equal(codeOf(await call(A, 'read', { effort: 'e_nenhum' })), 'no-effort')
+  })
+
+  test('edit-decision: the verb and the person edit an open decision; a stale rev is refused on both exits; the asker is told by others only', async () => {
+    const q = okd(await call(A, 'ask', { effort: id, question: 'Editar?', options: ['um', 'dois'] })).decision.id
+    // The asker edits its own question: nobody is told.
+    const mine = okd(await call(A, 'edit-decision', { effort: id, decision: q, question: 'Editar mesmo?', rev: 0 })).decision
+    assert.deepEqual([mine.question, mine.options, mine.rev], ['Editar mesmo?', ['um', 'dois'], 1])
+    const chId = (await ctx.store.get(id))!.effort.channel!
+    const toldOf = async () => (await ch.store.history(chId, undefined, 30)).filter((l) => l.from.id === 'tether' && l.kind === 'message').map((l) => l.body)
+    assert.ok(!(await toldOf()).some((b) => b.includes('editou a decisão')))
+    // The person edits the options: A is told. A stale rev is refused with the words for the screen.
+    assert.equal(codeOf(await call(B, 'edit-decision', { effort: id, decision: q, question: 'Velha?', rev: 0 })), 'decision-changed')
+    const theirs = await ask('edit_decision', { effort: id, decision: q, options: ['três'], rev: 1 })
+    assert.deepEqual([theirs.options, theirs.rev], [['três'], 2])
+    assert.ok((await toldOf()).some((b) => b.endsWith('editou a decisão «Editar mesmo?»')), 'the asker was told')
+    await assert.rejects(ask('answer', { effort: id, decision: q, choice: 0, rev: 1 }), /A pergunta mudou\. Confira e responda de novo\./)
+    await assert.rejects(ask('edit_decision', { effort: id, decision: q, question: 'x', rev: 1 }), /A pergunta mudou enquanto você editava\./)
+    // The CLI takes `--options ""` to remove the list; an agent may omit rev.
+    const bare = okd(await cli(B, 'edit-decision', { effort: id, decision: q, options: '' })).decision
+    assert.deepEqual([bare.options, bare.rev], [undefined, 3])
+    assert.equal(okd(await call(A, 'answer', { effort: id, decision: q, answer: 'ok' })).decision.answer, 'ok')
+    assert.equal(codeOf(await call(A, 'edit-decision', { effort: id, decision: q, question: 'tarde' })), 'already-answered')
   })
 
   test('unanswer: answer, take it back, answer again; the Activity keeps both answers', async () => {
@@ -209,6 +237,10 @@ describe('efforts verbs and requests (M1 T2)', () => {
     assert.equal(open.answeredAt, undefined)
     assert.equal(open.answeredBy, undefined)
     assert.equal(open.choice, undefined)
+    const chId = (await ctx.store.get(id))!.effort.channel!
+    const told = (await ch.store.history(chId, undefined, 10)).filter((l) => l.from.id === 'tether' && l.kind === 'message').map((l) => l.body)
+    assert.ok(told.some((b) => b.endsWith('respondeu a decisão «Reabrir?»: sim')), 'the answer was told to the asker')
+    assert.ok(told.some((b) => b.endsWith('reabriu a decisão «Reabrir?»')), 'the reopening was told to the asker')
     assert.equal((await ctx.store.get(id))!.decisions.find((d) => d.id === q)!.answeredAt, undefined, 'open again on disk')
     okd(await call(B, 'answer', { effort: id, decision: q, choice: 1 }))
     const texts = okd(await call(B, 'activity', { effort: id, limit: 20 })).entries.map((e: { field?: string; from?: string; to?: string }) => `${e.field}|${e.from ?? ''}|${e.to ?? ''}`)

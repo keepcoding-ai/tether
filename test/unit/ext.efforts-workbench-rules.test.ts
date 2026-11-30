@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { Summary } from '../../extensions/efforts/rules.ts'
 import {
-  barOn, boardColumns, columnCount, decisionCount, deskChoices, emptyFilter, hueOf, inDesk, isToday, nextSort, NO_DESK, ownerOptions, ownerState, passes,
+  barOn, boardColumns, checklistSigns, columnCount, decisionCount, deskChoices, emptyFilter, hueOf, inDesk, isToday, nextSort, NO_DESK, ownerOptions, ownerState, passes,
   readState, relativeTime, soloLabel, sortList, stateParams, toggleLabel, visible, type Sort,
 } from '../../extensions/efforts/renderer/workbench-rules.ts'
 
@@ -138,5 +138,15 @@ describe('workbench rules', () => {
     assert.deepEqual(bad.sort, { key: 'updated', dir: 'desc' })
     assert.equal(readState(undefined).view, 'kanban')
     assert.equal(readState({ wb: 'x' }).view, 'kanban')
+  })
+})
+
+describe('checklistSigns', () => {
+  const c = (a: [number, number], u: [number, number]) => ({ checklist: { agent: { done: a[0], total: a[1] }, user: { done: u[0], total: u[1] } } })
+  test('nothing without a checklist', () => { assert.deepEqual(checklistSigns({}), {}) })
+  test('milestones as "done de total"', () => { assert.deepEqual(checklistSigns(c([3, 7], [0, 0])), { marks: '3 de 7' }) })
+  test('what the person still owes; gone at zero', () => {
+    assert.deepEqual(checklistSigns(c([0, 0], [1, 3])), { user: '2 para você' })
+    assert.deepEqual(checklistSigns(c([0, 0], [3, 3])), {})
   })
 })

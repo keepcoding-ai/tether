@@ -7,7 +7,7 @@ import { argOf } from '../../extensions/channels/renderer/commands.ts'
 import type { ChannelSummary, MemberInfo } from '../../extensions/channels/daemon/requests.ts'
 import type { MembersAnswer } from '../../extensions/channels/renderer/view-model.ts'
 import {
-  agentNameMenu, channelDetail, channelItem, channelMenu, channelPick, closeDialog, createRow, failedDialog, findChannel, inScope, joinItems, joinResultDialog, memberItems, memberMenu, muteDialog, PICK, removeDialog, reopenDialog,
+  agentNameMenu, channelDetail, channelItem, channelMenu, channelPick, closeDialog, createRow, failedDialog, findChannel, inScope, joinItems, joinResultDialog, memberItems, memberMenu, muteDialog, openGroupFolds, pickFolds, PICK, refusedDialog, removeDialog, reopenDialog,
   type AgentChoice,
 } from '../../extensions/channels/renderer/texts.ts'
 
@@ -18,6 +18,33 @@ const OBRA = sum({ id: 'desk_desk-1', name: 'obra', desk: 'desk-1', owner: { kin
 const CONF = sum({ id: 'c2', name: 'conferencia', members: 4 })
 const OLD = sum({ id: 'c3', name: 'revisao', closed: { at: '2026-11-22T10:00:00Z', by: 'user' } as ChannelSummary['closed'] })
 const LIST = [CONF, OLD, OBRA]
+
+test('channelPick: groups in order, featured outside Mesas, linked in Efforts, closed in Encerrados', () => {
+  const eff = sum({ id: 'c4', name: 'alfa', linked: true })
+  const desk2 = sum({ id: 'd2', name: 'zeta', desk: 'desk-2' })
+  const p = channelPick([OLD, eff, desk2, OBRA, CONF], 'all', 'desk-1')
+  assert.equal(p.featured!.value, 'desk_desk-1')
+  assert.deepEqual(p.items.map(i => [i.value, i.group]), [['c2', 'Conversas'], ['d2', 'Mesas'], ['c4', 'Efforts'], ['c3', 'Encerrados']])
+})
+
+test('pickFolds: labels map to ids; unknown label is open and set is a no-op', () => {
+  const calls: [string, boolean][] = []
+  const f = pickFolds({ isClosed: id => id === 'desk', set: (id, c) => { calls.push([id, c]) }, onDidChange: () => ({ dispose() {} }) })
+  assert.equal(f.closed('Mesas'), true)
+  assert.equal(f.closed('Conversas'), false)
+  assert.equal(f.closed('Outro'), false)
+  f.set('Efforts', true)
+  f.set('Outro', true)
+  assert.deepEqual(calls, [['effort', true]])
+})
+
+test('openGroupFolds: Encerrados starts open and nothing is kept', () => {
+  const a = openGroupFolds()
+  assert.equal(a.isClosed('closed'), false)
+  a.set('closed', true)
+  assert.equal(a.isClosed('closed'), true)
+  assert.equal(openGroupFolds().isClosed('closed'), false)
+})
 
 test('joinResultDialog: tells who came in and who did not, each refusal in plain words', () => {
   const d = joinResultDialog([{ name: 'ana' }, { name: 'bia', code: 'removed' }, { name: 'caio', code: 'unknown-agent' }])
@@ -45,7 +72,7 @@ test('argOf: a text is the channel; an object keeps only the texts it knows', ()
 test('channelPick: the desk\'s channel on top, the open ones, then the closed ones apart; the scope decides who is listed', () => {
   const all = channelPick(LIST, 'all', 'desk-1')
   assert.equal(all.featured!.value, 'desk_desk-1')
-  assert.deepEqual(all.items.map(i => [i.value, i.group]), [['c2', 'Canais abertos'], ['c3', 'Encerrados']])
+  assert.deepEqual(all.items.map(i => [i.value, i.group]), [['c2', 'Conversas'], ['c3', 'Encerrados']])
   const open = channelPick(LIST, 'open', 'desk-1')
   assert.deepEqual(open.items.map(i => i.value), ['c2'])
   assert.equal(open.featured!.label, '#obra')
@@ -58,6 +85,40 @@ test('channelPick: the desk\'s channel on top, the open ones, then the closed on
   // A closed desk channel is not featured.
   const gone = { ...OBRA, closed: OLD.closed }
   assert.equal(channelPick([gone], 'all', 'desk-1').featured, undefined)
+})
+
+test('channelPick with stars: Favoritos first, the desk\'s channel featured above and not repeated, closed ones stay in Encerrados', () => {
+  const zeta = sum({ id: 'z', name: 'zeta', starred: true })
+  const beta = sum({ id: 'b', name: 'beta', starred: true, linked: true })
+  const deskStar = { ...OBRA, starred: true as const }
+  const oldStar = { ...OLD, starred: true as const }
+  const p = channelPick([CONF, zeta, beta, deskStar, oldStar, OLD], 'all', 'desk-1')
+  assert.equal(p.featured!.value, 'desk_desk-1')
+  assert.deepEqual(p.items.map(i => [i.value, i.group]), [['b', 'Favoritos'], ['z', 'Favoritos'], ['c2', 'Conversas'], ['c3', 'Encerrados'], ['c3', 'Encerrados']])
+  assert.ok(!p.items.some(i => i.value === 'desk_desk-1'), 'not repeated in Favoritos')
+  // "Reabrir": only closed channels, so only Encerrados, starred or not.
+  const reopen = channelPick([CONF, zeta, oldStar, OLD], 'closed', 'desk-1')
+  assert.deepEqual([...new Set(reopen.items.map(i => i.group))], ['Encerrados'])
+})
+
+test('channelMenu: the star row only where the host can star, by the current state, in open, closed and desk channels', () => {
+  const ids = (m: ReturnType<typeof channelMenu>): string[] => m.flatMap(e => (e === 'sep' || 'heading' in e ? [] : [e.id]))
+  const star = (m: ReturnType<typeof channelMenu>): { label: string; icon: string } | undefined => m.find((e): e is Extract<typeof e, { id: string }> => e !== 'sep' && 'id' in e && e.id === 'star')
+  const ans = (c: ChannelSummary): MembersAnswer => ({ channel: c, members: [], removed: [] })
+  // No act from the host: no row.
+  assert.ok(!ids(channelMenu(CONF, ans(CONF))).includes('star'))
+  const off = star(channelMenu(CONF, ans(CONF), { membersOpen: false, star: { on: false } }))!
+  assert.deepEqual([off.label, off.icon], ['Pôr nos favoritos', 'star'])
+  const on = star(channelMenu(CONF, ans(CONF), { membersOpen: false, star: { on: true } }))!
+  assert.deepEqual([on.label, on.icon], ['Tirar dos favoritos', 'star-fill'])
+  assert.deepEqual(ids(channelMenu(CONF, ans(CONF), { membersOpen: false, star: { on: false } })).slice(0, 3), ['join', 'toEnd', 'star'])
+  assert.ok(star(channelMenu(OLD, ans(OLD), { membersOpen: false, star: { on: true } })), 'a closed channel keeps its row')
+  assert.ok(star(channelMenu(OBRA, ans(OBRA), { membersOpen: false, star: { on: false } })), 'the desk\'s channel too')
+})
+
+test('refusedDialog: a refusal already in words is the dialog\'s message', () => {
+  const d = refusedDialog('Favoritar canal', 'Esse canal não existe mais.')
+  assert.deepEqual([d.title, d.message, d.choices[0]!.id], ['Favoritar canal', 'Esse canal não existe mais.', 'ok'])
 })
 
 test('channelDetail: the members\' count and the owner; the desk channel and the closed one say so', () => {

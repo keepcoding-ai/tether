@@ -152,7 +152,7 @@ test('channel pane: a ❓ or ❌ of an agent on her speech asks her (seal, bar),
       while (Date.now() < end) { if (await fn()) return; await page.waitForTimeout(100) }
       throw new Error(`timeout: ${what}\n${JSON.stringify(await marks().catch(() => undefined))}`)
     }
-    const tab = page.locator(`.ch-tab[data-channel="${id}"]`)
+    const tab = page.locator(`.tether-tab[data-pane-type="channel"][data-slot="channel:${id}"]`)
     const pane = page.locator(`.ch-pane[data-channel="${id}"]`)
     const statusBtn = page.locator('.status-wrap[data-status="channels.status"] .status-btn')
     const openObra = (): Promise<void> => page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, 'obra'] as const)
@@ -181,7 +181,7 @@ test('channel pane: a ❓ or ❌ of an agent on her speech asks her (seal, bar),
     await page.waitForTimeout(800)
     let m = await marks()
     assert.deepEqual([m.asks.length, m.toMe, m.unread, m.seal], [0, 0, 0, false])
-    assert.equal(await tab.getAttribute('data-mark'), '')
+    assert.equal(await tab.locator('.tab-unread, .tab-count').count(), 0, 'no mark on the tab')
     assert.equal((await status()).state, 'idle')
     assert.equal(await statusBtn.getAttribute('data-state'), 'idle')
 
@@ -192,16 +192,16 @@ test('channel pane: a ❓ or ❌ of an agent on her speech asks her (seal, bar),
     m = await marks()
     assert.equal(m.asks.length, 1)
     assert.deepEqual([m.asks[0]!.on, m.asks[0]!.emoji, m.toMe, m.unread], [hers, '❓', 0, 0], 'a reaction is no line: nothing unread')
-    assert.equal(await tab.getAttribute('data-mark'), 'me')
-    assert.equal(await tab.locator('.ch-att:not([hidden])').textContent(), '1')
-    assert.equal(await tab.locator('.ch-att').getAttribute('title'), '1 reação pede você')
+    assert.equal(await tab.locator('.tab-count').count(), 1)
+    assert.equal(await tab.locator('.tab-count').textContent(), '1')
+    assert.equal(await tab.locator('.tab-count').getAttribute('title'), '1 reação pede você')
     const s2 = await status()
     assert.deepEqual([s2.state, s2.badge], ['warn', 1], JSON.stringify([s2, m]))
     assert.equal(await statusBtn.getAttribute('data-state'), 'warn')
     await page.screenshot({ path: join(SHOTS, 'aba-selo-reacao.png') })
     await react(a, hers, 'question', true)
     await until('taking it back clears it', async () => { const x = await marks(); return !x.seal && x.asks.length === 0 })
-    assert.equal(await tab.getAttribute('data-mark'), '')
+    assert.equal(await tab.locator('.tab-unread, .tab-count').count(), 0, 'no mark on the tab')
     assert.equal((await status()).state, 'idle')
 
     // ---- 3. an agent's ❌: lit again; the pane in front at the end, her speech out of view: the bar; its click is seeing it ----
@@ -224,7 +224,7 @@ test('channel pane: a ❓ or ❌ of an agent on her speech asks her (seal, bar),
     await page.screenshot({ path: join(SHOTS, 'fala-destacada.png') })
     await until('seeing the speech clears the ask', async () => { const x = await marks(); return !x.seal && x.asks.length === 0 })
     assert.equal((await view())!.bar, '')
-    assert.equal(await tab.getAttribute('data-mark'), '')
+    assert.equal(await tab.locator('.tab-unread, .tab-count').count(), 0, 'no mark on the tab')
     assert.equal((await status()).state, 'idle')
     await waitUntil(() => ch.store.get(id)!.seenByUser >= ask, 10_000, 'the daemon heard `seen` up to the reaction')
 

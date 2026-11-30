@@ -67,6 +67,22 @@
   color-scheme: light;
 }
 
+/* The dot of an effort's status: the one map, for every screen that draws it (the select, the Mural, the Regency). Each is at
+   least 2.9:1 on the surfaces of its scheme, the hovered row of a list included (the palette's own orange is too light on the
+   light scheme, its own purple too dark on the dark one: their -text variants there). Orange here is the palette's hue, not
+   --x-alert, which only means "needs the person". */
+:root {
+  --effort-queued: var(--fg-dim);
+  --effort-doing: var(--ok);
+  --effort-stalled: var(--x-orange);
+  --effort-review: var(--accent);
+  --effort-done: var(--x-purple-text);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) { --effort-stalled: var(--x-orange-text); }
+}
+:root[data-theme="light"] { --effort-stalled: var(--x-orange-text); }
+
 /* The marks in an agent's hue (door/door.css: a seal on a desk pill, an emblem on a tab; styles.css: the agent's letter). The
    hue is a number (0-359, in general agentHue(slotId): teal to rose); the theme sets lightness and saturation here, so a hue
    reads the same on both. */

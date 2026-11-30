@@ -5,11 +5,12 @@ import type { ContextMenuItem, ContextMenuRow, Disposable, TetherUi, TreePane, W
 import type { IdentityInput } from '../../app/renderer/agent-identity.ts'
 import { GO_DESK_LABEL, WAKE_DESK_LABEL } from '../../app/renderer/manager-menu-rules.ts'
 import { afarBadge, afarShotLeft, afarTypingLeft, type AfarFact } from '../../app/renderer/afar-rules.ts'
-import type { ITabRenderer } from 'dockview-core'
 import type { HueName } from '../../app/shared/palette.ts'
 import { WEB_PANE_PREFIX } from '../browser/manifest.ts'
 import { browserEmbeds } from '../browser/renderer/embed.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
+import { groupChannels } from '../channels/renderer/channel-groups.ts'
+import { STAR_TEXT, pickFolds } from '../channels/renderer/texts.ts'
 import { ownerBoard } from '../for-agents/renderer/owner-board.ts'
 import { processEmbeds } from '../processes/embed.ts'
 import { remoteEmbeds } from '../remote/renderer/embed.ts'
@@ -29,9 +30,10 @@ import {
   type TreeFilter, type DecisionInput, type EffortInput,
 } from './model.ts'
 import { effortEmbeds } from '../efforts/renderer/embed.ts'
+import { effortChannelOf } from './effort-click-rules.ts'
 import { DEFAULT_LAYOUT, layoutParams, modeActionLabel, type RegencyLayout } from './renderer/layout-rules.ts'
 import { RegencyPane, type RegencyHost, type TreeQuery } from './renderer/pane.ts'
-import { RegencyTab } from './renderer/tab.ts'
+import { regencyTab } from './renderer/tab.ts'
 import { targetOf } from './renderer/columns.ts'
 import { TreePublisher } from './renderer/publish.ts'
 import { remoteActs, remoteShots } from './renderer/remote-acts.ts'
@@ -134,12 +136,14 @@ export function activate(ui: TetherUi): Disposable[] {
     if (!effortEmbeds.available()) return input
     const midnight = new Date()
     midnight.setHours(0, 0, 0, 0)
+    const listed = new Set(input.channels.map(c => c.id))
     const efforts: EffortInput[] = effortEmbeds.list().map(s => ({
       id: s.id, title: s.title, status: s.status, owner: s.owner, ownerName: s.ownerName, openDecisions: s.openDecisions, updated: s.updated,
       ...(s.channel ? { channel: s.channel } : {}),
+      ...(effortChannelOf(s, channelEmbeds.active, id => listed.has(id)).is === 'waiting' ? { channelSoon: true as const } : {}),
     }))
     const decisions: DecisionInput[] = effortEmbeds.decisions().map(d => ({
-      effortId: d.effortId, id: d.id, question: d.question, askedByName: d.askedByName, askedAt: d.askedAt, ...(d.options ? { options: [...d.options] } : {}),
+      effortId: d.effortId, id: d.id, question: d.question, askedByName: d.askedByName, askedAt: d.askedAt, rev: d.rev, ...(d.options ? { options: [...d.options] } : {}),
     }))
     return { ...input, efforts: { efforts, decisions, todayStart: midnight.getTime(), folds: [...folds] } }
   }
@@ -248,6 +252,7 @@ export function activate(ui: TetherUi): Disposable[] {
 
   /** Goes to what a row names, as the person asked by a click: its desk comes forward and it gets the keyboard. */
   const go = (t: Target): void => {
+    livePane()?.cancelClick()
     if (t.kind === 'agent') { if (!ui.agents.focus(t.id)) ui.panes.reveal(t.id) }
     else if (t.kind === 'pane') ui.panes.reveal(t.id)
     else if (t.kind === 'channel') livePane()?.select(t.id)
@@ -261,6 +266,7 @@ export function activate(ui: TetherUi): Disposable[] {
    */
   const openQuickView = (t: Target, focus = false): void => {
     if (t.kind !== 'agent' && t.kind !== 'pane') return
+    livePane()?.cancelClick()
     const type = t.kind === 'pane' ? ui.panes.describe(t.id)?.type : undefined
     if (type && SCREEN_TYPES.has(type)) { ui.panes.peekScreen(type); return }
     const over = livePane()?.quickAnchor()
@@ -281,14 +287,20 @@ export function activate(ui: TetherUi): Disposable[] {
   }
 
   /** The card closed (by any way): the mark goes. Checked a frame later, so a swap of the card's content does not clear it. */
+  let peekWas = false
   const peekWatch = new MutationObserver(() => {
+    const open = peekOpen()
+    if (open && !peekWas) livePane()?.cancelClick() // a quick view opened, by any way
+    peekWas = open
     requestAnimationFrame(() => { if (quickId !== undefined && !peekOpen()) { quickId = undefined; livePane()?.markQuick() } })
   })
   peekWatch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-open'] })
 
   /** A gesture the core or the tetherd did not take: said in a dialog, never silently. */
-  const refuse = (title: string, message: string): void => {
-    void ui.dialogs.ask({
+  const refuse = (title: string, message: string): void => { void sayRefusal(title, message) }
+  /** The same, settled when the person closes it. */
+  const sayRefusal = async (title: string, message: string): Promise<void> => {
+    await ui.dialogs.ask({
       situation: 'regency.refused', tone: 'warn', icon: 'shield-warning', title, message,
       choices: [{ id: 'ok', icon: 'check', label: 'Entendi', consequence: 'Nada foi alterado.', tone: 'safe' }],
     })
@@ -419,7 +431,12 @@ export function activate(ui: TetherUi): Disposable[] {
     }
     if (target.kind === 'effort') {
       const id = target.id
-      ui.menus.context(x, y, [{ icon: 'clipboard-text', label: 'Abrir como guia', run: () => { effortEmbeds.open(id, { alt: false, ctrl: false }) } }])
+      const roomId = effortEmbeds.list().find(s => s.id === id)?.channel
+      const room = roomId ? channelEmbeds.list().find(c => c.id === roomId) : undefined
+      ui.menus.context(x, y, [
+        { icon: 'clipboard-text', label: 'Abrir como guia', run: () => { livePane()?.cancelClick(); effortEmbeds.open(id, { alt: false, ctrl: false }) } },
+        ...(room ? [{ icon: room.starred ? 'star-fill' : 'star', label: room.starred ? STAR_TEXT.take : STAR_TEXT.put, run: () => { livePane()?.toggleStar(room.id) } }] : []),
+      ])
       return
     }
     if (target.kind === 'desk') {
@@ -727,14 +744,21 @@ export function activate(ui: TetherUi): Disposable[] {
     afar: afarOf,
     afarKey,
     channel: id => channelEmbeds.list().find(c => c.id === id),
+    star: async (channelId, on) => {
+      const r = await channelEmbeds.star(channelId, on)
+      if ('refusal' in r) await sayRefusal(on ? 'O canal não foi para os favoritos' : 'O canal não saiu dos favoritos', r.refusal)
+    },
     openChannels: () => channelEmbeds.list().filter(c => !c.closed),
     mount: (el, channelId, opts) => channelEmbeds.mount(el, channelId, opts),
     go,
     pickChannel: () => ui.pick.list<string>({
       title: 'Escolher canal',
       placeholder: 'Nome do canal',
-      items: channelEmbeds.list().filter(c => !c.closed).map(c => ({ value: c.id, label: `#${c.name}`, ...(c.title && c.title !== c.name ? { detail: c.title } : {}) })),
+      items: groupChannels(channelEmbeds.list().filter(c => !c.closed)).flatMap(g => g.rows.map(c => ({
+        value: c.id, label: `#${c.name}`, group: g.label, ...(c.title && c.title !== c.name ? { detail: c.title } : {}),
+      }))),
       emptyText: 'Nenhum canal aberto',
+      folds: pickFolds(),
     }),
     // The pane that replaces a closed one starts from the last layout saved (the new pane may come before the old one's dispose).
     saved: () => { const p = livePane(); if (p) lastLayout = p.state; ui.layout.scheduleSave() },
@@ -748,10 +772,8 @@ export function activate(ui: TetherUi): Disposable[] {
         const over = livePane()?.quickAnchor()
         if (over) effortEmbeds.peek(id, over, how.ctrl)
       },
-      channelOf: id => {
-        const ch = effortEmbeds.list().find(s => s.id === id)?.channel
-        return ch && channelEmbeds.list().some(c => c.id === ch) ? ch : undefined
-      },
+      channelOf: id => effortChannelOf(effortEmbeds.list().find(s => s.id === id), channelEmbeds.active, ch => channelEmbeds.list().some(c => c.id === ch)),
+      clickFailed: why => showToast(why === 'none' ? 'Esta frente ficou sem canal. Clique de novo para abrir a guia' : 'O canal desta frente ainda não está disponível'),
       peek: id => { const over = livePane()?.quickAnchor(); if (over) effortEmbeds.open(id, { alt: false, ctrl: false, space: true, over }) },
       create: opener => { void effortEmbeds.create(opener) },
       answer: (effortId, decisionId, a) => {
@@ -870,9 +892,9 @@ export function activate(ui: TetherUi): Disposable[] {
     { dispose: () => newProcCard.close(false) },
     { dispose: () => toast.dispose() },
     ui.panes.register({
-      ...REGENCY_LAYOUT, hasSlot: false, icon: 'columns',
+      ...REGENCY_LAYOUT, hasSlot: false, icon: 'tree-view',
       create: () => { const p = new RegencyPane(host); panes.add(p); schedule(); return p },
-      createTab: () => new RegencyTab((id, x, y) => { ui.panes.showTabMenu(id, x, y) }) as unknown as ITabRenderer,
+      tab: regencyTab(),
       has: id => [...panes].some(p => p.id === id),
       focus: () => livePane()?.focus(),
       // The mode's row works on the live pane in or out of sight (the mode is only layout state, nothing comes to the front).
@@ -896,6 +918,8 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.sessions.onDidChange(() => { closedCache = undefined; schedule() }),
     ui.agents.onDidChange(schedule),
     ui.panes.onDidChangeMarks(schedule),
+    // The person went to another tab (of any desk, the drawer or a pad): a click that waits for a channel opens nothing.
+    ui.panes.onDidChangeActive(p => { if (p && p.id !== REGENCY_PANE_ID) livePane()?.cancelClick() }),
     ownerBoard.onDidChange(schedule),
     channelEmbeds.onDidChange(() => { heard = true; schedule() }),
     // "Sistema" and its red dot follow the processes, the profiles, the projects and the top bar's icons.

@@ -131,15 +131,21 @@ test('move dialog: pane beside / as a tab / drawer in and out / whole frame, sam
 
     // ---- 1. desk 1: a, b (one group); desk 2: c ----
     console.log('step 1')
+    // Hidden terminals get no output on purpose: mark each one right after creating it, while still visible.
     const a = await createShell(page, root)
+    await pidsOf(page, [a])
+    await mark(page, a, 'marca-a')
     await page.keyboard.press('Control+Shift+N')
     await page.waitForFunction(() => window.__tether.activeDesk() === 'desk-2')
     const c = await createShell(page, root)
+    await pidsOf(page, [c])
+    await mark(page, c, 'marca-c')
     await page.keyboard.press('Control+1')
     await page.waitForFunction(() => window.__tether.activeDesk() === 'desk-1')
     const b = await createShell(page, root)
+    await pidsOf(page, [b])
+    await mark(page, b, 'marca-b')
     const pids = await pidsOf(page, [a, b, c])
-    for (const [id, t] of [[a, 'marca-a'], [b, 'marca-b'], [c, 'marca-c']] as const) await mark(page, id, t)
     assert.deepEqual((await shape(page))['desk-1'], [[[a, b]]])
     assert.deepEqual((await shape(page))['desk-2'], [[[c]]])
 

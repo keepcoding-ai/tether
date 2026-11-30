@@ -6,7 +6,7 @@ import type { Line } from '../../extensions/channels/rules.ts'
 import type { ChannelSummary } from '../../extensions/channels/daemon/requests.ts'
 import { MAX_HELD, MarkBoard, classify } from '../../extensions/channels/renderer/marks.ts'
 import { manifest, STATUS_ID } from '../../extensions/channels/manifest.ts'
-import { forYouLabel, popRows, stateOf, titleOf } from '../../extensions/channels/renderer/view-model.ts'
+import { forYouLabel, popGroups, popRows, stateOf, titleOf } from '../../extensions/channels/renderer/view-model.ts'
 
 const ME = 'usuário'
 const at = new Date(2026, 10, 23, 14, 0).toISOString()
@@ -88,7 +88,7 @@ test('the icon: grey with nothing, normal with unread, amber only for a line to 
   assert.equal(titleOf({ unread: 3, toMe: 2 }), 'Canais: 2 falas para você')
 })
 
-test('the popover: open channels, the ones with a line to her first, then the most unread, then by name', () => {
+test('the popover: open channels in the groups\' order, by name; unread lines do not move a row', () => {
   const b = new MarkBoard()
   b.hear('obra', say(1, 'a1'), ME)
   b.hear('obra', say(2, 'a1'), ME)
@@ -98,9 +98,47 @@ test('the popover: open channels, the ones with a line to her first, then the mo
     [summary('alfa', 'alfa'), summary('obra', 'obra'), summary('zeta', 'zeta'), summary('mudo', 'mudo'), summary('velho', 'velho', { closed: { at, by: 'user' } as ChannelSummary['closed'] })],
     id => b.of(id),
   )
-  assert.deepEqual(rows.map(r => r.name), ['zeta', 'obra', 'alfa', 'mudo'], 'closed is not listed')
-  assert.deepEqual(rows.map(r => r.text), ['para você', '2 falas novas', '1 fala nova', ''])
-  assert.equal(rows[0]!.members, '3 membros')
+  assert.deepEqual(rows.map(r => r.name), ['alfa', 'mudo', 'obra', 'zeta'], 'closed is not listed; the order is the rule\'s')
+  assert.deepEqual(rows.map(r => r.text), ['1 fala nova', '', '2 falas novas', 'para você'])
+  assert.equal(rows[3]!.members, '3 membros')
+})
+
+test('the popover groups: Conversas, Mesas and Efforts in this order, the sign of what a group hides', () => {
+  const b = new MarkBoard()
+  b.hear('e1', say(1, 'a1'), ME)
+  b.hear('e1', say(2, 'a1'), ME)
+  b.hear('m1', say(1, 'a1', [ME]), ME)
+  b.hear('m2', say(1, 'a1', [ME]), ME)
+  const groups = popGroups(
+    [
+      summary('t2', 'Zebra'), summary('t1', 'ágata'), summary('t10', 'sala 10'), summary('t3', 'sala 2'),
+      summary('m1', 'mesa-b', { desk: 'd1' }), summary('m2', 'mesa-a', { desk: 'd1' }),
+      summary('e1', 'effort-x', { linked: true }), summary('x', 'velho', { closed: { at, by: 'user' } as ChannelSummary['closed'] }),
+    ],
+    id => b.of(id),
+  )
+  assert.deepEqual(groups.map(g => g.id), ['talk', 'desk', 'effort'], 'closed channels make no group')
+  assert.deepEqual(groups.map(g => g.label), ['Conversas', 'Mesas', 'Efforts'])
+  assert.deepEqual(groups[0]!.rows.map(r => r.name), ['ágata', 'sala 2', 'sala 10', 'Zebra'], 'accents, case and numbers: the rule\'s')
+  assert.deepEqual(groups[1]!.rows.map(r => r.name), ['mesa-a', 'mesa-b'])
+  assert.deepEqual(groups.map(g => g.sign), ['', '2 para você', '2 falas novas'], 'for her wins over unread; nothing: no sign')
+  assert.deepEqual(groups.map(g => g.rows.length), [4, 2, 1])
+  assert.deepEqual(popRows([summary('a', 'a'), summary('m', 'm', { desk: 'd' })], () => ({ unread: 0, toMe: 0 })).map(r => r.id), ['a', 'm'], 'rows are the groups flattened')
+  assert.deepEqual(popGroups([], () => ({ unread: 0, toMe: 0 })), [])
+})
+
+test('the popover groups with stars: Favoritos first, the three kinds together by name, the star on the row, a closed starred one out', () => {
+  const groups = popGroups(
+    [
+      summary('t', 'talk'), summary('z', 'zeta', { starred: true }), summary('m', 'mesa', { desk: 'd1', starred: true }),
+      summary('e', 'alfa-effort', { linked: true, starred: true }), summary('d', 'desk-plain', { desk: 'd1' }),
+      summary('x', 'velho', { starred: true, closed: { at, by: 'user' } as ChannelSummary['closed'] }),
+    ],
+    () => ({ unread: 0, toMe: 0 }),
+  )
+  assert.deepEqual(groups.map(g => [g.id, g.label]), [['star', 'Favoritos'], ['talk', 'Conversas'], ['desk', 'Mesas']])
+  assert.deepEqual(groups[0]!.rows.map(r => r.name), ['alfa-effort', 'mesa', 'zeta'])
+  assert.deepEqual(groups.map(g => g.rows.every(r => r.starred)), [true, false, false])
 })
 
 test('firstCall: the oldest call she has not answered, in one line (what "Esperam você" shows)', () => {

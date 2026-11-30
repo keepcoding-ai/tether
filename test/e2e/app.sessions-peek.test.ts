@@ -22,6 +22,7 @@ import { killElectron } from './electron.ts'
 
 type Hooks = {
   panelIds(): string[]
+  runCommand(id: string): Promise<string>
   slots(): SlotState[]
   connection(): { connected: boolean; pid?: number } | undefined
   text(slotId: string): string
@@ -91,7 +92,8 @@ async function detachPane(page: Page, slotId: string): Promise<void> {
 }
 
 const openMenu = async (page: Page): Promise<void> => {
-  if (await page.locator('#sessions-list').isHidden()) await page.click('#btn-sessions')
+  // The button opens the quick menu now; the old menu (this test's subject) opens by its command.
+  if (await page.locator('#sessions-list').isHidden()) assert.equal(await page.evaluate(() => window.__tether.runCommand('sessions.menu')), 'ran')
   await page.waitForSelector('#sessions-list:not([hidden])')
 }
 const peekOpenOn = (page: Page, slotId: string): Promise<unknown> =>

@@ -15,6 +15,7 @@ import { killElectron } from './electron.ts'
 
 type Hooks = {
   panelIds(): string[]
+  runCommand(id: string): Promise<string>
   slots(): SlotState[]
   applyState(slot: SlotState): void
   connection(): { connected: boolean; pid?: number } | undefined
@@ -77,14 +78,13 @@ async function closePane(page: Page, slotId: string, choice: 'detach' | 'stop'):
   await page.waitForFunction(id => !window.__tether.panelIds().includes(id), slotId)
 }
 
+// The button opens the quick menu now; the old menu (this test's subject) opens by its command, and Escape closes it.
 const openMenu = async (page: Page): Promise<void> => {
-  if (await page.locator('#sessions-list').isHidden()) await toggle(page)
+  if (await page.locator('#sessions-list').isHidden()) assert.equal(await page.evaluate(() => window.__tether.runCommand('sessions.menu')), 'ran')
   await page.waitForSelector('#sessions-list:not([hidden])')
 }
-// At 400 px the toolbar's left icons run under the desk switch (existing layout), so the narrow capture toggles by script.
-const toggle = (page: Page): Promise<void> => page.evaluate(() => (document.getElementById('btn-sessions') as unknown as { click(): void }).click())
 const closeMenu = async (page: Page): Promise<void> => {
-  if (await page.locator('#sessions-list').isVisible()) await toggle(page)
+  if (await page.locator('#sessions-list').isVisible()) { await page.locator('#sessions-list').focus(); await page.keyboard.press('Escape') }
   await page.waitForSelector('#sessions-list', { state: 'hidden' })
 }
 const row = (page: Page, slotId: string) => page.locator(`#sessions-list .sx-row[data-slot="${slotId}"]`)

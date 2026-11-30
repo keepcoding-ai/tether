@@ -57,6 +57,8 @@ export interface Channel {
   createdBy: Who
   /** Closed: nobody speaks; the history stays readable and the owner or the moderator may reopen it (a desk channel only follows its desk). */
   closed?: { at: string; by: Who }
+  /** The person's star (a favourite). Absent means no star; taking the star away removes the field. Kept across close and reopen. */
+  starred?: true
   members: Record<AgentId, Member>
   /**
    * Agents the owner or the moderator removed: they do not join themselves again, and the desk does not bring them back. They

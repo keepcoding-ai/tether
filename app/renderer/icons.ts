@@ -1,6 +1,6 @@
 // Phosphor icons (@phosphor-icons/core, MIT), inlined at build time: only the SVGs imported here end up in
 // the bundle (esbuild `text` loader, app/build.mjs). Every file carries fill="currentColor", so an icon
-// takes the colour of its text and follows the theme. One weight (regular); `fill` for the status dot, the pin and the side bars' open pads.
+// takes the colour of its text and follows the theme. One weight (regular); `fill` for the status dot, the pin, a set star and the side bars' open pads.
 import { agentTable } from './agent-ui.ts'
 import { svgNode } from './svg-node.ts'
 import { BRAND } from '../shared/brand.ts'
@@ -85,6 +85,7 @@ import pencilSimple from '@phosphor-icons/core/assets/regular/pencil-simple.svg'
 import shieldWarning from '@phosphor-icons/core/assets/regular/shield-warning.svg'
 import slidersHorizontal from '@phosphor-icons/core/assets/regular/sliders-horizontal.svg'
 import star from '@phosphor-icons/core/assets/regular/star.svg'
+import starFill from '@phosphor-icons/core/assets/fill/star-fill.svg'
 import list from '@phosphor-icons/core/assets/regular/list.svg'
 import minus from '@phosphor-icons/core/assets/regular/minus.svg'
 import folder from '@phosphor-icons/core/assets/regular/folder.svg'
@@ -122,6 +123,7 @@ import checks from '@phosphor-icons/core/assets/regular/checks.svg'
 import bookOpen from '@phosphor-icons/core/assets/regular/book-open.svg'
 import gitDiff from '@phosphor-icons/core/assets/regular/git-diff.svg'
 import funnel from '@phosphor-icons/core/assets/regular/funnel.svg'
+import flag from '@phosphor-icons/core/assets/regular/flag.svg'
 import caretRight from '@phosphor-icons/core/assets/regular/caret-right.svg'
 import arrowLeft from '@phosphor-icons/core/assets/regular/arrow-left.svg'
 import arrowRight from '@phosphor-icons/core/assets/regular/arrow-right.svg'
@@ -239,6 +241,7 @@ const SVG = {
   'shield-warning': shieldWarning,
   'sliders-horizontal': slidersHorizontal,
   star,
+  'star-fill': starFill,
   tabs,
   keyboard,
   'arrow-line-left': arrowLineLeft,
@@ -269,6 +272,7 @@ const SVG = {
   'book-open': bookOpen,
   'git-diff': gitDiff,
   funnel,
+  flag,
   'caret-right': caretRight,
   'arrow-left': arrowLeft,
   'arrow-right': arrowRight,

@@ -5,6 +5,10 @@
    keeps 4.5:1 or more on every surface it sits on, the hovered row included (measured: dark 5.2:1, light 5.0:1 on --bg-hover;
    the theme's --fg-dim alone falls to 4.3:1 there). No opacity on text: it would take the contrast back below. */
 .rg, dialog.rg-cr { --fg-dim: color-mix(in srgb, var(--fg) 75%, var(--bg-2)); }
+/* The pane itself has the keyboard (an entry with no channel): the app's ring, only when the person came by keys. Drawn over
+   the columns (the centre and the foot would cover the pane's own outline), out of the layout and of the pointer's way. */
+.rg:focus { outline: none; }
+.rg:focus-visible::after { content: ""; position: absolute; inset: 0; z-index: 29; outline: 2px solid var(--accent); outline-offset: -2px; pointer-events: none; }
 .rg [hidden] { display: none !important; }
 /* The edges (immersion), the bottom bar (phone), the tablet's switch and rail, the TV's quick column and rail of "Sistema"
    are out of the layout unless their mode or tier asks. */
@@ -107,14 +111,18 @@
 .rg-ef-hd { display: flex; align-items: center; gap: 2px; margin-top: 6px; padding-right: 8px; }
 .rg-ef-hd .rg-ef-tg { flex: 1; width: auto; }
 .rg-efg { font-weight: 600; letter-spacing: 0; text-transform: none; font-size: 11px; }
-.rg-ef-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--fg-dim); }
-.st-doing .rg-ef-dot { background: var(--ok); }
-.st-stalled .rg-ef-dot { background: var(--warn); }
-.st-review .rg-ef-dot { background: var(--accent); }
-.st-done .rg-ef-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fg-dim); }
+.rg-ef-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--effort-queued); }
+.st-doing .rg-ef-dot { background: var(--effort-doing); }
+.st-stalled .rg-ef-dot { background: var(--effort-stalled); }
+.st-review .rg-ef-dot { background: var(--effort-review); }
+.st-done .rg-ef-dot { background: var(--effort-done); }
 .rg-ef-n { margin-left: auto; color: var(--fg-dim); font-weight: 500; }
-.rg-ef { display: flex; align-items: center; gap: 7px; margin: 0 6px 0 18px; padding: 4px 8px; border-radius: 6px; min-height: 26px; cursor: pointer; }
-.rg-ef:hover { background: var(--bg-hover); }
+.rg-ef-n + .rg-mk { margin-left: 6px; }
+.rg-ef { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 6px; min-height: 26px; cursor: pointer; }
+.rg-ef[aria-current="true"] { background: var(--bg-hover); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
+.rg-efforts .rg-line { margin-left: 18px; }
+/* Its click waits for the channel: the hovered look stays, with the busy cursor of the star. */
+.rg [data-target^="effort:"][aria-busy="true"] { background: var(--bg-hover); cursor: progress; }
 .rg-ef .rg-qm { margin-left: auto; }
 .rg-ef-who { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; flex: none; border-radius: 50%; font-size: 10px; font-weight: 700;
   background: hsl(var(--rg-ef-hue, 210) 55% 42%); color: #fff; }
@@ -126,14 +134,34 @@
 .rg-efst.st-review { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) :is(.rg-ef, .rg-dec-opt) { min-height: 44px; }
 
-/* "Conversas". */
-.rg-conv { display: flex; align-items: center; gap: 7px; margin: 0 6px; padding: 5px 8px; border-radius: 6px; min-height: 28px; color: var(--fg-dim); cursor: pointer; }
-.rg-conv:hover { background: var(--bg-hover); }
+/* "Canais": the groups' heads (the same in "Entrar num canal"), then the channels. */
+.rg-cg { font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.rg-cg-n { font-weight: 500; opacity: .8; }
+.rg-conv { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 6px; min-height: 28px; color: var(--fg-dim); cursor: pointer; }
 .rg-peeked[aria-current="true"] { background: var(--bg-hover); box-shadow: inset 2px 0 0 var(--accent); }
 .rg-conv[aria-current="true"] { background: var(--bg-hover); color: var(--fg); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
 .rg-conv.closed { font-style: italic; }
 .rg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rg-mk { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; flex: none; }
+
+/* A line of "Favoritos", "Frentes" or "Canais": the row and, beside it, its buttons. Their room is always kept, so nothing
+   moves on hover; a narrow line puts its marks under the title instead of eating it. */
+.rg-line { display: flex; align-items: stretch; margin: 0 6px; border-radius: 6px; }
+.rg-line:is(:hover, :has(> [aria-current="true"])) { background: var(--bg-hover); }
+.rg-line > :is(.rg-conv, .rg-ef) { flex: 1 1 0; min-width: 0; flex-wrap: wrap; row-gap: 2px; padding-right: 4px; }
+.rg-line > :is(.rg-conv, .rg-ef) > .rg-t { flex: 1 1 5em; }
+.rg-lb { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
+.rg-lb svg { width: 14px; height: 14px; }
+.rg-lb:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.rg-lb:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rg-lb-star[aria-pressed="true"], .rg .rg-ic.rg-star-sign { color: var(--accent); }
+.rg-lb[aria-busy="true"] { cursor: progress; }
+.rg-star-sign { width: 22px; }
+/* Waiting: the buttons show on hover and while the line has the keyboard; on touch they are always there. A set star always shows. */
+.rg-lb:not([aria-pressed="true"]) { opacity: 0; }
+.rg-line:is(:hover, :focus-within) > .rg-lb { opacity: 1; }
+.rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-lb { width: 44px; opacity: 1; }
+@media (hover: none) { .rg .rg-lb { opacity: 1; } }
 .rg .cnt.dim { background: var(--bg-hover); color: var(--fg-dim); box-shadow: none; }
 .rg-tome { display: inline-flex; align-items: center; padding: 0 7px; border-radius: 999px; font-size: 10.5px; line-height: 15px; font-weight: 600; white-space: nowrap;
   background: color-mix(in srgb, var(--x-alert) 20%, transparent); color: var(--x-alert); border: 1px solid color-mix(in srgb, var(--x-alert) 55%, transparent); }
@@ -274,14 +302,18 @@
 .rg-shelf + .rg-group[data-closed] .rg-cl-head { margin-top: 4px; }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-shelf-b { height: 44px; padding: 0 14px 0 10px; }
 
-/* The phone: "Conversas" over the conversation (the tab "Conversa"), folding into one line; the channel takes the rest. */
-.rg[data-tier="mobile"] .rg-center > .rg-convs { flex: none; max-height: 45%; overflow: auto; border-bottom: 1px solid var(--border); background: var(--bg-2); padding-bottom: 4px; }
-.rg[data-tier="mobile"] .rg-center > .rg-convs:has(.rg-convs-tg[aria-expanded="false"]) { padding-bottom: 0; }
+/* The phone: "Favoritos" and "Conversas" over the conversation (the tab "Conversa"), scrolling as one and folding together
+   into one line; the channel takes the rest. */
+.rg-lists:empty { display: none; }
+.rg[data-tier="mobile"] .rg-center > .rg-lists { flex: none; max-height: 45%; overflow: auto; border-bottom: 1px solid var(--border); background: var(--bg-2); padding-bottom: 4px; }
+.rg[data-tier="mobile"] .rg-center > .rg-lists:has(.rg-convs-tg[aria-expanded="false"]) { padding-bottom: 0; }
 .rg[data-tier="mobile"] .rg-center > .rg-embed { position: relative; inset: auto; flex: 1 1 auto; min-height: 0; }
 .rg[data-tier="mobile"] .rg-center > .rg-closed-bar { position: relative; inset: auto; flex: none; }
 .rg[data-tier="mobile"] .rg-closed-bar:not([hidden]) ~ .rg-embed { top: auto; }
 .rg-convs-tg { min-height: 44px; margin-top: 4px; margin-bottom: 4px; }
 .rg-convs-now { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); text-transform: none; letter-spacing: 0; font-size: 12.5px; }
+.rg-convs-now + .rg-mk { margin-left: 6px; }
+.rg-fav-tg { margin-top: 6px; }
 
 /* "Por agente": the agent's head (or "Você"), then its panes with the desk's badge. */
 .rg-agent { position: relative; display: flex; align-items: center; gap: 6px; margin: 3px 6px 0; padding: 4px 6px; border-radius: 6px; min-height: 28px; min-width: 0; font-weight: 600; cursor: pointer; }
@@ -434,6 +466,9 @@ dialog.rg-cr[data-tier="mobile"] { width: 100vw; max-width: 100vw; max-height: 8
 .rg-cr-opt input, .rg-cr-ck input { margin: 0; accent-color: var(--accent); flex: none; }
 .rg-cr-opt small { margin-left: auto; font-size: 11px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .rg-cr-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rg-cr-cg { width: 100%; margin: 2px 0 0; min-height: 28px; flex: none; }
+.rg-cr-cg-now { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.rg-cr:is([data-tier="mobile"], [data-tier="tablet"]) .rg-cr-cg { min-height: 44px; }
 .rg-cr-hash { color: var(--fg-dim); font-weight: 600; }
 .rg-cr-ck { margin: 2px 14px; }
 .rg-cr-list .rg-cr-ck { margin: 0; }
@@ -577,8 +612,8 @@ dialog.rg-cr.rg-np[data-tier="mobile"] { width: 100vw; height: 100vh; height: 10
 .rg-sr-x { display: flex; flex-direction: column; gap: 7px; margin: 0 8px 8px 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); font-size: 12px; }
 .rg-sr-x.inuse, .rg-sr-x.ask { border-color: color-mix(in srgb, var(--warn) 50%, var(--border)); }
 .rg-sr-x label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--fg-dim); }
-.rg-sr-x input, .rg-sr-x select { height: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg); font: inherit; font-size: 12px; }
-.rg-sr-x input:focus-visible, .rg-sr-x select:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.rg-sr-x input { height: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg); font: inherit; font-size: 12px; }
+.rg-sr-x input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .rg-sr-msg { margin: 0; line-height: 1.4; }
 .rg-sr-msg.strong { font-weight: 600; }
 .rg-sr-uses { margin: 0; padding-left: 16px; color: var(--fg-dim); font-size: 11.5px; line-height: 1.45; }
@@ -599,8 +634,6 @@ dialog.rg-cr.rg-np[data-tier="mobile"] { width: 100vw; height: 100vh; height: 10
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-sr-h { grid-template-columns: auto minmax(0, 1fr); }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-sr.ronda .rg-sr-h { grid-template-columns: minmax(0, 1fr); }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-sr-a { grid-column: 1 / -1; justify-self: end; flex-wrap: wrap; }
-.tether-tab.regency .rg-pin { color: var(--fg-dim); }
-.tether-tab.regency .rg-pin svg { width: 12px; height: 12px; }
 
 /* The brief notice after "+ Novo" (toast.ts): under the conversation's bar (the box to write stays clear), not modal, opaque,
    it goes by itself. */

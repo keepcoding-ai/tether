@@ -8,14 +8,13 @@
 // A pane can start blank (`empty.blank` in its params): it then shows the blank view (blank-view.ts: a calm line and
 // "Abrir algo aqui") instead of the chooser, and that action swaps the view for the chooser in the same pane. The
 // pane is the same one before and after (same id, tab, place), only its content changes.
-import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
+import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { Choice } from './chooser-rules.ts'
 import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } from './chooser.ts'
 import { createBlankView } from './blank-view.ts'
-import { createTabHeader } from './tab-header.ts'
 import type { ChooserDestination } from './ext-api.ts'
+import type { PaneTabSpec } from './pane-tab-rules.ts'
 import { EMPTY_TITLE, emptyOrigin, emptyParams, type EmptyOrigin } from '../shared/empty.ts'
-import { mountTabEmblem } from './tab-emblems.ts'
 import { followActive } from './focus-follow.ts'
 
 export interface EmptyHost extends ChooserHost {
@@ -33,10 +32,6 @@ export interface EmptyHost extends ChooserHost {
   onUnblank(panel: EmptyPanel): void
   /** The pane's suggested folder changed (the person typed one): persist it with the layout. */
   onCwdChange(panel: EmptyPanel): void
-  /** Right-click on the tab / the strip's "⋯". */
-  onTabMenu(id: string, ev: MouseEvent): void
-  /** The tab's ×. */
-  onClose(id: string): void
 }
 
 /** What a test reads of an empty pane. */
@@ -146,40 +141,10 @@ export class EmptyPanel implements IContentRenderer {
   }
 }
 
-/** The empty pane's tab: a plus, "Vazio", the ×; right-click opens the menu. */
-export class EmptyTab implements ITabRenderer {
-  readonly element: HTMLElement
-  private unmountEmblem: (() => void) | undefined
-  private api: DockviewPanelApi | undefined
-  private readonly text: HTMLElement
-  private readonly host: EmptyHost
-
-  constructor(host: EmptyHost) {
-    this.host = host
-    const h = createTabHeader({
-      className: 'empty', glyph: 'plus',
-      close: { label: 'Fechar', aria: 'Fechar painel vazio', onClose: () => { if (this.api) this.host.onClose(this.api.id) } },
-      onMenu: ev => { if (this.api) this.host.onTabMenu(this.api.id, ev) },
-    })
-    this.element = h.element; this.text = h.text
-  }
-
-  init(params: TabPartInitParameters): void {
-    this.api = params.api
-    this.unmountEmblem?.()
-    this.unmountEmblem = mountTabEmblem(this.element.querySelector<HTMLElement>('.kind')!, params.api, params.params)
-    this.element.dataset.slot = params.api.id
-    this.render()
-  }
-
-  render(): void {
-    if (!this.api) return
-    this.text.textContent = this.api.title ?? EMPTY_TITLE
-    this.element.title = `${EMPTY_TITLE}\nUm lugar reservado: escolha dentro dele o que abrir`
-  }
-
-  dispose(): void {
-    this.unmountEmblem?.()
-    this.unmountEmblem = undefined
+/** The empty pane's tab; `close` is its ×. */
+export function emptyTab(close: (id: string) => void): PaneTabSpec {
+  return {
+    describe: () => ({ muted: true, tooltip: `${EMPTY_TITLE}\nUm lugar reservado: escolha dentro dele o que abrir` }),
+    close: { label: 'Fechar', aria: 'Fechar painel vazio', run: close },
   }
 }

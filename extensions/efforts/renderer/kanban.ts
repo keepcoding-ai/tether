@@ -23,16 +23,16 @@ interface Col { root: HTMLElement; count: HTMLElement; body: HTMLElement; none: 
 
 export function createKanban(open: (id: string, how: OpenHow) => void, toggleAllDone: () => void, pickTab: (status: Status) => void = () => { /* no memory */ }): KanbanView {
   const element = el('div', 'ef-board')
-  const strip = el('div', 'ef-tabs')
+  const strip = el('div', 'ef-col-tabs')
   strip.setAttribute('role', 'tablist')
   const tabs = new Map<Status, Tab>()
   for (const status of STATUSES) {
-    const btn = el('button', 'ef-tab')
+    const btn = el('button', 'ef-col-tab')
     btn.type = 'button'
     btn.setAttribute('role', 'tab')
     btn.dataset.status = status
-    const count = el('span', 'ef-tab-n')
-    btn.append(el('span', 'ef-tab-t', STATUS_LABEL[status]), count)
+    const count = el('span', 'ef-col-tab-n')
+    btn.append(el('span', 'ef-col-tab-t', STATUS_LABEL[status]), count)
     btn.addEventListener('click', () => { pickTab(status) })
     strip.append(btn)
     tabs.set(status, { btn, count })

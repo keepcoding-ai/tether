@@ -70,8 +70,8 @@ test('note identity: a renamed note never shares its buffer with the note later 
     await page.waitForFunction(p => window.__tether.notes().some(n => n.path === p && n.text.includes('tether')), nucleo)
     const first = (await page.evaluate(() => window.__tether.notes()))[0]!
     await page.evaluate(id => window.__tether.activate(id), first.id)
-    await page.locator('.tether-tab.note').first().dblclick()
-    const rename = page.locator('.tether-tab.note input.rename')
+    await page.locator('.tether-tab[data-pane-type="note"]').first().dblclick()
+    const rename = page.locator('.tether-tab[data-pane-type="note"] input.rename')
     await rename.waitFor()
     await rename.fill('tether')
     await rename.press('Enter')

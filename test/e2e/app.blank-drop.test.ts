@@ -64,6 +64,18 @@ async function createShell(page: Page, cwd: string): Promise<string> {
 
 type Pt = { x: number; y: number }
 const tab = (id: string): string => `.tether-tab[data-slot="${id}"]`
+/** Waits until `selector`'s box is laid out (wider than a placeholder) and holds still across a few frames. */
+async function settled(page: Page, selector: string): Promise<void> {
+  await page.waitForFunction(sel => {
+    const w = window as unknown as { __settle?: { key: string; n: number } }
+    const r = document.querySelector(sel)?.getBoundingClientRect()
+    if (!r || r.width < 160 || r.height < 160) return false
+    const key = `${r.x},${r.y},${r.width},${r.height}`
+    w.__settle = w.__settle?.key === key ? { key, n: w.__settle.n + 1 } : { key, n: 0 }
+    return w.__settle.n >= 3
+  }, selector, { polling: 'raf', timeout: 5000 })
+}
+
 const BLANK_GROUP = '.dv-groupview:has(.empty-panel[data-blank="true"])'
 
 async function point(page: Page, selector: string, fx = 0.5, fy = 0.5): Promise<Pt> {
@@ -103,6 +115,7 @@ test('a tab dropped on a blank frame replaces it: on its content and on its tab 
     assert.equal(await page.evaluate(() => window.__tether.runCommand('frame.new-empty.right')), 'ran')
     await page.waitForFunction(n => window.__tether.empties().filter(e => e.blank).length === n + 1, base)
     await page.waitForSelector(`${BLANK_GROUP} .blank-message`)
+    await settled(page, `${BLANK_GROUP} .dv-content-container`)
     await drag(page, await point(page, tab(a)), await point(page, `${BLANK_GROUP} .blank-message`))
     await page.waitForFunction(a => window.__tether.frameOf(a) === 'frame-2', a)
     await page.waitForFunction(n => window.__tether.empties().filter(e => e.blank).length === n, base)
@@ -113,6 +126,7 @@ test('a tab dropped on a blank frame replaces it: on its content and on its tab 
     assert.equal(await page.evaluate(() => window.__tether.runCommand('frame.new-empty.right')), 'ran')
     await page.waitForFunction(n => window.__tether.empties().filter(e => e.blank).length === n + 1, base)
     await page.waitForSelector(BLANK_GROUP)
+    await settled(page, `${BLANK_GROUP} .dv-content-container`)
     await drag(page, await point(page, tab(c)), await point(page, `${BLANK_GROUP} .dv-tabs-and-actions-container`, 0.5, 0.5))
     await page.waitForFunction(c => window.__tether.frameOf(c) !== 'frame-1', c)
     await page.waitForFunction(n => window.__tether.empties().filter(e => e.blank).length === n, base)

@@ -6,7 +6,7 @@ import type { Disposable, PickSpec, TetherUi } from '../../../app/renderer/ext-a
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
 import {
-  NAME_PICK, PICK, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItems, muteDialog, removeDialog, reopenDialog,
+  NAME_PICK, PICK, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
   type JoinOutcome, type MemberText,
   type AgentChoice, type ChannelScope, type MemberGesture,
 } from './texts.ts'
@@ -104,6 +104,14 @@ export async function joinAgent(ui: TetherUi, channelId: string, agent: string):
   try { await ui.daemon.request('join', { channel: channelId, agent }); return { ok: true } } catch (e) { return refusedOf(e) }
 }
 
+/** The one place the person's star is put on a channel or taken off it (the daemon answers the state it ended in). */
+export async function starChannel(ui: TetherUi, channelId: string, on: boolean): Promise<{ starred: boolean } | Refused> {
+  try {
+    const r = await ui.daemon.request<{ starred: boolean }>('star', { channel: channelId, on })
+    return { starred: r.starred === true }
+  } catch (e) { return refusedOf(e) }
+}
+
 export interface CommandDeps {
   /** Opens the channel's pane or brings the one that exists forward (P3). */
   open(channelId: string, name?: string): void
@@ -134,7 +142,9 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
 
   const channelSpec = (list: readonly ChannelSummary[], scope: ChannelScope, text: { title: string; placeholder: string; empty: string }): PickSpec<string> => {
     const p = channelPick(list, scope, ui.desks.activeId())
-    return { title: text.title, placeholder: text.placeholder, emptyText: text.empty, ...(p.featured ? { featured: p.featured } : {}), items: p.items }
+    // "Reabrir" lists only Encerrados: the group starts open there and the choice is not kept (a guard of its own, per opening).
+    const folds = pickFolds(scope === 'closed' ? openGroupFolds() : undefined)
+    return { title: text.title, placeholder: text.placeholder, emptyText: text.empty, ...(p.featured ? { featured: p.featured } : {}), items: p.items, folds }
   }
 
   /** The channel of the argument, or the person's pick; undefined when she closed the picker (or the channel is not there). */

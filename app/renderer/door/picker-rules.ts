@@ -19,6 +19,8 @@ export interface PickRow<T> {
   featured: boolean
   /** The label split for the highlight (one plain run when nothing in the label matched). */
   runs: { text: string; hit: boolean }[]
+  /** The row of `PickSpec.create`: last, and in no group. */
+  created?: boolean
 }
 
 /**
@@ -91,6 +93,85 @@ export function moveSelection(current: number, count: number, key: string): numb
 export function reselect<T>(rows: readonly PickRow<T>[], previous: PickItem<T> | undefined): number {
   const at = previous ? rows.findIndex(r => Object.is(r.item.value, previous.value)) : -1
   return at < 0 ? 0 : at
+}
+
+/** A heading that opens and closes its group (`PickSpec.folds`). */
+export interface PickHeading {
+  kind: 'group'
+  group: string
+  /** The group's items; while something is typed, its results. */
+  count: number
+  open: boolean
+  /** False while something is typed: the heading then neither toggles nor takes the selection. */
+  foldable: boolean
+}
+
+/** A visible item; `index` counts the visible items alone (what the number keys use), `level` is its depth in the tree. */
+export interface PickEntry<T> { kind: 'item'; row: PickRow<T>; index: number; level: 1 | 2 }
+
+export type PickLine<T> = PickHeading | PickEntry<T>
+
+/**
+ * The lines the selection walks, from the rows of rankPicks (plus the created one). Without `folds` they are the rows, one to
+ * one (a plain heading is not a line). With it, each group is a heading and, when open, its items; a typed query opens them all.
+ */
+export function pickLines<T>(rows: readonly PickRow<T>[], query: string, folds: PickSpec<T>['folds']): PickLine<T>[] {
+  if (!folds) return rows.map((row, index) => ({ kind: 'item', row, index, level: 1 }))
+  const searching = query.trim() !== ''
+  const groupOf = (row: PickRow<T>): string => (row.featured || row.created ? '' : row.item.group ?? '')
+  const counts = new Map<string, number>()
+  for (const row of rows) counts.set(groupOf(row), (counts.get(groupOf(row)) ?? 0) + 1)
+  const lines: PickLine<T>[] = []
+  const open = new Map<string, boolean>()
+  let index = 0
+  for (const row of rows) {
+    const group = groupOf(row)
+    if (group !== '' && !open.has(group)) {
+      open.set(group, searching || !folds.closed(group))
+      lines.push({ kind: 'group', group, count: counts.get(group)!, open: open.get(group)!, foldable: !searching })
+    }
+    if (group === '' || open.get(group)) lines.push({ kind: 'item', row, index: index++, level: group === '' ? 1 : 2 })
+  }
+  return lines
+}
+
+/** The selected line after a navigation key: moveSelection over the items and the headings that fold. */
+export function moveLine<T>(lines: readonly PickLine<T>[], current: number, key: string): number {
+  const stops = lines.flatMap((l, i) => (l.kind === 'item' || l.foldable ? [i] : []))
+  return stops[moveSelection(Math.max(0, stops.indexOf(current)), stops.length, key)] ?? 0
+}
+
+/** What the selection was on, to find it again when the lines change. */
+export type PickSpot<T> = { item: PickItem<T> } | { group: string }
+
+export function spotOf<T>(line: PickLine<T> | undefined): PickSpot<T> | undefined {
+  if (!line) return undefined
+  return line.kind === 'item' ? { item: line.row.item } : { group: line.group }
+}
+
+/** The line to select when the lines are drawn (again): the same spot, else the first item (the featured one leads), else the first heading. */
+export function reselectLine<T>(lines: readonly PickLine<T>[], previous: PickSpot<T> | undefined): number {
+  const same = (l: PickLine<T>): boolean => {
+    if (!previous) return false
+    if (l.kind === 'item') return 'item' in previous && Object.is(l.row.item.value, previous.item.value)
+    return 'group' in previous && l.foldable && l.group === previous.group
+  }
+  const at = lines.findIndex(same)
+  return at >= 0 ? at : Math.max(0, lines.findIndex(l => l.kind === 'item'))
+}
+
+/** What a key does to the heading under the selection: the group's new closed state, or undefined (the key is not for the heading). */
+export function foldKey<T>(line: PickLine<T> | undefined, key: string, query: string): boolean | undefined {
+  if (line?.kind !== 'group' || !line.foldable) return undefined
+  if (key === 'Enter') return line.open
+  if (query !== '') return undefined
+  return key === 'ArrowRight' ? false : key === 'ArrowLeft' ? true : undefined
+}
+
+/** A folding heading's name for a screen reader: the group and its count ("Outras mesas, 3 itens"). */
+export function headingName(h: PickHeading): string {
+  const noun = h.foldable ? (h.count === 1 ? 'item' : 'itens') : (h.count === 1 ? 'resultado' : 'resultados')
+  return `${h.group}, ${h.count} ${noun}`
 }
 
 /** What one ask of the picker came back with. */

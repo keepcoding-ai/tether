@@ -6,6 +6,7 @@
 import type { IdentityInput } from '../../../app/renderer/agent-identity.ts'
 import { identityView } from '../../../app/renderer/agent-identity.ts'
 import type { ContextMenuEntry, RondaAnswer, RondaChange } from '../../../app/renderer/ext-api.ts'
+import { createSelect } from '../../../app/renderer/select-button.ts'
 import type { GuardedOptions, ProcAct } from '../../processes/embed.ts'
 import {
   ALL_SYSTEM_SECTIONS, forceReasonError, intervalWords, procIntent, refusalText, type InUseRefusal, type ProcRow, type ProfileRow, type ProjectRow,
@@ -539,22 +540,13 @@ export class SystemView {
     if (!p) return
     p.dataset.agent = agentId
     p.dataset.mode = remount ? 'remount' : 'on'
-    const sel = el('select', '')
-    sel.dataset.field = 'interval'
-    sel.setAttribute('aria-label', 'Intervalo da ronda')
     const current = remount && r.intervalText ? r.intervalText.replace(/^a cada /, '') : ''
-    for (const v of INTERVALS) {
-      const o = el('option', '', `a cada ${intervalWords(v.endsWith('h') ? Number(v.slice(0, -1)) * 3_600_000 : Number(v.slice(0, -1)) * 60_000)}`)
-      o.value = v
-      if ((current && o.textContent === `a cada ${current}`) || (!current && v === DEFAULT_INTERVAL)) o.selected = true
-      sel.append(o)
-    }
-    if (current && ![...sel.options].some(o => o.selected)) {
-      const o = el('option', '', `a cada ${current} (atual)`)
-      o.value = ''
-      o.selected = true
-      sel.prepend(o)
-    }
+    const rows = INTERVALS.map(v => ({ value: v as string, label: `a cada ${intervalWords(v.endsWith('h') ? Number(v.slice(0, -1)) * 3_600_000 : Number(v.slice(0, -1)) * 60_000)}` }))
+    const now = current ? rows.find(r => r.label === `a cada ${current}`)?.value : DEFAULT_INTERVAL
+    // An interval that is not one of the list's stays as it is (an empty value changes nothing).
+    if (now === undefined) rows.unshift({ value: '', label: `a cada ${current} (atual)` })
+    const sel = createSelect({ label: 'Intervalo da ronda', rows, value: now ?? '' })
+    sel.element.dataset.field = 'interval'
     const field = (name: string, label: string, value: string, hint: string): HTMLLabelElement => {
       const l = el('label', '', label)
       const i = el('input', '')
@@ -568,7 +560,7 @@ export class SystemView {
       return l
     }
     const lab = el('label', '', 'Intervalo')
-    lab.append(sel)
+    lab.append(sel.element)
     p.append(
       lab,
       field('nudge', 'Cutucão extra', '', 'texto somado ao cutucão padrão (opcional)'),
@@ -588,7 +580,7 @@ export class SystemView {
   private async rondaGo(key: string, panel: HTMLElement): Promise<void> {
     const agentId = panel.dataset.agent ?? ''
     const remount = panel.dataset.mode === 'remount'
-    const val = (f: string): string => (panel.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-field="${f}"]`)?.value ?? '').trim()
+    const val = (f: string): string => (panel.querySelector<HTMLInputElement | HTMLButtonElement>(`[data-field="${f}"]`)?.value ?? '').trim()
     const change: RondaChange = {}
     const interval = val('interval')
     if (interval !== '') change.interval = interval

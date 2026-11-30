@@ -202,18 +202,18 @@ test('efforts board: the Kanban and the List follow the four tiers by the pane w
       const shown = cols.filter(c => c.shown)
       if (tier === 'mobile') {
         assert.equal(shown.length, 1, `${name}: the mobile Kanban shows one column at a time`)
-        assert.equal(await page.locator(`${root$} .ef-tab`).count(), 5)
-        assert.equal(await page.locator(`${root$} .ef-tabs`).isVisible(), true)
-        const labels = await page.locator(`${root$} .ef-tab`).allInnerTexts()
+        assert.equal(await page.locator(`${root$} .ef-col-tab`).count(), 5)
+        assert.equal(await page.locator(`${root$} .ef-col-tabs`).isVisible(), true)
+        const labels = await page.locator(`${root$} .ef-col-tab`).allInnerTexts()
         assert.ok(labels.every(t => /\d/.test(t)), `${name}: each tab carries its count: ${labels.join(' | ')}`)
         const other = shown[0]!.status === 'done' ? 'doing' : 'done'
-        await page.locator(`${root$} .ef-tab[data-status="${other}"]`).click()
+        await page.locator(`${root$} .ef-col-tab[data-status="${other}"]`).click()
         await page.waitForFunction(([sel, st]) => document.querySelector(`${sel} .ef-col.active`)?.getAttribute('data-status') === st, [root$, other] as const)
         assert.equal((await page.evaluate(sel => Array.from(document.querySelectorAll<HTMLElement>(`${sel} .ef-col`)).filter(c => c.getClientRects().length > 0).length, root$)), 1)
         m = await measure('.ef-col .ef-card-t')
         assert.ok(m.over <= 0, `${name}: the tab's column goes past the pane`)
       } else {
-        assert.equal(await page.locator(`${root$} .ef-tabs`).isVisible(), false, `${name}: no tabs outside mobile`)
+        assert.equal(await page.locator(`${root$} .ef-col-tabs`).isVisible(), false, `${name}: no tabs outside mobile`)
         assert.equal(shown.length, 5, `${name}: the five columns are drawn`)
         if (tier === 'desktop' || tier === 'wide') assert.equal(new Set(shown.map(c => c.top)).size, 1, `${name}: the columns stand side by side`)
         assert.equal(await page.locator(`${root$} .ef-wide-only`).first().isVisible().catch(() => false), tier === 'wide' && (await page.locator(`${root$} .ef-wide-only`).count()) > 0)

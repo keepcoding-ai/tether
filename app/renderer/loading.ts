@@ -14,6 +14,12 @@ export interface PaneHint {
   unsafe?: boolean
 }
 
+/** The hint the layout keeps in a pane's params (main.ts addPanel/updateHint), when there is one. */
+export function hintParam(params: Record<string, unknown> | undefined): PaneHint | undefined {
+  const h = params?.hint as PaneHint | undefined
+  return h && typeof h === 'object' && typeof h.kind === 'string' ? h : undefined
+}
+
 export type LoadingStageId = 'connecting' | 'resuming' | 'starting-agent' | 'queued' | 'opening'
 
 export interface LoadingStage {

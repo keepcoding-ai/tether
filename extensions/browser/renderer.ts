@@ -27,18 +27,15 @@
 // E11: the pad "Guias" (pad-rules.ts): every tab by agent, the ones with the person on top, a click goes to where the tab is (its
 // desk), the controls (pause / resume / close, all or one agent's, the ended agents'), the number on the icon, and "Ver guias do
 // ‹agente›" in the agent pane's tab menu.
-// The tab is the core's standard tab (`tether-tab`: kind, title, ×, right-click for the menu) with the owner's chip and the
-// activity dot inside; its menu and each row of the pad offer the same per-tab actions (tab-actions.ts), run by `runTabAction`.
-import type { GroupPanelPartInitParameters, IContentRenderer, IDockviewPanel, ITabRenderer } from 'dockview-core'
+// The tab is the core's: renderer/web-tab.ts says what it shows (the favicon, the owner, the activity); its menu
+// and each row of the pad offer the same per-tab actions (tab-actions.ts), run by `runTabAction`.
+import type { GroupPanelPartInitParameters, IContentRenderer, IDockviewPanel } from 'dockview-core'
 import { type ActionBar, createActionBar } from '../../app/renderer/action-bar.ts'
 import type { Target } from '../../app/renderer/create.ts'
 import type { AttentionHandle, ContextMenuEntry, PadHost, PadView, SurfaceBinding, TetherUi } from '../../app/renderer/ext-api.ts'
 import { icon, type IconName } from '../../app/renderer/icons.ts'
-import { afarShotLeft } from '../../app/renderer/afar-rules.ts'
-import { createAfarMark } from '../../app/renderer/afar-mark.ts'
-import { bareMark, engineSeal, identityMark } from '../../app/renderer/agent-identity.ts'
+import { identityMark } from '../../app/renderer/agent-identity.ts'
 import { identityOf, type Identity } from '../../app/renderer/agent-identity-rules.ts'
-import { createTabHeader } from '../../app/renderer/tab-header.ts'
 import { factsOf } from '../../app/renderer/surface-host.ts'
 import { hostVisible } from '../../app/shared/surface-panel-rules.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
@@ -55,13 +52,14 @@ import {
   ACTION_FRESH_MS as PAD_ACTION_FRESH_MS, type ActionKind, brakeableIds, buildPad, CLOSED_SECTION_KEY, withPersonAgent, groupHead, hostOf, isEnded, type LastAction, logoutDialog, type MainAgentView, oldestAsking,
   PAD_ACTIVE, PAD_CLOSE_ALL_ENDED, PAD_ENDED, PAD_NONE_OF_AGENT, PAD_WITH_YOU, type PadAgentInfo, padBadge, type PadGroup, type PadGroupMenuId, padGroupMenu,
   padMenu, type PadMenuId, type PadModel, padOnlyAgent, padSections, type PadSectionId, padSeeAgent, type PadTab, type PadViewState, padViewStateOf, padWhere,
-  pillBadgeCount, resolveAgent, rowStateText, shortAddress, toggleCollapsed,
+  paneInBrowserDesk, pillBadgeCount, resolveAgent, rowStateText, shortAddress, toggleCollapsed,
 } from './pad-rules.ts'
 import { type ClosedTab, closedByText, closedGroups, PAD_CLEAR_CLOSED, PAD_CLOSED, PAD_REOPEN } from './closed-rules.ts'
 import { DESK_ID, DESK_TITLE, NEW_TAB_COMMAND_ID, PAD_ID, WEB_COMPONENT, WEB_PANE_PREFIX, WEB_TAB, manifest } from './manifest.ts'
 import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PAD_MINE, PERSON_NAME, PERSON_TITLE } from './rules.ts'
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
 import { browserEmbeds, type NewTabOutcome } from './renderer/embed.ts'
+import { ownerLabelOf, webTab } from './renderer/web-tab.ts'
 import { insertIndex, isPersonOwned, savedOf, savedTabOf, tabPlaceBesideOwner, type SavedTab, type TabGroup, type TabInfo } from './tab-rules.ts'
 import { browserTabDesk } from '../../app/renderer/door/agent-birth-rules.ts'
 import { PAGE_DIALOG_CANCEL, PAGE_DIALOG_FIELD, PAGE_DIALOG_OK, type PageDialogAsk, pageDialogHead } from './page-rules.ts'
@@ -88,29 +86,6 @@ function dressChip(chip: HTMLElement, slotId: string | undefined, agent: { name:
   chip.dataset.person = isPersonOwned(slotId) ? 'true' : 'false'
   chip.style.setProperty('--br-hue', String(slotId ? ownerHue(slotId) : 0))
   chip.title = isPersonOwned(slotId) ? PERSON_TITLE : agent ? (c.ended ? c.text : `Agente: ${agent.name}`) : ''
-}
-/**
- * The owner on the tab strip: a compact emblem (the owner's initial on its hue, the size of the terminal tabs' emblems), with
- * the full text ("‹agente›", "‹agente› encerrado") in data-label, the tooltip and aria-label instead of inline.
- */
-function dressTabOwner(badge: HTMLElement, slotId: string | undefined, agent: { name: string; alive: boolean } | undefined, ident?: Identity): void {
-  const c = ownerChip(agent)
-  const label = slotId ? c.text : ''
-  badge.dataset.label = label
-  badge.dataset.ended = c.ended ? 'true' : 'false'
-  badge.hidden = !label
-  badge.textContent = label ? (agent ? shortName(agent.name) : label).trim().charAt(0).toUpperCase() : ''
-  // The tab is too tight for the pair: the badge is the owner's emblem (else its letter, as before) with the engine's icon as a seal on its corner.
-  badge.dataset.mark = label && ident?.mark.type === 'emblem' ? 'emblem' : 'letter'
-  if (label && ident) {
-    if (ident.mark.type === 'emblem') badge.replaceChildren(bareMark(ident.mark))
-    if (ident.kind !== '') badge.append(engineSeal(ident))
-  }
-  badge.style.setProperty('--br-hue', String(slotId ? ownerHue(slotId) : 0))
-  badge.dataset.person = isPersonOwned(slotId) ? 'true' : 'false'
-  const tip = isPersonOwned(slotId) ? PERSON_TITLE : agent ? (c.ended ? c.text : `Agente: ${agent.name}`) : label
-  badge.title = tip
-  if (tip) badge.setAttribute('aria-label', tip); else badge.removeAttribute('aria-label')
 }
 /** How long the tab's dot stays lit after the agent's last command. */
 const ACTIVE_MS = 1500
@@ -1192,7 +1167,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.stateEl.textContent = state === 'loading' ? LOADING : state === 'not-loaded' ? NOT_LOADED : state === 'no-address' ? CRED_NOT_KEPT : ''
       this.spinner.hidden = state !== 'loading'
       this.paintFacts()
-      paintTabs()
+      ui.panes.refreshTab(this.paneId)
       refreshPad()
     }
 
@@ -1241,8 +1216,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     acted(): void {
       this.actedAt = Date.now()
       this.paintLive()
-      paintTabs()
-      setTimeout(() => { paintTabs(); this.paintLive() }, ACTIVE_MS + 50)
+      ui.panes.refreshTab(this.paneId)
+      setTimeout(() => { ui.panes.refreshTab(this.paneId); this.paintLive() }, ACTIVE_MS + 50)
     }
 
     /** The pill's live dot follows the agent's last command without redrawing the rest of the bar. */
@@ -1288,77 +1263,23 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
   }
 
-  /** The tab of a pane (the shared tab header): favicon, title, the owner's emblem and a dot while the page loads or the agent acts. */
-  const tabs = new Set<Tab>()
-  class Tab implements ITabRenderer {
-    private readonly iconEl = el('img', 'br-web-tab-icon')
-    private readonly globe = icon('globe-simple', 'br-web-tab-globe')
-    private readonly chip = el('span', 'br-web-tab-owner')
-    private readonly dot = el('span', 'br-web-tab-dot')
-    /** The phone while a device afar has a photo of this tab from the last seconds (afar-rules.ts). */
-    private readonly afarMark = createAfarMark()
-    private afarTimer: ReturnType<typeof setTimeout> | undefined
-    private readonly header = createTabHeader({
-      className: 'br-web-tab', kindChildren: [this.iconEl, this.globe], textClass: 'br-web-tab-title',
-      emblems: [this.chip, this.afarMark.element], dot: this.dot,
-      close: { label: 'Fechar guia', onClose: () => {
-        const tabId = panels.get(this.paneId)?.saved?.tabId
-        if (tabId) void runTabAction('close', tabId)
-        else ui.panes.close(this.paneId)
-      } },
-      onMenu: ev => showWebMenu(this.paneId, ev.clientX, ev.clientY),
-    })
-    readonly element = this.header.element
-    private readonly titleEl = this.header.text
-    private sub: IDisposable | undefined
-    paneId = ''
-    init(p: GroupPanelPartInitParameters & { api: { title?: string } }): void {
-      this.paneId = p.api.id
-      this.element.dataset.slot = p.api.id
-      this.iconEl.alt = ''
-      this.iconEl.hidden = true
-      this.dot.hidden = true
-      this.dot.dataset.role = 'activity'
-      this.chip.dataset.role = 'tab-owner'
-      this.titleEl.textContent = p.api.title ?? 'Guia'
-      const owner = (p.params as { ownerSlotId?: string } | undefined)?.ownerSlotId
-      if (owner) this.element.dataset.owner = owner
-      this.sub = p.api.onDidTitleChange(e => { this.titleEl.textContent = e.title })
-      tabs.add(this)
-      this.paint()
-    }
-    /** From the pane's state: the icon, the owner's chip, and the activity (loading; the agent acting). */
-    paint(): void {
-      const panel = panels.get(this.paneId)
-      const owner = panel?.saved?.ownerSlotId ?? this.element.dataset.owner
-      dressTabOwner(this.chip, owner, owner ? agentOf(owner) : undefined, ownerIdentity(owner))
-      const favicon = panel?.favicon()
-      if (favicon) { if (this.iconEl.src !== favicon) this.iconEl.src = favicon } else this.iconEl.removeAttribute('src')
-      this.iconEl.hidden = !favicon
-      this.globe.style.display = favicon ? 'none' : ''
-      const a = panel?.activity() ?? 'idle'
-      this.dot.hidden = a === 'idle'
-      this.element.dataset.activity = a
-      this.dot.title = a === 'loading' ? LOADING : a === 'agent' ? 'O agente está agindo' : ''
-      this.paintAfar()
-      const title = panel?.padTab()?.title || this.titleEl.textContent || 'Guia'
-      this.element.title = [title, panel?.padTab()?.url ?? '', isPersonOwned(owner) ? PERSON_TITLE : owner ? `Agente: ${agentName(owner)}` : ''].filter(Boolean).join('\n')
-    }
-    /** The mark of a photo taken from afar; one timer repaints the tab when it ends. */
-    private paintAfar(): void {
-      clearTimeout(this.afarTimer)
-      this.afarTimer = undefined
-      const tabId = panels.get(this.paneId)?.saved?.tabId ?? this.paneId.slice(WEB_PANE_PREFIX.length)
-      const shotAt = browserEmbeds.shotAt(tabId)
-      const afar = shotAt === undefined ? undefined : { shotAt }
-      const now = Date.now()
-      this.afarMark.paint(afar, now)
-      const left = afarShotLeft(afar, now)
-      if (left !== undefined) this.afarTimer = setTimeout(() => { this.afarTimer = undefined; this.paint() }, left + 50)
-    }
-    dispose(): void { clearTimeout(this.afarTimer); this.sub?.dispose(); tabs.delete(this) }
-  }
-  const paintTabs = (): void => { for (const t of tabs) t.paint() }
+  /** The tab of a pane, as data (renderer/web-tab.ts); the core draws it. */
+  const tabSpec = webTab({
+    pageOf: paneId => {
+      const p = panels.get(paneId)
+      if (!p) return undefined
+      const s = p.saved
+      const t = p.padTab()
+      return { tabId: s?.tabId, ownerSlotId: s?.ownerSlotId, title: t?.title, url: t?.url, favicon: p.favicon(), activity: p.activity() }
+    },
+    agentOf,
+    engineOf: slotId => ui.agents.get(slotId)?.kind ?? '',
+    shotAt: tabId => browserEmbeds.shotAt(tabId),
+    closeTab: tabId => { void runTabAction('close', tabId) },
+    closePane: paneId => ui.panes.close(paneId),
+  })
+  /** An agent's name, life, engine or emblem changed: any tab may be its. */
+  const refreshTabs = (): void => { for (const id of panels.keys()) ui.panes.refreshTab(id) }
 
   /** A new tab: a pane in the Browser desk, behind, next to its owner's tabs (each agent's tabs together, in order of arrival). */
   /** The pane a link's "Abrir ao lado" was clicked in, until the person's tab it asked for is drawn. */
@@ -1531,7 +1452,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       }
     }
     const waiting = [...controls.values()].filter(c => c.holder === 'user' && (c.ask || c.askExpired))
-    const inDesk = (c: ControlView): boolean => !!ui.panes.find(paneIdOf(c.tabId)) && ui.panes.describe(paneIdOf(c.tabId))?.place === 'Browser'
+    const inDesk = (c: ControlView): boolean => paneInBrowserDesk(ui.panes.deskOf, paneIdOf(c.tabId))
     const badge = waiting.length ? { count: pillBadgeCount(waiting.map(c => ({ paneInBrowserDesk: inDesk(c) }))), attention: true, tooltip: sealText(waiting[0]!, panels.get(paneIdOf(waiting[0]!.tabId))?.saved?.ownerSlotId) } : undefined
     ui.systemDesks.setBadge(DESK_ID, badge)
     refreshPad()
@@ -1568,7 +1489,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     for (const a of list) slots.set(a.slotId, a)
     slotsKnown = true
     for (const p of panels.values()) p.repaintOwner()
-    paintTabs(); refreshPad()
+    refreshTabs(); refreshPad()
   }).catch(() => {})
   void ipc.invoke('controls').then(list => { for (const v of list) onControl(v) }).catch(() => {})
 
@@ -1679,13 +1600,15 @@ export function activate(ui: TetherUi): IDisposable[] {
   ui.test.expose('browserNewTabFor', (slotId: string, deskId: string) => browserEmbeds.newTabFor(slotId, { deskId }))
   /** The pane's tab strip element as the person sees it. */
   const tabInfoOf = (paneId: string): { title: string; owner: string; ownerHue: string; ownerEnded: boolean; icon: boolean; activity: string } | undefined => {
-    const t = [...tabs].find(x => x.element.isConnected && x.paneId === paneId)
+    const t = document.querySelector<HTMLElement>(`.tether-tab[data-pane-type="web"][data-slot="${CSS.escape(paneId)}"]`)
     if (!t) return undefined
-    const chip = t.element.querySelector('.br-web-tab-owner') as HTMLElement
+    const mark = t.querySelector<HTMLElement>('.tab-owner')
+    const dot = t.querySelector('.dot')?.classList
     return {
-      title: t.element.querySelector('.br-web-tab-title')?.textContent ?? '', owner: chip.dataset.label ?? '', ownerHue: chip.style.getPropertyValue('--br-hue'),
-      ownerEnded: chip.dataset.ended === 'true', icon: (t.element.querySelector('.br-web-tab-icon') as HTMLElement | null)?.hidden === false,
-      activity: t.element.dataset.activity ?? '',
+      title: t.querySelector('.text')?.textContent ?? '', owner: ownerLabelOf(mark?.title ?? '', mark?.dataset.mark === 'person'),
+      ownerHue: mark?.style.getPropertyValue('--owner-hue') ?? '', // empty on the person's mark: its colour is the accent
+      ownerEnded: mark?.dataset.ended === 'true', icon: !!t.querySelector('.kind img'),
+      activity: dot?.contains('loading') ? 'loading' : dot?.contains('acting') ? 'agent' : 'idle',
     }
   }
   ui.test.expose('browserReveal', (id: string) => { ui.panes.reveal(id) })
@@ -1767,7 +1690,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.panes.register({
       id: 'web', idPrefix: WEB_PANE_PREFIX, component: WEB_COMPONENT, tabComponent: WEB_TAB, hasSlot: false, icon: 'globe-simple',
       optionsOf: p => ({ id: p.id, component: WEB_COMPONENT, tabComponent: WEB_TAB, title: p.title ?? 'Guia', params: p.params ?? {} }),
-      create: () => new Panel(), createTab: () => new Tab() as unknown as ITabRenderer, has: id => panels.has(id),
+      create: () => new Panel(), tab: tabSpec, has: id => panels.has(id),
       tabMenu: showWebMenu,
       searchTextOf: id => panels.get(id)?.padTab()?.url || undefined,
       // The quick view lends the pane whole (the default): the page is a native surface placed by `.br-web-page`'s rectangle,
@@ -1818,15 +1741,15 @@ export function activate(ui: TetherUi): IDisposable[] {
     }),
     { dispose: () => document.removeEventListener('keydown', onKey) },
     // A photo taken from afar lights the tab's phone mark (the Regency's line reads the same feed).
-    browserEmbeds.onShot(() => paintTabs()),
+    browserEmbeds.onShot(tabId => ui.panes.refreshTab(paneIdOf(tabId))),
     ui.systemDesks.onDidChangeActive(e => { if (e.id === DESK_ID && e.active) goToOldestAsk(); refreshPad() }),
     ui.agents.tabMenu(slotId => {
       if (!padTabs().some(t => t.ownerSlotId === slotId)) return []
       return [{ icon: 'globe-simple', label: padSeeAgent(agentName(slotId)), run: () => seeAgent(slotId) }]
     }),
     // The agent's name or life changed (it exited): every chip is dressed again.
-    ipc.on('agent', a => { slots.set(a.slotId, a); for (const p of panels.values()) p.repaintOwner(); paintTabs(); refreshPad() }),
-    ui.agents.onDidChange(() => { for (const p of panels.values()) p.repaintOwner(); paintTabs(); refreshPad() }),
+    ipc.on('agent', a => { slots.set(a.slotId, a); for (const p of panels.values()) p.repaintOwner(); refreshTabs(); refreshPad() }),
+    ui.agents.onDidChange(() => { for (const p of panels.values()) p.repaintOwner(); refreshTabs(); refreshPad() }),
     ui.settings.onChange('debug', () => { for (const p of panels.values()) p.paintFacts() }),
     ipc.on('localNetworkCancelled', withdraw),
     ipc.on('uploadAsk', enqueueUpload),

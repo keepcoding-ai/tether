@@ -24,6 +24,9 @@ export const EFFORT_TAB = 'efforts-effort-tab'
 /** The commands' ids. Ids never change: keybindings.json names them. */
 export const CMD = { openWorkbench: 'efforts.open-workbench' } as const
 
+/** The Workbench's pill in the capsule. */
+export const WORKBENCH_PILL_ID = 'efforts.workbench'
+
 /** The pane type as layout.json knows it (declared, so a saved Workbench keeps its place with the extension off). */
 export const WORKBENCH_LAYOUT: PaneTypeContribution = {
   id: 'efforts-workbench', placement: 'main-area', idPrefix: WORKBENCH_PREFIX, component: WORKBENCH_COMPONENT, tabComponent: WORKBENCH_TAB,
@@ -46,6 +49,7 @@ export const manifest: ExtensionManifest = {
   requires: ['channels'],
   contributes: {
     paneTypes: [WORKBENCH_LAYOUT, EFFORT_LAYOUT],
-    commands: [{ command: CMD.openWorkbench, title: 'Abrir a Bancada', category: 'Frentes', icon: 'squares-four' }],
+    commands: [{ command: CMD.openWorkbench, title: 'Abrir ou fechar a Bancada', category: WORKBENCH_TITLE, icon: 'squares-four', ignoreRepeat: true }],
+    panePills: [{ id: WORKBENCH_PILL_ID, title: WORKBENCH_TITLE, icon: 'squares-four', paneId: WORKBENCH_PANE_ID, command: CMD.openWorkbench, after: 'regency.main' }],
   },
 }

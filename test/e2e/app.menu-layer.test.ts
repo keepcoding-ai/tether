@@ -75,6 +75,8 @@ test('app menu layer: the app menu stays above the editor minimap and scrollbar'
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(outDir, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-menulayer-'))
+  // computer is off: while on, the app registers a real global Windows shortcut (Ctrl+Alt+Esc) on the person's machine.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const cwd = mkdtempSync(join(tmpdir(), 'tether-menulayer-cwd-'))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
@@ -142,7 +144,21 @@ test('app menu layer: the app menu stays above the editor minimap and scrollbar'
     for (const gone of ['theme.light', 'ui.desk-line', 'ui.dim-weak', 'ui.word-wrap', 'confirmations.restore']) assert.ok(!cmds.includes(gone), `${gone} left the menu`)
     const palette = new Set((await page.evaluate(() => window.__tether.commands())).map(c => c.id))
     for (const c of cmds) assert.ok(palette.has(c), `${c} is in the palette`)
-    assert.equal(cmds.length, 27)
+    // Every command of the menu, in the order of the DOM (root rows, each submenu's items in place). Lists what is expected, so an
+    // extra or a missing row fails by name. The core's items are in app/renderer/app-menu.ts; the others come from the manifests of
+    // the extensions (note: the note extension; explorer.open-folder, keybindings.show, extensions.show, web-bridge.install, settings.show).
+    // Added since this test was written (27 commands, 15/11): pane.asleep (2fc743a6), sessions.search and sessions.menu (d58dbe54, 05bd3008),
+    // daemon.restart and theme.pick (d58dbe54), all of 18/11; desk.builder (a2c56d76), links.associate (4851a228) and terminal.theme (e35b4b4e) came before the 27.
+    assert.deepEqual(cmds, [
+      'palette.show', 'pane.new', 'explorer.open-folder', 'drawer.toggle',
+      'pane.new-tab', 'pane.duplicate.pane.right', 'pane.duplicate.pane.below', 'pane.new-at-frame-edge', 'frame.new', 'pane.switch-profile', 'pane.asleep',
+      'note.new', 'note.open', 'note.save-as',
+      'desk.new', 'desk.builder', 'pane.move', 'desk.actions', 'desk.close',
+      'profiles.manage', 'sessions.search', 'sessions.menu', 'keybindings.show', 'extensions.show', 'daemon.restart', 'theme.pick', 'web-bridge.install', 'links.associate',
+      'terminal.theme', 'settings.show',
+      'window.close', 'app.quit-all',
+    ])
+    assert.equal(cmds.length, 32)
 
     // The root fits without scrolling at the default size (1280x800) and in a modest window (1024x560).
     const fits = (): Promise<{ scrollHeight: number; clientHeight: number; top: number; bottom: number; inner: number }> => page.evaluate(() => {
@@ -168,10 +184,10 @@ test('app menu layer: the app menu stays above the editor minimap and scrollbar'
 
     // Hover opens each submenu (after a short delay) with its items, inside the viewport, flipped to the left at the right edge.
     const SUBS: Record<string, string[]> = {
-      pane: ['pane.new-tab', 'pane.duplicate.pane.right', 'pane.duplicate.pane.below', 'pane.new-at-frame-edge', 'frame.new', 'pane.switch-profile'],
+      pane: ['pane.new-tab', 'pane.duplicate.pane.right', 'pane.duplicate.pane.below', 'pane.new-at-frame-edge', 'frame.new', 'pane.switch-profile', 'pane.asleep'],
       note: ['note.new', 'note.open', 'note.save-as'],
-      desk: ['desk.new', 'pane.move', 'desk.actions', 'desk.close'],
-      tools: ['profiles.manage', 'keybindings.show', 'extensions.show', 'web-bridge.install'],
+      desk: ['desk.new', 'desk.builder', 'pane.move', 'desk.actions', 'desk.close'],
+      tools: ['profiles.manage', 'sessions.search', 'sessions.menu', 'keybindings.show', 'extensions.show', 'daemon.restart', 'theme.pick', 'web-bridge.install', 'links.associate'],
     }
     const subState = (id: string): Promise<{ open: boolean; side: string | null; items: string[]; rect: { left: number; right: number; top: number; bottom: number }; menuLeft: number; inner: [number, number]; visibleItems: number }> => page.evaluate(sub => {
       const li = document.querySelector(`#app-menu > li.sub[data-submenu="${sub}"]`)!

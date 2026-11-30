@@ -9,7 +9,7 @@
 //      frames, same suggested folder;
 //   5. filling one with PowerShell through the chooser inside it replaces it in the same group at the same index;
 //      filling another with "Nova nota" does the same with a note (file under <folder>/.tether/notes);
-//   6. screenshots empty-{dark,light}.png.
+//   6. screenshots empty-{dark,light}.png and empty-strip.png (TETHER_SHOT_DIR overrides the folder).
 // Every kill goes through test/kill.ts (pid + creation time).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -47,7 +47,7 @@ declare const document: { activeElement: { closest(sel: string): unknown } | nul
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
-const artifacts = join(root, 'test', 'e2e', 'artifacts')
+const artifacts = process.env.TETHER_SHOT_DIR ?? join(root, 'test', 'e2e', 'artifacts')
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const pipe = `\\\\.\\pipe\\tether-empty-${process.pid}`
@@ -68,7 +68,7 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   const page = await app.firstWindow()
   page.setDefaultTimeout(15_000)
   page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
-  page.on('console', m => { if (m.type() === 'error') console.error(`renderer console: ${m.text().slice(0, 300)}`) })
+  page.on('console', m => { if (m.type() === 'error') console.error(`renderer console: ${m.text().slice(0, 4000)}`) }) // room for a whole stack
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
   return { app, page }
@@ -89,6 +89,15 @@ async function shot(app: ElectronApplication, name: string): Promise<void> {
     const img = await BrowserWindow.getAllWindows()[0]!.webContents.capturePage()
     return img.resize({ width: Math.round(img.getSize().width / 2), quality: 'best' }).toPNG().toString('base64')
   })
+  writeFileSync(join(artifacts, `${name}.png`), Buffer.from(b64, 'base64'))
+}
+
+/** The tab strip that holds a pane's tab, at full size. */
+async function stripShot(app: ElectronApplication, page: Page, id: string, name: string): Promise<void> {
+  const box = await page.locator('.dv-tabs-and-actions-container', { has: page.locator(`.tether-tab[data-slot="${id}"]`) }).boundingBox()
+  assert.ok(box, 'the strip is on screen')
+  const rect = { x: Math.floor(box.x), y: Math.floor(box.y), width: Math.ceil(box.width), height: Math.ceil(box.height) }
+  const b64 = await app.evaluate(async ({ BrowserWindow }, rect) => (await BrowserWindow.getAllWindows()[0]!.webContents.capturePage(rect)).toPNG().toString('base64'), rect)
   writeFileSync(join(artifacts, `${name}.png`), Buffer.from(b64, 'base64'))
 }
 
@@ -139,7 +148,7 @@ test('app empty: chooser offers Vazio/Nota, empty panes by chord/command/dialog,
     assert.equal(await page.evaluate(id => window.__tether.frameOf(id), e1!.id), shellPlace.frame, 'same frame')
     assert.notEqual(await page.evaluate(id => window.__tether.groupOf(id), e1!.id), shellPlace.group, 'a group of its own, to the right')
     await page.waitForFunction(id => window.__tether.empty(id)?.focused === true, e1!.id)
-    assert.equal(await page.locator('.tether-tab.empty .text').first().innerText(), 'Vazio')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="empty"] .text').first().innerText(), 'Vazio')
     assert.equal(e1!.origin, 'layout', 'from the palette the split is a layout act, not a key request (only a key source gives "add")')
     assert.equal(await page.locator(`.empty-panel[data-empty-id="${e1!.id}"] .ch-item[data-kind="note-new"]`).count(), 1, 'the notes are offered inside the pane')
     assert.equal(await page.locator(`.empty-panel[data-empty-id="${e1!.id}"] .ch-item[data-kind="empty"]`).count(), 0, 'no "Vazio" inside a Vazio')
@@ -172,6 +181,8 @@ test('app empty: chooser offers Vazio/Nota, empty panes by chord/command/dialog,
     assert.equal(e3Place.index, 1, 'the second tab')
     assert.equal(e3.cwd, other, 'the folder typed in the popup is what its chooser suggests')
     assert.equal(e3.origin, 'layout', 'a "Vazio" picked on purpose is layout: Esc will not close it')
+    await sleep(400)
+    await stripShot(app, page, e3.id, 'empty-strip') // before the second frame narrows it: the shell's tab beside the empty pane's
 
     // 2d. "Novo quadro vazio à direita": a second frame with one empty pane.
     assert.equal(await page.evaluate(() => window.__tether.runCommand('frame.new-empty.right')), 'ran')

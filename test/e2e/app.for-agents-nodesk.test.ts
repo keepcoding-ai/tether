@@ -22,6 +22,7 @@ import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -31,6 +32,7 @@ type Hooks = {
   slots(): SlotState[]
   applyState(s: SlotState): void
   peekState(): { open: boolean; slotId?: string; routed: boolean }
+  runCommand(id: string): Promise<string>
 }
 declare const window: { __tether: Hooks; innerWidth: number }
 
@@ -65,6 +67,8 @@ test('for-agents: an agent with no guia owns a desk (picker "Sem mesa", name as 
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = tempHome()
+  // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
+  turnComputerOff(home)
   const pipe = uniquePipe(home)
   const logs: string[] = []
   writeFileSync(join(home, 'stay.cjs'), STAY)
@@ -94,6 +98,7 @@ test('for-agents: an agent with no guia owns a desk (picker "Sem mesa", name as 
   try {
     let page: Page
     ;({ app, page } = await launch(home, pipe))
+    await confirmComputerOff(home)
     page.on('console', m => { if (m.type() === 'error') console.log(m.type(), m.text()) })
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1600, 900) })
     await page.waitForFunction(() => window.innerWidth >= 1500)
@@ -115,7 +120,10 @@ test('for-agents: an agent with no guia owns a desk (picker "Sem mesa", name as 
     const pill = page.locator(`#desk-switch .seg[data-desk="${D1}"]`)
     const openPill = async (): Promise<string[]> => { await pill.click({ button: 'right' }); await page.waitForSelector('#ctx-menu li'); return rowsOf(page) }
     const choose = async (label: string): Promise<void> => {
-      await page.locator('#ctx-menu > li', { hasText: new RegExp(`^\\s*${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) }).click()
+      // By the row's own text, read exactly: the agent's letter or emblem (aria-hidden) comes before it and is not the label.
+      const at = (await rowsOf(page)).flatMap((l, i) => (l === label ? [i] : []))
+      assert.equal(at.length, 1, `one row of the menu is exactly "${label}"`)
+      await page.locator('#ctx-menu > li').nth(at[0]!).click()
     }
 
     // ---- 1. the picker offers the agent with no guia, under "Sem mesa" ----
@@ -162,7 +170,8 @@ test('for-agents: an agent with no guia owns a desk (picker "Sem mesa", name as 
       const s = window.__tether.slots().find(x => x.slotId === i)!
       window.__tether.applyState({ ...s, turn: 'idle', idleSince: new Date(Date.now() - 3 * 3_600_000).toISOString() } as unknown as SlotState)
     }, id)
-    await page.click('#btn-sessions')
+    // The button opens the quick menu now; the old menu ("Sem guia", bulk close) opens by its command.
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('sessions.menu')), 'ran')
     await page.waitForSelector('#sessions-list:not([hidden])')
     await idle(N); await idle(M)
     await page.waitForFunction(() => document.getElementById('sessions-bulk-close')?.textContent?.includes('Encerrar o ocioso sem guia'))
@@ -186,6 +195,7 @@ test('for-agents: an agent with no guia owns a desk (picker "Sem mesa", name as 
     throw e
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
+    await door.mcp.close().catch(() => {})
     await daemon.close()
     await removeHome(home)
   }

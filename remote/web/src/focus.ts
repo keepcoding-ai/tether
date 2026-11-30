@@ -1,6 +1,6 @@
 // The arrow keys over the Regency on the web: a walk across the screen by direction (the TV's remote, or a keyboard on any
-// tier). The items are what the screen offers to open: the cards of "Esperam você", the channels and their "Encerrados", the
-// filter chips, the desks' columns and their cards, "Fechadas". Enter (the remote's OK) does what a click does; Back or Esc
+// tier). The items are what the screen offers to open: the cards of "Esperam você", the channels ("Favoritos" and "Canais",
+// each with its star one step to the right) and their groups' heads, the filter chips, the desks' columns and their cards, "Fechadas". Enter (the remote's OK) does what a click does; Back or Esc
 // closes the card, or climbs from a card of a desk to its column's head. The rule of "which item lies that way" is pure
 // (focus-rules.ts); this file reads the page into rectangles and keys, and moves the focus.
 //
@@ -16,8 +16,9 @@ import { el } from './ui-lite.ts'
 /** Where the items of the Regency live, and the name of each place (the prefix of its key). Every tier walks them. */
 const PLACES: readonly (readonly [Place, string])[] = [
   ['wait', '.rg-waiting [data-target]'],
-  ['conv', '.rg-convs .rg-conv[data-target]'],
-  ['toggle', '.rg-convs .rg-tg[data-action]'],
+  ['conv', ':is(.rg-favs, .rg-convs) .rg-conv[data-target]'],
+  ['star', ':is(.rg-favs, .rg-convs) .rg-line[data-channel] > button[data-part="star"]'],
+  ['toggle', ':is(.rg-favs, .rg-convs) .rg-tg[data-action]'],
   ['chip', '.rg-chips .rg-chip[data-filter]'],
   ['tree', '.rg-tree [data-key]'],
 ]
@@ -35,7 +36,7 @@ const TV_PLACES: readonly (readonly [Place, string])[] = [
   ['file', '.ch-msgs .ch-msg-files button:is(.ch-shot, .ch-fcard)[data-path]'],
   ['older', '.ch-msgs > .ch-older'],
   ['reason', '.ch-msgs .ch-reason :is(input, button)'],
-  ['say', '.ch-say :is(textarea.ch-field, select.ch-dsel, button.ch-pollbtn, button.ch-send)'],
+  ['say', '.ch-say :is(textarea.ch-field, button.ch-dsel, button.ch-pollbtn, button.ch-send)'],
   ['form', '.ch-pf :is(input, button)'],
   ['out', '.rr-out .rr-out-b[data-act]'],
   ['lock', '.rr-top .rr-lock'],
@@ -57,6 +58,7 @@ function placeOf(e: HTMLElement): Place | undefined {
 function channelId(place: Place, e: HTMLElement): string | undefined {
   const d = e.dataset
   switch (place) {
+    case 'star': return e.closest<HTMLElement>('.rg-line')?.dataset.channel
     case 'msg': case 'card': return d.seq
     case 'opt': return `${e.closest<HTMLElement>('.ch-prow')?.dataset.seq ?? ''}:${d.n ?? ''}`
     case 'file': return d.path
@@ -81,14 +83,20 @@ function keyOf(e: HTMLElement): string | undefined {
   return itemKeyOf(place, { key: d.key, target: d.target, filter: d.filter, action: d.action, id: channelId(place, e) })
 }
 
+/** The key of the row a button sits beside (a star's channel); undefined for what is not such a button. */
+function rowKeyOf(e: HTMLElement): string | undefined {
+  if (placeOf(e) !== 'star') return undefined
+  const row = e.closest('.rg-line')?.querySelector<HTMLElement>('[data-target]')
+  return row ? keyOf(row) : undefined
+}
+
 const editable = (e: Element | null): boolean =>
-  e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || e instanceof HTMLSelectElement || (e instanceof HTMLElement && e.isContentEditable)
+  e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || (e instanceof HTMLElement && e.isContentEditable)
 
 /** Whether the caret of a field cannot go `dir` (a field that is not one says no). */
 function atEdge(e: Element | null, dir: Direction): boolean {
   if (e instanceof HTMLTextAreaElement) return caretAtEdge({ kind: 'area', value: e.value, start: e.selectionStart, end: e.selectionEnd }, dir)
   if (e instanceof HTMLInputElement) return caretAtEdge({ kind: 'text', value: e.value, start: e.selectionStart ?? 0, end: e.selectionEnd ?? 0 }, dir)
-  if (e instanceof HTMLSelectElement) return caretAtEdge({ kind: 'select', value: '', start: 0, end: 0 }, dir)
   return false
 }
 
@@ -189,7 +197,11 @@ export function mountSpatialFocus(shell: HTMLElement, deps: SpatialFocusDeps): S
       let next: string | undefined
       if (!here) next = keptKeyOf(order, order, lastKey) ?? initialKeyOf(order)
       else {
-        const rects: Item[] = all.map(a => { const r = a.el.getBoundingClientRect(); return { key: a.key, rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom } } })
+        const rects: Item[] = all.map(a => {
+          const r = a.el.getBoundingClientRect()
+          const row = rowKeyOf(a.el)
+          return { key: a.key, rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, ...(row !== undefined ? { row } : {}) }
+        })
         next = neighbourOf(rects.find(r => r.key === here.key)!, rects, dir)
       }
       const to = next === undefined ? undefined : all.find(a => a.key === next)

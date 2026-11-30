@@ -150,9 +150,19 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     assert.match(texts[0]!, /canal da mesa · \d+ membros? · dono: /)
     const conferencia = texts.find(t => t.includes('#conferencia'))!
     assert.match(conferencia, /1 membro · dono: Você/)
-    assert.ok(texts.find(t => t.includes('#revisao'))?.includes('encerrado'), 'the closed one is listed apart in "Abrir canal…"')
     assert.equal(await page.locator('dialog.picker li.pk-item.selected').innerText().then(t => t.includes('#obra')), true, 'the featured row is the selected one')
+    // "Encerrados" is born folded (by decision): the person opens the group, then the closed one is listed.
+    await page.locator('dialog.picker li.pk-fold[data-group="Encerrados"]').click()
+    await page.waitForFunction(() => document.querySelector('dialog.picker li.pk-fold[data-group="Encerrados"]')?.getAttribute('aria-expanded') === 'true')
+    const textsOpen = await rows.allInnerTexts()
+    assert.ok(textsOpen.find(t => t.includes('#revisao'))?.includes('encerrado'), 'the closed one is listed apart in "Abrir canal…"')
     await page.screenshot({ path: join(SHOTS, 'seletor-abrir.png') })
+    // The heading is a selectable row: after the click Enter would fold the group. Close the picker and open it again: the featured row leads.
+    await page.keyboard.press('Escape')
+    await picker.waitFor({ state: 'detached' })
+    await run('channels.open')
+    await picker.waitFor()
+    assert.equal(await page.locator('dialog.picker li.pk-item.selected').innerText().then(t => t.includes('#obra')), true, 'the featured row is the selected one on the new opening')
     await page.keyboard.press('Enter')
     await page.waitForFunction(p => window.__tether.panelIds().includes(p), `channel:${deskId}`)
     await picker.waitFor({ state: 'detached' })
@@ -287,7 +297,7 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     await closeMenu()
 
     // The channel's own tab: close it (with a dialog), reopen it; the desk's channel has neither.
-    const chanTab = (id: string) => page.locator('.ch-tab', { hasText: id === deskId ? '#obra' : '#conferencia' }).first()
+    const chanTab = (id: string) => page.locator('.tether-tab[data-pane-type="channel"]', { hasText: id === deskId ? '#obra' : '#conferencia' }).first()
     await chanTab(deskId).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     assert.ok(!(await menuLabels()).some(l => l.startsWith('Encerrar canal') || l.startsWith('Reabrir canal')), 'the desk channel is never closed by hand')

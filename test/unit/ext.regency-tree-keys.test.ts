@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { regencyModelOf, type RegencyInput } from '../../extensions/regency/model.ts'
-import { flatRows, treeKeyStep, type FlatRow, type KeyInput, type TreeKeyState } from '../../extensions/regency/renderer/tree-keys.ts'
+import { entersPane, flatRows, treeKeyStep, type FlatRow, type KeyInput, type TreeKeyState } from '../../extensions/regency/renderer/tree-keys.ts'
 import type { DeskTree, TreePane } from '../../app/renderer/ext-api.ts'
 
 const pane = (id: string, extra: Partial<TreePane> = {}): TreePane => ({ id, type: 'note', icon: 'note', title: id, ...extra })
@@ -22,6 +22,25 @@ const rowsOf = (view: 'desk' | 'agent', extra: Partial<RegencyInput> = {}): Flat
 const NONE: TreeKeyState = { query: '', filter: 'all' }
 const step = (rows: FlatRow[], focused: string | undefined, key: string, mods: Partial<KeyInput> = {}, state: TreeKeyState = NONE) =>
   treeKeyStep(rows, focused, { key, ...mods }, state)
+
+describe('the keyboard on the pane itself (an entry with no channel)', () => {
+  test('a plain arrow goes in; no other key does, nor an arrow with a modifier', () => {
+    for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']) {
+      assert.equal(entersPane({ key }), true, key)
+      for (const mod of ['shiftKey', 'ctrlKey', 'altKey', 'metaKey']) assert.equal(entersPane({ key, [mod]: true }), false, mod + '+' + key)
+    }
+    for (const key of ['Tab', 'Enter', ' ', 'Escape', 'Home', 'a']) assert.equal(entersPane({ key }), false, key)
+  })
+
+  test('on no row the keys of the tree act on no line: only the search, Esc, Home and End answer', () => {
+    const rows = rowsOf('desk')
+    assert.deepEqual(step(rows, undefined, 'f', { ctrlKey: true }), { type: 'search' })
+    assert.deepEqual(step(rows, undefined, 'Home'), { type: 'focus', key: rows[0]!.key })
+    assert.deepEqual(step(rows, undefined, 'End'), { type: 'focus', key: rows.at(-1)!.key })
+    assert.deepEqual(step(rows, undefined, 'Escape', {}, { query: 'x', filter: 'all' }), { type: 'clear-search' })
+    for (const key of ['Enter', ' ', 'ContextMenu']) assert.equal(step(rows, undefined, key), undefined, key)
+  })
+})
 
 describe('flat rows', () => {
   test('by desk: desks, their panes, then "Fechadas" with its sessions; keys are unique', () => {

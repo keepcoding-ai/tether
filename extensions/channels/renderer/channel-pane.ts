@@ -21,7 +21,7 @@ import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
   type PollCard, type PollOpenView, type PollState,
 } from './polls.ts'
-import { ICON, disguisedLinkDialog } from './texts.ts'
+import { ICON, STAR_TEXT, disguisedLinkDialog, refusedDialog } from './texts.ts'
 import {
   announceText, applyReaction, emojiKeyHint, FIVE, minesOf, msgAria, otherEmoji, pillAria, pillsOf, pillsSummary, pillTitle, pushRecent, readRecents, refusalText, seesNextText, splitPills, whoText,
   type Pending, type Pill, type Tallies,
@@ -40,7 +40,7 @@ import { glyph, NOTICE_ICON } from './glyphs.ts'
 import { isPeekModifier } from '../../../app/renderer/link-open.ts'
 import { agentHue } from '../../../app/shared/agent-color.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
-import { channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
+import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
 import { MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
@@ -368,7 +368,7 @@ export function createChannelViews(host: ChannelHost) {
         members: () => (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name, muted: m.muted, path: m.path })),
         open: async args => { await this.ask('poll', { ...args }) },
       },
-      channels: () => openChannels().map(c => ({ name: c.name, current: c.id === this.channelId })),
+      channels: () => channelChoices(openChannels(), this.channelId),
     })
     /** The image viewer over the pane (A3): its images are the thumbnails of the conversation, in order. */
     private readonly viewer = createViewer({
@@ -1642,10 +1642,13 @@ export function createChannelViews(host: ChannelHost) {
       if (!answer) return []
       const channel = this.channelId
       const ask = (id: string) => (): void => { void host.run(id, { channel }) }
+      // The star's state is the host's current list (the answer's channel may be older); no row where the host cannot star.
+      const star = host.star ? { on: (host.channels().find(c => c.id === channel) ?? answer.channel).starred === true } : undefined
       const run: Record<ChannelMenuId, () => void> = {
         join: () => this.joinAgent(),
         members: () => this.toggleMembers(),
         toEnd: () => this.toEnd(),
+        star: () => { if (star) void this.starChannel(!star.on) },
         poll: () => this.openPollForm(),
         mute: ask(CMD.mute), unmute: ask(CMD.unmute), remove: ask(CMD.remove), close: ask(CMD.close), reopen: ask(CMD.reopen),
         link: () => host.copyLink(paneId),
@@ -1656,7 +1659,7 @@ export function createChannelViews(host: ChannelHost) {
       const rowOf = (e: ChannelMenuEntry): ContextMenuRow =>
         e === 'sep' || 'heading' in e ? e
           : { icon: e.icon, label: e.label, run: run[e.id], ...(e.danger ? { danger: true } : {}), ...(e.checked !== undefined ? { checked: e.checked } : {}), ...(e.disabled ? { disabled: true } : {}) }
-      const entries = channelMenu(answer.channel, answer, { membersOpen: this.sideShown() })
+      const entries = channelMenu(answer.channel, answer, { membersOpen: this.sideShown(), ...(star ? { star } : {}) })
       if (this.kind === 'pane') return entries.map(rowOf)
       // Embedded: no tab to link, move or close (and no members' toggle when the column lives in the host); "Abrir como guia"
       // opens the channel's tab, or brings the one that exists forward (P3).
@@ -1668,6 +1671,12 @@ export function createChannelViews(host: ChannelHost) {
         if (omit(e.id)) return []
         return e.id === 'channelLink' ? [{ icon: 'arrow-square-out', label: OPEN_AS_TAB, run: () => host.follow({ kind: 'channel', id: channel }) }, rowOf(e)] : [rowOf(e)]
       })
+    }
+
+    /** Puts the star on this channel or takes it off (the menu's row); a refusal is told to the person. */
+    private async starChannel(on: boolean): Promise<void> {
+      const r = await host.star?.(this.channelId, on)
+      if (r && 'refusal' in r) await host.ask(refusedDialog(STAR_TEXT.failed, r.refusal)).catch(() => undefined)
     }
 
     /** Opens the poll form above the speaking box (the box's button, `/enquete`, the palette and the "⋯" menu land here). */

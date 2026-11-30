@@ -13,6 +13,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { clickMenuItem } from './menu-helpers.ts'
@@ -88,21 +89,29 @@ const EXPECTED: Array<[string, string, string | null, string | null, string | nu
   ['pane.new-at-frame-edge', 'Novo painel na borda do quadro…', null, null, 'false'],
   ['frame.new', 'Novo quadro…', null, null, 'false'],
   ['pane.switch-profile', 'Trocar perfil do painel…', null, null, 'true'],
+  ['pane.asleep', 'Guias hibernadas…', null, null, 'false'],
   ['sub:note', 'Nota', null, null, null],
   ['note.new', 'Nova nota', null, null, 'false'],
   ['note.open', 'Abrir nota…', 'Ctrl+O', null, 'false'],
   ['note.save-as', 'Salvar nota como…', 'Ctrl+Shift+S', null, 'true'],
   ['sub:desk', 'Mesa', null, null, null],
   ['desk.new', 'Nova mesa', 'Ctrl+Shift+N', null, 'false'],
+  ['desk.builder', 'Montar a mesa (modo builder)', 'Ctrl+K M', null, 'false'],
   ['pane.move', 'Mover…', null, null, 'true'],
   ['desk.actions', 'Mesa atual: renomear, cor, mover…', null, null, 'false'],
   ['desk.close', 'Fechar mesa…', 'Ctrl+K F', null, 'true'],
   ['sub:tools', 'Ferramentas', null, null, null],
   ['profiles.manage', 'Perfis de lançamento…', null, null, 'false'],
+  ['sessions.search', 'Buscar sessão…', 'Ctrl+Shift+J', null, 'false'],
+  ['sessions.menu', 'Sessões…', null, null, 'false'],
   ['keybindings.show', 'Atalhos de teclado', 'Ctrl+K Ctrl+S', null, 'false'],
   ['extensions.show', 'Extensões', null, null, 'false'],
+  ['daemon.restart', 'Reiniciar o tetherd…', null, null, 'false'],
+  ['theme.pick', 'Tema: claro, escuro ou automático…', 'Ctrl+K Ctrl+T', null, 'false'],
   ['web-bridge.install', 'Instalar Tether Bridge…', null, null, 'false'],
+  ['links.associate', 'Associar links tether:// a este Tether…', null, null, 'false'],
   ['sep', '', null, null, null],
+  ['terminal.theme', 'Tema do Tether…', null, null, 'false'],
   ['settings.show', 'Configurações…', 'Ctrl+,', null, 'false'],
   ['sep', '', null, null, null],
   ['window.close', 'Fechar a janela', 'Ctrl+Shift+W', null, 'false'],
@@ -114,7 +123,8 @@ test('app extensions (F9 0b): generated ≡ menu equals the old one + "Extensõe
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-extensions-'))
   // A settings.json with an `extensions` object: read at start, kept as is beside the core keys.
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ theme: 'auto', extensions: { disabled: ['nada'], demo: { flag: true } } }))
+  // computer is off: while on, the app registers a real global Windows shortcut (Ctrl+Alt+Esc) on the person's machine.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ theme: 'auto', extensions: { disabled: ['nada', 'computer'], demo: { flag: true } } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -141,9 +151,9 @@ test('app extensions (F9 0b): generated ≡ menu equals the old one + "Extensõe
     await page.waitForSelector('#peek .ext-pane .ext-row[data-ext="note"]')
     await page.click('#peek .peek-open')
     await page.waitForSelector('#peek', { state: 'hidden' })
-    await page.waitForSelector('.tether-tab.extensions')
+    await page.waitForSelector('.tether-tab[data-pane-type="extensions"]')
     await page.waitForSelector('.ext-pane .ext-row[data-ext="note"]')
-    assert.equal(await page.locator('.tether-tab.extensions .text').innerText(), 'Extensões')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="extensions"] .text').innerText(), 'Extensões')
     assert.equal(await page.locator('.ext-pane .ext-row[data-ext="note"]').getAttribute('data-state'), 'enabled')
     assert.equal(await page.locator('.ext-pane .ext-row[data-ext="note"] .ext-toggle').getAttribute('aria-checked'), 'true')
     // From the palette: the same screen comes forward (one at a time).
@@ -155,7 +165,7 @@ test('app extensions (F9 0b): generated ≡ menu equals the old one + "Extensõe
     await page.waitForFunction(() => !window.__tether.palette().open)
     await sleep(300)
     assert.equal(await page.locator('.ext-pane').count(), 1, 'one screen')
-    assert.equal(await page.locator('.tether-tab.extensions').count(), 1)
+    assert.equal(await page.locator('.tether-tab[data-pane-type="extensions"]').count(), 1)
     // From the toolbar button (after the inbox): the same screen again, still one.
     assert.equal(await page.locator('#btn-extensions').getAttribute('aria-label'), 'Extensões')
     await page.click('#btn-extensions')
@@ -176,13 +186,14 @@ test('app extensions (F9 0b): generated ≡ menu equals the old one + "Extensõe
       return out
     })
     assert.deepEqual(bus, ['no-handler', 'refused'])
-    assert.deepEqual(await page.evaluate(() => window.tether.extSettingsSync()), { disabled: ['nada'], values: { demo: { flag: true } } })
+    assert.deepEqual(await page.evaluate(() => window.tether.extSettingsSync()), { disabled: ['nada', 'computer'], values: { demo: { flag: true } } })
     await page.evaluate(() => { window.__seen = []; window.tether.onExtSetting(c => window.__seen!.push(c)); window.tether.setExtSetting('demo', 'flag', false) })
     await page.waitForFunction(() => (window.__seen ?? []).length === 1)
     assert.deepEqual(await page.evaluate(() => window.__seen), [{ id: 'demo', key: 'flag', value: false }])
-    const saved = JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')) as Record<string, unknown>
+    // The product writes flat keys ("extensions.demo.flag") and reads both forms; read the file the way the product does.
+    const saved = parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value
     assert.equal(saved.theme, 'auto', 'core keys kept')
-    assert.deepEqual(saved.extensions, { disabled: ['nada'], demo: { flag: false } })
+    assert.deepEqual(saved.extensions, { disabled: ['nada', 'computer'], demo: { flag: false } })
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) {

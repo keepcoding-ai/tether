@@ -55,7 +55,7 @@ type Hooks = {
   renameDesk(id: string, name: string): void
 }
 declare const window: { __tether: Hooks; tether: { request(body: unknown): Promise<{ t: string; slot?: SlotState }> } }
-type El = { hidden: boolean; dataset: Record<string, string>; closest(s: string): El | null; getBoundingClientRect(): { width: number } }
+type El = { hidden: boolean; dataset: Record<string, string>; closest(s: string): El | null; querySelector(s: string): El | null; querySelectorAll(s: string): Iterable<El>; classList: { contains(c: string): boolean }; getBoundingClientRect(): { width: number } }
 declare const document: { querySelector(s: string): El | null; querySelectorAll(s: string): ArrayLike<El> & Iterable<El>; documentElement: El }
 declare const getComputedStyle: (el: El, pseudo?: string) => { width: string; content: string; opacity: string }
 
@@ -114,8 +114,11 @@ test('side bars core: a v2 layout restores intact under v3; no pads, no strips',
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpBase, 'tether-sidebars-'))
-  // Part 2 is the window with no pad at all: the frame pads extension is off.
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['frame-pads', 'explorer', 'browser', 'search'] } }))
+  // Part 2 is the window with no pad at all: the frame pads extension is off, and so is every other extension that owns a pad.
+  // Pads that other extensions put on the side strips, off here so the strips hold only what each test is about:
+  //   computer.control (computer, 0b0b164a) · processes.list (processes, 036283f9) · context.inspector (context, fcab512f)
+  //   · for-agents.inventory (for-agents, db81b44a). `computer` also registers a real global shortcut (Ctrl+Alt+Esc).
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['frame-pads', 'explorer', 'browser', 'search', 'computer', 'processes', 'context', 'for-agents'] } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -208,7 +211,10 @@ test('frame pads (F10b): toggles, one per side, moving, desk swap, global, relau
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpBase, 'tether-pads-'))
   // The explorer (left strip) has its own e2e; this one is about the frame pads' sides.
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['explorer', 'browser', 'search'] } }))
+  // Pads that other extensions put on the side strips, off here so the strips hold only what each test is about:
+  //   computer.control (computer, 0b0b164a) · processes.list (processes, 036283f9) · context.inspector (context, fcab512f)
+  //   · for-agents.inventory (for-agents, db81b44a). `computer` also registers a real global shortcut (Ctrl+Alt+Esc).
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['explorer', 'browser', 'search', 'computer', 'processes', 'context', 'for-agents'] } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   const bars = (page: Page) => page.evaluate(() => window.__tether.sidebars()!)
@@ -310,14 +316,31 @@ test('frame pads (F10b): toggles, one per side, moving, desk swap, global, relau
 
 /** Where the keyboard's frame is: 'pads' while a pad's frame wears `.kbd-focused`, else 'desk'. The Foco de Mesa (`.frame.focused`) stays on the desk either way. */
 const focusedFrames = (page: Page) => page.evaluate(() => {
-  const foco = [...document.querySelectorAll('.frame.focused')].filter(f => !f.closest('.drawer'))
+  const foco = [...document.querySelectorAll('.frame.focused')].filter(f => !f.closest('.drawer') && !f.closest('.desk-layer.inactive'))
   if (foco.length !== 1 || foco[0]!.closest('#pads')) return ['foco de mesa fora da mesa: ' + foco.length]
   return [document.querySelector('#pads .frame.kbd-focused') ? 'pads' : 'desk']
 })
-/** How many frames wear the dim veil (their ::after above 0), in the shown pads and on the visible desk. */
+/** How many frames wear the dim veil, in the shown pads and on the visible desk. The veil is the pane group's ::after (f6417e56): a frame wears it when its active group does. */
 const dimmed = (page: Page) => page.evaluate(() => {
-  const n = (sel: string) => [...document.querySelectorAll(sel)].filter(f => Number(getComputedStyle(f, '::after').opacity) > 0.05).length
+  const n = (sel: string) => [...document.querySelectorAll(sel)].filter(f => { const g = f.querySelector('.dv-groupview.dv-active-group'); return !!g && Number(getComputedStyle(g, '::after').opacity) > 0.05 }).length
   return { pads: n('#pads .pad.shown .frame:has(> .frame-dock)'), desk: n('.desk-layer:not(.inactive) .frame:has(> .frame-dock)') }
+})
+
+/**
+ * Which groups are clear (veil at most .05), in the shown pads and on the visible desk: where they live, whether their frame holds the
+ * keyboard (`.kbd-focused`, a pad's) or the Foco de Mesa (`.focused`, a desk's), and whether each is its frame's active group.
+ * Since f6417e56 the dim's unit is the group: of every visible group, only the active group of the frame holding the focus is clear.
+ */
+const clearGroups = (page: Page) => page.evaluate(() => {
+  const out: { where: 'pads' | 'desk'; kbd: boolean; foco: boolean; active: boolean }[] = []
+  for (const [where, sel] of [['pads', '#pads .pad.shown .frame:has(> .frame-dock)'], ['desk', '.desk-layer:not(.inactive) .frame:has(> .frame-dock)']] as const) {
+    for (const f of document.querySelectorAll(sel)) {
+      for (const g of f.querySelectorAll('.dv-groupview')) {
+        if (Number(getComputedStyle(g, '::after').opacity) <= 0.05) out.push({ where, kbd: f.classList.contains('kbd-focused'), foco: f.classList.contains('focused'), active: g.classList.contains('dv-active-group') })
+      }
+    }
+  }
+  return out
 })
 
 async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
@@ -332,9 +355,10 @@ test('frame pads in the focus (F10b-2): one focused frame, new panes, Ctrl+K, Mo
   const shots = join(atriumTmp, 'f10')
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpBase, 'tether-padfocus-'))
+  // `computer` registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
   // A folder of its own: the note the test creates lands in <cwd>/.tether/notes, never in the repo.
   const work = mkdtempSync(join(tmpBase, 'tether-padfocus-work-'))
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser'] }, theme: 'light', ui: { deskLine: true, tabBorder: true, dimUnfocused: true, dimLevel: 'medium' } }))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser', 'computer'] }, theme: 'light', ui: { deskLine: true, tabBorder: true, dimUnfocused: true, dimLevel: 'medium' } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   const frames = (page: Page) => page.evaluate(() => window.__tether.padFrames())
@@ -371,10 +395,13 @@ test('frame pads in the focus (F10b-2): one focused frame, new panes, Ctrl+K, Mo
 
     // ---- the keyboard in the pad (neutral outline) while the Foco de Mesa stays on the desk, then back ----
     const seeded = (await padPanes(page, desk1))[0]!
-    await page.waitForFunction(() => document.querySelectorAll('#workbench .frame.focused').length === 1 && !document.querySelector('#workbench .frame.focused')!.closest('#pads') && !!document.querySelector('#pads .frame.kbd-focused'))
+    await page.waitForFunction(() => document.querySelectorAll('#dock .desk-layer:not(.inactive) .frame.focused').length === 1 && !document.querySelector('#pads .frame.focused') && !!document.querySelector('#pads .frame.kbd-focused'))
     assert.equal(await page.evaluate(() => window.__tether.currentPane()), seeded, 'the active pane is the pad\'s')
     await sleep(300)
-    assert.deepEqual(await dimmed(page), { pads: 0, desk: 1 }, 'the pad frame has the keyboard: the Foco de Mesa stays, only the other desk frame dims, a pad never dims')
+    // f6417e56: a pad takes part in the dim. The keyboard is in the pad, so its active group is the only clear one and both desk frames dim;
+    // the Foco de Mesa (`.focused`) stays on a desk frame all the same (the wait above), it just wears the veil.
+    assert.deepEqual(await dimmed(page), { pads: 0, desk: 2 }, 'the pad frame has the keyboard: it is clear, both desk frames dim, the Foco de Mesa stays on the desk')
+    assert.deepEqual(await clearGroups(page), [{ where: 'pads', kbd: true, foco: false, active: true }], 'the one clear group is the active group of the pad frame')
     for (const scheme of ['light', 'dark'] as const) {
       await setTheme(page, scheme)
       // The theme menu took the keyboard: give it back to the pad's pane (focusing it keeps the pad frame focused).
@@ -384,9 +411,11 @@ test('frame pads in the focus (F10b-2): one focused frame, new panes, Ctrl+K, Mo
       await page.screenshot({ path: join(shots, `pad-focused-${scheme}.png`) })
     }
     await page.locator('.desk-layer:not(.inactive) .frame .panel-term:visible').first().click()
-    await page.waitForFunction(() => document.querySelectorAll('#workbench .frame.focused').length === 1 && !document.querySelector('#workbench .frame.focused')!.closest('#pads') && !document.querySelector('#pads .frame.kbd-focused'))
+    await page.waitForFunction(() => document.querySelectorAll('#dock .desk-layer:not(.inactive) .frame.focused').length === 1 && !document.querySelector('#pads .frame.focused') && !document.querySelector('#pads .frame.kbd-focused'))
     await sleep(300)
-    assert.deepEqual(await dimmed(page), { pads: 0, desk: 1 }, 'back on the desk: one desk frame is the Foco, the other dims; the pad does not')
+    // Back on the desk: the clear group is the active group of the desk frame holding the focus (the Foco de Mesa); the other frame and the pad dim.
+    assert.deepEqual(await dimmed(page), { pads: 1, desk: 1 }, 'back on the desk: the Foco frame is clear, the other desk frame and the pad dim')
+    assert.deepEqual(await clearGroups(page), [{ where: 'desk', kbd: false, foco: true, active: true }], 'the one clear group is the active group of the desk frame with the focus')
 
     // ---- Ctrl+K arrows: desk → pad → desk ----
     await page.locator('.desk-layer:not(.inactive) .frame:has(> .frame-dock)').last().locator('.panel-term:visible').first().click() // b's frame: the rightmost

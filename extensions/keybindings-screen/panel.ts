@@ -6,10 +6,13 @@
 // binding is the app's (Terminal off = the key passes to the program); ↺ per row and "Restaurar todos os padrões…".
 // Fixed rows are shown, not edited: the editor's (Monaco), the native menu's, the pane's own clipboard keys.
 // Everything the person changes becomes the smallest keybindings.json (keybindings-rules.ts) through the host.
-import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer, ITabRenderer, TabPartInitParameters } from 'dockview-core'
+import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import type { PaneTabSpec } from '../../app/renderer/ext-api.ts'
 import { chordHtml, escapeHtml } from '../../app/renderer/chord-pill.ts'
+import { followActive } from '../../app/renderer/focus-follow.ts'
 import { prefixIssue, type FixedBinding, type KbCommandInfo, type KeybindingsFileInfo } from '../../app/renderer/keybindings-rules.ts'
 import { icon } from '../../app/renderer/icons.ts'
+import { createSelect } from '../../app/renderer/select-button.ts'
 import { chordLabel, chordOfEvent, defaultWhere, isModifierOnly, keysLabel, PREFIX_COMMAND, resolvedDefaults, sameKeys, WHERE_ALL, WHERE_LABEL, type Chord, type Keybinding, type KeyTable, type Where } from '../../app/renderer/shortcuts.ts'
 import { KEYBINDINGS_TITLE } from '../../app/shared/keybindings.ts'
 
@@ -26,7 +29,6 @@ export interface KeybindingsHost {
   openFile(): void
   fixedBindings(): FixedBinding[]
   onTabMenu(id: string, ev: MouseEvent): void
-  onClose(id: string): void
 }
 
 type Filter = 'all' | 'bound' | 'unbound' | 'user' | 'conflict' | 'pass'
@@ -78,6 +80,13 @@ export class KeybindingsPanel implements IContentRenderer {
   // state
   private query = ''
   private filter: Filter = 'all'
+  private readonly filterSel = createSelect({
+    label: 'Filtro', className: 'kb-filter', value: 'all',
+    rows: [
+      { value: 'all', label: 'Todos' }, { value: 'bound', label: 'Com atalho' }, { value: 'unbound', label: 'Sem atalho' },
+      { value: 'user', label: 'Alterados por você' }, { value: 'conflict', label: 'Em conflito' }, { value: 'pass', label: 'Que passam ao terminal' },
+    ],
+  })
   private recordSearch = false
   private recordKeys: Chord[] = []
   private recordAt = 0
@@ -111,10 +120,6 @@ export class KeybindingsPanel implements IContentRenderer {
               <button type="button" class="ib kb-clear" title="Limpar (Esc)" hidden></button>
               <button type="button" class="ib kb-rec" aria-pressed="false" title="Gravar teclas: tecle o atalho para buscar por ele (Alt+K)"></button>
             </div>
-            <label class="kb-sel"><select class="kb-filter" aria-label="Filtro">
-              <option value="all">Todos</option><option value="bound">Com atalho</option><option value="unbound">Sem atalho</option>
-              <option value="user">Alterados por você</option><option value="conflict">Em conflito</option><option value="pass">Que passam ao terminal</option>
-            </select><span class="caret"></span></label>
           </div>
           <div class="kb-banner err" hidden></div>
           <div class="kb-links"><span class="kb-count"></span><span class="sp"></span>
@@ -131,7 +136,6 @@ export class KeybindingsPanel implements IContentRenderer {
     q('.mag').replaceWith(icon('magnifying-glass', 'mag'))
     q('.kb-clear').append(icon('x'))
     q('.kb-rec').append(icon('keyboard'))
-    q('.caret').replaceWith(icon('caret-down', 'caret'))
     q('[data-act="open-json"]').append(icon('note-pencil'), document.createTextNode('Abrir keybindings.json'))
     q('[data-act="reset-all"]').append(icon('arrow-counter-clockwise'), document.createTextNode('Restaurar todos os padrões…'))
     this.veil = q('.kb-veil'); this.list = q('.kb-list'); this.input = q('.kb-q'); this.live = q('.kb-live')
@@ -144,7 +148,7 @@ export class KeybindingsPanel implements IContentRenderer {
     this.id = params.api.id
     this.element.dataset.keybindingsId = this.id
     this.render()
-    this.disposers.push(params.api.onDidActiveChange(({ isActive }) => { if (isActive) requestAnimationFrame(() => this.focus()) }))
+    this.disposers.push(followActive(params.api, () => this.focus()))
   }
 
   focus(): void {
@@ -300,7 +304,8 @@ export class KeybindingsPanel implements IContentRenderer {
       else if (ev.altKey && ev.code === 'KeyK') { ev.preventDefault(); ev.stopPropagation(); this.setRecordSearch(true) }
     })
     el.querySelector('.kb-clear')!.addEventListener('click', () => { this.clearSearch(); this.input.focus() })
-    el.querySelector<HTMLSelectElement>('.kb-filter')!.addEventListener('change', ev => { this.filter = (ev.target as HTMLSelectElement).value as Filter; this.selected = 0; this.render() })
+    el.querySelector('.kb-row')!.append(this.filterSel.element)
+    this.filterSel.onChange = v => { this.filter = v as Filter; this.selected = 0; this.render() }
     el.querySelector('.kb-rec')!.addEventListener('click', () => this.setRecordSearch(!this.recordSearch))
     this.live.addEventListener('keydown', ev => {
       if (ev.key === 'Escape') { ev.stopPropagation(); this.setRecordSearch(false); return }
@@ -486,7 +491,7 @@ export class KeybindingsPanel implements IContentRenderer {
       const binding: Keybinding = { keys, command: c.id, where: [...where], source: 'user' }
       if (mode === 'edit' && cur) list[r.index] = binding; else list.push(binding)
       close()
-      this.filter = 'all'; this.element.querySelector<HTMLSelectElement>('.kb-filter')!.value = 'all'
+      this.filter = 'all'; this.filterSel.value = 'all'
       this.setBindings(c.id, list, others)
       this.toast(`<b>${escapeHtml(c.title)}</b> agora é ${chordHtml(keys)}`)
     }
@@ -548,32 +553,10 @@ function hl(text: string, words: string[]): string {
   return out
 }
 
-/** The screen's tab: a keyboard, the title, the ×; right-click opens the menu. */
-export class KeybindingsTab implements ITabRenderer {
-  readonly element: HTMLElement
-  private api: DockviewPanelApi | undefined
-  private readonly host: KeybindingsHost
-
-  constructor(host: KeybindingsHost) {
-    this.host = host
-    this.element = document.createElement('div')
-    this.element.className = 'tether-tab keybindings'
-    const kind = document.createElement('span'); kind.className = 'kind'; kind.append(icon('keyboard'))
-    const text = document.createElement('span'); text.className = 'text'; text.textContent = KEYBINDINGS_TITLE
-    const close = document.createElement('button')
-    close.className = 'close'; close.title = 'Fechar'; close.setAttribute('aria-label', 'Fechar atalhos de teclado')
-    close.append(icon('x'))
-    close.addEventListener('pointerdown', ev => ev.stopPropagation())
-    close.addEventListener('click', ev => { ev.stopPropagation(); if (this.api) this.host.onClose(this.api.id) })
-    this.element.append(kind, text, close)
-    this.element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); if (this.api) this.host.onTabMenu(this.api.id, ev) })
-    this.element.title = `${KEYBINDINGS_TITLE}\nTodos os comandos e as teclas deles; duplo clique numa linha grava outra tecla`
+/** The screen's tab (data only, the core draws it): a keyboard, the title, the ×. */
+export function keybindingsTab(close: (id: string) => void): PaneTabSpec {
+  return {
+    describe: () => ({ icon: 'keyboard', title: KEYBINDINGS_TITLE, tooltip: `${KEYBINDINGS_TITLE}\nTodos os comandos e as teclas deles; duplo clique numa linha grava outra tecla` }),
+    close: { label: 'Fechar', aria: 'Fechar atalhos de teclado', run: close },
   }
-
-  init(params: TabPartInitParameters): void {
-    this.api = params.api
-    this.element.dataset.slot = params.api.id
-  }
-
-  dispose(): void {}
 }

@@ -2,7 +2,7 @@
 // efforts whose summary says they have some (at most MAX_DECIDING of them), again only when that summary changes. No timer.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { EFFORT_PREFIX, WORKBENCH_PREFIX } from '../manifest.ts'
-import { isOpen, type Decision, type Summary } from '../rules.ts'
+import { isOpen, revOf, type Decision, type Summary } from '../rules.ts'
 import type { EffortsClient } from './client.ts'
 import type { EffortAct, EffortDecision, EffortEmbedSource, EffortOpenHow, WorkbenchPaneSpec } from './embed.ts'
 
@@ -63,7 +63,7 @@ export function createEffortSource(deps: EffortSourceDeps): EffortEmbedSource & 
         if (!s || s.openDecisions === 0) continue
         for (const d of r.decisions) {
           out.push({
-            effortId: id, effortTitle: s.title, id: d.id, question: d.question, askedByName: d.askedByName || d.askedBy, askedAt: d.askedAt,
+            effortId: id, effortTitle: s.title, id: d.id, question: d.question, askedByName: d.askedByName || d.askedBy, askedAt: d.askedAt, rev: revOf(d),
             ...(d.options && d.options.length > 0 ? { options: [...d.options] } : {}),
           })
         }
@@ -78,12 +78,17 @@ export function createEffortSource(deps: EffortSourceDeps): EffortEmbedSource & 
       const text = a.answer?.trim()
       if (a.choice === undefined && !text) return { refusal: 'Escreva a resposta.' }
       try {
-        await client.request('answer', { effort: effortId, decision: decisionId, ...(a.choice !== undefined ? { choice: a.choice } : { answer: text }) })
+        await client.request('answer', { effort: effortId, decision: decisionId, ...(a.choice !== undefined ? { choice: a.choice } : { answer: text }), ...(a.rev !== undefined ? { rev: a.rev } : {}) })
         // The answered one leaves at once; the summary's event reads the rest again.
         const r = read.get(effortId)
         if (r) { r.decisions = r.decisions.filter(d => d.id !== decisionId); notify() }
         return { ok: true }
-      } catch (e) { return failed(e, 'A resposta não foi registrada.') }
+      } catch (e) {
+        // Refused (the question was edited under the card, or the read is stale): read the decisions again, so the card is the new one.
+        const r = read.get(effortId)
+        if (r) { r.sig = ''; refresh() }
+        return failed(e, 'A resposta não foi registrada.')
+      }
     },
     async accept(effortId) {
       try {

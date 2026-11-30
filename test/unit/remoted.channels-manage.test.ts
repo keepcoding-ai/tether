@@ -64,6 +64,7 @@ const ANSWERS: Record<string, (args: Record<string, unknown>) => unknown> = {
   unmute: () => ({ channel: summary, already: false }),
   close: () => ({ channel: summary }),
   reopen: () => ({ channel: summary }),
+  star: (a) => ({ starred: a.on, channel: summary, extra: MARKER }),
   'poll-close': () => ({ result: { poll: 4, by: 'author', closer: { id: 'user', name: 'usuário' }, tally: [{ option: 1, text: 'ok', voters: [] }], missing: [], note: MARKER }, closedAt: ISO }),
 }
 
@@ -121,6 +122,42 @@ describe('managing a channel through a real House', () => {
     assert.deepEqual(calls, [], 'nothing reached tetherd')
     assert.deepEqual(await act(s, auth, OP['channels.close'], { channel: 'c_9' }), { status: RES_STATUS.ok, body: {} })
     assert.deepEqual(calls, [{ name: 'close', args: { channel: 'c_9' } }])
+  })
+
+  test('the star: its one pair with `channels` and no proof, the answer only `starred`, the audit with the channel; a repeat of the act is replayed', async () => {
+    calls.length = 0
+    const from = bench.audits().length
+    const id = actId()
+    assert.deepEqual(await send(OP['channels.star'], { channel: 'c_9', on: true }, id), { status: RES_STATUS.ok, body: { starred: true } })
+    assert.deepEqual(await send(OP['channels.star'], { channel: 'c_9', on: true }, id), { status: RES_STATUS.ok, body: { starred: true } })
+    assert.deepEqual(await send(OP['channels.star'], { channel: 'c_9', on: false }), { status: RES_STATUS.ok, body: { starred: false } })
+    assert.deepEqual(calls, [{ name: 'star', args: { channel: 'c_9', on: true } }, { name: 'star', args: { channel: 'c_9', on: false } }])
+    assert.deepEqual(bench.audits().slice(from).map((l) => [l.act, l.result, l.target]), [
+      ['channels.star', 'ok', 'c_9'], ['channels.star', 'replay', undefined], ['channels.star', 'ok', 'c_9'],
+    ])
+  })
+
+  test('the star: a malformed body, or one with a field more, never reaches the pipe', async () => {
+    calls.length = 0
+    for (const body of [{ channel: 'c_9' }, { on: true }, { channel: 'c_9', on: 'true' }, { channel: 'c_9', on: 1 }, { channel: 'c_9', on: null }, { channel: '../x', on: true }, { channel: 'c_9', on: true, agent: 'a1' }])
+      assert.deepEqual(await send(OP['channels.star'], body), { status: RES_STATUS.badRequest, body: { error: 'bad-request' } }, JSON.stringify(body))
+    assert.deepEqual(calls, [])
+  })
+
+  test('the star needs the scope `channels`: without it, refused before the pipe', async () => {
+    calls.length = 0
+    const device = bench.registry.get(deviceId())!
+    const all = [...device.scopes]
+    const scopes = (list: string[]): void => {
+      device.scopes = list
+      bench.house.upsertDevice(structuredClone(device))
+    }
+    scopes(all.filter((x) => x !== 'channels'))
+    try {
+      assert.equal((await send(OP['channels.star'], { channel: 'c_9', on: true })).status, RES_STATUS.noScope)
+      assert.deepEqual(calls, [])
+    } finally { scopes(all) }
+    assert.equal((await send(OP['channels.star'], { channel: 'c_9', on: true })).status, RES_STATUS.ok)
   })
 
   test("tetherd's refusals come back as stable codes, never its message", async () => {

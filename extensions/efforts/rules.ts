@@ -1,5 +1,6 @@
 // The efforts' pure rules: types, constants, validation and the Portuguese labels. No I/O lives here, so the store, the verbs and
 // the screen can share one source of truth. Nothing in the data holds an absolute path (the later sync needs that).
+import type { ChecklistCount } from './checklist-rules.ts'
 import type { CodeRef } from './code-rules.ts'
 
 export const USER = 'user'
@@ -69,6 +70,8 @@ export interface Summary {
   /** The oldest open decision, so a card needs no read to show the question. */
   question?: { id: string; text: string; askedByName: string }
   attachments: number
+  /** Leaf counts of the checklist (never the tree); absent when there are no steps. */
+  checklist?: ChecklistCount
   updated: string
   updatedBy: Who
 }
@@ -85,7 +88,10 @@ export interface Decision {
   answeredBy?: Who
   answeredByName?: string
   answeredAt?: string
+  /** Edits of the question or its options so far (absent = 0). A screen sends the one it shows, so a stale act is refused. */
+  rev?: number
 }
+export const revOf = (d: Pick<Decision, 'rev'>): number => d.rev ?? 0
 export const isOpen = (d: Decision): boolean => d.answeredAt === undefined
 
 export interface Label {
@@ -114,7 +120,7 @@ export type PatchField = (typeof PATCH_FIELDS)[number]
 
 export type EffortErrorCode =
   | 'bad-status' | 'bad-title' | 'no-effort' | 'bad-patch'
-  | 'no-decision' | 'already-answered' | 'not-answered' | 'bad-question' | 'bad-answer'
+  | 'no-decision' | 'already-answered' | 'not-answered' | 'bad-question' | 'bad-answer' | 'decision-changed'
   | 'no-label' | 'bad-text' | 'bad-color'
   | 'bad-name' | 'name-taken' | 'no-source' | 'no-attachment'
 
@@ -188,6 +194,13 @@ export function numberedName(name: string, n: number): string {
   return dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`
 }
 
+/**
+ * What only the screen's view of a summary adds: the effort's channel is being made right now (known only to this run of the
+ * daemon, never written). With no `channel` and without it, the effort has none; an older daemon never sends it.
+ */
+export interface ChannelInfo { channelPending?: true }
+export type ScreenSummary = Summary & ChannelInfo
+
 /** Summary from the effort and the two counts that live in other files. */
 export function summaryOf(e: Effort, openDecisions: number, attachments: number, question?: Decision): Summary {
   return {
@@ -202,4 +215,33 @@ export function summaryOf(e: Effort, openDecisions: number, attachments: number,
     ...(question ? { question: { id: question.id, text: question.question, askedByName: question.askedByName } } : {}),
     attachments, updated: e.updated, updatedBy: e.updatedBy,
   }
+}
+
+/** The words of a refused act when the decision changed under the person's eyes (the code's text for the screen). */
+export const DECISION_CHANGED_ANSWER = 'A pergunta mudou. Confira e responda de novo.'
+export const DECISION_CHANGED_EDIT = 'A pergunta mudou enquanto você editava.'
+
+/** A decision as the Activity keeps it: `d1: question`, then one `• option` line each (so an edit loses no old text). */
+export function decisionActivityText(d: Pick<Decision, 'id' | 'question' | 'options'>): string {
+  return `${d.id}: ${d.question}${(d.options ?? []).map((o) => `\n• ${o}`).join('')}`
+}
+
+/** The line the tether speaks to whoever asked, when someone else edits the decision. */
+export function editedLine(by: string, question: string): string {
+  return `${by} editou a decisão «${question}»`
+}
+
+/** The longest answer a channel line carries; a longer one is cut (the whole answer stays in the effort). */
+export const ANSWER_LINE_MAX = 600
+
+/** The line the tether speaks to whoever asked, when a decision is answered. */
+export function answeredLine(by: string, question: string, answer: string): string {
+  const full = answer.length <= ANSWER_LINE_MAX
+  const text = full ? answer : `${answer.slice(0, ANSWER_LINE_MAX).trimEnd()}… (a resposta inteira está na frente)`
+  return `${by} respondeu a decisão «${question}»: ${text}`
+}
+
+/** The line the tether speaks to whoever asked, when a decision is opened again. */
+export function reopenedLine(by: string, question: string): string {
+  return `${by} reabriu a decisão «${question}»`
 }

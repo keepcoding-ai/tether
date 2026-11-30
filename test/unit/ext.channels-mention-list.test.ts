@@ -1,7 +1,8 @@
 // The pure rules of the "@" autocomplete (extensions/channels/renderer/mentions.ts): trigger, filter, token, insertion, spans.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyMention, applyPick, channelSpans, filterChannelOptions, filterMentionOptions, listTrigger, mentionedNames, mentionSpans, mentionToken, mentionTrigger, plain } from '../../extensions/channels/renderer/mentions.ts'
+import type { ChannelSummary } from '../../extensions/channels/daemon/requests.ts'
+import { applyMention, applyPick, channelChoices, channelSpans, filterChannelOptions, filterMentionOptions, listTrigger, mentionedNames, mentionSpans, mentionToken, mentionTrigger, plain } from '../../extensions/channels/renderer/mentions.ts'
 
 const NAMES = ['claude · conferente', 'soul · bancada', 'codex · conferência']
 
@@ -48,6 +49,36 @@ test('the "#" trigger: same rules as "@", and it says which mark opened', () => 
   assert.equal(listTrigger('a#b', 3), undefined, 'a "#" inside a word does not trigger')
   assert.equal(listTrigger('veja #ob ', 9), undefined)
   assert.equal(mentionTrigger('veja #ob', 8), undefined, 'the "@" rules ignore "#"')
+})
+
+test('the "#" list: groups first (Conversas, Mesas, Efforts), the rule\'s order inside, the current channel last, even when typing', () => {
+  const at = new Date().toISOString()
+  const ch = (id: string, name: string, extra: Partial<ChannelSummary> = {}): ChannelSummary =>
+    ({ id, name, title: name, owner: { kind: 'user' }, members: 1, seenByUser: 0, createdAt: at, ...extra })
+  const open = [
+    ch('e', 'obra-effort', { linked: true }), ch('m', 'obra-mesa', { desk: 'd' }), ch('t3', 'obra 10'), ch('t2', 'obra 2'),
+    ch('t1', 'Óbito'), ch('t0', 'zeta'), ch('x', 'obra-velha', { closed: { at, by: 'user' } as ChannelSummary['closed'] }),
+  ]
+  const all = channelChoices(open, 't2')
+  assert.deepEqual(all.map(c => c.name), ['Óbito', 'obra 2', 'obra 10', 'zeta', 'obra-mesa', 'obra-effort'], 'closed is out')
+  assert.deepEqual(filterChannelOptions('', all).map(c => c.name), ['Óbito', 'obra 10', 'zeta', 'obra-mesa', 'obra-effort', 'obra 2'], 'the current one goes last')
+  assert.deepEqual(filterChannelOptions('obra', all).map(c => c.name), ['obra 10', 'obra-mesa', 'obra-effort', 'obra 2'], 'a term keeps the order of the groups')
+  assert.deepEqual(filterChannelOptions('OBITO', all).map(c => c.name), ['Óbito'])
+})
+
+test('the "#" list with stars: favourites first in the name order, the current one last even when starred, no headers', () => {
+  const at = new Date().toISOString()
+  const ch = (id: string, name: string, extra: Partial<ChannelSummary> = {}): ChannelSummary =>
+    ({ id, name, title: name, owner: { kind: 'user' }, members: 1, seenByUser: 0, createdAt: at, ...extra })
+  const open = [
+    ch('a', 'alfa'), ch('z', 'zeta', { starred: true }), ch('m', 'mesa-x', { desk: 'd', starred: true }),
+    ch('e', 'effort-y', { linked: true, starred: true }), ch('b', 'beta', { starred: true }),
+    ch('x', 'velha', { starred: true, closed: { at, by: 'user' } as ChannelSummary['closed'] }),
+  ]
+  const all = channelChoices(open, 'b')
+  assert.deepEqual(all.map(c => c.name), ['beta', 'effort-y', 'mesa-x', 'zeta', 'alfa'], 'closed stays out even with a star')
+  assert.ok(all.every(c => Object.keys(c).sort().join() === 'current,name'), 'only names: no headers')
+  assert.deepEqual(filterChannelOptions('', all).map(c => c.name), ['effort-y', 'mesa-x', 'zeta', 'alfa', 'beta'], 'the current starred channel goes last')
 })
 
 test('the "#" filter: anywhere in the name, case- and accent-blind, the current channel last', () => {

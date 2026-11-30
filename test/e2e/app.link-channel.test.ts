@@ -241,7 +241,7 @@ test('canal como link: #nome de canal existente no terminal e na nota, tether://
 
     // ---- 4. the channel's tab menu ----
     console.log('step 4')
-    await page.locator('.ch-tab', { hasText: '#velho' }).first().click({ button: 'right' })
+    await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: '#velho' }).first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu')
     const tabRows = await menuRows(page)
     assert.ok(tabRows.includes('Copiar link do canal'), `tab menu: ${tabRows.join(' | ')}`)

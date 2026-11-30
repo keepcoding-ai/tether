@@ -129,7 +129,9 @@ test('app chooser: popup, strip "+", Ctrl+N, origins, digits, focus mode, edge "
     assert.equal(snap.shown[0]!.id, 'claude')
     assert.ok(snap.shown.some(s => s.id === 'kind:note-new') && snap.shown.some(s => s.id === 'kind:empty'), 'notes and the empty pane are offered in the popup')
     assert.ok(snap.focused, 'the search has the keyboard')
-    assert.deepEqual(await page.locator('#dlg-new .ch-sep').allInnerTexts().then(l => l.map(s => s.trim().toLowerCase())), ['claude', 'soul', 'shell', 'nota', 'vazio'])
+    // The bands: one per agent of the extensions on (claude, soul, then hands since 84b08a6c and codex since d0e7ec75, each with its own default
+    // profile whatever the machine), the shell, the note extension's group, the empty pane.
+    assert.deepEqual(await page.locator('#dlg-new .ch-sep').allInnerTexts().then(l => l.map(s => s.trim().toLowerCase())), ['claude', 'soul', 'hands', 'codex', 'shell', 'nota', 'vazio'])
     assert.equal(await page.locator('#dlg-new .btn.primary .go-l').innerText(), 'Abrir')
     await page.fill('#dlg-new .ch-path-input', work)
     await page.click('#dlg-new .ch-item[data-id="powershell"]')

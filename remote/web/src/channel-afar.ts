@@ -6,15 +6,15 @@
 import type { DialogAnswer, DialogSpec } from '../../../app/shared/dialog.ts'
 import { CMD } from '../../../extensions/channels/manifest.ts'
 import {
-  closeDialog, joinItems, joinResultDialog, memberItems, muteDialog, PICK, removeDialog, reopenDialog, type JoinOutcome, type MemberGesture,
+  closeDialog, joinItems, joinResultDialog, memberItems, muteDialog, PICK, refusedDialog, removeDialog, reopenDialog, STAR_TEXT, type JoinOutcome, type MemberGesture,
 } from '../../../extensions/channels/renderer/texts.ts'
 import type { MemberInfo, PollState } from '../../../extensions/channels/daemon/requests.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import type { OpName } from '../../../src/remote/scopes.ts'
-import { agentChoicesOf, channelAfarOf, doneText, failedAfar, joinedText, questionOf } from './channel-afar-rules.ts'
+import { agentChoicesOf, channelAfarOf, doneText, failedAfar, joinedText, questionOf, STAR_KEPT_TEXT, STAR_WAIT_MS, starRefusal } from './channel-afar-rules.ts'
 import type { RemoteHouse } from './host.ts'
 import type { ActOutcome, Manager } from './manage.ts'
-import { PROVING } from './manage-rules.ts'
+import { PROVING, refusalWords } from './manage-rules.ts'
 import { ask, pickList, pickMany } from './sheet.ts'
 
 export interface ChannelAfarDeps {
@@ -23,6 +23,8 @@ export interface ChannelAfarDeps {
   tier(): Tier
   /** The Regency's brief notice. */
   say(text: string): void
+  /** How long a star waits for the list to show it (a test shortens it). */
+  starWaitMs?: number
 }
 
 /** What the channel's host asks of it (host.ts `RemoteChannelAfar`). */
@@ -31,7 +33,18 @@ export interface ChannelAfarHost {
   run(command: string, args: Record<string, unknown>): Promise<undefined>
   ask(spec: DialogSpec): Promise<DialogAnswer>
   pollClose(channel: string, poll: number): Promise<{ result?: PollState['result']; closedAt?: string }>
+  canStar(): boolean
+  star(channel: string, on: boolean): Promise<StarOutcome>
+  starPane(channel: string, on: boolean): Promise<void>
 }
+
+/**
+ * A device with `channels` but no tree: 'no-scope' would say it may not do this at all, which is not the case. The tree is
+ * missing for three causes (no `regency:read`, too large, or not arrived yet), so the words blame none of them.
+ */
+const NO_TREE_TEXT = 'Este aparelho não está recebendo a lista da Regência. Sem ela, não dá para ver nem mudar os favoritos.'
+
+export type StarOutcome = { ok: true } | { refusal: string }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
 
@@ -45,6 +58,38 @@ export class ChannelAfar implements ChannelAfarHost {
   async ask(spec: DialogSpec): Promise<DialogAnswer> {
     const a = await ask(this.d.tier(), questionOf(spec))
     return { choice: a?.choice ?? 'cancel', remember: false }
+  }
+
+  /**
+   * The device may put a star (the scope `channels`) and holds the tree (which needs `regency:read` and may also be missing
+   * because it is too large or has not arrived yet): the star lives in the tree,
+   * and the list made from the marks alone carries none, so a star put without it could be neither seen nor taken off.
+   * Read at every paint and every menu, never kept; a kept tree with the app closed still counts.
+   */
+  canStar(): boolean { return this.d.manager.caps.channels && this.d.house.hasTree }
+
+  /**
+   * The person's star on a channel, with no proof and no question. Nothing is drawn before the house answers; on its `ok` this
+   * waits (a short while) for the list to show the state it ended in, so the screen has it when this settles.
+   */
+  async star(channel: string, on: boolean): Promise<StarOutcome> {
+    if (!this.canStar()) return { refusal: this.d.manager.caps.channels ? NO_TREE_TEXT : refusalWords('no-scope') }
+    const r = await this.act('channels.star', { channel, on })
+    if (!r.ok) {
+      if (r.code === 'cancelled') { this.d.say(refusalWords('cancelled')); return { ok: true } }
+      return { refusal: starRefusal(r.code) }
+    }
+    const ended = typeof r.body.starred === 'boolean' ? r.body.starred : on
+    const shown = await this.d.house.whenStarred(channel, ended, this.d.starWaitMs ?? STAR_WAIT_MS)
+    // The house keeps it, but the list is the app's to publish: with it closed the person is told why the star is not there yet.
+    if (!shown && !this.d.house.live) this.d.say(STAR_KEPT_TEXT)
+    return { ok: true }
+  }
+
+  /** The Regency's line: the same act, and a refusal in the app's dialog, closed before this settles. */
+  async starPane(channel: string, on: boolean): Promise<void> {
+    const r = await this.star(channel, on)
+    if ('refusal' in r) await ask(this.d.tier(), questionOf(refusedDialog(STAR_TEXT.failed, r.refusal)))
   }
 
   async pollClose(channel: string, poll: number): Promise<{ result?: PollState['result']; closedAt?: string }> {
