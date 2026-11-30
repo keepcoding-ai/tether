@@ -69,8 +69,8 @@ function pidAlive(pid: number): boolean {
 }
 
 const TOKENS = {
-  dark: { '--desk-bg': '#141418', '--frame-bg': '#1e1e23', '--frame-border': 'rgba(255, 255, 255, .08)', desk: 'rgb(20, 20, 24)', frame: 'rgb(30, 30, 35)', border: 'rgb(53, 53, 61)', windowBg: '#141418' },
-  light: { '--desk-bg': '#e7e9ed', '--frame-bg': '#fbfbfd', '--frame-border': 'rgba(0, 0, 0, .09)', desk: 'rgb(231, 233, 237)', frame: 'rgb(251, 251, 253)', border: 'rgb(207, 209, 216)', windowBg: '#E7E9ED' },
+  dark: { '--desk-bg': '#141418', '--frame-bg': '#1e1e23', '--frame-border': 'rgba(255, 255, 255, .08)', desk: 'rgb(20, 20, 24)', frame: 'rgb(30, 30, 35)', groupBorder: 'rgba(255, 255, 255, 0.08)', border: 'rgb(53, 53, 61)', windowBg: '#141418' },
+  light: { '--desk-bg': '#e7e9ed', '--frame-bg': '#fbfbfd', '--frame-border': 'rgba(0, 0, 0, .09)', desk: 'rgb(231, 233, 237)', frame: 'rgb(251, 251, 253)', groupBorder: 'rgba(0, 0, 0, 0.09)', border: 'rgb(207, 209, 216)', windowBg: '#E7E9ED' },
 } as const
 
 async function launch(home: string): Promise<{ app: ElectronApplication; page: Page }> {
@@ -164,16 +164,44 @@ async function assertScheme(app: ElectronApplication, page: Page, scheme: 'light
   assert.equal(await bg('#toolbar'), want.desk, `${scheme}: toolbar = --desk-bg`)
   assert.equal(await page.locator('#toolbar').evaluate(el => window.getComputedStyle(el).borderBottomWidth), '0px', `${scheme}: toolbar without border`)
   assert.equal((await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getBackgroundColor()))?.toUpperCase(), want.windowBg.toUpperCase(), `${scheme}: window background`)
-  // Cards.
-  const card = page.locator('.desk-layer:not(.inactive) .frame-dock').first()
-  const cs = await card.evaluate(el => { const s = window.getComputedStyle(el); return { radius: s.borderTopLeftRadius, bw: s.borderTopWidth, bg: s.backgroundColor, overflow: s.overflow } })
-  assert.deepEqual(cs, { radius: '10px', bw: '1px', bg: want.frame, overflow: 'hidden' }, `${scheme}: frame card`)
+  // Cards. A frame with ONE group is the card itself (radius 10px, 1px border, --frame-bg, clipped). A frame split into
+  // two or more groups (a .dv-sash exists only then) stops being the card (50977da0): it becomes the window ground
+  // (--desk-bg) with an 8px radius, its border turns transparent, and each of its groups is a card of its own.
+  const frames = await page.locator('.desk-layer:not(.inactive) .frame-dock').evaluateAll(els => els.map(el => {
+    type E = { querySelector(s: string): unknown; querySelectorAll(s: string): Iterable<unknown> }
+    const css = (e: unknown) => window.getComputedStyle(e)
+    const f = css(el)
+    const groups = [...(el as unknown as E).querySelectorAll('.dv-groupview')].map(g => { const s = css(g); return { radius: s.borderTopLeftRadius, bw: s.borderTopWidth, border: s.borderTopColor, overflow: s.overflow } })
+    return { split: !!(el as unknown as E).querySelector('.dv-sash'), card: { radius: f.borderTopLeftRadius, bw: f.borderTopWidth, bg: f.backgroundColor, overflow: f.overflow, border: f.borderTopColor }, groups }
+  }))
+  assert.equal(frames.length, 2, `${scheme}: two frames`)
+  assert.ok(frames.some(f => f.split) && frames.some(f => !f.split), `${scheme}: one split frame and one whole frame were checked`)
+  for (const f of frames) {
+    if (!f.split) {
+      assert.deepEqual({ radius: f.card.radius, bw: f.card.bw, bg: f.card.bg, overflow: f.card.overflow }, { radius: '10px', bw: '1px', bg: want.frame, overflow: 'hidden' }, `${scheme}: frame card`)
+    } else {
+      assert.deepEqual(f.card, { radius: '8px', bw: '1px', bg: want.desk, overflow: 'hidden', border: 'rgba(0, 0, 0, 0)' }, `${scheme}: split frame = window ground, transparent border`)
+      assert.ok(f.groups.length >= 2, `${scheme}: a split frame has its groups`)
+      f.groups.forEach((g, i) => assert.deepEqual(g, { radius: '8px', bw: '1px', border: want.groupBorder, overflow: 'hidden' }, `${scheme}: split frame, group ${i} is a card`))
+    }
+  }
   assert.equal(await page.locator('.desk-layer:not(.inactive) .dv-theme-tether').count() > 0, true, `${scheme}: dockview theme class`)
   assert.equal(await page.locator('.dockview-theme-dark, .dockview-theme-light').count(), 0, `${scheme}: no built-in dockview theme`)
-  // The divider between the two panes of the first card: dockview's separator, coloured by --pane-divider.
-  const divider = await page.locator('.desk-layer:not(.inactive) .frame-dock .dv-split-view-container .dv-view:not(:first-child)').first()
+  // Between the groups of a split frame there is no separator line any more (50977da0: .dv-view::before is transparent):
+  // the gutter is the separation, --gap wide (8px), and the sash is widened to it.
+  const split = page.locator('.desk-layer:not(.inactive) .frame-dock:has(.dv-sash)').first()
+  const divider = await split.locator('.dv-split-view-container .dv-view:not(:first-child)').first()
     .evaluate(el => window.getComputedStyle(el, '::before').backgroundColor)
-  assert.equal(divider, want.border, `${scheme}: pane divider`)
+  assert.equal(divider, 'rgba(0, 0, 0, 0)', `${scheme}: no separator line between groups`)
+  const gutter = await split.evaluate(el => {
+    type E = { querySelectorAll(s: string): Iterable<{ getBoundingClientRect(): { left: number; right: number; top: number; bottom: number } }> }
+    const gs = [...(el as unknown as E).querySelectorAll('.dv-groupview')].map(g => g.getBoundingClientRect()).sort((x, y) => x.left - y.left || x.top - y.top)
+    const [x, y] = gs as [typeof gs[number], typeof gs[number]]
+    return Math.max(y.left - x.right, y.top - x.bottom)
+  })
+  assert.ok(Math.abs(gutter - 8) <= 1, `${scheme}: gutter between groups = --gap: ${gutter}`)
+  const sashW = await split.locator('.dv-sash').first().evaluate(el => { const r = el.getBoundingClientRect(); return Math.max(r.width, r.height) })
+  assert.ok(sashW >= 8, `${scheme}: the sash fills the gutter: ${sashW}`)
 }
 
 /** Slice 2: icon-only toolbar sides (6 left, 3 right), no "tether" name, every icon button labelled. */
