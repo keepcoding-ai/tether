@@ -588,7 +588,7 @@ function stopOf(op: Op, reason: LeaveReason, at: readonly string[], more: { step
 function messageOf(op: Op, reason: LeaveReason, labels: readonly string[] | undefined): string {
   const close = op.kind === 'close'
   switch (reason) {
-    case 'pinned': return close ? 'Há uma guia fixada. Solte-a antes de fechar.' : 'Há uma guia fixada. Solte-a antes de mover.'
+    case 'pinned': return close ? 'Há uma guia fixa aqui. Ela não pode ser fechada.' : 'Há uma guia fixa aqui. Ela não pode ser movida.'
     case 'busy': return 'Uma destas guias já está sendo fechada ou movida.'
     case 'unsaved': return labels
       ? `Isto pode se perder: ${labels.join(', ')}. Decida no computador.`
