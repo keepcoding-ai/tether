@@ -55,7 +55,7 @@ type Hooks = {
   renameDesk(id: string, name: string): void
 }
 declare const window: { __tether: Hooks; tether: { request(body: unknown): Promise<{ t: string; slot?: SlotState }> } }
-type El = { hidden: boolean; dataset: Record<string, string>; closest(s: string): El | null; getBoundingClientRect(): { width: number } }
+type El = { hidden: boolean; dataset: Record<string, string>; closest(s: string): El | null; querySelector(s: string): El | null; getBoundingClientRect(): { width: number } }
 declare const document: { querySelector(s: string): El | null; querySelectorAll(s: string): ArrayLike<El> & Iterable<El>; documentElement: El }
 declare const getComputedStyle: (el: El, pseudo?: string) => { width: string; content: string; opacity: string }
 
@@ -316,13 +316,13 @@ test('frame pads (F10b): toggles, one per side, moving, desk swap, global, relau
 
 /** Where the keyboard's frame is: 'pads' while a pad's frame wears `.kbd-focused`, else 'desk'. The Foco de Mesa (`.frame.focused`) stays on the desk either way. */
 const focusedFrames = (page: Page) => page.evaluate(() => {
-  const foco = [...document.querySelectorAll('.frame.focused')].filter(f => !f.closest('.drawer'))
+  const foco = [...document.querySelectorAll('.frame.focused')].filter(f => !f.closest('.drawer') && !f.closest('.desk-layer.inactive'))
   if (foco.length !== 1 || foco[0]!.closest('#pads')) return ['foco de mesa fora da mesa: ' + foco.length]
   return [document.querySelector('#pads .frame.kbd-focused') ? 'pads' : 'desk']
 })
-/** How many frames wear the dim veil (their ::after above 0), in the shown pads and on the visible desk. */
+/** How many frames wear the dim veil, in the shown pads and on the visible desk. The veil is the pane group's ::after (f6417e56): a frame wears it when its active group does. */
 const dimmed = (page: Page) => page.evaluate(() => {
-  const n = (sel: string) => [...document.querySelectorAll(sel)].filter(f => Number(getComputedStyle(f, '::after').opacity) > 0.05).length
+  const n = (sel: string) => [...document.querySelectorAll(sel)].filter(f => { const g = f.querySelector('.dv-groupview.dv-active-group'); return !!g && Number(getComputedStyle(g, '::after').opacity) > 0.05 }).length
   return { pads: n('#pads .pad.shown .frame:has(> .frame-dock)'), desk: n('.desk-layer:not(.inactive) .frame:has(> .frame-dock)') }
 })
 
