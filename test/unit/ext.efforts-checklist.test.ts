@@ -22,6 +22,7 @@ after(async () => { for (const h of homes) await fsIo.rm(h) })
 
 const GUGA: Author = { id: 'user', name: 'Guga' }
 const ANA: Author = { id: 'a1', name: 'Ana' }
+const BIA: Author = { id: 'b1', name: 'Bia' }
 const slot = (slotId: string, name: string): SlotState => ({ slotId, kind: 'claude', name, cwd: '/x' }) as unknown as SlotState
 const data = (r: { data?: unknown }): Record<string, any> => r.data as Record<string, any>
 const code = (c: string) => (e: unknown): boolean => e instanceof ChecklistError && e.code === c
@@ -58,8 +59,8 @@ describe('store', () => {
     assert.equal(a.item.id, 's1')
     await store.check(e.id, { op: 'add', text: 'Rodar os testes', parent: 's1' }, ANA)
     await store.check(e.id, { op: 'add', text: 'Aprovar o layout', list: 'user' }, ANA)
-    const done = await store.check(e.id, { op: 'set', item: 's2', state: 'done' }, GUGA)
-    assert.deepEqual([done.item.by, done.item.byName], ['user', 'Guga'])
+    const done = await store.check(e.id, { op: 'set', item: 's2', state: 'done' }, BIA)
+    assert.deepEqual([done.item.by, done.item.byName], ['b1', 'Bia'])
     assert.deepEqual(done.checklistCount, { agent: { done: 1, total: 1 }, user: { done: 0, total: 1 } })
 
     const disk = JSON.parse(await readFile(join(home, 'efforts', e.id, 'checklist.json'), 'utf8'))
@@ -71,7 +72,7 @@ describe('store', () => {
     const act = await store.activity(e.id)
     const checks = act.filter((x) => x.field === 'checklist')
     assert.equal(checks.length, 4)
-    assert.deepEqual([checks[0]!.by, checks[0]!.byName, checks[0]!.text], ['user', 'Guga', 'marcou o passo "Rodar os testes" como feito'])
+    assert.deepEqual([checks[0]!.by, checks[0]!.byName, checks[0]!.text], ['b1', 'Bia', 'marcou o passo "Rodar os testes" como feito'])
     assert.deepEqual([checks[3]!.by, checks[3]!.to], ['a1', 's1: Montar a base'])
 
     const again = openEffortsStore({ io: fsIo, home })
@@ -117,9 +118,9 @@ describe('store', () => {
     const { home, store } = await setup()
     const e = await newEffort(store)
     const N = 25
-    const made = await Promise.all(Array.from({ length: N }, (_, i) => store.check(e.id, { op: 'add', text: `p${i}`, list: i % 2 ? 'user' : 'agent' }, i % 2 ? GUGA : ANA)))
+    const made = await Promise.all(Array.from({ length: N }, (_, i) => store.check(e.id, { op: 'add', text: `p${i}`, list: i % 2 ? 'user' : 'agent' }, i % 2 ? BIA : ANA)))
     assert.equal(new Set(made.map((r) => r.item.id)).size, N)
-    await Promise.all(made.map((r) => store.check(e.id, { op: 'set', item: r.item.id, state: 'done' }, ANA)))
+    await Promise.all(made.map((r, i) => store.check(e.id, { op: 'set', item: r.item.id, state: 'done' }, i % 2 ? GUGA : ANA)))
     const disk = JSON.parse(await readFile(join(home, 'efforts', e.id, 'checklist.json'), 'utf8'))
     assert.equal(disk.seq, N)
     const all = [...disk.agent, ...disk.user] as Array<{ text: string; state: string }>
@@ -213,14 +214,75 @@ describe('read, list, verb and request', () => {
     const api = { requests: { handle: (name: string, fn: Handler) => { handlers.set(name, fn); return { dispose: () => { handlers.delete(name) } } } } }
     registerEffortRequests(api as never, Promise.resolve(ctx))
     const ask = (args: Record<string, unknown>, client: string) => handlers.get('check')!(args, { client } as ExtRequestContext) as Promise<any>
-    const r = await ask({ effort: e.id, op: 'add', text: 'Revisar', list: 'user' }, 'app')
-    assert.equal(r.item.id, 's1')
-    assert.equal(r.item.by, 'user')
+    await store.check(e.id, { op: 'add', text: 'Revisar', list: 'user' }, ANA)
+    await store.check(e.id, { op: 'add', text: 'Marco' }, ANA)
     const far = await ask({ effort: e.id, op: 'set', item: 's1', state: 'done' }, 'remote')
     assert.deepEqual(far.checklistCount.user, { done: 1, total: 1 })
+    assert.equal(far.item.by, 'user')
+    const back = await ask({ effort: e.id, op: 'set', item: 's1', state: 'queued', by: 'a1' }, 'app')
+    assert.deepEqual([back.item.state, back.item.by], ['queued', 'user'])
+    for (const client of ['app', 'remote']) {
+      for (const args of [
+        { op: 'add', text: 'x' }, { op: 'set', item: 's2', state: 'done' }, { op: 'rename', item: 's2', text: 'x' },
+        { op: 'move', item: 's2', list: 'user' }, { op: 'remove', item: 's2' }, { op: 'set', item: 's2', state: 'done', by: 'a1' },
+      ]) await assert.rejects(ask({ effort: e.id, ...args }, client), (x: { code?: string; message?: string }) => x.code === 'agent-only' && /^Marcos: só o agente marca/.test(x.message!))
+      for (const args of [
+        { op: 'add', text: 'x', list: 'user' }, { op: 'rename', item: 's1', text: 'x' }, { op: 'move', item: 's1', list: 'agent' }, { op: 'remove', item: 's1' },
+      ]) await assert.rejects(ask({ effort: e.id, ...args }, client), (x: { code?: string }) => x.code === 'mark-only')
+      await assert.rejects(ask({ effort: e.id, op: 'set', item: 's1', state: 'doing' }, client), (x: { code?: string }) => x.code === 'person-state')
+    }
     await assert.rejects(ask({ effort: e.id, op: 'set', item: 's1', state: 'queued' }, 'cli'), (x: { code?: string }) => x.code === 'not-moderator')
-    await assert.rejects(ask({ effort: e.id, op: 'move', item: 's1', parent: 's1' }, 'app'), (x: { code?: string }) => x.code === 'into-itself')
     const act = (await store.activity(e.id)).filter((x) => x.field === 'checklist')
-    assert.deepEqual(act.map((x) => x.by), ['user', 'user'])
+    assert.deepEqual(act.map((x) => x.by), ['user', 'user', 'a1', 'a1'])
+  })
+
+  test('the verb in user: never set nor add with a state; a marked step keeps its list; no mark is made or lost', async () => {
+    const { ctx, store } = await setup()
+    const e = await createEffort(ctx, ANA, { title: 'Donos' })
+    const check = (args: Record<string, unknown>) => verb(ctx, 'check', { effort: e.id, ...args })
+    const err = async (args: Record<string, unknown>): Promise<unknown> => data(await check(args)).error
+    await check({ op: 'add', text: 'u', list: 'user' }) // s1
+    await check({ op: 'add', text: 'g', list: 'user' }) // s2
+    await check({ op: 'add', text: 'k', parent: 's2' }) // s3
+    await check({ op: 'add', text: 'a' }) // s4
+    for (const item of ['s1', 's2']) assert.equal(await err({ op: 'set', item, state: 'queued' }), 'person-only')
+    const no = await check({ op: 'set', item: 's1', state: 'done' })
+    assert.equal(no.isError, true)
+    assert.match(no.text, /Fica para você: só a pessoa marca; você pode acrescentar, editar, mover ou tirar o passo/)
+    assert.equal(await err({ op: 'add', text: 'x', list: 'user', state: 'done' }), 'add-state')
+    assert.equal(data(await check({ op: 'add', text: 'b', state: 'done' })).item.state, 'queued') // s5
+    await store.check(e.id, { op: 'set', item: 's3', state: 'done' }, GUGA)
+    await check({ op: 'set', item: 's4', state: 'doing' })
+    for (const args of [{ item: 's2', list: 'agent' }, { item: 's3', parent: 's5' }, { item: 's4', list: 'user' }, { item: 's4', parent: 's1' }]) assert.equal(await err({ op: 'move', ...args }), 'marked-move')
+    assert.equal(await err({ op: 'add', text: 'x', parent: 's3' }), 'done-parent')
+    assert.equal(await err({ op: 'move', item: 's3', parent: 's1' }), 'marked-child')
+    assert.equal(data(await check({ op: 'move', item: 's5', parent: 's1' })).item.state, 'queued')
+    assert.equal(data(await check({ op: 'move', item: 's5', list: 'agent' })).item.state, 'queued')
+    const emptied = data(await check({ op: 'remove', item: 's3' }))
+    assert.equal(emptied.checklist.user.find((i: { id: string }) => i.id === 's2').state, 'queued')
+  })
+
+  test('an old doing in user: reading keeps the bytes of the file and shows queued; a gesture on another step keeps it', async () => {
+    const { ctx, home, store } = await setup()
+    const e = await createEffort(ctx, ANA, { title: 'Antigo' })
+    const path = join(home, 'efforts', e.id, 'checklist.json')
+    const bytes = '{"seq":2, "user":[{"id":"s1","text":"velho","state":"doing"},{"id":"s2","text":"outro","state":"queued"}]}'
+    await fsIo.writeTextAtomic(path, bytes)
+    const read = await verb(ctx, 'read', { effort: e.id })
+    assert.match(read.text, /\[ \] s1 velho/)
+    assert.equal(data(read).checklist.user[0].state, 'queued')
+    await store.list()
+    assert.equal(await readFile(path, 'utf8'), bytes)
+    const kept = async (): Promise<string> => JSON.parse(await readFile(path, 'utf8')).user[0].state
+    const other = await verb(ctx, 'check', { effort: e.id, op: 'rename', item: 's2', text: 'novo' })
+    assert.match(other.text, /\[ \] s1 velho/)
+    assert.equal(data(other).checklist.user[0].state, 'queued')
+    assert.equal(await kept(), 'doing')
+    await store.check(e.id, { op: 'set', item: 's2', state: 'done' }, GUGA)
+    assert.equal(await kept(), 'doing')
+    const same = await verb(ctx, 'check', { effort: e.id, op: 'rename', item: 's1', text: 'velho' })
+    assert.equal(data(same).item.state, 'queued')
+    await store.check(e.id, { op: 'set', item: 's1', state: 'done' }, GUGA)
+    assert.equal(await kept(), 'done')
   })
 })

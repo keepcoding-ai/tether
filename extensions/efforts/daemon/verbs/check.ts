@@ -18,7 +18,7 @@ export function checkOpOf(args: Record<string, unknown>): CheckOp {
   switch (op) {
     case 'add': {
       const parent = optString(args, 'parent')
-      return { op, text: rawText(args), ...(list !== undefined ? { list } : {}), ...(parent !== undefined ? { parent } : {}), ...at }
+      return { op, text: rawText(args), ...(list !== undefined ? { list } : {}), ...(parent !== undefined ? { parent } : {}), ...(args.state !== undefined && args.state !== null ? { state: args.state } : {}), ...at }
     }
     case 'set': return { op, item: wantString(args, 'item'), state: wantString(args, 'state') as CheckState }
     case 'rename': return { op, item: wantString(args, 'item'), text: rawText(args) }
@@ -37,8 +37,8 @@ const DONE_WORD: Record<CheckOp['op'], string> = { add: 'acrescentado', set: 'ma
 
 export const checkVerb: EffortVerbDef = {
   name: 'check',
-  description: "Change an effort's checklist: `agent` (your milestones) or `user` (left for the person); steps nest. `op`: add (`text`, `list`, `parent`, `position`), set (`item`, `state`: queued|doing|done), rename (`item`, `text`), move (`item`, `list`, `parent` (\"\" = top), `position`), remove (`item`). A step with steps under it is a group: its state comes from them (`set` is refused); progress counts leaves.",
-  help: 'Mexe no checklist da frente: <frente> <op> (add --text --list --parent --position | set --item --state | rename --item --text | move --item --list --parent --position | remove --item).',
+  description: "Change an effort's checklist: `agent` (your milestones) or `user` (left for the person); steps nest. `op`: add (`text`, `list`, `parent`, `position`), set (`item`, `state`: queued|doing|done), rename (`item`, `text`), move (`item`, `list`, `parent` (\"\" = top), `position`), remove (`item`). A step with steps under it is a group: its state comes from them (`set` is refused); progress counts leaves. You never mark `user` (no `set`, no `state` on add): only the person does, and she never marks `agent`. In `user` you add, rename, move and remove. Only a queued step (with all under it queued) changes lists.",
+  help: 'Mexe no checklist da frente: <frente> <op> (add --text --list --parent --position | set --item --state | rename --item --text | move --item --list --parent --position | remove --item). Marcos (agent): só o agente marca. Fica para você (user): só a pessoa marca; o agente acrescenta, renomeia, move e tira. Só troca de lista o passo a fazer.',
   input: {
     type: 'object',
     properties: {

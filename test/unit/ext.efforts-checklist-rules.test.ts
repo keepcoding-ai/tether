@@ -3,11 +3,12 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  applyCheck, CHECK_DEPTH_MAX, CHECK_ITEMS_MAX, CHECK_TEXT_MAX, ChecklistError, checklistLines, countChecklist, emptyChecklist, findItem, normalizeChecklist,
+  applyCheck, CHECK_DEPTH_MAX, CHECK_ITEMS_MAX, CHECK_TEXT_MAX, ChecklistError, checklistLines, checklistOf, countChecklist, emptyChecklist, findItem, normalizeChecklist,
   type CheckOp, type ChecklistDoc,
 } from '../../extensions/efforts/checklist-rules.ts'
 
 const ANA = { by: 'a1', byName: 'ana', at: '2026-11-29T10:00:00.000Z' }
+const BIA = { by: 'b1', byName: 'bia', at: '2026-11-29T10:30:00.000Z' }
 const GUGA = { by: 'user', byName: 'Guga', at: '2026-11-29T11:00:00.000Z' }
 const code = (c: string) => (e: unknown): boolean => e instanceof ChecklistError && e.code === c
 
@@ -23,7 +24,7 @@ describe('add', () => {
     const a = applyCheck(emptyChecklist(), { op: 'add', text: '  Montar\n a base ' }, ANA)
     assert.deepEqual(a.item, { id: 's1', text: 'Montar a base', state: 'queued', by: 'a1', byName: 'ana', at: ANA.at })
     assert.deepEqual(a.entry, { kind: 'change', field: 'checklist', to: 's1: Montar a base', text: 'acrescentou o passo "Montar a base" em Marcos' })
-    const b = applyCheck(a.doc, { op: 'add', text: 'Aprovar o layout', list: 'user' }, GUGA)
+    const b = applyCheck(a.doc, { op: 'add', text: 'Aprovar o layout', list: 'user' }, BIA)
     assert.equal(b.item.id, 's2')
     assert.equal(b.entry!.text, 'acrescentou o passo "Aprovar o layout" em Fica para você')
     assert.deepEqual(ids(b.doc.agent), ['s1'])
@@ -83,9 +84,9 @@ describe('add', () => {
 describe('set and rename', () => {
   test('set changes the state and the stamp; the same state is no change; a bad state or id is refused', () => {
     const doc = run([{ op: 'add', text: 'a' }])
-    const r = applyCheck(doc, { op: 'set', item: 's1', state: 'done' }, GUGA)
+    const r = applyCheck(doc, { op: 'set', item: 's1', state: 'done' }, BIA)
     assert.equal(r.item.state, 'done')
-    assert.deepEqual([r.item.by, r.item.byName, r.item.at], ['user', 'Guga', GUGA.at])
+    assert.deepEqual([r.item.by, r.item.byName, r.item.at], ['b1', 'bia', BIA.at])
     assert.deepEqual(r.entry, { kind: 'change', field: 'checklist', from: 's1: queued', to: 's1: done', text: 'marcou o passo "a" como feito' })
     assert.equal(applyCheck(r.doc, { op: 'set', item: 's1', state: 'done' }, ANA).entry, undefined)
     assert.equal(applyCheck(r.doc, { op: 'set', item: 's1', state: 'doing' }, ANA).entry!.text, 'marcou o passo "a" como fazendo')
@@ -118,9 +119,9 @@ describe('set and rename', () => {
 
   test('rename: one line; same text is no change; empty is refused', () => {
     const doc = run([{ op: 'add', text: 'old' }])
-    const r = applyCheck(doc, { op: 'rename', item: 's1', text: ' new\nname ' }, GUGA)
+    const r = applyCheck(doc, { op: 'rename', item: 's1', text: ' new\nname ' }, BIA)
     assert.equal(r.item.text, 'new name')
-    assert.equal(r.item.by, 'user')
+    assert.equal(r.item.by, 'b1')
     assert.deepEqual(r.entry, { kind: 'change', field: 'checklist', from: 's1: old', to: 's1: new name', text: 'renomeou o passo "old" → "new name"' })
     assert.equal(applyCheck(r.doc, { op: 'rename', item: 's1', text: 'new name' }, ANA).entry, undefined)
     assert.throws(() => applyCheck(doc, { op: 'rename', item: 's1', text: '  ' }, ANA), code('empty-text'))
@@ -151,11 +152,11 @@ describe('move', () => {
   })
 
   test('into another parent, to the top, to the other list (the id stays, the subtree goes along)', () => {
-    let r = applyCheck(base(), { op: 'move', item: 's3', parent: 's2' }, GUGA)
+    let r = applyCheck(base(), { op: 'move', item: 's3', parent: 's2' }, BIA)
     assert.deepEqual(ids(r.doc.agent), ['s1', 's2'])
     assert.deepEqual(ids(r.doc.agent[1]!.items!), ['s3'])
     assert.equal(r.entry!.text, 'moveu o passo "C" para dentro de "B"')
-    assert.equal(r.item.by, 'user')
+    assert.equal(r.item.by, 'b1')
     r = applyCheck(base(), { op: 'move', item: 's4', parent: null }, ANA)
     assert.deepEqual(ids(r.doc.agent), ['s1', 's2', 's3', 's4'])
     assert.deepEqual(ids(r.doc.agent[0]!.items!), ['s5'])
@@ -224,13 +225,14 @@ describe('a step that becomes a group, and back', () => {
     assert.deepEqual(countChecklist(doc).agent, { done: 0, total: 1 })
   })
 
-  test('the last step leaving (remove or move) leaves a leaf with the state it showed, which can be set again', () => {
+  test('in agent, the last step leaving (remove or move) leaves a leaf with the state it showed, which can be set again', () => {
     const base = run([{ op: 'add', text: 'g' }, { op: 'add', text: 'k', parent: 's1' }, { op: 'set', item: 's2', state: 'done' }])
-    for (const op of [{ op: 'remove', item: 's2' }, { op: 'move', item: 's2', parent: null, list: 'user' }] as CheckOp[]) {
+    for (const op of [{ op: 'remove', item: 's2' }, { op: 'move', item: 's2', parent: null }] as CheckOp[]) {
       const doc = run([op], base)
       assert.equal(stateOf(doc, 's1'), 'done')
       assert.equal('items' in findItem(doc, 's1')!.item, false)
-      assert.deepEqual(countChecklist(doc).agent, { done: 1, total: 1 })
+      const n = op.op === 'move' ? 2 : 1
+      assert.deepEqual(countChecklist(doc).agent, { done: n, total: n })
       assert.equal(stateOf(run([{ op: 'set', item: 's1', state: 'queued' }], doc), 's1'), 'queued')
     }
   })
@@ -261,7 +263,7 @@ describe('count, reader and lines', () => {
       { op: 'add', text: 'g' }, { op: 'add', text: 'k1', parent: 's1' }, { op: 'add', text: 'k2', parent: 's1' }, { op: 'add', text: 'solo' },
       { op: 'add', text: 'u1', list: 'user' },
     ])
-    doc = run([{ op: 'set', item: 's2', state: 'done' }, { op: 'set', item: 's5', state: 'doing' }], doc)
+    doc = run([{ op: 'set', item: 's2', state: 'done' }, { op: 'set', item: 's4', state: 'doing' }], doc)
     assert.deepEqual(countChecklist(doc), { agent: { done: 1, total: 3 }, user: { done: 0, total: 1 } })
     assert.deepEqual(countChecklist(emptyChecklist()), { agent: { done: 0, total: 0 }, user: { done: 0, total: 0 } })
   })
@@ -287,8 +289,121 @@ describe('count, reader and lines', () => {
 
   test('lines: one header per list that has steps, marks and indentation', () => {
     let doc = run([{ op: 'add', text: 'g' }, { op: 'add', text: 'k', parent: 's1' }, { op: 'add', text: 'u', list: 'user' }])
-    doc = run([{ op: 'set', item: 's2', state: 'done' }, { op: 'set', item: 's3', state: 'doing' }], doc)
-    assert.deepEqual(checklistLines(doc), ['Marcos (1/1):', '  [x] s1 g', '    [x] s2 k', 'Fica para você (0/1):', '  [~] s3 u'])
+    doc = run([{ op: 'set', item: 's2', state: 'done' }, { op: 'add', text: 'now' }, { op: 'set', item: 's4', state: 'doing' }], doc)
+    assert.deepEqual(checklistLines(doc), ['Marcos (1/2):', '  [x] s1 g', '    [x] s2 k', '  [~] s4 now', 'Fica para você (0/1):', '  [ ] s3 u'])
     assert.deepEqual(checklistLines(emptyChecklist()), [])
+  })
+})
+
+describe('who may do what', () => {
+  // agent: s1 doing, s2 > s3 queued; user: s4 queued, s5 > s6 done, s7 done
+  const raw = () => normalizeChecklist({
+    agent: [{ id: 's1', text: 'a', state: 'doing' }, { id: 's2', text: 'ag', items: [{ id: 's3', text: 'ak' }] }],
+    user: [{ id: 's4', text: 'u' }, { id: 's5', text: 'ug', items: [{ id: 's6', text: 'uk', state: 'done' }] }, { id: 's7', text: 'ud', state: 'done' }],
+  })
+  const refused = (op: CheckOp, who: typeof ANA, c: string, doc = raw()): void => assert.throws(() => applyCheck(doc, op, who), code(c), JSON.stringify(op))
+  const stateOf = (doc: ChecklistDoc, id: string): string => findItem(doc, id)!.item.state
+
+  test('the person: nothing in agent, in any form', () => {
+    for (const op of [
+      { op: 'add', text: 'x' }, { op: 'add', text: 'x', parent: 's1' }, { op: 'set', item: 's1', state: 'done' }, { op: 'set', item: 's1', state: 'doing' },
+      { op: 'set', item: 's2', state: 'queued' }, { op: 'rename', item: 's1', text: 'x' }, { op: 'move', item: 's1', position: 1 },
+      { op: 'move', item: 's3', list: 'user' }, { op: 'remove', item: 's1' },
+    ] as CheckOp[]) refused(op, GUGA, 'agent-only')
+  })
+
+  test('the person: in user, only queued and done, only on a leaf', () => {
+    for (const op of [
+      { op: 'add', text: 'x', list: 'user' }, { op: 'add', text: 'x', parent: 's4' }, { op: 'rename', item: 's4', text: 'x' },
+      { op: 'move', item: 's4', list: 'agent' }, { op: 'move', item: 's4', position: 1 }, { op: 'remove', item: 's4' },
+    ] as CheckOp[]) refused(op, GUGA, 'mark-only')
+    refused({ op: 'set', item: 's4', state: 'doing' }, GUGA, 'person-state')
+    refused({ op: 'set', item: 's5', state: 'done' }, GUGA, 'group-state')
+    assert.equal(applyCheck(raw(), { op: 'set', item: 's4', state: 'done' }, GUGA).item.state, 'done')
+    assert.equal(applyCheck(raw(), { op: 'set', item: 's7', state: 'queued' }, GUGA).item.state, 'queued')
+  })
+
+  test('an agent: never set in user (leaf or group, even to the state it has); add there takes no state', () => {
+    for (const item of ['s4', 's5', 's7']) for (const state of ['queued', 'doing', 'done'] as const) refused({ op: 'set', item, state }, ANA, 'person-only')
+    for (const state of ['done', 'queued', 'weird']) {
+      refused({ op: 'add', text: 'x', list: 'user', state }, ANA, 'add-state')
+      refused({ op: 'add', text: 'x', parent: 's4', state }, ANA, 'add-state')
+      assert.equal(applyCheck(raw(), { op: 'add', text: 'x', state }, ANA).item.state, 'queued')
+    }
+    assert.equal(applyCheck(raw(), { op: 'add', text: 'x', list: 'user' }, ANA).item.state, 'queued')
+    assert.equal(applyCheck(raw(), { op: 'rename', item: 's7', text: 'x' }, ANA).item.state, 'done')
+    assert.equal(applyCheck(raw(), { op: 'move', item: 's7', position: 0 }, ANA).item.state, 'done')
+    assert.equal(applyCheck(raw(), { op: 'remove', item: 's7' }, ANA).item.id, 's7')
+  })
+
+  test('changing lists, by list or by parent alone: only what is queued through and through', () => {
+    for (const to of [{ list: 'user' }, { parent: 's4' }] as const) refused({ op: 'move', item: 's1', ...to }, ANA, 'marked-move')
+    for (const to of [{ list: 'agent' }, { parent: 's1' }] as const) for (const item of ['s5', 's6', 's7']) refused({ op: 'move', item, ...to }, ANA, 'marked-move')
+    const busy = run([{ op: 'add', text: 'k2', parent: 's2' }, { op: 'set', item: 's8', state: 'doing' }], raw())
+    refused({ op: 'move', item: 's2', list: 'user' }, ANA, 'marked-move', busy)
+    for (const to of [{ list: 'user' }, { parent: 's4' }] as const) {
+      const r = applyCheck(raw(), { op: 'move', item: 's2', ...to }, ANA)
+      assert.equal(findItem(r.doc, 's3')!.list, 'user')
+      assert.deepEqual([stateOf(r.doc, 's2'), stateOf(r.doc, 's3')], ['queued', 'queued'])
+    }
+    assert.equal(stateOf(applyCheck(raw(), { op: 'move', item: 's4', parent: 's2' }, ANA).doc, 's4'), 'queued')
+  })
+
+  test('a group of user that loses its last step is a queued leaf, and so are the groups above it', () => {
+    for (const op of [{ op: 'remove', item: 's6' }, { op: 'move', item: 's6', parent: null }] as CheckOp[]) {
+      const doc = applyCheck(raw(), op, ANA).doc
+      assert.deepEqual([stateOf(doc, 's5'), findItem(doc, 's5')!.item.items], ['queued', undefined])
+    }
+    const nested = normalizeChecklist({ user: [{ id: 's1', text: 'g', items: [{ id: 's2', text: 'h', items: [{ id: 's3', text: 'k', state: 'done' }] }] }] })
+    const doc = run([{ op: 'remove', item: 's3' }], nested)
+    assert.deepEqual([stateOf(doc, 's1'), stateOf(doc, 's2')], ['queued', 'queued'])
+    const out = normalizeChecklist({ user: [{ id: 's1', text: 'g', items: [{ id: 's2', text: 'k' }] }] })
+    assert.equal(stateOf(run([{ op: 'move', item: 's2', list: 'agent' }], out), 's1'), 'queued')
+  })
+
+  test('a leaf of user keeps its state: nothing goes into a done one, nothing marked goes into a queued one', () => {
+    refused({ op: 'add', text: 'x', parent: 's7' }, ANA, 'done-parent')
+    refused({ op: 'move', item: 's4', parent: 's7' }, ANA, 'done-parent')
+    refused({ op: 'move', item: 's3', parent: 's7' }, ANA, 'done-parent')
+    refused({ op: 'move', item: 's7', parent: 's4' }, ANA, 'marked-child')
+    refused({ op: 'move', item: 's5', parent: 's4' }, ANA, 'marked-child')
+    assert.equal(stateOf(applyCheck(raw(), { op: 'move', item: 's7', parent: 's5' }, ANA).doc, 's5'), 'done')
+  })
+})
+
+describe('an old doing kept in a leaf of user', () => {
+  const old = () => normalizeChecklist({ agent: [{ id: 's9', text: 'a' }], user: [{ id: 's1', text: 'g', items: [{ id: 's2', text: 'k', state: 'doing' }, { id: 's3', text: 'q' }] }, { id: 's4', text: 'solo', state: 'doing' }] })
+  const kept = (doc: ChecklistDoc, id: string): string => findItem(doc, id)!.item.state
+
+  test('counts and shows as queued, in the view and the group, and the view does not change the document', () => {
+    const doc = old()
+    const before = JSON.stringify(doc)
+    const view = checklistOf(doc)
+    assert.deepEqual([view.user[0]!.state, view.user[0]!.items![0]!.state, view.user[1]!.state], ['queued', 'queued', 'queued'])
+    view.user[1]!.text = 'changed'
+    assert.ok(checklistLines(doc).every((l) => !l.includes('[~]')))
+    assert.equal(JSON.stringify(doc), before)
+    assert.deepEqual([kept(doc, 's2'), kept(doc, 's4')], ['doing', 'doing'])
+  })
+
+  test('a gesture on another step, a rename or a move in the list keeps it; the results show queued', () => {
+    const doc = run([{ op: 'rename', item: 's3', text: 'q2' }, { op: 'add', text: 'n', list: 'user' }], old())
+    assert.deepEqual([kept(doc, 's2'), kept(doc, 's4')], ['doing', 'doing'])
+    for (const op of [{ op: 'rename', item: 's4', text: 'z' }, { op: 'move', item: 's4', position: 0 }] as CheckOp[]) {
+      const r = applyCheck(old(), op, ANA)
+      assert.deepEqual([r.item.state, kept(r.doc, 's4')], ['queued', 'doing'])
+    }
+    assert.equal(applyCheck(old(), { op: 'remove', item: 's4' }, ANA).item.state, 'queued')
+  })
+
+  test('the person marks it done; changing lists or becoming a group and back leaves it queued', () => {
+    const r = applyCheck(old(), { op: 'set', item: 's4', state: 'done' }, GUGA)
+    assert.deepEqual([r.item.state, r.entry!.from], ['done', 's4: queued'])
+    const moved = run([{ op: 'move', item: 's1', parent: 's9' }], old())
+    assert.deepEqual(['s1', 's2', 's3'].map((id) => kept(moved, id)), ['queued', 'queued', 'queued'])
+    const group = run([{ op: 'add', text: 'n', parent: 's4' }], old())
+    assert.equal(kept(group, 's4'), 'queued')
+    assert.equal(kept(run([{ op: 'remove', item: 's10' }], group), 's4'), 'queued')
+    assert.equal(kept(run([{ op: 'move', item: 's4', parent: 's3' }], old()), 's3'), 'queued')
   })
 })
