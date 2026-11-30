@@ -778,11 +778,15 @@ export function activate(ui: TetherUi): Disposable[] {
       clickFailed: why => showToast(why === 'none' ? 'Esta frente ficou sem canal. Clique de novo para abrir a guia' : 'O canal desta frente ainda não está disponível'),
       peek: id => { const over = livePane()?.quickAnchor(); if (over) effortEmbeds.open(id, { alt: false, ctrl: false, space: true, over }) },
       create: opener => { void effortEmbeds.create(opener) },
-      answer: (effortId, decisionId, a) => {
-        void effortEmbeds.answer(effortId, decisionId, a).then(r => { if ('refusal' in r) refuse('A decisão não foi respondida', r.refusal) })
+      answer: async (effortId, decisionId, a) => {
+        const r = await effortEmbeds.answer(effortId, decisionId, a)
+        if ('refusal' in r) refuse('A decisão não foi respondida', r.refusal)
+        return !('refusal' in r)
       },
-      accept: effortId => {
-        void effortEmbeds.accept(effortId).then(r => { if ('refusal' in r) refuse('A frente não foi aceita', r.refusal) })
+      accept: async effortId => {
+        const r = await effortEmbeds.accept(effortId)
+        if ('refusal' in r) refuse('A frente não foi aceita', r.refusal)
+        return !('refusal' in r)
       },
     },
   }
@@ -896,6 +900,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.panes.register({
       ...REGENCY_LAYOUT, hasSlot: false, icon: 'tree-view',
       create: () => { const p = new RegencyPane(host); panes.add(p); schedule(); return p },
+      work: 'content',
       tab: regencyTab(),
       has: id => [...panes].some(p => p.id === id),
       focus: () => livePane()?.focus(),

@@ -9,9 +9,11 @@
 import { quickAbilities, type QuickFrame } from '../../../app/renderer/quick-card-rules.ts'
 import type { IdentityInput } from '../../../app/renderer/agent-identity.ts'
 import type { ContextMenuEntry } from '../../../app/renderer/ext-api.ts'
+import { sumWork, type PaneWork, type Pending } from '../../../app/renderer/pane-work.ts'
 import type { ChannelSummary } from '../../channels/daemon/requests.ts'
 import { channelGroupFolds, GROUP_IDS } from '../../channels/renderer/channel-groups.ts'
 import type { EmbeddedChannel, EmbedOptions } from '../../channels/renderer/embed.ts'
+import { EffortWork, type Part } from '../../efforts/renderer/effort-work.ts'
 import type { RegencyModel, StateCounts, Target, TreeFilter } from '../model.ts'
 import { CLOSED_ID, DEFAULT_FILTER, TREE_FILTERS, channelPlaceOf, modelSignature, narrows, safeName } from '../model.ts'
 import type { CreateFixed } from '../create-rules.ts'
@@ -31,6 +33,7 @@ import {
   el, glyph, paintConversations, paintEfforts, paintFaces, paintFavorites, paintTree, paintWaiting, targetOf, type ColumnsContext,
 } from './columns.ts'
 import { entersPane, flatRows, paneRowKey, treeKeyStep, type FlatRow } from './tree-keys.ts'
+import { AnswerDrafts, CenterSeats, RegencyDraft, type AnswerField } from './regency-work.ts'
 import { SystemView, type SystemViewHost } from './system-view.ts'
 import type { SystemSection } from '../system-rules.ts'
 
@@ -48,8 +51,9 @@ export interface RegencyEffortActs {
   /** Space on a row: the quick view, in the last size. */
   peek(effortId: string): void
   create(opener: HTMLElement | undefined): void
-  answer(effortId: string, decisionId: string, a: { choice?: number; answer?: string; rev?: number }): void
-  accept(effortId: string): void
+  /** Both settle once the house answered; false = refused, and the host says why. */
+  answer(effortId: string, decisionId: string, a: { choice?: number; answer?: string; rev?: number }): Promise<boolean>
+  accept(effortId: string): Promise<boolean>
 }
 
 /**
@@ -200,7 +204,26 @@ const lineAt = (lines: readonly HTMLElement[], spot: LineSpot): HTMLElement | un
 
 const shows = (e: HTMLElement): boolean => e.getClientRects().length > 0
 
-export class RegencyPane {
+type RenameCommit = (name: string) => boolean | Promise<boolean>
+type Renamed = 'desk' | 'pane'
+
+/** A name being typed in a row (or, `sent`, being saved). */
+interface Rename { key: string; what: Renamed; old: string; commit: RenameCommit; input: HTMLInputElement; sent: boolean }
+
+/** A name not saved. `commit` is the gesture's own, which knows its desk or pane and nothing of the pane it was made in. */
+interface RenameValue { key: string; what: Renamed; old: string; text: string; commit: RenameCommit }
+
+const RENAME = 'rename'
+
+/** The name to save: the typed one through the one filter of names (no control or bidi characters); undefined: no change. */
+function newName(text: string, old: string, what: Renamed): string | undefined {
+  const next = safeName(text)
+  // A desk needs a name; a pane's empty name gives it back its own.
+  return next !== old.trim() && (what === 'pane' || next !== '') ? next : undefined
+}
+
+/** The pane itself is what the core holds (`PaneShell.content`), so it is the one that answers what would be lost. */
+export class RegencyPane implements PaneWork {
   readonly element: HTMLElement
   /** The layout kept in the pane's parameters (`layout` is dockview's resize hook). */
   state: RegencyLayout = { ...DEFAULT_LAYOUT }
@@ -276,8 +299,18 @@ export class RegencyPane {
   private rows: FlatRow[] = []
   /** Paints of the columns so far (the E2E proves a repaint happened). */
   paints = 0
-  /** The row whose name is being typed (its field in place of the name), by row key. */
-  private renaming: string | undefined
+  /** What is typed and what is in progress, but for the channels' (their seats have it). */
+  private readonly work = new EffortWork(() => { this.paintLeft() })
+  private readonly answers = new AnswerDrafts(this.work, () => this.answerFields(), () => { this.paintLeft() })
+  private readonly seats = new CenterSeats(() => { this.paintLeft() })
+  /** The views that left the centre with an operation in progress, out of the page, each with its members' column. */
+  private readonly parked = new Map<string, { view: EmbeddedChannel; members: HTMLElement }>()
+  private readonly sum = sumWork(() => [{ key: 'regency', work: this.work }, ...this.seats.parts()])
+  /** What could not go back to its place (over "Esperam você"), and what of it is drawn. */
+  private readonly leftHost = el('div', 'rg-left-over')
+  private leftDrawn = ''
+  /** The row whose name is being typed (its field in place of the name). */
+  private rename: Rename | undefined
   /** Ends the rename in course (`keep`: the typed name is kept). */
   private endRename: ((keep: boolean) => void) | undefined
   /** Watches the row menu that is up, to give the keyboard back to its row (openMenu). */
@@ -340,7 +373,16 @@ export class RegencyPane {
     this.sysView = new SystemView(host.system, {
       back: () => this.closeSystem(true),
       select: section => this.setSystemSection(section),
-    })
+      reveal: section => {
+        this.setMode('manage')
+        if (this.tier === 'mobile') this.setTab('tether')
+        this.openSystemColumn(section)
+      },
+      changed: () => this.paintLeft(),
+    }, this.work)
+    this.work.add(this.answers)
+    this.work.add(this.sysView)
+    this.work.add({ parts: () => this.renameParts(), put: (part, byHand) => this.putRename(part, byHand) })
     this.clicks = new EffortClicks({
       channelOf: id => host.efforts?.channelOf(id) ?? { is: 'off' },
       openChannel: id => this.showChannel(id),
@@ -373,7 +415,8 @@ export class RegencyPane {
     this.left.setAttribute('aria-label', 'Esperam você e canais')
     this.efHost.hidden = true
     this.favHost.hidden = true
-    this.left.append(this.waitHost, this.favHost, this.efHost, this.convHost)
+    this.leftHost.hidden = true
+    this.left.append(this.leftHost, this.waitHost, this.favHost, this.efHost, this.convHost)
     this.center.setAttribute('aria-label', 'Canal')
     this.embedHost.hidden = true
     this.closedBar.hidden = true
@@ -843,6 +886,7 @@ export class RegencyPane {
   paint(): void {
     if (this.disposed || !this.api) return
     this.clicks.check() // every change of the efforts or of the channels comes here
+    for (const [id, p] of this.parked) if (this.seats.release(p.view)) this.parked.delete(id)
     this.syncCenter()
     this.paintSystem()
     const { model, counts } = this.host.view({ collapsed: this.modelFolds, filter: this.state.filter, query: this.query, effortFolds: this.state.effortFolds ?? [] })
@@ -866,27 +910,20 @@ export class RegencyPane {
     this.paintCounts()
     const narrowed = narrows(this.state.filter) ||this.query.trim() !== ''
     // A name being typed in a row keeps its row: the tree waits (the next paint after the rename draws it whole).
-    const holdTree = this.renaming !== undefined
+    const holdTree = this.rename !== undefined
     if (holdTree) this.signature = ''
     this.keepFocus(() => {
-      // A short answer being typed in a decision card survives the repaint (its text, and the keyboard).
+      // A short answer being typed in a decision card survives the repaint: its text (regency-work.ts), its caret and the keyboard.
       // Keyed by effort and decision (d1 exists in every effort); the card is redone when its decision is edited, the draft stays.
-      const draftKey = (inp: HTMLTextAreaElement): string => {
-        const card = inp.closest<HTMLElement>('[data-decision]')
-        return card ? `${card.dataset.target ?? ''}\u0001${card.dataset.decision}` : ''
-      }
-      const drafts = new Map<string, { value: string; focused: boolean; start: number; end: number }>()
-      for (const inp of this.waitHost.querySelectorAll<HTMLTextAreaElement>('.rg-dec-in')) {
-        const key = draftKey(inp)
-        if (key && (inp.value !== '' || inp === document.activeElement)) drafts.set(key, { value: inp.value, focused: inp === document.activeElement, start: inp.selectionStart, end: inp.selectionEnd })
-      }
-      paintWaiting(this.waitHost, model, ctx)
-      for (const inp of this.waitHost.querySelectorAll<HTMLTextAreaElement>('.rg-dec-in')) {
-        const d = drafts.get(draftKey(inp))
-        if (!d) continue
-        inp.value = d.value
-        if (d.focused) inp.focus({ preventScroll: true })
-        inp.setSelectionRange(d.start, d.end)
+      const carets = this.answerFields().filter(f => f.input.value !== '' || f.input === document.activeElement)
+        .map(f => ({ ...f, focused: f.input === document.activeElement, start: f.input.selectionStart, end: f.input.selectionEnd }))
+      const open = model.waiting.flatMap(w => (w.decision ? [{ effort: w.target.id, decision: w.decision.id, rev: w.decision.rev }] : []))
+      this.answers.repaint(open, () => paintWaiting(this.waitHost, model, ctx))
+      for (const { effort, decision, input } of this.answerFields()) {
+        const c = carets.find(x => x.effort === effort && x.decision === decision)
+        if (!c) continue
+        if (c.focused) input.focus({ preventScroll: true })
+        input.setSelectionRange(c.start, c.end)
       }
       paintFavorites(this.favHost, model, ctx)
       paintEfforts(this.efHost, model, ctx)
@@ -904,6 +941,117 @@ export class RegencyPane {
     const ch = this.state.channelId ? this.host.channel(this.state.channelId) : undefined
     this.closedBar.hidden = !(ch?.closed)
     this.paintVoid()
+    this.work.painted(true)
+    this.paintLeft()
+  }
+
+  // ---------------------------------------------------------------- what would be lost with this pane (pane-work.ts)
+
+  pending(): Pending { return this.sum.pending() }
+
+  capture(): RegencyDraft | undefined {
+    const sum = this.sum.capture!()
+    return sum === undefined ? undefined : new RegencyDraft(this.seats.ids(), sum)
+  }
+
+  /**
+   * Before the first painting too. Each part is all or nothing, and one that this pane does not take now (it has something of
+   * its own) stays in the draft, for another try. A channel's part gets its seat here, whatever the centre shows.
+   */
+  restore(draft: unknown): boolean {
+    if (!(draft instanceof RegencyDraft) || this.disposed) return false
+    this.seats.expect(draft.channels)
+    const taken = this.sum.restore!(draft.sum)
+    this.seats.prune()
+    return taken
+  }
+
+  leaving(): () => void {
+    const typing = this.rename && !this.rename.sent && this.rename.input === document.activeElement ? this.rename.input : undefined
+    const undo = this.sum.leaving!()
+    return () => {
+      undo()
+      // The name being typed goes on: with no keyboard its field would stay open, and the tree would wait for it.
+      if (typing?.isConnected && this.rename?.input === typing && (!document.activeElement || document.activeElement === document.body)) typing.focus({ preventScroll: true })
+    }
+  }
+
+  private answerFields(): Array<AnswerField & { input: HTMLTextAreaElement }> {
+    return [...this.waitHost.querySelectorAll<HTMLElement>('[data-decision]')].flatMap(card => {
+      const effort = targetOf(card.dataset.target)?.id
+      const { decision, rev } = card.dataset
+      const input = card.querySelector<HTMLTextAreaElement>('.rg-dec-in')
+      return effort === undefined || decision === undefined || !input ? [] : [{ effort, decision, rev: rev === undefined ? undefined : Number(rev), input }]
+    })
+  }
+
+  private renameParts(): Part[] {
+    const r = this.rename
+    return r && !r.sent ? this.renamePart(r, r.input.value) : []
+  }
+
+  private renamePart({ key, what, old, commit }: Omit<Rename, 'input' | 'sent'>, text: string): Part[] {
+    if (newName(text, old, what) === undefined) return []
+    const label = what === 'desk' ? 'nome da mesa não salvo' : 'nome da guia não salvo'
+    return [{ field: RENAME, label, text: `${old} → ${text}`, value: { key, what, old, text, commit } satisfies RenameValue }]
+  }
+
+  /**
+   * Only by hand: while a name is being typed the tree waits, so its field opens with the keyboard, which is the person's to
+   * give. Its row must be in sight, for the same reason.
+   */
+  private putRename(part: Part, byHand: boolean): boolean {
+    if (part.field !== RENAME || !byHand || this.renameParts().length > 0) return false
+    const { key, what, text, commit } = part.value as RenameValue
+    if (!this.rowEl(key)) return false
+    this.setMode('manage')
+    if (this.tier === 'mobile') this.setTab('tether')
+    this.revealTree()
+    this.closeSystem()
+    return this.startRename(key, commit, what, text)
+  }
+
+  /** The box of what could not go back to its place: each with what it says and its two ways out. */
+  private paintLeft(): void {
+    if (this.disposed || !this.painted) return
+    // A channel that left the centre is there, in "Canais"; a folded card and another section of "Sistema" are there too.
+    const there = (id: string): boolean => this.host.loading() || this.host.channel(id) !== undefined
+    const rows = [...this.work.rows(), ...this.answers.rows(), ...this.sysView.rowsLeft(), ...this.seats.rows(there)]
+    const drawn = JSON.stringify(rows.map(r => [r.id, r.text]))
+    if (drawn === this.leftDrawn) return
+    this.leftDrawn = drawn
+    this.leftHost.hidden = rows.length === 0
+    if (rows.length === 0) { this.leftHost.replaceChildren(); return }
+    const head = el('div', 'rg-hd')
+    head.append(el('span', 'rg-hd-t', 'Não voltou para o lugar'))
+    this.leftHost.replaceChildren(head, el('p', 'rg-empty', 'Isto foi escrito aqui e não foi salvo nem enviado.'), ...rows.map(r => {
+      const box = el('div', 'rg-sr-x')
+      const said = el('p', 'rg-sr-msg strong', r.label)
+      box.append(said)
+      if (r.text) {
+        const line = el('div', 'rg-dec-free')
+        const text = el('textarea', 'rg-dec-in')
+        text.rows = 3
+        text.readOnly = true
+        text.value = r.text
+        text.setAttribute('aria-label', r.label)
+        line.append(text)
+        box.append(line)
+      }
+      const err = el('p', 'rg-sr-err', 'Ainda não dá para pôr de volta.')
+      err.setAttribute('role', 'status')
+      err.hidden = true
+      const back = el('button', 'rg-sys-btn', 'Pôr de volta')
+      back.type = 'button'
+      back.addEventListener('click', () => { if (!r.putBack()) err.hidden = false })
+      const discard = el('button', 'rg-sys-btn', 'Descartar')
+      discard.type = 'button'
+      discard.addEventListener('click', () => { r.discard() })
+      const acts = el('div', 'rg-sr-btns')
+      acts.append(back, discard)
+      box.append(err, acts)
+      return box
+    }))
   }
 
   /** What the model folds: the layout's folds, plus "Fechadas" unless the layout says it is open. */
@@ -1046,6 +1194,7 @@ export class RegencyPane {
   /** The red dot on the foot and on the edge, and the open section when "Sistema" shows. */
   private paintSystem(): void {
     const model = this.host.system.model()
+    this.sysView.check(model)
     const dot = model.dot
     const tip = dot.show ? `Sistema: ${dot.tooltip}` : SYSTEM_TIP
     for (const [b, d] of [[this.sysBtn, this.sysDot], [this.edgeSys, this.edgeSysDot]] as const) {
@@ -1083,22 +1232,26 @@ export class RegencyPane {
   }
 
   /** The row being renamed now (the E2E reads it). */
-  get renamingKey(): string | undefined { return this.renaming }
+  get renamingKey(): string | undefined { return this.rename?.key }
 
   /**
    * "Renomear" in a row's menu: a field in place of the row's name, with the keyboard. Enter (or leaving the field) keeps
    * the name through `commit`; Esc keeps the old one. Repaints by events leave the row alone meanwhile; once done, the
-   * tree is painted again and the row (or the one now in its place) gets the keyboard back.
+   * tree is painted again and the row (or the one now in its place) gets the keyboard back. A name refused, or left by
+   * another rename, goes to the box of what is not saved. `text`: a name already typed.
    */
-  startRename(key: string, commit: (name: string) => boolean | Promise<boolean>, what: 'desk' | 'pane'): boolean {
-    if (this.renaming !== undefined) this.endRename?.(false)
+  startRename(key: string, commit: RenameCommit, what: Renamed, text?: string): boolean {
+    const left = this.renameParts()
+    this.endRename?.(false)
+    for (const p of left) this.work.keep(p)
     const row = this.rowEl(key)
     const name = row?.querySelector<HTMLElement>('.rg-dn, .rg-gn, .aid-name')
-    if (!row || !name) return false
+    // The row's name is still being saved.
+    if (!row || !name || row.querySelector('.rg-rename')) return false
     const old = name.textContent ?? ''
     const input = el('input', 'rg-rename')
     input.type = 'text'
-    input.value = old
+    input.value = text ?? old
     input.spellcheck = false
     input.autocomplete = 'off'
     input.setAttribute('aria-label', what === 'desk' ? 'Novo nome da mesa' : 'Novo nome da guia')
@@ -1107,27 +1260,37 @@ export class RegencyPane {
     for (const h of hidden) h.hidden = true
     ;(name.closest('.aid-view') ?? name).after(input)
     row.classList.add('rg-renaming')
-    this.renaming = key
+    const mine: Rename = { key, what, old, commit, input, sent: false }
+    this.rename = mine
     const at = this.rows.findIndex(r => r.key === key)
     let done = false
     // `byKey`: Enter or Esc, the keyboard goes back to the row; a click elsewhere keeps the keyboard where it went.
     const end = (keep: boolean, byKey = false): void => {
-      if (done) return
+      if (done || this.disposed) return
       done = true
       this.endRename = undefined
-      // The typed name goes through the one filter of names (no control or bidi characters).
-      const next = safeName(input.value)
-      // A desk needs a name; a pane's empty name gives it back its own.
-      const change = keep && next !== old.trim() && (what === 'pane' || next !== '')
+      const next = keep ? newName(input.value, old, what) : undefined
       const finish = (): void => {
+        if (this.rename !== mine) {
+          // Another name is being typed, and the tree waits for it: only this row goes back to what it was.
+          input.remove()
+          for (const h of hidden) h.hidden = false
+          row.classList.remove('rg-renaming')
+          return
+        }
         const back = byKey || document.activeElement === document.body || document.activeElement === input
-        this.renaming = undefined
+        this.rename = undefined
         this.repaint()
         if (back) this.focusRowNear(key, at)
       }
-      if (!change) { finish(); return }
-      void Promise.resolve(commit(next)).catch(() => false).then(ok => {
-        finish()
+      if (next === undefined) { finish(); return }
+      mine.sent = true
+      input.readOnly = true
+      void this.work.run('rename', 'nome sendo salvo', async () => commit(next)).catch(() => false).then(ok => {
+        if (!this.disposed) {
+          finish()
+          if (!ok) for (const p of this.renamePart(mine, input.value)) this.work.keep(p)
+        }
         if (!ok) this.host.renameRefused(what)
       })
     }
@@ -1137,7 +1300,8 @@ export class RegencyPane {
       if (ev.key === 'Enter') { ev.preventDefault(); end(true, true) }
       else if (ev.key === 'Escape') { ev.preventDefault(); end(false, true) }
     })
-    input.addEventListener('blur', () => end(true))
+    // Not while the pane leaves, nor after: taking the field out may tell it that it lost the focus.
+    input.addEventListener('blur', () => { if (!this.work.blurOff) end(true) })
     input.addEventListener('click', ev => ev.stopPropagation())
     input.focus()
     input.select()
@@ -1194,6 +1358,7 @@ export class RegencyPane {
 
   dispose(): void {
     this.disposed = true
+    this.work.end()
     this.clicks.cancel()
     document.removeEventListener('pointerdown', this.onOutside, true)
     for (const type of ['keydown', 'pointerdown']) window.removeEventListener(type, this.onInput, true)
@@ -1203,7 +1368,11 @@ export class RegencyPane {
     this.menuWatch?.disconnect()
     this.groupSub?.dispose()
     this.sysView.dispose()
-    this.dropEmbed()
+    this.embedSub?.dispose()
+    this.embed?.dispose()
+    this.embed = undefined
+    for (const p of this.parked.values()) p.view.dispose()
+    this.parked.clear()
     this.host.gone(this)
   }
 
@@ -1500,20 +1669,33 @@ export class RegencyPane {
     const want = this.state.channelId
     if (this.embed && this.embed.channelId === want) return
     this.dropEmbed()
-    if (want) {
+    const parked = want === undefined ? undefined : this.parked.get(want)
+    if (want !== undefined && parked) {
+      this.parked.delete(want)
+      this.embed = parked.view
+      this.embedHost.append(parked.view.element)
+      this.membersHost.append(...parked.members.children)
+    } else if (want) {
       this.embed = this.host.mount(this.embedHost, want, { membersHost: this.membersHost })
-      this.embedSub = this.embed?.onDidChangeMembers(() => this.paintMembersHead())
+      if (this.embed) this.seats.attach(this.embed)
     }
+    this.embedSub = this.embed?.onDidChangeMembers(() => this.paintMembersHead())
     this.embedHost.hidden = !this.embed
     this.paintMembersHead()
     this.paintVoid()
   }
 
+  /** The view leaves the centre, and what it has stays (regency-work.ts CenterSeats). */
   private dropEmbed(): void {
     this.embedSub?.dispose()
     this.embedSub = undefined
-    this.embed?.dispose()
+    const view = this.embed
     this.embed = undefined
+    if (!view || this.seats.release(view)) return
+    const members = el('div')
+    members.append(...this.membersHost.children)
+    view.element.remove()
+    this.parked.set(view.channelId, { view, members })
   }
 
   /** No channel in the centre: a sentence and the way to choose or create one. */
@@ -1653,7 +1835,7 @@ export class RegencyPane {
       : active === document.body ? { channel: channelId } : undefined
     this.starring.add(channelId)
     this.markStarring()
-    void Promise.resolve().then(() => star.call(this.host, channelId, channel.starred !== true))
+    void this.work.run('star', 'favorito sendo salvo', async () => star.call(this.host, channelId, channel.starred !== true))
       .catch(e => { console.error('regência: estrela', e) })
       .then(() => {
         this.starring.delete(channelId)
@@ -1867,17 +2049,19 @@ export class RegencyPane {
     const target = targetOf(card?.dataset.target)
     const acts = this.host.efforts
     if (!card || target?.kind !== 'effort' || !acts) return
-    if (action === 'ef-accept') { acts.accept(target.id); return }
+    if (action === 'ef-accept') { void this.work.run('accept', 'frente sendo aceita', () => acts.accept(target.id)).catch(() => {}); return }
     const decision = card.dataset.decision
     if (!decision) return
     // The revision the card shows goes with the answer: if the question was edited since, the daemon refuses it.
-    const rev = card.dataset.rev === undefined ? {} : { rev: Number(card.dataset.rev) }
-    if (action === 'ef-choice') acts.answer(target.id, decision, { choice: Number(button.dataset.choice), ...rev })
+    const shown = card.dataset.rev === undefined ? undefined : Number(card.dataset.rev)
+    const rev = shown === undefined ? {} : { rev: shown }
+    const place = { effort: target.id, decision, rev: shown }
+    if (action === 'ef-choice') void this.answers.send(place, false, () => acts.answer(target.id, decision, { choice: Number(button.dataset.choice), ...rev }))
     else if (action === 'ef-answer') {
       const input = card.querySelector<HTMLTextAreaElement>('.rg-dec-in')
       const text = input?.value.trim() ?? ''
       if (text === '') { input?.focus(); return }
-      acts.answer(target.id, decision, { answer: text, ...rev })
+      void this.answers.send(place, true, () => acts.answer(target.id, decision, { answer: text, ...rev }))
     }
   }
 
@@ -1942,7 +2126,7 @@ export class RegencyPane {
       this.waitHost.querySelector<HTMLElement>('[data-action="waiting-fold"]')?.focus({ preventScroll: true })
     }
     else if (action === 'members') { this.setLayout(toggleMembers(this.state)); this.paintMembersHead() }
-    else if (action === 'choose') void this.host.pickChannel().then(id => { if (id) this.select(id) })
+    else if (action === 'choose') void this.host.pickChannel().then(id => { if (id && !this.disposed) this.select(id) })
     else if (action === 'create-channel') {
       const back = this.voidBox.querySelector<HTMLElement>('[data-action="create-channel"]')
       this.host.create({}, () => { if (back?.isConnected) back.focus({ preventScroll: true }); else this.focus() }, 'channel')

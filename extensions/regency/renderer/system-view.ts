@@ -6,13 +6,15 @@
 import type { IdentityInput } from '../../../app/renderer/agent-identity.ts'
 import { identityView } from '../../../app/renderer/agent-identity.ts'
 import type { ContextMenuEntry, RondaAnswer, RondaChange } from '../../../app/renderer/ext-api.ts'
-import { createSelect } from '../../../app/renderer/select-button.ts'
+import { createSelect, selectOf } from '../../../app/renderer/select-button.ts'
+import type { EffortWork, Part, WaitingRow, WorkSection } from '../../efforts/renderer/effort-work.ts'
 import type { GuardedOptions, ProcAct } from '../../processes/embed.ts'
 import {
   ALL_SYSTEM_SECTIONS, forceReasonError, intervalWords, procIntent, refusalText, type InUseRefusal, type ProcRow, type ProfileRow, type ProjectRow,
   type RondaRow, type SettingsItem, type SystemModel, type SystemSection,
 } from '../system-rules.ts'
 import { el, glyph } from './columns.ts'
+import { awayRow } from './regency-work.ts'
 
 /** What the view asks of the Regency (renderer.ts gives it). */
 export interface SystemViewHost {
@@ -52,6 +54,10 @@ export interface SystemViewHost {
 export interface SystemNav {
   back(): void
   select(section: SystemSection): void
+  /** "Sistema" comes to view on `section`: the person asked for something in it. */
+  reveal(section: SystemSection): void
+  /** What `rowsLeft` says may be other now. */
+  changed(): void
 }
 
 /** The ronda's intervals the form offers (the daemon takes `10m`, `1h`...). */
@@ -93,10 +99,39 @@ function chip(text: string, cls = '', tip?: string): HTMLElement {
   return c
 }
 
-/** One row kept across repaints: its element, the head drawn each time, and the panel below it while one is open. */
-interface KeptRow { el: HTMLElement; head: HTMLElement; panel?: HTMLElement }
+/**
+ * The fields of a row's panel. While they are being sent they neither change nor close by a gesture, so a refusal finds them
+ * as they were, and they are not a draft.
+ */
+interface PanelForm {
+  readonly panel: HTMLElement
+  /** What is typed and not sent. */
+  part(): Part | undefined
+  sending: boolean
+}
 
-export class SystemView {
+/** One row kept across repaints: its element, the head drawn each time, and the panel below it while one is open (with its fields). */
+interface KeptRow { el: HTMLElement; head: HTMLElement; panel?: HTMLElement; form?: PanelForm }
+
+type GuardedAct = 'stop' | 'restart'
+interface RondaFields { interval: string; nudge: string; criterion: string }
+/** A ronda's form: what it opened with and what it says, over the ronda as it was (`over`). */
+interface RondaValue { agent: string; remount: boolean; over: string; initial: RondaFields; typed: RondaFields }
+/** "Forçar…": the reason, and the refusal it answers. */
+interface ReasonValue { name: string; act: GuardedAct; refusal: InUseRefusal; reason: string }
+
+const RONDA = 'ronda:'
+const REASON = 'reason:'
+const isOurs = (part: Part): boolean => part.field.startsWith(RONDA) || part.field.startsWith(REASON)
+/** The row of a part, and its section. */
+const placeOf = (part: Part): { key: string; section: SystemSection } => (part.field.startsWith(RONDA)
+  ? { key: `ronda:${(part.value as RondaValue).agent}`, section: 'ronda' }
+  : { key: `proc:${(part.value as ReasonValue).name}`, section: 'processes' })
+const typedIn = (row: KeptRow | undefined): Part | undefined => (row?.form && !row.form.sending ? row.form.part() : undefined)
+const overOf = (r: RondaRow): string => JSON.stringify([r.on, r.intervalText ?? '', r.criterion ?? ''])
+const UNANSWERED = 'O tether não respondeu. Tente de novo.'
+
+export class SystemView implements WorkSection {
   readonly element: HTMLElement
   private readonly host: SystemViewHost
   private readonly nav: SystemNav
@@ -113,12 +148,18 @@ export class SystemView {
   private told = new Set<string>()
   private shown = false
   private clock: ReturnType<typeof setInterval> | undefined
+  private readonly work: EffortWork
+  /** What was typed in a row that is not drawn now, by its key: it is of another section, has not come yet, or is gone. */
+  private readonly away = new Map<string, Part>()
+  /** A process' name is never in an id: each one with a reason has a number instead. */
+  private readonly numbers = new Map<string, number>()
   /** Repaints so far (the E2E proves a repaint happened without losing a field). */
   paints = 0
 
-  constructor(host: SystemViewHost, nav: SystemNav) {
+  constructor(host: SystemViewHost, nav: SystemNav, work: EffortWork) {
     this.host = host
     this.nav = nav
+    this.work = work
     this.element = el('div', 'rg-sys')
     this.element.setAttribute('aria-label', 'Sistema')
     const head = el('div', 'rg-sys-hd')
@@ -179,8 +220,7 @@ export class SystemView {
     if (section !== this.section) {
       this.section = section
       this.host.devicesShown?.(this.shown && section === 'devices')
-      this.rows.clear()
-      this.busy.clear()
+      for (const key of [...this.rows.keys()]) this.takeOut(key)
       this.body.replaceChildren()
       this.body.scrollTop = 0
       this.signature = ''
@@ -194,10 +234,100 @@ export class SystemView {
     this.signature = sig
     this.paints++
     this.keepFocus(() => this.paintBody(section, model, active))
+    for (const [key, part] of [...this.away]) {
+      if (!this.rows.has(key)) continue
+      this.away.delete(key)
+      if (!this.reopen(part, false)) this.work.keep(part)
+    }
+    this.nav.changed()
+  }
+
+  /** The model changed, with "Sistema" on screen or not: what is written in a row that is gone is taken out of it. */
+  check(model: SystemModel): void {
+    this.model = model
+    let gone = false
+    for (const [key, r] of [...this.rows]) {
+      if (!r.form || this.has(key)) continue
+      this.takeOut(key)
+      gone = true
+    }
+    if (gone) this.signature = ''
+    this.nav.changed()
+  }
+
+  /** The process or the agent of a row is in the model. */
+  private has(key: string): boolean {
+    return this.model !== undefined && (this.model.processes.some(p => `proc:${p.name}` === key) || this.model.ronda.some(r => `ronda:${r.agentId}` === key))
+  }
+
+  /** Takes a row out, keeping what is typed in it. */
+  private takeOut(key: string): void {
+    const r = this.rows.get(key)
+    if (!r) return
+    const part = typedIn(r)
+    r.el.remove()
+    this.rows.delete(key)
+    if (part) this.hold(part)
+  }
+
+  /** Keeps a part until its row is drawn. */
+  private hold(part: Part): void {
+    const { key } = placeOf(part)
+    if (this.away.has(key)) this.work.keep(part)
+    else { this.away.set(key, part); this.nav.changed() }
+  }
+
+  // ---------------------------------------------------------------- what would be lost with the pane (pane-work.ts)
+
+  parts(): Part[] {
+    return [...[...this.rows.values()].flatMap(r => typedIn(r) ?? []), ...this.away.values()]
+  }
+
+  put(part: Part, byHand: boolean): boolean {
+    if (!isOurs(part)) return false
+    const { key, section } = placeOf(part)
+    if (byHand) {
+      this.model = this.host.model()
+      if (!this.has(key)) return false
+      this.nav.reveal(section)
+    }
+    if (this.rows.has(key)) return this.reopen(part, byHand)
+    if (byHand || this.away.has(key)) return false
+    // The number of a process is each instance's own.
+    this.away.set(key, part.field.startsWith(REASON) ? { ...part, field: this.reasonField((part.value as ReasonValue).name) } : part)
+    return true
+  }
+
+  private reasonField(name: string): string {
+    if (!this.numbers.has(name)) this.numbers.set(name, this.numbers.size + 1)
+    return `${REASON}${this.numbers.get(name)}`
+  }
+
+  /** What was typed in a row that is gone, or has not come (one of another section is there: its place is). */
+  rowsLeft(): WaitingRow[] {
+    return [...this.away].flatMap(([key, part]) => (this.has(key) ? [] : awayRow(part, () => { this.away.delete(key); this.nav.changed() })))
+  }
+
+  /**
+   * Opens a part's form again in its row, as it was; false, and nothing changed: there is a panel there (by hand, one with
+   * something typed), or the ronda is another now and nobody asked.
+   */
+  private reopen(part: Part, byHand: boolean): boolean {
+    const { key } = placeOf(part)
+    const r = this.rows.get(key)
+    if (!r || r.form?.sending || (byHand ? typedIn(r) : r.panel)) return false
+    if (part.field.startsWith(REASON)) {
+      const { name, act, refusal, reason } = part.value as ReasonValue
+      return this.inUse(key, name, act, refusal, { reason, focus: byHand })
+    }
+    const value = part.value as RondaValue
+    const row = this.rondaRow(value.agent)
+    return row !== undefined && (byHand || overOf(row) === value.over) && this.rondaForm(key, value.agent, value.remount, { value, focus: byHand })
   }
 
   /** Forces the next paint (a row's panel changed). */
   private dirty(): void {
+    if (this.work.ended) return
     this.signature = ''
     if (this.model) this.paint(this.section, this.host.model())
   }
@@ -241,8 +371,8 @@ export class SystemView {
 
   private paintBody(section: SystemSection, m: SystemModel, active: boolean): void {
     if (section === 'devices') {
-      // The remote's view draws itself (rows, confirmations, the pairing card); it is the same element across repaints.
-      this.rows.clear()
+      // The remote's view draws itself (rows, confirmations, the pairing card); it is the same element across repaints, and
+      // the remote's own, so it outlives the pane with what is typed in it.
       const view = this.host.devices?.()
       if (view) { if (this.body.firstElementChild !== view || this.body.childElementCount !== 1) this.body.replaceChildren(view) }
       else this.body.replaceChildren(el('p', 'rg-empty rg-sys-empty', 'O acesso remoto está desligado nas extensões.'))
@@ -278,7 +408,7 @@ export class SystemView {
     }
     // Rows by key: kept ones get a new head (their panel stays the same element), new ones are made, gone ones go.
     const keys = new Set(want.map(w => w.key))
-    for (const [k, r] of [...this.rows]) if (!keys.has(k)) { r.el.remove(); this.rows.delete(k) }
+    for (const k of [...this.rows.keys()]) if (!keys.has(k)) this.takeOut(k)
     let at = 0
     for (const w of want) {
       let kept = this.rows.get(w.key)
@@ -443,10 +573,14 @@ export class SystemView {
 
   // ---------------------------------------------------------------- panels (a form, a refusal, a question under a row)
 
+  /** A new panel in the place of the row's; none while the one there is being sent. What is typed in that one is kept. */
   private panelOf(key: string, cls: string): HTMLElement | undefined {
     const kept = this.rows.get(key)
-    if (!kept) return undefined
+    if (!kept || kept.form?.sending || this.work.ended) return undefined
+    const typed = typedIn(kept)
     kept.panel?.remove()
+    delete kept.form
+    if (typed) this.work.keep(typed)
     const p = el('div', `rg-sr-x ${cls}`)
     kept.panel = p
     kept.el.append(p)
@@ -455,17 +589,29 @@ export class SystemView {
 
   private closePanel(key: string, focusAct?: string): void {
     const kept = this.rows.get(key)
-    if (!kept?.panel) return
+    if (!kept?.panel || kept.form?.sending) return
     const had = kept.panel.contains(document.activeElement)
     kept.panel.remove()
     delete kept.panel
+    delete kept.form
     if (had || focusAct) {
       const b = kept.head.querySelector<HTMLElement>(`[data-sys="${focusAct ?? 'more'}"]`) ?? kept.head.querySelector<HTMLElement>('button')
       b?.focus({ preventScroll: true })
     }
   }
 
+  /** An act of the row is done: its panel closes, unless it is another one (not the `asker`) with something typed. */
+  private actDone(key: string, asker: HTMLElement | undefined, focusAct?: string): void {
+    const kept = this.rows.get(key)
+    if (kept?.panel === asker || !typedIn(kept)) this.closePanel(key, focusAct)
+  }
+
   private say(key: string, text: string): void {
+    if (this.work.ended) return
+    // Over something typed, the words go in its own line.
+    const kept = this.rows.get(key)
+    const err = typedIn(kept) ? kept?.panel?.querySelector<HTMLElement>('.rg-sr-err') : undefined
+    if (err) { err.textContent = text; err.hidden = false; return }
     const p = this.panelOf(key, 'msg')
     if (!p) return
     p.setAttribute('role', 'status')
@@ -480,20 +626,58 @@ export class SystemView {
     try { return await run() } finally { this.busy.delete(key); this.dirty() }
   }
 
+  /** Runs an act of a row, in progress until it ends. `form`: what its panel says is what is being sent. */
+  private async act<T>(key: string, kind: string, label: string, form: PanelForm | undefined, run: () => Promise<T>, unanswered: T): Promise<T> {
+    if (form) this.lock(form, true)
+    try {
+      // An error of the act is not told as it is: it could quote what was typed.
+      return await this.work.run(kind, label, () => this.withBusy(key, () => run().catch(() => unanswered)))
+    } finally { if (form) this.lock(form, false) }
+  }
+
+  private lock(form: PanelForm, on: boolean): void {
+    form.sending = on
+    for (const i of form.panel.querySelectorAll('input')) i.readOnly = on
+    const sel = selectOf(form.panel.querySelector('.tsel'))
+    if (sel) sel.disabled = on
+  }
+
+  /** What was being sent was refused: it is in its panel, or it is kept when the panel went meanwhile. */
+  private refused(key: string, form: PanelForm | undefined): void {
+    if (!form || this.rows.get(key)?.form === form) return
+    const part = form.part()
+    if (part) this.hold(part)
+    this.dirty()
+  }
+
   private procRow(name: string): ProcRow | undefined { return this.model?.processes.find(p => p.name === name) }
   private rondaRow(id: string): RondaRow | undefined { return this.model?.ronda.find(r => r.agentId === id) }
 
   private async procAct(key: string, name: string, act: 'start' | 'stop' | 'restart' | 'hold' | 'release', opts?: GuardedOptions): Promise<void> {
-    const r = await this.withBusy(key, () => this.host.proc(act, name, opts))
-    if ('ok' in r) { this.closePanel(key, act === 'hold' ? 'release' : act === 'release' ? 'hold' : undefined); return }
-    if (r.inUse && (act === 'stop' || act === 'restart')) this.inUse(key, name, act, r.inUse)
-    else this.say(key, r.refusal)
+    const kept = this.rows.get(key)
+    // "Esperar" and "Forçar agora" are asked by the panel; only the second one sends its reason.
+    const asker = opts ? kept?.panel : undefined
+    const form = opts?.force !== undefined ? kept?.form : undefined
+    const r = await this.act<ProcAct>(key, 'proc', 'mudança no processo em andamento', form, () => this.host.proc(act, name, opts), { refusal: UNANSWERED })
+    if (this.work.ended) return
+    if ('ok' in r) { this.actDone(key, asker, act === 'hold' ? 'release' : act === 'release' ? 'hold' : undefined); return }
+    this.refused(key, form)
+    if (r.inUse && (act === 'stop' || act === 'restart')) {
+      const typed = typedIn(this.rows.get(key))
+      this.inUse(key, name, act, r.inUse, typed ? { reason: (typed.value as ReasonValue).reason, focus: true } : undefined)
+    } else this.say(key, r.refusal)
   }
 
-  /** In use by others: who, until when and what for, and the three ways out (wait, force with a reason, cancel). */
-  private inUse(key: string, name: string, act: 'stop' | 'restart', refusal: InUseRefusal): void {
+  /**
+   * In use by others: who, until when and what for, and the three ways out (wait, force with a reason, cancel). `back`: a
+   * reason already typed, with its field open. False: there is no panel to show it in.
+   */
+  private inUse(key: string, name: string, act: GuardedAct, refusal: InUseRefusal, back?: { reason: string; focus: boolean }): boolean {
+    // Its reason is in `back`: it goes on in the new panel.
+    const kept = this.rows.get(key)
+    if (back && kept && !kept.form?.sending) delete kept.form
     const p = this.panelOf(key, 'inuse')
-    if (!p) return
+    if (!p) return false
     p.setAttribute('role', 'alertdialog')
     p.setAttribute('aria-label', refusal.sentence)
     p.append(el('p', 'rg-sr-msg strong', refusal.sentence))
@@ -509,11 +693,21 @@ export class SystemView {
     p.append(row)
     p.dataset.act = act
     p.dataset.name = name
-    row.querySelector<HTMLElement>('[data-sys="inuse-wait"]')?.focus({ preventScroll: true })
+    const field = this.reasonField(name)
+    this.rows.get(key)!.form = {
+      panel: p, sending: false,
+      part: () => {
+        const reason = p.querySelector<HTMLInputElement>('[data-field="reason"]')?.value ?? ''
+        return reason.trim() === '' ? undefined : { field, label: 'motivo não enviado', text: `${name}\n${reason}`, value: { name, act, refusal, reason } satisfies ReasonValue }
+      },
+    }
+    if (back) this.forceForm(key, p, back)
+    else row.querySelector<HTMLElement>('[data-sys="inuse-wait"]')?.focus({ preventScroll: true })
+    return true
   }
 
   /** "Forçar…": the reason, required; the button goes only with a good one. */
-  private forceForm(key: string, panel: HTMLElement): void {
+  private forceForm(key: string, panel: HTMLElement, back?: { reason: string; focus: boolean }): void {
     if (panel.querySelector('.rg-sr-reason')) { panel.querySelector<HTMLElement>('.rg-sr-reason input')?.focus(); return }
     const box = el('div', 'rg-sr-reason')
     const label = el('label', '', 'Motivo (fica registrado):')
@@ -523,21 +717,27 @@ export class SystemView {
     input.placeholder = 'Por que forçar agora?'
     input.setAttribute('aria-label', 'Motivo para forçar')
     input.dataset.field = 'reason'
+    if (back) input.value = back.reason
     label.append(input)
     const err = el('p', 'rg-sr-err')
     err.hidden = true
     const go = button({ id: 'inuse-force-go', icon: 'warning', tip: 'Passa por cima de quem usa, com o seu motivo', label: 'Forçar agora', danger: true }, `${key}:inuse-force-go`)
     box.append(label, err, go)
     panel.querySelector('.rg-sr-btns')?.after(box)
-    input.focus()
+    if (back?.focus !== false) input.focus()
   }
 
-  /** Ligar or Remontar: interval, extra nudge and criterion, in a form under the row. */
-  private rondaForm(key: string, agentId: string, remount: boolean): void {
+  /**
+   * Ligar or Remontar: interval, extra nudge and criterion, in a form under the row. Over one with something typed, the
+   * keyboard goes to it. `back`: what was typed in one that went. False: there is no row to show it in.
+   */
+  private rondaForm(key: string, agentId: string, remount: boolean, back?: { value: RondaValue; focus: boolean }): boolean {
     const r = this.rondaRow(agentId)
-    if (!r) return
+    if (!r) return false
+    const open = this.rows.get(key)
+    if (!back && typedIn(open)) { open?.panel?.querySelector<HTMLElement>('[data-field="nudge"]')?.focus(); return true }
     const p = this.panelOf(key, 'form')
-    if (!p) return
+    if (!p) return false
     p.dataset.agent = agentId
     p.dataset.mode = remount ? 'remount' : 'on'
     const current = remount && r.intervalText ? r.intervalText.replace(/^a cada /, '') : ''
@@ -545,7 +745,9 @@ export class SystemView {
     const now = current ? rows.find(r => r.label === `a cada ${current}`)?.value : DEFAULT_INTERVAL
     // An interval that is not one of the list's stays as it is (an empty value changes nothing).
     if (now === undefined) rows.unshift({ value: '', label: `a cada ${current} (atual)` })
-    const sel = createSelect({ label: 'Intervalo da ronda', rows, value: now ?? '' })
+    const initial: RondaFields = back?.value.initial ?? { interval: now ?? '', nudge: '', criterion: remount ? r.criterion ?? '' : '' }
+    const typed = back?.value.typed ?? initial
+    const sel = createSelect({ label: 'Intervalo da ronda', rows, value: typed.interval === '' ? now ?? '' : typed.interval })
     sel.element.dataset.field = 'interval'
     const field = (name: string, label: string, value: string, hint: string): HTMLLabelElement => {
       const l = el('label', '', label)
@@ -563,8 +765,8 @@ export class SystemView {
     lab.append(sel.element)
     p.append(
       lab,
-      field('nudge', 'Cutucão extra', '', 'texto somado ao cutucão padrão (opcional)'),
-      field('criterion', 'Critério de parada', remount ? r.criterion ?? '' : '', 'ex.: até a bateria ficar verde (opcional)'),
+      field('nudge', 'Cutucão extra', typed.nudge, 'texto somado ao cutucão padrão (opcional)'),
+      field('criterion', 'Critério de parada', typed.criterion, 'ex.: até a bateria ficar verde (opcional)'),
     )
     const err = el('p', 'rg-sr-err')
     err.hidden = true
@@ -574,22 +776,42 @@ export class SystemView {
       button({ id: 'panel-close', icon: 'x', tip: 'Cancelar: nada muda', label: 'Cancelar' }, `${key}:close`),
     )
     p.append(err, btns)
-    sel.focus()
+    const over = back?.value.over ?? overOf(r)
+    const { name } = r
+    this.rows.get(key)!.form = {
+      panel: p, sending: false,
+      part: () => {
+        const said = this.rondaFields(p)
+        if ((['interval', 'nudge', 'criterion'] as const).every(f => said[f].trim() === initial[f].trim())) return undefined
+        const text = [name, ...(said.interval === initial.interval ? [] : [`Intervalo: ${said.interval}`]), ...(said.nudge === '' ? [] : [`Cutucão extra: ${said.nudge}`]), ...(said.criterion === '' ? [] : [`Critério de parada: ${said.criterion}`])].join('\n')
+        return { field: `${RONDA}${agentId}`, label: 'ronda não salva', text, value: { agent: agentId, remount, over, initial, typed: said } satisfies RondaValue }
+      },
+    }
+    if (back?.focus !== false) sel.focus()
+    return true
+  }
+
+  private rondaFields(panel: HTMLElement): RondaFields {
+    const val = (f: string): string => panel.querySelector<HTMLInputElement | HTMLButtonElement>(`[data-field="${f}"]`)?.value ?? ''
+    return { interval: val('interval'), nudge: val('nudge'), criterion: val('criterion') }
   }
 
   private async rondaGo(key: string, panel: HTMLElement): Promise<void> {
+    const form = this.rows.get(key)?.form
     const agentId = panel.dataset.agent ?? ''
     const remount = panel.dataset.mode === 'remount'
-    const val = (f: string): string => (panel.querySelector<HTMLInputElement | HTMLButtonElement>(`[data-field="${f}"]`)?.value ?? '').trim()
+    const said = this.rondaFields(panel)
     const change: RondaChange = {}
-    const interval = val('interval')
+    const interval = said.interval.trim()
     if (interval !== '') change.interval = interval
-    const nudge = val('nudge')
-    const criterion = val('criterion')
+    const nudge = said.nudge.trim()
+    const criterion = said.criterion.trim()
     if (nudge !== '') change.nudge = nudge
     if (remount || criterion !== '') change.criterion = criterion
-    const a = await this.withBusy(key, () => this.host.setRonda(agentId, change))
-    if (a.ok) { this.closePanel(key, remount ? 'ronda-remount' : 'ronda-off'); return }
+    const a = await this.act<RondaAnswer>(key, 'ronda', 'ronda sendo salva', form, () => this.host.setRonda(agentId, change), { ok: false, code: '', message: UNANSWERED })
+    if (this.work.ended) return
+    if (a.ok) { this.actDone(key, panel, remount ? 'ronda-remount' : 'ronda-off'); return }
+    this.refused(key, form)
     const err = panel.querySelector<HTMLElement>('.rg-sr-err')
     if (err && panel.isConnected) { err.textContent = refusalText(a.code, a.message); err.hidden = false }
     else this.say(key, refusalText(a.code, a.message))
@@ -597,8 +819,10 @@ export class SystemView {
 
   /** Desligar: tried plainly; a ronda with a criterion asks first (the criterion shown), and only then goes with force. */
   private async rondaOff(key: string, agentId: string, force: boolean): Promise<void> {
-    const a = await this.withBusy(key, () => this.host.offRonda(agentId, force))
-    if (a.ok) { this.closePanel(key, 'ronda-on'); return }
+    const asker = force ? this.rows.get(key)?.panel : undefined
+    const a = await this.act<RondaAnswer>(key, 'ronda-off', 'ronda sendo desligada', undefined, () => this.host.offRonda(agentId, force), { ok: false, code: '', message: UNANSWERED })
+    if (this.work.ended) return
+    if (a.ok) { this.actDone(key, asker, 'ronda-on'); return }
     if (a.code !== 'ronda-criterion') { this.say(key, refusalText(a.code, a.message)); return }
     const r = this.rondaRow(agentId)
     const p = this.panelOf(key, 'ask')
@@ -643,6 +867,7 @@ export class SystemView {
     const row = b.closest<HTMLElement>('.rg-sr')
     const key = row?.dataset.key ?? ''
     const panel = b.closest<HTMLElement>('.rg-sr-x')
+    if (panel && this.rows.get(key)?.form?.sending) return
     switch (sys) {
       case 'panel-close': this.closePanel(key); return
       case 'start': case 'stop': case 'restart': case 'hold': case 'release':
