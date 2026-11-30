@@ -242,6 +242,7 @@ describe('remote web client, skeleton end to end (RR1.5)', () => {
     app?.close()
     cli?.close()
     extHost?.dispose()
+    await door?.mcp.close().catch(() => {})
     await daemon?.close()
     killTree(relay)
     killTree(web)

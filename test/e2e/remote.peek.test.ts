@@ -204,6 +204,8 @@ describe('remote peek end to end (RR6.2): a terminal seen and typed in from afar
   }
   const portalLog = (): string => { const f = join(home, 'tether-remoted.log'); return existsSync(f) ? readFileSync(f, 'utf8') : '' }
 
+  let door!: DoorHost
+
   before(async () => {
     const port = await freePort()
     aud = `localhost:${port}`
@@ -212,7 +214,7 @@ describe('remote peek end to end (RR6.2): a terminal seen and typed in from afar
     mkdirSync(procHome, { recursive: true })
     procHost = new ProcHost({ home: procHome, pipe: hostPipe, store: hostStore })
     await procHost.listen()
-    const door = new DoorHost({ log: (m) => logs.push(m) })
+    door = new DoorHost({ log: (m) => logs.push(m) })
     extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, disabled: OFF })
     extHost.activate()
     daemon = await startDaemon({
@@ -249,6 +251,7 @@ describe('remote peek end to end (RR6.2): a terminal seen and typed in from afar
     app?.close()
     cli?.close()
     extHost?.dispose()
+    await door?.mcp.close().catch(() => {})
     await daemon?.close()
     await procHost?.close()
     killTree(relay)

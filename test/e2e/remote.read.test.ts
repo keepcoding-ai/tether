@@ -271,6 +271,7 @@ describe('remote reads end to end (RR3.4a): the tree, the marks and a channel pa
     app?.close()
     cli?.close()
     extHost?.dispose()
+    await door?.mcp.close().catch(() => {})
     await daemon?.close()
     killTree(relay)
     await spy.close()

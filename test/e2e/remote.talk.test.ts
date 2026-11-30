@@ -237,8 +237,10 @@ describe('remote talk end to end (RR4.2a): the person speaks, reacts, votes, ope
   }
 
   /** The bench's tetherd as main.ts builds it (the noisy extensions off), the app's and the CLI's clients; the remote on. */
+  let door!: DoorHost
+
   async function up(): Promise<void> {
-    const door = new DoorHost({ log: (m) => logs.push(m) })
+    door = new DoorHost({ log: (m) => logs.push(m) })
     extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, disabled: OFF })
     extHost.activate()
     daemon = await startDaemon({
@@ -266,6 +268,7 @@ describe('remote talk end to end (RR4.2a): the person speaks, reacts, votes, ope
     app?.close()
     cli?.close()
     extHost?.dispose()
+    await door?.mcp.close().catch(() => {})
     await daemon?.close()
     extHost = undefined
     daemon = undefined

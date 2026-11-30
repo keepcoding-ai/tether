@@ -161,8 +161,10 @@ describe('remote manage end to end (RR5.2): slots, ronda and processes from afar
     process.env[pathKey] = `${shim}${process.platform === 'win32' ? ';' : ':'}${process.env[pathKey] ?? ''}`
   }
 
+  let door!: DoorHost
+
   async function up(): Promise<void> {
-    const door = new DoorHost({ log: (m) => logs.push(m) })
+    door = new DoorHost({ log: (m) => logs.push(m) })
     extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, disabled: OFF })
     extHost.activate()
     daemon = await startDaemon({
@@ -188,6 +190,7 @@ describe('remote manage end to end (RR5.2): slots, ronda and processes from afar
     app?.close()
     cli?.close()
     extHost?.dispose()
+    await door?.mcp.close().catch(() => {})
     await daemon?.close()
     extHost = undefined
     daemon = undefined
