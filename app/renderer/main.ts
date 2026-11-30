@@ -28,7 +28,8 @@ import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-
 import type { PaletteMode } from './palette-rules.ts'
 import { beginPaneDrag, type Desk, type DeskHost, transferFrame, transferPanel } from './desk.ts'
 import { DeskSet } from './desk-set.ts'
-import { personBirth, rememberedDesk } from './person-desk-rules.ts'
+import { createPaneClose } from './pane-exits.ts'
+import { personBirth } from './person-desk-rules.ts'
 import { mergeFolders, mergeProfiles, suggestFolder, suggestNoteDestination, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { DeskInfo as AffinityDesk } from '../../src/core/desk-affinity.ts'
 import { SurfaceHosts, type FreezeTiming } from './surface-host.ts'
@@ -74,7 +75,7 @@ import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameM
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { remeasureTabStrips, TabStripActions } from './tab-strip.ts'
-import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
+import { liveTypeOf, PaneRegistry, type PaneLayout, type PaneType } from './pane-registry.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
 import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
 import { slotTabLetter, terminalTab } from './terminal-tab.ts'
@@ -140,7 +141,6 @@ import { associateLinksFailedSituation, associateLinksSituation, closedTabSituat
 import { askerOf, linkManner, noteUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
 import { markKeyboardTab, pulseTab, tabCell } from './tab-marks.ts'
 import { closeDeskSituation, closePanelSituation, hibernateSituation, suspendSituation, folderName, moveFailedSituation, NO_PROFILE, restartFailedSituation, quitAllSituation, relaunchFailedSituation, reloadAllSituation, switchProfileFailedSituation, switchProfileSituation, switchProfileUnconfirmedSituation, unseenFailedSituation } from './situations.ts'
-import { choiceToRemember, rememberedClose } from '../shared/dialog.ts'
 import { loadTerminalFonts, TerminalThemeDialog, terminalFontsLoaded } from './terminal-theme.ts'
 import { restartDaemonSituation, trayFirstCloseSituation } from './tray-situations.ts'
 import { ALLOW_SUSPEND_LABEL, AUTO_SUSPEND_OFF, canSuspendNow, DEFAULT_SUSPEND, isBusyTurn, NO_SUSPEND_LABEL, normalizeSuspend, SUSPEND_SWEEP_MS, SuspendBook, sweepSuspend, type SuspendCandidate, type SuspendOutcome, type SuspendSettings } from './suspend.ts'
@@ -317,6 +317,28 @@ let confirmations: Confirmations = {}
 let profiles: Profile[] = []
 let profilesProblem: string | undefined
 let manager: ProfileManager
+
+// ---------- how a pane leaves its place (app/renderer/pane-exits.ts) ----------
+// Made here, before anything can ask for it: the deps only read when they are called.
+
+const { closePanel, closeGuideQuiet, closeGuide, closeSlotless, removeAnyPanel, closedByPerson, closedFrom, closedPanes } = createPaneClose({
+  find: findPanel,
+  slot: id => slots.get(id),
+  type: id => liveTypeOf(paneTypes, id),
+  deskOf: id => desks.deskOf(id),
+  desks: deskInfos,
+  padDesk: id => framePadOf(id)?.desk,
+  drawerDesk: () => drawer?.desk,
+  removeFromDesks: panel => desks.removePanel(panel),
+  closeSituation: closePanelSituation,
+  confirmation: situation => confirmations[situation],
+  rememberConfirmation: (situation, choice) => {
+    confirmations = { ...confirmations, [situation]: choice }
+    window.tether.rememberConfirmation(situation, choice)
+  },
+  ask: spec => askDialog(spec),
+  request: body => window.tether.request(body),
+})
 
 // ---------- commands ----------
 // Every action is a command (app/renderer/app-commands.ts); the ≡ menu, the chords and the palette read the registry.
@@ -1018,9 +1040,6 @@ function deskInfos(): AffinityDesk[] {
 /** A pane that comes back (reopening): set around the reopen, so the pane born meanwhile asks the rule with origin `return`. */
 let returning: { from?: string } | undefined
 
-/** The desk each closed pane left, for the way back (Ctrl+Shift+T, the bell, the sessions list). */
-const closedFrom = new Map<string, string>()
-
 interface BirthOnDesks { dest: Desk | DeskSet; reference?: string | undefined; target?: Target | undefined; go?: string }
 
 /** The funnel of the person's births (`personBirth`): the desk of the reference counts as pointed. */
@@ -1054,61 +1073,6 @@ function birthOnDesks(reference: string | undefined, target: Target | undefined)
 function paneCwdOf(id: string | undefined): string | undefined {
   if (!id) return undefined
   return liveTypeOf(paneTypes, id)?.cwdOf?.(id)
-}
-
-/**
- * Closing a panel puts the situation to the user (app/renderer/situations.ts) unless an answer was
- * remembered for it. `ask: false` is for the overlay's own "Fechar painel" card, whose consequence is
- * already written on it: nothing is running, so the panel just goes (the slot stays in "Slots fechados").
- */
-async function closePanel(slotId: string, opts: { ask?: boolean } = {}): Promise<void> {
-  const panel = findPanel(slotId)
-  if (!panel) return
-  const slot = slots.get(slotId)
-  rememberClosed(slotId)
-  if (!slot) { closedByPerson.add(slotId); removeAnyPanel(panel); return }
-  closedByPerson.add(slotId) // before the daemon's answer: 'forget' may take the panel before settleClose returns
-  if (!await settleClose(slot, opts)) { closedByPerson.delete(slotId); return }
-  const still = findPanel(slotId) // `forget` makes the daemon say `removed`, which may already have taken the panel
-  if (still) removeAnyPanel(still)
-}
-
-/**
- * Closes a pane for an extension that already asked the person: no dialog. The process is left running (`keep`) or stopped
- * first (`stop`); a pane with no slot just goes. Remembered for "reabrir o último painel fechado", like any close.
- */
-async function closeGuideQuiet(slotId: string, process: 'keep' | 'stop'): Promise<void> {
-  const panel = findPanel(slotId)
-  if (!panel) return
-  rememberClosed(slotId)
-  closedByPerson.add(slotId)
-  if (slots.has(slotId) && process === 'stop') await window.tether.request({ t: 'stop', slotId })
-  const still = findPanel(slotId)
-  if (still) removeAnyPanel(still)
-}
-
-/**
- * The close dialog's answer for a slot (or the remembered one), carried out on the daemon: 'stop' stops it, 'forget'
- * forgets it, 'detach' leaves it running. False when the person cancelled.
- */
-async function settleClose(slot: SlotState, opts: { ask?: boolean } = {}): Promise<boolean> {
-  const { slotId } = slot
-  const spec = closePanelSituation(slot)
-  // Only an answer the dialog offers to remember is honoured ('stop' only where the person ticked it); 'forget' always asks.
-  let choice: string | undefined = opts.ask === false ? 'detach' : rememberedClose(spec, confirmations[spec.situation])
-  if (!choice) {
-    const answer = await askDialog(spec)
-    choice = answer.choice
-    const remembered = choiceToRemember(spec, answer)
-    if (remembered) {
-      confirmations = { ...confirmations, [spec.situation]: remembered }
-      window.tether.rememberConfirmation(spec.situation, remembered)
-    }
-  }
-  if (choice === 'cancel') return false
-  if (choice === 'stop') await window.tether.request({ t: 'stop', slotId })
-  if (choice === 'forget') await window.tether.request({ t: 'forget', slotId })
-  return true
 }
 
 /** Main asks for a situation to be put to the user (menu items live in main; the dialog lives here). */
@@ -1874,13 +1838,6 @@ function inDrawer(slotId: string): boolean {
   return drawer?.desk.getPanel(slotId) !== undefined
 }
 
-function removeAnyPanel(panel: IDockviewPanel): void {
-  const pad = framePadOf(panel.id)
-  if (pad) pad.desk.removePanel(panel)
-  else if (drawer?.desk.getPanel(panel.id)) drawer.desk.removePanel(panel)
-  else desks.removePanel(panel)
-}
-
 /** The parts of the window behind the drawer: inert while it is open, so the keyboard cannot wander into them. */
 const BEHIND_DRAWER = ['toolbar', 'dock', 'sidebar-left', 'sidebar-right', 'pads']
 
@@ -2606,11 +2563,6 @@ function frameTree(): PanelFrameTree {
 
 const framesListeners = new Set<() => void>()
 const looseListeners = new Set<(key: string, cause: LooseCause) => void>()
-/**
- * Panels the person closed (closePanel, closeSlotless), until the next frames check reads them: their frame becomes
- * loose with cause 'closed' (the extension closes it, with an undo); any other way a panel goes is 'lost'.
- */
-const closedByPerson = new Set<string>()
 /** The loose frames with content already told (undefined until the first check after the restore, which tells nothing). */
 let toldLoose: Set<string> | undefined
 let framesTimer: ReturnType<typeof setTimeout> | undefined
@@ -2747,12 +2699,6 @@ function focusGuide(id: string, opts: { start?: boolean; shown?: () => void } = 
   const wait = (): void => { if (findPanel(owner) || --tries <= 0) show(); else requestAnimationFrame(wait) }
   requestAnimationFrame(wait)
   return true
-}
-
-/** "Fechar guia": the pane closes the way its tab's × closes it (a slot's pane asks what to do with the process). */
-function closeGuide(id: string): void {
-  if (slots.has(id)) void closePanel(id)
-  else closeSlotless(id)
 }
 
 /** Brings a live frame forward: its panel comes to the front and its pad opens. A loose frame has nowhere to go. */
@@ -4750,13 +4696,6 @@ const fileOpenHost = {
 /** What the box shows for text without `>`: the quick-open extension's mode, when it is on. */
 let paletteMode: PaletteModeProvider | undefined
 
-/** Closes a pane with no slot behind it (a note, a preview, a screen): remembered for "reabrir", then removed. */
-function closeSlotless(id: string): void {
-  const panel = findPanel(id)
-  rememberClosed(id)
-  if (panel) { closedByPerson.add(id); removeAnyPanel(panel) }
-}
-
 /** How long a pane's content has to be saved; shorter than the daemon's wait (SLEEP_ANSWER_MS), so no pane closes after 'no-app'. */
 const SETTLE_MS = 5_000
 
@@ -4787,19 +4726,7 @@ async function closeSlotlessSettled(id: string): Promise<'closed' | 'no-pane' | 
 // What closing leaves behind, newest last: a slot (it stays in the tetherd, "Rodando sem painel" / "Encerrados", and
 // reopening RESUMES it, as the closed-slots menu does) or what another pane type keeps (a note's file). Reopening takes
 // the newest that still makes sense (the slot still exists and has no pane; the note is not open).
-// Each pane type says what it leaves (PaneType.closedEntry).
-const closedPanes: Array<ClosedEntry & { paneId: string }> = []
-
-function rememberClosed(id: string): void {
-  const from = rememberedDesk(desks.deskOf(id), deskInfos())
-  if (from) { closedFrom.delete(id); closedFrom.set(id, from); if (closedFrom.size > 200) closedFrom.delete(closedFrom.keys().next().value!) }
-  const entry = liveTypeOf(paneTypes, id)?.closedEntry?.(id)
-  if (!entry) return
-  const i = closedPanes.findIndex(c => c.key === entry.key)
-  if (i !== -1) closedPanes.splice(i, 1)
-  closedPanes.push({ ...entry, paneId: id })
-  if (closedPanes.length > 50) closedPanes.shift()
-}
+// Each pane type says what it leaves (PaneType.closedEntry); closing keeps it in `closedPanes` (pane-exits.ts).
 
 function reopenClosed(): void {
   while (closedPanes.length) {
