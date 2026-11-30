@@ -56,11 +56,14 @@ async function probeMcp(url: string, key: string) {
   const list = await post(url, key, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, session)
   const tools: string[] = (list.msg?.result?.tools ?? []).map((t: { name: string }) => t.name)
   // Called only when it is not offered: with it on, a call would try to run JavaScript in a tab (there is no app here to own one).
-  if (tools.includes('WebEvaluate')) return { noKey, wrongKey, tools, evaluateRefused: undefined }
-  const call = await post(url, key, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'WebEvaluate', arguments: { expression: '1+1' } } }, session)
-  // Refused = a JSON-RPC error or a tool result flagged isError (the server does not offer the tool).
-  const evaluateRefused = !!call.msg?.error || call.msg?.result?.isError === true
-  return { noKey, wrongKey, tools, evaluateRefused }
+  if (tools.includes('WebEvaluate')) return { noKey, wrongKey, tools, evaluate: undefined, snapshot: undefined }
+  const call = (id: number, name: string, args: object) => post(url, key, { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }, session)
+  // Why each call failed, as the server says it: a JSON-RPC error (code, message) or a tool result flagged isError (its text). Never a header.
+  const reasonOf = (m: any) => (m?.error ? { code: m.error.code as number, message: String(m.error.message) } : { isError: m?.result?.isError === true, text: String(m?.result?.content?.[0]?.text) })
+  const evaluate = reasonOf((await call(3, 'WebEvaluate', { expression: '1+1' })).msg)
+  // Control: a tool that IS offered and needs the app (none runs here): it opens no browser and uses no network, it only fails for lack of the app.
+  const snapshot = reasonOf((await call(4, 'WebSnapshot', {})).msg)
+  return { noKey, wrongKey, tools, evaluate, snapshot }
 }
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
@@ -188,7 +191,14 @@ const SERVED = (r: Awaited<ReturnType<typeof run>>): void => {
   ROUTE(r)
   // JavaScript permission, setting off (the default): the tool is not offered and a direct call is refused.
   assert.equal(r.http!.tools.includes('WebEvaluate'), false, 'evaluate off: tools/list has no WebEvaluate')
-  assert.equal(r.http!.evaluateRefused, true, 'evaluate off: a direct call of WebEvaluate is refused')
+  // Why each call failed (the server's own words, vendor/tether-browser/server.mjs): WebEvaluate is not offered (the MCP SDK's -32602 "not found"); WebSnapshot,
+  // which is offered, fails only because no app runs here (HOST_APP_NOT_RUNNING). The control proves the first refusal is not the missing app.
+  assert.deepEqual(r.http!.evaluate, { isError: true, text: 'MCP error -32602: Tool WebEvaluate not found' }, 'evaluate off: WebEvaluate is refused as a tool that does not exist')
+  const NOT_RUNNING = '[HOST_APP_NOT_RUNNING] The host app is not running (or has not published its endpoint); nothing was done. Ask the person to open the app, then try again. (call '
+  const snap = r.http!.snapshot as { isError: boolean, text: string }
+  assert.equal(snap.isError, true, 'control: WebSnapshot fails here (no app)')
+  assert.ok(snap.text.startsWith(NOT_RUNNING), 'control: WebSnapshot fails for lack of the app, a different reason')
+  assert.match(snap.text.slice(NOT_RUNNING.length), /^[0-9a-f]+, stage handshake\)$/, 'control: the rest is the call id and the stage')
 }
 
 test('perProfile: a soul with a marked profile gets the browser', { timeout: 180_000 }, async () => {
