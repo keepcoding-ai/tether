@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { PaneLeave, type LeaveActor, type LeaveQuestion, type LeaveResult, type LeaveView, type MoveUnit } from '../../app/renderer/pane-leave.ts'
-import { drain, FAILED_READ, gate, pass, Rig, shownButton, type Note, type Read, type Written } from './support/note-panel-rig.ts'
+import { drain, FAILED_READ, gate, pass, Rig, shownButton, shownTexts, type Note, type Read, type Written } from './support/note-panel-rig.ts'
 
 const ACTORS: readonly LeaveActor[] = ['person', 'agent', 'remote']
 const KINDS = ['close', 'move'] as const
@@ -571,6 +571,219 @@ for (const kind of KINDS) {
     }
   })
 }
+
+describe('an uncertain disk', () => {
+  const labels = (n: Note): string[] => (n as unknown as { pending(): { label: string }[] }).pending().map(i => i.label)
+  const CHECKING = ['conferindo o arquivo no disco']
+
+  /** 'first' in the editor and believed to be on disk, after a write of 'mine' that failed (and may have landed). */
+  async function undone(landed: boolean, ids = ['a']): Promise<Map<string, Note>> {
+    rig.disk.set(rig.path, 'first')
+    const notes = new Map<string, Note>()
+    for (const id of ids) { const n = await rig.note(); notes.set(id, n); w.show(id, n) }
+    const [n] = notes.values()
+    rig.onWrite = (path, text) => { if (landed) rig.disk.set(path, text); return REFUSED }
+    n!.editor!.type('mine')
+    await n!.save()
+    rig.onWrite = undefined
+    n!.editor!.type('first')
+    for (const each of notes.values()) assert.deepEqual([each.dirty, labels(each)], [false, CHECKING])
+    return notes
+  }
+
+  /** A flush that main has not written yet: `land` does it. */
+  function slowFlush(): { land(): void } {
+    const sent: (() => void)[] = []
+    rig.host.io.flush = (path, text) => { sent.push(() => { rig.disk.set(path, text) }) }
+    return { land: () => { for (const go of sent.splice(0)) go() } }
+  }
+
+  for (const kind of KINDS) {
+    for (const actor of ACTORS) {
+      for (const landed of [true, false]) {
+        const what = `the write ${landed ? 'landed' : 'did not land'}, ${actor}`
+
+        test(`${kind}: stays while the read fails, goes once it works (${what})`, async () => {
+          const notes = await undone(landed)
+          rig.onRead = () => FAILED_READ
+          await assertKept(w.go(kind, ['a'], actor), notes, 'first')
+          assert.equal(rig.writes.length, 1)
+          rig.onRead = undefined
+          await assertLeft(w.go(kind, ['a'], actor), kind, notes, 'first')
+          assert.deepEqual([rig.onDisk, rig.writes.length], ['first', landed ? 2 : 1])
+        })
+
+        test(`${kind}: stays when the read never answers (${what})`, async () => {
+          const notes = await undone(landed)
+          rig.onRead = () => gate<Read>().promise
+          const going = w.go(kind, ['a'], actor)
+          await drain()
+          w.expire()
+          await assertKept(going, notes, 'first')
+          assert.equal(rig.writes.length, 1)
+        })
+      }
+
+      test(`${kind}: stays while the text cannot be written back (${actor})`, async () => {
+        const notes = await undone(true)
+        rig.onWrite = () => REFUSED
+        await assertKept(w.go(kind, ['a'], actor), notes, 'first')
+        assert.equal(rig.onDisk, 'mine')
+      })
+
+      test(`${kind}: the file is gone: it is created again with the text (${actor})`, async () => {
+        const notes = await undone(false)
+        rig.disk.delete(rig.path)
+        await assertLeft(w.go(kind, ['a'], actor), kind, notes, 'first')
+        assert.equal(rig.onDisk, 'first')
+      })
+    }
+
+    for (const which of [['a'], ['b'], ['a', 'b']]) {
+      test(`${kind}: two tabs, ${which.join(' and ')} asked to go: kept, then the text is put back`, async () => {
+        const notes = await undone(true, ['a', 'b'])
+        rig.onRead = () => FAILED_READ
+        await assertKept(w.go(kind, which), notes, 'first', which)
+        rig.onRead = undefined
+        await assertLeft(w.go(kind, which), kind, new Map([...notes].filter(([id]) => which.includes(id))), 'first')
+        for (const [id, n] of notes) if (!which.includes(id)) assert.deepEqual([w.at(id), n.text, labels(n)], [n, 'first', []])
+        assert.equal(rig.onDisk, 'first')
+      })
+    }
+
+    test(`${kind}: renamed, it is still checked at the new name`, async () => {
+      const notes = await undone(true)
+      const to = `${rig.path}.renamed.md`
+      rig.disk.set(to, 'mine')
+      rig.disk.delete(rig.path)
+      notes.get('a')!.setPath(to)
+      assert.deepEqual(labels(notes.get('a')!), CHECKING)
+      const going = w.go(kind, ['a'])
+      const r = await going
+      assert.deepEqual([r.ok, r.done], [true, ['a']])
+      assert.deepEqual([rig.disk.get(to), rig.disk.has(rig.path)], ['first', false])
+    })
+
+    for (const outcome of ['landed', 'was lost', 'was lost, and the file with it'] as const) {
+      test(`${kind}: the page stayed after a flush that ${outcome}: it goes with the text on disk`, async () => {
+        rig.disk.set(rig.path, 'first')
+        const n = await rig.note()
+        w.show('a', n)
+        const flush = slowFlush()
+        n.editor!.type('mine')
+        n.flush()
+        assert.deepEqual(labels(n), CHECKING)
+        if (outcome === 'landed') flush.land()
+        else if (outcome !== 'was lost') rig.disk.delete(rig.path)
+        await assertLeft(w.go(kind, ['a']), kind, new Map([['a', n]]), 'mine')
+        assert.equal(rig.onDisk, 'mine')
+      })
+    }
+
+    test(`${kind}: undone after a flush still on its way: a read is not enough, a write goes after it`, async () => {
+      rig.disk.set(rig.path, 'first')
+      const n = await rig.note()
+      w.show('a', n)
+      const flush = slowFlush()
+      n.editor!.type('mine')
+      n.flush()
+      n.editor!.type('first')
+      rig.onWrite = () => { flush.land(); return { ok: true, mtimeMs: 0 } } // main writes in the order asked
+      await assertLeft(w.go(kind, ['a']), kind, new Map([['a', n]]), 'first')
+      flush.land()
+      assert.deepEqual([rig.onDisk, rig.writes.map(x => x.text)], ['first', ['first']])
+    })
+
+    test(`${kind}: undone after a flush, in a file that cannot be written: the refusal settles the flush`, async () => {
+      rig.disk.set(rig.path, 'first')
+      const n = await rig.note()
+      w.show('a', n)
+      slowFlush() // never lands
+      n.editor!.type('mine')
+      n.flush()
+      n.editor!.type('first')
+      rig.onWrite = () => REFUSED
+      await assertLeft(w.go(kind, ['a']), kind, new Map([['a', n]]), 'first')
+      assert.deepEqual([rig.onDisk, rig.writes.length], ['first', 1])
+    })
+  }
+
+  test('a write that did not land: one read settles it, by itself, with no write and no retry left', async () => {
+    const n = (await undone(false)).get('a')!
+    await pass(400)
+    assert.deepEqual([labels(n), n.snapshot().error, rig.writes.length], [[], undefined, 1])
+    await pass(5000)
+    const reads = rig.reads
+    await pass(10_000)
+    assert.deepEqual([rig.reads, rig.writes.length], [reads, 1])
+  })
+
+  test('by itself: the failed read shows, is tried again at its pace, and the text is put back when it works', async () => {
+    const n = (await undone(true)).get('a')!
+    rig.onRead = () => FAILED_READ
+    await pass(400)
+    assert.ok(shownTexts(n).includes('Não foi possível ler o arquivo'))
+    const reads = rig.reads
+    for (let i = 0; i < 10; i++) await pass(1000)
+    assert.ok(rig.reads > reads && rig.reads - reads <= 10, `${rig.reads - reads} reads in 10 s`)
+    assert.equal(rig.writes.length, 1)
+    rig.onRead = undefined
+    for (let i = 0; i < 5; i++) await pass(1000)
+    assert.deepEqual([rig.onDisk, labels(n), shownTexts(n)], ['first', [], []])
+    const after = rig.reads
+    await pass(10_000)
+    assert.equal(rig.reads, after, 'no retry is left')
+  })
+
+  test('the page stayed after a flush that was lost: the text is put back by itself', async () => {
+    rig.disk.set(rig.path, 'first')
+    const n = await rig.note()
+    slowFlush()
+    n.editor!.type('mine')
+    n.flush()
+    for (let i = 0; i < 3; i++) await pass(400)
+    assert.deepEqual([rig.onDisk, labels(n)], ['mine', []])
+  })
+
+  test('a version from outside is shown, as in any note with nothing pending', async () => {
+    const n = (await undone(false)).get('a')!
+    rig.disk.set(rig.path, 'theirs')
+    assert.equal(await n.settle(), true)
+    assert.deepEqual([n.text, rig.onDisk, rig.writes.length, rig.questions.length, labels(n)], ['theirs', 'theirs', 1, 0, []])
+  })
+
+  test('an empty note with no file is not created, and goes even if nothing can be written there', async () => {
+    const n = await rig.note()
+    w.show('a', n)
+    rig.onWrite = () => REFUSED
+    n.editor!.type('mine')
+    await n.save()
+    n.editor!.type('')
+    assert.deepEqual(labels(n), CHECKING)
+    await assertLeft(w.go('close', ['a']), 'close', new Map([['a', n]]), '')
+    assert.deepEqual([rig.onDisk, rig.writes.length], [undefined, 1])
+  })
+
+  test('"Salvar como…" over its own file that failed but landed is checked too', async () => {
+    rig.disk.set(rig.path, 'first')
+    const n = await rig.note()
+    n.editor!.type('mine')
+    rig.onWrite = (path, text) => { rig.disk.set(path, text); return REFUSED }
+    assert.equal(await n.saveAs(rig.path), false)
+    rig.onWrite = undefined
+    n.editor!.type('first')
+    assert.deepEqual(labels(n), CHECKING)
+    assert.equal(await n.settle(), true)
+    assert.equal(rig.onDisk, 'first')
+  })
+
+  test('removed directly, with no PaneLeave: the disk keeps the other text', async () => {
+    const n = (await undone(true)).get('a')!
+    n.dispose()
+    await pass(5000)
+    assert.equal(rig.onDisk, 'mine')
+  })
+})
 
 describe('what is pending is new only with another edit or another version of the disk', () => {
   const ids = (n: Note): string[] => (n as unknown as { pending(): { id: string }[] }).pending().map(i => i.id)
