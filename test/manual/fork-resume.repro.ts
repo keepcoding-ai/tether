@@ -2,7 +2,7 @@
 // the empty fork becomes the binding, and the next start fails with `session-missing`. Also proves the recovery gestures.
 // Real: tetherd, the Claude adapter (plan, sessionExists), the hook, the CLI (`open --here --new`), the delivery queue.
 // Fake: the `claude` process. Its rules are assumptions: the last `--resume` wins (commander) and a fork has no transcript
-// until its first turn. Run with TEMP/TMP/TETHER_USER_DIR inside <atrium>/.tmp/tether-* and no inherited TETHER_* variable:
+// until its first turn. `state.fixed` false = the resume line from before the fix (the bug); true = the adapter's own. Run with TEMP/TMP/TETHER_USER_DIR inside <atrium>/.tmp/tether-* and no inherited TETHER_* variable:
 //   node --test test/manual/fork-resume.repro.ts
 // It leaves its homes on disk. The delivery goes by the terminal path, so the fake reads no key.
 import assert from 'node:assert/strict'
@@ -68,18 +68,6 @@ setInterval(() => {
 
 interface Seen { open?: string; from?: string; source?: string; text?: string; typed?: string; into?: string; resumes?: number }
 
-/** The proposed rule, in the test only: on a resume tether chooses the session, so the birth args that choose one are dropped. */
-function withoutSessionChoice(args: string[]): string[] {
-  const out: string[] = []
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!
-    if (a === '--fork-session' || a === '-c' || a === '--continue' || /^--(resume|session-id)=/.test(a)) continue
-    if (a === '--resume' || a === '-r' || a === '--session-id') { if (args[i + 1] !== undefined && !args[i + 1]!.startsWith('-')) i++; continue }
-    out.push(a)
-  }
-  return out
-}
-
 async function bench(t: { after(fn: () => Promise<void>): void }) {
   const home = tempHome()
   assert.ok(underTestTmp(home), `home outside the bench: ${home}`)
@@ -103,10 +91,11 @@ async function bench(t: { after(fn: () => Promise<void>): void }) {
   const adapter: AgentAdapter = {
     ...claudeAdapter,
     plan: async (input: PlanInput) => {
-      const slot = state.fixed && input.resume ? { ...input.slot, args: withoutSessionChoice(input.slot.args) } : input.slot
-      const p = await claudeAdapter.plan({ ...input, slot })
+      const p = await claudeAdapter.plan(input)
       delete p.env.NODE_TEST_CONTEXT
-      return { ...p, command: process.execPath, args: [fake, ...p.args] }
+      // Not fixed: the resume line as it was built before `withoutSessionChoice` (no profile nor extra args here).
+      const args = input.resume && !state.fixed ? [...p.args.slice(0, 2), '--resume', input.resume.sessionId, ...input.slot.args] : p.args
+      return { ...p, command: process.execPath, args: [fake, ...args] }
     },
   }
   const contribution = agentRegistry.get('claude')! as { channels?: AgentContribution['channels'] }
