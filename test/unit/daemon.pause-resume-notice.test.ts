@@ -571,6 +571,7 @@ describe('resume: a late report of the attempt that was told', () => {
       before = new Date().toISOString() // after its last report, before the delivery
       await sleep(20)
       await stopped(b, [id])
+      assert.equal(last(b, id)!.unconfirmed, undefined, `${what}: without it, the done would count`)
       await expectSkipped(b, id, what, TOLD)
       const at = await getBatch(b)
       await act()
@@ -601,7 +602,10 @@ describe('resume: a late report of the attempt that was told', () => {
     await proven(b, id)
     await stopped(b, [id])
     b.onSend = (_slot, body) => { if (body === NOTICE) setTimeout(() => b.rec.client.input(id, 'x'), 50) }
-    await expectSkipped(b, id, 'typed during the wait', TOLD)
+    assert.equal(last(b, id)!.unconfirmed, undefined, 'only the key is in the way')
+    await b.rec.client.request({ t: 'pause-resume' })
+    await settled(b, id)
+    assert.deepEqual([last(b, id)!.skipReason, bytes(b, id)], [TOLD, '78'], 'only the key of the person')
     b.onSend = undefined
     done(b, id)
     await sleep(500)
@@ -609,6 +613,7 @@ describe('resume: a late report of the attempt that was told', () => {
 
     await proven(b, id)
     await stopped(b, [id])
+    assert.equal(last(b, id)!.unconfirmed, undefined, 'only the message is in the way')
     b.sent.length = 0
     assert.equal((await probe.deliver(id, msg('esperava'))).state, 'queued')
     await expectSkipped(b, id, 'a message waited', TOLD)
