@@ -638,8 +638,14 @@ export function activate(ui: TetherUi): IDisposable[] {
     private gone = false
     /** What the address field opened with. */
     private editBase = ''
-    /** An address typed that has no field to be in now (the tab is not loaded, or not hers); shown when it is. */
+    /** The address typed and not opened, while the field is closed (never while it is open: it is in the field then). */
     private heldAddress: string | undefined
+    /** Says that there is one, never which. */
+    private readonly keptBtn = el('button', 'br-web-kept')
+    /** The address main refused, and why (the tooltip): the field is marked while it holds it. */
+    private refused: { text: string; why: string } | undefined
+    /** Forgets the wait of `startEdit` for the keyboard. */
+    private stopWaiting: (() => void) | undefined
     private openNote: (() => void) | undefined
     private handBacks = 0
     /** The note of the last hand-back of a request; `taken`: its card went away with it. */
@@ -766,14 +772,23 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.urlInput.placeholder = EDIT_ADDRESS_HINT
       this.urlInput.addEventListener('keydown', ev => {
         if (ev.key === 'Enter') { ev.preventDefault(); void this.submitAddress() }
-        else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); this.endEdit() }
+        else if (ev.key === 'Escape') {
+          ev.preventDefault()
+          ev.stopPropagation()
+          if (this.submitting) this.submitting.left = false
+          this.endEdit()
+        }
       })
-      this.urlInput.addEventListener('input', () => { delete this.urlInput.dataset.invalid; this.urlInput.title = '' })
-      // What she typed stays when she leaves the field, so an open field may be without the focus.
-      this.urlInput.addEventListener('blur', () => { if (this.submitting === undefined && this.typedAddress() === '') this.endEdit() })
+      this.urlInput.addEventListener('input', () => { this.refused = undefined; this.markRefused() })
+      // Also when the app's window loses the keyboard: the browser blurs the field then, though it is still the active element.
+      this.urlInput.addEventListener('blur', () => this.leaveField())
+      this.keptBtn.type = 'button'
+      this.keptBtn.hidden = true
+      this.keptBtn.append(icon('pencil-simple'), el('span', 'br-web-kept-text', 'Não aberto'))
+      this.keptBtn.addEventListener('click', () => this.startEdit())
       this.spinner.dataset.role = 'loading'
       this.spinner.hidden = true
-      this.addrEl.append(this.infoBtn, this.urlEl, this.urlInput, this.stateEl, this.spinner)
+      this.addrEl.append(this.infoBtn, this.urlEl, this.urlInput, this.keptBtn, this.stateEl, this.spinner)
       this.actionBar = createActionBar({
         label: 'Ações da guia', align: 'end', moreClass: 'br-web-more',
         entries: () => this.barEntries(),
@@ -866,15 +881,22 @@ export function activate(ui: TetherUi): IDisposable[] {
     /** She may type an address: her own tab, or an agent's she holds, once main has it. */
     editable(): boolean { return !!this.info && (this.own() || this.view().nav) }
 
-    /** The address main is opening. */
-    private submitting: string | undefined
+    /** The address main is opening; `left`: she left the field with it there, so it is kept if main refuses it. */
+    private submitting: { text: string; left: boolean } | undefined
 
     // ---- What would be lost (PaneWork), one part for each field ----
 
+    /** What is kept or in the field, when it is something she typed ('' otherwise); the address main is opening counts here. */
+    private fieldAddress(): string {
+      const url = this.info?.url ?? this.saved?.url ?? ''
+      if (this.heldAddress !== undefined) return addressTyped(this.heldAddress, '', url) ? this.heldAddress : ''
+      return !this.urlInput.hidden && addressTyped(this.urlInput.value, this.editBase, url) ? this.urlInput.value : ''
+    }
+
     /** The address she typed and did not open; '' when there is none. */
     private typedAddress(): string {
-      const text = this.heldAddress ?? (this.urlInput.hidden ? '' : this.urlInput.value)
-      return text === this.submitting || !addressTyped(text, this.editBase, this.info?.url ?? this.saved?.url ?? '') ? '' : text
+      const text = this.fieldAddress()
+      return text === this.submitting?.text ? '' : text
     }
 
     /** What is on the open request's card and no hand-back is taking. */
@@ -902,8 +924,7 @@ export function activate(ui: TetherUi): IDisposable[] {
             if (!(draft instanceof AddressDraft) || draft.tabId !== this.tabId()) return false
             if (this.heldAddress !== undefined || !this.urlInput.hidden || this.submitting !== undefined) return false
             this.heldAddress = draft.text
-            this.editBase = ''
-            if (this.editable()) this.showHeldAddress()
+            this.paintKept()
             return true
           },
         },
@@ -934,21 +955,35 @@ export function activate(ui: TetherUi): IDisposable[] {
     capture(): unknown { return this.parts.capture!() }
     restore(draft: unknown): boolean { return this.parts.restore!(draft) }
 
-    /** The field opens with the address held, without taking the focus. */
-    private showHeldAddress(): void {
-      if (this.heldAddress === undefined || !this.urlInput.hidden) return
-      this.urlInput.value = this.heldAddress
-      this.heldAddress = undefined
-      this.urlInput.hidden = false
-      this.urlEl.hidden = true
+    /** The only way an open field is left: what she typed is kept, and the bar shows the page's address. */
+    private leaveField(): void {
+      if (this.urlInput.hidden) return
+      const text = this.fieldAddress()
+      const sent = this.submitting
+      if (sent) sent.left = text !== '' && text === sent.text
+      if (text !== '' && !sent?.left) this.heldAddress = text
+      this.endEdit()
     }
 
-    /** The address is not hers to type now: the field closes, and what she typed waits. */
-    private holdAddress(): void {
-      if (this.urlInput.hidden) return
-      const text = this.urlInput.value
-      if (text === this.submitting || this.typedAddress() !== '') { this.heldAddress = text; this.editBase = '' }
-      this.endEdit()
+    /** An open field without the keyboard (its blur may never come: a pane taken out and put back) is left. */
+    private checkField(): void {
+      if (document.activeElement !== this.urlInput || !document.hasFocus()) this.leaveField()
+    }
+
+    /** The mark beside the page's address: an address is kept, and why it cannot be gone back to now. */
+    private paintKept(): void {
+      this.keptBtn.hidden = !this.urlInput.hidden || this.typedAddress() === ''
+      const editable = this.editable()
+      const what = editable ? 'Clique para continuar.' : this.info ? 'A guia não está com você.' : 'A guia ainda não carregou.'
+      this.keptBtn.setAttribute('aria-disabled', String(!editable))
+      this.keptBtn.title = `Endereço digitado e não aberto. ${what}`
+      this.keptBtn.setAttribute('aria-label', this.keptBtn.title)
+    }
+
+    private markRefused(): void {
+      const refused = this.urlInput.value === this.refused?.text ? this.refused : undefined
+      if (refused) this.urlInput.dataset.invalid = 'true'; else delete this.urlInput.dataset.invalid
+      this.urlInput.title = refused?.why ?? ''
     }
 
     /** A hand-back or a decline in progress, with the note on the card (if a request is open). */
@@ -985,54 +1020,71 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
 
     /**
-     * Opens the address field with the current address selected (empty on the blank page). One already open only gets the
-     * focus: its text, and the mark of a refusal, stay.
+     * Opens the address field, selected, with what is kept, the address being opened that she left there, or the current one
+     * (empty on the blank page). It is on screen only with the focus: while the keyboard is elsewhere (in the page, which
+     * gives it back a moment after Ctrl+L), the field waits for it.
      */
     startEdit(): void {
-      if (!this.editable()) return
+      this.stopWaiting?.()
+      if (this.gone || !this.editable()) return
+      if (!document.hasFocus()) { this.editWhenFocused(); return }
       if (this.urlInput.hidden) {
-        this.urlInput.value = this.editBase = fieldText(this.info?.url ?? '')
-        this.urlInput.title = ''
+        this.editBase = fieldText(this.info?.url ?? '')
+        this.urlInput.value = this.heldAddress ?? (this.submitting?.left ? this.submitting.text : this.editBase)
+        this.urlInput.hidden = false
+        this.heldAddress = undefined
+        this.urlEl.hidden = true
+        this.markRefused()
+        this.paintKept()
       }
-      this.urlInput.hidden = false
-      this.urlEl.hidden = true
       this.urlInput.focus()
-      this.urlInput.select()
+      this.checkField()
+      if (!this.urlInput.hidden) this.urlInput.select()
     }
 
-    /** Closes the field: the bar shows the tab's real address again (Esc, the address went, or she left it with nothing typed). */
-    endEdit(): void {
+    /** Opens the field once, when the window gets the keyboard, unless something else took the focus meanwhile. */
+    private editWhenFocused(): void {
+      const active = document.activeElement
+      const open = (): void => {
+        this.stopWaiting?.()
+        if (document.activeElement === active) this.startEdit()
+      }
+      this.stopWaiting = () => { window.removeEventListener('focus', open); this.stopWaiting = undefined }
+      window.addEventListener('focus', open)
+    }
+
+    /** Closes the field and lets its text go (Esc, the address opened; `leaveField` keeps it first). */
+    private endEdit(): void {
       if (this.urlInput.hidden) return
-      this.urlInput.hidden = true
+      this.urlInput.hidden = true // first: the blur finds it closed
+      this.urlInput.blur() // in a window without the keyboard it would still be the active element
+      this.urlInput.value = ''
       this.urlEl.hidden = false
-      delete this.urlInput.dataset.invalid
+      this.markRefused()
+      this.paintKept()
     }
 
     /** Enter: main checks the address and navigates; a refused one keeps the field open, marked. */
     private async submitAddress(): Promise<void> {
       const tabId = this.tabId()
       if (!tabId || this.submitting !== undefined) return
-      const sent = this.urlInput.value
+      const sent = { text: this.urlInput.value, left: false }
       this.submitting = sent
+      this.refused = undefined
+      this.markRefused()
       const end = this.log.begin('go', 'abertura do endereço em andamento')
-      const outcome = await ipc.invoke('go', tabId, sent).catch(() => 'no-tab' as const)
+      const outcome = await ipc.invoke('go', tabId, sent.text).catch(() => 'no-tab' as const)
       this.submitting = undefined
       end()
       if (this.gone) return
+      // What she typed meanwhile stays, in the field or kept; opened again, the field holds the address sent.
       if (outcome === 'ok') {
-        // What she typed meanwhile stays.
-        if (this.heldAddress === sent) this.heldAddress = undefined
-        if (this.urlInput.value === sent) this.endEdit()
+        if (this.urlInput.value === sent.text) this.endEdit()
+        return
       }
-      if (this.urlInput.hidden) return
-      const active = document.activeElement
-      // She left it meanwhile, with nothing typed: the blur that closes it came while main was answering.
-      if (!(active === this.urlInput && document.hasFocus()) && this.typedAddress() === '') { this.endEdit(); return }
-      if (outcome === 'ok') return
-      this.urlInput.dataset.invalid = 'true'
-      this.urlInput.title = outcome === 'bad-url' ? BAD_ADDRESS : ''
-      // Only when nothing else has the keyboard (with it in the page, a native view, this document has no focus).
-      if (document.hasFocus() && (!active || active === document.body)) this.urlInput.focus()
+      this.refused = { text: sent.text, why: outcome === 'bad-url' ? BAD_ADDRESS : '' }
+      if (this.urlInput.hidden) { if (sent.left) this.heldAddress = sent.text } else this.markRefused()
+      this.paintKept()
     }
 
     /** The address as the field reads it now (test hook). */
@@ -1106,7 +1158,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.urlEl.dataset.editable = String(editable)
       this.urlEl.tabIndex = editable ? 0 : -1
       this.urlEl.setAttribute('aria-label', editable ? EDIT_ADDRESS : READ_ONLY_ADDRESS)
-      if (editable) this.showHeldAddress(); else this.holdAddress()
+      if (editable) this.checkField(); else this.leaveField()
+      this.paintKept()
       this.actionBar.refresh()
       this.paintNotices(view.notices)
       this.paintTurn(view.ask)
@@ -1404,6 +1457,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
     /** A pane back from layout.json loads when it is on screen (the person showed it). */
     private queueCheck(): void {
+      this.checkField()
       if (this.checkQueued || this.info || this.restoring) return
       this.checkQueued = true
       setTimeout(() => {
@@ -1419,6 +1473,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
     dispose(): void {
       this.gone = true
+      this.stopWaiting?.()
       this.togglePop(false)
       this.actionBar.dispose()
       this.binding?.dispose()

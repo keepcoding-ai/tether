@@ -313,8 +313,8 @@ describe('browser work: the address', () => {
   test('the field is never on screen without the focus', async () => {
     const p = await open()
     edit(p, URL_TYPED)
-    house.windowFocus(false) // another window: the field is blurred, and is still the active element
-    assert.deepEqual([bar(p), page.activeElement === field(p)], [closed(true), true])
+    house.windowFocus(false) // another window: the browser blurs the field and leaves it the active element; closing it does not
+    assert.deepEqual([bar(p), page.activeElement], [closed(true), null])
 
     page.activeElement = page.body
     p.startEdit()
@@ -399,6 +399,20 @@ describe('browser work: the address', () => {
       }
     })
   }
+
+  test('an empty field, or the page\'s own address, sent, left and refused keeps nothing', async () => {
+    for (const text of ['', PAGE]) {
+      const p = await open()
+      edit(p, text)
+      enter(p)
+      field(p).blur()
+      await answer('bad-url')
+      assert.deepEqual([bar(p), pending(p)], [closed(false), []])
+      p.startEdit()
+      assert.equal(field(p).value, PAGE)
+      gone(p)
+    }
+  })
 
   test('the tab leaves her hands while it opens: refused, the text is kept', async () => {
     house.emit('control', { ...withAgent, control: 'user', holder: 'user', why: 'taken' } as ControlView)
