@@ -3,7 +3,7 @@
 // (support/settings-dom.ts), with the clock in the test's hands. Read as the core reads it (app/renderer/pane-work.ts).
 import { afterEach, before, beforeEach, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PaneLeave, type LeaveNotice, type LeaveQuestion, type LeaveResult, type LeaveView } from '../../app/renderer/pane-leave.ts'
+import { PaneLeave, SETTLE_MS as CORE_LIMIT, type LeaveActor, type LeaveNotice, type LeaveQuestion, type LeaveResult, type LeaveView } from '../../app/renderer/pane-leave.ts'
 import { captureWork, readPending, restoreWork, workOf, type PendingItem } from '../../app/renderer/pane-work.ts'
 import {
   control, entry, error, FLAG, hasRow, loadSettings, MODE, NAME, page, reset, settle, SettingsHouse, SIZE, sizeSchema, text, type,
@@ -12,6 +12,8 @@ import {
 
 const SECRET = 'segredo-digitado'
 const DEADLINE = 500
+/** How long `settle` waits (`SETTLE_LIMIT`). */
+const LIMIT = 3_000
 
 let house: SettingsHouse
 before(loadSettings)
@@ -409,6 +411,49 @@ describe('settings work: settle', () => {
     assert.deepEqual([house.calls.length, pending(s)], [4, []])
   })
 
+  test('two at once write the same value once', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    const both = Promise.all([s.settle!(), s.settle!()])
+    assert.deepEqual(house.sent, [`${SIZE}=20`])
+    await house.calls[0]!.ok()
+    assert.deepEqual([await both, house.calls.length], [[true, true], 1])
+  })
+
+  test('past its limit it writes nothing more, even when the late answer comes', async () => {
+    const s = await house.open()
+    type(s, SIZE, '20')
+    const settling = s.settle!()
+    mock.timers.tick(LIMIT)
+    assert.equal(await settling, true)
+    type(s, NAME, 'A')
+    await house.calls[0]!.ok()
+    assert.deepEqual([house.sent, labels(s)], [[`${SIZE}=20`], ['não salvo: Nome']])
+  })
+
+  test('its limit is always cleared: answered, over, or the page gone meanwhile', async () => {
+    for (const end of ['answered', 'over', 'gone'] as const) {
+      house.calls = []
+      const s = await house.open()
+      control(s, FLAG).click()
+      const set = mock.method(globalThis, 'setTimeout')
+      const cleared = mock.method(globalThis, 'clearTimeout')
+      try {
+        const settling = s.settle!()
+        if (end === 'answered') await house.calls[0]!.ok()
+        else if (end === 'over') mock.timers.tick(LIMIT)
+        else house.gone(s)
+        assert.equal(await settling, true, end)
+        const limits = set.mock.calls.filter(c => c.arguments[1] === LIMIT).map(c => c.result)
+        assert.equal(limits.length, 1, end)
+        assert.ok(cleared.mock.calls.some(c => c.arguments[0] === limits[0]), end)
+        if (end !== 'gone') continue
+        assert.equal(await s.settle!(), true)
+        assert.equal(set.mock.calls.filter(c => c.arguments[1] === LIMIT).length, 1, 'none once it is gone')
+      } finally { set.mock.restore(); cleared.mock.restore() }
+    }
+  })
+
   test('an invalid text does not stop it', async () => {
     const s = await house.open()
     type(s, SIZE, '999')
@@ -592,7 +637,7 @@ class Leaving {
     this.open = false
   }
 
-  close(): Promise<LeaveResult> { return this.leave.close({ actor: 'person', panes: () => ['p'] }) }
+  close(actor: LeaveActor = 'person'): Promise<LeaveResult> { return this.leave.close({ actor, panes: () => ['p'] }) }
 
   move(): Promise<LeaveResult> {
     const add = (): void => {
@@ -638,17 +683,103 @@ describe('settings work: closing and moving for real', () => {
     assert.deepEqual([text(l.screen, SIZE), error(l.screen, SIZE), l.questions.length, house.calls.length], ['20', 'Recusado.', 1, 1])
   })
 
-  test('a save with no answer keeps the pane open, with no question; once it answers, it closes', async () => {
+  /** A close with a save that has not answered in 3 s: the question or the refusal has come. */
+  const late = async (confirm = false, actor: LeaveActor = 'person'): Promise<{ l: Leaving; result: LeaveResult }> => {
+    const l = new Leaving(await house.open())
+    l.confirm = confirm
+    type(l.screen, SIZE, '20')
+    const closing = l.close(actor)
+    await settle()
+    mock.timers.tick(LIMIT - 1)
+    await settle()
+    assert.deepEqual([l.open, l.questions], [true, []])
+    mock.timers.tick(1)
+    await settle()
+    mock.timers.tick(CORE_LIMIT) // whoever still waits gives up
+    return { l, result: await closing }
+  }
+
+  test('the limit is shorter than the core\'s', () => { assert.ok(LIMIT < CORE_LIMIT) })
+
+  test('a save with no answer: asks; Cancelar keeps the pane, and asking again writes nothing again', async () => {
+    const { l, result } = await late()
+    assert.equal(result.stop?.reason, 'cancelled')
+    assert.deepEqual([l.open, l.questions[0]!.guides[0]!.labels, l.notices], [true, ['salvando: Tamanho'], []])
+    assert.deepEqual(pending(l.screen).map(i => [i.label, i.movable]), [['salvando: Tamanho', false]])
+    const again = l.close()
+    await settle()
+    mock.timers.tick(LIMIT)
+    assert.equal((await again).stop?.reason, 'cancelled')
+    assert.deepEqual([l.questions.length, house.calls.length], [2, 1])
+  })
+
+  for (const how of ['ok', 'refuse', 'fail'] as const) {
+    test(`a save with no answer, discarded: it closes, and the late answer (${how}) does nothing`, async () => {
+      const { l, result } = await late(true)
+      assert.equal(result.ok, true)
+      assert.deepEqual([l.open, l.questions.length], [false, 1])
+      const all = mock.method(l.screen as unknown as { refresh(): Promise<void> }, 'refresh')
+      await house.calls[0]![how]()
+      mock.timers.tick(CORE_LIMIT)
+      assert.deepEqual([house.calls.length, pending(l.screen), error(l.screen, SIZE), all.mock.callCount()], [1, [], '', 0])
+    })
+
+    test(`a save with no answer, Cancelar, then the answer (${how}): nothing is lost`, async () => {
+      const { l } = await late()
+      await house.calls[0]![how]()
+      assert.equal(text(l.screen, SIZE), '20')
+      assert.deepEqual([labels(l.screen), error(l.screen, SIZE) !== ''], how === 'ok' ? [[], false] : [['não salvo: Tamanho'], true])
+      mock.timers.tick(CORE_LIMIT)
+      assert.equal(house.calls.length, 1)
+    })
+
+    test(`a save with no answer, Cancelar, a newer text, then the answer (${how}): the newer text stays`, async () => {
+      const { l } = await late()
+      type(l.screen, SIZE, '30')
+      await house.calls[0]![how]()
+      assert.deepEqual([text(l.screen, SIZE), error(l.screen, SIZE), labels(l.screen)], ['30', '', ['não salvo: Tamanho']])
+      mock.timers.tick(DEADLINE)
+      assert.deepEqual(house.sent, [`${SIZE}=20`, `${SIZE}=30`])
+    })
+  }
+
+  for (const actor of ['agent', 'remote'] as const) {
+    test(`a save with no answer: the ${actor} is refused with what is in progress, with no question`, async () => {
+      const { l, result } = await late(true, actor)
+      assert.equal(result.stop?.reason, 'unsaved')
+      assert.match(result.stop!.message, /salvando: Tamanho/)
+      assert.deepEqual([l.open, l.questions], [true, []])
+    })
+  }
+
+  test('one answers and begins another, and one never does: the same 3 s for all', async () => {
+    const l = new Leaving(await house.open())
+    type(l.screen, SIZE, '20')
+    control(l.screen, FLAG).click()
+    const closing = l.close()
+    await settle()
+    mock.timers.tick(2_000)
+    await house.calls[0]!.ok()
+    reset(l.screen, MODE)
+    await settle()
+    mock.timers.tick(999)
+    await settle()
+    assert.equal(l.questions.length, 0)
+    mock.timers.tick(1)
+    await settle()
+    assert.deepEqual(l.questions[0]?.guides[0]!.labels, ['salvando: Tamanho', 'restaurando: Modo'])
+    assert.equal((await closing).stop?.reason, 'cancelled')
+  })
+
+  test('an answer just before the limit: closes with no question', async () => {
     const l = new Leaving(await house.open())
     type(l.screen, SIZE, '20')
     const closing = l.close()
     await settle()
-    mock.timers.tick(5_000)
-    assert.equal((await closing).stop?.reason, 'unsaved')
-    assert.deepEqual([l.open, l.questions, labels(l.screen), l.notices.length], [true, [], ['salvando: Tamanho'], 1])
+    mock.timers.tick(LIMIT - 1)
     await house.calls[0]!.ok()
-    assert.equal((await l.close()).ok, true)
-    assert.equal(house.calls.length, 1)
+    assert.equal((await closing).ok, true)
+    assert.deepEqual([l.open, l.questions], [false, []])
   })
 
   test('moved with an invalid text: it is there, with no question, and nothing is saved', async () => {
