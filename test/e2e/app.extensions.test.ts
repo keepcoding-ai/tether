@@ -13,6 +13,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { clickMenuItem } from './menu-helpers.ts'
@@ -122,7 +123,8 @@ test('app extensions (F9 0b): generated ≡ menu equals the old one + "Extensõe
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-extensions-'))
   // A settings.json with an `extensions` object: read at start, kept as is beside the core keys.
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ theme: 'auto', extensions: { disabled: ['nada'], demo: { flag: true } } }))
+  // computer is off: while on, the app registers a real global Windows shortcut (Ctrl+Alt+Esc) on the person's machine.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ theme: 'auto', extensions: { disabled: ['nada', 'computer'], demo: { flag: true } } }))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -184,13 +186,14 @@ test('app extensions (F9 0b): generated ≡ menu equals the old one + "Extensõe
       return out
     })
     assert.deepEqual(bus, ['no-handler', 'refused'])
-    assert.deepEqual(await page.evaluate(() => window.tether.extSettingsSync()), { disabled: ['nada'], values: { demo: { flag: true } } })
+    assert.deepEqual(await page.evaluate(() => window.tether.extSettingsSync()), { disabled: ['nada', 'computer'], values: { demo: { flag: true } } })
     await page.evaluate(() => { window.__seen = []; window.tether.onExtSetting(c => window.__seen!.push(c)); window.tether.setExtSetting('demo', 'flag', false) })
     await page.waitForFunction(() => (window.__seen ?? []).length === 1)
     assert.deepEqual(await page.evaluate(() => window.__seen), [{ id: 'demo', key: 'flag', value: false }])
-    const saved = JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')) as Record<string, unknown>
+    // The product writes flat keys ("extensions.demo.flag") and reads both forms; read the file the way the product does.
+    const saved = parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value
     assert.equal(saved.theme, 'auto', 'core keys kept')
-    assert.deepEqual(saved.extensions, { disabled: ['nada'], demo: { flag: false } })
+    assert.deepEqual(saved.extensions, { disabled: ['nada', 'computer'], demo: { flag: false } })
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) {
