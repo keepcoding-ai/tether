@@ -71,7 +71,11 @@ export function readTabs(page: Page, wait?: { id: string; selector: string; ms: 
     const fullWidth = (text: HTMLElement): number => {
       const ghost = document.createElement('span')
       ghost.textContent = text.textContent
-      ghost.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:inherit;letter-spacing:inherit'
+      const own = getComputedStyle(text)
+      ghost.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap'
+      // The title's own font, weight and italic (the empty pane's tab has its italic on the title, not on the tab).
+      ghost.style.fontFamily = own.fontFamily; ghost.style.fontSize = own.fontSize; ghost.style.fontWeight = own.fontWeight
+      ghost.style.fontStyle = own.fontStyle; ghost.style.letterSpacing = own.letterSpacing
       text.parentElement!.append(ghost)
       const w = ghost.getBoundingClientRect().width
       ghost.remove()
@@ -91,6 +95,7 @@ export function readTabs(page: Page, wait?: { id: string; selector: string; ms: 
       const glyph = kind?.firstElementChild
       if (!text || !kind || !glyph) continue
       const xs = getComputedStyle(text)
+      const whole = fullWidth(text)
       const radius = (s: CSSStyleDeclaration): string => [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius].join(' ')
       const border = (s: CSSStyleDeclaration): string => [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth].join(' ')
       const partOf = (el: Element) => {
@@ -131,7 +136,7 @@ export function readTabs(page: Page, wait?: { id: string; selector: string; ms: 
         shadow: ts.boxShadow, background: ts.backgroundColor, dvBackground: ds.backgroundColor, dvImage: ds.backgroundImage,
         groupBackground: getComputedStyle(group).backgroundColor,
         font: `${xs.fontFamily} | ${xs.fontSize} | ${xs.fontWeight}`, fontStyle: xs.fontStyle, textColor: xs.color, iconColor: getComputedStyle(glyph).color,
-        text: { value: text.textContent ?? '', clipped: text.scrollWidth > text.clientWidth, overflow: xs.textOverflow, width: round(x.width), y: round((x.top + x.bottom) / 2 - t.top), full: fullWidth(text), minWidth: parseFloat(xs.minWidth) || 0 },
+        text: { value: text.textContent ?? '', clipped: whole > text.clientWidth + 0.5, overflow: xs.textOverflow, width: round(x.width), y: round((x.top + x.bottom) / 2 - t.top), full: whole, minWidth: parseFloat(xs.minWidth) || 0 },
         icon: { width: round(k.width), height: round(k.height), y: round((k.top + k.bottom) / 2 - t.top), left: round(k.left - t.left), svg: glyph.outerHTML },
         ...(close && c ? {
           close: {
