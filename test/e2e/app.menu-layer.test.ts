@@ -75,6 +75,8 @@ test('app menu layer: the app menu stays above the editor minimap and scrollbar'
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(outDir, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-menulayer-'))
+  // computer is off: while on, the app registers a real global Windows shortcut (Ctrl+Alt+Esc) on the person's machine.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const cwd = mkdtempSync(join(tmpdir(), 'tether-menulayer-cwd-'))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
