@@ -13,7 +13,7 @@ export interface Screen extends Partial<PaneWork> {
   focus(): void
   refresh(): void
   recordSelected(): void
-  snapshot(): { dialog: { command: string; keys: string; where: Where[]; conflict: string; terminal: string; note?: string } | undefined }
+  snapshot(): { dialog: { command: string; keys: string; where: Where[]; conflict: string; terminal: string; note: string } | undefined }
   dispose(): void
 }
 
