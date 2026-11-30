@@ -542,7 +542,7 @@ export function remoteChannelHost(house: RemoteHouse, acts: RemoteActs, talk?: R
     ask: spec => (talk && afar ? afar.ask(spec) : Promise.reject(readOnlyError())),
     // The channel's commands (Chamar agente…, Calar, Tirar, Encerrar, Reabrir) over the portal's ops, while the device manages.
     run: async (command, args) => (talk && afar?.manageAfar() ? afar.run(command, (args && typeof args === 'object' ? args : {}) as Record<string, unknown>) : undefined),
-    // The person's star: only while the device holds `channels` (read at each menu), over the portal's `channels.star`.
+    // The person's star: only while the device holds `channels` and the tree (read at each menu), over the portal's `channels.star`.
     get star() { return talk && afar?.canStar() ? (channelId: string, on: boolean) => afar.star(channelId, on) : undefined },
     peek: paneId => acts.quick(paneId),
     copyLink: () => {},
@@ -579,7 +579,7 @@ export interface RemoteRegencyParts {
 /** What managing from afar gives the Regency's pane (manage-view.ts). Absent: the pane only reads. */
 export interface RemoteManageParts {
   rowMenu(target: Target, anchor: HTMLElement, at?: { x: number; y: number }): void
-  /** The person's star on a channel's line: present with a device that converses; `can` is read at each paint. */
+  /** The person's star on a channel's line: present with a device that converses and holds the tree; `can` is read at each paint. */
   star?: { can(): boolean; put(channelId: string, on: boolean): Promise<void> }
   sleepDesk(deskId: string, wake: boolean): void
   renameRefused(what: 'desk' | 'pane'): void

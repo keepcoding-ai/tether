@@ -38,6 +38,9 @@ export interface ChannelAfarHost {
   starPane(channel: string, on: boolean): Promise<void>
 }
 
+/** A device with `channels` but no tree: 'no-scope' would say it may not do this at all, which is not the case. */
+const NO_TREE_TEXT = 'Este aparelho não vê a árvore do tether, e sem ela não mostra o favorito. Peça a permissão de ver a Regência.'
+
 export type StarOutcome = { ok: true } | { refusal: string }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
@@ -54,15 +57,19 @@ export class ChannelAfar implements ChannelAfarHost {
     return { choice: a?.choice ?? 'cancel', remember: false }
   }
 
-  /** The device may put a star (the scope `channels`): read at every paint and every menu, never kept. */
-  canStar(): boolean { return this.d.manager.caps.channels }
+  /**
+   * The device may put a star (the scope `channels`) and holds the tree (the scope `regency:read`): the star lives in the tree,
+   * and the list made from the marks alone carries none, so a star put without it could be neither seen nor taken off.
+   * Read at every paint and every menu, never kept; a kept tree with the app closed still counts.
+   */
+  canStar(): boolean { return this.d.manager.caps.channels && this.d.house.hasTree }
 
   /**
    * The person's star on a channel, with no proof and no question. Nothing is drawn before the house answers; on its `ok` this
    * waits (a short while) for the list to show the state it ended in, so the screen has it when this settles.
    */
   async star(channel: string, on: boolean): Promise<StarOutcome> {
-    if (!this.canStar()) return { refusal: refusalWords('no-scope') }
+    if (!this.canStar()) return { refusal: this.d.manager.caps.channels ? NO_TREE_TEXT : refusalWords('no-scope') }
     const r = await this.act('channels.star', { channel, on })
     if (!r.ok) {
       if (r.code === 'cancelled') { this.d.say(refusalWords('cancelled')); return { ok: true } }

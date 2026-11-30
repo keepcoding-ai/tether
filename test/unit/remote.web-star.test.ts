@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import { fakeHouse } from '../../remote/web/bench/page/fake.ts'
 import { ChannelAfar } from '../../remote/web/src/channel-afar.ts'
 import { STAR_KEPT_TEXT, starRefusal } from '../../remote/web/src/channel-afar-rules.ts'
-import { RemoteHouse, remoteChannelHost, remoteRegencyHost, type RemoteSource, type TreeAnswer } from '../../remote/web/src/host.ts'
+import { RemoteHouse, SourceRefused, remoteChannelHost, remoteRegencyHost, type RemoteSource, type TreeAnswer } from '../../remote/web/src/host.ts'
 import type { ActOutcome, Manager } from '../../remote/web/src/manage.ts'
 import { capsOf } from '../../remote/web/src/manage-rules.ts'
 
@@ -65,6 +65,52 @@ describe('the star is offered only to a device that may', () => {
     assert.equal(channelHost.star, undefined, 'read at each paint: the scope going away takes the star away')
     const reading = remoteRegencyHost(house, parts)
     assert.equal(reading.star, undefined, 'a device that only reads has none')
+  })
+})
+
+describe('the star needs the tree', () => {
+  const treeless = (): { source: RemoteSource; grant(): void } => {
+    const { source } = starSource()
+    let granted = false
+    return {
+      source: { ...source, tree: async () => { if (!granted) throw new SourceRefused('no-scope'); return source.tree() } },
+      grant: () => { granted = true },
+    }
+  }
+
+  test('with `channels` and no tree nothing is offered and no act goes; the tree arriving turns it on', async () => {
+    const t = treeless()
+    const house = new RemoteHouse(t.source)
+    house.start()
+    await settle()
+    assert.equal(house.hasTree, false)
+    const f = fakeManager(true)
+    const afar = afarOf(house, f, [])
+    const channelHost = remoteChannelHost(house, { quick: () => {} }, {} as never, undefined, afar)
+    const regency = remoteRegencyHost(house, { ...parts, manage: { star: { can: () => afar.canStar(), put: (id: string) => afar.starPane(id, true) } } as never })
+    assert.equal(afar.canStar(), false)
+    assert.equal(channelHost.star, undefined)
+    assert.equal(regency.star, undefined)
+    const r = await afar.star('obra', true)
+    assert.ok('refusal' in r)
+    assert.notEqual(r.refusal, 'Este aparelho não tem permissão para isso.', 'the device has `channels`: it is not told it lacks permission')
+    await afar.starPane('obra', true).catch(() => undefined)
+    assert.deepEqual(f.acts, [])
+    t.grant()
+    house.touchViews()
+    await (house as unknown as { readTree(): Promise<void> }).readTree()
+    assert.equal(afar.canStar(), true)
+    assert.equal(typeof channelHost.star, 'function')
+    assert.equal(typeof regency.star, 'function')
+  })
+
+  test('with a kept tree and the app closed the star is still offered', async () => {
+    const { source } = starSource({ live: false })
+    const house = new RemoteHouse(source)
+    house.start()
+    await settle()
+    assert.equal(house.live, false)
+    assert.equal(afarOf(house, fakeManager(true), []).canStar(), true)
   })
 })
 
