@@ -1,6 +1,6 @@
 // E2E of the panel pad ("Prancheta do painel") and the blank frame ("frame vazio"): real tetherd on a private home/pipe,
 // hidden window, CLAUDE* stripped.
-//   1. the right strip, top to bottom: panel, desk, global;
+//   1. the right strip, top to bottom: panel, desk, global, then the context and inventory pads of the extensions;
 //   2. the panel pad with no panel in focus: only a discreet line, no button;
 //   3. with a panel in focus and nothing in its pad: the blank view with its action; the action leaves and the chooser
 //      ("O que abrir aqui?") takes its place;
@@ -55,6 +55,11 @@ const electronPath = require('electron') as string
 const PANEL = 'frame-pads.panel'
 const DESK = 'frame-pads.desk'
 const GLOBAL = 'frame-pads.global'
+// The two pads of optional extensions, both on by default (only `explorer` is off here): the strip lists them after the core's three,
+// by their manifest `order` (40 and 50).
+const CONTEXT = 'context.inspector' // extensions/context/manifest.ts, since fcab512f
+const INVENTORY = 'for-agents.inventory' // extensions/for-agents/manifest.ts, since db81b44a
+const STRIP = [PANEL, DESK, GLOBAL, CONTEXT, INVENTORY]
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 const pidAlive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' } }
@@ -106,8 +111,8 @@ test('panel pad: strip order, follows the focused panel, persists; the blank fra
     daemons.push(await claim((await page.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
 
     // ---- 1. the strip, top to bottom ----
-    assert.deepEqual((await page.evaluate(() => window.__tether.sidebars()))!.right.strip, [PANEL, DESK, GLOBAL])
-    assert.deepEqual(await page.locator('#sidebar-right .sb-icon').evaluateAll(els => els.map(e => (e as HTMLElement).dataset.pad)), [PANEL, DESK, GLOBAL], 'the icons on screen, in the same order')
+    assert.deepEqual((await page.evaluate(() => window.__tether.sidebars()))!.right.strip, STRIP)
+    assert.deepEqual(await page.locator('#sidebar-right .sb-icon').evaluateAll(els => els.map(e => (e as HTMLElement).dataset.pad)), STRIP, 'the icons on screen, in the same order')
     await page.screenshot({ path: join(shots, '1-strip-light.png') })
 
     // ---- 2. no panel in focus: a discreet line, nothing to click ----
