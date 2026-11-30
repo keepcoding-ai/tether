@@ -40,6 +40,7 @@ type Hooks = {
 }
 type El = { getAttribute(n: string): string | null; closest(s: string): El | null; getBoundingClientRect(): { left: number; right: number } }
 declare const window: { __tether: Hooks }
+declare function getComputedStyle(e: El): { backgroundColor: string }
 declare const document: { activeElement: El | null; querySelector(s: string): El | null; querySelectorAll(s: string): Iterable<El> }
 
 const require = createRequire(import.meta.url)
@@ -160,7 +161,7 @@ test('fixed pills: a click always goes to its pane, and only the active one is l
     await page.locator('.dv-tab:has(.ef-tab)').click()
     await until('the tab lights its pill', async () => JSON.stringify((await now()).lit) === '["efforts.workbench"]')
 
-    console.log('step 2: closed, the click brings it back')
+    console.log('step 2: closed on the Regency desk (which makes it again by itself): one tab, in front')
     await page.evaluate(id => { window.__tether.closePanel(id) }, WORKBENCH)
     await go('efforts.workbench', bench)
 
@@ -172,9 +173,15 @@ test('fixed pills: a click always goes to its pane, and only the active one is l
     for (let n = 0; n < 4; n++) await page.evaluate(() => window.__tether.createDesk('after'))
     await go('efforts.workbench', bench)
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(820, 700) })
+    await page.mouse.move(400, 500)
     await page.waitForTimeout(800)
+    assert.equal(await page.locator('#desk-switch .desk-segs .seg.on').count(), 0, 'no common desk is on')
+    const painted = await page.evaluate(() => [...document.querySelectorAll('#desk-switch .desk-segs .seg')].map(e => getComputedStyle(e).backgroundColor))
+    assert.deepEqual([...new Set(painted)], ['rgba(0, 0, 0, 0)'], 'no common desk is painted')
     await shot('estreita-bancada.png')
     await go(DESK, regency)
+    await page.mouse.move(400, 500)
+    await page.waitForTimeout(300)
     await shot('estreita-regencia.png')
     const clipped = await page.evaluate(() => {
       const box = document.querySelector('#toolbar')!.getBoundingClientRect()
@@ -194,6 +201,11 @@ test('fixed pills: a click always goes to its pane, and only the active one is l
     assert.equal((await now()).panes, 0)
     const loose = { active: WORKBENCH, lit: ['efforts.workbench'], panes: 1, focus: 'workbench' }
     await go('efforts.workbench', loose)
+    await go('efforts.workbench', loose)
+    await page.evaluate(id => { window.__tether.closePanel(id) }, WORKBENCH)
+    await until('closed', async () => (await now()).panes === 0)
+    await page.waitForTimeout(1000)
+    assert.deepEqual([(await now()).panes, (await now()).lit], [0, []], 'it stays closed, its pill off')
     await go('efforts.workbench', loose)
 
     console.log('step 6: without efforts its pill is gone')
