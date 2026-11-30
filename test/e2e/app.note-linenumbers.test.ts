@@ -97,6 +97,8 @@ test('app note: line numbers toggled in general and per editor, remembered acros
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-linenumbers-'))
+  // computer is off: while on, the app registers a real global Windows shortcut (Ctrl+Alt+Esc) on the person's machine.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['computer'] } }))
   const dir = mkdtempSync(join(tmpdir(), 'tether-linenumbers-dir-'))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
