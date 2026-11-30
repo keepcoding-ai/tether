@@ -269,6 +269,7 @@ export class ReplacePreview {
     return {
       ...REPLACE_PREVIEW_LAYOUT, hasSlot: false, icon: 'swap',
       create: () => new PreviewPanel(this),
+      work: { none: 'a read-only diff, built again from the search results' },
       tab: previewTab(this),
       has: id => id.startsWith(PREVIEW_PREFIX) && (this.panel?.id === id || this.paneId === id),
       contextFlags: () => ['search.replacePreview'],

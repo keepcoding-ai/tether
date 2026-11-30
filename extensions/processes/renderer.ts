@@ -666,6 +666,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       id: 'process', idPrefix: PROCESS_PANE_PREFIX, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB, hasSlot: false, icon: 'pulse',
       optionsOf: p => ({ id: p.id, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB, title: p.title ?? p.id.slice(PROCESS_PANE_PREFIX.length), params: p.params ?? {} }),
       create: () => new OutputPanel(), has: id => outputs.has(id),
+      work: { none: 'read-only output; the process and the actions on it do not depend on the pane' },
       tab: processTab({ get: name => ui.procs.get(name), onDidChange: l => ui.procs.onDidChange(() => l()), close: id => { ui.panes.close(id) } }),
       // The process' own actions, then the minimum every tab has (hiding the tabs' × never leaves a tab without a close).
       tabMenu: (id, x, y) => {

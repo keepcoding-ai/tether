@@ -433,6 +433,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     // leaves the tab's page running as it was (app/renderer/pane-fresh.ts).
     peek: 'fresh',
     create: () => tracked(new HtmlPreviewPanel(htmlPreviewHost), previews),
+    // The only type allowed to ignore content that can be lost.
+    work: { none: 'accepted exception: what is typed in the previewed page may be lost' },
     has: id => previews.get(id) instanceof HtmlPreviewPanel,
     cwdOf: previewCwd,
     fileOf: previewFile,
@@ -445,6 +447,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ...imagePreviewLayout, hasSlot: false, icon: 'file-image',
     tab: previewTab('image', closePane),
     create: () => tracked(new ImagePreviewPanel(imagePreviewHost), previews),
+    work: { none: 'only shows the image file' },
     has: id => previews.get(id) instanceof ImagePreviewPanel,
     cwdOf: previewCwd,
     fileOf: previewFile,
@@ -456,6 +459,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   const mdType: PaneType = {
     ...mdPreviewLayout, hasSlot: false, icon: 'eye',
     create: () => tracked(new PreviewPanel(previewHost), previews),
+    work: { none: 'only shows the file; the text belongs to its note' },
     tab: previewTab('md', closePane),
     has: id => { const p = previews.get(id); return !!p && p.kind === 'md' },
     cwdOf: previewCwd,
@@ -468,6 +472,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   const noteType: PaneType = {
     ...noteLayout, hasSlot: false, icon: 'note-pencil',
     create: () => tracked(new NotePanel(noteHost), notes),
+    work: 'content',
     tab: noteTab({
       isDirty: id => notes.get(id)?.dirty ?? false,
       nameOf: id => { const n = notes.get(id); return n ? noteTitle(n.path) : undefined },

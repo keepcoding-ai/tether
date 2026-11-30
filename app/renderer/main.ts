@@ -6019,12 +6019,14 @@ function registerCorePaneTypes(): void {
   paneTypes.register(live(extensionsLayout, {
     icon: 'puzzle-piece',
     create: () => { const p: ExtensionsPanel = tracked(new ExtensionsPanel(extensionsHost), extensionsPanels, () => p.id); return p },
+    work: { none: 'each switch is written as soon as it is clicked' },
     tab: extensionsTab(id => { void closePanel(id) }),
     has: id => extensionsPanels.has(id),
   }))
   paneTypes.register(live(terminalLayout, {
     icon: 'terminal',
     create: () => { const p: TerminalPanel = peekYieldsTo(tracked(new TerminalPanel(host), panels, () => p.slotId)); return p },
+    work: { none: 'what runs in it lives in the daemon, and the terminal asks its own question before it stops' },
     tab: terminalTab({
       stateOf: id => ({ slot: slots.get(id), daemonReady: daemonIsReady, asleep: asleepPanes.has(id), suspended: isSuspendedPane(id), noSuspend: suspended.isNoSuspend(id) }),
       close: id => { void closePanel(id) },
@@ -6130,6 +6132,7 @@ function registerPlaceholders(manifest: ExtensionManifest, failed: boolean): voi
     paneTypes.register({
       ...t, hasSlot: false, icon: 'puzzle-piece',
       create: () => { const p: DisabledPane = tracked(new DisabledPane(placeholderHost), placeholders, () => p.id); return p },
+      work: { none: 'a message and a button, with no fields; the saved id and params stay as they are' },
       tab: disabledTab(id => closeSlotless(id)),
       has: id => placeholders.has(id) && (!t.owns || paneTypes.bySaved({ id, params: findPanel(id)?.params }) === paneTypes.get(t.id)),
       focus: id => placeholders.get(id)?.focus(),
