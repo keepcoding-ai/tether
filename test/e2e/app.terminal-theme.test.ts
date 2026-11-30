@@ -20,6 +20,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { DEFAULT_APPEARANCE, presetOf, type TerminalAppearance } from '../../app/shared/terminal-theme.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { pickFont } from './select-kit.ts'
 
 type TermOptions = { fontFamily: string; fontWeight: number | string; fontWeightBold: number | string; fontSize: number; lineHeight: number; letterSpacing: number; minimumContrastRatio: number; renderer: string; ligatures: boolean }
 type Hooks = {
@@ -259,7 +260,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     assert.ok(sample.fontFamily.startsWith('"Fira Code"'))
     assert.equal(await page.locator('#term-presets .preset-option').count(), 7)
     assert.equal(await page.locator('input[name=term-preset]:checked').getAttribute('value'), 'github')
-    assert.equal(await page.inputValue('#term-font'), 'fira-code')
+    assert.equal(await page.locator('#term-font').getAttribute('value'), 'fira-code')
     assert.equal(await page.inputValue('#term-weight'), '350')
     assert.equal(await page.inputValue('#term-size'), '14')
     assert.equal(await page.inputValue('#term-line-height'), '1.2')
@@ -303,7 +304,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     assert.equal((saved(home) as TerminalAppearance).preset, 'catppuccin', 'settings.json has the preset')
     assert.equal((await hooks.sample(page))!.background, (await hooks.theme(page, first))!.background, 'the sample sits on the panes\' background')
 
-    await page.selectOption('#term-font', 'ibm-plex-mono')
+    await pickFont(page, 'ibm-plex-mono')
     await waitAppearance(page, { font: 'ibm-plex-mono' })
     assert.equal(await hooks.fontLoaded(page, '350 14px "IBM Plex Mono"'), true, 'IBM Plex Mono loaded on switch')
     await assertPanes(page, ids, { ...DEFAULT_APPEARANCE, preset: 'catppuccin', font: 'ibm-plex-mono', ligatures: false }, 'IBM Plex Mono')
@@ -327,14 +328,14 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     assert.deepEqual(saved(home), { preset: 'catppuccin', font: 'ibm-plex-mono', fontWeight: 500, fontSize: 16, lineHeight: 1, ligatures: false })
 
     // Switching to Cascadia clamps the weight to its axis (200–700): 500 stays; the dialog shows the new range.
-    await page.selectOption('#term-font', 'cascadia-mono')
+    await pickFont(page, 'cascadia-mono')
     await waitAppearance(page, { font: 'cascadia-mono' })
     assert.equal(await page.locator('#term-weight').getAttribute('min'), '200')
     assert.ok((await hooks.options(page, first))!.fontFamily.startsWith('"Cascadia Mono Bundled"'))
 
     // 6b. The switch takes the default of each font chosen: Cascadia none (disabled), JetBrains Mono off, Fira Code on.
     assert.deepEqual(await ligaturesSwitch(page), { checked: false, disabled: true }, 'Cascadia Mono: off and disabled')
-    await page.selectOption('#term-font', 'jetbrains-mono')
+    await pickFont(page, 'jetbrains-mono')
     await waitAppearance(page, { font: 'jetbrains-mono' })
     assert.deepEqual(await ligaturesSwitch(page), { checked: false, disabled: false }, 'JetBrains Mono: off, can be turned on')
     assert.equal((await hooks.options(page, first))!.ligatures, false)
@@ -354,12 +355,12 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
       await savePaint(page, sampleSel, 'terminal-theme-sample-jetbrains-ligatures-on.png', 700, 130)
       assert.notEqual(jbOn.png, jbOff.png, 'JetBrains Mono (not installed) paints its ligatures')
     }
-    await page.selectOption('#term-font', 'fira-code')
+    await pickFont(page, 'fira-code')
     await waitAppearance(page, { font: 'fira-code', ligatures: true })
     assert.deepEqual(await ligaturesSwitch(page), { checked: true, disabled: false }, 'Fira Code: on again')
     for (const id of ids) assert.equal((await hooks.options(page, id))!.ligatures, true, `${id}: ligatures back on`)
     assert.equal((await hooks.sample(page))!.ligatures, true)
-    await page.selectOption('#term-font', 'cascadia-mono')
+    await pickFont(page, 'cascadia-mono')
     await waitAppearance(page, { font: 'cascadia-mono', ligatures: false })
     await assertInterface(page, 'Cascadia Mono Bundled', false)
 
@@ -396,7 +397,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     await page.evaluate(() => window.__tether.openTerminalTheme())
     await page.waitForSelector('#dlg-term-theme[open]')
     await page.check('input[name=term-preset][value=tokyo-night]')
-    await page.selectOption('#term-font', 'ubuntu-sans-mono')
+    await pickFont(page, 'ubuntu-sans-mono')
     await setInput(page, '#term-weight', '300')
     await waitAppearance(page, { preset: 'tokyo-night', font: 'ubuntu-sans-mono', fontWeight: 300 })
     await page.keyboard.press('Escape')
@@ -419,7 +420,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     // 6c. Fira Code with ligatures turned off survives a relaunch: the panes open without the addon.
     await page.evaluate(() => window.__tether.openTerminalTheme())
     await page.waitForSelector('#dlg-term-theme[open]')
-    await page.selectOption('#term-font', 'fira-code')
+    await pickFont(page, 'fira-code')
     await waitAppearance(page, { font: 'fira-code', ligatures: true })
     await page.uncheck('#term-ligatures')
     await waitAppearance(page, { ligatures: false })

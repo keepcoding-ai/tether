@@ -43,6 +43,7 @@ import type { RegencyLayout } from '../../extensions/regency/renderer/layout-rul
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
+import { pickOption } from './select-kit.ts'
 
 type SysRow = { key: string; text: string; state?: string; acts: string[]; panel?: string }
 type SysSnap = { column: string; section: string; dot: { foot: boolean; edge: boolean; tip: string }; view: { section: string; paints: number; rows: SysRow[]; empty?: string; foot: string } }
@@ -408,7 +409,7 @@ test('regency system: the column, processes, record, in use, red dot, ronda, pro
     await page.click('.rg-sys-tab[data-section="ronda"]')
     await until('two agents, no ronda', async () => { const s = await sys(); return s.view.rows.filter(r => r.key.startsWith('ronda:') && /sem ronda/.test(r.text)).length === 2 })
     await act(`ronda:${a}`, 'ronda-on').click()
-    await row(`ronda:${a}`).locator('[data-field="interval"]').selectOption('10m')
+    await pickOption(page, row(`ronda:${a}`).locator('[data-field="interval"]'), 'a cada 10 min')
     await row(`ronda:${a}`).locator('[data-field="criterion"]').fill('bateria verde')
     await inPanel(`ronda:${a}`, 'ronda-go').click()
     await until('ronda on', async () => { const r = await rowOf(`ronda:${a}`); return /a cada 10 min/.test(r?.text ?? '') && /até "bateria verde"/.test(r?.text ?? '') && !r?.panel })
@@ -427,7 +428,7 @@ test('regency system: the column, processes, record, in use, red dot, ronda, pro
     assert.equal(await page.evaluate(() => (document.activeElement as { dataset?: Record<string, string> } | null)?.dataset?.field), 'nudge', 'the field keeps the keyboard')
     assert.equal(await nudge.inputValue(), 'olhe a fila', 'and its text')
     await page.keyboard.type(' de novo')
-    await row(`ronda:${a}`).locator('[data-field="interval"]').selectOption('30m')
+    await pickOption(page, row(`ronda:${a}`).locator('[data-field="interval"]'), 'a cada 30 min')
     await inPanel(`ronda:${a}`, 'ronda-go').click()
     await until('remounted', async () => /a cada 30 min/.test((await rowOf(`ronda:${a}`))?.text ?? ''))
     const slotRonda = await page.evaluate(s => window.tether.request({ t: 'ronda-get', slotId: s }), a) as { ronda?: { nudge?: string; criterion?: string } }

@@ -50,7 +50,7 @@ const root = resolve(import.meta.dirname, '..', '..')
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
-const SHOTS = 'C:/atrium/.tmp/tether-efforts/m25'
+const SHOTS = process.env.TETHER_SHOT_DIR ?? join(root, 'test', 'e2e', 'artifacts')
 
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = {}
@@ -150,7 +150,7 @@ test('efforts select: open, keys, pick, Esc, type to filter', { timeout: 420_000
     await request('set', { effort: e2, status: 'doing' })
     await waitSnap('two cards', x => x.columns.some(c => c.ids.includes(e1)) && x.columns.some(c => c.ids.includes(e2)))
     assert.equal(await page.locator('.ef-wb select, .ef-layer select').count(), 0, 'no system <select> left in the Workbench')
-    const est = page.locator('.ef-fbar .tsel[aria-label="Estado"]')
+    const est = page.locator('.ef-fbar .tsel[data-label="Estado"]')
     assert.equal(await selectText(est), 'Estado: todos')
     assert.equal(await est.getAttribute('aria-haspopup'), 'menu')
     assert.equal(await est.getAttribute('aria-expanded'), 'false')
@@ -166,7 +166,7 @@ test('efforts select: open, keys, pick, Esc, type to filter', { timeout: 420_000
     await page.locator('#ctx-menu').waitFor({ state: 'detached' })
     assert.equal(await selectText(est), 'Andando', 'two down from "todos" is the second status')
     await waitSnap('the filter follows', x => x.filter.status === 'doing')
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Estado', 'the focus is back on the button')
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-label')), 'Estado', 'the focus is back on the button')
 
     // ---- 2. Esc closes and gives the focus back ----
     console.log('step 2')
@@ -177,7 +177,7 @@ test('efforts select: open, keys, pick, Esc, type to filter', { timeout: 420_000
     await page.locator('#ctx-menu').waitFor({ state: 'detached' })
     assert.equal(await est.getAttribute('aria-expanded'), 'false')
     assert.equal(await selectText(est), 'Andando', 'Esc picks nothing')
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Estado')
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-label')), 'Estado')
 
     // ---- 3. Space opens from the keyboard ----
     console.log('step 3')
@@ -193,7 +193,7 @@ test('efforts select: open, keys, pick, Esc, type to filter', { timeout: 420_000
     for (let i = 0; i < 9; i++) await page.evaluate(() => window.__tether.createDesk('after'))
     await page.evaluate(() => window.__tether.ext.efforts.open())
     await page.locator(`.ef-card[data-effort="${e1}"]`).click()
-    const mesa = page.locator('.ef-pr-v .tsel[aria-label="Mesa"]')
+    const mesa = page.locator('.ef-pr-v .tsel[data-label="Mesa"]')
     await mesa.waitFor()
     await mesa.click()
     await page.locator('#ctx-menu').waitFor()

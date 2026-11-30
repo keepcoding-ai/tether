@@ -31,6 +31,7 @@ import { USER } from '../../extensions/channels/rules.ts'
 import type { PaneSnapshot } from '../../extensions/channels/renderer/channel-pane.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
+import { pickOption } from './select-kit.ts'
 
 type Hooks = {
   panelIds(): string[]
@@ -337,7 +338,7 @@ test('channel pane: history, members, new lines, the place kept', { timeout: 420
     mine = await lastSay()
     assert.deepEqual(mine.to, [], 'no member by that name: text only')
     // The recipient picked in the box is the address too.
-    await page.selectOption(`.ch-pane[data-channel="${id}"] .ch-dsel`, nameB)
+    await pickOption(page, page.locator(`.ch-pane[data-channel="${id}"] .ch-dsel`), nameB)
     await box.fill('para a bancada')
     await page.keyboard.press('Enter')
     await waitView('the picked recipient line', x => x.rows.some(r => r.text === 'para a bancada'))

@@ -202,7 +202,7 @@ test('efforts workbench: cards in columns, live moves, filter, list, new effort'
 
     // ---- 5. the status filter ----
     console.log('step 5')
-    await pickOption(page, page.locator('.ef-fbar .tsel[aria-label="Estado"]'), 'Para conferir')
+    await pickOption(page, page.locator('.ef-fbar .tsel[data-label="Estado"]'), 'Para conferir')
     s = await waitSnap('only Para conferir', x => x.filter.status === 'review' && col(x, 'doing').length === 0)
     assert.deepEqual(col(s, 'review'), [e3])
     assert.equal(s.count.replace(/\s+/g, ' '), '1 de 3')
