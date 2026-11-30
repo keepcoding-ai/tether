@@ -15,6 +15,7 @@ test('settings schema: only the dotted top-level keys, with the registry types (
   assert.equal(s.properties['extensions.note.minimap']!.default, true)
   const size = s.properties['extensions.note.size']!
   assert.deepEqual([size.minimum, size.maximum, size.description], [1, 9, 'Tamanho: x'])
+  assert.equal(s.properties['extensions.enabled']!.type, 'array')
   assert.equal(s.properties['extensions.disabled']!.type, 'array')
   assert.equal(s.properties['ui'], undefined)
   assert.equal(s.properties['extensions'], undefined)

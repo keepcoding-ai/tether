@@ -6,6 +6,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { extChannel, mainIpc, uiIpc, type ExtTransport, type MainIpcTransport } from '../../app/shared/ext-ipc.ts'
 import { ConfigurationRegistry, normalizeSetting, readExtensionsSettings, withSetting, writeExtensionsSettings, type ExtensionsSettings } from '../../app/shared/vscode-configuration-registry.ts'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 import { activateExtensions } from '../../app/shared/ext-activation.ts'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { MainExtensionHost, type MainHostDeps } from '../../app/main/ext-host.ts'
@@ -104,18 +105,33 @@ describe('the settings registry', () => {
   })
 
   test('reads settings.json `extensions` tolerantly and writes it back with `disabled` first', () => {
-    assert.deepEqual(readExtensionsSettings(undefined), { disabled: [], values: {} })
-    assert.deepEqual(readExtensionsSettings([1]), { disabled: [], values: {} })
+    assert.deepEqual(readExtensionsSettings(undefined), { enabled: [], disabled: [], values: {} })
+    assert.deepEqual(readExtensionsSettings([1]), { enabled: [], disabled: [], values: {} })
     const s = readExtensionsSettings({ disabled: ['note', 7, 'Bad', 'note'], note: { wordWrap: false }, 'Bad.id': { x: 1 }, junk: 3 })
-    assert.deepEqual(s, { disabled: ['note'], values: { note: { wordWrap: false } } })
+    assert.deepEqual(s, { enabled: [], disabled: ['note'], values: { note: { wordWrap: false } } })
     assert.deepEqual(Object.keys(writeExtensionsSettings(withSetting(s, 'quick-open', 'max', 9))), ['disabled', 'note', 'quick-open'])
+  })
+
+  test('`enabled` reads as tolerantly as `disabled`, in both forms, survives a write, and is never an extension', () => {
+    for (const text of [
+      '{ "extensions.enabled": ["efforts", 7, "Bad", "efforts"], "extensions.disabled": ["note"], "extensions.note.wordWrap": false }',
+      '{ "extensions": { "enabled": ["efforts", 7, "Bad", "efforts"], "disabled": ["note"], "note": { "wordWrap": false } } }',
+    ]) {
+      const s = readExtensionsSettings(parseSettings(text).value.extensions)
+      assert.deepEqual(s, { enabled: ['efforts'], disabled: ['note'], values: { note: { wordWrap: false } } })
+      assert.deepEqual(readExtensionsSettings(writeExtensionsSettings(s)), s)
+      assert.deepEqual(withSetting(s, 'quick-open', 'max', 9).enabled, ['efforts'])
+      for (const list of ['enabled', 'disabled']) assert.equal(withSetting(s, list, 'x', true), s)
+    }
+    assert.deepEqual(readExtensionsSettings({ enabled: { x: true }, disabled: { x: true } }), { enabled: [], disabled: [], values: {} })
+    assert.deepEqual(readExtensionsSettings({ enabled: ['note'], disabled: ['note'] }), { enabled: ['note'], disabled: ['note'], values: {} })
   })
 
   test('properties by full key; undeclared keys read undefined; duplicate registration throws', () => {
     const r = new ConfigurationRegistry()
     const d = r.registerConfiguration({ id: 'note', properties: { wordWrap: { type: 'boolean', default: true, title: 'Quebra de linha' } } })
     assert.deepEqual(Object.keys(r.getConfigurationProperties()), ['extensions.note.wordWrap'])
-    const settings: ExtensionsSettings = { disabled: [], values: { note: { wordWrap: 'x' } } }
+    const settings: ExtensionsSettings = { enabled: [], disabled: [], values: { note: { wordWrap: 'x' } } }
     assert.equal(r.read(settings, 'note', 'wordWrap'), true)
     assert.equal(r.read(settings, 'note', 'other'), undefined)
     assert.throws(() => r.registerConfiguration({ id: 'note', properties: {} }))
@@ -164,13 +180,13 @@ describe('Electron main extension host', () => {
     ipc.renderer.on('tether:ext-setting', c => seenRenderer.push(c))
     ipc.renderer.send('extsettings:set', 'note', 'wordWrap', false)
     assert.equal(api!.settings.get('wordWrap'), false)
-    assert.deepEqual(stored(), { disabled: [], values: { note: { wordWrap: false } } })
+    assert.deepEqual(stored(), { enabled: [], disabled: [], values: { note: { wordWrap: false } } })
     ipc.renderer.send('extsettings:set', 'note', 'wordWrap', 'garbage') // normalized: the default
     ipc.renderer.send('extsettings:set', 'Note', 'wordWrap', true) // refused: not an id
     ipc.renderer.send('extsettings:set', 'note', 'obj', { a: 1 }) // refused: not a setting value
     assert.deepEqual(seenMain, [false, true])
     assert.deepEqual(seenRenderer, [{ id: 'note', key: 'wordWrap', value: false }, { id: 'note', key: 'wordWrap', value: true }])
-    assert.deepEqual(ipc.renderer.sendSync('extsettings:get-sync'), { disabled: [], values: { note: { wordWrap: true } } })
+    assert.deepEqual(ipc.renderer.sendSync('extsettings:get-sync'), { enabled: [], disabled: [], values: { note: { wordWrap: true } } })
   })
 
   test('extensions:list serves the main manifests, the disabled list and the failures', async () => {

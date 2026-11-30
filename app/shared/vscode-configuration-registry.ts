@@ -13,7 +13,8 @@
 // `extensions.<id>` for an extension (the default; F9 §4.6). The schema is the types tether needs (boolean, string with an
 // optional enum and its labels, number and integer with optional bounds) instead of JSON Schema, plus what the settings
 // page shows (title, description, section, order); an invalid stored value reads as the default, as VS Code's
-// validation falls back. Also here: the `extensions.disabled` list (F9 decision 3).
+// validation falls back. Also here: the `extensions.enabled` and
+// `extensions.disabled` lists, the person's explicit choices (F9 decision 3).
 // Left out: scopes, overrides by language, policy, the change event (settings.json is the store; main broadcasts). Pure.
 import { toDisposable, type IDisposable } from './vscode-lifecycle.ts'
 
@@ -58,8 +59,9 @@ export interface ConfigurationProperty {
   node: string
 }
 
-/** The `extensions` object of settings.json: `disabled` plus one object per extension id. */
+/** The `extensions` object of settings.json: the person's explicit choices (an id in both lists is off) plus one object per extension id. */
 export interface ExtensionsSettings {
+  enabled: string[]
   disabled: string[]
   values: Record<string, Record<string, unknown>>
 }
@@ -193,24 +195,29 @@ export class ConfigurationRegistry {
 }
 
 const ID = /^[a-z0-9][a-z0-9-]*$/
+/** The keys of `extensions` that are lists of ids, never an extension's values. */
+const LISTS: readonly string[] = ['enabled', 'disabled']
 
-/** settings.json's `extensions` object, tolerant: a missing or malformed one is "nothing disabled, nothing set". */
+const readIds = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((s): s is string => typeof s === 'string' && ID.test(s)))] : [])
+
+/** settings.json's `extensions` object, tolerant: a missing or malformed one is "nothing chosen, nothing set". */
 export function readExtensionsSettings(raw: unknown): ExtensionsSettings {
-  const out: ExtensionsSettings = { disabled: [], values: {} }
+  const out: ExtensionsSettings = { enabled: [], disabled: [], values: {} }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (k === 'disabled') { if (Array.isArray(v)) out.disabled = [...new Set(v.filter((s): s is string => typeof s === 'string' && ID.test(s)))] }
+    if (k === 'enabled' || k === 'disabled') out[k] = readIds(v)
     else if (ID.test(k) && v && typeof v === 'object' && !Array.isArray(v)) out.values[k] = { ...(v as Record<string, unknown>) }
   }
   return out
 }
 
-/** The `extensions` object to write back (`disabled` first, then each extension's values). */
+/** The `extensions` object to write back (`disabled` first, `enabled` when it has ids, then each extension's values). */
 export function writeExtensionsSettings(s: ExtensionsSettings): Record<string, unknown> {
-  return { disabled: [...s.disabled], ...s.values }
+  return { disabled: [...s.disabled], ...(s.enabled.length ? { enabled: [...s.enabled] } : {}), ...s.values }
 }
 
-/** `settings` with `<id>.<key>` set to `value` (normalized by the caller). */
+/** `settings` with `<id>.<key>` set to `value` (normalized by the caller); a list's name is not an extension: nothing changes. */
 export function withSetting(s: ExtensionsSettings, id: string, key: string, value: SettingValue): ExtensionsSettings {
-  return { disabled: s.disabled, values: { ...s.values, [id]: { ...s.values[id], [key]: value } } }
+  if (LISTS.includes(id)) return s
+  return { ...s, values: { ...s.values, [id]: { ...s.values[id], [key]: value } } }
 }

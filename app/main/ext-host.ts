@@ -137,7 +137,7 @@ export class MainExtensionHost {
   setSetting(id: string, key: string, value: unknown): void {
     if (!ID.test(id) || !KEY.test(key) || !isValue(value)) return
     const schema = this.configuration.schemaOf(id, key)
-    const v = schema ? this.configuration.read({ disabled: [], values: { [id]: { [key]: value } } }, id, key)! : value
+    const v = schema ? this.configuration.read({ enabled: [], disabled: [], values: { [id]: { [key]: value } } }, id, key)! : value
     try {
       this.deps.writeSettings(withSetting(this.deps.readSettings(), id, key, v))
     } catch (e) {

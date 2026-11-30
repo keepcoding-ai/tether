@@ -52,7 +52,7 @@ test('readAt normalizes against the schema; isConfigured is whether the file hol
 test('the legacy extension accessors still answer by node id and relative key', () => {
   const r = registry()
   assert.equal(r.schemaOf('note', 'minimap')?.title, 'b')
-  assert.equal(r.read({ disabled: [], values: { note: { minimap: false } } }, 'note', 'minimap'), false)
+  assert.equal(r.read({ enabled: [], disabled: [], values: { note: { minimap: false } } }, 'note', 'minimap'), false)
   assert.equal(r.schemaAt('extensions.note.minimap')?.title, 'b')
 })
 

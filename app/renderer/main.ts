@@ -6053,7 +6053,7 @@ function registerCorePaneTypes(): void {
 // main's broadcasts; the ones listed in `extensions.disabled` are skipped (that takes effect at the next start).
 const extensionStore = new DisposableStore()
 const configuration = new ConfigurationRegistry()
-let extSettings: ExtensionsSettings = { disabled: [], values: {} }
+let extSettings: ExtensionsSettings = { enabled: [], disabled: [], values: {} }
 const extSettingListeners = new Map<string, Set<(value: SettingValue) => void>>()
 /** The ≡ menu: the core's items and groups, plus what extensions contribute (built once by setupMenu). */
 const menuRegistry = coreMenuRegistry()
@@ -6324,7 +6324,7 @@ function activateRendererExtensions(): void {
         get: <T extends SettingValue>(key: string) => configuration.read(extSettings, id, key) as T | undefined,
         set: (key, value) => {
           const schema = configuration.schemaOf(id, key)
-          const v = schema ? configuration.read({ disabled: [], values: { [id]: { [key]: value } } }, id, key)! : value
+          const v = schema ? configuration.read({ enabled: [], disabled: [], values: { [id]: { [key]: value } } }, id, key)! : value
           window.tether.setExtSetting(id, key, v)
         },
         onChange: (key, listener) => {

@@ -12,7 +12,8 @@
 // Adapted: tether's SettingSchema (boolean, string with enum and labels, number, integer) maps to the JSON Schema keywords
 // VS Code emits (type, default, description, enum, enumDescriptions, minimum, maximum). Like VS Code's, the file is flat
 // (`"ui.deskLine"`, what the app writes, app/shared/settings-file.ts): only the dotted keys are properties; a nested object
-// still reads (toValuesTree) but is not suggested. `extensions.disabled` is the one property no node declares. Pure.
+// still reads (toValuesTree) but is not suggested. `extensions.enabled` and `extensions.disabled` are the
+// properties no node declares. Pure.
 import type { ConfigurationNode, SettingSchema } from './vscode-configuration-registry.ts'
 
 export const SETTINGS_SCHEMA_URI = 'tether://schemas/settings'
@@ -33,6 +34,11 @@ export function propertySchema(s: SettingSchema): Json {
   return out
 }
 
+const EXTENSIONS_ENABLED: Json = {
+  type: 'array', items: { type: 'string' }, default: [],
+  description: 'Extensões ligadas por escolha (valem a partir do próximo início do app).',
+}
+
 const EXTENSIONS_DISABLED: Json = {
   type: 'array', items: { type: 'string' }, default: [],
   description: 'Extensões desativadas (valem a partir do próximo início do app).',
@@ -40,7 +46,7 @@ const EXTENSIONS_DISABLED: Json = {
 
 /** The schema of settings.json for the nodes registered now (core first, then extensions, as the registry orders them). */
 export function generateSettingsSchema(nodes: readonly ConfigurationNode[]): Json {
-  const flat: Record<string, Json> = { 'extensions.disabled': EXTENSIONS_DISABLED }
+  const flat: Record<string, Json> = { 'extensions.enabled': EXTENSIONS_ENABLED, 'extensions.disabled': EXTENSIONS_DISABLED }
   for (const node of nodes) {
     const prefix = node.prefix ?? `extensions.${node.id}`
     for (const [key, s] of Object.entries(node.properties)) {

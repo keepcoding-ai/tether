@@ -575,7 +575,7 @@ const settingsStore = new SettingsStore({
  * The settings written as one flat key whose value is an object or array (VS Code's `files.exclude`): the app's own state
  * objects, not in the registry. `extensionState` holds one such key per extension (`extensionState.<id>`).
  */
-const WHOLE_SETTINGS = ['terminal', 'confirmations', 'window', 'notes', 'extensions.disabled']
+const WHOLE_SETTINGS = ['terminal', 'confirmations', 'window', 'notes', 'extensions.enabled', 'extensions.disabled']
 /** How many segments of a settings path form its flat key: a registry key, a whole-object setting, else the whole path. */
 function settingKeyLength(path: readonly string[]): number {
   if (path[0] === EXTENSION_STATE_KEY) return 2

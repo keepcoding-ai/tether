@@ -186,7 +186,7 @@ test('app extensions (F9 0b): generated ≡ menu equals the old one + "Extensõe
       return out
     })
     assert.deepEqual(bus, ['no-handler', 'refused'])
-    assert.deepEqual(await page.evaluate(() => window.tether.extSettingsSync()), { disabled: ['nada', 'computer'], values: { demo: { flag: true } } })
+    assert.deepEqual(await page.evaluate(() => window.tether.extSettingsSync()), { enabled: [], disabled: ['nada', 'computer'], values: { demo: { flag: true } } })
     await page.evaluate(() => { window.__seen = []; window.tether.onExtSetting(c => window.__seen!.push(c)); window.tether.setExtSetting('demo', 'flag', false) })
     await page.waitForFunction(() => (window.__seen ?? []).length === 1)
     assert.deepEqual(await page.evaluate(() => window.__seen), [{ id: 'demo', key: 'flag', value: false }])
