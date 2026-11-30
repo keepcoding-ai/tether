@@ -195,13 +195,13 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     // ---- 4b. Alt+click on the CHANNEL's own tab (a tab of any type), now in the background: the card holds the live channel ----
     console.log('step 4b')
     // The channel sits in a group of its own: a note opened after a click on its tab joins that group and takes the front.
-    const chTab = page.locator(`.ch-tab[data-channel="${hz}"]`)
+    const chTab = page.locator(`.tether-tab[data-pane-type="channel"][data-slot="channel:${hz}"]`)
     const chPane = await page.evaluate(id => window.__tether.panelIds().find(p => p.includes(id))!, hz)
     await chTab.click()
     const notePath = join(home, 'canal-espiar.md')
     writeFileSync(notePath, '# Nota\n')
     await page.evaluate(p => window.__tether.openNote(p), notePath)
-    await page.waitForFunction(id => document.querySelector(`.ch-tab[data-channel="${id}"]`)?.closest('.dv-tab')?.classList.contains('dv-active-tab') === false, hz)
+    await page.waitForFunction(id => document.querySelector(`.tether-tab[data-pane-type="channel"][data-slot="channel:${id}"]`)?.closest('.dv-tab')?.classList.contains('dv-active-tab') === false, hz)
     await chTab.click({ modifiers: ['Alt'] })
     await page.waitForSelector('#peek[data-open="true"]')
     await page.waitForFunction(id => window.__tether.peekState().pane === id, chPane)

@@ -232,7 +232,7 @@ test('desk channel on the screen: given by the gesture, followed by the desk, cl
 
     // ---- 5. the desk's channel is never closed or reopened by hand ----
     console.log('step 5')
-    await page.locator('.ch-tab', { hasText: `#${slug}` }).first().click({ button: 'right' })
+    await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: `#${slug}` }).first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     assert.ok(!(await menuLabels()).some(l => l.startsWith('Encerrar canal') || l.startsWith('Reabrir canal')), (await menuLabels()).join(' | '))
     await closeMenu()
@@ -249,7 +249,7 @@ test('desk channel on the screen: given by the gesture, followed by the desk, cl
     assert.equal(s.composer, undefined, 'a closed channel has no speaking box')
     await page.screenshot({ path: join(SHOTS, 'canal-da-mesa-encerrado.png') })
     assert.ok(s.members.length > 0, 'still readable: the members stay on the record')
-    await page.locator('.ch-tab', { hasText: `#${slug}` }).first().click({ button: 'right' })
+    await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: `#${slug}` }).first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     assert.ok(!(await menuLabels()).some(l => l.startsWith('Reabrir canal')), 'no hand reopen for the desk channel')
     await closeMenu()

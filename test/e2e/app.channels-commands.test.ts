@@ -287,7 +287,7 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     await closeMenu()
 
     // The channel's own tab: close it (with a dialog), reopen it; the desk's channel has neither.
-    const chanTab = (id: string) => page.locator('.ch-tab', { hasText: id === deskId ? '#obra' : '#conferencia' }).first()
+    const chanTab = (id: string) => page.locator('.tether-tab[data-pane-type="channel"]', { hasText: id === deskId ? '#obra' : '#conferencia' }).first()
     await chanTab(deskId).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     assert.ok(!(await menuLabels()).some(l => l.startsWith('Encerrar canal') || l.startsWith('Reabrir canal')), 'the desk channel is never closed by hand')

@@ -207,7 +207,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
     // The tab's right click draws the very same rows (one place builds both).
-    await page.locator('.ch-tab', { hasText: '#horizontes' }).first().click({ button: 'right' })
+    await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: '#horizontes' }).first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     assert.deepEqual((await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim()), moreLabels)
     await page.keyboard.press('Escape')
@@ -274,7 +274,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await page.waitForFunction(() => document.activeElement?.classList.contains('ch-join') === true)
 
     // The channel's tab menu has the gesture, and closing (from the menus hook).
-    await page.locator('.ch-tab', { hasText: '#horizontes' }).first().click({ button: 'right' })
+    await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: '#horizontes' }).first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     const labels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim())
     assert.ok(labels.includes('Chamar agente…') && labels.includes('Encerrar canal…'), `tab menu: ${labels.join(' | ')}`)
