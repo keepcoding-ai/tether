@@ -38,8 +38,11 @@ export interface ChannelAfarHost {
   starPane(channel: string, on: boolean): Promise<void>
 }
 
-/** A device with `channels` but no tree: 'no-scope' would say it may not do this at all, which is not the case. */
-const NO_TREE_TEXT = 'Este aparelho não vê a árvore do tether, e sem ela não mostra o favorito. Peça a permissão de ver a Regência.'
+/**
+ * A device with `channels` but no tree: 'no-scope' would say it may not do this at all, which is not the case. The tree is
+ * missing for three causes (no `regency:read`, too large, or not arrived yet), so the words blame none of them.
+ */
+const NO_TREE_TEXT = 'Este aparelho não está recebendo a lista da Regência. Sem ela, não dá para ver nem mudar os favoritos.'
 
 export type StarOutcome = { ok: true } | { refusal: string }
 
@@ -58,7 +61,8 @@ export class ChannelAfar implements ChannelAfarHost {
   }
 
   /**
-   * The device may put a star (the scope `channels`) and holds the tree (the scope `regency:read`): the star lives in the tree,
+   * The device may put a star (the scope `channels`) and holds the tree (which needs `regency:read` and may also be missing
+   * because it is too large or has not arrived yet): the star lives in the tree,
    * and the list made from the marks alone carries none, so a star put without it could be neither seen nor taken off.
    * Read at every paint and every menu, never kept; a kept tree with the app closed still counts.
    */
