@@ -197,6 +197,7 @@ export class DaemonExtensionHost implements IDisposable {
       launch: { use: (mw) => { const step: LaunchStep = { id, mw: perf.wrap(`ext:${id}:plan`, mw) }; this.middlewares.push(step); return own.add(removing(this.middlewares, step)) } },
       doctor: { register: (check) => { this.checks.push(check); return own.add(removing(this.checks, check)) } },
       traces: { register: (source) => { this.traceSources.push(source); return own.add(removing(this.traceSources, source)) } },
+      extensions: { isActive: (extId) => this.activated.includes(extId) },
       settings: { get: <T>(key: string): T | undefined => treeValueAt(this.userSettings.get(), key) as T | undefined },
       profiles: {
         get: (pid) => this.profileStore.profiles().find((p) => p.id === pid),

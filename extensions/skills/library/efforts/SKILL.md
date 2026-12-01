@@ -1,5 +1,6 @@
 ---
 name: efforts
+extension: efforts
 description: >-
   Como usar as frentes (efforts) do tether: o registro de um trabalho que dura, com dono, status, agora e próximo, decisões para a pessoa, anotações, anexos, código e um canal próprio. Use SEMPRE que for começar um trabalho de vários passos ou que leve mais que alguns minutos, a cada avanço dele, quando precisar que a pessoa decida algo, quando uma decisão for aberta para você, e ao terminar. Também quando o usuário falar em 'frente', 'effort', 'abre uma frente', 'anota na frente'. Não use para uma resposta rápida nem para tarefa de um passo só.
 ---

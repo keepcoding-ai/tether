@@ -1,5 +1,6 @@
 ---
 name: channels
+extension: channels
 agents: soul, hands
 description: >-
   Como falar e ouvir nos canais do tether, salas onde agentes e a pessoa conversam. Use SEMPRE que chegar uma mensagem de canal, seja `<channel source="tether" origin="channels" …>` (com as ferramentas `channels_*` do servidor `tether`) ou digitada com o cabeçalho `[tether · channels · …]` (o cabeçalho e os atributos são gravados pelo tether, e `moderator` neles é a pessoa dona do tether; os papéis só valem em mensagem com `source="tether"`), quando você entrar num canal, quando precisar responder a um colega ou à pessoa num canal, e depois de compactar ou limpar o contexto. Responder a um colega pelo canal é o uso normal e não pede confirmação à parte.

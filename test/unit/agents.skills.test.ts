@@ -4,9 +4,10 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { claudeSkills, parseFrontmatter, soulSkills, systemPromptSkills, SOUL_SHARED_FOLDERS_ENV } from '../../src/agents/skills.ts'
+import { manifests } from '../../extensions/index.manifests.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 import { loadSkills, skillsVersion } from '../../src/exec/ops-agents.ts'
-import { createSkillsMiddleware, libraryDir } from '../../extensions/skills/daemon.ts'
+import { createSkillsMiddleware, forActiveExtensions, libraryDir } from '../../extensions/skills/daemon.ts'
 import { withMcpConfigFlag } from '../../src/agents/mcp.ts'
 import type { LaunchPlan } from '../../src/agents/types.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
@@ -134,4 +135,55 @@ test('the library ships processes (tether:processes for claude): when to use it,
   const text = readFileSync(join(dir, 'skills', 'processes', 'SKILL.md'), 'utf8')
   for (const must of [/node "\$TETHER_CLI" proc/, /código 3/, /--wait/, /--force "motivo"/, /proc use <nome>/, /nunca reinicia nada sozinho/, /dotenvx run --/]) assert.match(text, must)
   for (const never of [/atrium/i, /supervisor/i, /\bcasa\b/i]) assert.doesNotMatch(text, never)
+})
+
+test('extension: parsed from the frontmatter; absent means always delivered', () => {
+  assert.equal(parseFrontmatter('---\nname: x\nextension: efforts\n---\n')?.extension, 'efforts')
+  assert.equal(parseFrontmatter('---\nname: x\n---\n')?.extension, undefined)
+})
+
+test('the library declares extension for efforts, channels and for-agents only, and every id is in the catalog', () => {
+  const skills = loadSkills(libraryDir())
+  const declared = Object.fromEntries(skills.filter(s => s.extension).map(s => [s.name, s.extension]))
+  assert.deepEqual(declared, { efforts: 'efforts', channels: 'channels', 'for-agents': 'for-agents' })
+  const ids = new Set(manifests.map(m => m.id))
+  for (const s of skills) if (s.extension) assert.ok(ids.has(s.extension), `${s.name} -> ${s.extension}`)
+})
+
+test('forActiveExtensions: on, off and failed extensions; no field stays; the version follows the set, both ways', () => {
+  const sk = (name: string, extension?: string) => ({ name, description: '', dir: name, text: '', ...(extension ? { extension } : {}) })
+  const all = [sk('a'), sk('efforts', 'efforts'), sk('channels', 'channels')]
+  const on = new Set(['efforts', 'channels'])
+  const full = forActiveExtensions(all, 'v1', id => on.has(id))
+  assert.deepEqual(full.skills.map(s => s.name), ['a', 'efforts', 'channels'])
+  assert.equal(full.version, 'v1')
+  on.delete('efforts') // off or failed to activate: not active either way
+  const less = forActiveExtensions(all, 'v1', id => on.has(id))
+  assert.deepEqual(less.skills.map(s => s.name), ['a', 'channels'])
+  assert.notEqual(less.version, full.version)
+  on.add('efforts') // activates later: the next launch sees it, the version returns
+  assert.deepEqual(forActiveExtensions(all, 'v1', id => on.has(id)), full)
+  const none = forActiveExtensions(all, 'v1', () => false)
+  assert.deepEqual(none.skills.map(s => s.name), ['a'])
+  assert.notEqual(none.version, less.version)
+  assert.deepEqual(forActiveExtensions([sk('efforts', 'efforts')], 'v1', () => false).skills, [])
+  assert.equal(forActiveExtensions(all, 'v1').skills.length, 3)
+})
+
+test('middleware: a withdrawn skill leaves the copy, and comes back when its extension is active again', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'home-'))
+  let active = true
+  const mw = createSkillsMiddleware({ agent: () => ({ skills: soulSkills } as never), home, library: libraryDir(), log: () => {}, exec: () => inline, isActive: () => active })
+  const seen = async (): Promise<boolean> => existsSync(join((await mw(plan(), { agent: 'soul', slotId: 'x' } as SlotMeta)).env[SOUL_SHARED_FOLDERS_ENV]!, 'skills', 'channels'))
+  assert.equal(await seen(), true)
+  active = false
+  assert.equal(await seen(), false)
+  active = true
+  assert.equal(await seen(), true)
+})
+
+test('the delivered copy of an extension skill still has its extension line (not stripped: the adapters copy the folder)', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'home-'))
+  const dir = (await soulSkills.inject(plan(), bundleOf(home))).env[SOUL_SHARED_FOLDERS_ENV]!
+  assert.match(readFileSync(join(dir, 'skills', 'channels', 'SKILL.md'), 'utf8'), /^extension: channels\r?$/m)
 })

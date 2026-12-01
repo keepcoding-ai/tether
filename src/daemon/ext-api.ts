@@ -86,6 +86,8 @@ export interface TetherDaemon extends DoorApi {
   doctor: { register(check: () => Promise<DaemonCheck>): IDisposable }
   /** The logs `tether trace` reads (src/trace/timeline.ts, through src/agents/load.ts): the agents' browser tools register theirs. */
   traces: { register(source: TraceSource): IDisposable }
+  /** Which extensions are active in this host right now (read live, at call time: one that activates later answers true from then on). */
+  extensions: { isActive(id: string): boolean }
   /** Reads a key of <home>/settings.json (undefined when absent or unreadable). */
   settings: { get<T>(key: string): T | undefined }
   /** The launch profiles (<home>/profiles.json, re-read when it changes on disk). */

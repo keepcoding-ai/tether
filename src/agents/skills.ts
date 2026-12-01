@@ -18,6 +18,8 @@ export interface TetherSkill {
   description: string
   /** Frontmatter `agents:` (comma separated): the engines that receive this skill. Absent = every engine. */
   agents?: string[]
+  /** Frontmatter `extension:` (an extension id): the skill serves only that extension and is handed out only while it is active in tetherd. Absent = always. */
+  extension?: string
   /** The folder holding SKILL.md (and anything it ships with). */
   dir: string
   /** SKILL.md's full text. */
@@ -40,7 +42,7 @@ export interface AgentSkills {
 }
 
 /** `name` and `description` from a SKILL.md's frontmatter (folded `>-` blocks joined); undefined without a frontmatter name. */
-export function parseFrontmatter(text: string): { name: string; description: string; agents?: string[] } | undefined {
+export function parseFrontmatter(text: string): { name: string; description: string; agents?: string[]; extension?: string } | undefined {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
   if (!m) return undefined
   const lines = m[1]!.split(/\r?\n/)
@@ -58,7 +60,7 @@ export function parseFrontmatter(text: string): { name: string; description: str
   }
   if (!fields.name) return undefined
   const agents = (fields.agents ?? '').split(',').map(a => a.trim()).filter(Boolean)
-  return { name: fields.name, description: fields.description ?? '', ...(agents.length ? { agents } : {}) }
+  return { name: fields.name, description: fields.description ?? '', ...(agents.length ? { agents } : {}), ...(fields.extension ? { extension: fields.extension } : {}) }
 }
 
 /** The skills meant for one engine: those with no `agents:` restriction, plus those that name it. */

@@ -1,5 +1,6 @@
 ---
 name: for-agents
+extension: for-agents
 agents: soul, hands
 description: >-
   Como comandar as mesas e guias que a pessoa deu a você no tether. Use quando chegar um aviso do tether (cabeçalho `[tether · for-agents · …]`) sobre uma mesa ou guia, quando a pessoa pedir para você comandar, abrir, acompanhar ou responder outra guia, e depois de compactar ou limpar o contexto, para reencontrar o que é seu.
