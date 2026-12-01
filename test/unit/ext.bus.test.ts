@@ -11,7 +11,7 @@ import { activateExtensions } from '../../app/shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
 import { resolveExtensions } from '../../app/shared/ext-state.ts'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
-import { MainExtensionHost, type MainHostDeps } from '../../app/main/ext-host.ts'
+import { MainExtensionHost, type MainExtensionsList, type MainHostDeps } from '../../app/main/ext-host.ts'
 import type { TetherMain } from '../../app/main/ext-api.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
 import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.ts'
@@ -147,7 +147,7 @@ const manifest = (id: string, extra: Partial<ExtensionManifest> = {}): Extension
 
 describe('Electron main extension host', () => {
   /** By default the catalog is `list`, all of it at the `default` level. */
-  function setup(list: ExtensionEntry<TetherMain>[], initial: unknown = {}, catalog: readonly ExtensionManifest[] = list.map(e => e.manifest), product: ProductExtensions = { builtin: [], default: catalog.map(m => m.id), companions: {} }) {
+  function setup(list: ExtensionEntry<TetherMain>[], initial: unknown = {}, catalog: readonly ExtensionManifest[] = list.map(e => e.manifest), product: ProductExtensions = { builtin: [], default: catalog.map(m => m.id), companions: {} }, daemonFailed: MainHostDeps['daemonFailed'] = () => undefined) {
     const ipc = fakeIpc()
     let stored = readExtensionsSettings(initial)
     let file: Record<string, unknown> = {}
@@ -155,7 +155,7 @@ describe('Electron main extension host', () => {
     let writes = 0
     const host = new MainExtensionHost(list, {
       catalog, product, home: 'H', userDir: 'H', dist: 'D', ipc: ipc.main, broadcast: ipc.broadcast, window: () => undefined,
-      readSettings: () => stored, writeSettings: s => { stored = s; writes++ }, log: m => logs.push(m),
+      readSettings: () => stored, writeSettings: s => { stored = s; writes++ }, log: m => logs.push(m), daemonFailed,
       readFile: () => ({ ...file, extensions: writeExtensionsSettings(stored) }),
       writeFile: f => { file = f; stored = readExtensionsSettings(f.extensions) },
     })
@@ -197,7 +197,21 @@ describe('Electron main extension host', () => {
   test('extensions:list serves the main manifests, the choices and the failures', async () => {
     const { ipc, host } = setup([{ manifest: manifest('a'), activate: () => { throw new Error('x') } }, { manifest: manifest('b'), activate: () => { } }], { disabled: ['b'] })
     host.activate()
-    assert.deepEqual(await ipc.renderer.invoke('extensions:list'), { manifests: [manifest('a'), manifest('b')], choices: { enabled: [], disabled: ['b'] }, failed: [{ id: 'a', error: 'x' }] })
+    assert.deepEqual(await ipc.renderer.invoke('extensions:list'), { manifests: [manifest('a'), manifest('b')], choices: { enabled: [], disabled: ['b'] }, activeChoices: { enabled: [], disabled: ['b'] }, failed: [{ id: 'a', error: 'x' }] })
+  })
+
+  test('extensions:list keeps the choices main activated with, and says what failed in tetherd only when it is known', async () => {
+    let daemonFailed: MainExtensionsList['daemonFailed']
+    const { ipc, host } = setup([{ manifest: manifest('a'), activate: () => { } }], {}, undefined, undefined, () => daemonFailed)
+    const list = async () => await ipc.renderer.invoke('extensions:list') as MainExtensionsList
+    assert.ok(!('activeChoices' in await list()), 'nothing activated yet')
+    host.activate()
+    await ipc.renderer.invoke('extensions:set-enabled', 'a', false)
+    const answer = await list()
+    assert.deepEqual([answer.choices, answer.activeChoices], [{ enabled: [], disabled: ['a'] }, { enabled: [], disabled: [] }])
+    assert.ok(!('daemonFailed' in answer), 'no tetherd, or an older one')
+    daemonFailed = [{ id: 'pause', error: 'boom' }]
+    assert.deepEqual((await list()).daemonFailed, daemonFailed)
   })
 
   test('only an extension that is on registers its settings', () => {

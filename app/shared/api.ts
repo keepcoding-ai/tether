@@ -41,8 +41,12 @@ export type SettingWriteResult = { ok: true } | { ok: false; message: string }
 /** settings:file: the file as main knows it (text null when it does not exist). */
 export interface SettingsFileState { path: string; text: string | null; errors: SettingsError[] }
 export interface ExtSettingChange { id: string; key: string; value: SettingValue }
-/** Main's side of the "Extensões" screen: its manifests, the person's choices now (the renderer resolves them, ext-state.ts), and what failed to activate there. */
-export interface MainExtensionsList { manifests: ExtensionSummary[]; choices: ExtensionChoices; failed: { id: string; error: string }[] }
+/**
+ * Main's side of the "Extensões" screen: its manifests, the person's choices now (the renderer resolves them, ext-state.ts),
+ * the ones main activated with (absent before that), what failed to activate there, and what failed in the connected
+ * tetherd (absent: not known; no tetherd, or an older one).
+ */
+export interface MainExtensionsList { manifests: ExtensionSummary[]; choices: ExtensionChoices; activeChoices?: ExtensionChoices; failed: { id: string; error: string }[]; daemonFailed?: { id: string; error: string }[] }
 
 export type { Profile, ProfileInput }
 

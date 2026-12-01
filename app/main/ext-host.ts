@@ -3,7 +3,8 @@
 // settings and listing to the renderer:
 //   extsettings:get-sync  (sendSync) the `extensions` object of settings.json, read before the renderer activates
 //   extsettings:set       one value `<id>.<key>`; normalized by the schema when main knows it; broadcast as tether:ext-setting
-//   extensions:list       the main-side manifests, the person's choices and what failed, for the "Extensões" screen
+//   extensions:list       the main-side manifests, the person's choices (now and at the activation) and what failed (here
+//                         and in tetherd), for the "Extensões" screen
 //   extensions:set-enabled  the screen's toggle: the choices after turning an id on or off (chooseExtension; takes effect
 //                           at the next start, decision 3); answers the choices in force
 // The extensions' own traffic goes on the bus (app/shared/ext-ipc.ts). No Electron import at runtime: main.ts passes
@@ -44,6 +45,8 @@ export interface MainHostDeps {
   readFile(): Record<string, unknown>
   writeFile(file: Record<string, unknown>): void
   log(msg: string): void
+  /** What failed to activate in the connected tetherd; undefined: not known. */
+  daemonFailed?(): MainExtensionsList['daemonFailed']
   /** Moves a path to the system's trash (shell.trashItem); absent in the unit tests. */
   trash?(path: string): Promise<void>
   /** One extension's native surfaces (app/main/surfaces.ts); absent in the unit tests. */
@@ -84,6 +87,8 @@ export class MainExtensionHost {
   readonly configuration = new ConfigurationRegistry()
   private readonly listeners = new Map<string, Set<(value: SettingValue) => void>>()
   private result: ActivationResult = { active: [], disabled: [], failed: [] }
+  /** The choices main activated with, its own while it lives (a window made again reads the file again). */
+  private activeChoices: ExtensionChoices | undefined
   private readonly webviewGuards = new Set<(host: WebContents) => void>()
   private readonly deps: MainHostDeps
   private readonly list: readonly ExtensionEntry<TetherMain>[]
@@ -93,14 +98,21 @@ export class MainExtensionHost {
     this.deps = deps
     deps.ipc.on('extsettings:get-sync', (e: { returnValue?: unknown }) => { e.returnValue = deps.readSettings() })
     deps.ipc.on('extsettings:set', (_e, id: unknown, key: unknown, value: unknown) => { if (typeof id === 'string' && typeof key === 'string') this.setSetting(id, key, value) })
-    deps.ipc.handle('extensions:list', (): MainExtensionsList => ({ manifests: this.list.map(e => summaryOf(e.manifest)), choices: this.choices(), failed: this.result.failed }))
+    deps.ipc.handle('extensions:list', (): MainExtensionsList => {
+      const daemonFailed = deps.daemonFailed?.()
+      return {
+        manifests: this.list.map(e => summaryOf(e.manifest)), choices: this.choices(), failed: this.result.failed,
+        ...(this.activeChoices ? { activeChoices: this.activeChoices } : {}), ...(daemonFailed ? { daemonFailed } : {}),
+      }
+    })
     deps.ipc.handle('extensions:set-enabled', (_e, id: unknown, on: unknown): ExtensionChoices => (typeof id === 'string' && typeof on === 'boolean' ? this.setEnabled(id, on) : this.choices()))
   }
 
   /** Activates the index (called once, when the app is ready). */
   activate(): ActivationResult {
     this.migrate()
-    const states = resolveExtensions(this.deps.catalog, this.deps.readSettings(), this.deps.product ?? PRODUCT_EXTENSIONS)
+    this.activeChoices = this.choices()
+    const states = resolveExtensions(this.deps.catalog, this.activeChoices, this.deps.product ?? PRODUCT_EXTENSIONS)
     for (const e of this.list) {
       const settings = e.manifest.contributes?.settings
       if (settings && states.get(e.manifest.id)?.state === 'on') this.store.add(this.configuration.registerConfiguration({ id: e.manifest.id, title: e.manifest.displayName, properties: settings }))

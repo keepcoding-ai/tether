@@ -5257,7 +5257,8 @@ function openExtensions(): void {
 const extensionsHost: ExtensionsHost = {
   rows: async () => {
     const main = await window.tether.listMainExtensions()
-    return extensionRows([{ manifests: extensions.map(e => e.manifest), failed: rendererActivation.failed }, main], extensionStates(main.choices), runningStates)
+    const failed = [...rendererActivation.failed, ...main.failed, ...(main.daemonFailed ?? [])]
+    return extensionRows([...manifests, ...testManifests], failed, extensionStates(main.choices), runningStates, main.activeChoices && extensionStates(main.activeChoices))
   },
   setEnabled: async (id, on) => { await window.tether.setExtensionEnabled(id, on) },
   relaunch: () => window.tether.command('relaunch-app'),

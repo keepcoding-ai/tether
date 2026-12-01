@@ -1,49 +1,114 @@
-// The rows of the "Extensões" screen (app/renderer/extensions-list.ts): every host's manifests merged by id, with state.
+// The rows and texts of the "Extensões" screen (app/renderer/extensions-list.ts), over the rule of app/shared/ext-state.ts.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { extensionRows } from '../../app/renderer/extensions-list.ts'
-import type { ProductExtensions } from '../../app/shared/ext-product.ts'
-import { resolveExtensions, type ExtensionChoices } from '../../app/shared/ext-state.ts'
+import { extensionRows, type ExtensionRow } from '../../app/renderer/extensions-list.ts'
+import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
+import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../../app/shared/ext-state.ts'
+import { manifests } from '../../extensions/index.manifests.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
 
-const manifest = (id: string, extra: Partial<ExtensionManifest> = {}): ExtensionManifest => ({ id, version: '0.1.0', displayName: id.toUpperCase(), hosts: ['main'], ...extra })
+const manifest = (id: string, extra: Partial<ExtensionManifest> = {}): ExtensionManifest => ({ id, version: '0.1.0', displayName: id.toUpperCase(), hosts: ['renderer', 'main'], ...extra })
+type Choices = Partial<ExtensionChoices>
+type Failed = { id: string; error: string }[]
+
+const LATER_ON = 'Liga depois de "Reiniciar o app".'
+const LATER_OFF = 'Desliga depois de "Reiniciar o app".'
+
+/** The rows by id, for the choices now, the window's (default: the same) and main's (default: not told). */
+function screen(list: readonly ExtensionManifest[], product: ProductExtensions) {
+  const at = (c: Choices) => resolveExtensions(list, { enabled: [], disabled: [], ...c }, product)
+  return (now: Choices, inWindow: Choices = now, inMain?: Choices, failed: Failed = []): Map<string, ExtensionRow> =>
+    new Map(extensionRows(list, failed, at(now), at(inWindow), inMain && at(inMain)).map(r => [r.id, r]))
+}
+const says = (r: ExtensionRow | undefined) => r && [r.state, r.wanted, r.pending, r.reason]
 
 describe('the "Extensões" screen rows', () => {
-  test('merges hosts by id, marks disabled and failed, sorts by name; only one that takes a choice is choosable', () => {
-    const note = manifest('note', { hosts: ['renderer', 'main'], displayName: 'Nota' })
-    const zeta = manifest('zeta', { hosts: ['renderer'], displayName: 'Árvore' })
-    const bridge = manifest('bridge', { displayName: 'Ponte' })
-    const states = resolveExtensions([note, zeta, bridge], { enabled: [], disabled: ['bridge'] }, { builtin: ['note'], default: ['bridge', 'zeta'], companions: { zeta: 'note' } })
-    const rows = extensionRows([
-      { manifests: [note, zeta], failed: [{ id: 'zeta', error: 'boom' }] },
-      { manifests: [note, bridge], failed: [] },
-    ], states)
-    assert.deepEqual(rows.map(r => [r.id, r.state, r.hosts.join('+'), r.choosable]), [['zeta', 'failed', 'renderer', false], ['note', 'enabled', 'renderer+main', false], ['bridge', 'disabled', 'main', true]])
-    assert.equal(rows[0]!.error, 'boom')
-    assert.ok(rows.every(r => !r.pending), 'nothing changed: nothing asks for a restart')
+  const rows = screen(manifests, PRODUCT_EXTENSIONS)
+
+  test('the choosable extensions of the catalog, whatever their hosts, sorted by name; no builtin, no companion', () => {
+    const all = rows({})
+    const hidden = [...PRODUCT_EXTENSIONS.builtin, ...Object.keys(PRODUCT_EXTENSIONS.companions)]
+    assert.deepEqual([...all.keys()].sort(), manifests.map(m => m.id).filter(id => !hidden.includes(id)).sort())
+    const names = [...all.values()].map(r => r.displayName)
+    assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b, 'pt-BR')))
+    assert.ok([...all.values()].every(r => r.choosable && !r.pending && !r.reason))
+    for (const id of ['regency', 'efforts']) assert.deepEqual(says(all.get(id)), ['disabled', false, undefined, undefined])
+    for (const host of ['renderer', 'main', 'daemon'] as const) {
+      const one = screen([manifest('d', { hosts: [host] })], { builtin: [], default: ['d'], companions: {} })
+      assert.deepEqual(says(one({}).get('d')), ['enabled', true, undefined, undefined], host)
+    }
   })
 
-  test('the wanted state and what changes at the next start, dependents included', () => {
-    const list = [manifest('note'), manifest('conductor', { requires: ['for-agents'] }), manifest('for-agents'), manifest('channels'), manifest('efforts', { requires: ['channels'] }), manifest('x')]
-    const product: ProductExtensions = { builtin: ['note'], default: ['for-agents', 'channels', 'x'], companions: { conductor: 'for-agents' } }
-    const at = (c: Partial<ExtensionChoices>) => resolveExtensions(list, { enabled: [], disabled: [], ...c }, product)
-    /** The rows with something to say: not (on and staying on). */
-    const rows = (now: Partial<ExtensionChoices>, running: Partial<ExtensionChoices>) =>
-      extensionRows([{ manifests: list, failed: [] }], at(now), at(running)).filter(r => r.pending || r.state !== 'enabled').map(r => [r.id, r.state, r.wanted, r.pending])
-    assert.deepEqual(rows({}, {}), [['efforts', 'disabled', false, false]], 'off by default, no restart')
-    assert.deepEqual(rows({ enabled: ['channels'], disabled: ['note'] }, {}), [['efforts', 'disabled', false, false]], 'a choice that changes nothing asks for no restart')
-    assert.deepEqual(rows({ disabled: ['x'] }, { enabled: ['efforts'] }), [['efforts', 'enabled', false, true], ['x', 'enabled', false, true]])
-    assert.deepEqual(rows({ enabled: ['efforts'] }, { disabled: ['x'] }), [['efforts', 'disabled', true, true], ['x', 'disabled', true, true]])
-    assert.deepEqual(rows({ enabled: ['efforts'], disabled: ['channels'] }, { enabled: ['efforts'] }), [['channels', 'enabled', false, true], ['efforts', 'enabled', false, true]], 'what it blocks goes off with it')
-    assert.deepEqual(rows({ enabled: ['efforts'] }, { enabled: ['efforts'], disabled: ['channels'] }), [['channels', 'disabled', true, true], ['efforts', 'disabled', true, true]], 'and comes back with it')
-    assert.deepEqual(rows({ disabled: ['for-agents'] }, { enabled: ['efforts'] }).filter(r => r[0] !== 'efforts'), [['conductor', 'enabled', false, true], ['for-agents', 'enabled', false, true]])
+  test('a builtin or a companion that failed says why and has no switch; one of the others keeps its switch', () => {
+    const all = rows({}, {}, {}, [{ id: 'note', error: 'boom' }, { id: 'note', error: 'second' }, { id: 'pause', error: 'x' }, { id: 'conductor-claude', error: 'y' }, { id: 'browser', error: 'z' }])
+    assert.deepEqual(['note', 'pause', 'conductor-claude', 'browser'].map(id => [all.get(id)?.choosable, all.get(id)?.state, all.get(id)?.reason]), [
+      [false, 'failed', 'Motivo: boom'], [false, 'failed', 'Motivo: x'], [false, 'failed', 'Motivo: y'], [true, 'failed', 'Motivo: z'],
+    ])
+    assert.ok([...all.values()].every(r => !r.pending), 'a failure alone asks for no restart')
+    assert.ok(!all.has('skills') && !all.has('conductor-codex'))
   })
 
-  test('one in error is still asked for (its switch turns it off)', () => {
-    const list = [manifest('a', { requires: ['missing'] })]
-    const at = (disabled: string[]) => resolveExtensions(list, { enabled: ['a'], disabled }, { builtin: [], default: [], companions: {} })
-    const src = [{ manifests: list, failed: [{ id: 'a', error: 'requer missing, que não existe' }] }]
-    assert.deepEqual(extensionRows(src, at([])).map(r => [r.state, r.wanted, r.pending]), [['failed', true, false]])
-    assert.deepEqual(extensionRows(src, at(['a']), at([])).map(r => [r.state, r.wanted, r.pending]), [['failed', false, true]])
+  test('what an older tetherd says of an extension that is off in the app is not shown', () => {
+    const failed = [{ id: 'browser', error: 'old' }, { id: 'conductor-claude', error: 'old' }]
+    const all = rows({ disabled: ['browser', 'for-agents'] }, undefined, undefined, failed)
+    assert.deepEqual(says(all.get('browser')), ['disabled', false, undefined, undefined])
+    assert.ok(!all.has('conductor-claude'))
+  })
+
+  test('blocked now: the switch stays on, what is missing is named, no restart; the switch takes the choice back', () => {
+    const c: ExtensionChoices = { enabled: ['efforts'], disabled: ['channels'] }
+    assert.deepEqual(says(rows(c).get('efforts')), ['disabled', true, undefined, 'Precisa de Canais, que está desligada.'])
+    const off = chooseExtension(manifests, c, PRODUCT_EXTENSIONS, 'efforts', false)
+    assert.deepEqual(says(rows(off, c).get('efforts')), ['disabled', false, undefined, undefined], 'only the wish changed')
+    const many = screen([manifest('a', { requires: ['b', 'c'] }), manifest('b'), manifest('c')], { builtin: [], default: ['a'], companions: {} })
+    assert.equal(many({}).get('a')?.reason, 'Precisa de B e C, que estão desligadas.')
+    assert.equal(many({}, { enabled: ['b', 'c'] }).get('a')?.reason, 'Depois de reiniciar, B e C estarão desligadas, e esta extensão precisa delas.')
+  })
+
+  test('blocked only from the next start on: the text does not contradict what runs now', () => {
+    const c: Choices = { enabled: ['efforts'], disabled: ['channels'] }
+    const reason = 'Depois de reiniciar, Canais estará desligada, e esta extensão precisa dela.'
+    const on = rows(c, { enabled: ['efforts'] })
+    assert.deepEqual(says(on.get('channels')), ['enabled', false, LATER_OFF, undefined])
+    assert.deepEqual(says(on.get('efforts')), ['enabled', true, LATER_OFF, reason])
+    assert.deepEqual(says(rows(c, {}).get('efforts')), ['disabled', true, undefined, reason], 'off now and then: no restart of its own')
+    const failed = rows(c, { enabled: ['efforts'] }, undefined, [{ id: 'efforts', error: 'boom' }])
+    assert.deepEqual(says(failed.get('efforts')), ['failed', true, LATER_OFF, `Motivo: boom. ${reason}`])
+  })
+
+  test('a requirement that comes back brings the blocked one; turning one on brings its requirements', () => {
+    const back = rows({ enabled: ['efforts', 'channels'] }, { enabled: ['efforts'], disabled: ['channels'] })
+    const before: ExtensionChoices = { enabled: [], disabled: ['channels'] }
+    const on = rows(chooseExtension(manifests, before, PRODUCT_EXTENSIONS, 'efforts', true), before)
+    for (const all of [back, on]) for (const id of ['channels', 'efforts']) assert.deepEqual(says(all.get(id)), ['disabled', true, LATER_ON, undefined], id)
+  })
+
+  test('a choice that changes nothing asks for no restart', () => {
+    assert.ok([...rows({ enabled: ['channels'], disabled: ['note', 'efforts'] }, {}).values()].every(r => !r.pending))
+  })
+
+  test('a window made again has the new choices, but main keeps its own: the restart is still asked for', () => {
+    const off: Choices = { disabled: ['browser'] }
+    assert.deepEqual(says(rows(off, off, {}).get('browser')), ['enabled', false, LATER_OFF, undefined])
+    assert.deepEqual(says(rows({}, {}, off).get('browser')), ['disabled', true, LATER_ON, undefined])
+    assert.deepEqual(says(rows({}, off, {}).get('browser')), ['disabled', true, LATER_ON, undefined], 'chosen back: only the window is behind')
+    const blocked: Choices = { enabled: ['efforts'], disabled: ['channels'] }
+    assert.equal(rows(blocked, blocked, { enabled: ['efforts'] }).get('efforts')?.pending, LATER_OFF, 'dependents too')
+    assert.deepEqual(says(rows(off, off).get('browser')), ['disabled', false, undefined, undefined], 'a main that does not say: the window\'s')
+    const pads: Choices = { disabled: ['frame-pads'] }
+    assert.deepEqual(says(rows(pads, pads, {}).get('frame-pads')), ['disabled', false, undefined, undefined], 'renderer only: the new window already applied it')
+  })
+
+  test('one in error says why by name, also when no process reported it; its switch turns it off', () => {
+    const list = [manifest('a', { requires: ['missing'] }), manifest('b', { requires: ['a'] }), manifest('c', { requires: ['c'] })]
+    const broken = screen(list, { builtin: ['b'], default: [], companions: {} })
+    const on: Choices = { enabled: ['a', 'c'] }
+    const missing = 'Motivo: precisa de missing, que não existe.'
+    const now = broken(on)
+    assert.deepEqual(says(now.get('a')), ['failed', true, undefined, missing])
+    assert.deepEqual([now.get('b')?.choosable, now.get('b')?.reason], [false, 'Motivo: precisa de A, que falhou.'])
+    assert.equal(now.get('c')?.reason, 'Motivo: depende de si mesma.')
+    assert.deepEqual(says(broken({}, on).get('a')), ['failed', false, LATER_OFF, missing])
+    assert.deepEqual(says(broken(on, {}).get('a')), ['disabled', true, 'Vai falhar ao ligar depois de "Reiniciar o app".', missing])
   })
 })

@@ -635,6 +635,7 @@ const extensionHost = new MainExtensionHost(mainExtensions, {
   readFile: () => settingsStore.value,
   writeFile: file => { const r = settingsStore.assign([], file); if (!r.ok) appLog('configurações: o settings.json tem erros, nada foi gravado') },
   log: msg => appLog(msg),
+  daemonFailed: () => daemon?.hello.extFailed,
   trash: path => shell.trashItem(path),
   surfaces: owner => surfaces.forOwner(owner),
   agents: agentTracker,

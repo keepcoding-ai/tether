@@ -39,7 +39,8 @@ export class ExtensionsPanel implements IContentRenderer {
     this.list.addEventListener('click', ev => {
       const sw = (ev.target as HTMLElement).closest<HTMLButtonElement>('button.ext-toggle')
       if (!sw?.dataset.ext) return
-      void host.setEnabled(sw.dataset.ext, sw.getAttribute('aria-checked') !== 'true').then(() => this.refresh())
+      const ext = sw.dataset.ext
+      void host.setEnabled(ext, sw.getAttribute('aria-checked') !== 'true').then(() => this.refresh(ext))
     })
   }
 
@@ -49,20 +50,27 @@ export class ExtensionsPanel implements IContentRenderer {
     void this.refresh()
   }
 
-  async refresh(): Promise<void> {
+  /** `switched`: the extension whose switch was used; the new one takes the keyboard when the old one had it. */
+  async refresh(switched?: string): Promise<void> {
     this.last = await this.host.rows()
+    const focused = document.activeElement
+    const refocus = switched !== undefined && focused instanceof HTMLElement && this.list.contains(focused) && focused.dataset.ext === switched
     this.list.innerHTML = this.last.length === 0
       ? '<p class="ext-empty dim">Nenhuma extensão instalada ainda. Os recursos que virarem extensão aparecem aqui.</p>'
       : this.last.map(r => `<div class="ext-row" role="listitem" data-ext="${esc(r.id)}" data-state="${r.state}">
   <div class="ext-main"><span class="ext-name">${esc(r.displayName)}</span> <code class="ext-id">${esc(r.id)}</code> <span class="ext-version dim">v${esc(r.version)}</span></div>
   ${r.description ? `<div class="ext-desc dim">${esc(r.description)}</div>` : ''}
   <div class="ext-meta dim">Roda em: ${r.hosts.map(h => HOST_LABEL[h] ?? h).join(', ')}</div>
-  <span class="ext-state" title="${esc(r.error ?? '')}">${STATE_LABEL[r.state]}</span>
-  ${r.choosable ? `<button type="button" class="ext-toggle" role="switch" data-ext="${esc(r.id)}" aria-checked="${r.wanted}" aria-label="${r.wanted ? 'Desligar' : 'Ligar'} ${esc(r.displayName)}">${r.wanted ? 'Ligada' : 'Desligada'}</button>` : ''}
-  ${r.pending ? `<div class="ext-pending">${r.wanted ? 'Liga' : 'Desliga'} depois de "Reiniciar o app".</div>` : ''}
+  <span class="ext-state">${STATE_LABEL[r.state]}</span>
+  ${r.choosable ? `<button type="button" class="ext-toggle" role="switch" data-ext="${esc(r.id)}" aria-checked="${r.wanted}" aria-label="${esc(r.displayName)}"${r.reason ? ` aria-describedby="${esc(this.reasonId(r))}"` : ''}>${r.wanted ? 'Ligada' : 'Desligada'}</button>` : ''}
+  ${r.reason ? `<div class="ext-reason" id="${esc(this.reasonId(r))}">${esc(r.reason)}</div>` : ''}
+  ${r.pending ? `<div class="ext-pending">${esc(r.pending)}</div>` : ''}
 </div>`).join('')
+    if (refocus) this.list.querySelector<HTMLElement>(`.ext-toggle[data-ext="${CSS.escape(switched)}"]`)?.focus()
     this.restart.hidden = !this.last.some(r => r.pending)
   }
+
+  private reasonId(r: ExtensionRow): string { return `ext-reason-${this.id}-${r.id}` }
 
   /** What the e2e reads. */
   snapshot(): { id: string; rows: ExtensionRow[] } { return { id: this.id, rows: this.last } }
