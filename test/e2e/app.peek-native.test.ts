@@ -129,7 +129,7 @@ test('quick view V4: the browser page lent alive to the card (modal and docked),
   mkdirSync(SHOTS, { recursive: true })
   const site = await serve()
   const home = tempHome()
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency'], browser: { localNetwork: 'allow' } } })) // the Regency is off until the settings turn it on
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency', 'efforts'], browser: { localNetwork: 'allow' } } })) // both are off until the settings turn them on
   const pipe = uniquePipe(home)
   const logs: string[] = []
   const door = new DoorHost({ log: m => logs.push(m) })

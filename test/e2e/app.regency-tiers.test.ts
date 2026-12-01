@@ -104,7 +104,7 @@ test('regency tiers: the tablet and the TV designs, and back to the desktop', { 
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(SHOTS, { recursive: true })
   const home = tempHome()
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency'] } })) // the Regency is off until the settings turn it on
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency', 'efforts'] } })) // both are off until the settings turn them on
   const pipe = uniquePipe(home)
   const work = join(home, 'work')
   mkdirSync(work, { recursive: true })

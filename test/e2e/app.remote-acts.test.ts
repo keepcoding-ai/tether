@@ -53,7 +53,7 @@ const ext = async (c: DaemonClient, name: string, args?: Record<string, unknown>
 test('remote acts: the app does from afar what only it knows, with no screen on the device', { timeout: 600_000 }, async () => {
   assert.ok(existsSync(mainPath), 'npm run app:build first')
   const home = benchHome('tether-remote-acts-')
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency'] } })) // the app's Regency is off until the settings turn it on (the daemon half below takes `enabled` too)
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency', 'efforts'] } })) // both are off until the settings turn them on (the daemon half below takes `enabled` too)
   const pipe = uniquePipe(home)
   const shim = join(home, 'shim')
   const logs: string[] = []
@@ -68,7 +68,7 @@ test('remote acts: the app does from afar what only it knows, with no screen on 
 
   const relay = await FakeRelay.start()
   const door = new DoorHost({ log: (m) => logs.push(m) })
-  const extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, enabled: ['regency'], disabled: OFF })
+  const extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, enabled: ['regency', 'efforts'], disabled: OFF })
   extHost.activate()
   const daemon = await startDaemon({
     home, pipe, memoryIntervalMs: 0, door, log: (m) => logs.push(m), panelHost: false, minAgentAgeMs: 1_000,

@@ -68,7 +68,7 @@ test('efforts effort pane: answered decisions sit behind a closed line', { timeo
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(SHOTS, { recursive: true })
   const home = tempHome()
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['efforts'] } })) // efforts is off until the settings turn it on
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency', 'efforts'] } })) // both are off until the settings turn them on
   const pipe = uniquePipe(home)
   const logs: string[] = []
   const door = new DoorHost({ log: m => logs.push(m) })

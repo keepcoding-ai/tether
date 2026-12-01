@@ -60,7 +60,7 @@ const sizeCmd = (tag: string): string => `Write-Output ('${tag}=' + $Host.UI.Raw
 test('remote afar: the tab and the Regency say a pane is seen and typed into from afar, and stop saying it', { timeout: 600_000, skip: process.platform !== 'win32' && "the bench shell and its size command are PowerShell's" }, async () => {
   assert.ok(existsSync(mainPath), 'npm run app:build first')
   const home = benchHome('tether-remote-afar-')
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency'] } })) // the app's Regency is off until the settings turn it on (the daemon half below takes `enabled` too)
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency', 'efforts'] } })) // both are off until the settings turn them on (the daemon half below takes `enabled` too)
   const pipe = uniquePipe(home)
   const logs: string[] = []
   for (const k of Object.keys(process.env)) if (/^(TETHER_|CLAUDE)/i.test(k) || k === 'NODE_TEST_CONTEXT') delete process.env[k]
@@ -68,7 +68,7 @@ test('remote afar: the tab and the Regency say a pane is seen and typed into fro
 
   const relay = await FakeRelay.start()
   const door = new DoorHost({ log: (m) => logs.push(m) })
-  const extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, enabled: ['regency'], disabled: OFF })
+  const extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, enabled: ['regency', 'efforts'], disabled: OFF })
   extHost.activate()
   const daemon = await startDaemon({
     home, pipe, memoryIntervalMs: 0, door, log: (m) => logs.push(m), panelHost: false, minAgentAgeMs: 1_000,

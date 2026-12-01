@@ -89,7 +89,7 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
   mkdirSync(SHOTS, { recursive: true })
   assert.ok(existsSync(mainPath), 'npm run app:build first')
   const home = benchHome('tether-remote-app-')
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency'] } })) // the Regency (Sistema > Aparelhos) is off until the settings turn it on
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency', 'efforts'] } })) // both are off until the settings turn them on (the test reads the Regency's Sistema > Aparelhos)
   const pipe = uniquePipe(home)
   const noticeFile = join(home, 'notices.txt')
   const logs: string[] = []
