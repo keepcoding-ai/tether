@@ -27,6 +27,7 @@ import {
   rowActions, runSeparator, summaryText, timelineItem, untilText, WAIT_MS, waitingText, whenText, type MenuAction,
 } from './proc-rules.ts'
 import { procAfarBadge } from './proc-afar.ts'
+import { captureFocus, restoreFocus, ScrollKeep, type FocusHit, type Focusable, type PadTree } from './pad-keep.ts'
 import { processTab } from './tab.ts'
 import { createProcessActs, processEmbeds } from './embed.ts'
 import { manifest, OPEN_COMMAND, PAD_ID, PROCESS_COMPONENT, PROCESS_PANE_PREFIX, PROCESS_TAB } from './manifest.ts'
@@ -47,7 +48,9 @@ const button = (className: string, text: string, run: () => void): HTMLButtonEle
 }
 /** The first line of a refusal: tetherd's board continues with the CLI's options, which the app offers as buttons. */
 const firstLine = (text: string): string => text.split('\n')[0] ?? text
-const paneIdOf = (name: string): string => `${PROCESS_PANE_PREFIX}${name}`
+/** Names a control that has no `data-action`, so a redraw can hand the focus back to it (see pad-keep.ts). */
+const keyed = <E extends HTMLElement>(e: E, key: string): E => { e.dataset.keep = key; return e }
+const paneIdOf =(name: string): string => `${PROCESS_PANE_PREFIX}${name}`
 const MINUTE = 60_000
 
 type View = 'procs' | 'ports'
@@ -164,8 +167,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (row.confirmForget) {
       bar.dataset.role = 'confirm'
       bar.append(el('span', 'pr-confirm', FORGET_CONFIRM),
-        button('pr-btn danger', 'Esquecer', () => { void forget(p.name) }),
-        button('pr-btn', 'Cancelar', () => { row.confirmForget = false; redraw() }))
+        keyed(button('pr-btn danger', 'Esquecer', () => { void forget(p.name) }), 'forget-yes'),
+        keyed(button('pr-btn', 'Cancelar', () => { row.confirmForget = false; redraw() }), 'forget-no'))
       return bar
     }
     for (const a of rowActions(p)) {
@@ -188,9 +191,9 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
 
   /** An author's chip: the panel's current name; a click brings the agent's pane forward. */
-  function chip(by: ProcState['startedBy']): HTMLElement {
+  function chip(by: ProcState['startedBy'], n: number): HTMLElement {
     const c = chipOf(by, by?.slotId ? ui.agents.get(by.slotId) : undefined)
-    const e = c.focusable ? button('pr-chip link', '', () => { if (c.slotId) ui.agents.focus(c.slotId) }) : el('span', 'pr-chip')
+    const e = c.focusable ? keyed(button('pr-chip link', '', () => { if (c.slotId) ui.agents.focus(c.slotId) }), `chip-${n}`) : el('span', 'pr-chip')
     e.append(icon(c.icon === 'agent' ? 'sparkle' : c.icon === 'shell' ? 'terminal-window' : c.icon === 'person' ? 'eye' : 'globe-simple'), document.createTextNode(c.text))
     if (c.focusable) e.title = `Ir para o painel ${c.text}`
     return e
@@ -201,7 +204,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     const parts: HTMLElement[] = []
     for (const v of portViews(p)) {
       if (v.url) {
-        const a = button('pr-port live', v.text, () => openLink({ kind: 'external', url: v.url! }))
+        const a = keyed(button('pr-port live', v.text, () => openLink({ kind: 'external', url: v.url! })), `port-${parts.length}`)
         a.title = `Abrir ${v.url}`
         parts.push(a)
       } else parts.push(el('span', 'pr-port', v.text))
@@ -210,10 +213,10 @@ export function activate(ui: TetherUi): IDisposable[] {
     parts.forEach((part, i) => { if (i) into.append(el('span', 'pr-sep', '·')); into.append(part) })
   }
   function people(p: ProcState, into: HTMLElement): void {
-    if (p.startedBy) into.append(el('span', 'pr-dim', 'iniciado por '), chip(p.startedBy))
-    for (const u of p.uses ?? []) {
+    if (p.startedBy) into.append(el('span', 'pr-dim', 'iniciado por '), chip(p.startedBy, 0))
+    for (const [i, u] of (p.uses ?? []).entries()) {
       if (into.childNodes.length) into.append(el('span', 'pr-sep', '·'))
-      into.append(el('span', 'pr-dim', 'em uso por '), chip(u.by), el('span', 'pr-dim', ` ${untilText(u)}`))
+      into.append(el('span', 'pr-dim', 'em uso por '), chip(u.by, i + 1), el('span', 'pr-dim', ` ${untilText(u)}`))
       into.lastElementChild!.setAttribute('title', u.purpose)
     }
   }
@@ -260,6 +263,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
     setView(v: View, host?: { persist(): void }): void {
       if (this.view === v) return
+      this.saveScroll()                 // before the view changes: the body on screen still belongs to the old one
       this.view = v
       host?.persist()
       if (v === 'ports') void loadPorts()
@@ -274,7 +278,40 @@ export function activate(ui: TetherUi): IDisposable[] {
       setTimeout(() => { this.flashName = undefined; this.draw() }, 1200)
     }
     host: { persist(): void } | undefined
+    /** One scroll position per view, kept across redraws (the whole tree is replaced each time). */
+    private readonly scroll = new ScrollKeep()
+    /** The scrolling body on screen, if it belongs to the current view. */
+    private liveBody(): HTMLElement | null {
+      const live = this.element.querySelector<HTMLElement>('.pr-pad-in')
+      return live?.dataset.view === this.view ? live.querySelector<HTMLElement>('.pr-body') : null
+    }
+    private saveScroll(): void { this.scroll.save(this.view, this.liveBody()) }
+    /** The keyboard's place, only when it is inside THIS pad (another pad, a dialog or the page keep theirs). */
+    private focusKey(): ReturnType<typeof captureFocus> {
+      const a = document.activeElement
+      if (!(a instanceof HTMLElement) || !this.element.contains(a)) return captureFocus(false, undefined)
+      const hit: FocusHit = {}
+      const row = a.closest<HTMLElement>('.pr-row')?.dataset.proc
+      const port = a.closest<HTMLElement>('.pr-port-row')?.dataset.port
+      const ctl = a.dataset.action ?? a.dataset.keep
+      if (row !== undefined) hit.row = row
+      if (port !== undefined) hit.port = port
+      if (ctl !== undefined) hit.ctl = ctl
+      if (a.dataset.view === 'procs' || a.dataset.view === 'ports') hit.view = a.dataset.view
+      return captureFocus(true, hit)
+    }
+    /** The new tree's controls, for pad-keep.ts. */
+    private tree(): PadTree {
+      const named = (scope: string): { ctl: string; el: Focusable }[] => [...this.element.querySelectorAll<HTMLButtonElement>(scope)]
+        .map(b => ({ ctl: b.dataset.action ?? b.dataset.keep ?? b.dataset.view ?? '', el: b }))
+      return {
+        controls: (scope, id) => named(scope === 'row' ? `.pr-row[data-proc="${CSS.escape(id)}"] button` : `.pr-port-row[data-port="${CSS.escape(id)}"] button`),
+        fixed: scope => named(scope === 'head' ? '.pr-chipbtn[data-view]' : '.pr-ports-bar button'),
+      }
+    }
     draw(): void {
+      this.saveScroll()
+      const focus = this.focusKey()
       const list = ui.procs.list()
       const now = Date.now()
       const root = el('div', 'pr-pad-in')
@@ -306,6 +343,8 @@ export function activate(ui: TetherUi): IDisposable[] {
         body.append(section)
       }
       this.element.replaceChildren(root)
+      this.scroll.restore(this.view, body)
+      restoreFocus(focus, this.tree(), this.view)
     }
     private row(p: ProcState, now: number): HTMLElement {
       const r = rowOf(p.name)
@@ -347,7 +386,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
     private drawPorts(body: HTMLElement): void {
       const bar = el('div', 'pr-ports-bar')
-      bar.append(button('pr-btn', 'Atualizar', () => { void loadPorts() }))
+      bar.append(keyed(button('pr-btn', 'Atualizar', () => { void loadPorts() }), 'refresh'))
       body.append(bar)
       if (portsError) { body.append(el('div', 'pr-err', portsError)); return }
       if (!ports) { body.append(el('p', 'pr-empty', 'Lendo as portas…')); return }
@@ -358,7 +397,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         line.dataset.port = String(row.port)
         line.dataset.listening = String(row.listening)
         const port = el('span', 'pr-port-num', String(row.port))
-        const who = row.proc ? button('pr-chip link', row.who, () => this.reveal(row.proc!)) : el('span', row.listening ? 'pr-who' : 'pr-who free', row.who)
+        const who = row.proc ? keyed(button('pr-chip link', row.who, () => this.reveal(row.proc!)), 'who') : el('span', row.listening ? 'pr-who' : 'pr-who free', row.who)
         who.dataset.role = 'who'
         line.append(port, who)
         if (row.declared) line.append(el('span', 'pr-declared', row.declared))
