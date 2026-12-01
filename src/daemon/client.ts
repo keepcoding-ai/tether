@@ -16,7 +16,7 @@ import { clientProof, daemonProof, isNonce, newNonce, pipeKeyPath, readPipeKey, 
 import { PROTOCOL_VERSION, pipePath, type DaemonMessage, type DeskMap, type ErrorCode, type ObjectKind, type PauseBatch, type ProcState, type Profile, type Reply, type Request, type SlotState } from './protocol.ts'
 
 /** `legacy`: a tetherd before protocol 2 (no proof either way), reached only by an `open` that allows it (see OpenOptions). */
-export type Hello = { v: number; pid: number; version: string; exec?: string; client?: string; legacy?: true }
+export type Hello = { v: number; pid: number; version: string; exec?: string; client?: string; extFailed?: { id: string; error: string }[]; legacy?: true }
 
 export interface OpenOptions {
   /** This client reads hosted panes straight from tether-ptyd (see the `hello` request). */

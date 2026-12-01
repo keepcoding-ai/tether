@@ -175,6 +175,8 @@ export interface DaemonOptions {
   transformPlan?: (plan: LaunchPlan, meta: SlotMeta, state?: SlotState) => LaunchPlan | Promise<LaunchPlan>
   /** Slot lifecycle for daemon extensions (TetherDaemon.onSlot). */
   onSlot?: (kind: SlotEventKind, slot: SlotState) => void
+  /** The extensions that failed to activate: the hello answers them to the app. */
+  extFailed?: { id: string; error: string }[]
   /** The registry of last names seen per slot (src/core/agent-names.ts): the daemon teaches it every tab title and answers `agent-names` from it. */
   agentNames?: AgentNames
   /** Overrides READY_FALLBACK_MS (tests). */
@@ -458,6 +460,7 @@ class DaemonImpl implements Daemon {
   readonly pid = process.pid
   private readonly log: (msg: string) => void
   private readonly onShutdown: (() => void) | undefined
+  private readonly extFailed: DaemonOptions['extFailed']
   private readonly server: Server
   private readonly clients = new Set<Client>()
   private connSeq = 0
@@ -549,6 +552,7 @@ class DaemonImpl implements Daemon {
     const sink = opts.log
     this.log = sink ? (msg: string) => perf.timed('log', () => sink(msg)) : () => {}
     this.onShutdown = opts.onShutdown
+    this.extFailed = opts.extFailed
     this.adapterOverrides = { ...opts.adapters }
     this.transformPlan = opts.transformPlan
     this.onSlot = opts.onSlot
@@ -2498,7 +2502,7 @@ class DaemonImpl implements Daemon {
         if (req.direct === true) client.direct = true
         client.greeted = true
         clearTimeout(client.helloTimer)
-        return { t: 'ok', id, hello: { v: PROTOCOL_VERSION, pid: this.pid, version: DAEMON_VERSION, exec: process.execPath, ...(client.kind ? { client: client.kind } : {}) } }
+        return { t: 'ok', id, hello: { v: PROTOCOL_VERSION, pid: this.pid, version: DAEMON_VERSION, exec: process.execPath, ...(client.kind ? { client: client.kind } : {}), ...(client.kind === 'app' && this.extFailed ? { extFailed: this.extFailed } : {}) } }
       case 'list':
         return { t: 'ok', id, slots: this.slots() }
       case 'sessions-summary':
