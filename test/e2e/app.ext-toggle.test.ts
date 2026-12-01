@@ -1,21 +1,24 @@
-// E2E of F9 slice 1 (the note as an extension) against the real tetherd on a private home/pipe, hidden window:
-//   1. a note opened and saved in the layout; "Extensões": the switch turns the note off for the next start (settings.json
-//      `extensions.disabled`), the row and the screen say "Reiniciar o app";
-//   2. after the restart the app works: the note's pane stands in its place as "extensão desligada" (its id and params
-//      untouched in the layout, also after a change the person makes is saved), the note's commands, ≡ items and test
-//      hooks are gone; the placeholder's "Abrir Extensões" leads to the switch, which turns the note back on;
-//   3. after the next restart the note is back, with its file.
+// E2E of the extensions' switch against the real tetherd on a private home/pipe, hidden window. A builtin is always on,
+// so the cases that turn something off use `default` extensions (app/shared/ext-product.ts):
+//   - channels and explorer: the switches turn them off for the next start (settings.json `extensions.disabled`); after
+//     the restart the channel's pane stands in its place as "extensão desligada" (its id and params untouched in the
+//     layout, also after a change the person makes is saved), the commands, ≡ items and test hooks are gone; the
+//     placeholder's "Abrir Extensões" leads to the switch; on and restarted again, the pane is the channel, with its line;
+//   - quick-open off; soul off and on; keybindings-screen (a builtin) in `disabled` still works, like keybindings.json;
+//   - levels: the screen with no choices, on brings the requirement, off blocks the dependent, a narrow panel (pictures
+//     only with EXT_TOGGLE_SHOTS=<dir>). It proves the app only: the tetherd may live through the restarts.
 // Every kill goes through test/kill.ts (pid + creation time).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { _electron, type ElectronApplication, type Locator, type Page } from 'playwright-core'
+import { PRODUCT_EXTENSIONS } from '../../app/shared/ext-product.ts'
 import { parseSettings } from '../../app/shared/settings-file.ts'
-import { claim, killOwned, type Owned } from '../kill.ts'
+import { claim, findProcesses, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { FAKE_SOUL_CMD } from './browser-kit.ts'
 
@@ -65,7 +68,8 @@ function savedPanes(home: string): SavedPanel[] {
 }
 // The product writes flat keys ("extensions.disabled") and reads both forms; read the file the way the product does. An empty list is still written, so [] is required, not "absent".
 const settings = (home: string): Record<string, unknown> => parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value
-const disabled = (home: string): unknown => (settings(home).extensions as { disabled?: unknown } | undefined)?.disabled
+const choices = (home: string): { enabled?: string[]; disabled?: string[] } => (settings(home).extensions ?? {}) as { enabled?: string[]; disabled?: string[] }
+const disabled = (home: string): unknown => choices(home).disabled
 
 async function waitFor(what: string, check: () => boolean, ms = 10_000): Promise<void> {
   const deadline = Date.now() + ms
@@ -73,85 +77,107 @@ async function waitFor(what: string, check: () => boolean, ms = 10_000): Promise
   assert.fail(`timed out: ${what}`)
 }
 
-test('app note extension (F9 slice 1): off → restart → placeholder keeps the pane; on → restart → the note is back', async () => {
+test('app channels and explorer extensions: off → restart → placeholder keeps the pane; on → restart → the channel is back', async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-ext-toggle-'))
-  const notePath = join(home, 'ideia.md')
-  writeFileSync(notePath, '# Ideia\r\n\r\numa linha')
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
-    // ---------- 1. a note in the layout; the switch turns the extension off ----------
+    // ---------- 1. a channel in the layout; the switches turn the extensions off ----------
     let page: Page
     ;({ app, page } = await launch(home))
     const daemonPid = (await page.evaluate(() => window.__tether.connection()))?.pid
     assert.ok(daemonPid && pidAlive(daemonPid), 'the app spawned a tetherd')
     daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
-    await page.evaluate(p => window.__tether.openNote!(p), notePath)
-    await page.waitForFunction(() => (window.__tether.notes?.() ?? []).some(n => n.text.includes('uma linha')))
-    assert.ok(await page.evaluate(() => 'note' in window.__tether.ext && typeof window.__tether.ext.note!.notes === 'function'), 'hooks under window.__tether.ext.note')
-    await waitFor('the note saved in layout.json', () => savedPanes(home).some(p => p.contentComponent === 'note'))
-    const saved = savedPanes(home).find(p => p.contentComponent === 'note')!
-    assert.match(saved.id, /^note:/)
+    await page.waitForFunction(() => typeof window.__tether.ext.channels?.open === 'function' && typeof window.__tether.ext.explorer?.explorer === 'function')
+    const channelId = await page.evaluate(async () => {
+      const w = window as unknown as { tether: { request(r: unknown): Promise<{ result?: unknown }> }; __tether: Hooks }
+      const ask = (name: string, args: unknown): Promise<{ result?: unknown }> => w.tether.request({ t: 'ext-request', ext: 'channels', name, args })
+      const { id } = ((await ask('create', { name: 'ideia' })).result as { channel: { id: string } }).channel
+      await ask('say', { channel: id, text: 'uma linha' })
+      ;(w.__tether.ext.channels!.open as (id: string, name: string) => void)(id, 'ideia')
+      return id
+    })
+    const hasLine = (id: string): boolean => {
+      const view = window.__tether.ext.channels?.view as ((id: string) => { rows: { text: string }[] } | undefined) | undefined
+      return (view?.(id)?.rows ?? []).some(r => r.text.includes('uma linha'))
+    }
+    await page.waitForFunction(hasLine, channelId)
+    const idsOn = await page.evaluate(() => window.__tether.commands().map(c => c.id))
+    for (const id of ['channels.open', 'explorer.focus', 'explorer.open-folder']) assert.ok(idsOn.includes(id), `${id} is there while on`)
+    assert.equal(await page.locator('#app-menu li[data-command="explorer.open-folder"]').count(), 1, 'its item is in ≡ while on')
+    await waitFor('the channel saved in layout.json', () => savedPanes(home).some(p => p.contentComponent === 'channels-pane'))
+    const saved = savedPanes(home).find(p => p.contentComponent === 'channels-pane')!
+    assert.equal(saved.params?.channelId, channelId)
+    const tabText = await page.locator(`.tether-tab[data-slot="${saved.id}"] .text`).innerText()
+    assert.match(tabText, /ideia/)
+    assert.match(saved.id, /^channel:/)
 
     await page.evaluate(() => window.__tether.runCommand('extensions.show'))
-    const row = page.locator('.ext-pane .ext-row[data-ext="note"]')
+    const row = page.locator('.ext-pane .ext-row[data-ext="channels"]')
     await row.waitFor()
     assert.equal(await row.getAttribute('data-state'), 'enabled')
     assert.ok(await page.locator('.ext-pane .ext-restart').isHidden(), 'nothing pending yet')
     await row.locator('.ext-toggle').click()
-    await page.waitForSelector('.ext-pane .ext-row[data-ext="note"] .ext-toggle[aria-checked="false"]')
+    await page.waitForSelector('.ext-pane .ext-row[data-ext="channels"] .ext-toggle[aria-checked="false"]')
     assert.match(await row.locator('.ext-pending').innerText(), /Reiniciar o app/)
     assert.ok(await page.locator('.ext-pane .ext-restart').isVisible(), 'the screen offers the restart')
     assert.equal(await row.getAttribute('data-state'), 'enabled', 'still running until the restart')
-    assert.deepEqual(disabled(home), ['note'])
+    await page.locator('.ext-pane .ext-toggle[data-ext="explorer"]').click()
+    await page.waitForSelector('.ext-pane .ext-toggle[data-ext="explorer"][aria-checked="false"]')
+    assert.deepEqual(choices(home), { disabled: ['channels', 'explorer'] })
     await killElectron(app, root)
     app = undefined
     // The pane as layout.json holds it when the app goes down (its view state included): the reference from here on.
     const atRestart = savedPanes(home).find(p => p.id === saved.id)!
-    assert.ok(atRestart, 'the note pane is in layout.json')
+    assert.ok(atRestart, 'the channel pane is in layout.json')
 
-    // ---------- 2. restarted with the note off ----------
+    // ---------- 2. restarted with both off ----------
     ;({ app, page } = await launch(home))
-    // The "Extensões" tab was active when the app went down and comes back active; the note's tab sits beside it.
+    // The "Extensões" tab was active when the app went down and comes back active; the channel's tab sits beside it.
     const offTab = page.locator(`.tether-tab[data-slot="${saved.id}"]`)
     await offTab.waitFor()
-    assert.equal(await offTab.locator('.text').innerText(), 'ideia.md', 'the tab keeps the title')
+    assert.equal(await offTab.locator('.text').innerText(), tabText, 'the tab keeps the title')
     await offTab.click()
     const placeholder = page.locator(`.ext-off-pane[data-extension-off-id="${saved.id}"]`)
     await placeholder.waitFor()
-    assert.match(await placeholder.innerText(), /A extensão Nota está desligada/)
+    assert.match(await placeholder.innerText(), /A extensão Canais está desligada/)
     const live = await page.evaluate(id => window.__tether.layout().desks.flatMap(d => Object.values(d.frames.views).flatMap(v => Object.values(v.panels))).find(p => p.id === id), saved.id)
     assert.deepEqual(live && { c: live.contentComponent, t: live.tabComponent, p: live.params }, { c: atRestart.contentComponent, t: atRestart.tabComponent, p: atRestart.params }, 'component, tab and params untouched')
     const ids = await page.evaluate(() => window.__tether.commands().map(c => c.id))
-    assert.ok(!ids.includes('note.new') && !ids.includes('markdown.preview') && !ids.includes('ui.word-wrap'), 'the note commands are gone')
+    for (const id of ['channels.open', 'explorer.focus', 'explorer.open-folder']) assert.ok(!ids.includes(id), `${id} is gone`)
     assert.ok(ids.includes('pane.new') && ids.includes('extensions.show'), 'the core commands are there')
-    assert.equal(await page.evaluate(() => typeof window.__tether.notes), 'undefined', 'no note hooks')
-    assert.equal(await page.locator('#app-menu li[data-command="note.new"]').count(), 0, 'no note items in ≡')
-    // A change the person makes is saved: the note's entry stays as it was.
+    assert.deepEqual(await page.evaluate(() => [...['channels', 'explorer'].filter(id => id in window.__tether.ext), ...['explorer', 'marks'].filter(name => name in window.__tether)]), [], 'no hooks, under ext or flat')
+    assert.equal(await page.locator('#app-menu li[data-command="explorer.open-folder"]').count(), 0, 'no explorer item in ≡')
+    // A change the person makes is saved: the channel's entry stays as it was.
     await page.evaluate(() => window.__tether.runCommand('desk.new'))
     await waitFor('a second desk saved', () => (JSON.parse(readFileSync(join(home, 'layout.json'), 'utf8')) as { desks: unknown[] }).desks.length === 2)
-    assert.deepEqual(savedPanes(home).find(p => p.id === saved.id), atRestart, 'the saved note pane is the same as before')
+    assert.deepEqual(savedPanes(home).find(p => p.id === saved.id), atRestart, 'the saved channel pane is the same as before')
     await page.evaluate(() => window.__tether.runCommand('desk.previous'))
 
     // The placeholder leads to the switch.
     await placeholder.locator('.ext-off-open').click()
-    const row2 = page.locator('.ext-pane .ext-row[data-ext="note"]')
+    const row2 = page.locator('.ext-pane .ext-row[data-ext="channels"]')
     await row2.waitFor()
     assert.equal(await row2.getAttribute('data-state'), 'disabled')
     await row2.locator('.ext-toggle').click()
-    await page.waitForSelector('.ext-pane .ext-row[data-ext="note"] .ext-toggle[aria-checked="true"]')
+    await page.waitForSelector('.ext-pane .ext-row[data-ext="channels"] .ext-toggle[aria-checked="true"]')
     assert.match(await row2.locator('.ext-pending').innerText(), /Liga depois de "Reiniciar o app"/)
-    assert.deepEqual(disabled(home), [])
+    await page.locator('.ext-pane .ext-toggle[data-ext="explorer"]').click()
+    await page.waitForSelector('.ext-pane .ext-toggle[data-ext="explorer"][aria-checked="true"]')
+    assert.deepEqual(choices(home), { disabled: [], enabled: ['channels', 'explorer'] })
     await killElectron(app, root)
     app = undefined
 
-    // ---------- 3. restarted with the note on: the pane is a note again ----------
+    // ---------- 3. restarted with both on: the pane is the channel again ----------
     ;({ app, page } = await launch(home))
-    await page.waitForFunction(id => (window.__tether.notes?.() ?? []).some(n => n.id === id && n.text.includes('uma linha')), saved.id)
+    await page.locator(`.tether-tab[data-slot="${saved.id}"]`).click()
+    await page.waitForFunction(hasLine, channelId)
     assert.equal(await page.locator('.ext-off-pane').count(), 0, 'no placeholder left')
-    assert.ok((await page.evaluate(() => window.__tether.commands().map(c => c.id))).includes('note.new'))
+    const idsBack = await page.evaluate(() => window.__tether.commands().map(c => c.id))
+    assert.ok(idsBack.includes('channels.open') && idsBack.includes('explorer.open-folder'), 'the commands are back')
+    assert.equal(await page.locator('#app-menu li[data-command="explorer.open-folder"]').count(), 1, 'the ≡ item is back')
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) {
@@ -219,11 +245,11 @@ test('app quick-open extension (F9 slice 2): off → the app opens, Ctrl+P does 
   }
 })
 
-test('app keybindings-screen extension (F9 slice 3): on → the screen lists every extension\'s keys; off → Ctrl+K Ctrl+S does nothing, the overrides file still applies, a saved screen is a placeholder', async () => {
+test('app keybindings-screen extension (F9 slice 3): on → the screen lists every extension\'s keys; in "disabled" (a builtin) → the saved screen and Ctrl+K Ctrl+S still work, the overrides file still applies', async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-ext-toggle-kb-'))
-  // An override of the person's: Ctrl+Alt+J makes a new desk (core command), honoured with or without the screen.
+  // An override of the person's: Ctrl+Alt+J makes a new desk (core command), honoured whatever `extensions.disabled` says.
   writeFileSync(join(home, 'keybindings.json'), JSON.stringify([{ key: 'ctrl+alt+j', command: 'desk.new' }]))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
@@ -249,25 +275,27 @@ test('app keybindings-screen extension (F9 slice 3): on → the screen lists eve
     await killElectron(app, root)
     app = undefined
 
-    // ---------- 2. off ----------
+    // ---------- 2. in `disabled`: a builtin stays on ----------
     writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['keybindings-screen'] } }))
     ;({ app, page } = await launch(home))
     const errors: string[] = []
     page.on('pageerror', e => errors.push(String(e)))
-    const offTab = page.locator(`.tether-tab[data-slot="${saved.id}"]`)
-    await offTab.waitFor()
-    await offTab.click()
-    await page.locator(`.ext-off-pane[data-extension-off-id="${saved.id}"]`).waitFor()
+    const tab = page.locator(`.tether-tab[data-slot="${saved.id}"]`)
+    await tab.waitFor()
+    await tab.click()
+    await page.waitForSelector('.kb-pane')
+    assert.equal(await page.locator('.ext-off-pane').count(), 0, 'no placeholder')
     const ids = await page.evaluate(() => window.__tether.commands().map(c => c.id))
-    assert.ok(!ids.includes('keybindings.show') && !ids.includes('keybindings.record'), 'the screen commands are gone')
-    assert.ok(ids.includes('pane.new') && ids.includes('desk.new'), 'the core commands are there')
-    assert.equal(await page.locator('#app-menu li[data-command="keybindings.show"]').count(), 0, 'no item in ≡')
+    for (const id of ['keybindings.show', 'keybindings.record', 'pane.new', 'desk.new']) assert.ok(ids.includes(id), `${id} is there`)
+    assert.equal(await page.locator('#app-menu li[data-command="keybindings.show"]').count(), 1, 'its item is in ≡')
+    assert.equal(await page.evaluate(() => typeof (window.__tether as unknown as { openKeybindings?: unknown }).openKeybindings), 'function', 'the screen hooks are there')
     const panesBefore = savedPanes(home).length
+    // From another desk, Ctrl+K Ctrl+S brings the screen forward.
+    await page.evaluate(() => window.__tether.runCommand('desk.new'))
+    await page.waitForSelector('.kb-pane', { state: 'hidden' })
     await page.keyboard.press('Control+K')
     await page.keyboard.press('Control+S')
-    await sleep(500)
-    assert.equal(await page.locator('.kb-pane').count(), 0, 'Ctrl+K Ctrl+S opened nothing')
-    assert.equal(await page.evaluate(() => (window.__tether as unknown as { openKeybindings?: unknown }).openKeybindings), undefined, 'no screen hooks')
+    await page.waitForSelector('.kb-pane')
     // The person's file is the core's: the override still works.
     const desks = (): Promise<number> => page.evaluate(() => window.__tether.layout().desks.length)
     const before = await desks()
@@ -337,7 +365,7 @@ test('app soul extension (F9 slice 4): off → restart → the soul pane says "A
     await row2.waitFor()
     await row2.locator('.ext-toggle').click()
     await page.waitForSelector('.ext-pane .ext-row[data-ext="soul"] .ext-toggle[aria-checked="true"]')
-    assert.deepEqual(disabled(home), [])
+    assert.deepEqual(choices(home), { disabled: [], enabled: ['soul'] })
     await killElectron(app, root)
     app = undefined
 
@@ -349,6 +377,173 @@ test('app soul extension (F9 slice 4): off → restart → the soul pane says "A
     assert.equal(await page.locator(`${unavailable(id)}:has-text("Agente indisponível")`).count(), 0, 'soul is back')
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
+    for (const d of daemons) {
+      const r = await killOwned(d, { tree: true })
+      if (r === 'not-ours') console.error(`tetherd cleanup: pid ${d.pid} is no longer ours; not killed`)
+    }
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline && daemons.some(d => pidAlive(d.pid))) await sleep(200)
+    for (let i = 0; i < 5; i++) {
+      try { rmSync(home, { recursive: true, force: true }); break } catch { await sleep(300) }
+    }
+  }
+})
+
+test('app extension levels (níveis): the defaults; on brings the requirement; off blocks the dependent; a narrow panel', async () => {
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  assert.equal(build.status, 0, 'app build failed')
+  const home = mkdtempSync(join(tmpdir(), 'tether-ext-toggle-levels-'))
+  // Off only to keep the test out of the person's machine: computer registers a real global shortcut (Ctrl+Alt+Esc), and
+  // web-bridge's main side polls the fixed port where the person's own bridge daemon listens.
+  const isolated = ['computer', 'web-bridge']
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: isolated } }))
+  const shots = process.env.EXT_TOGGLE_SHOTS
+  if (shots) mkdirSync(shots, { recursive: true })
+  const daemons: Owned[] = []
+  let app: ElectronApplication | undefined
+  let page!: Page
+  const row = (id: string): Locator => page.locator(`.ext-pane .ext-row[data-ext="${id}"]`)
+  const toggle = (id: string): Locator => row(id).locator('.ext-toggle')
+  const restart = (): Locator => page.locator('.ext-pane .ext-restart')
+  const shot = async (name: string, id: string): Promise<void> => {
+    if (!shots) return
+    await row(id).evaluate((el: any) => el.scrollIntoView({ block: 'center' }))
+    await sleep(400)
+    await page.screenshot({ path: join(shots, `${name}.png`) })
+  }
+  const bench = async (): Promise<{ command: boolean; pill: number }> => ({
+    command: (await page.evaluate(() => window.__tether.commands().map(c => c.id))).includes('efforts.open-workbench'),
+    pill: await page.locator('#desk-switch .seg.sys[data-system="efforts.workbench"]').count(),
+  })
+  // The "Extensões" tab is in the layout: it comes back with the app.
+  const reopen = async (): Promise<void> => {
+    await killElectron(app!, root)
+    app = undefined
+    ;({ app, page } = await launch(home))
+    await page.evaluate(() => window.__tether.runCommand('extensions.show'))
+    await row('efforts').waitFor()
+  }
+  const resize = (w: number, h: number): Promise<void> => app!.evaluate(({ BrowserWindow }, [ww, hh]) => {
+    const win = BrowserWindow.getAllWindows()[0]!
+    win.unmaximize()
+    win.setMinimumSize(1, 1)
+    win.setContentSize(ww!, hh!)
+  }, [w, h])
+  /** The window shrunk until the panel is about 340 px wide: no sideways scroll, nothing cut, nothing over anything. */
+  const checkNarrow = async (name: string): Promise<void> => {
+    const pane = page.locator('.ext-pane')
+    const width = (): Promise<number> => pane.evaluate((el: any) => el.clientWidth as number)
+    const size = await pane.evaluate((el: any) => ({ w: el.ownerDocument.documentElement.clientWidth as number, h: el.ownerDocument.documentElement.clientHeight as number }))
+    for (let i = 0, w = size.w; i < 5 && Math.abs(await width() - 340) > 5; i++) {
+      w += 340 - await width()
+      await resize(w, size.h)
+      await sleep(500)
+    }
+    await shot(name, 'efforts')
+    assert.ok(Math.abs(await width() - 340) <= 5, `the panel is ${await width()} px wide`)
+    const problems = await pane.evaluate((el: any) => {
+      const out: string[] = []
+      const view = el.getBoundingClientRect()
+      for (const e of [el, ...el.querySelectorAll('*')]) {
+        const r = e.getBoundingClientRect()
+        if (r.width === 0) continue // not shown
+        if (e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1) out.push(`${e.className}: ${e.scrollWidth} in ${e.clientWidth}`)
+        if (r.right > view.right + 0.5 || r.left < view.left - 0.5) out.push(`${e.className}: out of the panel`)
+      }
+      for (const group of el.querySelectorAll('.ext-row, .ext-restart:not([hidden])')) {
+        const frame = group.getBoundingClientRect()
+        const kids = [...group.children].map((k: any) => ({ name: k.className || k.tagName, r: k.getBoundingClientRect() }))
+        kids.forEach((a, i) => {
+          if (a.r.bottom > frame.bottom + 0.5 || a.r.top < frame.top - 0.5) out.push(`${group.dataset.ext}: ${a.name} out of its box`)
+          for (const b of kids.slice(i + 1)) {
+            if (Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left) > 0.5 && Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top) > 0.5) out.push(`${group.dataset.ext}: ${a.name} over ${b.name}`)
+          }
+        })
+      }
+      return out
+    })
+    assert.deepEqual(problems, [], name)
+    await resize(size.w, size.h)
+    await sleep(500)
+  }
+  try {
+    // ---------- a. no choices ----------
+    ;({ app, page } = await launch(home))
+    const daemonPid = (await page.evaluate(() => window.__tether.connection()))?.pid
+    assert.ok(daemonPid && pidAlive(daemonPid), 'the app spawned a tetherd')
+    daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
+    await page.evaluate(() => window.__tether.runCommand('extensions.show'))
+    await page.click('#peek .peek-open')
+    await page.waitForSelector('.tether-tab[data-pane-type="extensions"]')
+    await row('efforts').waitFor()
+    for (const id of [...PRODUCT_EXTENSIONS.builtin, ...Object.keys(PRODUCT_EXTENSIONS.companions)]) assert.equal(await row(id).count(), 0, `no row for ${id}`)
+    for (const id of ['regency', 'efforts']) {
+      assert.equal(await row(id).getAttribute('data-state'), 'disabled', id)
+      assert.equal(await toggle(id).getAttribute('aria-checked'), 'false', id)
+      assert.equal(await row(id).locator('.ext-pending').count(), 0, id)
+    }
+    assert.equal(await row('channels').getAttribute('data-state'), 'enabled')
+    assert.equal(await toggle('channels').getAttribute('aria-checked'), 'true')
+    assert.ok(await restart().isHidden(), 'nothing pending')
+    assert.deepEqual(await bench(), { command: false, pill: 0 })
+    assert.deepEqual(choices(home), { disabled: isolated }, 'opening the app wrote no choice')
+    await shot('a-sem-escolhas-frentes', 'efforts')
+    await shot('a-sem-escolhas-regencia', 'regency')
+
+    // ---------- b. channels off, then efforts on (by the keyboard) brings it back ----------
+    await toggle('channels').click()
+    await page.waitForSelector('.ext-toggle[data-ext="channels"][aria-checked="false"]')
+    assert.match(await row('channels').locator('.ext-pending').innerText(), /^Desliga depois/)
+    await toggle('efforts').focus()
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('.ext-toggle[data-ext="efforts"][aria-checked="true"]')
+    assert.equal(await page.locator('.ext-toggle[data-ext="efforts"]:focus').count(), 1, 'the new switch has the focus')
+    assert.equal(await row('channels').getAttribute('data-state'), 'enabled')
+    assert.equal(await toggle('channels').getAttribute('aria-checked'), 'true')
+    assert.equal(await row('channels').locator('.ext-pending').count(), 0, 'channels was already running')
+    assert.match(await row('efforts').locator('.ext-pending').innerText(), /^Liga depois/)
+    assert.ok(await restart().isVisible())
+    assert.deepEqual([...choices(home).enabled ?? []].sort(), ['channels', 'efforts'])
+    assert.deepEqual(disabled(home), isolated)
+
+    // ---------- c. reopened: efforts is on ----------
+    await reopen()
+    assert.equal(await row('efforts').getAttribute('data-state'), 'enabled')
+    assert.equal(await toggle('efforts').getAttribute('aria-checked'), 'true')
+    assert.deepEqual(await bench(), { command: true, pill: 1 })
+    assert.equal(await page.locator('.ext-pane .ext-pending').count(), 0, 'nothing pending')
+    assert.ok(await restart().isHidden())
+
+    // ---------- d. channels off: efforts is still wanted, and blocked after the restart ----------
+    await toggle('channels').click()
+    await page.waitForSelector('.ext-toggle[data-ext="channels"][aria-checked="false"]')
+    for (const id of ['channels', 'efforts']) assert.match(await row(id).locator('.ext-pending').innerText(), /^Desliga depois/, id)
+    assert.equal(await toggle('efforts').getAttribute('aria-checked'), 'true')
+    assert.equal(await row('efforts').locator('.ext-reason').innerText(), 'Depois de reiniciar, Canais estará desligada, e esta extensão precisa dela.')
+    await shot('d-antes-de-reabrir', 'efforts')
+    await checkNarrow('f-estreito-antes-de-reabrir')
+    await reopen()
+    assert.equal(await row('efforts').getAttribute('data-state'), 'disabled')
+    assert.equal(await row('efforts').locator('.ext-state').innerText(), 'Desligada')
+    assert.equal(await toggle('efforts').getAttribute('aria-checked'), 'true')
+    assert.equal(await row('efforts').locator('.ext-reason').innerText(), 'Precisa de Canais, que está desligada.')
+    assert.equal(await page.locator('.ext-pane .ext-pending').count(), 0)
+    assert.ok(await restart().isHidden(), 'no restart to ask for')
+    assert.deepEqual(await bench(), { command: false, pill: 0 })
+    await shot('d-depois-de-reabrir', 'efforts')
+    // f. The narrow panel is checked in the two states with the longest texts: before the restart (above) and blocked.
+    await checkNarrow('f-estreito-depois-de-reabrir')
+
+    // ---------- e. the blocked one is turned off ----------
+    await toggle('efforts').click()
+    await page.waitForSelector('.ext-toggle[data-ext="efforts"][aria-checked="false"]')
+    assert.equal(await row('efforts').locator('.ext-reason').count(), 0)
+    assert.equal(await page.locator('.ext-pane .ext-pending').count(), 0)
+    assert.ok(await restart().isHidden(), 'no restart to ask for')
+  } finally {
+    if (app) await killElectron(app, root).catch(e => console.error(String(e)))
+    // Also a tetherd of this home that was not claimed (the app never connected, or started another one).
+    for (const p of await findProcesses({ name: 'tetherd.exe', cmdIncludes: home })) if (!daemons.some(d => d.pid === p.pid)) daemons.push(p)
     for (const d of daemons) {
       const r = await killOwned(d, { tree: true })
       if (r === 'not-ours') console.error(`tetherd cleanup: pid ${d.pid} is no longer ours; not killed`)
