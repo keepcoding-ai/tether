@@ -61,6 +61,7 @@ export interface OpTypes {
   procPlan: { args: [recipe: ProcPlanRecipe, base: EnvMap, platform: NodeJS.Platform]; value: ProcPlan }
   identifyProcess: { args: [pid: number]; value: { pid: number; name?: string; cmd?: string } | null }
   listeningOwner: { args: [port: number]; value: number | null }
+  restrictKeyDir: { args: [dir: string, created: boolean]; value: null }
   restrictKeyFile: { args: [path: string]; value: null }
   isPrivateFolder: { args: [dir: string]; value: boolean }
   gitRun: { args: [cwd: string, args: string[]]; value: { code: number | null; out: string } }
@@ -105,6 +106,7 @@ export const OP_META = {
   procPlan: { lane: 'work', idempotent: true },
   identifyProcess: { lane: 'work', idempotent: true },
   listeningOwner: { lane: 'work', idempotent: true },
+  restrictKeyDir: { lane: 'work', idempotent: true },
   restrictKeyFile: { lane: 'work', idempotent: true },
   isPrivateFolder: { lane: 'work', idempotent: true },
   gitRun: { lane: 'work', idempotent: true },
