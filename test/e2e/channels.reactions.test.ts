@@ -64,7 +64,7 @@ class Rig {
   async connect(): Promise<void> {
     if (process.platform === 'win32') writeFileSync(join(this.shim, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${AGENT}" %*\r\n`)
     else writeFileSync(join(this.shim, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${AGENT}" "$@"\n`, { mode: 0o755 })
-    const off = ['web-bridge', 'browser', 'skills', 'for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-codex'].filter((e) => !(this.forAgents && e === 'for-agents'))
+    const off = ['web-bridge', 'browser', 'for-agents'].filter((e) => !(this.forAgents && e === 'for-agents'))
     writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ extensions: { disabled: off } }))
     const env = cleanDaemonEnv({ TETHER_PANEL_HOST: '1', TETHER_PTYD_PIPE: this.ptydPipe }, this.shim)
     this.client = await DaemonClient.connect({ home: this.home, pipe: this.pipe, client: 'test', mainPath: MAIN, env, startTimeoutMs: 45_000 })

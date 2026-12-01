@@ -89,8 +89,8 @@ class Rig {
   }
 
   async connect(): Promise<void> {
-    // Only what the scene needs: the extensions with side effects of their own (a bridge daemon, a browser, skills) and the desk's are off.
-    writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['web-bridge', 'browser', 'skills', 'for-agents'] } }))
+    // Only what the scene needs: the extensions with side effects of their own (a bridge daemon, a browser) and the desk's are off.
+    writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['web-bridge', 'browser', 'for-agents'] } }))
     const env = cleanDaemonEnv({ TETHER_PANEL_HOST: '1', TETHER_PTYD_PIPE: this.ptydPipe })
     this.client = await DaemonClient.connect({ home: this.home, pipe: this.pipe, client: 'test', mainPath: MAIN, env, startTimeoutMs: 45_000 })
     const pid = this.client.hello.pid

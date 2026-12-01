@@ -64,7 +64,7 @@ test('hands in a channel without MCP: the line is typed with its header and the 
   const winPipe = (n: string): string => [BS, BS, '.', BS, 'pipe', BS, n].join('')
   const pipe = process.platform === 'win32' ? winPipe(`tether-chands-${id}`) : join(home, 'd.sock')
   ptydPipe = process.platform === 'win32' ? winPipe(`tether-chands-ptyd-${id}`) : join(home, 'ptyd.sock')
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['web-bridge', 'browser', 'conductor-claude'] } }))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['web-bridge', 'browser'] } }))
 
   const env = cleanDaemonEnv({ TETHER_PANEL_HOST: '1', TETHER_PTYD_PIPE: ptydPipe, TETHER_HANDS_CMD: `"${process.execPath}" "${FAKE_HANDS}"` })
   client = await DaemonClient.connect({ home, pipe, client: 'test', mainPath: MAIN, env, startTimeoutMs: 45_000 })

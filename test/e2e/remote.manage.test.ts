@@ -128,7 +128,7 @@ async function freePort(): Promise<number> {
 }
 
 const AGENT = resolve(import.meta.dirname, '../fixtures/channels/agent-live.cjs')
-const OFF = ['web-bridge', 'browser', 'skills', 'for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-codex']
+const OFF = ['web-bridge', 'browser', 'for-agents']
 
 describe('remote manage end to end (RR5.2): slots, ronda and processes from afar, direct on tetherd', () => {
   const home = benchHome('tether-remote-manage-')

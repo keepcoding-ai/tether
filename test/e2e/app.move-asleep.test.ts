@@ -55,7 +55,7 @@ test('a hibernated pane the person moves to another desk stays asleep through th
   const pipe = `\\\\.\\pipe\\tether-move-asleep-${id}`
   const ptydPipe = `\\\\.\\pipe\\tether-move-asleep-ptyd-${id}`
   writeFileSync(join(shim, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${AGENT}" %*\r\n`)
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['web-bridge', 'browser', 'skills', 'remote', 'sync', 'computer'] } }))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['web-bridge', 'browser', 'remote', 'sync', 'computer'] } }))
 
   const cleanEnv = (): Record<string, string> => {
     const env: Record<string, string> = {}

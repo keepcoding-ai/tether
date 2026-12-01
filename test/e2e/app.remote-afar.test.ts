@@ -12,7 +12,7 @@
 // The tab and the line are shot to REMOTE_SHOTS_DIR (rr6-app-marca-*.png).
 // Run: TETHER_BENCH_DIR=C:/atrium/.tmp/.tmp env -u TETHER_USER_DIR node --test --test-force-exit --test-concurrency=1 --test-timeout=180000 test/e2e/app.remote-afar.test.ts   (after `npm run app:build`)
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -48,7 +48,7 @@ const root = resolve(import.meta.dirname, '..', '..')
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const OP = OP_CODES
-const OFF = ['web-bridge', 'browser', 'skills', 'conductor-claude', 'conductor-soul', 'conductor-codex']
+const OFF = ['web-bridge', 'browser']
 const REGENCY_DESK = 'regency.main'
 const shots = resolve(process.env.REMOTE_SHOTS_DIR ?? join(root, 'test', 'e2e', 'artifacts'))
 
@@ -60,6 +60,7 @@ const sizeCmd = (tag: string): string => `Write-Output ('${tag}=' + $Host.UI.Raw
 test('remote afar: the tab and the Regency say a pane is seen and typed into from afar, and stop saying it', { timeout: 600_000, skip: process.platform !== 'win32' && "the bench shell and its size command are PowerShell's" }, async () => {
   assert.ok(existsSync(mainPath), 'npm run app:build first')
   const home = benchHome('tether-remote-afar-')
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency'] } })) // the app's Regency is off until the settings turn it on (the daemon half below takes `enabled` too)
   const pipe = uniquePipe(home)
   const logs: string[] = []
   for (const k of Object.keys(process.env)) if (/^(TETHER_|CLAUDE)/i.test(k) || k === 'NODE_TEST_CONTEXT') delete process.env[k]
@@ -67,7 +68,7 @@ test('remote afar: the tab and the Regency say a pane is seen and typed into fro
 
   const relay = await FakeRelay.start()
   const door = new DoorHost({ log: (m) => logs.push(m) })
-  const extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, disabled: OFF })
+  const extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, enabled: ['regency'], disabled: OFF })
   extHost.activate()
   const daemon = await startDaemon({
     home, pipe, memoryIntervalMs: 0, door, log: (m) => logs.push(m), panelHost: false, minAgentAgeMs: 1_000,

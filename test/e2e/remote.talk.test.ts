@@ -194,7 +194,7 @@ class FakePushService {
 /** The fake agent (no LLM): found as `claude` on the PATH of the bench, through a shim. */
 const AGENT = resolve(import.meta.dirname, '../fixtures/channels/agent-live.cjs')
 /** The daemon's extensions that only add noise here (as the channels' E2E turn them off). */
-const OFF = ['web-bridge', 'browser', 'skills', 'for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-codex']
+const OFF = ['web-bridge', 'browser', 'for-agents']
 
 describe('remote talk end to end (RR4.2a): the person speaks, reacts, votes, opens a poll and marks seen from afar', () => {
   const home = benchHome('tether-remote-talk-')

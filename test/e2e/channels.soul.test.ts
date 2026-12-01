@@ -144,9 +144,9 @@ class Rig {
     // `claude` on the PATH of the daemon is the fake agent (the real adapter resolves it and starts it in a real pane).
     if (process.platform === 'win32') writeFileSync(join(this.shim, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${AGENT}" %*\r\n`)
     else writeFileSync(join(this.shim, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${AGENT}" "$@"\n`, { mode: 0o755 })
-    // Extensions with side effects of their own are off; for-agents stays (the owner needs it), so does conductor-soul (the real Soul needs it)
-    // and so does skills (it hands the Soul the `channels` skill, which teaches it the header and the roles).
-    writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['web-bridge', 'browser', 'conductor-claude'] } }))
+    // Extensions with side effects of their own are off; for-agents stays (the owner needs it), so does conductor-soul (the real Soul needs it: it follows for-agents)
+    // and so does skills (always on; it hands the Soul the `channels` skill, which teaches it the header and the roles).
+    writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['web-bridge', 'browser'] } }))
     const env = cleanDaemonEnv({ TETHER_PANEL_HOST: '1', TETHER_PTYD_PIPE: this.ptydPipe, TETHER_SOUL_CMD: `node ${SOUL_BIN}` }, this.shim)
     this.client = await DaemonClient.connect({ home: this.home, pipe: this.pipe, client: 'test', mainPath: MAIN, env, startTimeoutMs: 45_000 })
     const pid = this.client.hello.pid

@@ -49,7 +49,7 @@ const root = resolve(import.meta.dirname, '..', '..')
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const OP = OP_CODES
-const OFF = ['web-bridge', 'skills', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-codex']
+const OFF = ['web-bridge']
 const CANARY = `fotocanario${Date.now().toString(36)}`
 const shots = resolve(process.env.REMOTE_SHOTS_DIR ?? join(root, 'test', 'e2e', 'artifacts'))
 
@@ -68,6 +68,7 @@ test('remote shot: a photo of a browser tab from afar, only an image, with no sc
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = benchHome('tether-remote-shot-')
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency'] } })) // the app's Regency is off until the settings turn it on (the daemon half below takes `enabled` too)
   // The computer extension registers a real system-wide shortcut (Ctrl+Alt+Esc): off, or the test takes it from the person.
   turnComputerOff(home)
   const pipe = uniquePipe(home)
@@ -81,7 +82,7 @@ test('remote shot: a photo of a browser tab from afar, only an image, with no sc
 
   const relay = await FakeRelay.start()
   const door = new DoorHost({ log: (m) => logs.push(m) })
-  const extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, disabled: OFF })
+  const extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, enabled: ['regency'], disabled: OFF })
   extHost.activate()
   const daemon = await startDaemon({
     home, pipe, memoryIntervalMs: 0, door, log: (m) => logs.push(m), panelHost: false, minAgentAgeMs: 1_000,

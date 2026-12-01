@@ -141,8 +141,8 @@ async function freePort(): Promise<number> {
   return port
 }
 
-// for-agents and the terminal's conductor are on (RR6 6.4: the last answer of a pane is the extension's read).
-const OFF = ['web-bridge', 'browser', 'skills', 'conductor-claude', 'conductor-soul', 'conductor-codex']
+// for-agents and its conductors (the terminal's among them) are on (RR6 6.4: the last answer of a pane is the extension's read).
+const OFF = ['web-bridge', 'browser']
 const PROC = 'registro-bancada'
 const REC_CANARY = `registro${randomBytes(8).toString('hex')}`
 
