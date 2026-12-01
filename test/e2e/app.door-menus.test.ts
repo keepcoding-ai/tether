@@ -70,6 +70,7 @@ before(() => {
 
 test('door menus: the extension row in the pill menu, every tab menu and the manager', { timeout: 300_000 }, async () => {
   const home = tempHome()
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['door-probe'] } })) // the probe is off until the settings turn it on
   const pipe = uniquePipe(home)
   const daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, readyFallbackMs: 60_000, minAgentAgeMs: 0, log: () => {} })
   const notePath = join(home, 'sonda-nota.md')
@@ -138,6 +139,7 @@ const rowsOf = (page: Page, selector: string): Promise<string[]> => page.locator
 
 test('door menus K1.1: heading, submenu and the top of the tab menu come and go with the extension', { timeout: 300_000 }, async () => {
   const home = tempHome()
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['door-probe'] } })) // the probe is off until the settings turn it on
   const pipe = uniquePipe(home)
   const daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, readyFallbackMs: 60_000, minAgentAgeMs: 0, log: () => {} })
   let app: ElectronApplication | undefined

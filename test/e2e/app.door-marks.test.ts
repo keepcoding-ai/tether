@@ -53,7 +53,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   page.on('pageerror', e => console.error(`renderer error: ${e.stack}`))
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
   // The capsule is as wide as the toolbar lets it (the wider side twice, off the window), and the Gaveta, the system desks'
-  // pills (Browser, Regência, Prova) and the "+" and "⋯" count as its chrome. In the default hidden window that leaves room for
+  // pills (Browser, Prova; the Regência's only when it is on) and the "+" and "⋯" count as its chrome. In the default hidden window that leaves room for
   // the active desk and little more, so a second desk carrying a labeled seal drops into the "+N" and its pill is not in the
   // strip. The seal's own geometry is what these tests look at, so they get a window the pills fit in.
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setContentSize(1800, 900) })
@@ -64,6 +64,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
 /** Runs `body` with the app on a private daemon; everything is closed after, by identity. */
 async function withApp(body: (page: Page, home: string, app: ElectronApplication) => Promise<void>): Promise<void> {
   const home = tempHome()
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['door-probe'] } })) // the probe is off until the settings turn it on
   const pipe = uniquePipe(home)
   const daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, readyFallbackMs: 60_000, minAgentAgeMs: 0, log: () => {} })
   let app: ElectronApplication | undefined

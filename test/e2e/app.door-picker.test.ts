@@ -13,7 +13,7 @@
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
@@ -54,6 +54,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
 /** Runs `body` with the app on a private daemon; everything is closed after, by identity. */
 async function withApp(body: (page: Page, home: string) => Promise<void>): Promise<void> {
   const home = tempHome()
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['door-probe'] } })) // the probe is off until the settings turn it on
   const pipe = uniquePipe(home)
   const daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, readyFallbackMs: 60_000, minAgentAgeMs: 0, log: () => {} })
   let app: ElectronApplication | undefined

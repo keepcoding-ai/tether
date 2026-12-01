@@ -86,6 +86,7 @@ test('surface panels: rect, visibility, tabs, resize, moves, drawer, close, shie
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-surface-panel-'))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['surface-probe'] } })) // the probe is off until the settings turn it on
   const pagePath = join(home, 'page.html')
   writeFileSync(pagePath, '<!doctype html><html><body style="margin:0;background:#2a4"></body></html>')
   const daemons: Owned[] = []

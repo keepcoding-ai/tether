@@ -81,6 +81,7 @@ test('door routed: object data in both hosts and the mark of an attention for th
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = tempHome()
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['door-probe'] } })) // the probe is off until the settings turn it on
   const pipe = uniquePipe(home)
   const logs: string[] = [] // the daemon's log lines, kept to read when a step fails
   writeFileSync(join(home, 'stay.cjs'), STAY)

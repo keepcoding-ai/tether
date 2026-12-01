@@ -80,6 +80,7 @@ test('for-agents marks: the four pills, the seven tabs and the status bar line, 
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = tempHome()
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['door-probe'] } })) // the probe is off until the settings turn it on
   const pipe = uniquePipe(home)
   const logs: string[] = []
   writeFileSync(join(home, 'stay.cjs'), STAY)

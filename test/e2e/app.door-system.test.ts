@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
@@ -77,6 +77,7 @@ test('door system seams: ronda, profiles, status icons and peekNew', { timeout: 
   const pipe = uniquePipe(home)
   const userDir = join(home, 'user-dir')
   mkdirSync(userDir, { recursive: true })
+  writeFileSync(join(userDir, 'settings.json'), JSON.stringify({ extensions: { enabled: ['door-probe'] } })) // the probe is off until the settings turn it on
   const logs: string[] = []
   const daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, readyFallbackMs: 60_000, minAgentAgeMs: 0, log: m => logs.push(m) })
   let app: ElectronApplication | undefined

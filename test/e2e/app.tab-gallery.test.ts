@@ -316,6 +316,7 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
   }
   mkdirSync(SHOTS, { recursive: true })
   const home = tempHome()
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency', 'efforts', 'door-probe'] } })) // all three are off until the settings turn them on
   const pipe = uniquePipe(home)
   // tether-procd is started by the daemon here: what it starts must not think it is under node's test runner.
   const testContext = process.env.NODE_TEST_CONTEXT
@@ -869,6 +870,7 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
     const settingsFile = join(home, 'settings.json')
     let settings: Record<string, unknown> = {}
     try { settings = JSON.parse(readFileSync(settingsFile, 'utf8')) as Record<string, unknown> } catch { /* none yet */ }
+    // The enabled list is kept: an extension in both lists is off.
     writeFileSync(settingsFile, JSON.stringify({ ...settings, extensions: { ...(settings.extensions as object | undefined), disabled: ['regency', 'processes'] } }))
     ;({ app, page } = await launch(home, pipe))
     const off = new Gallery(app, page, problems, ref)

@@ -109,13 +109,15 @@ async function pidOf(page: Page, id: string): Promise<number> {
 }
 
 const probe = <T>(page: Page, name: string): Promise<T> => page.evaluate(n => window.__tether.ext['system-desk-probe']![n]!() as never, name)
-const setDisabled = (home: string, ids: string[]): void => writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ids } }))
+// The probe is off until the settings turn it on (extensions.enabled); a probe in both lists is off.
+const setDisabled = (home: string, ids: string[]): void => writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['system-desk-probe'], disabled: ids } }))
 const shown = (page: Page): Promise<string[]> => page.evaluate(() => window.__tether.panelIds())
 
 test('systemDesks: contribution point, undeclare, extension off and on', { timeout: 420_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-sysdesk-ext-'))
+  setDisabled(home, [])
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {

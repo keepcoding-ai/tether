@@ -8,7 +8,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -81,6 +81,7 @@ test('agents: list, focus across desks, exit event, moves and the same slotId af
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-agents-'))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['agents-probe', 'system-desk-probe'] } })) // the probes are off until the settings turn them on
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {

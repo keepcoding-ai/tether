@@ -89,6 +89,7 @@ test('surface freeze: overlays swap the shown surfaces for their picture and par
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-surface-freeze-'))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['surface-probe'] } })) // the probe is off until the settings turn it on
   const pagePath = join(home, 'page.html')
   // The page counts animation frames and timer ticks: alive while frozen means the timer counter advances.
   writeFileSync(pagePath, '<!doctype html><html><body style="margin:0;background:#2a4"><div id="n" style="font:40px sans-serif;color:#fff;padding:20px">0</div>'

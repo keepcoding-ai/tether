@@ -64,6 +64,7 @@ test('surfaces: fixed page size, fit, states, shield, capture, reapply, destroy'
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-surfaces-'))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['surface-probe'] } })) // the probe is off until the settings turn it on
   const pagePath = join(home, 'page.html')
   writeFileSync(pagePath, PAGE)
   const daemons: Owned[] = []

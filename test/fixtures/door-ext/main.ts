@@ -3,13 +3,19 @@
 // DOORTEST_NO_RONDA_FLAG (a file path): while that file exists, the ronda's channel is not offered to a launch (the way a daemon
 // whose ronda server failed to listen behaves), so the door's channel goes alone.
 import { existsSync } from 'node:fs'
+import { PRODUCT_EXTENSIONS } from '../../../app/shared/ext-product.ts'
 import { extensions } from '../../../extensions/index.daemon.ts'
-import type { ExtensionEntry } from '../../../extensions/types.ts'
+import { manifests } from '../../../extensions/index.manifests.ts'
+import type { ExtensionEntry, ExtensionManifest } from '../../../extensions/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import { RondaChannel } from '../../../src/daemon/ronda-channel.ts'
 import * as doortest from './extension.ts'
 
+// An extension is off unless the product lists it, and one the catalog does not know is an error: `doortest` goes into the
+// catalog and into the product's default list of this process, so the real daemon turns it on like any other.
 ;(extensions as ExtensionEntry<TetherDaemon>[]).push({ manifest: doortest.manifest, activate: doortest.activate })
+;(manifests as ExtensionManifest[]).push(doortest.manifest)
+;(PRODUCT_EXTENSIONS.default as string[]).push(doortest.manifest.id)
 
 const flag = process.env.DOORTEST_NO_RONDA_FLAG
 if (flag) {
