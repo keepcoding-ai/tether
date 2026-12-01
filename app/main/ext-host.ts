@@ -1,17 +1,18 @@
-// Electron main's extension host (F9 §3.3, slice 0b): activates extensions/index.main.ts at startup (minus the ones
-// settings.json `extensions.disabled` lists) with a TetherMain each, and serves the core side of the extensions'
+// Electron main's extension host (F9 §3.3, slice 0b): activates extensions/index.main.ts at startup (the ones
+// that are on, app/shared/ext-state.ts) with a TetherMain each, and serves the core side of the extensions'
 // settings and listing to the renderer:
 //   extsettings:get-sync  (sendSync) the `extensions` object of settings.json, read before the renderer activates
 //   extsettings:set       one value `<id>.<key>`; normalized by the schema when main knows it; broadcast as tether:ext-setting
-//   extensions:list       the main-side manifests and the disabled list, for the "Extensões" screen
-//   extensions:set-enabled  the screen's toggle: `extensions.disabled` gains or loses an id (takes effect at the next
-//                           start, decision 3); answers the new list
+//   extensions:list       the main-side manifests, the person's choices and what failed, for the "Extensões" screen
+//   extensions:set-enabled  the screen's toggle: the choices after turning an id on or off (chooseExtension; takes effect
+//                           at the next start, decision 3); answers the choices in force
 // The extensions' own traffic goes on the bus (app/shared/ext-ipc.ts). No Electron import at runtime: main.ts passes
 // ipcMain and the window in, so this is unit-tested with fakes.
 import type { BrowserWindow, WebContents } from 'electron'
-import { summaryOf, type ExtensionEntry } from '../../extensions/types.ts'
-import { extensions as daemonExtensions } from '../../extensions/index.daemon.ts'
+import { summaryOf, type ExtensionEntry, type ExtensionManifest } from '../../extensions/types.ts'
 import { activateExtensions, type ActivationResult } from '../shared/ext-activation.ts'
+import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../shared/ext-product.ts'
+import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../shared/ext-state.ts'
 import { applyMigrations, stateOf, withState } from '../shared/ext-migrations.ts'
 import { mainIpc, type MainIpcTransport } from '../shared/ext-ipc.ts'
 import { ConfigurationRegistry, isValidSetting, withSetting, type ExtensionsSettings, type SettingValue } from '../shared/vscode-configuration-registry.ts'
@@ -26,6 +27,10 @@ import type { ObjectKind } from '../../src/daemon/protocol.ts'
 export type { ExtSettingChange, MainExtensionsList }
 
 export interface MainHostDeps {
+  /** Every extension of every host: extensions/index.manifests.ts, plus the probes in a test build. */
+  catalog: readonly ExtensionManifest[]
+  /** Defaults to the product's list. */
+  product?: ProductExtensions
   home: string
   userDir: string
   dist: string
@@ -88,19 +93,19 @@ export class MainExtensionHost {
     this.deps = deps
     deps.ipc.on('extsettings:get-sync', (e: { returnValue?: unknown }) => { e.returnValue = deps.readSettings() })
     deps.ipc.on('extsettings:set', (_e, id: unknown, key: unknown, value: unknown) => { if (typeof id === 'string' && typeof key === 'string') this.setSetting(id, key, value) })
-    deps.ipc.handle('extensions:list', (): MainExtensionsList => ({ manifests: this.list.map(e => summaryOf(e.manifest)), disabled: deps.readSettings().disabled, failed: this.result.failed }))
-    deps.ipc.handle('extensions:set-enabled', (_e, id: unknown, on: unknown): string[] => (typeof id === 'string' && typeof on === 'boolean' ? this.setEnabled(id, on) : deps.readSettings().disabled))
+    deps.ipc.handle('extensions:list', (): MainExtensionsList => ({ manifests: this.list.map(e => summaryOf(e.manifest)), choices: this.choices(), failed: this.result.failed }))
+    deps.ipc.handle('extensions:set-enabled', (_e, id: unknown, on: unknown): ExtensionChoices => (typeof id === 'string' && typeof on === 'boolean' ? this.setEnabled(id, on) : this.choices()))
   }
 
   /** Activates the index (called once, when the app is ready). */
   activate(): ActivationResult {
     this.migrate()
-    const disabled = this.deps.readSettings().disabled
+    const states = resolveExtensions(this.deps.catalog, this.deps.readSettings(), this.deps.product ?? PRODUCT_EXTENSIONS)
     for (const e of this.list) {
       const settings = e.manifest.contributes?.settings
-      if (settings && !disabled.includes(e.manifest.id)) this.store.add(this.configuration.registerConfiguration({ id: e.manifest.id, title: e.manifest.displayName, properties: settings }))
+      if (settings && states.get(e.manifest.id)?.state === 'on') this.store.add(this.configuration.registerConfiguration({ id: e.manifest.id, title: e.manifest.displayName, properties: settings }))
     }
-    this.result = activateExtensions(this.list, id => this.apiFor(id), this.store, disabled)
+    this.result = activateExtensions(this.list, id => this.apiFor(id), this.store, states)
     if (this.result.active.length || this.result.failed.length) this.deps.log(`extensões (main): ativas ${this.result.active.join(', ') || '—'}; falharam ${this.result.failed.map(f => `${f.id} (${f.error})`).join(', ') || '—'}`)
     return this.result
   }
@@ -119,18 +124,23 @@ export class MainExtensionHost {
     for (const install of this.webviewGuards) install(host)
   }
 
+  /** The person's choices in settings.json now. */
+  private choices(): ExtensionChoices {
+    const { enabled, disabled } = this.deps.readSettings()
+    return { enabled, disabled }
+  }
+
   /**
-   * Turns an extension on or off for the next start (an id no index knows, or one that is not optional, is refused). The
-   * daemon index counts too: an agent extension (claude, soul) has no main entry, and tetherd and the CLI read the same list.
+   * Turns an extension on or off for the next start, over the whole catalog: an extension with no main entry (claude,
+   * frame-pads) counts too. A builtin, a companion or an unknown id is refused. Writes only when the choices change.
    */
-  setEnabled(id: string, on: boolean): string[] {
-    const s = this.deps.readSettings()
-    const optional = [...this.list, ...daemonExtensions].find(e => e.manifest.id === id)?.manifest.optional === true
-    if (!ID.test(id) || (!on && !optional)) return s.disabled
-    const disabled = on ? s.disabled.filter(x => x !== id) : [...new Set([...s.disabled, id])]
-    this.deps.writeSettings({ ...s, disabled })
+  setEnabled(id: string, on: boolean): ExtensionChoices {
+    const before = this.choices()
+    const after = chooseExtension(this.deps.catalog, before, this.deps.product ?? PRODUCT_EXTENSIONS, id, on)
+    if (JSON.stringify([after.enabled, after.disabled]) === JSON.stringify([before.enabled, before.disabled])) return before
+    this.deps.writeSettings({ ...this.deps.readSettings(), ...after })
     this.deps.log(`extensões: ${id} ${on ? 'ligada' : 'desligada'} (vale no próximo início)`)
-    return disabled
+    return this.choices()
   }
 
   /** Writes one setting and tells both sides. A value main has a schema for is normalized; an unknown key is kept as given (the renderer normalized it). */
@@ -153,7 +163,7 @@ export class MainExtensionHost {
     for (const l of this.listeners.get(`${id}.${key}`) ?? []) l(v)
   }
 
-  /** settings.json was edited outside the app: tells both sides of each changed `extensions.<id>.<key>` (`disabled` waits for the next start). */
+  /** settings.json was edited outside the app: tells both sides of each changed `extensions.<id>.<key>` (`enabled` and `disabled` wait for the next start). */
   settingsChangedOnDisk(keys: readonly string[]): void {
     for (const full of keys) {
       const [root, id, ...rest] = full.split('.')

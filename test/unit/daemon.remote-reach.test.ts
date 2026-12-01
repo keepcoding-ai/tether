@@ -60,7 +60,7 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
         return []
       },
     }))
-    host = new DaemonExtensionHost({ home, log: () => {}, door, extensions: extensions as never })
+    host = new DaemonExtensionHost({ home, log: () => {}, door, extensions: extensions as never, enabled: ['regency'] })
     host.activate()
     daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, door, log: (m) => logs.push(m) })
     host.emitStarted()

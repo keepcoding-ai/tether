@@ -1,16 +1,19 @@
 // F9 0b: the extensions' IPC bus (app/shared/ext-ipc.ts) between a renderer TetherUi and a main TetherMain, over an
 // in-memory pair that behaves like ipcRenderer/ipcMain (invoke → handle, send → on, main broadcast → renderer on);
-// Electron main's host (app/main/ext-host.ts): activation with `extensions.disabled`, the settings registry
-// (app/shared/vscode-configuration-registry.ts) and the core channels.
+// Electron main's host (app/main/ext-host.ts): activation by level and choice, the screen's switch, the settings
+// registry (app/shared/vscode-configuration-registry.ts) and the core channels.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { extChannel, mainIpc, uiIpc, type ExtTransport, type MainIpcTransport } from '../../app/shared/ext-ipc.ts'
 import { ConfigurationRegistry, normalizeSetting, readExtensionsSettings, withSetting, writeExtensionsSettings, type ExtensionsSettings } from '../../app/shared/vscode-configuration-registry.ts'
 import { parseSettings } from '../../app/shared/settings-file.ts'
 import { activateExtensions } from '../../app/shared/ext-activation.ts'
+import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
+import { resolveExtensions } from '../../app/shared/ext-state.ts'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { MainExtensionHost, type MainHostDeps } from '../../app/main/ext-host.ts'
 import type { TetherMain } from '../../app/main/ext-api.ts'
+import { manifests } from '../../extensions/index.manifests.ts'
 import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.ts'
 
 type Listener = (event: { returnValue?: unknown }, ...args: unknown[]) => unknown
@@ -143,29 +146,31 @@ describe('the settings registry', () => {
 const manifest = (id: string, extra: Partial<ExtensionManifest> = {}): ExtensionManifest => ({ id, version: '0.1.0', displayName: id.toUpperCase(), hosts: ['main'], ...extra })
 
 describe('Electron main extension host', () => {
-  function setup(list: ExtensionEntry<TetherMain>[], initial: unknown = {}) {
+  /** By default the catalog is `list`, all of it at the `default` level. */
+  function setup(list: ExtensionEntry<TetherMain>[], initial: unknown = {}, catalog: readonly ExtensionManifest[] = list.map(e => e.manifest), product: ProductExtensions = { builtin: [], default: catalog.map(m => m.id), companions: {} }) {
     const ipc = fakeIpc()
     let stored = readExtensionsSettings(initial)
     let file: Record<string, unknown> = {}
     const logs: string[] = []
+    let writes = 0
     const host = new MainExtensionHost(list, {
-      home: 'H', userDir: 'H', dist: 'D', ipc: ipc.main, broadcast: ipc.broadcast, window: () => undefined,
-      readSettings: () => stored, writeSettings: s => { stored = s }, log: m => logs.push(m),
+      catalog, product, home: 'H', userDir: 'H', dist: 'D', ipc: ipc.main, broadcast: ipc.broadcast, window: () => undefined,
+      readSettings: () => stored, writeSettings: s => { stored = s; writes++ }, log: m => logs.push(m),
       readFile: () => ({ ...file, extensions: writeExtensionsSettings(stored) }),
       writeFile: f => { file = f; stored = readExtensionsSettings(f.extensions) },
     })
-    return { ipc, host, logs, stored: () => stored }
+    return { ipc, host, logs, stored: () => stored, writes: () => writes }
   }
 
-  test('activates the index minus the disabled ones; a requirement on a disabled one fails; the rest stays up', () => {
+  test('activates the index minus the disabled ones; a requirement on a disabled one turns it off too; the rest stays up', () => {
     const activated: string[] = []
     const entry = (id: string, extra: Partial<ExtensionManifest> = {}): ExtensionEntry<TetherMain> => ({ manifest: manifest(id, extra), activate: api => { activated.push(`${api.id}@${api.home}`) } })
     const { host } = setup([entry('a'), entry('b'), entry('c', { requires: ['b'] }), { manifest: manifest('d'), activate: () => { throw new Error('boom') } }], { disabled: ['b'] })
     const r = host.activate()
     assert.deepEqual(activated, ['a@H'])
     assert.deepEqual(r.active, ['a'])
-    assert.deepEqual(r.disabled, ['b'])
-    assert.deepEqual(r.failed.map(f => f.id).sort(), ['c', 'd'])
+    assert.deepEqual(r.disabled, ['b', 'c'])
+    assert.deepEqual(r.failed, [{ id: 'd', error: 'boom' }])
   })
 
   test('TetherMain: the bus from activate, settings by schema, changes broadcast to the renderer and to main listeners', async () => {
@@ -189,14 +194,49 @@ describe('Electron main extension host', () => {
     assert.deepEqual(ipc.renderer.sendSync('extsettings:get-sync'), { enabled: [], disabled: [], values: { note: { wordWrap: true } } })
   })
 
-  test('extensions:list serves the main manifests, the disabled list and the failures', async () => {
+  test('extensions:list serves the main manifests, the choices and the failures', async () => {
     const { ipc, host } = setup([{ manifest: manifest('a'), activate: () => { throw new Error('x') } }, { manifest: manifest('b'), activate: () => { } }], { disabled: ['b'] })
     host.activate()
-    assert.deepEqual(await ipc.renderer.invoke('extensions:list'), { manifests: [manifest('a'), manifest('b')], disabled: ['b'], failed: [{ id: 'a', error: 'x' }] })
+    assert.deepEqual(await ipc.renderer.invoke('extensions:list'), { manifests: [manifest('a'), manifest('b')], choices: { enabled: [], disabled: ['b'] }, failed: [{ id: 'a', error: 'x' }] })
+  })
+
+  test('only an extension that is on registers its settings', () => {
+    const settings = (id: string): ExtensionEntry<TetherMain> => ({ manifest: manifest(id, { contributes: { settings: { k: { type: 'boolean', default: true, title: 'K' } } } }), activate: () => { } })
+    const list = [settings('core'), settings('def'), settings('exp')]
+    const registered = (initial: unknown) => {
+      const { host } = setup(list, initial, undefined, { builtin: ['core'], default: ['def'], companions: {} })
+      host.activate()
+      return list.map(e => e.manifest.id).filter(id => host.configuration.schemaOf(id, 'k'))
+    }
+    assert.deepEqual(registered({}), ['core', 'def'])
+    assert.deepEqual(registered({ enabled: ['exp'], disabled: ['core', 'def'] }), ['core', 'exp'])
+  })
+
+  test('the switch: the whole catalog and the product\'s list decide what it writes, and only a change is written', async () => {
+    const set = async (initial: unknown, id: unknown, on: unknown) => {
+      const t = setup([], initial, manifests, PRODUCT_EXTENSIONS)
+      const answer = await t.ipc.renderer.invoke('extensions:set-enabled', id, on)
+      const { enabled, disabled, values } = t.stored()
+      assert.deepEqual(answer, { enabled, disabled }, 'it answers the choices in force')
+      assert.deepEqual(values, readExtensionsSettings(initial).values, 'the values are untouched')
+      return { enabled, disabled, writes: t.writes() }
+    }
+    for (const id of ['browser', 'frame-pads', 'processes', 'claude']) {
+      assert.deepEqual(await set({ browser: { x: 1 } }, id, false), { enabled: [], disabled: [id], writes: 1 }, id)
+      assert.deepEqual(await set({ disabled: [id] }, id, true), { enabled: [id], disabled: [], writes: 1 }, id)
+    }
+    assert.deepEqual(await set({ disabled: ['channels', 'sync'] }, 'efforts', true), { enabled: ['efforts', 'channels'], disabled: ['sync'], writes: 1 })
+    assert.deepEqual(await set({ enabled: ['efforts', 'channels'] }, 'efforts', true), { enabled: ['efforts', 'channels'], disabled: [], writes: 0 })
+    assert.deepEqual(await set({ disabled: ['browser'] }, 'browser', false), { enabled: [], disabled: ['browser'], writes: 0 })
+    for (const id of ['note', 'conductor-claude', 'nope', 7]) for (const on of [true, false]) {
+      assert.deepEqual(await set({ disabled: ['note', 'conductor-claude'] }, id, on), { enabled: [], disabled: ['note', 'conductor-claude'], writes: 0 }, `${id} ${on}`)
+    }
+    assert.deepEqual(await set({}, 'browser', 'yes'), { enabled: [], disabled: [], writes: 0 })
   })
 
   test('the shared activation leaves disabled ones out without failing them', () => {
-    const r = activateExtensions([{ manifest: manifest('a'), activate: () => { } }], () => ({}), new DisposableStore(), ['a'])
+    const states = resolveExtensions([manifest('a')], { enabled: [], disabled: ['a'] }, { builtin: [], default: ['a'], companions: {} })
+    const r = activateExtensions([{ manifest: manifest('a'), activate: () => { } }], () => ({}), new DisposableStore(), states)
     assert.deepEqual(r, { active: [], disabled: ['a'], failed: [] })
   })
 })

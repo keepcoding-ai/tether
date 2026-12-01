@@ -140,7 +140,7 @@ describe('agent door services while inert (satellites, and tetherd before the sl
   test('the extension host hands every extension the door services (an inert door by default)', () => {
     let got: Record<string, unknown> | undefined
     const host = new DaemonExtensionHost({
-      home: '.', log: () => {}, agents: undefined,
+      home: '.', log: () => {}, agents: undefined, catalog: [{ id: 'probe' }], enabled: ['probe'],
       extensions: [{ manifest: { id: 'probe' } as never, activate: (api) => { got = api as unknown as Record<string, unknown>; return [] } }],
     })
     host.activate()

@@ -83,7 +83,9 @@ import { lendRefusal, paneLendPlan, type LendRefusal, type LoanState } from './p
 import { lentNoticeElement, PaneShell, type ShellLoan } from './pane-shell.ts'
 import { lendFresh } from './pane-fresh.ts'
 import { emptyLayout as emptyPaneLayout, extensionsLayout, terminalLayout, TERMINAL_COMPONENT, TERMINAL_TAB } from './core-pane-layouts.ts'
-import { activateExtensions } from '../shared/ext-activation.ts'
+import { activateExtensions, type ActivationResult, type ExtensionStates } from '../shared/ext-activation.ts'
+import { PRODUCT_EXTENSIONS } from '../shared/ext-product.ts'
+import { resolveExtensions, type ExtensionChoices } from '../shared/ext-state.ts'
 import { registerAgentUi } from './agent-ui.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
@@ -91,6 +93,8 @@ import type { ChoiceResolution, ChooserDestination, ChooserDestinations, Context
 import { DESK_PLACE_LABEL, EMBLEM_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
 import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
+import { manifests } from '../../extensions/index.manifests.ts'
+import { testManifests } from '../../extensions/index.manifests.test-build.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
 import { DisposableStore, toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 import { uiIpc } from '../shared/ext-ipc.ts'
@@ -5253,7 +5257,7 @@ function openExtensions(): void {
 const extensionsHost: ExtensionsHost = {
   rows: async () => {
     const main = await window.tether.listMainExtensions()
-    return extensionRows([{ manifests: extensions.map(e => e.manifest), failed: rendererActivation.failed }, main], main.disabled, rendererActivation.disabled)
+    return extensionRows([{ manifests: extensions.map(e => e.manifest), failed: rendererActivation.failed }, main], extensionStates(main.choices), runningStates)
   },
   setEnabled: async (id, on) => { await window.tether.setExtensionEnabled(id, on) },
   relaunch: () => window.tether.command('relaunch-app'),
@@ -6050,14 +6054,18 @@ function registerCorePaneTypes(): void {
 
 /** The extensions' renderer side (extensions/index.renderer.ts): activated once at startup, after the core types. */
 // Their settings come from settings.json `extensions` (read synchronously once: activation cannot wait) and follow
-// main's broadcasts; the ones listed in `extensions.disabled` are skipped (that takes effect at the next start).
+// main's broadcasts; only the ones that are on activate (app/shared/ext-state.ts; a choice takes effect at the next start).
 const extensionStore = new DisposableStore()
 const configuration = new ConfigurationRegistry()
 let extSettings: ExtensionsSettings = { enabled: [], disabled: [], values: {} }
 const extSettingListeners = new Map<string, Set<(value: SettingValue) => void>>()
 /** The ≡ menu: the core's items and groups, plus what extensions contribute (built once by setupMenu). */
 const menuRegistry = coreMenuRegistry()
-let rendererActivation: { active: string[]; disabled: string[]; failed: { id: string; error: string }[] } = { active: [], disabled: [], failed: [] }
+/** Every extension's state with `choices`, as every process resolves it. */
+const extensionStates = (choices: ExtensionChoices): ExtensionStates => resolveExtensions([...manifests, ...testManifests], choices, PRODUCT_EXTENSIONS)
+/** The states this window activated with. */
+let runningStates: ExtensionStates = new Map()
+let rendererActivation: ActivationResult = { active: [], disabled: [], failed: [] }
 
 /** The JSON schema of the user's settings.json for the Monaco editor (app/shared/settings-schema.ts): re-generated whenever the registry changes. */
 let settingsFilePath: string | undefined
@@ -6149,12 +6157,13 @@ function registerPlaceholders(manifest: ExtensionManifest, failed: boolean): voi
 }
 
 function activateRendererExtensions(): void {
-  // main hands over the parsed settings; reading them back through the file's own shape keeps the values (not just `disabled`).
+  // main hands over the parsed settings; reading them back through the file's own shape keeps the values (not just the choices).
   extSettings = readExtensionsSettings(writeExtensionsSettings(window.tether.extSettingsSync()))
+  runningStates = extensionStates(extSettings)
   window.tether.onExtSetting(onExtSetting)
   for (const e of extensions) {
     const settings = e.manifest.contributes?.settings
-    if (settings && !extSettings.disabled.includes(e.manifest.id)) extensionStore.add(configuration.registerConfiguration({ id: e.manifest.id, title: e.manifest.displayName, properties: settings }))
+    if (settings && runningStates.get(e.manifest.id)?.state === 'on') extensionStore.add(configuration.registerConfiguration({ id: e.manifest.id, title: e.manifest.displayName, properties: settings }))
   }
   syncSettingsSchema()
   extensionStore.add(configuration.onDidChange(syncSettingsSchema))
@@ -6551,7 +6560,7 @@ function activateRendererExtensions(): void {
       },
     }
   }
-  rendererActivation = activateExtensions(extensions, apiFor, extensionStore, extSettings.disabled)
+  rendererActivation = activateExtensions(extensions, apiFor, extensionStore, runningStates)
   // A failed extension takes back what it declared (its keys, ≡ items, chooser items); a disabled or failed one leaves
   // placeholders for its saved panes.
   for (const f of rendererActivation.failed) contributionStores.get(f.id)?.dispose()

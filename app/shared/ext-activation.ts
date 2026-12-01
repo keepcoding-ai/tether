@@ -1,52 +1,73 @@
 // The extension activation every host shares (F9): activates a host index's extensions at startup, in order (`requires`
-// first), skipping the ones settings.json `extensions.disabled` lists (that takes effect at the next start, decision 3;
-// an extension requiring a disabled one fails with "requer"). A failing `activate` is logged and leaves that extension
-// out; the process never goes down for it. Pure: used by the renderer (app/renderer/main.ts) and Electron main
-// (app/main/ext-host.ts), later the daemon.
+// first), following the states of app/shared/ext-state.ts: only the ones that are on (a choice takes effect at the next
+// start, decision 3). One that is off is left out, also when a requirement that is off blocks it; one in error fails. A
+// failing `activate` is logged and leaves that extension and the ones that require it out; the process never goes down
+// for it. Pure: the renderer (app/renderer/main.ts) and Electron main (app/main/ext-host.ts) use all of it, the daemon
+// host (src/daemon/ext-host.ts: tetherd, the CLI, main's agents) its order and its requirement check.
 import type { ExtensionEntry } from '../../extensions/types.ts'
 import { DisposableStore, toDisposable } from '../shared/vscode-lifecycle.ts'
+import type { ExtensionStatus } from './ext-state.ts'
 
 export interface ActivationResult {
   active: string[]
+  /** This host's entries whose state is off. */
   disabled: string[]
   failed: { id: string; error: string }[]
 }
 
-/** Topological order by `requires`, stable by index position; an unknown or cyclic requirement fails that extension. */
-export function activationOrder<A>(list: readonly ExtensionEntry<A>[]): { ordered: ExtensionEntry<A>[]; failed: { id: string; error: string }[] } {
-  const byId = new Map(list.map(e => [e.manifest.id, e]))
-  const ordered: ExtensionEntry<A>[] = []
-  const failed: { id: string; error: string }[] = []
-  const state = new Map<string, 'visiting' | 'done' | 'failed'>()
-  const visit = (e: ExtensionEntry<A>): boolean => {
-    const id = e.manifest.id
-    const s = state.get(id)
-    if (s === 'done') return true
-    if (s === 'failed') return false
-    if (s === 'visiting') { state.set(id, 'failed'); failed.push({ id, error: 'dependência circular' }); return false }
-    state.set(id, 'visiting')
-    for (const r of e.manifest.requires ?? []) {
-      const dep = byId.get(r)
-      if (!dep || !visit(dep)) {
-        if (state.get(id) !== 'failed') failed.push({ id, error: `requer ${r}` })
-        state.set(id, 'failed')
-        return false
-      }
-    }
-    state.set(id, 'done')
-    ordered.push(e)
-    return true
-  }
-  for (const e of list) visit(e)
-  return { ordered, failed }
+export type ExtensionStates = ReadonlyMap<string, ExtensionStatus>
+
+const inactive = (id: string): string => `requer ${id}, que não está ativa`
+
+/** What a state in error (or an id the catalog does not have) says. */
+function errorText(status: ExtensionStatus | undefined): string {
+  if (!status) return 'fora do catálogo de extensões'
+  if (status.error?.kind === 'cycle') return 'dependência circular'
+  if (status.error?.kind === 'unknown') return status.error.ids.map(id => `requer ${id}, que não existe`).join('; ')
+  return (status.error?.ids ?? []).map(inactive).join('; ')
 }
 
-/** Activates `list` minus `disabled` with the api `apiFor` builds per extension; everything registered goes into `store`. */
-export function activateExtensions<A>(list: readonly ExtensionEntry<A>[], apiFor: (id: string) => A, store: DisposableStore, disabled: readonly string[] = []): ActivationResult {
-  const off = list.filter(e => disabled.includes(e.manifest.id)).map(e => e.manifest.id)
-  const { ordered, failed } = activationOrder(list.filter(e => !off.includes(e.manifest.id)))
+/**
+ * The host's entries by what their state asks: the ones to activate (topological by `requires`, stable by index position),
+ * the ones that are off and the ones in error. A requirement with no entry here orders nothing: its state already counted
+ * (and a state that is on has no cycle).
+ */
+export function activationOrder<A>(list: readonly ExtensionEntry<A>[], states: ExtensionStates): { ordered: ExtensionEntry<A>[]; disabled: string[]; failed: { id: string; error: string }[] } {
+  const on = new Map<string, ExtensionEntry<A>>()
+  const disabled: string[] = []
+  const failed: { id: string; error: string }[] = []
+  for (const e of list) {
+    const id = e.manifest.id
+    const status = states.get(id)
+    if (status?.state === 'on') on.set(id, e)
+    else if (status?.state === 'off') disabled.push(id)
+    else failed.push({ id, error: errorText(status) })
+  }
+  const ordered: ExtensionEntry<A>[] = []
+  const visited = new Set<string>()
+  const visit = (e: ExtensionEntry<A>): void => {
+    if (visited.has(e.manifest.id)) return
+    visited.add(e.manifest.id)
+    for (const r of e.manifest.requires ?? []) { const dep = on.get(r); if (dep) visit(dep) }
+    ordered.push(e)
+  }
+  for (const e of on.values()) visit(e)
+  return { ordered, disabled, failed }
+}
+
+/** Why an extension cannot activate now: a requirement that has an entry in this host failed; undefined when none did. */
+export function failedRequirement(requires: readonly string[] = [], failed: readonly { id: string }[]): string | undefined {
+  const r = requires.find(id => failed.some(f => f.id === id))
+  return r === undefined ? undefined : inactive(r)
+}
+
+/** Activates the entries of `list` that are on, with the api `apiFor` builds per extension; everything registered goes into `store`. */
+export function activateExtensions<A>(list: readonly ExtensionEntry<A>[], apiFor: (id: string) => A, store: DisposableStore, states: ExtensionStates): ActivationResult {
+  const { ordered, disabled, failed } = activationOrder(list, states)
   const active: string[] = []
   for (const e of ordered) {
+    const blocked = failedRequirement(e.manifest.requires, failed)
+    if (blocked) { failed.push({ id: e.manifest.id, error: blocked }); continue }
     const own = new DisposableStore()
     try {
       for (const d of e.activate(apiFor(e.manifest.id)) ?? []) own.add(d)
@@ -60,5 +81,5 @@ export function activateExtensions<A>(list: readonly ExtensionEntry<A>[], apiFor
       failed.push({ id: e.manifest.id, error })
     }
   }
-  return { active, disabled: off, failed }
+  return { active, disabled, failed }
 }

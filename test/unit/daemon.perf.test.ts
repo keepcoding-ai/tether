@@ -100,7 +100,7 @@ test('perf: a slow MCP handler shows up as slow mcp:<server>:<method>', async ()
 test('perf: a slow extension launch middleware and slot listener are named ext:<id>:plan and ext:<id>:slot', async () => {
   const busy = (ms: number): void => { const end = Date.now() + ms; while (Date.now() < end) { /* block */ } }
   const ext = new DaemonExtensionHost({
-    home, log: () => {}, agents: new AgentRegistry(),
+    home, log: () => {}, agents: new AgentRegistry(), catalog: [{ id: 'perfext' }], enabled: ['perfext'],
     extensions: [{
       manifest: { id: 'perfext', version: '0.0.0', displayName: 'perf', hosts: ['daemon'] } as ExtensionManifest,
       activate: (api) => [api.launch.use((plan) => { busy(80); return plan }), api.onSlot(() => busy(80))],

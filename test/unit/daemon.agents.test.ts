@@ -184,7 +184,7 @@ describe('daemon extension host', () => {
       activate: () => { throw new Error('never') },
     }
     const logs: string[] = []
-    const host = new DaemonExtensionHost({ home: fixtures, log: (m) => logs.push(m), extensions: [broken, ext] })
+    const host = new DaemonExtensionHost({ home: fixtures, log: (m) => logs.push(m), extensions: [broken, ext], catalog: [broken.manifest, ext.manifest], enabled: ['broken', 'testagent'] })
     host.activate()
     assert.deepEqual(host.activated, ['testagent'])
     assert.deepEqual(host.failed.map((f) => f.id), ['broken'])

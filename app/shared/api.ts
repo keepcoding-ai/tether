@@ -18,6 +18,7 @@ import type { ExtTransport } from './ext-ipc.ts'
 import type { PlaceMessage, ReleaseMessage, SurfaceEvent } from './surface-panel-rules.ts'
 import type { ExtensionsSettings, SettingSchema, SettingValue } from './vscode-configuration-registry.ts'
 import type { SettingsError } from './settings-file.ts'
+import type { ExtensionChoices } from './ext-state.ts'
 import type { ExtensionSummary } from '../../extensions/types.ts'
 
 /** A change of one extension setting (`extensions.<id>.<key>` of settings.json). */
@@ -40,8 +41,8 @@ export type SettingWriteResult = { ok: true } | { ok: false; message: string }
 /** settings:file: the file as main knows it (text null when it does not exist). */
 export interface SettingsFileState { path: string; text: string | null; errors: SettingsError[] }
 export interface ExtSettingChange { id: string; key: string; value: SettingValue }
-/** Main's side of the "Extensões" screen: its manifests, the disabled list, and what failed to activate there. */
-export interface MainExtensionsList { manifests: ExtensionSummary[]; disabled: string[]; failed: { id: string; error: string }[] }
+/** Main's side of the "Extensões" screen: its manifests, the person's choices now (the renderer resolves them, ext-state.ts), and what failed to activate there. */
+export interface MainExtensionsList { manifests: ExtensionSummary[]; choices: ExtensionChoices; failed: { id: string; error: string }[] }
 
 export type { Profile, ProfileInput }
 
@@ -210,8 +211,8 @@ export interface TetherApi {
   setExtSetting(id: string, key: string, value: SettingValue): void
   onExtSetting(listener: (change: ExtSettingChange) => void): () => void
   listMainExtensions(): Promise<MainExtensionsList>
-  /** The "Extensões" toggle: on or off at the next start ("Reiniciar o app"); answers settings.json `extensions.disabled`. */
-  setExtensionEnabled(id: string, on: boolean): Promise<string[]>
+  /** The "Extensões" toggle: on or off at the next start ("Reiniciar o app"); answers the choices in force. */
+  setExtensionEnabled(id: string, on: boolean): Promise<ExtensionChoices>
   /** The configuration registry's settings (app/main/main.ts settings:*): list, write one key, remove one key, the file, and its ensure-then-path for "Abrir settings.json". */
   settingsList(): Promise<SettingsList>
   settingsSet(key: string, value: SettingValue): Promise<SettingWriteResult>

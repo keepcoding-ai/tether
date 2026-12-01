@@ -44,6 +44,8 @@ import { isValidSetting, readExtensionsSettings, settingPath, valueAt, writeExte
 import { EXTENSION_STATE_KEY } from '../shared/ext-migrations.ts'
 import { CORE_SETTINGS } from '../shared/core-settings.ts'
 import { extensions as mainExtensions } from '../../extensions/index.main.ts'
+import { manifests } from '../../extensions/index.manifests.ts'
+import { testManifests } from '../../extensions/index.manifests.test-build.ts'
 import { DoorObjects } from './door-objects.ts'
 import { MainExtensionHost, type MainHostDeps } from './ext-host.ts'
 import { SurfaceManager } from './surfaces.ts'
@@ -621,6 +623,7 @@ const surfaces = new SurfaceManager({ dist: __dirname, window: () => win, ipc: i
 new SurfaceBridge({ surfaces: owner => surfaces.forOwner(owner), window: () => win, ipc: ipcMain, log: msg => appLog(msg), remote: owner => surfaces.remoteFor(owner) })
 const doorObjects = new DoorObjects(body => request(body))
 const extensionHost = new MainExtensionHost(mainExtensions, {
+  catalog: [...manifests, ...testManifests],
   home,
   userDir: userHome,
   dist: __dirname,

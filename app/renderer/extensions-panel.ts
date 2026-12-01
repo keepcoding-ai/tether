@@ -1,5 +1,5 @@
 // The "Extensões" screen (F9 decision 13): a tab listing the extensions (name, id, version, where they run, state),
-// with a switch per optional extension. A change is written at once and takes effect at "Reiniciar o app" (decision 3):
+// with a switch per extension that takes a choice. A change is written at once and takes effect at "Reiniciar o app" (decision 3):
 // the row says so and the screen offers the restart. Registered through the pane registry like the shortcuts screen;
 // one screen at a time.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
@@ -58,7 +58,7 @@ export class ExtensionsPanel implements IContentRenderer {
   ${r.description ? `<div class="ext-desc dim">${esc(r.description)}</div>` : ''}
   <div class="ext-meta dim">Roda em: ${r.hosts.map(h => HOST_LABEL[h] ?? h).join(', ')}</div>
   <span class="ext-state" title="${esc(r.error ?? '')}">${STATE_LABEL[r.state]}</span>
-  ${r.optional ? `<button type="button" class="ext-toggle" role="switch" data-ext="${esc(r.id)}" aria-checked="${r.wanted}" aria-label="${r.wanted ? 'Desligar' : 'Ligar'} ${esc(r.displayName)}">${r.wanted ? 'Ligada' : 'Desligada'}</button>` : ''}
+  ${r.choosable ? `<button type="button" class="ext-toggle" role="switch" data-ext="${esc(r.id)}" aria-checked="${r.wanted}" aria-label="${r.wanted ? 'Desligar' : 'Ligar'} ${esc(r.displayName)}">${r.wanted ? 'Ligada' : 'Desligada'}</button>` : ''}
   ${r.pending ? `<div class="ext-pending">${r.wanted ? 'Liga' : 'Desliga'} depois de "Reiniciar o app".</div>` : ''}
 </div>`).join('')
     this.restart.hidden = !this.last.some(r => r.pending)

@@ -135,7 +135,7 @@ describe('asynchronous launch', () => {
     const CEILING = 400
     const hostLogs: string[] = []
     const host = new DaemonExtensionHost({
-      home: tempHome(), log: (m) => hostLogs.push(m), agents: new AgentRegistry(), planTimeoutMs: CEILING,
+      home: tempHome(), log: (m) => hostLogs.push(m), agents: new AgentRegistry(), planTimeoutMs: CEILING, catalog: [{ id: 'hangs' }], enabled: ['hangs'],
       extensions: [{
         manifest: { id: 'hangs', version: '0.0.0', displayName: 'hangs', hosts: ['daemon'] } as ExtensionManifest,
         activate: (api) => [api.launch.use(() => new Promise<LaunchPlan>(() => { /* never */ }))],

@@ -1,6 +1,6 @@
 // The product's list of extension levels, the one place that says which extensions come on. It lives outside the
 // manifests, so an extension never promotes itself; an id that is not here (a new or experimental extension) has no
-// level. Nothing reads it yet: activation still follows `extensions.disabled` alone (app/shared/ext-activation.ts).
+// level and stays off until the person turns it on. Every host activates by it (app/shared/ext-state.ts).
 // Pure, and imports no extension, so every process can read it.
 
 export interface ProductExtensions {

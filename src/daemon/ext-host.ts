@@ -1,10 +1,15 @@
 // tetherd's extension host (F9 slice 0c): activates extensions/index.daemon.ts before the daemon loads its slots, so
 // the agents an extension registers are known when slot metas are read. Each extension gets a TetherDaemon whose
 // registrations land in its own DisposableStore (the lifecycle the renderer and main hosts use, ported from VS Code).
-// tetherd runs .ts with Node directly, so the static index is just imported. Order follows `requires`; a failing or
+// tetherd runs .ts with Node directly, so the static index is just imported. The catalog, the person's choices and
+// the product's list say which ones are on (app/shared/ext-state.ts). Order follows `requires`; a failing or
 // unsatisfiable extension is logged and skipped, never taking tetherd down.
 import { DisposableStore, toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { activationOrder, failedRequirement } from '../../app/shared/ext-activation.ts'
+import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
+import { resolveExtensions, type ExtensionNode } from '../../app/shared/ext-state.ts'
 import { extensions as daemonExtensions } from '../../extensions/index.daemon.ts'
+import { manifests } from '../../extensions/index.manifests.ts'
 import type { DaemonCheck, SlotEventKind, TetherDaemon, TraceSource } from './ext-api.ts'
 import type { ExtensionEntry } from '../../extensions/types.ts'
 import { agentRegistry, type AgentRegistry } from '../agents/registry.ts'
@@ -41,7 +46,12 @@ export interface DaemonHostOptions {
   agents?: AgentRegistry
   /** Defaults to extensions/index.daemon.ts. */
   extensions?: readonly ExtensionEntry<TetherDaemon>[]
-  /** Extension ids the person turned off. */
+  /** Every extension of every host. Defaults to extensions/index.manifests.ts. */
+  catalog?: readonly ExtensionNode[]
+  /** Defaults to the product's list. */
+  product?: ProductExtensions
+  /** The person's choices (settings.json `extensions.enabled` and `extensions.disabled`). Default: none. */
+  enabled?: readonly string[]
   disabled?: readonly string[]
   /** tetherd's snapshots (memory, reloaded by the executor), shared with the daemon. Default: read from disk when asked (the CLI and Electron main). */
   profileStore?: { profiles(): Profile[] }
@@ -80,41 +90,29 @@ export class DaemonExtensionHost implements IDisposable {
     // tetherd's own host fills the process registry: the lazy loader of the other processes (src/agents/load.ts) stays off.
     if (!this.opts.extensions && !this.opts.agents) agentRegistry.markLoaded()
     const list = this.opts.extensions ?? daemonExtensions
-    const disabled = new Set(this.opts.disabled ?? [])
-    const byId = new Map(list.map((e) => [e.manifest.id, e]))
-    const state = new Map<string, 'visiting' | 'ok' | 'failed'>()
-    const fail = (id: string, error: string): false => {
-      state.set(id, 'failed')
+    const { catalog = manifests, product = PRODUCT_EXTENSIONS, enabled = [], disabled = [] } = this.opts
+    const { ordered, failed } = activationOrder(list, resolveExtensions(catalog, { enabled: [...enabled], disabled: [...disabled] }, product))
+    const fail = (id: string, error: string): void => {
       this.failed.push({ id, error })
       this.opts.log(`extension ${id}: ${error}`)
-      return false
     }
-    const visit = (e: ExtensionEntry<TetherDaemon>): boolean => {
+    for (const f of failed) fail(f.id, f.error)
+    for (const e of ordered) {
       const id = e.manifest.id
-      const s = state.get(id)
-      if (s === 'ok') return true
-      if (s === 'failed') return false
-      if (s === 'visiting') return fail(id, 'dependência circular')
-      if (disabled.has(id)) { state.set(id, 'failed'); return false }
-      state.set(id, 'visiting')
-      for (const req of e.manifest.requires ?? []) {
-        const dep = byId.get(req)
-        if (!dep || !visit(dep)) return fail(id, `requer ${req}, que não está ativa`)
-      }
+      const blocked = failedRequirement(e.manifest.requires, this.failed)
+      if (blocked) { fail(id, blocked); continue }
       const own = new DisposableStore()
       try {
         for (const d of e.activate(this.apiFor(id, own)) ?? []) own.add(d)
         if (e.deactivate) { const deactivate = e.deactivate; own.add(toDisposable(() => deactivate())) }
       } catch (err) {
         own.dispose()
-        return fail(id, `falhou ao ativar: ${(err as Error).message}`)
+        fail(id, `falhou ao ativar: ${(err as Error).message}`)
+        continue
       }
       this.store.add(own)
-      state.set(id, 'ok')
       this.activated.push(id)
-      return true
     }
-    for (const e of list) visit(e)
   }
 
   /**

@@ -14,7 +14,7 @@ import { loadOpTable } from '../exec/inline.ts'
 import { PerfLog } from '../exec/perf-log.ts'
 import { tetherHome } from '../core/paths.ts'
 import { pingDaemon } from './client.ts'
-import { disabledIn } from '../agents/load.ts'
+import { choicesIn } from '../agents/load.ts'
 import { DaemonExtensionHost } from './ext-host.ts'
 import { DoorHost } from './door/host.ts'
 import { ProfileStore } from '../core/profile.ts'
@@ -87,16 +87,16 @@ async function main(): Promise<void> {
     void finish(code)
   }
 
-  // Extensions activate before the slots load: an agent they register must be known when slot metas are read. One the
-  // person turned off (settings.json `extensions.disabled`) stays off until the next tetherd start: its slots are kept,
-  // listed as agent-unavailable.
+  // Extensions activate before the slots load: an agent they register must be known when slot metas are read. One
+  // that is off (app/shared/ext-state.ts, with the choices in settings.json) stays off until the next tetherd start: its
+  // slots are kept, listed as agent-unavailable.
   // The snapshots the extensions read (settings, profiles) are loaded by the executor (the daemon's start loads the profiles); the daemon shares them.
   const profileStore = new ProfileStore(home, executor, log)
   const userSettings = new UserSettings(home, executor, process.env, log)
   await userSettings.fresh() // the profiles load after the activation: reading them consults the agent registry the extensions fill
   // One agent door, shared: the extensions get its services, the daemon attaches its slot port to it (only the pipe's owner gets this far).
   const door = new DoorHost({ log })
-  const extHost = new DaemonExtensionHost({ home, log, disabled: disabledIn(userSettings.get()), profileStore, settings: userSettings, executor, door })
+  const extHost = new DaemonExtensionHost({ home, log, ...choicesIn(userSettings.get()), profileStore, settings: userSettings, executor, door })
   extHost.activate()
 
   let daemon: Daemon

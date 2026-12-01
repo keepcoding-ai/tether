@@ -1,7 +1,7 @@
 // Which extensions are on, and what turning one on or off writes: the one rule of every process. It takes the whole
 // catalog (extensions/index.manifests.ts), never one host's index, so the answer is the same in all of them: an id of the
 // result is known even when a host has no entry for it, and an id the catalog does not have is unknown (an activation
-// error, not "off"). Nothing uses it yet: activation still follows `extensions.disabled` alone. Pure.
+// error, not "off"). Every host activates its own entries by it (app/shared/ext-activation.ts). Pure.
 import type { ProductExtensions } from './ext-product.ts'
 import type { ExtensionsSettings } from './vscode-configuration-registry.ts'
 

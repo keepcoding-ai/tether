@@ -2,7 +2,10 @@
 // is not tetherd: the CLI (`tether here` plans a launch, `tether profiles` validates), Electron main (it saves
 // profiles.json) and the doctor (it runs the extensions' checks). Lazy: the registry calls the loader on its first read,
 // so importing this module costs nothing until an agent is needed. tetherd activates its own host (src/daemon/main.ts),
-// which marks the registry loaded first. Extensions settings.json `extensions.disabled` lists stay off here too.
+// which marks the registry loaded first. Which extensions are on follows
+// the same rule (app/shared/ext-state.ts) over the same choices as in tetherd and the app.
+import type { ExtensionChoices } from '../../app/shared/ext-state.ts'
+import { readExtensionsSettings } from '../../app/shared/vscode-configuration-registry.ts'
 import { tetherHome } from '../core/paths.ts'
 import type { Profile } from '../core/profile.ts'
 import { DaemonExtensionHost } from '../daemon/ext-host.ts'
@@ -22,16 +25,10 @@ let sources: HostSources | undefined
  */
 export function setHostSources(s: HostSources | undefined): void { sources = s }
 
-/** `extensions.disabled` of a settings tree (empty when absent). */
-export function disabledIn(tree: Record<string, unknown>): string[] {
-  const ext = tree.extensions as { disabled?: unknown } | undefined
-  const d = ext && typeof ext === 'object' ? ext.disabled : undefined
-  return Array.isArray(d) ? d.filter((x): x is string => typeof x === 'string') : []
-}
-
-/** settings.json `extensions.disabled` of `home` (empty when absent, unreadable or no sources are set). */
-export function disabledExtensions(home: string): string[] {
-  return disabledIn(sources?.settings(home) ?? {})
+/** The person's choices in a settings tree, read as the app reads them (none when absent or malformed). */
+export function choicesIn(tree: Record<string, unknown>): ExtensionChoices {
+  const { enabled, disabled } = readExtensionsSettings(tree.extensions)
+  return { enabled, disabled }
 }
 
 let host: DaemonExtensionHost | undefined
@@ -41,7 +38,7 @@ export function agentExtensionHost(): DaemonExtensionHost {
   if (!host) {
     const home = tetherHome()
     host = new DaemonExtensionHost({
-      home, log: () => {}, disabled: disabledExtensions(home), agents: agentRegistry,
+      home, log: () => {}, ...choicesIn(sources?.settings(home) ?? {}), agents: agentRegistry,
       settings: { get: () => sources?.settings(home) ?? {} }, profileStore: { profiles: () => sources?.profiles(home) ?? [] },
     })
     host.activate()
