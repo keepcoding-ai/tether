@@ -41,6 +41,12 @@ const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const pipe = `\\\\.\\pipe\\tether-ext-toggle-${process.pid}`
 const daemonMain = join(root, 'src', 'daemon', 'main.ts')
 
+// Off in every case only to keep the test out of the person's machine: computer registers a real global shortcut
+// (Ctrl+Alt+Esc), and web-bridge's main side polls the fixed port where the person's own bridge daemon listens.
+const isolated = ['computer', 'web-bridge']
+/** Writes settings.json with `isolated` and `ids` off. */
+const disable = (home: string, ...ids: string[]): void => writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: [...isolated, ...ids] } }))
+
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 function pidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
@@ -66,7 +72,7 @@ function savedPanes(home: string): SavedPanel[] {
     return file.desks.flatMap(d => Object.values(d.frames.views).flatMap(v => Object.values(v.panels)))
   } catch { return [] }
 }
-// The product writes flat keys ("extensions.disabled") and reads both forms; read the file the way the product does. An empty list is still written, so [] is required, not "absent".
+// The product writes flat keys ("extensions.disabled") and reads both forms; read the file the way the product does.
 const settings = (home: string): Record<string, unknown> => parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value
 const choices = (home: string): { enabled?: string[]; disabled?: string[] } => (settings(home).extensions ?? {}) as { enabled?: string[]; disabled?: string[] }
 const disabled = (home: string): unknown => choices(home).disabled
@@ -81,6 +87,7 @@ test('app channels and explorer extensions: off → restart → placeholder keep
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-ext-toggle-'))
+  disable(home)
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -126,7 +133,7 @@ test('app channels and explorer extensions: off → restart → placeholder keep
     assert.equal(await row.getAttribute('data-state'), 'enabled', 'still running until the restart')
     await page.locator('.ext-pane .ext-toggle[data-ext="explorer"]').click()
     await page.waitForSelector('.ext-pane .ext-toggle[data-ext="explorer"][aria-checked="false"]')
-    assert.deepEqual(choices(home), { disabled: ['channels', 'explorer'] })
+    assert.deepEqual(choices(home), { disabled: [...isolated, 'channels', 'explorer'] })
     await killElectron(app, root)
     app = undefined
     // The pane as layout.json holds it when the app goes down (its view state included): the reference from here on.
@@ -166,7 +173,7 @@ test('app channels and explorer extensions: off → restart → placeholder keep
     assert.match(await row2.locator('.ext-pending').innerText(), /Liga depois de "Reiniciar o app"/)
     await page.locator('.ext-pane .ext-toggle[data-ext="explorer"]').click()
     await page.waitForSelector('.ext-pane .ext-toggle[data-ext="explorer"][aria-checked="true"]')
-    assert.deepEqual(choices(home), { disabled: [], enabled: ['channels', 'explorer'] })
+    assert.deepEqual(choices(home), { disabled: isolated, enabled: ['channels', 'explorer'] })
     await killElectron(app, root)
     app = undefined
 
@@ -196,7 +203,7 @@ test('app quick-open extension (F9 slice 2): off → the app opens, Ctrl+P does 
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-ext-toggle-qo-'))
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['quick-open'] } }))
+  disable(home, 'quick-open')
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -249,6 +256,7 @@ test('app keybindings-screen extension (F9 slice 3): on → the screen lists eve
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-ext-toggle-kb-'))
+  disable(home)
   // An override of the person's: Ctrl+Alt+J makes a new desk (core command), honoured whatever `extensions.disabled` says.
   writeFileSync(join(home, 'keybindings.json'), JSON.stringify([{ key: 'ctrl+alt+j', command: 'desk.new' }]))
   const daemons: Owned[] = []
@@ -276,7 +284,7 @@ test('app keybindings-screen extension (F9 slice 3): on → the screen lists eve
     app = undefined
 
     // ---------- 2. in `disabled`: a builtin stays on ----------
-    writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['keybindings-screen'] } }))
+    disable(home, 'keybindings-screen')
     ;({ app, page } = await launch(home))
     const errors: string[] = []
     page.on('pageerror', e => errors.push(String(e)))
@@ -321,6 +329,7 @@ test('app soul extension (F9 slice 4): off → restart → the soul pane says "A
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-ext-toggle-soul-'))
+  disable(home)
   // An inert stand-in for the soul: the slot may start on restore, and no real soul should run in a test.
   const fakeSoul = { TETHER_SOUL_CMD: FAKE_SOUL_CMD }
   const daemons: Owned[] = []
@@ -350,7 +359,7 @@ test('app soul extension (F9 slice 4): off → restart → the soul pane says "A
     await row.waitFor()
     await row.locator('.ext-toggle').click()
     await page.waitForSelector('.ext-pane .ext-row[data-ext="soul"] .ext-toggle[aria-checked="false"]')
-    assert.deepEqual(disabled(home), ['soul'])
+    assert.deepEqual(disabled(home), [...isolated, 'soul'])
     await killElectron(app, root)
     app = undefined
 
@@ -365,7 +374,7 @@ test('app soul extension (F9 slice 4): off → restart → the soul pane says "A
     await row2.waitFor()
     await row2.locator('.ext-toggle').click()
     await page.waitForSelector('.ext-pane .ext-row[data-ext="soul"] .ext-toggle[aria-checked="true"]')
-    assert.deepEqual(choices(home), { disabled: [], enabled: ['soul'] })
+    assert.deepEqual(choices(home), { disabled: isolated, enabled: ['soul'] })
     await killElectron(app, root)
     app = undefined
 
@@ -393,10 +402,7 @@ test('app extension levels (níveis): the defaults; on brings the requirement; o
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-ext-toggle-levels-'))
-  // Off only to keep the test out of the person's machine: computer registers a real global shortcut (Ctrl+Alt+Esc), and
-  // web-bridge's main side polls the fixed port where the person's own bridge daemon listens.
-  const isolated = ['computer', 'web-bridge']
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: isolated } }))
+  disable(home)
   const shots = process.env.EXT_TOGGLE_SHOTS
   if (shots) mkdirSync(shots, { recursive: true })
   const daemons: Owned[] = []
