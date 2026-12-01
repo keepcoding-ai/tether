@@ -273,9 +273,8 @@ describe('what the card shows', () => {
       house.card.openPane('note:t')
       effort.breaks = step
       assert.throws(() => { house.card.openPane('effort:t') }, { message: step })
-      assert.deepEqual([shown(house), house.card.paneId], [[], 'effort:t'])
+      assert.deepEqual([shown(house), house.card.isOpen], [[], false])
       effort.breaks = undefined
-      house.card.close()
       house.card.openPane('effort:t')
       assert.equal(house.card.views()[0]!.content, effort.made.at(-1))
     })
@@ -304,16 +303,16 @@ describe('what the card shows', () => {
       open(house)
       assert.equal(house.card.views().length, 1, name)
       note.breaks = effort.breaks = 'dispose'
-      assert.throws(() => { leave(house) }, { message: 'dispose' }, name)
-      assert.deepEqual(shown(house), [], name)
+      leave(house)
+      assert.deepEqual(shown(house), name === 'another screen' ? ['screen note:r'] : [], name)
       note.breaks = effort.breaks = undefined
     }
-    // The tab takes its copy, which fails: today the card stays open on nothing.
+    // The tab takes its copy, and both fail: the card closes, and the tab's own error goes on.
     const { house, effort } = watched()
     house.card.openPane('effort:t')
     effort.breaks = 'dispose'
     assert.throws(() => { house.closeTab('effort:t') }, { message: 'dispose' })
-    assert.deepEqual([shown(house), house.card.isOpen], [[], true])
+    assert.deepEqual([shown(house), house.card.isOpen], [[], false])
     effort.breaks = undefined
   })
 

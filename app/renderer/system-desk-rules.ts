@@ -14,6 +14,7 @@ export interface SystemDeskDescriptor {
   icon?: string
   color?: string
   pane?: string
+  fixedPanes?: readonly string[]
   extension: string
 }
 
@@ -30,6 +31,16 @@ export function systemDeskProblems(extension: string, entry: { id?: unknown; tit
   if (entry.icon !== undefined && typeof entry.icon !== 'string') out.push(`ícone da mesa de sistema ${String(entry.id)} deve ser texto`)
   if (entry.color !== undefined && typeof entry.color !== 'string') out.push(`cor da mesa de sistema ${String(entry.id)} deve ser texto`)
   return out
+}
+
+/**
+ * Whether a panel is where it must stay: on a system desk declared now (`SystemDeskRegistry.all`) that has its id in
+ * `fixedPanes`. `systemDesk` is the system desk that has this very panel, never one found by its id: undefined on a desk of
+ * the queue, in the drawer and in any pad. Each desk answers for its own panel, also when two declare the same id. A
+ * `fixedPanes` that is not a list fixes nothing: it must not take the desk away.
+ */
+export function inFixedPlace(declared: readonly Pick<SystemDeskDescriptor, 'id' | 'fixedPanes'>[], panel: { id: string; systemDesk: string | undefined }): boolean {
+  return declared.some(d => d.id === panel.systemDesk && Array.isArray(d.fixedPanes) && d.fixedPanes.includes(panel.id))
 }
 
 export class SystemDeskRegistry {

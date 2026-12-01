@@ -2,6 +2,7 @@
 // the chosen channel; the members and the tree of desks and panes). It reads the desk tree of the core, the owner board of
 // for-agents and the channel feed of channels; with channels off it is not there (it requires it). Ids (desk, pane, pane
 // type) are saved in layout.json and never change.
+import { WORKBENCH_PANE_ID } from '../efforts/manifest.ts'
 import type { ExtensionManifest, PaneTypeContribution } from '../types.ts'
 
 export const EXT_ID = 'regency'
@@ -46,6 +47,9 @@ export const manifest: ExtensionManifest = {
     keybindings: [
       { key: IMMERSION_KEY, command: CMD.immersion },
     ],
-    systemDesks: [{ id: DESK_ID, title: REGENCY_TITLE, toggleTitle: 'Abrir ou fechar a Regência', icon: 'tree-view', color: 'purple', pane: REGENCY_PANE_ID }],
+    systemDesks: [{
+      id: DESK_ID, title: REGENCY_TITLE, toggleTitle: 'Abrir ou fechar a Regência', icon: 'tree-view', color: 'purple', pane: REGENCY_PANE_ID,
+      fixedPanes: [REGENCY_PANE_ID, WORKBENCH_PANE_ID],
+    }],
   },
 }
