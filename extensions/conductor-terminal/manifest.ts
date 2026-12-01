@@ -8,6 +8,5 @@ export const manifest: ExtensionManifest = {
   displayName: 'Condutor do terminal',
   description: 'Ensina o Tether para agentes a digitar, teclar e ler a tela de qualquer guia de terminal, inclusive de um CLI sem condutor próprio.',
   hosts: ['daemon'],
-  optional: true,
   requires: ['for-agents'],
 }

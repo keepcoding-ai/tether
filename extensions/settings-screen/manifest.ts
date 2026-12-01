@@ -11,7 +11,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Configurações',
   description: 'A página com todas as configurações do Tether e das extensões, com busca, onde cada uma se liga, troca ou volta ao padrão (Ctrl+,).',
   hosts: ['renderer'],
-  optional: true,
   contributes: {
     paneTypes: [SETTINGS_SCREEN_LAYOUT],
     commands: [

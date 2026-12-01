@@ -9,5 +9,4 @@ export const manifest: ExtensionManifest = {
   displayName: 'soul',
   description: 'Painéis do soul-cli que retomam a própria sessão.',
   hosts: ['renderer', 'daemon'],
-  optional: true,
 }

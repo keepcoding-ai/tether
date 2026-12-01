@@ -16,7 +16,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Door test',
   description: 'Test-only extension: verbs and delivery for the agent door E2E.',
   hosts: ['daemon'],
-  optional: true,
 }
 
 async function note(entry: Record<string, unknown>): Promise<void> {

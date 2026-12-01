@@ -225,8 +225,6 @@ export interface ExtensionManifest {
   description?: string
   /** The processes this extension has an entry in; the index test checks it against the files. */
   hosts: readonly Host[]
-  /** Can the person turn it off. */
-  optional?: boolean
   /** Extensions that must activate first. */
   requires?: readonly string[]
   /** What the core needs before activation. */
@@ -252,10 +250,10 @@ export interface ExtensionManifest {
 }
 
 /** What another process needs to list an extension (plain data: it crosses IPC; a manifest may hold functions). */
-export type ExtensionSummary = Pick<ExtensionManifest, 'id' | 'version' | 'displayName' | 'description' | 'hosts' | 'optional'>
+export type ExtensionSummary = Pick<ExtensionManifest, 'id' | 'version' | 'displayName' | 'description' | 'hosts'>
 
 export function summaryOf(m: ExtensionManifest): ExtensionSummary {
-  return { id: m.id, version: m.version, displayName: m.displayName, ...(m.description ? { description: m.description } : {}), hosts: [...m.hosts], ...(m.optional ? { optional: true } : {}) }
+  return { id: m.id, version: m.version, displayName: m.displayName, ...(m.description ? { description: m.description } : {}), hosts: [...m.hosts] }
 }
 
 /** One entry of a host's index: the manifest and that host's `activate`. */

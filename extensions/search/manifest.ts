@@ -12,7 +12,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Pesquisar',
   description: 'Pesquisar e substituir texto nos arquivos dos projetos da janela, na barra lateral esquerda.',
   hosts: ['renderer', 'main'],
-  optional: true,
   contributes: {
     paneTypes: [REPLACE_PREVIEW_LAYOUT],
     pads: [

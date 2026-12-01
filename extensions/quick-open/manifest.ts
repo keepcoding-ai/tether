@@ -11,7 +11,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Ir para arquivo',
   description: 'Ctrl+P: procura arquivos na pasta do painel e abre no editor ou no programa do sistema.',
   hosts: ['renderer', 'main'],
-  optional: true,
   contributes: {
     commands: [
       { command: 'palette.quick-open', title: 'Ir para…', category: 'App', icon: 'magnifying-glass' },

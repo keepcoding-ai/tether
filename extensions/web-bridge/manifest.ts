@@ -22,7 +22,6 @@ export const manifest: ExtensionManifest = {
   displayName: BRIDGE_NAME,
   description: `A extensão do navegador e o serviço local que deixam os agentes dos painéis usarem o seu Chrome, Edge ou Brave (${BRIDGE_NAME}).`,
   hosts: ['renderer', 'main', 'daemon'],
-  optional: true,
   contributes: {
     settings: {
       serveToAgents: { type: 'boolean', default: true, title: `Oferecer o ${BRIDGE_NAME} aos agentes dos painéis`, description: 'Os agentes dos painéis recebem as ferramentas do navegador.', order: 1 },

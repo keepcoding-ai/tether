@@ -15,7 +15,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Explorador',
   description: 'Os projetos da janela (pastas dos agentes e pastas fixadas) e seus arquivos na barra lateral esquerda.',
   hosts: ['renderer', 'main'],
-  optional: true,
   contributes: {
     pads: [
       { id: 'explorer.files', title: 'Explorador', icon: 'files', defaultSide: 'left', scope: 'global', absorbsHeader: true, order: 10 },

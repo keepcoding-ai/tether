@@ -23,7 +23,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Sincronização',
   description: 'Mantém perfis, mesas, preferências e atalhos iguais entre as suas máquinas por um repositório git.',
   hosts: ['renderer', 'main', 'daemon'],
-  optional: true,
   contributes: {
     commands: [
       // Availability is the link's state (connected or not), known only at run time: the renderer registers each command with

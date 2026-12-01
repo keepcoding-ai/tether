@@ -8,5 +8,4 @@ export const manifest: ExtensionManifest = {
   displayName: 'Prova da porta',
   description: 'Só para os testes: usa a porta do agente como uma extensão de verdade usaria.',
   hosts: ['main', 'renderer'],
-  optional: true,
 }

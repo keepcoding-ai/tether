@@ -14,7 +14,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Acesso remoto',
   description: 'Deixa você acompanhar este tether de um aparelho pareado, pela internet, com cifra de ponta a ponta.',
   hosts: ['daemon', 'renderer'],
-  optional: true,
   contributes: {
     status: [{ id: STATUS_ID, icon: 'device-mobile', order: 55 }],
   },

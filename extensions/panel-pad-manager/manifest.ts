@@ -10,7 +10,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Quadros dos painéis',
   description: 'Gestor dos quadros da prancheta do painel: vê o quadro de cada painel com o que ele guarda, encontra os que ficaram soltos ao fechar um painel, move, fecha e limpa os vazios.',
   hosts: ['renderer', 'main'],
-  optional: true,
   contributes: {
     commands: [
       { command: 'panel-pad.manager', title: 'Abrir ou fechar o gestor de quadros', category: 'Prancheta do painel', icon: 'squares-four' },

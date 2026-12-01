@@ -15,7 +15,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Nota',
   description: 'Editor de notas e arquivos de texto, com prévia de markdown e de HTML.',
   hosts: ['renderer', 'main'],
-  optional: true,
   contributes: {
     paneTypes: NOTE_PANE_LAYOUTS,
     settings: {

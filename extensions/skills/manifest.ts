@@ -8,5 +8,4 @@ export const manifest: ExtensionManifest = {
   displayName: 'Skills do Tether',
   description: 'Entrega as skills do Tether (como use-todo) a todo agente aberto num painel, no formato de cada agente.',
   hosts: ['daemon'],
-  optional: true,
 }

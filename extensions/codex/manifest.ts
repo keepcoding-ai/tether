@@ -9,5 +9,4 @@ export const manifest: ExtensionManifest = {
   displayName: 'Codex',
   description: 'Painéis do Codex CLI (OpenAI) que retomam a própria sessão.',
   hosts: ['renderer', 'daemon'],
-  optional: true,
 }

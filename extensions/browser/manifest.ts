@@ -21,7 +21,6 @@ export const manifest: ExtensionManifest = {
   displayName: DESK_TITLE,
   description: 'O navegador do Tether: as guias que os agentes abrem, numa mesa própria, com a pessoa sempre podendo assistir e assumir.',
   hosts: ['renderer', 'main', 'daemon'],
-  optional: true,
   contributes: {
     commands: [
       { command: NEW_TAB_COMMAND_ID, title: 'Navegador: nova guia', category: 'Navegador', icon: 'plus' },

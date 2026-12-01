@@ -8,6 +8,5 @@ export const manifest: ExtensionManifest = {
   displayName: 'Condutor do Hands',
   description: 'Ensina o Tether for agents a comandar uma guia do Hands: enviar, interromper, responder permissão e perguntas e rodar comandos.',
   hosts: ['daemon'],
-  optional: true,
   requires: ['for-agents'],
 }

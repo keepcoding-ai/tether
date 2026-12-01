@@ -12,7 +12,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Atalhos de teclado',
   description: 'A tela com todos os comandos e as teclas deles, onde cada atalho se grava, troca ou restaura (Ctrl+K Ctrl+S).',
   hosts: ['renderer', 'main'],
-  optional: true,
   contributes: {
     paneTypes: [KEYBINDINGS_SCREEN_LAYOUT],
     commands: [

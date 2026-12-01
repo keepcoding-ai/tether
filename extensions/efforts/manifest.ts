@@ -45,7 +45,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Frentes',
   description: 'Frentes de trabalho que agentes e você tocam juntos: cada uma com dono, estado, agora e próximo, decisões, anexos, atividades e um canal próprio.',
   hosts: ['daemon', 'renderer', 'main'],
-  optional: true,
   requires: ['channels'],
   contributes: {
     paneTypes: [WORKBENCH_LAYOUT, EFFORT_LAYOUT],

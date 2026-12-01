@@ -9,5 +9,4 @@ export const manifest: ExtensionManifest = {
   displayName: 'Claude',
   description: 'Painéis de Claude Code que retomam a própria sessão.',
   hosts: ['renderer', 'daemon'],
-  optional: true,
 }

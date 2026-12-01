@@ -14,7 +14,6 @@ describe('quick-open extension manifest', () => {
     assert.deepEqual(c.commands!.map(x => x.command), ['palette.quick-open'])
     assert.deepEqual(c.keybindings!.map(k => [k.key, k.command]), [['ctrl+p', 'palette.quick-open']])
     assert.deepEqual([...manifest.hosts], ['renderer', 'main'])
-    assert.equal(manifest.optional, true)
   })
 
   test('the chord is not in the core table, only in what the extension contributes', () => {

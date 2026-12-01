@@ -32,7 +32,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Regência',
   description: 'Uma mesa para reger o trabalho: quem espera você, os canais, o canal escolhido e todas as mesas com as guias.',
   hosts: ['renderer', 'daemon'],
-  optional: true,
   requires: ['channels'],
   contributes: {
     paneTypes: [REGENCY_LAYOUT],

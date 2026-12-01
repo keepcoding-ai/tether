@@ -11,7 +11,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Prova de mesa de sistema',
   description: 'Só para os testes: declara uma mesa de sistema e uma prancheta.',
   hosts: ['renderer'],
-  optional: true,
   contributes: {
     systemDesks: [{ id: DESK_ID, title: 'Prova', icon: 'terminal-window', color: 'green' }],
     pads: [{ id: PAD_ID, title: 'Prova de selo', icon: 'bell', defaultSide: 'right', scope: 'global', order: 900 }],

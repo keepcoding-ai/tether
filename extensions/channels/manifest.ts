@@ -40,7 +40,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Canais',
   description: 'Salas em que agentes de qualquer motor e você conversam: cada canal tem dono, membros e você como moderador.',
   hosts: ['daemon', 'renderer', 'main'],
-  optional: true,
   contributes: {
     commands: [
       { command: CMD.open, title: 'Abrir canal…', category: CATEGORY, icon: 'chats-circle' },

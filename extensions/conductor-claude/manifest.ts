@@ -8,6 +8,5 @@ export const manifest: ExtensionManifest = {
   displayName: 'Condutor do Claude Code',
   description: 'Ensina o Tether para agentes a comandar uma guia do Claude Code: enviar, interromper, responder permissão, rodar comandos e ler a última resposta.',
   hosts: ['daemon'],
-  optional: true,
   requires: ['for-agents'],
 }

@@ -8,6 +8,5 @@ export const manifest: ExtensionManifest = {
   displayName: 'Condutor do Codex',
   description: 'Ensina o Tether para agentes a comandar uma guia do Codex: enviar, interromper, responder permissão, rodar comandos e ler a última resposta.',
   hosts: ['daemon'],
-  optional: true,
   requires: ['for-agents'],
 }

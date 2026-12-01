@@ -16,7 +16,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Processos',
   description: 'Os processos de fundo que os agentes iniciam pelo Tether: quem roda, quem iniciou, portas, saída e histórico.',
   hosts: ['renderer'],
-  optional: true,
   contributes: {
     paneTypes: [{
       id: 'process', idPrefix: PROCESS_PANE_PREFIX, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB,

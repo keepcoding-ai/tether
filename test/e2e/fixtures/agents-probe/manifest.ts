@@ -8,5 +8,4 @@ export const manifest: ExtensionManifest = {
   displayName: 'Prova de agentes',
   description: 'Só para os testes: acompanha os painéis de agente nos dois lados.',
   hosts: ['main', 'renderer'],
-  optional: true,
 }

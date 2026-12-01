@@ -10,7 +10,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Pranchetas',
   description: 'Prancheta do painel (um quadro por painel), prancheta da mesa (um quadro por mesa) e prancheta global (um quadro para todas as mesas), na barra lateral.',
   hosts: ['renderer'],
-  optional: true,
   contributes: {
     pads: [
       { id: 'frame-pads.panel', title: 'Prancheta do painel', icon: 'push-pin', defaultSide: 'right', scope: 'panel', frames: true, absorbsHeader: true, order: 5 },

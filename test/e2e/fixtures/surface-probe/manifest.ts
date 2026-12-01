@@ -12,7 +12,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Prova de superfícies',
   description: 'Só para os testes: cria superfícies nativas e um painel que as hospeda.',
   hosts: ['main', 'renderer'],
-  optional: true,
   contributes: {
     paneTypes: [{
       id: 'surface-probe', idPrefix: PANEL_PREFIX, component: PANEL_COMPONENT, tabComponent: PANEL_TAB,

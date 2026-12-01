@@ -15,7 +15,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Tether para agentes',
   description: 'Dar uma guia ou uma mesa a um agente: ele passa a comandar o que está nela, como você comandaria.',
   hosts: ['renderer', 'daemon'],
-  optional: true,
   contributes: {
     // The gestures of ownership as commands; `arg` is `{ kind: 'pane' | 'desk', id }` (with `to` to give, `scope: 'all'` to pause an
     // owner everywhere), and with none they act on the active pane. `for-agents.inventory` opens the inventory pad.
