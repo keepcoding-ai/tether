@@ -1,6 +1,6 @@
 // The rows of the "Extensões" screen (F9 decision 13), one per extension of the catalog, whatever its hosts; a builtin or
 // a companion has one only when it failed. The switch shows what the person wants (a choice in settings.json, or the
-// default; app/shared/ext-state.ts) and the state shows what runs now. A change takes effect at "Reiniciar o app"
+// default; app/shared/ext-state.ts); what runs now is said only when it differs (stateText). A change takes effect at "Reiniciar o app"
 // (decision 3), so a row whose next start differs from what runs says so. Pure (rows and texts), unit-tested.
 import type { ExtensionSummary, Host } from '../../extensions/types.ts'
 import type { ExtensionStates } from '../shared/ext-activation.ts'
@@ -26,7 +26,12 @@ export interface ExtensionRow {
   reason?: string
 }
 
-export const STATE_LABEL: Record<ExtensionState, string> = { enabled: 'Ligada', disabled: 'Desligada', failed: 'Falhou ao ativar' }
+/** How it runs now, only when the switch does not already say it: it failed, or it runs otherwise than it is wanted. */
+export function stateText({ state, wanted }: Pick<ExtensionRow, 'state' | 'wanted'>): string | undefined {
+  if (state === 'failed') return 'Falhou ao ativar'
+  if (wanted === (state === 'enabled')) return undefined
+  return wanted ? 'Parada' : 'Ainda em execução'
+}
 
 const PENDING_LABEL: Record<ExtensionStatus['state'], string> = {
   on: 'Liga depois de "Reiniciar o app".',

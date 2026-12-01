@@ -404,6 +404,13 @@ test('app extension levels (níveis): the defaults; on brings the requirement; o
   let page!: Page
   const row = (id: string): Locator => page.locator(`.ext-pane .ext-row[data-ext="${id}"]`)
   const toggle = (id: string): Locator => row(id).locator('.ext-toggle')
+  /** The row's text of how it runs now (undefined: none) and the texts that describe its switch. */
+  const said = async (id: string): Promise<{ state: string | undefined; described: string[] }> => ({
+    state: (await row(id).locator('.ext-state').allInnerTexts())[0],
+    described: await toggle(id).evaluate((el: any) => ((el.getAttribute('aria-describedby') ?? '') as string).split(' ').filter(Boolean).map(x => el.ownerDocument.getElementById(x)?.textContent as string)),
+  })
+  /** How far the switch is from the top of its row: on the first line, or (wide) under the text. */
+  const switchTop = (id: string): Promise<number> => toggle(id).evaluate((el: any) => el.getBoundingClientRect().top - el.parentElement.getBoundingClientRect().top as number)
   const restart = (): Locator => page.locator('.ext-pane .ext-restart')
   const shot = async (name: string, id: string): Promise<void> => {
     if (!shots) return
@@ -429,8 +436,10 @@ test('app extension levels (níveis): the defaults; on brings the requirement; o
     win.setMinimumSize(1, 1)
     win.setContentSize(ww!, hh!)
   }, [w, h])
-  /** The window shrunk until the panel is about 340 px wide: no sideways scroll, nothing cut, nothing over anything. */
-  const checkNarrow = async (name: string): Promise<void> => {
+  /**
+   * The window shrunk until the panel is about 340 px wide: no sideways scroll, nothing cut, nothing over anything; in the
+   * rows of `states`, the text is right over the switch or, with none, the switch comes right after the line before. */
+  const checkNarrow = async (name: string, states: Record<string, string | undefined>): Promise<void> => {
     const pane = page.locator('.ext-pane')
     const width = (): Promise<number> => pane.evaluate((el: any) => el.clientWidth as number)
     const size = await pane.evaluate((el: any) => ({ w: el.ownerDocument.documentElement.clientWidth as number, h: el.ownerDocument.documentElement.clientHeight as number }))
@@ -463,6 +472,12 @@ test('app extension levels (níveis): the defaults; on brings the requirement; o
       return out
     })
     assert.deepEqual(problems, [], name)
+    for (const [id, text] of Object.entries(states)) {
+      assert.equal((await said(id)).state, text, `${name}: ${id}`)
+      const over = await toggle(id).evaluate((el: any) => ({ cls: el.previousElementSibling.className as string, gap: el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom as number }))
+      assert.match(over.cls, text ? /ext-state/ : /ext-meta/, `${name}: ${id}`)
+      assert.ok(over.gap >= 0 && over.gap < 6, `${name}: ${id}: ${over.gap} px over the switch`)
+    }
     await resize(size.w, size.h)
     await sleep(500)
   }
@@ -484,6 +499,10 @@ test('app extension levels (níveis): the defaults; on brings the requirement; o
     }
     assert.equal(await row('channels').getAttribute('data-state'), 'enabled')
     assert.equal(await toggle('channels').getAttribute('aria-checked'), 'true')
+    for (const id of ['channels', 'regency', 'efforts']) {
+      assert.deepEqual(await said(id), { state: undefined, described: [] }, id)
+      assert.ok(await switchTop(id) < 15, `${id}: the switch is at the top`)
+    }
     assert.ok(await restart().isHidden(), 'nothing pending')
     assert.deepEqual(await bench(), { command: false, pill: 0 })
     assert.deepEqual(choices(home), { disabled: isolated }, 'opening the app wrote no choice')
@@ -494,6 +513,9 @@ test('app extension levels (níveis): the defaults; on brings the requirement; o
     await toggle('channels').click()
     await page.waitForSelector('.ext-toggle[data-ext="channels"][aria-checked="false"]')
     assert.match(await row('channels').locator('.ext-pending').innerText(), /^Desliga depois/)
+    assert.deepEqual(await said('channels'), { state: 'Ainda em execução', described: ['Ainda em execução', 'Desliga depois de "Reiniciar o app".'] })
+    assert.ok(await switchTop('channels') > 25, 'the switch is under the text')
+    await shot('b-canais-ainda-em-execucao', 'channels')
     await toggle('efforts').focus()
     await page.keyboard.press('Enter')
     await page.waitForSelector('.ext-toggle[data-ext="efforts"][aria-checked="true"]')
@@ -502,6 +524,8 @@ test('app extension levels (níveis): the defaults; on brings the requirement; o
     assert.equal(await toggle('channels').getAttribute('aria-checked'), 'true')
     assert.equal(await row('channels').locator('.ext-pending').count(), 0, 'channels was already running')
     assert.match(await row('efforts').locator('.ext-pending').innerText(), /^Liga depois/)
+    assert.deepEqual(await said('efforts'), { state: 'Parada', described: ['Parada', 'Liga depois de "Reiniciar o app".'] })
+    assert.deepEqual(await said('channels'), { state: undefined, described: [] })
     assert.ok(await restart().isVisible())
     assert.deepEqual([...choices(home).enabled ?? []].sort(), ['channels', 'efforts'])
     assert.deepEqual(disabled(home), isolated)
@@ -511,6 +535,7 @@ test('app extension levels (níveis): the defaults; on brings the requirement; o
     assert.equal(await row('efforts').getAttribute('data-state'), 'enabled')
     assert.equal(await toggle('efforts').getAttribute('aria-checked'), 'true')
     assert.deepEqual(await bench(), { command: true, pill: 1 })
+    assert.deepEqual(await said('efforts'), { state: undefined, described: [] })
     assert.equal(await page.locator('.ext-pane .ext-pending').count(), 0, 'nothing pending')
     assert.ok(await restart().isHidden())
 
@@ -520,11 +545,15 @@ test('app extension levels (níveis): the defaults; on brings the requirement; o
     for (const id of ['channels', 'efforts']) assert.match(await row(id).locator('.ext-pending').innerText(), /^Desliga depois/, id)
     assert.equal(await toggle('efforts').getAttribute('aria-checked'), 'true')
     assert.equal(await row('efforts').locator('.ext-reason').innerText(), 'Depois de reiniciar, Canais estará desligada, e esta extensão precisa dela.')
+    assert.deepEqual(await said('efforts'), { state: undefined, described: ['Depois de reiniciar, Canais estará desligada, e esta extensão precisa dela.', 'Desliga depois de "Reiniciar o app".'] })
+    assert.equal((await said('channels')).state, 'Ainda em execução')
     await shot('d-antes-de-reabrir', 'efforts')
-    await checkNarrow('f-estreito-antes-de-reabrir')
+    await checkNarrow('f-estreito-antes-de-reabrir', { channels: 'Ainda em execução', efforts: undefined })
     await reopen()
     assert.equal(await row('efforts').getAttribute('data-state'), 'disabled')
-    assert.equal(await row('efforts').locator('.ext-state').innerText(), 'Desligada')
+    assert.deepEqual(await said('efforts'), { state: 'Parada', described: ['Parada', 'Precisa de Canais, que está desligada.'] })
+    assert.ok(await switchTop('efforts') > 25, 'the switch is under the text')
+    assert.deepEqual(await said('channels'), { state: undefined, described: [] })
     assert.equal(await toggle('efforts').getAttribute('aria-checked'), 'true')
     assert.equal(await row('efforts').locator('.ext-reason').innerText(), 'Precisa de Canais, que está desligada.')
     assert.equal(await page.locator('.ext-pane .ext-pending').count(), 0)
@@ -532,11 +561,13 @@ test('app extension levels (níveis): the defaults; on brings the requirement; o
     assert.deepEqual(await bench(), { command: false, pill: 0 })
     await shot('d-depois-de-reabrir', 'efforts')
     // f. The narrow panel is checked in the two states with the longest texts: before the restart (above) and blocked.
-    await checkNarrow('f-estreito-depois-de-reabrir')
+    await checkNarrow('f-estreito-depois-de-reabrir', { channels: undefined, efforts: 'Parada' })
 
     // ---------- e. the blocked one is turned off ----------
     await toggle('efforts').click()
     await page.waitForSelector('.ext-toggle[data-ext="efforts"][aria-checked="false"]')
+    assert.deepEqual(await said('efforts'), { state: undefined, described: [] })
+    assert.ok(await switchTop('efforts') < 15, 'the switch is back at the top')
     assert.equal(await row('efforts').locator('.ext-reason').count(), 0)
     assert.equal(await page.locator('.ext-pane .ext-pending').count(), 0)
     assert.ok(await restart().isHidden(), 'no restart to ask for')

@@ -1,7 +1,7 @@
 // The rows and texts of the "Extensões" screen (app/renderer/extensions-list.ts), over the rule of app/shared/ext-state.ts.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { extensionRows, type ExtensionRow } from '../../app/renderer/extensions-list.ts'
+import { extensionRows, stateText, type ExtensionRow } from '../../app/renderer/extensions-list.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
 import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../../app/shared/ext-state.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
@@ -21,6 +21,17 @@ function screen(list: readonly ExtensionManifest[], product: ProductExtensions) 
     new Map(extensionRows(list, failed, at(now), at(inWindow), inMain && at(inMain)).map(r => [r.id, r]))
 }
 const says = (r: ExtensionRow | undefined) => r && [r.state, r.wanted, r.pending, r.reason]
+
+describe('the text of how an extension runs now', () => {
+  for (const [state, wanted, text] of [
+    ['enabled', true, undefined],
+    ['disabled', false, undefined],
+    ['disabled', true, 'Parada'],
+    ['enabled', false, 'Ainda em execução'],
+    ['failed', true, 'Falhou ao ativar'],
+    ['failed', false, 'Falhou ao ativar'],
+  ] as const) test(`${state}, ${wanted ? 'wanted' : 'not wanted'}: ${text ?? 'no text'}`, () => assert.equal(stateText({ state, wanted }), text))
+})
 
 describe('the "Extensões" screen rows', () => {
   const rows = screen(manifests, PRODUCT_EXTENSIONS)

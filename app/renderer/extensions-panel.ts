@@ -1,9 +1,9 @@
-// The "Extensões" screen (F9 decision 13): a tab listing the extensions (name, id, version, where they run, state),
-// with a switch per extension that takes a choice. A change is written at once and takes effect at "Reiniciar o app" (decision 3):
+// The "Extensões" screen (F9 decision 13): a tab listing the extensions (name, id, version, where they run), with
+// a switch per extension that takes a choice and, when it differs from the switch, how it runs now. A change is written at once and takes effect at "Reiniciar o app" (decision 3):
 // the row says so and the screen offers the restart. Registered through the pane registry like the shortcuts screen;
 // one screen at a time.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
-import { STATE_LABEL, type ExtensionRow } from './extensions-list.ts'
+import { stateText, type ExtensionRow } from './extensions-list.ts'
 import type { PaneTabSpec } from './pane-tab-rules.ts'
 import { EXTENSIONS_TITLE } from '../shared/extensions-screen.ts'
 
@@ -57,20 +57,25 @@ export class ExtensionsPanel implements IContentRenderer {
     const refocus = switched !== undefined && focused instanceof HTMLElement && this.list.contains(focused) && focused.dataset.ext === switched
     this.list.innerHTML = this.last.length === 0
       ? '<p class="ext-empty dim">Nenhuma extensão instalada ainda. Os recursos que virarem extensão aparecem aqui.</p>'
-      : this.last.map(r => `<div class="ext-row" role="listitem" data-ext="${esc(r.id)}" data-state="${r.state}">
+      : this.last.map(r => {
+        const state = stateText(r)
+        const describedBy = [state && this.textId(r, 'state'), r.reason && this.textId(r, 'reason'), r.pending && this.textId(r, 'pending')].filter(Boolean).join(' ')
+        return `<div class="ext-row" role="listitem" data-ext="${esc(r.id)}" data-state="${r.state}">
   <div class="ext-main"><span class="ext-name">${esc(r.displayName)}</span> <code class="ext-id">${esc(r.id)}</code> <span class="ext-version dim">v${esc(r.version)}</span></div>
   ${r.description ? `<div class="ext-desc dim">${esc(r.description)}</div>` : ''}
   <div class="ext-meta dim">Roda em: ${r.hosts.map(h => HOST_LABEL[h] ?? h).join(', ')}</div>
-  <span class="ext-state">${STATE_LABEL[r.state]}</span>
-  ${r.choosable ? `<button type="button" class="ext-toggle" role="switch" data-ext="${esc(r.id)}" aria-checked="${r.wanted}" aria-label="${esc(r.displayName)}"${r.reason ? ` aria-describedby="${esc(this.reasonId(r))}"` : ''}>${r.wanted ? 'Ligada' : 'Desligada'}</button>` : ''}
-  ${r.reason ? `<div class="ext-reason" id="${esc(this.reasonId(r))}">${esc(r.reason)}</div>` : ''}
-  ${r.pending ? `<div class="ext-pending">${esc(r.pending)}</div>` : ''}
-</div>`).join('')
+  ${state ? `<span class="ext-state" id="${esc(this.textId(r, 'state'))}">${esc(state)}</span>` : ''}
+  ${r.choosable ? `<button type="button" class="ext-toggle" role="switch" data-ext="${esc(r.id)}" aria-checked="${r.wanted}" aria-label="${esc(r.displayName)}"${describedBy ? ` aria-describedby="${esc(describedBy)}"` : ''}>${r.wanted ? 'Ligada' : 'Desligada'}</button>` : ''}
+  ${r.reason ? `<div class="ext-reason" id="${esc(this.textId(r, 'reason'))}">${esc(r.reason)}</div>` : ''}
+  ${r.pending ? `<div class="ext-pending" id="${esc(this.textId(r, 'pending'))}">${esc(r.pending)}</div>` : ''}
+</div>`
+      }).join('')
     if (refocus) this.list.querySelector<HTMLElement>(`.ext-toggle[data-ext="${CSS.escape(switched)}"]`)?.focus()
     this.restart.hidden = !this.last.some(r => r.pending)
   }
 
-  private reasonId(r: ExtensionRow): string { return `ext-reason-${this.id}-${r.id}` }
+  /** The id of one of the texts that describe the row's switch. */
+  private textId(r: ExtensionRow, text: 'state' | 'reason' | 'pending'): string { return `ext-${text}-${this.id}-${r.id}` }
 
   /** What the e2e reads. */
   snapshot(): { id: string; rows: ExtensionRow[] } { return { id: this.id, rows: this.last } }
