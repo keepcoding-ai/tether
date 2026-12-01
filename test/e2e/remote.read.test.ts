@@ -232,7 +232,7 @@ describe('remote reads end to end (RR3.4a): the tree, the marks and a channel pa
     spy.target = Number(r.line.port)
 
     extHost = new DaemonExtensionHost({
-      home, log: (m) => logs.push(m), door,
+      home, log: (m) => logs.push(m), door, enabled: ['regency'],
       extensions: [
         { manifest: remoteManifest, activate: (api) => activateRemote(api, { env }).disposables },
         { manifest: channelsManifest, activate: (api) => activateChannels(api) },

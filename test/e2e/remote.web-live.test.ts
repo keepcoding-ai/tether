@@ -210,7 +210,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     const d = new DoorHost({ log: () => {} })
     door = d
     extHost = new DaemonExtensionHost({
-      home, log: (m) => logs.push(m), door: d,
+      home, log: (m) => logs.push(m), door: d, enabled: ['regency'],
       extensions: [
         { manifest: remoteManifest, activate: (api) => activateRemote(api, { env }).disposables },
         { manifest: channelsManifest, activate: (api) => activateChannels(api) },

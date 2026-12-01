@@ -12,7 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -77,6 +77,7 @@ test('efforts document: body (markdown, Monaco, conflict), attachments, Activity
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(SHOTS, { recursive: true })
   const home = tempHome()
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['efforts'] } })) // efforts is off until the settings turn it on
   const pipe = uniquePipe(home)
   const logs: string[] = []
   const door = new DoorHost({ log: m => logs.push(m) })

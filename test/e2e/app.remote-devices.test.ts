@@ -24,7 +24,7 @@
 // Captures: C:/atrium/.tmp/tether-agents/onda-3/regencia-remota/capturas/rr22b-*.png.
 // Run: npm run app:build && env -u TETHER_USER_DIR node --test --test-force-exit --test-concurrency=1 test/e2e/app.remote-devices.test.ts
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -89,6 +89,7 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
   mkdirSync(SHOTS, { recursive: true })
   assert.ok(existsSync(mainPath), 'npm run app:build first')
   const home = benchHome('tether-remote-app-')
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency'] } })) // the Regency (Sistema > Aparelhos) is off until the settings turn it on
   const pipe = uniquePipe(home)
   const noticeFile = join(home, 'notices.txt')
   const logs: string[] = []

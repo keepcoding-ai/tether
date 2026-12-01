@@ -50,7 +50,7 @@ class Rig {
   }
 
   async connect(): Promise<void> {
-    writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['web-bridge', 'browser', 'for-agents', ...(process.env.NO_SKILLS ? ['skills'] : [])] } }))
+    writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['efforts'], disabled: ['web-bridge', 'browser', 'for-agents', ...(process.env.NO_SKILLS ? ['skills'] : [])] } }))
     const env = cleanDaemonEnv({ TETHER_PANEL_HOST: '1', TETHER_PTYD_PIPE: this.ptydPipe })
     this.client = await DaemonClient.connect({ home: this.home, pipe: this.pipe, client: 'test', mainPath: MAIN, env, startTimeoutMs: 45_000 })
     this.seen.add(this.client.hello.pid)

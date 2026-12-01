@@ -94,6 +94,7 @@ test('efforts code: the section, the sign on the card, the reminder, delivered a
   commit(wt, 'w2.txt', 'work 2')
 
   const home = tempHome()
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency', 'efforts'] } })) // both are off until the settings turn them on
   const pipe = uniquePipe(home)
   const logs: string[] = []
   const door = new DoorHost({ log: m => logs.push(m) })

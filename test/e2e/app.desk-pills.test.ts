@@ -74,6 +74,7 @@ test('fixed pills: a click always goes to its pane, and only the active one is l
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(SHOTS, { recursive: true })
   const home = tempHome()
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency', 'efforts'] } })) // both are off until the settings turn them on
   const pipe = uniquePipe(home)
   const logs: string[] = []
   const door = new DoorHost({ log: m => logs.push(m) })
@@ -192,7 +193,7 @@ test('fixed pills: a click always goes to its pane, and only the active one is l
     const relaunch = async (disabled: string[]): Promise<void> => {
       await killElectron(app!, root)
       app = undefined
-      writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled } }))
+      writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['regency', 'efforts'], disabled } })) // a choice in both lists is off
       ;({ app, page } = await launch(home, pipe))
     }
     console.log('step 5: without the Regency the Workbench stays closed until the click')

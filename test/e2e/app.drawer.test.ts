@@ -246,7 +246,7 @@ test('drawer: toggle, quick shell, output while closed, Esc rule, backdrop, move
     console.log('step 4')
     await openDrawer(page)
     const desk1 = await page.evaluate(() => window.__tether.activeDesk())
-    // Every mounted desk: the one the person has and the system desks (the Regency's, e.g.), which are always there.
+    // Every mounted desk: the one the person has and the system desks the active extensions declare (the Regency's, when it is on), which are always there.
     const layers = (): Promise<(string | null)[]> => page.locator('.desk-layer').evaluateAll(els => els.map(e => e.getAttribute('data-desk')))
     const layersBefore = await layers()
     assert.deepEqual(await page.evaluate(() => window.__tether.desks().map(d => d.id)), [desk1], 'the person has one desk')
