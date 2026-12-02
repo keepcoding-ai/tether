@@ -10,7 +10,7 @@ import { dirname, join, parse } from 'node:path'
 import { addressOfPath, LOCAL_PAGE_PRIVILEGES, LOCAL_PAGE_SCHEME, newLocalPageId, parseAddress, pathOfAddress } from '../../app/main/local-page/address.ts'
 import { openLocalFile, openLocalRoot, type LocalFs, type LocalRoot } from '../../app/main/local-page/files.ts'
 import { createFinalPath, type FinalPath, type Koffi } from '../../app/main/local-page/final-path.ts'
-import { createLocalPageHandler, MAX_OPEN_ANSWERS, type LocalPageHandlerOptions } from '../../app/main/local-page/handler.ts'
+import { createLocalPageHandler, MAX_OPEN_ANSWERS, MAX_WAITING_ANSWERS, type LocalPageHandlerOptions } from '../../app/main/local-page/handler.ts'
 import { baseHeaders, contentSecurityPolicy, mimeOf, rangeOf } from '../../app/main/local-page/headers.ts'
 import { linkTarget, nameRefusal, namesUnder, realNamesUnder, rootRefusal } from '../../app/main/local-page/path-rules.ts'
 import { Refused, REFUSAL_TEXT, type Refusal } from '../../app/main/local-page/refusal.ts'
@@ -589,38 +589,76 @@ describe('the handler', () => {
     assert.ok(!JSON.stringify(refused).includes(SECRET))
     assert.deepEqual(served, [])
   })
-  test(`answers never read: at most ${MAX_OPEN_ANSWERS} hold a handle, the rest get 503 with every header, and room comes back`, async t => {
+  test(`answers never read: at most ${MAX_OPEN_ANSWERS} hold a handle, ${MAX_WAITING_ANSWERS} wait in line, the rest get 503 with every header`, async t => {
     const { site, get, refused, opened } = await setup(t)
-    // Past one chunk read ahead: its handle stays open until the page reads on.
+    // Past what is read ahead: its handle stays open until the page reads on.
     const size = 200 * 1024
     writeFileSync(join(site, 'big.bin'), Buffer.alloc(size, 7))
     const openNow = (): number => opened.filter(h => h.fd !== -1).length
+    const tick = (): Promise<void> => new Promise(r => setTimeout(r, 20))
     const held: Response[] = []
     for (let i = 0; i < MAX_OPEN_ANSWERS; i++) held.push(await get(`big.bin?${i}`))
     assert.ok(held.every(r => r.status === 200), 'up to the limit, every answer is served')
+    // The next ones wait, holding nothing, in the order they came.
+    const answered: number[] = []
+    const aborts: AbortController[] = []
+    const line = Array.from({ length: MAX_WAITING_ANSWERS }, (_, i) => {
+      const abort = new AbortController()
+      aborts.push(abort)
+      return get(`big.bin?wait-${i}`, { signal: abort.signal }).then(r => { answered.push(i); return r })
+    })
+    await tick()
+    assert.deepEqual(answered, [], 'nobody in line is answered while the places are taken')
+    assert.equal(openNow(), MAX_OPEN_ANSWERS, 'and the line opened nothing')
     const over = await get('big.bin?over')
-    assert.equal(over.status, 503)
+    assert.equal(over.status, 503, 'a full line: 503')
     hasBase(over)
     assert.equal(over.headers.get('retry-after'), '1')
     assert.equal(await over.text(), '')
     assert.equal(refused.at(-1)!.reason, 'busy')
     assert.equal(openNow(), MAX_OPEN_ANSWERS, 'the refused one opened nothing')
-    // One body read to its end, one given up: two answers fit again.
+    // A request given up leaves the line: its place in line goes to the next request.
+    aborts[1]!.abort()
+    const gaveUp = await line[1]!
+    assert.equal(gaveUp.status, 404)
+    assert.equal(refused.at(-1)!.reason, 'aborted')
+    let joinedAnswered = false
+    const joined = get('big.bin?joined').then(r => { joinedAnswered = true; return r })
+    await tick()
+    assert.equal(joinedAnswered, false, 'the latecomer waits too, behind the others')
+    // A body read to its end, then one given up: the first two in line are served, in order.
     assert.equal((await held.pop()!.arrayBuffer()).byteLength, size)
+    const first = await line[0]!
+    assert.equal(first.status, 200)
     await held.pop()!.body!.cancel()
-    const unread = await get('big.bin?again-1')
-    assert.equal(unread.status, 200)
-    const back = await get('big.bin?again-2')
-    assert.equal(back.status, 200)
-    assert.equal((await back.arrayBuffer()).byteLength, size)
-    // Refusals and HEAD answers hold nothing: they never take a place (one is free now, and stays free).
-    for (let i = 0; i < 5; i++) assert.equal((await get('none.txt')).status, 404)
-    for (let i = 0; i < 5; i++) assert.equal((await get('big.bin', { method: 'HEAD' })).status, 200)
-    held.push(await get('big.bin?last'))
-    assert.equal((await get('big.bin?full', { method: 'HEAD' })).status, 503, 'full again')
-    for (const r of [...held, unread]) await r.body!.cancel()
+    const third = await line[2]!
+    assert.equal(third.status, 200)
+    assert.deepEqual(answered.slice(0, 3), [1, 0, 2], 'served first come first served (1 had given up)')
+    assert.equal((await third.arrayBuffer()).byteLength, size)
+    // Refusals and HEAD answers never take a place in line or out of it.
+    assert.equal((await get('none.txt', { method: 'POST' })).status, 405)
+    // Everybody lets go: the whole line goes through, and every handle closes.
+    for (const r of [...held, first]) await r.body!.cancel()
+    const rest = await Promise.all([...line.slice(3), joined].map(p => p.then(async r => { await r.body!.cancel(); return r.status })))
+    assert.ok(rest.every(s => s === 200), 'every one in line was served')
     await allClosed(opened)
     assert.equal((await get('big.bin', { method: 'HEAD' })).status, 200, 'and all the room is back')
+  })
+  test('the line empties when the folder is revoked: whoever waits gets the same 404, and opens nothing', async t => {
+    const { site, root, get, refused, opened } = await setup(t)
+    writeFileSync(join(site, 'big.bin'), Buffer.alloc(200 * 1024, 7))
+    const held: Response[] = []
+    for (let i = 0; i < MAX_OPEN_ANSWERS; i++) held.push(await get(`big.bin?${i}`))
+    const waiting = Array.from({ length: 5 }, (_, i) => get(`big.bin?w${i}`))
+    await new Promise(r => setTimeout(r, 20))
+    const openedBefore = opened.length
+    root.revoke()
+    const answers = await Promise.all(waiting)
+    assert.deepEqual(answers.map(r => r.status), [404, 404, 404, 404, 404])
+    assert.deepEqual(refused.slice(-5).map(r => r.reason), ['revoked', 'revoked', 'revoked', 'revoked', 'revoked'])
+    assert.equal(opened.length, openedBefore, 'nothing in line was opened')
+    for (const r of held) await r.body!.cancel().catch(() => {})
+    await allClosed(opened)
   })
   test('the reported address is cut short', async t => {
     const { get, refused } = await setup(t)
@@ -653,18 +691,20 @@ describe('the handler', () => {
   })
 
   const BIG = 8 * 1024 * 1024
+  let firstPiece = 0
   async function startBig(s: Setup, init?: RequestInit): Promise<ReadableStreamDefaultReader<Uint8Array>> {
     writeFileSync(join(s.site, 'big.bin'), Buffer.alloc(BIG, 7))
     const reader = (await s.get('big.bin', init)).body!.getReader()
     const first = await reader.read()
-    assert.ok(first.value!.length <= 64 * 1024, 'it comes in pieces')
+    firstPiece = first.value!.length
+    assert.ok(firstPiece <= 64 * 1024, 'it comes in pieces')
     assert.notEqual(s.opened[0]!.fd, -1, 'still open in the middle')
     return reader
   }
   test('a big file comes whole, in pieces', async t => {
     const s = await setup(t)
     const reader = await startBig(s)
-    let total = 64 * 1024
+    let total = firstPiece
     for (let part = await reader.read(); !part.done; part = await reader.read()) {
       assert.ok(part.value.length <= 64 * 1024)
       total += part.value.length
@@ -689,7 +729,7 @@ describe('the handler', () => {
     const before = await s.get('big.bin', { signal: AbortSignal.abort() })
     assert.equal(before.status, 404)
     assert.deepEqual(s.refused.map(r => r.reason), ['aborted'])
-    assert.equal(s.opened.length, 3)
+    assert.equal(s.opened.length, 2, 'a request already given up opens nothing')
     await allClosed(s.opened)
   })
   test('revoked: nothing new, and the answer under way stops', async t => {
