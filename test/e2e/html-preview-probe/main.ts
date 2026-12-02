@@ -9,7 +9,7 @@
 //   naive      CONTROL: a page of the scheme whose handler has no rule and no header, in a session with no filter. Does the
 //              vector go through a junction, or reach a local server, when nothing stops it?
 //   legacy     the guard of another build, on a file: page (how the test is shown to catch the hole it was written for)
-import { app, BrowserWindow, protocol, session, shell, type Session, type WebContents } from 'electron'
+import { app, BrowserWindow, protocol, screen, session, shell, type Session, type WebContents } from 'electron'
 import { createRequire } from 'node:module'
 import fsp from 'node:fs/promises'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -18,6 +18,10 @@ import { join, parse } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { guardHtmlPreviews, HtmlPreviews, registerPreviewScheme, type PreviewLoaded, type PreviewReport } from '../../../app/main/html-preview-main.ts'
 import type { LocalFileDeps } from '../../../app/main/local-page/files.ts'
+import { MAX_OPEN_ANSWERS, MAX_WAITING_ANSWERS } from '../../../app/main/local-page/handler.ts'
+import { PREVIEW_PROXY_MAX_CONNECTIONS } from '../../../app/main/preview-egress.ts'
+import { Egress, type Verdict } from '../../../extensions/browser/egress/egress.ts'
+import { EgressProxy } from '../../../extensions/browser/egress/egress-proxy.ts'
 import { Refused } from '../../../app/main/local-page/refusal.ts'
 import { localTls } from './local-tls.ts'
 
@@ -627,31 +631,278 @@ async function consoleForgery(): Promise<unknown> {
   return report
 }
 
-/** Answers the page asks for and never reads: how many hold a handle in main, and what the rest get. */
+/**
+ * Answers the page asks for and never reads: how many hold a handle in main, how many wait in line, what the rest get, what
+ * the main process pays for it, and whether the line goes through once the page lets go. `given up`: requests the page aborts
+ * while they wait.
+ */
 async function unread(): Promise<unknown> {
   const h = await openPreview(join(IN, 'page.html'))
-  const n = 400
-  await h.guest.executeJavaScript(`window.__keep = []; window.__st = { ok: 0, busy: 0, other: 0, fail: 0 }; for (let i = 0; i < ${n}; i++) fetch('big.bin?' + i).then(r => { __keep.push(r); r.status === 200 ? __st.ok++ : r.status === 503 ? __st.busy++ : __st.other++ }, () => { __st.fail++ }); 1`)
-  let page: { ok: number; busy: number; other: number; fail: number } = { ok: 0, busy: 0, other: 0, fail: 0 }
-  let peak = 0
-  for (let i = 0; i < 40; i++) {
-    await sleep(250)
-    peak = Math.max(peak, openUnder(IN).length)
-    page = await within(h.guest.executeJavaScript('__st') as Promise<typeof page>, 2000, page)
-    if (page.ok + page.busy + page.other + page.fail >= n) break
-  }
+  const givenUp = 50
+  const n = MAX_OPEN_ANSWERS + MAX_WAITING_ANSWERS + 100
+  const mb = (): number => Math.round(process.memoryUsage().rss / 1048576)
+  const openedIn = (): number => opened.filter(o => o.path.toLowerCase().startsWith(IN.toLowerCase())).length
   await sleep(500)
-  peak = Math.max(peak, openUnder(IN).length)
-  // Another preview still loads meanwhile, and the busy one recovers once it reads.
+  const rssBefore = mb()
+  const openedBefore = openedIn()
+  // The page holds every body it gets until told to let go; then it lets go of each as it comes.
+  await h.guest.executeJavaScript(`window.__keep = []; window.__let = false; window.__st = { ok: 0, busy: 0, other: 0, fail: 0 }
+    const got = r => { r.status === 200 ? __st.ok++ : r.status === 503 ? __st.busy++ : __st.other++; if (__let) r.body && r.body.cancel().catch(() => {}); else __keep.push(r) }
+    for (let i = 0; i < ${MAX_OPEN_ANSWERS}; i++) fetch('big.bin?' + i).then(got, () => { __st.fail++ })
+    window.__aborts = []
+    for (let i = 0; i < ${givenUp}; i++) { const a = new AbortController(); __aborts.push(a); fetch('big.bin?gaveup' + i, { signal: a.signal }).then(got, () => { __st.fail++ }) }
+    for (let i = 0; i < ${n - MAX_OPEN_ANSWERS - givenUp}; i++) fetch('big.bin?late' + i).then(got, () => { __st.fail++ }); 1`)
+  type St = { ok: number; busy: number; other: number; fail: number }
+  let page: St = { ok: 0, busy: 0, other: 0, fail: 0 }
+  let peak = 0
+  const sample = async (): Promise<St> => {
+    peak = Math.max(peak, openUnder(IN).length)
+    page = await within(h.guest.executeJavaScript('__st') as Promise<St>, 2000, page)
+    return page
+  }
+  // Held, and refused past the line: the others wait.
+  await until(async () => { const s = await sample(); return s.ok >= MAX_OPEN_ANSWERS && s.busy >= n - MAX_OPEN_ANSWERS - MAX_WAITING_ANSWERS }, 15_000)
+  await sleep(1500)
+  const held = { ...(await sample()), open: openUnder(IN).length }
+  const rssHeld = mb()
+  // Those who give up leave the line, and are never opened.
+  await h.guest.executeJavaScript('for (const a of __aborts) a.abort(); 1')
+  await sleep(500)
+  const afterGivingUp = { ...(await sample()) }
+  // Another preview still loads meanwhile.
   const other = await openPreview(join(OTHER, 'page.html'))
   const otherRead = await within(other.guest.executeJavaScript("fetch('data.txt').then(r => r.status)") as Promise<unknown>, 4000, 'no answer')
   other.close()
-  await h.guest.executeJavaScript('for (const r of __keep) r.body && r.body.cancel().catch(() => {}); __keep = []; 1')
-  await sleep(800)
+  // The page lets go: the whole line goes through.
+  await h.guest.executeJavaScript('__let = true; for (const r of __keep) r.body && r.body.cancel().catch(() => {}); __keep = []; 1')
+  await until(async () => { const s = await sample(); return s.ok + s.busy + s.other + s.fail >= n }, 30_000)
+  const drained = { ...page }
   const after = await within(h.guest.executeJavaScript("fetch('data.txt').then(r => r.status)") as Promise<unknown>, 4000, 'no answer')
+  const openedTotal = openedIn() - openedBefore
   h.close()
   await sleep(800)
-  return { n, page, peak, otherRead, after, openAfterClose: openUnder(IN).length }
+  return {
+    n, givenUp, open: MAX_OPEN_ANSWERS, waiting: MAX_WAITING_ANSWERS, held, afterGivingUp, drained, peak, otherRead, after, openedTotal,
+    openAfterClose: openUnder(IN).length, memory: { rssBefore, rssHeld, perHeldMB: held.open ? Math.round((rssHeld - rssBefore) / held.open * 100) / 100 : 0 },
+  }
+}
+
+/** An ordinary page with 400 small images: every one shows, none is refused. */
+async function gallery(): Promise<unknown> {
+  const dir = join(base, 'gallery')
+  const h = await openPreview(join(dir, 'page.html'))
+  const count = 'const im = [...document.images]; ({ total: im.length, loaded: im.filter(i => i.complete && i.naturalWidth > 0).length, broken: im.filter(i => i.complete && i.naturalWidth === 0).length })'
+  let r: { total: number; loaded: number; broken: number } = { total: 0, loaded: 0, broken: 0 }
+  await until(async () => { r = await h.guest.executeJavaScript(count) as typeof r; return r.loaded + r.broken >= r.total && r.total > 0 }, 15_000)
+  await sleep(300)
+  const report = h.app.reports.get(h.partition)
+  h.close()
+  return { ...r, blockedCount: report?.blockedCount ?? 0, blocked: report?.blocked.slice(0, 3) ?? [] }
+}
+
+/** One more preview in an app window that already has some (one HtmlPreviews, as in the app), its certificate check standing for a valid one. */
+async function openIn(w: AppWindow, page: string, partition = newPartition()): Promise<{ guest: WebContents; partition: string }> {
+  const r = await w.previews.open(partition, page)
+  if (!r.ok) throw new Error(`refused: ${JSON.stringify(r)}`)
+  session.fromPartition(partition).setCertificateVerifyProc((_request, callback) => callback(0))
+  return { guest: await settle(await mount(w.win, partition, r.url)), partition }
+}
+
+const imageCount = 'new Promise(r => { const done = () => { const im = [...document.images]; return im.length > 0 && im.every(i => i.complete) }; const tell = () => { const im = [...document.images]; r({ loaded: im.filter(i => i.naturalWidth > 0).length, broken: im.filter(i => i.naturalWidth === 0).length }) }; if (done()) tell(); else { const t = setInterval(() => { if (done()) { clearInterval(t); tell() } }, 50); setTimeout(() => { clearInterval(t); tell() }, 6000) } })'
+
+/** Plays a public site at CDN for the control's proxy (the product's stand-ins live inside PreviewEgress). */
+class StandInEgress extends Egress {
+  override async inspect(rawHost: string, port: number): Promise<Verdict> {
+    return rawHost === CDN ? { reason: null, ips: ['127.0.0.1'], private: false } : super.inspect(rawHost, port)
+  }
+}
+
+/**
+ * Temper's R1: a page with nothing but https images, in a new preview, in another new one, and in the first one opened again
+ * (a new proxy): each image loads the first time. CONTROL: the same images through the same kind of proxy, with nothing to
+ * authenticate the session first, break (Chromium raises no `login` for an image).
+ */
+async function proxyImages(): Promise<unknown> {
+  const server = await localTls()
+  const page = (name: string): string => {
+    const path = join(IN, `images-${name}.html`)
+    writeFileSync(path, `<!doctype html><meta charset="utf-8"><title>imagens</title>${Array.from({ length: 4 }, (_, i) => `<img src="https://${CDN}:${server.port}/${name}-${i}.png">`).join('')}`)
+    return path
+  }
+  const w = appWindow()
+  await w.win.loadURL('about:blank')
+  const result: Record<string, unknown> = {}
+  const shot = async (name: string, partition?: string): Promise<string> => {
+    const before = server.seen.requests
+    const h = await openIn(w, page(name), partition)
+    result[name] = { ...await h.guest.executeJavaScript(imageCount) as object, requests: server.seen.requests - before, proxy: await h.guest.session.resolveProxy(`https://${CDN}/`) }
+    return h.partition
+  }
+  const first = await shot('first')
+  await shot('second')
+  await shot('reopened', first)
+  result.proxiesWhileOpen = w.previews.openProxies
+  result.refusedByProxies = w.previews.egressBlocked()
+  w.previews.closeAll()
+  await sleep(300)
+  result.proxiesAfter = w.previews.openProxies
+
+  // CONTROL: no warm-up.
+  const proxy = await EgressProxy.start(new StandInEgress())
+  const port = new URL(proxy.server).port
+  const login = (e: Electron.Event, _wc: unknown, _d: unknown, info: Electron.AuthInfo, cb: (u?: string, p?: string) => void): void => {
+    if (info.isProxy && String(info.port) === port) { e.preventDefault(); cb(proxy.username, proxy.password) }
+  }
+  app.on('login', login as never)
+  const ses = session.fromPartition(`control-images-${process.pid}`)
+  await ses.setProxy({ mode: 'fixed_servers', proxyRules: `127.0.0.1:${port}`, proxyBypassRules: '<-loopback>' })
+  ses.setCertificateVerifyProc((_request, callback) => callback(0))
+  const win = new BrowserWindow({ show: false, webPreferences: { session: ses, sandbox: true, contextIsolation: true } })
+  const before = server.seen.requests
+  await win.loadURL(`data:text/html,${encodeURIComponent(readFileSync(page('control'), 'utf8'))}`)
+  result.control = { ...await win.webContents.executeJavaScript(imageCount) as object, requests: server.seen.requests - before }
+  win.destroy()
+  app.removeListener('login', login as never)
+  await proxy.close()
+  w.win.destroy()
+  server.close()
+  return result
+}
+
+/**
+ * Temper's R3: two previews hold every WebSocket they can, from a public frame, to a public server; a third preview's CDN still
+ * answers, because each preview's proxy has its own cap.
+ */
+async function proxyShare(): Promise<unknown> {
+  const cdn = await localTls({ '/frame.html': '<!doctype html><meta charset="utf-8"><title>frame</title><p>public frame</p>' })
+  const w = appWindow()
+  await w.win.loadURL('about:blank')
+  const hostile: unknown[] = []
+  for (let k = 0; k < 2; k++) {
+    const a = await openIn(w, join(IN, 'page.html'))
+    await a.guest.executeJavaScript(`{ const f = document.createElement('iframe'); f.src = 'https://${CDN}:${cdn.port}/frame.html'; document.body.append(f) } 1`)
+    await until(() => a.guest.mainFrame.frames.some(f => f.url.startsWith(`https://${CDN}`)), 6000)
+    const frame = a.guest.mainFrame.frames.find(f => f.url.startsWith(`https://${CDN}`))
+    if (!frame) throw new Error('the public frame did not load')
+    const heldBefore = cdn.held()
+    await frame.executeJavaScript(`window.__ws = []; window.__st = { open: 0, err: 0 }; for (let i = 0; i < 300; i++) { const s = new WebSocket('wss://${CDN}:${cdn.port}/h${k}-' + i); s.onopen = () => __st.open++; s.onerror = () => __st.err++; __ws.push(s) } 1`)
+    await until(async () => { const s = await frame.executeJavaScript('__st') as { open: number; err: number }; return s.open + s.err >= 300 }, 12_000)
+    await sleep(500)
+    hostile.push({ ...(await frame.executeJavaScript('__st') as object), heldByServer: cdn.held() - heldBefore })
+  }
+  const heldByServer = cdn.held()
+  const c = await openIn(w, join(OTHER, 'page.html'))
+  const thirdFetch = await within(c.guest.executeJavaScript(`fetch('https://${CDN}:${cdn.port}/from-third', { cache: 'no-store' }).then(r => 'status ' + r.status, e => 'failed ' + e.message)`) as Promise<string>, 9000, 'no answer')
+  const thirdScript = await within(c.guest.executeJavaScript(`new Promise(r => { const s = document.createElement('script'); s.src = 'https://${CDN}:${cdn.port}/lib-third.js'; s.onload = () => r('loaded'); s.onerror = () => r('error'); document.head.append(s) })`) as Promise<string>, 9000, 'no answer')
+  const proxies = w.previews.openProxies
+  w.win.destroy()
+  await sleep(500)
+  const result = { cap: PREVIEW_PROXY_MAX_CONNECTIONS, hostile, heldByServer, thirdFetch, thirdScript, proxies, proxiesAfter: w.previews.openProxies }
+  cdn.close()
+  return result
+}
+
+/** user32 through koffi: real input from the operating system, as the person's mouse and keyboard send it. */
+function user32() {
+  const koffi = createRequire(__filename)('koffi') as {
+    load(name: string): { func(sig: string): (...a: unknown[]) => unknown }
+    struct(name: string, def: Record<string, unknown>): unknown
+    union(name: string, def: Record<string, unknown>): unknown
+    sizeof(t: unknown): number
+    out(t: unknown): unknown
+    pointer(t: unknown): unknown
+  }
+  const POINT = koffi.struct('POINT', { x: 'long', y: 'long' })
+  const MOUSEINPUT = koffi.struct('MOUSEINPUT', { dx: 'long', dy: 'long', mouseData: 'uint32_t', dwFlags: 'uint32_t', time: 'uint32_t', dwExtraInfo: 'uintptr_t' })
+  const KEYBDINPUT = koffi.struct('KEYBDINPUT', { wVk: 'uint16_t', wScan: 'uint16_t', dwFlags: 'uint32_t', time: 'uint32_t', dwExtraInfo: 'uintptr_t' })
+  const HARDWAREINPUT = koffi.struct('HARDWAREINPUT', { uMsg: 'uint32_t', wParamL: 'uint16_t', wParamH: 'uint16_t' })
+  const INPUT = koffi.struct('INPUT', { type: 'uint32_t', u: koffi.union('INPUT_U', { mi: MOUSEINPUT, ki: KEYBDINPUT, hi: HARDWAREINPUT }) })
+  const u = koffi.load('user32.dll')
+  const sendInput = u.func('uint32_t __stdcall SendInput(uint32_t, INPUT *, int)')
+  const size = koffi.sizeof(INPUT)
+  const mouse = (flags: number): number => Number(sendInput(1, [{ type: 0, u: { mi: { dx: 0, dy: 0, mouseData: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } } }], size))
+  const key = (vk: number, up: boolean): number => Number(sendInput(1, [{ type: 1, u: { ki: { wVk: vk, wScan: 0, dwFlags: up ? 2 : 0, time: 0, dwExtraInfo: 0 } } }], size))
+  void POINT
+  return {
+    setCursorPos: u.func('int __stdcall SetCursorPos(int, int)') as (x: number, y: number) => number,
+    getCursorPos: u.func('int __stdcall GetCursorPos(_Out_ POINT *)') as (p: { x: number; y: number }) => number,
+    windowFromPoint: u.func('intptr_t __stdcall WindowFromPoint(POINT)') as (p: { x: number; y: number }) => number,
+    getAncestor: u.func('intptr_t __stdcall GetAncestor(intptr_t, uint32_t)') as (h: number, flags: number) => number,
+    getForegroundWindow: u.func('intptr_t __stdcall GetForegroundWindow()') as () => number,
+    click: (): number => mouse(0x0002) + mouse(0x0004), // MOUSEEVENTF_LEFTDOWN, LEFTUP
+    enter: (): number => key(0x0d, false) + key(0x0d, true), // VK_RETURN
+  }
+}
+
+/**
+ * Item 3 of the fix: does a real click of the operating system on a VISIBLE webview, and Enter on a focused link, reach the
+ * guest's `input-event` (what lets an external link leave), and open the link? The window shows for a few seconds, on top;
+ * nothing is sent unless the point clicked is this window's and, for the key, this window has the keyboard. Then a script's
+ * click() on the same page, with no input, must open nothing.
+ */
+async function realInput(): Promise<unknown> {
+  if (process.platform !== 'win32') return { skipped: 'Windows only' }
+  const os = user32()
+  const reports = new Map<string, PreviewReport>()
+  const win = new BrowserWindow({ show: false, x: 80, y: 80, width: 700, height: 520, frame: false, alwaysOnTop: true, webPreferences: { webviewTag: true, sandbox: true, contextIsolation: true, nodeIntegration: false } })
+  const previews = new HtmlPreviews({ report: r => reports.set(r.partition, r), loaded: () => {}, gone: () => {}, key: () => {} })
+  previews.setTestNet(TEST_NET)
+  guardHtmlPreviews(win.webContents, previews)
+  await win.loadURL('about:blank')
+  const link = `https://${CDN}/real`
+  writeFileSync(join(IN, 'real.html'), `<!doctype html><meta charset="utf-8"><title>real</title><style>body{margin:0}a{display:block;width:560px;height:360px;font:40px sans-serif;background:#ddd}</style><a id="go" href="${link}-click">abrir</a>`)
+  const partition = newPartition()
+  const r = await previews.open(partition, join(IN, 'real.html'))
+  if (!r.ok) throw new Error('refused')
+  const guest = await settle(await mount(win, partition, r.url))
+  await win.webContents.executeJavaScript("{ const w = document.querySelector('webview'); w.style.cssText = 'position:fixed;left:0;top:0;width:600px;height:400px'; document.body.style.margin = '0' } 1")
+  const types: string[] = []
+  guest.on('input-event', (_e, input) => { types.push(input.type) })
+  const hwnd = Number((b => (b.length >= 8 ? b.readBigUInt64LE(0) : BigInt(b.readUInt32LE(0))))(win.getNativeWindowHandle()))
+  const saved = { x: 0, y: 0 }
+  os.getCursorPos(saved)
+  const result: Record<string, unknown> = { hwnd: hwnd !== 0 }
+  try {
+    // A script's click() with no input (before any input, while the window is still hidden): nothing opens.
+    await guest.executeJavaScript(`{ const a = document.getElementById('go'); a.href = ${JSON.stringify(`${link}-script`)}; setTimeout(() => a.click(), 0) } 1`)
+    await sleep(1200)
+    result.script = { inputEvents: [...new Set(types)], opened: [...external] }
+    await guest.executeJavaScript(`document.getElementById('go').href = ${JSON.stringify(`${link}-click`)}; 1`)
+    win.show()
+    win.setAlwaysOnTop(true, 'screen-saver')
+    win.moveTop()
+    win.focus()
+    await sleep(600)
+    // The middle of the link, in screen pixels.
+    const content = win.getContentBounds()
+    const at = screen.dipToScreenPoint({ x: content.x + 250, y: content.y + 150 })
+    const owner = os.getAncestor(os.windowFromPoint(at), 2) // GA_ROOT
+    if (owner !== hwnd) { result.click = { skipped: 'the point is not this window' }; return result }
+    let before = external.length
+    let from = types.length
+    os.setCursorPos(at.x, at.y)
+    await sleep(150)
+    const sent = os.click()
+    await sleep(600)
+    result.click = { sent, inputEvents: [...new Set(types.slice(from))], opened: external.slice(before), blocked: (reports.get(partition)?.blocked ?? []).map(b => b.reason) }
+    // Enter on the focused link, right away: the click's press was used by its open, so only Enter's own press can open this.
+    await guest.executeJavaScript(`{ const a = document.getElementById('go'); a.href = ${JSON.stringify(`${link}-enter`)}; a.focus() } 1`)
+    const foreground = os.getForegroundWindow() === hwnd
+    const focused = await guest.executeJavaScript("JSON.stringify({ active: document.activeElement && document.activeElement.id, page: document.hasFocus() })") as string
+    if (!foreground || !guest.isFocused() || JSON.parse(focused).active !== 'go') result.enter = { skipped: `no keyboard here (foreground ${foreground}, guest focused ${guest.isFocused()}, ${focused})` }
+    else {
+      before = external.length
+      from = types.length
+      const sentKeys = os.enter()
+      await sleep(800)
+      result.enter = { sent: sentKeys, inputEvents: [...new Set(types.slice(from))], opened: external.slice(before) }
+    }
+  } finally {
+    os.setCursorPos(saved.x, saved.y)
+    win.destroy()
+    await previews.dispose()
+  }
+  return result
 }
 
 /** An ordinary page with a script from a CDN (a public stand-in here): it loads through the proxy. A local name does not. */
@@ -675,7 +926,7 @@ async function cdnPage(): Promise<unknown> {
   return { cdn, local, diag }
 }
 
-const GROUPS: Record<string, () => Promise<unknown>> = { reloads, reading, legacy, twoPreviews, names, site, revoking, attaching, races, problems, facts, localNetwork, blockedReport, egress, externalLinks, consoleForgery, unread, cdnPage }
+const GROUPS: Record<string, () => Promise<unknown>> = { reloads, reading, legacy, twoPreviews, names, site, revoking, attaching, races, problems, facts, localNetwork, blockedReport, egress, externalLinks, consoleForgery, unread, gallery, proxyImages, proxyShare, realInput, cdnPage }
 
 void app.whenReady().then(async () => {
   const limit = setTimeout(() => app.exit(3), 150_000)

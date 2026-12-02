@@ -25,10 +25,15 @@ function certificate(): { key: string; cert: string } {
 
 let made: { key: string; cert: string } | undefined
 
+/** A 1x1 PNG: what every `.png` address answers. */
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex')
+
 export interface LocalTls {
   port: number
   /** Everything that reached the server, from the bare TCP connection up. */
   seen: { tcp: number; requests: number; sockets: number }
+  /** WebSockets open right now. */
+  held(): number
   close(): void
 }
 
@@ -44,16 +49,20 @@ export async function localTls(pages: Record<string, string> = {}): Promise<Loca
     seen.requests++
     const page = Object.hasOwn(pages, req.url ?? '') ? pages[req.url!] : undefined
     if (page !== undefined) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(page); return }
+    if (req.url?.split('?')[0]!.endsWith('.png')) { res.writeHead(200, { 'content-type': 'image/png', 'cross-origin-resource-policy': 'cross-origin' }); res.end(PNG); return }
     res.writeHead(200, { 'content-type': 'text/javascript', 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin' })
     res.end("globalThis.__mark = 'net-ok'")
   })
   server.on('connection', c => { seen.tcp++; open.add(c); c.on('close', () => open.delete(c)); c.on('error', () => {}) })
+  const upgraded = new Set<{ destroy(): void }>()
   server.on('upgrade', (req, socket) => {
     seen.sockets++
+    upgraded.add(socket)
+    socket.on('close', () => upgraded.delete(socket))
     const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')
     socket.on('error', () => {})
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
   })
   await new Promise<void>((ok, no) => { server.once('error', no); server.listen(0, '127.0.0.1', ok) })
-  return { port: (server.address() as AddressInfo).port, seen, close: () => { for (const c of open) c.destroy(); server.close() } }
+  return { port: (server.address() as AddressInfo).port, seen, held: () => upgraded.size, close: () => { for (const c of [...open, ...upgraded]) c.destroy(); server.close() } }
 }

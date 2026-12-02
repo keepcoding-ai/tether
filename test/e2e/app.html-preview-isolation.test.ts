@@ -96,6 +96,11 @@ site.done = true
 globalThis.site = site`)
   writeFileSync(join(page, 'site.html'), '<!doctype html><meta charset="utf-8"><title>Página</title><link rel="stylesheet" href="site.css"><div id="box"></div><img src="img.png"><audio preload="auto" src="media.wav"></audio><a id="next" href="sub/second.html?q=1#part">próxima</a><script type="module" src="site.mjs"></script>')
   writeFileSync(join(page, 'sub', 'second.html'), '<!doctype html><meta charset="utf-8"><title>Segunda</title>')
+  // A gallery: more images at once than the handler keeps open (they wait in line, never 503).
+  const gallery = join(base, 'gallery')
+  mkdirSync(gallery)
+  for (let i = 0; i < 400; i++) writeFileSync(join(gallery, `i${i}.png`), bmp(3))
+  writeFileSync(join(gallery, 'page.html'), `<!doctype html><meta charset="utf-8"><title>galeria</title><body>${Array.from({ length: 400 }, (_, i) => `<img src="i${i}.png" width="4" height="4">`).join('')}</body>`)
   // The folder of the revoking tests: it gets renamed.
   writeFileSync(join(base, 'live', 'page.html'), '<!doctype html><title>live</title>')
   writeFileSync(join(base, 'live', 'data.txt'), 'INSIDE-OK\n')
@@ -338,6 +343,20 @@ test('the system browser: only after the person\'s press, once per press, a few 
   assert.ok(r['presses: public, 8 presses']!.blocked.includes('aberturas demais em pouco tempo'))
 })
 
+type RealInput = { click?: { skipped?: string; inputEvents: string[]; opened: string[] }; enter?: { skipped?: string; inputEvents: string[]; opened: string[] }; script?: { inputEvents: string[]; opened: string[] } }
+// Shows a window on top for a few seconds and moves the mouse and presses Enter for real (SendInput): only when asked.
+test('real input of the system (SendInput) on a visible preview: a click on a link and Enter on a focused one open it; a script\'s click() does not', { skip: process.env.TETHER_PREVIEW_REAL_INPUT === '1' ? false : 'TETHER_PREVIEW_REAL_INPUT=1 not set (shows a window and moves the mouse)' }, async () => {
+  const r = await run<RealInput>('realInput')
+  assert.equal(r.click?.skipped, undefined, `the click was sent (${JSON.stringify(r.click)})`)
+  assert.ok(r.click!.inputEvents.includes('mouseDown'), `the guest saw the click as input (${JSON.stringify(r.click)})`)
+  assert.deepEqual(r.click!.opened, ['https://cdn.preview.test/real-click'])
+  assert.equal(r.enter?.skipped, undefined, `Enter was sent (${JSON.stringify(r.enter)})`)
+  assert.ok(r.enter!.inputEvents.some(t => t === 'rawKeyDown' || t === 'keyDown'), `the guest saw Enter as input (${JSON.stringify(r.enter)})`)
+  assert.deepEqual(r.enter!.opened, ['https://cdn.preview.test/real-enter'])
+  assert.deepEqual(r.script!.opened, [], 'control: no input, no open')
+  assert.deepEqual(r.script!.inputEvents, [])
+})
+
 type Report = { blocked: Array<{ url: string; reason: string }>; blockedCount: number; pageReported: Array<{ url: string; reason: string }>; pageReportedCount: number }
 test('lines the page writes to its console never push out, nor pass for, main\'s refusals (Temper T5)', async () => {
   const r = await run<Report>('consoleForgery')
@@ -348,16 +367,53 @@ test('lines the page writes to its console never push out, nor pass for, main\'s
   assert.ok(r.pageReported.every(b => b.url.includes('fake')))
 })
 
-test('answers never read: at most MAX_OPEN_ANSWERS handles in main, the rest 503, another preview unaffected, all closed at the end', async () => {
-  const { MAX_OPEN_ANSWERS } = await import('../../app/main/local-page/handler.ts')
-  const r = await run<{ n: number; page: { ok: number; busy: number; other: number; fail: number }; peak: number; otherRead: unknown; after: unknown; openAfterClose: number }>('unread')
-  assert.ok(r.peak <= MAX_OPEN_ANSWERS, `at most ${MAX_OPEN_ANSWERS} handles at once (${r.peak})`)
-  assert.ok(r.peak >= MAX_OPEN_ANSWERS - 8, `control: the page did hold its answers open (${r.peak})`)
-  assert.ok(r.page.busy > 0, `the rest got 503 (${JSON.stringify(r.page)})`)
-  assert.equal(r.page.ok + r.page.busy + r.page.fail + r.page.other, r.n, 'every request was answered')
+type St = { ok: number; busy: number; other: number; fail: number }
+test('answers never read: at most MAX_OPEN_ANSWERS handles in main, a bounded line waits, past it 503; given up leaves the line; all goes through once the page lets go', async t => {
+  const r = await run<{ n: number; givenUp: number; open: number; waiting: number; held: St & { open: number }; afterGivingUp: St; drained: St; peak: number; otherRead: unknown; after: unknown; openedTotal: number; openAfterClose: number; memory: { rssBefore: number; rssHeld: number; perHeldMB: number } }>('unread')
+  t.diagnostic(`main process: ${r.memory.rssBefore} MB before, ${r.memory.rssHeld} MB with ${r.held.open} bodies held (${r.memory.perHeldMB} MB each)`)
+  assert.ok(r.peak <= r.open, `at most ${r.open} handles at once (${r.peak})`)
+  assert.ok(r.held.open >= r.open - 4, `control: the page did hold its answers open (${r.held.open})`)
+  assert.equal(r.held.ok, r.open, `the first ${r.open} are served (${JSON.stringify(r.held)})`)
+  assert.equal(r.held.busy, r.n - r.open - r.waiting, 'only those past the line get 503')
+  assert.equal(r.held.fail + r.held.other, 0, 'the line waits: nobody else is answered')
+  assert.equal(r.afterGivingUp.fail, r.givenUp, 'the page gave up on some in line')
   assert.equal(r.otherRead, 200, 'another preview still reads its folder')
-  assert.equal(r.after, 200, 'and the page itself, once it lets go')
+  assert.deepEqual(r.drained, { ok: r.n - r.held.busy - r.givenUp, busy: r.held.busy, other: 0, fail: r.givenUp }, 'once it lets go, the whole line is served')
+  assert.equal(r.openedTotal, r.n - r.held.busy - r.givenUp + 1, 'what was given up in line, or refused, was never opened')
+  assert.equal(r.after, 200, 'and the page goes on')
   assert.equal(r.openAfterClose, 0)
+})
+
+test('a gallery of 400 images loads whole: past the handles kept open the requests wait, none is refused', async () => {
+  const r = await run<{ total: number; loaded: number; broken: number; blockedCount: number }>('gallery')
+  assert.deepEqual(r, { ...r, total: 400, loaded: 400, broken: 0, blockedCount: 0 })
+})
+
+type Shot = { loaded: number; broken: number; requests: number; proxy?: string }
+test('https images load the first time: in a new preview, in another, and in one opened again on a new proxy (Temper R1)', async () => {
+  const r = await run<{ first: Shot; second: Shot; reopened: Shot; control: Shot; proxiesWhileOpen: number; refusedByProxies: number; proxiesAfter: number }>('proxyImages')
+  assert.ok(r.control.broken > 0 && r.control.requests < 4, `control: with no warm-up, images through the proxy break (${JSON.stringify(r.control)})`)
+  for (const name of ['first', 'second', 'reopened'] as const) {
+    assert.deepEqual({ loaded: r[name].loaded, broken: r[name].broken }, { loaded: 4, broken: 0 }, `${name}: ${JSON.stringify(r[name])}`)
+    assert.equal(r[name].requests, 4, `${name}: every image reached the server`)
+  }
+  assert.notEqual(r.reopened.proxy, r.first.proxy, 'opened again, the preview has a new proxy')
+  assert.equal(r.proxiesWhileOpen, 2, 'one proxy per open preview')
+  assert.equal(r.refusedByProxies, 0, 'the warm-up is never told as a refusal')
+  assert.equal(r.proxiesAfter, 0, 'each proxy closes with its preview')
+})
+
+test('one preview cannot run the others out of the proxy: two holding every WebSocket they can, a third still reaches its CDN (Temper R3)', async () => {
+  const r = await run<{ cap: number; hostile: Array<{ open: number; err: number; heldByServer: number }>; heldByServer: number; thirdFetch: string; thirdScript: string; proxies: number; proxiesAfter: number }>('proxyShare')
+  for (const [i, h] of r.hostile.entries()) {
+    assert.ok(h.heldByServer <= r.cap, `hostile ${i}: at most its own cap (${JSON.stringify(h)})`)
+    assert.ok(h.heldByServer >= r.cap - 16, `control: hostile ${i} did hold its proxy full (${JSON.stringify(h)})`)
+  }
+  assert.ok(r.heldByServer > r.cap, `together they hold more than one proxy's cap (${r.heldByServer})`)
+  assert.equal(r.thirdFetch, 'status 200')
+  assert.equal(r.thirdScript, 'loaded')
+  assert.equal(r.proxies, 3)
+  assert.equal(r.proxiesAfter, 0)
 })
 
 test('an ordinary page with an https CDN still loads, through the proxy; a local name does not', async () => {
