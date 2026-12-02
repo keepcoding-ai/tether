@@ -68,6 +68,14 @@ describe('browser: the folder question, rules', () => {
   })
 })
 
+const until = async (cond: () => boolean, what: string): Promise<void> => {
+  const end = Date.now() + 2000
+  while (!cond()) {
+    if (Date.now() > end) throw new Error(`timeout de 2 s esperando: ${what}`)
+    await new Promise(r => setTimeout(r, 5))
+  }
+}
+
 describe('browser: the folder question, main side', () => {
   const agent = { name: 'Beta', profile: { id: 'p-1', name: 'trabalho' } }
   const tick = (): Promise<void> => new Promise(r => setTimeout(r, 10))
@@ -80,7 +88,7 @@ describe('browser: the folder question, main side', () => {
     const gate = new FileFolderGate(opts)
     try {
       const once = gate.request({ key: 'k', folder: 'C:\\proj\\site', agent })
-      await tick()
+      await until(() => asks.length === 1, 'uma pergunta nova (1)')
       assert.equal(asks.length, 1)
       assert.deepEqual({ ...asks[0], id: undefined }, { id: undefined, agent: 'Beta', folder: 'C:\\proj\\site', profile: 'trabalho' })
       const shared = gate.request({ key: 'k', folder: 'C:\\proj\\site', agent })
@@ -90,12 +98,12 @@ describe('browser: the folder question, main side', () => {
       assert.equal(await once, true)
       assert.equal(await shared, true)
       const again = gate.request({ key: 'k', folder: 'C:\\proj\\site', agent })
-      await tick()
+      await until(() => asks.length === 2, 'uma pergunta nova (2)')
       assert.equal(asks.length, 2, '"once" asks again')
       gate.answer(asks[1]!.id, 'deny')
       assert.equal(await again, false)
       const always = gate.request({ key: 'k', folder: 'C:\\proj\\site', agent })
-      await tick()
+      await until(() => asks.length === 3, 'uma pergunta nova (3)')
       gate.answer(asks[2]!.id, 'always')
       assert.equal(await always, true)
       assert.equal(await gate.request({ key: 'k2', folder: 'C:\\proj\\site', agent }), true)
@@ -106,13 +114,13 @@ describe('browser: the folder question, main side', () => {
       const next = new FileFolderGate(opts)
       assert.equal(await next.request({ key: 'k', folder: 'C:\\proj\\site', agent }), true)
       const other = next.request({ key: 'k', folder: 'C:\\proj\\site', agent: { name: 'Gama' } })
-      await tick()
+      await until(() => asks.length === 4, 'uma pergunta nova (4)')
       assert.equal(asks.length, 4)
       next.cancel('k')
       assert.equal(await other, false, 'the connection going away refuses')
       assert.deepEqual(cancelled, [asks[3]!.id])
       const pending = gate.request({ key: 'z', folder: 'C:\\other', agent })
-      await tick()
+      await until(() => asks.length === 5, 'uma pergunta nova (5)')
       gate.dispose()
       assert.equal(await pending, false)
       assert.equal(await gate.request({ key: 'z', folder: 'C:\\other', agent }), false, 'disposed: refused without asking')
@@ -127,7 +135,7 @@ describe('browser: the folder question, main side', () => {
     const gate = new FileFolderGate({ dir, ask: a => asks.push(a), cancelled: () => {}, log: () => {} })
     try {
       void gate.request({ key: 'k', folder: 'C:\\p', agent })
-      await tick()
+      await until(() => asks.length === 1, 'uma pergunta nova (1)')
       assert.equal(asks.length, 1)
     } finally { gate.dispose(); rmSync(dir, { recursive: true, force: true }) }
   })
@@ -174,7 +182,7 @@ describe('browser: the registry asks before an agent\'s file tab', () => {
     return { registry, asks, folders }
   }
   const URL = 'file:///C:/proj/site/page.html'
-  const waitAsk = async (asks: FileFolderAsk[], n: number): Promise<void> => { for (let i = 0; i < 100 && asks.length < n; i++) await new Promise(r => setTimeout(r, 5)) }
+  const waitAsk = (asks: FileFolderAsk[], n: number): Promise<void> => until(() => asks.length === n, `uma pergunta nova (${n})`)
 
   test('once: the real folder is asked, the tab goes on; deny: FILE_FOLDER_DENIED and the folder let go; always: no more questions', async t => {
     versions.electron = `${DIALOGS_PROVEN_ELECTRON_MAJOR}.0.0`
