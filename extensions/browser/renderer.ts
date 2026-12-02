@@ -57,7 +57,7 @@ import {
 } from './pad-rules.ts'
 import { type ClosedTab, closedByText, closedGroups, PAD_CLEAR_CLOSED, PAD_CLOSED, PAD_REOPEN } from './closed-rules.ts'
 import { DESK_ID, DESK_TITLE, NEW_TAB_COMMAND_ID, PAD_ID, WEB_COMPONENT, WEB_PANE_PREFIX, WEB_TAB, manifest } from './manifest.ts'
-import { EMPTY_DESK_ADDRESS_HINT, EMPTY_DESK_ADDRESS_LABEL, EMPTY_DESK_NEW_TAB, submitFromEmptyDesk } from './empty-rules.ts'
+import { EMPTY_DESK_ADDRESS_HINT, EMPTY_DESK_ADDRESS_LABEL, EMPTY_DESK_NEW_TAB, EMPTY_DESK_SUBMIT, EMPTY_DESK_SUBTITLE, EMPTY_DESK_TITLE, submitFromEmptyDesk } from './empty-rules.ts'
 import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PAD_MINE, PERSON_NAME, PERSON_TITLE } from './rules.ts'
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
 import { browserEmbeds, type NewTabOutcome } from './renderer/embed.ts'
@@ -1424,10 +1424,19 @@ export function activate(ui: TetherUi): IDisposable[] {
       show(60)
     }
   }
+  /** The desk is still settling when the box first shows (focus is refused for a moment): try again every 100 ms, up to 10 s, until the field has it. */
+  const takeKeyboard = (field: HTMLInputElement, tries: number): void => {
+    if (!field.isConnected) return
+    field.focus({ preventScroll: true })
+    if (document.activeElement !== field && tries > 0) setTimeout(() => takeKeyboard(field, tries - 1), 100)
+  }
   const drawEmptyDesk = (): HTMLElement => {
     const box = el('div', 'br-empty-desk')
     box.dataset.role = 'empty-desk'
-    const make = el('button', 'primary', EMPTY_DESK_NEW_TAB)
+    const title = el('h2', 'br-empty-desk-title', EMPTY_DESK_TITLE)
+    const sub = el('p', 'br-empty-desk-sub', EMPTY_DESK_SUBTITLE)
+    const bar = el('div', 'br-empty-desk-bar')
+    const make = el('button', 'br-empty-desk-new', EMPTY_DESK_NEW_TAB)
     make.type = 'button'
     make.dataset.action = 'new-tab'
     make.addEventListener('click', () => { void newTab() })
@@ -1439,7 +1448,24 @@ export function activate(ui: TetherUi): IDisposable[] {
     field.setAttribute('aria-label', EMPTY_DESK_ADDRESS_LABEL)
     field.dataset.role = 'empty-desk-address'
     field.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); void openFromEmptyDesk(field.value) } })
-    box.append(make, field)
+    const send = el('button', 'br-empty-desk-send')
+    send.type = 'button'
+    send.dataset.action = 'open-address'
+    send.title = EMPTY_DESK_SUBMIT
+    send.setAttribute('aria-label', EMPTY_DESK_SUBMIT)
+    send.append(icon('arrow-right'))
+    send.addEventListener('click', () => { void openFromEmptyDesk(field.value) })
+    bar.append(field, send)
+    box.append(title, sub, bar, make)
+    // The box takes the keyboard each time it comes on screen: drawn and shown, or hidden with its desk and shown again.
+    let shown = false
+    const watch = new ResizeObserver(() => {
+      if (!box.isConnected) { watch.disconnect(); return }
+      const now = box.offsetParent !== null
+      if (now && !shown) takeKeyboard(field, 100)
+      shown = now
+    })
+    watch.observe(box)
     return box
   }
   const newTabId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')

@@ -22,7 +22,7 @@ declare const window: {
 }
 
 const pipe = `\\\\.\\pipe\\tether-bremp-${process.pid}`
-const artifacts = 'C:/atrium/.tmp/browser-empty'
+const artifacts = 'C:/atrium/.tmp/browser-empty2'
 
 async function until<T>(what: string, fn: () => Promise<T | undefined | false | null>, ms = 15_000): Promise<T> {
   const end = Date.now() + ms
@@ -58,20 +58,37 @@ test('browser: the empty Browser desk opens a tab at the address typed in its bo
     await until('the Browser desk in front', async () => (await win.evaluate(() => window.__tether.activeDesk())) === 'browser.desk')
     const empty = win.locator('.desk-layer[data-desk="browser.desk"] [data-role="empty-desk"]')
     await empty.waitFor({ state: 'visible' })
+    assert.equal(await empty.locator('h2').textContent(), 'Navegador')
     assert.equal(await empty.locator('button[data-action="new-tab"]').textContent(), 'Nova guia')
     const field = empty.locator('input[data-role="empty-desk-address"]')
-    assert.equal(await field.getAttribute('placeholder'), 'Digite um endereço ou caminho')
+    assert.equal(await field.getAttribute('placeholder'), 'Digite uma URL ou caminho de arquivo…')
+    const box = (await field.evaluate(e => e.parentElement!.getBoundingClientRect().toJSON())) as { width: number; height: number }
+    assert.ok(box.width >= 400 && box.width <= 640 && box.height >= 44 && box.height <= 48, `bar is ${box.width}x${box.height}`)
     assert.equal((await win.evaluate(() => window.__tether.browserPanes())).length, 0, 'no tab yet')
-    await win.screenshot({ path: join(artifacts, 'empty-desk-before.png') })
+    // The box has the keyboard on its own: nothing was clicked.
+    await until('the box focused on appear', async () => win.evaluate(() => document.activeElement?.getAttribute('data-role') === 'empty-desk-address'))
+    await win.mouse.move(5, 5)
+    await win.screenshot({ path: join(artifacts, 'empty.png') })
 
-    await field.click()
+    // Real keyboard only: type and Enter.
     await win.keyboard.type(index)
     await win.keyboard.press('Enter')
     const born = await until('her tab at that address (the bar shows the path)', async () => (await win.evaluate(() => window.__tether.browserPanes())).find(p => p.url === index && p.owner === 'person'))
     await until('the page loaded', async () => (await win.evaluate(() => window.__tether.browserPanes())).find(p => p.tabId === born.tabId && p.state === 'live' && p.title === 'Da mesa vazia'), 20_000)
     assert.equal((await win.evaluate(() => window.__tether.browserPanes())).length, 1, 'one tab, born from the box')
     assert.ok(url.startsWith('file:///'))
-    await win.screenshot({ path: join(artifacts, 'empty-desk-after.png') })
+
+    // The desk empties again (close her only tab): a real mouse click in the box, typing, and a real click on the arrow.
+    await win.keyboard.press('Control+F4')
+    await until('the desk empty again', async () => (await win.evaluate(() => window.__tether.browserPanes())).length === 0 && await empty.isVisible())
+    const field2 = empty.locator('input[data-role="empty-desk-address"]')
+    const at = (await field2.boundingBox())!
+    await win.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+    assert.equal(await win.evaluate(() => document.activeElement?.getAttribute('data-role')), 'empty-desk-address', 'the click focused the box')
+    await win.keyboard.type(index)
+    const send = (await empty.locator('button[data-action="open-address"]').boundingBox())!
+    await win.mouse.click(send.x + send.width / 2, send.y + send.height / 2)
+    await until('her second tab, from the arrow', async () => (await win.evaluate(() => window.__tether.browserPanes())).find(p => p.url === index && p.owner === 'person' && p.state === 'live' && p.title === 'Da mesa vazia'), 20_000)
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
     for (const d of daemons) await killOwned(d, { tree: true })

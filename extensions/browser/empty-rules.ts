@@ -4,7 +4,10 @@
 import type { GoOutcome } from './ipc.ts'
 
 export const EMPTY_DESK_NEW_TAB = 'Nova guia'
-export const EMPTY_DESK_ADDRESS_HINT = 'Digite um endereço ou caminho'
+export const EMPTY_DESK_TITLE = 'Navegador'
+export const EMPTY_DESK_SUBTITLE = 'Abra um site, um endereço local ou uma página HTML do seu computador'
+export const EMPTY_DESK_SUBMIT = 'Abrir'
+export const EMPTY_DESK_ADDRESS_HINT = 'Digite uma URL ou caminho de arquivo…'
 export const EMPTY_DESK_ADDRESS_LABEL = 'Endereço ou caminho da nova guia'
 
 export interface EmptyDeskDeps {
