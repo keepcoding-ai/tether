@@ -6,7 +6,7 @@
 //   - an internal address, `tether-file://<id>/…`, never `file:`. Its handler (app/main/local-page) exists only in that session,
 //     only while the preview lives, and reads only the page's folder and below;
 //   - every request filtered by app/main/html-preview-policy.ts too (by the name), and every connection sent through the
-//     previews' egress proxy (app/main/preview-egress.ts: by the resolved address, nothing local); every permission refused,
+//     preview's own egress proxy (app/main/preview-egress.ts: by the resolved address, nothing local); every permission refused,
 //     every download cancelled;
 //   - top-level navigation decided here: inside the folder it moves the preview; `http(s)` and `window.open` go to the system
 //     browser only right after the person's press in the page, a few times a minute, never to a local address; the rest is dropped.
@@ -22,11 +22,11 @@ import { basename, dirname, isAbsolute, join } from 'node:path'
 import { isHtmlPath } from '../shared/preview.ts'
 import { addressOfPath, LOCAL_PAGE_PRIVILEGES, LOCAL_PAGE_SCHEME, pathOfAddress } from './local-page/address.ts'
 import { openLocalRoot, type LocalFileDeps, type LocalRoot } from './local-page/files.ts'
-import { createLocalPageHandler } from './local-page/handler.ts'
+import { createLocalPageHandler, type LocalPageHandler } from './local-page/handler.ts'
 import { nameRefusal, realNamesUnder } from './local-page/path-rules.ts'
 import { REFUSAL_TEXT, Refused, type Refusal } from './local-page/refusal.ts'
 import { consoleBlock, decideNavigation, decideRequest, type ExternalGate, folderProblem, isBlock, isGestureInput, isPreviewPartition, newExternalGate, pageProblem, passExternalGate, shownAddress } from './html-preview-policy.ts'
-import { PreviewEgress, type PreviewTestNet } from './preview-egress.ts'
+import { PreviewEgress, type PreviewProxy, type PreviewTestNet } from './preview-egress.ts'
 
 import type { PreviewKey, PreviewLoaded, PreviewOpened, PreviewReport } from '../shared/api.ts'
 export type { PreviewKey, PreviewLoaded, PreviewOpened, PreviewReport }
@@ -57,7 +57,9 @@ interface Preview {
   readonly partition: string
   readonly host: WebContents
   /** Set together, once the folder is open. */
-  ready: { root: LocalRoot; url: string; session: Session } | undefined
+  ready: { root: LocalRoot; url: string; session: Session; handler: LocalPageHandler } | undefined
+  /** The preview's own egress proxy, from before anything loads until the preview ends. */
+  proxy: PreviewProxy | undefined
   /** The one attach was accepted (the guest comes right after). */
   attached: boolean
   guest: WebContents | undefined
@@ -92,7 +94,7 @@ export class HtmlPreviews {
   private readonly locked = new WeakSet<Session>()
   private readonly reporter: PreviewReporter
   private readonly deps: Partial<LocalFileDeps> | undefined
-  /** One proxy for every preview of the app, started by the first one. */
+  /** The previews' proxies, one per preview. */
   private readonly egress = new PreviewEgress()
   private host: WebContents | undefined
 
@@ -108,8 +110,11 @@ export class HtmlPreviews {
   /** Tests only: the names the previews' proxy resolves, so no lookup leaves the machine (preview-egress.ts). */
   setTestNet(net: PreviewTestNet | undefined): void { this.egress.setTestNet(net) }
 
-  /** Tests only: connections the proxy refused. */
+  /** Tests only: connections the proxies refused. */
   egressBlocked(): number { return this.egress.blockedCount() }
+
+  /** Tests only: proxies open. */
+  get openProxies(): number { return this.egress.openProxies }
 
   /** The app is leaving: every preview ends and the proxy closes. */
   async dispose(): Promise<void> {
@@ -126,7 +131,7 @@ export class HtmlPreviews {
       return { ok: false, problem: { kind: 'refused', title: 'Esta página não abre na prévia', text: 'A prévia só abre páginas .html.' } }
     }
     const preview: Preview = {
-      partition, host, ready: undefined, attached: false, guest: undefined,
+      partition, host, ready: undefined, proxy: undefined, attached: false, guest: undefined,
       files: new Set(), blocked: new Map(), blockedCount: 0, pageReported: new Map(), pageReportedCount: 0, gate: newExternalGate(),
       loading: { url: '', refusal: undefined }, timer: undefined,
     }
@@ -148,25 +153,29 @@ export class HtmlPreviews {
       return { ok: false, problem: pageProblem(nameRefusal(basename(path)) ?? 'address', path) }
     }
     const ses = session.fromPartition(partition)
+    let proxy: PreviewProxy
     try {
       this.lock(ses, partition)
-      // Before anything can load: every connection of the session goes through the proxy, or the preview does not open.
-      await this.egress.attach(ses)
+      // Before anything can load: every connection of the session goes through its own proxy, already authenticated there,
+      // or the preview does not open.
+      proxy = await this.egress.attach(ses)
     } catch {
       root.revoke()
       if (!this.isCurrent(preview)) return { ok: false, cancelled: true }
       this.end(partition)
       return { ok: false, problem: { kind: 'refused', title: 'A prévia não pôde abrir', text: 'O tether não conseguiu ligar a conferência de rede da prévia, e sem ela a página poderia alcançar este computador e a rede local. Use "Abrir no navegador" ou "Ver código".' } }
     }
-    if (!this.isCurrent(preview)) { root.revoke(); return { ok: false, cancelled: true } }
+    if (!this.isCurrent(preview)) { root.revoke(); void proxy.close(); return { ok: false, cancelled: true } }
+    preview.proxy = proxy
     try {
-      ses.protocol.handle(LOCAL_PAGE_SCHEME, createLocalPageHandler(root, {
+      const handler = createLocalPageHandler(root, {
         network: 'https',
         onServed: real => this.asked(preview, root, real),
         onRefused: ({ url: refused, reason }) => this.refused(preview, root, refused, reason),
         ...(this.deps ? { deps: this.deps } : {}),
-      }))
-      preview.ready = { root, url, session: ses }
+      })
+      ses.protocol.handle(LOCAL_PAGE_SCHEME, handler)
+      preview.ready = { root, url, session: ses, handler }
       // The guest's first load starts before its listeners exist (adopt): it is this one.
       preview.loading = { url, refusal: undefined }
     } catch {
@@ -201,6 +210,7 @@ export class HtmlPreviews {
       try { preview.ready.session.protocol.unhandle(LOCAL_PAGE_SCHEME) } catch { /* the app is leaving */ }
     }
     if (preview.guest && !preview.guest.isDestroyed()) preview.guest.close({ waitForBeforeUnload: false })
+    if (preview.proxy) void preview.proxy.close()
   }
 
   // ---------- what is told ----------
@@ -265,6 +275,11 @@ export class HtmlPreviews {
       if (decision.allow) { callback({}); return }
       this.block(p, details.url, decision.reason)
       callback({ cancel: true })
+    })
+    // The request handed to the folder's handler is never aborted when the page gives up on it; Chromium tells this instead.
+    ses.webRequest.onErrorOccurred(details => {
+      if (details.error !== 'net::ERR_ABORTED' || !details.url.startsWith(`${LOCAL_PAGE_SCHEME}:`)) return
+      this.previews.get(partition)?.ready?.handler.abandon(details.url)
     })
     // Behind the filter above, which does not see what workers ask.
     ses.protocol.handle('file', request => {
