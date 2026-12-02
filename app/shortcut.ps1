@@ -3,16 +3,20 @@
 #   install    create/overwrite the .lnk (target, args, working dir, icon, AppUserModelID)
 #   uninstall  delete it (no error when absent)
 #   read       print the .lnk fields as JSON (used to verify the install)
+#   scan       print every .lnk under Programs as a JSON array (path, target, arguments, aumid): the self-heal reads it
+#   ensure     set -Aumid on the existing .lnk, every other field untouched (no .lnk, no error: nothing is created)
+#   release    clear the AppUserModelID of the .lnk at -LnkPath (inside Programs only); the file stays
 # WScript.Shell writes the ordinary fields; the AppUserModelID is a property-store value that only
 # IShellLink/IPropertyStore can set, hence the small COM interop below (Windows PowerShell 5.1 or pwsh).
 param(
-  [Parameter(Mandatory)][ValidateSet('install', 'uninstall', 'read')][string]$Action,
+  [Parameter(Mandatory)][ValidateSet('install', 'uninstall', 'read', 'scan', 'ensure', 'release')][string]$Action,
   [string]$Target,
   [string]$Arguments,
   [string]$WorkingDirectory,
   [string]$Icon,
   [string]$Aumid,
   [string]$Description,
+  [string]$LnkPath,
   [string]$Name = 'tether'
 )
 $ErrorActionPreference = 'Stop'
@@ -88,6 +92,17 @@ namespace TetherShortcut {
       ((IPersistFile)link).Save(lnkPath, true);
     }
 
+    public static void Clear(string lnkPath) {
+      var link = (IShellLinkW)new ShellLink();
+      ((IPersistFile)link).Load(lnkPath, 2 /* STGM_READWRITE */);
+      var store = (IPropertyStore)link;
+      var key = Key;
+      var v = new PropVariant();
+      v.vt = VT_EMPTY;
+      store.SetValue(ref key, ref v); store.Commit();
+      ((IPersistFile)link).Save(lnkPath, true);
+    }
+
     public static string Get(string lnkPath) {
       var link = (IShellLinkW)new ShellLink();
       ((IPersistFile)link).Load(lnkPath, 0 /* STGM_READ */);
@@ -126,7 +141,34 @@ switch ($Action) {
     $sc.Save()
     Load-Interop
     [TetherShortcut.Aumid]::Set($lnk, $Aumid)
+    # Read back: a shortcut without the id is the bug this check exists for (toasts would open another app), so fail loudly.
+    if ([TetherShortcut.Aumid]::Get($lnk) -ne $Aumid) { throw "install: o AppUserModelID não ficou gravado em $lnk" }
     Write-Output $lnk
+  }
+  'ensure' {
+    if (-not $Aumid) { throw 'ensure: parâmetro -Aumid obrigatório' }
+    if (-not (Test-Path -LiteralPath $lnk)) { Write-Output 'absent'; exit 0 }
+    Load-Interop
+    [TetherShortcut.Aumid]::Set($lnk, $Aumid)
+    Write-Output $lnk
+  }
+  'release' {
+    $full = [System.IO.Path]::GetFullPath($LnkPath)
+    if (-not $full.StartsWith($programs + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or -not $full.EndsWith('.lnk', [StringComparison]::OrdinalIgnoreCase)) { throw "release: $LnkPath fora de Programs" }
+    Load-Interop
+    [TetherShortcut.Aumid]::Clear($full)
+    Write-Output $full
+  }
+  'scan' {
+    Load-Interop
+    $shell = New-Object -ComObject WScript.Shell
+    $all = @(Get-ChildItem -LiteralPath $programs -Filter *.lnk -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+      try {
+        $sc = $shell.CreateShortcut($_.FullName)
+        [ordered]@{ path = $_.FullName; target = $sc.TargetPath; arguments = $sc.Arguments; aumid = [TetherShortcut.Aumid]::Get($_.FullName) }
+      } catch { }
+    })
+    ConvertTo-Json -InputObject $all -Compress
   }
   'uninstall' {
     if (Test-Path -LiteralPath $lnk) { Remove-Item -LiteralPath $lnk -Force; Write-Output "removido: $lnk" }
