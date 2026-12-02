@@ -3,13 +3,13 @@
 /**
  * Where the page may load from besides its own folder:
  *   offline  nowhere
- *   https    https: and wss: too. The policy cannot tell the local network apart: the session's webRequest refuses it.
+ *   https    https: too. The policy cannot tell the local network apart: the session's webRequest refuses it. No WebSocket:
+ *            one opened by a shared worker never passes through webRequest (Electron 45), and reached a server of this machine.
  */
 export type LocalPageNetwork = 'offline' | 'https'
 
 export function contentSecurityPolicy(network: LocalPageNetwork): string {
   const web = network === 'https' ? ' https:' : ''
-  const sockets = network === 'https' ? ' wss:' : ''
   return [
     "default-src 'none'",
     `script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:${web}`,
@@ -17,7 +17,7 @@ export function contentSecurityPolicy(network: LocalPageNetwork): string {
     `img-src 'self' blob: data:${web}`,
     `font-src 'self' blob: data:${web}`,
     `media-src 'self' blob: data:${web}`,
-    `connect-src 'self' blob: data:${web}${sockets}`,
+    `connect-src 'self' blob: data:${web}`, // `https:` does not stand for `wss:`
     "worker-src 'self' blob: data:", // a worker of another origin does not exist
     `frame-src 'self' blob: data:${web}`,
     "object-src 'none'",

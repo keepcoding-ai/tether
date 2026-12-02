@@ -469,11 +469,12 @@ describe('headers, types and ranges', () => {
     assert.equal(contentSecurityPolicy('offline'), OFFLINE)
     assert.equal(baseHeaders('offline')['connection-allowlist'], '(response-origin)')
   })
-  test('https opens only resources, never http: or ws:, and drops the allowlist', () => {
+  test('https opens only resources, never http:, ws: or wss:, and drops the allowlist', () => {
     const offline = OFFLINE.split('; ')
     const added = contentSecurityPolicy('https').split('; ').map((d, i) => [d.split(' ')[0], d.slice(offline[i]!.length).trim()])
-    const opened = ['script-src', 'style-src', 'img-src', 'font-src', 'media-src', 'frame-src']
-    for (const [name, sources] of added) assert.equal(sources, name === 'connect-src' ? 'https: wss:' : opened.includes(name!) ? 'https:' : '', name)
+    const opened = ['script-src', 'style-src', 'img-src', 'font-src', 'media-src', 'connect-src', 'frame-src']
+    for (const [name, sources] of added) assert.equal(sources, opened.includes(name!) ? 'https:' : '', name)
+    assert.doesNotMatch(contentSecurityPolicy('https'), /wss?:/, 'a shared worker\'s WebSocket is not seen by webRequest')
     assert.equal('connection-allowlist' in baseHeaders('https'), false)
   })
   test('types', () => {
