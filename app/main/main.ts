@@ -16,6 +16,7 @@ import { loadLayoutFile } from './layout-file.ts'
 import { createAppLog } from './app-log.ts'
 import { startCrashReports } from './crash-report.ts'
 import { handOffToCookieRuntime } from './cookie-runtime-main.ts'
+import { scheduleShortcutHeal } from './shortcut-heal-main.ts'
 import { ackFromLiveInstance, relaunchArgs, relaunchedFrom } from './relaunch.ts'
 import { userInfo } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -132,6 +133,7 @@ appLog(`start: ppid ${process.ppid}, exec ${process.execPath}, cwd ${process.cwd
 // process leaves before taking the single-instance lock or touching any state.
 startCrashReports(home, 'tether', appLog)
 if (handOffToCookieRuntime({ home, argv: process.argv, execPath: process.execPath, electronVersion: process.versions.electron, log: appLog })) process.exit(0) // the 'exit' hook above writes what the log still holds
+scheduleShortcutHeal({ home, execPath: process.execPath, electronVersion: process.versions.electron, aumid: APP_USER_MODEL_ID, appDir: join(__dirname, '..'), log: appLog }) // Start Menu: tether.lnk keeps main's AppUserModelID, no dev Electron claims it (app/shared/shortcut-heal.ts)
 
 let daemon: DaemonClient | undefined
 let connecting: Promise<void> | undefined
