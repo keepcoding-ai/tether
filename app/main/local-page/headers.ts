@@ -47,7 +47,7 @@ const TEXT = 'text/plain; charset=utf-8'
 
 /** HTML, XML and SVG go without a charset: the document says its own. */
 const MIME = new Map(Object.entries({
-  html: 'text/html', htm: 'text/html', xhtml: 'application/xhtml+xml', xml: 'text/xml', xsl: 'text/xml', svg: 'image/svg+xml',
+  html: 'text/html', htm: 'text/html', xhtml: 'application/xhtml+xml', xht: 'application/xhtml+xml', xml: 'text/xml', xsl: 'text/xml', svg: 'image/svg+xml',
   css: 'text/css; charset=utf-8', js: JS, mjs: JS, cjs: JS, json: JSON_TYPE, map: JSON_TYPE,
   txt: TEXT, md: TEXT, csv: TEXT, vtt: 'text/vtt; charset=utf-8',
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon', bmp: 'image/bmp',

@@ -35,10 +35,15 @@ import { scrubLogLine } from './log-scrub.ts'
 import { throttlesInBackground } from './page-rules.ts'
 import { PERSON_NAME } from './rules.ts'
 import {
-  cleanTitle, faviconPlan, FAVICON_MAX, isId, isNavigable, isPersonOwned, isWebUrl, makeTab, POPUP_WINDOW_MS, POPUPS_PER_WINDOW, popupVerdict, type SavedTab,
-  storableUrl, type Tab, type TabCrash, type TabInfo, TABS_PER_OWNER, typedUrl,
+  cleanTitle, faviconPlan, FAVICON_MAX, filePathOfUrl, fileUrlOf, isFileUrl, isId, isNavigable, isPersonOwned, isTabUrl, isWebUrl, makeTab, POPUP_WINDOW_MS, POPUPS_PER_WINDOW, popupVerdict, type SavedTab,
+  storableUrl, type Tab, type TabCrash, type TabInfo, type TabKind, type TabProblem, TABS_PER_OWNER, typedAddress,
 } from './tab-rules.ts'
 import type { GoOutcome } from './ipc.ts'
+import { type ExternalGate, isGestureInput, newExternalGate, passExternalGate } from '../../app/main/html-preview-policy.ts'
+import { nameRefusal, pathsOf } from '../../app/main/local-page/path-rules.ts'
+import { Refused, type Refusal } from '../../app/main/local-page/refusal.ts'
+import type { FileFolder, FileSessions } from './file-session.ts'
+import { failedProblem, fileNavigation, filePopup, folderProblem, ownerKeyOf, pageProblem } from './file-rules.ts'
 
 export const PAGE_SIZE = { width: 1280, height: 800 } as const
 
@@ -70,7 +75,33 @@ interface Entry {
   popups: number[]; popupsRefused: number; popupLoggedAt: number
   /** The page's renderer went away or stopped answering: the pane shows the crash state until `reopen`. */
   crashed?: TabCrash
+  /** A web tab (the tabs' session) or a file tab (its folder's session, file-session.ts). */
+  kind: TabKind
+  file?: FileState
+  /** A file tab with no page to show, and why (the pane says it). */
+  problem?: TabProblem
 }
+
+/** What a file tab holds: its folder (none when it shows a problem), its main-frame load under way, the person's presses. */
+interface FileState {
+  folder: FileFolder | undefined
+  loading: { url: string; refusal: Refusal | undefined }
+  gate: ExternalGate
+}
+
+/** Where a new tab's page lives: its partition, the address the tab keeps, and for a file tab its folder and first address. */
+interface Place {
+  partition: string
+  url: string
+  folder?: FileFolder
+  address?: string
+  problem?: TabProblem
+}
+
+/** Where the handler cuts the address of a refusal (local-page/handler.ts). */
+const MAX_REPORTED_URL = 300
+
+const withoutHash = (url: string): string => url.split('#', 1)[0]!
 
 /** A request of a tab refused by the network filter: never the full address, only the destination's origin. */
 export interface TabBlocked {
@@ -120,12 +151,15 @@ export class TabRegistry {
   private disposed = false
   /** Tabs being recreated by `reopen`: their old surface goes without telling the renderer the tab closed. */
   private readonly reopening = new Set<string>()
+  /** The file tabs' folders and sessions (absent: file pages are refused). */
+  private readonly files: FileSessions | undefined
 
-  constructor(main: TetherMain, session: Promise<TabSession>, events: TabEvents, local: TabLocalNetwork) {
+  constructor(main: TetherMain, session: Promise<TabSession>, events: TabEvents, local: TabLocalNetwork, files?: FileSessions) {
     this.main = main
     this.session = session
     this.events = events
     this.local = local
+    this.files = files
     session.then(s => s.onBlocked(b => {
       const tabId = b.webContentsId === undefined ? undefined : this.tabOfPage(b.webContentsId)
       if (tabId !== undefined) this.events.blocked?.({ tabId, reason: b.reason, resourceType: b.resourceType, destination: b.destination })
@@ -154,7 +188,7 @@ export class TabRegistry {
    */
   async requestLocalNetwork(tabId: string, ownerSlotId: string, url: string): Promise<boolean> {
     const e = this.entries.get(tabId)
-    if (!e || e.tab.ownerSlotId !== ownerSlotId || !isWebUrl(url)) return false
+    if (!e || e.kind !== 'web' || e.tab.ownerSlotId !== ownerSlotId || !isWebUrl(url)) return false
     const wc = e.surface.webContents
     if (wc.isDestroyed()) return false
     const ses = await this.session
@@ -191,7 +225,7 @@ export class TabRegistry {
   /** One ticket for `url` without asking: the gatekeeper's, only after the person allowed it through `Tether.requestLocalNetwork`. */
   async grantLocal(tabId: string, url: string): Promise<boolean> {
     const e = this.entries.get(tabId)
-    if (!e || e.surface.webContents.isDestroyed() || !isWebUrl(url)) return false
+    if (!e || e.kind !== 'web' || e.surface.webContents.isDestroyed() || !isWebUrl(url)) return false
     return (await this.session).net.allowOnce(e.surface.webContents.id, url)
   }
 
@@ -222,7 +256,11 @@ export class TabRegistry {
     if (this.disposed) return Promise.reject(new Error('guia: extensão desligada'))
     if (!isId(owner)) return Promise.reject(new Error('guia: dono inválido'))
     if (!dialogsProven(process.versions.electron)) return Promise.reject(new Error('guia: diálogos não provados nesta versão do Electron'))
-    if (!isNavigable(url)) return Promise.reject(new Error('guia: só endereços http e https'))
+    // The agents' way to a folder (the gate and its question) is not open yet: a file page is the person's alone, and an agent's
+    // tab is refused it exactly as before.
+    const file = isFileUrl(url) && isPersonOwned(owner)
+    if (!isNavigable(url) && !file) return Promise.reject(new Error('guia: só endereços http e https'))
+    if (file && !this.files) return Promise.reject(new Error('guia: páginas de arquivo indisponíveis'))
     if (opts.tabId !== undefined && !isId(opts.tabId)) return Promise.reject(new Error('guia: id inválido'))
     const tabId = opts.tabId ?? randomUUID()
     if (opts.openerTabId !== undefined) this.openers.set(tabId, opts.openerTabId)
@@ -270,15 +308,49 @@ export class TabRegistry {
    * a local address gets its one-use ticket without a question.
    */
   async go(tabId: string, raw: unknown): Promise<GoOutcome> {
-    const url = typedUrl(raw)
-    if (!url) return 'bad-url'
-    const wc = this.webContents(tabId)
-    if (!wc || wc.isDestroyed()) return 'no-tab'
-    await this.grantLocal(tabId, url)
+    const typed = typedAddress(raw, process.platform)
+    if (!typed) return 'bad-url'
+    const e = this.entries.get(tabId)
+    const wc = e?.surface.webContents
+    if (!e || !wc || wc.isDestroyed()) return 'no-tab'
+    if (typed.kind === 'file') {
+      // A page of this computer opens in the person's own tabs only, in the session of its folder.
+      if (!isPersonOwned(e.tab.ownerSlotId) || !this.files) return 'bad-url'
+      const folder = e.file?.folder
+      const address = folder && !folder.revoked ? folder.addressOf(typed.path) : undefined
+      if (address) { wc.loadURL(address).catch(() => {}); return 'ok' }
+      const url = fileUrlOf(typed.path)
+      if (!url) return 'bad-url'
+      return this.replace(e, url)
+    }
+    // A web address in a file tab: never in its folder's session.
+    if (e.kind !== 'web') return this.replace(e, typed.url)
+    await this.grantLocal(tabId, typed.url)
     if (wc.isDestroyed()) return 'no-tab'
     // A page that fails to load still shows (Chromium's error page): the promise's refusal is not the person's error.
-    wc.loadURL(url).catch(() => {})
+    wc.loadURL(typed.url).catch(() => {})
     return 'ok'
+  }
+
+  /**
+   * The person typed an address of the other kind (a web address in a file tab, a page of this computer in a web tab or in a
+   * file tab of another folder): a page never changes session, so the tab gets a new page, in the right session, under the same
+   * id and pane (as "Reabrir" does). Nothing of the old page goes with it: a fresh renderer, no history. Typing it is her consent,
+   * as for any address she types.
+   */
+  private async replace(e: Entry, url: string): Promise<GoOutcome> {
+    const { tabId, ownerSlotId } = e.tab
+    this.reopening.add(tabId)
+    try { this.letGo(e) } finally { this.reopening.delete(tabId) }
+    const info = await this.create(ownerSlotId, url, { tabId, ticket: 'granted' }).catch(err => { this.scrubbedLog(`guia ${tabId}: página nova não abriu (${(err as Error).message})`); return undefined })
+    if (!info) { this.events.closed(tabId); return 'no-tab' }
+    return 'ok'
+  }
+
+  /** The tab's page goes now, its folder first (a file tab opened again gets its folder anew: a new id). */
+  private letGo(e: Entry): void {
+    e.file?.folder?.release()
+    e.surface.destroy()
   }
 
   /**
@@ -292,9 +364,9 @@ export class TabRegistry {
     if (!e.crashed) return infoOf(e)
     const { ownerSlotId, url, title } = e.tab
     this.reopening.add(tabId)
-    try { e.surface.destroy() } finally { this.reopening.delete(tabId) }
+    try { this.letGo(e) } finally { this.reopening.delete(tabId) }
     this.scrubbedLog(`guia ${tabId}: reaberta`)
-    return this.create(ownerSlotId, isNavigable(url) ? url : 'about:blank', { tabId, ...(title ? { title } : {}), ticket: 'granted' })
+    return this.create(ownerSlotId, isTabUrl(url) ? url : 'about:blank', { tabId, ...(title ? { title } : {}), ticket: 'granted' })
   }
 
   /**
@@ -336,23 +408,37 @@ export class TabRegistry {
 
   private async open(tabId: string, owner: string, url: string, title: string | undefined, ticket: FirstTicket): Promise<TabInfo> {
     const ses = await this.session
+    const place: Place = isFileUrl(url) ? await this.placeFile(owner, url) : { partition: ses.partition, url }
+    const drop = (): void => place.folder?.release()
+    if (this.disposed) { drop(); throw new Error('guia: não criada') }
     // Her own tab slows down out of view like any browser's; an agent's never does (the agent works on it unseen).
-    const surface = await this.main.surfaces.create({ pageSize: { ...PAGE_SIZE }, webPreferences: { partition: ses.partition, backgroundThrottling: throttlesInBackground(owner) } })
-    const tab = makeTab({ tabId, ownerSlotId: owner, surfaceId: surface.id, url, title, createdAt: Date.now() })
-    if (!tab || this.disposed) { surface.destroy(); throw new Error('guia: não criada') }
+    let surface: Surface
+    try {
+      surface = await this.main.surfaces.create({ pageSize: { ...PAGE_SIZE }, webPreferences: { partition: place.partition, backgroundThrottling: throttlesInBackground(owner) } })
+    } catch (e) { drop(); throw e }
+    const tab = makeTab({ tabId, ownerSlotId: owner, surfaceId: surface.id, url: place.url, title, createdAt: Date.now() })
+    if (!tab || this.disposed) { surface.destroy(); drop(); throw new Error('guia: não criada') }
     try {
       await holdNativeSurfaces(surface)
     } catch (e) {
       surface.destroy()
+      drop()
       throw new Error(`guia: superfícies nativas não neutralizadas (${(e as Error).message})`)
     }
-    if (this.disposed) { surface.destroy(); throw new Error('guia: não criada') }
-    const entry: Entry = { tab, surface, loading: false, cookies: 0, popups: [], popupsRefused: 0, popupLoggedAt: 0 }
+    if (this.disposed) { surface.destroy(); drop(); throw new Error('guia: não criada') }
+    const kind: TabKind = isFileUrl(url) ? 'file' : 'web'
+    const entry: Entry = {
+      tab, surface, loading: false, cookies: 0, popups: [], popupsRefused: 0, popupLoggedAt: 0, kind,
+      ...(kind === 'file' ? { file: { folder: place.folder, loading: { url: place.address ?? '', refusal: undefined }, gate: newExternalGate() } } : {}),
+      ...(place.problem ? { problem: place.problem } : {}),
+    }
     this.entries.set(tabId, entry)
     const subs = this.guard(entry, ses)
     const pageId = surface.webContents.id
     surface.onDidDestroy(() => {
-      ses.net.forget(pageId)
+      if (kind === 'web') ses.net.forget(pageId)
+      // The last tab of its (folder, owner) takes the folder and its session away.
+      drop()
       this.local.gate.cancelTab(tabId)
       for (const s of subs) s.dispose()
       if (this.entries.get(tabId) !== entry) return
@@ -364,6 +450,11 @@ export class TabRegistry {
     this.scrubbedLog(`guia ${tabId} criada para ${owner}`)
     this.events.changed(infoOf(entry))
     for (const w of [...this.watchers]) w.added(infoOf(entry))
+    // A file tab loads its page's internal address (no ticket: its session reaches nothing else); one with a problem, nothing.
+    if (kind === 'file') {
+      if (place.address) surface.webContents.loadURL(place.address).catch(() => {})
+      return infoOf(entry)
+    }
     // The first load is not awaited: a slow or failing site still gives the tab (its frame shows the state). An agent's local
     // address waits for the question; refused, it loads without a ticket and the filter refuses it.
     const granted = ticket === 'granted' ? Promise.resolve(ses.net.allowOnce(pageId, url))
@@ -372,12 +463,117 @@ export class TabRegistry {
     return infoOf(entry)
   }
 
+  /**
+   * Where the page of the `file:` address `url` lives: its folder opened for the owner (the open one of that pair, or a new one),
+   * its page checked on the disk. A folder or a page that is refused, or a file that does not exist, gives a tab with no folder
+   * and the problem to show; it loads nothing.
+   */
+  private async placeFile(owner: string, url: string): Promise<Place> {
+    const files = this.files!
+    const asked = filePathOfUrl(url)!
+    const paths = pathsOf(process.platform)
+    const none = (problem: TabProblem): Place => ({ partition: files.noFolderPartition(), url, problem })
+    let folder: FileFolder
+    try {
+      folder = await files.acquire(paths.dirname(asked), ownerKeyOf(owner, this.local.agent(owner)?.profile?.id))
+    } catch (e) {
+      return none(folderProblem(e instanceof Refused ? e.reason : 'error', asked))
+    }
+    const address = folder.addressOf(asked)
+    const why = address === undefined ? nameRefusal(paths.basename(asked)) ?? 'address' : await folder.check(address)
+    if (why || address === undefined) { folder.release(); return none(pageProblem(why ?? 'address', asked)) }
+    const shown = folder.pathOf(address)
+    return { partition: folder.partition, url: (shown && fileUrlOf(shown)) ?? url, folder, address }
+  }
+
+  /** A file tab's page (its own folder, the person's press for a web address) and how it tells where it is. */
+  private guardFile(entry: Entry, file: FileState): IDisposable[] {
+    const wc = entry.surface.webContents
+    const { tabId } = entry.tab
+    const folder = file.folder
+    const changed = (): void => this.events.changed(infoOf(entry))
+    wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
+    wc.setWindowOpenHandler(details => {
+      if (folder && filePopup(details.url, folder.id) === 'file-tab' && POPUP_DISPOSITIONS.has(details.disposition)) {
+        const path = folder.pathOf(details.url)
+        const target = path === undefined ? undefined : fileUrlOf(path)
+        const verdict = popupVerdict(entry.popups, Date.now(), this.tabsOf(entry.tab.ownerSlotId))
+        if (target && verdict === 'ok') {
+          this.create(entry.tab.ownerSlotId, target, { openerTabId: tabId }).catch(e => this.scrubbedLog(`guia ${tabId}: popup não virou guia (${(e as Error).message})`))
+          return { action: 'deny' }
+        }
+        if (verdict !== 'ok') { entry.popupsRefused++; changed() }
+      }
+      this.scrubbedLog(`guia ${tabId}: popup recusado`)
+      return { action: 'deny' }
+    })
+    // The person's own presses in the page (a script's click() is not one): what lets a web link open a web tab.
+    const onInput = (_e: ElectronEvent, input: { type: string }): void => { if (isGestureInput(input.type)) file.gate.lastGesture = Date.now() }
+    const navigate = (e: ElectronEvent, url: string): void => {
+      const verdict = folder ? fileNavigation(url, folder.id) : 'refuse'
+      if (verdict === 'stay') return
+      e.preventDefault()
+      if (verdict === 'web-tab' && passExternalGate(file.gate, Date.now()) === undefined) {
+        this.create(entry.tab.ownerSlotId, url, { openerTabId: tabId }).catch(err => this.scrubbedLog(`guia ${tabId}: guia web não abriu (${(err as Error).message})`))
+        return
+      }
+      this.scrubbedLog(`guia ${tabId}: navegação recusada (fora da pasta)`)
+    }
+    const onNavigate = (e: ElectronEvent, url: string): void => navigate(e, url)
+    const onRedirect = (e: ElectronEvent, url: string, _inPlace: boolean, isMainFrame: boolean): void => {
+      if (!isMainFrame || (folder && fileNavigation(url, folder.id) === 'stay')) return
+      e.preventDefault()
+    }
+    const pathOf = (url: string): string | undefined => folder?.pathOf(url)
+    const onStartNav = (details: { url: string; isMainFrame: boolean; isSameDocument: boolean }): void => {
+      if (details.isMainFrame && !details.isSameDocument) file.loading = { url: withoutHash(details.url), refusal: undefined }
+    }
+    const forgetRefusals = folder?.onRefused((url, reason) => {
+      if (url === file.loading.url.slice(0, MAX_REPORTED_URL)) file.loading.refusal = reason
+    })
+    const show = (url: string): void => {
+      const path = pathOf(url)
+      const shown = path === undefined ? undefined : fileUrlOf(path)
+      if (shown) entry.tab.url = shown
+    }
+    const onNav = (_e: ElectronEvent, url: string, status: number): void => {
+      show(url)
+      if (status >= 400) {
+        const refusal = file.loading.url === withoutHash(url) ? file.loading.refusal : undefined
+        entry.problem = pageProblem(refusal ?? 'not-found', filePathOfUrl(entry.tab.url) ?? '')
+      } else entry.problem = undefined
+      changed()
+    }
+    const onInPage = (_e: ElectronEvent, url: string, isMainFrame: boolean): void => { if (isMainFrame) { show(url); changed() } }
+    const onFail = (_e: ElectronEvent, code: number, description: string, _url: string, isMainFrame: boolean): void => {
+      // -3: replaced by a newer load. Not a failure.
+      if (!isMainFrame || code === -3) return
+      entry.problem = failedProblem(description, code)
+      changed()
+    }
+    wc.on('input-event', onInput as never)
+    wc.on('will-navigate', onNavigate)
+    wc.on('will-redirect', onRedirect)
+    wc.on('did-start-navigation', onStartNav as never)
+    wc.on('did-navigate', onNav as never)
+    wc.on('did-navigate-in-page', onInPage)
+    wc.on('did-fail-load', onFail as never)
+    return [toDisposable(() => {
+      forgetRefusals?.()
+      if (wc.isDestroyed()) return
+      wc.off('input-event', onInput as never); wc.off('will-navigate', onNavigate); wc.off('will-redirect', onRedirect)
+      wc.off('did-start-navigation', onStartNav as never); wc.off('did-navigate', onNav as never); wc.off('did-navigate-in-page', onInPage)
+      wc.off('did-fail-load', onFail as never)
+    })]
+  }
+
   /** The page's limits and the events the renderer follows. */
   private guard(entry: Entry, ses: TabSession): IDisposable[] {
     const wc = entry.surface.webContents
     // The owner is read when a popup opens (`entry.tab` is the one place it lives).
     const { tabId } = entry.tab
-    ses.prepare(wc)
+    const fileSubs = entry.file ? this.guardFile(entry, entry.file) : []
+    if (entry.kind === 'web') ses.prepare(wc)
     // JavaScript dialogs: Electron's default listener of its internal '-run-dialog' event shows a NATIVE box. It is replaced so
     // nothing is shown and the dialog waits for CDP (`Page.handleJavaScriptDialog`, the agent's). Internal Electron API (E6
     // pins it with a test per Electron version).
@@ -407,7 +603,8 @@ export class TabRegistry {
     wc.on('login', onLogin as never)
     wc.on('select-client-certificate', onCert as never)
     const changed = (): void => this.events.changed(infoOf(entry))
-    wc.setWindowOpenHandler(details => {
+    // A file tab's popups, navigations and address are its own (guardFile).
+    if (entry.kind === 'web') wc.setWindowOpenHandler(details => {
       if (isWebUrl(details.url) && POPUP_DISPOSITIONS.has(details.disposition)) {
         const now = Date.now()
         const ownerSlotId = entry.tab.ownerSlotId
@@ -447,7 +644,7 @@ export class TabRegistry {
     }
     const onInPage = (e: ElectronEvent, url: string, isMainFrame: boolean): void => { if (isMainFrame) onUrl(e, url) }
     const onStart = (): void => { entry.loading = true; changed() }
-    const onStop = (): void => { entry.loading = false; changed(); ses.flush(); void countCookies() }
+    const onStop = (): void => { entry.loading = false; changed(); if (entry.kind === 'web') ses.flush(); void countCookies() }
     // E9: the cookie count of the page's address (a sign, never the cookies), and the icon fetched by main.
     const countCookies = async (): Promise<void> => {
       const url = entry.tab.url
@@ -498,15 +695,17 @@ export class TabRegistry {
     wc.on('unresponsive', onHung)
     wc.on('responsive', onAlive)
     wc.on('page-favicon-updated', onIcon as never)
-    wc.on('will-navigate', onNavigate)
-    wc.on('will-redirect', onRedirect)
+    if (entry.kind === 'web') {
+      wc.on('will-navigate', onNavigate)
+      wc.on('will-redirect', onRedirect)
+      wc.on('did-navigate', onUrl)
+      wc.on('did-navigate-in-page', onInPage)
+    }
     wc.on('will-attach-webview', onAttach)
     wc.on('page-title-updated', onTitle)
-    wc.on('did-navigate', onUrl)
-    wc.on('did-navigate-in-page', onInPage)
     wc.on('did-start-loading', onStart)
     wc.on('did-stop-loading', onStop)
-    return [toDisposable(() => {
+    return [...fileSubs, toDisposable(() => {
       clearInterval(watchdog)
       if (wc.isDestroyed()) return
       wc.off('will-navigate', onNavigate); wc.off('will-redirect', onRedirect); wc.off('will-attach-webview', onAttach)
@@ -540,5 +739,6 @@ function infoOf(e: Entry): TabInfo {
     canGoBack: live && wc.navigationHistory.canGoBack(), canGoForward: live && wc.navigationHistory.canGoForward(),
     ...(e.favicon ? { favicon: e.favicon } : {}), cookies: e.cookies, ...(e.popupsRefused > 0 ? { popupsRefused: e.popupsRefused } : {}),
     ...(e.crashed ? { crashed: e.crashed } : {}),
+    ...(e.kind === 'file' ? { kind: 'file' as const } : {}), ...(e.problem ? { problem: { ...e.problem } } : {}),
   }
 }

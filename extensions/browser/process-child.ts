@@ -11,7 +11,8 @@ import { connect } from 'node:net'
 import { existsSync, mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import * as electron from 'electron'
-import { app, BaseWindow, ipcMain, type BrowserWindow, type IpcMainEvent, type WebContentsView } from 'electron'
+import { app, BaseWindow, ipcMain, protocol, type BrowserWindow, type IpcMainEvent, type WebContentsView } from 'electron'
+import { LOCAL_PAGE_PRIVILEGES, LOCAL_PAGE_SCHEME } from '../../app/main/local-page/address.ts'
 import { Wire } from '../../app/main/browser-wire.ts'
 import { startCrashReports } from '../../app/main/crash-report.ts'
 import { type SurfaceStage, SurfaceManager } from '../../app/main/surfaces.ts'
@@ -67,6 +68,9 @@ try {
   if (existsSync(from) && !existsSync(to)) { mkdirSync(join(userData, 'Partitions'), { recursive: true }); renameSync(from, to); log('partição do navegador movida para o processo do navegador') }
 } catch (e) { log(`partição do navegador não foi movida (${(e as Error).message})`) }
 startCrashReports(home, 'tether-browser', log)
+// The file tabs' internal address (file-session.ts), registered here as the app registers it for the previews: this is another
+// process, and a scheme's privileges exist only once registered before the process is ready.
+protocol.registerSchemesAsPrivileged([{ scheme: LOCAL_PAGE_SCHEME, privileges: { ...LOCAL_PAGE_PRIVILEGES } }])
 // No window of this process is the app's: closing them all is not a reason to leave. The app ends this process.
 app.on('window-all-closed', () => {})
 

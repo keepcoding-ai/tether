@@ -32,6 +32,7 @@ import { prepareDiskPartition } from './disk-partition.ts'
 import { scrubLogLine } from './log-scrub.ts'
 import { bornForAgentVerdict, giveVerdict, isId, isNavigable, isPersonOwned, isWebUrl, personTabRoom, PERSON_OWNER, type SavedTab, savedTabOf, shotScopeAllowed, typedUrl } from './tab-rules.ts'
 import { type TabBlocked, TabRegistry } from './tabs.ts'
+import { FileSessions } from './file-session.ts'
 import { PersonPage } from './person-page.ts'
 
 import { activateRemote, wantsBrowserProcess } from './process-host.ts'
@@ -96,11 +97,13 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     cancelled: id => ipc.send('localNetworkCancelled', id),
     log,
   })
+  // The file tabs' folders, each in a session of its own (file-session.ts).
+  const files = new FileSessions({ log })
   const registry = new TabRegistry(main, session, {
     changed: info => ipc.send('tab', info),
     closed: tabId => ipc.send('closed', tabId),
     blocked: event => { ipc.send('blocked', event); testBlocked?.push(event) },
-  }, { gate: localGate, agent: slotId => main.agents.get(slotId) })
+  }, { gate: localGate, agent: slotId => main.agents.get(slotId) }, files)
   let gate: Gate | undefined
   let gateDisposed = false
   const testing = typeof __TETHER_TEST_EXTENSIONS__ !== 'undefined' && __TETHER_TEST_EXTENSIONS__
@@ -465,13 +468,15 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     ...controlSubs,
     ...DEBUG_KEYS.map(k => main.settings.onChange(k, () => { void debugWriter.sync() })),
     main.settings.onChange('closedHistory', () => { void closedReady.then(h => ipc.send('closedHistory', h.list())) }),
-    { dispose: () => { gateDisposed = true; gate?.dispose(); personPage.dispose(); uploads.dispose(); downloads.dispose(); control.dispose(); localGate.dispose(); registry.dispose(); made?.dispose() } },
+    { dispose: () => { gateDisposed = true; gate?.dispose(); personPage.dispose(); uploads.dispose(); downloads.dispose(); control.dispose(); localGate.dispose(); registry.dispose(); files.dispose(); made?.dispose() } },
   ]
   if (typeof __TETHER_TEST_EXTENSIONS__ !== 'undefined' && __TETHER_TEST_EXTENSIONS__) {
     const g = globalThis as { __browserTabs?: unknown }
     g.__browserTabs = {
       registry,
       session: () => session,
+      /** The file tabs' folders: how many, their ids, what their sessions refused and what reached the closed proxy. */
+      files: () => ({ size: files.size, ids: files.ids(), blocked: files.blocked, sinkConnections: files.sinkConnections }),
       /** The gatekeeper (E5): its port, instance and live connections. */
       gate: async () => { const g = await gateReady; return g ? { port: g.port, instance: g.instance, connections: g.connections() } : null },
       // Stands in for the gatekeeper: the first address gets a ticket unless `ticket` is false.
