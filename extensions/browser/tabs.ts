@@ -29,13 +29,15 @@ import type { Surface, TetherMain } from '../../app/main/ext-api.ts'
 import { type IDisposable, toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { AgentInfo } from '../../app/main/agents.ts'
 import type { LocalNetworkGate, LocalNetworkRequest } from './local-network.ts'
+import type { FileFolderGate } from './file-folder.ts'
+import { FILE_FOLDER_DENIED, FILE_FOLDER_REFUSED, FILE_NOT_A_PAGE, FILE_NOT_FOUND, fileRefusalText } from './file-folder-rules.ts'
 import type { BlockedRequest } from './net-filter.ts'
 import type { TabSession } from './session.ts'
 import { scrubLogLine } from './log-scrub.ts'
 import { throttlesInBackground } from './page-rules.ts'
 import { PERSON_NAME } from './rules.ts'
 import {
-  cleanTitle, faviconPlan, FAVICON_MAX, filePathOfUrl, fileUrlOf, isFileUrl, isId, isNavigable, isPersonOwned, isTabUrl, isWebUrl, makeTab, POPUP_WINDOW_MS, POPUPS_PER_WINDOW, popupVerdict, type SavedTab,
+  cleanTitle, faviconPlan, FAVICON_MAX, filePathOfUrl, fileUrlOf, isFileUrl, isId, isNavigable, isPagePath, isPersonOwned, isTabUrl, isWebUrl, makeTab, POPUP_WINDOW_MS, POPUPS_PER_WINDOW, popupVerdict, type SavedTab,
   storableUrl, type Tab, type TabCrash, type TabInfo, type TabKind, type TabProblem, TABS_PER_OWNER, typedAddress,
 } from './tab-rules.ts'
 import type { GoOutcome } from './ipc.ts'
@@ -126,7 +128,22 @@ export interface TabEvents {
 /** How the local network is asked: the gate, and who an owner slot id is (its name and profile). */
 export interface TabLocalNetwork {
   gate: LocalNetworkGate
+  /** The agents' folder question (file-folder.ts); absent: an agent's file page is refused. */
+  folders?: FileFolderGate
   agent(slotId: string): AgentInfo | undefined
+}
+
+/**
+ * Why an agent's file tab was not created: the code the agent reads first (file-folder-rules.ts), and nothing was left open.
+ * The gate answers it as the refusal's text.
+ */
+export class FileOpenRefused extends Error {
+  readonly code: string
+  constructor(code: string, detail: string) {
+    super(fileRefusalText(code, detail))
+    this.name = 'FileOpenRefused'
+    this.code = code
+  }
 }
 
 /** A first address's ticket: `true` is the agent's request (asked when local), `'granted'` needs no question. */
@@ -220,7 +237,33 @@ export class TabRegistry {
   }
 
   /** Withdraws (refuses) the questions filed under `questionKey`. */
-  cancelQuestions(questionKey: string): void { this.local.gate.cancelTab(questionKey) }
+  cancelQuestions(questionKey: string): void { this.local.gate.cancelTab(questionKey); this.local.folders?.cancel(questionKey) }
+
+  /**
+   * The internal address an agent's `Page.navigate` to the `file:` address `url` goes to in its file tab `tabId`: only a page of the
+   * folder the tab already holds (its own session). Undefined for a web tab, another folder, or a name that is refused.
+   */
+  fileAddress(tabId: string, url: string): string | undefined {
+    const e = this.entries.get(tabId)
+    const folder = e?.kind === 'file' ? e.file?.folder : undefined
+    const path = filePathOfUrl(url)
+    if (!folder || folder.revoked || path === undefined) return undefined
+    return folder.addressOf(path)
+  }
+
+  /** How a file tab's internal addresses read to its agent (file-rules.ts `rewriteAddresses`); undefined for a web tab. */
+  fileView(tabId: string): { id: string; toFile(internal: string): string | undefined; fallback: string } | undefined {
+    const e = this.entries.get(tabId)
+    const folder = e?.kind === 'file' ? e.file?.folder : undefined
+    if (!e || !folder) return undefined
+    const toFile = (internal: string): string | undefined => {
+      const cut = /[?#]/.exec(internal)
+      const path = folder.pathOf(cut ? internal.slice(0, cut.index) : internal)
+      const url = path === undefined ? undefined : fileUrlOf(path)
+      return url === undefined ? undefined : url + (cut ? internal.slice(cut.index) : '')
+    }
+    return { id: folder.id, toFile, fallback: e.tab.url }
+  }
 
   /** One ticket for `url` without asking: the gatekeeper's, only after the person allowed it through `Tether.requestLocalNetwork`. */
   async grantLocal(tabId: string, url: string): Promise<boolean> {
@@ -252,15 +295,16 @@ export class TabRegistry {
   surface(tabId: string): Surface | undefined { return this.entries.get(tabId)?.surface }
 
   /** A new tab for `owner` opening `url` (http/https, or the blank page the gatekeeper's `Target.createTarget` asks for), hidden; `tabId` keeps a saved tab's id. Same id twice: the same tab. */
-  create(owner: string, url: string, opts: { tabId?: string; title?: string; ticket?: FirstTicket; openerTabId?: string } = {}): Promise<TabInfo> {
+  create(owner: string, url: string, opts: { tabId?: string; title?: string; ticket?: FirstTicket; openerTabId?: string; questionKey?: string } = {}): Promise<TabInfo> {
     if (this.disposed) return Promise.reject(new Error('guia: extensão desligada'))
     if (!isId(owner)) return Promise.reject(new Error('guia: dono inválido'))
     if (!dialogsProven(process.versions.electron)) return Promise.reject(new Error('guia: diálogos não provados nesta versão do Electron'))
-    // The agents' way to a folder (the gate and its question) is not open yet: a file page is the person's alone, and an agent's
-    // tab is refused it exactly as before.
-    const file = isFileUrl(url) && isPersonOwned(owner)
+    // A file page: the person's own, or an agent's through the folder question (placeFile).
+    const file = isFileUrl(url)
     if (!isNavigable(url) && !file) return Promise.reject(new Error('guia: só endereços http e https'))
-    if (file && !this.files) return Promise.reject(new Error('guia: páginas de arquivo indisponíveis'))
+    if (file && (!this.files || (!isPersonOwned(owner) && !this.local.folders))) return Promise.reject(new Error('guia: páginas de arquivo indisponíveis'))
+    // An agent opens pages only (what the bar opens for her): never a folder's other files as a document.
+    if (file && !isPersonOwned(owner) && !isPagePath(filePathOfUrl(url)!)) return Promise.reject(new FileOpenRefused(FILE_NOT_A_PAGE, filePathOfUrl(url)!))
     if (opts.tabId !== undefined && !isId(opts.tabId)) return Promise.reject(new Error('guia: id inválido'))
     const tabId = opts.tabId ?? randomUUID()
     if (opts.openerTabId !== undefined) this.openers.set(tabId, opts.openerTabId)
@@ -270,7 +314,7 @@ export class TabRegistry {
     if (inFlight) return inFlight
     // H3: a new tab (not a saved one coming back) counts against its owner's ceiling.
     if (opts.tabId === undefined && this.tabsOf(owner) >= TABS_PER_OWNER) return Promise.reject(new Error(`guia: no máximo ${TABS_PER_OWNER} guias por agente`))
-    const p = this.open(tabId, owner, url, opts.title, opts.ticket ?? false).finally(() => { this.pending.delete(tabId); this.pendingOwner.delete(tabId) })
+    const p = this.open(tabId, owner, url, opts.title, opts.ticket ?? false, opts.questionKey ?? tabId).finally(() => { this.pending.delete(tabId); this.pendingOwner.delete(tabId) })
     this.pending.set(tabId, p)
     this.pendingOwner.set(tabId, owner)
     return p
@@ -406,9 +450,9 @@ export class TabRegistry {
     for (const e of [...this.entries.values()]) e.surface.destroy()
   }
 
-  private async open(tabId: string, owner: string, url: string, title: string | undefined, ticket: FirstTicket): Promise<TabInfo> {
+  private async open(tabId: string, owner: string, url: string, title: string | undefined, ticket: FirstTicket, questionKey: string): Promise<TabInfo> {
     const ses = await this.session
-    const place: Place = isFileUrl(url) ? await this.placeFile(owner, url) : { partition: ses.partition, url }
+    const place: Place = isFileUrl(url) ? await this.placeFile(owner, url, ticket, questionKey) : { partition: ses.partition, url }
     const drop = (): void => place.folder?.release()
     if (this.disposed) { drop(); throw new Error('guia: não criada') }
     // Her own tab slows down out of view like any browser's; an agent's never does (the agent works on it unseen).
@@ -468,20 +512,37 @@ export class TabRegistry {
    * its page checked on the disk. A folder or a page that is refused, or a file that does not exist, gives a tab with no folder
    * and the problem to show; it loads nothing.
    */
-  private async placeFile(owner: string, url: string): Promise<Place> {
+  private async placeFile(owner: string, url: string, ticket: FirstTicket, questionKey: string): Promise<Place> {
     const files = this.files!
     const asked = filePathOfUrl(url)!
     const paths = pathsOf(process.platform)
-    const none = (problem: TabProblem): Place => ({ partition: files.noFolderPartition(), url, problem })
+    const agent = !isPersonOwned(owner)
+    // The person's tab shows what went wrong in its pane; an agent's is not created, and the agent reads why.
+    const none = (problem: TabProblem, reason: Refusal): Place => {
+      if (agent) throw problem.kind === 'missing' ? new FileOpenRefused(FILE_NOT_FOUND, `no page at ${asked}`) : new FileOpenRefused(FILE_FOLDER_REFUSED, reason)
+      return { partition: files.noFolderPartition(), url, problem }
+    }
     let folder: FileFolder
     try {
       folder = await files.acquire(paths.dirname(asked), ownerKeyOf(owner, this.local.agent(owner)?.profile?.id))
     } catch (e) {
-      return none(folderProblem(e instanceof Refused ? e.reason : 'error', asked))
+      const reason = e instanceof Refused ? e.reason : 'error'
+      return none(folderProblem(reason, asked), reason)
     }
     const address = folder.addressOf(asked)
     const why = address === undefined ? nameRefusal(paths.basename(asked)) ?? 'address' : await folder.check(address)
-    if (why || address === undefined) { folder.release(); return none(pageProblem(why ?? 'address', asked)) }
+    if (why || address === undefined) { folder.release(); return none(pageProblem(why ?? 'address', asked), why ?? 'address') }
+    // An agent's folder: the person's yes first, for the real folder, once the rules and the disk said it may open at all. Her own
+    // act (a restored pane she showed, "Reabrir") is her consent, as for a local address.
+    if (agent && !folder.allowed) {
+      let ok = ticket === 'granted'
+      if (!ok) {
+        const who = this.asker(owner)
+        ok = await this.local.folders!.request({ key: questionKey, folder: folder.realPath, agent: { name: who.name, ...(who.profile ? { profile: who.profile } : {}) } })
+      }
+      if (!ok || folder.revoked) { folder.release(); throw new FileOpenRefused(FILE_FOLDER_DENIED, folder.realPath) }
+      folder.allow()
+    }
     const shown = folder.pathOf(address)
     return { partition: folder.partition, url: (shown && fileUrlOf(shown)) ?? url, folder, address }
   }

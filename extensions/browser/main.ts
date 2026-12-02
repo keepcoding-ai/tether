@@ -26,6 +26,7 @@ import type { BrowserChannels, ShotOutcome } from './ipc.ts'
 import { fitLong, SHOT_MAX_BYTES, SHOT_TRIES } from '../../src/remote/peek-browser.ts'
 import { remoteShotAllowed } from '../../app/main/surface-rules.ts'
 import { LocalNetworkGate } from './local-network.ts'
+import { FileFolderGate } from './file-folder.ts'
 import { type ActionKind, hostOf } from './pad-rules.ts'
 import { cookieEncryptionInForce, createTabSession, type TabSession } from './session.ts'
 import { prepareDiskPartition } from './disk-partition.ts'
@@ -97,13 +98,19 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     cancelled: id => ipc.send('localNetworkCancelled', id),
     log,
   })
-  // The file tabs' folders, each in a session of its own (file-session.ts).
+  // The file tabs' folders, each in a session of its own (file-session.ts), and the agents' folder question (file-folder.ts).
   const files = new FileSessions({ log })
+  const folderGate = new FileFolderGate({
+    dir: join(main.home, 'browser'),
+    ask: ask => ipc.send('fileFolderAsk', ask),
+    cancelled: id => ipc.send('fileFolderCancelled', id),
+    log,
+  })
   const registry = new TabRegistry(main, session, {
     changed: info => ipc.send('tab', info),
     closed: tabId => ipc.send('closed', tabId),
     blocked: event => { ipc.send('blocked', event); testBlocked?.push(event) },
-  }, { gate: localGate, agent: slotId => main.agents.get(slotId) }, files)
+  }, { gate: localGate, folders: folderGate, agent: slotId => main.agents.get(slotId) }, files)
   let gate: Gate | undefined
   let gateDisposed = false
   const testing = typeof __TETHER_TEST_EXTENSIONS__ !== 'undefined' && __TETHER_TEST_EXTENSIONS__
@@ -326,6 +333,8 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     requestLocalNetworkNoTab: (key, owner, url) => registry.requestLocalNetworkNoTab(key, owner, url),
     cancelQuestions: key => registry.cancelQuestions(key),
     grantLocal: (tabId, url) => registry.grantLocal(tabId, url),
+    fileAddress: (tabId, url) => registry.fileAddress(tabId, url),
+    fileView: tabId => registry.fileView(tabId),
     watch: w => registry.watch(w),
   }
   const gateReady = startGate({ home: main.home, tabs: gateTabs, control, confirmUpload, agentTabs, activity: pulse, log, ...(trace ? { trace } : {}) }).then(g => {
@@ -391,6 +400,8 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     ipc.handle('status', async () => ({ persistentLogins: (await session).persistentLogins })),
     ipc.handle('localNetworkOpen', () => localGate.open()),
     ipc.handle('localNetworkAnswer', (id, choice) => { if (typeof id === 'string') localGate.answer(id, choice) }),
+    ipc.handle('fileFolderOpen', () => folderGate.open()),
+    ipc.handle('fileFolderAnswer', (id, choice) => { if (typeof id === 'string') folderGate.answer(id, choice) }),
     ipc.handle('controls', () => control.views()),
     ipc.handle('downloads', () => downloads.list()),
     // Opens the system's file browser on the file (selected), never the file itself.
@@ -468,7 +479,7 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     ...controlSubs,
     ...DEBUG_KEYS.map(k => main.settings.onChange(k, () => { void debugWriter.sync() })),
     main.settings.onChange('closedHistory', () => { void closedReady.then(h => ipc.send('closedHistory', h.list())) }),
-    { dispose: () => { gateDisposed = true; gate?.dispose(); personPage.dispose(); uploads.dispose(); downloads.dispose(); control.dispose(); localGate.dispose(); registry.dispose(); files.dispose(); made?.dispose() } },
+    { dispose: () => { gateDisposed = true; gate?.dispose(); personPage.dispose(); uploads.dispose(); downloads.dispose(); control.dispose(); localGate.dispose(); folderGate.dispose(); registry.dispose(); files.dispose(); made?.dispose() } },
   ]
   if (typeof __TETHER_TEST_EXTENSIONS__ !== 'undefined' && __TETHER_TEST_EXTENSIONS__) {
     const g = globalThis as { __browserTabs?: unknown }
@@ -477,6 +488,9 @@ export function activateLocal(main: TetherMain): IDisposable[] {
       session: () => session,
       /** The file tabs' folders: how many, their ids, what their sessions refused and what reached the closed proxy. */
       files: () => ({ size: files.size, ids: files.ids(), blocked: files.blocked, sinkConnections: files.sinkConnections }),
+      /** The agents' folder questions waiting for the person, and her answer given from the test (as the dialog would). */
+      folderAsks: () => folderGate.open(),
+      answerFolder: (id: string, choice: string) => folderGate.answer(id, choice),
       /** The gatekeeper (E5): its port, instance and live connections. */
       gate: async () => { const g = await gateReady; return g ? { port: g.port, instance: g.instance, connections: g.connections() } : null },
       // Stands in for the gatekeeper: the first address gets a ticket unless `ticket` is false.

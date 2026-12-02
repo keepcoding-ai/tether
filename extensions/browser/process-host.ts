@@ -136,6 +136,7 @@ export function activateRemote(main: TetherMain, opts: { idleMs?: number; quitGr
     // Without the process the answer is the executable's own: the same fuse the process would read.
     status: async () => ({ persistentLogins: persistentKnown ?? await (fuseRead ??= fuseOn()) }),
     localNetworkOpen: () => [],
+    fileFolderOpen: () => [],
     controls: () => [],
     agents: () => main.agents.list().map(a => ({ slotId: a.slotId, name: a.name, alive: a.alive })),
     downloads: async () => (downloadStore ??= new DownloadStore(join(main.home, 'browser'), log)).list(),
@@ -169,7 +170,10 @@ export function activateRemote(main: TetherMain, opts: { idleMs?: number; quitGr
     else if (channel === 'pauseTabs') for (const id of ids(args[0])) pausedIds.add(id)
     else if (channel === 'resume' || channel === 'resumeTabs') for (const id of ids(args[0])) pausedIds.delete(id)
     else if (channel === 'close') for (const id of ids(args[0])) pausedIds.delete(id)
-    else if ((channel === 'localNetworkAnswer' || channel === 'uploadAnswer') && typeof args[0] === 'string') { asks.delete(`${channel === 'uploadAnswer' ? 'upload' : 'local'}:${args[0]}`); life.changed() }
+    else if ((channel === 'localNetworkAnswer' || channel === 'uploadAnswer' || channel === 'fileFolderAnswer') && typeof args[0] === 'string') {
+      asks.delete(`${channel === 'uploadAnswer' ? 'upload' : channel === 'fileFolderAnswer' ? 'folder' : 'local'}:${args[0]}`)
+      life.changed()
+    }
   }
   for (const channel of BROWSER_INVOKES) {
     if (channel === 'reopen') continue
@@ -241,7 +245,8 @@ export function activateRemote(main: TetherMain, opts: { idleMs?: number; quitGr
       const a = Array.isArray(args) ? args : []
       if (channel === 'tab' && a[0] && typeof a[0] === 'object') { const t = a[0] as TabInfo; tabs.set(t.tabId, t) }
       if (channel === 'closed' && typeof a[0] === 'string') { tabs.delete(a[0]); pausedIds.delete(a[0]) }
-      const kind = channel === 'localNetworkAsk' || channel === 'localNetworkCancelled' ? 'local' : channel === 'uploadAsk' || channel === 'uploadCancelled' ? 'upload' : undefined
+      const kind = channel === 'localNetworkAsk' || channel === 'localNetworkCancelled' ? 'local' : channel === 'uploadAsk' || channel === 'uploadCancelled' ? 'upload'
+        : channel === 'fileFolderAsk' || channel === 'fileFolderCancelled' ? 'folder' : undefined
       if (kind) {
         const id = channel.endsWith('Ask') ? (a[0] as { id?: unknown } | null)?.id : a[0]
         if (typeof id === 'string') { if (channel.endsWith('Ask')) asks.add(`${kind}:${id}`); else asks.delete(`${kind}:${id}`) }

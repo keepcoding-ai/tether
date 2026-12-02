@@ -44,6 +44,7 @@ import { ASK_NOTE_MAX, helpLine } from './control-rules.ts'
 import { type AskCard, type TabNotice, type TabView, tabFacts, tabView } from './bar-rules.ts'
 import type { BrowserChannels } from './ipc.ts'
 import { LOCAL_NETWORK_SITUATION, localNetworkDialog, type LocalNetworkAsk } from './local-network-rules.ts'
+import { FILE_FOLDER_SITUATION, fileFolderDialog, type FileFolderAsk } from './file-folder-rules.ts'
 import {
   type DownloadEntry, downloadGroups, formatBytes, PAD_DOWNLOADS, PAD_SHOW_IN_FOLDER, UPLOAD_SITUATION, type UploadAsk, uploadDialog, whenText,
 } from './files-rules.ts'
@@ -1530,6 +1531,9 @@ export function activate(ui: TetherUi): IDisposable[] {
   const enqueue = (ask: LocalNetworkAsk): void => enqueueQuestion({
     id: ask.id, situation: LOCAL_NETWORK_SITUATION, spec: localNetworkDialog(ask), answer: choice => ipc.invoke('localNetworkAnswer', ask.id, choice),
   })
+  const enqueueFolder = (ask: FileFolderAsk): void => enqueueQuestion({
+    id: ask.id, situation: FILE_FOLDER_SITUATION, spec: fileFolderDialog(ask), answer: choice => ipc.invoke('fileFolderAnswer', ask.id, choice),
+  })
   const enqueueUpload = (ask: UploadAsk): void => enqueueQuestion({
     id: ask.id, situation: UPLOAD_SITUATION, spec: uploadDialog(ask), answer: choice => ipc.invoke('uploadAnswer', ask.id, choice),
   })
@@ -1541,6 +1545,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   void ipc.invoke('localNetworkOpen').then(list => { for (const a of list) enqueue(a) }).catch(() => {})
   void ipc.invoke('uploadOpen').then(list => { for (const a of list) enqueueUpload(a) }).catch(() => {})
+  void ipc.invoke('fileFolderOpen').then(list => { for (const a of list) enqueueFolder(a) }).catch(() => {})
   // F3: her pages' dialogs, each in its pane's band (a queue of their own, apart from the agents' questions above).
   const onPageDialog = (ask: PageDialogAsk): void => {
     pageDialogs.set(ask.tabId, ask)
@@ -1770,6 +1775,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     ipc.on('localNetworkCancelled', withdraw),
     ipc.on('uploadAsk', enqueueUpload),
     ipc.on('uploadCancelled', withdraw),
+    ipc.on('fileFolderAsk', enqueueFolder),
+    ipc.on('fileFolderCancelled', withdraw),
     ipc.on('pageDialog', onPageDialog),
     ipc.on('pageDialogClosed', onPageDialogClosed),
     // Ctrl+T / Ctrl+L typed in a page she holds: main kept them from the page and put the keyboard back on the interface.

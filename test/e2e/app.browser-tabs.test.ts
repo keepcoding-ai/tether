@@ -140,7 +140,8 @@ test('browser tabs: born behind and grouped, real frame, popup, permissions, sch
     assert.equal(await evalIn(app, a1, `Notification.requestPermission()`), 'denied')
     assert.equal(await evalIn(app, a1, `navigator.permissions.query({ name: 'geolocation' }).then(s => s.state)`), 'denied')
 
-    await assert.rejects(create(app, 'owner-a', 'file:///C:/Windows/win.ini'), /http/)
+    // An agent's file tab opens pages only (and only with the person's yes: app.browser-file-agent): not a system file.
+    await assert.rejects(create(app, 'owner-a', 'file:///C:/Windows/win.ini'), /FILE_NOT_A_PAGE/)
     await evalIn(app, a1, `location.href = 'file:///C:/Windows/win.ini'; 1`).catch(() => {})
     await sleep(500)
     assert.equal(await evalIn(app, a1, 'location.href'), `${base}/a`, 'file: navigation refused')

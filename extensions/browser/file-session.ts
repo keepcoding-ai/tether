@@ -34,6 +34,14 @@ export interface FileFolder {
   readonly partition: string
   readonly session: Session
   readonly revoked: boolean
+  /** The real folder (links resolved): what the agents' folder question names (file-folder.ts). */
+  readonly realPath: string
+  /**
+   * An agent's folder: whether the person's yes (or her earlier "always") is in force while this (folder, owner) stays open. A
+   * second tab of the same pair (a popup of the folder) needs no new question; a folder opened again (its tabs all closed) asks.
+   */
+  readonly allowed: boolean
+  allow(): void
   /** The internal address of a path of the folder, or undefined when it is outside or its name is refused. */
   addressOf(path: string): string | undefined
   /** The path an internal address names, spelled by the path the folder was opened by; undefined when it is not one of its. */
@@ -52,6 +60,7 @@ class Folder {
   readonly root: LocalRoot
   readonly key: string
   refs = 0
+  allowed = false
   ready: Promise<void> = Promise.resolve()
   session: Session | undefined
   handler: LocalPageHandler | undefined
@@ -147,6 +156,9 @@ export class FileSessions {
       partition: folder.partition,
       session: folder.session!,
       get revoked() { return root.revoked },
+      realPath: root.path,
+      get allowed() { return folder.allowed },
+      allow: () => { folder.allowed = true },
       addressOf: path => addressOfPath(root, path),
       pathOf: url => {
         try { return pathsOf(process.platform).join(root.askedPath, ...parseAddress(url, root.id)) } catch { return undefined }

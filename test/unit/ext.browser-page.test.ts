@@ -330,12 +330,12 @@ describe('her local-network question', () => {
 
 describe('her dialogs and the agents\' questions', () => {
   test('the band\'s dialogs travel on channels of their own, never the agents\' question channels', () => {
-    // The agents' questions (local network, uploads) share one queue in the renderer (`enqueueQuestion`); her page dialogs come
+    // The agents' questions (local network, uploads, folders) share one queue in the renderer (`enqueueQuestion`); her page dialogs come
     // on `pageDialog` and live in the pane: nothing of hers is ever put in that queue, so nothing of hers goes in front of an
     // agent's question or holds it.
     const src = readFileSync(join(import.meta.dirname, '..', '..', 'extensions', 'browser', 'renderer.ts'), 'utf8')
     const queued = [...src.matchAll(/enqueueQuestion\(\{[^}]*situation: (\w+)/g)].map(m => m[1])
-    assert.deepEqual(queued.sort(), ['LOCAL_NETWORK_SITUATION', 'UPLOAD_SITUATION'])
+    assert.deepEqual(queued.sort(), ['FILE_FOLDER_SITUATION', 'LOCAL_NETWORK_SITUATION', 'UPLOAD_SITUATION'])
     assert.match(src, /ipc\.on\('pageDialog', onPageDialog\)/)
     assert.doesNotMatch(src.slice(src.indexOf('const onPageDialog'), src.indexOf('const onPageDialogClosed')), /enqueueQuestion|asks\./)
   })

@@ -3,6 +3,7 @@ import type { ClosedTab } from './closed-rules.ts'
 import type { ControlView } from './control.ts'
 import type { DownloadEntry, UploadAsk } from './files-rules.ts'
 import type { LocalNetworkAsk } from './local-network-rules.ts'
+import type { FileFolderAsk } from './file-folder-rules.ts'
 import type { PageDialogAsk, PageKey } from './page-rules.ts'
 import type { ActionKind, MainAgentView } from './pad-rules.ts'
 import type { SavedTab, TabInfo } from './tab-rules.ts'
@@ -51,6 +52,10 @@ export interface BrowserChannels {
     localNetworkOpen: () => LocalNetworkAsk[]
     /** The person's answer to one question: 'once', 'always' or 'deny' (anything else refuses). */
     localNetworkAnswer: (id: string, choice: string) => void
+    /** The folder questions still waiting for the person (an agent's page of a folder of this computer). */
+    fileFolderOpen: () => FileFolderAsk[]
+    /** The person's answer to one folder question: 'once', 'always' or 'deny' (anything else refuses). */
+    fileFolderAnswer: (id: string, choice: string) => void
     /** E7: who has each tab, and the person's actions on it. */
     controls: () => ControlView[]
     take: (tabId: string) => void
@@ -123,6 +128,10 @@ export interface BrowserChannels {
     localNetworkAsk: (ask: LocalNetworkAsk) => void
     /** A question no longer needs an answer (its tab closed). */
     localNetworkCancelled: (id: string) => void
+    /** An agent asks to open a page of a folder of this computer: ask the person (with the other questions). */
+    fileFolderAsk: (ask: FileFolderAsk) => void
+    /** A folder question no longer needs an answer (the connection that asked went away). */
+    fileFolderCancelled: (id: string) => void
     /** E7: a tab's control changed (held, paused, a help request opened, ran out or ended). */
     control: (view: ControlView) => void
     /** E9: the agent acted on the tab (its dot lights for a moment). */
@@ -149,7 +158,7 @@ export interface BrowserChannels {
  * the renderer's first calls wait for it instead of finding no handler. The type keeps the list whole.
  */
 export const BROWSER_INVOKES = [
-  'list', 'get', 'restore', 'close', 'reopen', 'status', 'localNetworkOpen', 'localNetworkAnswer', 'controls', 'take', 'giveBack', 'decline',
+  'list', 'get', 'restore', 'close', 'reopen', 'status', 'localNetworkOpen', 'localNetworkAnswer', 'fileFolderOpen', 'fileFolderAnswer', 'controls', 'take', 'giveBack', 'decline',
   'cleanReload', 'pause', 'resume', 'back', 'forward', 'reload', 'pauseTabs', 'resumeTabs', 'agents', 'logoutAll', 'downloads',
   'showDownload', 'uploadOpen', 'uploadAnswer', 'closedList', 'reopenClosed', 'clearClosed', 'openForPerson', 'openForAgent', 'go', 'give',
   'pageDialogOpen', 'pageDialogAnswer', 'shot',
