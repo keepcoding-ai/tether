@@ -38028,7 +38028,13 @@ function describeOccluder(o) {
   const name = o.name ? ` "${o.name}"` : "";
   return `${o.role}${name} (<${o.tag}${id}>)`;
 }
-var BROWSER_ERROR_CODES, BrowserError;
+function fileRefusal(err) {
+  if (err instanceof BrowserError) return void 0;
+  const m = FILE_REFUSAL.exec(err instanceof Error ? err.message : String(err));
+  if (!m) return void 0;
+  return new BrowserError(m[1], m[2].trim(), { cause: err });
+}
+var BROWSER_ERROR_CODES, BrowserError, FILE_REFUSAL;
 var init_errors4 = __esm({
   "src/core/errors.ts"() {
     "use strict";
@@ -38104,6 +38110,12 @@ var init_errors4 = __esm({
       "TAB_PAUSED",
       "NO_CONTROL_CHANNEL",
       "LOCAL_NETWORK_DENIED",
+      // Só no modo adotar contra o tether: página de uma pasta deste computador (`file:`), que o porteiro decide (`fileRefusal`).
+      "FILE_FOLDER_DENIED",
+      "FILE_FOLDER_REFUSED",
+      "FILE_NOT_FOUND",
+      "FILE_NOT_A_PAGE",
+      "FILE_NEEDS_NEW_TAB",
       // Uma leitura da página que espera o contexto de script da ferramenta e ele não vem no prazo de ação.
       "PAGE_NOT_READABLE"
     ];
@@ -38121,6 +38133,7 @@ var init_errors4 = __esm({
         if (options?.dialog) this.dialog = options.dialog;
       }
     };
+    FILE_REFUSAL = /(?:^|[\s:(])(FILE_FOLDER_DENIED|FILE_FOLDER_REFUSED|FILE_NOT_FOUND|FILE_NOT_A_PAGE|FILE_NEEDS_NEW_TAB): ([^\n]*)/;
   }
 });
 
@@ -39423,6 +39436,10 @@ var init_egress = __esm({
           throw new BrowserError("INVALID_ARGUMENT", "egress.allowedPortsOnly must be an array of integers from 1 to 65535.");
         }
         this.portCeiling = ceiling ? new Set(ceiling) : void 0;
+        if (policy.allowFile !== void 0 && typeof policy.allowFile !== "boolean") {
+          throw new BrowserError("INVALID_ARGUMENT", "egress.allowFile must be a boolean.");
+        }
+        this.allowFile = policy.allowFile === true;
       }
       resolve;
       blocks = [];
@@ -39431,6 +39448,7 @@ var init_egress = __esm({
       allow;
       ports;
       portCeiling;
+      allowFile;
       seq = 0;
       /**
        * Motivo de negar `rawUrl`, ou null se liberado. Serve ao `navigate` (erro nomeado antes de tocar a rede)
@@ -39447,6 +39465,8 @@ var init_egress = __esm({
           case "data:":
           case "blob:":
             return null;
+          case "file:":
+            return this.allowFile ? null : `scheme "file:" is not allowed`;
           case "about:":
             return url2.pathname === "blank" || url2.pathname === "srcdoc" ? null : `scheme "about:" is only allowed for about:blank`;
           case "http:":
@@ -40011,6 +40031,8 @@ function classifyDocumentUrl(egress, raw) {
       } catch {
         return "public";
       }
+    case "file:":
+      return "private";
     case "data:":
     case "about:":
     case "chrome-error:":
@@ -43497,6 +43519,47 @@ async function openSession(context, params) {
     });
     return shutting;
   };
+  const isFileUrl = (raw) => {
+    try {
+      return new URL(raw).protocol === "file:";
+    } catch {
+      return false;
+    }
+  };
+  const newFileTab = async (url2) => {
+    const pre = await egress.check(url2);
+    traceGate("egress", pre ? "deny" : "allow", { url: url2, ...pre ? { reason: pre } : {} });
+    if (pre) {
+      egress.record(url2, pre);
+      throw egressBlocked(url2, pre);
+    }
+    const known = new Set(context.pages());
+    browserCdp ??= context.browser().newBrowserCDPSession();
+    stage("new-tab:file");
+    let targetId;
+    try {
+      targetId = (await (await browserCdp).send("Target.createTarget", { url: url2 })).targetId;
+    } catch (err) {
+      throw fileRefusal(err) ?? err;
+    }
+    const deadline = Date.now() + timeoutNow();
+    for (; ; ) {
+      for (const page of context.pages()) {
+        if (known.has(page)) continue;
+        const tab2 = await tabOfPage(page);
+        if (!tab2) continue;
+        known.add(page);
+        if (await tabTargets.get(page)?.catch(() => void 0) !== targetId) continue;
+        setActive(tab2.id);
+        await tab2.ready;
+        await page.waitForLoadState("load", { timeout: Math.max(1, deadline - Date.now()) }).catch(() => {
+        });
+        return tab2;
+      }
+      if (Date.now() >= deadline) throw new BrowserError("TAB_NOT_FOUND", `The host opened ${url2} but its tab did not reach the session in time.`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
   const ops = {
     async debugProbe(ref) {
       open3();
@@ -43528,7 +43591,7 @@ async function openSession(context, params) {
       } catch (err) {
         const block = egress.blocksSince(mark)[0];
         if (block) throw egressBlocked(block.url, block.reason);
-        throw err;
+        throw fileRefusal(err) ?? err;
       } finally {
         endLlmNavigation();
       }
@@ -43613,6 +43676,7 @@ async function openSession(context, params) {
       if (tabs.size >= MAX_TABS) {
         throw new BrowserError("TAB_LIMIT", `A session has at most ${MAX_TABS} tabs. Close one first.`);
       }
+      if (params.adopted && url2 !== void 0 && isFileUrl(url2)) return infoOf(await newFileTab(url2));
       const page = await context.newPage();
       const tab2 = await tabOfPage(page);
       if (!tab2) {
@@ -43805,6 +43869,9 @@ async function createBrowser(opts) {
       if (sessionOpts.artifactsDir !== void 0) assertAbsolute(sessionOpts.artifactsDir, "artifactsDir");
       const idleMs = sessionOpts.idleTimeoutMs ?? SESSION_IDLE_MS;
       if (!(idleMs > 0)) throw new BrowserError("INVALID_ARGUMENT", "idleTimeoutMs must be a positive number.");
+      if (sessionOpts.egress?.allowFile && !adoptOpts) {
+        throw new BrowserError("INVALID_ARGUMENT", "egress.allowFile is only for the adopt mode, where the host decides each file: page.");
+      }
       const egress = new Egress(sessionOpts.egress);
       const capabilities = parseCapabilities(sessionOpts.capabilities);
       const storageState = sessionOpts.storageState ? await loadStorageState(sessionOpts.storageState) : void 0;
@@ -44273,7 +44340,7 @@ var init_log = __esm({
 });
 
 // src/core/tool-texts.ts
-var SERVER_NAME, REF, REF_OR_POINT, X, Y, TOOL_TEXTS, LOCAL_TOOL_TEXTS, ADOPT_TOOL_TEXTS, ASK_USER_MESSAGE_MAX, ASK_USER_TIMEOUT_MS, CONTROL_TEXTS, ADOPT_DOWNLOAD_DESCRIPTION;
+var SERVER_NAME, REF, REF_OR_POINT, X, Y, TOOL_TEXTS, LOCAL_TOOL_TEXTS, ADOPT_TOOL_TEXTS, ASK_USER_MESSAGE_MAX, ASK_USER_TIMEOUT_MS, CONTROL_TEXTS, ADOPT_DOWNLOAD_DESCRIPTION, ADOPT_FILE_SENTENCE;
 var init_tool_texts = __esm({
   "src/core/tool-texts.ts"() {
     "use strict";
@@ -44565,6 +44632,7 @@ var init_tool_texts = __esm({
       localNetworkDenied: (url2) => `The person did not allow opening ${url2} (localhost or the local network); nothing was done. Do not try other ways to reach it; ask the user.`
     };
     ADOPT_DOWNLOAD_DESCRIPTION = 'List the files the page downloaded, or wait for the next one to finish. In this app the app itself saves each download in your own downloads folder; you do not get the path and cannot open the file. Each entry gives the final file name (suggestedFilename), the size when known (bytes) and the status: "saved" means the file is there, "failed" says why (for example the app canceled it over a size limit). Tell the person the file name so they can find it.';
+    ADOPT_FILE_SENTENCE = "A file:// page of this computer opens only if the person allows its folder, without internet, and always in a new tab (WebNewTab); a tab of a folder goes on only to pages of that same folder.";
   }
 });
 
@@ -44934,6 +45002,9 @@ async function isLocalNetwork(url2, egress = localEgress()) {
   const verdict = await new Egress(egress).inspect(u.hostname, port);
   return verdict.reason === null && verdict.private === true;
 }
+function tetherEgress(policy) {
+  return { ...policy, allowFile: true };
+}
 function createAdoptedMcp(opts) {
   const guard = async (op, session, args) => {
     const control = opts.control();
@@ -45046,7 +45117,9 @@ function createAdoptedMcp(opts) {
   };
   const upload = toolFor({ def: localDef("upload"), op: "upload", run: uploadRun, description: UPLOAD_DESCRIPTION }, bindings);
   const evaluate2 = opts.allowEvaluate ? [toolFor({ def: localDef("evaluate"), op: "evaluate", run: (s, a) => s.evaluate(a.expression), description: EVALUATE_DESCRIPTION }, bindings)] : [];
-  const baseTools = base.tools.map((t) => t.name === "WebDownload" ? { ...t, description: ADOPT_DOWNLOAD_DESCRIPTION } : t);
+  const baseTools = base.tools.map(
+    (t) => t.name === "WebDownload" ? { ...t, description: ADOPT_DOWNLOAD_DESCRIPTION } : t.name === "WebNavigate" || t.name === "WebNewTab" ? { ...t, description: `${t.description} ${ADOPT_FILE_SENTENCE}` } : t
+  );
   return { ...base, tools: [...baseTools, askUser, upload, ...evaluate2] };
 }
 var ACTS_ON_TAB, UPLOAD_DESCRIPTION, EVALUATE_DESCRIPTION;
@@ -45336,7 +45409,7 @@ function createAdoptHost(opts) {
       control = channel;
       stage("handshake:session");
       session = await h.newSession({
-        egress: localEgress(opts.env),
+        egress: tetherEgress(localEgress(opts.env)),
         ...opts.allowEvaluate ? { capabilities: { evaluate: true } } : {},
         ...opts.sessionIdleMs !== void 0 ? { idleTimeoutMs: opts.sessionIdleMs } : {},
         tabIds: { claim: (targetId) => channel.tabHandle(targetId), active: (targetId) => void channel.setActiveTab(targetId) }
