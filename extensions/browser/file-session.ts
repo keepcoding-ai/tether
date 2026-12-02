@@ -1,5 +1,5 @@
 // The file tabs' sessions (design "tether-browser-file", M2b): a page of a folder of this computer opens in a session of its own,
-// one per (real folder, owner), made when the first tab of that pair opens and revoked when its last tab closes. The page is
+// one per (real folder, owner), its session made only once the page is checked and the person said yes (`open()`), and revoked when its last tab closes. The page is
 // served from `tether-file://<id>/…` by app/main/local-page (the same base as the HTML preview), in the `offline` mode, and the
 // session holds it in (the configuration proven in .tmp/browser-file-spike2, "A menor configuração que passou"):
 //   - in memory (a fresh random partition, no `persist:`, no HTTP cache): nothing shared with the web tabs, another folder or
@@ -15,8 +15,8 @@
 //     locked preferences (app/main/surface-rules.ts).
 // Internet per folder is NOT offered: WebRTC and dns-prefetch are not proven in that mode.
 import { createServer, type Server } from 'node:net'
-import { randomBytes } from 'node:crypto'
-import { session as electronSession, type Session } from 'electron'
+import { createHash } from 'node:crypto'
+import electron, { type Session } from 'electron'
 import { addressOfPath, LOCAL_PAGE_SCHEME, parseAddress } from '../../app/main/local-page/address.ts'
 import { openLocalFile, openLocalRoot, type LocalFileDeps, type LocalRoot } from '../../app/main/local-page/files.ts'
 import { createLocalPageHandler, type LocalPageHandler } from '../../app/main/local-page/handler.ts'
@@ -42,6 +42,8 @@ export interface FileFolder {
    */
   readonly allowed: boolean
   allow(): void
+  /** Makes the session (once the folder is allowed and its page checked): nothing is made before, so a refusal leaves nothing behind. Throws Refused. */
+  open(): Promise<void>
   /** The internal address of a path of the folder, or undefined when it is outside or its name is refused. */
   addressOf(path: string): string | undefined
   /** The path an internal address names, spelled by the path the folder was opened by; undefined when it is not one of its. */
@@ -56,7 +58,9 @@ export interface FileFolder {
 const fold = (path: string): string => (process.platform === 'win32' || process.platform === 'darwin' ? path.toLowerCase() : path)
 
 class Folder {
-  readonly partition = `tether-file-${randomBytes(8).toString('hex')}`
+  /** The same pair gets the same partition every time: Electron keeps one session for it, however many times it opens. */
+  readonly partition: string
+  opened = false
   readonly root: LocalRoot
   readonly key: string
   refs = 0
@@ -69,6 +73,7 @@ class Folder {
   constructor(root: LocalRoot, key: string) {
     this.root = root
     this.key = key
+    this.partition = `tether-file-${createHash('sha256').update(key).digest('hex').slice(0, 24)}`
   }
 }
 
@@ -76,6 +81,8 @@ export interface FileSessionsOptions {
   log(msg: string): void
   /** Replaced only by the tests (local-page/files.ts). */
   deps?: Partial<LocalFileDeps>
+  /** Replaced only by the tests (no Electron): where a partition's session comes from. */
+  fromPartition?(partition: string, options: { cache: boolean }): Session
 }
 
 export class FileSessions {
@@ -83,6 +90,11 @@ export class FileSessions {
   private sink: Promise<number> | undefined
   private sinkServer: Server | undefined
   private none: Session | undefined
+  private readonly locked = new WeakSet<Session>()
+  /** The emptying of a partition's last session: its next one waits for it. */
+  private readonly emptying = new Map<string, Promise<void>>()
+  /** Sessions made (tests). */
+  made = 0
   private disposed = false
   private readonly opts: FileSessionsOptions
   /** Tests: requests the sessions cancelled, and connections that reached the closed proxy. */
@@ -100,45 +112,42 @@ export class FileSessions {
   ids(): string[] { return [...this.folders.values()].map(f => f.root.id) }
 
   /**
-   * A hold on the folder `dir` for `owner` (file-rules.ts `ownerKeyOf`): the open one of that pair, or a new one. Throws Refused
+   * A hold on the folder `dir` for `owner` (file-rules.ts `ownerKeyOf`) and the agent's `slot` (none for the person): the open one
+   * of that pair, or a new one, with no session yet (`open()`). Throws Refused
    * when the folder may not be opened (local-page/files.ts `openLocalRoot`: a drive's root, the person's folder or above, a
    * network path, a name that is refused...).
    */
-  async acquire(dir: string, owner: string): Promise<FileFolder> {
+  async acquire(dir: string, owner: string, slot = ''): Promise<FileFolder> {
     if (this.disposed) throw new Refused('revoked')
     const root = await openLocalRoot(dir, this.opts.deps)
     if (this.disposed) { root.revoke(); throw new Refused('revoked') }
-    const key = `${owner}\n${fold(root.path)}`
+    const key = `${owner}\n${slot}\n${fold(root.path)}`
     let folder = this.folders.get(key)
     if (folder && !folder.root.revoked) {
       root.revoke() // the open one serves it
     } else {
       folder = new Folder(root, key)
       this.folders.set(key, folder)
-      const made = folder
-      made.ready = this.setUp(made).catch(err => { this.drop(made); throw err })
     }
     folder.refs++
-    try {
-      await folder.ready
-    } catch (err) {
-      folder.refs--
-      throw err instanceof Refused ? err : new Refused('error')
-    }
-    if (folder.root.revoked) throw new Refused('revoked')
     return this.handleOf(folder)
   }
 
   /** The partition of a tab with no folder, locked once. */
   noFolderPartition(): string {
     if (!this.none) {
-      const ses = electronSession.fromPartition(NO_FOLDER_PARTITION, { cache: false })
-      lockSession(ses)
+      const ses = this.sessionOf(NO_FOLDER_PARTITION)
+      this.lock(ses)
       ses.webRequest.onBeforeRequest((_d, callback) => callback({ cancel: true }))
       ses.protocol.handle('file', () => Response.error())
       this.none = ses
     }
     return NO_FOLDER_PARTITION
+  }
+
+  private sessionOf(partition: string): Session {
+    this.made++
+    return (this.opts.fromPartition ?? ((p, o) => electron.session.fromPartition(p, o)))(partition, { cache: false })
   }
 
   dispose(): void {
@@ -154,11 +163,20 @@ export class FileSessions {
     return {
       id: root.id,
       partition: folder.partition,
-      session: folder.session!,
+      get session() { return folder.session! },
       get revoked() { return root.revoked },
       realPath: root.path,
       get allowed() { return folder.allowed },
       allow: () => { folder.allowed = true },
+      open: async () => {
+        if (folder.root.revoked) throw new Refused('revoked')
+        if (!folder.opened) {
+          folder.opened = true
+          folder.ready = this.setUp(folder).catch(err => { this.drop(folder); throw err })
+        }
+        try { await folder.ready } catch (err) { throw err instanceof Refused ? err : new Refused('error') }
+        if (folder.root.revoked) throw new Refused('revoked')
+      },
       addressOf: path => addressOfPath(root, path),
       pathOf: url => {
         try { return pathsOf(process.platform).join(root.askedPath, ...parseAddress(url, root.id)) } catch { return undefined }
@@ -187,9 +205,12 @@ export class FileSessions {
   /** The folder's session, its handler and its closed proxy, before any tab can load. */
   private async setUp(folder: Folder): Promise<void> {
     const port = await this.sinkPort()
-    const ses = electronSession.fromPartition(folder.partition, { cache: false })
+    await this.emptying.get(folder.partition)
+    const ses = this.sessionOf(folder.partition)
     folder.session = ses
-    lockSession(ses)
+    this.lock(ses)
+    // The same session as an earlier one of this pair: what that one left is taken off first.
+    for (const scheme of ['file', LOCAL_PAGE_SCHEME]) { try { ses.protocol.unhandle(scheme) } catch { /* nothing was there */ } }
     const { root } = folder
     ses.webRequest.onBeforeRequest((details, callback) => {
       if (!root.revoked && fileRequestAllowed(details.url, root.id)) { callback({}); return }
@@ -222,8 +243,17 @@ export class FileSessions {
     const ses = folder.session
     if (!ses) return
     try { ses.protocol.unhandle(LOCAL_PAGE_SCHEME) } catch { /* the app is leaving */ }
-    void ses.closeAllConnections().catch(() => {})
-    void ses.clearStorageData().catch(() => {})
+    const done = Promise.all([ses.closeAllConnections().catch(() => {}), ses.clearStorageData().catch(() => {})]).then(() => {
+      if (this.emptying.get(folder.partition) === done) this.emptying.delete(folder.partition)
+    })
+    this.emptying.set(folder.partition, done)
+  }
+
+  /** Once per session (the partition comes back): every permission refused, downloads cancelled, no spell checking. */
+  private lock(ses: Session): void {
+    if (this.locked.has(ses)) return
+    this.locked.add(ses)
+    lockSession(ses)
   }
 
   /** The closed proxy: one socket of this process for every folder, which drops every connection at once. */

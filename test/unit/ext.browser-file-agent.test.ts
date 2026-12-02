@@ -145,6 +145,7 @@ function fakeFiles(real: string, opts: { refuse?: Refused; missing?: boolean } =
         id: 'f0123', partition: 'p', session: {} as never, revoked: false, realPath: real,
         get allowed() { return state.allowed },
         allow() { state.allowed = true },
+        open: async () => {},
         addressOf: (path: string) => `tether-file://f0123/${path.split(/[\\/]/).pop()}`,
         pathOf: () => undefined,
         check: async () => (opts.missing ? 'not-found' : undefined),

@@ -625,7 +625,7 @@ export class TabRegistry {
     }
     let folder: FileFolder
     try {
-      folder = await files.acquire(paths.dirname(asked), ownerKeyOf(owner, this.local.agent(owner)?.profile?.id))
+      folder = await files.acquire(paths.dirname(asked), ownerKeyOf(owner, this.local.agent(owner)?.profile?.id), agent ? owner : '')
     } catch (e) {
       const reason = e instanceof Refused ? e.reason : 'error'
       return none(folderProblem(reason, asked), reason)
@@ -644,6 +644,8 @@ export class TabRegistry {
       if (!ok || folder.revoked) { folder.release(); throw new FileOpenRefused(FILE_FOLDER_DENIED, folder.realPath) }
       folder.allow()
     }
+    // Only now, with the page checked and the person's yes, the folder gets its session.
+    try { await folder.open() } catch (e) { folder.release(); return none(folderProblem(e instanceof Refused ? e.reason : 'error', asked), e instanceof Refused ? e.reason : 'error') }
     const shown = folder.pathOf(address)
     return { partition: folder.partition, url: (shown && fileUrlOf(shown)) ?? url, folder, address }
   }
