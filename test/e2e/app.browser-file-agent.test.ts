@@ -10,7 +10,10 @@
 //   3. "Não permitir" answers FILE_FOLDER_DENIED; "Sempre para este perfil" is kept in file-folders.json and not asked again;
 //   4. a folder that never opens (the person's own folder, a drive's root, a network path) answers FILE_FOLDER_REFUSED and a
 //      missing page FILE_NOT_FOUND, nobody asked; a question whose connection goes away is withdrawn;
-//   5. the page reaches nothing: a stand-in for the internet on this machine is never contacted.
+//   5. the page reaches nothing: a stand-in for the internet on this machine is never contacted;
+//   6. the page never leaves its folder (F2 of the Temper report, the owner's rule): after the agent's CDP click on a web link, a
+//      `location.href`, and the person's own click, the tab is back on its folder's page (reloaded), its history holds no entry
+//      outside the folder, no tab was born, the agent saw no request and the stand-in was never contacted.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -31,7 +34,15 @@ declare const window: {
 }
 type TabRow = { tabId: string; ownerSlotId: string; url: string; kind?: string }
 type Hooks = {
-  registry: { list(): TabRow[]; webContents(id: string): { getURL(): string } | undefined }
+  registry: {
+    list(): TabRow[]
+    webContents(id: string): {
+      getURL(): string
+      sendInputEvent(e: unknown): void
+      navigationHistory: { length(): number; getEntryAtIndex(i: number): { url: string } }
+    } | undefined
+    create(owner: string, url: string, opts?: unknown): Promise<TabRow>
+  }
   eval(tabId: string, code: string): Promise<unknown>
   gate(): Promise<{ port: number } | null>
   files(): { size: number; blocked: number; sinkConnections: number }
@@ -204,6 +215,56 @@ test('browser: an agent opens a page of a folder only with the person\'s yes, re
     assert.equal(reached, 'refused')
     await sleep(500)
     assert.equal(net.connections(), before, 'the stand-in for the internet was never contacted')
+
+    // ---- 6. the page never leaves its folder: no web, not even with a press (the agent's or the person's) ----
+    console.log('step 6')
+    const netUrl = `http://127.0.0.1:${net.port}/clicked`
+    writeFileSync(join(site, 'exit.html'), `<!doctype html><meta charset="utf-8"><title>Saída</title><style>body{margin:0}a{display:block;width:400px;height:200px;background:#ccc}</style>
+<a id="w" href="https://tether-exit.example/?d=x">web</a><a id="n" href="${netUrl}">net</a><script>window.__mark = 'kept'</script>`)
+    const exitUrl = url(join(site, 'exit.html'))
+    assert.ok(!(await agent.call('Page.navigate', { url: exitUrl }, sid)).error, 'exit.html is in the folder')
+    await until('exit.html loaded', async () => await B((t, a) => t.eval(a, 'window.__mark'), tab.tabId) === 'kept')
+    const internalUrl = await B((t, id) => t.registry.webContents(id)!.getURL(), tab.tabId)
+    assert.match(internalUrl, /^tether-file:\/\/[^/]+\/exit\.html$/)
+    const historyOf = (tabId: string): Promise<string[]> => B((t, id) => {
+      const h = t.registry.webContents(id)!.navigationHistory
+      return Array.from({ length: h.length() }, (_x, i) => h.getEntryAtIndex(i).url)
+    }, tabId)
+    const stays = async (what: string, tabId: string, page: string): Promise<void> => {
+      await sleep(1500)
+      await until(`${what}: back on its page`, async () => await B((t, id) => t.registry.webContents(id)!.getURL(), tabId) === page
+        && await B((t, id) => t.eval(id, 'window.__mark'), tabId) === 'kept', 10_000)
+      const outside = (await historyOf(tabId)).filter(u => !u.startsWith(page.slice(0, page.lastIndexOf('/') + 1)))
+      assert.deepEqual(outside, [], `${what}: no entry outside the folder in the history`)
+    }
+    const tabsBefore = (await B(t => t.registry.list())).map(x => x.tabId)
+    const netBefore = net.connections()
+    const evFrom = agent.events.length
+    const click = async (y: number): Promise<void> => {
+      for (const type of ['mousePressed', 'mouseReleased']) assert.ok(!(await agent.call('Input.dispatchMouseEvent', { type, x: 50, y, button: 'left', clickCount: 1 }, sid)).error, type)
+    }
+    await click(100)
+    await stays("the agent's CDP click on a web link", tab.tabId, internalUrl)
+    await click(300)
+    await stays("the agent's CDP click on a link to the stand-in", tab.tabId, internalUrl)
+    for (const to of ['https://tether-locnav.example/', netUrl]) {
+      await B((t, a) => t.eval(a.id, `location.href = ${JSON.stringify(a.to)}; 1`), { id: tab.tabId, to })
+      await stays(`location.href = ${to}`, tab.tabId, internalUrl)
+    }
+    // The person's own tab and her own click (as her mouse is routed, from main): no exception, no web tab.
+    const person = await B((t, u) => t.registry.create('person', u, { ticket: 'granted' }), exitUrl)
+    await until('her exit.html loaded', async () => await B((t, a) => t.eval(a, 'window.__mark'), person.tabId) === 'kept')
+    const herPage = await B((t, id) => t.registry.webContents(id)!.getURL(), person.tabId)
+    for (const y of [100, 300]) {
+      await B((t, a) => { const wc = t.registry.webContents(a.id)!; for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x: 50, y: a.y, button: 'left', clickCount: 1 }) }, { id: person.tabId, y })
+      await stays(`her click at y=${y}`, person.tabId, herPage)
+    }
+    const born = (await B(t => t.registry.list())).filter(x => !tabsBefore.includes(x.tabId) && x.tabId !== person.tabId)
+    assert.deepEqual(born, [], 'no tab was born from the page')
+    // The take-back reloads the folder's page (accepted): only a request outside the folder would be an escape.
+    const asked = agent.events.slice(evFrom).filter(e => e.method === 'Network.requestWillBeSent').map(e => String(e.params?.request?.url))
+    assert.ok(asked.length > 0 && asked.every(u => u === exitUrl), `the agent saw no request outside the folder: ${asked.join(', ')}`)
+    assert.equal(net.connections(), netBefore, 'the stand-in for the internet was never contacted')
     agent.close()
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
