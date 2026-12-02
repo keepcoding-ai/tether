@@ -12,15 +12,17 @@
 //      "Ver código" opens the source as a note, "Abrir no navegador" hands the file to the system (recorded);
 //   6. a chord pressed inside the page reaches the app (Ctrl+Shift+P opens the palette);
 //   7. live: a change of the page's file, or of a file it loaded, reloads it keeping the scroll; an unrelated file does not;
+//      a file asked only by a worker reloads it too, in a folder opened by its path and through a junction; a refused folder
+//      and a missing page say why; the internal address (tether-file://) never shows (the attacks: app.html-preview-isolation);
 //   8. the main process is killed and relaunched: the previews come back, tied to their files, same group, scroll restored;
 //   9. screenshots html-preview-{dark,light}.png.
 // Every kill goes through test/kill.ts (pid + creation time).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
@@ -43,6 +45,8 @@ type Hooks = {
   htmlPreviews(): Html[]
   htmlPreview(id: string): Html | undefined
   htmlPreviewRect(id: string): { x: number; y: number; width: number; height: number } | undefined
+  htmlPreviewAction(id: string, action: 'reload' | 'setPath', path?: string): void
+  openFile(path: string): Promise<void>
   palette(): { open: boolean; mode?: string; shown: string[]; input: string }
   text(id: string): string
   screenPos(id: string, needle: string): { row: number; col: number } | undefined
@@ -71,7 +75,8 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   env.TETHER_PIPE = pipe
   env.TETHER_HOME = home
   env.TETHER_E2E_HIDDEN = '1'
-  const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
+  // No name is resolved but localhost: the page's https CDN fails here, at once, and nothing leaves the machine.
+  const app = await _electron.launch({ executablePath: electronPath, args: [mainPath, '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost'], env })
   const page = await app.firstWindow()
   page.setDefaultTimeout(15_000)
   page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
@@ -146,11 +151,15 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR
 
 /** Runs code in the page of a preview's guest, from main (the app itself has no way into a guest). */
 function inGuest<T>(app: ElectronApplication, contentsId: number, code: string): Promise<T> {
-  return app.evaluate(({ webContents }, [id, src]) => {
-    const wc = webContents.fromId(id as number)
-    if (!wc) throw new Error(`no guest ${id}`)
-    return wc.executeJavaScript(src as string)
-  }, [contentsId, code] as const) as Promise<T>
+  // A page that never loads would hold executeJavaScript forever: the test fails here, saying what it was waiting for.
+  return Promise.race([
+    app.evaluate(({ webContents }, [id, src]) => {
+      const wc = webContents.fromId(id as number)
+      if (!wc) throw new Error(`no guest ${id}`)
+      return wc.executeJavaScript(src as string)
+    }, [contentsId, code] as const) as Promise<T>,
+    sleep(15_000).then(() => { throw new Error(`the guest ${contentsId} did not run: ${code.slice(0, 80)}`) }),
+  ])
 }
 
 /** What main knows of a guest: type, session, the preferences it was created with. */
@@ -223,6 +232,8 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
   writeFileSync(join(outside, 'secret.html'), '<h1>segredo</h1>')
   writeFileSync(join(outside, 'evil.js'), 'window.evil = 1')
   const daemons: Owned[] = []
+  /** Undone one by one before any folder is removed: nothing may walk through them. */
+  const junctions: string[] = []
   let app: ElectronApplication | undefined
   try {
     let page: Page
@@ -302,21 +313,22 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     await clickIn(app, gid, '#ext')
     await waitUntil(async () => (await external()).length === 1)
     assert.deepEqual(await external(), ['https://example.com/docs'], 'an https link goes to the system browser')
-    assert.ok(same(fileOf((await guestFacts(app, gid)).url), demo), 'and the preview stays where it was')
+    assert.ok(same((await html(demoId)).currentPath, demo), 'and the preview stays where it was')
     await clickIn(app, gid, '#pop')
     await waitUntil(async () => (await external()).length === 2)
     assert.equal((await external())[1], 'https://example.com/popup', 'window.open goes to the system browser')
     assert.equal((await guestFacts(app, gid)).windows, 1, 'no window was created')
+    const atDemo = (await guestFacts(app, gid)).url
     await clickIn(app, gid, '#up')
     await sleep(500)
-    assert.ok(same(fileOf((await guestFacts(app, gid)).url), demo), 'a link to a folder outside the page\'s is dropped')
+    assert.equal((await guestFacts(app, gid)).url, atDemo, 'a link to a folder outside the page\'s is dropped')
     assert.equal((await external()).length, 2)
     await clickIn(app, gid, '#next')
-    await waitUntil(async () => /next\.html$/i.test((await guestFacts(app!, gid)).url))
     await page.waitForFunction(id => /next\.html$/i.test(window.__tether.htmlPreview(id)!.currentPath), demoId)
+    assert.ok(same((await html(demoId)).currentPath, join(dir, 'next.html')), 'the strip follows by the real path')
     assert.equal(await inGuest<string>(app, gid, "document.getElementById('n').textContent"), 'próxima', 'a link inside the folder navigates the preview')
     await clickIn(app, gid, '#back')
-    await waitUntil(async () => /demo\.html$/i.test((await guestFacts(app!, gid)).url))
+    await page.waitForFunction(id => /demo\.html$/i.test(window.__tether.htmlPreview(id)!.currentPath), demoId)
     await page.waitForFunction(id => window.__tether.htmlPreview(id)!.state === undefined, demoId)
 
     // 5. "Ver código" opens the file as a note in the same group; Ctrl+Shift+V on that note brings the preview forward (no second one).
@@ -370,8 +382,8 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
       wc.sendInputEvent({ type: 'keyUp', keyCode: 'P', modifiers: ['control', 'shift'] })
     }, gid)
     await page.waitForFunction(() => window.__tether.palette().open, undefined, { timeout: 5_000 })
-    await page.keyboard.press('Escape')
-    await page.waitForFunction(() => !window.__tether.palette().open)
+    // The keyboard may still be with the guest for a moment (it was focused to send the chord): Escape until the palette has it.
+    await waitUntil(async () => { await page.keyboard.press('Escape'); await sleep(200); return !(await page.evaluate(() => window.__tether.palette().open)) }, 8_000)
 
     // "Abrir no navegador": the file goes to the system (recorded, not opened).
     await page.evaluate(id => window.__tether.activate(id), demoId)
@@ -396,6 +408,62 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     await waitUntil(async () => (await inGuest<boolean>(app!, gid, "!!document.getElementById('marker')")) === true, 8_000)
     assert.ok((await inGuest<number>(app, gid, 'Math.round(window.scrollY)')) >= 1380, 'the scroll survived the reloads')
     await sleep(1300) // the poll persists the scroll with the layout
+
+    // 7b. A file asked ONLY by a worker reloads the page too, in a folder opened by its own path and in one opened through a
+    // junction (the pane keeps the path it was opened by; the handler knows the real one).
+    const real = join(base, 'worker-real')
+    const linked = join(base, 'worker-link')
+    mkdirSync(real)
+    symlinkSync(real, linked, 'junction')
+    junctions.push(linked)
+    writeFileSync(join(real, 'w.js'), "self.onmessage = async () => self.postMessage((await (await fetch('only-worker.txt')).text()).trim())")
+    writeFileSync(join(real, 'only-worker.txt'), 'v1')
+    writeFileSync(join(real, 'w.html'), '<!doctype html><title>w</title><script>const w = new Worker("w.js"); w.onmessage = e => { window.got = e.data }; w.postMessage(1)</script>')
+    for (const [label, folder] of [['own path', real], ['junction', linked]] as const) {
+      await page.evaluate(path => window.__tether.openFile(path), join(folder, 'w.html'))
+      await page.waitForFunction(p => window.__tether.htmlPreviews().some(h => h.path.toLowerCase() === p.toLowerCase()), join(folder, 'w.html'))
+      const wp = (await htmls()).find(h => same(h.path, join(folder, 'w.html')))!
+      const wid = await guestId(wp.id)
+      await waitUntil(async () => (await inGuest<string>(app!, wid, 'window.got ?? ""')) === 'v1')
+      await page.waitForFunction(([id, f]) => window.__tether.htmlPreview(id!)!.files.some(x => x.toLowerCase() === f!.toLowerCase()), [wp.id, join(folder, 'only-worker.txt')] as const)
+      assert.ok(same((await html(wp.id)).currentPath, join(folder, 'w.html')), `${label}: the pane shows the path it was opened by`)
+      const loads = (await html(wp.id)).loads
+      writeFileSync(join(real, 'only-worker.txt'), `v2 ${label}`)
+      await waitUntil(async () => (await html(wp.id)).loads > loads, 8_000)
+      await waitUntil(async () => (await inGuest<string>(app!, wid, 'window.got ?? ""')) === `v2 ${label}`, 8_000)
+      writeFileSync(join(real, 'only-worker.txt'), 'v1')
+      await sleep(600)
+      await page.evaluate(id => window.__tether.activate(id), shell!)
+      const tab = page.locator('.tether-tab[data-pane-type="html-preview"]', { hasText: 'w.html' })
+      await tab.hover()
+      await tab.locator('.close').click()
+      await page.waitForFunction(id => !window.__tether.htmlPreviews().some(h => h.id === id), wp.id)
+    }
+
+    // 7c. What the pane says when it cannot show the page; the internal address is never on screen.
+    const secondId = viaPalette.id
+    await page.evaluate(id => window.__tether.activate(id), secondId)
+    await page.evaluate(([id, p]) => window.__tether.htmlPreviewAction(id!, 'setPath', p), [secondId, join(homedir(), 'tether-e2e-none.html')] as const)
+    await page.waitForFunction(id => window.__tether.htmlPreview(id)!.state === 'Esta pasta não abre na prévia', secondId)
+    const refusedPane = page.locator(`.html-preview[data-preview-id="${secondId}"]`)
+    assert.match(await refusedPane.locator('.note-state').textContent() ?? '', /pasta de usuário[\s\S]*"Abrir no navegador" ou "Ver código"/)
+    assert.equal(await refusedPane.locator('.hp-btn[data-action="browser"]').count(), 1, '"Abrir no navegador" stays')
+    assert.equal(await refusedPane.locator('.hp-btn[data-action="source"]').count(), 1, '"Ver código" stays')
+    await page.evaluate(([id, p]) => window.__tether.htmlPreviewAction(id!, 'setPath', p), [secondId, join(dir, 'missing.html')] as const)
+    await page.waitForFunction(id => window.__tether.htmlPreview(id)!.state === 'Arquivo não encontrado', secondId)
+    writeFileSync(join(dir, 'gone.html'), '<!doctype html><title>gone</title>')
+    const loadsBeforeGone = (await html(secondId)).loads
+    await page.evaluate(([id, p]) => window.__tether.htmlPreviewAction(id!, 'setPath', p), [secondId, join(dir, 'gone.html')] as const)
+    await page.waitForFunction(([id, n]) => window.__tether.htmlPreview(id as string)!.loads > (n as number) && window.__tether.htmlPreview(id as string)!.state === undefined, [secondId, loadsBeforeGone] as const)
+    rmSync(join(dir, 'gone.html'))
+    await page.evaluate(id => window.__tether.htmlPreviewAction(id, 'reload'), secondId)
+    await page.waitForFunction(id => window.__tether.htmlPreview(id)!.state === 'Arquivo não encontrado', secondId, { timeout: 8_000 })
+    assert.match(await refusedPane.locator('.note-state').textContent() ?? '', /gone\.html/, 'a page that went missing is "not found", not a failed load')
+    await page.evaluate(([id, p]) => window.__tether.htmlPreviewAction(id!, 'setPath', p), [secondId, second] as const)
+    await page.waitForFunction(id => window.__tether.htmlPreview(id)!.state === undefined && window.__tether.htmlPreview(id)!.loads > 0, secondId)
+    const onScreen = await page.evaluate(() => [...document.querySelectorAll('.html-preview, .tether-tab')].map(e => `${e.innerText} ${[...e.querySelectorAll('[title]')].map((t: any) => t.title).join(' ')}`).join('\n'))
+    assert.ok(!/tether-file/i.test(onScreen), 'no internal address on screen')
+    assert.ok(!JSON.stringify(await page.evaluate(() => window.__tether.layout())).includes('tether-file'), 'nor in the saved layout')
 
     // 9 (before the kill). Screenshots, dark and light: the strip and the page (the page is the author's, the theme does not touch it).
     await page.evaluate(id => window.__tether.activate(id), demoId)
@@ -440,6 +508,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     }
     const deadline = Date.now() + 10_000
     while (Date.now() < deadline && daemons.some(d => pidAlive(d.pid))) await sleep(200)
+    for (const j of junctions) rmdirSync(j)
     for (const d of [home, base]) {
       for (let i = 0; i < 5; i++) {
         try { rmSync(d, { recursive: true, force: true }); break } catch { await sleep(300) }
@@ -454,8 +523,3 @@ async function waitUntil(check: () => Promise<boolean>, ms = 10_000): Promise<vo
   throw new Error('condition not met in time')
 }
 
-/** The local path a file: URL names (the guest's address, decoded). */
-function fileOf(url: string): string {
-  const m = /^file:\/\/\/(.*?)(?:[?#].*)?$/.exec(url)
-  return m ? decodeURIComponent(m[1]!).replace(/\//g, '\\') : url
-}
