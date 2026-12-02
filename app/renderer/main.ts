@@ -250,6 +250,8 @@ const padRegistry = new PadRegistry()
 const statusRegistry = new StatusRegistry()
 /** The system desks the extensions declare (`contributes.systemDesks`), mirrored into the DeskSet by setupDock. */
 const systemDeskRegistry = new SystemDeskRegistry()
+/** The empty state an extension drew for its system desk (`systemDesks.setEmptyState`), by desk id. */
+const systemDeskEmpty = new Map<string, () => HTMLElement>()
 /** The titles the manifests give the system desks' toggle commands (`toggleTitle`). */
 const systemToggleTitles = new Map<string, string>()
 /** The panes the extensions pin in the capsule (`contributes.panePills`). */
@@ -649,7 +651,7 @@ async function onAppearance(a: TerminalAppearance): Promise<void> {
 }
 
 /** The host of one desk's frames (or the drawer's): the same dockview options everywhere; a "+" acts in its own desk. */
-function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk'): DeskHost {
+function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => string): DeskHost {
   return {
     dockviewOptions: () => ({
       defaultTabComponent: TAB,
@@ -684,6 +686,9 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk'): DeskHost {
         previewSide: id => liveTypeOf(paneTypes, id)?.previewSide?.(id),
       }),
       createWatermarkComponent: () => {
+        // A system desk whose extension drew its own empty state shows that instead of the generic text.
+        const own = scope === 'desk' && deskId ? systemDeskEmpty.get(deskId())?.() : undefined
+        if (own) return { element: own, init: () => {} }
         const el = document.createElement('div')
         el.className = 'watermark'
         el.innerHTML = `<p>Nenhum painel aberto.</p><p>${kbdHtml(shortcutHint('pane.new-tab'))} ou "+ ${NEW_PANEL_LABEL}" para abrir um terminal.</p>`
@@ -766,7 +771,7 @@ function setupDock(): void {
     },
   })
   desks = new DeskSet($('dock'), {
-    deskHost: () => deskHost(),
+    deskHost: deskId => deskHost('desk', deskId),
     onDesksChange: () => { renderStrip(); sidebars?.syncDesks(desks.allDeskIds); scheduleSave() },
     onBeforeSwitch: () => { surfaceHosts.suspendAll() },
     onSwitch: id => {
@@ -6487,6 +6492,11 @@ function activateRendererExtensions(): void {
       systemDesks: {
         setBadge: (deskId, badge) => { ownSystemDesk(deskId); if (badges.set(id, deskId, badge)) renderStrip() },
         toggle: deskId => { ownSystemDesk(deskId); desks.toggleSystem(deskId) },
+        setEmptyState: (deskId, draw) => {
+          ownSystemDesk(deskId)
+          systemDeskEmpty.set(deskId, draw)
+          return add(toDisposable(() => { if (systemDeskEmpty.get(deskId) === draw) systemDeskEmpty.delete(deskId) }))
+        },
         isActive: deskId => { ownSystemDesk(deskId); return desks.activeDeskId === deskId },
         addPane: (deskId, options, where) => {
           ownSystemDesk(deskId)

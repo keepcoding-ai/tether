@@ -1121,6 +1121,11 @@ export interface TetherUi {
      * `index` among its tabs; without one, in the desk's active frame, last.
      */
     addPane(id: string, options: AddPanelOptions, where?: { reference?: string; index?: number }): IDockviewPanel
+    /**
+     * What a frame of this desk shows when it has no pane, in place of the core's "Nenhum painel aberto": `draw` is called each
+     * time an empty frame is drawn and returns its element. Released with the extension.
+     */
+    setEmptyState(id: string, draw: () => HTMLElement): IDisposable
     /** Is it the visible desk now. */
     isActive(id: string): boolean
     /** A system desk was entered (`active: true`) or left (`false`); the listener is released with the extension. */

@@ -57,6 +57,7 @@ import {
 } from './pad-rules.ts'
 import { type ClosedTab, closedByText, closedGroups, PAD_CLEAR_CLOSED, PAD_CLOSED, PAD_REOPEN } from './closed-rules.ts'
 import { DESK_ID, DESK_TITLE, NEW_TAB_COMMAND_ID, PAD_ID, WEB_COMPONENT, WEB_PANE_PREFIX, WEB_TAB, manifest } from './manifest.ts'
+import { EMPTY_DESK_ADDRESS_HINT, EMPTY_DESK_ADDRESS_LABEL, EMPTY_DESK_NEW_TAB, submitFromEmptyDesk } from './empty-rules.ts'
 import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PAD_MINE, PERSON_NAME, PERSON_TITLE } from './rules.ts'
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
 import { browserEmbeds, type NewTabOutcome } from './renderer/embed.ts'
@@ -855,6 +856,15 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.urlInput.select()
     }
 
+    /** An address typed elsewhere (the empty desk's box) that the bar's own check refused: the field opens with it, marked, as after Enter here. */
+    showRejected(raw: string): void {
+      this.startEdit()
+      this.urlInput.value = raw
+      this.urlInput.dataset.invalid = 'true'
+      this.urlInput.title = BAD_ADDRESS
+      this.urlInput.select()
+    }
+
     /** Closes the field: the bar shows the tab's real address again (Esc, blur, or the address went). */
     endEdit(): void {
       if (this.urlInput.hidden) return
@@ -1382,18 +1392,55 @@ export function activate(ui: TetherUi): IDisposable[] {
    * A tab of the person's own (the palette's "Navegador: nova guia", the pad's "+", Ctrl+T in the Browser desk): main opens it,
    * the tab event draws its pane, and here it comes to the front with the address field in focus.
    */
-  const newTab = async (url?: string): Promise<string | undefined> => {
+  const newTab = async (url?: string, then?: (p: Panel) => void): Promise<string | undefined> => {
     const info = await ipc.invoke('openForPerson', url).catch(() => null)
     sideOrigin = undefined
     if (!info) return undefined
     const paneId = paneIdOf(info.tabId)
     const show = (tries: number): void => {
       const p = panels.get(paneId)
-      if (p && p.loaded() && ui.panes.find(paneId)) { ui.panes.reveal(paneId); if (!url) p.startEdit() }
+      if (p && p.loaded() && ui.panes.find(paneId)) { ui.panes.reveal(paneId); if (then) then(p); else if (!url) p.startEdit() }
       else if (tries > 0) setTimeout(() => show(tries - 1), 50)
     }
     show(60)
     return info.tabId
+  }
+  /** The Browser desk's empty state: the same blank tab as the "+", then the same `go` as the address bar for what was typed. */
+  const openFromEmptyDesk = async (text: string): Promise<void> => {
+    const typed = text.trim() !== ''
+    const r = await submitFromEmptyDesk(text, {
+      // Typed text: no bar editing on the new tab (the go decides); an empty box: the blank tab with its field open, as the "+".
+      openBlank: () => newTab(undefined, typed ? () => {} : p => p.startEdit()),
+      go: (tabId, raw) => ipc.invoke('go', tabId, raw).catch(() => 'no-tab' as const),
+    })
+    // A refused address stays in the new tab's field, marked, as after Enter in the bar.
+    if (r.kind === 'went' && r.outcome === 'bad-url') {
+      const paneId = paneIdOf(r.tabId)
+      const show = (tries: number): void => {
+        const p = panels.get(paneId)
+        if (p && p.loaded()) p.showRejected(text)
+        else if (tries > 0) setTimeout(() => show(tries - 1), 50)
+      }
+      show(60)
+    }
+  }
+  const drawEmptyDesk = (): HTMLElement => {
+    const box = el('div', 'br-empty-desk')
+    box.dataset.role = 'empty-desk'
+    const make = el('button', 'primary', EMPTY_DESK_NEW_TAB)
+    make.type = 'button'
+    make.dataset.action = 'new-tab'
+    make.addEventListener('click', () => { void newTab() })
+    const field = el('input', 'br-empty-desk-address')
+    field.type = 'text'
+    field.spellcheck = false
+    field.autocomplete = 'off'
+    field.placeholder = EMPTY_DESK_ADDRESS_HINT
+    field.setAttribute('aria-label', EMPTY_DESK_ADDRESS_LABEL)
+    field.dataset.role = 'empty-desk-address'
+    field.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); void openFromEmptyDesk(field.value) } })
+    box.append(make, field)
+    return box
   }
   const newTabId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
   /** A tab drawn: on its desk, or not (the desk does not exist: the tab main opened is closed, no orphan). */
@@ -1755,6 +1802,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       if (typeof a.deskId === 'string') void newTabOnDesk(url, a.deskId)
       else void newTab(url)
     }),
+    ui.systemDesks.setEmptyState(DESK_ID, drawEmptyDesk),
     browserEmbeds.publish({
       newTab: ({ url, deskId }) => newTabOnDesk(url, deskId),
       newTabFor: (slotId, { deskId }) => newTabForAgent(slotId, deskId),

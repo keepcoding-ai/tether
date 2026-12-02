@@ -238,3 +238,5 @@
   .br-web-turn-write { margin: 0 0 4px; align-self: flex-start; }
   .br-web-turn-btn { text-align: center; }
 }
+.br-empty-desk { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+.br-empty-desk-address { flex: 0 0 auto; width: min(360px, 80%); }
