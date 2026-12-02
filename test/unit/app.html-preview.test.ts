@@ -3,10 +3,10 @@
 // (app.local-page.test.ts); the real Electron is in test/e2e/app.html-preview*.test.ts.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { consoleBlock, decideNavigation, decideRequest, folderProblem, isBlock, isLocalHost, isPreviewPartition, pageProblem, shownAddress } from '../../app/main/html-preview-policy.ts'
+import { consoleBlock, decideNavigation, decideRequest, EXTERNAL_GESTURE_MS, EXTERNAL_NO_GESTURE, EXTERNAL_RATE_MAX, EXTERNAL_RATE_WINDOW_MS, EXTERNAL_TOO_MANY, folderProblem, isBlock, isGestureInput, isLocalHost, isPreviewPartition, newExternalGate, pageProblem, passExternalGate, shownAddress } from '../../app/main/html-preview-policy.ts'
 import { newLocalPageId } from '../../app/main/local-page/address.ts'
 import { REFUSAL_TEXT, type Refusal } from '../../app/main/local-page/refusal.ts'
-import { blockedLabel, pathKey, previewPartition, samePath } from '../../app/shared/html-preview.ts'
+import { blockedLabel, pathKey, previewPartition, samePath, stripLabel } from '../../app/shared/html-preview.ts'
 import { isSlotlessPanelId } from '../../app/shared/empty.ts'
 import { isHtmlPath, isMarkdownPath, isPreviewablePath, newPreviewPanelId, previewKindOf, previewParams, previewTitle, withPreview } from '../../app/shared/preview.ts'
 
@@ -78,6 +78,22 @@ describe('what the person reads', () => {
     const reasons = Object.keys(REFUSAL_TEXT) as Refusal[]
     assert.deepEqual(reasons.filter(r => !isBlock(r)).sort(), ['aborted', 'method', 'not-found', 'range'])
   })
+  test('an external link leaves only right after the person\'s press, once per press, a few times a minute', () => {
+    const gate = newExternalGate()
+    assert.equal(passExternalGate(gate, 1000), EXTERNAL_NO_GESTURE, 'no press yet')
+    for (const type of ['mouseMove', 'mouseWheel', 'mouseUp', 'keyUp', 'char']) assert.equal(isGestureInput(type), false, type)
+    for (const type of ['mouseDown', 'keyDown', 'rawKeyDown', 'touchStart', 'gestureTap']) assert.equal(isGestureInput(type), true, type)
+    gate.lastGesture = 1000
+    assert.equal(passExternalGate(gate, 1000 + EXTERNAL_GESTURE_MS + 1), EXTERNAL_NO_GESTURE, 'too late after the press')
+    assert.equal(passExternalGate(gate, 1000 + EXTERNAL_GESTURE_MS), undefined, 'in time')
+    assert.equal(passExternalGate(gate, 1000 + EXTERNAL_GESTURE_MS), EXTERNAL_NO_GESTURE, 'the press is used up: 30 window.open give 1')
+    let now = 1000 + EXTERNAL_GESTURE_MS + EXTERNAL_RATE_WINDOW_MS // the open above is out of the window
+    for (let i = 0; i < EXTERNAL_RATE_MAX; i++) { gate.lastGesture = now += 10; assert.equal(passExternalGate(gate, now), undefined, `open ${i}`) }
+    gate.lastGesture = now += 10
+    assert.equal(passExternalGate(gate, now), EXTERNAL_TOO_MANY, 'past the rate, even with a press')
+    gate.lastGesture = now += EXTERNAL_RATE_WINDOW_MS
+    assert.equal(passExternalGate(gate, now), undefined, 'the window moved on')
+  })
   test('no internal id is ever shown', () => {
     assert.equal(shownAddress(url('sub/.env'), ID), 'sub/.env')
     assert.equal(shownAddress(url('a%C3%A7%C3%A3o/.x'), ID), 'ação/.x')
@@ -113,6 +129,13 @@ describe('what the person reads', () => {
       assert.ok(!/koffi|handle|junction/i.test(p.text), p.text)
     }
     assert.deepEqual(folderProblem('not-found', path), { kind: 'missing', title: 'Arquivo não encontrado', text: path })
+  })
+  test('the strip counts main\'s refusals and, apart, what only the page\'s console said', () => {
+    assert.equal(stripLabel(0, 0), '')
+    assert.equal(stripLabel(1, 0), '1 recurso bloqueado')
+    assert.equal(stripLabel(51, 0), '51 recursos bloqueados', 'the real count, past the listed ones')
+    assert.equal(stripLabel(0, 1), '1 aviso da página')
+    assert.equal(stripLabel(2, 60), '2 recursos bloqueados · 60 avisos da página')
   })
   test('a missing page is told apart from a refused one', () => {
     assert.deepEqual(pageProblem('not-found', 'C:\\x\\a.html'), { kind: 'missing', title: 'Arquivo não encontrado', text: 'C:\\x\\a.html' })

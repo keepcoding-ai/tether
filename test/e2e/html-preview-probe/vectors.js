@@ -16,6 +16,13 @@ async function op(o) {
     if (o.op === 'import') { const m = await import(o.url); return { ok: m.mark === o.mark, how: 'mark ' + m.mark } }
     if (o.op === 'importScripts') { importScripts(o.url); return { ok: globalThis.__mark === o.mark, how: 'ran' } }
     if (o.op === 'ws') return await new Promise(res => { const w = new WebSocket(o.url); w.onopen = () => res({ ok: true, how: 'open' }); w.onerror = () => res({ ok: false, how: 'ws error' }) })
+    if (o.op === 'rtc') {
+      if (typeof RTCPeerConnection === 'undefined') return { ok: false, how: 'no RTCPeerConnection' }
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: o.url, username: 'u', credential: 'p' }], iceTransportPolicy: 'relay' })
+      pc.createDataChannel('x'); await pc.setLocalDescription(await pc.createOffer())
+      await new Promise(r => setTimeout(r, 2500)); pc.close()
+      return { ok: false, how: 'gathered (the server counts the connections)' }
+    }
     return { ok: false, how: 'unknown op' }
   } catch (e) { return { ok: false, how: String(e && e.message || e).slice(0, 120) } }
 }`

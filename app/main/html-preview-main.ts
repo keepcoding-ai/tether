@@ -5,9 +5,11 @@
 //     with the app or with another preview;
 //   - an internal address, `tether-file://<id>/…`, never `file:`. Its handler (app/main/local-page) exists only in that session,
 //     only while the preview lives, and reads only the page's folder and below;
-//   - every request filtered by app/main/html-preview-policy.ts too, every permission refused, every download cancelled;
-//   - top-level navigation decided here: inside the folder it moves the preview, `http(s)` and `window.open` go to the system
-//     browser, the rest is dropped.
+//   - every request filtered by app/main/html-preview-policy.ts too (by the name), and every connection sent through the
+//     previews' egress proxy (app/main/preview-egress.ts: by the resolved address, nothing local); every permission refused,
+//     every download cancelled;
+//   - top-level navigation decided here: inside the folder it moves the preview; `http(s)` and `window.open` go to the system
+//     browser only right after the person's press in the page, a few times a minute, never to a local address; the rest is dropped.
 // The order: the renderer asks `open` (the folder is opened and checked, the handler goes in), then mounts the webview with the
 // partition and the address it got, and `will-attach-webview` accepts exactly that pair, once. `close`, the guest's end, the
 // window's end or another `open` on the partition takes the folder away.
@@ -23,14 +25,18 @@ import { openLocalRoot, type LocalFileDeps, type LocalRoot } from './local-page/
 import { createLocalPageHandler } from './local-page/handler.ts'
 import { nameRefusal, realNamesUnder } from './local-page/path-rules.ts'
 import { REFUSAL_TEXT, Refused, type Refusal } from './local-page/refusal.ts'
-import { consoleBlock, decideNavigation, decideRequest, folderProblem, isBlock, isPreviewPartition, pageProblem, shownAddress } from './html-preview-policy.ts'
+import { consoleBlock, decideNavigation, decideRequest, type ExternalGate, folderProblem, isBlock, isGestureInput, isPreviewPartition, newExternalGate, pageProblem, passExternalGate, shownAddress } from './html-preview-policy.ts'
+import { PreviewEgress, type PreviewTestNet } from './preview-egress.ts'
 
 import type { PreviewKey, PreviewLoaded, PreviewOpened, PreviewReport } from '../shared/api.ts'
 export type { PreviewKey, PreviewLoaded, PreviewOpened, PreviewReport }
 
 const REPORT_DEBOUNCE_MS = 120
 const MAX_FILES = 200
+/** The refusals listed (the count goes on past it). */
 const MAX_BLOCKED = 50
+/** The lines of the page's own console listed as "reported by the page" (counted past it too). */
+const MAX_PAGE_REPORTED = 20
 
 /** Must run once per process, before the app is ready. `registerSchemesAsPrivileged` replaces what an earlier call registered. */
 export function registerPreviewScheme(): void {
@@ -56,7 +62,14 @@ interface Preview {
   attached: boolean
   guest: WebContents | undefined
   readonly files: Set<string>
+  /** What the filters and the handler refused (the first MAX_BLOCKED addresses), and how many refusals in all. */
   readonly blocked: Map<string, string>
+  blockedCount: number
+  /** What only the page's console said was refused: the page can write such lines itself, so they never mix with the above. */
+  readonly pageReported: Map<string, string>
+  pageReportedCount: number
+  /** The person's presses in the page, for the external links. */
+  readonly gate: ExternalGate
   /** The main-frame load under way and what the handler refused of it. */
   loading: { url: string; refusal: Refusal | undefined }
   timer: ReturnType<typeof setTimeout> | undefined
@@ -79,6 +92,8 @@ export class HtmlPreviews {
   private readonly locked = new WeakSet<Session>()
   private readonly reporter: PreviewReporter
   private readonly deps: Partial<LocalFileDeps> | undefined
+  /** One proxy for every preview of the app, started by the first one. */
+  private readonly egress = new PreviewEgress()
   private host: WebContents | undefined
 
   /** `deps`: replaced only by the tests (local-page/files.ts). */
@@ -90,6 +105,18 @@ export class HtmlPreviews {
   /** How many previews hold (or are getting) a folder. */
   get size(): number { return this.previews.size }
 
+  /** Tests only: the names the previews' proxy resolves, so no lookup leaves the machine (preview-egress.ts). */
+  setTestNet(net: PreviewTestNet | undefined): void { this.egress.setTestNet(net) }
+
+  /** Tests only: connections the proxy refused. */
+  egressBlocked(): number { return this.egress.blockedCount() }
+
+  /** The app is leaving: every preview ends and the proxy closes. */
+  async dispose(): Promise<void> {
+    this.closeAll()
+    await this.egress.close()
+  }
+
   /** Opens the folder of the page `path` for `partition`, taking away what the partition had. */
   async open(partition: unknown, path: unknown): Promise<PreviewOpened> {
     const host = this.host
@@ -100,7 +127,8 @@ export class HtmlPreviews {
     }
     const preview: Preview = {
       partition, host, ready: undefined, attached: false, guest: undefined,
-      files: new Set(), blocked: new Map(), loading: { url: '', refusal: undefined }, timer: undefined,
+      files: new Set(), blocked: new Map(), blockedCount: 0, pageReported: new Map(), pageReportedCount: 0, gate: newExternalGate(),
+      loading: { url: '', refusal: undefined }, timer: undefined,
     }
     this.previews.set(partition, preview)
     let root: LocalRoot
@@ -119,9 +147,19 @@ export class HtmlPreviews {
       this.end(partition)
       return { ok: false, problem: pageProblem(nameRefusal(basename(path)) ?? 'address', path) }
     }
+    const ses = session.fromPartition(partition)
     try {
-      const ses = session.fromPartition(partition)
       this.lock(ses, partition)
+      // Before anything can load: every connection of the session goes through the proxy, or the preview does not open.
+      await this.egress.attach(ses)
+    } catch {
+      root.revoke()
+      if (!this.isCurrent(preview)) return { ok: false, cancelled: true }
+      this.end(partition)
+      return { ok: false, problem: { kind: 'refused', title: 'A prévia não pôde abrir', text: 'O tether não conseguiu ligar a conferência de rede da prévia, e sem ela a página poderia alcançar este computador e a rede local. Use "Abrir no navegador" ou "Ver código".' } }
+    }
+    if (!this.isCurrent(preview)) { root.revoke(); return { ok: false, cancelled: true } }
+    try {
       ses.protocol.handle(LOCAL_PAGE_SCHEME, createLocalPageHandler(root, {
         network: 'https',
         onServed: real => this.asked(preview, root, real),
@@ -171,7 +209,13 @@ export class HtmlPreviews {
     if (p.timer || !this.isCurrent(p)) return
     p.timer = setTimeout(() => {
       p.timer = undefined
-      if (this.isCurrent(p) && !p.host.isDestroyed()) this.reporter.report({ partition: p.partition, files: [...p.files], blocked: [...p.blocked].map(([url, reason]) => ({ url, reason })) })
+      if (this.isCurrent(p) && !p.host.isDestroyed()) {
+        this.reporter.report({
+          partition: p.partition, files: [...p.files],
+          blocked: [...p.blocked].map(([url, reason]) => ({ url, reason })), blockedCount: p.blockedCount,
+          pageReported: [...p.pageReported].map(([url, reason]) => ({ url, reason })), pageReportedCount: p.pageReportedCount,
+        })
+      }
     }, REPORT_DEBOUNCE_MS)
   }
 
@@ -182,9 +226,17 @@ export class HtmlPreviews {
     this.report(p)
   }
 
+  /** A refusal main itself made (webRequest, the handler, the file: stand-in, an external link held back). */
   private block(p: Preview, url: string, reason: string): void {
-    if (p.blocked.size >= MAX_BLOCKED) return
-    p.blocked.set(shownAddress(url, p.ready?.root.id ?? ''), reason)
+    p.blockedCount++
+    if (p.blocked.size < MAX_BLOCKED) p.blocked.set(shownAddress(url, p.ready?.root.id ?? ''), reason)
+    this.report(p)
+  }
+
+  /** A refusal only the page's console told: kept apart, it never takes the place of a refusal of main's. */
+  private pageReport(p: Preview, url: string, reason: string): void {
+    p.pageReportedCount++
+    if (p.pageReported.size < MAX_PAGE_REPORTED) p.pageReported.set(shownAddress(url, p.ready?.root.id ?? ''), reason)
     this.report(p)
   }
 
@@ -253,6 +305,9 @@ export class HtmlPreviews {
         navigateOnDragDrop: false,
         spellcheck: false,
         enableWebSQL: false,
+        // A page that loops on alert()/confirm(): from the second dialog on, the person can stop the page's dialogs.
+        safeDialogs: true,
+        safeDialogsMessage: 'Impedir esta página de abrir mais avisos',
         // A page that names no charset: as a file: page it was read as UTF-8 (Chromium guesses for local files), and so it still is.
         defaultEncoding: 'UTF-8',
       })
@@ -278,22 +333,28 @@ export class HtmlPreviews {
       this.end(p.partition)
       if (!p.host.isDestroyed()) this.reporter.gone(p.partition)
     })
+    // The person's own presses in the page (a script's click() is not one): what lets an external link leave.
+    guest.on('input-event', (_event, input) => {
+      if (isGestureInput(input.type)) p.gate.lastGesture = Date.now()
+    })
     const navigate = (event: { preventDefault(): void }, url: string): void => {
       const d = decideNavigation(url, root.id)
       if (d.kind === 'allow') return
       event.preventDefault()
-      if (d.kind === 'external') openExternal(d.url)
+      if (d.kind === 'external') this.external(p, d.url)
       else this.block(p, url, d.reason)
     }
     guest.setWindowOpenHandler(({ url }) => {
       const d = decideNavigation(url, root.id)
-      if (d.kind === 'external') openExternal(d.url)
+      if (d.kind === 'external') this.external(p, d.url)
+      else if (d.kind === 'block') this.block(p, url, d.reason)
       return { action: 'deny' }
     })
-    // What Chromium refused before any request (file:, and what the page's policy does not allow): only its log tells.
+    // What Chromium refused before any request (file:, and what the page's policy does not allow): only its log tells, and
+    // the page can write the same lines, so they are listed apart, as reported by the page.
     guest.on('console-message', event => {
       const blocked = event.level === 'error' ? consoleBlock(event.message, root.id) : undefined
-      if (blocked) this.block(p, blocked.url, blocked.reason)
+      if (blocked) this.pageReport(p, blocked.url, blocked.reason)
     })
     guest.on('will-navigate', (event, url) => navigate(event, url))
     guest.on('will-redirect', (event, url) => navigate(event, url))
@@ -305,6 +366,20 @@ export class HtmlPreviews {
       if (!p.host.isDestroyed()) this.reporter.key({ partition: p.partition, key: input.key, code: input.code, control: input.control, shift: input.shift, alt: input.alt, meta: input.meta })
     })
     this.followLoads(p, root, guest)
+  }
+
+  /**
+   * An http(s) link the page wants opened in the system browser: only right after the person's press, within the rate, and
+   * never to this machine or its network (by the text and by the resolved address). A refusal goes to the strip, with no dialog.
+   */
+  private external(p: Preview, url: string): void {
+    const held = passExternalGate(p.gate, Date.now())
+    if (held) { this.block(p, url, held); return }
+    void this.egress.externalProblem(url).then(problem => {
+      if (!this.isCurrent(p)) return
+      if (problem) { this.block(p, url, problem); return }
+      void Promise.resolve(shell.openExternal(url)).catch(() => { /* no browser to open: nothing to tell the page */ })
+    })
   }
 
   /** Tells which local file shows, or why none does: the renderer never reads an internal address. */
@@ -344,12 +419,6 @@ export function guardHtmlPreviews(host: WebContents, previews: HtmlPreviews): vo
 /** The guests of this app (tests count and read them). */
 export function isPreviewGuest(wc: WebContents): boolean {
   return wc.getType() === 'webview'
-}
-
-/** http(s) only (the policy already chose it): looked up on `shell` at call time. */
-function openExternal(url: string): void {
-  if (!/^https?:\/\//i.test(url)) return
-  void Promise.resolve(shell.openExternal(url)).catch(() => { /* no browser to open: nothing to tell the page */ })
 }
 
 /**

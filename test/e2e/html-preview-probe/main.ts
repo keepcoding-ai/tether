@@ -9,7 +9,7 @@
 //   naive      CONTROL: a page of the scheme whose handler has no rule and no header, in a session with no filter. Does the
 //              vector go through a junction, or reach a local server, when nothing stops it?
 //   legacy     the guard of another build, on a file: page (how the test is shown to catch the hole it was written for)
-import { app, BrowserWindow, protocol, session, type Session, type WebContents } from 'electron'
+import { app, BrowserWindow, protocol, session, shell, type Session, type WebContents } from 'electron'
 import { createRequire } from 'node:module'
 import fsp from 'node:fs/promises'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -29,8 +29,14 @@ const OUT = join(base, 'outside')
 const OTHER = join(base, 'other')
 
 app.setPath('userData', join(base, 'userData', arg('group')))
-// Nothing leaves the machine: no name is ever resolved but localhost.
-app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND , EXCLUDE localhost')
+// Nothing leaves the machine. Chromium resolves no name but localhost and two invented ones mapped to this machine (it only
+// resolves at all in the CONTROLS, whose session goes direct); the previews' proxy resolves from TEST_NET, the same map, and
+// is told that cdn.preview.test plays a public site (a CDN) although its server is here.
+const REBIND = 'rebind.preview.test'
+const CDN = 'cdn.preview.test'
+// `MAP *` also maps IP literals: 127.0.0.1 is excluded, or the session could not reach the previews' proxy.
+app.commandLine.appendSwitch('host-resolver-rules', `MAP ${REBIND} 127.0.0.1, MAP ${CDN} 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1`)
+const TEST_NET = { hosts: { [REBIND]: ['127.0.0.1'], [CDN]: ['127.0.0.1'], localhost: ['127.0.0.1'] }, publicStandIns: [CDN] }
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 app.commandLine.appendSwitch('disable-component-update')
 app.on('window-all-closed', () => {})
@@ -47,6 +53,10 @@ fsp.open = (async (...args: Parameters<typeof realOpen>) => {
   return handle
 }) as typeof realOpen
 const openUnder = (dir: string): string[] => opened.filter(o => o.open && o.path.toLowerCase().startsWith(dir.toLowerCase())).map(o => o.path)
+
+// The system browser is never launched: what the product hands it is recorded.
+const external: string[] = []
+;(shell as unknown as { openExternal: (url: string) => Promise<void> }).openExternal = async url => { external.push(url) }
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 const within = <T>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([p.catch(() => fallback), sleep(ms).then(() => fallback)])
@@ -67,6 +77,7 @@ function appWindow(deps?: Partial<LocalFileDeps>) {
   const gone: string[] = []
   const win = new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { webviewTag: true, sandbox: true, contextIsolation: true, nodeIntegration: false } })
   const previews = new HtmlPreviews({ report: r => reports.set(r.partition, r), loaded: l => loads.push(l), gone: p => gone.push(p), key: () => {} }, deps)
+  previews.setTestNet(TEST_NET)
   guardHtmlPreviews(win.webContents, previews)
   return { win, previews, reports, loads, gone }
 }
@@ -405,6 +416,8 @@ async function facts(): Promise<unknown> {
   const prefs = (h.guest as unknown as { getLastWebPreferences(): Record<string, unknown> }).getLastWebPreferences()
   const result: Record<string, unknown> = {
     prefs: { sandbox: prefs.sandbox, webSecurity: prefs.webSecurity, contextIsolation: prefs.contextIsolation, nodeIntegration: prefs.nodeIntegration, preload: prefs.preload },
+    safeDialogs: prefs.safeDialogs,
+    proxy: await h.session.resolveProxy(`https://${CDN}/`),
     persistent: h.session.isPersistent(), isDefault: h.session === session.defaultSession, webrtc: h.guest.getWebRTCIPHandlingPolicy(),
     schemeInDefaultSession: protocol.isProtocolHandled('tether-file'), type: h.guest.getType(),
     page: await h.guest.executeJavaScript(`(async () => ({ secure: isSecureContext, serviceWorker: 'serviceWorker' in navigator, webTransport: 'WebTransport' in globalThis,
@@ -465,7 +478,8 @@ async function blockedReport(): Promise<unknown> {
     new Worker(URL.createObjectURL(new Blob(["fetch('https://localhost/from-worker').catch(() => {}); fetch('http://example.invalid/from-worker').catch(() => {})"])))
   } 1`)
   await sleep(1500)
-  const result = { blocked: h.app.reports.get(h.partition)?.blocked ?? [], console: lines }
+  const report = h.app.reports.get(h.partition)
+  const result = { blocked: report?.blocked ?? [], pageReported: report?.pageReported ?? [], console: lines }
   h.close()
   return result
 }
@@ -514,7 +528,154 @@ async function reloads(): Promise<unknown> {
   return result
 }
 
-const GROUPS: Record<string, () => Promise<unknown>> = { reloads, reading, legacy, twoPreviews, names, site, revoking, attaching, races, problems, facts, localNetwork, blockedReport }
+/**
+ * Temper's T1, T2 and T4: what passes webRequest and still reaches this machine — a name that resolves here, a shared worker's
+ * WebSocket from a public frame, WebRTC's TURN over TCP. `control`: the same preview with its session sent direct (the
+ * previews' proxy off), to show each vector does reach the server when nothing else stops it.
+ */
+async function egress(): Promise<unknown> {
+  const cases: Array<{ id: string; where: 'page' | 'frame'; kind: string; op: string; url: (port: number) => string }> = [
+    { id: 'name: page fetch', where: 'page', kind: 'page', op: 'fetch', url: p => `https://${REBIND}:${p}/x.js` },
+    { id: 'name: worker fetch', where: 'page', kind: 'worker(blob)', op: 'fetch', url: p => `https://${REBIND}:${p}/x.js` },
+    { id: 'name: shared worker fetch', where: 'page', kind: 'sharedworker(blob)', op: 'fetch', url: p => `https://${REBIND}:${p}/x.js` },
+    { id: 'frame: shared worker wss localhost', where: 'frame', kind: 'sharedworker(blob)', op: 'ws', url: p => `wss://localhost:${p}/ws` },
+    { id: 'frame: data shared worker wss localhost', where: 'frame', kind: 'sharedworker(data)', op: 'ws', url: p => `wss://localhost:${p}/ws` },
+    { id: 'frame: page wss name', where: 'frame', kind: 'page', op: 'ws', url: p => `wss://${REBIND}:${p}/ws` },
+    { id: 'turns: page', where: 'page', kind: 'page', op: 'rtc', url: p => `turns:localhost:${p}?transport=tcp` },
+    { id: 'turns: frame', where: 'frame', kind: 'page', op: 'rtc', url: p => `turns:localhost:${p}?transport=tcp` },
+  ]
+  const rows: unknown[] = []
+  const jobs = cases.flatMap(c => (['product', 'control'] as const).map(mode => ({ ...c, mode })))
+  await pool(jobs, async ({ id, where, kind, op, url, mode }) => {
+    const server = await localTls()
+    const cdn = await localTls({ '/frame.html': '<!doctype html><meta charset="utf-8"><title>frame</title><p>public frame</p>' })
+    let h: Awaited<ReturnType<typeof openPreview>> | undefined
+    try {
+      h = await openPreview(join(IN, 'page.html'))
+      h.session.setCertificateVerifyProc((_request, callback) => callback(0))
+      if (mode === 'control') { await h.session.setProxy({ mode: 'direct' }); await h.session.closeAllConnections() }
+      let target: { executeJavaScript(code: string): Promise<unknown> } = h.guest
+      if (where === 'frame') {
+        const guest = h.guest
+        await guest.executeJavaScript(`{ const f = document.createElement('iframe'); f.src = 'https://${CDN}:${cdn.port}/frame.html'; document.body.append(f) } 1`)
+        await until(() => guest.mainFrame.frames.some(f => f.url.startsWith(`https://${CDN}`)), 5000)
+        const frame = guest.mainFrame.frames.find(f => f.url.startsWith(`https://${CDN}`))
+        if (!frame) { rows.push({ id, mode, error: 'the public frame did not load' }); return }
+        target = frame
+      }
+      await target.executeJavaScript(pageLib)
+      const page = await within(target.executeJavaScript(`__probe.net(${JSON.stringify(kind)}, ${JSON.stringify(op)}, ${JSON.stringify(url(server.port))})`) as Promise<unknown>, 8000, { ok: false, how: 'no answer' })
+      await sleep(300)
+      rows.push({ id, mode, reached: server.seen.tcp, page, frameRequests: cdn.seen.requests })
+    } catch (e) {
+      rows.push({ id, mode, error: String(e) })
+    } finally { h?.close(); server.close(); cdn.close() }
+  })
+  return rows
+}
+
+/**
+ * Temper's T3: what a page can make the system browser open. Without a press of the person (the page's own code, a script's
+ * click()) nothing; with one, a public address once per press and a few times a minute, and never this machine or its network.
+ */
+async function externalLinks(): Promise<unknown> {
+  const result: Record<string, { opened: string[]; blocked: string[] }> = {}
+  const run = async (name: string, code: string, presses: number): Promise<void> => {
+    const before = external.length
+    const h = await openPreview(join(IN, 'page.html'))
+    await h.guest.executeJavaScript(`{ const b = document.createElement('button'); b.textContent = 'go'; b.style.cssText = 'position:fixed;left:0;top:0;width:300px;height:200px'; b.onclick = () => { ${code} }; document.body.append(b) } 1`)
+    if (presses === 0) await h.guest.executeJavaScript(`setTimeout(() => { ${code} }, 0); 1`, false)
+    for (let i = 0; i < presses; i++) {
+      h.guest.sendInputEvent({ type: 'mouseDown', x: 60, y: 60, button: 'left', clickCount: 1 })
+      h.guest.sendInputEvent({ type: 'mouseUp', x: 60, y: 60, button: 'left', clickCount: 1 })
+      await sleep(200)
+    }
+    await sleep(1200)
+    result[name] = { opened: external.slice(before), blocked: (h.app.reports.get(h.partition)?.blocked ?? []).map(b => b.reason) }
+    h.close()
+  }
+  const PUBLIC = `https://${CDN}/docs`
+  // No press.
+  await run('none: location to localhost', "location.href = 'http://localhost:9/nav?stolen=1'", 0)
+  await run('none: window.open loopback', "window.open('http://127.0.0.1:9/open')", 0)
+  await run('none: window.open LAN', "window.open('http://192.168.0.7/router/reboot')", 0)
+  await run('none: location to [::1]', "location.href = 'http://[::1]:9/v6'", 0)
+  await run('none: meta refresh', "{ const m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = '0;url=http://localhost:9/meta'; document.head.append(m) }", 0)
+  await run('none: script click on a target=_blank link', "{ const a = document.createElement('a'); a.href = 'http://localhost:9/anchor'; a.target = '_blank'; document.body.append(a); a.click() }", 0)
+  await run('none: public, 30 times', `for (let i = 0; i < 30; i++) window.open('${PUBLIC}?' + i)`, 0)
+  // A press of the person.
+  await run('press: public (control)', `window.open('${PUBLIC}')`, 1)
+  await run('press: location to a public link (control)', `location.href = '${PUBLIC}'`, 1)
+  await run('press: localhost', "window.open('http://localhost:9/x')", 1)
+  await run('press: a name that resolves here', `window.open('https://${REBIND}/x')`, 1)
+  await run('press: LAN', "window.open('http://192.168.0.7/router/reboot')", 1)
+  await run('press: a name that does not resolve', "window.open('https://nowhere.preview.test/x')", 1)
+  await run('press: public, 30 times', `for (let i = 0; i < 30; i++) window.open('${PUBLIC}?' + i)`, 1)
+  await run('presses: public, 8 presses', `window.open('${PUBLIC}')`, 8)
+  return result
+}
+
+/** Temper's T5: lines the page writes to its console never push out, nor pass for, what main refused. */
+async function consoleForgery(): Promise<unknown> {
+  const h = await openPreview(join(IN, 'page.html'))
+  await h.guest.executeJavaScript("for (let i = 0; i < 60; i++) console.error('Not allowed to load local resource: C:/Users/fake/.ssh/id_rsa_' + i); 1")
+  await sleep(500)
+  await h.guest.executeJavaScript("{ fetch('https://localhost/real-local').catch(() => {}); fetch('https://192.168.0.7/real-lan').catch(() => {}) } 1")
+  await sleep(800)
+  const report = h.app.reports.get(h.partition)
+  h.close()
+  return report
+}
+
+/** Answers the page asks for and never reads: how many hold a handle in main, and what the rest get. */
+async function unread(): Promise<unknown> {
+  const h = await openPreview(join(IN, 'page.html'))
+  const n = 400
+  await h.guest.executeJavaScript(`window.__keep = []; window.__st = { ok: 0, busy: 0, other: 0, fail: 0 }; for (let i = 0; i < ${n}; i++) fetch('big.bin?' + i).then(r => { __keep.push(r); r.status === 200 ? __st.ok++ : r.status === 503 ? __st.busy++ : __st.other++ }, () => { __st.fail++ }); 1`)
+  let page: { ok: number; busy: number; other: number; fail: number } = { ok: 0, busy: 0, other: 0, fail: 0 }
+  let peak = 0
+  for (let i = 0; i < 40; i++) {
+    await sleep(250)
+    peak = Math.max(peak, openUnder(IN).length)
+    page = await within(h.guest.executeJavaScript('__st') as Promise<typeof page>, 2000, page)
+    if (page.ok + page.busy + page.other + page.fail >= n) break
+  }
+  await sleep(500)
+  peak = Math.max(peak, openUnder(IN).length)
+  // Another preview still loads meanwhile, and the busy one recovers once it reads.
+  const other = await openPreview(join(OTHER, 'page.html'))
+  const otherRead = await within(other.guest.executeJavaScript("fetch('data.txt').then(r => r.status)") as Promise<unknown>, 4000, 'no answer')
+  other.close()
+  await h.guest.executeJavaScript('for (const r of __keep) r.body && r.body.cancel().catch(() => {}); __keep = []; 1')
+  await sleep(800)
+  const after = await within(h.guest.executeJavaScript("fetch('data.txt').then(r => r.status)") as Promise<unknown>, 4000, 'no answer')
+  h.close()
+  await sleep(800)
+  return { n, page, peak, otherRead, after, openAfterClose: openUnder(IN).length }
+}
+
+/** An ordinary page with a script from a CDN (a public stand-in here): it loads through the proxy. A local name does not. */
+async function cdnPage(): Promise<unknown> {
+  const server = await localTls()
+  writeFileSync(join(IN, 'cdn.html'), `<!doctype html><meta charset="utf-8"><title>cdn</title><script src="https://${CDN}:${server.port}/lib.js"></script><p>cdn</p>`)
+  const h = await openPreview(join(IN, 'page.html'))
+  const lines: string[] = []
+  h.session.webRequest.onErrorOccurred(d => { lines.push(`error ${d.url} ${d.error}`) })
+  // Before the page that uses the CDN loads: the test's certificate stands for the CDN's valid one.
+  h.session.setCertificateVerifyProc((_request, callback) => callback(0))
+  await h.guest.loadURL(h.addressOf('cdn.html')).catch(() => {})
+  await until(async () => !h.guest.isLoading() && (await h.guest.executeJavaScript('globalThis.__mark === "net-ok"')) === true, 6000)
+  const cdn = { mark: await h.guest.executeJavaScript('globalThis.__mark ?? null'), requests: server.seen.requests }
+  const before = server.seen.tcp
+  await h.guest.executeJavaScript(`new Promise(r => { const s = document.createElement('script'); s.src = 'https://${REBIND}:${server.port}/local.js'; s.onload = () => r('loaded'); s.onerror = () => r('error'); document.head.append(s) })`)
+  const local = { reached: server.seen.tcp - before }
+  const diag = { errors: lines, proxyRefused: h.app.previews.egressBlocked(), report: h.app.reports.get(h.partition) }
+  h.close()
+  server.close()
+  return { cdn, local, diag }
+}
+
+const GROUPS: Record<string, () => Promise<unknown>> = { reloads, reading, legacy, twoPreviews, names, site, revoking, attaching, races, problems, facts, localNetwork, blockedReport, egress, externalLinks, consoleForgery, unread, cdnPage }
 
 void app.whenReady().then(async () => {
   const limit = setTimeout(() => app.exit(3), 150_000)

@@ -84,6 +84,8 @@ before(async () => {
   copyFileSync(join(root, 'node_modules', 'monaco-editor', 'esm', 'vs', 'base', 'browser', 'ui', 'codicons', 'codicon', 'codicon.ttf'), join(page, 'font.ttf'))
   writeFileSync(join(page, 'media.wav'), wav(5))
   writeFileSync(join(page, 'worker-only.txt'), 'INSIDE-OK\n')
+  // Larger than what Chromium reads ahead of a page that does not read: its handle stays open in main.
+  writeFileSync(join(page, 'big.bin'), Buffer.alloc(8 * 1024 * 1024, 0x41))
   writeFileSync(join(page, 'site.css'), '@font-face { font-family: Site; src: url("font.ttf") } body { font-family: Site } #box { width: 123px }')
   writeFileSync(join(page, 'site.mjs'), `import { mark } from './module.mjs'
 const site = { mark, text: (await (await fetch('data.txt')).text()).trim() }
@@ -257,6 +259,8 @@ test('a page that cannot show says why', async () => {
 test('the session and the guest are locked; a guest that goes by itself is told', async () => {
   const r = await run<Record<string, any>>('facts')
   assert.deepEqual(r.prefs, { sandbox: true, webSecurity: true, contextIsolation: true, nodeIntegration: false })
+  assert.equal(r.safeDialogs, true, 'a page looping on alert() can be stopped by the person')
+  assert.match(r.proxy, /^PROXY 127\.0\.0\.1:\d+$/, 'the session goes through the previews\' egress proxy')
   assert.equal(r.type, 'webview')
   assert.equal(r.persistent, false)
   assert.equal(r.isDefault, false)
@@ -278,8 +282,11 @@ test('a reload ends, after refused loads and refused navigations too', async () 
 })
 
 test('what the strip counts as blocked', async () => {
-  const r = await run<{ blocked: Array<{ url: string; reason: string }>; console: string[] }>('blockedReport')
-  const shown = new Map(r.blocked.map(b => [b.url, b.reason]))
+  const r = await run<{ blocked: Array<{ url: string; reason: string }>; pageReported: Array<{ url: string; reason: string }>; console: string[] }>('blockedReport')
+  // What main refused, and apart what only the console told (Chromium's own refusals, which a page can also forge).
+  const shown = new Map([...r.blocked, ...r.pageReported].map(b => [b.url, b.reason]))
+  for (const url of ['https://localhost/data', 'https://localhost/from-worker', 'https://192.168.0.7/lan.png']) assert.ok(r.blocked.some(b => b.url === url), `${url} is main's own refusal`)
+  assert.ok(r.pageReported.some(b => b.url.startsWith('file:')), 'a file: address is only told by the console')
   const outside = (name: string): string => `${pathToFileURL(join(base, 'outside', name)).href}`
   for (const [url, reason] of [
     ['http://example.invalid/plain.png', 'sem criptografia (use https)'], ['http://example.invalid/data', 'sem criptografia (use https)'], ['ws://example.invalid/plain', 'sem criptografia (use https)'],
@@ -298,4 +305,64 @@ test('the local network: no fetch, script or WebSocket reaches a server of this 
   t.diagnostic(`control: ${control.length} of ${rows.length / 2} reach the server when nothing protects it; without control: ${rows.filter(r => r.mode === 'naive' && !r.reached).map(r => `${r.kind} ${r.op}`).join(', ') || 'none'}`)
   for (const id of ['page ws', 'worker(blob) ws', 'sharedworker(own) ws', 'sharedworker(blob) ws', 'sharedworker(own) fetch', 'sharedworker(blob) fetch', 'worker(own) fetch']) assert.ok(control.includes(id), `control: ${id}`)
   assert.deepEqual(reached('product'), [])
+})
+
+type EgressRow = { id: string; mode: 'product' | 'control'; reached?: number; frameRequests?: number; page?: unknown; error?: string }
+test('by the address, not the name: a name that resolves here, a public frame\'s shared worker and TURN over TCP reach nothing (Temper T1, T2, T4)', async t => {
+  const rows = await run<EgressRow[]>('egress')
+  assert.deepEqual(rows.filter(r => r.error), [], 'every case ran (the public frame loads through the proxy)')
+  const reached = (mode: string): string[] => rows.filter(r => r.mode === mode && (r.reached ?? 0) > 0).map(r => r.id).sort()
+  t.diagnostic(`control (proxy off): ${reached('control').join(', ')}`)
+  // With the proxy off, each kind of hole is open again: these are the vectors that reached the server before the fix.
+  for (const id of ['name: page fetch', 'name: worker fetch', 'name: shared worker fetch', 'frame: shared worker wss localhost', 'frame: page wss name', 'turns: page']) assert.ok(reached('control').includes(id), `control: ${id} reaches the server with the proxy off`)
+  assert.deepEqual(reached('product'), [])
+  assert.ok(rows.filter(r => r.mode === 'product' && r.id.startsWith('frame')).every(r => (r.frameRequests ?? 0) > 0), 'the public frame really loaded')
+})
+
+type External = Record<string, { opened: string[]; blocked: string[] }>
+test('the system browser: only after the person\'s press, once per press, a few a minute, never this machine or its network (Temper T3)', async () => {
+  const r = await run<External>('externalLinks')
+  const PUBLIC = 'https://cdn.preview.test/docs'
+  for (const [name, { opened, blocked }] of Object.entries(r).filter(([n]) => n.startsWith('none:'))) {
+    assert.deepEqual(opened, [], name)
+    if (name !== 'none: meta refresh') assert.ok(blocked.includes('aberto sem clique ou tecla da pessoa na página'), `${name}: the strip says why (${blocked.join(', ')})`)
+  }
+  assert.deepEqual(r['press: public (control)']!.opened, [PUBLIC], 'control: a press opens a public link')
+  assert.deepEqual(r['press: location to a public link (control)']!.opened, [PUBLIC])
+  for (const name of ['press: localhost', 'press: a name that resolves here', 'press: LAN', 'press: a name that does not resolve']) {
+    assert.deepEqual(r[name]!.opened, [], name)
+    assert.ok(r[name]!.blocked.some(b => /máquina ou da rede local/.test(b)), `${name}: ${r[name]!.blocked.join(', ')}`)
+  }
+  assert.equal(r['press: public, 30 times']!.opened.length, 1, 'one press, one open')
+  assert.equal(r['presses: public, 8 presses']!.opened.length, 5, 'at most 5 a minute')
+  assert.ok(r['presses: public, 8 presses']!.blocked.includes('aberturas demais em pouco tempo'))
+})
+
+type Report = { blocked: Array<{ url: string; reason: string }>; blockedCount: number; pageReported: Array<{ url: string; reason: string }>; pageReportedCount: number }
+test('lines the page writes to its console never push out, nor pass for, main\'s refusals (Temper T5)', async () => {
+  const r = await run<Report>('consoleForgery')
+  assert.deepEqual(r.blocked.map(b => b.url).sort(), ['https://192.168.0.7/real-lan', 'https://localhost/real-local'])
+  assert.equal(r.blockedCount, 2)
+  assert.equal(r.pageReportedCount, 60, 'counted apart, every one')
+  assert.equal(r.pageReported.length, 20, 'listed apart, the first ones')
+  assert.ok(r.pageReported.every(b => b.url.includes('fake')))
+})
+
+test('answers never read: at most MAX_OPEN_ANSWERS handles in main, the rest 503, another preview unaffected, all closed at the end', async () => {
+  const { MAX_OPEN_ANSWERS } = await import('../../app/main/local-page/handler.ts')
+  const r = await run<{ n: number; page: { ok: number; busy: number; other: number; fail: number }; peak: number; otherRead: unknown; after: unknown; openAfterClose: number }>('unread')
+  assert.ok(r.peak <= MAX_OPEN_ANSWERS, `at most ${MAX_OPEN_ANSWERS} handles at once (${r.peak})`)
+  assert.ok(r.peak >= MAX_OPEN_ANSWERS - 8, `control: the page did hold its answers open (${r.peak})`)
+  assert.ok(r.page.busy > 0, `the rest got 503 (${JSON.stringify(r.page)})`)
+  assert.equal(r.page.ok + r.page.busy + r.page.fail + r.page.other, r.n, 'every request was answered')
+  assert.equal(r.otherRead, 200, 'another preview still reads its folder')
+  assert.equal(r.after, 200, 'and the page itself, once it lets go')
+  assert.equal(r.openAfterClose, 0)
+})
+
+test('an ordinary page with an https CDN still loads, through the proxy; a local name does not', async () => {
+  const r = await run<{ cdn: { mark: unknown; requests: number }; local: { reached: number } }>('cdnPage')
+  assert.equal(r.cdn.mark, 'net-ok')
+  assert.ok(r.cdn.requests > 0)
+  assert.equal(r.local.reached, 0)
 })

@@ -19,3 +19,14 @@ export function previewPartition(paneId: string, generation: number): string {
 export function blockedLabel(count: number): string {
   return count === 1 ? '1 recurso bloqueado' : `${count} recursos bloqueados`
 }
+
+/**
+ * The whole note: the refusals main made, then, apart, what only the page's own console said ("3 recursos bloqueados · 2
+ * avisos da página"). Empty when there is neither.
+ */
+export function stripLabel(blocked: number, pageReported: number): string {
+  const parts: string[] = []
+  if (blocked > 0) parts.push(blockedLabel(blocked))
+  if (pageReported > 0) parts.push(pageReported === 1 ? '1 aviso da página' : `${pageReported} avisos da página`)
+  return parts.join(' · ')
+}

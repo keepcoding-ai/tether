@@ -28,7 +28,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 
-type Html = { id: string; path: string; currentPath: string; url: string; partition: string; contentsId: number | undefined; files: string[]; blocked: Array<{ url: string; reason: string }>; loads: number; scroll: { x: number; y: number }; state: string | undefined; visible: boolean }
+type Html = { id: string; path: string; currentPath: string; url: string; partition: string; contentsId: number | undefined; files: string[]; blocked: Array<{ url: string; reason: string }>; blockedCount: number; pageReported: Array<{ url: string; reason: string }>; pageReportedCount: number; loads: number; scroll: { x: number; y: number }; state: string | undefined; visible: boolean }
 type Note = { id: string; path: string; text: string; cursor?: { lineNumber: number; column: number } }
 type Hooks = {
   panelIds(): string[]
@@ -75,8 +75,9 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   env.TETHER_PIPE = pipe
   env.TETHER_HOME = home
   env.TETHER_E2E_HIDDEN = '1'
-  // No name is resolved but localhost: the page's https CDN fails here, at once, and nothing leaves the machine.
-  const app = await _electron.launch({ executablePath: electronPath, args: [mainPath, '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost'], env })
+  // No name is resolved but localhost: the page's https CDN fails here, at once, and nothing leaves the machine. `MAP *` also
+  // maps IP literals: 127.0.0.1 is excluded, or the previews could not reach their egress proxy.
+  const app = await _electron.launch({ executablePath: electronPath, args: [mainPath, '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1'], env })
   const page = await app.firstWindow()
   page.setDefaultTimeout(15_000)
   page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
@@ -90,6 +91,10 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
     shell.openExternal = async (url: string) => { g.__external.push(url) }
     shell.openPath = async (p: string) => { g.__paths.push(p); return '' }
   })
+  // The previews' proxy resolves only these (every other name fails): example.com plays a public site, its address is this
+  // machine (nothing listens on 443 here), so a link to it may leave for the "system browser" and nothing leaves the machine.
+  await waitUntil(() => app.evaluate(() => (globalThis as { __htmlPreviews?: unknown }).__htmlPreviews !== undefined))
+  await app.evaluate(() => (globalThis as unknown as { __htmlPreviews: { setTestNet(net: unknown): void } }).__htmlPreviews.setTestNet({ hosts: { 'example.com': ['127.0.0.1'] }, publicStandIns: ['example.com'] }))
   return { app, page }
 }
 
@@ -210,7 +215,8 @@ Promise.all([
 `
 
 test('app html-preview: Ctrl+click opens a running page in an isolated webview; policy, links, chords, live reload, resume', async () => {
-  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  // A test build: the previews' proxy takes its names from the test (__htmlPreviews), so no lookup leaves the machine.
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-htmlp-'))
@@ -298,16 +304,18 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     const images = await inGuest<Record<string, number>>(app, gid, "Object.fromEntries([...document.images].map(i => [i.id, i.naturalWidth]))")
     assert.ok(images.in! > 0, 'the image of the page\'s folder loaded')
     assert.equal(images.out, 0, 'the image outside the folder did not')
-    await page.waitForFunction(id => (window.__tether.htmlPreview(id)?.blocked.length ?? 0) >= 4, demoId)
+    await page.waitForFunction(id => { const s = window.__tether.htmlPreview(id); return (s?.blocked.length ?? 0) + (s?.pageReported.length ?? 0) >= 5 }, demoId)
     const snap = await html(demoId)
-    const blocked = snap.blocked.map(b => b.url.toLowerCase())
+    // What main refused, and apart what only the page's console told (Chromium's own refusals of file: and http:).
+    const blocked = [...snap.blocked, ...snap.pageReported].map(b => b.url.toLowerCase())
+    assert.ok(snap.blocked.some(b => b.url === 'https://192.168.0.7/p.png'), 'the LAN address is main\'s own refusal')
     for (const needle of ['/outside/out.png', '/outside/secret.html', '/outside/evil.js', 'http://example.com/p.png', 'https://192.168.0.7/p.png']) {
       assert.ok(blocked.some(u => u.includes(needle.toLowerCase())), `refused: ${needle} (${blocked.join(' | ')})`)
     }
     assert.ok(!blocked.some(u => u.includes('cdn.example.invalid')), 'an https CDN is allowed as a sub-resource (the request is made; the host does not exist here)')
     assert.ok(snap.files.some(f => same(f, join(dir, 'ext.js'))) && snap.files.some(f => same(f, join(dir, 'img', 'in.png'))) && snap.files.some(f => same(f, join(dir, 'next.html'))), `the page's own files are reported (${snap.files.join(', ')})`)
     assert.ok(!snap.files.some(f => /outside/i.test(f)), 'nothing outside the folder is reported as loaded')
-    assert.match(await page.locator(`.html-preview[data-preview-id="${demoId}"] .hp-blocked`).innerText(), /\d+ recursos bloqueados/)
+    assert.match(await page.locator(`.html-preview[data-preview-id="${demoId}"] .hp-blocked`).innerText(), /\d+ recursos? bloqueados? · \d+ avisos? da página/, 'main\'s refusals, and apart what only the page\'s console told')
 
     // 4. Links.
     await clickIn(app, gid, '#ext')

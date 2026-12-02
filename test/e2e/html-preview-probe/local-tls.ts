@@ -32,13 +32,18 @@ export interface LocalTls {
   close(): void
 }
 
-/** Answers every request with text and script that carry `net-ok`, and accepts every WebSocket. */
-export async function localTls(): Promise<LocalTls> {
+/**
+ * Answers every request with text and script that carry `net-ok` (or the page of `pages` named by its path), and accepts
+ * every WebSocket. On 127.0.0.1: the names the tests map to this machine are mapped there.
+ */
+export async function localTls(pages: Record<string, string> = {}): Promise<LocalTls> {
   made ??= certificate()
   const seen = { tcp: 0, requests: 0, sockets: 0 }
   const open = new Set<{ destroy(): void }>()
-  const server = createServer(made, (_req, res) => {
+  const server = createServer(made, (req, res) => {
     seen.requests++
+    const page = Object.hasOwn(pages, req.url ?? '') ? pages[req.url!] : undefined
+    if (page !== undefined) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(page); return }
     res.writeHead(200, { 'content-type': 'text/javascript', 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin' })
     res.end("globalThis.__mark = 'net-ok'")
   })
@@ -49,6 +54,6 @@ export async function localTls(): Promise<LocalTls> {
     socket.on('error', () => {})
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
   })
-  await new Promise<void>((ok, no) => { server.once('error', no); server.listen(0, 'localhost', ok) })
+  await new Promise<void>((ok, no) => { server.once('error', no); server.listen(0, '127.0.0.1', ok) })
   return { port: (server.address() as AddressInfo).port, seen, close: () => { for (const c of open) c.destroy(); server.close() } }
 }

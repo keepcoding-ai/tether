@@ -72,7 +72,16 @@ export interface ExtObjects {
  * What main learned of an HTML preview's page (app/main/html-preview-main.ts): the files of its folder it asked for (real
  * paths, as the pane's folder spells them) and what the policy refused. No internal address ever appears here.
  */
-export interface PreviewReport { partition: string; files: string[]; blocked: Array<{ url: string; reason: string }> }
+export interface PreviewReport {
+  partition: string
+  files: string[]
+  /** What main refused (filters, handler, external links held back): the first ones, and how many in all. */
+  blocked: Array<{ url: string; reason: string }>
+  blockedCount: number
+  /** What only the page's console said was refused (the page can write those lines itself): listed and counted apart. */
+  pageReported: Array<{ url: string; reason: string }>
+  pageReportedCount: number
+}
 /** Why a preview shows no page, as the person reads it. */
 export interface PreviewProblem { kind: 'missing' | 'refused' | 'failed'; title: string; text: string }
 /** The answer to "open this page": the internal address the webview must be given, exactly; `cancelled` when it was closed meanwhile. */

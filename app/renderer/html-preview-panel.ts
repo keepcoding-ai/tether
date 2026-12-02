@@ -13,7 +13,7 @@ import { icon, setIcon } from './icons.ts'
 import type { NoteIo, NotePanel } from './note-panel.ts'
 import type { PreviewPane } from './preview-pane.ts'
 import type { PreviewKey, PreviewLoaded, PreviewOpened, PreviewProblem, PreviewReport } from '../shared/api.ts'
-import { blockedLabel, pathKey, previewPartition } from '../shared/html-preview.ts'
+import { pathKey, previewPartition, stripLabel } from '../shared/html-preview.ts'
 import { noteTitle } from '../shared/notes.ts'
 import { previewParams, previewTitle } from '../shared/preview.ts'
 import { followActive } from './focus-follow.ts'
@@ -68,6 +68,10 @@ export interface HtmlPreviewSnapshot {
   /** Files of the page's folder it loaded (main's report) and what the policy refused. */
   files: string[]
   blocked: Array<{ url: string; reason: string }>
+  blockedCount: number
+  /** What only the page's console said (listed and counted apart). */
+  pageReported: Array<{ url: string; reason: string }>
+  pageReportedCount: number
   /** How many times the page was loaded or reloaded by this pane. */
   loads: number
   scroll: { x: number; y: number }
@@ -100,6 +104,9 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
   private pollTimer: ReturnType<typeof setInterval> | undefined
   private files: string[] = []
   private blocked: Array<{ url: string; reason: string }> = []
+  private blockedCount = 0
+  private pageReported: Array<{ url: string; reason: string }> = []
+  private pageReportedCount = 0
   /** What this pane watches: path key → the path as given to the watcher (unwatched with the same spelling). */
   private watched = new Map<string, string>()
   private stateName: string | undefined
@@ -306,6 +313,9 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     if (this.disposed) return
     this.files = report.files
     this.blocked = report.blocked
+    this.blockedCount = report.blockedCount
+    this.pageReported = report.pageReported
+    this.pageReportedCount = report.pageReportedCount
     const want = new Set([pathKey(this.path), ...report.files.map(pathKey)])
     for (const key of [...this.watched.keys()]) if (!want.has(key)) this.unwatch(key)
     for (const file of [this.path, ...report.files]) this.watch(file)
@@ -336,6 +346,9 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     this.api?.setTitle(previewTitle(path))
     this.files = []
     this.blocked = []
+    this.blockedCount = 0
+    this.pageReported = []
+    this.pageReportedCount = 0
     this.host.onParamsChange(this)
     void this.mount() // `currentPath` is the new file from here on
     this.paintStrip()
@@ -360,10 +373,15 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     const shown = this.currentPath || this.path
     this.strip.name.textContent = noteTitle(shown)
     this.strip.name.title = shown
-    const n = this.blocked.length
-    this.strip.blocked.hidden = n === 0
-    this.strip.blockedText.textContent = n === 0 ? '' : ` ${blockedLabel(n)}`
-    this.strip.blocked.title = n === 0 ? '' : `Bloqueado pela política da prévia (só a pasta da página e https):\n${this.blocked.slice(0, 8).map(b => `${b.url} — ${b.reason}`).join('\n')}${n > 8 ? `\n… e mais ${n - 8}` : ''}`
+    const label = stripLabel(this.blockedCount, this.pageReportedCount)
+    const list = (items: Array<{ url: string; reason: string }>, count: number): string =>
+      `${items.slice(0, 8).map(b => `${b.url} — ${b.reason}`).join('\n')}${count > 8 ? `\n… e mais ${count - 8}` : ''}`
+    const parts: string[] = []
+    if (this.blockedCount > 0) parts.push(`Bloqueado pela política da prévia (só a pasta da página e https):\n${list(this.blocked, this.blockedCount)}`)
+    if (this.pageReportedCount > 0) parts.push(`Informado pela própria página, sem conferência do tether:\n${list(this.pageReported, this.pageReportedCount)}`)
+    this.strip.blocked.hidden = label === ''
+    this.strip.blockedText.textContent = label === '' ? '' : ` ${label}`
+    this.strip.blocked.title = parts.join('\n\n')
   }
 
   private showState(ic: Parameters<typeof icon>[0], title: string, text: string): void {
@@ -388,7 +406,8 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     try { if (this.ready) { contentsId = this.webview?.getWebContentsId(); url = this.webview?.getURL() ?? '' } } catch { /* not attached */ }
     return {
       id: this.id, kind: 'html', path: this.path, currentPath: this.currentPath, url, partition: this.partition, contentsId,
-      files: [...this.files], blocked: [...this.blocked], loads: this.loads, scroll: { ...this.scroll }, state: this.stateName,
+      files: [...this.files], blocked: [...this.blocked], blockedCount: this.blockedCount,
+      pageReported: [...this.pageReported], pageReportedCount: this.pageReportedCount, loads: this.loads, scroll: { ...this.scroll }, state: this.stateName,
       visible: this.api?.isVisible ?? false,
     }
   }

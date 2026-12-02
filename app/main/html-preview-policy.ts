@@ -5,11 +5,14 @@
 // The page lives at an internal address, `tether-file://<id>/…` (app/main/local-page): the handler of that address opens the
 // files and is the only door to the disk. A `file:` URL is refused whoever asks: from a `file:` page, workers read any file of
 // the disk without passing through webRequest. Here:
-//   - top-level navigation: the preview's own id moves the preview; `http(s)` leaves for the system browser; the rest is refused;
+//   - top-level navigation: the preview's own id moves the preview; `http(s)` may leave for the system browser (see "the system
+//     browser" below); the rest is refused;
 //   - sub-resources (scripts, styles, images, fonts, fetches, frames) come from the own id, from `https:` (CDNs, web fonts: the
 //     previews the agents write use them), `wss:`, `data:` and `blob:`. Plain `http:`/`ws:` and any host that names this machine
 //     or its network (localhost, loopback, private ranges, link-local, `.local`) are refused: a page of ours must not probe
-//     services the person runs, and a referer-less request over plain text is not worth the risk;
+//     services the person runs, and a referer-less request over plain text is not worth the risk. This judges the NAME, to
+//     tell the strip why; the address a name resolves to is judged at connection time by the previews' egress proxy
+//     (app/main/preview-egress.ts), which also sees what never passes here (a shared worker's WebSocket, WebRTC over TCP);
 //   - everything else (another preview's id, `file:`, `ftp:`, `devtools:`, `chrome-extension:`, `view-source:`…) is refused.
 import { LOCAL_PAGE_SCHEME } from './local-page/address.ts'
 import { REFUSAL_TEXT, type Refusal } from './local-page/refusal.ts'
@@ -93,6 +96,42 @@ export function decideNavigation(url: string, id: string): NavigationDecision {
   return { kind: 'block', reason: d.allow ? `protocolo ${parsed.protocol} não permitido` : d.reason }
 }
 
+// ---------- the system browser ----------
+// A page cannot send the person's own browser (outside the sandbox, with her cookies) anywhere by itself: an external link
+// opens only right after her own click, tap or key press in the page, once per press, a few times a minute at most, and
+// never to this machine or its network (judged by the address too: app/main/preview-egress.ts).
+
+/** How long after the person's press in the page (main sees it as an input event of the guest) a link may still leave. */
+export const EXTERNAL_GESTURE_MS = 2_000
+/** At most EXTERNAL_RATE_MAX external opens per preview in any EXTERNAL_RATE_WINDOW_MS. */
+export const EXTERNAL_RATE_MAX = 5
+export const EXTERNAL_RATE_WINDOW_MS = 60_000
+
+/** The input events that count as the person's press (a move or a wheel does not). */
+export function isGestureInput(type: string): boolean {
+  return type === 'mouseDown' || type === 'keyDown' || type === 'rawKeyDown' || type === 'touchStart' || type === 'gestureTap'
+}
+
+/** One preview's record: its last press, the press already used by an open, and its recent opens. */
+export interface ExternalGate { lastGesture: number; usedGesture: number; opens: number[] }
+
+export function newExternalGate(): ExternalGate {
+  return { lastGesture: Number.NEGATIVE_INFINITY, usedGesture: Number.NEGATIVE_INFINITY, opens: [] }
+}
+
+export const EXTERNAL_NO_GESTURE = 'aberto sem clique ou tecla da pessoa na página'
+export const EXTERNAL_TOO_MANY = 'aberturas demais em pouco tempo'
+
+/** Whether an external open may go now: undefined when it may (the press is then used up), else why not. */
+export function passExternalGate(gate: ExternalGate, now: number): string | undefined {
+  if (!(now - gate.lastGesture <= EXTERNAL_GESTURE_MS) || gate.usedGesture === gate.lastGesture) return EXTERNAL_NO_GESTURE
+  gate.opens = gate.opens.filter(t => now - t < EXTERNAL_RATE_WINDOW_MS)
+  if (gate.opens.length >= EXTERNAL_RATE_MAX) return EXTERNAL_TOO_MANY
+  gate.usedGesture = gate.lastGesture
+  gate.opens.push(now)
+  return undefined
+}
+
 /** Partition names of the previews: in memory (no `persist:`), one per pane, nothing shared with the app's session. */
 export const PREVIEW_PARTITION_PREFIX = 'htmlprev-'
 
@@ -124,7 +163,7 @@ export function shownAddress(url: string, id: string): string {
 /**
  * What Chromium refused on its own, before any request (so neither webRequest nor the handler saw it), read from the line it
  * logs: a `file:` address, and what the page's policy does not allow (`http:`, `ws:`, `wss:`, `<object>`). The page can write
- * such a line itself; all it gets is a longer list of its own blocks.
+ * such a line itself, so main lists and counts these apart, as told by the page, never among its own refusals.
  */
 export function consoleBlock(message: string, id: string): { url: string; reason: string } | undefined {
   const local = /^Not allowed to load local resource: (\S+)$/.exec(message)

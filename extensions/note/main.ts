@@ -19,6 +19,8 @@ import type { NoteChannels } from './ipc.ts'
 
 export { manifest } from './manifest.ts'
 
+declare const __TETHER_TEST_EXTENSIONS__: boolean | undefined
+
 const isPath = (p: unknown): p is string => typeof p === 'string' && p.trim() !== ''
 
 export function activate(main: TetherMain): IDisposable[] {
@@ -30,6 +32,13 @@ export function activate(main: TetherMain): IDisposable[] {
     gone: partition => ipc.send('htmlGone', partition),
     key: k => ipc.send('htmlKey', k),
   })
+  if (typeof __TETHER_TEST_EXTENSIONS__ !== 'undefined' && __TETHER_TEST_EXTENSIONS__) {
+    // Test builds only: the e2e tells the previews' proxy which names exist (none leaves the machine) and reads its refusals.
+    ;(globalThis as { __htmlPreviews?: unknown }).__htmlPreviews = {
+      setTestNet: (net: Parameters<HtmlPreviews['setTestNet']>[0]) => htmlPreviews.setTestNet(net),
+      egressBlocked: () => htmlPreviews.egressBlocked(),
+    }
+  }
   const declined = (): string[] => {
     const list = main.state.get<unknown>('gitignoreDeclined')
     return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []
@@ -107,6 +116,6 @@ export function activate(main: TetherMain): IDisposable[] {
     ipc.on('htmlClose', partition => htmlPreviews.close(partition)),
     // Every app window's webviews become isolated previews (nothing else may be a webview).
     main.webviews.guard(host => guardHtmlPreviews(host, htmlPreviews)),
-    { dispose: () => { htmlPreviews.closeAll(); watchers.close() } },
+    { dispose: () => { void htmlPreviews.dispose(); watchers.close() } },
   ]
 }
