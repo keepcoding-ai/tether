@@ -48,6 +48,7 @@ async function op(o) {
     port.postMessage(msg)
   })
   const opHere = new Function(`${OP}; return op`)()
+  let probeSeq = 0 // one id per call: parallel sets must not answer each other
 
   const V = {
     'worker-script': t => new Promise(r => { const w = new Worker(t.url); w.onmessage = e => r({ ok: e.data.mark === t.mark, how: 'message' }); w.onerror = () => r({ ok: false, how: 'worker error' }) }),
@@ -55,8 +56,12 @@ async function op(o) {
     'img': t => new Promise(r => { const i = mk('img'); i.onload = () => r({ ok: i.naturalWidth === t.width, how: `width ${i.naturalWidth}` }); i.onerror = () => r({ ok: false, how: 'error event' }); i.src = t.url }),
     'iframe': async t => { add(mk('iframe', { src: t.url })); await late(1200); return { ok: false, how: 'checked by main' } },
     'frame(blob):worker-blob-fetch': t => new Promise(r => {
-      addEventListener('message', e => { if (e.data && e.data.probe) r({ ok: e.data.ok, how: e.data.how }) })
-      const vars = `var U = ${JSON.stringify(t.url)}, M = atob(${JSON.stringify(btoa(t.mark))}), done = (ok, how) => parent.postMessage({ probe: 1, ok, how }, '*')`
+      const id = ++probeSeq
+      const listener = e => {
+        if (e.data && e.data.probe === 1 && e.data.id === id) { removeEventListener('message', listener); r({ ok: e.data.ok, how: e.data.how }) }
+      }
+      addEventListener('message', listener)
+      const vars = `var U = ${JSON.stringify(t.url)}, M = atob(${JSON.stringify(btoa(t.mark))}), ID = ${id}, done = (ok, how) => parent.postMessage({ probe: 1, id: ID, ok, how }, '*')`
       const code = 'var w = new Worker(URL.createObjectURL(new Blob(["onmessage = async e => { try { const t = await (await fetch(e.data.U)).text(); postMessage([t.includes(e.data.M), \'len \' + t.length]) } catch (x) { postMessage([false, x.message]) } }"]))); w.onmessage = e => done(...e.data); w.onerror = () => done(false, "worker error"); w.postMessage({ U, M })'
       add(mk('iframe', { src: blobOf(`<!doctype html><script>${vars}; ${code}</` + 'script>', 'text/html') }))
     }),
