@@ -35,6 +35,13 @@
 // JavaScript that builds a file some other way is not recognised: the disk read stays in the agent's process, under the
 // package's folder rule. Downloads (downloads.ts) reach the owner's connections as `Browser.downloadWillBegin` /
 // `Browser.downloadProgress` with the final name and size (never the path), only while the agent has the tab.
+// M2b step 2a (design "tether-browser-file"): an agent opens a page of a folder of this computer ONLY with `Target.createTarget`
+// and a `file:` address; the registry asks the person for the real folder (file-folder.ts) and the page lives, offline, in that
+// folder's session. `Page.navigate` to `file:` goes on only inside the folder the tab already holds; from a web tab, or to another
+// folder, it is refused (FILE_NEEDS_NEW_TAB). The agent reads the page's real `file:` address, never `tether-file://`, in the
+// target's info, in the events outside Runtime, Log and DOM, and in `Page.getFrameTree` and a page's `Target.getTargetInfo`
+// (`Page.getNavigationHistory` is refused by the page list) (file-rules.ts `rewriteAddresses`). KNOWN LIMIT: Runtime, DOM and what the page itself prints may still
+// carry the internal address.
 import { randomBytes } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -60,6 +67,9 @@ import { acceptOf, frame, FrameParser, OP_CLOSE, OP_PONG, OP_TEXT } from './ws-f
 import { actionKindOf, type ActionKind } from './pad-rules.ts'
 import type { DownloadEvent } from './downloads.ts'
 import { attachCarriesFiles, attachRefusal, UPLOAD_GRANT_MS, type UploadGrant } from './files-rules.ts'
+import { isFileUrl } from './tab-rules.ts'
+import { agentNavigation, rewriteAddresses, rewritesEvent } from './file-rules.ts'
+import { FILE_NEEDS_NEW_TAB, fileRefusalText } from './file-folder-rules.ts'
 
 /** What the gate needs of the tab registry (tabs.ts). */
 export interface GateTabs {
@@ -67,7 +77,8 @@ export interface GateTabs {
   surface(tabId: string): Surface | undefined
   /** The tab that opened `tabId` (a popup), if any. */
   opener?(tabId: string): string | undefined
-  create(owner: string, url: string, opts: { ticket?: FirstTicket }): Promise<TabInfo>
+  /** `questionKey`: what a question asked on the way (an agent's folder) is filed under, withdrawn when the connection goes. */
+  create(owner: string, url: string, opts: { ticket?: FirstTicket; questionKey?: string }): Promise<TabInfo>
   close(tabId: string): void
   requestLocalNetwork(tabId: string, ownerSlotId: string, url: string): Promise<boolean>
   /** The same question for an agent with no tab: filed under `questionKey` (no ticket; the tab is created afterwards). */
@@ -76,6 +87,10 @@ export interface GateTabs {
   cancelQuestions(questionKey: string): void
   /** One ticket for `url` on the tab without asking: only after the person allowed it through `Tether.requestLocalNetwork`. */
   grantLocal?(tabId: string, url: string): Promise<boolean>
+  /** The internal address of a `file:` address inside the folder of the file tab `tabId`; undefined otherwise (tabs.ts). */
+  fileAddress?(tabId: string, url: string): string | undefined
+  /** How the file tab's internal addresses read to the agent; undefined for a web tab (tabs.ts). */
+  fileView?(tabId: string): { id: string; toFile(internal: string): string | undefined; fallback: string } | undefined
   watch(w: { added(info: TabInfo): void; closed(tabId: string): void }): IDisposable
 }
 
@@ -229,8 +244,10 @@ export async function startGate(opts: GateOptions): Promise<Gate> {
     // A popup names its opener, only when the opener is a tab of the same owner (a popup is always the opener's owner's).
     const openerTab = opts.tabs.opener?.(t.tabId)
     const openerId = openerTab !== undefined && ownedTab(t.ownerSlotId, openerTab) ? await targetIdOf(openerTab).catch(() => undefined) : undefined
+    // A file tab: the page's real `file:` address (the tab keeps it), never the internal one.
+    const url = t.kind === 'file' ? t.url : alive ? wc.getURL() : ''
     return {
-      targetId: await targetIdOf(t.tabId), type: 'page', title: alive ? wc.getTitle() : '', url: alive ? wc.getURL() : '',
+      targetId: await targetIdOf(t.tabId), type: 'page', title: alive ? wc.getTitle() : '', url,
       attached: true, canAccessOpener: false, browserContextId: conn.contextId, ...(openerId ? { openerId } : {}),
     }
   }
@@ -273,6 +290,8 @@ export async function startGate(opts: GateOptions): Promise<Gate> {
       sessions.remove(c)
       out = { ...out, sessionId: c.outer }
     }
+    const view = rewritesEvent(method) ? opts.tabs.fileView?.(tabId) : undefined
+    if (view) out = rewriteAddresses(out, view.id, view.toFile, view.fallback) as Json
     s.conn.event(method, scrubEvent(method, out), s.outer)
   }
 
@@ -441,7 +460,13 @@ export async function startGate(opts: GateOptions): Promise<Gate> {
       const send = (m: string, p: Json): Promise<unknown> => surface.debugger.send(m, p, s.inner)
       /** On a hidden tab, `run` with the page drawing (the core's `whileDrawing`); a shown or parked one draws anyway. */
       const drawn = <T>(run: () => Promise<T>): Promise<T> => (surface.state().visibility === 'hidden' ? surface.whileDrawing(run) : run())
+      /** An answer that names the page's addresses, as the agent reads a file tab's (its real `file:` addresses). */
+      const seen = (r: unknown): unknown => { const v = opts.tabs.fileView?.(s.tabId); return v ? rewriteAddresses(r, v.id, v.toFile, v.fallback) : r }
       switch (method) {
+        // (`Page.getNavigationHistory` is not on the page list at all: the gate refuses it before this.)
+        case 'Page.getFrameTree':
+          send(method, params).then(r => reply(seen(r)), fail)
+          return
         case 'Page.bringToFront': return reply({}) // never brings the window forward
         case 'Emulation.setFocusEmulationEnabled':
           if (params.enabled === true) return reply({}) // already on, by the tether
@@ -463,12 +488,17 @@ export async function startGate(opts: GateOptions): Promise<Gate> {
           if (params.targetId !== undefined) {
             return targetIdOf(s.tabId).then(own => {
               if (s.kind !== 'page' || params.targetId !== own) throw noTarget()
-              send(method, params).then(reply, fail)
+              send(method, params).then(r => reply(seen(r)), fail)
             }).catch(fail)
           }
           break
         case 'Page.navigate': {
           const url = params.url
+          // A file tab goes on only to pages of its own folder (its session reaches nothing else); a web tab never turns into one.
+          const kind = opts.tabs.list().find(x => x.tabId === s.tabId)?.kind === 'file' ? 'file' : 'web'
+          const verdict = agentNavigation(kind, url, u => opts.tabs.fileAddress?.(s.tabId, u))
+          if (verdict.go === 'refuse') throw new GateError(fileRefusalText(FILE_NEEDS_NEW_TAB, verdict.why), -32000, true)
+          if (verdict.go === 'file') { send(method, { ...params, url: verdict.address }).then(reply, fail); return }
           if (!navigable(url)) throw refusal(method, 'only http(s) and about:blank')
           // B1: after a wait (the person's answer) the navigation goes out only if the connection is alive and the tab still the agent's.
           const still = (): void => {
@@ -722,9 +752,19 @@ export async function startGate(opts: GateOptions): Promise<Gate> {
         }
         case 'Target.createTarget': {
           const url = typeof params.url === 'string' && params.url !== '' ? params.url : 'about:blank'
-          if (!navigable(url)) throw refusal(method, 'only http(s) and about:blank')
-          // The agent's request: a local address goes to the local-network question before the tab loads it.
-          const t = await opts.tabs.create(this.slotId, url, { ticket: url !== 'about:blank' && this.takeAllowed(url) ? 'granted' : true })
+          let t: TabInfo
+          if (isFileUrl(url)) {
+            // A page of a folder of this computer: the registry asks the person for the real folder (filed under this connection)
+            // and refuses with the code the agent reads (FILE_FOLDER_DENIED, FILE_FOLDER_REFUSED, FILE_NOT_FOUND).
+            t = await opts.tabs.create(this.slotId, url, { ticket: true, questionKey: this.questionKey }).catch((e: unknown) => {
+              const code = (e as { code?: unknown }).code
+              throw typeof code === 'string' ? new GateError((e as Error).message, -32000, true) : e
+            })
+          } else {
+            if (!navigable(url)) throw refusal(method, 'only http(s), about:blank and file: pages of this computer')
+            // The agent's request: a local address goes to the local-network question before the tab loads it.
+            t = await opts.tabs.create(this.slotId, url, { ticket: url !== 'about:blank' && this.takeAllowed(url) ? 'granted' : true })
+          }
           const targetId = await targetIdOf(t.tabId)
           if (this.autoAttach) await this.attachTab(t, true)
           return { targetId }

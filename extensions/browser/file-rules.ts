@@ -3,7 +3,7 @@
 // page to show. No Electron, no disk.
 import { LOCAL_PAGE_SCHEME } from '../../app/main/local-page/address.ts'
 import { REFUSAL_TEXT, type Refusal } from '../../app/main/local-page/refusal.ts'
-import { isPersonOwned, isWebUrl, type TabProblem } from './tab-rules.ts'
+import { isFileUrl, isPersonOwned, isWebUrl, type TabProblem } from './tab-rules.ts'
 
 /**
  * Whose session a folder opens in: the person's tabs share one per folder; an agent's go by its profile (its slot when it has
@@ -79,4 +79,61 @@ export function pageProblem(reason: Refusal, path: string): TabProblem {
 /** A page that failed for another reason (Chromium's code). */
 export function failedProblem(description: string, code: number): TabProblem {
   return { kind: 'failed', title: 'Não foi possível abrir a página', text: `${description} (${code})` }
+}
+
+const MAX_REWRITE_DEPTH = 64
+
+/**
+ * What an agent reads of a file tab through the gate (gate.ts): every internal address of the folder `id` found in the strings of
+ * `value` becomes the page's real `file:` address (`toFile`, or `fallback` when the address names no path). A copy is made only
+ * where something changed. KNOWN LIMIT (decided for step 2a): the gate applies it to the target's info, to the events outside
+ * Runtime, Log and DOM, and to the answers of `Page.getFrameTree` and a page's `Target.getTargetInfo`
+ * (`Page.getNavigationHistory` is not on the gate's page list). Runtime, DOM and whatever the page itself writes (its own `location.href` printed in the page) may
+ * still carry `tether-file://`.
+ */
+export function rewriteAddresses(value: unknown, id: string, toFile: (internal: string) => string | undefined, fallback: string): unknown {
+  if (id === '' || !/^[A-Za-z0-9-]+$/.test(id)) return value
+  const re = new RegExp(`tether-file://${id}(?=[/?#]|$|[^A-Za-z0-9-])[^\\s"'<>\`]*`, 'gi')
+  const walk = (v: unknown, depth: number): unknown => {
+    if (typeof v === 'string') {
+      if (!v.toLowerCase().includes('tether-file://')) return v
+      re.lastIndex = 0
+      return v.replace(re, m => toFile(m) ?? fallback)
+    }
+    if (!v || typeof v !== 'object' || depth > MAX_REWRITE_DEPTH) return v
+    if (Array.isArray(v)) {
+      let out: unknown[] | undefined
+      v.forEach((x, i) => { const y = walk(x, depth + 1); if (y !== x) { out ??= [...v]; out[i] = y } })
+      return out ?? v
+    }
+    const o = v as Record<string, unknown>
+    let out: Record<string, unknown> | undefined
+    for (const k of Object.keys(o)) {
+      const x = o[k]
+      const y = walk(x, depth + 1)
+      if (y !== x) { out ??= { ...o }; out[k] = y }
+    }
+    return out ?? v
+  }
+  return walk(value, 0)
+}
+
+/** Events whose addresses stay as Chromium wrote them (the known limit of `rewriteAddresses`). */
+const UNREWRITTEN_DOMAINS = new Set(['Runtime', 'Log', 'DOM'])
+export const rewritesEvent = (method: string): boolean => !UNREWRITTEN_DOMAINS.has(method.slice(0, method.indexOf('.')))
+
+/**
+ * An agent's `Page.navigate` (gate.ts), as far as file pages go (design B of step 2a): a file tab goes on only to pages of its own
+ * folder (`addressOf` gives the internal address, undefined outside it); a web tab never turns into a file tab (a page never
+ * changes session: the agent opens a new tab with `Target.createTarget`). Anything else is the web's to judge (`web`).
+ */
+export function agentNavigation(tabKind: 'web' | 'file', url: unknown, addressOf: (url: string) => string | undefined):
+  { go: 'web' } | { go: 'file'; address: string } | { go: 'refuse'; why: string } {
+  const file = isFileUrl(url)
+  if (tabKind === 'web') {
+    return file ? { go: 'refuse', why: 'a page of a folder of this computer opens only in a new tab (Target.createTarget with its file: address), never in a web tab.' } : { go: 'web' }
+  }
+  const address = file ? addressOf(url) : undefined
+  return address !== undefined ? { go: 'file', address }
+    : { go: 'refuse', why: 'this tab shows a page of a folder of this computer and goes only to pages of that folder; open any other address in a new tab.' }
 }
