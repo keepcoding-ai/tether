@@ -1,6 +1,7 @@
 // One dockview panel = the rendered page of one .html file, running (F5, "prévia de HTML"). The page is the author's: its
 // scripts run, nothing of the app's look is injected. It lives in a `<webview>`, a separate sandboxed process with a session of its own
-// and no way back to the app (main locks it: app/main/html-preview-main.ts; the file policy is app/main/html-preview-policy.ts):
+// and no way back to the app (main locks it: app/main/html-preview-main.ts; the policy is app/main/html-preview-policy.ts). The
+// webview loads an internal address main gives for each mount; this pane knows, shows and keeps only real paths:
 //   - the strip above the page carries "Ver código" (the file in a note tab), "Abrir no navegador" and a reload button;
 //   - live: the page reloads when its file, or any file of its folder it loaded (main reports them), changes on disk; the
 //     scroll position survives the reload;
@@ -11,8 +12,8 @@ import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer }
 import { icon, setIcon } from './icons.ts'
 import type { NoteIo, NotePanel } from './note-panel.ts'
 import type { PreviewPane } from './preview-pane.ts'
-import type { PreviewKey, PreviewReport } from '../shared/api.ts'
-import { blockedLabel, fromFileUrl, pathKey, previewPartition, toFileUrl } from '../shared/html-preview.ts'
+import type { PreviewKey, PreviewLoaded, PreviewOpened, PreviewProblem, PreviewReport } from '../shared/api.ts'
+import { blockedLabel, pathKey, previewPartition } from '../shared/html-preview.ts'
 import { noteTitle } from '../shared/notes.ts'
 import { previewParams, previewTitle } from '../shared/preview.ts'
 import { followActive } from './focus-follow.ts'
@@ -37,6 +38,10 @@ interface WebviewElement extends HTMLElement {
 
 export interface HtmlPreviewHost {
   io: NoteIo
+  /** Main opens the page's folder for this partition and answers the internal address the webview must be given. */
+  openPage(partition: string, path: string): Promise<PreviewOpened>
+  /** Main takes that folder away (also while it is still being opened). */
+  closePage(partition: string): void
   /** The path or the scroll changed: persist the pane params with the layout. */
   onParamsChange(panel: HtmlPreviewPanel): void
   /** "Ver código": the file in a note tab (the editor, not the preview), in the pane's group. */
@@ -157,40 +162,47 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     if (preview.scroll) { this.scroll = preview.scroll; this.pendingScroll = preview.scroll }
     this.disposers.push(followActive(params.api, () => this.focus()))
     this.paintStrip()
-    this.watch(this.path)
-    this.mount()
+    void this.mount()
     this.pollTimer = setInterval(() => { void this.pollScroll() }, SCROLL_POLL_MS)
   }
 
   // ---------- the webview ----------
 
-  /** Creates the guest: the partition and the file are attributes, set before the element enters the page (main checks both on attach). */
-  private mount(): void {
+  /**
+   * Opens the page in main (its folder must be ready before the guest exists), then creates the guest with the partition and
+   * the address main answered. Whatever closed or replaced this mount meanwhile changed the partition and told main already.
+   */
+  private async mount(): Promise<void> {
     this.unmount()
-    this.partition = previewPartition(this.id, ++this.generation)
+    const partition = this.partition = previewPartition(this.id, ++this.generation)
+    this.currentPath = this.path
+    let opened: PreviewOpened
+    try { opened = await this.host.openPage(partition, this.path) } catch (err) {
+      opened = { ok: false, problem: { kind: 'failed', title: 'Não foi possível abrir a página', text: err instanceof Error ? err.message : String(err) } }
+    }
+    if (this.disposed || this.partition !== partition) return
+    if (!opened.ok) {
+      this.unmount() // "Recarregar" tries again
+      if (!opened.cancelled) this.showProblem(opened.problem)
+      return
+    }
+    this.hideState()
+    this.watch(this.path)
+    this.attach(partition, opened.url)
+  }
+
+  /** The partition and the address are attributes, set before the element enters the page (main checks both on attach). */
+  private attach(partition: string, url: string): void {
     const wv = document.createElement('webview') as WebviewElement
     wv.className = 'hp-view'
-    wv.setAttribute('partition', this.partition)
-    wv.setAttribute('src', toFileUrl(this.path))
+    wv.setAttribute('partition', partition)
+    wv.setAttribute('src', url)
     // Popups are only ever answered by main's window-open handler (always "deny"; http(s) goes to the system browser).
     wv.setAttribute('allowpopups', 'true')
-    this.ready = false
-    this.currentPath = this.path
-    const on = (type: string, fn: (ev: Event & Record<string, unknown>) => void): void => wv.addEventListener(type, fn as EventListener)
-    on('dom-ready', () => { this.ready = true; this.hideState() })
+    const on = (type: string, fn: () => void): void => wv.addEventListener(type, fn)
+    on('dom-ready', () => { this.ready = true })
     on('did-start-loading', () => { this.ready = false })
     on('did-finish-load', () => { this.ready = true; this.loads++; this.restoreScroll() })
-    on('did-navigate', ev => {
-      const url = String(ev.url ?? wv.getURL())
-      const path = fromFileUrl(url)
-      if (path) { this.currentPath = path; this.paintStrip() }
-    })
-    on('did-fail-load', ev => {
-      // -3: the load was aborted by a newer one (a reload, a navigation): not a failure.
-      if (ev.isMainFrame !== true || ev.errorCode === -3) return
-      if (ev.errorCode === -6) this.showState('file-text', 'Arquivo não encontrado', this.path)
-      else this.showState('x-circle', 'Não foi possível abrir a página', `${String(ev.errorDescription ?? '')} (${String(ev.errorCode)})`)
-    })
     on('render-process-gone', () => { this.ready = false; this.showState('warning', 'A página parou de funcionar', 'Use "Recarregar a página" para abri-la de novo.') })
     // A click or a key inside the page never reaches dockview: the pane becomes the active one when the page takes the focus.
     on('focus', () => this.host.activate(this))
@@ -198,19 +210,42 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     this.body.prepend(wv)
   }
 
+  /** Nothing of the current mount stays, here or in main (one still being opened included). */
   private unmount(): void {
     const wv = this.webview
     this.webview = undefined
     this.ready = false
+    if (this.partition) this.host.closePage(this.partition)
+    this.partition = ''
     if (!wv) return
     try { wv.stop() } catch { /* not attached yet */ }
     wv.remove()
   }
 
+  /** Main's word on each load of the page: the file it shows, or why there is none. */
+  onLoaded(loaded: PreviewLoaded): void {
+    if (this.disposed) return
+    if (loaded.problem) { this.showProblem(loaded.problem); return }
+    this.hideState()
+    if (loaded.path !== undefined) { this.currentPath = loaded.path; this.paintStrip() }
+  }
+
+  /** The guest ended by itself (the element left the page and came back, for one): its address is spent, so a fresh one. */
+  onGone(): void {
+    if (this.disposed) return
+    this.pendingScroll = this.scroll
+    void this.mount()
+  }
+
   /** Loads the page again, ignoring the cache, keeping the scroll. */
   reload(): void {
-    const wv = this.webview
-    if (!wv || this.disposed) return
+    if (this.disposed) return
+    if (!this.webview) {
+      if (this.partition) return // being opened now
+      this.pendingScroll = this.scroll
+      void this.mount()
+      return
+    }
     this.hideState()
     // Where the page is now (read first: the poll stands down while a restore is pending), then back to it after the load.
     const go = (): void => { this.pendingScroll = this.scroll; this.reloadNow() }
@@ -221,7 +256,7 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
   private reloadNow(): void {
     const wv = this.webview
     if (!wv || this.disposed) return
-    try { wv.reloadIgnoringCache() } catch { this.mount() } // the guest is gone (render process crashed before attach): a fresh one
+    try { wv.reloadIgnoringCache() } catch { void this.mount() } // the guest is gone (render process crashed before attach): a fresh one
   }
 
   private restoreScroll(): void {
@@ -301,10 +336,9 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     this.api?.setTitle(previewTitle(path))
     this.files = []
     this.blocked = []
-    this.watch(path)
     this.host.onParamsChange(this)
+    void this.mount() // `currentPath` is the new file from here on
     this.paintStrip()
-    this.mount()
   }
 
   // ---------- keys ----------
@@ -316,7 +350,7 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     target.dispatchEvent(ev)
   }
 
-  hasPartition(partition: string): boolean { return partition === this.partition }
+  hasPartition(partition: string): boolean { return partition !== '' && partition === this.partition }
 
   // ---------- look ----------
 
@@ -338,6 +372,10 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     this.state.text.textContent = text
     this.state.root.hidden = false
     this.stateName = title
+  }
+
+  private showProblem(p: PreviewProblem): void {
+    this.showState(p.kind === 'missing' ? 'file-text' : p.kind === 'refused' ? 'shield-warning' : 'x-circle', p.title, p.text)
   }
 
   private hideState(): void { this.state.root.hidden = true; this.stateName = undefined }

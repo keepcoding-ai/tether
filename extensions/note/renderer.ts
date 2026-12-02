@@ -330,6 +330,8 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   const htmlPreviewHost: HtmlPreviewHost = {
     io,
+    openPage: (partition, path) => ipc.invoke('htmlOpen', partition, path),
+    closePage: partition => ipc.send('htmlClose', partition),
     onParamsChange: panel => {
       const p = ui.panes.find(panel.id)
       if (!p) return
@@ -636,6 +638,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     ipc.on('changed', onNoteChanged),
     // The isolated page of an HTML preview reports what it loaded, and forwards the chords pressed inside it.
     ipc.on('htmlReport', report => { for (const p of previews.values()) if (p instanceof HtmlPreviewPanel && p.hasPartition(report.partition)) p.onReport(report) }),
+    ipc.on('htmlLoaded', loaded => { for (const p of previews.values()) if (p instanceof HtmlPreviewPanel && p.hasPartition(loaded.partition)) p.onLoaded(loaded) }),
+    ipc.on('htmlGone', partition => { for (const p of previews.values()) if (p instanceof HtmlPreviewPanel && p.hasPartition(partition)) p.onGone() }),
     ipc.on('htmlKey', key => { for (const p of previews.values()) if (p instanceof HtmlPreviewPanel && p.hasPartition(key.partition)) p.replayKey(key) }),
   )
 
@@ -660,7 +664,12 @@ export function activate(ui: TetherUi): IDisposable[] {
   ui.test.expose('htmlPreviews', () => [...previews.values()].flatMap(p => (p instanceof HtmlPreviewPanel ? [p.snapshot()] : [])))
   ui.test.expose('htmlPreview', (id: string) => { const p = previews.get(id); return p instanceof HtmlPreviewPanel ? p.snapshot() : undefined })
   ui.test.expose('htmlPreviewRect', (id: string) => { const p = previews.get(id); return p instanceof HtmlPreviewPanel ? p.viewRect() : undefined })
-  ui.test.expose('htmlPreviewAction', (id: string, action: 'reload') => { const p = previews.get(id); if (!(p instanceof HtmlPreviewPanel)) return; if (action === 'reload') p.reload() })
+  ui.test.expose('htmlPreviewAction', (id: string, action: 'reload' | 'setPath', path?: string) => {
+    const p = previews.get(id)
+    if (!(p instanceof HtmlPreviewPanel)) return
+    if (action === 'reload') p.reload()
+    else if (typeof path === 'string') p.setPath(path) // what a rename of the file does
+  })
   ui.test.expose('notes', () => [...notes.values()].map(n => n.snapshot()))
   ui.test.expose('note', (id: string) => notes.get(id)?.snapshot())
   ui.test.expose('newNote', newNote)

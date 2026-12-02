@@ -2,82 +2,18 @@
 // them to every request and navigation of the isolated webview (app/main/html-preview-main.ts), the unit tests run them
 // under plain Node.
 //
-// The model, as the Simple Browser of VS Code draws it, with the page's own folder as the only door to the disk:
-//   - a `file:` URL is reachable only inside the folder of the opened file and below (the root). `..`, encoded dots,
-//     backslashes, drive switches, UNC paths and links (symlinks, junctions) that point out of the root are refused;
-//   - top-level navigation: a file inside the root moves the preview; `http(s)` leaves for the system browser; the rest is refused;
-//   - sub-resources (scripts, styles, images, fonts, fetches, frames) may come from `https:` (CDNs, web fonts: the previews
-//     the agents write use them), `wss:`, `data:` and `blob:`. Plain `http:`/`ws:` and any host that names this machine or its
-//     network (localhost, loopback, private ranges, link-local, `.local`) are refused: a page of ours must not probe services
-//     the person runs, and a referer-less request over plain text is not worth the risk;
-//   - everything else (`ftp:`, `devtools:`, `chrome-extension:`, `view-source:`…) is refused.
-import { fileURLToPath } from 'node:url'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { isHtmlPath } from '../shared/preview.ts'
-
-/** Paths compare case-insensitively where the file system does (Windows, macOS default). */
-export function pathsAreCaseInsensitive(platform: string = process.platform): boolean {
-  return platform === 'win32' || platform === 'darwin'
-}
-
-export interface PolicyOptions {
-  /** Resolves links; the path as given when it does not exist. Absent: the lexical check only. */
-  realpath?: (path: string) => string
-  caseInsensitive?: boolean
-}
-
-/** A `file:` URL as a local path, or undefined when it names anything else (another scheme, a host, a UNC share, a bad escape). */
-export function fileUrlPath(url: string): string | undefined {
-  let parsed: URL
-  try { parsed = new URL(url) } catch { return undefined }
-  if (parsed.protocol !== 'file:') return undefined
-  // `file://host/share/x` is a network share: reading it would send the user's credentials to whoever named the host.
-  if (parsed.hostname !== '' && parsed.hostname.toLowerCase() !== 'localhost') return undefined
-  let path: string
-  try { path = fileURLToPath(parsed) } catch { return undefined }
-  if (path.startsWith('\\\\') || path.startsWith('//')) return undefined // `file:////host/share`, `file:///\\host\share`
-  if (path.includes('\0')) return undefined
-  return path
-}
-
-function fold(path: string, caseInsensitive: boolean): string {
-  return caseInsensitive ? path.toLowerCase() : path
-}
-
-/** Whether `file` is `root` itself or inside it (lexically, after resolving `.` and `..`). */
-export function isInside(root: string, file: string, caseInsensitive: boolean = pathsAreCaseInsensitive()): boolean {
-  if (!isAbsolute(root) || !isAbsolute(file)) return false
-  const rel = relative(fold(resolve(root), caseInsensitive), fold(resolve(file), caseInsensitive))
-  if (rel === '') return true
-  if (isAbsolute(rel)) return false // another drive
-  return rel !== '..' && !rel.startsWith(`..${sep}`)
-}
-
-/**
- * Whether the local path may be read by a page whose door is `root`: inside it lexically and, when the file exists, inside it
- * once links are followed (a junction in the folder that leads out does not).
- */
-export function pathAllowed(root: string, file: string, opts: PolicyOptions = {}): boolean {
-  const ci = opts.caseInsensitive ?? pathsAreCaseInsensitive()
-  if (!isInside(root, file, ci)) return false
-  if (!opts.realpath) return true
-  let realRoot = root
-  let realFile = file
-  try { realRoot = opts.realpath(root) } catch { /* the root itself is gone: the lexical answer stands */ }
-  try { realFile = opts.realpath(file) } catch { return true } // a file that does not exist cannot leak; the load just fails
-  return isInside(realRoot, realFile, ci)
-}
-
-/** The root a page opened from `file` gets: its own folder. */
-export function rootOf(file: string): string {
-  return dirname(resolve(file))
-}
-
-/** A page whose URL is `url`: a local `.html` file (the only thing the preview is opened on). */
-export function previewablePageUrl(url: string): string | undefined {
-  const path = fileUrlPath(url)
-  return path && isHtmlPath(path) ? path : undefined
-}
+// The page lives at an internal address, `tether-file://<id>/…` (app/main/local-page): the handler of that address opens the
+// files and is the only door to the disk. A `file:` URL is refused whoever asks: from a `file:` page, workers read any file of
+// the disk without passing through webRequest. Here:
+//   - top-level navigation: the preview's own id moves the preview; `http(s)` leaves for the system browser; the rest is refused;
+//   - sub-resources (scripts, styles, images, fonts, fetches, frames) come from the own id, from `https:` (CDNs, web fonts: the
+//     previews the agents write use them), `wss:`, `data:` and `blob:`. Plain `http:`/`ws:` and any host that names this machine
+//     or its network (localhost, loopback, private ranges, link-local, `.local`) are refused: a page of ours must not probe
+//     services the person runs, and a referer-less request over plain text is not worth the risk;
+//   - everything else (another preview's id, `file:`, `ftp:`, `devtools:`, `chrome-extension:`, `view-source:`…) is refused.
+import { LOCAL_PAGE_SCHEME } from './local-page/address.ts'
+import { REFUSAL_TEXT, type Refusal } from './local-page/refusal.ts'
+import type { PreviewProblem } from '../shared/api.ts'
 
 /** Hosts that mean "this machine or its network". `hostname` as the URL parser prints it (IPv4 numeric forms are already dotted). */
 export function isLocalHost(hostname: string): boolean {
@@ -109,18 +45,22 @@ function hexPairToV4(tail: string): string | undefined {
   return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`
 }
 
+/** Whether `url` is an address of the preview `id`. Letter by letter: the browser hands addresses already normalised. */
+function isOwn(url: string, id: string): boolean {
+  return id !== '' && url.startsWith(`${LOCAL_PAGE_SCHEME}://${id}/`)
+}
+
 export type RequestDecision = { allow: true } | { allow: false; reason: string }
 
-/** A sub-resource request of the page (or of a frame in it). */
-export function decideRequest(url: string, root: string, opts: PolicyOptions = {}): RequestDecision {
+/** A sub-resource request of the page `id` (or of a frame in it). */
+export function decideRequest(url: string, id: string): RequestDecision {
   let parsed: URL
   try { parsed = new URL(url) } catch { return { allow: false, reason: 'URL inválida' } }
   switch (parsed.protocol) {
-    case 'file:': {
-      const path = fileUrlPath(url)
-      if (!path) return { allow: false, reason: 'caminho de rede ou inválido' }
-      return pathAllowed(root, path, opts) ? { allow: true } : { allow: false, reason: 'fora da pasta da página' }
-    }
+    case `${LOCAL_PAGE_SCHEME}:`:
+      return isOwn(url, id) ? { allow: true } : { allow: false, reason: 'endereço de outra prévia' }
+    case 'file:':
+      return { allow: false, reason: 'arquivo fora da prévia' }
     case 'https:':
     case 'wss:':
       return isLocalHost(parsed.hostname) ? { allow: false, reason: 'endereço da máquina ou da rede local' } : { allow: true }
@@ -143,17 +83,14 @@ export type NavigationDecision =
   | { kind: 'external'; url: string }
   | { kind: 'block'; reason: string }
 
-/** The page (top level) wants to go to `url`: a click, a redirect, `location=`, a `window.open`. */
-export function decideNavigation(url: string, root: string, opts: PolicyOptions = {}): NavigationDecision {
+/** The page `id` (top level) wants to go to `url`: a click, a redirect, `location=`, a `window.open`. */
+export function decideNavigation(url: string, id: string): NavigationDecision {
   let parsed: URL
   try { parsed = new URL(url) } catch { return { kind: 'block', reason: 'URL inválida' } }
-  if (parsed.protocol === 'file:') {
-    const d = decideRequest(url, root, opts)
-    return d.allow ? { kind: 'allow' } : { kind: 'block', reason: d.reason }
-  }
   if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return { kind: 'external', url: parsed.href }
-  if (parsed.href === 'about:blank') return { kind: 'allow' }
-  return { kind: 'block', reason: `protocolo ${parsed.protocol} não permitido` }
+  if (parsed.href === 'about:blank' || isOwn(url, id)) return { kind: 'allow' }
+  const d = decideRequest(url, id)
+  return { kind: 'block', reason: d.allow ? `protocolo ${parsed.protocol} não permitido` : d.reason }
 }
 
 /** Partition names of the previews: in memory (no `persist:`), one per pane, nothing shared with the app's session. */
@@ -161,4 +98,69 @@ export const PREVIEW_PARTITION_PREFIX = 'htmlprev-'
 
 export function isPreviewPartition(name: unknown): name is string {
   return typeof name === 'string' && /^htmlprev-[A-Za-z0-9_-]{1,80}$/.test(name)
+}
+
+// ---------- what the person sees ----------
+
+/** What the page merely did not get. It is not a block: the strip does not count it. */
+const NOT_BLOCKS: ReadonlySet<Refusal> = new Set(['not-found', 'method', 'range', 'aborted'])
+
+/** Whether a refusal of the handler is a rule at work, to be counted as blocked. */
+export function isBlock(reason: Refusal): boolean {
+  return !NOT_BLOCKS.has(reason)
+}
+
+/** A refused address as the person reads it: a path in the page's folder for an internal one, and never an internal id. */
+export function shownAddress(url: string, id: string): string {
+  let shown = url
+  if (isOwn(url, id)) {
+    shown = url.slice(`${LOCAL_PAGE_SCHEME}://${id}/`.length)
+    try { shown = decodeURIComponent(shown) } catch { /* a bad escape: shown as it came */ }
+  }
+  shown = shown.replace(/tether-file:\/\/[^/?#]*\/?/gi, '')
+  return (id === '' ? shown : shown.replaceAll(id, '…')).slice(0, 300)
+}
+
+/**
+ * What Chromium refused on its own, before any request (so neither webRequest nor the handler saw it), read from the line it
+ * logs: a `file:` address, and what the page's policy does not allow (`http:`, `ws:`, `wss:`, `<object>`). The page can write
+ * such a line itself; all it gets is a longer list of its own blocks.
+ */
+export function consoleBlock(message: string, id: string): { url: string; reason: string } | undefined {
+  const local = /^Not allowed to load local resource: (\S+)$/.exec(message)
+  if (local) return { url: local[1]!, reason: 'arquivo fora da prévia' }
+  const csp = /^(?:Loading the [\w ]+|Connecting to|Refused to load (?:the )?[\w ]+(?: from)?) '([^']+)' violates the following Content Security Policy directive/.exec(message)
+  if (!csp) return undefined
+  const url = csp[1]!
+  const d = decideRequest(url, id)
+  if (!d.allow) return { url, reason: d.reason }
+  return { url, reason: /^wss:/i.test(url) ? 'WebSocket não permitido' : 'não permitido na prévia' }
+}
+
+const USE_OTHERS = 'Use "Abrir no navegador" ou "Ver código".'
+
+/** Why the folder of `path` did not open. */
+export function folderProblem(reason: Refusal, path: string): PreviewProblem {
+  const refused = (text: string): PreviewProblem => ({ kind: 'refused', title: 'Esta pasta não abre na prévia', text: `${text} ${USE_OTHERS}` })
+  switch (reason) {
+    case 'not-found':
+    case 'not-folder':
+      return { kind: 'missing', title: 'Arquivo não encontrado', text: path }
+    case 'drive-root':
+      return refused('A página está na raiz do disco, e a prévia daria a ela acesso ao disco inteiro. Mova a página para uma pasta própria.')
+    case 'home':
+      return refused('A página está na sua pasta de usuário, ou acima dela, e a prévia daria a ela acesso aos seus arquivos. Mova a página para uma pasta própria.')
+    case 'network':
+      return refused('A página está em uma pasta de rede. A prévia só abre pastas deste computador.')
+    case 'unverified':
+      return refused('O tether não conseguiu confirmar onde a pasta fica neste computador, e sem isso não pode proteger os seus outros arquivos.')
+    default:
+      return refused(`Motivo: ${REFUSAL_TEXT[reason]}.`)
+  }
+}
+
+/** Why the page file itself did not open, in a folder that did. */
+export function pageProblem(reason: Refusal, path: string): PreviewProblem {
+  if (reason === 'not-found') return { kind: 'missing', title: 'Arquivo não encontrado', text: path }
+  return { kind: 'refused', title: 'Esta página não abre na prévia', text: `Motivo: ${REFUSAL_TEXT[reason]}. ${USE_OTHERS}` }
 }

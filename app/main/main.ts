@@ -34,6 +34,7 @@ import { applyThrottleSwitches, throttlingWanted } from './throttle.ts'
 import { migrateUserFiles, SettingsStore } from './settings-store.ts'
 import { registerFileOpen } from './file-open-main.ts'
 import { registerTerminalLinks } from './terminal-links-main.ts'
+import { registerPreviewScheme } from './html-preview-main.ts'
 import { KEYBINDINGS_FILE, type KeybindingsFileState } from '../shared/keybindings.ts'
 import type { AskRequest, Confirmations, DialogAnswer, MainSituation } from '../shared/dialog.ts'
 import { normalizeWindowState, resolveWindowState, type WindowState } from '../shared/window-state.ts'
@@ -83,6 +84,8 @@ const APP_USER_MODEL_ID = BRAND.appId
 // Electron's own state (cache, GPU, the single-instance lock) lives under TETHER_HOME too: E2E runs with a
 // private home never collide with the user's running app.
 app.setPath('userData', join(home, 'electron'))
+// The only call in this process (a second one would replace it), and before anything below waits for the app to be ready.
+registerPreviewScheme()
 app.setAppUserModelId(APP_USER_MODEL_ID)
 // The process runs from node_modules' Electron.app (Tether.app only wraps it: a launcher cannot change what
 // the OS attributes the process to), so the name and the Dock icon are set here, not read from a bundle.

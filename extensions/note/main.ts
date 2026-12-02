@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import type { TetherMain } from '../../app/main/ext-api.ts'
 import { mainExecutor } from '../../app/main/main-executor.ts'
 import { addTetherToGitignore, isDestinationId, NoteWatchers, notesDirFor, personalNotesDir, prepareNote, readNote, renameNote, writeNote, type NoteDestinationId } from '../../app/main/note-files.ts'
-import { guardHtmlPreviews, openHtmlInBrowser } from '../../app/main/html-preview-main.ts'
+import { guardHtmlPreviews, HtmlPreviews, openHtmlInBrowser } from '../../app/main/html-preview-main.ts'
 import { NOTE_EXTENSION } from '../../app/shared/notes.ts'
 import { isImagePath } from '../../app/shared/preview.ts'
 import { readImage } from '../../app/main/image-files.ts'
@@ -24,6 +24,12 @@ const isPath = (p: unknown): p is string => typeof p === 'string' && p.trim() !=
 export function activate(main: TetherMain): IDisposable[] {
   const ipc = main.ipc<NoteChannels>()
   const watchers = new NoteWatchers(path => ipc.send('changed', path))
+  const htmlPreviews = new HtmlPreviews({
+    report: r => ipc.send('htmlReport', r),
+    loaded: l => ipc.send('htmlLoaded', l),
+    gone: partition => ipc.send('htmlGone', partition),
+    key: k => ipc.send('htmlKey', k),
+  })
   const declined = (): string[] => {
     const list = main.state.get<unknown>('gitignoreDeclined')
     return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []
@@ -97,11 +103,10 @@ export function activate(main: TetherMain): IDisposable[] {
       if (!list.includes(repoRoot)) main.state.update('gitignoreDeclined', [...list, repoRoot])
     }),
     ipc.handle('openInBrowser', path => openHtmlInBrowser(path)),
+    ipc.handle('htmlOpen', (partition, path) => htmlPreviews.open(partition, path)),
+    ipc.on('htmlClose', partition => htmlPreviews.close(partition)),
     // Every app window's webviews become isolated previews (nothing else may be a webview).
-    main.webviews.guard(host => guardHtmlPreviews(host, {
-      report: r => ipc.send('htmlReport', r),
-      key: k => ipc.send('htmlKey', k),
-    })),
-    { dispose: () => watchers.close() },
+    main.webviews.guard(host => guardHtmlPreviews(host, htmlPreviews)),
+    { dispose: () => { htmlPreviews.closeAll(); watchers.close() } },
   ]
 }

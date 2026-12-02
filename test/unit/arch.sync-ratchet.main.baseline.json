@@ -4,7 +4,7 @@
     "app/main/file-index.ts": 4,
     "app/main/file-inspect.ts": 1,
     "app/main/file-open-main.ts": 3,
-    "app/main/html-preview-main.ts": 2,
+    "app/main/html-preview-main.ts": 1,
     "app/main/main.ts": 10,
     "app/main/settings-store.ts": 8,
     "app/shared/cookie-runtime.ts": 2,

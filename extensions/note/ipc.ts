@@ -1,7 +1,7 @@
 // The note extension's channels between its renderer and main sides (the bus `ext:note:<channel>`,
 // app/shared/ext-ipc.ts). They replace the bespoke `note:*` and `htmlpreview:*` channels of the core. Main validates
 // every argument: they come from the renderer.
-import type { ImageRead, NotePrepared, NoteRead, NoteRenamed, NoteWritten, PreviewKey, PreviewReport } from '../../app/shared/api.ts'
+import type { ImageRead, NotePrepared, NoteRead, NoteRenamed, NoteWritten, PreviewKey, PreviewLoaded, PreviewOpened, PreviewReport } from '../../app/shared/api.ts'
 
 export interface NoteChannels {
   invoke: {
@@ -32,8 +32,12 @@ export interface NoteChannels {
     gitignore: (repoRoot: string, add: boolean) => void
     /** "Abrir no navegador": an existing .html file with the system's program. */
     openInBrowser: (path: string) => { ok: true } | { ok: false; message: string }
+    /** An HTML preview's folder is opened for its session; the webview may then be mounted with that partition and the answered address, once. */
+    htmlOpen: (partition: string, path: string) => PreviewOpened
   }
   send: {
+    /** That preview closed, or shows another page: its folder is taken away. */
+    htmlClose: (partition: string) => void
     /** The fire-and-forget write of a page going away (beforeunload cannot await). */
     flush: (path: string, text: string) => void
     watch: (path: string) => void
@@ -44,6 +48,10 @@ export interface NoteChannels {
     changed: (path: string) => void
     /** What an HTML preview's page loaded from its folder and what the policy refused. */
     htmlReport: (report: PreviewReport) => void
+    /** A load of an HTML preview's page ended: the file now showing, or why none is. */
+    htmlLoaded: (loaded: PreviewLoaded) => void
+    /** An HTML preview's guest ended by itself (its folder was taken away with it). */
+    htmlGone: (partition: string) => void
     /** A chord pressed inside an HTML preview's page, to be replayed on the pane. */
     htmlKey: (key: PreviewKey) => void
   }

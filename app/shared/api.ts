@@ -68,8 +68,17 @@ export interface ExtObjects {
   onDidChange(listener: (e: ExtObjectChange) => void): IDisposable
 }
 
-/** What main learned of an HTML preview's page (app/main/html-preview-main.ts): the files of its folder it loaded and what the policy refused. */
+/**
+ * What main learned of an HTML preview's page (app/main/html-preview-main.ts): the files of its folder it asked for (real
+ * paths, as the pane's folder spells them) and what the policy refused. No internal address ever appears here.
+ */
 export interface PreviewReport { partition: string; files: string[]; blocked: Array<{ url: string; reason: string }> }
+/** Why a preview shows no page, as the person reads it. */
+export interface PreviewProblem { kind: 'missing' | 'refused' | 'failed'; title: string; text: string }
+/** The answer to "open this page": the internal address the webview must be given, exactly; `cancelled` when it was closed meanwhile. */
+export type PreviewOpened = { ok: true; url: string } | { ok: false; cancelled: true } | { ok: false; cancelled?: false; problem: PreviewProblem }
+/** A main-frame load of a preview ended: the local file now showing, or why none is. */
+export type PreviewLoaded = { partition: string; path: string; problem?: undefined } | { partition: string; path?: undefined; problem?: PreviewProblem }
 /** A chord pressed inside the page (the guest cannot reach the app's key handling): the app replays it. */
 export interface PreviewKey { partition: string; key: string; code: string; control: boolean; shift: boolean; alt: boolean; meta: boolean }
 
