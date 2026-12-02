@@ -154,19 +154,84 @@ export interface FileNavigationPage {
   on(event: string, listener: (...args: any[]) => void): unknown
   off(event: string, listener: (...args: any[]) => void): unknown
   isDestroyed(): boolean
+  loadURL(url: string): Promise<void>
+  navigationHistory: {
+    getActiveIndex(): number
+    length(): number
+    getEntryAtIndex(index: number): { url: string } | null | undefined
+    goToIndex(index: number): void
+    removeEntryAtIndex(index: number): boolean
+  }
 }
 
 /**
- * A file tab's page never leaves its folder (the owner's rule, with no exception: a file page never has internet, not even with the
- * person's press). A main-frame navigation or redirect to anywhere else (the web, another folder, any other scheme) is refused;
- * no input counts as a press here, so no web tab is ever opened from a file tab.
- *
- * KNOWN GAP (F2a of the Temper report, decision pending): the folder's answers carry `Connection-Allowlist: (response-origin)`,
- * and Chromium fails a top navigation out of such a page with ERR_NETWORK_ACCESS_REVOKED (-33) before any navigation throttle,
- * so `will-navigate` never comes for it; the header alone keeps it off the network.
+ * A page that leaves on load: an escape within `FILE_LOOP_MS` of the guard's own take-back is one more of a loop; after
+ * `FILE_LOOPS_MAX` of them in a row the guard leaves the tab where it is. Escapes further apart (clicks, a timer) are taken back
+ * every time.
  */
-export function guardFileNavigation(page: FileNavigationPage, folderId: string | undefined, refused: (url: string) => void): () => void {
+export const FILE_LOOPS_MAX = 3
+export const FILE_LOOP_MS = 1_000
+
+/**
+ * A file tab's page never leaves its folder (the owner's rule, with no exception: a file page never has internet, not even with the
+ * person's press). A main-frame navigation to anywhere else (the web, another folder, any other scheme), whoever started it (a
+ * link, `location.href`, a form, a meta refresh, the agent's CDP click), ends with the tab back on its folder's page and no trace
+ * of the escape in its history. No input counts as a press here, so no web tab is ever opened from a file tab.
+ *
+ * How (F2a of the Temper report, proven in the real app): the folder's answers carry `Connection-Allowlist: (response-origin)`, and
+ * Chromium fails a top navigation out of such a page with ERR_NETWORK_ACCESS_REVOKED (-33) before any navigation throttle, so
+ * `will-navigate` never comes for it and no request is made. Nothing in main can cancel it first: `stop()` inside
+ * `did-start-navigation` (or in a microtask) crashes the browser process, and a later `stop()` does not keep the error page from
+ * committing. So the guard takes it back once it failed: on the main frame's `did-fail-load` (or a `did-navigate`) outside the
+ * folder it goes to the last entry of the folder (or loads the last page of the folder when the escape replaced it) and removes the
+ * escape's entry. The page reloads; that is accepted. A page that leaves again right on every load is taken back `FILE_LOOPS_MAX`
+ * times in a row; past that the tab stays on the error page (still offline) and `gaveUp` says so.
+ * `will-navigate` and `will-redirect` stay as the guard for a navigation the header does not fail.
+ */
+export function guardFileNavigation(page: FileNavigationPage, folderId: string | undefined,
+  refused: (url: string) => void, gaveUp: () => void = () => {}, now: () => number = Date.now): () => void {
   const outside = (url: string): boolean => folderId === undefined || fileNavigation(url, folderId) !== 'stay'
+  const history = page.navigationHistory
+  let lastGood: string | undefined
+  let backAt = -Infinity
+  let loops = 0
+  let busy = false
+  const takeBack = (url: string): void => {
+    refused(url)
+    if (busy || folderId === undefined) return
+    loops = now() - backAt < FILE_LOOP_MS ? loops + 1 : 0
+    if (loops >= FILE_LOOPS_MAX) { gaveUp(); return }
+    busy = true
+    // After the event: the error entry is in place, and the history is not touched from inside Chromium's own callback.
+    setImmediate(() => {
+      busy = false
+      if (page.isDestroyed()) return
+      const bad = history.getActiveIndex()
+      const badUrl = history.getEntryAtIndex(bad)?.url
+      if (badUrl === undefined || !outside(badUrl)) return
+      let back = -1
+      for (let i = bad - 1; i >= 0; i--) { const u = history.getEntryAtIndex(i)?.url; if (u !== undefined && !outside(u)) { back = i; break } }
+      // Back on the folder: every entry outside it goes (this escape's, and one left by a page the guard gave up on).
+      const removeBad = (): void => {
+        page.off('did-navigate', removeBad)
+        backAt = now()
+        if (page.isDestroyed()) return
+        for (let i = history.length() - 1; i >= 0; i--) {
+          const u = history.getEntryAtIndex(i)?.url
+          if (i !== history.getActiveIndex() && u !== undefined && outside(u)) history.removeEntryAtIndex(i)
+        }
+      }
+      if (back >= 0) { page.on('did-navigate', removeBad); history.goToIndex(back); return }
+      if (lastGood) { page.on('did-navigate', removeBad); page.loadURL(lastGood).catch(() => {}) }
+    })
+  }
+  const onFail = (_e: unknown, code: number, _d: string, url: string, isMainFrame: boolean): void => {
+    if (isMainFrame && code !== -3 && outside(url)) takeBack(url)
+  }
+  const onNavigated = (_e: unknown, url: string): void => {
+    if (!outside(url)) lastGood = url
+    else takeBack(url)
+  }
   const onNavigate = (e: ElectronEvent, url: string): void => {
     if (!outside(url)) return
     e.preventDefault()
@@ -177,11 +242,13 @@ export function guardFileNavigation(page: FileNavigationPage, folderId: string |
     e.preventDefault()
     refused(url)
   }
+  page.on('did-fail-load', onFail)
+  page.on('did-navigate', onNavigated)
   page.on('will-navigate', onNavigate)
   page.on('will-redirect', onRedirect)
   return () => {
     if (page.isDestroyed()) return
-    page.off('will-navigate', onNavigate); page.off('will-redirect', onRedirect)
+    page.off('did-fail-load', onFail); page.off('did-navigate', onNavigated); page.off('will-navigate', onNavigate); page.off('will-redirect', onRedirect)
   }
 }
 
@@ -602,7 +669,11 @@ export class TabRegistry {
       this.scrubbedLog(`guia ${tabId}: popup recusado`)
       return { action: 'deny' }
     })
-    const unguard = guardFileNavigation(wc, folder?.id, () => this.scrubbedLog(`guia ${tabId}: navegação recusada (fora da pasta)`))
+    const unguard = guardFileNavigation(wc, folder?.id, () => this.scrubbedLog(`guia ${tabId}: navegação recusada (fora da pasta)`), () => {
+      this.scrubbedLog(`guia ${tabId}: a página sai da pasta a cada carga; a guia fica parada, sem internet`)
+      entry.problem = { kind: 'refused', title: 'Esta página não abre no navegador', text: 'A página tenta sair da pasta a cada vez que abre, e a página de arquivo nunca tem internet.' }
+      changed()
+    })
     const pathOf = (url: string): string | undefined => folder?.pathOf(url)
     // Only a load inside the folder is this tab's to report.
     const onStartNav = (details: { url: string; isMainFrame: boolean; isSameDocument: boolean }): void => {
@@ -625,9 +696,9 @@ export class TabRegistry {
       changed()
     }
     const onInPage = (_e: ElectronEvent, url: string, isMainFrame: boolean): void => { if (isMainFrame) { show(url); changed() } }
-    const onFail = (_e: ElectronEvent, code: number, description: string, _url: string, isMainFrame: boolean): void => {
-      // -3: replaced by a newer load. Not a failure.
-      if (!isMainFrame || code === -3) return
+    const onFail = (_e: ElectronEvent, code: number, description: string, url: string, isMainFrame: boolean): void => {
+      // -3: replaced by a newer load. Not a failure. Outside the folder: an escape the guard takes back (guardFileNavigation).
+      if (!isMainFrame || code === -3 || !folder || fileNavigation(url, folder.id) !== 'stay') return
       entry.problem = failedProblem(description, code)
       changed()
     }

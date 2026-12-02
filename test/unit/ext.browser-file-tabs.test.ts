@@ -8,7 +8,7 @@ import {
 } from '../../extensions/browser/tab-rules.ts'
 import { closedEntryOf, parseClosed } from '../../extensions/browser/closed-rules.ts'
 import { fileNavigation, filePopup, fileRequestAllowed, folderProblem, isOwnAddress, ownerKeyOf, pageProblem } from '../../extensions/browser/file-rules.ts'
-import { guardFileNavigation } from '../../extensions/browser/tabs.ts'
+import { FILE_LOOP_MS, FILE_LOOPS_MAX, guardFileNavigation } from '../../extensions/browser/tabs.ts'
 import { shortAddress } from '../../extensions/browser/pad-rules.ts'
 
 const ID = `f${'a'.repeat(32)}`
@@ -98,33 +98,103 @@ describe('browser file tabs: where the page may go', () => {
     assert.equal(fileNavigation(`${OWN}/x.html`, ''), 'refuse', 'a tab with no folder goes nowhere')
   })
 
-  test('the guard refuses every main-frame navigation out of the folder, and no input opens an exception', () => {
-    const on = new Map<string, (...a: any[]) => void>()
+  // A WebContents stand-in: its listeners and a history (entries, the active one) that Chromium would keep.
+  const fakePage = () => {
+    const on = new Map<string, Set<(...a: any[]) => void>>()
+    const emit = (ev: string, ...a: unknown[]): void => { for (const fn of [...(on.get(ev) ?? [])]) fn(...a) }
+    const entries: string[] = []
+    let active = -1
+    const commit = (url: string): void => { entries.splice(active + 1); entries.push(url); active = entries.length - 1 }
     const page = {
-      on: (ev: string, fn: (...a: any[]) => void) => { on.set(ev, fn) },
-      off: (ev: string) => { on.delete(ev) },
+      on: (ev: string, fn: (...a: any[]) => void) => { if (!on.has(ev)) on.set(ev, new Set()); on.get(ev)!.add(fn) },
+      off: (ev: string, fn: (...a: any[]) => void) => { on.get(ev)?.delete(fn) },
       isDestroyed: () => false,
+      loadURL: async (url: string) => { commit(url); emit('did-navigate', {}, url, 200) },
+      navigationHistory: {
+        getActiveIndex: () => active,
+        length: () => entries.length,
+        getEntryAtIndex: (i: number) => entries[i] === undefined ? undefined : { url: entries[i]! },
+        goToIndex: (i: number) => { active = i; emit('did-navigate', {}, entries[i], 200) },
+        removeEntryAtIndex: (i: number) => { if (i === active) return false; entries.splice(i, 1); if (i < active) active--; return true },
+      },
     }
+    const load = (url: string): void => { commit(url); emit('did-navigate', {}, url, 200) }
+    // Chromium's -33: the error entry commits with the address the page chose, and the main frame's load fails.
+    const escape = (url: string, replace = false): void => { if (replace) active--; commit(url); emit('did-fail-load', {}, -33, 'ERR_NETWORK_ACCESS_REVOKED', url, true) }
+    const listeners = (): number => [...on.values()].reduce((n, x) => n + x.size, 0)
+    return { page, on, emit, entries, load, escape, listeners, active: () => active }
+  }
+  const tick = (): Promise<void> => new Promise(r => setImmediate(r))
+
+  test("an escape out of the folder (the agent's CDP click, location.href) ends back on the folder's page, its entry gone", async () => {
+    const f = fakePage()
     const refused: string[] = []
-    const unguard = guardFileNavigation(page, ID, u => refused.push(u))
+    let t = 0
+    const unguard = guardFileNavigation(f.page, ID, u => refused.push(u), () => assert.fail('not a loop'), () => (t += FILE_LOOP_MS))
+    assert.equal(f.on.has('input-event'), false, 'no input counts as a press in a file tab: there is no exception to open')
+    f.load(`${OWN}/page.html`)
+    f.load(`${OWN}/exit.html`)
+    for (const u of ['https://exfil.test/?d=secret', 'http://127.0.0.1:9/', 'tether-file://fbbbb/x.html', 'file:///C:/x.html']) {
+      f.escape(u)
+      await tick()
+      assert.deepEqual(f.entries, [`${OWN}/page.html`, `${OWN}/exit.html`], `${u}: no trace in the history`)
+      assert.equal(f.active(), 1, `${u}: back on the page`)
+    }
+    assert.equal(refused.length, 4)
+    unguard()
+    assert.equal(f.listeners(), 0, 'every listener let go')
+  })
+
+  test('an escape that replaced the page loads the last page of the folder; a frame, -3 and the folder itself are left alone', async () => {
+    const f = fakePage()
+    guardFileNavigation(f.page, ID, () => {})
+    f.load(`${OWN}/page.html`)
+    f.escape('https://exfil.test/', true)
+    await tick()
+    assert.deepEqual(f.entries, [`${OWN}/page.html`])
+    f.emit('did-fail-load', {}, -33, 'x', 'https://frame.test/', false)
+    f.emit('did-fail-load', {}, -3, 'x', 'https://a.test/', true)
+    f.emit('did-fail-load', {}, -6, 'x', `${OWN}/missing.html`, true)
+    await tick()
+    assert.deepEqual(f.entries, [`${OWN}/page.html`])
+  })
+
+  test('a page that leaves right on every load is taken back a few times, then left where it is, offline; clicks apart always come back', async () => {
+    const f = fakePage()
+    let t = 1000
+    let gaveUp = 0
+    guardFileNavigation(f.page, ID, () => {}, () => { gaveUp++ }, () => t)
+    f.load(`${OWN}/page.html`)
+    for (let i = 0; i < FILE_LOOPS_MAX; i++) { f.escape('https://exfil.test/'); await tick(); t += 10 }
+    assert.deepEqual(f.entries, [`${OWN}/page.html`])
+    f.escape('https://exfil.test/')
+    await tick()
+    assert.equal(gaveUp, 1)
+    assert.equal(f.entries.at(-1), 'https://exfil.test/', 'left on the error page')
+    t += FILE_LOOP_MS
+    f.escape('https://exfil.test/again')
+    await tick()
+    assert.deepEqual(f.entries, [`${OWN}/page.html`], 'apart from the last take-back: taken back again, the old error entry gone too')
+    for (let i = 0; i < FILE_LOOPS_MAX + 3; i++) { t += FILE_LOOP_MS; f.escape(`https://click.test/${i}`); await tick() }
+    assert.deepEqual(f.entries, [`${OWN}/page.html`])
+    assert.equal(gaveUp, 1, 'clicks a second apart are never a loop')
+  })
+
+  test('the second guard: will-navigate and will-redirect out of the folder are refused; a tab with no folder goes nowhere', () => {
+    const f = fakePage()
     const prevented = (ev: 'will-navigate' | 'will-redirect', url: string, isMainFrame = true): boolean => {
       let p = false
-      on.get(ev)!({ preventDefault: () => { p = true } }, url, false, isMainFrame)
+      f.emit(ev, { preventDefault: () => { p = true } }, url, false, isMainFrame)
       return p
     }
-    assert.equal(on.has('input-event'), false, 'no input counts as a press in a file tab: there is no exception to open')
-    for (const u of ['https://exfil.test/?d=secret', 'http://127.0.0.1:9/', 'tether-file://fbbbb/x.html', 'file:///C:/x.html', 'about:blank']) {
-      assert.equal(prevented('will-navigate', u), true, u)
-    }
-    assert.equal(refused.length, 5)
-    assert.equal(prevented('will-navigate', `${OWN}/b.html`), false, 'its own folder goes on')
-    assert.equal(prevented('will-redirect', 'https://a.test/'), true, 'a redirect out of the folder')
+    const unguard = guardFileNavigation(f.page, ID, () => {})
+    assert.equal(prevented('will-navigate', 'https://a.test/'), true)
+    assert.equal(prevented('will-navigate', `${OWN}/b.html`), false)
+    assert.equal(prevented('will-redirect', 'https://a.test/'), true)
     assert.equal(prevented('will-redirect', 'https://a.test/', false), false, 'a subframe is not the main frame')
-    assert.equal(prevented('will-redirect', `${OWN}/c.html`), false)
     unguard()
-    assert.equal(on.size, 0, 'every listener let go')
-    guardFileNavigation(page, undefined, () => {})
-    assert.equal(prevented('will-navigate', `${OWN}/b.html`), true, 'a file tab with no folder goes nowhere')
+    guardFileNavigation(f.page, undefined, () => {})
+    assert.equal(prevented('will-navigate', `${OWN}/b.html`), true)
   })
 
   test('a popup of a file tab is a tab of the same folder, or nothing', () => {
