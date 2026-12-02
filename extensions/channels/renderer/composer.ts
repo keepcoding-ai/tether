@@ -14,6 +14,7 @@ import { MENTION_TEXT } from './texts.ts'
 import type { FileSource } from '../attachments.ts'
 import { CLIP_TITLE, createAttachBox, type AttachDeps, type AttachSnapshot } from './attach-box.ts'
 import { dropRef, insertRefs } from './file-refs.ts'
+import { backslashBreak } from './break-rules.ts'
 import { REF_TEXT, type ReplyDraft } from './speech-refs.ts'
 
 export interface ComposerOptions {
@@ -175,7 +176,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   const row = el('div', 'ch-say-row')
   const hint = el('span', 'ch-say-hint')
   const kbd = (t: string): HTMLElement => el('kbd', '', t)
-  hint.append(kbd('Enter'), ' envia · ', kbd('Shift'), '+', kbd('Enter'), ' nova linha')
+  hint.append(kbd('Enter'), ' envia · ', kbd('Shift'), '+', kbd('Enter'), ' nova linha · ', kbd('\\'), '+', kbd('Enter'), ' nova linha')
   const sendBtn = el('button', 'ch-send')
   sendBtn.type = 'button'
   sendBtn.append(glyph('paper-plane-tilt'), document.createTextNode('Enviar'))
@@ -408,6 +409,16 @@ export function createComposer(opts: ComposerOptions): Composer {
     }
     if (ev.key === 'Escape' && replying && !ev.isComposing) { ev.preventDefault(); ev.stopPropagation(); cancelReply(); return }
     if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return
+    const caret = field.selectionStart
+    if (backslashBreak(field.value, caret, field.selectionEnd)) {
+      ev.preventDefault()
+      field.setSelectionRange(caret - 1, caret)
+      if (!document.execCommand('insertText', false, '\n')) {
+        field.setRangeText('\n', caret - 1, caret, 'end')
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      return
+    }
     ev.preventDefault()
     void submit()
   })
