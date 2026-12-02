@@ -38133,7 +38133,7 @@ var init_errors4 = __esm({
         if (options?.dialog) this.dialog = options.dialog;
       }
     };
-    FILE_REFUSAL = /(?:^|[\s:(])(FILE_FOLDER_DENIED|FILE_FOLDER_REFUSED|FILE_NOT_FOUND|FILE_NOT_A_PAGE|FILE_NEEDS_NEW_TAB): ([^\n]*)/;
+    FILE_REFUSAL = /^(?:[^\n]*[ \t:(])?(FILE_FOLDER_DENIED|FILE_FOLDER_REFUSED|FILE_NOT_FOUND|FILE_NOT_A_PAGE|FILE_NEEDS_NEW_TAB): ([^\n]*)/;
   }
 });
 
