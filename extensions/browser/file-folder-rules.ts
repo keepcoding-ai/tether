@@ -31,8 +31,13 @@ export interface FileFolderAsk {
   folder: string
 }
 
+/** Control and direction characters (Cc, Cf: bidi marks and overrides, isolates, zero-width) dropped: a name cannot disguise itself or add a line. */
+const INVISIBLE = /[\p{Cc}\p{Cf}\u2028\u2029]/gu
+export const plainText = (text: string): string => text.replace(INVISIBLE, '')
+
 /** The question (tone of the local-network one): deny is the default and Esc; the two grants say how far they reach. */
-export function fileFolderDialog(ask: FileFolderAsk): DialogSpec {
+export function fileFolderDialog(raw: FileFolderAsk): DialogSpec {
+  const ask: FileFolderAsk = { ...raw, agent: plainText(raw.agent), folder: plainText(raw.folder), ...(raw.profile === undefined ? {} : { profile: plainText(raw.profile) }) }
   const who = ask.profile === undefined ? 'os agentes sem perfil' : `os agentes do perfil ${ask.profile}`
   const name = /[^\\/]+(?=[\\/]*$)/.exec(ask.folder)?.[0] ?? ask.folder
   return {

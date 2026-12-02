@@ -32,6 +32,13 @@ describe('browser: the folder question, rules', () => {
     assert.match(fileFolderDialog({ id: '2', agent: 'Beta', folder: '/srv/site' }).choices[1]!.consequence ?? '', /sem perfil/)
   })
 
+  test('the dialog drops control and direction characters from the folder and the agent names', () => {
+    const d = fileFolderDialog({ id: '3', agent: 'Be\nta\r\u202E\u2066x\u200F', profile: 'tra\u200Ebalho', folder: 'C:\\fotos\u202Elmth.exe' })
+    assert.doesNotMatch(JSON.stringify([d.title, d.message, d.context, d.choices]), /[\u200E\u200F\u202A-\u202E\u2066-\u2069]|\n|\r/)
+    assert.equal(d.title, 'Permitir que Betax abra páginas da pasta fotoslmth.exe?')
+    assert.equal(d.context?.name, 'C:\\fotoslmth.exe')
+  })
+
   test('the answer: anything but once and always refuses', () => {
     assert.equal(choiceOf('once'), 'once')
     assert.equal(choiceOf('always'), 'always')
