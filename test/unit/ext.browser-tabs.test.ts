@@ -19,13 +19,14 @@ describe('browser: tab rules', () => {
     assert.deepEqual(t, { tabId: 't1', ownerSlotId: 'slot-a', surfaceId: 's', url: 'https://a.test/', title: 'A B', createdAt: 5 })
     assert.equal(makeTab({ tabId: 't 1', ownerSlotId: 'a', surfaceId: 's', url: 'https://a.test/', createdAt: 0 }), undefined)
     assert.equal(makeTab({ tabId: 't1', ownerSlotId: '../x', surfaceId: 's', url: 'https://a.test/', createdAt: 0 }), undefined)
-    assert.equal(makeTab({ tabId: 't1', ownerSlotId: 'a', surfaceId: 's', url: 'file:///x', createdAt: 0 }), undefined)
+    // A file page is a tab address (ext.browser-file-tabs); a file: address that names no file is not.
+    assert.equal(makeTab({ tabId: 't1', ownerSlotId: 'a', surfaceId: 's', url: 'file:///C:/', createdAt: 0 }), undefined)
   })
 
   test('an address with a credential is never storable', () => {
     assert.ok(storableUrl('https://a.test/path?q=cats&page=2#top'))
     for (const u of ['https://user:pw@a.test/', 'https://user@a.test/', 'https://a.test/?token=x', 'https://a.test/?access_token=x', 'https://a.test/?Api-Key=x',
-      'https://a.test/cb#access_token=x&state=1', 'https://a.test/?X-Amz-Signature=abc', 'https://a.test/?password=1', 'file:///x']) assert.equal(storableUrl(u), false, u)
+      'https://a.test/cb#access_token=x&state=1', 'https://a.test/?X-Amz-Signature=abc', 'https://a.test/?password=1', 'file:///C:/']) assert.equal(storableUrl(u), false, u)
   })
 
   test('savedOf drops the credential address; savedTabOf reads params back, defensively', () => {

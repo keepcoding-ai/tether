@@ -29,6 +29,17 @@ export interface TabInfo extends Tab {
    * browser process stopped ('browser'). The pane shows the crash state with "Reabrir" (invoke `reopen`).
    */
   crashed?: TabCrash
+  /** A page of a folder of this computer (the person's): absent on a web tab. */
+  kind?: 'file'
+  /** Why a file tab shows no page (a missing file, a refused folder or name): the pane says it in place of the page. */
+  problem?: TabProblem
+}
+
+/** What a file tab says in place of its page. */
+export interface TabProblem {
+  kind: 'missing' | 'refused' | 'failed'
+  title: string
+  text: string
 }
 
 /** 'suspect': the browser process went down twice in a row with this tab on screen or loading; it waits paused, not loaded. */
@@ -142,6 +153,108 @@ export function isNavigable(v: unknown): boolean {
   return v === 'about:blank' || isWebUrl(v)
 }
 
+// ---- file pages: a page of a folder of this computer, opened by the person ----
+// The tab's address is the page's `file:` address (the real path, spelled as she opened it): what the bar, the lists, layout.json
+// and the closed history keep. The page itself is served from an internal address (tether-file://, extensions/browser/
+// file-session.ts) that never leaves the browser process. Pure text here: no disk, no node import (the renderer uses it too).
+
+export type TabKind = 'web' | 'file'
+
+/** What the bar opens as a page from a path: what a browser renders as a document. */
+const PAGE_EXTENSIONS = new Set(['html', 'htm', 'xhtml', 'xht', 'svg'])
+
+/** Whether the last name of `path` is a page (.html, .htm, .xhtml, .xht, .svg). */
+export function isPagePath(path: string): boolean {
+  const name = path.split(/[\\/]/).pop() ?? ''
+  const ext = /.\.([^.]+)$/.exec(name)?.[1]?.toLowerCase()
+  return ext !== undefined && PAGE_EXTENSIONS.has(ext)
+}
+
+const DRIVE = /^[A-Za-z]:$/
+
+/** A host a network path may name (`\\host\share`): letters, digits, dots, dashes, underscores. */
+const SHARE_HOST = /^[A-Za-z0-9._-]{1,253}$/
+
+/**
+ * The path of a `file:` address (`C:\…` for a drive letter, `\\host\…` for a network path, `/…` otherwise), or undefined: an
+ * escaped separator or NUL, a bad escape, no name. The query and the fragment are not part of the path. A network path is kept
+ * only so the tab can say it is refused (main refuses it as text, before any disk or network is touched).
+ */
+export function filePathOfUrl(v: unknown): string | undefined {
+  if (typeof v !== 'string' || v.length > TYPED_URL_MAX || !/^file:/i.test(v)) return undefined
+  let u: URL
+  try { u = new URL(v) } catch { return undefined }
+  if (u.protocol !== 'file:' || (u.host !== '' && !SHARE_HOST.test(u.host))) return undefined
+  const names: string[] = []
+  for (const part of u.pathname.split('/').slice(1)) {
+    let name: string
+    try { name = decodeURIComponent(part) } catch { return undefined }
+    if (/[\\/\0]/.test(name)) return undefined
+    names.push(name)
+  }
+  if (names.length === 0 || names[names.length - 1] === '') return undefined
+  if (u.host !== '') return names.length > 1 ? `\\\\${u.host}\\${names.join('\\')}` : undefined
+  if (DRIVE.test(names[0]!)) return names.length > 1 ? `${names[0]}\\${names.slice(1).join('\\')}` : undefined
+  return `/${names.join('/')}`
+}
+
+/** The `file:` address of an absolute path (`C:\…`, `\\host\share\…` or `/…`), or undefined. */
+export function fileUrlOf(path: string): string | undefined {
+  const share = /^[\\/]{2}([^\\/]+)[\\/](.+)$/.exec(path)
+  if (share) {
+    if (!SHARE_HOST.test(share[1]!)) return undefined
+    try { return `file://${share[1]}/${share[2]!.split(/[\\/]/).map(encodeURIComponent).join('/')}` } catch { return undefined }
+  }
+  const win = /^[A-Za-z]:[\\/]/.test(path)
+  if (!win && !path.startsWith('/')) return undefined
+  const names = win ? path.split(/[\\/]/) : path.slice(1).split('/')
+  try {
+    return `file:///${names.map((n, i) => (win && i === 0 ? n : encodeURIComponent(n))).join('/')}`
+  } catch {
+    return undefined // half of a surrogate pair
+  }
+}
+
+export const isFileUrl = (v: unknown): v is string => filePathOfUrl(v) !== undefined
+
+export const tabKindOf = (url: string): TabKind => (isFileUrl(url) ? 'file' : 'web')
+
+/** An address a tab may hold: a web address, the blank page or a file page. */
+export function isTabUrl(v: unknown): v is string {
+  return isNavigable(v) || isFileUrl(v)
+}
+
+/** The address as the bar and the lists show it: the path of a file page, any other as it is. */
+export function addressText(url: string): string {
+  return filePathOfUrl(url) ?? url
+}
+
+/** What the person typed: a web address, or the path of a page of this computer (checked again, on the disk, by main). */
+export type TypedAddress = { kind: 'web'; url: string } | { kind: 'file'; path: string }
+
+/**
+ * The bar's text read as an address. A path is a file page: `file:///C:/…`, `C:\…` or `C:/…` (between double quotes too, as
+ * Windows copies it), a network path (`\\server\…`, `file://server/…`, refused by main with its own text), and on other systems
+ * `/…`; only page files (isPagePath). Anything else is what `typedUrl` makes of it.
+ */
+export function typedAddress(raw: unknown, platform: string): TypedAddress | undefined {
+  if (typeof raw !== 'string') return undefined
+  let text = raw.trim()
+  if (text === '' || text.length > TYPED_URL_MAX || /[\u0000-\u001f]/.test(text)) return undefined
+  const quoted = /^"([^"]*)"$/.exec(text)
+  if (quoted) text = quoted[1]!.trim()
+  let path: string | undefined
+  if (/^file:/i.test(text)) {
+    path = filePathOfUrl(text)
+    if (path === undefined) return undefined
+  } else if (platform === 'win32' ? /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(text) : text.startsWith('/')) {
+    path = platform === 'win32' ? text.replace(/\//g, '\\') : text
+  }
+  if (path !== undefined) return isPagePath(path) ? { kind: 'file', path } : undefined
+  const url = typedUrl(raw)
+  return url ? { kind: 'web', url } : undefined
+}
+
 /** Query parameter names that carry a secret (compared without case, `-` and `_`). */
 const SECRET_PARAMS = new Set([
   'token', 'accesstoken', 'refreshtoken', 'idtoken', 'authtoken', 'auth', 'authorization', 'apikey', 'key', 'secret',
@@ -155,6 +268,8 @@ const norm = (name: string): string => name.toLowerCase().replace(/[-_]/g, '')
  * in it and no query or fragment parameter whose name is a known secret (`?token=…`, `#access_token=…`).
  */
 export function storableUrl(v: unknown): v is string {
+  // A file page's address is its path: no credential is ever part of it.
+  if (isFileUrl(v)) return true
   if (!isWebUrl(v)) return false
   const u = new URL(v)
   if (u.username || u.password) return false
@@ -166,7 +281,7 @@ export function storableUrl(v: unknown): v is string {
 
 /** A new tab record, validated (the owner and the ids come from other processes). */
 export function makeTab(f: { tabId: unknown; ownerSlotId: unknown; surfaceId: unknown; url: unknown; title?: unknown; createdAt: number }): Tab | undefined {
-  if (!isId(f.tabId) || !isId(f.ownerSlotId) || typeof f.surfaceId !== 'string' || !isNavigable(f.url)) return undefined
+  if (!isId(f.tabId) || !isId(f.ownerSlotId) || typeof f.surfaceId !== 'string' || !isTabUrl(f.url)) return undefined
   return { tabId: f.tabId, ownerSlotId: f.ownerSlotId, surfaceId: f.surfaceId, url: f.url as string, title: cleanTitle(f.title), createdAt: f.createdAt }
 }
 

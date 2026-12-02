@@ -34,7 +34,8 @@ describe('browser closed history: what enters', () => {
   })
 
   test('the blank page, other schemes and bad ids do not enter', () => {
-    for (const url of ['about:blank', 'file:///c:/x', 'javascript:alert(1)', '']) assert.equal(closedEntryOf({ tabId: 't1', ownerSlotId: 's1', url, closedAt: NOW, by: 'agent' }), undefined, url)
+    // A file page enters by its path (ext.browser-file-tabs); a file: address that names no file does not.
+    for (const url of ['about:blank', 'file:///c:/', 'javascript:alert(1)', '']) assert.equal(closedEntryOf({ tabId: 't1', ownerSlotId: 's1', url, closedAt: NOW, by: 'agent' }), undefined, url)
     assert.equal(closedEntryOf({ tabId: 'a b', ownerSlotId: 's1', url: 'https://x.test/', closedAt: NOW, by: 'agent' }), undefined)
     assert.equal(closedEntryOf({ tabId: 't1', ownerSlotId: '', url: 'https://x.test/', closedAt: NOW, by: 'agent' }), undefined)
   })

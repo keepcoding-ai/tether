@@ -5,7 +5,7 @@ import type { DialogSpec } from '../../app/shared/dialog.ts'
 import type { MenuPin } from '../../app/renderer/ext-api.ts'
 import { controlTexts, type Control } from './control-rules.ts'
 import { PERSON_NAME, shortName } from './rules.ts'
-import { isPersonOwned } from './tab-rules.ts'
+import { filePathOfUrl, isPersonOwned } from './tab-rules.ts'
 import { DESK_ID } from './manifest.ts'
 
 /** What the pad knows of one tab. `place` is the desk the pane is in now (the Browser desk, or where the person took it). */
@@ -157,6 +157,9 @@ export function hostOf(url: string): string {
 
 /** The address as the pad's row writes it: no scheme, no query, cut. */
 export function shortAddress(url: string, max = 48): string {
+  // A file page: its path, cut at the front (the page's own name is at the end).
+  const path = filePathOfUrl(url)
+  if (path !== undefined) return path.length <= max ? path : `…${path.slice(path.length - max + 1)}`
   let out = url
   try { const u = new URL(url); out = u.protocol === 'http:' || u.protocol === 'https:' ? `${u.host}${u.pathname === '/' ? '' : u.pathname}` : url } catch { /* not an address */ }
   return out.length <= max ? out : `${out.slice(0, max - 1)}…`
