@@ -59,7 +59,7 @@ export const NEW_TAB = 'Nova guia'
 /** The address field while the person can type in it, and its hint. */
 export const EDIT_ADDRESS = 'Endereço da página'
 export const EDIT_ADDRESS_HINT = 'Digite um endereço e tecle Enter (Ctrl+L)'
-export const BAD_ADDRESS = 'Endereço inválido: só http e https.'
+export const BAD_ADDRESS = 'Endereço inválido: use http, https ou o caminho de uma página .html deste computador (só nas suas guias).'
 
 export const BACK = 'Voltar'
 export const FORWARD = 'Avançar'

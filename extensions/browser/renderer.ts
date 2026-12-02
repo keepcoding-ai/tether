@@ -60,7 +60,7 @@ import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PAD_MINE, PERSON
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
 import { browserEmbeds, type NewTabOutcome } from './renderer/embed.ts'
 import { ownerLabelOf, webTab } from './renderer/web-tab.ts'
-import { insertIndex, isPersonOwned, savedOf, savedTabOf, tabPlaceBesideOwner, type SavedTab, type TabGroup, type TabInfo } from './tab-rules.ts'
+import { addressText, insertIndex, isPersonOwned, savedOf, savedTabOf, tabPlaceBesideOwner, type SavedTab, type TabGroup, type TabInfo } from './tab-rules.ts'
 import { browserTabDesk } from '../../app/renderer/door/agent-birth-rules.ts'
 import { PAGE_DIALOG_CANCEL, PAGE_DIALOG_FIELD, PAGE_DIALOG_OK, type PageDialogAsk, pageDialogHead } from './page-rules.ts'
 import {
@@ -536,7 +536,7 @@ export function activate(ui: TetherUi): IDisposable[] {
             r.dataset.closed = c.id
             const text = el('span', 'br-pad-dtext')
             text.append(el('span', 'br-pad-title', c.title || shortAddress(c.url) || 'Guia'), el('span', 'br-pad-addr', `${shortAddress(c.url)} · ${closedByText(c.by)} · ${whenText(c.closedAt, now)}`))
-            text.title = c.url
+            text.title = addressText(c.url)
             const b = el('button', 'br-pad-btn', PAD_REOPEN)
             b.type = 'button'
             b.dataset.action = 'reopen-closed'
@@ -692,6 +692,10 @@ export function activate(ui: TetherUi): IDisposable[] {
     private readonly crashEl = el('div', 'br-web-crash')
     private readonly crashText = el('span', 'br-web-crash-text')
     private readonly crashBtn = el('button', 'br-web-crash-act', REOPEN)
+    /** A file tab with no page to show: why, in place of the page. */
+    private readonly problemEl = el('div', 'br-web-crash br-web-problem')
+    private readonly problemTitle = el('strong', 'br-web-problem-title')
+    private readonly problemText = el('span', 'br-web-problem-text')
     private reopening = false
     private restoring = false
     private readonly subs: IDisposable[] = []
@@ -791,6 +795,10 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.crashBtn.dataset.action = 'reopen'
       this.crashEl.append(this.crashText, this.crashBtn)
       this.page.append(this.crashEl)
+      this.problemEl.dataset.role = 'problem'
+      this.problemEl.hidden = true
+      this.problemEl.append(this.problemTitle, this.problemText)
+      this.page.append(this.problemEl)
       this.crashBtn.addEventListener('click', () => {
         const tabId = this.info?.tabId
         if (!tabId || this.reopening) return
@@ -836,7 +844,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     /** Opens the address field with the current address selected (empty on the blank page). */
     startEdit(): void {
       if (!this.editable()) return
-      const url = this.info?.url ?? ''
+      const url = addressText(this.info?.url ?? '')
       if (this.urlInput.hidden) this.urlInput.value = url === 'about:blank' ? '' : url
       delete this.urlInput.dataset.invalid
       this.urlInput.title = ''
@@ -896,8 +904,9 @@ export function activate(ui: TetherUi): IDisposable[] {
     /** The tab's surface is tied to the page area; the frame shows main's title and address. */
     bind(info: TabInfo): void {
       // A crashed tab lets its surface go (nothing to draw); "Reabrir" brings the tab back with a new surface.
-      if (this.binding && (info.crashed || this.boundSurface !== info.surfaceId)) { this.binding.dispose(); this.binding = undefined }
-      if (!this.binding && !info.crashed) {
+      // A file tab with a problem has no page to draw either: the problem shows in its place.
+      if (this.binding && (info.crashed || info.problem || this.boundSurface !== info.surfaceId)) { this.binding.dispose(); this.binding = undefined }
+      if (!this.binding && !info.crashed && !info.problem) {
         this.boundSurface = info.surfaceId
         this.binding = ui.surfaces.attach(info.surfaceId, this.page)
         // The person's click or key on the shield (the agent has the tab): a notice answers, with the way to take it.
@@ -1156,13 +1165,18 @@ export function activate(ui: TetherUi): IDisposable[] {
     private paint(): void {
       this.paintControl()
       const s = this.saved
-      const url = this.info?.url ?? s?.url ?? ''
+      // A file page shows its path, never its internal address.
+      const url = addressText(this.info?.url ?? s?.url ?? '')
       this.urlEl.textContent = displayUrl(url)
       this.urlEl.title = url.length <= 2048 && !/^data:/i.test(url) ? url : ''
       const crash = this.info?.crashed
       this.crashEl.hidden = !crash
       this.crashText.textContent = crash === 'suspect' ? CRASH_PAUSED : crash === 'browser' ? CRASH_BROWSER : crash === 'unresponsive' ? CRASH_HUNG : crash ? CRASH_GONE : ''
-      const state = crash ? 'crashed' : this.info ? (this.info.loading ? 'loading' : 'live') : s?.url ? 'not-loaded' : 'no-address'
+      const problem = crash ? undefined : this.info?.problem
+      this.problemEl.hidden = !problem
+      this.problemTitle.textContent = problem?.title ?? ''
+      this.problemText.textContent = problem?.text ?? ''
+      const state = crash ? 'crashed' : problem ? 'problem' : this.info ? (this.info.loading ? 'loading' : 'live') : s?.url ? 'not-loaded' : 'no-address'
       this.element.dataset.state = state
       this.stateEl.textContent = state === 'loading' ? LOADING : state === 'not-loaded' ? NOT_LOADED : state === 'no-address' ? CRED_NOT_KEPT : ''
       this.spinner.hidden = state !== 'loading'
@@ -1592,6 +1606,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     own: p.own(),
     person: owner?.dataset.person === 'true',
     addressField: p.addressField(),
+    // A file tab's state in place of its page (a missing file, a refused folder).
+    problem: q('.br-web-problem')?.hidden === false ? { title: q('.br-web-problem-title')?.textContent ?? '', text: q('.br-web-problem-text')?.textContent ?? '' } : null,
   }
   }))
   /** The person's "Nova guia", as the palette runs it: the new tab's id. */
