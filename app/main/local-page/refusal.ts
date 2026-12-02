@@ -25,6 +25,7 @@ export const REFUSAL_TEXT = {
   aborted: 'pedido cancelado',
   method: 'método não permitido',
   range: 'trecho fora do arquivo',
+  busy: 'arquivos demais abertos ao mesmo tempo',
   error: 'falha ao abrir o arquivo',
 } as const
 

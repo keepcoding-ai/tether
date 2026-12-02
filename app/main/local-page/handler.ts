@@ -18,8 +18,15 @@ export interface LocalPageHandlerOptions {
 const CHUNK = 64 * 1024
 const MAX_REPORTED_URL = 300
 
+/**
+ * Answers of one folder's handler under way at once: a file being opened, or a body the page has not read to its end. Each
+ * holds a file handle and up to CHUNK bytes read ahead in the main process, and a page can ask without ever reading. Past the
+ * limit the answer is 503 (with the same headers as any other) until some finish. Far above what a page loads at once.
+ */
+export const MAX_OPEN_ANSWERS = 256
+
 /** `start..end` of the file, read as the page takes it. The handle closes at the end, on an error, and as soon as anyone gives up. */
-function bodyOf(handle: FileHandle, start: number, end: number, root: LocalRoot, signal: AbortSignal): ReadableStream<Uint8Array> {
+function bodyOf(handle: FileHandle, start: number, end: number, root: LocalRoot, signal: AbortSignal, release: () => void): ReadableStream<Uint8Array> {
   let position = start
   let finished = false
   let forget = (): void => {}
@@ -27,6 +34,7 @@ function bodyOf(handle: FileHandle, start: number, end: number, root: LocalRoot,
   const finish = (): void => {
     if (finished) return
     finished = true
+    release()
     forget()
     signal.removeEventListener('abort', stop)
     void handle.close().catch(() => { /* already closed */ })
@@ -79,11 +87,26 @@ export function createLocalPageHandler(root: LocalRoot, opts: LocalPageHandlerOp
     }
   }
 
+  let underWay = 0
+
   return async request => {
-    const { method, signal } = request
+    const { method } = request
     if (method !== 'GET' && method !== 'HEAD') return refuse(request, 405, 'method', { allow: 'GET, HEAD' })
+    if (underWay >= MAX_OPEN_ANSWERS) return refuse(request, 503, 'busy', { 'retry-after': '1' })
+    underWay++
+    let released = false
+    const release = (): void => { if (!released) { released = true; underWay-- } }
+    const answer = await respond(request, release).catch(err => { release(); throw err })
+    if (!answer.streaming) release()
+    return answer.response
+  }
+
+  /** `release` is the stream's to call when it streams; otherwise the caller calls it as soon as this answers. */
+  async function respond(request: Request, release: () => void): Promise<{ response: Response; streaming: boolean }> {
+    const { method, signal } = request
+    const plain = (response: Response): { response: Response; streaming: boolean } => ({ response, streaming: false })
     const file = await open(request)
-    if (typeof file === 'string') return refuse(request, 404, file)
+    if (typeof file === 'string') return plain(refuse(request, 404, file))
 
     const { handle, size } = file
     const gone = root.revoked ? 'revoked' : signal.aborted ? 'aborted' : undefined
@@ -91,8 +114,8 @@ export function createLocalPageHandler(root: LocalRoot, opts: LocalPageHandlerOp
     const { start, end } = typeof range === 'object' ? range : { start: 0, end: size - 1 }
     const streams = !gone && range !== 'unsatisfiable' && method === 'GET' && size > 0
     if (!streams) await handle.close().catch(() => { /* nothing was read from it */ })
-    if (gone) return refuse(request, 404, gone)
-    if (range === 'unsatisfiable') return refuse(request, 416, 'range', { 'content-range': `bytes */${size}`, 'accept-ranges': 'bytes' })
+    if (gone) return plain(refuse(request, 404, gone))
+    if (range === 'unsatisfiable') return plain(refuse(request, 416, 'range', { 'content-range': `bytes */${size}`, 'accept-ranges': 'bytes' }))
 
     try { opts.onServed?.(file.path) } catch { /* a listener never changes the answer (nor leaks the handle) */ }
     const headers: Record<string, string> = {
@@ -102,6 +125,7 @@ export function createLocalPageHandler(root: LocalRoot, opts: LocalPageHandlerOp
       'content-length': String(end - start + 1),
       ...(range ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}),
     }
-    return new Response(streams ? bodyOf(handle, start, end, root, signal) : null, { status: range ? 206 : 200, headers })
+    if (!streams) return plain(new Response(null, { status: range ? 206 : 200, headers }))
+    return { response: new Response(bodyOf(handle, start, end, root, signal, release), { status: range ? 206 : 200, headers }), streaming: true }
   }
 }

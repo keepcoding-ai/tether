@@ -10,7 +10,7 @@ import { dirname, join, parse } from 'node:path'
 import { addressOfPath, LOCAL_PAGE_PRIVILEGES, LOCAL_PAGE_SCHEME, newLocalPageId, parseAddress, pathOfAddress } from '../../app/main/local-page/address.ts'
 import { openLocalFile, openLocalRoot, type LocalFs, type LocalRoot } from '../../app/main/local-page/files.ts'
 import { createFinalPath, type FinalPath, type Koffi } from '../../app/main/local-page/final-path.ts'
-import { createLocalPageHandler, type LocalPageHandlerOptions } from '../../app/main/local-page/handler.ts'
+import { createLocalPageHandler, MAX_OPEN_ANSWERS, type LocalPageHandlerOptions } from '../../app/main/local-page/handler.ts'
 import { baseHeaders, contentSecurityPolicy, mimeOf, rangeOf } from '../../app/main/local-page/headers.ts'
 import { linkTarget, nameRefusal, namesUnder, realNamesUnder, rootRefusal } from '../../app/main/local-page/path-rules.ts'
 import { Refused, REFUSAL_TEXT, type Refusal } from '../../app/main/local-page/refusal.ts'
@@ -588,6 +588,39 @@ describe('the handler', () => {
     assert.equal(refused[0]!.url, address(root, 'none.txt'))
     assert.ok(!JSON.stringify(refused).includes(SECRET))
     assert.deepEqual(served, [])
+  })
+  test(`answers never read: at most ${MAX_OPEN_ANSWERS} hold a handle, the rest get 503 with every header, and room comes back`, async t => {
+    const { site, get, refused, opened } = await setup(t)
+    // Past one chunk read ahead: its handle stays open until the page reads on.
+    const size = 200 * 1024
+    writeFileSync(join(site, 'big.bin'), Buffer.alloc(size, 7))
+    const openNow = (): number => opened.filter(h => h.fd !== -1).length
+    const held: Response[] = []
+    for (let i = 0; i < MAX_OPEN_ANSWERS; i++) held.push(await get(`big.bin?${i}`))
+    assert.ok(held.every(r => r.status === 200), 'up to the limit, every answer is served')
+    const over = await get('big.bin?over')
+    assert.equal(over.status, 503)
+    hasBase(over)
+    assert.equal(over.headers.get('retry-after'), '1')
+    assert.equal(await over.text(), '')
+    assert.equal(refused.at(-1)!.reason, 'busy')
+    assert.equal(openNow(), MAX_OPEN_ANSWERS, 'the refused one opened nothing')
+    // One body read to its end, one given up: two answers fit again.
+    assert.equal((await held.pop()!.arrayBuffer()).byteLength, size)
+    await held.pop()!.body!.cancel()
+    const unread = await get('big.bin?again-1')
+    assert.equal(unread.status, 200)
+    const back = await get('big.bin?again-2')
+    assert.equal(back.status, 200)
+    assert.equal((await back.arrayBuffer()).byteLength, size)
+    // Refusals and HEAD answers hold nothing: they never take a place (one is free now, and stays free).
+    for (let i = 0; i < 5; i++) assert.equal((await get('none.txt')).status, 404)
+    for (let i = 0; i < 5; i++) assert.equal((await get('big.bin', { method: 'HEAD' })).status, 200)
+    held.push(await get('big.bin?last'))
+    assert.equal((await get('big.bin?full', { method: 'HEAD' })).status, 503, 'full again')
+    for (const r of [...held, unread]) await r.body!.cancel()
+    await allClosed(opened)
+    assert.equal((await get('big.bin', { method: 'HEAD' })).status, 200, 'and all the room is back')
   })
   test('the reported address is cut short', async t => {
     const { get, refused } = await setup(t)
