@@ -41,7 +41,6 @@ import {
   storableUrl, type Tab, type TabCrash, type TabInfo, type TabKind, type TabProblem, TABS_PER_OWNER, typedAddress,
 } from './tab-rules.ts'
 import type { GoOutcome } from './ipc.ts'
-import { type ExternalGate, isGestureInput, newExternalGate, passExternalGate } from '../../app/main/html-preview-policy.ts'
 import { nameRefusal, pathsOf } from '../../app/main/local-page/path-rules.ts'
 import { Refused, type Refusal } from '../../app/main/local-page/refusal.ts'
 import type { FileFolder, FileSessions } from './file-session.ts'
@@ -84,11 +83,10 @@ interface Entry {
   problem?: TabProblem
 }
 
-/** What a file tab holds: its folder (none when it shows a problem), its main-frame load under way, the person's presses. */
+/** What a file tab holds: its folder (none when it shows a problem) and its main-frame load under way. */
 interface FileState {
   folder: FileFolder | undefined
   loading: { url: string; refusal: Refusal | undefined }
-  gate: ExternalGate
 }
 
 /** Where a new tab's page lives: its partition, the address the tab keeps, and for a file tab its folder and first address. */
@@ -150,6 +148,42 @@ export class FileOpenRefused extends Error {
 export type FirstTicket = boolean | 'granted'
 
 const POPUP_DISPOSITIONS = new Set(['default', 'foreground-tab', 'background-tab', 'new-window'])
+
+/** What the navigation guard of a file tab needs of its page: a WebContents (a stand-in in the unit tests). */
+export interface FileNavigationPage {
+  on(event: string, listener: (...args: any[]) => void): unknown
+  off(event: string, listener: (...args: any[]) => void): unknown
+  isDestroyed(): boolean
+}
+
+/**
+ * A file tab's page never leaves its folder (the owner's rule, with no exception: a file page never has internet, not even with the
+ * person's press). A main-frame navigation or redirect to anywhere else (the web, another folder, any other scheme) is refused;
+ * no input counts as a press here, so no web tab is ever opened from a file tab.
+ *
+ * KNOWN GAP (F2a of the Temper report, decision pending): the folder's answers carry `Connection-Allowlist: (response-origin)`,
+ * and Chromium fails a top navigation out of such a page with ERR_NETWORK_ACCESS_REVOKED (-33) before any navigation throttle,
+ * so `will-navigate` never comes for it; the header alone keeps it off the network.
+ */
+export function guardFileNavigation(page: FileNavigationPage, folderId: string | undefined, refused: (url: string) => void): () => void {
+  const outside = (url: string): boolean => folderId === undefined || fileNavigation(url, folderId) !== 'stay'
+  const onNavigate = (e: ElectronEvent, url: string): void => {
+    if (!outside(url)) return
+    e.preventDefault()
+    refused(url)
+  }
+  const onRedirect = (e: ElectronEvent, url: string, _inPlace: boolean, isMainFrame: boolean): void => {
+    if (!isMainFrame || !outside(url)) return
+    e.preventDefault()
+    refused(url)
+  }
+  page.on('will-navigate', onNavigate)
+  page.on('will-redirect', onRedirect)
+  return () => {
+    if (page.isDestroyed()) return
+    page.off('will-navigate', onNavigate); page.off('will-redirect', onRedirect)
+  }
+}
 
 export class TabRegistry {
   private readonly entries = new Map<string, Entry>()
@@ -473,7 +507,7 @@ export class TabRegistry {
     const kind: TabKind = isFileUrl(url) ? 'file' : 'web'
     const entry: Entry = {
       tab, surface, loading: false, cookies: 0, popups: [], popupsRefused: 0, popupLoggedAt: 0, kind,
-      ...(kind === 'file' ? { file: { folder: place.folder, loading: { url: place.address ?? '', refusal: undefined }, gate: newExternalGate() } } : {}),
+      ...(kind === 'file' ? { file: { folder: place.folder, loading: { url: place.address ?? '', refusal: undefined } } } : {}),
       ...(place.problem ? { problem: place.problem } : {}),
     }
     this.entries.set(tabId, entry)
@@ -547,7 +581,7 @@ export class TabRegistry {
     return { partition: folder.partition, url: (shown && fileUrlOf(shown)) ?? url, folder, address }
   }
 
-  /** A file tab's page (its own folder, the person's press for a web address) and how it tells where it is. */
+  /** A file tab's page (its own folder, nothing else: no web, no popup out of it) and how it tells where it is. */
   private guardFile(entry: Entry, file: FileState): IDisposable[] {
     const wc = entry.surface.webContents
     const { tabId } = entry.tab
@@ -568,26 +602,11 @@ export class TabRegistry {
       this.scrubbedLog(`guia ${tabId}: popup recusado`)
       return { action: 'deny' }
     })
-    // The person's own presses in the page (a script's click() is not one): what lets a web link open a web tab.
-    const onInput = (_e: ElectronEvent, input: { type: string }): void => { if (isGestureInput(input.type)) file.gate.lastGesture = Date.now() }
-    const navigate = (e: ElectronEvent, url: string): void => {
-      const verdict = folder ? fileNavigation(url, folder.id) : 'refuse'
-      if (verdict === 'stay') return
-      e.preventDefault()
-      if (verdict === 'web-tab' && passExternalGate(file.gate, Date.now()) === undefined) {
-        this.create(entry.tab.ownerSlotId, url, { openerTabId: tabId }).catch(err => this.scrubbedLog(`guia ${tabId}: guia web não abriu (${(err as Error).message})`))
-        return
-      }
-      this.scrubbedLog(`guia ${tabId}: navegação recusada (fora da pasta)`)
-    }
-    const onNavigate = (e: ElectronEvent, url: string): void => navigate(e, url)
-    const onRedirect = (e: ElectronEvent, url: string, _inPlace: boolean, isMainFrame: boolean): void => {
-      if (!isMainFrame || (folder && fileNavigation(url, folder.id) === 'stay')) return
-      e.preventDefault()
-    }
+    const unguard = guardFileNavigation(wc, folder?.id, () => this.scrubbedLog(`guia ${tabId}: navegação recusada (fora da pasta)`))
     const pathOf = (url: string): string | undefined => folder?.pathOf(url)
+    // Only a load inside the folder is this tab's to report.
     const onStartNav = (details: { url: string; isMainFrame: boolean; isSameDocument: boolean }): void => {
-      if (details.isMainFrame && !details.isSameDocument) file.loading = { url: withoutHash(details.url), refusal: undefined }
+      if (details.isMainFrame && !details.isSameDocument && folder && fileNavigation(details.url, folder.id) === 'stay') file.loading = { url: withoutHash(details.url), refusal: undefined }
     }
     const forgetRefusals = folder?.onRefused((url, reason) => {
       if (url === file.loading.url.slice(0, MAX_REPORTED_URL)) file.loading.refusal = reason
@@ -612,17 +631,14 @@ export class TabRegistry {
       entry.problem = failedProblem(description, code)
       changed()
     }
-    wc.on('input-event', onInput as never)
-    wc.on('will-navigate', onNavigate)
-    wc.on('will-redirect', onRedirect)
     wc.on('did-start-navigation', onStartNav as never)
     wc.on('did-navigate', onNav as never)
     wc.on('did-navigate-in-page', onInPage)
     wc.on('did-fail-load', onFail as never)
     return [toDisposable(() => {
       forgetRefusals?.()
+      unguard()
       if (wc.isDestroyed()) return
-      wc.off('input-event', onInput as never); wc.off('will-navigate', onNavigate); wc.off('will-redirect', onRedirect)
       wc.off('did-start-navigation', onStartNav as never); wc.off('did-navigate', onNav as never); wc.off('did-navigate-in-page', onInPage)
       wc.off('did-fail-load', onFail as never)
     })]

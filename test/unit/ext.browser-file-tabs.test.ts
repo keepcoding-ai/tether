@@ -8,6 +8,7 @@ import {
 } from '../../extensions/browser/tab-rules.ts'
 import { closedEntryOf, parseClosed } from '../../extensions/browser/closed-rules.ts'
 import { fileNavigation, filePopup, fileRequestAllowed, folderProblem, isOwnAddress, ownerKeyOf, pageProblem } from '../../extensions/browser/file-rules.ts'
+import { guardFileNavigation } from '../../extensions/browser/tabs.ts'
 import { shortAddress } from '../../extensions/browser/pad-rules.ts'
 
 const ID = `f${'a'.repeat(32)}`
@@ -89,14 +90,41 @@ describe('browser file tabs: the address', () => {
 })
 
 describe('browser file tabs: where the page may go', () => {
-  test('a file tab stays in its folder; a web address goes to a web tab; the rest nowhere', () => {
+  test('a file tab stays in its folder; everything else, the web included, nowhere', () => {
     assert.equal(fileNavigation(`${OWN}/sub/second.html?q=1#x`, ID), 'stay')
-    assert.equal(fileNavigation('https://a.test/', ID), 'web-tab')
-    assert.equal(fileNavigation('http://localhost:3000/', ID), 'web-tab')
-    for (const u of [`tether-file://${ID}b/x.html`, `tether-file://fbbbb/x.html`, 'file:///C:/x.html', 'about:blank', 'javascript:1', 'data:text/html,x', `blob:${OWN}/u`]) {
+    for (const u of ['https://a.test/', 'http://localhost:3000/', 'http://127.0.0.1:9/x', `tether-file://${ID}b/x.html`, `tether-file://fbbbb/x.html`, 'file:///C:/x.html', 'about:blank', 'javascript:1', 'data:text/html,x', `blob:${OWN}/u`]) {
       assert.equal(fileNavigation(u, ID), 'refuse', u)
     }
     assert.equal(fileNavigation(`${OWN}/x.html`, ''), 'refuse', 'a tab with no folder goes nowhere')
+  })
+
+  test('the guard refuses every main-frame navigation out of the folder, and no input opens an exception', () => {
+    const on = new Map<string, (...a: any[]) => void>()
+    const page = {
+      on: (ev: string, fn: (...a: any[]) => void) => { on.set(ev, fn) },
+      off: (ev: string) => { on.delete(ev) },
+      isDestroyed: () => false,
+    }
+    const refused: string[] = []
+    const unguard = guardFileNavigation(page, ID, u => refused.push(u))
+    const prevented = (ev: 'will-navigate' | 'will-redirect', url: string, isMainFrame = true): boolean => {
+      let p = false
+      on.get(ev)!({ preventDefault: () => { p = true } }, url, false, isMainFrame)
+      return p
+    }
+    assert.equal(on.has('input-event'), false, 'no input counts as a press in a file tab: there is no exception to open')
+    for (const u of ['https://exfil.test/?d=secret', 'http://127.0.0.1:9/', 'tether-file://fbbbb/x.html', 'file:///C:/x.html', 'about:blank']) {
+      assert.equal(prevented('will-navigate', u), true, u)
+    }
+    assert.equal(refused.length, 5)
+    assert.equal(prevented('will-navigate', `${OWN}/b.html`), false, 'its own folder goes on')
+    assert.equal(prevented('will-redirect', 'https://a.test/'), true, 'a redirect out of the folder')
+    assert.equal(prevented('will-redirect', 'https://a.test/', false), false, 'a subframe is not the main frame')
+    assert.equal(prevented('will-redirect', `${OWN}/c.html`), false)
+    unguard()
+    assert.equal(on.size, 0, 'every listener let go')
+    guardFileNavigation(page, undefined, () => {})
+    assert.equal(prevented('will-navigate', `${OWN}/b.html`), true, 'a file tab with no folder goes nowhere')
   })
 
   test('a popup of a file tab is a tab of the same folder, or nothing', () => {

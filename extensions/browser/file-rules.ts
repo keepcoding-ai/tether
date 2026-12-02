@@ -3,7 +3,7 @@
 // page to show. No Electron, no disk.
 import { LOCAL_PAGE_SCHEME } from '../../app/main/local-page/address.ts'
 import { REFUSAL_TEXT, type Refusal } from '../../app/main/local-page/refusal.ts'
-import { isFileUrl, isPersonOwned, isWebUrl, type TabProblem } from './tab-rules.ts'
+import { isFileUrl, isPersonOwned, type TabProblem } from './tab-rules.ts'
 
 /**
  * Whose session a folder opens in: the person's tabs share one per folder; an agent's go by its profile (its slot when it has
@@ -34,12 +34,12 @@ export function fileRequestAllowed(url: string, id: string): boolean {
 }
 
 /**
- * Where a main-frame navigation of a file tab goes: on in the tab (an address of its folder), to a new web tab of the same
- * owner (a web address, and only right after the person's own press in the page: the caller checks it), or nowhere.
+ * Where a main-frame navigation of a file tab goes: on in the tab (an address of its folder) or nowhere. The owner's rule, with no
+ * exception: a file page never has internet, not even with the person's press in it, so a web address is refused like any other
+ * (the tab stays on its page; the person or the agent opens the web in a web tab of their own).
  */
-export function fileNavigation(url: string, id: string): 'stay' | 'web-tab' | 'refuse' {
-  if (isOwnAddress(url, id)) return 'stay'
-  return isWebUrl(url) ? 'web-tab' : 'refuse'
+export function fileNavigation(url: string, id: string): 'stay' | 'refuse' {
+  return isOwnAddress(url, id) ? 'stay' : 'refuse'
 }
 
 /** A popup of a file tab: a new tab of the same folder, or nothing. */
