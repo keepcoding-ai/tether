@@ -136,7 +136,7 @@ describe('folder, button, Esc', () => {
   test('the profile\'s own folder wins over a folder the habits filled; only a manual edit goes first', () => {
     const soul = ITEMS.find(i => i.id === 'soul')!
     assert.deepEqual(effectiveFolder(soul, '', false), { folder: 'D:\\atrium', fromProfile: true })
-    assert.deepEqual(effectiveFolder(soul, 'D:\\x', false), { folder: 'D:\\x', fromProfile: false })
+    assert.deepEqual(effectiveFolder(soul, 'D:\\x', false), { folder: 'D:\\atrium', fromProfile: true })
     assert.deepEqual(effectiveFolder(soul, 'D:\\x', true), { folder: 'D:\\x', fromProfile: false })
     assert.deepEqual(effectiveFolder(ITEMS[0], 'D:\\x', false), { folder: 'D:\\x', fromProfile: false })
     assert.deepEqual(effectiveFolder(undefined, '', false), { folder: '', fromProfile: false })
@@ -144,9 +144,9 @@ describe('folder, button, Esc', () => {
 
   test('profile with a cwd beats the habit-filled folder; without one the habit stays; touched beats the profile', () => {
     const soul = ITEMS.find(i => i.id === 'soul')!
-    assert.deepEqual(effectiveFolder(soul, 'D:\habit', false), { folder: 'D:\atrium', fromProfile: true })
-    assert.deepEqual(effectiveFolder(ITEMS[0], 'D:\habit', false), { folder: 'D:\habit', fromProfile: false })
-    assert.deepEqual(effectiveFolder(soul, 'D:\typed', true), { folder: 'D:\typed', fromProfile: false })
+    assert.deepEqual(effectiveFolder(soul, 'D:\\habit', false), { folder: 'D:\\atrium', fromProfile: true })
+    assert.deepEqual(effectiveFolder(ITEMS[0], 'D:\\habit', false), { folder: 'D:\\habit', fromProfile: false })
+    assert.deepEqual(effectiveFolder(soul, 'D:\\typed', true), { folder: 'D:\\typed', fromProfile: false })
   })
 
   test('the button says what Enter does', () => {
