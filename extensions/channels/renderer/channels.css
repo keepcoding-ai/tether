@@ -529,8 +529,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-pane.narrow .ch-vapp { padding: 0; min-width: 28px; }
 .ch-pane.narrow .ch-vapp-lbl { display: none; }
 .ch-vb { flex: 1; min-height: 0; display: flex; align-items: center; gap: 4px; padding: 8px; background: var(--bg-3); }
-.ch-vstage { flex: 1; min-width: 0; min-height: 0; height: 100%; display: grid; place-items: center; overflow: hidden; }
-.ch-vimg { display: block; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; }
+.ch-vstage { flex: 1; min-width: 0; min-height: 0; height: 100%; display: grid; overflow: auto; }
+.ch-vimg { display: block; margin: auto; max-width: 100%; height: auto; border-radius: 4px; }
 .ch-vmsg { padding: 16px; text-align: center; color: var(--fg-dim); }
 .ch-vnav { flex: none; width: 34px; height: 56px; border-radius: 8px; }
 .ch-vnav:disabled { opacity: .3; cursor: default; }
