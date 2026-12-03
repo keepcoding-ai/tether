@@ -288,7 +288,7 @@ export class Chooser {
         if (this.disposed) return
         this.habits = h
         this.recentFolders = mergeFolders(h)
-        // Nothing pointed at: the desk's habit, then the overall one (the profile's own folder comes after them: effectiveFolder).
+        // Nothing pointed at: the desk's habit, then the overall one (the profile's own folder comes before them: effectiveFolder).
         if (!this.state.folder.trim()) { const f = suggestFolder({ habits: h }); if (f) { this.state.folder = f; this.paintFolder() } }
         // The profile highlighted on its own follows the habits; one the person picked stays.
         if (this.autoPick !== undefined && this.state.highlight === this.autoPick) this.state.highlight = undefined

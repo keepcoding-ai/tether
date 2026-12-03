@@ -133,7 +133,7 @@ describe('rows', () => {
 })
 
 describe('folder, button, Esc', () => {
-  test('the profile\'s own folder applies only while nothing pointed or suggested fills the field', () => {
+  test('the profile\'s own folder wins over a folder the habits filled; only the person's own edit goes first', () => {
     const soul = ITEMS.find(i => i.id === 'soul')!
     assert.deepEqual(effectiveFolder(soul, '', false), { folder: 'D:\\atrium', fromProfile: true })
     assert.deepEqual(effectiveFolder(soul, 'D:\\x', false), { folder: 'D:\\x', fromProfile: false })
