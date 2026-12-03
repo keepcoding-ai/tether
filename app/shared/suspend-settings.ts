@@ -11,7 +11,7 @@ export interface SuspendSettings {
   idleMinutes: number
 }
 
-export const DEFAULT_SUSPEND: SuspendSettings = { enabled: true, idleMinutes: 60 }
+export const DEFAULT_SUSPEND: SuspendSettings = { enabled: false, idleMinutes: 60 }
 export const SUSPEND_IDLE_MIN = 5
 export const SUSPEND_IDLE_MAX = 24 * 60
 

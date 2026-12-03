@@ -7,6 +7,7 @@ import { deskMapOf } from '../../app/renderer/door/desk-map.ts'
 import { emptyLayout, type DeskLayout, type Layout } from '../../app/renderer/layout.ts'
 import { readFileSync } from 'node:fs'
 import { AUTO_SUSPEND_OFF, canSuspendNow, DEFAULT_SUSPEND, isBusyTurn, isMouseMotion, normalizeSuspend, RESUME_INPUT_MAX, ResumeInput, shouldSuspend, SuspendBook, sweepSuspend, SUSPEND_ENABLED_KEY, SUSPEND_IDLE_KEY, type SuspendCandidate } from '../../app/renderer/suspend.ts'
+import type { SuspendSettings } from '../../app/shared/suspend-settings.ts'
 import { CORE_SETTINGS } from '../../app/shared/core-settings.ts'
 import { parseDeskMap } from '../../src/daemon/door/desks.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
@@ -22,11 +23,12 @@ function idleSlot(over: Partial<SlotState> = {}): SlotState {
 function candidate(over: Partial<SuspendCandidate> = {}, slot: Partial<SlotState> = {}): SuspendCandidate {
   return { slot: idleSlot(slot), lastUse: NOW - 120 * MIN, focused: false, asleep: false, suspended: false, ...over }
 }
-const suspends = (c: SuspendCandidate, settings = DEFAULT_SUSPEND): boolean => shouldSuspend(c, settings, NOW, APP_START)
+const ON: SuspendSettings = { enabled: true, idleMinutes: 60 }
+const suspends = (c: SuspendCandidate, settings = ON): boolean => shouldSuspend(c, settings, NOW, APP_START)
 
 describe('suspend: the criterion', () => {
-  test('an agent idle beyond the limit, not used for as long, is suspended (default: on, 60 minutes)', () => {
-    assert.deepEqual(DEFAULT_SUSPEND, { enabled: true, idleMinutes: 60 })
+  test('an agent idle beyond the limit, not used for as long, is suspended (default: off; on with 60 minutes)', () => {
+    assert.deepEqual(DEFAULT_SUSPEND, { enabled: false, idleMinutes: 60 })
     assert.equal(suspends(candidate()), true)
     assert.equal(suspends(candidate({ lastUse: NOW - 60 * MIN }, { idleSince: new Date(NOW - 60 * MIN).toISOString() })), true, 'exactly the limit')
   })
@@ -38,8 +40,8 @@ describe('suspend: the criterion', () => {
   })
 
   test('an unknown last use counts from the app opening (a fresh app never suspends right away)', () => {
-    assert.equal(shouldSuspend(candidate({ lastUse: undefined }), DEFAULT_SUSPEND, NOW, NOW - 5 * MIN), false)
-    assert.equal(shouldSuspend(candidate({ lastUse: undefined }), DEFAULT_SUSPEND, NOW, NOW - 61 * MIN), true)
+    assert.equal(shouldSuspend(candidate({ lastUse: undefined }), ON, NOW, NOW - 5 * MIN), false)
+    assert.equal(shouldSuspend(candidate({ lastUse: undefined }), ON, NOW, NOW - 61 * MIN), true)
   })
 
   test('a busy turn, background subagents or an open permission card are never suspended', () => {
@@ -71,7 +73,7 @@ describe('suspend: the criterion', () => {
   test('hibernated or already suspended panes are left alone; one sweep picks every pane that qualifies', () => {
     assert.equal(suspends(candidate({ asleep: true })), false)
     assert.equal(suspends(candidate({ suspended: true })), false)
-    const ids = sweepSuspend([candidate({}, { slotId: 'x1' }), candidate({ focused: true }, { slotId: 'x2' }), candidate({}, { slotId: 'x3', turn: 'busy' }), candidate({}, { slotId: 'x4' })], DEFAULT_SUSPEND, NOW, APP_START)
+    const ids = sweepSuspend([candidate({}, { slotId: 'x1' }), candidate({ focused: true }, { slotId: 'x2' }), candidate({}, { slotId: 'x3', turn: 'busy' }), candidate({}, { slotId: 'x4' })], ON, NOW, APP_START)
     assert.deepEqual(ids, ['x1', 'x4'])
   })
 })
@@ -82,14 +84,14 @@ describe('suspend: the settings', () => {
     assert.deepEqual(normalizeSuspend(get({})), DEFAULT_SUSPEND)
     assert.deepEqual(normalizeSuspend(get({ [SUSPEND_ENABLED_KEY]: false, [SUSPEND_IDLE_KEY]: 30 })), { enabled: false, idleMinutes: 30 })
     assert.equal(normalizeSuspend(get({ [SUSPEND_IDLE_KEY]: 1 })).idleMinutes, 5, 'never below 5 minutes')
-    assert.equal(normalizeSuspend(get({ [SUSPEND_IDLE_KEY]: 'x', [SUSPEND_ENABLED_KEY]: 'yes' })).enabled, true)
+    assert.equal(normalizeSuspend(get({ [SUSPEND_IDLE_KEY]: 'x', [SUSPEND_ENABLED_KEY]: 'yes' })).enabled, false, 'a non-boolean falls back to the default (off)')
   })
 
-  test('the switch and the limit are on the settings page (core settings, "Desempenho"), on by default', () => {
+  test('the switch and the limit are on the settings page (core settings, "Desempenho"), off by default', () => {
     const enabled = CORE_SETTINGS.properties[SUSPEND_ENABLED_KEY]!
     const idle = CORE_SETTINGS.properties[SUSPEND_IDLE_KEY]!
     assert.equal(enabled.type, 'boolean')
-    assert.equal(enabled.default, true)
+    assert.equal(enabled.default, false)
     assert.equal(idle.default, 60)
     assert.equal(enabled.section, 'Desempenho')
   })
@@ -241,7 +243,7 @@ describe('suspend: "Não suspender"', () => {
 
   test('the sweep skips a marked pane, whatever its idleness', () => {
     assert.equal(suspends(candidate({ noSuspend: true })), false)
-    const ids = sweepSuspend([candidate({ noSuspend: true }, { slotId: 'x1' }), candidate({}, { slotId: 'x2' })], DEFAULT_SUSPEND, NOW, APP_START)
+    const ids = sweepSuspend([candidate({ noSuspend: true }, { slotId: 'x1' }), candidate({}, { slotId: 'x2' })], ON, NOW, APP_START)
     assert.deepEqual(ids, ['x2'])
   })
 
