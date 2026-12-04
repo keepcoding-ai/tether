@@ -213,8 +213,16 @@ export class DoorHost {
   }
 
   /** The extensions' rows for a pane's menu, before its floor (empty when none registered). */
-  paneMenuItems(pane: PaneInfo | undefined): ContextMenuRow[] {
-    return pane ? collect([...this.paneMenus].filter(p => !p.top), pane, 'panes.tabMenu') : []
+  paneMenuItems(pane: PaneInfo | undefined, forManager = false): ContextMenuRow[] {
+    return pane ? collect([...this.paneMenus].filter(p => !p.top && !(forManager && this.isTopCompanion(p))), pane, 'panes.tabMenu') : []
+  }
+
+  /**
+   * A provider of an extension that also has a `place: 'top'` one. The tab's menu draws its rows in a group (e.g. "Agente");
+   * a manager's menu has no groups, so they follow the extension's top rows, as one column (`paneMenuTop(pane, true)`).
+   */
+  private isTopCompanion(p: { ext: string; top: boolean }): boolean {
+    return !p.top && [...this.paneMenus].some(q => q.top && q.ext === p.ext)
   }
 
   /** The same rows as `paneMenuItems`, a provider at a time with its extension's name (an agent tab's menu groups them). */
@@ -224,8 +232,12 @@ export class DoorHost {
   }
 
   /** The extensions' rows for the top of a pane's menu (`place: 'top'`; empty when none registered). */
-  paneMenuTop(pane: PaneInfo | undefined): ContextMenuRow[] {
-    return pane ? collect([...this.paneMenus].filter(p => p.top), pane, 'panes.tabMenu') : []
+  paneMenuTop(pane: PaneInfo | undefined, forManager = false): ContextMenuRow[] {
+    if (!pane) return []
+    const top = collect([...this.paneMenus].filter(p => p.top), pane, 'panes.tabMenu')
+    if (!forManager) return top
+    const companion = collect([...this.paneMenus].filter(p => this.isTopCompanion(p)), pane, 'panes.tabMenu')
+    return top.length > 0 && companion.length > 0 ? [...top, 'sep', ...companion] : [...top, ...companion]
   }
 
   // ---------- what TetherUi serves from here ----------

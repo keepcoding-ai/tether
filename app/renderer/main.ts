@@ -4222,7 +4222,7 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
   if (full && opts.groups) {
     const g = opts.groups
     // The ownership rows come apart from the pane's own (basePaneEntries puts them on top), for their own block.
-    const top = fromExtMenu(door.paneMenuTop(describePane(id)).map(r => (r !== 'sep' && !('heading' in r) && r.pin === 'primary' ? { ...r, pin: 'icon' as const } : r)))
+    const top = fromExtMenu(door.paneMenuTop(describePane(id), true).map(r => (r !== 'sep' && !('heading' in r) && r.pin === 'primary' ? { ...r, pin: 'icon' as const } : r)))
     const own = basePaneEntries(id, true, false).map((e): MenuEntry => {
       if (e === SEP || 'heading' in e || e.pin !== 'primary') return e
       const { pin: _pin, ...unpinned } = e
@@ -4260,8 +4260,8 @@ function basePaneEntries(id: string, forManager = false, withTop = true): MenuEn
   const pane = describePane(id)
   // In a manager an extension's `primary` is an icon: the two primaries of its bar are the guide's own (and a `highlight`).
   const ext = (rows: ContextMenuRow[]): MenuEntry[] => fromExtMenu(forManager ? rows.map(r => (r !== 'sep' && !('heading' in r) && r.pin === 'primary' ? { ...r, pin: 'icon' as const } : r)) : rows)
-  const withFloor = withPaneMenuItems<MenuEntry>(own, ext(door.paneMenuItems(pane)), SEP, e => e !== SEP && 'label' in e && (e.label === LINK_LABEL || isCloseLabel(e.label)))
-  return withTop ? withPaneMenuTop<MenuEntry>(withFloor, ext(door.paneMenuTop(pane)), SEP) : withFloor
+  const withFloor = withPaneMenuItems<MenuEntry>(own, ext(door.paneMenuItems(pane, forManager)), SEP, e => e !== SEP && 'label' in e && (e.label === LINK_LABEL || isCloseLabel(e.label)))
+  return withTop ? withPaneMenuTop<MenuEntry>(withFloor, ext(door.paneMenuTop(pane, forManager)), SEP) : withFloor
 }
 
 /** An extension's menu rows (items, separators, headings, one level of submenu) as the core's menu entries. */

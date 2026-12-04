@@ -170,6 +170,18 @@ describe('door seams K1.1: headings, submenus and the top of a pane menu', () =>
     assert.deepEqual(door.paneMenuTop(pane), [], 'the top rows go with their extension')
   })
 
+  test('for a manager the rows of the extension\'s group follow its top rows; the tab\'s menu is as before', () => {
+    const door = new DoorHost()
+    door.paneMenu('for-agents', () => [{ heading: 'Quem manda' }, row('Pausar tudo')], { place: 'top' })
+    door.paneMenu('for-agents', () => [row('Ir para Atrium', { group: 'agent' })])
+    door.paneMenu('outra', () => [row('No piso')])
+    const text = (rows: readonly ContextMenuRow[]): string[] => rows.map(e => (e === 'sep' ? '—' : 'heading' in e ? `# ${e.heading}` : e.label))
+    assert.deepEqual(text(door.paneMenuTop(pane)), ['# Quem manda', 'Pausar tudo'], 'the tab: top rows alone')
+    assert.deepEqual(text(door.paneMenuItems(pane)), ['Ir para Atrium', 'No piso'], 'the tab: the group rows stay with the floor ones')
+    assert.deepEqual(text(door.paneMenuTop(pane, true)), ['# Quem manda', 'Pausar tudo', '—', 'Ir para Atrium'], 'the manager: one column on top')
+    assert.deepEqual(text(door.paneMenuItems(pane, true)), ['No piso'], 'the manager: the floor keeps only the others')
+  })
+
   test('a heading passes through the desk group like a row', () => {
     const door = new DoorHost()
     door.deskMenu('for-agents', () => [{ heading: 'Dona: Atrium · comanda 4 guias, vê 2' }, row('Ir para Atrium')])
