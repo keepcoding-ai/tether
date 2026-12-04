@@ -9,7 +9,20 @@ export function ptydPerfPath(home: string): string {
   return join(home, 'perf', 'ptyd.jsonl')
 }
 
-export interface PtydPerfLine { t: number; mem: MemoryMB; runs: { live: number; total: number } }
+/** What the event loop is keeping alive (process.getActiveResourcesInfo, ~10 us): a count and the count per kind. */
+export interface Handles { total: number; byType: Record<string, number> }
+
+export function summarizeHandles(resources: readonly string[]): Handles {
+  const byType: Record<string, number> = {}
+  for (const r of resources) byType[r] = (byType[r] ?? 0) + 1
+  return { total: resources.length, byType }
+}
+
+export function activeHandles(): Handles {
+  return summarizeHandles(process.getActiveResourcesInfo())
+}
+
+export interface PtydPerfLine { t: number; mem: MemoryMB; runs: { live: number; total: number }; handles?: Handles }
 
 export interface PtydPerfOptions {
   home: string
@@ -18,10 +31,11 @@ export interface PtydPerfOptions {
   maxBytes?: number
   now?: () => number
   mem?: () => MemoryMB
+  handles?: () => Handles
 }
 
-export function buildPtydPerfLine(t: number, mem: MemoryMB, runs: { live: number; total: number }): string {
-  const line: PtydPerfLine = { t, mem, runs }
+export function buildPtydPerfLine(t: number, mem: MemoryMB, runs: { live: number; total: number }, handles?: Handles): string {
+  const line: PtydPerfLine = { t, mem, runs, ...(handles ? { handles } : {}) }
   return JSON.stringify(line) + '\n'
 }
 
@@ -43,7 +57,7 @@ export function startPtydPerfLog(opts: PtydPerfOptions): () => void {
   const path = ptydPerfPath(opts.home)
   const maxBytes = opts.maxBytes ?? 5 * 1024 * 1024
   const timer = setInterval(() => {
-    void writePerfLine(path, buildPtydPerfLine((opts.now ?? Date.now)(), (opts.mem ?? memoryMB)(), opts.runs()), maxBytes)
+    void writePerfLine(path, buildPtydPerfLine((opts.now ?? Date.now)(), (opts.mem ?? memoryMB)(), opts.runs(), (opts.handles ?? activeHandles)()), maxBytes)
   }, opts.everyMs ?? 60_000)
   timer.unref()
   return () => clearInterval(timer)

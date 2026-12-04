@@ -21,6 +21,7 @@ import { renderChoices, roveWithArrows } from './dialog.ts'
 import { decodeOsc52 } from './clipboard.ts'
 import { icon, setIcon, type IconName } from './icons.ts'
 import { rondaLabel, rondaTooltip } from './ronda-rules.ts'
+import { headerKey } from './panel-header-rules.ts'
 import { detailsOpen } from './pane-details.ts'
 import { IS_MAC, paneShortcutOf, shortcutHint } from './shortcuts.ts'
 import { hintParam, loadingStage, type PaneHint } from './loading.ts'
@@ -351,6 +352,8 @@ export class TerminalPanel implements IContentRenderer {
   private graceTimer: ReturnType<typeof setTimeout> | undefined
   private fadeTimer: ReturnType<typeof setTimeout> | undefined
   private loadingKey = ''
+  /** What the status bar shows now (panel-header-rules.ts); empty: draw it on the next render. */
+  private headerKey = ''
   private observer: ResizeObserver | undefined
   /** Tells the main when the terminal is on screen (hosted panes stop receiving output while off screen). */
   private visibility: VisibilityReporter | undefined
@@ -649,6 +652,7 @@ export class TerminalPanel implements IContentRenderer {
   render(): void {
     const s = this.host.getSlot(this.slotId)
     if (!s) {
+      this.headerKey = '' // the hint or the error below writes the bar: the next real state draws it again
       if (!this.host.isDaemonReady()) this.renderHint()
       else {
         this.setStatus('error', 'desconhecido')
@@ -665,46 +669,53 @@ export class TerminalPanel implements IContentRenderer {
     if (startError?.code === 'unconfirmed') status = 'unconfirmed'
     else if (startError && status === 'exited') status = 'error'
     else if (pending && status === 'exited') status = 'starting'
-    // The profile is plain text; "Trocar perfil…" is the pinned action. Both show on every agent panel, and on a shell only when it has a profile.
-    const profileLabel = s.profileName ?? (s.profileId ? `${s.profileId} (apagado)` : NO_PROFILE_LABEL)
-    this.head.profile.textContent = profileLabel
-    this.head.profile.classList.toggle('none', !s.profileName)
-    const profileTip = s.profileName ? `Perfil de lançamento: ${s.profileName}` : s.profileId ? `O perfil ${s.profileId} foi apagado; o painel usa a cópia guardada dos argumentos` : 'Sem perfil de lançamento: só os argumentos do painel'
-    this.head.profile.title = profileTip
-    const showProfile = !(s.kind === 'shell' && !s.profileId)
-    this.head.profile.hidden = !showProfile
-    this.head.switchProfile.hidden = !showProfile
-    this.head.switchProfile.title = `${profileTip}\n${SWITCH_PROFILE_TOOLTIP}`
-    this.head.switchProfile.setAttribute('aria-label', `Perfil: ${profileLabel} · ${SWITCH_PROFILE_TOOLTIP}`)
-    this.head.unsafe.hidden = !s.unsafe
-    this.head.ronda.hidden = !s.ronda
-    if (s.ronda) {
-      this.head.ronda.lastElementChild!.textContent = rondaLabel(s.ronda)
-      const tip = rondaTooltip(s.ronda)
-      this.head.ronda.title = tip
-      this.head.ronda.setAttribute('aria-label', tip)
-      this.head.ronda.classList.toggle('due', !!s.ronda.due)
-      this.head.ronda.classList.toggle('busy', s.turn === 'busy')
-    }
-    this.head.cwd.textContent = s.cwd
-    this.head.cwd.title = s.cwd
+    const asleep = !!this.host.isAsleep?.(this.slotId)
+    const suspended = !!this.host.isSuspended?.(this.slotId) && !asleep
     const att = this.host.attentionOf?.(this.slotId) ?? { level: s.attention, lines: attentionLines(s.attention, [], s.attentionHeld) }
     // An attention that waits for an agent owner: the diamond and the bell in the owner's colour, in place of the orange (seal-rules.ts routedAttention).
     const routed = routedAttention(s, id => { const o = this.host.getSlot(id); return o ? panelTitle(o) : undefined }, att.level)
     const bellTip = routed ? routed.tooltip : att.lines.join('\n')
-    this.head.bell.hidden = !att.level && !routed
-    this.head.bell.className = `bell${att.level ? ` ${att.level}` : routed ? ' routed' : ''}`
-    if (routed) this.head.bell.style.setProperty('--attn-hue', String(routed.hue)); else this.head.bell.style.removeProperty('--attn-hue')
-    this.head.bell.title = bellTip
-    this.head.bell.setAttribute('aria-label', bellTip)
-    const suspended = !!this.host.isSuspended?.(this.slotId) && !this.host.isAsleep?.(this.slotId)
-    if (s.restarting) this.setStatus('starting', 'reiniciando…')
-    else if (status === 'exited' && this.host.isAsleep?.(this.slotId)) this.setStatus(status, 'hibernada')
-    else if (status === 'exited' && suspended) this.setStatus('suspended', SUSPENDED_TIP)
-    else if (status === 'starting' && suspended) this.setStatus(status, RESUMING_LABEL)
-    else this.setStatus(status, STATUS_LABEL[status])
-    this.element.dataset.status = status
-
+    // The header is drawn only when what it shows changed: a state event that moved only memory leaves it alone.
+    const key = headerKey(s, { status, attentionLevel: att.level, attentionLines: att.lines, routed, suspended, asleep })
+    if (key !== this.headerKey) {
+      this.headerKey = key
+      // The profile is plain text; "Trocar perfil…" is the pinned action. Both show on every agent panel, and on a shell only when it has a profile.
+      const profileLabel = s.profileName ?? (s.profileId ? `${s.profileId} (apagado)` : NO_PROFILE_LABEL)
+      this.head.profile.textContent = profileLabel
+      this.head.profile.classList.toggle('none', !s.profileName)
+      const profileTip = s.profileName ? `Perfil de lançamento: ${s.profileName}` : s.profileId ? `O perfil ${s.profileId} foi apagado; o painel usa a cópia guardada dos argumentos` : 'Sem perfil de lançamento: só os argumentos do painel'
+      this.head.profile.title = profileTip
+      const showProfile = !(s.kind === 'shell' && !s.profileId)
+      this.head.profile.hidden = !showProfile
+      this.head.switchProfile.hidden = !showProfile
+      this.head.switchProfile.title = `${profileTip}\n${SWITCH_PROFILE_TOOLTIP}`
+      this.head.switchProfile.setAttribute('aria-label', `Perfil: ${profileLabel} · ${SWITCH_PROFILE_TOOLTIP}`)
+      this.head.unsafe.hidden = !s.unsafe
+      this.head.ronda.hidden = !s.ronda
+      if (s.ronda) {
+        this.head.ronda.lastElementChild!.textContent = rondaLabel(s.ronda)
+        const tip = rondaTooltip(s.ronda)
+        this.head.ronda.title = tip
+        this.head.ronda.setAttribute('aria-label', tip)
+        this.head.ronda.classList.toggle('due', !!s.ronda.due)
+        this.head.ronda.classList.toggle('busy', s.turn === 'busy')
+      }
+      this.head.cwd.textContent = s.cwd
+      this.head.cwd.title = s.cwd
+      this.head.bell.hidden = !att.level && !routed
+      this.head.bell.className = `bell${att.level ? ` ${att.level}` : routed ? ' routed' : ''}`
+      if (routed) this.head.bell.style.setProperty('--attn-hue', String(routed.hue)); else this.head.bell.style.removeProperty('--attn-hue')
+      this.head.bell.title = bellTip
+      this.head.bell.setAttribute('aria-label', bellTip)
+      const suspended = !!this.host.isSuspended?.(this.slotId) && !this.host.isAsleep?.(this.slotId)
+      if (s.restarting) this.setStatus('starting', 'reiniciando…')
+      else if (status === 'exited' && asleep) this.setStatus(status, 'hibernada')
+      else if (status === 'exited' && suspended) this.setStatus('suspended', SUSPENDED_TIP)
+      else if (status === 'starting' && suspended) this.setStatus(status, RESUMING_LABEL)
+      else this.setStatus(status, STATUS_LABEL[status])
+      this.element.dataset.status = status
+  
+    }
     const err = s.status === 'error' && s.error ? s.error : startError
     // An agent whose extension is off here: the pane keeps its place and says so (the daemon may still run it).
     if (isAgentUnavailable(s.kind)) this.showOverlay(errorOverlay(s, { code: 'agent-unavailable', message: `O agente ${s.kind} não está disponível neste app (extensão desligada ou ausente); o painel continua guardado.` }))
