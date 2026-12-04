@@ -156,6 +156,8 @@ class Minimap implements PluginValue {
     view.scrollDOM.addEventListener('scroll', this.onScroll, { passive: true })
     this.resize = new this.win.ResizeObserver(() => this.invalidate(true))
     this.resize.observe(this.el)
+    // The scroller's content box shrinks when its vertical scrollbar appears or the bar changes width: `draw` re-reads it then.
+    this.resize.observe(view.scrollDOM)
     this.theme = new this.win.MutationObserver(() => { this.palette = null; this.invalidate(true) })
     this.theme.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] })
     this.scheme = this.win.matchMedia('(prefers-color-scheme: dark)')

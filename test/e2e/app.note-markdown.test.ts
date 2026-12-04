@@ -740,6 +740,12 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, mapDoc] as const)
     await setMode(page, noteId, 'formatted')
     await page.locator(mm).waitFor()
+    // The column is placed in a frame after the scrollbar shows: wait for it to settle against the scrollbar, then measure.
+    await page.waitForFunction(sel => {
+      const q = (s: string) => (document as unknown as { querySelector(q: string): { getBoundingClientRect(): { right: number }; offsetWidth: number; clientWidth: number } | null }).querySelector(s)
+      const col = q(sel.mm), sc = q(sel.sc)
+      return !!col && !!sc && sc.offsetWidth > sc.clientWidth && Math.abs(col.getBoundingClientRect().right - (sc.getBoundingClientRect().right - (sc.offsetWidth - sc.clientWidth))) <= 1
+    }, { mm, sc: `${panel(noteId)} .md-editor .cm-scroller` })
     const mmBox = (await page.locator(mm).boundingBox())!
     const paneBox = (await page.locator(panel(noteId)).boundingBox())!
     assert.ok(mmBox.width >= 40 && mmBox.width <= 120, `a narrow column (${mmBox.width}px)`)
