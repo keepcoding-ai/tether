@@ -24,6 +24,7 @@ import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { clickCtxItem, revealCtxItem } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -146,7 +147,7 @@ test('for-agents inventory pad: desk and pane lines, "herdar", other owners, "Li
     const interrupt = (id: string): Promise<string | undefined> => verb('interrupt', { guia: id })
     const choose = async (label: string): Promise<void> => {
       const before = await state()
-      await page.locator('#ctx-menu > li', { hasText: new RegExp(`^\\s*${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) }).click()
+      await clickCtxItem(page, label) // a row of the root, or of the "Agente ›" submenu of a tab's menu
       await page.waitForTimeout(200)
       assert.deepEqual(await state(), before, `"${label}" neither activated a pane nor changed the desk`)
     }
@@ -199,8 +200,8 @@ test('for-agents inventory pad: desk and pane lines, "herdar", other owners, "Li
     const beforeTab = await state()
     await tab(C1).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    const rows = await page.locator('#ctx-menu > li').allInnerTexts()
-    assert.ok(rows.some(r => r.trim() === 'O que Atrium pode nesta guia…'), `the tab's menu offers the pane's inventory (${rows.join(' | ')})`)
+    const inventoryRow = await revealCtxItem(page, 'O que Atrium pode nesta guia…')
+    assert.equal(await inventoryRow.count(), 1, `the tab's menu offers the pane's inventory (${(await page.locator('#ctx-menu li').allInnerTexts()).join(' | ')})`)
     // The right click on a tab may activate it; what must hold is that the pad's opening adds nothing to that.
     const afterRight = await state()
     await choose('O que Atrium pode nesta guia…')

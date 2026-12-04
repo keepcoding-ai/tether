@@ -23,6 +23,7 @@ import { DoorHost } from '../../src/daemon/door/host.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
+import { ctxRows } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -161,7 +162,10 @@ test('for-agents: an agent with no guia owns a desk (picker "Sem mesa", name as 
     // The tab of the commanded guia names the owner too.
     await page.locator(`.tether-tab[data-slot="${P}"]`).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    assert.equal((await rowsOf(page))[0], '# Comandada por Dona sem mesa, pela mesa')
+    // The ownership rows are in the "Agente ›" submenu: its first line is the heading.
+    await page.locator('#ctx-menu > li.sub', { hasText: 'Agente' }).first().hover()
+    await page.waitForSelector('#ctx-menu > li.sub[aria-expanded="true"]')
+    assert.equal((await ctxRows(page, '#ctx-menu > li.sub[aria-expanded="true"] > ul.submenu > li'))[0], '# Comandada por Dona sem mesa, pela mesa')
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.getElementById('ctx-menu'))
 
