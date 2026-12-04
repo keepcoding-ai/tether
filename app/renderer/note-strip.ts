@@ -16,6 +16,8 @@ export interface NoteStripHost {
   setMode(mode: NoteMode): void
   /** The language chip was pressed: the language box opens under it. */
   openLanguage(): void
+  /** The preferences button was pressed: the "Nesta guia" box opens or closes. */
+  togglePrefs(): void
   /** The "Sumário" button was pressed: the outline opens or closes (box), shows or hides (column). */
   toggleOutline(): void
   /** The keyboard goes back to the editor (after any click in the strip). */
@@ -92,7 +94,7 @@ export class NoteStrip {
     this.seg.setAttribute('role', 'group')
     this.seg.setAttribute('aria-label', 'Modo do editor')
     this.prefs = this.button('prefs', 'sliders-horizontal', '', 'Preferências desta guia')
-    this.prefs.disabled = true
+    this.prefs.addEventListener('click', () => this.host.togglePrefs())
     this.root.append(this.kind, this.name, this.folder, spacer, this.counters, this.sep, this.toc, this.lang, this.seg, this.prefs)
     this.foot = el('div', 'ns-foot')
     this.foot.hidden = true
@@ -142,6 +144,13 @@ export class NoteStrip {
   setOutlineShown(shown: boolean): void {
     this.toc.setAttribute('aria-pressed', String(shown))
     this.toc.dataset.on = String(shown)
+  }
+
+  /** The tab differs from the general settings in some preference: the button takes the accent colour (its width does not change). */
+  setPrefsDiffer(differs: boolean): void {
+    this.prefs.classList.toggle('differs', differs)
+    this.prefs.dataset.differs = String(differs)
+    this.prefs.title = differs ? 'Preferências desta guia (algumas diferem do geral)' : 'Preferências desta guia'
   }
 
   /** The modes the file offers, the one in force, and where the switcher goes. One mode: no switcher. */
@@ -200,7 +209,7 @@ export class NoteStrip {
   }
 
   /** What a test reads of the strip. */
-  snapshot(): { shown: boolean; name: string; folder: string; language: string; modes: string[]; current: string | undefined; switcher: 'top' | 'bottom' | 'none'; counters: string; toc: boolean; tocOn: boolean } {
+  snapshot(): { shown: boolean; name: string; folder: string; language: string; modes: string[]; current: string | undefined; switcher: 'top' | 'bottom' | 'none'; counters: string; toc: boolean; tocOn: boolean; prefsDiffer: boolean } {
     const where = this.seg.hidden ? 'none' : this.seg.parentElement === this.foot ? 'bottom' : 'top'
     return {
       shown: !this.root.hidden,
@@ -213,6 +222,7 @@ export class NoteStrip {
       counters: [this.position.textContent, this.extra.hidden ? '' : this.extra.textContent].filter(Boolean).join(' · '),
       toc: !this.toc.hidden,
       tocOn: this.toc.dataset.on === 'true',
+      prefsDiffer: this.prefs.dataset.differs === 'true',
     }
   }
 }

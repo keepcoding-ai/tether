@@ -20,8 +20,8 @@ import type { FixedBinding } from '../../app/renderer/keybindings-rules.ts'
 import { fileOpenFailedSituation, type OpenFileOptions } from '../../app/renderer/file-open.ts'
 import { isHtmlPath, isImagePath, isPreviewablePath, isSvgPath, newPreviewPanelId, withPreview } from '../../app/shared/preview.ts'
 import { stripTether } from '../../app/shared/tether-folder.ts'
-import { cleanNoteName, isCodeMode, isModeSwitcherPlace, isNoteMode, isNoteOutlineShape, isNoteOutlineSide, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide } from '../../app/shared/notes.ts'
-import { openMarkdownLink } from '../../app/renderer/note-md-links.ts'
+import { cleanNoteName, isCodeMode, isModeSwitcherPlace, isNoteMode, isNoteOutlineShape, isNoteOutlineSide, isNoteRichFont, isNoteRichWidth, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteRichFont, type NoteRichWidth } from '../../app/shared/notes.ts'
+import { NOTE_PREF_DEFAULTS, NOTE_PREFS, type NotePrefId, type NotePrefs } from '../../app/shared/note-prefs.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { noteConflictChoice } from './conflict-choice.ts'
 import { noteConflictSituation, noteGitignoreSituation, noteSaveAsFailedSituation } from './situations.ts'
@@ -57,6 +57,10 @@ export function activate(ui: TetherUi): IDisposable[] {
   const modeSwitcher = (): ModeSwitcherPlace => { const v = ui.settings.get<string>('modeSwitcher'); return isModeSwitcherPlace(v) ? v : 'top' }
   const outlineShape = (): NoteOutlineShape => { const v = ui.settings.get<string>('outline'); return isNoteOutlineShape(v) ? v : 'menu' }
   const outlineSide = (): NoteOutlineSide => { const v = ui.settings.get<string>('outlineSide'); return isNoteOutlineSide(v) ? v : 'left' }
+  const bigHeadings = (): boolean => ui.settings.get<boolean>('bigHeadings') ?? NOTE_PREF_DEFAULTS.bigHeadings
+  const richFont = (): NoteRichFont => { const v = ui.settings.get<string>('richFont'); return isNoteRichFont(v) ? v : NOTE_PREF_DEFAULTS.richFont }
+  const richWidth = (): NoteRichWidth => { const v = ui.settings.get<string>('richWidth'); return isNoteRichWidth(v) ? v : NOTE_PREF_DEFAULTS.richWidth }
+  const fitNarrow = (): boolean => ui.settings.get<boolean>('fitNarrow') ?? NOTE_PREF_DEFAULTS.fitNarrow
   const activeId = (): string | undefined => ui.panes.activeId()
   const setActive = (id: string): void => ui.panes.find(id)?.api.setActive()
 
@@ -82,7 +86,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const p = ui.panes.find(panel.id)
       if (!p) return
       const view = panel.viewState()
-      p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null, mode: panel.modeOverride ?? null, lang: panel.langOverride ?? null, outline: panel.outlineOverride ?? null, outlineSide: panel.outlineSideOverride ?? null }))
+      p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null, mode: panel.modeOverride ?? null, lang: panel.langOverride ?? null, outline: panel.outlineOverride ?? null, outlineSide: panel.outlineSideOverride ?? null, bigHeadings: panel.bigHeadingsOverride ?? null, richFont: panel.richFontOverride ?? null, richWidth: panel.richWidthOverride ?? null, fitNarrow: panel.fitNarrowOverride ?? null }))
       ui.layout.scheduleSave()
     },
     onDirtyChange: panel => ui.panes.refreshTab(panel.id),
@@ -96,7 +100,10 @@ export function activate(ui: TetherUi): IDisposable[] {
     getModeSwitcher: modeSwitcher,
     getOutline: outlineShape,
     getOutlineSide: outlineSide,
-    openLink: (panel, target) => { void openMarkdownLink(target, panel.path) },
+    getBigHeadings: bigHeadings,
+    getRichFont: richFont,
+    getRichWidth: richWidth,
+    getFitNarrow: fitNarrow,
   }
 
   /** Adds the pane of a note (in the reference's group by default, or at `target` relative to it). */
@@ -525,6 +532,12 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   // ---------- commands ----------
 
+  /** "X deste editor: ligar/desligar" for an on/off preference: flips what the active note runs with now as its own value. */
+  function toggleOwnPref(id: 'wordWrap' | 'bigHeadings' | 'fitNarrow'): void {
+    const n = notes.get(activeNoteId() ?? '')
+    n?.setPrefOverride(id, !n.effectivePrefs()[id])
+  }
+
   subs.push(
     ui.commands.registerCommand('note.new', () => { void newNote() }),
     ui.commands.registerCommand('note.open', () => { void openNote() }),
@@ -540,6 +553,12 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('note.line-numbers', () => { const n = notes.get(activeNoteId() ?? ''); n?.setLineNumbersOverride(!n.lineNumbersEnabled()) }),
     ui.commands.registerCommand('note.line-numbers.reset', () => notes.get(activeNoteId() ?? '')?.setLineNumbersOverride(undefined)),
     ui.commands.registerCommand('note.minimap.reset', () => notes.get(activeNoteId() ?? '')?.setMinimapOverride(undefined)),
+    ui.commands.registerCommand('note.word-wrap', () => toggleOwnPref('wordWrap')),
+    ui.commands.registerCommand('note.word-wrap.reset', () => notes.get(activeNoteId() ?? '')?.setWordWrapOverride(undefined)),
+    ui.commands.registerCommand('note.big-headings', () => toggleOwnPref('bigHeadings')),
+    ui.commands.registerCommand('note.fit-narrow', () => toggleOwnPref('fitNarrow')),
+    ui.commands.registerCommand('note.prefs', () => notes.get(activeNoteId() ?? '')?.openPrefsBox()),
+    ui.commands.registerCommand('note.prefs.reset', () => notes.get(activeNoteId() ?? '')?.resetPrefs()),
     ui.commands.registerCommand('note.mode.raw', () => notes.get(activeNoteId() ?? '')?.setMode('raw')),
     ui.commands.registerCommand('note.mode.formatted', () => notes.get(activeNoteId() ?? '')?.setMode('formatted')),
     ui.commands.registerCommand('note.mode.rich', () => notes.get(activeNoteId() ?? '')?.setMode('rich')),
@@ -652,7 +671,14 @@ export function activate(ui: TetherUi): IDisposable[] {
     // The outline's general shape and side: the tabs without their own follow at once.
     ui.settings.onChange('outline', () => { for (const n of notes.values()) n.refreshOutline() }),
     ui.settings.onChange('outlineSide', () => { for (const n of notes.values()) n.refreshOutline() }),
+    // The markdown modes' look: the tabs without their own value follow at once, the text and the cursor stay.
+    ui.settings.onChange('bigHeadings', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
+    ui.settings.onChange('richFont', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
+    ui.settings.onChange('richWidth', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
+    ui.settings.onChange('fitNarrow', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
   )
+  // Any general preference changed: a tab's preferences button and box follow (whether it still differs from the general value).
+  for (const d of NOTE_PREFS) subs.push(ui.settings.onChange(d.id, () => { for (const n of notes.values()) n.refreshPrefsUi() }))
   // Editors can be created (a restored layout) before the web font is in: Monaco then caches the fallback font's
   // character widths and draws the caret off the text. Whenever a face finishes loading, measure again.
   const onFontsLoaded = (): void => remeasureEditorFonts()
@@ -707,7 +733,15 @@ export function activate(ui: TetherUi): IDisposable[] {
     const rect = (el: Element | null): { left: number; width: number } | undefined => { const r = el?.getBoundingClientRect(); return r ? { left: r.left, width: r.width } : undefined }
     return { ...n.outline.snapshot(), shape: n.outlineShape(), side: n.outlineSide(), override: n.outlineOverride ?? null, column: rect(n.outline.docked && n.outline.isShown ? n.outline.root : null), editor: rect(n.element.querySelector('.note-editor')) }
   })
-  ui.test.expose('noteSetting', (key: 'outline' | 'outlineSide', value: string) => ui.settings.set(key, value))
+  ui.test.expose('noteSetting', (key: NotePrefId, value: string | boolean) => ui.settings.set(key, value))
+  // The markdown editor's look as drawn: its root's classes and custom properties, with the text (it must not change with the look).
+  ui.test.expose('noteLook', (id: string) => {
+    const n = notes.get(id)
+    const root = n?.element.querySelector<HTMLElement>('.md-editor')
+    if (!n || !root) return undefined
+    return { className: root.className, richFont: root.style.getPropertyValue('--md-rich-font'), richWidth: root.style.getPropertyValue('--md-rich-width'), effective: n.effectivePrefs(), overrides: n.prefOverrides(), text: n.snapshot().text, topLine: n.snapshot().topLine, cursor: n.snapshot().cursor }
+  })
+  ui.test.expose('noteSetPref', <K extends NotePrefId>(id: string, pref: K, value: NotePrefs[K] | undefined) => { notes.get(id)?.setPrefOverride(pref, value) })
   ui.test.expose('notes', () => [...notes.values()].map(n => n.snapshot()))
   ui.test.expose('note', (id: string) => notes.get(id)?.snapshot())
   ui.test.expose('newNote', newNote)

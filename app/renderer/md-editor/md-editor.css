@@ -43,6 +43,11 @@
 .md-editor .md-link, .md-editor .md-image { color: var(--accent); }
 .md-editor .md-url { color: var(--fg-dim); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--fg-dim) 50%, transparent); }
 .md-editor .md-wikilink { color: var(--md-h1); }
+/* The link key (Ctrl, Cmd on macOS) held: a link under the pointer is underlined and the pointer is a hand. Links are the markdown's own and the app's (links.ts). */
+.md-editor.md-link-key .md-link:hover, .md-editor.md-link-key .md-wikilink:hover { text-decoration: underline; cursor: pointer; }
+/* CodeMirror wraps a tooltip in its own .cm-tooltip box: the tip's box is the wrapper that holds a .md-link-tip. */
+.md-editor .cm-tooltip:has(> .md-link-tip) { background: var(--bg-3); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; max-width: 80vw; }
+.md-editor .md-link-tip { padding: 3px 8px; font: 12px/1.4 var(--ui, system-ui, sans-serif); }
 .md-editor .md-code { font-family: var(--md-font, var(--mono)); background: var(--bg-3); color: var(--md-code); border-radius: 3px; }
 .md-editor .md-html { color: var(--fg-dim); }
 .md-editor .cm-line.md-quote { color: var(--md-quote); }
@@ -92,6 +97,8 @@
   padding-top: 24px;
 }
 .md-mode-rich .cm-content { max-width: var(--md-rich-width, 820px); margin: 0 auto; padding: 0 28px; box-sizing: border-box; width: 100%; }
+/* fitNarrow off with a fixed width: the column keeps its width (lines still wrap at it) and the scroller scrolls sideways. */
+.md-mode-rich.md-rich-fixed .cm-content { width: var(--md-rich-width); max-width: none; flex: none; }
 .md-mode-rich .cm-line { padding: 0; }
 .md-mode-rich .md-mark { font-family: var(--md-rich-font, var(--ui)); }
 .md-mode-rich .cm-line.md-h { color: var(--md-strong); font-weight: 650; }

@@ -21,9 +21,10 @@ const editor: MdEditor = createMarkdownEditor(host, {
   bigHeadings: true,
   richFont: 'ui',
   richWidth: 820,
+  fitNarrow: true,
   onChange: c => log.push({ origin: c.origin, changes: c.changes.length }),
   onSelection: s => { status.textContent = `Ln ${s.line}, Col ${s.column}` + (s.selected ? ` (${s.selected} selecionados)` : '') },
-  openLink: t => { status.textContent = `abrir ${t.kind}: ${t.value}` },
+  links: { gesture: (t, ev) => { if (ev.button !== 0 || !ev.ctrlKey) return false; status.textContent = `abrir ${t.kind}: ${t.value}`; return true } },
 })
 
 const bar = document.getElementById('modes')!

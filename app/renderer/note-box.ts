@@ -27,6 +27,11 @@ export interface NoteBoxOptions {
   onFilter(): void
   /** Esc, or a close: the keyboard goes back to the editor. */
   onLeave(): void
+  /**
+   * The box holds controls instead of a list of rows (note-prefs-box.ts): no filter field, and Esc is the only key it takes
+   * (Enter and the arrows stay with the focused control). The owner fills `list` itself.
+   */
+  form?: boolean
 }
 
 /** A row of the list: its button and what choosing it does. */
@@ -65,7 +70,8 @@ export class NoteBox {
     this.filter.setAttribute('aria-label', opts.filterLabel)
     this.list = el('div', 'nb-list')
     this.list.setAttribute('role', 'listbox')
-    this.root.append(this.head, this.filter, this.list)
+    if (opts.form) this.root.append(this.head, this.list)
+    else this.root.append(this.head, this.filter, this.list)
     this.filter.addEventListener('input', () => { this.at = 0; this.opts.onFilter() })
     this.root.addEventListener('keydown', ev => this.onKey(ev as KeyboardEvent))
     // Capture: a click anywhere else in the window closes the box (a click inside it, or on the button that opens it, does not).
@@ -137,6 +143,7 @@ export class NoteBox {
       else this.close()
       return
     }
+    if (this.opts.form) return
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
       ev.preventDefault(); ev.stopPropagation()
       const n = this.rows.length

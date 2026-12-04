@@ -27,6 +27,7 @@ const PIECE = new Set([
 const EXCEPTIONS: Readonly<Record<string, string>> = {
   'app/renderer/terminal-links.ts': "the terminal's adapter: xterm's link provider over the piece's finders",
   'app/renderer/monaco-links.ts': "the note editor's adapter: Monaco's link provider over the VS Code parser",
+  'app/renderer/note-md-links.ts': "the markdown note editor's adapter: CodeMirror over the piece's finders",
   'app/renderer/channel-links.ts': 'the core door to the channels: `#name` of the channels it serves',
   'extensions/channels/renderer/channel-pane.ts': 'the speech still assembles the finders itself (URL, path, address); adopting ui.links.linkify is a step of its own',
   'extensions/channels/renderer/mentions.ts': "channelSpans keeps the chat's own `#name` rule (it differs from the core's after . / \\ & = ?): pending a decision",

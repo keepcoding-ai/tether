@@ -36,6 +36,18 @@ export interface Note {
   findPrev(): void
   readonly outlineOverride: string | undefined
   readonly outlineSideOverride: string | undefined
+  readonly bigHeadingsOverride: boolean | undefined
+  readonly richFontOverride: string | undefined
+  readonly richWidthOverride: string | undefined
+  readonly prefsBox: { snapshot(): PrefsSnapshot; readonly root: FakeElement; readonly isOpen: boolean }
+  openPrefsBox(): void
+  togglePrefsBox(): void
+  resetPrefs(): void
+  refreshPrefsUi(): void
+  prefOverrides(): Record<string, unknown>
+  effectivePrefs(): Record<string, unknown>
+  refreshMarkdownLook(): void
+  setPrefOverride(id: string, value: unknown): void
   outlineShape(): string
   outlineSide(): string
   refreshOutline(): void
@@ -63,7 +75,13 @@ export interface Note {
   dispose(): void
 }
 
-export interface StripSnapshot { shown: boolean; name: string; folder: string; language: string; modes: string[]; current: string | undefined; switcher: 'top' | 'bottom' | 'none'; counters: string; toc: boolean; tocOn: boolean }
+export interface StripSnapshot { shown: boolean; name: string; folder: string; language: string; modes: string[]; current: string | undefined; switcher: 'top' | 'bottom' | 'none'; counters: string; toc: boolean; tocOn: boolean; prefsDiffer: boolean }
+export interface PrefsSnapshot {
+  open: boolean
+  hint: string
+  groups: Array<{ title: string; rows: Array<{ id: string; label: string; kind: string; value: string; differs: boolean; dim: boolean; why: string; options: string[] }> }>
+  resetAll: { disabled: boolean }
+}
 export interface FindSnapshot { open: boolean; query: string; count: string; none: boolean; caseSensitive: boolean; narrow: boolean }
 export interface OutlineSnapshot { form: string; open: boolean; count: string; pin: string; sections: Array<{ level: number; text: string; line: number; here: boolean }>; empty: string }
 
@@ -256,7 +274,7 @@ export class FakeEditor {
 }
 
 type MdChange = { from: number; to: number; insert: string }
-type MdOptions = { text: string; mode: string; wordWrap: boolean; lineNumbers: boolean; onChange(c: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void; onSelection?(sel: { line: number; column: number; selected: number }): void; onFocus?(): void; onBlur?(): void }
+type MdOptions = { text: string; mode: string; wordWrap: boolean; lineNumbers: boolean; bigHeadings: boolean; richFont: string; richWidth: number | null; fitNarrow: boolean; onChange(c: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void; onSelection?(sel: { line: number; column: number; selected: number }): void; onFocus?(): void; onBlur?(): void }
 
 /** The smallest replacement from `a` to `b`. */
 function diff(a: string, b: string): MdChange | null {
@@ -277,6 +295,9 @@ export class FakeMd {
   readOnly = false
   wordWrap: boolean
   lineNumbers: boolean
+  /** The markdown modes' look as the editor holds it now, and every change asked of it (the first entry is the one it was built with). */
+  look: { bigHeadings: boolean; richFont: string; richWidth: number | null; fitNarrow: boolean }
+  readonly lookCalls: string[] = []
   disposed = false
   /** Texts before each step, for undo (typing and external edits alike, as CodeMirror's history keeps both). */
   private readonly undoStack: string[] = []
@@ -287,7 +308,7 @@ export class FakeMd {
   sel = { from: 0, to: 0 }
   private found = { query: '', caseSensitive: false, matches: [] as MdMatch[], current: -1 }
   private readonly opts: MdOptions
-  constructor(opts: MdOptions) { this.opts = opts; this.value = opts.text.replace(/\r\n?/g, '\n'); this.mode = opts.mode; this.wordWrap = opts.wordWrap; this.lineNumbers = opts.lineNumbers; mds.add(this) }
+  constructor(opts: MdOptions) { this.opts = opts; this.value = opts.text.replace(/\r\n?/g, '\n'); this.mode = opts.mode; this.wordWrap = opts.wordWrap; this.lineNumbers = opts.lineNumbers; this.look = { bigHeadings: opts.bigHeadings, richFont: opts.richFont, richWidth: opts.richWidth, fitNarrow: opts.fitNarrow }; mds.add(this) }
   /** The person types: the whole text becomes `next` (one step), told as the smallest change. */
   type(next: string): void {
     if (this.readOnly) return
@@ -330,9 +351,10 @@ export class FakeMd {
   setAppearance(): void {}
   setWordWrap(b: boolean): void { this.wordWrap = b }
   setLineNumbers(b: boolean): void { this.lineNumbers = b }
-  setBigHeadings(): void {}
-  setRichFont(): void {}
-  setRichWidth(): void {}
+  setBigHeadings(b: boolean): void { this.look.bigHeadings = b; this.lookCalls.push(`bigHeadings ${b}`) }
+  setRichFont(f: string): void { this.look.richFont = f; this.lookCalls.push(`richFont ${f}`) }
+  setRichWidth(px: number | null): void { this.look.richWidth = px; this.lookCalls.push(`richWidth ${px}`) }
+  setFitNarrow(b: boolean): void { this.look.fitNarrow = b; this.lookCalls.push(`fitNarrow ${b}`) }
   setReadOnly(b: boolean): void { this.readOnly = b }
   topLine(): number { return 0 }
   /** Every scroll to a line (0-based) and reveal (1-based line, column) asked of the editor, in order. */
@@ -419,7 +441,7 @@ const STUBS: Record<string, string> = {
 registerHooks({
   resolve: (specifier, context, next) => {
     const parent = context.parentURL ?? ''
-    const stub = /\/app\/renderer\/note-(panel|strip|outline|find)\.ts$/.test(parent) ? STUBS[specifier] : undefined
+    const stub = /\/app\/renderer\/note-(panel|strip|outline|find|prefs-box)\.ts$/.test(parent) ? STUBS[specifier] : undefined
     return stub ? { url: stub, shortCircuit: true } : next(specifier, context)
   },
 })
@@ -461,7 +483,7 @@ export class Rig {
   onAsk: (() => Promise<Choice>) | undefined
   private readonly open = new Set<Note>()
   /** Every view change told to the host: the panel's view state and its own mode, as the pane params get them. */
-  readonly views: { view: unknown; mode: string | undefined; lang: string | undefined; outline: string | undefined; outlineSide: string | undefined }[] = []
+  readonly views: { view: unknown; mode: string | undefined; lang: string | undefined; outline: string | undefined; outlineSide: string | undefined; prefs: Record<string, unknown> }[] = []
   /** The markdown mode of the general setting. */
   markdownMode = 'rich'
   /** The mode of the general setting for a file Monaco draws (`extensions.note.openIn`). */
@@ -471,6 +493,11 @@ export class Rig {
   /** The outline's general shape and side (`extensions.note.outline`, `extensions.note.outlineSide`). */
   outlineShape = 'menu'
   outlineSide = 'left'
+  /** The markdown modes' general look (`extensions.note.bigHeadings`, `richFont`, `richWidth`). */
+  bigHeadings = true
+  richFont = 'ui'
+  richWidth = 'medium'
+  fitNarrow = true
   /** How many times the word wrap was flipped (Alt+Z, the command). */
   wrapToggles = 0
   /** A path of this rig's own (Monaco's models are global). */
@@ -498,9 +525,10 @@ export class Rig {
     getWordWrap: () => true, toggleWordWrap: (): void => { this.wrapToggles++ }, getMinimap: () => false, getLineNumbers: () => true,
     saveAsFailed: async (message: string): Promise<void> => { this.saveAsFailures.push(message) },
     onFocus() {}, onDirtyChange() {}, onSourceChange() {}, onScroll() {}, onPathChange() {},
-    onViewChange: (n: Note): void => { this.views.push({ view: n.viewState(), mode: n.modeOverride, lang: n.langOverride, outline: n.outlineOverride, outlineSide: n.outlineSideOverride }) },
+    onViewChange: (n: Note): void => { this.views.push({ view: n.viewState(), mode: n.modeOverride, lang: n.langOverride, outline: n.outlineOverride, outlineSide: n.outlineSideOverride, prefs: n.prefOverrides() }) },
     getMarkdownMode: () => this.markdownMode, getCodeMode: () => this.codeMode, getModeSwitcher: () => this.modeSwitcher, openLink() {},
     getOutline: () => this.outlineShape, getOutlineSide: () => this.outlineSide,
+    getBigHeadings: () => this.bigHeadings, getRichFont: () => this.richFont, getRichWidth: () => this.richWidth, getFitNarrow: () => this.fitNarrow,
     askConflict: (): Promise<Choice> => {
       if (this.onAsk) return this.onAsk()
       const g = gate<Choice>()

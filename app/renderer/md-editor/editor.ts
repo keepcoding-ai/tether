@@ -9,8 +9,9 @@ import { indentUnit } from '@codemirror/language'
 import { markdownKeymap } from '@codemirror/lang-markdown'
 import { colorizeFacet, modeExtension, widgetKitFacet } from './decorate.ts'
 import { gotoMatchSpec, searchExtension, searchStateOf, setSearchSpec, type MdSearchOptions } from './find.ts'
+import { linksExtension, linkUnderPointer, type MdLinks } from './links.ts'
 import { revealField, setPointerHeld } from './reveal.ts'
-import { changeOrigin, changesOf, externalSpec, headings, linkAt, mdLanguageSupport, type Colorize, type MdChange, type MdLinkTarget } from './syntax.ts'
+import { changeOrigin, changesOf, externalSpec, headings, mdLanguageSupport, type Colorize, type MdChange, type MdLinkTarget } from './syntax.ts'
 import { createWidgetKit } from './widgets.ts'
 
 export type MdMode = 'raw' | 'formatted' | 'rich'
@@ -23,8 +24,10 @@ export interface MdEditorOptions {
   lineNumbers: boolean
   bigHeadings: boolean
   richFont: 'ui' | 'serif'
-  /** Maximum width of the rich text column, px. */
-  richWidth: number
+  /** Maximum width of the rich text column, px; null: the whole width. */
+  richWidth: number | null
+  /** False with a fixed `richWidth`: the column keeps that width and the editor scrolls sideways when narrower. */
+  fitNarrow: boolean
   onChange(change: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void
   onSelection?(sel: { line: number; column: number; selected: number }): void
   onScroll?(): void
@@ -32,8 +35,8 @@ export interface MdEditorOptions {
   onBlur?(): void
   /** Colourer of fenced code (offsets relative to the code); a small built-in one covers a few languages. */
   colorize?: Colorize
-  /** Ctrl+click on a link, wikilink or bare URL. */
-  openLink?(target: MdLinkTarget, ev: MouseEvent): void
+  /** The app's links (links.ts): the finder of loose links, what a gesture on a link does, its tip. */
+  links?: MdLinks
 }
 export interface MdEditor {
   readonly dom: HTMLElement
@@ -47,7 +50,8 @@ export interface MdEditor {
   setLineNumbers(b: boolean): void
   setBigHeadings(b: boolean): void
   setRichFont(f: 'ui' | 'serif'): void
-  setRichWidth(px: number): void
+  setRichWidth(px: number | null): void
+  setFitNarrow(b: boolean): void
   setReadOnly(b: boolean): void
   /** 0-based fractional source line at the top of the viewport. */
   topLine(): number
@@ -104,6 +108,14 @@ function listIndent(dir: 1 | -1): Command {
 
 const RICH_FONTS = { ui: 'var(--ui, "Segoe UI", system-ui, sans-serif)', serif: 'Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif' }
 
+/** The root's class and custom properties for a mode and the look options: what the stylesheet (md-editor.css) reads. Pure. */
+export function rootLook(look: { mode: MdMode; bigHeadings: boolean; richFont: 'ui' | 'serif'; richWidth: number | null; fitNarrow: boolean }): { className: string; vars: Record<string, string> } {
+  return {
+    className: `md-editor md-mode-${look.mode}` + (look.bigHeadings ? ' md-big-headings' : '') + (!look.fitNarrow && look.richWidth !== null ? ' md-rich-fixed' : ''),
+    vars: { '--md-rich-font': RICH_FONTS[look.richFont], '--md-rich-width': look.richWidth === null ? 'none' : `${look.richWidth}px` },
+  }
+}
+
 interface ViewStateV1 { v: 1; selection: unknown; top: number }
 
 export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions): MdEditor {
@@ -113,13 +125,16 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   let wordWrap = opts.wordWrap
   let bigHeadings = opts.bigHeadings
   let richFont = opts.richFont
+  let richWidth = opts.richWidth
+  let fitNarrow = opts.fitNarrow
   const modeC = new Compartment(), wrapC = new Compartment(), gutterC = new Compartment(), readOnlyC = new Compartment()
 
   const root = doc.createElement('div')
   parent.append(root)
   const paintRoot = () => {
-    root.className = `md-editor md-mode-${mode}` + (bigHeadings ? ' md-big-headings' : '')
-    root.style.setProperty('--md-rich-font', RICH_FONTS[richFont])
+    const look = rootLook({ mode, bigHeadings, richFont, richWidth, fitNarrow })
+    root.className = look.className
+    for (const [name, value] of Object.entries(look.vars)) root.style.setProperty(name, value)
   }
   const applyAppearance = (a: MdAppearance) => {
     root.style.setProperty('--md-font', a.fontFamily)
@@ -130,10 +145,9 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   }
   paintRoot()
   applyAppearance(opts.appearance)
-  root.style.setProperty('--md-rich-width', `${opts.richWidth}px`)
 
   let disposed = false
-  const kit = createWidgetKit({ openLink: (t, e) => opts.openLink?.(t, e) })
+  const kit = createWidgetKit({ link: (t, e) => opts.links?.gesture(t, e) === true })
   const wrapExt = () => (wordWrap || mode === 'rich' ? EditorView.lineWrapping : [])
 
   // The held-button freeze (reveal.ts): set on a primary-button press in the content, released on any button up.
@@ -152,22 +166,51 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     view.dispatch({ effects: setPointerHeld.of(true) })
   }
 
+  // Every gesture on a link (Ctrl+click, the middle button, the context menu) is the host's to read (links.ts MdLinks.gesture);
+  // a press that is not a link gesture stays the text's own (caret, selection).
+  const overLink = (e: MouseEvent, view: EditorView) => (opts.links ? linkUnderPointer(view, e) : null)
   const pointer = EditorView.domEventHandlers({
     mousedown(e, view) {
+      if (e.button === 1) {
+        // The middle press would start the system's autoscroll; the link opens on its auxclick.
+        if (!overLink(e, view)) return false
+        e.preventDefault()
+        return true
+      }
       if (e.button !== 0) return false
-      if (e.ctrlKey && !e.altKey && !e.shiftKey) {
-        const pos = view.posAtCoords({ x: e.clientX, y: e.clientY })
-        const target = pos === null ? null : linkAt(view.state, pos)
-        if (target) {
-          e.preventDefault()
-          opts.openLink?.(target, e)
-          return true
-        }
+      const link = overLink(e, view)
+      if (link && opts.links!.gesture(link, e)) {
+        e.preventDefault()
+        return true
       }
       if (mode === 'rich') holdPointer(view)
       return false
     },
+    auxclick(e, view) {
+      const link = e.button === 1 ? overLink(e, view) : null
+      if (!link || !opts.links!.gesture(link, e)) return false
+      e.preventDefault()
+      return true
+    },
+    contextmenu(e, view) {
+      const link = overLink(e, view)
+      if (!link || !opts.links!.gesture(link, e)) return false
+      e.preventDefault()
+      e.stopPropagation()
+      return true
+    },
   })
+
+  // While the link key is held the pointer is a hand over a link and the link is underlined (md-editor.css .md-link-key).
+  const setLinkKey = (on: boolean) => root.classList.toggle('md-link-key', on)
+  const linkKeyOf = (ev: { ctrlKey: boolean; metaKey: boolean }) => opts.links?.isLinkKey?.(ev) === true
+  const onMove = (e: MouseEvent) => setLinkKey(linkKeyOf(e))
+  const onLeave = () => setLinkKey(false)
+  const onKey = (e: KeyboardEvent) => { if (root.matches(':hover')) setLinkKey(linkKeyOf(e)) }
+  root.addEventListener('mousemove', onMove)
+  root.addEventListener('mouseleave', onLeave)
+  win.addEventListener('keydown', onKey, true)
+  win.addEventListener('keyup', onKey, true)
 
   const listener = EditorView.updateListener.of(u => {
     for (const tr of u.transactions) {
@@ -201,6 +244,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     widgetKitFacet.of(kit),
     opts.colorize ? colorizeFacet.of(opts.colorize) : [],
     pointer,
+    opts.links ? linksExtension(opts.links) : [],
     listener,
     EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
     modeC.of(modeExtension(mode)),
@@ -317,19 +361,32 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
       view.dispatch({ effects: gutterC.reconfigure(b ? lineNumbers() : []) })
     },
     setBigHeadings(b) {
+      if (b === bigHeadings) return
       keepTop(() => {
         bigHeadings = b
         paintRoot()
       })
     },
     setRichFont(f) {
+      if (f === richFont) return
       keepTop(() => {
         richFont = f
         paintRoot()
       })
     },
     setRichWidth(px) {
-      keepTop(() => { root.style.setProperty('--md-rich-width', `${px}px`) })
+      if (px === richWidth) return
+      keepTop(() => {
+        richWidth = px
+        paintRoot()
+      })
+    },
+    setFitNarrow(b) {
+      if (b === fitNarrow) return
+      keepTop(() => {
+        fitNarrow = b
+        paintRoot()
+      })
     },
     setReadOnly(b) {
       view.dispatch({ effects: readOnlyC.reconfigure(b ? EditorState.readOnly.of(true) : []) })
@@ -374,6 +431,8 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     dispose() {
       disposed = true
       releasePointer?.()
+      win.removeEventListener('keydown', onKey, true)
+      win.removeEventListener('keyup', onKey, true)
       view.scrollDOM.removeEventListener('scroll', onScroll)
       view.destroy()
       root.remove()
@@ -383,3 +442,4 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
 
 export type { MdSearchOptions } from './find.ts'
 export type { Colorize, MdChange, MdLinkTarget, MdToken } from './syntax.ts'
+export type { MdFoundLink, MdLinks } from './links.ts'
