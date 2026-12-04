@@ -864,3 +864,72 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     }
   }
 })
+
+test('app note markdown: fenced code coloured by the Monaco tokenizer in formatted and rich, never in raw', async () => {
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  assert.equal(build.status, 0, 'app build failed')
+  const home = mkdtempSync(join(tmpdir(), 'tether-notecode-'))
+  const dir = mkdtempSync(join(tmpdir(), 'tether-notecode-dir-'))
+  const mdPath = join(dir, 'codigo.md')
+  const text = '# Blocos de código\n\nUm script:\n\n```python\ndef soma(a, b):\n    # devolve a soma\n    return a + b  # fim\n\nprint(soma(1, 2), "ok")\n```\n\nE uma configuração:\n\n```json\n{\n  "nome": "tether",\n  "versao": 3,\n  "ativo": true\n}\n```\n'
+  writeFileSync(mdPath, text)
+  const shots = process.env.NOTE_STRIP_SHOTS
+  const daemons: Owned[] = []
+  let app: ElectronApplication | undefined
+  try {
+    let page: Page
+    ;({ app, page } = await launch(home))
+    const daemonPid = (await page.evaluate(() => window.__tether.connection()))?.pid
+    assert.ok(daemonPid && pidAlive(daemonPid), 'the app spawned a tetherd')
+    daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
+    await createShell(page, dir)
+    await page.evaluate(p => window.__tether.openNote(p), mdPath)
+    await page.waitForFunction(() => window.__tether.notes().length === 1)
+    const noteId = (await page.evaluate(() => window.__tether.notes()))[0]!.id
+    await page.locator(`${panel(noteId)} .note-editor .md-editor`).waitFor()
+
+    /** Monaco-coloured spans per fence language (by the text of the block's lines), and whether they carry a colour. */
+    const coloured = () => page.evaluate(sel => {
+      type El = { className: string; textContent: string | null; closest(s: string): El | null; querySelectorAll(s: string): ArrayLike<El> }
+      const d = document as unknown as { querySelectorAll(s: string): ArrayLike<El> }
+      const spans = Array.from(d.querySelectorAll(`${sel} .cm-line.md-fence [class*="mtk"]`))
+      const colours = new Set(spans.map(s => getComputedStyle(s as unknown as Element).color))
+      const of = (word: string) => spans.filter(s => (s.closest('.cm-line')?.textContent ?? '').includes(word)).length
+      return { python: of('soma') + of('return'), json: of('"nome"') + of('"versao"'), colours: colours.size }
+    }, panel(noteId))
+
+    for (const mode of ['formatted', 'rich'] as const) {
+      await setMode(page, noteId, mode)
+      await page.waitForFunction(sel => {
+        const d = document as unknown as { querySelectorAll(s: string): ArrayLike<{ closest(s: string): { textContent: string | null } | null }> }
+        const spans = Array.from(d.querySelectorAll(`${sel} .cm-line.md-fence [class*="mtk"]`))
+        return spans.some(s => s.closest('.cm-line')?.textContent?.includes('return')) && spans.some(s => s.closest('.cm-line')?.textContent?.includes('"nome"'))
+      }, panel(noteId), { timeout: 10_000 })
+      const c = await coloured()
+      assert.ok(c.python > 0, `${mode}: python block coloured`)
+      assert.ok(c.json > 0, `${mode}: json block coloured`)
+      assert.ok(c.colours >= 3, `${mode}: several colours (${c.colours})`)
+      if (mode === 'rich' && shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, '18-code.png') }) }
+    }
+    await setMode(page, noteId, 'raw')
+    await sleep(300)
+    assert.equal(await page.locator(`${panel(noteId)} .cm-content [class*="mtk"]`).count(), 0, 'raw: no colouring')
+    await sleep(700)
+    const n = (await noteOf(page, noteId))!
+    assert.equal(n.dirty, false, 'never dirty')
+    assert.equal(readFileSync(mdPath, 'utf8'), text, 'the file is untouched')
+  } finally {
+    if (app) await killElectron(app, root).catch(e => console.error(String(e)))
+    for (const d of daemons) {
+      const r = await killOwned(d, { tree: true })
+      if (r === 'not-ours') console.error(`tetherd cleanup: pid ${d.pid} is no longer ours; not killed`)
+    }
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline && daemons.some(d => pidAlive(d.pid))) await sleep(200)
+    for (const d of [home, dir]) {
+      for (let i = 0; i < 5; i++) {
+        try { rmSync(d, { recursive: true, force: true }); break } catch { await sleep(300) }
+      }
+    }
+  }
+})

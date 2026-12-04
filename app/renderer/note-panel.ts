@@ -19,7 +19,8 @@ import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer }
 import type { Command } from './commands.ts'
 import { setIcon } from './icons.ts'
 import { installNoteLinkMenu } from './monaco-links.ts'
-import { defineTheme, type Editor, monaco, THEME_NAME, type ViewState } from './monaco.ts'
+import { applySchemeTheme, colorizeSpans, defineTheme, type Editor, languageIdFor, monaco, THEME_NAME, type ViewState, watchSchemeSwitch } from './monaco.ts'
+import { lineTokensFromSpans } from './md-editor/code-tokens.ts'
 import { focusIfStillActive, followActive } from './focus-follow.ts'
 import { chordFromLabel, EDITOR_GROUP, editorCommandId } from './note-rules.ts'
 import { terminalFontOptions, type TerminalAppearance } from '../shared/terminal-theme.ts'
@@ -560,7 +561,18 @@ export class NotePanel implements IContentRenderer {
       onFocus: () => this.focusChanged(true),
       onBlur: () => this.focusChanged(false),
       links: noteMdLinks({ path: () => this.path, host: () => this.editorHost }),
+      codeTokens: (lang, code) => {
+        if (!languageIdFor(lang)) return null
+        applySchemeTheme(this.host.getScheme())
+        return colorizeSpans(code, lang).then(spans => (spans ? lineTokensFromSpans(spans, code) : null))
+      },
     })
+    // Fenced code is coloured by Monaco's theme, whose token classes are renumbered per theme: a scheme switch applies
+    // the new theme and colours the code again.
+    this.viewDisposers.push(watchSchemeSwitch(() => {
+      applySchemeTheme(this.host.getScheme())
+      this.md?.refreshCodeTokens()
+    }))
     // Alt+Z flips the word wrap, as the Monaco editor's action does (the markdown editor has no such key of its own).
     this.md.dom.addEventListener('keydown', (ev: KeyboardEvent) => {
       if (ev.altKey && !ev.ctrlKey && !ev.shiftKey && !ev.metaKey && ev.code === 'KeyZ') {

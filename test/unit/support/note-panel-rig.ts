@@ -404,6 +404,7 @@ export class FakeMd {
   }
   searchState(): { count: number; current: number } { return { count: this.found.matches.length, current: this.found.current } }
   clearSearch(): void { this.found = { query: '', caseSensitive: false, matches: [], current: -1 } }
+  refreshCodeTokens(): void {}
   /** The cursor moves to a 1-based line (what CodeMirror tells as a selection). */
   moveCursor(line: number): void { this.opts.onSelection?.({ line, column: 1, selected: 0 }) }
   focus(): void {}
@@ -435,7 +436,7 @@ g.requestAnimationFrame = (fn: () => void) => { fn(); return 0 }
 
 const source = (code: string): string => `data:text/javascript,${encodeURIComponent(code)}`
 const STUBS: Record<string, string> = {
-  './monaco.ts': source('export const monaco = globalThis.__noteRig.monaco; export const defineTheme = () => "t"; export const THEME_NAME = "t"'),
+  './monaco.ts': source('export const monaco = globalThis.__noteRig.monaco; export const defineTheme = () => "t"; export const THEME_NAME = "t"; export const languageIdFor = () => undefined; export const colorizeSpans = async () => undefined; export const applySchemeTheme = () => false; export const watchSchemeSwitch = () => ({ dispose() {} })'),
   './monaco-links.ts': source('export const installNoteLinkMenu = () => {}'),
   './icons.ts': source('export const setIcon = () => {}; export const icon = () => globalThis.document.createElement("svg")'),
   './md-editor/editor.ts': source('export const createMarkdownEditor = (...a) => globalThis.__noteRig.createMarkdownEditor(...a)'),

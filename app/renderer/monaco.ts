@@ -271,6 +271,71 @@ export async function colorizeCode(code: string, lang: string): Promise<string |
   return html.replace(/<br\s*\/?>/g, '\n').replace(/&nbsp;/g, ' ')
 }
 
+const tokenizerReady = new Map<string, Promise<void>>()
+const TOKENIZER_PROBE = 'a = "b" 1 # c // d <e>'
+/**
+ * Resolves once language `id` has a tokenizer. Monarch grammars load when asked, but a language service (JSON) only
+ * registers its tokenizer when its language is first met, which a model of it causes, and asynchronously: colorize
+ * alone would paint such code plain. Waits at most about a second, once per language.
+ */
+function tokenizerOf(id: string): Promise<void> {
+  let ready = tokenizerReady.get(id)
+  if (!ready) {
+    monaco.editor.createModel('', id).dispose()
+    const has = (): boolean => monaco.editor.tokenize(TOKENIZER_PROBE, id).some(line => line.some(t => t.type !== ''))
+    ready = (async () => {
+      for (let i = 0; i < 50 && !has(); i++) await new Promise(r => setTimeout(r, 20))
+    })()
+    tokenizerReady.set(id, ready)
+  }
+  return ready
+}
+
+/**
+ * `code` coloured with the editor's own tokenizer and theme as runs of text per line (class `mtkN…`), or undefined when
+ * the language is unknown or plain. The classes are painted by Monaco's own stylesheet, in the theme in force (see
+ * applySchemeTheme). Tabs go in as single spaces, so each run spells its piece of the code exactly.
+ */
+export async function colorizeSpans(code: string, lang: string): Promise<{ text: string; cls: string }[][] | undefined> {
+  const id = languageIdFor(lang)
+  if (!id || id === 'plaintext') return undefined
+  await tokenizerOf(id)
+  const html = await monaco.editor.colorize(code.replace(/\t/g, ' '), id, { tabSize: 1 })
+  const tpl = document.createElement('template')
+  tpl.innerHTML = html
+  const lines: { text: string; cls: string }[][] = [[]]
+  const walk = (node: Node): void => {
+    for (const child of Array.from(node.childNodes)) {
+      if (!(child instanceof HTMLElement)) continue
+      if (child.tagName === 'BR') lines.push([])
+      else if (/(^|\s)mtk\d/.test(child.className) && child.childElementCount === 0) {
+        lines[lines.length - 1]!.push({ text: (child.textContent ?? '').replace(/ /g, ' '), cls: child.className })
+      } else walk(child)
+    }
+  }
+  walk(tpl.content)
+  return lines
+}
+
+let schemeTheme: ColorScheme | undefined
+/**
+ * Makes the theme of `scheme` Monaco's global one (the `mtkN` classes of colorizeSpans name its colours); true when
+ * it changed. A Monaco editor created later sets the same theme again.
+ */
+export function applySchemeTheme(scheme: ColorScheme): boolean {
+  if (schemeTheme === scheme) return false
+  schemeTheme = scheme
+  monaco.editor.setTheme(defineTheme(scheme))
+  return true
+}
+
+/** Calls `fn` after each switch of the app's colour scheme (the `data-theme` of the document root). */
+export function watchSchemeSwitch(fn: () => void): { dispose(): void } {
+  const watch = new MutationObserver(fn)
+  watch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+  return { dispose: () => watch.disconnect() }
+}
+
 /** The stylesheet rules that give the `mtkN` classes their colours in the theme in force (Monaco writes them into the page's styles). */
 export function tokenColorsCss(): string {
   const out: string[] = []
