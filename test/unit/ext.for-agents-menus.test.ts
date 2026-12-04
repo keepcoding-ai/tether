@@ -102,12 +102,12 @@ describe('the pill menu (section 3)', () => {
 describe('the tab menu (section 3)', () => {
   test('(2) commanded by the desk: Tomar and Pausar pinned as icons', () => {
     assert.deepEqual(labels(paneMenu(facts(base), 'c1')), [
-      '# Comandada por Atrium, pela mesa', 'Assumir o comando [icon]', 'Pausar Atrium nesta guia [icon]', 'Dar esta guia a outro agente…', 'O que Atrium pode nesta guia…',
+      '# Comandada por Atrium, pela mesa', 'Assumir o comando [icon]', 'Pausar Atrium nesta guia [icon]', 'Dar esta guia a outro agente…', 'Dar esta guia ao próprio agente…', 'O que Atrium pode nesta guia…',
     ])
   })
   test('(3) given to another: Atrium sees', () => {
     assert.deepEqual(labels(paneMenu(facts(base), 'g')), [
-      '# Dada a Kai · Atrium vê', 'Assumir o comando [icon]', 'Pausar Kai nesta guia [icon]', 'Ir para Kai [icon]', 'Dar a outro agente…', 'Voltar para a mesa (tira de Kai)', 'O que Kai pode nesta guia…',
+      '# Dada a Kai · Atrium vê', 'Assumir o comando [icon]', 'Pausar Kai nesta guia [icon]', 'Ir para Kai [icon]', 'Dar a outro agente…', 'Dar esta guia ao próprio agente…', 'Voltar para a mesa (tira de Kai)', 'O que Kai pode nesta guia…',
     ])
   })
   test('(4) the agent\'s own pane that also owns another: the owner\'s section, then the pane\'s own rows', () => {
@@ -123,7 +123,7 @@ describe('the tab menu (section 3)', () => {
   test('(5) waiting for the owner: "Ir para" and "Tomar e responder eu" first', () => {
     const w = { c1: { kind: 'waiting' as const, at: '2026-11-21T14:05:00' } }
     assert.deepEqual(labels(paneMenu(facts({ ...base, waiting: w }), 'c1')), [
-      '# Espera Atrium: pediu permissão às 14:05', 'Ir para Atrium [icon]', 'Assumir o comando e responder eu [icon]', 'Pausar Atrium nesta guia [icon]', 'Dar esta guia a outro agente…', 'O que Atrium pode nesta guia…',
+      '# Espera Atrium: pediu permissão às 14:05', 'Ir para Atrium [icon]', 'Assumir o comando e responder eu [icon]', 'Pausar Atrium nesta guia [icon]', 'Dar esta guia a outro agente…', 'Dar esta guia ao próprio agente…', 'O que Atrium pode nesta guia…',
     ])
     assert.deepEqual(labels(paneMenu(facts({ ...base, waiting: { g: { kind: 'waiting', at: '2026-11-21T14:05:00' } } }), 'g')).slice(0, 4), [
       '# Espera Kai: pediu permissão às 14:05', 'Ir para Kai [icon]', 'Assumir o comando e responder eu [icon]', 'Pausar Kai nesta guia [icon]',
@@ -131,7 +131,7 @@ describe('the tab menu (section 3)', () => {
   })
   test('(6) waiting for the person: the owner ended, the pane came back', () => {
     const s = withBase({ paneOwner: { x: own('K', { ended: { at: T, name: 'Kai' } }) }, panes: [...base.panes!, { id: 'x', deskId: 'd1', title: 'codex · migração' }] })
-    assert.deepEqual(labels(paneMenu(facts(s), 'x')), ['# Kai encerrou · voltou para você', 'Dar esta guia a um agente…', 'Devolver à mesa (Atrium)'])
+    assert.deepEqual(labels(paneMenu(facts(s), 'x')), ['# Kai encerrou · voltou para você', 'Dar esta guia a um agente…', 'Dar esta guia ao próprio agente…', 'Devolver à mesa (Atrium)'])
     assert.deepEqual(labels(paneMenu(facts({ ...s, waiting: { x: { kind: 'waiting' } } }), 'x')).slice(0, 3), ['# Kai encerrou · voltou para você · pede permissão', '# (responde-se na própria guia, como hoje)', 'Dar esta guia a um agente…'])
     const alone: Spec = { ...base, deskOwner: {}, paneOwner: { x: own('K', { ended: { at: T, name: 'Kai' } }) }, panes: [...base.panes!, { id: 'x', deskId: 'd1' }] }
     assert.deepEqual(labels(paneMenu(facts(alone), 'x')).slice(-1), ['Ficar com a guia (tira a marca)'])
@@ -156,7 +156,7 @@ describe('the tab menu (section 3)', () => {
     assert.equal(labels(paneMenu(facts({ ...base, frozen: { A: { since: '2026-11-21T14:12:00' } } }), 'c1'))[1], 'Retomar Atrium em tudo [primary]')
   })
   test('a pane in a common desk: only "Dar esta guia a um agente…"; so is a note', () => {
-    assert.deepEqual(labels(paneMenu(facts(base), 'plain')), ['Dar esta guia a um agente…'])
+    assert.deepEqual(labels(paneMenu(facts(base), 'plain')), ['Dar esta guia a um agente…', 'Dar esta guia ao próprio agente…'])
     assert.deepEqual(labels(paneMenu(facts(base), 'notes')), ['Dar esta guia a um agente…'])
   })
   test('the owner\'s tab (1): what is theirs, "Pausar em tudo", the submenu, and giving its own pane', () => {
@@ -170,7 +170,7 @@ describe('the tab menu (section 3)', () => {
       'Pausar Atrium em tudo [icon]',
       '---', '# O que é de Atrium',
       'kai-aware (mesa)', 'migração (mesa)', 'geral › notas (guia)',
-      '---', 'Dar esta guia a um agente…',
+      '---', 'Dar esta guia a um agente…', 'Dar esta guia ao próprio agente…',
     ])
   })
   test('the owner\'s tab (1) paused in everything: only the way back, with its text', () => {
