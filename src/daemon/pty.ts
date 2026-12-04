@@ -104,6 +104,38 @@ export function withUtf8Locale(env: Record<string, string>, platform: NodeJS.Pla
   return { ...env, LANG: `${language}.UTF-8` }
 }
 
+/** The pid of a node-pty terminal as something that arrives: `known()` now (undefined, never 0), `ready` once it is. */
+export interface PidWatch {
+  known(): number | undefined
+  /** Resolves with the real pid, or undefined when the terminal ended (or was cancelled) before its process existed. */
+  ready: Promise<number | undefined>
+  /** Resolves `ready` with what is known now (the terminal ended or was cancelled). Idempotent. */
+  settle(): void
+}
+
+/**
+ * Watches for a terminal's pid. node-pty >= 1.2.0-beta.11 sets the Windows pid only when ConPTY created the process,
+ * on the conout socket's 'ready_datapipe' (its own listener runs before this one); data and exit also settle it, so a
+ * terminal without that private socket still learns its pid without polling.
+ */
+export function watchPid(p: pty.IPty): PidWatch {
+  const agent = (p as unknown as { _agent?: Record<string, any> })._agent
+  const known = (): number | undefined => {
+    if (isRealPid(p.pid)) return p.pid
+    const inner = agent?._innerPid
+    return isRealPid(inner) ? inner : undefined
+  }
+  let resolve!: (pid: number | undefined) => void
+  const ready = new Promise<number | undefined>((r) => { resolve = r })
+  const onKnown = (): void => { const pid = known(); if (pid !== undefined) resolve(pid) }
+  onKnown()
+  const sock = (p as unknown as { _socket?: { once?: (ev: string, fn: () => void) => void } })._socket
+  sock?.once?.('ready_datapipe', onKnown)
+  p.onData(onKnown)
+  p.onExit(() => resolve(known()))
+  return { known, ready, settle: () => resolve(known()) }
+}
+
 export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
   const p = pty.spawn(plan.command, plan.args, {
     cols: opts.cols,
@@ -114,11 +146,9 @@ export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
     name: 'xterm-256color',
   })
   const agent = (p as unknown as { _agent?: Record<string, any> })._agent
-  const known = (): number | undefined => {
-    if (isRealPid(p.pid)) return p.pid
-    const inner = agent?._innerPid
-    return isRealPid(inner) ? inner : undefined
-  }
+  const pidOf = watchPid(p)
+  const known = pidOf.known
+  const pidReady = pidOf.ready
   let exit: PtyExit | undefined
   let disposed = false
   const release = (): void => {
@@ -133,26 +163,13 @@ export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
     exit = e
     opts.onExit(exit)
     resolveExited(exit)
-    resolvePid(known())
-  }
-  // The pid arrives with the conout socket's 'ready_datapipe' (node-pty sets it there, before this listener runs); data
-  // and exit also settle it, so a handle without the private socket still learns it without polling.
-  let resolvePid!: (pid: number | undefined) => void
-  const pidReady = new Promise<number | undefined>((r) => { resolvePid = r })
-  if (known() !== undefined) resolvePid(known())
-  else {
-    const sock = (p as unknown as { _socket?: { once?: (ev: string, fn: () => void) => void } })._socket
-    sock?.once?.('ready_datapipe', () => { const pid = known(); if (pid !== undefined) resolvePid(pid) })
+    pidOf.settle()
   }
   p.onExit((e) => {
     settle({ exitCode: e.exitCode ?? -1, signal: e.signal }) // killed trees report no code on Windows
     setTimeout(release, 1_100).unref() // after node-pty's own 1 s flush window
   })
-  p.onData((data) => {
-    const pid = known()
-    if (pid !== undefined) resolvePid(pid)
-    opts.onData(data)
-  })
+  p.onData(opts.onData)
   return {
     get pid() { return known() },
     pidReady,
