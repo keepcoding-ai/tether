@@ -11,7 +11,11 @@ import { isolateHistory } from '@codemirror/commands'
 export interface MdChange { from: number; to: number; insert: string }
 export interface MdToken { from: number; to: number; cls: string }
 export type Colorize = (code: string, lang: string) => MdToken[] | null
-export interface MdLinkTarget { kind: 'url' | 'wikilink' | 'path'; value: string }
+/**
+ * A link under the pointer or the cursor. url / wikilink / path come from the markdown tree; found is a loose link the host's
+ * finder located in the text (links.ts): `ref` is whatever the host handed over for it, opaque to the engine.
+ */
+export interface MdLinkTarget { kind: 'url' | 'wikilink' | 'path' | 'found'; value: string; ref?: unknown }
 
 // ---------------------------------------------------------------- frontmatter
 
@@ -209,11 +213,15 @@ export function inLiteral(state: EditorState, pos: number): boolean {
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i
 const linkKind = (v: string): 'url' | 'path' => (SCHEME.test(v) ? 'url' : 'path')
 
-/** The link under `pos`: a wikilink, the destination of `[text](dest)`, an autolink or a bare URL. */
-export function linkAt(state: EditorState, pos: number): MdLinkTarget | null {
+/** A markdown link with the span of text it covers. */
+export interface MdLinkSpan { target: MdLinkTarget; from: number; to: number }
+
+/** The markdown link under `pos` (a wikilink, the destination of `[text](dest)`, an autolink or a bare URL) and the span it covers. */
+export function linkSpanAt(state: EditorState, pos: number): MdLinkSpan | null {
   const line = state.doc.lineAt(pos)
   for (const w of wikilinks(line.text)) {
-    if (pos >= line.from + w.from && pos <= line.from + w.to && !inLiteral(state, line.from + w.from)) return { kind: 'wikilink', value: w.target }
+    const from = line.from + w.from, to = line.from + w.to
+    if (pos >= from && pos <= to && !inLiteral(state, from)) return { target: { kind: 'wikilink', value: w.target }, from, to }
   }
   for (const side of [1, -1] as const) {
     for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(pos, side); n; n = n.parent) {
@@ -221,15 +229,20 @@ export function linkAt(state: EditorState, pos: number): MdLinkTarget | null {
         const url = n.getChild('URL')
         if (!url) break
         const value = state.doc.sliceString(url.from, url.to)
-        return { kind: linkKind(value), value }
+        return { target: { kind: linkKind(value), value }, from: n.from, to: n.to }
       }
       if (n.name === 'URL') {
         const value = state.doc.sliceString(n.from, n.to)
-        return { kind: linkKind(value), value }
+        return { target: { kind: linkKind(value), value }, from: n.from, to: n.to }
       }
     }
   }
   return null
+}
+
+/** The link under `pos`: a wikilink, the destination of `[text](dest)`, an autolink or a bare URL. */
+export function linkAt(state: EditorState, pos: number): MdLinkTarget | null {
+  return linkSpanAt(state, pos)?.target ?? null
 }
 
 // ---------------------------------------------------------------- tables

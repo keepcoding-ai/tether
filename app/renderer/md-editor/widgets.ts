@@ -6,7 +6,8 @@ import type { WidgetKit } from './decorate.ts'
 import { taskToggle, type MdInline, type MdLinkTarget, type MdTableModel } from './syntax.ts'
 
 export interface WidgetHost {
-  openLink(target: MdLinkTarget, ev: MouseEvent): void
+  /** A mouse event on a link of a rendered table; true: the host took it (a link gesture), else it is the table's own. */
+  link(target: MdLinkTarget, ev: MouseEvent): boolean
 }
 
 const BULLETS = ['•', '◦', '▪']
@@ -126,24 +127,36 @@ class TableWidget extends WidgetType {
     const body = table.createTBody()
     for (const r of rows) fill(body.insertRow(), r, 'td')
     box.append(table)
-    // A click puts the cursor in the clicked cell's source, which turns the table back into text; Ctrl+click opens a link.
+    // A click puts the cursor in the clicked cell's source, which turns the table back into text; a link gesture (Ctrl+click,
+    // the middle button, the context menu) goes to the host as everywhere else in the editor.
+    const linkOf = (e: MouseEvent): MdLinkTarget | undefined => {
+      const link = (e.target instanceof Element ? e.target : null)?.closest<HTMLElement>('[data-href],[data-wikilink]')
+      if (!link) return undefined
+      const w = link.dataset.wikilink
+      const href = link.dataset.href ?? ''
+      return w !== undefined ? { kind: 'wikilink', value: w } : { kind: /^[a-z][a-z0-9+.-]*:/i.test(href) ? 'url' : 'path', value: href }
+    }
+    const take = (e: MouseEvent): boolean => {
+      const link = linkOf(e)
+      if (!link || !this.host.link(link, e)) return false
+      e.preventDefault()
+      e.stopPropagation()
+      return true
+    }
     box.addEventListener('mousedown', e => {
+      if (e.button === 1) { if (linkOf(e)) e.preventDefault(); return }
       if (e.button !== 0) return
       e.preventDefault()
+      if (take(e)) return
       const target = e.target instanceof Element ? e.target : null
-      const link = target?.closest<HTMLElement>('[data-href],[data-wikilink]')
-      if (e.ctrlKey && link) {
-        const w = link.dataset.wikilink
-        const href = link.dataset.href ?? ''
-        this.host.openLink(w !== undefined ? { kind: 'wikilink', value: w } : { kind: /^[a-z][a-z0-9+.-]*:/i.test(href) ? 'url' : 'path', value: href }, e)
-        return
-      }
       const cell = target?.closest<HTMLElement>('[data-offset]')
       const base = view.posAtDOM(box)
       const pos = Math.min(view.state.doc.length, base + (cell ? Number(cell.dataset.offset) : 0))
       view.dispatch({ selection: EditorSelection.cursor(pos), scrollIntoView: true, userEvent: 'select.pointer' })
       view.focus()
     })
+    box.addEventListener('auxclick', e => { if (e.button === 1) take(e) })
+    box.addEventListener('contextmenu', e => { take(e) })
     return box
   }
   override eq(o: TableWidget): boolean {
