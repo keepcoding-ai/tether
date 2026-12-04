@@ -41,6 +41,60 @@ export function isNoteMode(value: unknown): value is NoteMode {
   return typeof value === 'string' && (NOTE_MODES as readonly string[]).includes(value)
 }
 
+/** The modes of a file that Monaco draws: its text without colour, or coloured by its language. */
+export type CodeMode = 'raw' | 'formatted'
+export const CODE_MODES: readonly CodeMode[] = ['raw', 'formatted']
+
+export function isCodeMode(value: unknown): value is CodeMode {
+  return value === 'raw' || value === 'formatted'
+}
+
+/**
+ * The modes a file offers, by the language Monaco gives it: markdown has the markdown editor's three; plain text has only
+ * its raw text; any other language can be shown with or without its colours.
+ */
+export function noteModesFor(languageId: string): readonly NoteMode[] {
+  if (languageId === 'markdown') return NOTE_MODES
+  if (languageId === 'plaintext') return ['raw']
+  return CODE_MODES
+}
+
+/** The mode after `current` among `modes`, wrapping (the first one when `current` is not among them). */
+export function nextNoteMode(modes: readonly NoteMode[], current: NoteMode): NoteMode {
+  const at = modes.indexOf(current)
+  return modes[(at + 1) % modes.length] ?? current
+}
+
+/** Where a note shows its mode switcher (settings.json `extensions.note.modeSwitcher`). */
+export type ModeSwitcherPlace = 'top' | 'bottom' | 'hidden'
+
+export function isModeSwitcherPlace(value: unknown): value is ModeSwitcherPlace {
+  return value === 'top' || value === 'bottom' || value === 'hidden'
+}
+
+/** The name a person reads for each mode (tooltips and the switcher), and its one-letter form for a narrow pane. */
+export const NOTE_MODE_LABELS: Readonly<Record<NoteMode, { name: string; letter: string }>> = {
+  raw: { name: 'Cru', letter: 'C' },
+  formatted: { name: 'Formatado', letter: 'F' },
+  rich: { name: 'Rico', letter: 'R' },
+}
+
+/** Monaco's language ids and the name a person reads for each; an id not listed reads as itself, capitalized. */
+export const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
+  plaintext: 'Texto simples', markdown: 'Markdown', typescript: 'TypeScript', javascript: 'JavaScript', json: 'JSON',
+  html: 'HTML', css: 'CSS', scss: 'SCSS', less: 'Less', xml: 'XML', yaml: 'YAML', ini: 'INI', python: 'Python',
+  rust: 'Rust', go: 'Go', java: 'Java', kotlin: 'Kotlin', swift: 'Swift', csharp: 'C#', cpp: 'C++', c: 'C', php: 'PHP',
+  ruby: 'Ruby', lua: 'Lua', r: 'R', sql: 'SQL', mysql: 'MySQL', pgsql: 'PostgreSQL', shell: 'Shell',
+  powershell: 'PowerShell', bat: 'Batch', dockerfile: 'Dockerfile', graphql: 'GraphQL', handlebars: 'Handlebars',
+  razor: 'Razor', vb: 'Visual Basic', fsharp: 'F#', dart: 'Dart', scala: 'Scala', perl: 'Perl', clojure: 'Clojure',
+  elixir: 'Elixir', julia: 'Julia', hcl: 'HCL', proto: 'Protocol Buffers', sol: 'Solidity', 'objective-c': 'Objective-C',
+}
+
+/** The name a person reads for a language id. */
+export function languageName(id: string): string {
+  return LANGUAGE_NAMES[id] ?? (id ? id.charAt(0).toUpperCase() + id.slice(1) : LANGUAGE_NAMES.plaintext!)
+}
+
 /** The view state written by the markdown editor (not Monaco's). */
 export function isMarkdownView(view: unknown): boolean {
   return !!view && typeof view === 'object' && (view as { v?: unknown }).v === 1
@@ -60,7 +114,10 @@ export interface NoteParams {
     lineNumbers?: boolean
     /** This editor's own word-wrap choice; absent means it follows the general setting (`extensions.note.wordWrap`). */
     wordWrap?: boolean
-    /** The markdown editor's mode for this tab; absent means the general setting (`extensions.note.markdownOpenIn`). */
+    /**
+     * This tab's mode; absent means the general setting (`extensions.note.markdownOpenIn` for markdown,
+     * `extensions.note.openIn` for a file Monaco draws). A mode the file does not offer falls back to that setting.
+     */
     mode?: NoteMode
   }
 }
