@@ -388,7 +388,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       r.append(open, foot)
       // The whole row reveals the tab (the bar's buttons stop their own clicks); right-click opens the tab's menu.
       r.addEventListener('click', () => ui.panes.reveal(paneId))
-      r.addEventListener('contextmenu', ev => { ev.preventDefault(); ui.menus.context(ev.clientX, ev.clientY, tabMenuEntries(paneId)) })
+      r.addEventListener('contextmenu', ev => { ev.preventDefault(); ui.panes.showTabMenu(paneId, ev.clientX, ev.clientY) })
       return r
     }
 
