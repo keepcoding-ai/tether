@@ -138,7 +138,7 @@ const btn = (page: Page) => page.locator(`${STATUS} .status-btn`)
 /** Opens the first browser's "⋯" menu and clicks one entry (the menu closes after the click). */
 async function menuAction(page: Page, action: string): Promise<void> {
   await pop(page).locator('.wb-browser [data-action="browser-menu"]').first().click()
-  await pop(page).locator(`.wb-menu .wb-action[data-action="${action}"]`).click()
+  await page.locator(`#ctx-menu li[data-row-id="web-bridge.${action}"]`).click()
 }
 async function footAction(page: Page, action: string): Promise<void> { await pop(page).locator(`.wb-foot .wb-action[data-action="${action}"]`).click() }
 
@@ -320,7 +320,7 @@ test('web-bridge: status icon, popover, Pausar/Retomar, release, foco no painel 
     assert.equal(await btn(page).getAttribute('data-state'), 'warn')
     assert.equal(await pop(page).locator('.wb-foot .wb-action[data-action="pause"]').count(), 0)
     assert.equal(await pop(page).locator('.wb-foot .wb-action[data-action="resume"]').count(), 1, 'paused: the foot offers Retomar')
-    assert.equal(await pop(page).locator('.wb-menu .wb-action[data-action="resume"]').count(), 0, 'never in a browser menu')
+    assert.equal(await page.locator(`#ctx-menu li[data-row-id="web-bridge.resume"]`).count(), 0, 'never in a browser menu')
     assert.equal(await pop(page).locator('.wb-notice.ok').textContent(), 'Tether Bridge pausado: os agentes esperam.')
     await footAction(page, "resume")
     s = await openAndWait(page, x => !x.snapshot.paused, 'resumed')
@@ -345,13 +345,14 @@ test('web-bridge: status icon, popover, Pausar/Retomar, release, foco no painel 
 
     assert.equal(s.snapshot.options?.browserName, 'Chrome de teste')
     await pop(page).locator('.wb-browser [data-action="browser-menu"]').first().click()
-    assert.equal(await pop(page).locator('.wb-menu .wb-action[data-action="options"]').textContent(), 'Opções da extensão')
-    await pop(page).locator('.wb-browser [data-action="browser-menu"]').first().click()
+    assert.equal((await page.locator(`#ctx-menu li[data-row-id="web-bridge.options"]`).textContent())?.trim(), "Opções da extensão")
+    await pop(page).locator(".wb-browser [data-action=\"browser-menu\"]").first().click()
     await menuAction(page, "options")
     for (let i = 0; i < 40 && !existsSync(argsFile); i++) await sleep(250)
     assert.ok(existsSync(argsFile), 'the browser was launched')
     assert.match(readFileSync(argsFile, 'utf8'), new RegExp(`chrome-extension://${expectedId.extensionId}/options.html`), "at the extension's own options page")
 
+    await btn(page).click() // a click on the common menu is outside the popover: it closed with the menu
     await pop(page).locator('[data-section="browsers"] .wb-action[data-action="install"]').click()
     const pick = page.locator('dialog.ask[data-dialog="web-bridge-install"][open]')
     await pick.waitFor()

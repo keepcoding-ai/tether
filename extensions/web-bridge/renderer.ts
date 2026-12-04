@@ -204,8 +204,6 @@ export function activate(ui: TetherUi): IDisposable[] {
   let noticeTimer: ReturnType<typeof setTimeout> | undefined
   let busyTimer: ReturnType<typeof setTimeout> | undefined
   let acting = false
-  /** The browser whose "⋯" menu is open (one at a time). */
-  let menuFor: string | undefined
 
   const el = (tag: string, className?: string, text?: string): HTMLElement => {
     const e = document.createElement(tag)
@@ -289,24 +287,25 @@ export function activate(ui: TetherUi): IDisposable[] {
     more.title = `Ações do ${b.name}`
     more.setAttribute('aria-label', `Ações do ${b.name}`)
     more.setAttribute('aria-haspopup', 'menu')
-    more.setAttribute('aria-expanded', String(menuFor === b.id))
+    more.setAttribute('aria-expanded', 'false')
     more.textContent = '⋯'
-    more.addEventListener('click', ev => { ev.stopPropagation(); menuFor = menuFor === b.id ? undefined : b.id; handle.update() })
-    line.append(more)
-    box.append(line)
-    if (menuFor === b.id) {
-      const menu = el('div', 'wb-menu'); menu.setAttribute('role', 'menu'); menu.dataset.menu = b.id
-      const run: Record<'options' | 'reload', () => void> = {
+    // The menu's own click-away closing runs (capture) before this button's handler: what it was before the click says whether this click toggles it off.
+    let wasOpen = false
+    more.addEventListener('pointerdown', () => { wasOpen = more.getAttribute('aria-expanded') === 'true' }, true)
+    more.addEventListener('click', ev => {
+      ev.stopPropagation()
+      if (wasOpen) { wasOpen = false; return }
+      const at = more.getBoundingClientRect()
+      const run: Record<string, () => void> = {
         options: () => { void act(() => ipc.invoke('openOptions', b.name), `Página da extensão aberta no ${b.name}.`) },
         reload: () => { void act(() => ipc.invoke('openOptions', b.name), `Página da extensão aberta no ${b.name}: recarregue a extensão.`) },
       }
-      for (const item of browserMenu(b, snapshot)) {
-        const mi = button(item.id, item.label, () => { menuFor = undefined; run[item.id as 'options' | 'reload']() }, { disabled: item.disabled })
-        mi.setAttribute('role', 'menuitem')
-        menu.append(mi)
-      }
-      box.append(menu)
-    }
+      ui.menus.context(at.left, at.bottom + 2, browserMenu(b, snapshot).map(item => ({
+        id: `web-bridge.${item.id}`, icon: item.id === 'reload' ? 'arrow-clockwise' : 'gear-six', label: item.label, disabled: item.disabled || acting, run: () => run[item.id]?.(),
+      })), more)
+    })
+    line.append(more)
+    box.append(line)
     const alert = outdated ? undefined : browserAlert(b, snapshot.version.vendored)
     if (alert) {
       const row = el('div', 'wb-alert')
