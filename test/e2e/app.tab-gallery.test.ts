@@ -51,6 +51,7 @@ import { EXT_ID as EFFORTS_ID } from '../../extensions/efforts/manifest.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { removeHome, sleep, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 import { checkTab, compareTabs, Problems, readTabs, saveStack, stripPieces, summary, TITLE_MAX, TOLERANCE, type TabReading } from './tab-gallery-kit.ts'
 
 type Marks = { unread: number; toMe: number; seal: boolean }
@@ -514,7 +515,7 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
     const menu = async (id: string, label: string): Promise<void> => {
       await g.activate(id)
       await page.locator(`.tether-tab[data-slot="${id}"]`).click({ button: 'right' })
-      await page.locator('#ctx-menu li[role^=menuitem]', { hasText: label }).first().click()
+      await clickCtxItem(page, label)
     }
     await g.resize(1920, 1080)
     await g.step('não suspender', () => menu(marked, 'Não suspender'))
