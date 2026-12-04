@@ -931,9 +931,9 @@ export class RegencyPane {
   private openFoldMenu(): void {
     const r = this.foldBtn.getBoundingClientRect()
     this.host.menu?.(Math.round(r.left), Math.round(r.bottom + 2), [
-      { icon: 'arrows-in-line-vertical', label: 'Recolher tudo', run: () => this.foldAllGroups() },
-      { icon: 'arrows-out-line-vertical', label: 'Expandir tudo', run: () => this.unfoldAllGroups() },
-      { icon: 'list-numbers', label: 'Uma de cada vez', checked: this.state.oneOpen === true, run: () => this.toggleOneOpen() },
+      { id: 'regency.fold-all', icon: 'arrows-in-line-vertical', label: 'Recolher tudo', run: () => this.foldAllGroups() },
+      { id: 'regency.unfold-all', icon: 'arrows-out-line-vertical', label: 'Expandir tudo', run: () => this.unfoldAllGroups() },
+      { id: 'regency.one-open', icon: 'list-numbers', label: 'Uma de cada vez', checked: this.state.oneOpen === true, run: () => this.toggleOneOpen() },
     ])
   }
 
