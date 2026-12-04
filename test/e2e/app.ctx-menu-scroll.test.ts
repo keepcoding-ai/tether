@@ -75,8 +75,8 @@ test('tab menu in a short window: inside the window, scrolls, last row reachable
     const tab = page.locator('.tether-tab', { hasText: 'RolagemShell' }).first()
     await tab.waitFor()
 
-    // ---- short window: the menu has more rows than fit ----
-    await resize(app, page, 900, 480)
+    // ---- short window: the menu has more rows than fit (grouped, its root is about 315 px tall) ----
+    await resize(app, page, 900, 260)
     await tab.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     const labels = (await page.locator('#ctx-menu > li[role^=menuitem]').allInnerTexts()).map(t => t.trim())

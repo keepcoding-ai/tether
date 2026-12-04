@@ -24,6 +24,7 @@ import { DaemonClient } from '../../src/daemon/client.ts'
 import type { Profile, SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, killTestPtyd, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { clickCtxItem, ctxRows } from './ctx-menu-helpers.ts'
 import { aliveProcs, CLAUDE_DIALECT, processTree, type Proc } from './harness.ts'
 
 type Hooks = {
@@ -356,24 +357,27 @@ test('new panel: "Novo painel…" chooses; "Duplicar painel" clones profile + fo
     // Panel 1 is alone in its group: its tab is the one in the group that holds its content.
     await page.locator(`.dv-groupview:has(.panel[data-slot-id="${id1}"]) .tether-tab`).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu')
-    const items = await page.locator('#ctx-menu li[role=menuitem]').allTextContents()
-    // Grouped (separators between): open next to it; name and profile; the status bar; where it lives; close.
+    // In groups (separators between): the owner's row; name, place and mark; Novo, Dormir, Pasta e link, Ajustes; close.
     const want = [
-      'Novo painel…', 'Duplicar painel à direita', 'Duplicar painel abaixo', 'Novo painel na borda do quadro…', 'Novo quadro…',
-      'Renomear…', 'Trocar perfil…',
-      'Mostrar barra de status', 'Copiar pasta', 'Abrir pasta no Explorer',
-      'EspiarAlt+clique', 'Mover…',
+      'Dar esta guia a um agente…', '—',
+      'Renomear…', 'Espiar', 'Mover…', 'Reiniciar agente', 'Marcar como não lido', '—',
+      'Novo', 'Dormir', 'Pasta e link', 'Ajustes', '—',
       'Fechar painel…',
     ]
-    assert.deepEqual(items, want)
-    assert.equal(await page.locator('#ctx-menu li.sep').count(), 4)
+    // (the computer extension adds its own row when it is up: not what this test is about)
+    const rootRows = async (): Promise<string[]> => (await ctxRows(page)).filter(r => r !== 'Uso do computador')
+    assert.deepEqual(await rootRows(), want)
+    const submenuRows = async (group: string): Promise<string[]> => ctxRows(page, `xpath=//ul[@id='ctx-menu']/li[contains(@class,'sub')][./text()[normalize-space()="${group}"]]/ul/li`)
+    assert.deepEqual(await submenuRows('Novo'), ['Novo painel…', 'Duplicar painel à direita', 'Duplicar painel abaixo', 'Novo painel na borda do quadro…', 'Novo quadro…'])
+    assert.deepEqual(await submenuRows('Pasta e link'), ['Copiar link do painel', 'Copiar pasta', 'Abrir pasta no Explorer'])
+    assert.deepEqual(await submenuRows('Ajustes'), ['Trocar perfil…', 'Emblema…', 'Mostrar barra de status'])
     // "⋯" at the strip's right end opens the same menu (one source).
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('#ctx-menu'))
     await page.locator(`.dv-groupview:has(.panel[data-slot-id="${id1}"]) .dv-right-actions-container [data-action="pane-menu"]`).click()
     await page.waitForSelector('#ctx-menu')
-    assert.deepEqual(await page.locator('#ctx-menu li[role=menuitem]').allTextContents(), want)
-    await page.click('#ctx-menu li:has-text("Novo painel…")')
+    assert.deepEqual(await rootRows(), want)
+    await clickCtxItem(page, 'Novo painel…')
     await page.locator('#dlg-new[open]').waitFor()
     assert.ok(await page.locator('#dlg-new .where').isVisible())
     const s1 = (await hooks.slot(page, id1))!

@@ -161,7 +161,8 @@ test('door menus K1.1: heading, submenu and the top of the tab menu come and go 
 
     // Without the rows: today's menus (the probe's R3 rows only), no heading and no submenu.
     const tabBefore = await tabMenu()
-    assert.equal(await page.locator('#ctx-menu li.sub').count(), 0, 'no submenu row today')
+    // (the tab menu has submenus of its own now: the groups; the probe's is the one not there)
+    assert.equal(await page.locator('#ctx-menu li.sub', { hasText: 'O que é da sonda' }).count(), 0, 'no probe submenu row today')
     await closeMenu()
     const pillBefore = await pillMenu()
     await closeMenu()
@@ -230,7 +231,7 @@ test('door menus K1.1: heading, submenu and the top of the tab menu come and go 
     await page.evaluate(() => (window.__tether as unknown as { disposeExtension(id: string): void }).disposeExtension('door-probe'))
     const tabGone = await tabMenu()
     assert.ok(!tabGone.some(l => /sonda/i.test(l) && l !== 'SondaDono'), `nothing of the probe after it went (${tabGone.join(' | ')})`)
-    assert.equal(await page.locator('#ctx-menu li.sub, #ctx-menu li.hd').count(), 0)
+    assert.equal(await page.locator('#ctx-menu li.hd, #ctx-menu li.sub:has-text("sonda")').count(), 0)
     await closeMenu()
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
