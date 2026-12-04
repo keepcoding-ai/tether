@@ -8,6 +8,7 @@ import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@
 import { indentUnit } from '@codemirror/language'
 import { markdownKeymap } from '@codemirror/lang-markdown'
 import { colorizeFacet, modeExtension, widgetKitFacet } from './decorate.ts'
+import { gotoMatchSpec, searchExtension, searchStateOf, setSearchSpec, type MdSearchOptions } from './find.ts'
 import { revealField, setPointerHeld } from './reveal.ts'
 import { changeOrigin, changesOf, externalSpec, headings, linkAt, mdLanguageSupport, type Colorize, type MdChange, type MdLinkTarget } from './syntax.ts'
 import { createWidgetKit } from './widgets.ts'
@@ -56,6 +57,15 @@ export interface MdEditor {
   getViewState(): unknown
   restoreViewState(s: unknown): void
   headings(): { level: number; text: string; line: number }[]
+  /** The text of the main selection (empty when it is only a cursor). */
+  selectedText(): string
+  /** Find (find.ts): looks for `query` (literal) in the whole text, marks every match and makes the first from the cursor the current one; returns how many. The selection stays. An empty query clears. */
+  setSearch(query: string, opts: MdSearchOptions): number
+  /** Selects match `index` (wrapping round), scrolls it to the middle and makes it the current one; returns its index (-1: no matches). Does not take the focus. */
+  gotoMatch(index: number): number
+  /** How many matches the search has and which is the current one (-1 when none). */
+  searchState(): { count: number; current: number }
+  clearSearch(): void
   focus(): void
   hasFocus(): boolean
   layout(): void
@@ -187,6 +197,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     Prec.high(keymap.of([...markdownKeymap, { key: 'Tab', run: listIndent(1), shift: listIndent(-1) }])),
     keymap.of([...defaultKeymap, ...historyKeymap]),
     revealField,
+    searchExtension,
     widgetKitFacet.of(kit),
     opts.colorize ? colorizeFacet.of(opts.colorize) : [],
     pointer,
@@ -339,6 +350,24 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
       if (typeof vs.top === 'number') scrollToLine(vs.top)
     },
     headings: () => headings(view.state),
+    selectedText: () => view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to),
+    setSearch(query, searchOpts) {
+      view.dispatch(setSearchSpec(query, searchOpts))
+      return searchStateOf(view.state).matches.length
+    },
+    gotoMatch(index) {
+      const to = gotoMatchSpec(view.state, index)
+      if (!to) return -1
+      view.dispatch(to.spec)
+      return to.index
+    },
+    searchState() {
+      const s = searchStateOf(view.state)
+      return { count: s.matches.length, current: s.current }
+    },
+    clearSearch() {
+      if (searchStateOf(view.state).query) view.dispatch(setSearchSpec('', { caseSensitive: false }))
+    },
     focus: () => view.focus(),
     hasFocus: () => view.hasFocus,
     layout: () => view.requestMeasure(),
@@ -352,4 +381,5 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   }
 }
 
+export type { MdSearchOptions } from './find.ts'
 export type { Colorize, MdChange, MdLinkTarget, MdToken } from './syntax.ts'

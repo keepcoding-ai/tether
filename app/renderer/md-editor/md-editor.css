@@ -141,3 +141,7 @@
 .md-mode-rich .md-table-widget table { border-collapse: collapse; font-size: .9em; line-height: 1.45; }
 .md-mode-rich .md-table-widget th, .md-mode-rich .md-table-widget td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
 .md-mode-rich .md-table-widget th { background: var(--bg-2); color: var(--md-strong); font-weight: 650; }
+
+/* ---------------- find (find.ts): every match marked, the current one stronger ---------------- */
+.md-editor .md-find { background: color-mix(in srgb, var(--warn) 30%, transparent); border-radius: 2px; }
+.md-editor .md-find.md-find-current { background: color-mix(in srgb, var(--warn) 62%, transparent); outline: 1px solid var(--warn); outline-offset: -1px; }
