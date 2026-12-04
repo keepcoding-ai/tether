@@ -64,6 +64,8 @@ export interface SubmenuController {
   handleKey(ev: KeyboardEvent): boolean
   /** A click on a submenu row opens it (no command to run). True when the click was on a submenu row. */
   handleClick(ev: MouseEvent): boolean
+  /** Opens the submenu of a row at once (a menu drawn again in place reopens what was open). */
+  open(li: HTMLElement): void
 }
 
 const ROW = 'li[role^=menuitem]'
@@ -152,6 +154,7 @@ export function attachSubmenus(menu: HTMLElement): SubmenuController {
 
   return {
     closeAll: close,
+    open: li => open(li, false),
     handleClick(ev) {
       const li = (ev.target as Element).closest<HTMLElement>(ROW)
       if (!li?.classList.contains('sub')) return false

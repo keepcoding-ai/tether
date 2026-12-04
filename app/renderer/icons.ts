@@ -1,6 +1,6 @@
 // Phosphor icons (@phosphor-icons/core, MIT), inlined at build time: only the SVGs imported here end up in
 // the bundle (esbuild `text` loader, app/build.mjs). Every file carries fill="currentColor", so an icon
-// takes the colour of its text and follows the theme. One weight (regular); `fill` for the status dot, the pin, a set star and the side bars' open pads.
+// takes the colour of its text and follows the theme. One weight (regular); `fill` for the status dot, the pin, a set star, a set hide mark and the side bars' open pads.
 import { agentTable } from './agent-ui.ts'
 import { svgNode } from './svg-node.ts'
 import { BRAND } from '../shared/brand.ts'
@@ -24,6 +24,8 @@ import circleFill from '@phosphor-icons/core/assets/fill/circle-fill.svg'
 import circle from '@phosphor-icons/core/assets/regular/circle.svg'
 import radioButtonFill from '@phosphor-icons/core/assets/fill/radio-button-fill.svg'
 import eyeClosed from '@phosphor-icons/core/assets/regular/eye-closed.svg'
+import eyeSlash from '@phosphor-icons/core/assets/regular/eye-slash.svg'
+import eyeSlashFill from '@phosphor-icons/core/assets/fill/eye-slash-fill.svg'
 import leaf from '@phosphor-icons/core/assets/regular/leaf.svg'
 import circleHalf from '@phosphor-icons/core/assets/regular/circle-half.svg'
 import timerIcon from '@phosphor-icons/core/assets/regular/timer.svg'
@@ -196,6 +198,8 @@ const SVG = {
   'circle': circle,
   'radio-button-fill': radioButtonFill,
   'eye-closed': eyeClosed,
+  'eye-slash': eyeSlash,
+  'eye-slash-fill': eyeSlashFill,
   'circle-half': circleHalf,
   'clock-counter-clockwise': clockCounterClockwise,
   timer: timerIcon,

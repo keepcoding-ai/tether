@@ -54,9 +54,10 @@ import { setupToolbarOverflow } from './toolbar-overflow.ts'
 import { CLOSE_LABEL, LINK_ID, LINK_LABEL, PEEK_ID, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
 import { dynamicRowId, withExtRowIds } from './menu-row-ids.ts'
 import { groupId } from '../shared/actions/types.ts'
-import { stateFor } from '../shared/actions/schema.ts'
-import { getMenuState } from './menu-state.ts'
-import { menuTree, type TreeStripPin } from './menu-tree.ts'
+import { stateFor, type ResolvedMenuState } from '../shared/actions/schema.ts'
+import type { Mark } from '../shared/actions/mutate.ts'
+import { applyMark, getMenuState, onMenuStateChange } from './menu-state.ts'
+import { menuTree, type RowMarks, type TreeStripPin } from './menu-tree.ts'
 import { GROUP_SUBMENUS, groupedTabMenu, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
 import type { SearchTab } from './session-search-rules.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
@@ -4063,7 +4064,10 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const menu = document.createElement('ul')
   menu.id = 'ctx-menu'; menu.className = 'menu'; menu.setAttribute('role', 'menu')
   opener?.setAttribute('aria-expanded', 'true')
+  /** Stops following the marks (a surface's menu redraws itself while open). */
+  let unfollow: (() => void) | undefined
   const close = (refocus: boolean): void => {
+    unfollow?.(); unfollow = undefined
     menu.remove(); document.removeEventListener('click', onDoc, true); document.removeEventListener('keydown', onKey, true)
     opener?.setAttribute('aria-expanded', 'false')
     onClose?.()
@@ -4103,22 +4107,50 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     // The item left nothing focused (it did not open a dialog or move to a pane): back to the opener.
     if (document.activeElement === document.body && owner?.isConnected) owner.focus()
   }
-  let strip: HTMLElement | undefined
-  if (surface !== undefined) {
+  // A surface's menu is drawn from the tree of its marks, and drawn again in place whenever the marks change (a mark
+  // clicked here is an edit: the menu stays open where it is, with the same submenu open and the same row focused).
+  const given = items
+  let marksOf: (item: MenuItem) => RowMarks | undefined = () => undefined
+  let marked: ResolvedMenuState | undefined
+  const lay = (): { rows: MenuEntry[]; strip?: HTMLElement } => {
+    if (surface === undefined) return { rows: given }
     const quick = (): void => { close(false); openQuickActions(surface) }
-    const tree = menuTree<MenuItem>(items, stateFor(getMenuState(), surface), {
+    marked = stateFor(getMenuState(), surface)
+    const tree = menuTree<MenuItem>(given, marked, {
       closeKind: item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined),
       hiddenRow: children => ({ id: 'menu.hidden', icon: 'eye-closed', label: 'Ocultos', children, run: () => {} }),
       quickActionsRow: () => ({ id: 'menu.quick-actions', icon: 'sliders-horizontal', label: 'Ações rápidas…', run: () => openQuickActions(surface) }),
     })
-    items = tree.rows
-    strip = menuStrip(tree.strip, run, quick, (pin, at) => { close(false); showContextMenu(at.left, at.bottom + 2, pin.item.children ?? [], explicitOpener) })
+    marksOf = tree.marksOf
+    return { rows: tree.rows, strip: menuStrip(tree.strip, run, quick, (pin, at) => { close(false); showContextMenu(at.left, at.bottom + 2, pin.item.children ?? [], explicitOpener) }) }
   }
-  if (items.some(e => e !== SEP && 'children' in e && e.children)) submenus = attachSubmenus(menu)
+  /** The slot on the right of a row that takes marks: the shortcut (or other trail) at rest, the marks under the pointer or focus. */
+  const slotOf = (item: MenuItem, m: RowMarks): HTMLElement => {
+    const slot = document.createElement('span'); slot.className = 'ctx-slot'
+    if (item.trail) slot.append(item.trail)
+    const box = document.createElement('span'); box.className = 'ctx-marks'
+    for (const mark of m.marks) {
+      const on = mark === 'pin' ? marked!.pins.some(p => p.id === m.id) : (mark === 'star' ? marked!.starred : marked!.hidden).includes(m.id)
+      const b = document.createElement('button'); b.type = 'button'; b.tabIndex = -1
+      b.className = 'ctx-mark'; b.dataset.mark = mark
+      b.setAttribute('aria-pressed', String(on))
+      const look = MARK_LOOK[mark]
+      b.title = on ? look.unset : look.set; b.setAttribute('aria-label', b.title)
+      b.append(icon(on ? look.on : look.off))
+      b.addEventListener('mousedown', ev => ev.stopPropagation())
+      b.addEventListener('click', ev => { ev.stopPropagation(); void applyMark(surface!, m.id, mark) })
+      box.append(b)
+    }
+    slot.append(box)
+    return slot
+  }
   const rowOf = (item: MenuEntry, sub: boolean): HTMLElement => {
     if (item === SEP) { const sep = document.createElement('li'); sep.className = 'sep'; sep.setAttribute('role', 'separator'); return sep }
     if ('heading' in item) { const hd = document.createElement('li'); hd.className = 'hd'; hd.setAttribute('role', 'presentation'); hd.textContent = item.heading; return hd }
     const li = document.createElement('li'); li.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'); li.tabIndex = -1
+    const m = marksOf(item)
+    const key = m?.id ?? item.id
+    if (key !== undefined) li.dataset.rowId = key
     if (item.children && !sub) {
       const kids = item.children.filter(c => c === SEP || !('children' in c) || !c.children)
       li.classList.add('sub'); li.setAttribute('aria-haspopup', 'menu'); li.setAttribute('aria-expanded', 'false')
@@ -4126,7 +4158,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       if (item.tip) li.title = item.tip
       const ul = document.createElement('ul'); ul.className = 'submenu'; ul.setAttribute('role', 'menu'); ul.hidden = true
       ul.append(...kids.map(c => rowOf(c, true)))
-      li.append(...rowIcon(item.icon), document.createTextNode(item.label), icon('caret-right', 'sub-arrow'), ul)
+      li.append(...rowIcon(item.icon), document.createTextNode(item.label), ...(m ? [slotOf(item, m)] : []), icon('caret-right', 'sub-arrow'), ul)
       li.addEventListener('click', ev => { ev.stopPropagation(); if (li.getAttribute('aria-disabled') !== 'true') submenus?.handleClick(ev) })
       return li
     }
@@ -4136,7 +4168,8 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     if (item.tip) li.title = item.tip
     li.append(...rowIcon(item.icon), ...(item.lead ? [item.lead] : []), document.createTextNode(item.label))
     if (item.checked) li.append(icon('check', 'ctx-check'))
-    if (item.trail) li.append(item.trail)
+    if (m) li.append(slotOf(item, m))
+    else if (item.trail) li.append(item.trail)
     if (item.attention) { const dot = document.createElement('span'); dot.className = 'attn-dot'; dot.setAttribute('aria-label', 'pede atenção'); li.append(dot) }
     li.addEventListener('click', ev => {
       ev.stopPropagation()
@@ -4145,19 +4178,56 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     })
     return li
   }
-  if (strip) menu.append(strip, rowOf(SEP, false))
-  for (const item of items) menu.append(rowOf(item, false))
+  const draw = (): void => {
+    const { rows, strip } = lay()
+    menu.replaceChildren()
+    if (rows.some(e => e !== SEP && 'children' in e && e.children)) submenus ??= attachSubmenus(menu)
+    if (strip) menu.append(strip, rowOf(SEP, false))
+    for (const item of rows) menu.append(rowOf(item, false))
+  }
+  draw()
   const modal = opener?.closest('dialog:modal')
   ;(modal ?? document.body).append(menu)
   if (modal) { menu.popover = 'manual'; menu.showPopover() }
   // Keep it on screen: measure, then clamp to the window.
-  const r = menu.getBoundingClientRect()
-  menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`
-  menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 4))}px`
+  const clamp = (left: number, top: number): void => {
+    const r = menu.getBoundingClientRect()
+    menu.style.left = `${Math.max(4, Math.min(left, window.innerWidth - r.width - 4))}px`
+    menu.style.top = `${Math.max(4, Math.min(top, window.innerHeight - r.height - 4))}px`
+  }
+  clamp(x, y)
   document.addEventListener('click', onDoc, true)
   document.addEventListener('keydown', onKey, true)
   menu.querySelector<HTMLElement>('li[role^=menuitem]')?.focus()
+  if (surface !== undefined) {
+    const keyOf = (li: HTMLElement): string | undefined => li.dataset.rowId
+    const redraw = (): void => {
+      if (!menu.isConnected) return
+      // What was open and focused, by action id: the row may have moved (to the quick rows, under "Ocultos ›").
+      const open = menu.querySelector<HTMLElement>(':scope > li.sub[aria-expanded=true]')
+      const openKey = open ? keyOf(open) : undefined
+      const focused = document.activeElement instanceof HTMLElement && menu.contains(document.activeElement) ? document.activeElement.closest<HTMLElement>('li') : null
+      const focusKey = focused ? keyOf(focused) : undefined
+      const { left, top } = menu.getBoundingClientRect()
+      submenus?.closeAll()
+      draw()
+      clamp(left, top)
+      const again = openKey ? [...menu.querySelectorAll<HTMLElement>(':scope > li.sub')].find(li => keyOf(li) === openKey) : undefined
+      if (again) submenus!.open(again)
+      const scope = again?.querySelector<HTMLElement>(':scope > ul.submenu')
+      const find = (root: ParentNode | null | undefined): HTMLElement | undefined => focusKey ? [...(root?.querySelectorAll<HTMLElement>(':scope > li[role^=menuitem]') ?? [])].find(li => keyOf(li) === focusKey) : undefined
+      ;(find(scope) ?? find(menu) ?? menu.querySelector<HTMLElement>('li[role^=menuitem]'))?.focus({ preventScroll: true })
+    }
+    unfollow = onMenuStateChange(redraw)
+  }
   return { element: menu, close: () => close(false) }
+}
+
+/** How a mark looks on a row: its icon off and on (filled), and what clicking it does. */
+const MARK_LOOK: Record<Mark, { off: IconName; on: IconName; set: string; unset: string }> = {
+  hide: { off: 'eye-slash', on: 'eye-slash-fill', set: 'Ocultar do menu', unset: 'Mostrar no menu' },
+  pin: { off: 'push-pin', on: 'push-pin-fill', set: 'Pôr na faixa de ícones', unset: 'Tirar da faixa de ícones' },
+  star: { off: 'star', on: 'star-fill', set: 'Pôr nas linhas do topo', unset: 'Tirar das linhas do topo' },
 }
 
 /**

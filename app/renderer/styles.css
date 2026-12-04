@@ -1018,6 +1018,20 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #ctx-menu .ctx-pins .ctx-pins-hint { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
 #ctx-menu .ctx-pins .ctx-pins-hint .ph { width: 12px; height: 12px; }
 #ctx-menu .ctx-pins .ctx-pins-gear { margin-left: auto; color: var(--fg-dim); }
+/* One slot on the right of a row that takes marks: the shortcut at rest, the three marks under the pointer (or the keyboard's
+   focus), one over the other. The slot is as wide as the wider of the two, so hovering changes nothing in size or place. */
+#ctx-menu li .ctx-slot { margin-left: auto; display: grid; justify-items: end; align-items: center; padding-left: 14px; }
+#ctx-menu li .ctx-slot > * { grid-area: 1 / 1; }
+#ctx-menu li .ctx-slot kbd { margin-left: 0; padding-left: 0; }
+#ctx-menu li .ctx-slot + .sub-arrow { margin-left: 4px; }
+#ctx-menu li .ctx-marks { display: flex; visibility: hidden; }
+#ctx-menu li:is(:hover, :focus-visible):not(:has(> ul.submenu:hover)) > .ctx-slot > .ctx-marks { visibility: visible; }
+#ctx-menu li:is(:hover, :focus-visible):not(:has(> ul.submenu:hover)) > .ctx-slot > :not(.ctx-marks) { visibility: hidden; }
+#ctx-menu li .ctx-mark { display: grid; place-items: center; padding: 3px; border: 0; border-radius: 3px; background: none; line-height: 0; color: var(--fg-dim); cursor: pointer; }
+#ctx-menu li .ctx-mark:hover { background: var(--bg-hover); color: var(--fg); }
+#ctx-menu li .ctx-mark .ph { width: 13px; height: 13px; color: inherit; }
+#ctx-menu li .ctx-mark[aria-pressed="true"] { color: var(--warn); }
+#ctx-menu li .ctx-mark[data-mark="hide"][aria-pressed="true"] { color: var(--accent); }
 #app-menu li[aria-disabled="true"] { opacity: .45; cursor: default; }
 #app-menu li[aria-disabled="true"]:hover { background: none; }
 
