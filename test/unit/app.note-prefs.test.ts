@@ -110,6 +110,14 @@ describe('the tab\'s params', () => {
     assert.deepEqual(noteParams(withNote(set, { path: 'a.md', richFont: null })), { path: 'a.md', bigHeadings: false, richWidth: 'full' }, 'null clears one')
     assert.deepEqual(noteParams(withNote(set, { path: 'a.md', bigHeadings: null, richFont: null, richWidth: null })), { path: 'a.md' })
   })
+
+  test('fitNarrow is read when a boolean, kept by withNote, set and cleared', () => {
+    assert.deepEqual(noteParams({ note: { path: 'a.md', fitNarrow: false } }), { path: 'a.md', fitNarrow: false })
+    assert.deepEqual(noteParams({ note: { path: 'a.md', fitNarrow: 'no' } }), { path: 'a.md' })
+    const set = withNote(undefined, { path: 'a.md', fitNarrow: false })
+    assert.deepEqual(noteParams(withNote(set, { path: 'a.md' })), { path: 'a.md', fitNarrow: false }, 'absent keeps')
+    assert.deepEqual(noteParams(withNote(set, { path: 'a.md', fitNarrow: null })), { path: 'a.md' }, 'null clears')
+  })
 })
 
 describe('the settings screen', () => {
@@ -126,7 +134,7 @@ describe('the settings screen', () => {
     assert.deepEqual(keysOf('Geral'), ['openIn', 'lineNumbers', 'wordWrap', 'minimap', 'modeSwitcher', 'personalFolder'])
     assert.deepEqual(keysOf('Markdown'), ['markdownOpenIn', 'outline', 'outlineSide'])
     assert.deepEqual(keysOf('Markdown › Formatado'), ['bigHeadings'])
-    assert.deepEqual(keysOf('Markdown › Rico'), ['richFont', 'richWidth'])
+    assert.deepEqual(keysOf('Markdown › Rico'), ['richFont', 'richWidth', 'fitNarrow'])
   })
 
   test('the settings that a tab can set agree with the list: same type, default and options', () => {

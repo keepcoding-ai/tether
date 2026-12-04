@@ -17,7 +17,7 @@ afterEach(() => { rig.closeAll(); mock.timers.reset(); mock.restoreAll() })
 
 test('it opens with the general look: the values the code had fixed before', async () => {
   const n = await rig.note()
-  assert.deepEqual(n.md!.look, { bigHeadings: true, richFont: 'ui', richWidth: 820 })
+  assert.deepEqual(n.md!.look, { bigHeadings: true, richFont: 'ui', richWidth: 820, fitNarrow: true })
 })
 
 test('it opens with the general settings the person set', async () => {
@@ -25,14 +25,14 @@ test('it opens with the general settings the person set', async () => {
   rig.richFont = 'serif'
   rig.richWidth = 'narrow'
   const n = await rig.note()
-  assert.deepEqual(n.md!.look, { bigHeadings: false, richFont: 'serif', richWidth: 640 })
+  assert.deepEqual(n.md!.look, { bigHeadings: false, richFont: 'serif', richWidth: 640, fitNarrow: true })
 })
 
 test('the tab\'s own value wins over the general setting, and the full width is no limit', async () => {
   rig.richFont = 'serif'
-  const n = await rig.note(rig.path, { bigHeadings: false, richFont: 'ui', richWidth: 'full' })
-  assert.deepEqual(n.md!.look, { bigHeadings: false, richFont: 'ui', richWidth: null })
-  assert.deepEqual(n.effectivePrefs(), { wordWrap: true, minimap: false, lineNumbers: true, outline: 'menu', outlineSide: 'left', bigHeadings: false, richFont: 'ui', richWidth: 'full' })
+  const n = await rig.note(rig.path, { bigHeadings: false, richFont: 'ui', richWidth: 'full', fitNarrow: true })
+  assert.deepEqual(n.md!.look, { bigHeadings: false, richFont: 'ui', richWidth: null, fitNarrow: true })
+  assert.deepEqual(n.effectivePrefs(), { wordWrap: true, minimap: false, lineNumbers: true, outline: 'menu', outlineSide: 'left', bigHeadings: false, richFont: 'ui', richWidth: 'full', fitNarrow: true })
 })
 
 test('a general setting that changes reaches the tab that has no value of its own, and only that one', async () => {
@@ -42,8 +42,25 @@ test('a general setting that changes reaches the tab that has no value of its ow
   rig.bigHeadings = false
   free.refreshMarkdownLook()
   own.refreshMarkdownLook()
-  assert.deepEqual(free.md!.look, { bigHeadings: false, richFont: 'ui', richWidth: null })
-  assert.deepEqual(own.md!.look, { bigHeadings: false, richFont: 'ui', richWidth: 1100 }, 'its own width stays')
+  assert.deepEqual(free.md!.look, { bigHeadings: false, richFont: 'ui', richWidth: null, fitNarrow: true })
+  assert.deepEqual(own.md!.look, { bigHeadings: false, richFont: 'ui', richWidth: 1100, fitNarrow: true }, 'its own width stays')
+})
+
+test('fitNarrow: the general setting and the tab\'s own value reach the editor, and a value that does not change is no call', async () => {
+  rig.fitNarrow = false
+  const free = await rig.note()
+  assert.equal(free.md!.look.fitNarrow, false)
+  const own = await rig.note(rig.path, { fitNarrow: true })
+  assert.equal(own.md!.look.fitNarrow, true, 'its own value wins')
+  rig.fitNarrow = true
+  free.refreshMarkdownLook()
+  assert.equal(free.md!.look.fitNarrow, true)
+  own.setPrefOverride('fitNarrow', false)
+  assert.equal(own.md!.look.fitNarrow, false)
+  assert.deepEqual(rig.views.at(-1)!.prefs, { fitNarrow: false })
+  own.setPrefOverride('fitNarrow', undefined)
+  assert.equal(own.md!.look.fitNarrow, true)
+  assert.deepEqual(rig.views.at(-1)!.prefs, {})
 })
 
 test('the tab\'s own value applies at once, goes to the params, and clearing it returns to the general one', async () => {
@@ -52,12 +69,12 @@ test('the tab\'s own value applies at once, goes to the params, and clearing it 
   n.setPrefOverride('richFont', 'serif')
   n.setPrefOverride('richWidth', 'wide')
   n.setPrefOverride('bigHeadings', false)
-  assert.deepEqual(md.look, { bigHeadings: false, richFont: 'serif', richWidth: 1100 })
+  assert.deepEqual(md.look, { bigHeadings: false, richFont: 'serif', richWidth: 1100, fitNarrow: true })
   assert.deepEqual(rig.views.at(-1)!.prefs, { bigHeadings: false, richFont: 'serif', richWidth: 'wide' })
   n.setPrefOverride('richFont', undefined)
   n.setPrefOverride('richWidth', undefined)
   n.setPrefOverride('bigHeadings', undefined)
-  assert.deepEqual(md.look, { bigHeadings: true, richFont: 'ui', richWidth: 820 })
+  assert.deepEqual(md.look, { bigHeadings: true, richFont: 'ui', richWidth: 820, fitNarrow: true })
   assert.deepEqual(rig.views.at(-1)!.prefs, {})
 })
 

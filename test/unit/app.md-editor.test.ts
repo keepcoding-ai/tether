@@ -198,7 +198,7 @@ test('table cells: a wikilink wins over the brackets the parser reads as links; 
 })
 
 test('rootLook: the class and the custom properties the stylesheet reads for a look', () => {
-  const base = { mode: 'formatted', bigHeadings: true, richFont: 'ui', richWidth: 820 } as const
+  const base = { mode: 'formatted', bigHeadings: true, richFont: 'ui', richWidth: 820, fitNarrow: true } as const
   const a = rootLook(base)
   assert.equal(a.className, 'md-editor md-mode-formatted md-big-headings')
   assert.equal(a.vars['--md-rich-width'], '820px')
@@ -208,4 +208,6 @@ test('rootLook: the class and the custom properties the stylesheet reads for a l
   assert.match(rootLook({ ...base, richFont: 'serif' }).vars['--md-rich-font']!, /Georgia/)
   assert.equal(rootLook({ ...base, richWidth: 640 }).vars['--md-rich-width'], '640px')
   assert.equal(rootLook({ ...base, richWidth: null }).vars['--md-rich-width'], 'none', 'the whole width')
+  assert.equal(rootLook({ ...base, mode: 'rich', fitNarrow: false }).className, 'md-editor md-mode-rich md-big-headings md-rich-fixed', 'fixed width: the column keeps it')
+  assert.equal(rootLook({ ...base, mode: 'rich', fitNarrow: false, richWidth: null }).className, 'md-editor md-mode-rich md-big-headings', 'the full width is no width to keep')
 })

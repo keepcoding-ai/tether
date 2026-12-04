@@ -263,7 +263,7 @@ export class FakeEditor {
 }
 
 type MdChange = { from: number; to: number; insert: string }
-type MdOptions = { text: string; mode: string; wordWrap: boolean; lineNumbers: boolean; bigHeadings: boolean; richFont: string; richWidth: number | null; onChange(c: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void; onSelection?(sel: { line: number; column: number; selected: number }): void; onFocus?(): void; onBlur?(): void }
+type MdOptions = { text: string; mode: string; wordWrap: boolean; lineNumbers: boolean; bigHeadings: boolean; richFont: string; richWidth: number | null; fitNarrow: boolean; onChange(c: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void; onSelection?(sel: { line: number; column: number; selected: number }): void; onFocus?(): void; onBlur?(): void }
 
 /** The smallest replacement from `a` to `b`. */
 function diff(a: string, b: string): MdChange | null {
@@ -285,7 +285,7 @@ export class FakeMd {
   wordWrap: boolean
   lineNumbers: boolean
   /** The markdown modes' look as the editor holds it now, and every change asked of it (the first entry is the one it was built with). */
-  look: { bigHeadings: boolean; richFont: string; richWidth: number | null }
+  look: { bigHeadings: boolean; richFont: string; richWidth: number | null; fitNarrow: boolean }
   readonly lookCalls: string[] = []
   disposed = false
   /** Texts before each step, for undo (typing and external edits alike, as CodeMirror's history keeps both). */
@@ -297,7 +297,7 @@ export class FakeMd {
   sel = { from: 0, to: 0 }
   private found = { query: '', caseSensitive: false, matches: [] as MdMatch[], current: -1 }
   private readonly opts: MdOptions
-  constructor(opts: MdOptions) { this.opts = opts; this.value = opts.text.replace(/\r\n?/g, '\n'); this.mode = opts.mode; this.wordWrap = opts.wordWrap; this.lineNumbers = opts.lineNumbers; this.look = { bigHeadings: opts.bigHeadings, richFont: opts.richFont, richWidth: opts.richWidth }; mds.add(this) }
+  constructor(opts: MdOptions) { this.opts = opts; this.value = opts.text.replace(/\r\n?/g, '\n'); this.mode = opts.mode; this.wordWrap = opts.wordWrap; this.lineNumbers = opts.lineNumbers; this.look = { bigHeadings: opts.bigHeadings, richFont: opts.richFont, richWidth: opts.richWidth, fitNarrow: opts.fitNarrow }; mds.add(this) }
   /** The person types: the whole text becomes `next` (one step), told as the smallest change. */
   type(next: string): void {
     if (this.readOnly) return
@@ -343,6 +343,7 @@ export class FakeMd {
   setBigHeadings(b: boolean): void { this.look.bigHeadings = b; this.lookCalls.push(`bigHeadings ${b}`) }
   setRichFont(f: string): void { this.look.richFont = f; this.lookCalls.push(`richFont ${f}`) }
   setRichWidth(px: number | null): void { this.look.richWidth = px; this.lookCalls.push(`richWidth ${px}`) }
+  setFitNarrow(b: boolean): void { this.look.fitNarrow = b; this.lookCalls.push(`fitNarrow ${b}`) }
   setReadOnly(b: boolean): void { this.readOnly = b }
   topLine(): number { return 0 }
   /** Every scroll to a line (0-based) and reveal (1-based line, column) asked of the editor, in order. */
@@ -485,6 +486,7 @@ export class Rig {
   bigHeadings = true
   richFont = 'ui'
   richWidth = 'medium'
+  fitNarrow = true
   /** How many times the word wrap was flipped (Alt+Z, the command). */
   wrapToggles = 0
   /** A path of this rig's own (Monaco's models are global). */
@@ -515,7 +517,7 @@ export class Rig {
     onViewChange: (n: Note): void => { this.views.push({ view: n.viewState(), mode: n.modeOverride, lang: n.langOverride, outline: n.outlineOverride, outlineSide: n.outlineSideOverride, prefs: n.prefOverrides() }) },
     getMarkdownMode: () => this.markdownMode, getCodeMode: () => this.codeMode, getModeSwitcher: () => this.modeSwitcher, openLink() {},
     getOutline: () => this.outlineShape, getOutlineSide: () => this.outlineSide,
-    getBigHeadings: () => this.bigHeadings, getRichFont: () => this.richFont, getRichWidth: () => this.richWidth,
+    getBigHeadings: () => this.bigHeadings, getRichFont: () => this.richFont, getRichWidth: () => this.richWidth, getFitNarrow: () => this.fitNarrow,
     askConflict: (): Promise<Choice> => {
       if (this.onAsk) return this.onAsk()
       const g = gate<Choice>()
