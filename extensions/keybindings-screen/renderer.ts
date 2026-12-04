@@ -60,11 +60,11 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   function tabMenu(id: string, x: number, y: number): void {
     const entries: ContextMenuEntry[] = [
-      { icon: 'note-pencil', label: 'Abrir keybindings.json', run: openFile },
+      { id: 'keybindings.open-file', icon: 'note-pencil', label: 'Abrir keybindings.json', run: openFile },
       'sep',
-      { icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
+      { id: 'keybindings.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
       'sep',
-      { icon: 'x', label: 'Fechar', run: () => ui.panes.close(id) },
+      { id: 'keybindings.close', icon: 'x', label: 'Fechar', run: () => ui.panes.close(id) },
     ]
     ui.menus.context(x, y, entries)
   }
