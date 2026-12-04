@@ -14,7 +14,7 @@ import { ICON_NAMES, icon, type IconName } from '../../app/renderer/icons.ts'
 import { emblemNode } from '../../app/renderer/door/tab-emblem-rules.ts'
 import type { AgentPane, ContextMenuEntry, FrameFilter, FramePane, PaneHeadItem, PaneInfo, PanelFrameRow, PanelFrameTree, TabEmblem } from '../../app/renderer/ext-api.ts'
 import { guideGroups, visibleRows, type FrameGuideGroup } from '../../app/renderer/panel-frames.ts'
-import { CLOSE_LABEL, FOCUS_LABEL, mainActions, type MenuItem } from './bar-rules.ts'
+import { CLOSE_ID, FOCUS_ID, mainActions, type MenuItem } from './bar-rules.ts'
 import type { ManagerView } from '../frame-pads/manager-slot.ts'
 
 export const MANAGER_TITLE = 'Painéis da mesa'
@@ -58,8 +58,8 @@ export interface ManagerHost {
 const PANE_ICON: Record<string, IconName> = { note: 'note-pencil', empty: 'square-half', terminal: 'terminal-window', 'md-preview': 'file-md', 'html-preview': 'file-html', 'browser-web': 'globe-simple' }
 const AGENT_ICON: Record<string, IconName> = { claude: 'brand', soul: 'brand', hands: 'brand' }
 const items = (entries: readonly ContextMenuEntry[]): MenuItem[] => entries.filter((e): e is MenuItem => e !== 'sep')
-/** The item a key or gesture runs, found by what it says (the menu is the only definition). */
-const itemOf = (entries: readonly ContextMenuEntry[], label: string): MenuItem | undefined => items(entries).find(e => e.label === label)
+/** The item a key or gesture runs, found by its id (the menu is the only definition). */
+const itemOf = (entries: readonly ContextMenuEntry[], id: string): MenuItem | undefined => items(entries).find(e => e.id === id)
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
   if (cls) e.className = cls
@@ -352,7 +352,7 @@ ${detail}`.trim() : detail
       btn.addEventListener('click', ev => {
         ev.stopPropagation()
         this.select(p.id)
-        if (e.label === FOCUS_LABEL) this.go(p.id); else e.run()
+        if (e.id === FOCUS_ID) this.go(p.id); else e.run()
       })
       return btn
     }
@@ -391,7 +391,7 @@ ${detail}`.trim() : detail
 
   /** "Focar guia": the guide comes to the front (its owner with it) and the pad goes back to the frame. */
   private go(paneId: string): void {
-    const focus = itemOf(this.host.menuEntries(paneId), FOCUS_LABEL)
+    const focus = itemOf(this.host.menuEntries(paneId), FOCUS_ID)
     if (!focus || focus.disabled) return
     focus.run()
     this.host.exit()
@@ -408,7 +408,7 @@ ${detail}`.trim() : detail
       ev.preventDefault()
       this.go(this.selected)
     } else if (ev.key === 'Delete') {
-      const close = this.selected ? itemOf(this.host.menuEntries(this.selected), CLOSE_LABEL) : undefined
+      const close = this.selected ? itemOf(this.host.menuEntries(this.selected), CLOSE_ID) : undefined
       if (close && !close.disabled) { ev.preventDefault(); close.run() }
     } else if (ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10')) {
       if (!this.selected) return
