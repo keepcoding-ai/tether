@@ -11,7 +11,7 @@ import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import { OwnershipStore } from '../../extensions/for-agents/daemon/ownership.ts'
 import { gestures, pickItems, writes } from '../../extensions/for-agents/renderer/gestures.ts'
 import { heldText } from '../../extensions/for-agents/renderer/holds.ts'
-import { deskMenu, paneMenu, readFacts, toRows, type MenuFacts, type Row, type Waiting } from '../../extensions/for-agents/renderer/menus.ts'
+import { deskMenu, paneMenu, paneMenuParts, readFacts, toRows, type MenuFacts, type Row, type Waiting } from '../../extensions/for-agents/renderer/menus.ts'
 import { giveDeskDialog, givePaneDialog, revokeDeskDialog } from '../../extensions/for-agents/renderer/texts.ts'
 import type { Frozen, Hand, Ownership } from '../../extensions/for-agents/rules.ts'
 
@@ -112,7 +112,7 @@ describe('the tab menu (section 3)', () => {
   })
   test('(4) the agent\'s own pane that also owns another: the owner\'s section, then the pane\'s own rows', () => {
     assert.deepEqual(labels(paneMenu(facts(base), 'K')), [
-      '# É dono de 1 guia em kai-aware', 'Pausar Kai em tudo [icon]', 'O que é de Kai >', '  kai-aware › codex · conferência (guia)',
+      '# É dono de 1 guia em kai-aware', 'Pausar Kai em tudo [icon]', '---', '# O que é de Kai', 'kai-aware › codex · conferência (guia)',
       '---', '# Dada a Kai, que roda nela (comanda a si mesmo)', 'Pausar Kai em si mesmo', 'O que Kai pode em si…', 'Tirar de Kai (volta para a mesa)',
     ])
   })
@@ -168,14 +168,24 @@ describe('the tab menu (section 3)', () => {
     assert.deepEqual(labels(paneMenu(facts(s), 'A')), [
       '# É dono de 2 mesas (kai-aware, migração) e de 1 guia em geral',
       'Pausar Atrium em tudo [icon]',
-      'O que é de Atrium >',
-      '  kai-aware (mesa)', '  migração (mesa)', '  geral › notas (guia)',
+      '---', '# O que é de Atrium',
+      'kai-aware (mesa)', 'migração (mesa)', 'geral › notas (guia)',
       '---', 'Dar esta guia a um agente…',
     ])
   })
   test('the owner\'s tab (1) paused in everything: only the way back, with its text', () => {
     const s = withBase({ frozen: { A: { since: '2026-11-21T14:12:00' } } })
     assert.deepEqual(labels(paneMenu(facts(s), 'A')), ['# Pausada em tudo desde 14:12', 'Retomar Atrium em tudo [primary]'])
+  })
+  test('the seams: the owner section stays on top, the rest asks for the "Agente" group', () => {
+    const s = withBase({ desks: [{ id: 'd1', name: 'kai-aware' }], deskOwner: { d1: own('A') } })
+    const { top, agent } = paneMenuParts(facts(s), 'A')
+    const run = (): void => {}
+    assert.deepEqual(toRows(top, run).map(r => (r as { group?: string }).group), [undefined, undefined])
+    assert.ok(toRows(top, run).some(r => typeof r === 'object' && 'label' in r && r.label === 'Pausar Atrium em tudo'))
+    const rows = toRows(agent, run, 'agent')
+    assert.deepEqual(rows[0], { heading: 'O que é de Atrium' })
+    assert.ok(rows.filter(r => typeof r === 'object' && 'label' in r).every(r => (r as { group?: string }).group === 'agent'))
   })
   test('toRows: headings, separators, pins, danger, and a submenu with its children', () => {
     const picked: string[] = []

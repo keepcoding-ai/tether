@@ -3,7 +3,7 @@
 // extension) they give the rows, with the action each one stands for; `menus(ui, run)` is the thin part that reads the app,
 // turns the rows into the seams' rows (`ui.desks.menu`, `ui.panes.tabMenu` with `place: 'top'`) and hands an action to `run`.
 // The state of a pane comes from `effective()` (rules.ts), the one place the rules live; nothing here decides who commands.
-import type { ContextMenuRow, MenuPin, TetherUi } from '../../../app/renderer/ext-api.ts'
+import type { ContextMenuItem, ContextMenuRow, MenuPin, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import {
   OBJECT_KEYS, effective, type DeskFacts, type Effective, type Frozen, type Hand, type OwnerId, type Ownership,
@@ -127,29 +127,38 @@ export function deskMenu(f: MenuFacts, deskId: string): Row[] {
 
 // ---- the tab's menu (section 3, "Menu da aba") --------------------------------------------------------------------------------------
 
-/** The owner's own section: what is theirs and "pausar em tudo" (the menu of the tab of the agent that owns). */
-function ownerSection(f: MenuFacts, paneId: string): Row[] {
+/** A tab's menu in its two places: the top block (the owner's own section) and the rows that go in the "Agente" group. */
+export interface PaneMenuParts { top: Row[]; agent: Row[] }
+
+/**
+ * The owner's own section (the menu of the tab of the agent that owns): the title and "pausar em tudo" for the top, and what
+ * is theirs ("O que é de X", one line per desk or tab) for the "Agente" group.
+ */
+function ownerSection(f: MenuFacts, paneId: string): PaneMenuParts {
+  const none: PaneMenuParts = { top: [], agent: [] }
   const p = f.panes.find(x => x.id === paneId)
-  if (!p?.agent) return []
+  if (!p?.agent) return none
   const n = f.nameOf(paneId)
   const frozen = f.frozen.get(paneId)
   const deskNameOf = (deskId: string | undefined): string => f.desks.find(d => d.id === deskId)?.name ?? 'Gaveta'
   const mesas = f.desks.filter(d => liveOwner(f.deskOwner.get(d.id)) === paneId)
   const guias = f.panes.filter(x => x.id !== paneId && liveOwner(f.paneOwner.get(x.id)) === paneId)
   if (frozen) {
-    return [{ kind: 'info', text: INFO.ownerPausedAll(clockOfFacts(f, frozen.since)) }, item('play', L.resumeAll(n), { do: 'resume-all', owner: paneId }, { pin: 'primary' })]
+    return { top: [{ kind: 'info', text: INFO.ownerPausedAll(clockOfFacts(f, frozen.since)) }, item('play', L.resumeAll(n), { do: 'resume-all', owner: paneId }, { pin: 'primary' })], agent: [] }
   }
-  if (mesas.length === 0 && guias.length === 0) return []
+  if (mesas.length === 0 && guias.length === 0) return none
   const places = [...new Set(guias.map(g => deskNameOf(g.deskId)))]
   const children: Row[] = [
     ...mesas.map(d => item('cards', L.deskChild(d.name), { do: 'go', target: desk(d.id) })),
     ...guias.map(g => item('terminal-window', L.paneChild(deskNameOf(g.deskId), g.title), { do: 'go', target: pane(g.id) })),
   ]
-  return [
-    { kind: 'info', text: INFO.ownerOwns(mesas.map(d => d.name), guias.length, places) },
-    item('pause', L.pauseAll(n), { do: 'pause-all', owner: paneId }, { pin: 'icon' }),
-    { kind: 'submenu', icon: 'list-numbers', label: L.whatIsOf(n), children },
-  ]
+  return {
+    top: [
+      { kind: 'info', text: INFO.ownerOwns(mesas.map(d => d.name), guias.length, places) },
+      item('pause', L.pauseAll(n), { do: 'pause-all', owner: paneId }, { pin: 'icon' }),
+    ],
+    agent: [{ kind: 'info', text: L.whatIsOf(n) }, ...children],
+  }
 }
 
 /** Where the hand of a commanded pane is held: its own, its desk's, or the owner's pause everywhere. */
@@ -163,15 +172,19 @@ function handSource(f: MenuFacts, paneId: string, eff: Effective): { at: 'pane' 
   return { at: 'all', since: f.frozen.get(eff.commander)?.since ?? '' }
 }
 
+/** The whole menu of a tab as one column (the top block, a separator, the "Agente" rows); the seams use `paneMenuParts`. */
 export function paneMenu(f: MenuFacts, paneId: string): Row[] {
+  const { top, agent } = paneMenuParts(f, paneId)
+  return top.length > 0 && agent.length > 0 ? [...top, { kind: 'sep' }, ...agent] : [...top, ...agent]
+}
+
+export function paneMenuParts(f: MenuFacts, paneId: string): PaneMenuParts {
   const p = f.panes.find(x => x.id === paneId)
   // Ownership is about terminal tabs (they have a slot); a note, preview, browser or channel tab is never given.
-  if (!p || p.type !== 'terminal') return []
-  const rows: Row[] = []
+  if (!p || p.type !== 'terminal') return { top: [], agent: [] }
   const own = ownerSection(f, paneId)
-  const owner = own.length > 0
-  if (owner) rows.push(...own)
-  if (owner && f.frozen.has(paneId)) return rows // paused everywhere: the preview shows only the way back
+  const rows: Row[] = [...own.agent]
+  if (own.top.length > 0 && f.frozen.has(paneId)) return own // paused everywhere: the preview shows only the way back
 
   const eff = effOf(f, paneId)
   const t = pane(paneId)
@@ -235,19 +248,22 @@ export function paneMenu(f: MenuFacts, paneId: string): Row[] {
   }
   if (rows.length > 0 && pane1.length > 0) rows.push({ kind: 'sep' })
   rows.push(...pane1)
-  return rows
+  return { top: own.top, agent: rows }
 }
 
 // ---- the seams ---------------------------------------------------------------------------------------------------------------------
 
-/** The app's rows for a model: an info line is a heading, an item runs its action, a submenu has its items as children. */
-export function toRows(rows: readonly Row[], run: (act: Action) => void): ContextMenuRow[] {
+/**
+ * The app's rows for a model: an info line is a heading, an item runs its action, a submenu has its items as children.
+ * `group` is the tab-menu group every item asks for (the headings and separators follow the item after them).
+ */
+export function toRows(rows: readonly Row[], run: (act: Action) => void, group?: ContextMenuItem['group']): ContextMenuRow[] {
   const out: ContextMenuRow[] = []
   for (const r of rows) {
     if (r.kind === 'info') out.push({ heading: r.text })
     else if (r.kind === 'sep') out.push('sep')
     else if (r.kind === 'item') {
-      out.push({ icon: r.icon, label: r.label, run: () => run(r.act), ...(r.pin ? { pin: r.pin } : {}), ...(r.danger ? { danger: true } : {}), ...(r.disabled ? { disabled: true } : {}), ...(r.agent ? { agent: r.agent } : {}) })
+      out.push({ icon: r.icon, label: r.label, run: () => run(r.act), ...(r.pin ? { pin: r.pin } : {}), ...(r.danger ? { danger: true } : {}), ...(r.disabled ? { disabled: true } : {}), ...(r.agent ? { agent: r.agent } : {}), ...(group ? { group } : {}) })
     } else {
       out.push({ icon: r.icon, label: r.label, run: () => {}, children: toRows(r.children, run) })
     }
@@ -307,6 +323,8 @@ export function openedPanes(ui: TetherUi, f: MenuFacts, owner: OwnerId, deskId: 
 export function menus(ui: TetherUi, run: (act: Action) => void): IDisposable[] {
   return [
     ui.desks.menu(deskId => toRows(deskMenu(readFacts(ui), deskId), run)),
-    ui.panes.tabMenu(p => toRows(paneMenu(readFacts(ui), p.id), run), { place: 'top' }),
+    // The owner's title and "pausar em tudo" stay on top; the rest of the tab's ownership goes in "Agente".
+    ui.panes.tabMenu(p => toRows(paneMenuParts(readFacts(ui), p.id).top, run), { place: 'top' }),
+    ui.panes.tabMenu(p => toRows(paneMenuParts(readFacts(ui), p.id).agent, run, 'agent')),
   ]
 }
