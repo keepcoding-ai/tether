@@ -22,8 +22,11 @@ import type { Keybinding, KeyTable } from './shortcuts.ts'
 import type { PaletteModeProvider } from './palette.ts'
 import type { PaneType } from './pane-registry.ts'
 import type { OpenFileOptions } from './file-open.ts'
-import type { LinkTarget } from '../shared/links.ts'
+import type { LinkTarget, RegisteredLinkKind } from '../shared/links.ts'
 import type { LinkOrigin } from './link-open.ts'
+import type { LinkKindHandler } from './link-kinds.ts'
+import type { LinkifyOptions } from './linkify-dom.ts'
+import type { ChannelSource } from './channel-links.ts'
 import type { LinkElementOptions } from './link-element.ts'
 import type { BrowserOpener } from './link-menu.ts'
 import type { ProjectFolder } from './workspace.ts'
@@ -928,7 +931,18 @@ export interface TetherUi {
      * The channels extension tells the core which channels exist (a synchronous cache, open and closed) and how to open one:
      * `#name` of an existing channel becomes a link on every surface, and tether://channel/<id> opens its pane.
      */
-    provideChannels(source: { list(): readonly { id: string; name: string; closed?: boolean }[]; open(channelId: string, opts?: { deskId?: string; quiet?: boolean }): 'born' | 'revealed' | 'none'; paneOf(channelId: string): string | undefined }): IDisposable
+    provideChannels(source: ChannelSource): IDisposable
+    /**
+     * The one place that finds links in a text to read: the text as nodes, each link in it (URL, absolute path that exists,
+     * `#canal`, `canal#N`, `@nome` of a member) the app's link element. Paths are confirmed on the disk after the fragment is
+     * returned: each is swapped in place. The pure rule is app/shared/linkify.ts.
+     */
+    linkify(text: string, opts?: LinkifyOptions): DocumentFragment
+    /**
+     * An extension declares how a kind of target it serves (an effort, `e_…`) opens, previews and reads: the core's opener,
+     * menu and link element then serve it. With nothing registered such a link is plain text.
+     */
+    registerKind(kind: RegisteredLinkKind, handler: LinkKindHandler): IDisposable
     /**
      * The web-bridge extension tells the core how to open an http(s) link in the browser the Bridge has connected:
      * `browser()` names it, synchronously (undefined while none is connected: the menu row then stays out).
