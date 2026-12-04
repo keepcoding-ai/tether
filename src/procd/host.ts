@@ -522,16 +522,23 @@ export class ProcHost {
       log?.close()
       throw new HostError('spawn-failed', (e as Error).message)
     }
+    // On Windows the pid arrives once ConPTY created the process (~500 ms): priority, identity and run.json wait for it.
+    const pid = await pty.pidReady
+    if (pid === undefined) {
+      log?.close()
+      pty.release()
+      throw new HostError('spawn-failed', `o processo de ${req.name} não chegou a existir (o console não conectou)`)
+    }
     // Below normal: what the host launches (and, on Windows, what that launches) yields to the interactive processes.
-    this.setPriority(pty.pid, PRIORITY_BELOW_NORMAL)
-    identity = this.persist ? processStartTime(pty.pid).then((t) => t ?? spawnedAt) : Promise.resolve(spawnedAt)
+    this.setPriority(pid, PRIORITY_BELOW_NORMAL)
+    identity = this.persist ? processStartTime(pid).then((t) => t ?? spawnedAt) : Promise.resolve(spawnedAt)
     const startedAt = await identity
-    run = { name: req.name, run: req.run, pid: pty.pid, startedAt, spawnedAt, pty, scrollback, log, finish, attached: new Set(), ended }
+    run = { name: req.name, run: req.run, pid, startedAt, spawnedAt, pty, scrollback, log, finish, attached: new Set(), ended }
     if (pty.exit) run.exit = { code: pty.exit.exitCode, at: new Date().toISOString() }
     this.runs.set(req.name, run)
     if (!run.exit) this.writeRun(home, run)
     if (this.idleTimer) clearTimeout(this.idleTimer)
-    this.log(`spawned ${req.name} run ${req.run} pid ${pty.pid}: ${req.plan.command}`)
+    this.log(`spawned ${req.name} run ${req.run} pid ${pid}: ${req.plan.command}`)
     return publicRun(run)
   }
 

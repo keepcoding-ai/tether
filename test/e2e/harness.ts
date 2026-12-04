@@ -8,6 +8,7 @@ import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { LaunchPlan } from '../../src/agents/types.ts'
+import { watchPid, type PidWatch } from '../../src/daemon/pty.ts'
 import { identify, killOwned, type Owned } from '../kill.ts'
 
 // ---------- Virtual screen (minimal VT100/xterm emulator, enough for ConPTY output) ----------
@@ -401,17 +402,23 @@ export interface Transport {
 
 /** node-pty + ConPTY in this process. */
 export class LocalPtyTransport implements Transport {
-  readonly pid: number
   private readonly p: pty.IPty
+  /** node-pty >= 1.2 sets the Windows pid only once ConPTY created the process (~500 ms after the spawn). */
+  private readonly pidWatch: PidWatch
   private disposed = false
   /** The child's identity (pid + creation time), captured right after the spawn: a kill acts on nothing else. */
   private readonly owned: Promise<Owned | undefined>
 
   constructor(plan: LaunchPlan, cols: number, rows: number) {
     this.p = pty.spawn(plan.command, plan.args, { cols, rows, cwd: plan.cwd, env: plan.env, useConpty: true, name: 'xterm-256color' })
-    this.pid = this.p.pid
-    this.owned = identify(this.pid).catch(() => undefined)
+    this.pidWatch = watchPid(this.p)
+    this.owned = this.pidWatch.ready.then((pid) => (pid === undefined ? undefined : identify(pid))).catch(() => undefined)
   }
+
+  /** The agent's pid; 0 only before ConPTY created the process (see `pidReady`). */
+  get pid(): number { return this.pidWatch.known() ?? 0 }
+  /** Resolves with the real pid, or undefined when the process never existed. */
+  get pidReady(): Promise<number | undefined> { return this.pidWatch.ready }
 
   write(data: string): void { this.p.write(data) }
   /** Resizes the pseudo-terminal (the child gets SIGWINCH / a ConPTY resize). */
