@@ -3,11 +3,27 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { manifest } from '../../extensions/explorer/manifest.ts'
-import { ActivityGate, agentsHint, agentsTooltip, itemMenu, pinLabel, recentRow, recentToOffer, rootMenu, rootTitle, type RootInfo } from '../../extensions/explorer/renderer/rules.ts'
+import { ActivityGate, agentsHint, agentsTooltip, itemMenu, menuRowId, pinLabel, recentRow, recentToOffer, rootMenu, rootTitle, type RootInfo } from '../../extensions/explorer/renderer/rules.ts'
 import { parseKeys, resolvedDefaults } from '../../app/renderer/shortcuts.ts'
 
 const root = (over: Partial<RootInfo> = {}): RootInfo => ({ path: 'C:\\proj\\alpha', name: 'alpha', pinned: false, agents: [], ...over })
 const actions = (m: ReturnType<typeof rootMenu>): string[] => m.map(i => (i === 'sep' ? '-' : i.action))
+
+describe('explorer menu row ids', () => {
+  test('every row of the root and item menus has an "explorer.<verb>" id, unique within a menu; pin and unpin are one toggle', () => {
+    const menus = [
+      rootMenu(root(), 1, 3, { search: true }), rootMenu(root({ pinned: true }), 0, 2), rootMenu(root({ agents: ['a'] }), 2, 3),
+      itemMenu('file'), itemMenu('dir', { search: true }),
+    ]
+    for (const m of menus) {
+      const ids = m.flatMap(i => (i === 'sep' ? [] : [menuRowId(i.action)]))
+      for (const id of ids) assert.match(id, /^explorer.[a-z]+(-[a-z]+)*$/)
+      assert.equal(new Set(ids).size, ids.length)
+    }
+    assert.equal(menuRowId('pin'), menuRowId('unpin'))
+    assert.equal(menuRowId('copy-path'), 'explorer.copy-path')
+  })
+})
 
 describe('explorer root row', () => {
   test('the agents hint is singular, plural, or absent', () => {

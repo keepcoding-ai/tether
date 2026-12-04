@@ -31,7 +31,7 @@ import { renameSelection, validateFileName, type NameProblem } from '../file-nam
 import type { Entry, ExplorerChannels } from '../ipc.ts'
 import { emptyState, isTypeAheadKey, joinPath, navigate, pageTarget, parentPath, readState, revealChain, TYPE_AHEAD_RESET_MS, typeAheadMatch, type Indexed, type NavRow } from '../tree-rules.ts'
 import {
-  agentsHint, agentsTooltip, deleteSituation, EMPTY_HELP, EMPTY_TITLE, itemMenu, type ItemAction, MISSING_TEXT, MISSING_TITLE, OPEN_FOLDER_LABEL, pinLabel,
+  agentsHint, agentsTooltip, deleteSituation, EMPTY_HELP, EMPTY_TITLE, itemMenu, type ItemAction, menuRowId, MISSING_TEXT, MISSING_TITLE, OPEN_FOLDER_LABEL, pinLabel,
   recentRow, recentToOffer, RECENT_TITLE, relativePath, rootMenu, rootTitle, type RootAction, failedSituation, trashFailedSituation,
 } from './rules.ts'
 
@@ -260,10 +260,10 @@ export class ExplorerView implements PadView {
   /** The pad's "⋯" menu: the command and the two actions on the tree (the two toggles live in the header). */
   menu(): ContextMenuEntry[] {
     return [
-      { icon: 'target', label: 'Revelar no explorador', run: () => this.controls.reveal() },
+      { id: 'explorer.reveal', icon: 'target', label: 'Revelar no explorador', run: () => this.controls.reveal() },
       'sep',
-      { icon: 'arrows-clockwise', label: 'Atualizar', run: () => this.refresh() },
-      { icon: 'arrows-in-line-vertical', label: 'Recolher tudo', run: () => this.collapseAll() },
+      { id: 'explorer.refresh', icon: 'arrows-clockwise', label: 'Atualizar', run: () => this.refresh() },
+      { id: 'explorer.collapse-all', icon: 'arrows-in-line-vertical', label: 'Recolher tudo', run: () => this.collapseAll() },
     ]
   }
 
@@ -399,7 +399,7 @@ export class ExplorerView implements PadView {
     const list = this.ui.workspace.folders()
     const entries = rootMenu(f, list.findIndex(g => g.path === f.path), list.length, { search: this.searchActive() })
     this.ui.menus.context(x, y, entries.map((e): ContextMenuEntry => e === 'sep' ? 'sep' : {
-      icon: e.icon, label: e.label, run: () => this.act(e.action, f), ...(e.disabled ? { disabled: true } : {}),
+      id: menuRowId(e.action), icon: e.icon, label: e.label, run: () => this.act(e.action, f), ...(e.disabled ? { disabled: true } : {}),
     }))
   }
 
@@ -426,7 +426,7 @@ export class ExplorerView implements PadView {
 
   private showItemMenu(row: Row, x: number, y: number): void {
     this.ui.menus.context(x, y, itemMenu(row.dir ? 'dir' : 'file', { search: this.searchActive() }).map((e): ContextMenuEntry => e === 'sep' ? 'sep' : {
-      icon: e.icon, label: e.label, run: () => this.itemAction(e.action, row), ...(e.danger ? { danger: true } : {}),
+      id: menuRowId(e.action), icon: e.icon, label: e.label, run: () => this.itemAction(e.action, row), ...(e.danger ? { danger: true } : {}),
     }))
   }
 
