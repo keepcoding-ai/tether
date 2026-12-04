@@ -1027,6 +1027,15 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pin.pin-risk, #ctx-menu .ctx-pins .pin.pin-risk, .pin.pin-risk:hover:not(:disabled), #ctx-menu .ctx-pins .pin.pin-risk:hover:not(:disabled) { background: var(--err); color: #fff; }
 .pin.pin-primary:hover:not(:disabled), .pin.pin-accent:hover:not(:disabled), .pin.pin-risk:hover:not(:disabled) { filter: brightness(1.1); }
 #ctx-menu .ctx-pins .pin.pin-risk .ph { color: inherit; }
+/* The pin's menu (pin-menu.ts): each mode row leads with the pin in miniature, in that mode's colors. */
+#ctx-menu .pin-sample { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 18px; border-radius: 4px; font-size: 10px; }
+#ctx-menu .pin-sample .ph { width: 12px; height: 12px; color: inherit; }
+/* Dragging a pin (pin-drag.ts): the dragged pin fades, and a line marks where it lands (an edge of a pin, a half of the gap). */
+.pin.pin-dragging { opacity: .45; cursor: grabbing; }
+.pin[data-drop="before"] { box-shadow: -2px 0 0 var(--accent); }
+.pin[data-drop="after"] { box-shadow: 2px 0 0 var(--accent); }
+.ab-sp[data-drop="left"] { box-shadow: inset 2px 0 0 var(--accent); }
+.ab-sp[data-drop="right"] { box-shadow: inset -2px 0 0 var(--accent); }
 /* One slot on the right of a row that takes marks: the shortcut at rest, the three marks under the pointer (or the keyboard's
    focus), one over the other. The slot is as wide as the wider of the two, so hovering changes nothing in size or place. */
 #ctx-menu li .ctx-slot { margin-left: auto; display: grid; justify-items: end; align-items: center; padding-left: 14px; }

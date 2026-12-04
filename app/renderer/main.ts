@@ -54,11 +54,13 @@ import { setupToolbarOverflow } from './toolbar-overflow.ts'
 import { CLOSE_LABEL, LINK_ID, LINK_LABEL, PEEK_ID, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
 import { dynamicRowId, withExtRowIds } from './menu-row-ids.ts'
 import { groupId } from '../shared/actions/types.ts'
-import { stateFor, type LevelInput, type Pin, type ResolvedMenuState } from '../shared/actions/schema.ts'
+import { stateFor, type Customization, type LevelInput, type Pin, type ResolvedMenuState } from '../shared/actions/schema.ts'
 import { presetPins } from '../shared/actions/preset.ts'
 import { pinButton } from './pin-button.ts'
 import type { Mark } from '../shared/actions/mutate.ts'
-import { applyMark, getMenuState, onMenuStateChange } from './menu-state.ts'
+import { applyMark, applyMovePin, getMenuState, onMenuStateChange } from './menu-state.ts'
+import { attachPinDrag } from './pin-drag.ts'
+import { openPinMenu, setPinMenuHost } from './pin-menu.ts'
 import { menuTree, type RowMarks, type TreeStripPin } from './menu-tree.ts'
 import { GROUP_SUBMENUS, groupedTabMenu, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
 import type { SearchTab } from './session-search-rules.ts'
@@ -4142,7 +4144,8 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     const can = tree.customization
     // The strip is where pins go: a level without the pin has none (and no ⚙, the editor's other door, without the editor).
     if (!withStrip || (!can.marks.pin && !can.editor)) return { rows: tree.rows }
-    return { rows: tree.rows, strip: menuStrip(tree.strip, run, can.editor ? quick : undefined, (pin, at) => { close(false); showContextMenu(at.left, at.bottom + 2, pin.item.children ?? [], explicitOpener) }) }
+    const edit: StripEdit = { surface, customization: can, ...(preset ? { preset } : {}), close: () => close(false), ...(explicitOpener ? { opener: explicitOpener } : {}) }
+    return { rows: tree.rows, strip: menuStrip(tree.strip, run, can.editor ? quick : undefined, (pin, at) => { close(false); showContextMenu(at.left, at.bottom + 2, pin.item.children ?? [], explicitOpener) }, edit) }
   }
   /** The slot on the right of a row that takes marks: the shortcut (or other trail) at rest, the marks under the pointer or focus. */
   const slotOf = (item: MenuItem, m: RowMarks): HTMLElement => {
@@ -4251,12 +4254,17 @@ const MARK_LOOK: Record<Mark, { off: IconName; on: IconName; set: string; unset:
   star: { off: 'star', on: 'star-fill', set: 'Pôr nas linhas do topo', unset: 'Tirar das linhas do topo' },
 }
 
+/** What the strip needs to edit its pins in place: the surface, its level and preset, and how to close the menu around it. */
+interface StripEdit { surface: string; customization: Customization; preset?: Pin[]; close(): void; opener?: HTMLElement }
+
 /**
  * The strip of pins on top of a surface's menu: a button per pin (its icon; its label too when the pin asks for text or
  * has no icon), and the ⚙ at the far right, always there so the place of the settings never moves (when the level has
- * the editor: `settings` absent, no ⚙). A group pin opens its submenu below it.
+ * the editor: `settings` absent, no ⚙). A group pin opens its submenu below it. With `edit`, the right button on a pin
+ * closes the menu and opens the pin's own (pin-menu.ts), and a pin drags to another place (the side is kept: it does
+ * not show here).
  */
-function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem) => void, settings: (() => void) | undefined, openGroup: (pin: TreeStripPin<MenuItem>, at: DOMRect) => void): HTMLElement {
+function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem) => void, settings: (() => void) | undefined, openGroup: (pin: TreeStripPin<MenuItem>, at: DOMRect) => void, edit?: StripEdit): HTMLElement {
   const li = document.createElement('li')
   li.className = 'ctx-strip'; li.setAttribute('role', 'group'); li.setAttribute('aria-label', 'Ações fixadas')
   const bar = document.createElement('div'); bar.className = 'ctx-pins'
@@ -4267,11 +4275,19 @@ function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem
   }
   for (const pin of pins) {
     const { item } = pin
-    bar.append(pinButton({
+    const b = pinButton({
       label: item.label, icon: item.icon, mode: pin.mode, text: pin.text, isGroup: pin.isGroup,
       ...(item.danger ? { danger: true } : {}), ...(item.disabled ? { disabled: true } : {}),
-    }, b => { if (pin.isGroup) openGroup(pin, b.getBoundingClientRect()); else run(item) }))
+    }, b => { if (pin.isGroup) openGroup(pin, b.getBoundingClientRect()); else run(item) }, '', edit && ((_b, x, y) => {
+      const target = { surface: edit.surface, id: pin.id, pin, icon: item.icon, customization: edit.customization, ...(edit.preset ? { preset: edit.preset } : {}) }
+      edit.close()
+      openPinMenu(x, y, edit.opener, target)
+    }))
+    b.dataset.id = pin.id
+    b.dataset.side = pin.side
+    bar.append(b)
   }
+  if (edit) attachPinDrag({ container: bar, enabled: () => edit.customization.reorder, drop: (id, beforeId) => { void applyMovePin(edit.surface, id, beforeId, undefined, edit.preset) } })
   if (settings) {
     const gear = document.createElement('button'); gear.type = 'button'; gear.className = 'ctx-pins-gear'
     gear.title = 'Ações rápidas…'; gear.setAttribute('aria-label', 'Ações rápidas…')
@@ -6864,6 +6880,8 @@ manager = new ProfileManager({
   reload: loadProfiles,
 })
 setSelectMenu((x, y, rows, opener, onClose) => showContextMenu(x, y, fromExtMenu(rows), opener, onClose))
+// The pin's menu is drawn as given: no strip, no marks on its rows (the fixed level).
+setPinMenuHost((x, y, entries, opener) => { showContextMenu(x, y, entries.map((e): MenuEntry => (e === 'sep' ? SEP : { ...e, icon: e.icon as IconName })), opener) })
 themeDialog = new TerminalThemeDialog({
   appearance: () => appearance,
   scheme: () => theme.scheme,

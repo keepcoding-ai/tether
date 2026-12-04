@@ -2,13 +2,18 @@
 // whole menu without the strip (the bar is the strip). The pins come by the menu's own path: the rows go through
 // menu-tree.ts and resolve against the surface's marks, with the rows' own `pin` as the app's preset
 // (shared/actions/preset.ts) while the person wrote no pins there. Layout: the left pins, an elastic space, the right pins,
-// the "⋮" (it never leaves). Short of room, pins give up their text, then leave (shared/actions/bar.ts collapseOrder).
-import { barLayout, collapseOrder, customizationOf, presetPins, stateFor, type LevelInput } from '../shared/actions/index.ts'
+// the "⋮" (it never leaves). Short of room, pins give up their text, then leave (shared/actions/bar.ts collapseOrder); the
+// bar watches the room its host gives it, not its own size (which follows what it shows), so fitting never feeds itself.
+// The right button on a pin opens the pin's menu (pin-menu.ts) and a pin drags to another place or side (pin-drag.ts),
+// each as far as the surface's level lets.
+import { barLayout, collapseOrder, customizationOf, presetPins, stateFor, type LevelInput, type Pin } from '../shared/actions/index.ts'
 import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow } from './ext-api.ts'
 import { icon } from './icons.ts'
 import { menuTree, type MenuTreeOps, type TreeStripPin } from './menu-tree.ts'
-import { getMenuState, onMenuStateChange } from './menu-state.ts'
+import { applyMovePin, getMenuState, onMenuStateChange } from './menu-state.ts'
 import { pinButton } from './pin-button.ts'
+import { attachPinDrag } from './pin-drag.ts'
+import { openPinMenu } from './pin-menu.ts'
 
 /** The surface whose marks the bar shows, with the level the app gives it (as showContextMenu's surface). */
 export type BarSurface = string | { id: string; level?: LevelInput }
@@ -47,6 +52,7 @@ function pinWord(p: TreeStripPin<ContextMenuItem>): string {
 export function createActionBar(o: ActionBarOptions): ActionBar {
   const surface = typeof o.surface === 'string' ? o.surface : o.surface.id
   const level = typeof o.surface === 'string' ? undefined : o.surface.level
+  const can = customizationOf(level ?? 'completo')
   const bar = document.createElement('div')
   bar.className = 'action-bar'
   bar.setAttribute('role', 'toolbar')
@@ -65,7 +71,9 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   more.addEventListener('click', ev => { ev.stopPropagation(); o.openMenu(...at(more), more) })
 
   let pins: TreeStripPin<ContextMenuItem>[] = []
+  let preset: Pin[] = []
   const buttons = new Map<string, HTMLButtonElement>()
+  const sp = document.createElement('span'); sp.className = 'ab-sp'
 
   const button = (p: TreeStripPin<ContextMenuItem>): HTMLButtonElement => {
     const item = p.item
@@ -76,8 +84,11 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     }, btn => {
       if (p.isGroup) o.openMenu(...at(btn), btn, [...(item.children ?? [])])
       else item.run()
-    }, 'ab-act')
+    }, 'ab-act', (btn, x, y) => {
+      openPinMenu(x, y, btn, { surface, id: p.id, pin: p, ...(item.icon !== undefined ? { icon: item.icon } : {}), customization: can, preset })
+    })
     b.dataset.id = p.id
+    b.dataset.side = p.side
     b.dataset.label = item.label
     b.dataset.pin = pinWord(p)
     return b
@@ -86,7 +97,14 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   /** Gives up room until the bar fits: texts first, then whole pins, in collapseOrder's order. */
   const fit = (): void => {
     for (const b of buttons.values()) { b.hidden = false; b.classList.remove('ab-compact') }
-    const over = (): boolean => bar.scrollWidth > bar.clientWidth
+    // What the shown buttons need against what the bar has. Not scrollWidth: the bar packs to the end, and what spills
+    // over its start is not counted there.
+    const gap = parseFloat(getComputedStyle(bar).columnGap) || 0
+    const over = (): boolean => {
+      const shown = [...bar.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c !== sp && !c.hidden)
+      const need = shown.reduce((sum, c) => sum + c.getBoundingClientRect().width, 0) + gap * shown.length
+      return need > bar.clientWidth + 0.5
+    }
     if (!over()) return
     for (const step of collapseOrder(pins)) {
       const b = buttons.get(step.id)
@@ -101,15 +119,14 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     const active = document.activeElement
     const focusKey = active instanceof HTMLElement && bar.contains(active) ? (active === more ? '' : active.dataset.id) : undefined
     const entries = o.entries()
-    const preset = presetPins(entries)
+    preset = presetPins(entries)
     // A level without the pin keeps the app's preset: the person's written pins do not count there.
-    const written = customizationOf(level ?? 'completo').marks.pin ? getMenuState() : { version: 1 as const }
+    const written = can.marks.pin ? getMenuState() : { version: 1 as const }
     const tree = menuTree<ContextMenuItem>(entries, stateFor(written, surface, preset), OPS, { level: { marks: { pin: true } } })
     const { left, right } = barLayout(tree.strip)
     pins = [...left, ...right]
     buttons.clear()
     for (const p of pins) buttons.set(p.id, button(p))
-    const sp = document.createElement('span'); sp.className = 'ab-sp'
     bar.classList.toggle('ab-has-left', left.length > 0)
     bar.replaceChildren(...left.map(p => buttons.get(p.id)!), sp, ...right.map(p => buttons.get(p.id)!), more)
     fit()
@@ -119,9 +136,26 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     }
   }
 
-  const ro = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => fit())
+  // The room: the bar is watched until it is placed, then its host (whose width does not follow the bar's pins). A fit
+  // runs once per frame and only when that width changed: what fit() hides never reaches the observer again.
+  let host: HTMLElement | undefined
+  let width = -1
+  let frame = 0
+  const ro = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
+    if (!host && bar.parentElement) { host = bar.parentElement; ro!.unobserve(bar); ro!.observe(host) }
+    const w = (host ?? bar).clientWidth
+    if (w === width || frame) return
+    width = w
+    frame = requestAnimationFrame(() => { frame = 0; fit() })
+  })
   ro?.observe(bar)
+  const undrag = attachPinDrag({
+    container: bar,
+    enabled: () => can.reorder,
+    gap: () => sp,
+    drop: (id, beforeId, side) => { void applyMovePin(surface, id, beforeId, side, preset) },
+  })
   const unfollow = onMenuStateChange(refresh)
   refresh()
-  return { element: bar, refresh, dispose: () => { ro?.disconnect(); unfollow() } }
+  return { element: bar, refresh, dispose: () => { ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
 }

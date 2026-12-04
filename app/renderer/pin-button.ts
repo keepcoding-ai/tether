@@ -23,8 +23,14 @@ export function pinTip(label: string, hint?: string): string {
   return hint ? `${label} (${hint})` : label
 }
 
-/** A pin's button. `className`: the classes of the host (the bar's `ab-act`). The click does not reach the host. */
-export function pinButton(p: PinView, onClick: (button: HTMLButtonElement) => void, className = ''): HTMLButtonElement {
+/** Whether the app draws this icon: a pin whose icon it does not have is always its text. */
+export function hasPinIcon(name: string | undefined): boolean {
+  return name !== undefined && (ICON_NAMES as readonly string[]).includes(name)
+}
+
+/** A pin's button. `className`: the classes of the host (the bar's `ab-act`). The click does not reach the host.
+ * `onMenu`: the pin's own menu on the right button (page coordinates of the click). */
+export function pinButton(p: PinView, onClick: (button: HTMLButtonElement) => void, className = '', onMenu?: (button: HTMLButtonElement, x: number, y: number) => void): HTMLButtonElement {
   const b = document.createElement('button')
   b.type = 'button'
   b.draggable = false
@@ -36,12 +42,14 @@ export function pinButton(p: PinView, onClick: (button: HTMLButtonElement) => vo
   if (p.danger) b.classList.add('danger')
   if (p.checked !== undefined) b.setAttribute('aria-pressed', String(!!p.checked))
   if (p.isGroup) b.setAttribute('aria-haspopup', 'menu')
-  const known = p.icon !== undefined && (ICON_NAMES as readonly string[]).includes(p.icon)
+  const known = hasPinIcon(p.icon)
   if (known) b.append(icon(p.icon as IconName))
   const text = p.text || !known
   b.dataset.text = String(text)
   if (text) { const t = document.createElement('span'); t.className = 'pin-text'; t.textContent = p.label.replace(/…$/, ''); b.append(t) }
   if (p.isGroup) b.append(icon('caret-down', 'pin-caret'))
   b.addEventListener('click', ev => { ev.stopPropagation(); onClick(b) })
+  // The right button opens the pin's own menu (its look, its side, "Desafixar") when the host offers one.
+  if (onMenu) b.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); onMenu(b, ev.clientX, ev.clientY) })
   return b
 }
