@@ -117,6 +117,50 @@
 /* The language box: under the strip, at the right. */
 .note-panel .nl-box { top: 34px; right: 8px; width: 310px; }
 
+/* The "Nesta guia" box (note-prefs-box.ts): under the strip, at the right, wide enough for a four-way choice; a narrower pane
+   shrinks it (`nb-box`'s max-width) and a row wraps its control under its name. */
+.note-panel .np-box { top: 34px; right: 8px; width: 380px; }
+.note-panel .np-box .nb-list { padding-bottom: 8px; }
+.note-panel .np-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 30px; padding: 2px 8px; color: var(--fg); font-size: 12.5px;
+}
+.note-panel .np-name { flex: 1 1 120px; min-width: 0; }
+.note-panel .np-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-panel .np-why { display: block; color: var(--fg-dim); font-size: 11px; }
+.note-panel .np-why[hidden] { display: none; }
+.note-panel .np-ctl { display: flex; align-items: center; gap: 4px; margin-left: auto; max-width: 100%; }
+/* A preference that does nothing in this mode: dim, but its controls still work. */
+.note-panel .np-row.na .np-text, .note-panel .np-row.na .np-ctl { opacity: .5; }
+.note-panel .np-seg { display: flex; flex: 0 1 auto; min-width: 0; padding: 2px; gap: 1px; border-radius: 6px; background: var(--bg); }
+.note-panel .np-opt {
+  height: 20px; padding: 0 8px; border: 0; border-radius: 4px; min-width: 0;
+  background: none; color: var(--fg-dim); font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.note-panel .np-opt:hover { color: var(--fg); }
+.note-panel .np-opt[aria-pressed="true"] { background: var(--bg-hover); color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }
+.note-panel .np-switch {
+  position: relative; flex: none; width: 30px; height: 17px; margin: 0; padding: 0; border: 0; border-radius: 999px;
+  background: var(--bg-hover); cursor: pointer; transition: background .16s;
+}
+.note-panel .np-switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%;
+  background: var(--fg-dim); transition: transform .16s, background .16s;
+}
+.note-panel .np-switch[aria-checked="true"] { background: var(--accent); }
+.note-panel .np-switch[aria-checked="true"]::after { transform: translateX(13px); background: var(--on-accent, #fff); }
+/* "↺": only on a preference that differs from the general one; it keeps its place when hidden so the controls do not shift. */
+.note-panel .np-reset {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 5px; background: none; color: var(--accent); cursor: pointer;
+}
+.note-panel .np-reset .ph { width: 14px; height: 14px; }
+.note-panel .np-reset:hover { background: var(--bg-hover); }
+.note-panel .np-reset:disabled { visibility: hidden; }
+.note-panel .nb-act:disabled { opacity: .4; cursor: default; background: none; }
+.note-panel .np-opt:focus-visible, .note-panel .np-switch:focus-visible, .note-panel .np-reset:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* The strip's preferences button while the tab differs from the general settings: the accent colour, no dot, no change of width. */
+.note-panel .ns-btn[data-action="prefs"].differs, .note-panel .ns-btn[data-action="prefs"].differs:hover { color: var(--accent); }
+
 /* The outline (note-outline.ts). As a box: at the top right of the editor's row, under the strip's "Sumário" button. The
    headings are indented by level (the first two levels flush, as titles of the document and of its parts). */
 .note-panel .no-box { top: 4px; right: 8px; width: 340px; }

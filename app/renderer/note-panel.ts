@@ -27,13 +27,14 @@ import type { ColorScheme } from '../shared/theme.ts'
 import type { NoteRead, NoteWritten } from '../shared/api.ts'
 import type { LineColumn } from '../shared/file-open.ts'
 import { externalChangeAction, isMarkdownView, nextNoteMode, NOTE_RICH_WIDTH_PX, noteModesFor, noteOutlineForm, noteParams, noteTitle, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteRichFont, type NoteRichWidth, type NoteView } from '../shared/notes.ts'
-import { effectivePrefs, type NotePrefId, type NotePrefOverrides, type NotePrefs } from '../shared/note-prefs.ts'
+import { effectivePrefs, NOTE_PREFS, tabDiffers, type NotePrefId, type NotePrefOverrides, type NotePrefs } from '../shared/note-prefs.ts'
 import { createMarkdownEditor, type MdAppearance, type MdChange, type MdEditor } from './md-editor/editor.ts'
 import { noteMdLinks } from './note-md-links.ts'
 import { countWords, NoteStrip } from './note-strip.ts'
 import { NoteFind, type FindProvider } from './note-find.ts'
 import { NoteLanguageBox } from './note-language.ts'
 import { NoteOutline } from './note-outline.ts'
+import { NotePrefsBox } from './note-prefs-box.ts'
 
 /** How long after the last keystroke the text is written. */
 export const NOTE_SAVE_DEBOUNCE_MS = 300
@@ -275,6 +276,8 @@ export class NotePanel implements IContentRenderer {
   private api: DockviewPanelApi | undefined
   private readonly host: NoteHost
   private readonly langBox: NoteLanguageBox
+  /** The "Nesta guia" box: this tab's own preferences over the general ones (note-prefs-box.ts). */
+  readonly prefsBox: NotePrefsBox
   /** The markdown note's outline: a box under the strip or a column beside the editor (note-outline.ts). */
   readonly outline: NoteOutline
   /** The find bar over the markdown editor's top right corner (note-find.ts); its query lives as long as the tab. */
@@ -345,8 +348,15 @@ export class NotePanel implements IContentRenderer {
     resolve.addEventListener('click', () => { void this.resolveConflict() })
     this.notices.conflict.row.append(resolve)
     notices.append(this.notices.conflict.row, this.notices.failure.row)
-    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox(), toggleOutline: () => this.toggleOutline() })
+    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox(), togglePrefs: () => this.togglePrefsBox(), toggleOutline: () => this.toggleOutline() })
     this.langBox = new NoteLanguageBox({ choose: id => this.setLanguage(id), closed: () => this.focus() })
+    this.prefsBox = new NotePrefsBox({
+      state: () => ({ effective: this.effectivePrefs(), overrides: this.prefOverrides(), general: this.generalPrefs(), file: { markdown: this.isMarkdown, mode: this.mode() } }),
+      set: (id, value) => this.setPrefOverride(id, value as never),
+      reset: id => this.setPrefOverride(id, undefined),
+      resetAll: () => this.resetPrefs(),
+      closed: () => this.focus(),
+    })
     this.outline = new NoteOutline({
       headings: () => this.md?.headings() ?? [],
       cursorLine: () => this.cursorLine,
@@ -360,7 +370,7 @@ export class NotePanel implements IContentRenderer {
     this.body = document.createElement('div')
     this.body.className = 'note-body'
     this.body.append(this.editorHost, this.outline.root)
-    this.element.append(this.strip.root, notices, this.body, this.strip.foot, this.langBox.root, root)
+    this.element.append(this.strip.root, notices, this.body, this.strip.foot, this.langBox.root, this.prefsBox.root, root)
     // The pane's width decides whether the outline's column fits (a narrow pane gets the box).
     if (typeof ResizeObserver !== 'undefined') {
       const observer = new ResizeObserver(entries => { const w = entries[0]?.contentRect.width; if (w) this.paneWidthChanged(w) })
@@ -690,6 +700,7 @@ export class NotePanel implements IContentRenderer {
     const detected = this.detectedLanguage()
     const registered = monaco.languages.getLanguages().map(l => l.id)
     this.outline.closeBox()
+    this.prefsBox.hide()
     this.langBox.open({ current: this.languageId(), detected, manual: this.languageId() !== detected, registered })
   }
 
@@ -731,6 +742,7 @@ export class NotePanel implements IContentRenderer {
     this.strip.setLanguage(this.languageId())
     this.strip.setModes(this.modes(), mode, this.host.getModeSwitcher())
     this.refreshOutline()
+    this.refreshPrefsUi()
   }
 
   // ---------- find ----------
@@ -753,6 +765,7 @@ export class NotePanel implements IContentRenderer {
   openFind(): void {
     if (!this.md || !this.loaded) return
     this.langBox.close()
+    this.prefsBox.hide()
     this.find.open()
   }
 
@@ -787,6 +800,7 @@ export class NotePanel implements IContentRenderer {
   toggleOutline(): void {
     if (this.outline.currentForm === 'none') return
     if (this.langBox.isOpen) this.langBox.close()
+    this.prefsBox.hide()
     this.outline.toggle()
   }
 
@@ -876,6 +890,33 @@ export class NotePanel implements IContentRenderer {
     this.fitNarrowOverride = value
     this.refreshMarkdownLook()
     this.flushView()
+  }
+
+  /** "Nota: preferências desta guia" (`note.prefs`): opens the "Nesta guia" box under the strip; with it open, the keys come back to it. */
+  openPrefsBox(): void {
+    if (!this.model || !this.loaded) return
+    if (this.prefsBox.isOpen) { this.prefsBox.focus(); return }
+    this.langBox.close()
+    this.outline.closeBox()
+    this.prefsBox.open()
+  }
+
+  /** The strip's preferences button: opens the box, or closes it when it is open. */
+  togglePrefsBox(): void {
+    if (this.prefsBox.isOpen) this.prefsBox.close()
+    else this.openPrefsBox()
+  }
+
+  /** "Nota: voltar esta guia ao padrão geral" (`note.prefs.reset`): every preference of this tab follows the general settings again. */
+  resetPrefs(): void {
+    const own = this.prefOverrides()
+    for (const d of NOTE_PREFS) if (own[d.id] !== undefined) this.setPrefOverride(d.id, undefined)
+  }
+
+  /** The strip's button and the box follow the tab's values (after an override, a general setting, or the mode changed). */
+  refreshPrefsUi(): void {
+    this.strip.setPrefsDiffer(tabDiffers(this.prefOverrides(), this.generalPrefs()))
+    this.prefsBox.sync()
   }
 
   /** The tab's own value of any preference by its id (undefined: back to the general setting). The value is the preference's own type. */
@@ -1593,7 +1634,7 @@ export class NotePanel implements IContentRenderer {
 
   private flushView(): void {
     if (this.viewTimer) { clearTimeout(this.viewTimer); this.viewTimer = undefined }
-    if (this.loaded && !this.disposed) this.host.onViewChange(this)
+    if (this.loaded && !this.disposed) { this.host.onViewChange(this); this.refreshPrefsUi() }
   }
 
   // ---------- look ----------

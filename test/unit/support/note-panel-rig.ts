@@ -39,6 +39,11 @@ export interface Note {
   readonly bigHeadingsOverride: boolean | undefined
   readonly richFontOverride: string | undefined
   readonly richWidthOverride: string | undefined
+  readonly prefsBox: { snapshot(): PrefsSnapshot; readonly root: FakeElement; readonly isOpen: boolean }
+  openPrefsBox(): void
+  togglePrefsBox(): void
+  resetPrefs(): void
+  refreshPrefsUi(): void
   prefOverrides(): Record<string, unknown>
   effectivePrefs(): Record<string, unknown>
   refreshMarkdownLook(): void
@@ -70,7 +75,13 @@ export interface Note {
   dispose(): void
 }
 
-export interface StripSnapshot { shown: boolean; name: string; folder: string; language: string; modes: string[]; current: string | undefined; switcher: 'top' | 'bottom' | 'none'; counters: string; toc: boolean; tocOn: boolean }
+export interface StripSnapshot { shown: boolean; name: string; folder: string; language: string; modes: string[]; current: string | undefined; switcher: 'top' | 'bottom' | 'none'; counters: string; toc: boolean; tocOn: boolean; prefsDiffer: boolean }
+export interface PrefsSnapshot {
+  open: boolean
+  hint: string
+  groups: Array<{ title: string; rows: Array<{ id: string; label: string; kind: string; value: string; differs: boolean; dim: boolean; why: string; options: string[] }> }>
+  resetAll: { disabled: boolean }
+}
 export interface FindSnapshot { open: boolean; query: string; count: string; none: boolean; caseSensitive: boolean; narrow: boolean }
 export interface OutlineSnapshot { form: string; open: boolean; count: string; pin: string; sections: Array<{ level: number; text: string; line: number; here: boolean }>; empty: string }
 
@@ -430,7 +441,7 @@ const STUBS: Record<string, string> = {
 registerHooks({
   resolve: (specifier, context, next) => {
     const parent = context.parentURL ?? ''
-    const stub = /\/app\/renderer\/note-(panel|strip|outline|find)\.ts$/.test(parent) ? STUBS[specifier] : undefined
+    const stub = /\/app\/renderer\/note-(panel|strip|outline|find|prefs-box)\.ts$/.test(parent) ? STUBS[specifier] : undefined
     return stub ? { url: stub, shortCircuit: true } : next(specifier, context)
   },
 })

@@ -21,7 +21,7 @@ import { fileOpenFailedSituation, type OpenFileOptions } from '../../app/rendere
 import { isHtmlPath, isImagePath, isPreviewablePath, isSvgPath, newPreviewPanelId, withPreview } from '../../app/shared/preview.ts'
 import { stripTether } from '../../app/shared/tether-folder.ts'
 import { cleanNoteName, isCodeMode, isModeSwitcherPlace, isNoteMode, isNoteOutlineShape, isNoteOutlineSide, isNoteRichFont, isNoteRichWidth, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteRichFont, type NoteRichWidth } from '../../app/shared/notes.ts'
-import { NOTE_PREF_DEFAULTS, type NotePrefId, type NotePrefs } from '../../app/shared/note-prefs.ts'
+import { NOTE_PREF_DEFAULTS, NOTE_PREFS, type NotePrefId, type NotePrefs } from '../../app/shared/note-prefs.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { noteConflictChoice } from './conflict-choice.ts'
 import { noteConflictSituation, noteGitignoreSituation, noteSaveAsFailedSituation } from './situations.ts'
@@ -532,6 +532,12 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   // ---------- commands ----------
 
+  /** "X deste editor: ligar/desligar" for an on/off preference: flips what the active note runs with now as its own value. */
+  function toggleOwnPref(id: 'wordWrap' | 'bigHeadings' | 'fitNarrow'): void {
+    const n = notes.get(activeNoteId() ?? '')
+    n?.setPrefOverride(id, !n.effectivePrefs()[id])
+  }
+
   subs.push(
     ui.commands.registerCommand('note.new', () => { void newNote() }),
     ui.commands.registerCommand('note.open', () => { void openNote() }),
@@ -547,6 +553,12 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('note.line-numbers', () => { const n = notes.get(activeNoteId() ?? ''); n?.setLineNumbersOverride(!n.lineNumbersEnabled()) }),
     ui.commands.registerCommand('note.line-numbers.reset', () => notes.get(activeNoteId() ?? '')?.setLineNumbersOverride(undefined)),
     ui.commands.registerCommand('note.minimap.reset', () => notes.get(activeNoteId() ?? '')?.setMinimapOverride(undefined)),
+    ui.commands.registerCommand('note.word-wrap', () => toggleOwnPref('wordWrap')),
+    ui.commands.registerCommand('note.word-wrap.reset', () => notes.get(activeNoteId() ?? '')?.setWordWrapOverride(undefined)),
+    ui.commands.registerCommand('note.big-headings', () => toggleOwnPref('bigHeadings')),
+    ui.commands.registerCommand('note.fit-narrow', () => toggleOwnPref('fitNarrow')),
+    ui.commands.registerCommand('note.prefs', () => notes.get(activeNoteId() ?? '')?.openPrefsBox()),
+    ui.commands.registerCommand('note.prefs.reset', () => notes.get(activeNoteId() ?? '')?.resetPrefs()),
     ui.commands.registerCommand('note.mode.raw', () => notes.get(activeNoteId() ?? '')?.setMode('raw')),
     ui.commands.registerCommand('note.mode.formatted', () => notes.get(activeNoteId() ?? '')?.setMode('formatted')),
     ui.commands.registerCommand('note.mode.rich', () => notes.get(activeNoteId() ?? '')?.setMode('rich')),
@@ -665,6 +677,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.settings.onChange('richWidth', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
     ui.settings.onChange('fitNarrow', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
   )
+  // Any general preference changed: a tab's preferences button and box follow (whether it still differs from the general value).
+  for (const d of NOTE_PREFS) subs.push(ui.settings.onChange(d.id, () => { for (const n of notes.values()) n.refreshPrefsUi() }))
   // Editors can be created (a restored layout) before the web font is in: Monaco then caches the fallback font's
   // character widths and draws the caret off the text. Whenever a face finishes loading, measure again.
   const onFontsLoaded = (): void => remeasureEditorFonts()

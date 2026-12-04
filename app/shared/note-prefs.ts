@@ -4,7 +4,7 @@
 // offered in one place. The tab's mode and language are not preferences: they have no general value to differ from.
 // Pure.
 import type { NoteMode, NoteOutlineShape, NoteOutlineSide, NoteRichFont, NoteRichWidth } from './notes.ts'
-import { NOTE_MODES } from './notes.ts'
+import { NOTE_MODE_LABELS, NOTE_MODES } from './notes.ts'
 
 /** The groups the settings screen shows the note's settings in, and the box lists them by. Markdown's own come in two levels. */
 export type NotePrefGroup = 'general' | 'markdown' | 'formatted' | 'rich'
@@ -108,6 +108,21 @@ export function notePrefActs(id: NotePrefId, file: { markdown: boolean; mode: No
   if (def.languages === 'markdown' && !file.markdown) return false
   if (def.languages === 'code' && file.markdown) return false
   return def.modes.includes(file.mode)
+}
+
+/** The preferences the "Nesta guia" box lists for a file: a code or text file has no markdown ones; a markdown note has them all. */
+export function notePrefsFor(file: { markdown: boolean }): readonly NotePrefDef[] {
+  return NOTE_PREFS.filter(d => file.markdown || d.languages !== 'markdown')
+}
+
+/** Where the preference acts, said for a person ("Age só no modo Rico"): the hint the box gives on one that does nothing now. */
+export function notePrefWhere(id: NotePrefId): string {
+  const def = notePrefDef(id)
+  const all = def.modes.length === NOTE_MODES.length
+  if (def.languages === 'code') return 'Age só em arquivo de código'
+  if (all) return 'Age só em nota markdown'
+  const names = def.modes.map(m => NOTE_MODE_LABELS[m].name)
+  return names.length === 1 ? `Age só no modo ${names[0]}` : `Age só nos modos ${names.slice(0, -1).join(', ')} e ${names.at(-1)}`
 }
 
 /** The value in force for each preference: the tab's own, else the general one. */
