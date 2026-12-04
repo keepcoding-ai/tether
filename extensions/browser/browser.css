@@ -53,7 +53,7 @@
 
 /* A help request open: the pane's frame in the attention colour, the bar's highlighted action in it too, and the "Sua vez" card. */
 .br-web[data-attn="true"] { border: 2px solid var(--warn); box-sizing: border-box; }
-.br-web[data-attn="true"] .br-web-actions .ab-highlight { color: var(--warn); }
+.br-web[data-attn="true"] .br-web-actions .ab-act.pin-primary { background: var(--warn); color: var(--on-warn); }
 /* The dock: the bar's background, owns its height and pushes the page down (the page is a native view: nothing covers it). */
 .br-web-dock { flex: none; display: flex; justify-content: flex-start; padding: 4px 12px 14px; border-bottom: 1px solid var(--border); background: var(--bg-2); }
 .br-web-dock[hidden] { display: none; }
@@ -226,7 +226,7 @@
   .br-web-owner-text, .br-web-owner-word { display: none; }
   .br-web-owner-short { display: inline; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* Only the highlighted action keeps its text on the bar; the others are in the menu already. */
-  .br-web-actions .ab-act.ab-primary { display: none; }
+  .br-web-actions .ab-act[data-pin="primary"] { display: none; }
 }
 @container br-web (max-width: 520px) {
   .br-web-bar { flex-wrap: wrap; row-gap: 6px; }

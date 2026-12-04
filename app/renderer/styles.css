@@ -469,23 +469,22 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 .pad-desk::before { content: "·"; margin-right: 6px; }
 .pad-head .sp { flex: 1; }
 .pad-head .ib { width: 24px; height: 24px; }
-/* The action bar (action-bar.ts): the menu's pinned items and the "⋯". */
-.action-bar { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; }
-.action-bar.ab-spread { flex: 1; }
-.action-bar.ab-end { flex: 0 1 auto; margin-left: auto; justify-content: flex-end; }
+/* The action bar (action-bar.ts): the strip of pins of a surface in a header — left pins, elastic space, right pins, "⋮".
+   With no left pin it packs at the end of its header; with one it takes the header's room so the space can push. */
+.action-bar { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; flex: 0 1 auto; margin-left: auto; justify-content: flex-end; }
+.action-bar.ab-has-left { flex: 1 1 auto; margin-left: 0; }
 .action-bar .ab-sp { flex: 1; }
-.action-bar.ab-end .ab-sp { display: none; }
 .ab-act { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 24px; min-width: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font: 12px var(--ui); white-space: nowrap; cursor: pointer; }
 .ab-act[hidden] { display: none; }
 .ab-act svg { width: 15px; height: 15px; flex: none; }
 .ab-act:hover:not(:disabled), .ab-act[aria-expanded="true"] { background: var(--bg-hover); color: var(--fg); }
 .ab-act:disabled { opacity: .45; cursor: default; }
-.ab-act.ab-primary, .ab-act.ab-highlight { padding: 0 8px 0 6px; }
-.ab-act.ab-highlight, .ab-act.ab-highlight:hover:not(:disabled) { color: var(--accent); }
+.ab-act[data-text="true"] { padding: 0 8px 0 6px; }
 .ab-act.danger { color: var(--err); }
 .ab-act[aria-pressed="true"] { background: var(--bg-hover); color: var(--fg); }
 .ab-act.ab-compact { padding: 0; }
-.ab-act.ab-compact .ab-text { display: none; }
+.ab-act.ab-compact .pin-text { display: none; }
+.ab-act .pin-caret { width: 10px; height: 10px; margin-left: -2px; }
 .pad-body { position: relative; flex: 1; min-height: 0; }
 /* A frames pad (F10b): a Desk filling the pad's body, like the drawer's (.drawer-desk); two classes so it beats `.desk`'s position. */
 .pad-frames, .pad-frames > .pad-desk-box { position: absolute; inset: 0; }
@@ -1016,10 +1015,18 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #ctx-menu .ctx-pins button:hover:not(:disabled) { background: var(--bg-hover-2); }
 #ctx-menu .ctx-pins button:disabled { opacity: .5; cursor: default; }
 #ctx-menu .ctx-pins button.danger, #ctx-menu .ctx-pins button.danger .ph { color: var(--err); }
-#ctx-menu .ctx-pins .ctx-pin-arrow { width: 10px; height: 10px; margin-left: -2px; }
+#ctx-menu .ctx-pins .pin-caret { width: 10px; height: 10px; margin-left: -2px; }
 #ctx-menu .ctx-pins .ctx-pins-hint { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
 #ctx-menu .ctx-pins .ctx-pins-hint .ph { width: 12px; height: 12px; }
 #ctx-menu .ctx-pins .ctx-pins-gear { margin-left: auto; color: var(--fg-dim); }
+/* The five looks of a pin (pin-button.ts), the same in a menu's strip and in an action bar: none = no background, secondary =
+   a discreet outline, primary = the accent, accent = the highlight (warn), risk = the danger colour. */
+.pin.pin-secondary, #ctx-menu .ctx-pins .pin.pin-secondary { box-shadow: inset 0 0 0 1px var(--border); background: var(--bg-2); color: var(--fg); }
+.pin.pin-primary, #ctx-menu .ctx-pins .pin.pin-primary, .pin.pin-primary:hover:not(:disabled), #ctx-menu .ctx-pins .pin.pin-primary:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+.pin.pin-accent, #ctx-menu .ctx-pins .pin.pin-accent, .pin.pin-accent:hover:not(:disabled), #ctx-menu .ctx-pins .pin.pin-accent:hover:not(:disabled) { background: var(--warn); color: var(--on-warn); }
+.pin.pin-risk, #ctx-menu .ctx-pins .pin.pin-risk, .pin.pin-risk:hover:not(:disabled), #ctx-menu .ctx-pins .pin.pin-risk:hover:not(:disabled) { background: var(--err); color: #fff; }
+.pin.pin-primary:hover:not(:disabled), .pin.pin-accent:hover:not(:disabled), .pin.pin-risk:hover:not(:disabled) { filter: brightness(1.1); }
+#ctx-menu .ctx-pins .pin.pin-risk .ph { color: inherit; }
 /* One slot on the right of a row that takes marks: the shortcut at rest, the three marks under the pointer (or the keyboard's
    focus), one over the other. The slot is as wide as the wider of the two, so hovering changes nothing in size or place. */
 #ctx-menu li .ctx-slot { margin-left: auto; display: grid; justify-items: end; align-items: center; padding-left: 14px; }

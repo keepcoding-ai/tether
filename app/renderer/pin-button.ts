@@ -1,0 +1,47 @@
+// The one drawer of a pin: a button of the strip on top of a surface's menu (main.ts menuStrip) and of an action bar
+// (action-bar.ts), which is that same strip taken to the header of a thing. The look of a pin is its mode (the theme's
+// colors, styles.css `.pin-<mode>`) and whether its label shows; a pin without an icon always shows its label.
+import type { PinMode } from '../shared/actions/schema.ts'
+import { icon, ICON_NAMES, type IconName } from './icons.ts'
+
+export interface PinView {
+  label: string
+  icon?: string
+  mode: PinMode
+  text: boolean
+  /** A pinned group: a caret beside it, and the click opens its submenu. */
+  isGroup: boolean
+  danger?: boolean
+  disabled?: boolean
+  checked?: boolean
+  /** The keys that do the same ("Ctrl+W"): the tooltip names them after the label. */
+  hint?: string
+}
+
+/** A pin's tooltip: its name, and its shortcut when it has one. */
+export function pinTip(label: string, hint?: string): string {
+  return hint ? `${label} (${hint})` : label
+}
+
+/** A pin's button. `className`: the classes of the host (the bar's `ab-act`). The click does not reach the host. */
+export function pinButton(p: PinView, onClick: (button: HTMLButtonElement) => void, className = ''): HTMLButtonElement {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.draggable = false
+  b.className = `pin pin-${p.mode}${className ? ` ${className}` : ''}`
+  b.dataset.mode = p.mode
+  b.title = pinTip(p.label, p.hint)
+  b.setAttribute('aria-label', p.label)
+  b.disabled = !!p.disabled
+  if (p.danger) b.classList.add('danger')
+  if (p.checked !== undefined) b.setAttribute('aria-pressed', String(!!p.checked))
+  if (p.isGroup) b.setAttribute('aria-haspopup', 'menu')
+  const known = p.icon !== undefined && (ICON_NAMES as readonly string[]).includes(p.icon)
+  if (known) b.append(icon(p.icon as IconName))
+  const text = p.text || !known
+  b.dataset.text = String(text)
+  if (text) { const t = document.createElement('span'); t.className = 'pin-text'; t.textContent = p.label.replace(/…$/, ''); b.append(t) }
+  if (p.isGroup) b.append(icon('caret-down', 'pin-caret'))
+  b.addEventListener('click', ev => { ev.stopPropagation(); onClick(b) })
+  return b
+}

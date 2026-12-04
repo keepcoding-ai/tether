@@ -32,7 +32,7 @@
 import type { GroupPanelPartInitParameters, IContentRenderer, IDockviewPanel } from 'dockview-core'
 import { type ActionBar, createActionBar } from '../../app/renderer/action-bar.ts'
 import type { Target } from '../../app/renderer/create.ts'
-import type { AttentionHandle, ContextMenuEntry, PadHost, PadView, SurfaceBinding, TetherUi } from '../../app/renderer/ext-api.ts'
+import type { AttentionHandle, ContextMenuEntry, ContextMenuSurface, PadHost, PadView, SurfaceBinding, TetherUi } from '../../app/renderer/ext-api.ts'
 import { icon, type IconName } from '../../app/renderer/icons.ts'
 import { identityMark } from '../../app/renderer/agent-identity.ts'
 import { identityOf, type Identity } from '../../app/renderer/agent-identity-rules.ts'
@@ -91,6 +91,8 @@ function dressChip(chip: HTMLElement, slotId: string | undefined, agent: { name:
 }
 /** How long the tab's dot stays lit after the agent's last command. */
 const ACTIVE_MS = 1500
+/** The menu of an action bar's "⋮" (and of its pinned groups): the bar's surface, without the strip, the rows' pins as the preset. */
+const barMenu = (menu: string): ContextMenuSurface => ({ menu, strip: false, preset: true })
 const ownerOfPanel = (p: IDockviewPanel): string | undefined => (p.params as { ownerSlotId?: string } | undefined)?.ownerSlotId
 
 export function activate(ui: TetherUi): IDisposable[] {
@@ -313,8 +315,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   const barsOf = new WeakMap<HTMLElement, ActionBar[]>()
   const disposeBars = (root: HTMLElement): void => { for (const b of barsOf.get(root) ?? []) b.dispose(); barsOf.delete(root) }
   /** An action bar drawn in `root`, let go at the root's next redraw. */
-  const barIn = (root: HTMLElement, label: string, entries: () => ContextMenuEntry[]): HTMLElement => {
-    const b = createActionBar({ entries, label, align: 'end', openMenu: (x, y) => ui.menus.context(x, y, entries()) })
+  const barIn = (root: HTMLElement, label: string, menu: string, entries: () => ContextMenuEntry[]): HTMLElement => {
+    const b = createActionBar({ entries, label, surface: `ext:browser:${menu}`, openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? entries(), opener, barMenu(menu)) })
     const bars = barsOf.get(root) ?? []
     barsOf.set(root, bars)
     bars.push(b)
@@ -352,7 +354,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   const drawList = (root: HTMLElement, model: PadModel): void => {
     const now = Date.now()
-    const bar = (label: string, entries: () => ContextMenuEntry[]): HTMLElement => barIn(root, label, entries)
+    const bar = (label: string, menu: string, entries: () => ContextMenuEntry[]): HTMLElement => barIn(root, label, menu, entries)
     const list = el('div', 'br-pad-list')
     list.dataset.state = 'list'
     if (padFilter !== undefined) {
@@ -382,7 +384,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const state = rowStateText(section, { control, asking: tab.asking, expired: tab.expired, ended: isEnded(owner), name, url: tab.url, ...(actions.get(tab.tabId) ? { action: actions.get(tab.tabId)! } : {}), now })
       if (state) { const s = el('span', 'br-pad-state', state); s.dataset.role = 'state'; text.append(s) }
       else r.dataset.bare = 'true' // no state phrase: the bar shares the address line instead of taking a third one
-      foot.append(text, bar('Ações da guia', () => tabMenuEntries(paneId)))
+      foot.append(text, bar('Ações da guia', 'pad-tab', () => tabMenuEntries(paneId)))
       r.append(open, foot)
       // The whole row reveals the tab (the bar's buttons stop their own clicks); right-click opens the tab's menu.
       r.addEventListener('click', () => ui.panes.reveal(paneId))
@@ -421,7 +423,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         attn.setAttribute('aria-label', tip)
         head.append(attn)
       }
-      head.append(bar(`Ações do ${g.name}`, () => groupMenuEntries(g)))
+      head.append(bar(`Ações do ${g.name}`, 'pad-agent', () => groupMenuEntries(g)))
       box.append(head, ...(folded.collapsed ? [] : g.tabs.map(t => row(t, section))))
       return box
     }
@@ -449,7 +451,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       sec.dataset.section = 'ended'
       const head = el('div', 'br-pad-sechead')
       const closeAll = (): ContextMenuEntry[] => [{ id: 'browser.close-all-ended', icon: 'x', label: PAD_CLOSE_ALL_ENDED, danger: true, pin: 'primary', run: () => closeTabs(sections.endedIds, 'cleanup') }]
-      head.append(title(`${PAD_ENDED} (${sections.endedIds.length})`), bar('Ações das guias de agentes encerrados', closeAll))
+      head.append(title(`${PAD_ENDED} (${sections.endedIds.length})`), bar('Ações das guias de agentes encerrados', 'pad-ended', closeAll))
       sec.append(head, ...sections.ended.map(g => group(g, 'ended')))
       list.append(sec)
     }
@@ -516,7 +518,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     head.append(
       foldable(head, sectionFolded, 'as guias fechadas', () => toggleGroup(CLOSED_SECTION_KEY, true)),
       el('h4', 'br-pad-head', `${PAD_CLOSED} (${shown.length})`),
-      barIn(root, 'Ações das guias fechadas', clear),
+      barIn(root, 'Ações das guias fechadas', 'pad-closed', clear),
     )
     sec.append(head)
     if (!sectionFolded) {
@@ -758,9 +760,9 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.spinner.hidden = true
       this.addrEl.append(this.infoBtn, this.urlEl, this.urlInput, this.stateEl, this.spinner)
       this.actionBar = createActionBar({
-        label: 'Ações da guia', align: 'end', moreClass: 'br-web-more',
+        label: 'Ações da guia', moreClass: 'br-web-more', surface: 'ext:browser:bar',
         entries: () => this.barEntries(),
-        openMenu: (x, y) => ui.menus.context(x, y, this.barEntries()),
+        openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? this.barEntries(), opener, barMenu('bar')),
       })
       this.actionBar.element.classList.add('br-web-actions')
       this.bar.append(this.navEl, this.ownerEl, this.addrEl, this.actionBar.element)
@@ -1651,7 +1653,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     // The owner pill: its tone and phrase ("‹Agente› usando", "Com você · pedido do ‹agente›", "Pausada"...).
     control: p.element.dataset.control ?? '', controlText: owner?.hidden ? '' : q('.br-web-owner-text')?.textContent ?? '', tone: owner?.dataset.tone ?? '',
     // The bar's highlighted action, and every action shown on the bar.
-    action: q('.br-web-actions .ab-highlight')?.dataset.label ?? '',
+    action: q('.br-web-actions .ab-act[data-pin="highlight"]')?.dataset.label ?? '',
     actions: [...p.element.querySelectorAll<HTMLButtonElement>('.br-web-actions .ab-act[data-label]')].map(b => ({ pin: b.dataset.pin ?? '', label: b.dataset.label ?? '' })),
     notices: notes,
     notice: notes[0]?.text ?? '', noticeKind: notes[0]?.kind ?? '', noticeAction: notes[0]?.action ?? '',
@@ -1719,7 +1721,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       : where === 'back' || where === 'forward' || where === 'reload' ? `.br-web-nav[data-nav="${where}"]`
         : where === 'owner' ? '.br-web-owner' : where === 'info' ? '.br-web-info'
           : where === 'done' ? '.br-web-turn [data-action="give-back"]' : where === 'decline' ? '.br-web-turn [data-action="decline"]'
-            : where === 'toggle' ? '.br-web-turn-toggle' : '.br-web-actions .ab-highlight'
+            : where === 'toggle' ? '.br-web-turn-toggle' : '.br-web-actions .ab-act[data-pin="highlight"]'
     p?.element.querySelector<HTMLButtonElement>(sel)?.click()
   })
   /** Opens the note box of a tab's open request ("Escrever ao ‹agente›") and types the person's note. */

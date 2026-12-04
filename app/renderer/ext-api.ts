@@ -133,6 +133,12 @@ export type CoreRowId = 'pane.copy-link' | 'pane.move' | 'pane.rename' | 'pane.c
 export type ContextMenuEntry = ContextMenuItem | 'sep'
 /** A line of plain text naming what the rows under it are about ("Dona: Atrium · comanda 4 guias"); not an item, never pinned. */
 export interface ContextMenuHeading { heading: string }
+/**
+ * The surface of an extension's menu: `menu` names it inside the extension (the core keeps it as 'ext:<extension>:<menu>').
+ * `strip: false` leaves out the strip of pins (the "⋮" of an action bar: the bar is the strip); `preset`: the rows' `pin`
+ * count as the extension's pins for the surface while the person wrote none (the surface of an action bar).
+ */
+export interface ContextMenuSurface { menu: string; strip?: boolean; preset?: boolean }
 /** What a menu provider of an extension gives (`panes.tabMenu`, `desks.menu`): items, separators and heading lines. */
 export type ContextMenuRow = ContextMenuEntry | ContextMenuHeading
 /**
@@ -921,8 +927,9 @@ export interface TetherUi {
     /**
      * A floating context menu at page coordinates. `opener` is the button that opened it: it reads aria-expanded while the menu
      * is up and gets the focus back when it closes. Rows may include headings (the select button's groups).
+     * `menu`: the menu's surface, whose marks the person's menu state holds (default: the extension's `context`).
      */
-    context(x: number, y: number, entries: readonly ContextMenuRow[], opener?: HTMLElement): void
+    context(x: number, y: number, entries: readonly ContextMenuRow[], opener?: HTMLElement, menu?: ContextMenuSurface): void
   }
   /** The app's links (app/renderer/link-open.ts, link-menu.ts): one opener and one right-click menu for every surface. */
   links: {

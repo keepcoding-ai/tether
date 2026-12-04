@@ -54,7 +54,9 @@ import { setupToolbarOverflow } from './toolbar-overflow.ts'
 import { CLOSE_LABEL, LINK_ID, LINK_LABEL, PEEK_ID, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
 import { dynamicRowId, withExtRowIds } from './menu-row-ids.ts'
 import { groupId } from '../shared/actions/types.ts'
-import { stateFor, type LevelInput, type ResolvedMenuState } from '../shared/actions/schema.ts'
+import { stateFor, type LevelInput, type Pin, type ResolvedMenuState } from '../shared/actions/schema.ts'
+import { presetPins } from '../shared/actions/preset.ts'
+import { pinButton } from './pin-button.ts'
 import type { Mark } from '../shared/actions/mutate.ts'
 import { applyMark, getMenuState, onMenuStateChange } from './menu-state.ts'
 import { menuTree, type RowMarks, type TreeStripPin } from './menu-tree.ts'
@@ -74,7 +76,7 @@ import { drawerOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orph
 import { resolveReturn, ReturnPlaces, type Destination, type Place } from './return-place-rules.ts'
 import { goToPill, isInFront, litPill, PanePillRegistry, pillTargets, type PillTarget } from './system-pill-rules.ts'
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
-import { SideBars } from './sidebars.ts'
+import { SideBars, type PadMenuOptions } from './sidebars.ts'
 import { otherSide, PadRegistry, panelIdsOfPad, padToggleCommand, SIDE_LABEL } from './sidebar-rules.ts'
 import { planPadLink } from './pad-link-rules.ts'
 import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameMeta, savedFramePanes, type FrameSnapshot, type SavedFramePane, type FrameSource, type PanelFrameMeta, type PanelFrameTree } from './panel-frames.ts'
@@ -815,7 +817,7 @@ function setupDock(): void {
     panelName: id => findPanel(id)?.api.title ?? id,
     hint: id => commands.hint(id),
     onChange: () => scheduleSave(),
-    onPadMenu: (id, x, y, opener) => showPadMenu(id, x, y, opener),
+    onPadMenu: (id, x, y, opener, opts) => showPadMenu(id, x, y, opener, opts),
     padMenuItems: id => padCoreItems(id).map((e): ContextMenuEntry => e === SEP ? 'sep' : e),
     onFocusLost: () => { const a = currentDesk().activePanel; if (a) focusPane(a.id) },
   })
@@ -824,9 +826,10 @@ function setupDock(): void {
 }
 
 /** A pad's menu (right-click on its icon, its header's "⋯"): open or close it, move it to the other side bar, back to its default side. */
-function showPadMenu(id: string, x: number, y: number, opener?: HTMLElement): void {
-  const items = padMenuEntries(id)
-  if (items.length) showContextMenu(x, y, items, opener, undefined, 'pad')
+function showPadMenu(id: string, x: number, y: number, opener?: HTMLElement, opts: PadMenuOptions = {}): void {
+  const items = opts.rows ? fromExtMenu(opts.rows, padRegistry.get(id)?.extension) : padMenuEntries(id)
+  // One surface per pad (its view's actions are its own), the one its header's action bar shows.
+  if (items.length) showContextMenu(x, y, items, opener, undefined, { id: `pad:${id}`, preset: true, ...(opts.strip === false ? { strip: false } : {}) })
 }
 
 /** A pad's whole menu: its title as the heading, the core's items, then the view's own. */
@@ -4003,8 +4006,12 @@ const SEP = 'sep' as const
 /** A line naming what the items under it act on (a pad's title over its items); not an item. */
 interface MenuHeading { heading: string }
 type MenuEntry = MenuItem | MenuHeading | typeof SEP
-/** A menu's surface with the level the app gives it there (menu manifesto, "Níveis de customização"). */
-interface MenuSurface { id: string; level?: LevelInput }
+/**
+ * A menu's surface with the level the app gives it there (menu manifesto, "Níveis de customização"). `strip: false`: the
+ * menu leaves out its strip of pins (the "⋮" of an action bar: the bar is the strip). `preset`: the rows' own `pin` are the
+ * app's pins for the surface (shared/actions/preset.ts), counted while the person wrote none (the surfaces of the bars).
+ */
+interface MenuSurface { id: string; level?: LevelInput; strip?: boolean; preset?: boolean }
 
 /**
  * The pad whose items the next context menu appends (its title, then close, move…): set by the "⋯" of a frame inside a
@@ -4060,6 +4067,8 @@ function rowIcon(name: string): SVGSVGElement[] {
 function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpener?: HTMLElement, onClose?: () => void, menuSurface?: string | MenuSurface): SelectMenu | undefined {
   const surface = typeof menuSurface === 'string' ? menuSurface : menuSurface?.id
   const level = typeof menuSurface === 'string' ? undefined : menuSurface?.level
+  const withStrip = typeof menuSurface === 'string' || menuSurface?.strip !== false
+  const withPreset = typeof menuSurface !== 'string' && menuSurface?.preset === true
   if (menuCapture) { menuCapture.push(...items); return undefined }
   const opener = explicitOpener ?? menuOpener
   menuOpener = undefined
@@ -4117,10 +4126,12 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const given = items
   let marksOf: (item: MenuItem) => RowMarks | undefined = () => undefined
   let marked: ResolvedMenuState | undefined
+  let preset: Pin[] | undefined
   const lay = (): { rows: MenuEntry[]; strip?: HTMLElement } => {
     if (surface === undefined) return { rows: given }
     const quick = (): void => { close(false); openQuickActions(surface) }
-    marked = stateFor(getMenuState(), surface)
+    preset = withPreset ? presetPins(given) : undefined
+    marked = stateFor(getMenuState(), surface, preset)
     const tree = menuTree<MenuItem>(given, marked, {
       closeKind: item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined),
       hiddenRow: children => ({ id: 'menu.hidden', icon: 'eye-closed', label: 'Ocultos', children, run: () => {} }),
@@ -4130,7 +4141,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     marksOf = tree.marksOf
     const can = tree.customization
     // The strip is where pins go: a level without the pin has none (and no ⚙, the editor's other door, without the editor).
-    if (!can.marks.pin && !can.editor) return { rows: tree.rows }
+    if (!withStrip || (!can.marks.pin && !can.editor)) return { rows: tree.rows }
     return { rows: tree.rows, strip: menuStrip(tree.strip, run, can.editor ? quick : undefined, (pin, at) => { close(false); showContextMenu(at.left, at.bottom + 2, pin.item.children ?? [], explicitOpener) }) }
   }
   /** The slot on the right of a row that takes marks: the shortcut (or other trail) at rest, the marks under the pointer or focus. */
@@ -4147,7 +4158,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       b.title = on ? look.unset : look.set; b.setAttribute('aria-label', b.title)
       b.append(icon(on ? look.on : look.off))
       b.addEventListener('mousedown', ev => ev.stopPropagation())
-      b.addEventListener('click', ev => { ev.stopPropagation(); void applyMark(surface!, m.id, mark) })
+      b.addEventListener('click', ev => { ev.stopPropagation(); void applyMark(surface!, m.id, mark, preset) })
       box.append(b)
     }
     slot.append(box)
@@ -4255,15 +4266,11 @@ function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem
     bar.append(hint)
   }
   for (const pin of pins) {
-    const b = document.createElement('button'); b.type = 'button'
-    b.title = pin.item.label; b.setAttribute('aria-label', pin.item.label)
-    if (pin.item.danger) b.classList.add('danger')
-    if (pin.item.disabled) b.disabled = true
-    b.append(...rowIcon(pin.item.icon))
-    if (pin.text) b.append(document.createTextNode(pin.item.label))
-    if (pin.isGroup) b.append(icon('caret-down', 'ctx-pin-arrow'))
-    b.addEventListener('click', ev => { ev.stopPropagation(); if (pin.isGroup) openGroup(pin, b.getBoundingClientRect()); else run(pin.item) })
-    bar.append(b)
+    const { item } = pin
+    bar.append(pinButton({
+      label: item.label, icon: item.icon, mode: pin.mode, text: pin.text, isGroup: pin.isGroup,
+      ...(item.danger ? { danger: true } : {}), ...(item.disabled ? { disabled: true } : {}),
+    }, b => { if (pin.isGroup) openGroup(pin, b.getBoundingClientRect()); else run(item) }))
   }
   if (settings) {
     const gear = document.createElement('button'); gear.type = 'button'; gear.className = 'ctx-pins-gear'
@@ -6628,7 +6635,9 @@ function activateRendererExtensions(): void {
       },
       menus: {
         app: (item: RegistryMenuItem<CommandContext>) => add(menuRegistry.appendMenuItem(MenuId.App, item as RegistryMenuItem)),
-        context: (x, y, entries: readonly ContextMenuRow[], opener) => showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, `ext:${manifest.id}:context`),
+        context: (x, y, entries: readonly ContextMenuRow[], opener, menu) => showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, menu
+          ? { id: `ext:${manifest.id}:${menu.menu}`, ...(menu.strip === false ? { strip: false } : {}), ...(menu.preset ? { preset: true } : {}) }
+          : `ext:${manifest.id}:context`),
       },
       links: {
         follow: (target, origin) => openLink(target, origin),

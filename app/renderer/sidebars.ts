@@ -9,7 +9,7 @@
 // desks (desk-set.ts) and the closed drawer (drawer.ts). Moving a pad to the other side only changes its position. The
 // side bar itself (strip, the slot the pad covers, the sash) is in the flex row beside #dock, so an open pad takes its
 // width from the desks and a closed one gives it back.
-import type { ContextMenuEntry, PadType, PadView } from './ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, PadType, PadView } from './ext-api.ts'
 import { countLabel, type Badge } from './seal-rules.ts'
 
 import { createBlankView } from './blank-view.ts'
@@ -39,13 +39,16 @@ export interface SideBarsHost {
   hint(commandId: string): string
   /** The person changed something of the side bars (a pad opened or closed, a width, a side, a pad's state): save soon. */
   onChange(): void
-  /** Right-click on a pad's icon, or its header's "⋯" (floating, for a pad that absorbs its header). */
-  onPadMenu(padId: string, x: number, y: number, opener: HTMLElement): void
+  /** Right-click on a pad's icon, or its header's "⋯" (floating, or the action bar's: `opts`). */
+  onPadMenu(padId: string, x: number, y: number, opener: HTMLElement, opts?: PadMenuOptions): void
   /** The core's items of a pad's menu (PadHost.menuItems). */
   padMenuItems(padId: string): ContextMenuEntry[]
   /** A pad that held the keyboard was hidden: give it back to the desks. */
   onFocusLost(): void
 }
+
+/** A pad's menu as its header's action bar opens it: without the strip (the bar is the strip), or a pinned group's rows. */
+export interface PadMenuOptions { strip?: boolean; rows?: ContextMenuRow[] }
 
 interface Mounted {
   padId: string
@@ -430,12 +433,13 @@ export class SideBars {
       close.append(icon('x'))
       close.addEventListener('click', () => this.toggle(pad.id, false))
       // The header's "⋯" lives in the action bar, after the view's pinned menu items; it opens the same complete menu.
+      // The bar is the strip of the pad's menu: the core's rows and the view's, on the pad's surface.
       bar = createActionBar({
-        entries: () => viewOf?.()?.menu?.() ?? [],
+        entries: () => [...this.host.padMenuItems(pad.id), 'sep', ...(viewOf?.()?.menu?.() ?? [])],
         label: 'Ações da prancheta',
-        openMenu: (x, y, opener) => this.host.onPadMenu(pad.id, x, y, opener),
+        surface: `pad:${pad.id}`,
+        openMenu: (x, y, opener, rows) => this.host.onPadMenu(pad.id, x, y, opener, { strip: false, ...(rows ? { rows } : {}) }),
         moreClass: 'ib pad-more',
-        align: 'end',
       })
       head.append(sp, bar.element, close)
       wrapper.append(head, body)
