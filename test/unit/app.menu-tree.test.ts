@@ -92,3 +92,36 @@ test('rows without an id or with a taken id keep their place and take no mark', 
   const t = menuTree(rows, stateFor({ version: 1, menus: { s: { hidden: ['x', 'y', 'menu.row#0'] } } }, 's'), ops)
   assert.deepEqual(show(t.rows), ['A', 'C', 'D', '---', 'Ocultos 1 > [B]', 'Ações rápidas…'])
 })
+
+test('marksOf: an action takes the three marks, the close rows only the pin, the tree\'s own rows none', () => {
+  const t = of(EMPTY)
+  const byLabel = (label: string) => t.rows.find(e => e !== 'sep' && !('heading' in e) && e.label === label) as Item
+  assert.deepEqual(t.marksOf(byLabel('Renomear')), { id: 'tab.rename', marks: ['hide', 'pin', 'star'] })
+  assert.deepEqual(t.marksOf(byLabel('Fechar'))?.marks, ['pin'])
+  assert.equal(t.marksOf(byLabel('Ações rápidas…')), undefined)
+})
+
+test('marksOf: a group\'s submenu row takes the marks under its group id, and so do its members', () => {
+  const t = of({ version: 1, menus: { tab: { starred: ['group:Dormir'] } } })
+  const dormir = t.rows[0] as Item
+  assert.equal(dormir.label, 'Dormir')
+  assert.deepEqual(t.marksOf(dormir), { id: 'group:Dormir', marks: ['hide', 'pin', 'star'] })
+  const member = dormir.children![0] as Item
+  assert.equal(t.marksOf(member)?.id, 'sleep.hibernate')
+})
+
+test('marksOf: a row without an id, with a taken id or dynamic takes no mark; a second group of the same name neither', () => {
+  const rows: TreeEntry<Item>[] = [
+    { label: 'A' }, { id: 'x', label: 'B' }, { id: 'x', label: 'C' }, { id: 'y', dynamic: true, label: 'D' },
+    { label: 'G', children: [{ id: 'g1', label: 'G1' }, { id: 'g2', label: 'G2' }] },
+    { label: 'G', children: [{ id: 'g3', label: 'G3' }, { id: 'g4', label: 'G4' }] },
+  ]
+  const t = menuTree(rows, stateFor(EMPTY, 's'), ops)
+  const at = (label: string) => t.rows.find(e => e !== 'sep' && !('heading' in e) && e.label === label) as Item
+  assert.equal(t.marksOf(at('A')), undefined)
+  assert.equal(t.marksOf(at('B'))?.id, 'x')
+  assert.equal(t.marksOf(at('C')), undefined)
+  assert.equal(t.marksOf(at('D')), undefined)
+  const groups = t.rows.filter(e => e !== 'sep' && !('heading' in e) && e.label === 'G') as Item[]
+  assert.deepEqual(groups.map(g => t.marksOf(g)?.id), ['group:G', undefined])
+})

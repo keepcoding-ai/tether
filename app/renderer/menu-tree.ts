@@ -4,7 +4,7 @@
 //
 // Order of the menu: the strip of pins; the quick rows (starred); the body; the settings block ("Ocultos ›" when something
 // reposes hidden, then "Ações rápidas…"); the close block. With no marks written the body is the input, in its order.
-import { groupId, isGroupId, resolve, type Action, type Group, type ResolvedMenuState, type Row } from '../shared/actions/index.ts'
+import { groupId, isGroupId, resolve, type Action, type Group, type Mark, type ResolvedMenuState, type Row } from '../shared/actions/index.ts'
 
 /** A row of the menu as the caller writes it: an item, a separator or a heading. */
 export type TreeEntry<I> = 'sep' | { heading: string } | I
@@ -50,10 +50,25 @@ export interface TreeStripPin<I> {
   hasIcon: boolean
 }
 
+/** The marks a row takes, by the id they are written under. */
+export interface RowMarks {
+  id: string
+  /** In the order the drawer shows them: hide, pin, star. A close row takes only the pin (it is never hidden nor starred). */
+  marks: readonly Mark[]
+}
+
 export interface MenuTree<I> {
   strip: TreeStripPin<I>[]
   rows: TreeEntry<I>[]
+  /**
+   * The marks of a row of `rows` (a submenu's rows included): none for a dynamic row, a row without a stable id (or with
+   * an id another row took first), and the rows the tree adds itself ("Ocultos ›", "Ações rápidas…").
+   */
+  marksOf(item: I): RowMarks | undefined
 }
+
+const ALL_MARKS: readonly Mark[] = ['hide', 'pin', 'star']
+const CLOSE_MARKS: readonly Mark[] = ['pin']
 
 const SEP = 'sep' as const
 const isSep = (e: unknown): e is typeof SEP => e === SEP
@@ -65,6 +80,8 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], ops: MenuTre
   const groups: Group[] = []
   const groupItem = new Map<string, I>()
   const groupHeading = new Map<string, { key: number; text: string }>()
+  /** The groups whose id is their own (a second group of the same name gets a derived id and takes no mark). */
+  const markableGroups = new Set<string>()
   const layout: string[][] = [[]]
   const used = new Set<string>()
   let anon = 0
@@ -79,7 +96,9 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], ops: MenuTre
     if (isHeading(e)) { heading = { key: headings++, text: e.heading }; continue }
     const item = e as I
     if (item.children) {
-      const gid = own(item.id !== undefined && isGroupId(item.id) ? item.id : groupId(item.label)) ?? own(groupId(`${item.label}#${anon++}`))!
+      const stable = own(item.id !== undefined && isGroupId(item.id) ? item.id : groupId(item.label))
+      const gid = stable ?? own(groupId(`${item.label}#${anon++}`))!
+      if (stable !== undefined) markableGroups.add(gid)
       groups.push({ id: gid, label: item.label, ...(item.icon ? { icon: item.icon } : {}) })
       groupItem.set(gid, item)
       if (heading) groupHeading.set(gid, heading)
@@ -104,7 +123,7 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], ops: MenuTre
     })
     if (kind === undefined) layout[layout.length - 1]!.push(actions[actions.length - 1]!.id)
   }
-  return { actions, groups, groupItem, groupHeading, layout: layout.filter(b => b.length > 0) }
+  return { actions, groups, groupItem, groupHeading, markableGroups, layout: layout.filter(b => b.length > 0) }
 }
 
 /**
@@ -112,8 +131,14 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], ops: MenuTre
  * its submenu row with the members that are drawn there, its separators and headings included.
  */
 export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], state: ResolvedMenuState, ops: MenuTreeOps<I>): MenuTree<I> {
-  const { actions, groups, groupItem, groupHeading, layout } = read(entries, ops)
+  const { actions, groups, groupItem, groupHeading, markableGroups, layout } = read(entries, ops)
   const r = resolve(actions, groups, state, { layout })
+
+  const marks = new Map<I, RowMarks>()
+  for (const a of actions) {
+    if (a.dynamic === true) continue
+    marks.set(a.item, { id: a.id, marks: a.close === true || a.closeLast === true ? CLOSE_MARKS : ALL_MARKS })
+  }
 
   /** A group's members as its submenu's rows: a separator between two parts, a heading where it changes. */
   const members = (list: readonly TreeAction<I>[]): TreeEntry<I>[] => {
@@ -129,7 +154,11 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], s
     }
     return out
   }
-  const submenu = (gid: string, list: readonly TreeAction<I>[]): I => ({ ...groupItem.get(gid)!, children: members(list) })
+  const submenu = (gid: string, list: readonly TreeAction<I>[]): I => {
+    const row: I = { ...groupItem.get(gid)!, children: members(list) }
+    if (markableGroups.has(gid)) marks.set(row, { id: gid, marks: ALL_MARKS })
+    return row
+  }
 
   /** A block's rows, each heading drawn once over the first row it governs. */
   const block = (rows: readonly Row<TreeAction<I>>[], flatGroups = false): TreeEntry<I>[] => {
@@ -171,5 +200,5 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], s
     text: p.text,
     hasIcon: p.hasIcon,
   }))
-  return { strip, rows }
+  return { strip, rows, marksOf: item => marks.get(item) }
 }
