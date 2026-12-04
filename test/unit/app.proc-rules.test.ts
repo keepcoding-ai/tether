@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ProcCard, ProcEvent, ProcState, UseView } from '../../src/daemon/procs.ts'
 import {
-  chipOf, commandLine, EMPTY_TEXT, groupOf, inUseDialog, memoryText, menuActions, othersUses, portRowView, portViews, procBadge, procGroups,
+  chipOf, commandLine, endedAtText, EMPTY_TEXT, groupOf, inUseDialog, memoryText, menuActions, othersUses, portRowView, portViews, procBadge, procGroups,
   rowActions, runSeparator, summaryText, timelineItem, untilText, whenText,
 } from '../../extensions/processes/proc-rules.ts'
 import { clockTime } from '../../src/daemon/proc-texts.ts'
@@ -65,9 +65,9 @@ test('row texts: time since it runs, how it ended with time and code, ports as l
   assert.equal(whenText(proc('a', { status: 'stopping' }), NOW), 'parando…')
   const at = '2026-11-11T13:41:00.000Z'
   const hm = clockTime(at).slice(0, 5)
-  assert.equal(whenText(proc('a', { status: 'exited', exit: { code: 1, at, cause: 'own' } })), `encerrou sozinho ${hm} (1)`)
-  assert.equal(whenText(proc('a', { status: 'stopped', exit: { code: 0, at, cause: 'requested' } })), `parado ${hm}`)
-  assert.equal(whenText(proc('a', { status: 'host-lost', exit: { at, cause: 'host' } })), `caiu com o anfitrião ${hm}`)
+  assert.equal(whenText(proc('a', { status: 'exited', exit: { code: 1, at, cause: 'own' } }), Date.parse(at) + 60_000), `encerrou sozinho ${hm} (1)`)
+  assert.equal(whenText(proc('a', { status: 'stopped', exit: { code: 0, at, cause: 'requested' } }), Date.parse(at) + 60_000), `parado ${hm}`)
+  assert.equal(whenText(proc('a', { status: 'host-lost', exit: { at, cause: 'host' } }), Date.parse(at) + 60_000), `caiu com o anfitrião ${hm}`)
   assert.equal(whenText(proc('a', { status: 'failed', error: 'x' })), 'não subiu')
   assert.deepEqual(portViews(proc('a', { ports: [{ port: 3000, listening: true }, { port: 27015, listening: false }] })), [
     { port: 3000, listening: true, text: 'localhost:3000 ✓', url: 'http://localhost:3000' },
@@ -132,4 +132,17 @@ test('timeline: time with seconds, who (tether for the system), the CLI\'s phras
   assert.equal(timelineItem(end).who, 'Tether')
   assert.match(timelineItem(end).time, /^\d\d:\d\d:\d\d$/)
   assert.equal(runSeparator(3), '── execução 3 ──')
+})
+
+test('date: the clock time today, "ontem" yesterday, "há N dias" before (calendar days, pt-BR)', () => {
+  const now = new Date(2026, 11, 4, 9, 30).getTime()
+  const at = (d: number, h: number, m: number): string => new Date(2026, 11, d, h, m).toISOString()
+  assert.equal(endedAtText(at(4, 0, 59), now), clockTime(at(4, 0, 59)).slice(0, 5))
+  assert.equal(endedAtText(at(3, 23, 50), now), `ontem ${clockTime(at(3, 23, 50)).slice(0, 5)}`)
+  assert.equal(endedAtText(at(2, 12, 0), now), 'há 2 dias')
+  assert.equal(endedAtText(new Date(2026, 10, 16, 0, 59).toISOString(), now), 'há 18 dias')
+  const ended = (status: ProcState['status'], when: string, code?: number): ProcState => proc('a', { status, exit: { at: when, cause: 'own', ...(code === undefined ? {} : { code }) } })
+  assert.equal(whenText(ended('exited', new Date(2026, 10, 16, 0, 59).toISOString(), 1), now), 'encerrou sozinho há 18 dias (1)')
+  assert.equal(whenText(ended('stopped', at(3, 23, 50)), now), `parado ontem ${clockTime(at(3, 23, 50)).slice(0, 5)}`)
+  assert.equal(whenText(ended('exited', at(4, 8, 0), 0), now), `encerrou sozinho ${clockTime(at(4, 8, 0)).slice(0, 5)} (0)`)
 })

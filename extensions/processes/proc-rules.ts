@@ -69,7 +69,17 @@ export function procBadge(list: readonly ProcState[]): { count: number; attentio
 
 const hhmm = (iso: string): string => clockTime(iso).slice(0, 5)
 
-/** The right side of the row's first line: "rodando há 2 h", "encerrou sozinho 13:41 (1)", "parado 13:41". */
+const dayStart = (ms: number): number => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime() }
+
+/** When an end happened: the clock time if it was today, "ontem 13:41" yesterday, "há 18 dias" (the calendar days) before that. */
+export function endedAtText(iso: string, now = Date.now()): string {
+  const days = Math.round((dayStart(now) - dayStart(Date.parse(iso))) / 86_400_000)
+  if (days <= 0) return hhmm(iso)
+  if (days === 1) return `ontem ${hhmm(iso)}`
+  return `há ${days} dias`
+}
+
+/** The right side of the row's first line: "rodando há 2 h", "encerrou sozinho 13:41 (1)", "parado ontem 13:41", "parado há 18 dias". */
 export function whenText(p: ProcState, now = Date.now()): string {
   if (p.status === 'running') {
     if (p.external) return 'externo (adotado)'
@@ -79,7 +89,7 @@ export function whenText(p: ProcState, now = Date.now()): string {
   if (p.status === 'stopping') return 'parando…'
   if (p.status === 'failed') return statusText(p)
   const base = statusText({ status: p.status })
-  const at = p.exit?.at ? ` ${hhmm(p.exit.at)}` : ''
+  const at = p.exit?.at ? ` ${endedAtText(p.exit.at, now)}` : ''
   const code = p.status === 'exited' && typeof p.exit?.code === 'number' ? ` (${p.exit.code})` : ''
   return `${base}${at}${code}`
 }
