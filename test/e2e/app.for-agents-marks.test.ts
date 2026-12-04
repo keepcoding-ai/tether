@@ -23,6 +23,7 @@ import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -219,7 +220,7 @@ test('for-agents marks: the four pills, the seven tabs and the status bar line, 
     // the person opens it, and the line is there: the owner and the last thing it did.
     assert.equal(await detailsOpen(), false, 'the extension did not open the status bar')
     await tabOf(page, waiting).click({ button: 'right' })
-    await page.locator('#ctx-menu li', { hasText: 'Mostrar barra de status' }).click()
+    await clickCtxItem(page, 'Mostrar barra de status')
     await page.waitForFunction(id => document.querySelector(`.panel[data-slot-id="${id}"]`)?.getAttribute('data-details') === 'true', waiting)
     await page.waitForFunction(id => !document.querySelector(`.panel[data-slot-id="${id}"]`)?.textContent?.includes('Na fila'), waiting, { timeout: 60_000 })
     await page.waitForTimeout(400)

@@ -29,6 +29,7 @@ import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { removeHome, sleep, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -326,7 +327,7 @@ test('for-agents flow: the scene of section 8 with fake agents and the owner dri
     await page.keyboard.press('Backspace')
     await tab.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    await page.locator('#ctx-menu > li', { hasText: /^\s*Devolver a Atrium\s*$/ }).click()
+    await clickCtxItem(page, 'Devolver a Atrium')
     await until(() => api.objects.get('pane', P2, 'hand') === undefined, 'the hand given back')
     await noticed(/o usuário devolveu a guia fake · bancada/, 'the owner told the guia was given back')
     try {
