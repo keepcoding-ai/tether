@@ -28,6 +28,7 @@ import type { LinkElementOptions } from './link-element.ts'
 import type { BrowserOpener } from './link-menu.ts'
 import type { ProjectFolder } from './workspace.ts'
 import type { AgentUi } from './agent-ui.ts'
+import type { TabMenuGroup } from './tab-menu-groups.ts'
 import type { ProfileOption } from './profile-options.ts'
 import type { AttentionHandle, AttentionRaise, Badge } from './seal-rules.ts'
 import type { Brand } from '../shared/brand.ts'
@@ -104,6 +105,13 @@ export interface ContextMenuItem {
    * between the icon and the label. Ignored when the app has no such agent.
    */
   agent?: string
+  /**
+   * Where the row goes in the menu of an agent's tab (`panes.tabMenu`, `agents.tabMenu`), which gathers its rows in submenus:
+   * 'agent' ("Agente"), 'new' ("Novo"), 'sleep' ("Dormir"), 'folder' ("Pasta e link"), 'settings' ("Ajustes"). A group with a
+   * single row shows it in the line. With no group the row goes to a submenu named for the extension (a `place: 'top'` row stays
+   * on top). A heading or a separator belongs to the group of the row that follows it. A row with `children` stays in the menu's line.
+   */
+  group?: TabMenuGroup
   children?: readonly ContextMenuRow[]
 }
 export type ContextMenuEntry = ContextMenuItem | 'sep'

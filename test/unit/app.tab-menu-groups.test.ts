@@ -17,7 +17,8 @@ const ops: TabMenuOps<E> = {
   submenu: (label, _icon, children) => ({ label, children }),
 }
 const item = (label: string, group?: TabMenuGroup): Item => ({ label, ...(group ? { group } : {}) })
-const head = (heading: string): Heading => ({ heading })
+const SEP: E = 'sep'
+const head =(heading: string): Heading => ({ heading })
 
 /** A menu as text: a submenu is `Label[a, b]`, a separator `—`, a heading `# text`. */
 function show(rows: readonly E[]): string[] {
@@ -95,7 +96,7 @@ describe('groupedTabMenu', () => {
   test('a heading and a separator inside a group are rows of its submenu; those left trailing are dropped', () => {
     const out = groupedTabMenu({
       ...core, top: [],
-      providers: [{ name: 'Regência', rows: [head('O que é de X'), item('Ver guias', 'agent'), 'sep', item('Pausar', 'agent'), 'sep', head('sobra')] }],
+      providers: [{ name: 'Regência', rows: [head('O que é de X'), item('Ver guias', 'agent'), SEP, item('Pausar', 'agent'), SEP, head('sobra')] }],
     }, ops)
     assert.equal(show(out)[0], 'Agente[# O que é de X, Ver guias, —, Pausar]')
   })

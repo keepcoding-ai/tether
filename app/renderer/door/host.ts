@@ -105,7 +105,7 @@ export class DoorHost {
   }
 
   private readonly deskMenus = new Set<{ ext: string; fn: (deskId: string) => ContextMenuRow[] }>()
-  private readonly paneMenus = new Set<{ ext: string; fn: (pane: PaneInfo) => ContextMenuRow[]; top: boolean }>()
+  private readonly paneMenus = new Set<{ ext: string; name: string; fn: (pane: PaneInfo) => ContextMenuRow[]; top: boolean }>()
   private readonly deskListeners = new Set<() => void>()
   private readonly markListeners = new Set<(paneId: string | undefined) => void>()
   /** When each slot's attention was first seen here (the daemon stamps none). */
@@ -217,6 +217,12 @@ export class DoorHost {
     return pane ? collect([...this.paneMenus].filter(p => !p.top), pane, 'panes.tabMenu') : []
   }
 
+  /** The same rows as `paneMenuItems`, a provider at a time with its extension's name (an agent tab's menu groups them). */
+  paneMenuSources(pane: PaneInfo | undefined): { name: string; rows: ContextMenuRow[] }[] {
+    if (!pane) return []
+    return [...this.paneMenus].filter(p => !p.top).map(p => ({ name: p.name, rows: collect([p], pane, 'panes.tabMenu') }))
+  }
+
   /** The extensions' rows for the top of a pane's menu (`place: 'top'`; empty when none registered). */
   paneMenuTop(pane: PaneInfo | undefined): ContextMenuRow[] {
     return pane ? collect([...this.paneMenus].filter(p => p.top), pane, 'panes.tabMenu') : []
@@ -230,8 +236,9 @@ export class DoorHost {
     return toDisposable(() => { this.deskMenus.delete(entry) })
   }
 
-  paneMenu(ext: string, fn: (pane: PaneInfo) => ContextMenuRow[], opts?: TabMenuPlace): IDisposable {
-    const entry = { ext, fn, top: opts?.place === 'top' }
+  /** `name`: what the Extensions screen calls the extension (the label of its submenu in an agent tab's menu). */
+  paneMenu(ext: string, fn: (pane: PaneInfo) => ContextMenuRow[], opts?: TabMenuPlace, name = ext): IDisposable {
+    const entry = { ext, name, fn, top: opts?.place === 'top' }
     this.paneMenus.add(entry)
     return toDisposable(() => { this.paneMenus.delete(entry) })
   }
