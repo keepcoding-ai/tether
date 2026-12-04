@@ -102,3 +102,21 @@ test('the search sees each way of finding links, and not an anchored check', () 
     "shown = shown.replace(/tether-file:\/\/[^/?#]*\/?/gi, '')",
   ]) assert.deepEqual(detections(good), [], good)
 })
+
+// The gesture of a card that opens a target (click opens, Alt peeks, Ctrl peeks large) has one rule: app/shared/card-gesture.ts.
+// No other source reads altKey/ctrlKey/metaKey into an `alt:` / `ctrl:` of how to open: ask `cardHow(ev)`.
+const HOW_BY_HAND = /\balt\s*:\s*[\w.?]+\.altKey|\bctrl\s*:\s*[\w.?]+\.(?:ctrlKey|metaKey)/
+
+test('no card reads the modifier keys by hand to open a target: use cardHow (app/shared/card-gesture.ts)', () => {
+  const found: string[] = []
+  for (const root of ROOTS) {
+    for (const file of sources(join(ROOT, root))) {
+      const name = relative(ROOT, file).replaceAll('\\', '/')
+      if (name === 'app/shared/card-gesture.ts') continue
+      if (HOW_BY_HAND.test(withoutComments(readFileSync(file, 'utf8')))) found.push(name)
+    }
+  }
+  assert.deepEqual(found, [], 'read the keys of a card click with cardHow(ev)')
+  for (const bad of ['open(id, { alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey })', 'x({ ctrl: e.metaKey })']) assert.ok(HOW_BY_HAND.test(bad), bad)
+  for (const good of ['open(id, cardHow(ev))', 'if (ev.altKey) solo(id)', "{ alt: false, ctrl: false }"]) assert.ok(!HOW_BY_HAND.test(good), good)
+})
