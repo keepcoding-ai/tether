@@ -1,0 +1,167 @@
+// The DOM widgets of the rich mode: bullet glyph, task box, fence language label, rendered table.
+// Every widget is built from text alone (never innerHTML), and a task box writes exactly one character.
+import { EditorSelection } from '@codemirror/state'
+import { EditorView, WidgetType } from '@codemirror/view'
+import type { WidgetKit } from './decorate.ts'
+import { taskToggle, type MdInline, type MdLinkTarget, type MdTableModel } from './syntax.ts'
+
+export interface WidgetHost {
+  openLink(target: MdLinkTarget, ev: MouseEvent): void
+}
+
+const BULLETS = ['•', '◦', '▪']
+
+class BulletWidget extends WidgetType {
+  readonly depth: number
+  constructor(depth: number) {
+    super()
+    this.depth = depth
+  }
+  override toDOM(view: EditorView): HTMLElement {
+    const s = view.dom.ownerDocument.createElement('span')
+    s.className = 'md-bullet'
+    s.textContent = BULLETS[this.depth % BULLETS.length]!
+    return s
+  }
+  override eq(o: BulletWidget): boolean {
+    return o.depth === this.depth
+  }
+}
+
+class TaskWidget extends WidgetType {
+  readonly checked: boolean
+  constructor(checked: boolean) {
+    super()
+    this.checked = checked
+  }
+  override toDOM(view: EditorView): HTMLElement {
+    const doc = view.dom.ownerDocument
+    const wrap = doc.createElement('span')
+    wrap.className = 'md-task'
+    const input = doc.createElement('input')
+    input.type = 'checkbox'
+    input.checked = this.checked
+    input.tabIndex = -1
+    input.setAttribute('aria-label', this.checked ? 'Tarefa feita' : 'Tarefa a fazer')
+    // mousedown, not click: the editor must not move the selection (or lose focus) for a toggle.
+    input.addEventListener('mousedown', e => {
+      e.preventDefault()
+      if (e.button !== 0 || view.state.readOnly) return
+      const change = taskToggle(view.state, view.posAtDOM(wrap))
+      if (change) view.dispatch({ changes: change, userEvent: 'input.toggle' })
+    })
+    input.addEventListener('click', e => e.preventDefault())
+    wrap.append(input)
+    return wrap
+  }
+  override eq(o: TaskWidget): boolean {
+    return o.checked === this.checked
+  }
+  override ignoreEvent(): boolean {
+    return true
+  }
+}
+
+class FenceLabelWidget extends WidgetType {
+  readonly lang: string
+  constructor(lang: string) {
+    super()
+    this.lang = lang
+  }
+  override toDOM(view: EditorView): HTMLElement {
+    const s = view.dom.ownerDocument.createElement('span')
+    s.className = 'md-fence-label'
+    s.textContent = this.lang
+    return s
+  }
+  override eq(o: FenceLabelWidget): boolean {
+    return o.lang === this.lang
+  }
+}
+
+function renderInline(doc: Document, parts: readonly MdInline[], into: HTMLElement): void {
+  for (const p of parts) {
+    if (typeof p === 'string') {
+      into.append(p)
+      continue
+    }
+    let el: HTMLElement
+    switch (p.t) {
+      case 'strong': el = doc.createElement('strong'); el.className = 'md-strong'; renderInline(doc, p.c, el); break
+      case 'em': el = doc.createElement('em'); el.className = 'md-em'; renderInline(doc, p.c, el); break
+      case 'strike': el = doc.createElement('s'); el.className = 'md-strike'; renderInline(doc, p.c, el); break
+      case 'code': el = doc.createElement('code'); el.className = 'md-code'; el.textContent = p.text; break
+      case 'link': el = doc.createElement('span'); el.className = 'md-link'; el.dataset.href = p.href; el.title = p.href; renderInline(doc, p.c, el); break
+      case 'wikilink': el = doc.createElement('span'); el.className = 'md-wikilink'; el.dataset.wikilink = p.target; el.textContent = p.text; break
+    }
+    into.append(el)
+  }
+}
+
+class TableWidget extends WidgetType {
+  readonly model: MdTableModel
+  readonly host: WidgetHost
+  constructor(model: MdTableModel, host: WidgetHost) {
+    super()
+    this.model = model
+    this.host = host
+  }
+  override toDOM(view: EditorView): HTMLElement {
+    const doc = view.dom.ownerDocument
+    const box = doc.createElement('div')
+    box.className = 'md-table-widget'
+    const table = doc.createElement('table')
+    const [head, ...rows] = this.model.rows
+    const fill = (tr: HTMLTableRowElement, cells: MdTableModel['rows'][number], tag: 'th' | 'td') => {
+      cells.forEach((c, i) => {
+        const cell = doc.createElement(tag)
+        const align = this.model.align[i]
+        if (align) cell.style.textAlign = align
+        cell.dataset.offset = String(c.from)
+        renderInline(doc, c.inline, cell)
+        tr.append(cell)
+      })
+    }
+    if (head) fill(table.createTHead().insertRow(), head, 'th')
+    const body = table.createTBody()
+    for (const r of rows) fill(body.insertRow(), r, 'td')
+    box.append(table)
+    // A click puts the cursor in the clicked cell's source, which turns the table back into text; Ctrl+click opens a link.
+    box.addEventListener('mousedown', e => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      const target = e.target instanceof Element ? e.target : null
+      const link = target?.closest<HTMLElement>('[data-href],[data-wikilink]')
+      if (e.ctrlKey && link) {
+        const w = link.dataset.wikilink
+        const href = link.dataset.href ?? ''
+        this.host.openLink(w !== undefined ? { kind: 'wikilink', value: w } : { kind: /^[a-z][a-z0-9+.-]*:/i.test(href) ? 'url' : 'path', value: href }, e)
+        return
+      }
+      const cell = target?.closest<HTMLElement>('[data-offset]')
+      const base = view.posAtDOM(box)
+      const pos = Math.min(view.state.doc.length, base + (cell ? Number(cell.dataset.offset) : 0))
+      view.dispatch({ selection: EditorSelection.cursor(pos), scrollIntoView: true, userEvent: 'select.pointer' })
+      view.focus()
+    })
+    return box
+  }
+  override eq(o: TableWidget): boolean {
+    return o.model.source === this.model.source
+  }
+  override get estimatedHeight(): number {
+    return 16 + this.model.rows.length * 30
+  }
+  override ignoreEvent(): boolean {
+    return true
+  }
+}
+
+export function createWidgetKit(host: WidgetHost): WidgetKit {
+  return {
+    bullet: depth => new BulletWidget(depth),
+    task: checked => new TaskWidget(checked),
+    fenceLabel: lang => new FenceLabelWidget(lang),
+    table: model => new TableWidget(model, host),
+  }
+}

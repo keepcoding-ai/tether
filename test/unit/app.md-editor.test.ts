@@ -1,0 +1,188 @@
+// The DOM-free parts of the markdown note editor (app/renderer/md-editor): parser, tasks, headings, mode switch at the
+// state level, external edits. The view itself is covered by the demo probe (app/renderer/md-editor/demo/probe.mjs).
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { Compartment, EditorSelection, EditorState, type Extension } from '@codemirror/state'
+import { ensureSyntaxTree } from '@codemirror/language'
+import { history, undo, undoDepth } from '@codemirror/commands'
+import {
+  changeOrigin, externalSpec, fallbackColorize, frontmatterEnd, frontmatterRange, headings, linkAt, mdLanguageSupport,
+  minimalChange, tableModel, taskToggle, wikilinks, yamlTokens,
+} from '../../app/renderer/md-editor/syntax.ts'
+import { buildInline, buildTables, modeExtension } from '../../app/renderer/md-editor/decorate.ts'
+import { revealField, selectionLines, setPointerHeld } from '../../app/renderer/md-editor/reveal.ts'
+
+const make = (doc: string, extra: Extension = []): EditorState => {
+  const s = EditorState.create({ doc, extensions: [mdLanguageSupport(), history(), revealField, extra] })
+  ensureSyntaxTree(s, s.doc.length, 5000)
+  return s
+}
+const names = (s: EditorState): string[] => {
+  const out: string[] = []
+  ensureSyntaxTree(s, s.doc.length, 5000)!.iterate({ enter: n => { out.push(n.name) } })
+  return out
+}
+
+const NOTE = `---
+title: "Metas"
+tags: [a, b]
+count: 3
+---
+
+# Metas do soul-sdk
+
+Texto com **negrito** e [[eu-e-o-guga]].
+
+- [ ] fazer
+  - [x] feito
+1. um
+
+Setext
+======
+
+| a | b |
+|:-|-:|
+| **x** \`c\` | [l](https://e.x) |
+`
+
+test('frontmatter: closed leading block is its own node, with no markdown inside', () => {
+  const s = make(NOTE)
+  const fm = frontmatterRange(s)
+  assert.deepEqual(fm, { from: 0, to: NOTE.indexOf('---', 4) + 3 })
+  const all = names(s)
+  assert.equal(all[1], 'Frontmatter')
+  assert.ok(!all.includes('SetextHeading2'), 'the closing fence must not make a setext heading')
+  assert.equal(all.filter(n => n === 'HorizontalRule').length, 0)
+})
+
+test('frontmatter: absent when unclosed, not on the first line, or with text after the opener', () => {
+  assert.equal(frontmatterRange(make('---\ntitle: x\n\n# Heading\n')), null)
+  assert.equal(frontmatterRange(make('\n---\na: 1\n---\n')), null)
+  assert.equal(frontmatterRange(make('--- x\na: 1\n---\n')), null)
+  assert.equal(frontmatterEnd('---\na: 1\n...\nrest'), 12)
+  assert.equal(frontmatterEnd('---\na: 1\n---'), 12)
+  assert.equal(frontmatterEnd('---\na: 1\n--', false), -1)
+})
+
+test('frontmatter: typing the closing fence later turns the top into frontmatter (incremental parse)', () => {
+  let s = make('---\ntitle: x\n\n# Heading\n')
+  assert.equal(frontmatterRange(s), null)
+  s = s.update({ changes: { from: 13, insert: '---\n' } }).state
+  ensureSyntaxTree(s, s.doc.length, 5000)
+  assert.deepEqual(frontmatterRange(s), { from: 0, to: 16 })
+})
+
+test('yaml tokens: key, string, literal, comment, list dash', () => {
+  const kinds = (line: string) => yamlTokens(line).map(t => `${t.cls.replace('md-yaml-', '')}:${line.slice(t.from, t.to)}`)
+  assert.deepEqual(kinds('title: "Metas"'), ['key:title', 'string:"Metas"'])
+  assert.deepEqual(kinds('count: 3 # n'), ['key:count', 'literal:3', 'comment:# n'])
+  assert.deepEqual(kinds('  - "[[x]]"'), ['punct:-', 'string:"[[x]]"'])
+  assert.deepEqual(kinds('created: 2026-12-04'), ['key:created', 'literal:2026-12-04'])
+})
+
+test('task toggle rewrites exactly one character, both ways, from anywhere on the marker', () => {
+  const s = make(NOTE)
+  const at = NOTE.indexOf('- [ ] fazer')
+  for (const pos of [at, at + 1, at + 3]) {
+    const c = taskToggle(s, pos)
+    assert.deepEqual(c, { from: at + 3, to: at + 4, insert: 'x' })
+  }
+  const done = NOTE.indexOf('- [x] feito')
+  const c = taskToggle(s, done)!
+  assert.equal(c.to - c.from, 1)
+  assert.equal(c.insert, ' ')
+  const after = s.update({ changes: c }).state.doc.toString()
+  assert.equal(after.length, NOTE.length)
+  let diff = 0
+  for (let i = 0; i < NOTE.length; i++) if (after[i] !== NOTE[i]) diff++
+  assert.equal(diff, 1)
+  assert.equal(taskToggle(s, NOTE.indexOf('1. um')), null)
+})
+
+test('headings: ATX and setext, inline markup stripped, 1-based lines, none from frontmatter', () => {
+  const s = make(NOTE + '\n## Com **negrito** e [[alvo|rótulo]] ##\n\n```\n# not a heading\n```\n')
+  assert.deepEqual(headings(s), [
+    { level: 1, text: 'Metas do soul-sdk', line: 7 },
+    { level: 1, text: 'Setext', line: 15 },
+    { level: 2, text: 'Com negrito e rótulo', line: 22 },
+  ])
+})
+
+test('links: wikilink, markdown link and bare URL under a position', () => {
+  const s = make('Veja [[nota|a nota]], [site](https://e.x) e https://bare.example e [rel](../a.md).\n')
+  const d = s.doc.toString()
+  assert.deepEqual(linkAt(s, d.indexOf('a nota')), { kind: 'wikilink', value: 'nota' })
+  assert.deepEqual(linkAt(s, d.indexOf('site')), { kind: 'url', value: 'https://e.x' })
+  assert.deepEqual(linkAt(s, d.indexOf('bare')), { kind: 'url', value: 'https://bare.example' })
+  assert.deepEqual(linkAt(s, d.indexOf('rel')), { kind: 'path', value: '../a.md' })
+  assert.equal(linkAt(s, d.indexOf('Veja')), null)
+  assert.deepEqual(wikilinks('a [[x]] b [[y|z]]').map(w => w.target), ['x', 'y'])
+})
+
+test('table model keeps bold, code and links of the cells, and the alignment', () => {
+  const s = make(NOTE)
+  let table = null as Parameters<typeof tableModel>[1] | null
+  ensureSyntaxTree(s, s.doc.length, 5000)!.iterate({ enter: n => { if (n.name === 'Table') table = n.node } })
+  const m = tableModel(s, table!)
+  assert.deepEqual(m.align, ['left', 'right'])
+  assert.equal(m.rows.length, 2)
+  assert.deepEqual(m.rows[1]![0]!.inline, [{ t: 'strong', c: ['x'] }, ' ', { t: 'code', text: 'c' }])
+  assert.deepEqual(m.rows[1]![1]!.inline, [{ t: 'link', href: 'https://e.x', c: ['l'] }])
+})
+
+test('switching modes keeps text, selection and undo history; every mode builds its decorations', () => {
+  const modeC = new Compartment()
+  let s = make(NOTE, modeC.of(modeExtension('raw')))
+  s = s.update({ changes: { from: NOTE.indexOf('Texto'), insert: 'zz' }, userEvent: 'input.type' }).state
+  s = s.update({ selection: EditorSelection.create([EditorSelection.range(40, 60), EditorSelection.cursor(90)]) }).state
+  const text = s.doc.toString(), sel = s.selection.toJSON(), depth = undoDepth(s)
+  for (const m of ['formatted', 'rich', 'raw', 'rich', 'formatted'] as const) {
+    s = s.update({ effects: modeC.reconfigure(modeExtension(m)) }).state
+    assert.equal(s.doc.toString(), text)
+    assert.deepEqual(s.selection.toJSON(), sel)
+    assert.equal(undoDepth(s), depth)
+    if (m !== 'raw') {
+      const built = buildInline(s, 0, s.doc.length)
+      assert.ok(built.deco.size > 0)
+      if (m === 'rich') assert.ok(built.atomic.size > 0, 'rich hides markers off the cursor lines')
+      buildTables(s)
+    }
+  }
+  let undone: EditorState | null = null
+  undo({ state: s, dispatch: tr => { undone = tr.state } })
+  assert.equal(undone!.doc.toString(), NOTE)
+})
+
+test('revealed lines follow the selection, and freeze while the pointer is held', () => {
+  let s = make('a\nb\nc\nd\n')
+  s = s.update({ selection: EditorSelection.cursor(2) }).state
+  assert.deepEqual(s.field(revealField).lines, [[2, 2]])
+  s = s.update({ effects: setPointerHeld.of(true) }).state
+  s = s.update({ selection: EditorSelection.range(2, 6) }).state
+  assert.deepEqual(s.field(revealField).lines, [[2, 2]], 'frozen while held')
+  s = s.update({ effects: setPointerHeld.of(false) }).state
+  assert.deepEqual(s.field(revealField).lines, [[2, 4]])
+  assert.deepEqual(selectionLines(make('a\nb\nc', EditorState.allowMultipleSelections.of(true)).update({ selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(2), EditorSelection.cursor(4)]) }).state), [[1, 3]])
+})
+
+test('external edits: own undo step, flagged external, cursor mapped; typing is user', () => {
+  let s = make('hello world\n')
+  s = s.update({ selection: EditorSelection.cursor(6) }).state
+  const spec = externalSpec(s, { fullText: 'well, hello world\n' })!
+  const tr = s.update(spec)
+  assert.equal(changeOrigin(tr), 'external')
+  assert.equal(tr.state.doc.toString(), 'well, hello world\n')
+  assert.equal(tr.state.selection.main.head, 12)
+  assert.equal(undoDepth(tr.state), 1)
+  assert.equal(externalSpec(tr.state, { fullText: 'well, hello world\n' }), null)
+  assert.equal(changeOrigin(s.update({ changes: { from: 0, insert: 'x' }, userEvent: 'input.type' })), 'user')
+  assert.equal(changeOrigin(tr.state.update(externalSpec(tr.state, [{ from: 0, to: 4, insert: 'Well' }])!)), 'external')
+  assert.deepEqual(minimalChange('abcdef', 'abXdef'), { from: 2, to: 3, insert: 'X' })
+})
+
+test('fallback colouring: known languages tokenised, unknown ones left alone', () => {
+  const code = 'const x = "s" // c\nfoo(42)'
+  const t = fallbackColorize(code, 'ts')!.map(k => `${k.cls.replace('md-tok-', '')}:${code.slice(k.from, k.to)}`)
+  assert.deepEqual(t, ['keyword:const', 'string:"s"', 'comment:// c', 'func:foo', 'number:42'])
+  assert.equal(fallbackColorize('x', 'brainfuck'), null)
+})

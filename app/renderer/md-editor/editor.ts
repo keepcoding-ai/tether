@@ -1,0 +1,327 @@
+// The markdown note editor: one CodeMirror 6 view, three modes over the same text (raw, formatted, rich).
+// A mode switch reconfigures a single compartment: document, selection, undo history and the line at the top stay.
+// Lines and columns given to and reported by the editor are 1-based, except topLine/scrollToLine, which use a
+// 0-based fractional source line (2.5 = halfway through the third line).
+import { Compartment, EditorSelection, EditorState, Prec, type Extension } from '@codemirror/state'
+import { EditorView, crosshairCursor, drawSelection, dropCursor, keymap, lineNumbers, rectangularSelection, type Command } from '@codemirror/view'
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
+import { indentUnit } from '@codemirror/language'
+import { markdownKeymap } from '@codemirror/lang-markdown'
+import { colorizeFacet, modeExtension, widgetKitFacet } from './decorate.ts'
+import { revealField, setPointerHeld } from './reveal.ts'
+import { changeOrigin, changesOf, externalSpec, headings, linkAt, mdLanguageSupport, type Colorize, type MdChange, type MdLinkTarget } from './syntax.ts'
+import { createWidgetKit } from './widgets.ts'
+
+export type MdMode = 'raw' | 'formatted' | 'rich'
+export interface MdAppearance { fontFamily: string; fontSize: number; fontWeight: string | number; lineHeight: number; ligatures: boolean }
+export interface MdEditorOptions {
+  text: string
+  mode: MdMode
+  appearance: MdAppearance
+  wordWrap: boolean
+  lineNumbers: boolean
+  bigHeadings: boolean
+  richFont: 'ui' | 'serif'
+  /** Maximum width of the rich text column, px. */
+  richWidth: number
+  onChange(change: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void
+  onSelection?(sel: { line: number; column: number; selected: number }): void
+  onScroll?(): void
+  onFocus?(): void
+  onBlur?(): void
+  /** Colourer of fenced code (offsets relative to the code); a small built-in one covers a few languages. */
+  colorize?: Colorize
+  /** Ctrl+click on a link, wikilink or bare URL. */
+  openLink?(target: MdLinkTarget, ev: MouseEvent): void
+}
+export interface MdEditor {
+  readonly dom: HTMLElement
+  getText(): string
+  /** Apply an edit that did not come from typing (disk reload, another tab, search replace). Undoable, keeps cursor; must not fire onChange with origin 'user'. */
+  applyExternal(changes: MdChange[] | { fullText: string }): void
+  setMode(m: MdMode): void
+  getMode(): MdMode
+  setAppearance(a: MdAppearance): void
+  setWordWrap(b: boolean): void
+  setLineNumbers(b: boolean): void
+  setBigHeadings(b: boolean): void
+  setRichFont(f: 'ui' | 'serif'): void
+  setRichWidth(px: number): void
+  setReadOnly(b: boolean): void
+  /** 0-based fractional source line at the top of the viewport. */
+  topLine(): number
+  scrollToLine(line: number): void
+  /** Select (1-based lines and columns) and center. */
+  reveal(line: number, column?: number, endLine?: number, endColumn?: number): void
+  getViewState(): unknown
+  restoreViewState(s: unknown): void
+  headings(): { level: number; text: string; line: number }[]
+  focus(): void
+  hasFocus(): boolean
+  layout(): void
+  dispose(): void
+}
+
+const LIST_LINE = /^(\s*)([-*+]|\d{1,9}[.)])([ \t]|$)/
+
+/** Tab and Shift+Tab on list lines nest by the width of the line's own marker ("- " 2, "1. " 3); elsewhere they indent. */
+function listIndent(dir: 1 | -1): Command {
+  return view => {
+    const { state } = view
+    if (state.readOnly) return false
+    const lines = new Map<number, number>()
+    for (const r of state.selection.ranges) {
+      for (let n = state.doc.lineAt(r.from).number; n <= state.doc.lineAt(r.to).number; n++) {
+        const m = LIST_LINE.exec(state.doc.line(n).text)
+        if (!m) return dir > 0 ? indentMore(view) : indentLess(view)
+        lines.set(n, m[2]!.length + 1)
+      }
+    }
+    const changes: MdChange[] = []
+    for (const [n, width] of lines) {
+      const line = state.doc.line(n)
+      if (dir > 0) changes.push({ from: line.from, to: line.from, insert: ' '.repeat(width) })
+      else {
+        const ws = /^[ \t]*/.exec(line.text)![0].length
+        const cut = Math.min(ws, width)
+        if (cut) changes.push({ from: line.from, to: line.from + cut, insert: '' })
+      }
+    }
+    if (changes.length) view.dispatch({ changes, userEvent: dir > 0 ? 'input.indent' : 'delete.dedent' })
+    return true
+  }
+}
+
+const RICH_FONTS = { ui: 'var(--ui, "Segoe UI", system-ui, sans-serif)', serif: 'Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif' }
+
+interface ViewStateV1 { v: 1; selection: unknown; top: number }
+
+export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions): MdEditor {
+  const doc = parent.ownerDocument
+  const win = doc.defaultView ?? window
+  let mode: MdMode = opts.mode
+  let wordWrap = opts.wordWrap
+  let bigHeadings = opts.bigHeadings
+  let richFont = opts.richFont
+  const modeC = new Compartment(), wrapC = new Compartment(), gutterC = new Compartment(), readOnlyC = new Compartment()
+
+  const root = doc.createElement('div')
+  parent.append(root)
+  const paintRoot = () => {
+    root.className = `md-editor md-mode-${mode}` + (bigHeadings ? ' md-big-headings' : '')
+    root.style.setProperty('--md-rich-font', RICH_FONTS[richFont])
+  }
+  const applyAppearance = (a: MdAppearance) => {
+    root.style.setProperty('--md-font', a.fontFamily)
+    root.style.setProperty('--md-size', `${a.fontSize}px`)
+    root.style.setProperty('--md-weight', String(a.fontWeight))
+    root.style.setProperty('--md-line-height', String(a.lineHeight))
+    root.style.setProperty('--md-ligatures', a.ligatures ? 'contextual' : 'none')
+  }
+  paintRoot()
+  applyAppearance(opts.appearance)
+  root.style.setProperty('--md-rich-width', `${opts.richWidth}px`)
+
+  const kit = createWidgetKit({ openLink: (t, e) => opts.openLink?.(t, e) })
+  const wrapExt = () => (wordWrap || mode === 'rich' ? EditorView.lineWrapping : [])
+
+  // The held-button freeze (reveal.ts): set on a primary-button press in the content, released on any button up.
+  let releasePointer: (() => void) | null = null
+  const holdPointer = (view: EditorView) => {
+    if (releasePointer) return
+    const up = () => {
+      win.removeEventListener('mouseup', up, true)
+      win.removeEventListener('blur', up)
+      releasePointer = null
+      view.dispatch({ effects: setPointerHeld.of(false) })
+    }
+    releasePointer = up
+    win.addEventListener('mouseup', up, true)
+    win.addEventListener('blur', up)
+    view.dispatch({ effects: setPointerHeld.of(true) })
+  }
+
+  const pointer = EditorView.domEventHandlers({
+    mousedown(e, view) {
+      if (e.button !== 0) return false
+      if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+        const pos = view.posAtCoords({ x: e.clientX, y: e.clientY })
+        const target = pos === null ? null : linkAt(view.state, pos)
+        if (target) {
+          e.preventDefault()
+          opts.openLink?.(target, e)
+          return true
+        }
+      }
+      if (mode === 'rich') holdPointer(view)
+      return false
+    },
+  })
+
+  const listener = EditorView.updateListener.of(u => {
+    for (const tr of u.transactions) {
+      if (!tr.docChanged) continue
+      const state = tr.state
+      opts.onChange({ text: () => state.doc.toString(), changes: changesOf(tr), origin: changeOrigin(tr) })
+    }
+    if ((u.selectionSet || u.docChanged) && opts.onSelection) {
+      const sel = u.state.selection
+      const head = sel.main.head
+      const line = u.state.doc.lineAt(head)
+      opts.onSelection({ line: line.number, column: head - line.from + 1, selected: sel.ranges.reduce((s, r) => s + r.to - r.from, 0) })
+    }
+    if (u.focusChanged) (u.view.hasFocus ? opts.onFocus : opts.onBlur)?.()
+  })
+
+  const extensions: Extension = [
+    history(),
+    drawSelection(),
+    dropCursor(),
+    EditorState.allowMultipleSelections.of(true),
+    EditorView.clickAddsSelectionRange.of(e => e.altKey && !e.shiftKey),
+    rectangularSelection({ eventFilter: e => e.altKey && e.shiftKey }),
+    crosshairCursor({ key: 'Alt' }),
+    indentUnit.of('  '),
+    mdLanguageSupport(),
+    Prec.high(keymap.of([...markdownKeymap, { key: 'Tab', run: listIndent(1), shift: listIndent(-1) }])),
+    keymap.of([...defaultKeymap, ...historyKeymap]),
+    revealField,
+    widgetKitFacet.of(kit),
+    opts.colorize ? colorizeFacet.of(opts.colorize) : [],
+    pointer,
+    listener,
+    EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
+    modeC.of(modeExtension(mode)),
+    wrapC.of(wrapExt()),
+    gutterC.of(opts.lineNumbers ? lineNumbers() : []),
+    readOnlyC.of([]),
+  ]
+
+  const view = new EditorView({ parent: root, state: EditorState.create({ doc: opts.text, extensions }) })
+  const onScroll = () => opts.onScroll?.()
+  view.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
+
+  /** The document position at the top-left of the visible area (the anchor kept across layout changes). */
+  const topPos = (): number => {
+    const box = view.scrollDOM.getBoundingClientRect()
+    const content = view.contentDOM.getBoundingClientRect()
+    // The visual line at the top (inside a wrapped paragraph, not just its first line); the block start as a fallback.
+    const pos = view.posAtCoords({ x: content.left + 4, y: box.top + 2 }, false)
+    const block = view.lineBlockAtHeight(Math.max(0, box.top - view.documentTop))
+    return pos >= block.from && pos <= block.to ? pos : block.from
+  }
+  const topLine = (): number => {
+    const d = view.state.doc
+    const docY = Math.max(0, view.scrollDOM.getBoundingClientRect().top - view.documentTop)
+    const block = view.lineBlockAtHeight(docY)
+    const first = d.lineAt(block.from).number, last = d.lineAt(block.to).number
+    const frac = block.height > 0 ? Math.min(1, Math.max(0, (docY - block.top) / block.height)) : 0
+    return first - 1 + frac * (last - first + 1)
+  }
+  const scrollToLine = (line: number) => {
+    const d = view.state.doc
+    const n = Math.min(d.lines, Math.max(1, Math.floor(line) + 1))
+    const frac = Math.min(1, Math.max(0, line - (n - 1)))
+    const pos = d.line(n).from
+    view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 0 }) })
+    if (frac > 0.001) {
+      view.requestMeasure({
+        read: v => v.lineBlockAt(pos),
+        write: (block, v) => {
+          const docY = v.scrollDOM.getBoundingClientRect().top - v.documentTop
+          v.scrollDOM.scrollTop += block.top + frac * block.height - docY
+        },
+      })
+    }
+  }
+  const posOf = (line: number, column = 1): number => {
+    const d = view.state.doc
+    const l = d.line(Math.min(d.lines, Math.max(1, Math.floor(line))))
+    return Math.min(l.to, l.from + Math.max(0, Math.floor(column) - 1))
+  }
+  const clampedSelection = (json: unknown): EditorSelection | null => {
+    try {
+      const sel = EditorSelection.fromJSON(json)
+      const len = view.state.doc.length
+      return EditorSelection.create(sel.ranges.map(r => EditorSelection.range(Math.min(r.anchor, len), Math.min(r.head, len))), sel.mainIndex)
+    } catch {
+      return null
+    }
+  }
+
+  return {
+    dom: root,
+    getText: () => view.state.doc.toString(),
+    applyExternal(changes) {
+      const spec = externalSpec(view.state, changes)
+      if (spec) view.dispatch(spec)
+    },
+    setMode(m) {
+      if (m === mode) return
+      const top = topPos()
+      mode = m
+      paintRoot()
+      view.dispatch({
+        effects: [modeC.reconfigure(modeExtension(m)), wrapC.reconfigure(wrapExt()), EditorView.scrollIntoView(top, { y: 'start', yMargin: 0 })],
+      })
+    },
+    getMode: () => mode,
+    setAppearance(a) {
+      const top = topPos()
+      applyAppearance(a)
+      view.requestMeasure()
+      view.dispatch({ effects: EditorView.scrollIntoView(top, { y: 'start', yMargin: 0 }) })
+    },
+    setWordWrap(b) {
+      wordWrap = b
+      view.dispatch({ effects: wrapC.reconfigure(wrapExt()) })
+    },
+    setLineNumbers(b) {
+      view.dispatch({ effects: gutterC.reconfigure(b ? lineNumbers() : []) })
+    },
+    setBigHeadings(b) {
+      bigHeadings = b
+      paintRoot()
+      view.requestMeasure()
+    },
+    setRichFont(f) {
+      richFont = f
+      paintRoot()
+      view.requestMeasure()
+    },
+    setRichWidth(px) {
+      root.style.setProperty('--md-rich-width', `${px}px`)
+      view.requestMeasure()
+    },
+    setReadOnly(b) {
+      view.dispatch({ effects: readOnlyC.reconfigure(b ? EditorState.readOnly.of(true) : []) })
+    },
+    topLine,
+    scrollToLine,
+    reveal(line, column, endLine, endColumn) {
+      const anchor = posOf(line, column ?? 1)
+      const head = endLine !== undefined ? posOf(endLine, endColumn ?? 1) : anchor
+      view.dispatch({ selection: EditorSelection.single(anchor, head), effects: EditorView.scrollIntoView(EditorSelection.range(anchor, head), { y: 'center' }) })
+    },
+    getViewState: (): ViewStateV1 => ({ v: 1, selection: view.state.selection.toJSON(), top: topLine() }),
+    restoreViewState(s) {
+      const vs = s as Partial<ViewStateV1> | null
+      if (!vs || vs.v !== 1) return
+      const sel = clampedSelection(vs.selection)
+      if (sel) view.dispatch({ selection: sel })
+      if (typeof vs.top === 'number') scrollToLine(vs.top)
+    },
+    headings: () => headings(view.state),
+    focus: () => view.focus(),
+    hasFocus: () => view.hasFocus,
+    layout: () => view.requestMeasure(),
+    dispose() {
+      releasePointer?.()
+      view.scrollDOM.removeEventListener('scroll', onScroll)
+      view.destroy()
+      root.remove()
+    },
+  }
+}
+
+export type { Colorize, MdChange, MdLinkTarget, MdToken } from './syntax.ts'
