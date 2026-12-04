@@ -108,8 +108,11 @@ export class PerfPanel implements IContentRenderer {
   init(params: GroupPanelPartInitParameters): void {
     this.id = params.api.id
     this.element.dataset.perfId = this.id
-    this.paneVisible = params.api.isVisible
-    this.disposers.push(params.api.onDidVisibilityChange(e => { this.paneVisible = e.isVisible; this.sync() }))
+    // The peek card hands a stub api (always visible, no event): the optional calls keep it working there.
+    const api = params.api as Partial<typeof params.api>
+    this.paneVisible = api.isVisible ?? true
+    const sub = api.onDidVisibilityChange?.(e => { this.paneVisible = e.isVisible; this.sync() })
+    if (sub) this.disposers.push(sub)
     const onWindow = (): void => this.sync()
     document.addEventListener('visibilitychange', onWindow)
     this.disposers.push({ dispose: () => document.removeEventListener('visibilitychange', onWindow) })
