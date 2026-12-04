@@ -5,7 +5,8 @@ import { icon, ICON_NAMES, type IconName } from './icons.ts'
 import { badgeView, stateView, type StatusEntry, type StatusMenuEntry, type StatusRegistry } from './status-rules.ts'
 
 export interface StatusBarDeps {
-  contextMenu(x: number, y: number, entries: StatusMenuEntry[]): void
+  /** `ext`: the extension that declared the status item (a row without an id gets one derived from it). */
+  contextMenu(x: number, y: number, entries: StatusMenuEntry[], ext: string): void
 }
 
 export class StatusBar {
@@ -113,7 +114,7 @@ export class StatusBar {
       if (!entries?.length) return
       ev.preventDefault()
       this.close()
-      this.deps.contextMenu(ev.clientX, ev.clientY, entries)
+      this.deps.contextMenu(ev.clientX, ev.clientY, entries, e.desc.extension)
     })
     return wrap
   }

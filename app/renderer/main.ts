@@ -51,7 +51,9 @@ import { setSelectMenu, type SelectMenu } from './select-button.ts'
 import { createSessionsMenu, type SessionsMenu } from './sessions-menu.ts'
 import { createQuickMenu, type QuickMenu } from './quick-menu.ts'
 import { setupToolbarOverflow } from './toolbar-overflow.ts'
-import { CLOSE_LABEL, LINK_LABEL, isCloseLabel, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
+import { CLOSE_LABEL, LINK_ID, LINK_LABEL, PEEK_ID, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
+import { withExtRowIds } from './menu-row-ids.ts'
+import { groupId } from '../shared/actions/types.ts'
 import { GROUP_SUBMENUS, groupedTabMenu, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
 import type { SearchTab } from './session-search-rules.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
@@ -751,10 +753,10 @@ function setupDock(): void {
     optionsMenu: (x, y, opener) => {
       // A radio pair: the leading icon is the mark (filled = chosen). A ui from before the setting reads as the default.
       const label = ui.fixedDeskLabel ?? DEFAULT_UI.fixedDeskLabel
-      const radio = (value: typeof label, text: string): MenuItem => ({ icon: label === value ? 'radio-button-fill' : 'circle', label: text, run: () => window.tether.setUi({ ...ui, fixedDeskLabel: value }) })
+      const radio = (value: typeof label, text: string): MenuItem => ({ id: value === 'icon' ? 'desk.label-icon' : 'desk.label-icon-name', icon: label === value ? 'radio-button-fill' : 'circle', label: text, run: () => window.tether.setUi({ ...ui, fixedDeskLabel: value }) })
       const dim = (level: DimLevel | null, text: string): MenuItem => {
         const chosen = level === null ? !ui.dimUnfocused : ui.dimUnfocused && ui.dimLevel === level
-        return { icon: chosen ? 'radio-button-fill' : 'circle', label: text, run: () => window.tether.setUi(level === null ? { ...ui, dimUnfocused: false } : { ...ui, dimUnfocused: true, dimLevel: level }) }
+        return { id: level === null ? 'ui.dim-off' : `ui.dim-${level}`, icon: chosen ? 'radio-button-fill' : 'circle', label: text, run: () => window.tether.setUi(level === null ? { ...ui, dimUnfocused: false } : { ...ui, dimUnfocused: true, dimLevel: level }) }
       }
       showContextMenu(x, y, [
       { heading: 'Mesas fixas' },
@@ -762,8 +764,8 @@ function setupDock(): void {
       radio('iconName', 'Exibir ícone e nome'),
       SEP,
       { heading: 'Aparência' },
-      { icon: 'minus', label: 'Exibir linha colorida', checked: ui.deskLine, run: () => window.tether.setUi({ ...ui, deskLine: !ui.deskLine }) },
-      { icon: 'square-half', label: 'Exibir cor ao redor da guia ativa', checked: ui.tabBorder, run: () => window.tether.setUi({ ...ui, tabBorder: !ui.tabBorder }) },
+      { id: 'ui.desk-line', icon: 'minus', label: 'Exibir linha colorida', checked: ui.deskLine, run: () => window.tether.setUi({ ...ui, deskLine: !ui.deskLine }) },
+      { id: 'ui.tab-border', icon: 'square-half', label: 'Exibir cor ao redor da guia ativa', checked: ui.tabBorder, run: () => window.tether.setUi({ ...ui, tabBorder: !ui.tabBorder }) },
       SEP,
       // The dim is a single choice: off is one of the levels.
       { heading: 'Escurecer janelas sem foco' },
@@ -830,7 +832,7 @@ function padMenuEntries(id: string): MenuEntry[] {
   const items: MenuEntry[] = [{ heading: sidebars?.padTitle(id) ?? id }, ...core]
   // The pad's own items (the explorer's "Seguir" and "Revelar" toggles) come after the core's.
   const own = sidebars?.shownView(id)?.menu?.() ?? []
-  if (own.length) items.push(SEP, ...fromExtMenu(own))
+  if (own.length) items.push(SEP, ...fromExtMenu(own, padRegistry.get(id)?.extension))
   return items
 }
 
@@ -842,11 +844,11 @@ function padCoreItems(id: string): (MenuItem | typeof SEP)[] {
   if (!bars || !pad || !side) return []
   const open = bars.isOpen(id)
   const items: (MenuItem | typeof SEP)[] = [
-    { icon: open ? 'x' : (pad.icon as IconName), label: open ? `Fechar ${pad.title}` : `Abrir ${pad.title}`, run: () => bars.toggle(id) },
+    { id: 'pad.toggle', icon: open ? 'x' : (pad.icon as IconName), label: open ? `Fechar ${pad.title}` : `Abrir ${pad.title}`, run: () => bars.toggle(id) },
     SEP,
-    { icon: side === 'left' ? 'arrow-line-right' : 'arrow-line-left', label: `Mover para a barra ${SIDE_LABEL[otherSide(side)]}`, run: () => bars.move(id) },
+    { id: 'pad.move-to-other-side', icon: side === 'left' ? 'arrow-line-right' : 'arrow-line-left', label: `Mover para a barra ${SIDE_LABEL[otherSide(side)]}`, run: () => bars.move(id) },
   ]
-  if (bars.isMoved(id)) items.push({ icon: 'arrow-counter-clockwise', label: `Restaurar posição padrão (barra ${SIDE_LABEL[pad.defaultSide]})`, run: () => bars.restore(id) })
+  if (bars.isMoved(id)) items.push({ id: 'pad.reset-location', icon: 'arrow-counter-clockwise', label: `Restaurar posição padrão (barra ${SIDE_LABEL[pad.defaultSide]})`, run: () => bars.restore(id) })
   return items
 }
 
@@ -1571,7 +1573,7 @@ function loadDeskSlept(saved: string[] | undefined, keep: (id: string) => boolea
 /** "Suspender guia": a running agent that resumes its session in place, not hibernated or suspended already. */
 function suspendMenuEntry(slotId: string): MenuEntry[] {
   if (!canSuspendNow(slots.get(slotId), asleepPanes.has(slotId), suspended.has(slotId), suspended.isNoSuspend(slotId))) return []
-  return [{ icon: 'leaf', label: 'Suspender guia', run: () => { void suspendPane(slotId) } }]
+  return [{ id: 'pane.suspend', icon: 'leaf', label: 'Suspender guia', run: () => { void suspendPane(slotId) } }]
 }
 
 /** "Não suspender" / "Permitir suspender": the mark that keeps an agent pane out of the suspension (a shell is never suspended). */
@@ -1579,14 +1581,14 @@ function noSuspendMenuEntry(slotId: string): MenuEntry[] {
   const s = slots.get(slotId)
   if (!s || s.kind === 'shell') return []
   const on = suspended.isNoSuspend(slotId)
-  return [{ icon: 'push-pin', label: on ? ALLOW_SUSPEND_LABEL : NO_SUSPEND_LABEL, checked: on, run: () => setNoSuspend(slotId, !on) }]
+  return [{ id: on ? 'pane.allow-suspend' : 'pane.no-suspend', icon: 'push-pin', label: on ? ALLOW_SUSPEND_LABEL : NO_SUSPEND_LABEL, checked: on, run: () => setNoSuspend(slotId, !on) }]
 }
 
 /** "Hibernar guia": a live pane that is not restarting or stopping, nor already on its way to sleep. */
 function hibernateMenuEntry(slotId: string): MenuEntry[] {
   const slot = slots.get(slotId)
   if (!slot || !offersHibernate(slot, suspended.has(slotId), hibernations.has(slotId))) return []
-  return [{ icon: 'moon', label: 'Hibernar guia', run: () => { void hibernatePanes([slotId], `da guia "${panelTitle(slot)}"`) } }]
+  return [{ id: 'pane.hibernate', icon: 'moon', label: 'Hibernar guia', run: () => { void hibernatePanes([slotId], `da guia "${panelTitle(slot)}"`) } }]
 }
 
 /** Right-click on a desk chip. */
@@ -1603,26 +1605,26 @@ function deskMenuEntries(id: string, at: () => { x: number; y: number }, opts?: 
   const index = desks.desks.findIndex(d => d.id === id)
   const stay = opts ? { stay: true } : undefined
   const items: MenuItem[] = [
-    { icon: 'pencil-simple', label: 'Renomear', run: () => strip.startRename(id) },
-    { icon: 'palette', label: 'Cor…', run: () => { const p = at(); strip.pickColor(id, desks.desks[index]?.color ?? 'blue', p.x, p.y) } },
-    { icon: 'arrow-line-left', label: 'Nova mesa antes', run: () => { createBlankDesk('before', id, stay) } },
-    { icon: 'arrow-line-right', label: 'Nova mesa depois', run: () => { createBlankDesk('after', id, stay) } },
+    { id: 'desk.rename', icon: 'pencil-simple', label: 'Renomear', run: () => strip.startRename(id) },
+    { id: 'desk.color', icon: 'palette', label: 'Cor…', run: () => { const p = at(); strip.pickColor(id, desks.desks[index]?.color ?? 'blue', p.x, p.y) } },
+    { id: 'desk.new-before', icon: 'arrow-line-left', label: 'Nova mesa antes', run: () => { createBlankDesk('before', id, stay) } },
+    { id: 'desk.new', icon: 'arrow-line-right', label: 'Nova mesa depois', run: () => { createBlankDesk('after', id, stay) } },
   ]
-  if (index > 0) items.push({ icon: 'arrow-line-left', label: 'Mover para a esquerda', run: () => desks.move(id, index - 1) })
-  if (index < desks.desks.length - 1) items.push({ icon: 'arrow-line-right', label: 'Mover para a direita', run: () => desks.move(id, index + 1) })
-  if (index > 1) items.push({ icon: 'arrow-line-left', label: 'Mover para o início', run: () => desks.move(id, 0) })
-  if (index < desks.desks.length - 2) items.push({ icon: 'arrow-line-right', label: 'Mover para o fim', run: () => desks.move(id, desks.desks.length - 1) })
-  if (!desks.desks[index]?.asleep && desks.desks.filter(d => !d.asleep).length > 1) items.push({ icon: 'moon', label: 'Hibernar mesa', run: () => { void hibernateDesk(id) } })
-  if (desks.desks.length > 1) items.push({ icon: 'x', label: 'Fechar mesa…', danger: true, run: () => { void closeDesk(id) } })
-  if (!opts) return withDeskMenuGroup<MenuEntry>(items, fromExtMenu(door.deskMenuItems(id)), SEP, labelOfEntry, DESK_MENU_ANCHORS)
+  if (index > 0) items.push({ id: 'desk.move-left', icon: 'arrow-line-left', label: 'Mover para a esquerda', run: () => desks.move(id, index - 1) })
+  if (index < desks.desks.length - 1) items.push({ id: 'desk.move-right', icon: 'arrow-line-right', label: 'Mover para a direita', run: () => desks.move(id, index + 1) })
+  if (index > 1) items.push({ id: 'desk.move-first', icon: 'arrow-line-left', label: 'Mover para o início', run: () => desks.move(id, 0) })
+  if (index < desks.desks.length - 2) items.push({ id: 'desk.move-last', icon: 'arrow-line-right', label: 'Mover para o fim', run: () => desks.move(id, desks.desks.length - 1) })
+  if (!desks.desks[index]?.asleep && desks.desks.filter(d => !d.asleep).length > 1) items.push({ id: 'desk.hibernate', icon: 'moon', label: 'Hibernar mesa', run: () => { void hibernateDesk(id) } })
+  if (desks.desks.length > 1) items.push({ id: 'desk.close', icon: 'x', label: 'Fechar mesa…', danger: true, run: () => { void closeDesk(id) } })
+  if (!opts) return withDeskMenuGroup<MenuEntry>(items, fromExtMenu(door.deskMenuItems(id)), SEP, idOfEntry, DESK_MENU_ANCHORS)
   const rename = opts.rename
   const managed = managerDeskItems<MenuEntry>(items, {
-    place: children => ({ icon: 'arrows-left-right', label: DESK_PLACE_LABEL, run: () => {}, children }),
-    ...(rename ? { rename: { icon: 'pencil-simple', label: 'Renomear', run: () => rename() } } : {}),
-    ...(desks.desks[index]?.asleep ? { wake: { icon: 'sun', label: WAKE_DESK_LABEL, run: () => { wakeDesk(id, undefined, opts.onWake) } } } : {}),
+    place: children => ({ id: 'desk.place', icon: 'arrows-left-right', label: DESK_PLACE_LABEL, run: () => {}, children }),
+    ...(rename ? { rename: { id: 'desk.rename', icon: 'pencil-simple', label: 'Renomear', run: () => rename() } } : {}),
+    ...(desks.desks[index]?.asleep ? { wake: { id: 'desk.wake', icon: 'sun', label: WAKE_DESK_LABEL, run: () => { wakeDesk(id, undefined, opts.onWake) } } } : {}),
   }, labelOfEntry)
-  const grouped = withDeskMenuGroup<MenuEntry>(managed, fromExtMenu(door.deskMenuItems(id)), SEP, labelOfEntry, ['Hibernar mesa', WAKE_DESK_LABEL, 'Fechar mesa…'])
-  const go: MenuItem | undefined = opts.goLast ? { icon: 'arrow-right', label: GO_DESK_LABEL, pin: 'primary', run: () => { revealDesk(id) } } : undefined
+  const grouped = withDeskMenuGroup<MenuEntry>(managed, fromExtMenu(door.deskMenuItems(id)), SEP, idOfEntry, ['desk.hibernate', 'desk.wake', 'desk.close'])
+  const go: MenuItem | undefined = opts.goLast ? { id: 'desk.go', icon: 'arrow-right', label: GO_DESK_LABEL, pin: 'primary', run: () => { revealDesk(id) } } : undefined
   return managerDeskTail<MenuEntry>(grouped, fromExtMenu(opts.extra ?? []), go, SEP)
 }
 
@@ -1695,7 +1697,7 @@ function deskTree(): DeskTree {
 }
 
 /** Where the extensions' group goes in a desk pill's menu: before the first of these that is there. */
-const DESK_MENU_ANCHORS = ['Hibernar mesa', 'Fechar mesa…']
+const DESK_MENU_ANCHORS = ['desk.hibernate', 'desk.close']
 
 function movePaneToDesk(slotId: string, to: string, opts?: { inactive?: boolean }): boolean {
   if (!desks.movePanel(slotId, to, opts)) return false
@@ -3626,7 +3628,7 @@ function revealPane(id: string, start = true): void {
 
 const agentPaneListeners = new Set<(pane: AgentPane) => void>()
 /** The rows extensions add to an agent pane's tab menu (TetherUi.agents.tabMenu). */
-const agentTabMenuProviders = new Set<{ name: string; fn: (slotId: string) => ContextMenuEntry[] }>()
+const agentTabMenuProviders = new Set<{ name: string; ext: string; fn: (slotId: string) => ContextMenuEntry[] }>()
 let agentPaneSnapshot: AgentPane[] = []
 let agentPaneQueued = false
 
@@ -3946,7 +3948,7 @@ function unreadMenuEntry(slotId: string): MenuEntry[] {
   const slot = slots.get(slotId)
   if (!slot) return []
   const held = !!slot.attentionHeld
-  return [{ icon: 'bell', label: unreadLabel(held), run: () => { void setUnread(slotId, !held) } }]
+  return [{ id: held ? 'pane.mark-read' : 'pane.mark-unread', icon: 'bell', label: unreadLabel(held), run: () => { void setUnread(slotId, !held) } }]
 }
 
 const RESTART_UNREGISTERED_TIP = 'O agente ainda não registrou a sessão; reiniciar agora perderia a conversa.'
@@ -3954,9 +3956,9 @@ const RESTART_UNREGISTERED_TIP = 'O agente ainda não registrou a sessão; reini
 function restartMenuEntry(slotId: string): MenuEntry[] {
   const slot = slots.get(slotId)
   if (!slot || slot.kind === 'shell' || !isLiveSlot(slot) || slot.restarting || slot.stopping) return []
-  if (slot.canRestart) return [{ icon: 'arrow-clockwise', label: 'Reiniciar agente', run: () => { void restartAgent(slotId) } }]
+  if (slot.canRestart) return [{ id: 'pane.restart', icon: 'arrow-clockwise', label: 'Reiniciar agente', run: () => { void restartAgent(slotId) } }]
   if (slot.kind !== 'claude' && slot.kind !== 'soul' && slot.kind !== 'hands') return [] // extension agents: only with the daemon's capability
-  return [{ icon: 'arrow-clockwise', label: 'Reiniciar agente', tip: RESTART_UNREGISTERED_TIP, disabled: true, run: () => {} }]
+  return [{ id: 'pane.restart', icon: 'arrow-clockwise', label: 'Reiniciar agente', tip: RESTART_UNREGISTERED_TIP, disabled: true, run: () => {} }]
 }
 
 async function sendSetProfile(slot: SlotState, profileId: string | null, name: string, restart: boolean): Promise<void> {
@@ -3982,10 +3984,11 @@ async function sendSetProfile(slot: SlotState, profileId: string | null, name: s
 // ---------- tab context menu ----------
 
 /**
- * `pin`: how the item also shows outside the menu (ext-api MenuPin). `standalone`: it acts without the pane on screen (a closed
+ * `id`: the row's stable action id (a registry command's id when the row runs that command, else 'tab.<verb>', 'desk.<verb>'…;
+ * an extension's row without one gets a derived id, menu-row-ids.ts). `pin`: how the item also shows outside the menu (ext-api MenuPin). `standalone`: it acts without the pane on screen (a closed
  * tab's menu runs it as is). `tip`: tooltip. `children`: a submenu row (menu-submenus.ts), one level; `run` is not called.
  */
-interface MenuItem { icon: IconName; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
+interface MenuItem { id?: string; icon: IconName; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
 /** A thin line between groups of items. */
 const SEP = 'sep' as const
 /** A line naming what the items under it act on (a pad's title over its items); not an item. */
@@ -4072,9 +4075,9 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   }
   if (emblemSection) {
     const id = emblemSection; emblemSection = undefined
-    const entry: MenuItem = { icon: 'tag', label: 'Emblema…', run: () => openEmblemMenu(id, x, y) }
+    const entry: MenuItem = { id: 'tab.emblem', icon: 'tag', label: 'Emblema…', run: () => openEmblemMenu(id, x, y) }
     // The agent tab's menu has an "Ajustes ›" submenu: the emblem is one of its settings, after the profile.
-    const settings = items.findIndex(e => e !== SEP && 'children' in e && e.children && e.label === GROUP_SUBMENUS.settings.label)
+    const settings = items.findIndex(e => e !== SEP && 'children' in e && e.children && e.id === groupId(GROUP_SUBMENUS.settings.label))
     const last = items.lastIndexOf(SEP)
     if (settings >= 0) {
       const row = items[settings] as MenuItem
@@ -4161,8 +4164,17 @@ const MOVE_LABEL = 'Mover…'
 /** The tab menu's row of a slot pane: peek at it (Alt+click). */
 const PEEK_LABEL = 'Espiar'
 const CLOSE_PANEL_LABEL = 'Fechar painel…'
-/** The pins of the actions every pane menu has, for the menus pane types draw themselves. */
-const COMMON_PINS: Readonly<Record<string, MenuPin>> = { [MOVE_LABEL]: 'icon', [LINK_LABEL]: 'icon', [CLOSE_PANEL_LABEL]: 'primary', [CLOSE_LABEL]: 'primary' }
+/** The pins of the actions every pane menu has, for the menus pane types draw themselves: action id, its label, the pin. */
+const COMMON_PINS: readonly { id: string; label: string; pin: MenuPin }[] = [
+  { id: 'pane.move', label: MOVE_LABEL, pin: 'icon' },
+  { id: LINK_ID, label: LINK_LABEL, pin: 'icon' },
+  { id: 'pane.close', label: CLOSE_PANEL_LABEL, pin: 'primary' },
+  { id: TAB_CLOSE_ID, label: CLOSE_LABEL, pin: 'primary' },
+]
+/** The pin a pane type's row gets for being one of COMMON_PINS. */
+function commonPinOf(e: MenuItem): MenuPin | undefined {
+  return COMMON_PINS.find(c => isActionRow(e, c.id, c.label))?.pin
+}
 
 /** A pane type's own menu (the note's, the previews', a placeholder's) as data, read through showContextMenu. */
 function typeMenuEntries(id: string): MenuEntry[] {
@@ -4175,16 +4187,16 @@ function typeMenuEntries(id: string): MenuEntry[] {
     menuCapture = out
     try { type.tabMenu(id, 0, 0) } catch (err) { console.error('tabMenu', err) } finally { menuCapture = undefined; padSection = section }
   }
-  let pinned = out.map(e => e === SEP || 'heading' in e || e.pin || !COMMON_PINS[e.label] ? e : { ...e, pin: COMMON_PINS[e.label] })
+  let pinned = out.map(e => { if (e === SEP || 'heading' in e || e.pin) return e; const pin = commonPinOf(e); return pin ? { ...e, pin } : e })
   // Every tab can be peeked at, as with Alt+click (the hint names it): the same card for any type. It sits in the
   // see/open group, before the floor (the close is always the last act).
-  if (!pinned.some(e => e !== SEP && 'label' in e && e.label === PEEK_LABEL)) {
-    const peek: MenuEntry = { icon: 'eye', label: PEEK_LABEL, trail: Object.assign(document.createElement('kbd'), { textContent: peekKey(IS_MAC) }), run: () => peekPane(id) }
+  if (!pinned.some(e => e !== SEP && 'label' in e && isActionRow(e, PEEK_ID, PEEK_LABEL))) {
+    const peek: MenuEntry = { id: PEEK_ID, icon: 'eye', label: PEEK_LABEL, trail: Object.assign(document.createElement('kbd'), { textContent: peekKey(IS_MAC) }), run: () => peekPane(id) }
     pinned = withRowBeforeFloor<MenuEntry>(pinned, SEP, peek)
   }
   return withTabMenuBasics<MenuEntry>(pinned, SEP, {
-    link: { icon: 'link', label: LINK_LABEL, pin: 'icon', run: () => copyPaneLink(id) },
-    close: { icon: 'x', label: CLOSE_LABEL, pin: 'primary', run: () => closeGuide(id) },
+    link: { id: LINK_ID, icon: 'link', label: LINK_LABEL, pin: 'icon', run: () => copyPaneLink(id) },
+    close: { id: TAB_CLOSE_ID, icon: 'x', label: CLOSE_LABEL, pin: 'primary', run: () => closeGuide(id) },
   })
 }
 
@@ -4204,8 +4216,8 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
   if (opts.from !== 'manager') return base
   const owner = framePadOf(id)?.panelId
   const canFocus = !owner || !!findPanel(owner) || !!liveTypeOf(paneTypes, owner)?.closedEntry?.(owner)
-  const focus: MenuItem = { icon: 'arrow-right', label: FOCUS_GUIDE_LABEL, pin: 'primary', run: () => focusGuide(id), ...(canFocus ? {} : { disabled: true, tip: 'O painel dono desta guia não existe mais: mova a guia para outro lugar' }) }
-  const close: MenuItem = { icon: 'x', label: CLOSE_GUIDE_LABEL, pin: 'primary', run: () => closeGuide(id) }
+  const focus: MenuItem = { id: 'tab.focus', icon: 'arrow-right', label: FOCUS_GUIDE_LABEL, pin: 'primary', run: () => focusGuide(id), ...(canFocus ? {} : { disabled: true, tip: 'O painel dono desta guia não existe mais: mova a guia para outro lugar' }) }
+  const close: MenuItem = { id: TAB_CLOSE_ID, icon: 'x', label: CLOSE_GUIDE_LABEL, pin: 'primary', run: () => closeGuide(id) }
   const rest = base.map((e): MenuEntry => {
     if (e === SEP || 'heading' in e || e.pin !== 'primary') return e
     const { pin: _pin, ...unpinned } = e
@@ -4214,13 +4226,13 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
   if (!opts.rename && !opts.extra?.length && !opts.goLast) return [focus, close, SEP, ...rest]
   // A pane type with its own rename (the note renames its file) keeps its row.
   const renameRun = opts.rename && !hasOwnRename(liveTypeOf(paneTypes, id), slots.has(id)) ? opts.rename : undefined
-  const renameRow = renameRun ? { icon: 'pencil-simple' as const, label: 'Renomear…', run: () => renameRun() } : undefined
+  const renameRow = renameRun ? { id: 'pane.rename', icon: 'pencil-simple' as const, label: 'Renomear…', run: () => renameRun() } : undefined
   const full = opts.goLast ? {
-    go: { ...focus, label: GO_PANE_LABEL },
-    close: { icon: 'x' as const, label: CLOSE_GUIDE_LABEL, run: () => closeGuide(id) },
-    ...(asleepPanes.has(id) && slots.has(id) ? { wake: { icon: 'sun' as const, label: WAKE_PANE_LABEL, run: () => { void startSlot(id).then(a => opts.onWake?.(a)) } } } : {}),
+    go: { ...focus, id: 'tab.go', label: GO_PANE_LABEL },
+    close: { id: TAB_CLOSE_ID, icon: 'x' as const, label: CLOSE_GUIDE_LABEL, run: () => closeGuide(id) },
+    ...(asleepPanes.has(id) && slots.has(id) ? { wake: { id: 'tab.wake', icon: 'sun' as const, label: WAKE_PANE_LABEL, run: () => { void startSlot(id).then(a => opts.onWake?.(a)) } } } : {}),
     // The emblem belongs to the tab: only a pane with one (findPanel above) wears it, wherever its desk is.
-    emblem: { icon: 'tag' as const, label: EMBLEM_LABEL, run: () => { const p = at(); openEmblemMenu(id, p.x, p.y) } },
+    emblem: { id: 'tab.emblem', icon: 'tag' as const, label: EMBLEM_LABEL, run: () => { const p = at(); openEmblemMenu(id, p.x, p.y) } },
   } : undefined
   if (full && opts.groups) {
     const g = opts.groups
@@ -4231,7 +4243,7 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
       const { pin: _pin, ...unpinned } = e
       return unpinned
     })
-    const peekRow: MenuEntry | undefined = g.peek ? { icon: 'eye', label: PEEK_LABEL, ...(g.peekHint ? { trail: Object.assign(document.createElement('kbd'), { textContent: g.peekHint }) } : {}), run: () => g.peek?.() } : undefined
+    const peekRow: MenuEntry | undefined = g.peek ? { id: PEEK_ID, icon: 'eye', label: PEEK_LABEL, ...(g.peekHint ? { trail: Object.assign(document.createElement('kbd'), { textContent: g.peekHint }) } : {}), run: () => g.peek?.() } : undefined
     return managerGroupedEntries<MenuEntry>(own, top, {
       ...(renameRow ? { rename: renameRow } : {}),
       extra: fromExtMenu(opts.extra ?? []),
@@ -4263,12 +4275,17 @@ function basePaneEntries(id: string, forManager = false, withTop = true): MenuEn
   const pane = describePane(id)
   // In a manager an extension's `primary` is an icon: the two primaries of its bar are the guide's own (and a `highlight`).
   const ext = (rows: ContextMenuRow[]): MenuEntry[] => fromExtMenu(forManager ? rows.map(r => (r !== 'sep' && !('heading' in r) && r.pin === 'primary' ? { ...r, pin: 'icon' as const } : r)) : rows)
-  const withFloor = withPaneMenuItems<MenuEntry>(own, ext(door.paneMenuItems(pane, forManager)), SEP, e => e !== SEP && 'label' in e && (e.label === LINK_LABEL || isCloseLabel(e.label)))
+  const withFloor = withPaneMenuItems<MenuEntry>(own, ext(door.paneMenuItems(pane, forManager)), SEP, e => e !== SEP && 'label' in e && (isLinkRow(e) || isCloseRow(e)))
   return withTop ? withPaneMenuTop<MenuEntry>(withFloor, ext(door.paneMenuTop(pane, forManager)), SEP) : withFloor
 }
 
-/** An extension's menu rows (items, separators, headings, one level of submenu) as the core's menu entries. */
-function fromExtMenu(entries: readonly ContextMenuRow[]): MenuEntry[] {
+/**
+ * An extension's menu rows (items, separators, headings, one level of submenu) as the core's menu entries, each with its id.
+ * `ext`: the extension that gave the rows, when the caller knows it: a row without an id gets one derived from it and its
+ * label (menu-row-ids.ts). Rows that went through the door's providers have theirs already.
+ */
+function fromExtMenu(rows: readonly ContextMenuRow[], ext?: string): MenuEntry[] {
+  const entries = ext ? withExtRowIds(rows, ext) : rows
   return entries.map((e): MenuEntry => {
     if (e === 'sep') return SEP
     if ('heading' in e) return { heading: String(e.heading) }
@@ -4288,6 +4305,11 @@ function toExtEntries(entries: readonly MenuEntry[]): ContextMenuEntry[] {
   })
 }
 
+/** An entry's action id (none for a separator, a heading or a row without one). */
+function idOfEntry(e: MenuEntry): string | undefined {
+  return e === SEP || 'heading' in e ? undefined : e.id
+}
+
 /** An entry's label (none for a separator or a heading). */
 function labelOfEntry(e: MenuEntry): string | undefined {
   return e === SEP || 'heading' in e ? undefined : e.label
@@ -4303,7 +4325,7 @@ function showPaneMenu(id: string, x: number, y: number, opener?: HTMLElement, op
 function agentProviderRows(slot: SlotState): { name: string; rows: MenuEntry[] }[] {
   if (slot.kind === 'shell') return []
   return [...agentTabMenuProviders].map(p => {
-    try { return { name: p.name, rows: fromExtMenu(p.fn(slot.slotId)) } } catch (err) { console.error('agents.tabMenu', err); return { name: p.name, rows: [] } }
+    try { return { name: p.name, rows: fromExtMenu(p.fn(slot.slotId), p.ext) } } catch (err) { console.error('agents.tabMenu', err); return { name: p.name, rows: [] } }
   })
 }
 
@@ -4313,29 +4335,29 @@ function slotMenuRows(slot: SlotState) {
   const panel = findPanel(slotId)
   return {
     newPanel: [
-      { icon: 'plus', label: NEW_PANEL_LABEL, run: () => { void openNewDialog({ reference: slotId }) } },
-      { icon: 'copy', label: `${DUPLICATE_LABEL} ${PLACEMENT_LABEL.right}`, run: () => { void duplicatePanel(slotId, { level: 'pane', placement: 'right' }) } },
-      { icon: 'copy', label: `${DUPLICATE_LABEL} ${PLACEMENT_LABEL.below}`, run: () => { void duplicatePanel(slotId, { level: 'pane', placement: 'below' }) } },
-      { icon: 'square-half', label: 'Novo painel na borda do quadro…', run: () => { void openNewDialog({ reference: slotId, target: { level: 'frame', placement: 'right' } }) } },
-      { icon: 'columns', label: `${NEW_FRAME_LABEL}…`, run: () => { void openNewDialog({ reference: slotId, target: { level: 'desk', placement: 'right' } }) } },
+      { id: 'pane.new', icon: 'plus', label: NEW_PANEL_LABEL, run: () => { void openNewDialog({ reference: slotId }) } },
+      { id: 'pane.duplicate.pane.right', icon: 'copy', label: `${DUPLICATE_LABEL} ${PLACEMENT_LABEL.right}`, run: () => { void duplicatePanel(slotId, { level: 'pane', placement: 'right' }) } },
+      { id: 'pane.duplicate.pane.below', icon: 'copy', label: `${DUPLICATE_LABEL} ${PLACEMENT_LABEL.below}`, run: () => { void duplicatePanel(slotId, { level: 'pane', placement: 'below' }) } },
+      { id: 'pane.new-at-frame-edge', icon: 'square-half', label: 'Novo painel na borda do quadro…', run: () => { void openNewDialog({ reference: slotId, target: { level: 'frame', placement: 'right' } }) } },
+      { id: 'frame.new', icon: 'columns', label: `${NEW_FRAME_LABEL}…`, run: () => { void openNewDialog({ reference: slotId, target: { level: 'desk', placement: 'right' } }) } },
     ] as MenuEntry[],
-    rename: { icon: 'pencil-simple', label: 'Renomear…', run: () => { void startTabRename(slotId) } } as MenuEntry,
-    profile: { icon: 'sliders-horizontal', label: 'Trocar perfil…', standalone: true, run: () => { void switchProfile(slotId) } } as MenuEntry,
+    rename: { id: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { void startTabRename(slotId) } } as MenuEntry,
+    profile: { id: 'pane.switch-profile', icon: 'sliders-horizontal', label: 'Trocar perfil…', standalone: true, run: () => { void switchProfile(slotId) } } as MenuEntry,
     restart: restartMenuEntry(slotId),
     suspend: suspendMenuEntry(slotId),
     noSuspend: noSuspendMenuEntry(slotId),
     hibernate: hibernateMenuEntry(slotId),
     unread: unreadMenuEntry(slotId),
-    details: { icon: 'rows', label: detailsLabel(detailsOpen(panel?.params)), run: () => togglePaneDetails(slotId) } as MenuEntry,
+    details: { id: 'pane.details', icon: 'rows', label: detailsLabel(detailsOpen(panel?.params)), run: () => togglePaneDetails(slotId) } as MenuEntry,
     folder: [
-      { icon: 'link', label: LINK_LABEL, pin: 'icon', standalone: true, run: () => copyPaneLink(slotId) },
-      { icon: 'copy', label: 'Copiar pasta', standalone: true, run: () => copyFolder(slotId) },
-      { icon: 'folder-open', label: 'Abrir pasta no Explorer', standalone: true, run: () => openFolder(slotId) },
+      { id: LINK_ID, icon: 'link', label: LINK_LABEL, pin: 'icon', standalone: true, run: () => copyPaneLink(slotId) },
+      { id: 'pane.copy-folder', icon: 'copy', label: 'Copiar pasta', standalone: true, run: () => copyFolder(slotId) },
+      { id: 'pane.open-folder', icon: 'folder-open', label: 'Abrir pasta no Explorer', standalone: true, run: () => openFolder(slotId) },
     ] as MenuEntry[],
     // The same gesture as Alt+click on the tab (the hint names it): every key has a menu row. With the navigation row "Mover…".
-    peek: { icon: 'eye', label: PEEK_LABEL, trail: Object.assign(document.createElement('kbd'), { textContent: peekKey(IS_MAC) }), run: () => peek(slotId) } as MenuEntry,
-    move: { icon: 'arrow-square-out', label: MOVE_LABEL, pin: 'icon', run: () => { void openMove(slotId) } } as MenuEntry,
-    close: { icon: 'x', label: CLOSE_PANEL_LABEL, pin: 'primary', run: () => { void closePanel(slotId) } } as MenuEntry,
+    peek: { id: PEEK_ID, icon: 'eye', label: PEEK_LABEL, trail: Object.assign(document.createElement('kbd'), { textContent: peekKey(IS_MAC) }), run: () => peek(slotId) } as MenuEntry,
+    move: { id: 'pane.move', icon: 'arrow-square-out', label: MOVE_LABEL, pin: 'icon', run: () => { void openMove(slotId) } } as MenuEntry,
+    close: { id: 'pane.close', icon: 'x', label: CLOSE_PANEL_LABEL, pin: 'primary', run: () => { void closePanel(slotId) } } as MenuEntry,
   }
 }
 
@@ -4361,7 +4383,7 @@ const TAB_MENU_OPS: TabMenuOps<MenuEntry> = {
   isHeading: e => e !== SEP && 'heading' in e,
   isSubmenu: e => e !== SEP && 'children' in e && !!e.children,
   groupOf: e => (e !== SEP && 'label' in e ? e.group : undefined),
-  submenu: (label, icon, children) => ({ icon: icon as IconName, label, run: () => {}, children }),
+  submenu: (label, icon, children) => ({ id: groupId(label), icon: icon as IconName, label, run: () => {}, children }),
 }
 
 /**
@@ -4396,13 +4418,13 @@ function tidyRows(rows: readonly MenuEntry[]): MenuEntry[] {
 /** The empty pane's tab menu: new things next to it, where it lives, close. */
 function emptyMenuEntries(id: string): MenuEntry[] {
   return [
-    { icon: 'plus', label: NEW_PANEL_LABEL, run: () => { void openNewDialog({ reference: id }) } },
-    { icon: 'plus', label: `${SPLIT_EMPTY_LABEL} ${PLACEMENT_LABEL.right} ${EMPTY_SUFFIX}`, run: () => { void splitEmpty({ level: 'pane', placement: 'right' }, 'layout', id) } },
-    { icon: 'plus', label: `${SPLIT_EMPTY_LABEL} ${PLACEMENT_LABEL.below} ${EMPTY_SUFFIX}`, run: () => { void splitEmpty({ level: 'pane', placement: 'below' }, 'layout', id) } },
+    { id: 'pane.new', icon: 'plus', label: NEW_PANEL_LABEL, run: () => { void openNewDialog({ reference: id }) } },
+    { id: 'pane.split-empty.pane.right', icon: 'plus', label: `${SPLIT_EMPTY_LABEL} ${PLACEMENT_LABEL.right} ${EMPTY_SUFFIX}`, run: () => { void splitEmpty({ level: 'pane', placement: 'right' }, 'layout', id) } },
+    { id: 'pane.split-empty.pane.below', icon: 'plus', label: `${SPLIT_EMPTY_LABEL} ${PLACEMENT_LABEL.below} ${EMPTY_SUFFIX}`, run: () => { void splitEmpty({ level: 'pane', placement: 'below' }, 'layout', id) } },
     SEP,
-    { icon: 'arrow-square-out', label: MOVE_LABEL, pin: 'icon', run: () => { void openMove(id) } },
+    { id: 'pane.move', icon: 'arrow-square-out', label: MOVE_LABEL, pin: 'icon', run: () => { void openMove(id) } },
     SEP,
-    { icon: 'x', label: 'Fechar', run: () => { const p = findPanel(id); if (p) removeAnyPanel(p) } },
+    { id: TAB_CLOSE_ID, icon: 'x', label: 'Fechar', run: () => { const p = findPanel(id); if (p) removeAnyPanel(p) } },
   ]
 }
 
@@ -4757,7 +4779,7 @@ function linkMenuEntries(target: LinkTarget, origin: LinkOrigin): MenuEntry[] {
   return plan.map((line): MenuEntry => {
     if (line === 'sep') return SEP
     const trail = line.hint ? Object.assign(document.createElement('kbd'), { textContent: line.hint }) : undefined
-    return { icon: line.icon as IconName, label: line.label, run: () => runLinkRow(line.action, target, origin), ...(trail ? { trail } : {}) }
+    return { id: `link.${line.action}`, icon: line.icon as IconName, label: line.label, run: () => runLinkRow(line.action, target, origin), ...(trail ? { trail } : {}) }
   })
 }
 
@@ -5126,9 +5148,9 @@ function onEdge(target: Target, op: 'add' | 'menu', frameId: string | undefined,
   }
   if (op === 'add') { add(); return }
   const slot = reference ? slots.get(reference) : undefined
-  const items: MenuEntry[] = [{ icon: 'plus', label: target.level === 'desk' ? 'Novo quadro aqui' : 'Novo painel aqui', run: add }]
-  if (slot && reference) items.push({ icon: 'copy', label: `Duplicar ${panelTitle(slot)} aqui`, run: () => { void duplicatePanel(reference, target) } })
-  items.push(SEP, { icon: 'arrows-out-simple', label: `${NEW_PANEL_LABEL} (modo foco)`, run: () => { void openNewDialog({ reference, target }) } })
+  const items: MenuEntry[] = [{ id: 'desk.edge-new', icon: 'plus', label: target.level === 'desk' ? 'Novo quadro aqui' : 'Novo painel aqui', run: add }]
+  if (slot && reference) items.push({ id: 'desk.edge-duplicate', icon: 'copy', label: `Duplicar ${panelTitle(slot)} aqui`, run: () => { void duplicatePanel(reference, target) } })
+  items.push(SEP, { id: 'desk.edge-new-focused', icon: 'arrows-out-simple', label: `${NEW_PANEL_LABEL} (modo foco)`, run: () => { void openNewDialog({ reference, target }) } })
   showContextMenu(at.x, at.y, items)
 }
 
@@ -5558,7 +5580,7 @@ function setupUi(): void {
   $('btn-retry').addEventListener('click', () => window.tether.reconnect())
   setupThemeMenu()
   setupConnectionPopover()
-  statusBar = new StatusBar($('status-area'), statusRegistry, { contextMenu: (x, y, entries) => showContextMenu(x, y, entries.map(e => e === 'sep' ? SEP : { ...e, icon: e.icon as IconName })) })
+  statusBar = new StatusBar($('status-area'), statusRegistry, { contextMenu: (x, y, entries, ext) => showContextMenu(x, y, fromExtMenu(entries, ext)) })
   statusBar.render()
   // The popup's Esc (the dialog's own `cancel`, when the focus is outside the chooser), its × and a click on the backdrop all cancel the way the chooser does.
   const dlgNew = $<HTMLDialogElement>('dlg-new')
@@ -6241,11 +6263,11 @@ function registerPlaceholders(manifest: ExtensionManifest, failed: boolean): voi
       has: id => placeholders.has(id) && (!t.owns || paneTypes.bySaved({ id, params: findPanel(id)?.params }) === paneTypes.get(t.id)),
       focus: id => placeholders.get(id)?.focus(),
       tabMenu: (id, x, y) => showContextMenu(x, y, [
-        { icon: 'puzzle-piece', label: 'Abrir Extensões', run: () => openExtensions() },
+        { id: 'extensions.show', icon: 'puzzle-piece', label: 'Abrir Extensões', run: () => openExtensions() },
         SEP,
-        { icon: 'arrow-square-out', label: 'Mover…', run: () => { void openMove(id) } },
+        { id: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => { void openMove(id) } },
         SEP,
-        { icon: 'x', label: 'Fechar', run: () => closeSlotless(id) },
+        { id: TAB_CLOSE_ID, icon: 'x', label: 'Fechar', run: () => closeSlotless(id) },
       ]),
     })
   }
@@ -6459,7 +6481,7 @@ function activateRendererExtensions(): void {
       },
       menus: {
         app: (item: RegistryMenuItem<CommandContext>) => add(menuRegistry.appendMenuItem(MenuId.App, item as RegistryMenuItem)),
-        context: (x, y, entries: readonly ContextMenuRow[], opener) => showContextMenu(x, y, fromExtMenu(entries), opener),
+        context: (x, y, entries: readonly ContextMenuRow[], opener) => showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener),
       },
       links: {
         follow: (target, origin) => openLink(target, origin),
@@ -6496,7 +6518,7 @@ function activateRendererExtensions(): void {
         nameOf: slotId => agentNames.nameOf(slotId),
         onDidChange: listener => { agentPaneListeners.add(listener); return add(toDisposable(() => { agentPaneListeners.delete(listener) })) },
         focus: slotId => focusAgentPane(slotId),
-        tabMenu: fn => { const entry = { name: manifest.displayName, fn }; agentTabMenuProviders.add(entry); return add(toDisposable(() => { agentTabMenuProviders.delete(entry) })) },
+        tabMenu: fn => { const entry = { name: manifest.displayName, ext: manifest.id, fn }; agentTabMenuProviders.add(entry); return add(toDisposable(() => { agentTabMenuProviders.delete(entry) })) },
         setRonda: async (slotId, change) => rondaAnswerOf(await window.tether.request(rondaSetRequest(slotId, change))),
         offRonda: async (slotId, opts) => rondaAnswerOf(await window.tether.request({ t: 'ronda-off', slotId, ...(opts?.force ? { force: true } : {}) })),
       },
