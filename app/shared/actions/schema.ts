@@ -57,6 +57,26 @@ export const LEVELS = {
   completo: { marks: { hide: true, star: true, pin: true }, pinStyle: true, reorder: true, editor: true },
 } satisfies Record<string, z.input<typeof Customization>>
 
+/** A level by name, or its keys one by one ("o app também pode ligar uma a uma"). */
+export type LevelInput = keyof typeof LEVELS | z.input<typeof Customization>
+
+/** The full set of keys of a level given by name or by its keys. */
+export function customizationOf(level: LevelInput): Customization {
+  return Customization.parse(typeof level === 'string' ? LEVELS[level] : level)
+}
+
+/**
+ * The marks of a surface as its level lets them count: a list whose mark the level turns off reads as empty, whatever
+ * the document holds (the written state never beats a stricter level; it is kept, and counts again if the level opens).
+ */
+export function withinLevel(state: ResolvedMenuState, c: Customization): ResolvedMenuState {
+  return {
+    pins: c.marks.pin ? state.pins : [],
+    starred: c.marks.star ? state.starred : [],
+    hidden: c.marks.hide ? state.hidden : [],
+  }
+}
+
 export type ActionId = z.infer<typeof ActionId>
 export type PinMode = z.infer<typeof PinMode>
 export type PinSide = z.infer<typeof PinSide>
