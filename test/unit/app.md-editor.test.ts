@@ -7,7 +7,7 @@ import { ensureSyntaxTree } from '@codemirror/language'
 import { history, undo, undoDepth } from '@codemirror/commands'
 import {
   changeOrigin, externalSpec, fallbackColorize, frontmatterEnd, frontmatterRange, headings, linkAt, mdLanguageSupport,
-  minimalChange, tableModel, taskToggle, wikilinks, yamlTokens,
+  minimalChange, refineChanges, tableModel, taskToggle, wikilinks, yamlTokens,
 } from '../../app/renderer/md-editor/syntax.ts'
 import { buildInline, buildTables, modeExtension } from '../../app/renderer/md-editor/decorate.ts'
 import { rootLook } from '../../app/renderer/md-editor/editor.ts'
@@ -179,6 +179,45 @@ test('external edits: own undo step, flagged external, cursor mapped; typing is 
   assert.equal(changeOrigin(s.update({ changes: { from: 0, insert: 'x' }, userEvent: 'input.type' })), 'user')
   assert.equal(changeOrigin(tr.state.update(externalSpec(tr.state, [{ from: 0, to: 4, insert: 'Well' }])!)), 'external')
   assert.deepEqual(minimalChange('abcdef', 'abXdef'), { from: 2, to: 3, insert: 'X' })
+})
+
+test('external edits keep the selection on the lines they leave as they were, even when the host replaces whole lines around it', () => {
+  const lines = ['1. one', '2. two tether', '3. three', '4. four']
+  const was = lines.join('\n') + '\n'
+  const now = ['1. one (edited)', lines[1], '3. three (edited)', lines[3]].join('\n') + '\n'
+  const at = was.indexOf('tether')
+  const s = make(was).update({ selection: EditorSelection.range(at, at + 6) }).state
+  // What the note panel sends for a disk reload: the whole run of lines from the first changed one to the last.
+  const wholeLines = [{ from: 0, to: was.indexOf('4. four'), insert: now.slice(0, now.indexOf('4. four')) }]
+  for (const input of [wholeLines, { fullText: now }]) {
+    const tr = s.update(externalSpec(s, input)!)
+    assert.equal(tr.state.doc.toString(), now)
+    const r = tr.state.selection.main
+    assert.equal(tr.state.sliceDoc(r.from, r.to), 'tether', 'the match on the untouched line is still selected')
+    assert.equal(r.anchor < r.head, true, 'and not turned inside out')
+  }
+  // Cursor at the start of an edited line stays there: only the end of the line changed.
+  const c = make(was).update({ selection: EditorSelection.cursor(0) }).state
+  assert.equal(c.update(externalSpec(c, wholeLines)!).state.selection.main.head, 0)
+})
+
+test('external edits: a selection whose text was replaced becomes a cursor at the start of the replacement, never an inside-out range', () => {
+  const s = make('alpha\nbeta gamma\ndelta\n').update({ selection: EditorSelection.range(12, 15) }).state
+  const tr = s.update(externalSpec(s, { fullText: 'alpha\nbeta GAMMA!\ndelta\n' })!)
+  const r = tr.state.selection.main
+  assert.deepEqual([r.anchor, r.head], [11, 11], 'the selected "amm" was replaced with the rest of its word')
+  const gone = make('abc def ghi').update({ selection: EditorSelection.range(4, 7) }).state
+  const after = gone.update(externalSpec(gone, [{ from: 2, to: 9, insert: 'XYZ' }])!).state.selection.main
+  assert.deepEqual([after.anchor, after.head], [2, 2])
+})
+
+test('refineChanges cuts a change along the lines it keeps and trims it to the differing characters', () => {
+  const doc = make('a\nb\nc\nd\n').doc
+  assert.deepEqual(refineChanges(doc, [{ from: 0, to: 6, insert: 'a!\nb\nc!\n' }]), [{ from: 1, to: 1, insert: '!' }, { from: 5, to: 5, insert: '!' }])
+  assert.deepEqual(refineChanges(doc, [{ from: 0, to: 2, insert: 'a\n' }]), [], 'a no-op change vanishes')
+  assert.deepEqual(refineChanges(doc, [{ from: 2, to: 2, insert: 'x\n' }]), [{ from: 2, to: 2, insert: 'x\n' }], 'a pure insertion')
+  const emoji = make('x\u{1F600}y').doc
+  assert.deepEqual(refineChanges(emoji, [{ from: 0, to: 4, insert: 'x\u{1F601}y' }]), [{ from: 1, to: 3, insert: '\u{1F601}' }], 'a surrogate pair is never cut in half')
 })
 
 test('fallback colouring: known languages tokenised, unknown ones left alone', () => {

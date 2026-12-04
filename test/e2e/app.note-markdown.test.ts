@@ -952,6 +952,33 @@ test('app note markdown: the lines a disk reload changed flash in the three mode
       assert.equal(readFileSync(mdPath, 'utf8'), text, `${mode}: the file is untouched`)
     }
 
+    // A reload that rewrites the lines around a selection leaves the selection on its own (unchanged) line: the disk reload
+    // replaces whole lines, and the selection inside that run used to turn into a range from the first edited line to the last
+    // (drawn as two stray bars in the rich mode, for good).
+    await setMode(page, noteId, 'rich')
+    const list = (a: string, c: string) => `# Lista\n\n1. um${a}\n2. dois alvo\n3. tres${c}\n4. quatro\n`
+    const selectionsOf = () => page.evaluate(id => ((window.__tether.note(id) as unknown) as { selections: Array<{ startLineNumber: number; endLineNumber: number }> }).selections, noteId)
+    const barsOf = () => page.evaluate(sel => (document as unknown as { querySelectorAll(s: string): { length: number } }).querySelectorAll(`${sel} .cm-selectionBackground`).length, panel(noteId))
+    writeFileSync(mdPath, list('', ''))
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, list('', '')] as const)
+    await page.waitForFunction(sel => document.querySelectorAll(`${sel} .cm-line.md-flash`).length === 0, panel(noteId), { timeout: 4000 })
+    await page.locator(`${panel(noteId)} .md-editor .cm-content`).click()
+    await page.keyboard.press('Control+f')
+    await page.locator(`${panel(noteId)} .nf-bar:not([hidden])`).waitFor()
+    await page.keyboard.type('alvo')
+    await sleep(300)
+    await page.keyboard.press('Escape')
+    assert.deepEqual((await selectionsOf()).map(s => [s.startLineNumber, s.endLineNumber]), [[4, 4]], 'the found word is selected')
+    const edited = list(' (editado)', ' (editado)')
+    writeFileSync(mdPath, edited)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, edited] as const)
+    await page.waitForFunction(sel => document.querySelectorAll(`${sel} .cm-line.md-flash`).length >= 2, panel(noteId), { timeout: 1200 })
+    await sleep(300)
+    assert.deepEqual((await selectionsOf()).map(s => [s.startLineNumber, s.endLineNumber]), [[4, 4]], 'the selection stays on the line the reload left alone')
+    assert.equal(await barsOf(), 1, 'only the found word is drawn selected: no stray bars after the reload')
+    await page.waitForFunction(sel => document.querySelectorAll(`${sel} .cm-line.md-flash`).length === 0, panel(noteId), { timeout: 4000 })
+    assert.equal(await barsOf(), 1, 'and still one when the flash is gone')
+
     // Typing is not a reload: no mark.
     await setMode(page, noteId, 'raw')
     await page.locator(`${panel(noteId)} .md-editor .cm-content`).click()
