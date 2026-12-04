@@ -186,7 +186,7 @@ test('app md-preview: Ctrl+Shift+V, GFM, nothing hostile runs, live, scroll sync
     await page.evaluate(path => window.__tether.openNote(path), mdPath)
     await page.waitForFunction(() => window.__tether.notes().length === 1 && window.__tether.notes()[0]!.text.length > 0)
     const note = (await page.evaluate(() => window.__tether.notes()))[0]!
-    await page.locator(`.note-panel[data-note-id="${note.id}"] .monaco-editor`).click()
+    await page.locator(`.note-panel[data-note-id="${note.id}"] .note-editor`).click()
     await page.waitForFunction(id => window.__tether.note(id)?.focused === true, note.id)
     cmds = await page.evaluate(() => window.__tether.commands())
     const open = cmds.find(c => c.id === 'markdown.preview')!
@@ -243,7 +243,7 @@ test('app md-preview: Ctrl+Shift+V, GFM, nothing hostile runs, live, scroll sync
 
     // 4. Typing updates the preview; so does a change from outside (editor open, then closed).
     await page.evaluate(id => window.__tether.activate(id), note.id)
-    await page.locator(`.note-panel[data-note-id="${note.id}"] .monaco-editor`).click()
+    await page.locator(`.note-panel[data-note-id="${note.id}"] .note-editor`).click()
     await page.waitForFunction(id => window.__tether.note(id)?.focused === true, note.id)
     await page.keyboard.press('Control+End')
     await page.keyboard.type('\nDigitado agora')
