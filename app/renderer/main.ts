@@ -1622,7 +1622,7 @@ function deskMenuEntries(id: string, at: () => { x: number; y: number }, opts?: 
     place: children => ({ id: 'desk.place', icon: 'arrows-left-right', label: DESK_PLACE_LABEL, run: () => {}, children }),
     ...(rename ? { rename: { id: 'desk.rename', icon: 'pencil-simple', label: 'Renomear', run: () => rename() } } : {}),
     ...(desks.desks[index]?.asleep ? { wake: { id: 'desk.wake', icon: 'sun', label: WAKE_DESK_LABEL, run: () => { wakeDesk(id, undefined, opts.onWake) } } } : {}),
-  }, labelOfEntry)
+  }, itemOfEntry)
   const grouped = withDeskMenuGroup<MenuEntry>(managed, fromExtMenu(door.deskMenuItems(id)), SEP, idOfEntry, ['desk.hibernate', 'desk.wake', 'desk.close'])
   const go: MenuItem | undefined = opts.goLast ? { id: 'desk.go', icon: 'arrow-right', label: GO_DESK_LABEL, pin: 'primary', run: () => { revealDesk(id) } } : undefined
   return managerDeskTail<MenuEntry>(grouped, fromExtMenu(opts.extra ?? []), go, SEP)
@@ -4254,13 +4254,13 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
       owner: g.owner,
       ...(g.agent !== undefined ? { agent: g.agent } : {}),
       ...(peekRow ? { peek: peekRow } : {}),
-    }, SEP, labelOfEntry)
+    }, SEP, itemOfEntry)
   }
   return managerPaneEntries<MenuEntry>(rest, [focus, close], {
     ...(renameRow ? { rename: renameRow } : {}),
     extra: fromExtMenu(opts.extra ?? []),
     ...(full ? { goLast: full } : {}),
-  }, SEP, labelOfEntry)
+  }, SEP, itemOfEntry)
 }
 
 /**
@@ -4269,7 +4269,7 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
  */
 function basePaneEntries(id: string, forManager = false, withTop = true): MenuEntry[] {
   const slot = slots.get(id)
-  // An agent's tab menu is in groups; a manager's keeps the flat rows its rules reshape by label (manager-menu-rules.ts).
+  // An agent's tab menu is in groups; a manager's keeps the flat rows its rules reshape by id (manager-menu-rules.ts).
   if (slot && !forManager) return slotGroupedEntries(slot)
   const own = slot ? slotMenuEntries(slot) : empties.has(id) ? emptyMenuEntries(id) : typeMenuEntries(id)
   const pane = describePane(id)
@@ -4310,9 +4310,9 @@ function idOfEntry(e: MenuEntry): string | undefined {
   return e === SEP || 'heading' in e ? undefined : e.id
 }
 
-/** An entry's label (none for a separator or a heading). */
-function labelOfEntry(e: MenuEntry): string | undefined {
-  return e === SEP || 'heading' in e ? undefined : e.label
+/** An entry's row as it is (its id, its label, the mark of a derived id), or none for a separator or a heading. */
+function itemOfEntry(e: MenuEntry): MenuItem | undefined {
+  return e === SEP || 'heading' in e ? undefined : e
 }
 
 /** The menu of `paneMenuEntries` at page coordinates; it does not activate the pane (the view that asked keeps its state). */
