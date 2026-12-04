@@ -47,7 +47,9 @@ type Hooks = {
   wordWrap(): { setting: boolean }
   activatePanel(id: string): void
   noteOutline(id: string): Outline | undefined
-  noteSetting(key: 'outline' | 'outlineSide', value: string): void
+  noteSetting(key: string, value: string | boolean): void
+  noteLook(id: string): { className: string; richFont: string; richWidth: string; effective: Record<string, unknown>; overrides: Record<string, unknown>; text: string; topLine: number; cursor: { lineNumber: number; column: number } | undefined } | undefined
+  noteSetPref(id: string, pref: string, value: string | boolean | undefined): void
 }
 declare const window: { __tether: Hooks }
 declare const document: { querySelectorAll(sel: string): { length: number } }
@@ -328,6 +330,51 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     // Unpinned again: the box, for the rest of the test.
     await page.locator(`${tocBox} .nb-pin`).click()
     await page.waitForFunction(id => window.__tether.noteOutline(id)?.form === 'menu', noteId)
+
+    // 8b. The look of the markdown modes (settings `bigHeadings`, `richFont`, `richWidth`, and the tab's own value over them): the
+    // class and the style change in the same editor, with the text, the cursor and the file untouched.
+    const lookOf = () => page.evaluate(id => window.__tether.noteLook(id), noteId)
+    const diskBefore = readFileSync(mdPath, 'utf8')
+    await setMode(page, noteId, 'formatted')
+    const before = (await lookOf())!
+    assert.match(before.className, /md-big-headings/, 'bigger headings by default')
+    await page.evaluate(() => window.__tether.noteSetting('bigHeadings', false))
+    await page.waitForFunction(id => !/md-big-headings/.test(window.__tether.noteLook(id)?.className ?? 'md-big-headings'), noteId)
+    const off = (await lookOf())!
+    assert.match(off.className, /md-mode-formatted/, 'still the formatted mode')
+    assert.equal(off.text, before.text, 'the text did not change')
+    assert.deepEqual(off.cursor, before.cursor, 'the cursor stayed')
+    await page.evaluate(id => window.__tether.noteSetPref(id, 'bigHeadings', true), noteId)
+    await page.waitForFunction(id => /md-big-headings/.test(window.__tether.noteLook(id)?.className ?? ''), noteId)
+    assert.match(JSON.stringify(await page.evaluate(() => window.__tether.layout())), /"bigHeadings":true/, "the layout carries the tab's own choice")
+    await page.evaluate(id => window.__tether.noteSetPref(id, 'bigHeadings', undefined), noteId)
+    await page.waitForFunction(id => !/md-big-headings/.test(window.__tether.noteLook(id)?.className ?? 'md-big-headings'), noteId)
+    await page.evaluate(() => window.__tether.noteSetting('bigHeadings', true))
+    await page.waitForFunction(id => /md-big-headings/.test(window.__tether.noteLook(id)?.className ?? ''), noteId)
+    await setMode(page, noteId, 'rich')
+    const columnWidth = () => page.locator(`${panel(noteId)} .md-mode-rich .cm-content`).evaluate(el => el.getBoundingClientRect().width)
+    assert.equal((await lookOf())!.richWidth, '820px', 'the width the mode always had')
+    assert.ok((await columnWidth()) <= 820 + 1, 'the column is at most 820 px')
+    await page.evaluate(() => window.__tether.noteSetting('richWidth', 'narrow'))
+    await page.waitForFunction(id => window.__tether.noteLook(id)?.richWidth === '640px', noteId)
+    assert.ok((await columnWidth()) <= 641, 'narrow')
+    await page.evaluate(() => window.__tether.noteSetting('richWidth', 'full'))
+    await page.waitForFunction(id => window.__tether.noteLook(id)?.richWidth === 'none', noteId)
+    assert.ok((await columnWidth()) > 900, 'the whole width of the pane')
+    await page.evaluate(id => window.__tether.noteSetPref(id, 'richWidth', 'narrow'), noteId)
+    await page.waitForFunction(id => window.__tether.noteLook(id)?.richWidth === '640px', noteId)
+    assert.equal((await lookOf())!.effective.richWidth, 'narrow', "the tab's own width over the general one")
+    await page.evaluate(id => window.__tether.noteSetPref(id, 'richWidth', undefined), noteId)
+    await page.evaluate(() => window.__tether.noteSetting('richWidth', 'medium'))
+    await page.waitForFunction(id => window.__tether.noteLook(id)?.richWidth === '820px', noteId)
+    await page.evaluate(() => window.__tether.noteSetting('richFont', 'serif'))
+    await page.waitForFunction(id => /Georgia/.test(window.__tether.noteLook(id)?.richFont ?? ''), noteId)
+    assert.match(await page.locator(`${panel(noteId)} .md-mode-rich .cm-content`).evaluate(el => getComputedStyle(el).fontFamily), /Georgia/, 'the serif font is drawn')
+    await page.evaluate(() => window.__tether.noteSetting('richFont', 'ui'))
+    await page.waitForFunction(id => !/Georgia/.test(window.__tether.noteLook(id)?.richFont ?? 'Georgia'), noteId)
+    assert.deepEqual(Object.keys((await lookOf())!.overrides).filter(k => ['bigHeadings', 'richFont', 'richWidth'].includes(k)), [], 'no own look left in the tab')
+    assert.equal((await lookOf())!.text, before.text, 'the text never changed')
+    assert.equal(readFileSync(mdPath, 'utf8'), diskBefore, 'the look typed nothing into the file')
 
     // 9. Find (Ctrl+F) in the markdown note: a bar over the editor's corner, every match in the whole text, one of them current.
     const findDoc = ['# Busca', 'A maçã vermelha e a Maçã verde.', '', '| fruta | cor |', '|---|---|', '| maçã | vermelha |', '| pera | verde |', '', 'Mais uma maçã no fim, com **maçã** em negrito.', ''].join(eol)

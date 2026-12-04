@@ -101,6 +101,22 @@ export function noteOutlineForm(input: { markdown: boolean; shape: NoteOutlineSh
   return input.side
 }
 
+/** The font of the rich mode's text (settings.json `extensions.note.richFont`): the interface's own, or a serif one. */
+export type NoteRichFont = 'ui' | 'serif'
+/** How wide the rich mode's text column is (settings.json `extensions.note.richWidth`). */
+export type NoteRichWidth = 'narrow' | 'medium' | 'wide' | 'full'
+
+export function isNoteRichFont(value: unknown): value is NoteRichFont {
+  return value === 'ui' || value === 'serif'
+}
+
+export function isNoteRichWidth(value: unknown): value is NoteRichWidth {
+  return value === 'narrow' || value === 'medium' || value === 'wide' || value === 'full'
+}
+
+/** The rich column's maximum width, px, for each choice; `null` is the whole width of the pane. `medium` is the width the mode always had. */
+export const NOTE_RICH_WIDTH_PX: Readonly<Record<NoteRichWidth, number | null>> = { narrow: 640, medium: 820, wide: 1100, full: null }
+
 /** A heading of a markdown note (1-based line), as the markdown editor finds it. */
 export interface NoteSection { level: number; text: string; line: number }
 
@@ -196,6 +212,12 @@ export interface NoteParams {
     outline?: NoteOutlineShape
     /** This tab's own side of the outline column; absent means the general setting (`extensions.note.outlineSide`). */
     outlineSide?: NoteOutlineSide
+    /** This tab's own choice of bigger headings in the formatted mode; absent means the general setting (`extensions.note.bigHeadings`). */
+    bigHeadings?: boolean
+    /** This tab's own font of the rich mode's text; absent means the general setting (`extensions.note.richFont`). */
+    richFont?: NoteRichFont
+    /** This tab's own width of the rich mode's text; absent means the general setting (`extensions.note.richWidth`). */
+    richWidth?: NoteRichWidth
   }
 }
 
@@ -204,16 +226,16 @@ export function noteParams(params: unknown): NoteParams['note'] | undefined {
   if (!params || typeof params !== 'object') return undefined
   const note = (params as { note?: unknown }).note
   if (!note || typeof note !== 'object' || typeof (note as { path?: unknown }).path !== 'string') return undefined
-  const { path, view, cwd, minimap, lineNumbers, wordWrap, mode, lang, outline, outlineSide } = note as { path: string; view?: unknown; cwd?: unknown; minimap?: unknown; lineNumbers?: unknown; wordWrap?: unknown; mode?: unknown; lang?: unknown; outline?: unknown; outlineSide?: unknown }
-  return { path, ...(view && typeof view === 'object' ? { view: view as NoteView } : {}), ...(typeof cwd === 'string' && cwd !== '' ? { cwd } : {}), ...(typeof minimap === 'boolean' ? { minimap } : {}), ...(typeof lineNumbers === 'boolean' ? { lineNumbers } : {}), ...(typeof wordWrap === 'boolean' ? { wordWrap } : {}), ...(isNoteMode(mode) ? { mode } : {}), ...(typeof lang === 'string' && lang !== '' ? { lang } : {}), ...(isNoteOutlineShape(outline) ? { outline } : {}), ...(isNoteOutlineSide(outlineSide) ? { outlineSide } : {}) }
+  const { path, view, cwd, minimap, lineNumbers, wordWrap, mode, lang, outline, outlineSide, bigHeadings, richFont, richWidth } = note as { path: string; view?: unknown; cwd?: unknown; minimap?: unknown; lineNumbers?: unknown; wordWrap?: unknown; mode?: unknown; lang?: unknown; outline?: unknown; outlineSide?: unknown; bigHeadings?: unknown; richFont?: unknown; richWidth?: unknown }
+  return { path, ...(view && typeof view === 'object' ? { view: view as NoteView } : {}), ...(typeof cwd === 'string' && cwd !== '' ? { cwd } : {}), ...(typeof minimap === 'boolean' ? { minimap } : {}), ...(typeof lineNumbers === 'boolean' ? { lineNumbers } : {}), ...(typeof wordWrap === 'boolean' ? { wordWrap } : {}), ...(isNoteMode(mode) ? { mode } : {}), ...(typeof lang === 'string' && lang !== '' ? { lang } : {}), ...(isNoteOutlineShape(outline) ? { outline } : {}), ...(isNoteOutlineSide(outlineSide) ? { outlineSide } : {}), ...(typeof bigHeadings === 'boolean' ? { bigHeadings } : {}), ...(isNoteRichFont(richFont) ? { richFont } : {}), ...(isNoteRichWidth(richWidth) ? { richWidth } : {}) }
 }
 
 /**
  * The params with the note's view replaced (or the path changed); other params are kept, the opening folder too when `note` names none.
- * `minimap`, `lineNumbers`, `wordWrap`, `mode`, `lang`, `outline` and `outlineSide`: absent keeps the stored choice, `null` clears it
- * (back to the general setting), a value sets it.
+ * `minimap`, `lineNumbers`, `wordWrap`, `mode`, `lang`, `outline`, `outlineSide`, `bigHeadings`, `richFont` and `richWidth`: absent keeps the
+ * stored choice, `null` clears it (back to the general setting), a value sets it.
  */
-export function withNote(params: Record<string, unknown> | undefined, note: Omit<NoteParams['note'], 'minimap' | 'lineNumbers' | 'wordWrap' | 'mode' | 'lang' | 'outline' | 'outlineSide'> & { minimap?: boolean | null; lineNumbers?: boolean | null; wordWrap?: boolean | null; mode?: NoteMode | null; lang?: string | null; outline?: NoteOutlineShape | null; outlineSide?: NoteOutlineSide | null }): Record<string, unknown> {
+export function withNote(params: Record<string, unknown> | undefined, note: Omit<NoteParams['note'], 'minimap' | 'lineNumbers' | 'wordWrap' | 'mode' | 'lang' | 'outline' | 'outlineSide' | 'bigHeadings' | 'richFont' | 'richWidth'> & { minimap?: boolean | null; lineNumbers?: boolean | null; wordWrap?: boolean | null; mode?: NoteMode | null; lang?: string | null; outline?: NoteOutlineShape | null; outlineSide?: NoteOutlineSide | null; bigHeadings?: boolean | null; richFont?: NoteRichFont | null; richWidth?: NoteRichWidth | null }): Record<string, unknown> {
   const current = noteParams(params)
   const cwd = note.cwd ?? current?.cwd
   const minimap = note.minimap === undefined ? current?.minimap : note.minimap ?? undefined
@@ -223,7 +245,10 @@ export function withNote(params: Record<string, unknown> | undefined, note: Omit
   const lang = note.lang === undefined ? current?.lang : note.lang ?? undefined
   const outline = note.outline === undefined ? current?.outline : note.outline ?? undefined
   const outlineSide = note.outlineSide === undefined ? current?.outlineSide : note.outlineSide ?? undefined
-  return { ...(params ?? {}), note: { path: note.path, ...(note.view ? { view: note.view } : {}), ...(cwd ? { cwd } : {}), ...(minimap !== undefined ? { minimap } : {}), ...(lineNumbers !== undefined ? { lineNumbers } : {}), ...(wordWrap !== undefined ? { wordWrap } : {}), ...(mode !== undefined ? { mode } : {}), ...(lang ? { lang } : {}), ...(outline !== undefined ? { outline } : {}), ...(outlineSide !== undefined ? { outlineSide } : {}) } }
+  const bigHeadings = note.bigHeadings === undefined ? current?.bigHeadings : note.bigHeadings ?? undefined
+  const richFont = note.richFont === undefined ? current?.richFont : note.richFont ?? undefined
+  const richWidth = note.richWidth === undefined ? current?.richWidth : note.richWidth ?? undefined
+  return { ...(params ?? {}), note: { path: note.path, ...(note.view ? { view: note.view } : {}), ...(cwd ? { cwd } : {}), ...(minimap !== undefined ? { minimap } : {}), ...(lineNumbers !== undefined ? { lineNumbers } : {}), ...(wordWrap !== undefined ? { wordWrap } : {}), ...(mode !== undefined ? { mode } : {}), ...(lang ? { lang } : {}), ...(outline !== undefined ? { outline } : {}), ...(outlineSide !== undefined ? { outlineSide } : {}), ...(bigHeadings !== undefined ? { bigHeadings } : {}), ...(richFont !== undefined ? { richFont } : {}), ...(richWidth !== undefined ? { richWidth } : {}) } }
 }
 
 /** What the tab shows: the file name. */

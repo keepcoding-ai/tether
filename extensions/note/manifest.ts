@@ -5,9 +5,17 @@
 // Every id below (commands, pane components, prefixes, setting) is already in people's files and never changes.
 import type { ExtensionManifest } from '../types.ts'
 import { NOTE_PANE_LAYOUTS } from './layouts.ts'
+import { NOTE_PREF_DEFAULTS, NOTE_PREF_GROUP_TITLES, notePrefChoices } from '../../app/shared/note-prefs.ts'
 
 const NOTE = 'Nota'
 const LOOK = 'Aparência'
+// The settings screen's sections of the note's settings (app/shared/note-prefs.ts names the groups) and each setting's place in them.
+const GENERAL = NOTE_PREF_GROUP_TITLES.general
+const MARKDOWN = NOTE_PREF_GROUP_TITLES.markdown
+const FORMATTED = NOTE_PREF_GROUP_TITLES.formatted
+const RICH = NOTE_PREF_GROUP_TITLES.rich
+const richFont = notePrefChoices('richFont')
+const richWidth = notePrefChoices('richWidth')
 
 export const manifest: ExtensionManifest = {
   id: 'note',
@@ -18,15 +26,18 @@ export const manifest: ExtensionManifest = {
   contributes: {
     paneTypes: NOTE_PANE_LAYOUTS,
     settings: {
-      wordWrap: { type: 'boolean', default: true, title: 'Quebra de linha no editor', description: 'Linhas longas quebram na largura do editor em vez de rolar para o lado.' },
-      minimap: { type: 'boolean', default: true, title: 'Minimapa nos editores', description: 'Uma miniatura do arquivo à direita do editor, para ver e saltar pelo texto.' },
-      lineNumbers: { type: 'boolean', default: true, title: 'Números de linha nos editores', description: 'Os números das linhas à esquerda do texto.' },
-      markdownOpenIn: { type: 'string', enum: ['raw', 'formatted', 'rich'], enumLabels: ['Cru', 'Formatado', 'Rico'], default: 'rich', title: 'Modo ao abrir uma nota markdown', description: 'Como uma nota markdown aparece ao abrir, quando a guia ainda não tem um modo seu: o texto cru, o texto formatado com as marcas à vista, ou rico, com as marcas escondidas.' },
-      openIn: { type: 'string', enum: ['raw', 'formatted'], enumLabels: ['Cru', 'Formatado'], default: 'formatted', title: 'Modo ao abrir um arquivo de código', description: 'Como um arquivo de código aparece ao abrir, quando a guia ainda não tem um modo seu: o texto cru, sem cores, ou formatado, com as cores da linguagem.' },
-      modeSwitcher: { type: 'string', enum: ['top', 'bottom', 'hidden'], enumLabels: ['No topo', 'No rodapé', 'Escondido'], default: 'top', title: 'Seletor de modo da nota', description: 'Onde ficam os botões Cru, Formatado e Rico: na faixa do topo da nota, numa barra no rodapé, ou escondidos (os comandos de modo continuam valendo).' },
-      outline: { type: 'string', enum: ['menu', 'side'], enumLabels: ['Caixinha', 'Lateral'], default: 'menu', title: 'Sumário', description: 'Como o sumário de uma nota markdown aparece: numa caixinha aberta pelo botão Sumário, ou numa lateral fixa ao lado do texto. Numa guia estreita ele é sempre a caixinha.' },
-      outlineSide: { type: 'string', enum: ['left', 'right'], enumLabels: ['Esquerda', 'Direita'], default: 'left', title: 'Lado da lateral', description: 'De que lado do texto fica o sumário quando ele está na lateral.' },
-      personalFolder: { type: 'string', default: '~/.tether/notes', title: 'Pasta das minhas notas', description: 'Onde "Nova nota" grava quando o destino é "Minhas notas". ~ é a sua pasta de usuário.' },
+      openIn: { type: 'string', enum: ['raw', 'formatted'], enumLabels: ['Cru', 'Formatado'], default: 'formatted', title: 'Modo ao abrir um arquivo de código', description: 'Como um arquivo de código aparece ao abrir, quando a guia ainda não tem um modo seu: o texto cru, sem cores, ou formatado, com as cores da linguagem.', section: GENERAL, order: 0 },
+      lineNumbers: { type: 'boolean', default: true, title: 'Números de linha nos editores', description: 'Os números das linhas à esquerda do texto.', section: GENERAL, order: 1 },
+      wordWrap: { type: 'boolean', default: true, title: 'Quebra de linha no editor', description: 'Linhas longas quebram na largura do editor em vez de rolar para o lado.', section: GENERAL, order: 2 },
+      minimap: { type: 'boolean', default: true, title: 'Minimapa nos editores', description: 'Uma miniatura do arquivo à direita do editor, para ver e saltar pelo texto.', section: GENERAL, order: 3 },
+      modeSwitcher: { type: 'string', enum: ['top', 'bottom', 'hidden'], enumLabels: ['No topo', 'No rodapé', 'Escondido'], default: 'top', title: 'Seletor de modo da nota', description: 'Onde ficam os botões Cru, Formatado e Rico: na faixa do topo da nota, numa barra no rodapé, ou escondidos (os comandos de modo continuam valendo).', section: GENERAL, order: 4 },
+      personalFolder: { type: 'string', default: '~/.tether/notes', title: 'Pasta das minhas notas', description: 'Onde "Nova nota" grava quando o destino é "Minhas notas". ~ é a sua pasta de usuário.', section: GENERAL, order: 5 },
+      markdownOpenIn: { type: 'string', enum: ['raw', 'formatted', 'rich'], enumLabels: ['Cru', 'Formatado', 'Rico'], default: 'rich', title: 'Modo ao abrir uma nota markdown', description: 'Como uma nota markdown aparece ao abrir, quando a guia ainda não tem um modo seu: o texto cru, o texto formatado com as marcas à vista, ou rico, com as marcas escondidas.', section: MARKDOWN, order: 10 },
+      outline: { type: 'string', enum: ['menu', 'side'], enumLabels: ['Caixinha', 'Lateral'], default: 'menu', title: 'Sumário', description: 'Como o sumário de uma nota markdown aparece: numa caixinha aberta pelo botão Sumário, ou numa lateral fixa ao lado do texto. Numa guia estreita ele é sempre a caixinha.', section: MARKDOWN, order: 11 },
+      outlineSide: { type: 'string', enum: ['left', 'right'], enumLabels: ['Esquerda', 'Direita'], default: 'left', title: 'Lado da lateral', description: 'De que lado do texto fica o sumário quando ele está na lateral.', section: MARKDOWN, order: 12 },
+      bigHeadings: { type: 'boolean', default: NOTE_PREF_DEFAULTS.bigHeadings, title: 'Títulos maiores', description: 'No modo Formatado, os títulos de uma nota markdown aparecem em letra maior que o texto.', section: FORMATTED, order: 20 },
+      richFont: { type: 'string', enum: richFont.values, enumLabels: richFont.labels, default: NOTE_PREF_DEFAULTS.richFont, title: 'Fonte do texto', description: 'No modo Rico, a letra do texto: a mesma da interface ou uma serifada, de leitura.', section: RICH, order: 30 },
+      richWidth: { type: 'string', enum: richWidth.values, enumLabels: richWidth.labels, default: NOTE_PREF_DEFAULTS.richWidth, title: 'Largura do texto', description: 'No modo Rico, até onde a coluna do texto se alarga: estreita, média, larga ou a largura inteira da guia.', section: RICH, order: 31 },
     },
     commands: [
       { command: 'note.new', title: 'Nova nota', category: NOTE, icon: 'note-pencil' },

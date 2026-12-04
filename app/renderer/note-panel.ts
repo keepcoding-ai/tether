@@ -26,7 +26,8 @@ import { terminalFontOptions, type TerminalAppearance } from '../shared/terminal
 import type { ColorScheme } from '../shared/theme.ts'
 import type { NoteRead, NoteWritten } from '../shared/api.ts'
 import type { LineColumn } from '../shared/file-open.ts'
-import { externalChangeAction, isMarkdownView, nextNoteMode, noteModesFor, noteOutlineForm, noteParams, noteTitle, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteView } from '../shared/notes.ts'
+import { externalChangeAction, isMarkdownView, nextNoteMode, NOTE_RICH_WIDTH_PX, noteModesFor, noteOutlineForm, noteParams, noteTitle, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteRichFont, type NoteRichWidth, type NoteView } from '../shared/notes.ts'
+import { effectivePrefs, type NotePrefId, type NotePrefOverrides, type NotePrefs } from '../shared/note-prefs.ts'
 import { createMarkdownEditor, type MdAppearance, type MdChange, type MdEditor, type MdLinkTarget } from './md-editor/editor.ts'
 import { countWords, NoteStrip } from './note-strip.ts'
 import { NoteFind, type FindProvider } from './note-find.ts'
@@ -98,6 +99,12 @@ export interface NoteHost {
   getOutline(): NoteOutlineShape
   /** The side of the outline column when its tab has none of its own (settings.json `extensions.note.outlineSide`). */
   getOutlineSide(): NoteOutlineSide
+  /** Bigger headings in the formatted mode when the tab has no choice of its own (settings.json `extensions.note.bigHeadings`). */
+  getBigHeadings(): boolean
+  /** The font of the rich mode's text when the tab has none of its own (settings.json `extensions.note.richFont`). */
+  getRichFont(): NoteRichFont
+  /** The width of the rich mode's text when the tab has none of its own (settings.json `extensions.note.richWidth`). */
+  getRichWidth(): NoteRichWidth
   /** Ctrl+click on a link in the markdown editor. */
   openLink(panel: NotePanel, target: MdLinkTarget): void
 }
@@ -107,9 +114,6 @@ function mdAppearance(appearance: TerminalAppearance): MdAppearance {
   const font = terminalFontOptions(appearance)
   return { fontFamily: font.fontFamily, fontSize: font.fontSize, fontWeight: font.fontWeight, lineHeight: font.lineHeight, ligatures: appearance.ligatures }
 }
-
-/** Width of the rich mode's text column, px (until the preferences screen sets it). */
-const RICH_WIDTH = 820
 
 /** Monaco's `EndOfLinePreference.LF`: the model's text with "\n" breaks, as the markdown editor holds it. */
 const EOL_LF = 1 as monaco.editor.EndOfLinePreference.LF
@@ -277,6 +281,10 @@ export class NotePanel implements IContentRenderer {
   /** This tab's own outline shape and side (undefined: the general settings). Kept in the pane params. */
   outlineOverride: NoteOutlineShape | undefined
   outlineSideOverride: NoteOutlineSide | undefined
+  /** This tab's own look of the markdown modes (undefined: the general settings). Kept in the pane params. */
+  bigHeadingsOverride: boolean | undefined
+  richFontOverride: NoteRichFont | undefined
+  richWidthOverride: NoteRichWidth | undefined
   /** The pane's width as last measured (undefined until measured): a narrow pane gets the outline as a box. */
   private paneWidth: number | undefined
   /** The markdown editor's cursor line (1-based), for the outline's marked section. */
@@ -379,6 +387,9 @@ export class NotePanel implements IContentRenderer {
     this.langOverride = note.lang
     this.outlineOverride = note.outline
     this.outlineSideOverride = note.outlineSide
+    this.bigHeadingsOverride = note.bigHeadings
+    this.richFontOverride = note.richFont
+    this.richWidthOverride = note.richWidth
     this.initialView = note.view
     this.strip.setFile(this.path)
     this.createEditor()
@@ -524,9 +535,9 @@ export class NotePanel implements IContentRenderer {
       appearance: mdAppearance(this.host.getAppearance()),
       wordWrap: this.wordWrapEnabled(),
       lineNumbers: this.markdownNumbers(),
-      bigHeadings: true,
-      richFont: 'ui',
-      richWidth: RICH_WIDTH,
+      bigHeadings: this.bigHeadingsEnabled(),
+      richFont: this.richFontInForce(),
+      richWidth: NOTE_RICH_WIDTH_PX[this.richWidthInForce()],
       // Only typing goes to the model; an external edit came from it.
       onChange: change => { if (change.origin === 'user') this.mirrorToModel(change.changes, change.text); this.outline.textChanged(); this.find.refresh() },
       onSelection: sel => { this.scheduleView(); this.strip.setPosition(sel.line, sel.column, sel.selected); this.cursorLine = sel.line; this.outline.cursorMoved() },
@@ -794,6 +805,78 @@ export class NotePanel implements IContentRenderer {
     this.outlineSideOverride = side
     this.refreshOutline()
     this.flushView()
+  }
+
+  // ---------- the tab's own preferences ----------
+
+  /** The tab's own values for the preferences (a preference it does not set is absent). */
+  prefOverrides(): NotePrefOverrides {
+    const own: NotePrefOverrides = {
+      wordWrap: this.wordWrapOverride, minimap: this.minimapOverride, lineNumbers: this.lineNumbersOverride,
+      outline: this.outlineOverride, outlineSide: this.outlineSideOverride,
+      bigHeadings: this.bigHeadingsOverride, richFont: this.richFontOverride, richWidth: this.richWidthOverride,
+    }
+    return Object.fromEntries(Object.entries(own).filter(([, v]) => v !== undefined))
+  }
+
+  /** The general settings, all of them. */
+  generalPrefs(): NotePrefs {
+    const h = this.host
+    return {
+      wordWrap: h.getWordWrap(), minimap: h.getMinimap(), lineNumbers: h.getLineNumbers(), outline: h.getOutline(), outlineSide: h.getOutlineSide(),
+      bigHeadings: h.getBigHeadings(), richFont: h.getRichFont(), richWidth: h.getRichWidth(),
+    }
+  }
+
+  /** The value in force of each preference: the tab's own over the general one. */
+  effectivePrefs(): NotePrefs { return effectivePrefs(this.prefOverrides(), this.generalPrefs()) }
+
+  bigHeadingsEnabled(): boolean { return this.bigHeadingsOverride ?? this.host.getBigHeadings() }
+  richFontInForce(): NoteRichFont { return this.richFontOverride ?? this.host.getRichFont() }
+  richWidthInForce(): NoteRichWidth { return this.richWidthOverride ?? this.host.getRichWidth() }
+
+  /** Puts the effective look of the markdown modes in the editor (after a general setting or the tab's own value changed); the text, cursor and scroll stay. */
+  refreshMarkdownLook(): void {
+    const md = this.md
+    if (!md) return
+    md.setBigHeadings(this.bigHeadingsEnabled())
+    md.setRichFont(this.richFontInForce())
+    md.setRichWidth(NOTE_RICH_WIDTH_PX[this.richWidthInForce()])
+  }
+
+  /** This tab's own bigger-headings choice (undefined: back to the general setting), kept in its params. */
+  setBigHeadingsOverride(value: boolean | undefined): void {
+    this.bigHeadingsOverride = value
+    this.refreshMarkdownLook()
+    this.flushView()
+  }
+
+  /** This tab's own font of the rich text (undefined: back to the general setting), kept in its params. */
+  setRichFontOverride(value: NoteRichFont | undefined): void {
+    this.richFontOverride = value
+    this.refreshMarkdownLook()
+    this.flushView()
+  }
+
+  /** This tab's own width of the rich text (undefined: back to the general setting), kept in its params. */
+  setRichWidthOverride(value: NoteRichWidth | undefined): void {
+    this.richWidthOverride = value
+    this.refreshMarkdownLook()
+    this.flushView()
+  }
+
+  /** The tab's own value of any preference by its id (undefined: back to the general setting). The value is the preference's own type. */
+  setPrefOverride<K extends NotePrefId>(id: K, value: NotePrefs[K] | undefined): void {
+    switch (id) {
+      case 'wordWrap': this.setWordWrapOverride(value as boolean | undefined); break
+      case 'minimap': this.setMinimapOverride(value as boolean | undefined); break
+      case 'lineNumbers': this.setLineNumbersOverride(value as boolean | undefined); break
+      case 'outline': this.setOutlineOverride(value as NoteOutlineShape | undefined); break
+      case 'outlineSide': this.setOutlineSideOverride(value as NoteOutlineSide | undefined); break
+      case 'bigHeadings': this.setBigHeadingsOverride(value as boolean | undefined); break
+      case 'richFont': this.setRichFontOverride(value as NoteRichFont | undefined); break
+      case 'richWidth': this.setRichWidthOverride(value as NoteRichWidth | undefined); break
+    }
   }
 
   /** The outline took the editor to a heading's `line` (near the top, the cursor at its end); 0 the top, -1 the end. */
