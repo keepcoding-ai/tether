@@ -97,6 +97,7 @@ const api: TetherApi = {
   onSurfaceEvent: listener => on<SurfaceEvent>('tether:surface-event', listener),
   surfaceCapture: msg => ipcRenderer.invoke('surface:capture', msg),
   surfaceFreeze: msg => ipcRenderer.invoke('surface:freeze', msg),
+  windowsPtySync: () => ipcRenderer.sendSync('terminal:windows-pty-sync'),
   extSettingsSync: () => ipcRenderer.sendSync('extsettings:get-sync'),
   setExtSetting: (id, key, value) => ipcRenderer.send('extsettings:set', id, key, value),
   onExtSetting: listener => on<ExtSettingChange>('tether:ext-setting', listener),

@@ -45,6 +45,9 @@ const IMAGE_PASTE_KEY = IS_WINDOWS ? '\x1bv' : '\x16'
 // scheme over the window background, bundled font, weight, size, line height, contrast 4.5). The host owns
 // the current value; every panel is repainted through setAppearance when it or the scheme changes.
 
+/** The host's ConPTY description (null off Windows): the host owns the build number, so it is asked once. */
+const HOST_WINDOWS_PTY = typeof window !== 'undefined' ? window.tether?.windowsPtySync?.() ?? null : null
+
 /** An xterm with the appearance's font and palette for the scheme (every terminal pane: the agents' and a process' output). */
 export function createTerminal(appearance: TerminalAppearance, scheme: ColorScheme, opts: { cursorBlink?: boolean; disableStdin?: boolean; size?: { cols: number; rows: number } } = {}): Terminal {
   const term = new Terminal({
@@ -55,6 +58,7 @@ export function createTerminal(appearance: TerminalAppearance, scheme: ColorSche
     scrollback: appearance.scrollback,
     allowProposedApi: true,
     theme: terminalTheme(appearance, scheme),
+    ...(HOST_WINDOWS_PTY ? { windowsPty: HOST_WINDOWS_PTY } : {}),
   })
   // Unicode 11 widths (emoji, symbols like ⏵), as Claude Code measures them; the default table is Unicode 6 and misplaces the cursor.
   term.loadAddon(new Unicode11Addon())
