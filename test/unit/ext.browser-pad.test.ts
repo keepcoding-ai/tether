@@ -4,7 +4,7 @@ import { pillMark } from '../../app/renderer/seal-rules.ts'
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ACTION_FRESH_MS, actionKindOf, buildPad, isEnded, lastActionText, logoutDialog, oldestAsking, padBadge, pillBadgeCount, paneInBrowserDesk, padSections, padMenu, padGroupMenu, rowStateText, PAD_ACTIVE, PAD_ENDED, PAD_CLOSE_ALL_ENDED, padOnlyAgent, type PadModel, type PadGroup, resolveAgent, shortAddress, type PadAgentInfo, type PadTab,
+  ACTION_FRESH_MS, actionKindOf, buildPad, isEnded, lastActionText, logoutDialog, oldestAsking, padBadge, pillBadgeCount, paneInBrowserDesk, padSections, padMenu, padGroupMenu, padGroupMenuRowId, rowStateText, PAD_ACTIVE, PAD_ENDED, PAD_CLOSE_ALL_ENDED, padOnlyAgent, type PadModel, type PadGroup, resolveAgent, shortAddress, type PadAgentInfo, type PadTab,
   COLLAPSED_MAX, groupHead, padViewStateOf, toggleCollapsed, brakeableIds, PERSON_AGENT, withPersonAgent,
 } from '../../extensions/browser/pad-rules.ts'
 import { DESK_ID, DESK_TITLE } from '../../extensions/browser/manifest.ts'
@@ -223,6 +223,11 @@ describe('browser pad: sections, menus and row state', () => {
   })
 
   const grp = (over: Partial<PadGroup>): PadGroup => ({ slotId: 'a', name: 'Sonda', ended: false, tabs: [], total: 2, paused: 0, asking: 0, ...over })
+  test('the agent header rows have stable ids; the brake keeps one id in both states', () => {
+    assert.equal(padGroupMenuRowId('pause-agent'), padGroupMenuRowId('resume-agent'))
+    assert.equal(padGroupMenuRowId('close-agent'), 'browser.close-agent')
+    assert.equal(padGroupMenuRowId('see-agent'), 'browser.see-agent')
+  })
   const gids = (g: PadGroup) => padGroupMenu(g).map(i => i === 'sep' ? 'sep' : i.id)
   test('agent menu: brake follows the group; an ended agent has none', () => {
     assert.deepEqual(gids(grp({})), ['pause-agent', 'see-agent', 'sep', 'close-agent'])
