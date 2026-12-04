@@ -28,6 +28,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 
 type Hooks = {
   panelIds(): string[]
@@ -753,7 +754,7 @@ test('app chrome: pane status bar (phase 4, slice 5)', async () => {
     await page.waitForSelector('#ctx-menu')
     const items = await page.locator('#ctx-menu li[role=menuitem]').allTextContents()
     assert.ok(items.includes('Abrir pasta no Explorer'), `"⋯" has "Abrir pasta no Explorer": ${JSON.stringify(items)}`)
-    await page.click('#ctx-menu li:text-is("Copiar pasta")')
+    await clickCtxItem(page, 'Copiar pasta')
     await clipIs(work)
 
     // shell:open-path only opens an existing directory (the valid case would open Explorer: not exercised here).

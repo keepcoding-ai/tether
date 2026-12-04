@@ -23,6 +23,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { removeHome, sleep } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 import { stopPtyd } from './ptyd-driver.ts'
 
 type SavedLayout = { asleepPanes?: string[]; deskSleptPanes?: string[]; desks: { id: string; asleep?: boolean }[] }
@@ -113,7 +114,7 @@ test('a hibernated pane the person moves to another desk stays asleep through th
   const tab = (slot: string): string => `.tether-tab[data-slot="${slot}"]`
   const pick = async (target: string, label: string): Promise<void> => {
     await page.locator(target).first().click({ button: 'right' })
-    await page.locator('#ctx-menu li', { hasText: label }).first().click()
+    await clickCtxItem(page, label)
   }
   const show = async (desk: string): Promise<void> => {
     await page.evaluate(d => window.__tether.switchDesk(d), desk)
