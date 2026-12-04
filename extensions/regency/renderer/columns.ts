@@ -8,6 +8,7 @@ import { formatAgo } from '../../../app/renderer/sessions-rules.ts'
 import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
 import { afarBadge, type AfarFact } from '../../../app/renderer/afar-rules.ts'
 import { PANE_MARK_TEXT, PANE_STATE_TEXT, stateShown } from '../../../app/shared/pane-state.ts'
+import { cardPeekLine } from '../../../app/shared/card-gesture.ts'
 import { GROUP_LABELS, groupHeadLabel, groupRows, type ChannelGroup, type GroupId } from '../../channels/renderer/channel-groups.ts'
 import { STAR_TEXT } from '../../channels/renderer/texts.ts'
 import {
@@ -385,7 +386,7 @@ function effortLine(e: EffortRow, ctx: ColumnsContext, status = false): HTMLElem
   const tab = ctx.canOpenEffort ? lineButton('tab', 'effort-tab', 'clipboard-text', `Abrir a guia da frente ${e.title}`) : undefined
   r.title = [
     `${e.title} · ${e.ownerName || 'sem dono'}${status ? ` · ${label}` : ''}`,
-    `${click} · Alt espia · Ctrl espia ampliado`,
+    `${click} · ${cardPeekLine()}`,
     'Enter faz o mesmo que o clique · Espaço espia',
     ...(tab ? ['O botão ao lado abre a guia'] : []),
   ].join('\n')

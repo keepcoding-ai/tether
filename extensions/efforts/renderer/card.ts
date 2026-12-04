@@ -6,6 +6,7 @@ import { DESK_GONE_TEXT, NO_DESK_TEXT, type DeskView } from './desk-rules.ts'
 import { el } from './dom.ts'
 import { glyph, labelGlyph } from './glyphs.ts'
 import type { OpenHow } from './host.ts'
+import { cardHow } from '../../../app/shared/card-gesture.ts'
 import { checklistSigns, decisionsLabel, hueOf, OWNER_STATE_LABEL, type OwnerState } from './workbench-rules.ts'
 
 /** What a card or a row needs besides the summary. */
@@ -136,7 +137,7 @@ export function drawSig(s: Summary, ctx: DrawCtx): string {
 export function howOf(ev: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; target: EventTarget | null }, space = false): OpenHow {
   // The quick view docks on the board's area, not on the small card: a card-sized anchor leaves the docked card with no room.
   const over = (ev.target as HTMLElement | null)?.closest?.<HTMLElement>('.ef-main') ?? undefined
-  return { alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey, ...(space ? { space: true } : {}), ...(over ? { over } : {}) }
+  return { ...cardHow(ev), ...(space ? { space: true } : {}), ...(over ? { over } : {}) }
 }
 
 export function card(s: Summary, ctx: DrawCtx): HTMLElement {
