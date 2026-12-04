@@ -1,8 +1,8 @@
 // The processes extension's renderer side (slices 5 and 6): the pad "Processos" and the `process` pane.
-// The pad lists tetherd's background processes by state, in the order of what asks for action ("Pedem atenção", "Rodando",
+// The pad lists tetherd's background processes by state and unseen notice, in the order of what asks for action ("Pedem atenção", "Rodando",
 // "Parados"), with the summary on top, dense rows (state and time, ports as links, memory, who started it and who uses
 // it), labelled actions (watch, restart, stop, start) and the "⋯" (copy the command, the history, hold or let go,
-// forget); its icon counts only what asks for attention, cleared when the person sees the pad. "Portas" shows who listens
+// forget); its icon counts only what asks for attention, cleared when the person opens its output. "Portas" shows who listens
 // where. Looking never acts: opening, hovering, switching views, the "⋯" and the output pane change no process; every
 // effect comes from a labelled button. A stop or restart that others' uses refuse asks in the core's dialog (waiting is
 // the default, going ahead is destructive); forgetting confirms on the row itself.
@@ -22,7 +22,7 @@ import type { PortRow } from '../../src/daemon/ports.ts'
 import type { ProcEvent, ProcState } from '../../src/daemon/procs.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import {
-  ACTION_LABELS, chipOf, commandLine, EMPTY_TEXT, FORCE_REASON, FORGET_CONFIRM, FORGOTTEN, HOLD_DURATION, HOLD_PURPOSE, inUseDialog,
+  ACTION_LABELS, chipOf, commandLine, EMPTY_TEXT, FORCE_REASON, FORGET_ALL_CONFIRM, FORGET_ALL_LABEL, FORGET_CONFIRM, FORGOTTEN, HOLD_DURATION, HOLD_PURPOSE, inUseDialog,
   markOf, memoryText, MENU_LABELS, menuActions, NO_OUTPUT, othersUses, portRowView, portViews, procBadge, procGroups, type RowAction,
   rowActions, runSeparator, summaryText, timelineItem, untilText, WAIT_MS, waitingText, whenText, type MenuAction,
 } from './proc-rules.ts'
@@ -140,6 +140,18 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
   }
 
+  /** The "Antigos" group: open or collapsed (collapsed by default), and its batch-forget confirmation. */
+  let oldOpen = false
+  let confirmForgetOld = false
+  /** Forgets every process of "Antigos", one by one, through the same verb (and the same refusals) as a single forget. */
+  async function forgetOld(): Promise<void> {
+    confirmForgetOld = false
+    const now = Date.now()
+    const names = procGroups(ui.procs.list(), now).find(g => g.id === 'old')?.procs.map(p => p.name) ?? []
+    redraw()
+    for (const name of names) await forget(name)
+  }
+
   async function forget(name: string): Promise<void> {
     const row = rowOf(name)
     row.confirmForget = false
@@ -216,6 +228,16 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   function people(p: ProcState, into: HTMLElement): void {
     if (p.startedBy) into.append(el('span', 'pr-dim', 'iniciado por '), chip(p.startedBy, 0))
+    // Who stopped it and why: a stop on purpose is told apart from one that was abandoned.
+    if (p.status === 'stopped' && (p.stoppedBy || p.reason)) {
+      if (into.childNodes.length) into.append(el('span', 'pr-sep', '·'))
+      if (p.stoppedBy) into.append(el('span', 'pr-dim', 'parado por '), chip(p.stoppedBy, -1))
+      if (p.reason) {
+        const why = el('span', 'pr-dim', `${p.stoppedBy ? ' · ' : ''}motivo: ${p.reason}`)
+        why.dataset.role = 'stop-reason'
+        into.append(why)
+      }
+    }
     for (const [i, u] of (p.uses ?? []).entries()) {
       if (into.childNodes.length) into.append(el('span', 'pr-sep', '·'))
       into.append(el('span', 'pr-dim', 'em uso por '), chip(u.by, i + 1), el('span', 'pr-dim', ` ${untilText(u)}`))
@@ -232,12 +254,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (shown && !clock) clock = setInterval(() => { for (const p of pads) if (p.visible) p.draw() }, MINUTE)
     if (!shown && clock) { clearInterval(clock); clock = undefined }
   }
-  /** Seeing the pad is the only look that does something: it clears the attention of what it shows. */
-  const markSeen = (): void => {
-    if (![...pads].some(p => p.visible)) return
-    for (const p of ui.procs.list()) if (p.attention) void ui.procs.seen(p.name)
-  }
-
   async function loadPorts(): Promise<void> {
     const r = await ui.procs.ports()
     if (r.t === 'error') { portsError = r.message; ports = undefined } else { portsError = undefined; ports = r.ports ?? [] }
@@ -261,7 +277,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     setVisible(visible: boolean): void {
       this.visible = visible
       syncClock()
-      if (visible) { this.draw(); markSeen() }
+      if (visible) this.draw()
     }
     setView(v: View, host?: { persist(): void }): void {
       if (this.view === v) return
@@ -319,7 +335,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const root = el('div', 'pr-pad-in')
       root.dataset.view = this.view
       const head = el('div', 'pr-head')
-      const summary = el('div', 'pr-summary', summaryText(list))
+      const summary = el('div', 'pr-summary', summaryText(list, now))
       summary.dataset.role = 'summary'
       const toggle = el('div', 'pr-toggle')
       toggle.setAttribute('role', 'group')
@@ -335,12 +351,28 @@ export function activate(ui: TetherUi): IDisposable[] {
       root.append(body)
       if (this.view === 'ports') this.drawPorts(body)
       else if (!list.length) body.append(el('p', 'pr-empty', EMPTY_TEXT))
-      else for (const g of procGroups(list)) {
+      else for (const g of procGroups(list, now)) {
         const section = el('section', 'pr-group')
         section.dataset.group = g.id
         const h = el('h3', 'pr-group-head', g.title)
         h.append(el('span', 'pr-count', String(g.procs.length)))
         section.append(h)
+        if (g.id === 'old') {
+          // Collapsed by default: the header toggles; the batch forget lives in the header and confirms there.
+          section.dataset.collapsed = String(!oldOpen)
+          h.classList.add('collapsible')
+          h.append(icon(oldOpen ? 'caret-down' : 'caret-right'))
+          h.addEventListener('click', () => { oldOpen = !oldOpen; redraw() })
+          const tools = el('span', 'pr-group-tools')
+          if (confirmForgetOld) {
+            tools.dataset.role = 'confirm'
+            tools.append(el('span', 'pr-confirm', FORGET_ALL_CONFIRM(g.procs.length)),
+              keyed(button('pr-btn danger', 'Esquecer', () => { void forgetOld() }), 'forget-old-yes'),
+              keyed(button('pr-btn', 'Cancelar', () => { confirmForgetOld = false; redraw() }), 'forget-old-no'))
+          } else tools.append(keyed(button('pr-btn quiet-danger', FORGET_ALL_LABEL, () => { confirmForgetOld = true; redraw() }), 'forget-old'))
+          h.append(tools)
+          if (!oldOpen) { body.append(section); continue }
+        }
         for (const p of g.procs) section.append(this.row(p, now))
         body.append(section)
       }
@@ -357,8 +389,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       if (p.card.description) row.title = p.card.description
       const l1 = el('div', 'pr-l1')
       const mark = el('span', 'pr-mark')
-      mark.dataset.mark = markOf(p)
-      if (markOf(p) === 'warn') mark.append(icon('warning'))
+      mark.dataset.mark = markOf(p, now)
+      if (markOf(p, now) === 'warn') mark.append(icon('warning'))
       l1.append(mark, el('span', 'pr-name', p.name))
       const far = procAfarBadge(p)
       if (far) {
@@ -413,6 +445,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   // ---------- the output pane ----------
 
   function openOutput(name: string, timeline: boolean): void {
+    // Looking at the output is the look that clears the notice: the row leaves "Pedem atenção" for "Parados".
+    if (ui.procs.get(name)?.attention) void ui.procs.seen(name)
     const id = paneIdOf(name)
     const live = outputs.get(id)
     if (ui.panes.find(id)) {
@@ -668,6 +702,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       groups: [...root.querySelectorAll<HTMLElement>('.pr-group')].map(g => ({
         id: g.dataset.group ?? '',
         title: text(g.querySelector('.pr-group-head')),
+        collapsed: g.dataset.collapsed === 'true',
+        count: Number(text(g.querySelector('.pr-group-head .pr-count'))),
         rows: [...g.querySelectorAll<HTMLElement>('.pr-row')].map(r => ({
           name: r.dataset.proc ?? '', status: r.dataset.status ?? '', title: r.title,
           when: text(r.querySelector('[data-role="when"]')), facts: text(r.querySelector('[data-role="facts"]')), people: text(r.querySelector('[data-role="people"]')),
@@ -724,8 +760,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand(OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
     ui.procs.onDidChange(e => {
       if (e.names) for (const n of e.names) if (!ui.procs.get(n)) rows.delete(n)
-      // A process that asks for attention while the pad is shown is seen at once.
-      if (ui.procs.list().some(p => p.attention)) markSeen()
       redraw()
     }),
     ui.agents.onDidChange(() => redraw()),

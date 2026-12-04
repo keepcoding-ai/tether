@@ -4,14 +4,18 @@
 // src/daemon/proc-texts.ts (status, author, events, uses, a port's owner): one source for the CLI and the app.
 import type { DialogSpec } from '../../app/shared/dialog.ts'
 import type { PortRow } from '../../src/daemon/ports.ts'
-import type { ProcAuthor, ProcCard, ProcEvent, ProcState, ProcStatus, UseView } from '../../src/daemon/procs.ts'
+import type { ProcAuthor, ProcCard, ProcEvent, ProcState, UseView } from '../../src/daemon/procs.ts'
 import { authorText, clockTime, eventText, ownerText, statusText, useText } from '../../src/daemon/proc-texts.ts'
 import { relativeTime } from '../../src/cli/format.ts'
 
-export type GroupId = 'attention' | 'running' | 'stopped'
+export type GroupId = 'attention' | 'running' | 'stopped' | 'old'
 
-export const GROUP_TITLES: Record<GroupId, string> = { attention: 'Pedem atenção', running: 'Rodando', stopped: 'Parados' }
-const GROUP_ORDER: readonly GroupId[] = ['attention', 'running', 'stopped']
+export const GROUP_TITLES: Record<GroupId, string> = { attention: 'Pedem atenção', running: 'Rodando', stopped: 'Parados', old: 'Antigos' }
+const GROUP_ORDER: readonly GroupId[] = ['attention', 'running', 'stopped', 'old']
+/** A process down for longer than this goes to "Antigos". */
+export const OLD_AFTER_MS = 7 * 86_400_000
+export const FORGET_ALL_LABEL = 'Esquecer todos'
+export const FORGET_ALL_CONFIRM = (n: number): string => `Esquecer ${n} ${n === 1 ? 'processo' : 'processos'} apaga o histórico e os logs.`
 
 export const EMPTY_TEXT = 'Nenhum processo. Quando um agente iniciar um pelo Tether, ele aparece aqui.'
 export const FORGET_CONFIRM = 'Esquecer apaga o histórico e os logs.'
@@ -23,18 +27,23 @@ export const HOLD_PURPOSE = 'segurado pela pessoa'
 export const WAIT_MS = 5 * 60_000
 export const FORCE_REASON = 'decisão da pessoa, pelo app'
 
-export function groupOf(status: ProcStatus): GroupId {
-  if (status === 'running' || status === 'stopping') return 'running'
-  if (status === 'stopped') return 'stopped'
-  return 'attention'
+/**
+ * "Pedem atenção" is an UNSEEN notice (tetherd's `attention`: ended by itself or with the host, nobody looked yet), not a
+ * state: once the person looks (opens the output), the row is only a stopped process.
+ */
+export function groupOf(p: Pick<ProcState, 'status' | 'attention'> & { exit?: { at: string } }, now = Date.now()): GroupId {
+  if (p.status === 'running' || p.status === 'stopping') return 'running'
+  if (p.attention) return 'attention'
+  const downAt = p.exit?.at ? Date.parse(p.exit.at) : NaN
+  return Number.isFinite(downAt) && now - downAt > OLD_AFTER_MS ? 'old' : 'stopped'
 }
 
 export const isLive = (p: Pick<ProcState, 'status'>): boolean => p.status === 'running' || p.status === 'stopping'
 
 /** The non-empty groups, in the order of what asks for action; each sorted by name. */
-export function procGroups(list: readonly ProcState[]): { id: GroupId; title: string; procs: ProcState[] }[] {
+export function procGroups(list: readonly ProcState[], now = Date.now()): { id: GroupId; title: string; procs: ProcState[] }[] {
   return GROUP_ORDER
-    .map(id => ({ id, title: GROUP_TITLES[id], procs: list.filter(p => groupOf(p.status) === id).sort((a, b) => a.name.localeCompare(b.name)) }))
+    .map(id => ({ id, title: GROUP_TITLES[id], procs: list.filter(p => groupOf(p, now) === id).sort((a, b) => a.name.localeCompare(b.name)) }))
     .filter(g => g.procs.length > 0)
 }
 
@@ -45,14 +54,15 @@ export function memoryText(mb: number): string {
 }
 
 /** "5 rodando · 1 pede atenção · 2 parados · ~1,2 GB": only the parts that are not zero. */
-export function summaryText(list: readonly ProcState[]): string {
-  const n = (g: GroupId): number => list.filter(p => groupOf(p.status) === g).length
-  const running = n('running'), attention = n('attention'), stopped = n('stopped')
+export function summaryText(list: readonly ProcState[], now = Date.now()): string {
+  const n = (g: GroupId): number => list.filter(p => groupOf(p, now) === g).length
+  const running = n('running'), attention = n('attention'), stopped = n('stopped'), old = n('old')
   const mb = list.reduce((sum, p) => sum + (isLive(p) ? p.memoryMB ?? 0 : 0), 0)
   return [
     running ? `${running} rodando` : '',
     attention ? `${attention} ${attention === 1 ? 'pede' : 'pedem'} atenção` : '',
     stopped ? `${stopped} ${stopped === 1 ? 'parado' : 'parados'}` : '',
+    old ? `${old} ${old === 1 ? 'antigo' : 'antigos'}` : '',
     mb > 0 ? `~${memoryText(mb)}` : '',
   ].filter(Boolean).join(' · ')
 }
@@ -66,7 +76,17 @@ export function procBadge(list: readonly ProcState[]): { count: number; attentio
 
 const hhmm = (iso: string): string => clockTime(iso).slice(0, 5)
 
-/** The right side of the row's first line: "rodando há 2 h", "encerrou sozinho 13:41 (1)", "parado 13:41". */
+const dayStart = (ms: number): number => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime() }
+
+/** When an end happened: the clock time if it was today, "ontem 13:41" yesterday, "há 18 dias" (the calendar days) before that. */
+export function endedAtText(iso: string, now = Date.now()): string {
+  const days = Math.round((dayStart(now) - dayStart(Date.parse(iso))) / 86_400_000)
+  if (days <= 0) return hhmm(iso)
+  if (days === 1) return `ontem ${hhmm(iso)}`
+  return `há ${days} dias`
+}
+
+/** The right side of the row's first line: "rodando há 2 h", "encerrou sozinho 13:41 (1)", "parado ontem 13:41", "parado há 18 dias". */
 export function whenText(p: ProcState, now = Date.now()): string {
   if (p.status === 'running') {
     if (p.external) return 'externo (adotado)'
@@ -76,14 +96,14 @@ export function whenText(p: ProcState, now = Date.now()): string {
   if (p.status === 'stopping') return 'parando…'
   if (p.status === 'failed') return statusText(p)
   const base = statusText({ status: p.status })
-  const at = p.exit?.at ? ` ${hhmm(p.exit.at)}` : ''
+  const at = p.exit?.at ? ` ${endedAtText(p.exit.at, now)}` : ''
   const code = p.status === 'exited' && typeof p.exit?.code === 'number' ? ` (${p.exit.code})` : ''
   return `${base}${at}${code}`
 }
 
 /** The row's status mark: the dot of a live one, the warning of one that asks for attention, the hollow dot of a stopped one. */
-export function markOf(p: ProcState): 'live' | 'warn' | 'idle' {
-  const g = groupOf(p.status)
+export function markOf(p: ProcState, now = Date.now()): 'live' | 'warn' | 'idle' {
+  const g = groupOf(p, now)
   return g === 'running' ? 'live' : g === 'attention' ? 'warn' : 'idle'
 }
 

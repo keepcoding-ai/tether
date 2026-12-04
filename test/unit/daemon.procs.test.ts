@@ -93,6 +93,9 @@ describe('procs: model', () => {
     const failed = deriveState(card(), [...base, ev({ kind: 'ended', run: 1, code: 0, at: 'A', cause: 'requested' }), ev({ kind: 'start-failed', run: 2, message: 'comando não encontrado: x' })], {})
     assert.equal(failed.status, 'failed')
     assert.equal(failed.error, 'comando não encontrado: x')
+    assert.equal(failed.attention, true, 'a failed launch nobody saw asks for attention')
+    assert.equal(deriveState(card(), [...base, ev({ kind: 'start-failed', run: 2, message: 'x' })], { seenRun: 2 }).attention, undefined, 'seen, it stops asking')
+    assert.equal(deriveState(card(), [...base, ev({ kind: 'start-failed', run: 2, message: 'x' })], { seenRun: 1 }).attention, true, 'the earlier run being seen does not clear the failed attempt')
   })
 
   test('texts: authors and history lines in Portuguese', () => {
