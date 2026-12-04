@@ -14,6 +14,8 @@
 //      Alt+S opens it and Esc gives the keyboard back; the pin makes it a column at the LEFT of the editor, the side setting
 //      moves it to the right, a narrow pane turns it back into the box (and widening brings the column back); a `.ts` has no
 //      outline button.
+//  10. links: a loose `tether://tab/<id>` in a quote is drawn as a link in Cru, Formatado and Rico, a plain click only puts the cursor,
+//      the hover tip names the gestures, Ctrl+click follows it, the right button shows the menu of a link (and the editor's own off a link).
 //   9. find (Ctrl+F) on the markdown note: the bar at the editor's corner, the count while typing, Enter / Shift+Enter / F3 round the
 //      ends, a match inside a rendered table revealed as text, the case switch, edits, Esc and the text remembered, a narrow pane;
 //      a `.ts` keeps Monaco's own find.
@@ -50,6 +52,7 @@ type Hooks = {
   noteSetting(key: string, value: string | boolean): void
   noteLook(id: string): { className: string; richFont: string; richWidth: string; effective: Record<string, unknown>; overrides: Record<string, unknown>; text: string; topLine: number; cursor: { lineNumber: number; column: number } | undefined } | undefined
   noteSetPref(id: string, pref: string, value: string | boolean | undefined): void
+  activeId(): string | undefined
 }
 declare const window: { __tether: Hooks }
 declare const document: { querySelectorAll(sel: string): { length: number } }
@@ -508,6 +511,51 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     await sleep(700)
     assert.equal(readFileSync(mdPath, 'utf8'), longDoc, 'finding never touches the file')
     assert.equal((await noteOf(page, noteId))!.dirty, false)
+
+    // 10. Links. A link written loose in the text (the guide of an agent in a quote) is a link in every mode, and follows the one link piece.
+    const shellId = (await page.evaluate(() => window.__tether.panelIds())).find(id => /^[0-9a-f]{8}$/.test(id))
+    assert.ok(shellId, 'the shell pane is there')
+    const tetherLink = `tether://tab/${shellId}`
+    const linkDoc = ['# Links', '', `> Guia do agente: ${tetherLink}`, '', 'texto sem link', ''].join(eol)
+    writeFileSync(mdPath, linkDoc)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, linkDoc] as const)
+    const looseLink = `${panel(noteId)} .md-editor .cm-line .md-link`
+    for (const mode of ['raw', 'formatted', 'rich'] as const) {
+      await setMode(page, noteId, mode)
+      await page.locator(looseLink).first().waitFor()
+      assert.equal(await page.locator(looseLink).first().textContent(), tetherLink, `${mode}: the whole address is the link`)
+      assert.equal(await page.locator(looseLink).count(), 1, `${mode}: drawn once`)
+    }
+    await page.evaluate(id => window.__tether.activatePanel(id), noteId)
+    await page.waitForFunction(id => window.__tether.activeId() === id, noteId)
+    // The hover tip names the gestures of a link (Ctrl is the link key in a text editor).
+    await page.locator(looseLink).first().hover()
+    await page.locator('.md-editor .cm-tooltip .md-link-tip').waitFor()
+    assert.match((await page.locator('.md-editor .cm-tooltip .md-link-tip').textContent())!, /^Ctrl\+clique: abrir · Ctrl\+Alt\+clique: espiar · Ctrl\+Shift\+clique: visualizar · botão direito: menu$/)
+    await shot(page, '13-link.png')
+    // A plain click is the text's: the cursor goes there and nothing is followed.
+    await page.locator(looseLink).first().click()
+    await sleep(500)
+    assert.equal(await page.evaluate(() => window.__tether.activeId()), noteId, 'a plain click follows nothing')
+    // Ctrl held: the link is underlined (the hand), and the click follows it: the pane the address names comes forward.
+    await page.keyboard.down('Control')
+    await page.locator(looseLink).first().hover()
+    await page.waitForFunction(sel => (document as unknown as { querySelector(s: string): unknown }).querySelector(sel) !== null, `${panel(noteId)} .md-editor.md-link-key`)
+    await page.keyboard.up('Control')
+    await page.locator(looseLink).first().click({ modifiers: ['Control'] })
+    await page.waitForFunction(id => window.__tether.activeId() === id, shellId)
+    await page.evaluate(id => window.__tether.activatePanel(id), noteId)
+    await page.waitForFunction(id => window.__tether.activeId() === id, noteId)
+    // The right button on the link shows the menu of a link; off a link the editor has no link menu.
+    await page.locator(looseLink).first().click({ button: 'right' })
+    await page.waitForSelector('#ctx-menu')
+    const rows = await page.locator('#ctx-menu li').allTextContents()
+    assert.ok(rows.some(r => /Abrir/.test(r)), `the menu of a link offers to open it (${rows.join(' | ')})`)
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => (document as unknown as { getElementById(id: string): unknown }).getElementById('ctx-menu') === null)
+    assert.equal(readFileSync(mdPath, 'utf8'), linkDoc, 'following links typed nothing')
+    assert.equal((await noteOf(page, noteId))!.dirty, false)
+    await setMode(page, noteId, 'rich')
 
     // 5. A .ts file in the same session opens in Monaco.
     await page.evaluate(p => window.__tether.openNote(p), tsPath)
