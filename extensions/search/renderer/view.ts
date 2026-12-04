@@ -334,7 +334,7 @@ export class SearchView implements PadView {
   }
 
   menu(): ContextMenuEntry[] {
-    return [{ icon: 'broom', label: 'Limpar histórico de pesquisa', run: () => this.clearHistory() }]
+    return [{ id: 'search.clear-history', icon: 'broom', label: 'Limpar histórico de pesquisa', run: () => this.clearHistory() }]
   }
 
   dispose(): void {
@@ -981,21 +981,21 @@ export class SearchView implements PadView {
     const out: ContextMenuEntry[] = []
     // The replace entry only while the replace field is open (as the row buttons).
     if (this.model.replaceActive) {
-      out.push({ icon: 'swap', label: replaceLabel(element instanceof Match ? 'match' : element instanceof FileMatch ? 'file' : 'folder'), run: () => this.replace(element) })
+      out.push({ id: 'search.replace', icon: 'swap', label: replaceLabel(element instanceof Match ? 'match' : element instanceof FileMatch ? 'file' : 'folder'), run: () => this.replace(element) })
     }
-    out.push({ icon: 'x', label: 'Dispensar', run: () => this.dismiss(element) })
+    out.push({ id: 'search.dismiss', icon: 'x', label: 'Dispensar', run: () => this.dismiss(element) })
     const path = copyPathText(element)
     // The folder of files outside every project has no path to restrict the search to.
     if (element instanceof FolderMatch && path) {
       out.push(
         'sep',
-        { icon: 'folder-open', label: 'Restringir a pesquisa à pasta', run: () => this.restrictToFolder(path) },
-        { icon: 'eye-closed', label: 'Excluir a pasta da pesquisa', run: () => this.excludeFolder(path) },
+        { id: 'search.restrict-folder', icon: 'folder-open', label: 'Restringir a pesquisa à pasta', run: () => this.restrictToFolder(path) },
+        { id: 'search.exclude-folder', icon: 'eye-closed', label: 'Excluir a pasta da pesquisa', run: () => this.excludeFolder(path) },
       )
     }
-    out.push('sep', { icon: 'copy', label: 'Copiar', run: () => this.copyRow(element) })
-    if (path) out.push({ icon: 'copy', label: 'Copiar caminho', run: () => this.ui.shell.writeClipboard(path) })
-    out.push({ icon: 'copy', label: 'Copiar tudo', run: () => this.copyAll() })
+    out.push('sep', { id: 'search.copy', icon: 'copy', label: 'Copiar', run: () => this.copyRow(element) })
+    if (path) out.push({ id: 'search.copy-path', icon: 'copy', label: 'Copiar caminho', run: () => this.ui.shell.writeClipboard(path) })
+    out.push({ id: 'search.copy-all', icon: 'copy', label: 'Copiar tudo', run: () => this.copyAll() })
     return out
   }
 
