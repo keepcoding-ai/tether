@@ -113,7 +113,7 @@ test('espiar: "Emblema…" no ⋯ do cartão (por cima do cartão, foco de volta
     // ---- 2. the popover opens over the card; the pick shows on the tab; the keyboard stays in the card ----
     console.log('step 2')
     await page.locator('#ctx-menu li[role^=menuitem]', { hasText: 'Emblema…' }).click()
-    await page.waitForSelector('#ctx-menu.emb-menu')
+    await page.waitForSelector('#ctx-menu li[data-row-id="emblem.none"]')
     const onTop = await page.evaluate(() => {
       const m = (document as unknown as { getElementById(id: string): { getBoundingClientRect(): { left: number; top: number; width: number; height: number } } }).getElementById('ctx-menu')
       const r = m.getBoundingClientRect()
@@ -122,7 +122,7 @@ test('espiar: "Emblema…" no ⋯ do cartão (por cima do cartão, foco de volta
     assert.equal(onTop, true, 'the emblem popover is the topmost thing at its centre, over the card')
     assert.equal((await page.evaluate(() => window.__tether.peekState())).open, true, 'the card stays open')
     await page.screenshot({ path: join(shots, 'emblema-menu-cartao.png') })
-    await page.locator('#ctx-menu.emb-menu li[role=menuitemradio]', { hasText: 'Cliente' }).click()
+    await page.locator('#ctx-menu li[role=menuitemcheckbox]', { hasText: 'Cliente' }).click()
     await page.waitForSelector(`.tether-tab[data-slot="${g}"] .emb-chip:not([hidden])`, { state: 'attached' })
     assert.equal(await page.locator(`.tether-tab[data-slot="${g}"] .emb-chip`).first().getAttribute('title'), 'Cliente')
     await page.waitForFunction(() => !!document.activeElement?.closest('#peek'))
@@ -132,7 +132,7 @@ test('espiar: "Emblema…" no ⋯ do cartão (por cima do cartão, foco de volta
     console.log('step 3')
     await page.click('#peek .peek-menu')
     await page.locator('#ctx-menu li[role^=menuitem]', { hasText: 'Emblema…' }).click()
-    await page.locator('#ctx-menu.emb-menu li', { hasText: 'Gerenciar emblemas…' }).click()
+    await page.locator('#ctx-menu li', { hasText: 'Gerenciar emblemas…' }).click()
     await page.waitForSelector('dialog.emb-dlg[open]')
     assert.equal((await page.evaluate(() => window.__tether.peekState())).open, true, 'the card stays open under the editor')
     await page.keyboard.press('Escape')

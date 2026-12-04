@@ -230,9 +230,9 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     await authorA.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     await page.locator('#ctx-menu li[role^=menuitem]', { hasText: 'Emblema…' }).click()
-    await page.waitForSelector('#ctx-menu.emb-menu')
+    await page.waitForSelector('#ctx-menu li[data-row-id="emblem.none"]')
     await page.screenshot({ path: join(SHOTS, 'emblema-menu-canal.png') })
-    await page.locator('#ctx-menu.emb-menu li[role=menuitemradio]', { hasText: 'Cliente' }).click()
+    await page.locator('#ctx-menu li[role=menuitemcheckbox]', { hasText: 'Cliente' }).click()
     await page.waitForSelector(`.tether-tab[data-slot="${a}"] .emb-chip:not([hidden])`)
     await rowChip.waitFor()
     assert.equal(await rowChip.getAttribute('aria-label'), 'Cliente', 'the member\'s row shows the emblem at once')
@@ -240,8 +240,8 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     await pane(hz).locator(`.ch-mrow[data-member="${a}"]`).hover()
     await pane(hz).locator(`.ch-mrow[data-member="${a}"] .ch-mmore`).click()
     await page.locator('#ctx-menu li[role^=menuitem]', { hasText: 'Emblema…' }).click()
-    assert.equal(await page.locator('#ctx-menu.emb-menu li[aria-checked="true"]').innerText(), 'Cliente')
-    await page.locator('#ctx-menu.emb-menu li[role=menuitemradio]', { hasText: 'Nenhum' }).click()
+    assert.equal(await page.locator('#ctx-menu li[aria-checked="true"]').innerText(), 'Cliente')
+    await page.locator('#ctx-menu li[role=menuitemcheckbox]', { hasText: 'Nenhum' }).click()
     await rowChip.waitFor({ state: 'detached' })
   } finally {
     contribution.channels = savedChannels

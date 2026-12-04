@@ -95,16 +95,16 @@ async function openPopover(page: Page, id: string, shotMenu?: string): Promise<v
   await item.waitFor()
   if (shotMenu) await shot(page, shotMenu)
   await item.click()
-  await page.waitForSelector('#ctx-menu.emb-menu')
+  await page.waitForSelector('#ctx-menu li[data-row-id="emblem.none"]')
 }
 async function pick(page: Page, id: string, name: string): Promise<void> {
   await openPopover(page, id)
-  await page.locator('#ctx-menu.emb-menu li[role=menuitemradio]', { hasText: name }).click()
+  await page.locator('#ctx-menu li[role=menuitemcheckbox]', { hasText: name }).click()
   await page.locator('#ctx-menu').waitFor({ state: 'detached' })
 }
 async function openEditor(page: Page, id: string): Promise<void> {
   await openPopover(page, id)
-  await page.locator('#ctx-menu.emb-menu li', { hasText: 'Gerenciar emblemas…' }).click()
+  await page.locator('#ctx-menu li', { hasText: 'Gerenciar emblemas…' }).click()
   await page.waitForSelector('dialog.emb-dlg[open]')
 }
 const chipIcon = (page: Page, id: string): Promise<string | null> => page.locator(`${chip(id)} use`).getAttribute('href')
@@ -150,11 +150,11 @@ test('tab emblems: menu, popover, editor, search, new/delete, relaunch, close', 
     // ---- 1. slot tab: "Emblema…" → popover → Cliente ----
     console.log('step 1')
     await openPopover(page, a, 'menu-dark')
-    const names = await page.locator('#ctx-menu.emb-menu li[role=menuitemradio]').allInnerTexts()
+    const names = await page.locator('#ctx-menu li[role=menuitemcheckbox]').allInnerTexts()
     assert.deepEqual(names.map(s => s.trim()), ['Cliente', 'Pessoal', 'Estudo', 'Revisar', 'Deploy', 'Bug', 'Nenhum'])
-    assert.equal(await page.locator('#ctx-menu.emb-menu li[aria-checked="true"]').innerText(), 'Nenhum', 'no emblem yet')
+    assert.equal(await page.locator('#ctx-menu li[aria-checked="true"]').innerText(), 'Nenhum', 'no emblem yet')
     await shot(page, 'popover-dark')
-    await page.locator('#ctx-menu.emb-menu li[role=menuitemradio]', { hasText: 'Cliente' }).click()
+    await page.locator('#ctx-menu li[role=menuitemcheckbox]', { hasText: 'Cliente' }).click()
     await page.waitForSelector(chip(a))
     assert.equal(await chipIcon(page, a), '#emb-briefcase')
     assert.match((await chipBg(page, a))!, /--x-blue\)/)
@@ -245,9 +245,9 @@ test('tab emblems: menu, popover, editor, search, new/delete, relaunch, close', 
     await page.waitForSelector(chip(empty))
     assert.equal(await page.locator(chip(b)).count(), 0)
     await openPopover(page, a)
-    const after = (await page.locator('#ctx-menu.emb-menu li[role=menuitemradio]').allInnerTexts()).map(s => s.trim())
+    const after = (await page.locator('#ctx-menu li[role=menuitemcheckbox]').allInnerTexts()).map(s => s.trim())
     assert.deepEqual(after, ['Cliente', 'Pessoal', 'Estudo', 'Revisar', 'Deploy', 'Nenhum'], 'Bug stays hidden, Meu stays deleted')
-    assert.match((await page.locator('#ctx-menu.emb-menu li', { hasText: 'Pessoal' }).locator('.emb-chip').getAttribute('style'))!, /--x-orange\)/)
+    assert.match((await page.locator('#ctx-menu li', { hasText: 'Pessoal' }).locator('.emb-chip').getAttribute('style'))!, /--x-orange\)/)
     await page.keyboard.press('Escape')
     await page.locator('#ctx-menu').waitFor({ state: 'detached' })
 

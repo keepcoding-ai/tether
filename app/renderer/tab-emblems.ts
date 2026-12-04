@@ -12,6 +12,9 @@ import { BUILTIN_EMBLEMS, buildIconIndex, displayName, type Emblem, HUE_LABELS, 
 import { icon, type IconName } from './icons.ts'
 import type { PaneEmblem } from './ext-api.ts'
 
+/** A row of the emblem menu, as the app's common context menu draws it (`lead`: the emblem's chip; `checked`: the tab wears it). */
+export interface EmblemMenuRow { id: string; dynamic?: boolean; icon?: IconName; label: string; lead?: HTMLElement; checked?: boolean; run(): void }
+
 /** What the emblems need from the app: the panels (to count and clear wearers), writing a tab's emblem, saving the library. */
 export interface EmblemHost {
   panels(): readonly { id: string; params: unknown }[]
@@ -21,6 +24,8 @@ export interface EmblemHost {
   saveLibrary(lib: Emblem[]): void
   /** The emblem a tab wears changed (undefined: the library did, any tab may look different): readers of `personEmblem` redraw. */
   changed(panelId: string | undefined): void
+  /** Shows the emblem menu at (x, y) through the app's context menu (surface "emblem"); `onClose` runs when it closes, picked or not. */
+  menu(x: number, y: number, rows: readonly (EmblemMenuRow | 'sep' | { heading: string })[], onClose: () => void): void
 }
 
 let host: EmblemHost | undefined
@@ -206,56 +211,32 @@ function libraryChanged(): void {
 // ---------- "Emblema…" popover ----------
 
 /**
- * The emblem popover of a tab at (x, y): the visible emblems, "Nenhum", "Gerenciar emblemas…". Arrows, Enter, Esc.
- * `back` (a surface that opened it, like the peek card) says where the keyboard goes after a pick or Esc.
+ * The emblem popover of a tab at (x, y): the visible emblems, "Nenhum", "Gerenciar emblemas…". It is drawn by the app's
+ * common context menu (EmblemHost.menu: keyboard, closing, focus). `back` (a surface that opened it, like the peek card)
+ * says where the keyboard goes after a pick or Esc.
  */
 export function openEmblemMenu(panelId: string, x: number, y: number, back?: () => void): void {
-  document.getElementById('ctx-menu')?.remove()
   const panel = host?.panels().find(p => p.id === panelId)
   const current = shownEmblem(lib, panel ? emblemParam(panel.params) : worn.get(panelId))?.id
   const shown = lib.filter(e => !e.hidden)
   addSymbols(shown.map(e => e.icon))
-  const menu = document.createElement('ul')
-  menu.id = 'ctx-menu'; menu.className = 'menu emb-menu'; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Emblema')
-  const owner = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined
-  const item = (role: string, html: string, checked: boolean | undefined, run: () => void): void => {
-    const li = document.createElement('li'); li.setAttribute('role', role); li.tabIndex = -1
-    if (checked !== undefined) li.setAttribute('aria-checked', String(checked))
-    li.innerHTML = html
-    if (checked) li.append(icon('check', 'ctx-check'))
-    li.addEventListener('click', ev => { ev.stopPropagation(); close(false); run(); back?.() })
-    menu.append(li)
+  let picked = false
+  const row = (r: EmblemMenuRow): EmblemMenuRow => ({ ...r, run: () => { picked = true; r.run(); back?.() } })
+  const chipOf = (e: Emblem): HTMLElement => {
+    const tpl = document.createElement('template')
+    tpl.innerHTML = chipHtml(e)
+    return tpl.content.firstElementChild as HTMLElement
   }
-  const hd = document.createElement('li'); hd.className = 'hd'; hd.setAttribute('role', 'presentation'); hd.textContent = 'Emblema'; menu.append(hd)
-  for (const e of shown) item('menuitemradio', `${chipHtml(e)}<span class="emb-mname">${esc(displayName(e))}</span>`, current === e.id, () => setTabEmblem(panelId, e.id))
-  item('menuitemradio', '<span class="emb-chip emb-none"></span><span class="emb-dim">Nenhum</span>', current === undefined, () => setTabEmblem(panelId, undefined))
-  const sep = document.createElement('li'); sep.className = 'sep'; sep.setAttribute('role', 'separator'); menu.append(sep)
-  item('menuitem', '', undefined, () => openEmblemEditor(current, back))
-  const manage = menu.lastElementChild!
-  manage.append(icon('tag'), document.createTextNode('Gerenciar emblemas…'))
-
-  const close = (refocus: boolean): void => {
-    menu.remove(); document.removeEventListener('click', onDoc, true); document.removeEventListener('keydown', onKey, true)
-    if (refocus && owner?.isConnected) owner.focus()
-  }
-  const onDoc = (ev: Event): void => { if (!menu.contains(ev.target as Node)) close(false) }
-  const onKey = (ev: KeyboardEvent): void => {
-    const lis = [...menu.querySelectorAll<HTMLElement>('li[role^=menuitem]')]
-    const i = lis.indexOf(document.activeElement as HTMLElement)
-    if (ev.key === 'Escape' || ev.key === 'Tab') { ev.preventDefault(); close(true); back?.() }
-    else if (ev.key === 'ArrowDown') { ev.preventDefault(); lis[(i + 1) % lis.length]?.focus() }
-    else if (ev.key === 'ArrowUp') { ev.preventDefault(); lis[(i - 1 + lis.length) % lis.length]?.focus() }
-    else if (ev.key === 'Home') { ev.preventDefault(); lis[0]?.focus() }
-    else if (ev.key === 'End') { ev.preventDefault(); lis[lis.length - 1]?.focus() }
-    else if ((ev.key === 'Enter' || ev.key === ' ') && i >= 0) { ev.preventDefault(); lis[i]!.click() }
-  }
-  document.body.append(menu)
-  const r = menu.getBoundingClientRect()
-  menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`
-  menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 4))}px`
-  document.addEventListener('click', onDoc, true)
-  document.addEventListener('keydown', onKey, true)
-  ;(menu.querySelector<HTMLElement>('li[aria-checked="true"]') ?? menu.querySelector<HTMLElement>('li[role^=menuitem]'))?.focus()
+  const none = document.createElement('span'); none.className = 'emb-chip emb-none'
+  const rows: (EmblemMenuRow | 'sep' | { heading: string })[] = [
+    { heading: 'Emblema' },
+    ...shown.map(e => row({ id: `emblem.set:${e.id}`, dynamic: true, label: displayName(e), lead: chipOf(e), checked: current === e.id, run: () => setTabEmblem(panelId, e.id) })),
+    row({ id: 'emblem.none', label: 'Nenhum', lead: none, checked: current === undefined, run: () => setTabEmblem(panelId, undefined) }),
+    'sep',
+    row({ id: 'emblem.manage', icon: 'tag', label: 'Gerenciar emblemas…', run: () => openEmblemEditor(current, back) }),
+  ]
+  // Esc, Tab or a click away close it with no pick: the keyboard goes back to whoever opened it (a pick runs right after the close).
+  host?.menu(x, y, rows, () => queueMicrotask(() => { if (!picked) back?.() }))
 }
 
 // ---------- the editor ----------

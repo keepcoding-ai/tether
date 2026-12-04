@@ -3205,6 +3205,8 @@ const emblemHost: EmblemHost = {
   setParam: (id, emblem) => { findPanel(id)?.api.updateParameters({ emblem }); scheduleSave() },
   saveLibrary: lib => { layoutFile = { ...layoutFile, emblems: lib }; scheduleSave() },
   changed: id => door.marksChanged(id),
+  // The emblem menu is a choice, not a set of actions to arrange: level `fixo` draws the rows as given (no marks, no strip).
+  menu: (x, y, rows, onClose) => { showContextMenu(x, y, rows.map((r): MenuEntry => (r === 'sep' || 'heading' in r ? r : { ...r, icon: r.icon ?? ('' as IconName) })), undefined, onClose, { id: 'emblem', level: 'fixo' }) },
 }
 
 async function restoreLayout(): Promise<void> {

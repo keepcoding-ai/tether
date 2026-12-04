@@ -968,7 +968,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     await bRow.click({ button: 'right' })
     await menu.waitFor()
     await pick('Emblema…', true)
-    await page.waitForSelector('#ctx-menu.emb-menu')
+    await page.waitForSelector('#ctx-menu li[data-row-id="emblem.none"]')
     await closeMenu()
     await stays('emblem')
     // The agent a: "Falar com" peeks with the keyboard in its terminal; "O que conferente tem" turns the view.
