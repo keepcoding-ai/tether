@@ -16,6 +16,7 @@
     "test": "node test/run-unit.mjs",
     "test:e2e": "node --test --test-concurrency=1 \"test/e2e/**/*.test.ts\"",
     "check": "npm run typecheck && npm test",
+    "test:geral": "node scripts/test-geral.mjs",
     "daemon": "node src/daemon/main.ts",
     "brand:derive": "node app/brand-derive.mjs",
     "emblems:derive": "node app/emblem-icons-derive.mjs",
