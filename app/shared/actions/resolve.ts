@@ -7,6 +7,7 @@
 // - star takes it out of its repose and into the quick rows (`starred`): a starred action is neither in body nor hidden;
 // - pin adds it to the strip (the top of the menu, or the bar) and takes it from nowhere.
 // The rows of the close block ignore hide and star: they always repose in the close block.
+// A `dynamic` row (a list of live objects) ignores the marks on its own id: hide, star and pin.
 import { Customization, type CustomizationInput, type Pin, type ResolvedMenuState } from './schema.ts'
 import { isGroupId, type Action, type Group } from './types.ts'
 
@@ -119,6 +120,8 @@ export function resolve<A extends Action>(
 ): Resolved<A> {
   const groupById = new Map(groups.map(g => [g.id, g]))
   const actionById = new Map(actions.map(a => [a.id, a]))
+  /** The action a mark on `id` names: none for a dynamic row, whose id takes no mark. */
+  const markable = (id: string): A | undefined => { const a = actionById.get(id); return a?.dynamic === true ? undefined : a }
   const isClose = (a: A) => a.close === true || a.closeLast === true
   const regular = actions.filter(a => !isClose(a))
   const membersOf = (gid: string) => regular.filter(a => a.group === gid)
@@ -135,7 +138,7 @@ export function resolve<A extends Action>(
         if (members.length > 1) row = { kind: 'group', group, actions: members }
         icon = group.icon
       } else {
-        const action = actionById.get(pin.id)
+        const action = markable(pin.id)
         if (action) row = { kind: 'action', action }
         icon = action?.icon
       }
@@ -155,7 +158,7 @@ export function resolve<A extends Action>(
       members.forEach(a => outOfRepose.add(a))
       starred.push(...gather(group, members))
     } else {
-      const action = actionById.get(id)
+      const action = markable(id)
       if (!action || isClose(action)) continue
       outOfRepose.add(action)
       starred.push({ kind: 'action', action })
@@ -164,7 +167,7 @@ export function resolve<A extends Action>(
 
   // Repose: hidden when the action or its group is hidden, unless a star took it out of repose.
   const hiddenIds = new Set(state.hidden)
-  const reposesHidden = (a: A) => hiddenIds.has(a.id) || (a.group !== undefined && hiddenIds.has(a.group))
+  const reposesHidden = (a: A) => (hiddenIds.has(a.id) && a.dynamic !== true) || (a.group !== undefined && hiddenIds.has(a.group))
   const visible = new Set(regular.filter(a => !outOfRepose.has(a) && !reposesHidden(a)))
   const hiddenSet = new Set(regular.filter(a => !outOfRepose.has(a) && reposesHidden(a)))
   const layout = opts.layout ?? []

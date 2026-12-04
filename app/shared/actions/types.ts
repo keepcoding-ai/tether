@@ -28,6 +28,11 @@ export interface Action {
   close?: boolean
   /** The 'Fechar' row: the last row of the close block, whatever the input order. Implies `close`. */
   closeLast?: boolean
+  /**
+   * A row of a list of live objects ('tab.wake:<paneId>'): its id lives as long as its object, so a mark on it would
+   * outlive what it names. Its own id takes no mark: never hidden, starred nor pinned (its group's marks still hold).
+   */
+  dynamic?: boolean
 }
 
 export interface Group {

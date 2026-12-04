@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { groupId } from '../../app/shared/actions/types.ts'
 import type { ContextMenuItem, ContextMenuRow } from '../../app/renderer/ext-api.ts'
-import { DERIVED_ID, derivedRowId, hasDerivedId, slugOfLabel, withExtRowIds } from '../../app/renderer/menu-row-ids.ts'
+import { DERIVED_ID, derivedRowId, dynamicRowId, hasDerivedId, slugOfLabel, withExtRowIds } from '../../app/renderer/menu-row-ids.ts'
 import { GROUP_SUBMENUS, groupedTabMenu, type TabMenuOps } from '../../app/renderer/tab-menu-groups.ts'
 import { LINK_ID, LINK_LABEL, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, withRowBeforeFloor, withTabMenuBasics } from '../../app/renderer/tab-menu-basics.ts'
 
@@ -188,5 +188,27 @@ describe('D. tab-menu-basics finds rows by id', () => {
     assert.deepEqual(out.map(e => (e === 'sep' ? '—' : e.id)), ['pane.move', '—', 'pane.close', '—', LINK_ID])
     const peeked = withRowBeforeFloor(menu, SEP, { id: 'tab.peek', label: 'Espiar' })
     assert.deepEqual(peeked.map(e => (e === 'sep' ? '—' : e.id)), ['pane.move', 'tab.peek', '—', 'pane.close'])
+  })
+})
+describe('E. the rows of a list of live objects', () => {
+  test('the id is <action>:<object id>', () => {
+    assert.equal(dynamicRowId('tab.wake', 'p1'), 'tab.wake:p1')
+  })
+  test('main.ts: the hidden and sleeping tabs, the sleeping desks and the "+N" desks each get one, marked dynamic', () => {
+    const found: { action: string; dynamic: boolean }[] = []
+    const visit = (n: ts.Node): void => {
+      if (ts.isObjectLiteralExpression(n)) {
+        const prop = (name: string) => n.properties.find(p => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === name) as ts.PropertyAssignment | undefined
+        const id = prop('id')?.initializer
+        if (id && ts.isCallExpression(id) && id.expression.getText(MAIN) === 'dynamicRowId') {
+          const first = id.arguments[0]
+          found.push({ action: first && ts.isStringLiteral(first) ? first.text : '?', dynamic: prop('dynamic')?.initializer.kind === ts.SyntaxKind.TrueKeyword })
+        }
+      }
+      n.forEachChild(visit)
+    }
+    visit(MAIN)
+    assert.deepEqual(found.map(f => f.action).sort(), ['desk.go', 'desk.wake', 'tab.go', 'tab.wake', 'tab.wake'])
+    assert.ok(found.every(f => f.dynamic), 'every such row is dynamic')
   })
 })
