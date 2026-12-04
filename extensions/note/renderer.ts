@@ -22,7 +22,6 @@ import { isHtmlPath, isImagePath, isPreviewablePath, isSvgPath, newPreviewPanelI
 import { stripTether } from '../../app/shared/tether-folder.ts'
 import { cleanNoteName, isCodeMode, isModeSwitcherPlace, isNoteMode, isNoteOutlineShape, isNoteOutlineSide, isNoteRichFont, isNoteRichWidth, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteRichFont, type NoteRichWidth } from '../../app/shared/notes.ts'
 import { NOTE_PREF_DEFAULTS, type NotePrefId, type NotePrefs } from '../../app/shared/note-prefs.ts'
-import { openMarkdownLink } from '../../app/renderer/note-md-links.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { noteConflictChoice } from './conflict-choice.ts'
 import { noteConflictSituation, noteGitignoreSituation, noteSaveAsFailedSituation } from './situations.ts'
@@ -103,7 +102,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     getBigHeadings: bigHeadings,
     getRichFont: richFont,
     getRichWidth: richWidth,
-    openLink: (panel, target) => { void openMarkdownLink(target, panel.path) },
   }
 
   /** Adds the pane of a note (in the reference's group by default, or at `target` relative to it). */

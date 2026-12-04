@@ -28,7 +28,8 @@ import type { NoteRead, NoteWritten } from '../shared/api.ts'
 import type { LineColumn } from '../shared/file-open.ts'
 import { externalChangeAction, isMarkdownView, nextNoteMode, NOTE_RICH_WIDTH_PX, noteModesFor, noteOutlineForm, noteParams, noteTitle, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteRichFont, type NoteRichWidth, type NoteView } from '../shared/notes.ts'
 import { effectivePrefs, type NotePrefId, type NotePrefOverrides, type NotePrefs } from '../shared/note-prefs.ts'
-import { createMarkdownEditor, type MdAppearance, type MdChange, type MdEditor, type MdLinkTarget } from './md-editor/editor.ts'
+import { createMarkdownEditor, type MdAppearance, type MdChange, type MdEditor } from './md-editor/editor.ts'
+import { noteMdLinks } from './note-md-links.ts'
 import { countWords, NoteStrip } from './note-strip.ts'
 import { NoteFind, type FindProvider } from './note-find.ts'
 import { NoteLanguageBox } from './note-language.ts'
@@ -105,8 +106,6 @@ export interface NoteHost {
   getRichFont(): NoteRichFont
   /** The width of the rich mode's text when the tab has none of its own (settings.json `extensions.note.richWidth`). */
   getRichWidth(): NoteRichWidth
-  /** Ctrl+click on a link in the markdown editor. */
-  openLink(panel: NotePanel, target: MdLinkTarget): void
 }
 
 /** The markdown editor's look for the app's appearance (the terminal font, as the Monaco editor uses it). */
@@ -544,7 +543,7 @@ export class NotePanel implements IContentRenderer {
       onScroll: () => { this.scheduleView(); this.scrolled() },
       onFocus: () => this.focusChanged(true),
       onBlur: () => this.focusChanged(false),
-      openLink: target => this.host.openLink(this, target),
+      links: noteMdLinks({ path: () => this.path, host: () => this.editorHost }),
     })
     // Alt+Z flips the word wrap, as the Monaco editor's action does (the markdown editor has no such key of its own).
     this.md.dom.addEventListener('keydown', (ev: KeyboardEvent) => {
