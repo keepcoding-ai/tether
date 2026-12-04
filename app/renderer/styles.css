@@ -1006,6 +1006,18 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #ctx-menu li kbd { margin-left: auto; padding-left: 16px; font: 11px var(--ui); color: var(--fg-dim); }
 #ctx-menu li.danger { color: var(--err); }
 #ctx-menu li.danger .ph { color: var(--err); }
+/* The strip of pins on top of a surface's menu (main.ts menuStrip): icon buttons, the ⚙ at the far right. */
+#ctx-menu li.ctx-strip { padding: 0; cursor: default; }
+#ctx-menu li.ctx-strip:hover, #ctx-menu li.ctx-strip:focus { background: none; }
+#ctx-menu .ctx-pins { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; padding: 2px 2px 0; }
+#ctx-menu .ctx-pins button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--fg); font: inherit; font-size: 12.5px; cursor: pointer; }
+#ctx-menu .ctx-pins button:hover:not(:disabled) { background: var(--bg-hover-2); }
+#ctx-menu .ctx-pins button:disabled { opacity: .5; cursor: default; }
+#ctx-menu .ctx-pins button.danger, #ctx-menu .ctx-pins button.danger .ph { color: var(--err); }
+#ctx-menu .ctx-pins .ctx-pin-arrow { width: 10px; height: 10px; margin-left: -2px; }
+#ctx-menu .ctx-pins .ctx-pins-hint { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
+#ctx-menu .ctx-pins .ctx-pins-hint .ph { width: 12px; height: 12px; }
+#ctx-menu .ctx-pins .ctx-pins-gear { margin-left: auto; color: var(--fg-dim); }
 #app-menu li[aria-disabled="true"] { opacity: .45; cursor: default; }
 #app-menu li[aria-disabled="true"]:hover { background: none; }
 

@@ -54,6 +54,9 @@ import { setupToolbarOverflow } from './toolbar-overflow.ts'
 import { CLOSE_LABEL, LINK_ID, LINK_LABEL, PEEK_ID, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
 import { dynamicRowId, withExtRowIds } from './menu-row-ids.ts'
 import { groupId } from '../shared/actions/types.ts'
+import { stateFor } from '../shared/actions/schema.ts'
+import { getMenuState } from './menu-state.ts'
+import { menuTree, type TreeStripPin } from './menu-tree.ts'
 import { GROUP_SUBMENUS, groupedTabMenu, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
 import type { SearchTab } from './session-search-rules.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
@@ -822,7 +825,7 @@ function setupDock(): void {
 /** A pad's menu (right-click on its icon, its header's "⋯"): open or close it, move it to the other side bar, back to its default side. */
 function showPadMenu(id: string, x: number, y: number, opener?: HTMLElement): void {
   const items = padMenuEntries(id)
-  if (items.length) showContextMenu(x, y, items, opener)
+  if (items.length) showContextMenu(x, y, items, opener, undefined, 'pad')
 }
 
 /** A pad's whole menu: its title as the heading, the core's items, then the view's own. */
@@ -1595,7 +1598,7 @@ function hibernateMenuEntry(slotId: string): MenuEntry[] {
 /** Right-click on a desk chip. */
 function showDeskMenu(id: string, x: number, y: number, opener?: HTMLElement, opts?: ManagerMenuOptions): void {
   if (opts && !desks.desks.some(d => d.id === id)) return
-  showContextMenu(x, y, deskMenuEntries(id, () => ({ x, y }), opts), opener)
+  showContextMenu(x, y, deskMenuEntries(id, () => ({ x, y }), opts), opener, undefined, opts ? undefined : 'desk')
 }
 
 /**
@@ -4046,8 +4049,11 @@ function rowIcon(name: string): SVGSVGElement[] {
  * opened it: it reads aria-expanded while the menu is up, and Esc (or a pick that leaves nothing focused) gives the
  * focus back to it. Keys: Up/Down (wrapping), Home/End, Enter/Space, Esc, Tab (closes). `onClose` runs however it closes.
  * Opened from a modal dialog it lives inside the dialog, in the top layer: outside, it would be inert and under it.
+ * `surface`: the stable name of the menu ('tab', 'desk', 'pad', 'link', 'ext:<extension>:<menu>') whose marks the person's
+ * menu state holds; with one the menu is drawn by menu-tree.ts (strip of pins, quick rows, body, "Ocultos ›",
+ * "Ações rápidas…", close last). Without one it is drawn as given, with no customization.
  */
-function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpener?: HTMLElement, onClose?: () => void): SelectMenu | undefined {
+function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpener?: HTMLElement, onClose?: () => void, surface?: string): SelectMenu | undefined {
   if (menuCapture) { menuCapture.push(...items); return undefined }
   const opener = explicitOpener ?? menuOpener
   menuOpener = undefined
@@ -4090,6 +4096,24 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     } else items = last < 0 ? [...items, SEP, entry] : [...items.slice(0, last), entry, ...items.slice(last)]
   }
   if (padSection) { const id = padSection; padSection = undefined; items = [...items, SEP, ...padMenuEntries(id)] }
+  const run = (item: MenuItem): void => {
+    close(false)
+    menuRunOwner = owner
+    try { item.run() } finally { menuRunOwner = undefined }
+    // The item left nothing focused (it did not open a dialog or move to a pane): back to the opener.
+    if (document.activeElement === document.body && owner?.isConnected) owner.focus()
+  }
+  let strip: HTMLElement | undefined
+  if (surface !== undefined) {
+    const quick = (): void => { close(false); openQuickActions(surface) }
+    const tree = menuTree<MenuItem>(items, stateFor(getMenuState(), surface), {
+      closeKind: item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined),
+      hiddenRow: children => ({ id: 'menu.hidden', icon: 'eye-closed', label: 'Ocultos', children, run: () => {} }),
+      quickActionsRow: () => ({ id: 'menu.quick-actions', icon: 'sliders-horizontal', label: 'Ações rápidas…', run: () => openQuickActions(surface) }),
+    })
+    items = tree.rows
+    strip = menuStrip(tree.strip, run, quick, (pin, at) => { close(false); showContextMenu(at.left, at.bottom + 2, pin.item.children ?? [], explicitOpener) })
+  }
   if (items.some(e => e !== SEP && 'children' in e && e.children)) submenus = attachSubmenus(menu)
   const rowOf = (item: MenuEntry, sub: boolean): HTMLElement => {
     if (item === SEP) { const sep = document.createElement('li'); sep.className = 'sep'; sep.setAttribute('role', 'separator'); return sep }
@@ -4117,14 +4141,11 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     li.addEventListener('click', ev => {
       ev.stopPropagation()
       if (item.disabled) return
-      close(false)
-      menuRunOwner = owner
-      try { item.run() } finally { menuRunOwner = undefined }
-      // The item left nothing focused (it did not open a dialog or move to a pane): back to the opener.
-      if (document.activeElement === document.body && owner?.isConnected) owner.focus()
+      run(item)
     })
     return li
   }
+  if (strip) menu.append(strip, rowOf(SEP, false))
   for (const item of items) menu.append(rowOf(item, false))
   const modal = opener?.closest('dialog:modal')
   ;(modal ?? document.body).append(menu)
@@ -4140,6 +4161,45 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
 }
 
 /**
+ * The strip of pins on top of a surface's menu: a button per pin (its icon; its label too when the pin asks for text or
+ * has no icon), and the ⚙ at the far right, always there so the place of the settings never moves. A group pin opens
+ * its submenu below it.
+ */
+function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem) => void, settings: () => void, openGroup: (pin: TreeStripPin<MenuItem>, at: DOMRect) => void): HTMLElement {
+  const li = document.createElement('li')
+  li.className = 'ctx-strip'; li.setAttribute('role', 'group'); li.setAttribute('aria-label', 'Ações fixadas')
+  const bar = document.createElement('div'); bar.className = 'ctx-pins'
+  if (pins.length === 0) {
+    const hint = document.createElement('span'); hint.className = 'ctx-pins-hint'
+    hint.append('Fixe ações com', ...rowIcon('push-pin'))
+    bar.append(hint)
+  }
+  for (const pin of pins) {
+    const b = document.createElement('button'); b.type = 'button'
+    b.title = pin.item.label; b.setAttribute('aria-label', pin.item.label)
+    if (pin.item.danger) b.classList.add('danger')
+    if (pin.item.disabled) b.disabled = true
+    b.append(...rowIcon(pin.item.icon))
+    if (pin.text) b.append(document.createTextNode(pin.item.label))
+    if (pin.isGroup) b.append(icon('caret-down', 'ctx-pin-arrow'))
+    b.addEventListener('click', ev => { ev.stopPropagation(); if (pin.isGroup) openGroup(pin, b.getBoundingClientRect()); else run(pin.item) })
+    bar.append(b)
+  }
+  const gear = document.createElement('button'); gear.type = 'button'; gear.className = 'ctx-pins-gear'
+  gear.title = 'Ações rápidas…'; gear.setAttribute('aria-label', 'Ações rápidas…')
+  gear.append(icon('sliders-horizontal'))
+  gear.addEventListener('click', ev => { ev.stopPropagation(); settings() })
+  bar.append(gear)
+  li.append(bar)
+  return li
+}
+
+/** The editor of a surface's marks: the "Ações rápidas…" row and the ⚙ of the strip open it. */
+function openQuickActions(_surface: string): void {
+  // TODO(M5): the quick-actions editor (menu manifesto, "O editor"); until it exists the row and the ⚙ only close the menu.
+}
+
+/**
  * The pane menu: right-click on a tab and the "⋯" at the tab strip's right end (one source). Grouped: open
  * next to it, name and profile, the status bar and its folder entries, where it lives, close.
  */
@@ -4152,16 +4212,16 @@ function showTabMenuOf(slotId: string, x: number, y: number, opener?: HTMLElemen
   const slot = slots.get(slotId)
   const panel = findPanel(slotId)
   if (!slot) {
-    if (empties.has(slotId)) { panel?.api.setActive(); showContextMenu(x, y, basePaneEntries(slotId), opener); return }
+    if (empties.has(slotId)) { panel?.api.setActive(); showContextMenu(x, y, basePaneEntries(slotId), opener, undefined, 'tab'); return }
     // Any other kind of pane shows its type's own menu (an extension's: the note, the previews, a placeholder), read as
     // data and completed with the core's floor (link, close); a type without a menu shows only the floor.
     if (!panel) return
     panel.api.setActive()
-    showContextMenu(x, y, basePaneEntries(slotId), opener)
+    showContextMenu(x, y, basePaneEntries(slotId), opener, undefined, 'tab')
     return
   }
   panel?.api.setActive()
-  showContextMenu(x, y, basePaneEntries(slotId), opener)
+  showContextMenu(x, y, basePaneEntries(slotId), opener, undefined, 'tab')
 }
 
 /** Labels shared by the core's menus and the pins read off menus drawn by pane types (which declare no pins). */
@@ -4834,7 +4894,7 @@ setLinkMenuRowsProvider((target, origin) => {
 
 function showLinkMenuAt(x: number, y: number, target: LinkTarget, origin: LinkOrigin): void {
   const entries = linkMenuEntries(target, origin)
-  if (entries.length) showContextMenu(x, y, entries)
+  if (entries.length) showContextMenu(x, y, entries, undefined, undefined, 'link')
 }
 setLinkMenuHandler(showLinkMenuAt)
 installMonacoLinks()
@@ -5585,7 +5645,7 @@ function setupUi(): void {
   $('btn-retry').addEventListener('click', () => window.tether.reconnect())
   setupThemeMenu()
   setupConnectionPopover()
-  statusBar = new StatusBar($('status-area'), statusRegistry, { contextMenu: (x, y, entries, ext) => showContextMenu(x, y, fromExtMenu(entries, ext)) })
+  statusBar = new StatusBar($('status-area'), statusRegistry, { contextMenu: (x, y, entries, ext) => showContextMenu(x, y, fromExtMenu(entries, ext), undefined, undefined, ext ? `ext:${ext}:status` : undefined) })
   statusBar.render()
   // The popup's Esc (the dialog's own `cancel`, when the focus is outside the chooser), its × and a click on the backdrop all cancel the way the chooser does.
   const dlgNew = $<HTMLDialogElement>('dlg-new')
@@ -6486,7 +6546,7 @@ function activateRendererExtensions(): void {
       },
       menus: {
         app: (item: RegistryMenuItem<CommandContext>) => add(menuRegistry.appendMenuItem(MenuId.App, item as RegistryMenuItem)),
-        context: (x, y, entries: readonly ContextMenuRow[], opener) => showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener),
+        context: (x, y, entries: readonly ContextMenuRow[], opener) => showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, `ext:${manifest.id}:context`),
       },
       links: {
         follow: (target, origin) => openLink(target, origin),
