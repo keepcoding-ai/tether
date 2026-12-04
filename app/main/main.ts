@@ -18,7 +18,7 @@ import { startCrashReports } from './crash-report.ts'
 import { handOffToCookieRuntime } from './cookie-runtime-main.ts'
 import { scheduleShortcutHeal } from './shortcut-heal-main.ts'
 import { ackFromLiveInstance, relaunchArgs, relaunchedFrom } from './relaunch.ts'
-import { userInfo } from 'node:os'
+import { release, userInfo } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { DaemonClient, DaemonError, NotTetherError, pingDaemon, type SpawnOptions } from '../../src/daemon/client.ts'
 import { pipePath, PROTOCOL_VERSION } from '../../src/daemon/protocol.ts'
@@ -56,6 +56,7 @@ import { externalPath } from '../shared/unpacked-path.ts'
 import { AgentTracker } from './agents.ts'
 import { FONT_SIZE_LABEL, type FontSizeCommand } from '../shared/font.ts'
 import { slotLabel, trayModel, trayWanted } from '../shared/tray.ts'
+import { windowsPtyFor } from '../shared/windows-pty.ts'
 import { AttentionHistory, isMuted, isMuteChoice, muteUntil, normalizeOsNotify, OS_NOTIFY_COALESCE_MS, OsNotifyRules, toastFor, type AttentionState, type PendingToast } from '../shared/os-notify.ts'
 import type { TrayCommand } from '../shared/tray.ts'
 import { createTray, type TrayController } from './tray.ts'
@@ -702,6 +703,7 @@ function setTerminalAppearance(value: unknown): void {
   win?.webContents.send('tether:terminal', appearance)
 }
 
+ipcMain.on('terminal:windows-pty-sync', (e: { returnValue?: unknown }) => { e.returnValue = windowsPtyFor(process.platform, release()) })
 ipcMain.handle('terminal:get', (): TerminalAppearance => readTerminalAppearance())
 ipcMain.on('terminal:set', (_e, value: unknown) => setTerminalAppearance(value))
 

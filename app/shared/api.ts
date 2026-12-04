@@ -18,6 +18,7 @@ import type { ExtTransport } from './ext-ipc.ts'
 import type { PlaceMessage, ReleaseMessage, SurfaceEvent } from './surface-panel-rules.ts'
 import type { ExtensionsSettings, SettingSchema, SettingValue } from './vscode-configuration-registry.ts'
 import type { SettingsError } from './settings-file.ts'
+import type { WindowsPtyOption } from './windows-pty.ts'
 import type { ExtensionChoices } from './ext-state.ts'
 import type { ExtensionSummary } from '../../extensions/types.ts'
 
@@ -228,6 +229,8 @@ export interface TetherApi {
   /** The freeze (app/main/surface-bridge.ts): the page as JPEG bytes (null when it cannot be had); park (true) or back and painted (false). */
   surfaceCapture(msg: ReleaseMessage): Promise<Uint8Array | null>
   surfaceFreeze(msg: ReleaseMessage & { frozen: boolean }): Promise<boolean>
+  /** xterm's `windowsPty` option for this host (conpty + the real build on Windows), null elsewhere; read once, synchronously. */
+  windowsPtySync(): WindowsPtyOption | null
   /** settings.json's `extensions` object, read synchronously once before the renderer's extensions activate. */
   extSettingsSync(): ExtensionsSettings
   setExtSetting(id: string, key: string, value: SettingValue): void
