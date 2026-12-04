@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ProcCard, ProcEvent, ProcState, UseView } from '../../src/daemon/procs.ts'
 import {
-  chipOf, commandLine, EMPTY_TEXT, groupOf, inUseDialog, memoryText, menuActions, othersUses, portRowView, portViews, procBadge, procGroups,
+  chipOf, commandLine, endedAtText, EMPTY_TEXT, groupOf, inUseDialog, memoryText, menuActions, othersUses, portRowView, portViews, procBadge, procGroups,
   rowActions, runSeparator, summaryText, timelineItem, untilText, whenText,
 } from '../../extensions/processes/proc-rules.ts'
 import { clockTime } from '../../src/daemon/proc-texts.ts'
@@ -24,18 +24,23 @@ test('afar: `{}` wears "visto de longe" (the record\'s word), absent wears nothi
   assert.match(b.tip, /^O registro deste processo está sendo lido de longe/)
 })
 
-test('groups: attention, running, stopped, in that order, empty ones left out, each by name', () => {
-  assert.equal(groupOf('exited'), 'attention')
-  assert.equal(groupOf('host-lost'), 'attention')
-  assert.equal(groupOf('failed'), 'attention')
-  assert.equal(groupOf('stopping'), 'running')
-  assert.equal(groupOf('stopped'), 'stopped')
-  const g = procGroups([proc('web'), proc('b', { status: 'stopped' }), proc('dota', { status: 'exited' }), proc('api')])
+test('groups: attention is an UNSEEN notice, not a state; seen, the ended process is just stopped', () => {
+  assert.equal(groupOf(proc('a', { status: 'exited', attention: true })), 'attention')
+  assert.equal(groupOf(proc('a', { status: 'host-lost', attention: true })), 'attention')
+  assert.equal(groupOf(proc('a', { status: 'exited' })), 'stopped')
+  assert.equal(groupOf(proc('a', { status: 'failed' })), 'stopped')
+  assert.equal(groupOf(proc('a', { status: 'stopped' })), 'stopped')
+  assert.equal(groupOf(proc('a', { status: 'stopping' })), 'running')
+  const g = procGroups([proc('web'), proc('b', { status: 'stopped' }), proc('dota', { status: 'exited', attention: true }), proc('old', { status: 'exited' }), proc('api')])
   assert.deepEqual(g.map(x => [x.id, x.title, x.procs.map(p => p.name)]), [
     ['attention', 'Pedem atenção', ['dota']],
     ['running', 'Rodando', ['api', 'web']],
-    ['stopped', 'Parados', ['b']],
+    ['stopped', 'Parados', ['b', 'old']],
   ])
+  // the board opens with the unseen notice still in "Pedem atenção"; seeing it (tetherd clears `attention`) moves it
+  const open = [proc('dota', { status: 'exited', attention: true })]
+  assert.deepEqual(procGroups(open).map(x => x.id), ['attention'])
+  assert.deepEqual(procGroups(open.map(p => ({ ...p, attention: undefined }))).map(x => x.id), ['stopped'])
   assert.deepEqual(procGroups([proc('a')]).map(x => x.id), ['running'])
   assert.deepEqual(procGroups([]), [])
   assert.match(EMPTY_TEXT, /^Nenhum processo\./)
@@ -44,12 +49,12 @@ test('groups: attention, running, stopped, in that order, empty ones left out, e
 test('summary: only the parts that are not zero; memory of live ones, in MB or GB with a comma', () => {
   const list = [
     ...['a', 'b', 'c', 'd', 'e'].map(n => proc(n, { memoryMB: 240 })),
-    proc('x', { status: 'exited', memoryMB: 999 }),
+    proc('x', { status: 'exited', attention: true, memoryMB: 999 }),
     proc('s1', { status: 'stopped' }), proc('s2', { status: 'stopped' }),
   ]
   assert.equal(summaryText(list), '5 rodando · 1 pede atenção · 2 parados · ~1,2 GB')
   assert.equal(summaryText([proc('a', { memoryMB: 310 })]), '1 rodando · ~310 MB')
-  assert.equal(summaryText([proc('a', { status: 'exited' }), proc('b', { status: 'failed' }), proc('c', { status: 'stopped' })]), '2 pedem atenção · 1 parado')
+  assert.equal(summaryText([proc('a', { status: 'exited', attention: true }), proc('b', { status: 'host-lost', attention: true }), proc('c', { status: 'stopped' })]), '2 pedem atenção · 1 parado')
   assert.equal(summaryText([]), '')
   assert.equal(memoryText(1024), '1,0 GB')
 })
@@ -60,9 +65,9 @@ test('row texts: time since it runs, how it ended with time and code, ports as l
   assert.equal(whenText(proc('a', { status: 'stopping' }), NOW), 'parando…')
   const at = '2026-11-11T13:41:00.000Z'
   const hm = clockTime(at).slice(0, 5)
-  assert.equal(whenText(proc('a', { status: 'exited', exit: { code: 1, at, cause: 'own' } })), `encerrou sozinho ${hm} (1)`)
-  assert.equal(whenText(proc('a', { status: 'stopped', exit: { code: 0, at, cause: 'requested' } })), `parado ${hm}`)
-  assert.equal(whenText(proc('a', { status: 'host-lost', exit: { at, cause: 'host' } })), `caiu com o anfitrião ${hm}`)
+  assert.equal(whenText(proc('a', { status: 'exited', exit: { code: 1, at, cause: 'own' } }), Date.parse(at) + 60_000), `encerrou sozinho ${hm} (1)`)
+  assert.equal(whenText(proc('a', { status: 'stopped', exit: { code: 0, at, cause: 'requested' } }), Date.parse(at) + 60_000), `parado ${hm}`)
+  assert.equal(whenText(proc('a', { status: 'host-lost', exit: { at, cause: 'host' } }), Date.parse(at) + 60_000), `caiu com o anfitrião ${hm}`)
   assert.equal(whenText(proc('a', { status: 'failed', error: 'x' })), 'não subiu')
   assert.deepEqual(portViews(proc('a', { ports: [{ port: 3000, listening: true }, { port: 27015, listening: false }] })), [
     { port: 3000, listening: true, text: 'localhost:3000 ✓', url: 'http://localhost:3000' },
@@ -127,4 +132,17 @@ test('timeline: time with seconds, who (tether for the system), the CLI\'s phras
   assert.equal(timelineItem(end).who, 'Tether')
   assert.match(timelineItem(end).time, /^\d\d:\d\d:\d\d$/)
   assert.equal(runSeparator(3), '── execução 3 ──')
+})
+
+test('date: the clock time today, "ontem" yesterday, "há N dias" before (calendar days, pt-BR)', () => {
+  const now = new Date(2026, 11, 4, 9, 30).getTime()
+  const at = (d: number, h: number, m: number): string => new Date(2026, 11, d, h, m).toISOString()
+  assert.equal(endedAtText(at(4, 0, 59), now), clockTime(at(4, 0, 59)).slice(0, 5))
+  assert.equal(endedAtText(at(3, 23, 50), now), `ontem ${clockTime(at(3, 23, 50)).slice(0, 5)}`)
+  assert.equal(endedAtText(at(2, 12, 0), now), 'há 2 dias')
+  assert.equal(endedAtText(new Date(2026, 10, 16, 0, 59).toISOString(), now), 'há 18 dias')
+  const ended = (status: ProcState['status'], when: string, code?: number): ProcState => proc('a', { status, exit: { at: when, cause: 'own', ...(code === undefined ? {} : { code }) } })
+  assert.equal(whenText(ended('exited', new Date(2026, 10, 16, 0, 59).toISOString(), 1), now), 'encerrou sozinho há 18 dias (1)')
+  assert.equal(whenText(ended('stopped', at(3, 23, 50)), now), `parado ontem ${clockTime(at(3, 23, 50)).slice(0, 5)}`)
+  assert.equal(whenText(ended('exited', at(4, 8, 0), 0), now), `encerrou sozinho ${clockTime(at(4, 8, 0)).slice(0, 5)} (0)`)
 })

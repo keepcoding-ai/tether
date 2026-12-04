@@ -308,7 +308,8 @@ export class ProcManager {
 
   seen(name: string): void {
     const e = this.require(name)
-    const run = replay(e.events).started?.run
+    const r = replay(e.events)
+    const run = r.failed?.run ?? r.started?.run
     if (run !== undefined && e.seenRun !== run) {
       e.seenRun = run
       this.emit(e)

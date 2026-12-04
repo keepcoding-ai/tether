@@ -279,6 +279,8 @@ export function deriveState(card: ProcCard, events: ProcEvent[], live: { runFile
   if (r.failed) {
     s.status = 'failed'
     s.error = r.failed.message ?? 'não subiu'
+    // A launch that failed asks for attention until seen, like an end by itself (seen is per run: the failed attempt's).
+    if (live.seenRun === undefined || live.seenRun !== r.failed.run) s.attention = true
     return s
   }
   if (!r.started) return s
