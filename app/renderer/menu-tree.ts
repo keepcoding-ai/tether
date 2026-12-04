@@ -8,7 +8,7 @@
 // The surface's level (menu manifesto, "Níveis de customização") decides what of that the person gets: `fixo` draws the
 // input as given (no marks, no strip, no settings block); `marcar` and `ajustar` add the three marks and the strip; `completo`
 // adds the editor's door ("Ações rápidas…", the ⚙ of the strip). A mark the level turns off is ignored in the written state.
-import { customizationOf, groupId, isGroupId, resolve, withinLevel, type Action, type Customization, type Group, type LevelInput, type Mark, type ResolvedMenuState, type Row } from '../shared/actions/index.ts'
+import { customizationOf, groupId, isGroupId, resolve, withinLevel, type Action, type Customization, type Group, type LevelInput, type Mark, type PinMode, type PinSide, type ResolvedMenuState, type Row } from '../shared/actions/index.ts'
 
 /** A row of the menu as the caller writes it: an item, a separator or a heading. */
 export type TreeEntry<I> = 'sep' | { heading: string } | I
@@ -62,6 +62,8 @@ export interface TreeStripPin<I> {
   /** Whether to show the label beside (or, with no icon, instead of) the icon. */
   text: boolean
   hasIcon: boolean
+  mode: PinMode
+  side: PinSide
 }
 
 /** The marks a row takes, by the id they are written under. */
@@ -238,6 +240,8 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
     isGroup: p.isGroup,
     text: p.text,
     hasIcon: p.hasIcon,
+    mode: p.mode,
+    side: p.side,
   }))
   return { strip, rows, marksOf: item => marks.get(item), customization }
 }

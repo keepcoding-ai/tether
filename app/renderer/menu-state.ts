@@ -1,7 +1,7 @@
 // The renderer's one door to the menu-state document (the person's marks on the menus), kept in the preferences as `ui.menus`.
 // Reads come from a cache of the last value main echoed; writes go through the pure mutations of shared/actions/mutate.ts and
 // `setUi`, so a change made elsewhere (another window, the file edited by hand) reaches the cache by the same `onUi` echo.
-import { MenuStateDoc, type MenuStateDocInput, type PinSide } from '../shared/actions/schema.ts'
+import { MenuStateDoc, type MenuStateDocInput, type PinInput, type PinSide } from '../shared/actions/schema.ts'
 import { moveStar, movePin, setMark, setPin, type Mark, type PinPatch } from '../shared/actions/mutate.ts'
 import { DEFAULT_UI, normalizeMenus, type UiSettings } from '../shared/ui-settings.ts'
 
@@ -53,7 +53,8 @@ async function write(mutate: (doc: MenuStateDocInput) => MenuStateDocInput): Pro
   receive(next)
 }
 
-export const applyMark = (surface: string, id: string, mark: Mark): Promise<void> => write(d => setMark(d, surface, id, mark))
-export const applyPin = (surface: string, id: string, patch: PinPatch): Promise<void> => write(d => setPin(d, surface, id, patch))
-export const applyMovePin = (surface: string, id: string, beforeId: string | null, side?: PinSide): Promise<void> => write(d => movePin(d, surface, id, beforeId, side))
+/** `preset`: the app's pins for the surface (shared/actions/preset.ts), when it has one. */
+export const applyMark = (surface: string, id: string, mark: Mark, preset?: readonly PinInput[]): Promise<void> => write(d => setMark(d, surface, id, mark, preset))
+export const applyPin = (surface: string, id: string, patch: PinPatch, preset?: readonly PinInput[]): Promise<void> => write(d => setPin(d, surface, id, patch, preset))
+export const applyMovePin = (surface: string, id: string, beforeId: string | null, side?: PinSide, preset?: readonly PinInput[]): Promise<void> => write(d => movePin(d, surface, id, beforeId, side, preset))
 export const applyMoveStar = (surface: string, id: string, beforeId: string | null): Promise<void> => write(d => moveStar(d, surface, id, beforeId))

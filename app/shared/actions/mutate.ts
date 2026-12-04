@@ -4,6 +4,8 @@
 //
 // A change made on a named surface is written on that surface: the list it changes is copied from '*' when the surface
 // had none, and from then on that list overrides '*' there. A change made on '*' reaches every surface that inherits.
+// `preset`: the app's pins for the surface (preset.ts), which a surface's pins inherit when '*' writes none: a change on a
+// surface that shows the preset starts from it, and the pins are dropped from the surface when they come back to it.
 import { ALL_SURFACES, fullPin, stateFor, type MenuStateDocInput, type MenuStateInput, type Pin, type PinInput, type PinSide } from './schema.ts'
 
 export type Mark = 'hide' | 'star' | 'pin'
@@ -25,7 +27,7 @@ const samePins = (a: readonly PinInput[], b: readonly PinInput[]) =>
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i])
 
 /** The document with one list of one surface replaced, written minimally. */
-function writeList(doc: MenuStateDocInput, surface: string, key: ListKey, list: PinInput[] | string[]): MenuStateDocInput {
+function writeList(doc: MenuStateDocInput, surface: string, key: ListKey, list: PinInput[] | string[], preset?: readonly PinInput[]): MenuStateDocInput {
   const menus = { ...doc.menus }
   const entry: MenuStateInput = { ...menus[surface] }
   const value = key === 'pins' ? (list as PinInput[]).map(minimalPin) : [...(list as string[])]
@@ -33,7 +35,7 @@ function writeList(doc: MenuStateDocInput, surface: string, key: ListKey, list: 
   if (surface === ALL_SURFACES) {
     inherited = value.length === 0
   } else {
-    const above = stateFor(doc, ALL_SURFACES)
+    const above = stateFor(doc, ALL_SURFACES, preset)
     inherited = key === 'pins'
       ? samePins(value as PinInput[], above.pins)
       : sameIds(value as string[], above[key])
@@ -62,30 +64,30 @@ function moveIn<T>(list: readonly T[], idOf: (x: T) => string, id: string, befor
 }
 
 /** Toggles one mark of an action or group on a surface. Refusing to hide a close row is the caller's choice. */
-export function setMark(doc: MenuStateDocInput, surface: string, id: string, mark: Mark): MenuStateDocInput {
-  const state = stateFor(doc, surface)
+export function setMark(doc: MenuStateDocInput, surface: string, id: string, mark: Mark, preset?: readonly PinInput[]): MenuStateDocInput {
+  const state = stateFor(doc, surface, preset)
   if (mark === 'pin') {
     const pinned = state.pins.some(p => p.id === id)
-    return writeList(doc, surface, 'pins', pinned ? state.pins.filter(p => p.id !== id) : [...state.pins, { id }])
+    return writeList(doc, surface, 'pins', pinned ? state.pins.filter(p => p.id !== id) : [...state.pins, { id }], preset)
   }
   const key = mark === 'star' ? 'starred' : 'hidden'
   return writeList(doc, surface, key, toggle(state[key], id))
 }
 
 /** Changes the look of a pin (side, mode, text). An action not pinned yet is pinned with the patch, at the end. */
-export function setPin(doc: MenuStateDocInput, surface: string, id: string, patch: PinPatch): MenuStateDocInput {
-  const state = stateFor(doc, surface)
+export function setPin(doc: MenuStateDocInput, surface: string, id: string, patch: PinPatch, preset?: readonly PinInput[]): MenuStateDocInput {
+  const state = stateFor(doc, surface, preset)
   const pinned = state.pins.some(p => p.id === id)
   const pins = pinned
     ? state.pins.map(p => (p.id === id ? { ...p, ...patch } : p))
     : [...state.pins, fullPin({ id, ...patch })]
-  return writeList(doc, surface, 'pins', pins)
+  return writeList(doc, surface, 'pins', pins, preset)
 }
 
 /** Moves a pin before another (to the end when null), optionally to a side. A pin that is not there changes nothing. */
-export function movePin(doc: MenuStateDocInput, surface: string, id: string, beforeId: string | null, side?: PinSide): MenuStateDocInput {
-  const pins = moveIn(stateFor(doc, surface).pins, p => p.id, id, beforeId, side ? p => ({ ...p, side }) : undefined)
-  return pins ? writeList(doc, surface, 'pins', pins) : doc
+export function movePin(doc: MenuStateDocInput, surface: string, id: string, beforeId: string | null, side?: PinSide, preset?: readonly PinInput[]): MenuStateDocInput {
+  const pins = moveIn(stateFor(doc, surface, preset).pins, p => p.id, id, beforeId, side ? p => ({ ...p, side }) : undefined)
+  return pins ? writeList(doc, surface, 'pins', pins, preset) : doc
 }
 
 /** Moves a quick row before another (to the end when null). An id that is not starred changes nothing. */

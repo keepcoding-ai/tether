@@ -1,11 +1,9 @@
 // The action bar is the strip of pins taken to the header of a thing. Pure: where each pin goes, and in which order the
 // bar gives pins up when it runs out of room. The ⋮ is the drawer's and never leaves.
-import type { PinMode } from './schema.ts'
-import type { Action } from './types.ts'
-import type { StripPin } from './resolve.ts'
+import type { PinMode, PinSide } from './schema.ts'
 
 /** The pins of each side, in the strip's order. */
-export function barLayout<A extends Action>(strip: readonly StripPin<A>[]): { left: StripPin<A>[]; right: StripPin<A>[] } {
+export function barLayout<P extends { side: PinSide }>(strip: readonly P[]): { left: P[]; right: P[] } {
   return { left: strip.filter(p => p.side === 'left'), right: strip.filter(p => p.side === 'right') }
 }
 

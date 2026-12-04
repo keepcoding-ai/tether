@@ -105,12 +105,14 @@ export function fullPin(p: PinInput): Pin {
 /**
  * The marks a surface shows: each list comes from the named surface when it writes one, from '*' otherwise, and is
  * empty when neither does. Unknown ids are kept: they are ignored later, where the action does not exist.
+ * `preset`: the app's pins for the surface (preset.ts), the layer under the person's: they count when neither the surface
+ * nor '*' writes pins.
  */
-export function stateFor(doc: MenuStateDocInput, surface: string): ResolvedMenuState {
+export function stateFor(doc: MenuStateDocInput, surface: string, preset?: readonly PinInput[]): ResolvedMenuState {
   const all = doc.menus?.[ALL_SURFACES]
   const own = surface === ALL_SURFACES ? undefined : doc.menus?.[surface]
   return {
-    pins: (own?.pins ?? all?.pins ?? []).map(fullPin),
+    pins: (own?.pins ?? all?.pins ?? preset ?? []).map(fullPin),
     starred: [...(own?.starred ?? all?.starred ?? [])],
     hidden: [...(own?.hidden ?? all?.hidden ?? [])],
   }
