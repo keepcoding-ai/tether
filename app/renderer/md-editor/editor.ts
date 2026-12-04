@@ -10,6 +10,7 @@ import { markdownKeymap } from '@codemirror/lang-markdown'
 import { colorizeFacet, modeExtension, widgetKitFacet } from './decorate.ts'
 import { gotoMatchSpec, searchExtension, searchStateOf, setSearchSpec, type MdSearchOptions } from './find.ts'
 import { linksExtension, linkUnderPointer, type MdLinks } from './links.ts'
+import { fractionalLineAt, minimapExtension } from './minimap.ts'
 import { revealField, setPointerHeld } from './reveal.ts'
 import { changeOrigin, changesOf, externalSpec, headings, mdLanguageSupport, type Colorize, type MdChange, type MdLinkTarget } from './syntax.ts'
 import { createWidgetKit } from './widgets.ts'
@@ -22,6 +23,8 @@ export interface MdEditorOptions {
   appearance: MdAppearance
   wordWrap: boolean
   lineNumbers: boolean
+  /** The minimap column at the right (minimap.ts); absent: off. */
+  minimap?: boolean
   bigHeadings: boolean
   richFont: 'ui' | 'serif'
   /** Maximum width of the rich text column, px; null: the whole width. */
@@ -48,6 +51,7 @@ export interface MdEditor {
   setAppearance(a: MdAppearance): void
   setWordWrap(b: boolean): void
   setLineNumbers(b: boolean): void
+  setMinimap(b: boolean): void
   setBigHeadings(b: boolean): void
   setRichFont(f: 'ui' | 'serif'): void
   setRichWidth(px: number | null): void
@@ -127,13 +131,14 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   let richFont = opts.richFont
   let richWidth = opts.richWidth
   let fitNarrow = opts.fitNarrow
-  const modeC = new Compartment(), wrapC = new Compartment(), gutterC = new Compartment(), readOnlyC = new Compartment()
+  let minimap = opts.minimap === true
+  const modeC = new Compartment(), wrapC = new Compartment(), gutterC = new Compartment(), readOnlyC = new Compartment(), minimapC = new Compartment()
 
   const root = doc.createElement('div')
   parent.append(root)
   const paintRoot = () => {
     const look = rootLook({ mode, bigHeadings, richFont, richWidth, fitNarrow })
-    root.className = look.className
+    root.className = look.className + (minimap ? ' md-has-minimap' : '')
     for (const [name, value] of Object.entries(look.vars)) root.style.setProperty(name, value)
   }
   const applyAppearance = (a: MdAppearance) => {
@@ -212,6 +217,9 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   win.addEventListener('keydown', onKey, true)
   win.addEventListener('keyup', onKey, true)
 
+  // The minimap scrolls through the editor's own line scroll (defined below; called only on a pointer gesture).
+  const minimapExt = () => minimapExtension({ scrollToLine: line => scrollToLine(line) })
+
   const listener = EditorView.updateListener.of(u => {
     for (const tr of u.transactions) {
       if (!tr.docChanged) continue
@@ -251,6 +259,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     wrapC.of(wrapExt()),
     gutterC.of(opts.lineNumbers ? lineNumbers() : []),
     readOnlyC.of([]),
+    minimapC.of(minimap ? minimapExt() : []),
   ]
 
   const view = new EditorView({ parent: root, state: EditorState.create({ doc: opts.text, extensions }) })
@@ -297,14 +306,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     })
     pass(3)
   }
-  const topLine = (): number => {
-    const d = view.state.doc
-    const docY = Math.max(0, docTopY(view))
-    const block = view.lineBlockAtHeight(docY)
-    const first = d.lineAt(block.from).number, last = d.lineAt(block.to).number
-    const frac = block.height > 0 ? clamp01((docY - block.top) / block.height) : 0
-    return first - 1 + frac * (last - first + 1)
-  }
+  const topLine = (): number => fractionalLineAt(view, Math.max(0, docTopY(view)))
   const scrollToLine = (line: number) => {
     const d = view.state.doc
     const n = Math.min(d.lines, Math.max(1, Math.floor(line) + 1))
@@ -359,6 +361,14 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     },
     setLineNumbers(b) {
       view.dispatch({ effects: gutterC.reconfigure(b ? lineNumbers() : []) })
+    },
+    setMinimap(b) {
+      if (b === minimap) return
+      keepTop(() => {
+        minimap = b
+        paintRoot()
+        return [minimapC.reconfigure(b ? minimapExt() : [])]
+      })
     },
     setBigHeadings(b) {
       if (b === bigHeadings) return

@@ -149,6 +149,24 @@
 .md-mode-rich .md-table-widget th, .md-mode-rich .md-table-widget td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
 .md-mode-rich .md-table-widget th { background: var(--bg-2); color: var(--md-strong); font-weight: 650; }
 
+/* ---------------- minimap (minimap.ts): a column at the right, the editor narrows to make room ---------------- */
+.md-editor { --md-minimap-width: 72px; }
+.md-editor.md-has-minimap .cm-editor { margin-right: var(--md-minimap-width); }
+.md-minimap {
+  position: absolute; top: 0; right: 0; bottom: 0; width: var(--md-minimap-width);
+  border-left: 1px solid color-mix(in srgb, var(--border) 60%, transparent); box-sizing: border-box;
+  overflow: hidden; cursor: default; user-select: none; touch-action: none;
+}
+.md-minimap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.md-minimap-view {
+  position: absolute; left: 0; right: 0; top: 0; will-change: transform;
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+.md-minimap:hover .md-minimap-view { background: color-mix(in srgb, var(--fg) 16%, transparent); }
+.md-minimap.md-minimap-drag .md-minimap-view { background: color-mix(in srgb, var(--fg) 22%, transparent); }
+/* The colour reader: never seen, inherits the editor's tokens. */
+.md-minimap-probe { position: absolute; width: 0; height: 0; overflow: hidden; visibility: hidden; }
+
 /* ---------------- find (find.ts): every match marked, the current one stronger ---------------- */
 .md-editor .md-find { background: color-mix(in srgb, var(--warn) 30%, transparent); border-radius: 2px; }
 .md-editor .md-find.md-find-current { background: color-mix(in srgb, var(--warn) 62%, transparent); outline: 1px solid var(--warn); outline-offset: -1px; }
