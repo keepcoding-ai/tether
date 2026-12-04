@@ -28,6 +28,17 @@ export interface Note {
   lineNumbersShown(): { option: number; width: number }
   setLineNumbersOverride(value: boolean | undefined): void
   readonly strip: { snapshot(): StripSnapshot; readonly root: FakeElement; readonly foot: FakeElement }
+  readonly outline: { snapshot(): OutlineSnapshot; readonly root: FakeElement }
+  readonly outlineOverride: string | undefined
+  readonly outlineSideOverride: string | undefined
+  outlineShape(): string
+  outlineSide(): string
+  refreshOutline(): void
+  toggleOutline(): void
+  toggleOutlineDock(): void
+  setOutlineOverride(shape: string | undefined): void
+  setOutlineSideOverride(side: string | undefined): void
+  paneWidthChanged(width: number): void
   mode(): string
   modes(): readonly string[]
   languageId(): string
@@ -47,7 +58,8 @@ export interface Note {
   dispose(): void
 }
 
-export interface StripSnapshot { shown: boolean; name: string; folder: string; language: string; modes: string[]; current: string | undefined; switcher: 'top' | 'bottom' | 'none'; counters: string; toc: boolean }
+export interface StripSnapshot { shown: boolean; name: string; folder: string; language: string; modes: string[]; current: string | undefined; switcher: 'top' | 'bottom' | 'none'; counters: string; toc: boolean; tocOn: boolean }
+export interface OutlineSnapshot { form: string; open: boolean; count: string; pin: string; sections: Array<{ level: number; text: string; line: number; here: boolean }>; empty: string }
 
 type Listener = () => void
 const none = { dispose() {} }
@@ -85,6 +97,13 @@ export class FakeElement {
     const at = p.children.indexOf(this)
     if (at >= 0) p.children.splice(at, 1)
     this.parentElement = null
+  }
+  /** The class list, over `className`. */
+  readonly classList = {
+    contains: (c: string): boolean => this.className.split(' ').includes(c),
+    add: (c: string): void => { if (!this.classList.contains(c)) this.className = `${this.className} ${c}`.trim() },
+    remove: (c: string): void => { this.className = this.className.split(' ').filter(x => x && x !== c).join(' ') },
+    toggle: (c: string, on?: boolean): boolean => { const want = on ?? !this.classList.contains(c); if (want) this.classList.add(c); else this.classList.remove(c); return want },
   }
   setAttribute(name: string, value: string): void { this.attributes[name] = String(value) }
   getAttribute(name: string): string | null { return this.attributes[name] ?? null }
@@ -223,7 +242,7 @@ export class FakeEditor {
 }
 
 type MdChange = { from: number; to: number; insert: string }
-type MdOptions = { text: string; mode: string; wordWrap: boolean; lineNumbers: boolean; onChange(c: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void; onFocus?(): void; onBlur?(): void }
+type MdOptions = { text: string; mode: string; wordWrap: boolean; lineNumbers: boolean; onChange(c: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void; onSelection?(sel: { line: number; column: number; selected: number }): void; onFocus?(): void; onBlur?(): void }
 
 /** The smallest replacement from `a` to `b`. */
 function diff(a: string, b: string): MdChange | null {
@@ -295,11 +314,29 @@ export class FakeMd {
   setRichWidth(): void {}
   setReadOnly(b: boolean): void { this.readOnly = b }
   topLine(): number { return 0 }
-  scrollToLine(): void {}
-  reveal(): void {}
+  /** Every scroll to a line (0-based) and reveal (1-based line, column) asked of the editor, in order. */
+  readonly moves: string[] = []
+  scrollToLine(line: number): void { this.moves.push(`top ${line}`) }
+  reveal(line: number, column?: number): void { this.moves.push(`reveal ${line}:${column === Number.MAX_SAFE_INTEGER ? 'end' : column}`) }
   getViewState(): unknown { return { v: 1, selection: { ranges: [{ anchor: 0, head: 0 }], main: 0 }, top: 0 } }
   restoreViewState(s: unknown): void { this.restored = s }
-  headings(): [] { return [] }
+  /** ATX headings outside a leading frontmatter and fenced code: the parser's answer for the texts the tests use. */
+  headings(): { level: number; text: string; line: number }[] {
+    const out: { level: number; text: string; line: number }[] = []
+    const lines = this.value.split('\n')
+    let fence = false
+    let i = 0
+    if (lines[0] === '---') { const close = lines.indexOf('---', 1); if (close > 0) i = close + 1 }
+    for (; i < lines.length; i++) {
+      const t = lines[i]!
+      if (/^(```|~~~)/.test(t)) { fence = !fence; continue }
+      const m = !fence && /^(#{1,6})[ \t]+(.+?)[ \t]*$/.exec(t)
+      if (m) out.push({ level: m[1]!.length, text: m[2]!, line: i + 1 })
+    }
+    return out
+  }
+  /** The cursor moves to a 1-based line (what CodeMirror tells as a selection). */
+  moveCursor(line: number): void { this.opts.onSelection?.({ line, column: 1, selected: 0 }) }
   focus(): void {}
   hasFocus(): boolean { return false }
   layout(): void {}
@@ -337,7 +374,7 @@ const STUBS: Record<string, string> = {
 registerHooks({
   resolve: (specifier, context, next) => {
     const parent = context.parentURL ?? ''
-    const stub = parent.endsWith('/app/renderer/note-panel.ts') || parent.endsWith('/app/renderer/note-strip.ts') ? STUBS[specifier] : undefined
+    const stub = /\/app\/renderer\/note-(panel|strip|outline)\.ts$/.test(parent) ? STUBS[specifier] : undefined
     return stub ? { url: stub, shortCircuit: true } : next(specifier, context)
   },
 })
@@ -379,13 +416,16 @@ export class Rig {
   onAsk: (() => Promise<Choice>) | undefined
   private readonly open = new Set<Note>()
   /** Every view change told to the host: the panel's view state and its own mode, as the pane params get them. */
-  readonly views: { view: unknown; mode: string | undefined; lang: string | undefined }[] = []
+  readonly views: { view: unknown; mode: string | undefined; lang: string | undefined; outline: string | undefined; outlineSide: string | undefined }[] = []
   /** The markdown mode of the general setting. */
   markdownMode = 'rich'
   /** The mode of the general setting for a file Monaco draws (`extensions.note.openIn`). */
   codeMode = 'formatted'
   /** Where the mode switcher goes (`extensions.note.modeSwitcher`). */
   modeSwitcher = 'top'
+  /** The outline's general shape and side (`extensions.note.outline`, `extensions.note.outlineSide`). */
+  outlineShape = 'menu'
+  outlineSide = 'left'
   /** How many times the word wrap was flipped (Alt+Z, the command). */
   wrapToggles = 0
   /** A path of this rig's own (Monaco's models are global). */
@@ -413,8 +453,9 @@ export class Rig {
     getWordWrap: () => true, toggleWordWrap: (): void => { this.wrapToggles++ }, getMinimap: () => false, getLineNumbers: () => true,
     saveAsFailed: async (message: string): Promise<void> => { this.saveAsFailures.push(message) },
     onFocus() {}, onDirtyChange() {}, onSourceChange() {}, onScroll() {}, onPathChange() {},
-    onViewChange: (n: Note): void => { this.views.push({ view: n.viewState(), mode: n.modeOverride, lang: n.langOverride }) },
+    onViewChange: (n: Note): void => { this.views.push({ view: n.viewState(), mode: n.modeOverride, lang: n.langOverride, outline: n.outlineOverride, outlineSide: n.outlineSideOverride }) },
     getMarkdownMode: () => this.markdownMode, getCodeMode: () => this.codeMode, getModeSwitcher: () => this.modeSwitcher, openLink() {},
+    getOutline: () => this.outlineShape, getOutlineSide: () => this.outlineSide,
     askConflict: (): Promise<Choice> => {
       if (this.onAsk) return this.onAsk()
       const g = gate<Choice>()

@@ -7,6 +7,7 @@
 // The strip only draws: the panel tells it the file, the language, the modes and the counters, and it calls back on a
 // click. Every button gives the keyboard back to the editor after it acts.
 import { setIcon, type IconName } from './icons.ts'
+import { el } from './note-box.ts'
 import { fileIcon } from '../shared/quick-open.ts'
 import { languageName, NOTE_MODE_LABELS, noteDirOf, noteTitle, type ModeSwitcherPlace, type NoteMode } from '../shared/notes.ts'
 
@@ -15,6 +16,8 @@ export interface NoteStripHost {
   setMode(mode: NoteMode): void
   /** The language chip was pressed: the language box opens under it. */
   openLanguage(): void
+  /** The "Sumário" button was pressed: the outline opens or closes (box), shows or hides (column). */
+  toggleOutline(): void
   /** The keyboard goes back to the editor (after any click in the strip). */
   focusEditor(): void
 }
@@ -42,12 +45,6 @@ export function countWords(text: string): number {
     else if (!inWord) { inWord = true; words++ }
   }
   return words
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag)
-  e.className = className
-  return e
 }
 
 export class NoteStrip {
@@ -85,7 +82,8 @@ export class NoteStrip {
     this.counters.append(this.position, this.extra)
     this.sep = el('span', 'ns-sep')
     this.toc = this.button('toc', 'list-bullets', 'Sumário', 'Sumário')
-    this.toc.disabled = true
+    this.toc.addEventListener('click', () => this.host.toggleOutline())
+    this.toc.setAttribute('aria-pressed', 'false')
     this.lang = this.button('language', 'code', '', 'Linguagem deste arquivo')
     this.lang.addEventListener('click', () => this.host.openLanguage())
     this.langName = el('span', 't ns-lang-name')
@@ -138,6 +136,12 @@ export class NoteStrip {
     this.lang.setAttribute('aria-label', `Linguagem: ${name}`)
     this.lang.dataset.language = languageId
     this.toc.hidden = languageId !== 'markdown'
+  }
+
+  /** The outline is on screen (its box open, or its column shown): the button looks pressed. */
+  setOutlineShown(shown: boolean): void {
+    this.toc.setAttribute('aria-pressed', String(shown))
+    this.toc.dataset.on = String(shown)
   }
 
   /** The modes the file offers, the one in force, and where the switcher goes. One mode: no switcher. */
@@ -196,7 +200,7 @@ export class NoteStrip {
   }
 
   /** What a test reads of the strip. */
-  snapshot(): { shown: boolean; name: string; folder: string; language: string; modes: string[]; current: string | undefined; switcher: 'top' | 'bottom' | 'none'; counters: string; toc: boolean } {
+  snapshot(): { shown: boolean; name: string; folder: string; language: string; modes: string[]; current: string | undefined; switcher: 'top' | 'bottom' | 'none'; counters: string; toc: boolean; tocOn: boolean } {
     const where = this.seg.hidden ? 'none' : this.seg.parentElement === this.foot ? 'bottom' : 'top'
     return {
       shown: !this.root.hidden,
@@ -208,6 +212,7 @@ export class NoteStrip {
       switcher: where,
       counters: [this.position.textContent, this.extra.hidden ? '' : this.extra.textContent].filter(Boolean).join(' · '),
       toc: !this.toc.hidden,
+      tocOn: this.toc.dataset.on === 'true',
     }
   }
 }

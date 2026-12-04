@@ -20,7 +20,7 @@ import type { FixedBinding } from '../../app/renderer/keybindings-rules.ts'
 import { fileOpenFailedSituation, type OpenFileOptions } from '../../app/renderer/file-open.ts'
 import { isHtmlPath, isImagePath, isPreviewablePath, isSvgPath, newPreviewPanelId, withPreview } from '../../app/shared/preview.ts'
 import { stripTether } from '../../app/shared/tether-folder.ts'
-import { cleanNoteName, isCodeMode, isModeSwitcherPlace, isNoteMode, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type CodeMode, type ModeSwitcherPlace, type NoteMode } from '../../app/shared/notes.ts'
+import { cleanNoteName, isCodeMode, isModeSwitcherPlace, isNoteMode, isNoteOutlineShape, isNoteOutlineSide, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide } from '../../app/shared/notes.ts'
 import { openMarkdownLink } from '../../app/renderer/note-md-links.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { noteConflictChoice } from './conflict-choice.ts'
@@ -55,6 +55,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   const markdownOpenIn = (): NoteMode => { const v = ui.settings.get<string>('markdownOpenIn'); return isNoteMode(v) ? v : 'rich' }
   const codeOpenIn = (): CodeMode => { const v = ui.settings.get<string>('openIn'); return isCodeMode(v) ? v : 'formatted' }
   const modeSwitcher = (): ModeSwitcherPlace => { const v = ui.settings.get<string>('modeSwitcher'); return isModeSwitcherPlace(v) ? v : 'top' }
+  const outlineShape = (): NoteOutlineShape => { const v = ui.settings.get<string>('outline'); return isNoteOutlineShape(v) ? v : 'menu' }
+  const outlineSide = (): NoteOutlineSide => { const v = ui.settings.get<string>('outlineSide'); return isNoteOutlineSide(v) ? v : 'left' }
   const activeId = (): string | undefined => ui.panes.activeId()
   const setActive = (id: string): void => ui.panes.find(id)?.api.setActive()
 
@@ -80,7 +82,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const p = ui.panes.find(panel.id)
       if (!p) return
       const view = panel.viewState()
-      p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null, mode: panel.modeOverride ?? null, lang: panel.langOverride ?? null }))
+      p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null, mode: panel.modeOverride ?? null, lang: panel.langOverride ?? null, outline: panel.outlineOverride ?? null, outlineSide: panel.outlineSideOverride ?? null }))
       ui.layout.scheduleSave()
     },
     onDirtyChange: panel => ui.panes.refreshTab(panel.id),
@@ -92,6 +94,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     getMarkdownMode: markdownOpenIn,
     getCodeMode: codeOpenIn,
     getModeSwitcher: modeSwitcher,
+    getOutline: outlineShape,
+    getOutlineSide: outlineSide,
     openLink: (panel, target) => { void openMarkdownLink(target, panel.path) },
   }
 
@@ -540,6 +544,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('note.mode.formatted', () => notes.get(activeNoteId() ?? '')?.setMode('formatted')),
     ui.commands.registerCommand('note.mode.rich', () => notes.get(activeNoteId() ?? '')?.setMode('rich')),
     ui.commands.registerCommand('note.language', () => notes.get(activeNoteId() ?? '')?.openLanguageBox()),
+    ui.commands.registerCommand('note.outline', () => notes.get(activeNoteId() ?? '')?.toggleOutline()),
+    ui.commands.registerCommand('note.outline.dock', () => notes.get(activeNoteId() ?? '')?.toggleOutlineDock()),
     ui.commands.registerCommand('note.mode.cycle', () => notes.get(activeNoteId() ?? '')?.cycleMode()),
   )
 
@@ -640,6 +646,9 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.settings.onChange('markdownOpenIn', () => { for (const n of notes.values()) n.applyMode() }),
     ui.settings.onChange('openIn', () => { for (const n of notes.values()) n.applyMode() }),
     ui.settings.onChange('modeSwitcher', () => { for (const n of notes.values()) n.applyMode() }),
+    // The outline's general shape and side: the tabs without their own follow at once.
+    ui.settings.onChange('outline', () => { for (const n of notes.values()) n.refreshOutline() }),
+    ui.settings.onChange('outlineSide', () => { for (const n of notes.values()) n.refreshOutline() }),
   )
   // Editors can be created (a restored layout) before the web font is in: Monaco then caches the fallback font's
   // character widths and draws the caret off the text. Whenever a face finishes loading, measure again.
@@ -689,6 +698,13 @@ export function activate(ui: TetherUi): IDisposable[] {
     else if (typeof path === 'string') p.setPath(path) // what a rename of the file does
   })
   ui.test.expose('noteStrip', (id: string) => { const n = notes.get(id); return n ? { ...n.strip.snapshot(), mode: n.mode(), languageId: n.languageId() } : undefined })
+  ui.test.expose('noteOutline', (id: string) => {
+    const n = notes.get(id)
+    if (!n) return undefined
+    const rect = (el: Element | null): { left: number; width: number } | undefined => { const r = el?.getBoundingClientRect(); return r ? { left: r.left, width: r.width } : undefined }
+    return { ...n.outline.snapshot(), shape: n.outlineShape(), side: n.outlineSide(), override: n.outlineOverride ?? null, column: rect(n.outline.docked && n.outline.isShown ? n.outline.root : null), editor: rect(n.element.querySelector('.note-editor')) }
+  })
+  ui.test.expose('noteSetting', (key: 'outline' | 'outlineSide', value: string) => ui.settings.set(key, value))
   ui.test.expose('notes', () => [...notes.values()].map(n => n.snapshot()))
   ui.test.expose('note', (id: string) => notes.get(id)?.snapshot())
   ui.test.expose('newNote', newNote)

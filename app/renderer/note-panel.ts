@@ -26,10 +26,11 @@ import { terminalFontOptions, type TerminalAppearance } from '../shared/terminal
 import type { ColorScheme } from '../shared/theme.ts'
 import type { NoteRead, NoteWritten } from '../shared/api.ts'
 import type { LineColumn } from '../shared/file-open.ts'
-import { externalChangeAction, isMarkdownView, nextNoteMode, noteModesFor, noteParams, noteTitle, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteView } from '../shared/notes.ts'
+import { externalChangeAction, isMarkdownView, nextNoteMode, noteModesFor, noteOutlineForm, noteParams, noteTitle, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteView } from '../shared/notes.ts'
 import { createMarkdownEditor, type MdAppearance, type MdChange, type MdEditor, type MdLinkTarget } from './md-editor/editor.ts'
 import { countWords, NoteStrip } from './note-strip.ts'
 import { NoteLanguageBox } from './note-language.ts'
+import { NoteOutline } from './note-outline.ts'
 
 /** How long after the last keystroke the text is written. */
 export const NOTE_SAVE_DEBOUNCE_MS = 300
@@ -92,6 +93,10 @@ export interface NoteHost {
   getCodeMode(): CodeMode
   /** Where the mode switcher goes (settings.json `extensions.note.modeSwitcher`). */
   getModeSwitcher(): ModeSwitcherPlace
+  /** How a markdown note shows its outline when its tab has no shape of its own (settings.json `extensions.note.outline`). */
+  getOutline(): NoteOutlineShape
+  /** The side of the outline column when its tab has none of its own (settings.json `extensions.note.outlineSide`). */
+  getOutlineSide(): NoteOutlineSide
   /** Ctrl+click on a link in the markdown editor. */
   openLink(panel: NotePanel, target: MdLinkTarget): void
 }
@@ -264,6 +269,17 @@ export class NotePanel implements IContentRenderer {
   private api: DockviewPanelApi | undefined
   private readonly host: NoteHost
   private readonly langBox: NoteLanguageBox
+  /** The markdown note's outline: a box under the strip or a column beside the editor (note-outline.ts). */
+  readonly outline: NoteOutline
+  /** This tab's own outline shape and side (undefined: the general settings). Kept in the pane params. */
+  outlineOverride: NoteOutlineShape | undefined
+  outlineSideOverride: NoteOutlineSide | undefined
+  /** The pane's width as last measured (undefined until measured): a narrow pane gets the outline as a box. */
+  private paneWidth: number | undefined
+  /** The markdown editor's cursor line (1-based), for the outline's marked section. */
+  private cursorLine = 1
+  /** The row under the strip: the editor and, beside it, the outline's column. */
+  private readonly body: HTMLElement
   /** This tab's own language (Monaco id); undefined: the file name decides. Kept in the pane params. */
   langOverride: string | undefined
   /** The subscription to the model's language (the model is shared by the tabs of one file). */
@@ -316,9 +332,26 @@ export class NotePanel implements IContentRenderer {
     resolve.addEventListener('click', () => { void this.resolveConflict() })
     this.notices.conflict.row.append(resolve)
     notices.append(this.notices.conflict.row, this.notices.failure.row)
-    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox() })
+    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox(), toggleOutline: () => this.toggleOutline() })
     this.langBox = new NoteLanguageBox({ choose: id => this.setLanguage(id), closed: () => this.focus() })
-    this.element.append(this.strip.root, notices, this.editorHost, this.strip.foot, this.langBox.root, root)
+    this.outline = new NoteOutline({
+      headings: () => this.md?.headings() ?? [],
+      cursorLine: () => this.cursorLine,
+      goTo: line => this.goToLine(line),
+      focusEditor: () => this.focus(),
+      toggleDock: () => this.toggleOutlineDock(),
+      shownChanged: shown => this.strip.setOutlineShown(shown),
+    })
+    this.body = document.createElement('div')
+    this.body.className = 'note-body'
+    this.body.append(this.editorHost, this.outline.root)
+    this.element.append(this.strip.root, notices, this.body, this.strip.foot, this.langBox.root, root)
+    // The pane's width decides whether the outline's column fits (a narrow pane gets the box).
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(entries => { const w = entries[0]?.contentRect.width; if (w) this.paneWidthChanged(w) })
+      observer.observe(this.element)
+      this.disposers.push({ dispose: () => observer.disconnect() })
+    }
     // A wheel turn is the person taking over the scroll: the saved view stops being re-applied.
     this.editorHost.addEventListener('wheel', () => { this.pendingView = undefined }, { passive: true })
   }
@@ -339,6 +372,8 @@ export class NotePanel implements IContentRenderer {
     this.wordWrapOverride = note.wordWrap
     this.modeOverride = note.mode
     this.langOverride = note.lang
+    this.outlineOverride = note.outline
+    this.outlineSideOverride = note.outlineSide
     this.initialView = note.view
     this.strip.setFile(this.path)
     this.createEditor()
@@ -488,8 +523,8 @@ export class NotePanel implements IContentRenderer {
       richFont: 'ui',
       richWidth: RICH_WIDTH,
       // Only typing goes to the model; an external edit came from it.
-      onChange: change => { if (change.origin === 'user') this.mirrorToModel(change.changes, change.text) },
-      onSelection: sel => { this.scheduleView(); this.strip.setPosition(sel.line, sel.column, sel.selected) },
+      onChange: change => { if (change.origin === 'user') this.mirrorToModel(change.changes, change.text); this.outline.textChanged() },
+      onSelection: sel => { this.scheduleView(); this.strip.setPosition(sel.line, sel.column, sel.selected); this.cursorLine = sel.line; this.outline.cursorMoved() },
       onScroll: () => { this.scheduleView(); this.scrolled() },
       onFocus: () => this.focusChanged(true),
       onBlur: () => this.focusChanged(false),
@@ -634,6 +669,7 @@ export class NotePanel implements IContentRenderer {
     if (!this.model || !this.loaded) return
     const detected = this.detectedLanguage()
     const registered = monaco.languages.getLanguages().map(l => l.id)
+    this.outline.closeBox()
     this.langBox.open({ current: this.languageId(), detected, manual: this.languageId() !== detected, registered })
   }
 
@@ -674,6 +710,71 @@ export class NotePanel implements IContentRenderer {
     this.editor?.updateOptions({ bracketPairColorization: { enabled: mode !== 'raw' } })
     this.strip.setLanguage(this.languageId())
     this.strip.setModes(this.modes(), mode, this.host.getModeSwitcher())
+    this.refreshOutline()
+  }
+
+  // ---------- the outline ----------
+
+  /** The outline's shape in force: this tab's own, else the general setting. */
+  outlineShape(): NoteOutlineShape { return this.outlineOverride ?? this.host.getOutline() }
+
+  /** The side of the outline's column in force: this tab's own, else the general setting. */
+  outlineSide(): NoteOutlineSide { return this.outlineSideOverride ?? this.host.getOutlineSide() }
+
+  /** Puts the outline's form in force (after a setting, an override, the language, the editor or the pane's width changed). */
+  refreshOutline(): void {
+    this.outline.setForm(noteOutlineForm({ markdown: !!this.md, shape: this.outlineShape(), side: this.outlineSide(), width: this.paneWidth }))
+  }
+
+  /** The pane was measured: below the column's minimum width the outline is a box, and back to the column when it widens. */
+  paneWidthChanged(width: number): void {
+    if (width === this.paneWidth) return
+    this.paneWidth = width
+    this.refreshOutline()
+  }
+
+  /** "Sumário" (the strip's button, `note.outline`): opens or closes the box, shows or hides the column. */
+  toggleOutline(): void {
+    if (this.outline.currentForm === 'none') return
+    if (this.langBox.isOpen) this.langBox.close()
+    this.outline.toggle()
+  }
+
+  /** The outline's pin (`note.outline.dock`): this tab's own shape becomes the other one; the side stays the one in force. */
+  toggleOutlineDock(): void {
+    if (!this.md) return
+    this.setOutlineOverride(this.outlineShape() === 'side' ? 'menu' : 'side')
+    this.focus()
+  }
+
+  /** This tab's own outline shape (undefined: back to the general setting), kept in its params. */
+  setOutlineOverride(shape: NoteOutlineShape | undefined): void {
+    this.outlineOverride = shape
+    this.refreshOutline()
+    this.flushView()
+  }
+
+  /** This tab's own side of the outline's column (undefined: back to the general setting), kept in its params. */
+  setOutlineSideOverride(side: NoteOutlineSide | undefined): void {
+    this.outlineSideOverride = side
+    this.refreshOutline()
+    this.flushView()
+  }
+
+  /** The outline took the editor to a heading's `line` (near the top, the cursor at its end); 0 the top, -1 the end. */
+  private goToLine(line: number): void {
+    const md = this.md
+    if (!md) return
+    if (line === 0) { md.reveal(1, 1); md.scrollToLine(0); return }
+    if (line < 0) {
+      const text = md.getText()
+      let lines = 1
+      for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lines++
+      md.reveal(lines, Number.MAX_SAFE_INTEGER)
+      return
+    }
+    md.reveal(line, Number.MAX_SAFE_INTEGER)
+    md.scrollToLine(line - 1)
   }
 
   /** Drops the view (Monaco editor or markdown editor) and what it registered; the model stays. */
@@ -1565,6 +1666,7 @@ export class NotePanel implements IContentRenderer {
     for (const d of this.disposers.splice(0)) d.dispose()
     this.langSub?.dispose()
     this.langSub = undefined
+    this.outline.dispose()
     this.disposeView()
     // Told after the editor is gone: the host drops the actions it had registered for this note.
     this.focused = false
