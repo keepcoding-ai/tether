@@ -27,6 +27,7 @@ import { registerChannelRequests } from '../../extensions/channels/daemon/reques
 import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { USER } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -123,7 +124,7 @@ test('engine icon: the agent lists show it in a fixed column, the members and th
     await page.waitForTimeout(300) // the picker reads the emblem when it opens: its chip is what is asserted below
     await page.locator(`.tether-tab[data-slot="${leidaClaude}"]`).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    await page.locator('#ctx-menu li', { hasText: 'Dar esta guia a um agente…' }).click()
+    await clickCtxItem(page, 'Dar esta guia a um agente…')
     await picker.waitFor()
     await rows.first().waitFor()
     assert.equal(await rows.count(), 4, 'the four agents (the pane itself is offered: "ela mesma")')
