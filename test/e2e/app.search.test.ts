@@ -49,6 +49,7 @@ type Hooks = {
   openFolder(path: string): void
   runCommand(id: string): Promise<string>
 }
+type HeldFrames = { requestAnimationFrame(cb: (t: number) => void): number; __held?: ((t: number) => void)[]; __raf?: (cb: (t: number) => void) => number }
 type Box = { left: number; top: number; width: number; height: number }
 type El = { getBoundingClientRect(): Box; querySelectorAll(s: string): ArrayLike<El>; getAttribute(n: string): string | null; value: string; textContent: string | null }
 declare const window: { __tether: Hooks; __hb: { max: number; last: number }; setInterval(f: () => void, ms: number): number }
@@ -185,10 +186,15 @@ test('search: the pad end to end (fields, tree, open, keyboard, replace preview,
     await page.evaluate(f => window.__tether.openFolder(f), F)
 
     // ---- 1. Ctrl+Shift+F, type, results without Enter ----
+    // The side bar focuses the pad a frame after it opens. Holding that frame until the person has typed part of the word makes
+    // the order deterministic: whatever the late focus does must not swallow what was already typed.
+    await page.evaluate(() => { const w = window as unknown as HeldFrames; w.__held = []; w.__raf = w.requestAnimationFrame; w.requestAnimationFrame = cb => { w.__held!.push(cb); return 0 } })
     await page.keyboard.press('Control+Shift+F')
     await page.waitForSelector(`${PAD_SEL}.shown .srw`)
     assert.equal(await activeLabel(page), 'Pesquisar', 'Ctrl+Shift+F puts the keyboard in the search field')
-    await page.keyboard.type('needle')
+    await page.keyboard.type('nee')
+    await page.evaluate(() => { const w = window as unknown as HeldFrames; w.requestAnimationFrame = w.__raf!; for (const cb of w.__held!.splice(0)) cb(performance.now()) })
+    await page.keyboard.type('dle')
     let s = await waitDone(page, '7 resultados em 4 arquivos', 'typing searches without Enter')
     assert.deepEqual(files(s), ['a.md:3', 'docs/notes.md:1', 'src/code.ts:2', 'src/deep/acento.txt:1'], 'files and counts; .gitignore, node_modules and .git stay out')
     const parts = s.results.rows.filter(r => r.kind === 'match').map(r => [r.before, r.inside, r.after])
@@ -281,7 +287,7 @@ test('search: the pad end to end (fields, tree, open, keyboard, replace preview,
     const groups = await page.evaluate(([x, y]) => [window.__tether.groupOf(x!), window.__tether.groupOf(y!)], [aNote.id, accentNote.id])
     assert.notEqual(groups[0], groups[1], 'Ctrl+click: beside, in another group')
     // The opened note takes the keyboard a frame later: let it land before the keyboard goes back to the tree.
-    await page.waitForFunction(() => (document.activeElement as unknown as { closest?(s: string): unknown })?.closest?.('.monaco-editor') != null)
+    await page.waitForFunction(() => (document.activeElement as unknown as { closest?(s: string): unknown })?.closest?.('.note-editor') != null)
 
     // ---- 5. the keyboard in the tree; F4 / Shift+F4 ----
     s = await snap(page)
@@ -311,7 +317,7 @@ test('search: the pad end to end (fields, tree, open, keyboard, replace preview,
     const enterRow = (await snap(page)).results.rows[1]!
     await page.keyboard.press('Enter')
     await page.waitForFunction(p => window.__tether.notes().some(n => n.path.toLowerCase().endsWith(p)), firstFile.label.toLowerCase())
-    await page.waitForFunction(() => (document.activeElement as unknown as { closest?(s: string): unknown })?.closest?.('.monaco-editor') != null)
+    await page.waitForFunction(() => (document.activeElement as unknown as { closest?(s: string): unknown })?.closest?.('.note-editor') != null)
     // Delete dismisses the focused match: counts and message follow.
     await page.locator(SCROLL).focus()
     s = await snap(page)
@@ -334,9 +340,9 @@ test('search: the pad end to end (fields, tree, open, keyboard, replace preview,
     const m2 = expectAt(s.results.rows.findIndex(r => r.id === m1.id))
     await page.keyboard.press('F4')
     await page.waitForFunction(id => window.__tether.search()!.results.rows.find(r => r.selected)?.id === id, m1.id)
-    const noteWithFocus = async (): Promise<string | undefined> => page.evaluate(() => (document.activeElement as unknown as { closest?(s: string): El | null })?.closest?.('.monaco-editor') ? 'editor' : document.activeElement?.getAttribute('aria-label') ?? 'other')
+    const noteWithFocus = async (): Promise<string | undefined> => page.evaluate(() => (document.activeElement as unknown as { closest?(s: string): El | null })?.closest?.('.note-editor') ? 'editor' : document.activeElement?.getAttribute('aria-label') ?? 'other')
     await page.waitForFunction(n => window.__tether.notes().some(x => x.path.toLowerCase().endsWith(n)), fileOf(m1.id).toLowerCase())
-    await page.waitForFunction(() => (document.activeElement as unknown as { closest?(s: string): unknown })?.closest?.('.monaco-editor') != null)
+    await page.waitForFunction(() => (document.activeElement as unknown as { closest?(s: string): unknown })?.closest?.('.note-editor') != null)
     assert.equal(await noteWithFocus(), 'editor', 'F4 opens the match and the keyboard goes to the editor')
     await page.keyboard.press('F4')
     await page.waitForFunction(id => window.__tether.search()!.results.rows.find(r => r.selected)?.id === id, m2.id)

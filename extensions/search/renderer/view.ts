@@ -315,7 +315,13 @@ export class SearchView implements PadView {
 
   // ---------- PadView ----------
 
+  /**
+   * The side bar asks for this a frame after the pad opens. By then the command that opened it has already put the keyboard in
+   * the field (selected), and typing may have begun: selecting again would swallow what was typed. Only a pad whose keyboard
+   * is elsewhere takes it here.
+   */
   focus(): void {
+    if (this.widget.hasFocus()) return
     this.widget.focusSearch(true)
   }
 
