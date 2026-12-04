@@ -77,7 +77,7 @@ async function withNote(name: string, run: (o: { app: ElectronApplication; page:
     daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
     await page.evaluate(path => window.__tether.openNote(path), file)
     await page.waitForFunction(() => window.__tether.notes()[0]?.text === 'first')
-    await page.locator('.note-panel .view-lines').click()
+    await page.locator('.note-panel .note-editor').click()
     await page.keyboard.press('Control+End')
     await run({ app, page, file, dir })
   } finally {
@@ -126,12 +126,12 @@ test('app note conflict: Esc leaves a notice with "Resolver" that does not cover
     assert.ok(editor.height > 100, `the editor keeps its room (${editor.height})`)
     assert.ok(notice.y + notice.height <= editor.y + 1, `the notice ends (${notice.y + notice.height}) before the editor begins (${editor.y})`)
     // Playwright's click fails when something else would get it: the text is reachable.
-    await page.locator('.note-panel .view-lines').click()
+    await page.locator('.note-panel .note-editor').click()
     await page.keyboard.press('Control+End')
     await page.keyboard.type(' more')
     const mine = (await page.evaluate(() => window.__tether.notes()))[0]!
     assert.equal(mine.text, `${before.text} more`, 'the text can be edited')
-    assert.equal((await page.locator('.note-panel .view-lines').innerText()).replace(/\s/g, ''), mine.text.replace(/\s/g, ''), 'the text is drawn')
+    assert.equal((await page.locator('.note-panel .note-editor :is(.cm-content, .view-lines)').innerText()).replace(/\s/g, ''), mine.text.replace(/\s/g, ''), 'the text is drawn')
     await page.keyboard.press('Control+A')
     assert.deepEqual((await page.evaluate(() => window.__tether.notes()))[0]!.selection,
       { startLine: 1, startColumn: 1, endLine: 1, endColumn: mine.text.length + 1 }, 'all of it can be selected')
