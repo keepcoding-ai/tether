@@ -100,7 +100,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const pane = paneOf(slotId)
       if (!pane) return []
       const item = serveMenuItem(pane)
-      return [{ icon: 'monitor', label: item.label, checked: item.checked, run: () => { void setServe(slotId, item.set) }, group: 'agent' }]
+      return [{ id: 'computer.serve', icon: 'monitor', label: item.label, checked: item.checked, run: () => { void setServe(slotId, item.set) }, group: 'agent' }]
     }),
     ui.commands.register(serveCommand(SERVE_COMMAND_ON, SERVE_ON_TITLE, true), serveCommand(SERVE_COMMAND_OFF, SERVE_OFF_TITLE, false)),
     ui.daemon.onEvent<ComputerState>(EVENT_STATE, s => take(s)),

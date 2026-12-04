@@ -117,8 +117,8 @@ export class ComputerPads {
   menu(): ContextMenuEntry[] {
     const s = this.status()
     return [
-      { icon: 'pause', label: PAD_PAUSE, run: () => { void this.pause() }, ...(s.canPause ? { pin: 'primary' as const } : { disabled: true }) },
-      { icon: 'play', label: PAD_RESUME, run: () => { void this.resume() }, ...(s.canResume ? { pin: 'highlight' as const } : { disabled: true }) },
+      { id: 'computer.pause', icon: 'pause', label: PAD_PAUSE, run: () => { void this.pause() }, ...(s.canPause ? { pin: 'primary' as const } : { disabled: true }) },
+      { id: 'computer.resume', icon: 'play', label: PAD_RESUME, run: () => { void this.resume() }, ...(s.canResume ? { pin: 'highlight' as const } : { disabled: true }) },
     ]
   }
 
