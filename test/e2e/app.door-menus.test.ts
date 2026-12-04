@@ -155,8 +155,15 @@ test('door menus K1.1: heading, submenu and the top of the tab menu come and go 
     await page.evaluate(id => window.__tether.openSlot(id), shellId)
     const tab = page.locator(`.tether-tab[data-slot="${shellId}"]`)
     await tab.waitFor()
-    const tabMenu = async (): Promise<string[]> => { await tab.click({ button: 'right' }); await page.waitForSelector('#ctx-menu li'); return rowsOf(page, '#ctx-menu > li') }
-    const pillMenu = async (): Promise<string[]> => { await page.click('#desk-switch .seg[data-desk="desk-2"]', { button: 'right' }); await page.waitForSelector('#ctx-menu li'); return rowsOf(page, '#ctx-menu > li') }
+    // A surface's menu opens with the strip of pins and its separator (menu manifesto: the strip is the first block); the
+    // rows read here are the ones under it, and every menu read asserts the strip is there, first.
+    const UNDER_STRIP = '#ctx-menu > li:not(.ctx-strip):not(.ctx-strip + li.sep)'
+    const underStrip = async (): Promise<string[]> => {
+      assert.equal(await page.locator('#ctx-menu > li:first-child.ctx-strip + li.sep').count(), 1, 'the menu opens with the strip of pins')
+      return rowsOf(page, UNDER_STRIP)
+    }
+    const tabMenu = async (): Promise<string[]> => { await tab.click({ button: 'right' }); await page.waitForSelector('#ctx-menu li'); return underStrip() }
+    const pillMenu = async (): Promise<string[]> => { await page.click('#desk-switch .seg[data-desk="desk-2"]', { button: 'right' }); await page.waitForSelector('#ctx-menu li'); return underStrip() }
     const closeMenu = async (): Promise<void> => { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.getElementById('ctx-menu')) }
 
     // Without the rows: today's menus (the probe's R3 rows only), no heading and no submenu.
@@ -174,7 +181,7 @@ test('door menus K1.1: heading, submenu and the top of the tab menu come and go 
     // The for-agents extension's "Dar esta guia a um agente…" is in the "Agente" group (a single row, shown in the line), not
     // on top: the probe's `place: 'top'` group is the first block, closed by the separator, and the rest is today's menu.
     const giveRow = 'Dar esta guia a um agente…'
-    assert.equal(tabBefore[0], giveRow, `today's tab menu opens with the for-agents row (${tabBefore.join(' | ')})`)
+    assert.equal(tabBefore[0], giveRow, `today's tab menu opens, under the strip, with the for-agents row (${tabBefore.join(' | ')})`)
     assert.deepEqual(tabOn.slice(0, 5), ['# Sonda: comanda 4 guias, vê 2', 'Tomar (sonda)', 'O que é da sonda', 'Submenu vazio (sonda)', '—'], `the group is on top (${tabOn.join(' | ')})`)
     assert.deepEqual(tabOn.slice(5), tabBefore, 'and the rest is today\'s menu')
     assert.equal(await page.locator('#ctx-menu > li.sub[aria-disabled="true"]').count(), 1, 'an empty submenu is drawn disabled')
