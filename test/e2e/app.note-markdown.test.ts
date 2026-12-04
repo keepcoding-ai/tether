@@ -7,7 +7,9 @@
 //   5. a `.ts` file in the same session opens in Monaco (`.monaco-editor`, no `.md-editor`);
 //   6. the strip over the editor: three modes on the markdown note, a click switches and the file stays; Alt+Z flips the
 //      word wrap there; the `.ts` offers Cru and Formatado, and Cru draws every token in one colour without touching the
-//      model's language nor the file; a `.txt` has no switcher; a narrow pane keeps the strip on one line.
+//      model's language nor the file; a `.txt` has no switcher; a narrow pane keeps the strip on one line;
+//   7. the language box (the chip): TypeScript chosen on a `.md` turns the editor into Monaco with the file untouched, the choice
+//      survives a relaunch, "Detectar" brings the markdown editor back; the rich mode draws no line numbers.
 // With NOTE_STRIP_SHOTS set to a folder, the window is captured there at each look the strip has.
 // Every kill goes through test/kill.ts (pid + creation time).
 import { test } from 'node:test'
@@ -194,6 +196,61 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     await page.keyboard.press('Alt+z')
     await page.waitForFunction(w => window.__tether.wordWrap().setting === w, wrap)
     assert.equal(readFileSync(mdPath, 'utf8'), outside, 'Alt+Z typed nothing')
+
+    // 7a. Rich draws no line numbers; Cru has them.
+    const gutter = `${panel(noteId)} .md-editor .cm-lineNumbers`
+    assert.equal(await page.locator(gutter).count(), 0, 'rich: no line numbers')
+    await shot(page, '6-rico-sem-numeros.png')
+    await page.locator(`${strip(noteId)} .ns-mode[data-mode="raw"]`).click()
+    await page.locator(gutter).waitFor()
+    await page.locator(`${strip(noteId)} .ns-mode[data-mode="rich"]`).click()
+    await page.locator(`${panel(noteId)} .md-editor.md-mode-rich`).waitFor()
+
+    // 7b. The language box: filter, choose TypeScript, the editor is Monaco and the file stays.
+    const langBox = `${panel(noteId)} .nl-box`
+    const chip = `${strip(noteId)} [data-action="language"]`
+    const openBox = async (): Promise<void> => { await page.locator(chip).click(); await page.locator(`${langBox}:not([hidden])`).waitFor() }
+    await openBox()
+    assert.equal(await page.locator(`${langBox} .nl-how`).textContent(), 'detectada pelo nome')
+    assert.equal(await page.locator(`${langBox} .nl-row.here .t`).textContent(), 'Detectar pelo nome do arquivo')
+    assert.equal(await page.locator(`${langBox} .nl-row.here .n`).textContent(), 'Markdown')
+    await page.waitForFunction(sel => (document as unknown as { activeElement: { className: string } }).activeElement.className === sel, 'nl-filter')
+    await shot(page, '5-caixa-linguagem.png')
+    await page.keyboard.type('type')
+    assert.equal(await page.locator(`${langBox} .nl-row`).count(), 1, 'the filter keeps TypeScript only')
+    await page.keyboard.press('Enter')
+    await page.locator(`${panel(noteId)} .monaco-editor`).waitFor()
+    assert.equal(await page.locator(`${panel(noteId)} .md-editor`).count(), 0, 'the markdown engine is gone')
+    assert.equal((await page.evaluate(id => window.__tether.noteStrip(id), noteId))!.language, 'TypeScript')
+    await sleep(700)
+    assert.equal(readFileSync(mdPath, 'utf8'), outside, 'changing the language leaves the file alone')
+    const swapped = (await noteOf(page, noteId))!
+    assert.equal(swapped.dirty, false)
+    assert.equal(swapped.text, outside)
+    await sleep(600)
+    assert.match(JSON.stringify(await page.evaluate(() => window.__tether.layout())), /"lang":"typescript"/, 'the layout carries the language in the tab params')
+    // Escape closes the box and gives the keyboard back to the editor.
+    await openBox()
+    await page.keyboard.press('Escape')
+    await page.locator(`${langBox}[hidden]`).waitFor({ state: 'attached' })
+    await page.waitForFunction(id => window.__tether.note(id)?.focused === true, noteId)
+
+    // 7c. The choice survives a relaunch; "Detectar" brings the markdown editor back.
+    await killElectron(app, root)
+    app = undefined
+    ;({ app, page } = await launch(home))
+    await page.waitForFunction(() => window.__tether.notes().length === 1)
+    await page.locator(`${panel(noteId)} .monaco-editor`).waitFor()
+    assert.equal(await page.locator(`${panel(noteId)} .md-editor`).count(), 0, 'still Monaco after the relaunch')
+    assert.equal(readFileSync(mdPath, 'utf8'), outside, 'the relaunch did not rewrite the file')
+    await openBox()
+    assert.equal(await page.locator(`${langBox} .nl-how`).textContent(), 'escolhida por você')
+    await page.locator(`${langBox} .nl-row`).first().click()
+    await page.locator(`${panel(noteId)} .note-editor .md-editor`).waitFor()
+    assert.equal(await page.locator(`${panel(noteId)} .monaco-editor`).count(), 0, 'a new markdown editor again')
+    await sleep(700)
+    assert.equal(readFileSync(mdPath, 'utf8'), outside)
+    assert.equal((await noteOf(page, noteId))!.dirty, false)
 
     // 5. A .ts file in the same session opens in Monaco.
     await page.evaluate(p => window.__tether.openNote(p), tsPath)

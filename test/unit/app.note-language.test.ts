@@ -28,6 +28,7 @@ test('the box lists plain text and markdown first, then the rest by name, and fi
   assert.deepEqual(languageChoices(['typescript', 'javascript'], 'script'), ['javascript', 'typescript'])
   assert.deepEqual(languageChoices(['typescript'], 'texto'), ['plaintext'])
   assert.deepEqual(languageChoices(['typescript'], 'zzz'), [])
+  assert.deepEqual(languageChoices(['search-result', 'css']), ['plaintext', 'markdown', 'css'], "Monaco's search view is no language")
 })
 
 test('markdown to TypeScript swaps the engine, keeps the text, the mark and the disk, and the mode becomes Formatado', async () => {

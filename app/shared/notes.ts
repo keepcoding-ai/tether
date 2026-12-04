@@ -102,7 +102,8 @@ export function languageName(id: string): string {
 export function languageChoices(registered: readonly string[], query = ''): string[] {
   const fold = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   const top = ['plaintext', 'markdown']
-  const ids = [...new Set([...top, ...registered])]
+  // `search-result` is the id of Monaco's own search view, not a language of a file.
+  const ids = [...new Set([...top, ...registered])].filter(id => id !== 'search-result')
   const rest = ids.filter(id => !top.includes(id)).sort((a, b) => languageName(a).localeCompare(languageName(b), 'pt'))
   const q = fold(query.trim())
   return [...top, ...rest].filter(id => !q || fold(languageName(id)).includes(q) || fold(id).includes(q))

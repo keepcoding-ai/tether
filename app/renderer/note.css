@@ -64,7 +64,7 @@
 
 /* The language box (app/renderer/note-language.ts), in the look of the quick sessions menu: over the pane, under the strip. */
 .note-panel .nl-box {
-  position: absolute; top: 34px; right: 8px; z-index: 20; width: 280px; max-width: calc(100% - 16px); max-height: min(86%, 640px);
+  position: absolute; top: 34px; right: 8px; z-index: 20; width: 310px; max-width: calc(100% - 16px); max-height: min(86%, 640px);
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); color: var(--fg); font-size: 13px;
 }
