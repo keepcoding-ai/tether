@@ -546,6 +546,9 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('note.language', () => notes.get(activeNoteId() ?? '')?.openLanguageBox()),
     ui.commands.registerCommand('note.outline', () => notes.get(activeNoteId() ?? '')?.toggleOutline()),
     ui.commands.registerCommand('note.outline.dock', () => notes.get(activeNoteId() ?? '')?.toggleOutlineDock()),
+    ui.commands.registerCommand('note.find', () => notes.get(activeNoteId() ?? '')?.openFind()),
+    ui.commands.registerCommand('note.find.next', () => notes.get(activeNoteId() ?? '')?.findNext()),
+    ui.commands.registerCommand('note.find.prev', () => notes.get(activeNoteId() ?? '')?.findPrev()),
     ui.commands.registerCommand('note.mode.cycle', () => notes.get(activeNoteId() ?? '')?.cycleMode()),
   )
 

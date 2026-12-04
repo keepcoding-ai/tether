@@ -50,6 +50,10 @@ export const manifest: ExtensionManifest = {
       { command: 'note.outline', title: 'Nota: sumário', category: NOTE, icon: 'list-bullets', keepKeyWhenUnavailable: true, when: 'note.markdown' },
       { command: 'note.outline.dock', title: 'Nota: fixar ou desafixar o sumário', category: NOTE, icon: 'sidebar-simple', when: 'note.markdown' },
       { command: 'note.mode.cycle', title: 'Nota: alternar modo', category: NOTE, icon: 'note-pencil', when: 'note.modes' },
+      // Find in a markdown note (the bar of note-find.ts). A code file keeps these keys for Monaco's own find: with no markdown note they pass.
+      { command: 'note.find', title: 'Nota: localizar', category: NOTE, icon: 'magnifying-glass', keepKeyWhenUnavailable: true, when: 'note.markdown' },
+      { command: 'note.find.next', title: 'Nota: próximo resultado', category: NOTE, icon: 'caret-down', keepKeyWhenUnavailable: true, when: 'note.markdown' },
+      { command: 'note.find.prev', title: 'Nota: resultado anterior', category: NOTE, icon: 'caret-up', keepKeyWhenUnavailable: true, when: 'note.markdown' },
     ],
     keybindings: [
       { key: 'ctrl+o', command: 'note.open' },                          // "open file" (window and note; in a terminal Ctrl+O is Claude Code's verbose toggle)
@@ -58,6 +62,9 @@ export const manifest: ExtensionManifest = {
       { key: 'ctrl+shift+v', command: 'markdown.preview', where: ['note'] }, // in a terminal Ctrl+Shift+V pastes (PANE_SHORTCUTS)
       { key: 'ctrl+k v', command: 'markdown.preview.side', where: ['note'] },
       { key: 'alt+s', command: 'note.outline', where: ['note'] },            // the outline of a markdown note (a code file keeps the key)
+      { key: 'ctrl+f', command: 'note.find', where: ['note'] },              // "find" of a markdown note (a code file keeps the key for Monaco)
+      { key: 'f3', command: 'note.find.next', where: ['note'] },             // "find next" while the bar is open (F4 is the app's search)
+      { key: 'shift+f3', command: 'note.find.prev', where: ['note'] },
     ],
     menus: {
       app: [

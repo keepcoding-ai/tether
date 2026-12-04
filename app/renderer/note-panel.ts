@@ -29,6 +29,7 @@ import type { LineColumn } from '../shared/file-open.ts'
 import { externalChangeAction, isMarkdownView, nextNoteMode, noteModesFor, noteOutlineForm, noteParams, noteTitle, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteView } from '../shared/notes.ts'
 import { createMarkdownEditor, type MdAppearance, type MdChange, type MdEditor, type MdLinkTarget } from './md-editor/editor.ts'
 import { countWords, NoteStrip } from './note-strip.ts'
+import { NoteFind, type FindProvider } from './note-find.ts'
 import { NoteLanguageBox } from './note-language.ts'
 import { NoteOutline } from './note-outline.ts'
 
@@ -271,6 +272,8 @@ export class NotePanel implements IContentRenderer {
   private readonly langBox: NoteLanguageBox
   /** The markdown note's outline: a box under the strip or a column beside the editor (note-outline.ts). */
   readonly outline: NoteOutline
+  /** The find bar over the markdown editor's top right corner (note-find.ts); its query lives as long as the tab. */
+  readonly find: NoteFind
   /** This tab's own outline shape and side (undefined: the general settings). Kept in the pane params. */
   outlineOverride: NoteOutlineShape | undefined
   outlineSideOverride: NoteOutlineSide | undefined
@@ -340,8 +343,10 @@ export class NotePanel implements IContentRenderer {
       goTo: line => this.goToLine(line),
       focusEditor: () => this.focus(),
       toggleDock: () => this.toggleOutlineDock(),
-      shownChanged: shown => this.strip.setOutlineShown(shown),
+      shownChanged: shown => { this.strip.setOutlineShown(shown); this.element.classList.toggle('with-outline-box', shown && !this.outline.docked) },
     })
+    this.find = new NoteFind({ provider: () => this.findProvider(), focusEditor: () => this.focus() })
+    this.editorHost.append(this.find.root)
     this.body = document.createElement('div')
     this.body.className = 'note-body'
     this.body.append(this.editorHost, this.outline.root)
@@ -523,7 +528,7 @@ export class NotePanel implements IContentRenderer {
       richFont: 'ui',
       richWidth: RICH_WIDTH,
       // Only typing goes to the model; an external edit came from it.
-      onChange: change => { if (change.origin === 'user') this.mirrorToModel(change.changes, change.text); this.outline.textChanged() },
+      onChange: change => { if (change.origin === 'user') this.mirrorToModel(change.changes, change.text); this.outline.textChanged(); this.find.refresh() },
       onSelection: sel => { this.scheduleView(); this.strip.setPosition(sel.line, sel.column, sel.selected); this.cursorLine = sel.line; this.outline.cursorMoved() },
       onScroll: () => { this.scheduleView(); this.scrolled() },
       onFocus: () => this.focusChanged(true),
@@ -713,6 +718,35 @@ export class NotePanel implements IContentRenderer {
     this.refreshOutline()
   }
 
+  // ---------- find ----------
+
+  /** The markdown editor as something to search; a Monaco tab has none (its own Ctrl+F finds and replaces). */
+  private findProvider(): FindProvider | undefined {
+    const md = this.md
+    if (!md) return undefined
+    return {
+      search: (query, opts) => md.setSearch(query, opts),
+      goto: index => { md.gotoMatch(index) },
+      current: () => md.searchState().current,
+      count: () => md.searchState().count,
+      selection: () => md.selectedText(),
+      clear: () => md.clearSearch(),
+    }
+  }
+
+  /** "Nota: localizar" (`note.find`, Ctrl+F): opens the find bar of a markdown note, or gives its field the keyboard when it is open. */
+  openFind(): void {
+    if (!this.md || !this.loaded) return
+    this.langBox.close()
+    this.find.open()
+  }
+
+  /** "Nota: próximo resultado" (`note.find.next`, F3): with the bar open. */
+  findNext(): void { if (this.find.isOpen) this.find.next() }
+
+  /** "Nota: resultado anterior" (`note.find.prev`, Shift+F3): with the bar open. */
+  findPrev(): void { if (this.find.isOpen) this.find.prev() }
+
   // ---------- the outline ----------
 
   /** The outline's shape in force: this tab's own, else the general setting. */
@@ -730,6 +764,7 @@ export class NotePanel implements IContentRenderer {
   paneWidthChanged(width: number): void {
     if (width === this.paneWidth) return
     this.paneWidth = width
+    this.find.setWidth(width)
     this.refreshOutline()
   }
 
@@ -782,6 +817,8 @@ export class NotePanel implements IContentRenderer {
     for (const d of this.viewDisposers.splice(0)) d.dispose()
     this.modelSub?.dispose()
     this.modelSub = undefined
+    // The bar goes first: its marks are the markdown editor's, which is going away (a language that is not markdown).
+    this.find.hide()
     this.editor?.dispose()
     this.editor = undefined
     this.md?.dispose()
@@ -1668,6 +1705,7 @@ export class NotePanel implements IContentRenderer {
     this.langSub = undefined
     this.outline.dispose()
     this.disposeView()
+    this.find.dispose()
     // Told after the editor is gone: the host drops the actions it had registered for this note.
     this.focused = false
     this.host.onFocus(this, false)

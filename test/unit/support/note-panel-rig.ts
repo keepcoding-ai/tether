@@ -5,6 +5,7 @@
 // `mock.timers` with 'setTimeout' alone.
 import { mock } from 'node:test'
 import { registerHooks } from 'node:module'
+import { findMatches, matchFrom, type MdMatch } from '../../../app/renderer/md-editor/find.ts'
 
 export type Read = { ok: true; text: string; mtimeMs: number } | { ok: false; missing: boolean; message: string }
 export type Written = { ok: true; mtimeMs: number } | { ok: false; message: string }
@@ -29,6 +30,10 @@ export interface Note {
   setLineNumbersOverride(value: boolean | undefined): void
   readonly strip: { snapshot(): StripSnapshot; readonly root: FakeElement; readonly foot: FakeElement }
   readonly outline: { snapshot(): OutlineSnapshot; readonly root: FakeElement }
+  readonly find: { snapshot(): FindSnapshot; readonly root: FakeElement; readonly input: FakeElement; readonly isOpen: boolean; setWidth(width: number): void; open(): void; close(): void }
+  openFind(): void
+  findNext(): void
+  findPrev(): void
   readonly outlineOverride: string | undefined
   readonly outlineSideOverride: string | undefined
   outlineShape(): string
@@ -59,6 +64,7 @@ export interface Note {
 }
 
 export interface StripSnapshot { shown: boolean; name: string; folder: string; language: string; modes: string[]; current: string | undefined; switcher: 'top' | 'bottom' | 'none'; counters: string; toc: boolean; tocOn: boolean }
+export interface FindSnapshot { open: boolean; query: string; count: string; none: boolean; caseSensitive: boolean; narrow: boolean }
 export interface OutlineSnapshot { form: string; open: boolean; count: string; pin: string; sections: Array<{ level: number; text: string; line: number; here: boolean }>; empty: string }
 
 type Listener = () => void
@@ -71,6 +77,12 @@ export class FakeElement {
   type = ''
   title = ''
   disabled = false
+  /** An input's text, and what a selection of it was asked (`select()`). */
+  value = ''
+  selected = false
+  placeholder = ''
+  autocomplete = ''
+  spellcheck = true
   parentElement: FakeElement | null = null
   readonly attributes: Record<string, string> = {}
   clientHeight = 100
@@ -110,6 +122,8 @@ export class FakeElement {
   querySelector(): null { return null }
   addEventListener(type: string, fn: Listener): void { this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]) }
   focus(): void { this.focusCount++ }
+  select(): void { this.selected = true }
+  remove(): void { this.detach() }
   click(): void { this.dispatch('click', {}) }
   /** Calls the listeners of `type` with `ev` (what the panel reads of an event). */
   dispatch(type: string, ev: object): void { for (const fn of this.listeners.get(type) ?? []) (fn as (e: object) => void)(ev) }
@@ -269,6 +283,9 @@ export class FakeMd {
   /** Every external edit applied (the mirror from the model). */
   readonly external: (MdChange[] | { fullText: string })[] = []
   restored: unknown
+  /** The selection (offsets), as the markdown editor keeps it; find moves it. */
+  sel = { from: 0, to: 0 }
+  private found = { query: '', caseSensitive: false, matches: [] as MdMatch[], current: -1 }
   private readonly opts: MdOptions
   constructor(opts: MdOptions) { this.opts = opts; this.value = opts.text.replace(/\r\n?/g, '\n'); this.mode = opts.mode; this.wordWrap = opts.wordWrap; this.lineNumbers = opts.lineNumbers; mds.add(this) }
   /** The person types: the whole text becomes `next` (one step), told as the smallest change. */
@@ -278,6 +295,8 @@ export class FakeMd {
     if (!c) return
     this.undoStack.push(this.value)
     this.value = next
+    this.sel = { from: c.from + c.insert.length, to: c.from + c.insert.length }
+    this.searchAgain()
     this.opts.onChange({ text: () => this.value, changes: [c], origin: 'user' })
   }
   /** Ctrl+Z: the last step undone, which is typing as far as the panel knows. */
@@ -286,6 +305,7 @@ export class FakeMd {
     if (prev === undefined) return false
     const c = diff(this.value, prev)!
     this.value = prev
+    this.searchAgain()
     this.opts.onChange({ text: () => this.value, changes: [c], origin: 'user' })
     return true
   }
@@ -302,6 +322,7 @@ export class FakeMd {
     const changes = Array.isArray(input) ? input : [diff(this.value, next)!]
     this.undoStack.push(this.value)
     this.value = next
+    this.searchAgain()
     this.opts.onChange({ text: () => this.value, changes, origin: 'external' })
   }
   setMode(m: string): void { this.mode = m }
@@ -335,6 +356,30 @@ export class FakeMd {
     }
     return out
   }
+  selectedText(): string { return this.value.slice(this.sel.from, this.sel.to) }
+  /** The person selects a stretch of the text. */
+  select(from: number, to: number): void { this.sel = { from, to } }
+  private searchAgain(): void {
+    if (!this.found.query) return
+    this.found.matches = findMatches(this.value, this.found.query, this.found.caseSensitive)
+    this.found.current = matchFrom(this.found.matches, this.sel.from)
+  }
+  setSearch(query: string, opts: { caseSensitive: boolean }): number {
+    const matches = findMatches(this.value, query, opts.caseSensitive)
+    this.found = { query, caseSensitive: opts.caseSensitive, matches, current: matchFrom(matches, this.sel.from) }
+    return matches.length
+  }
+  gotoMatch(index: number): number {
+    const n = this.found.matches.length
+    if (!n) return -1
+    const i = ((Math.floor(index) % n) + n) % n
+    const m = this.found.matches[i]!
+    this.sel = { from: m.from, to: m.to }
+    this.found.current = i
+    return i
+  }
+  searchState(): { count: number; current: number } { return { count: this.found.matches.length, current: this.found.current } }
+  clearSearch(): void { this.found = { query: '', caseSensitive: false, matches: [], current: -1 } }
   /** The cursor moves to a 1-based line (what CodeMirror tells as a selection). */
   moveCursor(line: number): void { this.opts.onSelection?.({ line, column: 1, selected: 0 }) }
   focus(): void {}
@@ -374,7 +419,7 @@ const STUBS: Record<string, string> = {
 registerHooks({
   resolve: (specifier, context, next) => {
     const parent = context.parentURL ?? ''
-    const stub = /\/app\/renderer\/note-(panel|strip|outline)\.ts$/.test(parent) ? STUBS[specifier] : undefined
+    const stub = /\/app\/renderer\/note-(panel|strip|outline|find)\.ts$/.test(parent) ? STUBS[specifier] : undefined
     return stub ? { url: stub, shortCircuit: true } : next(specifier, context)
   },
 })
