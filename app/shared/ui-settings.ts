@@ -1,5 +1,6 @@
 // App chrome preferences kept in settings.json under `ui` (main owns the file; the renderer applies them).
 // Anything malformed reads as the defaults. The editors' word wrap moved to the note extension (`extensions.note.wordWrap`).
+import { MenuStateDoc, type MenuStateDocInput } from './actions/schema.ts'
 
 export interface UiSettings {
   /** The 2 px line in the active desk's colour along the top of the desk. */
@@ -20,6 +21,8 @@ export interface UiSettings {
   zoom: number
   /** The size of the text of the channels' speeches, in percent of the chat's base size (the chat's CSS reads it as a variable). */
   chatTextScale: number
+  /** The person's marks on the menus (hide, star, pin), kept minimal as written: only what differs from the defaults. */
+  menus: MenuStateDocInput
 }
 
 /** The text scales (window zoom, chat text): percent, 80 to 200, in steps of 10; 100 is the natural size. */
@@ -53,7 +56,17 @@ export type FixedDeskLabel = typeof FIXED_DESK_LABELS[number]
 export const DIM_LEVELS = ['weak', 'medium', 'strong'] as const
 export type DimLevel = typeof DIM_LEVELS[number]
 
-export const DEFAULT_UI: UiSettings = { deskLine: true, tabBorder: false, dimUnfocused: false, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: TEXT_SCALE_DEFAULT, chatTextScale: TEXT_SCALE_DEFAULT }
+export const DEFAULT_UI: UiSettings = { deskLine: true, tabBorder: false, dimUnfocused: false, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: TEXT_SCALE_DEFAULT, chatTextScale: TEXT_SCALE_DEFAULT, menus: { version: 1, menus: {} } }
+
+let menusWarned = false
+
+/** The menu-state document as stored: a valid one stays as written (minimal); absent, malformed or unknown versions read as empty, with one warning per process. */
+export function normalizeMenus(raw: unknown): MenuStateDocInput {
+  if (raw === undefined) return { version: 1, menus: {} }
+  if (MenuStateDoc.safeParse(raw).success) return raw as MenuStateDocInput
+  if (!menusWarned) { menusWarned = true; console.warn('tether: ui.menus is invalid; reading the menus as unmarked') }
+  return { version: 1, menus: {} }
+}
 
 /**
  * `legacyChatPx` is the value of the retired `extensions.channels.fontSize`: it speaks only while `ui.chatTextScale` was never
@@ -72,5 +85,6 @@ export function normalizeUi(raw: unknown, legacyChatPx?: unknown): UiSettings {
     padsFollowFocus: typeof o.padsFollowFocus === 'boolean' ? o.padsFollowFocus : DEFAULT_UI.padsFollowFocus,
     zoom: clampTextScale(o.zoom),
     chatTextScale: clampTextScale(o.chatTextScale, o.chatTextScale === undefined ? scaleFromLegacyPx(legacyChatPx) : undefined),
+    menus: normalizeMenus(o.menus),
   }
 }

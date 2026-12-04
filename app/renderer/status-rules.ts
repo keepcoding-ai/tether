@@ -11,7 +11,7 @@ export const STATUS_STATES: readonly StatusState[] = ['idle', 'normal', 'busy', 
 export type StatusBadge = number | 'dot' | undefined
 
 /** A row of the right-click menu (structurally the same as ext-api.ts ContextMenuEntry, kept here so this file stays DOM- and icon-free). */
-export type StatusMenuEntry = { icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; checked?: boolean } | 'sep'
+export type StatusMenuEntry = { id?: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; checked?: boolean } | 'sep'
 
 /** What an extension registers for a declared status icon. */
 export interface StatusItem {

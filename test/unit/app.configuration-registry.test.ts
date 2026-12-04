@@ -83,7 +83,8 @@ test('a duplicated node id or full key is refused; disposing frees it', () => {
 test('the core node agrees with normalizeUi and normalizeTheme (defaults, enums, every key)', () => {
   const r = new ConfigurationRegistry()
   r.registerConfiguration(CORE_SETTINGS)
-  for (const k of Object.keys(DEFAULT_UI) as (keyof typeof DEFAULT_UI)[]) assert.equal(r.readAt({}, `ui.${k}`), DEFAULT_UI[k], k)
+  // `menus` is an object the core writes whole (like `terminal`): it has no property on the settings page.
+  for (const k of Object.keys(DEFAULT_UI).filter(k => k !== 'menus') as (keyof typeof DEFAULT_UI)[]) assert.equal(r.readAt({}, `ui.${k}`), DEFAULT_UI[k], k)
   assert.equal(r.readAt({}, 'theme'), DEFAULT_THEME)
   const dim = r.schemaAt('ui.dimLevel')
   assert.ok(dim?.type === 'string')
@@ -94,7 +95,7 @@ test('the core node agrees with normalizeUi and normalizeTheme (defaults, enums,
   assert.deepEqual(th.enum, THEME_SETTINGS)
   for (const sample of [{ deskLine: false, dimLevel: 'strong' }, { tabBorder: 'x', dimUnfocused: true }, {}]) {
     const ui = normalizeUi(sample)
-    for (const k of Object.keys(ui) as (keyof typeof ui)[]) assert.equal(r.readAt({ ui: sample }, `ui.${k}`), ui[k], k)
+    for (const k of Object.keys(ui).filter(k => k !== 'menus') as (keyof typeof ui)[]) assert.equal(r.readAt({ ui: sample }, `ui.${k}`), ui[k], k)
   }
   for (const t of ['dark', 'nope', undefined]) assert.equal(r.readAt({ theme: t }, 'theme'), normalizeTheme(t))
   for (const p of r.properties()) assert.ok(p.schema.title && p.schema.description, `${p.key} has a title and a description`)

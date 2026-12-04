@@ -1,14 +1,47 @@
 // The floor of every tab's menu (pure): whatever a pane type draws (or nothing, when it has no menu), the menu ends with
-// "Copiar link do painel" and a close. A type's own close (any label starting with "Fechar") counts as the close.
+// "Copiar link do painel" and a close. Rows are told apart by id; a type's own close (any id in CLOSE_IDS) counts as the close.
+import { hasDerivedId } from './menu-row-ids.ts'
 
-export interface BasicItem { label: string }
+export interface BasicItem { id?: string; label: string }
 
 export const LINK_LABEL = 'Copiar link do painel'
 export const CLOSE_LABEL = 'Fechar'
+/** The ids of the floor's rows: the link (the command's id), the tab's close, and the peek every tab menu has. */
+export const LINK_ID = 'pane.copy-link'
+export const TAB_CLOSE_ID = 'tab.close'
+export const PEEK_ID = 'tab.peek'
+/** The rows that close the pane: the tab's "Fechar"/"Fechar guia" and the slot's "Fechar painel…". */
+export const CLOSE_IDS: readonly string[] = [TAB_CLOSE_ID, 'pane.close']
 
-/** Whether an entry closes the pane (the type's own wording: "Fechar", "Fechar painel…", "Fechar guia"…). */
+/** Whether an entry closes the pane by its wording ("Fechar", "Fechar painel…", "Fechar guia"…). */
 export function isCloseLabel(label: string): boolean {
   return /^Fechar\b/.test(label)
+}
+
+/**
+ * Whether `item` is one of the actions `ids`. A row with an id of its own matches by id only.
+ */
+export function isActionRow(item: BasicItem, ids: string | readonly string[], label: string | ((label: string) => boolean)): boolean {
+  const wanted = typeof ids === 'string' ? [ids] : ids
+  if (item.id !== undefined && wanted.includes(item.id)) return true
+  // Fallback for extension rows without an explicit id; goes away when every extension declares ids.
+  if (item.id === undefined || hasDerivedId(item)) return typeof label === 'string' ? item.label === label : label(item.label)
+  return false
+}
+
+/** Whether an entry closes the pane (see CLOSE_IDS). */
+export function isCloseRow(item: BasicItem): boolean {
+  return isActionRow(item, CLOSE_IDS, isCloseLabel)
+}
+
+/** Whether an entry copies the pane's link. */
+export function isLinkRow(item: BasicItem): boolean {
+  return isActionRow(item, LINK_ID, LINK_LABEL)
+}
+
+/** The entry as an item, or undefined for a separator or a heading. */
+function itemOf<E>(e: E): BasicItem | undefined {
+  return !!e && typeof e === 'object' && 'label' in e ? { ...(e as BasicItem), label: String((e as BasicItem).label) } : undefined
 }
 
 /**
@@ -17,7 +50,7 @@ export function isCloseLabel(label: string): boolean {
  * at the end (the floor is appended after it).
  */
 export function withRowBeforeFloor<E>(entries: readonly E[], sep: E, row: E): E[] {
-  const closeAt = entries.findIndex(e => !!e && typeof e === 'object' && 'label' in e && isCloseLabel(String((e as BasicItem).label)))
+  const closeAt = entries.findIndex(e => { const i = itemOf(e); return !!i && isCloseRow(i) })
   if (closeAt < 0) return entries.length > 0 ? [...entries, sep, row] : [row]
   let at = closeAt
   while (at > 0 && entries[at - 1] === sep) at--
@@ -29,10 +62,10 @@ export function withRowBeforeFloor<E>(entries: readonly E[], sep: E, row: E): E[
  * anything. `sep` is the menu's separator value; entries without a label (separators, headings) are kept as they are.
  */
 export function withTabMenuBasics<E>(entries: readonly E[], sep: E, basics: { link: E & BasicItem; close: E & BasicItem }): E[] {
-  const labels = entries.map(e => (e && typeof e === 'object' && 'label' in e ? String((e as BasicItem).label) : ''))
+  const items = entries.map(itemOf).filter((i): i is BasicItem => !!i)
   const missing: E[] = []
-  if (!labels.includes(LINK_LABEL)) missing.push(basics.link)
-  if (!labels.some(isCloseLabel)) missing.push(basics.close)
+  if (!items.some(isLinkRow)) missing.push(basics.link)
+  if (!items.some(isCloseRow)) missing.push(basics.close)
   if (missing.length === 0) return [...entries]
   return entries.length > 0 ? [...entries, sep, ...missing] : missing
 }

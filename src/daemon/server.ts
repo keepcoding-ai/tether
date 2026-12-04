@@ -627,7 +627,7 @@ class DaemonImpl implements Daemon {
       allowSeconds: this.rondaAllowSeconds,
       slotExists: (slotId) => this.slotMap.has(slotId),
       protectedPids: () => {
-        const pids = [...this.slotMap.values()].filter((s) => s.pty && !s.pty.exit).map((s) => s.pty!.pid)
+        const pids = [...this.slotMap.values()].filter((s) => s.pty && !s.pty.exit).map((s) => s.pty!.pid).filter((p): p is number => p !== undefined)
         if (this.panelHost?.connected && this.panelHostPid !== undefined) pids.push(this.panelHostPid)
         return pids
       },
@@ -853,7 +853,7 @@ class DaemonImpl implements Daemon {
     }
     if (slot.meta.name) s.name = slot.meta.name
     if (slot.pty && !slot.pty.exit) {
-      s.pid = slot.pty.pid
+      if (slot.pty.pid !== undefined) s.pid = slot.pty.pid
       if (slot.ptyHosted) s.ptyHost = true
     }
     if (slot.binding) s.binding = slot.binding
@@ -918,14 +918,14 @@ class DaemonImpl implements Daemon {
     if (!live.length && !procRoots.length) return
     this.memorySampling = true
     // The pids are taken before the first await: a stop may clear `slot.pty` while the sample runs.
-    const livePids = live.map((s) => s.pty!.pid)
+    const livePids = live.map((s) => s.pty!.pid).filter((p): p is number => p !== undefined)
     try {
       await this.procs.observeExternals()
       const sums = treeBytes(await sampleProcessTable(), [...livePids, ...procRoots.map((r) => r.pid)])
       this.procs.setMemory(sums, memoryChanged)
       for (const slot of live) {
         if (!slot.pty || slot.pty.exit) continue
-        const bytes = sums.get(slot.pty.pid)
+        const bytes = slot.pty.pid === undefined ? undefined : sums.get(slot.pty.pid)
         if (bytes === undefined) continue
         const mb = Math.round(bytes / 1048576)
         if (memoryChanged(slot.memoryMB, mb)) {
@@ -991,7 +991,7 @@ class DaemonImpl implements Daemon {
           throw new RequestError('unconfirmed', `o ${slot.meta.agent} deste slot não registrou a sessão desta execução: reiniciar agora poderia perder a conversa. Troque o perfil na próxima abertura, ou encerre o slot e escolha a sessão ao iniciar`)
         }
       }
-      this.log(`slot ${slot.meta.slotId}: restarting pid ${pty.pid} (profile ${slot.meta.profileId ?? '(none)'})`)
+      this.log(`slot ${slot.meta.slotId}: restarting pid ${pty.pid ?? '?'} (profile ${slot.meta.profileId ?? '(none)'})`)
       await this.stopSlot(slot)
       await this.startSlot(slot, slot.meta.agent === 'shell' ? undefined : 'resume')
     } finally {
@@ -1021,9 +1021,11 @@ class DaemonImpl implements Daemon {
 
   /** Records the agent's identity (pid + OS start time) once it is known; nothing is written if it already exited. */
   private async recordRun(slot: Slot, pty: PtyHandle): Promise<void> {
-    const agentStartedAt = await processStartTime(pty.pid)
+    const agentPid = await pty.pidReady // Windows: the pid arrives once ConPTY created the process
+    if (agentPid === undefined || slot.pty !== pty || pty.exit) return
+    const agentStartedAt = await processStartTime(agentPid)
     if (agentStartedAt === undefined || slot.pty !== pty || pty.exit) return
-    const run: RunInfo = { pid: this.pid, startedAt: this.startedAt, agentPid: pty.pid, agentStartedAt, by: 'tetherd' }
+    const run: RunInfo = { pid: this.pid, startedAt: this.startedAt, agentPid, agentStartedAt, by: 'tetherd' }
     const slotId = slot.meta.slotId
     if (this.forgotten.has(slotId)) return
     this.ownRuns.add(slotId)
@@ -1889,11 +1891,20 @@ class DaemonImpl implements Daemon {
       }
       if (slot.cols !== cols || slot.rows !== rows) mine.resize(slot.cols, slot.rows)
       if (ended) { // it ended before its handle came back: onExit already reported it
-        this.log(`slot ${meta.slotId}: pid ${mine.pid} ended before its launch finished`)
+        this.log(`slot ${meta.slotId}: pid ${mine.pid ?? '?'} ended before its launch finished`)
         return
       }
     }
-    this.log(`slot ${meta.slotId}: spawned pid ${mine.pid} (${meta.agent}${hosted ? ', host' : ''}${resume ? ', resume ' + resume.sessionId : ''})`)
+    const spawned = mine
+    const what = `${meta.agent}${hosted ? ', host' : ''}${resume ? ', resume ' + resume.sessionId : ''}`
+    if (spawned.pid !== undefined) this.log(`slot ${meta.slotId}: spawned pid ${spawned.pid} (${what})`)
+    else {
+      // Windows in process: the pid arrives once ConPTY created the process; clients hear it in a fresh state.
+      void spawned.pidReady.then((pid) => {
+        this.log(pid !== undefined ? `slot ${meta.slotId}: spawned pid ${pid} (${what})` : `slot ${meta.slotId}: ended before its process existed (${what})`)
+        if (pid !== undefined && slot.pty === spawned && !spawned.exit) this.broadcastState(slot)
+      })
+    }
     void this.recordRun(slot, mine)
     if (meta.agent === 'shell') slot.status = 'running'
     else {
@@ -2095,12 +2106,12 @@ class DaemonImpl implements Daemon {
       const now = Date.now()
       if (now >= ageDeadline && this.reportedThisRun(slot)) return
       if (now >= cap) {
-        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid} still not safe to kill after ${this.killWaitCapMs} ms; killing anyway`)
+        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} still not safe to kill after ${this.killWaitCapMs} ms; killing anyway`)
         return
       }
       if (!waiting) {
         waiting = true
-        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid} is too young to kill (${now - (ageDeadline - this.minAgentAgeMs)} ms, ${slot.status}); waiting`)
+        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} is too young to kill (${now - (ageDeadline - this.minAgentAgeMs)} ms, ${slot.status}); waiting`)
         onWait?.()
       }
       await new Promise((r) => setTimeout(r, 250))

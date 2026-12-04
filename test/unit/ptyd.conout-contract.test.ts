@@ -17,13 +17,16 @@ describe('node-pty conout Worker contract', () => {
   test('one Worker, built from worker/conoutSocketWorker.js with workerData { conoutPipeName }', () => {
     const news = src.match(/new\s+[\w$.]*Worker\s*\(/g) ?? []
     assert.equal(news.length, 1, `Worker constructions: ${news.join(', ')}`)
-    assert.match(src, /new worker_threads_1\.Worker\(path_1\.join\(scriptPath, 'worker\/conoutSocketWorker\.js'\), \{ workerData: workerData \}\)/)
+    // tsc emits `path_1.join(...)` or `(0, path_1.join)(...)` depending on its version: the same call.
+    assert.match(src, /new worker_threads_1\.Worker\((?:path_1\.join|\(0, path_1\.join\))\(scriptPath, 'worker\/conoutSocketWorker\.js'\), \{ workerData: workerData \}\)/)
     assert.match(src, /var workerData = \{\s*conoutPipeName: _conoutPipeName\s*\};/)
   })
 
-  test("only on('message'), on('error') and terminate() of the Worker are used", () => {
+  // on('exit') (node-pty 1.2) only reports a Worker that died before READY; the hub reports that through 'error' and a
+  // session never emits 'exit', which node-pty tolerates (its listener just never runs).
+  test("only on('message'), on('error'), on('exit') and terminate() of the Worker are used", () => {
     const uses = [...src.matchAll(/_worker\b(\s*\??\.\s*[\w$]+(\s*\(\s*['"][\w$]+['"])?|\s*\[[^\]]*\]|)/g)].map((m) => m[0].replace(/\s+/g, ''))
-    const allowed = new Set(["_worker.on('message'", "_worker.on('error'", '_worker.terminate'])
+    const allowed = new Set(["_worker.on('message'", "_worker.on('error'", "_worker.on('exit'", '_worker.terminate'])
     const assignments = uses.filter((u) => u === '_worker')
     const members = uses.filter((u) => u !== '_worker')
     assert.ok(members.length > 0, 'the Worker is still used through this._worker')
@@ -39,12 +42,12 @@ describe('node-pty conout Worker contract', () => {
   })
 
   test('the relay the hub mirrors: READY is 1, the served pipe is <conout>-worker, utf8, pipe to each client', () => {
-    assert.match(src, /case 1 \/\* READY \*\/:/)
-    assert.match(read(join('shared', 'conout.js')), /return conoutPipeName \+ "-worker";/)
+    assert.match(src, /case 1 \/\* (?:ConoutWorkerMessage\.)?READY \*\/:/)
+    assert.match(read(join('shared', 'conout.js')), /return (?:conoutPipeName \+ "-worker"|"".concat\(conoutPipeName, "-worker"\));/)
     const worker = read(join('worker', 'conoutSocketWorker.js'))
     assert.match(worker, /conoutSocket\.setEncoding\('utf8'\);/)
     assert.match(worker, /conoutSocket\.pipe\(workerSocket\);/)
-    assert.match(worker, /postMessage\(1 \/\* READY \*\/\);/)
+    assert.match(worker, /postMessage\(1 \/\* (?:ConoutWorkerMessage\.)?READY \*\/\);/)
   })
 
   test("tether's own dispose touches only on('error') of that Worker", () => {
