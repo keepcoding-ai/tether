@@ -156,6 +156,14 @@ describe('PendingCommands with return', () => {
     assert.equal(fc.timers(), 0)
   })
 
+  test('return: false (as pending.add false) delivers nothing', async () => {
+    pending.add(PANE, OWNER, 'compact', undefined, false)
+    await pending.flush()
+    await fc.advance(RETURN_QUIET_MS * 2)
+    assert.deepEqual(events, ['type:compact'])
+    assert.deepEqual(delivered, [])
+  })
+
   for (const ret of [true, false]) {
     test(`a delivery in course on the pane holds the command (return ${ret}); quiet again, it is typed alone`, async () => {
       delete (slot as { turn?: string }).turn
