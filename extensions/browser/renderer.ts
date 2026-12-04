@@ -52,7 +52,7 @@ import type { DialogSpec } from '../../app/shared/dialog.ts'
 import {
   ACTION_FRESH_MS as PAD_ACTION_FRESH_MS, type ActionKind, brakeableIds, buildPad, CLOSED_SECTION_KEY, withPersonAgent, groupHead, hostOf, isEnded, type LastAction, logoutDialog, type MainAgentView, oldestAsking,
   PAD_ACTIVE, PAD_CLOSE_ALL_ENDED, PAD_ENDED, PAD_NONE_OF_AGENT, PAD_WITH_YOU, type PadAgentInfo, padBadge, type PadGroup, type PadGroupMenuId, padGroupMenu,
-  padMenu, type PadMenuId, type PadModel, padOnlyAgent, padSections, type PadSectionId, padSeeAgent, type PadTab, type PadViewState, padViewStateOf, padWhere,
+  padGroupMenuRowId, padMenu, type PadMenuId, type PadModel, padOnlyAgent, padSections, type PadSectionId, padSeeAgent, type PadTab, type PadViewState, padViewStateOf, padWhere,
   paneInBrowserDesk, pillBadgeCount, resolveAgent, rowStateText, shortAddress, toggleCollapsed,
 } from './pad-rules.ts'
 import { type ClosedTab, closedByText, closedGroups, PAD_CLEAR_CLOSED, PAD_CLOSED, PAD_REOPEN } from './closed-rules.ts'
@@ -67,7 +67,7 @@ import { browserTabDesk } from '../../app/renderer/door/agent-birth-rules.ts'
 import { PAGE_DIALOG_CANCEL, PAGE_DIALOG_FIELD, PAGE_DIALOG_OK, type PageDialogAsk, pageDialogHead } from './page-rules.ts'
 import {
   canGive, CLOSE_TAB, closeNeedsConfirm, closeTabDialog, giveFailedDialog, GIVE_PICK, GIVE_TAB, GIVE_TAB_ICON, giveItems, giveTabDialog, type TabAction, type TabActionId,
-  type TabActionState, tabActions,
+  TAB_ACTION_MENU_ID, type TabActionState, tabActions,
 } from './tab-actions.ts'
 
 export { manifest }
@@ -213,22 +213,22 @@ export function activate(ui: TetherUi): IDisposable[] {
     const p = panels.get(paneId)
     const tabId = p?.saved?.tabId
     if (!p || !tabId) {
-      return [{ icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(paneId) }, { icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(paneId) }, 'sep', { icon: 'x', label: CLOSE_TAB, run: () => ui.panes.close(paneId) }]
+      return [{ id: 'browser.copy-pane-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(paneId) }, { id: 'browser.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(paneId) }, 'sep', { id: 'browser.close-tab', icon: 'x', label: CLOSE_TAB, run: () => ui.panes.close(paneId) }]
     }
     const acts = barActions ?? tabActions(actionState(tabId), ownerName(tabId))
-    const entry = (a: TabAction): ContextMenuEntry => ({ icon: a.icon, label: a.label, ...(a.danger ? { danger: true } : {}), ...(a.pin ? { pin: a.pin } : {}), run: () => { void runTabAction(a.id, tabId) } })
+    const entry = (a: TabAction): ContextMenuEntry => ({ id: TAB_ACTION_MENU_ID[a.id], icon: a.icon, label: a.label, ...(a.danger ? { danger: true } : {}), ...(a.pin ? { pin: a.pin } : {}), run: () => { void runTabAction(a.id, tabId) } })
     const url = p.padTab()?.url ?? ''
     const owner = p.saved?.ownerSlotId
-    const give: ContextMenuEntry[] = canGive(actionState(tabId)) ? [{ icon: GIVE_TAB_ICON, label: GIVE_TAB, run: () => { void giveTab(tabId) } }] : []
+    const give: ContextMenuEntry[] = canGive(actionState(tabId)) ? [{ id: 'browser.give-tab', icon: GIVE_TAB_ICON, label: GIVE_TAB, run: () => { void giveTab(tabId) } }] : []
     return [
       ...give,
       ...acts.filter(a => a.id !== 'close').map(entry),
       'sep',
-      ...(owner && !isPersonOwned(owner) && agentOf(owner) ? [{ icon: 'globe-simple', label: padSeeAgent(agentName(owner)), run: () => seeAgent(owner) }] : []),
-      { icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(paneId) },
-      ...(url ? [{ icon: 'copy', label: 'Copiar endereço', run: () => ui.shell.writeClipboard(url) }] : []),
+      ...(owner && !isPersonOwned(owner) && agentOf(owner) ? [{ id: 'browser.see-agent', icon: 'globe-simple', label: padSeeAgent(agentName(owner)), run: () => seeAgent(owner) }] : []),
+      { id: 'browser.copy-pane-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(paneId) },
+      ...(url ? [{ id: 'browser.copy-address', icon: 'copy', label: 'Copiar endereço', run: () => ui.shell.writeClipboard(url) }] : []),
       'sep',
-      { icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(paneId) },
+      { id: 'browser.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(paneId) },
       'sep',
       ...acts.filter(a => a.id === 'close').map(entry),
     ]
@@ -282,16 +282,16 @@ export function activate(ui: TetherUi): IDisposable[] {
       else void confirmLogout()
     }
     const entries = padMenu(buildPad(tabs, agentInfo), padFilter !== undefined).map((i): ContextMenuEntry => i === 'sep' ? i : {
-      icon: i.icon, label: i.label, run: () => run(i.id),
+      id: `browser.${i.id}`, icon: i.icon, label: i.label, run: () => run(i.id),
       ...(i.pin ? { pin: i.pin } : {}), ...(i.disabled ? { disabled: true } : {}), ...(i.danger ? { danger: true } : {}),
     })
     // "+": a tab of the person's own, pinned on the panel's header.
-    entries.unshift({ icon: 'plus', label: NEW_TAB, pin: 'icon', run: () => { void newTab() } })
+    entries.unshift({ id: 'browser.new-tab', icon: 'plus', label: NEW_TAB, pin: 'icon', run: () => { void newTab() } })
     // The empty state no longer carries these buttons: they live here.
     entries.push(
       'sep',
-      { icon: 'gear-six', label: SETTINGS_ENTRY, run: () => { void ui.commands.run('settings.show') } },
-      { icon: 'sliders-horizontal', label: PROFILE_ACTION, run: () => { void ui.commands.run('profiles.manage') } },
+      { id: 'settings.show', icon: 'gear-six', label: SETTINGS_ENTRY, run: () => { void ui.commands.run('settings.show') } },
+      { id: 'profiles.manage', icon: 'sliders-horizontal', label: PROFILE_ACTION, run: () => { void ui.commands.run('profiles.manage') } },
     )
     return entries
   }
@@ -305,7 +305,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       else closeTabs(own())
     }
     return padGroupMenu(g).map((i): ContextMenuEntry => i === 'sep' ? i : {
-      icon: i.icon, label: i.label, run: () => run(i.id), ...(i.pin ? { pin: i.pin } : {}), ...(i.danger ? { danger: true } : {}),
+      id: padGroupMenuRowId(i.id), icon: i.icon, label: i.label, run: () => run(i.id), ...(i.pin ? { pin: i.pin } : {}), ...(i.danger ? { danger: true } : {}),
     })
   }
 
@@ -448,7 +448,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const sec = el('section', 'br-pad-section')
       sec.dataset.section = 'ended'
       const head = el('div', 'br-pad-sechead')
-      const closeAll = (): ContextMenuEntry[] => [{ icon: 'x', label: PAD_CLOSE_ALL_ENDED, danger: true, pin: 'primary', run: () => closeTabs(sections.endedIds, 'cleanup') }]
+      const closeAll = (): ContextMenuEntry[] => [{ id: 'browser.close-all-ended', icon: 'x', label: PAD_CLOSE_ALL_ENDED, danger: true, pin: 'primary', run: () => closeTabs(sections.endedIds, 'cleanup') }]
       head.append(title(`${PAD_ENDED} (${sections.endedIds.length})`), bar('Ações das guias de agentes encerrados', closeAll))
       sec.append(head, ...sections.ended.map(g => group(g, 'ended')))
       list.append(sec)
@@ -512,7 +512,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     sec.dataset.section = 'closed'
     sec.dataset.collapsed = String(sectionFolded)
     const head = el('div', 'br-pad-sechead')
-    const clear = (): ContextMenuEntry[] => [{ icon: 'trash', label: PAD_CLEAR_CLOSED, danger: true, pin: 'icon', run: () => { void ipc.invoke('clearClosed').catch(() => {}) } }]
+    const clear = (): ContextMenuEntry[] => [{ id: 'browser.clear-closed', icon: 'trash', label: PAD_CLEAR_CLOSED, danger: true, pin: 'icon', run: () => { void ipc.invoke('clearClosed').catch(() => {}) } }]
     head.append(
       foldable(head, sectionFolded, 'as guias fechadas', () => toggleGroup(CLOSED_SECTION_KEY, true)),
       el('h4', 'br-pad-head', `${PAD_CLOSED} (${shown.length})`),
@@ -1840,7 +1840,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.systemDesks.onDidChangeActive(e => { if (e.id === DESK_ID && e.active) goToOldestAsk(); refreshPad() }),
     ui.agents.tabMenu(slotId => {
       if (!padTabs().some(t => t.ownerSlotId === slotId)) return []
-      return [{ icon: 'globe-simple', label: padSeeAgent(agentName(slotId)), run: () => seeAgent(slotId), group: 'agent' }]
+      return [{ id: 'browser.see-agent', icon: 'globe-simple', label: padSeeAgent(agentName(slotId)), run: () => seeAgent(slotId), group: 'agent' }]
     }),
     // The agent's name or life changed (it exited): every chip is dressed again.
     ipc.on('agent', a => { slots.set(a.slotId, a); for (const p of panels.values()) p.repaintOwner(); refreshTabs(); refreshPad() }),

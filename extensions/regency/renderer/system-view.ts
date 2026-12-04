@@ -707,10 +707,10 @@ export class SystemView {
     const entries: ContextMenuEntry[] = []
     if (r.can.log) {
       entries.push(
-        { icon: 'eye', label: 'Ver o registro', hint: 'clique na linha', run: () => { const a = this.host.peekLog(name); if ('refusal' in a) this.say(key, a.refusal) } },
-        { icon: 'cards', label: 'Abrir o registro numa mesa…', run: () => { void this.host.logOnDesk(name).then(a => { if (a && 'refusal' in a) this.say(key, a.refusal) }) } },
+        { id: 'regency.peek-log', icon: 'eye', label: 'Ver o registro', hint: 'clique na linha', run: () => { const a = this.host.peekLog(name); if ('refusal' in a) this.say(key, a.refusal) } },
+        { id: 'regency.log-on-desk', icon: 'cards', label: 'Abrir o registro numa mesa…', run: () => { void this.host.logOnDesk(name).then(a => { if (a && 'refusal' in a) this.say(key, a.refusal) }) } },
       )
-    } else entries.push({ icon: 'eye', label: 'Processo de fora do tether: sem registro', disabled: true, run: () => {} })
+    } else entries.push({ id: 'regency.peek-log', icon: 'eye', label: 'Processo de fora do tether: sem registro', disabled: true, run: () => {} })
     this.host.menu(Math.round(box.left), Math.round(box.bottom + 2), entries)
   }
 

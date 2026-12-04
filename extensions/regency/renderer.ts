@@ -3,7 +3,7 @@
 // only mark the pane dirty; one animation frame repaints it, and only while the Regency is the visible desk.
 import type { ContextMenuItem, ContextMenuRow, Disposable, TetherUi, TreePane, WakeAnswer } from '../../app/renderer/ext-api.ts'
 import type { IdentityInput } from '../../app/renderer/agent-identity.ts'
-import { GO_DESK_LABEL, WAKE_DESK_LABEL } from '../../app/renderer/manager-menu-rules.ts'
+import { GO_DESK_LABEL } from '../../app/renderer/manager-menu-rules.ts'
 import { afarBadge, afarShotLeft, afarTypingLeft, type AfarFact } from '../../app/renderer/afar-rules.ts'
 import type { HueName } from '../../app/shared/palette.ts'
 import { WEB_PANE_PREFIX } from '../browser/manifest.ts'
@@ -44,8 +44,9 @@ export { manifest }
 
 /** Pane types with no slot that the quick view already shows (the peek card's system screens). */
 const SCREEN_TYPES = new Set(['settings', 'keybindings', 'extensions'])
-/** The pill menu's own row that puts a desk to sleep (main.ts, deskMenuEntries): the moon button runs it. */
-const HIBERNATE_DESK_LABEL = 'Hibernar mesa'
+/** The pill menu's own rows that put a desk to sleep and wake it (main.ts, deskMenuEntries), found by id: the moon and sun buttons run them. */
+const HIBERNATE_DESK_ROW = 'desk.hibernate'
+const WAKE_DESK_ROW = 'desk.wake'
 /** The menu of an ended session's row, and the picker's value for the desk that does not exist yet. */
 const REOPEN_LABEL = 'Reabrir em…'
 const FORGET_LABEL = 'Esquecer…'
@@ -347,8 +348,8 @@ export function activate(ui: TetherUi): Disposable[] {
 
   /** The desk's moon or sun: the core's own row of the desk's menu, so the question and the rules are the pill's. */
   const sleepDesk = (deskId: string, wake: boolean): void => {
-    const label = wake ? WAKE_DESK_LABEL : HIBERNATE_DESK_LABEL
-    const row = ui.desks.menuEntries(deskId, { from: 'manager', onWake: woke }).find((e): e is ContextMenuItem => e !== 'sep' && e.label === label)
+    const rowId = wake ? WAKE_DESK_ROW : HIBERNATE_DESK_ROW
+    const row = ui.desks.menuEntries(deskId, { from: 'manager', onWake: woke }).find((e): e is ContextMenuItem => e !== 'sep' && e.id === rowId)
     if (row && !row.disabled) { row.run(); return }
     const name = ui.desks.list().find(d => d.id === deskId)?.name ?? 'A mesa'
     if (wake) refuse(`${name} não está hibernando`, 'A mesa já está desperta.')
@@ -424,9 +425,9 @@ export function activate(ui: TetherUi): Disposable[] {
       if (target.id === CLOSED_ID) return
       const id = target.id
       ui.menus.context(x, y, [
-        { icon: 'arrow-clockwise', label: REOPEN_LABEL, run: () => { void reopenIn(id) } },
+        { id: 'regency.reopen', icon: 'arrow-clockwise', label: REOPEN_LABEL, run: () => { void reopenIn(id) } },
         'sep',
-        { icon: 'trash', label: FORGET_LABEL, danger: true, run: () => { void forgetClosed(id) } },
+        { id: 'regency.forget', icon: 'trash', label: FORGET_LABEL, danger: true, run: () => { void forgetClosed(id) } },
       ])
       return
     }
@@ -435,8 +436,8 @@ export function activate(ui: TetherUi): Disposable[] {
       const roomId = effortEmbeds.list().find(s => s.id === id)?.channel
       const room = roomId ? channelEmbeds.list().find(c => c.id === roomId) : undefined
       ui.menus.context(x, y, [
-        { icon: 'clipboard-text', label: 'Abrir como guia', run: () => { livePane()?.cancelClick(); effortEmbeds.open(id, { alt: false, ctrl: false }) } },
-        ...(room ? [{ icon: room.starred ? 'star-fill' : 'star', label: room.starred ? STAR_TEXT.take : STAR_TEXT.put, run: () => { livePane()?.toggleStar(room.id) } }] : []),
+        { id: 'regency.open-effort', icon: 'clipboard-text', label: 'Abrir como guia', run: () => { livePane()?.cancelClick(); effortEmbeds.open(id, { alt: false, ctrl: false }) } },
+        ...(room ? [{ id: 'regency.star', icon: room.starred ? 'star-fill' : 'star', label: room.starred ? STAR_TEXT.take : STAR_TEXT.put, run: () => { livePane()?.toggleStar(room.id) } }] : []),
       ])
       return
     }
@@ -444,11 +445,11 @@ export function activate(ui: TetherUi): Disposable[] {
       const desk = ui.desks.tree().desks.find(d => d.id === target.id)
       if (!desk) return
       if (desk.kind !== 'queue') {
-        ui.menus.context(x, y, [{ icon: 'arrow-right', label: GO_DESK_LABEL, run: () => { ui.desks.reveal(desk.id) } }])
+        ui.menus.context(x, y, [{ id: 'regency.go-desk', icon: 'arrow-right', label: GO_DESK_LABEL, run: () => { ui.desks.reveal(desk.id) } }])
         return
       }
       // "Nova guia nesta mesa": the "+ Novo" card with this desk fixed (an awake desk only takes one).
-      const add: ContextMenuRow[] = desk.asleep ? [] : [{ icon: 'plus', label: NEW_IN_DESK_LABEL, run: () => { livePane()?.openCreate({ deskId: desk.id }, key) } }]
+      const add: ContextMenuRow[] = desk.asleep ? [] : [{ id: 'regency.new-in-desk', icon: 'plus', label: NEW_IN_DESK_LABEL, run: () => { livePane()?.openCreate({ deskId: desk.id }, key) } }]
       ui.desks.showMenu(desk.id, x, y, undefined, {
         from: 'manager', goLast: true, onWake: woke, rename: renameIn(key, 'desk', name => ui.desks.rename(desk.id, name)), extra: add,
       })
@@ -465,12 +466,12 @@ export function activate(ui: TetherUi): Disposable[] {
       const off = p?.asleep ? 'hibernando' : p?.exited ? 'encerrado' : undefined
       extra.push(
         off
-          ? { icon: 'chats-circle', label: `Falar com ${name} (${off})`, disabled: true, run: () => {} }
-          : { icon: 'chats-circle', label: `Falar com ${name}`, run: () => talk(target) },
-        { icon: 'tray', label: `O que ${name} tem`, run: () => { livePane()?.showAgent(id) } },
+          ? { id: 'regency.talk', icon: 'chats-circle', label: `Falar com ${name} (${off})`, disabled: true, run: () => {} }
+          : { id: 'regency.talk', icon: 'chats-circle', label: `Falar com ${name}`, run: () => talk(target) },
+        { id: 'regency.show-agent', icon: 'tray', label: `O que ${name} tem`, run: () => { livePane()?.showAgent(id) } },
       )
       // "Dar uma mesa nova…": the card of one step (name and colour); giving needs for-agents.
-      if (ownerBoard.active) extra.push({ icon: 'cards', label: GIVE_NEW_DESK_LABEL, run: () => { livePane()?.openCreate({ forAgent: id, forName: name }, key) } })
+      if (ownerBoard.active) extra.push({ id: 'regency.give-desk', icon: 'cards', label: GIVE_NEW_DESK_LABEL, run: () => { livePane()?.openCreate({ forAgent: id, forName: name }, key) } })
     }
     // In blocks: the agent's, the tab's, who commands it; Space (the row's key) is the quick view's, so "Espiar" shows it.
     const groups = { ...(target.kind === 'agent' ? { agent: nameOf(id) } : {}), owner: commanderOf(id), peek: () => openQuickView(target), peekHint: 'Espaço' }
@@ -904,8 +905,8 @@ export function activate(ui: TetherUi): Disposable[] {
         const pane = livePane()
         const mode = (pane?.state ?? lastLayout ?? DEFAULT_LAYOUT).mode
         ui.menus.context(x, y, [
-          { icon: mode === 'immersion' ? 'columns' : 'arrows-out-simple', label: modeActionLabel(mode), run: () => { livePane()?.toggleMode() } },
-          { icon: 'push-pin', label: 'A Regência é uma guia fixa', disabled: true, run: () => {} },
+          { id: 'regency.toggle-mode', icon: mode === 'immersion' ? 'columns' : 'arrows-out-simple', label: modeActionLabel(mode), run: () => { livePane()?.toggleMode() } },
+          { id: 'regency.fixed', icon: 'push-pin', label: 'A Regência é uma guia fixa', disabled: true, run: () => {} },
         ])
       },
     }),

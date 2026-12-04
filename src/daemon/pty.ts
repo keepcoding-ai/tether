@@ -1,5 +1,7 @@
 // One pseudo-terminal owned by the daemon: spawn, write, resize, kill the whole tree, release the console.
-// Wraps node-pty 1.1 with the Windows workarounds the E2E harness proved (test/e2e/harness.ts).
+// Wraps node-pty 1.2 with the Windows workarounds the E2E harness proved (test/e2e/harness.ts).
+// Since node-pty 1.2.0-beta.11 (#763) the Windows pid is 0 right after spawn: ConPTY only creates the process once the
+// conout worker is ready (~500 ms later). The handle therefore reports the pid as something that arrives (`pidReady`).
 import * as pty from 'node-pty'
 import { agentExecutor } from '../agents/agent-exec.ts'
 import type { LaunchPlan } from '../agents/types.ts'
@@ -10,7 +12,10 @@ export interface PtyExit {
 }
 
 export interface PtyHandle {
-  readonly pid: number
+  /** The process id; undefined until the process exists (Windows: until ConPTY created it). Never 0. */
+  readonly pid: number | undefined
+  /** Resolves with the real pid once it is known, or undefined when the process ended (or was killed) before it existed. */
+  readonly pidReady: Promise<number | undefined>
   readonly exited: Promise<PtyExit>
   /** undefined while the process runs. */
   readonly exit: PtyExit | undefined
@@ -37,13 +42,22 @@ export interface SpawnOptions {
   onExit(exit: PtyExit): void
 }
 
-/** Kills a process tree by pid (taskkill /T /F on Windows). The executor creates the child, never this loop; never rejects. */
-export function killTree(pid: number): Promise<void> {
+/** A pid that names one real process: a positive integer. 0 (System Idle Process), 4 (System) are never ours either. */
+export function isRealPid(pid: number | undefined | null): pid is number {
+  return typeof pid === 'number' && Number.isInteger(pid) && pid > 4
+}
+
+/**
+ * Kills a process tree by pid (taskkill /T /F on Windows). The executor creates the child, never this loop; never rejects.
+ * A pid that is not real (undefined, 0, negative, the System pids) is refused: `taskkill /PID 0 /T` aims at the whole machine.
+ */
+export function killTree(pid: number | undefined): Promise<void> {
+  if (!isRealPid(pid)) return Promise.resolve()
   return agentExecutor().run('killTree', [pid]).then(() => undefined, () => undefined)
 }
 
 /**
- * Releases the ConPTY (closes the pseudo console, its reader thread and pipes). node-pty 1.1 leaves these open
+ * Releases the ConPTY (closes the pseudo console, its reader thread and pipes). node-pty leaves these open
  * after the child exits, which keeps the Node event loop alive; its kill() releases them but forks a helper
  * that fails noisily ("AttachConsole failed") once the console is gone.
  */
@@ -55,6 +69,7 @@ function dispose(p: pty.IPty): void {
   }
   const noop = (): void => {}
   const steps: (() => void)[] = [
+    () => cancelPending(agent),
     () => { for (const s of [agent._inSocket, agent._outSocket]) { s?.on('error', noop); if (s) s.readable = false } },
     () => agent._conoutSocketWorker?._worker?.on('error', noop),
     () => agent._ptyNative?.kill(agent._pty, agent._useConptyDll),
@@ -62,6 +77,17 @@ function dispose(p: pty.IPty): void {
     () => agent._inSocket?.destroy(),
   ]
   for (const s of steps) { try { s() } catch { /* best effort, in order */ } }
+}
+
+/**
+ * Cancels a ConPTY connection that has not happened yet (the process is not created): what node-pty's own agent.kill()
+ * does first. True when there was one to cancel, i.e. no process exists and none will.
+ */
+function cancelPending(agent: Record<string, any> | undefined): boolean {
+  if (!agent?._pendingPtyInfo) return false
+  try { agent._clearConnectionTimeout?.() } catch { /* best effort */ }
+  agent._pendingPtyInfo = undefined
+  return true
 }
 
 /**
@@ -78,6 +104,38 @@ export function withUtf8Locale(env: Record<string, string>, platform: NodeJS.Pla
   return { ...env, LANG: `${language}.UTF-8` }
 }
 
+/** The pid of a node-pty terminal as something that arrives: `known()` now (undefined, never 0), `ready` once it is. */
+export interface PidWatch {
+  known(): number | undefined
+  /** Resolves with the real pid, or undefined when the terminal ended (or was cancelled) before its process existed. */
+  ready: Promise<number | undefined>
+  /** Resolves `ready` with what is known now (the terminal ended or was cancelled). Idempotent. */
+  settle(): void
+}
+
+/**
+ * Watches for a terminal's pid. node-pty >= 1.2.0-beta.11 sets the Windows pid only when ConPTY created the process,
+ * on the conout socket's 'ready_datapipe' (its own listener runs before this one); data and exit also settle it, so a
+ * terminal without that private socket still learns its pid without polling.
+ */
+export function watchPid(p: pty.IPty): PidWatch {
+  const agent = (p as unknown as { _agent?: Record<string, any> })._agent
+  const known = (): number | undefined => {
+    if (isRealPid(p.pid)) return p.pid
+    const inner = agent?._innerPid
+    return isRealPid(inner) ? inner : undefined
+  }
+  let resolve!: (pid: number | undefined) => void
+  const ready = new Promise<number | undefined>((r) => { resolve = r })
+  const onKnown = (): void => { const pid = known(); if (pid !== undefined) resolve(pid) }
+  onKnown()
+  const sock = (p as unknown as { _socket?: { once?: (ev: string, fn: () => void) => void } })._socket
+  sock?.once?.('ready_datapipe', onKnown)
+  p.onData(onKnown)
+  p.onExit(() => resolve(known()))
+  return { known, ready, settle: () => resolve(known()) }
+}
+
 export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
   const p = pty.spawn(plan.command, plan.args, {
     cols: opts.cols,
@@ -87,6 +145,10 @@ export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
     useConpty: true,
     name: 'xterm-256color',
   })
+  const agent = (p as unknown as { _agent?: Record<string, any> })._agent
+  const pidOf = watchPid(p)
+  const known = pidOf.known
+  const pidReady = pidOf.ready
   let exit: PtyExit | undefined
   let disposed = false
   const release = (): void => {
@@ -94,17 +156,23 @@ export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
     disposed = true
     dispose(p)
   }
-  const exited = new Promise<PtyExit>((resolve) => {
-    p.onExit((e) => {
-      exit = { exitCode: e.exitCode ?? -1, signal: e.signal } // killed trees report no code on Windows
-      opts.onExit(exit)
-      resolve(exit)
-      setTimeout(release, 1_100).unref() // after node-pty's own 1 s flush window
-    })
+  let resolveExited!: (e: PtyExit) => void
+  const exited = new Promise<PtyExit>((r) => { resolveExited = r })
+  const settle = (e: PtyExit): void => {
+    if (exit) return
+    exit = e
+    opts.onExit(exit)
+    resolveExited(exit)
+    pidOf.settle()
+  }
+  p.onExit((e) => {
+    settle({ exitCode: e.exitCode ?? -1, signal: e.signal }) // killed trees report no code on Windows
+    setTimeout(release, 1_100).unref() // after node-pty's own 1 s flush window
   })
   p.onData(opts.onData)
   return {
-    pid: p.pid,
+    get pid() { return known() },
+    pidReady,
     exited,
     get exit() { return exit },
     write(data) { if (!exit) p.write(data) },
@@ -114,19 +182,27 @@ export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
     },
     release,
     pendingInput() {
-      const sock = (p as unknown as { _agent?: { _inSocket?: { writableLength?: number } } })._agent?._inSocket
+      const sock = agent?._inSocket as { writableLength?: number } | undefined
       return sock?.writableLength ?? 0
     },
     async kill(timeoutMs = 10_000) {
-      if (!exit) await killTree(p.pid)
-      release()
       let timer: NodeJS.Timeout | undefined
-      await Promise.race([exited, new Promise<void>((r) => { timer = setTimeout(r, timeoutMs) })])
-      clearTimeout(timer)
+      const timeout = new Promise<undefined>((r) => { timer = setTimeout(() => r(undefined), timeoutMs) })
       if (!exit) {
-        exit = { exitCode: -1 }
-        opts.onExit(exit)
+        if (known() === undefined && cancelPending(agent)) {
+          // ConPTY had not created the process yet: there is no tree to kill, and now there never will be.
+          release()
+          settle({ exitCode: -1 })
+        } else {
+          // The pid may still be on its way: wait for it (bounded) rather than kill a tree we cannot name.
+          const pid = known() ?? await Promise.race([pidReady, timeout])
+          if (pid !== undefined && !exit) await killTree(pid)
+        }
       }
+      release()
+      await Promise.race([exited, timeout])
+      clearTimeout(timer)
+      if (!exit) settle({ exitCode: -1 })
     },
   }
 }

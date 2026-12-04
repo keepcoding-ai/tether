@@ -418,7 +418,20 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
   ]
 }
 
+/** The stable menu-row id of each row of the member's menu; mute and unmute are one toggle, so one id in both states. */
+export const MEMBER_MENU_ROW_ID: Record<Exclude<MemberMenuEntry, 'sep' | { heading: string }>['id'], string> = {
+  talk: 'channels.talk', mute: 'channels.mute', unmute: 'channels.mute', remove: 'channels.remove',
+  go: 'channels.go-tab', peek: 'channels.peek-tab', emblem: 'channels.emblem', copy: 'channels.copy-pane-link',
+}
+
 export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'star' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'closePane' | 'close' | 'reopen'
+
+/** The stable menu-row id of each row of the channel's menu (a row that runs a command of the extension has its id). */
+export const CHANNEL_MENU_ROW_ID: Record<ChannelMenuId, string> = {
+  join: 'channels.join', members: 'channels.members', toEnd: 'channels.to-end', star: 'channels.star', mute: 'channels.mute',
+  unmute: 'channels.unmute', remove: 'channels.remove', poll: 'channels.poll', link: 'channels.copy-pane-link',
+  channelLink: 'channels.copy-channel-link', move: 'channels.move', closePane: 'channels.close-pane', close: 'channels.close', reopen: 'channels.reopen',
+}
 
 /** A row of the channel's menu: an act the pane runs (`id`), a line of information, or a separator. */
 export type ChannelMenuEntry =

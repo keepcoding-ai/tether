@@ -29,9 +29,9 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   function tabMenu(id: string, x: number, y: number): void {
     const entries: ContextMenuEntry[] = [
-      { icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
+      { id: 'perf.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
       'sep',
-      { icon: 'x', label: 'Fechar', run: () => ui.panes.close(id) },
+      { id: 'perf.close', icon: 'x', label: 'Fechar', run: () => ui.panes.close(id) },
     ]
     ui.menus.context(x, y, entries)
   }

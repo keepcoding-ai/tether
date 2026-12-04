@@ -187,6 +187,26 @@ describe('the tab menu (section 3)', () => {
     assert.deepEqual(rows[0], { heading: 'O que é de Atrium' })
     assert.ok(rows.filter(r => typeof r === 'object' && 'label' in r).every(r => (r as { group?: string }).group === 'agent'))
   })
+  test('toRows: every row has a stable "for-agents.<verb>" id, unique in a menu; pause and resume are one toggle', () => {
+    const idsOf = (rows: Row[]): string[] => toRows(rows, () => {}).flatMap(r => (typeof r === 'object' && 'id' in r && r.id !== undefined ? [r.id] : []))
+    const rowsOf = (rows: Row[]): number => rows.filter(r => r.kind === 'item').length
+    const menus: Row[][] = [
+      paneMenu(facts(base), 'c1'), paneMenu(facts(base), 'plain'), paneMenu(facts(base), 'g'),
+      paneMenu(facts({ ...base, paneHand: { c1: hand('paused') } }), 'c1'), paneMenu(facts({ ...base, paneHand: { c1: hand('taken') } }), 'c1'),
+      paneMenu(facts({ ...base, deskHand: { d1: hand('paused') } }), 'c1'), paneMenu(facts({ ...base, frozen: { A: { since: '2026-11-21T14:12:00' } } }), 'c1'),
+      deskMenu(facts(base), 'd1'), deskMenu(facts({ ...base, deskHand: { d1: hand('taken') } }), 'd1'), deskMenu(facts({ ...base, deskHand: { d1: hand('paused') } }), 'd1'),
+    ]
+    for (const m of menus) {
+      const ids = idsOf(m)
+      assert.equal(ids.length, rowsOf(m), 'one id per item')
+      assert.equal(new Set(ids).size, ids.length, ids.join(' '))
+      for (const id of ids) assert.match(id, /^for-agents.[a-z]+(-[a-z]+)*(:[^:]+(:.+)?)?$/)
+    }
+    const pauseId = idsOf(paneMenu(facts(base), 'c1')).find(i => i === 'for-agents.pause')
+    assert.ok(pauseId ?? idsOf(deskMenu(facts(base), 'd1')).includes('for-agents.pause'))
+    assert.ok(idsOf(paneMenu(facts({ ...base, paneHand: { c1: hand('paused') } }), 'c1')).includes('for-agents.pause'), 'paused: the same id')
+    assert.ok(idsOf(paneMenu(facts({ ...base, paneHand: { c1: hand('taken') } }), 'c1')).includes('for-agents.return'), 'taken: the way back is the command "return"')
+  })
   test('toRows: headings, separators, pins, danger, and a submenu with its children', () => {
     const picked: string[] = []
     const rows = toRows(paneMenu(facts(base), 'g'), a => { picked.push(a.do) })

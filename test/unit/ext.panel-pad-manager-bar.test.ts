@@ -4,9 +4,9 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mainActions, type MenuItem } from '../../extensions/panel-pad-manager/bar-rules.ts'
 
-const item = (label: string, pin?: MenuItem['pin']): MenuItem => ({ icon: 'x', label, run() {}, ...(pin ? { pin } : {}) })
+const item = (label: string, pin?: MenuItem['pin'], id?: string): MenuItem => ({ icon: 'x', label, run() {}, ...(id ? { id } : {}), ...(pin ? { pin } : {}) })
 const labels = (m: MenuItem[]): string[] => mainActions(m).map(e => e.label)
-const focus = item('Focar guia', 'primary'), close = item('Fechar guia', 'primary')
+const focus = item('Focar guia', 'primary', 'tab.focus'), close = item('Fechar guia', 'primary', 'tab.close')
 
 describe('the bar of a card', () => {
   test('no highlight: Focar guia, Fechar guia, as today', () => {

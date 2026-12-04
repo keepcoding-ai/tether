@@ -54,6 +54,16 @@ const FIND_ITEM = { action: 'find-in-folder', label: 'Pesquisar na pasta…', ic
 export type RootAction = 'pin' | 'find-in-folder' | 'unpin' | 'close' | 'auto-close' | 'move-up' | 'move-down' | 'copy-path' | 'reveal' | 'new-file' | 'new-folder' | 'new-pane'
 export interface RootMenuItem { action: RootAction; label: string; icon: string; disabled?: boolean }
 
+/**
+ * The stable menu-row id of an action: 'explorer.<verb>', the id of the command where the action is one. Pin and unpin are one
+ * toggle (one id in both states); revealing in the system's file explorer is not the command that reveals a file in the tree.
+ */
+export function menuRowId(action: RootAction | ItemAction): string {
+  if (action === 'unpin') return 'explorer.pin'
+  if (action === 'reveal') return 'explorer.open-in-os'
+  return `explorer.${action}`
+}
+
 /** A root's context menu, by state: the groups are separated by `'sep'`. */
 export function rootMenu(root: RootInfo, index: number, count: number, options: MenuOptions = {}): (RootMenuItem | 'sep')[] {
   const out: (RootMenuItem | 'sep')[] = []
