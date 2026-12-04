@@ -2,7 +2,7 @@
 // A mode switch reconfigures a single compartment: document, selection, undo history and the line at the top stay.
 // Lines and columns given to and reported by the editor are 1-based, except topLine/scrollToLine, which use a
 // 0-based fractional source line (2.5 = halfway through the third line).
-import { Compartment, EditorSelection, EditorState, Prec, type Extension } from '@codemirror/state'
+import { Compartment, EditorSelection, EditorState, Prec, type Extension, type StateEffect } from '@codemirror/state'
 import { EditorView, crosshairCursor, drawSelection, dropCursor, keymap, lineNumbers, rectangularSelection, type Command } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { indentUnit } from '@codemirror/language'
@@ -122,6 +122,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   applyAppearance(opts.appearance)
   root.style.setProperty('--md-rich-width', `${opts.richWidth}px`)
 
+  let disposed = false
   const kit = createWidgetKit({ openLink: (t, e) => opts.openLink?.(t, e) })
   const wrapExt = () => (wordWrap || mode === 'rich' ? EditorView.lineWrapping : [])
 
@@ -201,38 +202,65 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   const onScroll = () => opts.onScroll?.()
   view.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
 
-  /** The document position at the top-left of the visible area (the anchor kept across layout changes). */
-  const topPos = (): number => {
-    const box = view.scrollDOM.getBoundingClientRect()
-    const content = view.contentDOM.getBoundingClientRect()
-    // The visual line at the top (inside a wrapped paragraph, not just its first line); the block start as a fallback.
-    const pos = view.posAtCoords({ x: content.left + 4, y: box.top + 2 }, false)
-    const block = view.lineBlockAtHeight(Math.max(0, box.top - view.documentTop))
-    return pos >= block.from && pos <= block.to ? pos : block.from
+  const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
+  const docTopY = (v: EditorView) => v.scrollDOM.getBoundingClientRect().top - v.documentTop
+  /**
+   * A layout change (mode, appearance, wrapping) keeps the text at the top edge where it was: CodeMirror's scroll
+   * snapshot (the top position and its pixel offset) is taken before the change and dispatched with it.
+   */
+  const keepTop = (change: () => StateEffect<unknown>[] | void) => {
+    const snapshot = view.scrollSnapshot()
+    const effects = change() ?? []
+    view.dispatch({ effects: [...effects, snapshot] })
+  }
+  /**
+   * Scroll so the document y given by `target` (read after layout) is at the top edge. Heights of lines far from the
+   * viewport are estimates until drawn, so the correction repeats (a few frames at most) until it holds; a target
+   * that cannot be measured yet (null) is first brought into view.
+   */
+  const scrollKey = {}
+  const scrollTo = (pos: number, target: (v: EditorView) => number | null, effects: StateEffect<unknown>[] = []) => {
+    // The scroll effect replaces any scroll still pending (a reveal just before), and makes the target region drawn.
+    view.dispatch({ effects: [...effects, EditorView.scrollIntoView(pos, { y: 'start', yMargin: 0 })] })
+    const pass = (left: number) => disposed ? undefined : view.requestMeasure({
+      key: scrollKey,
+      read: v => target(v),
+      write: (y, v) => {
+        if (y === null) {
+          if (left > 0) {
+            v.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 0 }) })
+            win.requestAnimationFrame(() => pass(left - 1))
+          }
+          return
+        }
+        const delta = y - docTopY(v)
+        if (Math.abs(delta) > 0.5) {
+          v.scrollDOM.scrollTop += delta
+          if (left > 0) win.requestAnimationFrame(() => pass(left - 1))
+        }
+      },
+    })
+    pass(3)
   }
   const topLine = (): number => {
     const d = view.state.doc
-    const docY = Math.max(0, view.scrollDOM.getBoundingClientRect().top - view.documentTop)
+    const docY = Math.max(0, docTopY(view))
     const block = view.lineBlockAtHeight(docY)
     const first = d.lineAt(block.from).number, last = d.lineAt(block.to).number
-    const frac = block.height > 0 ? Math.min(1, Math.max(0, (docY - block.top) / block.height)) : 0
+    const frac = block.height > 0 ? clamp01((docY - block.top) / block.height) : 0
     return first - 1 + frac * (last - first + 1)
   }
   const scrollToLine = (line: number) => {
     const d = view.state.doc
     const n = Math.min(d.lines, Math.max(1, Math.floor(line) + 1))
-    const frac = Math.min(1, Math.max(0, line - (n - 1)))
+    const frac = clamp01(line - (n - 1))
     const pos = d.line(n).from
-    view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 0 }) })
-    if (frac > 0.001) {
-      view.requestMeasure({
-        read: v => v.lineBlockAt(pos),
-        write: (block, v) => {
-          const docY = v.scrollDOM.getBoundingClientRect().top - v.documentTop
-          v.scrollDOM.scrollTop += block.top + frac * block.height - docY
-        },
-      })
-    }
+    scrollTo(pos, v => {
+      const block = v.lineBlockAt(pos)
+      const first = v.state.doc.lineAt(block.from).number, last = v.state.doc.lineAt(block.to).number
+      // A block of several source lines is a rendered table: the fraction runs over all of them.
+      return block.top + block.height * clamp01((n - first + frac) / (last - first + 1))
+    })
   }
   const posOf = (line: number, column = 1): number => {
     const d = view.state.doc
@@ -258,40 +286,39 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     },
     setMode(m) {
       if (m === mode) return
-      const top = topPos()
-      mode = m
-      paintRoot()
-      view.dispatch({
-        effects: [modeC.reconfigure(modeExtension(m)), wrapC.reconfigure(wrapExt()), EditorView.scrollIntoView(top, { y: 'start', yMargin: 0 })],
+      keepTop(() => {
+        mode = m
+        paintRoot()
+        return [modeC.reconfigure(modeExtension(m)), wrapC.reconfigure(wrapExt())]
       })
     },
     getMode: () => mode,
     setAppearance(a) {
-      const top = topPos()
-      applyAppearance(a)
-      view.requestMeasure()
-      view.dispatch({ effects: EditorView.scrollIntoView(top, { y: 'start', yMargin: 0 }) })
+      keepTop(() => applyAppearance(a))
     },
     setWordWrap(b) {
-      wordWrap = b
-      view.dispatch({ effects: wrapC.reconfigure(wrapExt()) })
+      keepTop(() => {
+        wordWrap = b
+        return [wrapC.reconfigure(wrapExt())]
+      })
     },
     setLineNumbers(b) {
       view.dispatch({ effects: gutterC.reconfigure(b ? lineNumbers() : []) })
     },
     setBigHeadings(b) {
-      bigHeadings = b
-      paintRoot()
-      view.requestMeasure()
+      keepTop(() => {
+        bigHeadings = b
+        paintRoot()
+      })
     },
     setRichFont(f) {
-      richFont = f
-      paintRoot()
-      view.requestMeasure()
+      keepTop(() => {
+        richFont = f
+        paintRoot()
+      })
     },
     setRichWidth(px) {
-      root.style.setProperty('--md-rich-width', `${px}px`)
-      view.requestMeasure()
+      keepTop(() => { root.style.setProperty('--md-rich-width', `${px}px`) })
     },
     setReadOnly(b) {
       view.dispatch({ effects: readOnlyC.reconfigure(b ? EditorState.readOnly.of(true) : []) })
@@ -316,6 +343,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     hasFocus: () => view.hasFocus,
     layout: () => view.requestMeasure(),
     dispose() {
+      disposed = true
       releasePointer?.()
       view.scrollDOM.removeEventListener('scroll', onScroll)
       view.destroy()

@@ -186,3 +186,12 @@ test('fallback colouring: known languages tokenised, unknown ones left alone', (
   assert.deepEqual(t, ['keyword:const', 'string:"s"', 'comment:// c', 'func:foo', 'number:42'])
   assert.equal(fallbackColorize('x', 'brainfuck'), null)
 })
+
+test('table cells: a wikilink wins over the brackets the parser reads as links; not inside code', () => {
+  const s = make('| a | b |\n|---|---|\n| ver [[nota]] | `[[no]]` |\n')
+  let table = null as Parameters<typeof tableModel>[1] | null
+  ensureSyntaxTree(s, s.doc.length, 5000)!.iterate({ enter: n => { if (n.name === 'Table') table = n.node } })
+  const m = tableModel(s, table!)
+  assert.deepEqual(m.rows[1]![1]!.inline, [{ t: 'code', text: '[[no]]' }])
+  assert.deepEqual(m.rows[1]![0]!.inline.filter(p => typeof p !== 'string'), [{ t: 'wikilink', target: 'nota', text: 'nota' }])
+})

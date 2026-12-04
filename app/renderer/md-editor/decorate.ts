@@ -390,7 +390,9 @@ const inlinePlugin = ViewPlugin.fromClass(class {
     return buildInline(view.state, from, to, this.cache)
   }
   update(u: ViewUpdate): void {
-    if (u.docChanged || u.viewportChanged || u.startState.field(revealField, false) !== u.state.field(revealField, false) || syntaxTree(u.startState) !== syntaxTree(u.state)) {
+    // The plugin instance survives a switch between the decorated modes (same plugin, new facet value): rebuild then too.
+    const facetsChanged = u.startState.facet(modeFacet) !== u.state.facet(modeFacet) || u.startState.facet(widgetKitFacet) !== u.state.facet(widgetKitFacet) || u.startState.facet(colorizeFacet) !== u.state.facet(colorizeFacet)
+    if (facetsChanged || u.docChanged || u.viewportChanged || u.startState.field(revealField, false) !== u.state.field(revealField, false) || syntaxTree(u.startState) !== syntaxTree(u.state)) {
       this.built = this.build(u.view)
     }
   }

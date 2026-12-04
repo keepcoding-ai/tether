@@ -252,24 +252,32 @@ export interface MdTableModel {
 
 const SKIP_IN_INLINE = new Set(['EmphasisMark', 'CodeMark', 'LinkMark', 'StrikethroughMark', 'URL', 'LinkTitle', 'LinkLabel', 'TableDelimiter'])
 
-function textWithWikilinks(s: string, out: MdInline[]): void {
-  let last = 0
-  for (const w of wikilinks(s)) {
-    if (w.from > last) out.push(s.slice(last, w.from))
-    out.push({ t: 'wikilink', target: w.target, text: s.slice(w.labelFrom, w.to - 2) })
-    last = w.to
-  }
-  if (last < s.length) out.push(s.slice(last))
-}
-
 /** The inline content of a node between `from` and `to` as a small tree (marks dropped). */
 export function inlineOf(state: EditorState, node: SyntaxNode, from: number, to: number): MdInline[] {
   const doc = state.doc
+  const children: SyntaxNode[] = []
+  for (let c = node.firstChild; c; c = c.nextSibling) if (c.to > from && c.from < to) children.push(c)
+  // Wikilinks are not in the tree (their brackets parse as text and links): they win over the nodes they cover,
+  // except inside inline code.
+  const wiki = wikilinks(doc.sliceString(from, to))
+    .map(w => ({ from: from + w.from, to: from + w.to, target: w.target, text: doc.sliceString(from + w.labelFrom, from + w.to - 2) }))
+    .filter(w => !children.some(c => c.name === 'InlineCode' && c.from <= w.from && c.to >= w.to))
+  type Item = { from: number; to: number; node?: SyntaxNode; wiki?: { target: string; text: string } }
+  const items: Item[] = [
+    ...children.filter(c => !wiki.some(w => c.from < w.to && c.to > w.from)).map(c => ({ from: c.from, to: c.to, node: c })),
+    ...wiki.map(w => ({ from: w.from, to: w.to, wiki: { target: w.target, text: w.text } })),
+  ].sort((x, y) => x.from - y.from)
   const out: MdInline[] = []
+  const text = (a: number, b: number) => { if (b > a) out.push(doc.sliceString(a, b)) }
   let pos = from
-  for (let c = node.firstChild; c; c = c.nextSibling) {
-    if (c.to <= from || c.from >= to) continue
-    if (c.from > pos) textWithWikilinks(doc.sliceString(pos, c.from), out)
+  for (const it of items) {
+    text(pos, Math.max(pos, it.from))
+    pos = Math.max(pos, it.to)
+    if (it.wiki) {
+      out.push({ t: 'wikilink', ...it.wiki })
+      continue
+    }
+    const c = it.node!
     switch (c.name) {
       case 'StrongEmphasis': out.push({ t: 'strong', c: inlineOf(state, c, c.from, c.to) }); break
       case 'Emphasis': out.push({ t: 'em', c: inlineOf(state, c, c.from, c.to) }); break
@@ -284,16 +292,15 @@ export function inlineOf(state: EditorState, node: SyntaxNode, from: number, to:
         const url = c.getChild('URL')
         const open = marks[0], close = marks[1]
         if (url && open && close) out.push({ t: 'link', href: doc.sliceString(url.from, url.to), c: inlineOf(state, c, open.to, close.from) })
-        else textWithWikilinks(doc.sliceString(c.from, c.to), out)
+        else text(c.from, c.to)
         break
       }
       case 'Escape': out.push(doc.sliceString(c.from + 1, c.to)); break
       default:
-        if (!SKIP_IN_INLINE.has(c.name)) textWithWikilinks(doc.sliceString(c.from, c.to), out)
+        if (!SKIP_IN_INLINE.has(c.name)) text(c.from, c.to)
     }
-    pos = c.to
   }
-  if (pos < to) textWithWikilinks(doc.sliceString(pos, to), out)
+  text(pos, to)
   return out
 }
 
