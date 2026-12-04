@@ -173,7 +173,7 @@ class Gallery {
       await this.page.screenshot({ path: join(SHOTS, `debug-${what.replace(/[^\p{L}\d]+/gu, '-')}.png`), scale: 'css' }).catch(() => {})
       // What it left open must not cover the next steps. Only then: Esc in an empty pane closes the pane.
       for (let i = 0; i < 2; i++) {
-        if (await this.page.locator('#ctx-menu, #theme-menu, dialog[open], #peek').filter({ visible: true }).count() > 0) await this.page.keyboard.press('Escape')
+        if (await this.page.locator('#ctx-menu, dialog[open], #peek').filter({ visible: true }).count() > 0) await this.page.keyboard.press('Escape')
       }
     }
   }
@@ -219,7 +219,7 @@ class Gallery {
   async theme(scheme: Scheme): Promise<void> {
     if (!await this.page.locator('#btn-theme').isVisible()) await this.resize(1366, 768)
     await this.page.click('#btn-theme')
-    await this.page.click(`#theme-menu li[data-theme="${scheme}"]`)
+    await this.page.click(`#ctx-menu li[data-row-id="theme.${scheme}"]`)
     await this.page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
     this.scheme = scheme
     await sleep(300)

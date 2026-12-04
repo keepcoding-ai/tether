@@ -102,7 +102,15 @@ const hooks = {
   termBg: (page: Page, id: string) => page.evaluate(id => window.__tether.termTheme(id)?.background, id),
   daemonPid: async (page: Page) => (await page.evaluate(() => window.__tether.connection()))?.pid,
   bg: (page: Page, selector: string) => page.locator(selector).first().evaluate(el => window.getComputedStyle(el).backgroundColor),
-  selectValue: (page: Page) => page.evaluate(() => document.querySelector('#theme-menu li[aria-checked="true"]')?.getAttribute('data-theme')),
+  // The theme menu is drawn when opened: open it, read the checked row, close it.
+  selectValue: async (page: Page) => {
+    await page.click('#btn-theme')
+    await page.waitForSelector('#ctx-menu')
+    const v = await page.evaluate(() => document.querySelector('#ctx-menu li[aria-checked="true"]')?.getAttribute('data-row-id')?.replace('theme.', ''))
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#ctx-menu', { state: 'hidden' })
+    return v
+  },
   dataTheme: (page: Page) => page.evaluate(() => document.documentElement.dataset.theme),
   clickMenu: (app: ElectronApplication, id: string) => app.evaluate(({ Menu }, id) => { Menu.getApplicationMenu()?.getMenuItemById(id)?.click() }, id),
   menuChecked: (app: ElectronApplication, id: string) => app.evaluate(({ Menu }, id) => Menu.getApplicationMenu()?.getMenuItemById(id)?.checked, id),
@@ -183,9 +191,9 @@ test('app theme: claro / automático / escuro apply live to chrome, dockview and
 
     // 2. Claro through the toolbar's theme icon menu.
     await page.click('#btn-theme')
-    await page.waitForSelector('#theme-menu:not([hidden])')
-    await page.click('#theme-menu li[data-theme="light"]')
-    await page.waitForSelector('#theme-menu', { state: 'hidden' })
+    await page.waitForSelector('#ctx-menu')
+    await page.click('#ctx-menu li[data-row-id="theme.light"]')
+    await page.waitForSelector('#ctx-menu', { state: 'hidden' })
     await assertScheme(app, page, 'light', ids)
     assert.equal(await hooks.menuChecked(app, 'theme-light'), true, 'menu radio follows the toolbar')
     assert.equal(await hooks.menuChecked(app, 'theme-dark'), false)

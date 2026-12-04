@@ -91,8 +91,8 @@ async function focusFrame(page: Page, index: number): Promise<void> {
 
 async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
   await page.click('#btn-theme')
-  await page.waitForSelector('#theme-menu:not([hidden])')
-  await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  await page.waitForSelector('#ctx-menu')
+  await page.click(`#ctx-menu li[data-row-id="theme.${scheme}"]`)
   await page.waitForFunction(s => (document.querySelector('html') as { dataset: Record<string, string> }).dataset.theme === s, scheme)
   await sleep(300)
 }

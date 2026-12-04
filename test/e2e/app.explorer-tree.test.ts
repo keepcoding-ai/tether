@@ -86,7 +86,7 @@ async function stubPicker(app: ElectronApplication, folder: string): Promise<voi
 
 async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
   await page.click('#btn-theme')
-  await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  await page.click(`#ctx-menu li[data-row-id="theme.${scheme}"]`)
   await page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
 }
 

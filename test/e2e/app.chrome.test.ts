@@ -115,8 +115,8 @@ async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
   await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r())))))
   if (await page.locator('[data-tb-collapsed] #btn-theme, #btn-theme[data-tb-collapsed]').count() === 0) {
     await page.click('#btn-theme')
-    await page.waitForSelector('#theme-menu:not([hidden])')
-    await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+    await page.waitForSelector('#ctx-menu')
+    await page.click(`#ctx-menu li[data-row-id="theme.${scheme}"]`)
   } else {
     await page.click('#btn-menu')
     await page.click('#app-menu > li.sub[data-submenu="tools"]') // "Ferramentas" holds "Tema…"
@@ -435,11 +435,14 @@ test('app chrome: tokens, cards, toolbar and desk capsule (phase 4, slices 1 to 
 
     // The theme icon menu switches the scheme.
     await page.click('#btn-theme')
-    await page.waitForSelector('#theme-menu:not([hidden])')
-    await page.click('#theme-menu li[data-theme="dark"]')
+    await page.waitForSelector('#ctx-menu')
+    await page.click('#ctx-menu li[data-row-id="theme.dark"]')
     await page.waitForFunction(() => (document.documentElement as { dataset: Record<string, string> }).dataset.theme === 'dark')
-    assert.equal(await page.locator('#theme-menu li[data-theme="dark"]').getAttribute('aria-checked'), 'true')
-    assert.equal(await page.locator('#theme-menu li[data-theme="dark"]').getAttribute('aria-checked'), 'true', 'the ≡ radios follow')
+    await page.click('#btn-theme')
+    await page.waitForSelector('#ctx-menu')
+    assert.equal(await page.locator('#ctx-menu li[data-row-id="theme.dark"]').getAttribute('aria-checked'), 'true', 'the reopened menu shows the pick checked')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#ctx-menu', { state: 'hidden' })
 
     // The connection popover: on hover, pinned by a click, closed by Esc; pipe, pid and version from hello.
     await page.hover('#conn')
@@ -969,8 +972,6 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     assert.equal(await attr(page, '#desk-switch .seg.on', 'tabindex'), '0', 'roving tabindex: the active tab is the Tab stop')
     assert.equal(await attr(page, '#btn-theme', 'aria-haspopup'), 'menu')
     assert.equal(await attr(page, '#btn-theme', 'aria-expanded'), 'false')
-    assert.equal(await attr(page, '#btn-theme', 'aria-controls'), 'theme-menu')
-    assert.equal(await attr(page, '#theme-menu', 'role'), 'menu')
     assert.equal(await attr(page, '#conn', 'aria-haspopup'), 'dialog')
     assert.equal(await attr(page, '#conn', 'aria-expanded'), 'false')
     assert.equal(await attr(page, '#conn', 'aria-controls'), 'conn-pop')
@@ -1004,25 +1005,25 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     // ---- Theme menu: keys and focus return ----
     await page.locator('#btn-theme').focus()
     await press(page, 'Enter')
-    await page.waitForSelector('#theme-menu:not([hidden])')
+    await page.waitForSelector('#ctx-menu')
     assert.equal(await attr(page, '#btn-theme', 'aria-expanded'), 'true')
-    assert.equal(await probe<string>(page, `return document.activeElement.closest('#theme-menu') ? document.activeElement.dataset.theme : ''`) !== '', true, 'focus goes into the menu')
+    assert.equal(await probe<string>(page, `return document.activeElement.closest('#ctx-menu') ? document.activeElement.dataset.rowId : ''`) !== '', true, 'focus goes into the menu')
     await press(page, 'End')
-    assert.equal(await probe(page, `return document.activeElement.dataset.theme`), 'dark')
+    assert.equal(await probe(page, `return document.activeElement.dataset.rowId`), 'theme.dark')
     await press(page, 'Home')
-    assert.equal(await probe(page, `return document.activeElement.dataset.theme`), 'light')
+    assert.equal(await probe(page, `return document.activeElement.dataset.rowId`), 'theme.light')
     await press(page, 'ArrowUp')
-    assert.equal(await probe(page, `return document.activeElement.dataset.theme`), 'dark', 'arrows wrap')
+    assert.equal(await probe(page, `return document.activeElement.dataset.rowId`), 'theme.dark', 'arrows wrap')
     await press(page, 'Escape')
-    await page.waitForSelector('#theme-menu', { state: 'hidden' })
+    await page.waitForSelector('#ctx-menu', { state: 'hidden' })
     assert.equal(await attr(page, '#btn-theme', 'aria-expanded'), 'false')
     assert.equal(await focusId(page), '#btn-theme', 'Esc returns the focus to the button')
     await press(page, 'Enter')
-    await page.waitForSelector('#theme-menu:not([hidden])')
+    await page.waitForSelector('#ctx-menu')
     await press(page, 'Home')
     await press(page, 'Enter') // light
     await page.waitForFunction(() => (document.documentElement as unknown as { dataset: Record<string, string> }).dataset.theme === 'light')
-    await page.waitForSelector('#theme-menu', { state: 'hidden' })
+    await page.waitForSelector('#ctx-menu', { state: 'hidden' })
     assert.equal(await focusId(page), '#btn-theme', 'a keyboard pick returns the focus to the button')
 
     // ---- Connection popover: open by key, Tab inside, Esc returns ----

@@ -106,7 +106,7 @@ async function inject(page: Page, slotId: string, patch: Partial<SlotState>): Pr
 async function setTheme(page: Page, scheme: 'dark' | 'light'): Promise<void> {
   await closeMenu(page)
   await page.click('#btn-theme')
-  await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  await page.click(`#ctx-menu li[data-row-id="theme.${scheme}"]`)
   await page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
 }
 

@@ -80,8 +80,8 @@ async function until<T>(what: string, fn: () => Promise<T | undefined | false>, 
 
 async function setTheme(win: Page, scheme: 'light' | 'dark'): Promise<void> {
   await win.click('#btn-theme')
-  await win.waitForSelector('#theme-menu:not([hidden])')
-  await win.click(`#theme-menu li[data-theme="${scheme}"]`)
+  await win.waitForSelector('#ctx-menu')
+  await win.click(`#ctx-menu li[data-row-id="theme.${scheme}"]`)
   await win.waitForFunction(s => (document.documentElement as { dataset: Record<string, string> }).dataset.theme === s, scheme)
   await win.mouse.move(5, 5)
   await sleep(350)

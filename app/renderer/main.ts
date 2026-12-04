@@ -583,7 +583,7 @@ function applyTheme(state: ThemeState): void {
   for (const p of panels.values()) p.setAppearance(appearance, state.scheme)
   for (const l of themeListeners) l(state.scheme)
   themeDialog?.refresh()
-  for (const li of document.querySelectorAll<HTMLElement>('#app-menu li[data-theme], #theme-menu li[data-theme]')) li.setAttribute('aria-checked', String(li.dataset.theme === state.setting))
+  for (const li of document.querySelectorAll<HTMLElement>('#app-menu li[data-theme]')) li.setAttribute('aria-checked', String(li.dataset.theme === state.setting))
   const btn = $('btn-theme')
   btn.replaceChildren(icon(state.setting === 'light' ? 'sun' : state.setting === 'dark' ? 'moon' : 'circle-half'))
   btn.title = `Tema: ${THEME_LABEL[state.setting]}`
@@ -5635,32 +5635,30 @@ function setupMenu(): void {
 
 // ---------- toolbar: theme menu and connection popover ----------
 
-/** The theme icon's menu (Claro · Automático · Escuro): same look and keys as the ≡ menu. */
+/** The theme icon's menu (Claro · Automático · Escuro): a choice list drawn by the common context menu (surface "theme", level `fixo`). */
+let themeMenu: SelectMenu | undefined
+
+function closeThemeMenu(): void { themeMenu?.close(); themeMenu = undefined }
+
 function setupThemeMenu(): void {
   const btn = $('btn-theme')
-  const menu = $('theme-menu')
-  const items = (): HTMLElement[] => [...menu.querySelectorAll<HTMLElement>('li[data-theme]')]
-  for (const li of items()) li.tabIndex = -1
-  const toggle = (open: boolean): void => {
-    menu.hidden = !open
-    btn.setAttribute('aria-expanded', String(open))
-    if (open) (menu.querySelector<HTMLElement>('li[aria-checked="true"]') ?? items()[0])?.focus()
-  }
-  btn.setAttribute('aria-controls', 'theme-menu')
-  btn.addEventListener('click', ev => { ev.stopPropagation(); toggle(menu.hidden) })
-  document.addEventListener('click', ev => { if (!menu.hidden && !menu.contains(ev.target as Node)) toggle(false) })
-  const pick = (li: HTMLElement): void => { toggle(false); window.tether.setTheme(normalizeTheme(li.dataset.theme ?? 'auto')) }
-  menu.addEventListener('click', ev => { const li = (ev.target as HTMLElement).closest<HTMLElement>('li[data-theme]'); if (li) { ev.stopPropagation(); pick(li) } })
-  menu.addEventListener('keydown', ev => {
-    const list = items()
-    const i = list.indexOf(document.activeElement as HTMLElement)
-    if (ev.key === 'Escape') { ev.preventDefault(); toggle(false); btn.focus() }
-    else if (ev.key === 'ArrowDown') { ev.preventDefault(); list[(i + 1) % list.length]?.focus() }
-    else if (ev.key === 'ArrowUp') { ev.preventDefault(); list[(i - 1 + list.length) % list.length]?.focus() }
-    else if (ev.key === 'Home') { ev.preventDefault(); list[0]?.focus() }
-    else if (ev.key === 'End') { ev.preventDefault(); list[list.length - 1]?.focus() }
-    else if (ev.key === 'Tab') toggle(false)
-    else if ((ev.key === 'Enter' || ev.key === ' ') && i >= 0) { ev.preventDefault(); pick(list[i]!); btn.focus() }
+  const rows: { id: string; setting: ThemeState['setting']; icon: IconName }[] = [
+    { id: 'theme.light', setting: 'light', icon: 'sun' },
+    { id: 'theme.auto', setting: 'auto', icon: 'circle-half' },
+    { id: 'theme.dark', setting: 'dark', icon: 'moon' },
+  ]
+  // The menu's own click-away closing runs (capture) before this button's handler: what it was before the click says whether this click toggles it off.
+  let wasOpen = false
+  window.addEventListener('click', ev => { wasOpen = btn.getAttribute('aria-expanded') === 'true' && btn.contains(ev.target as Node) }, true)
+  btn.addEventListener('click', ev => {
+    ev.stopPropagation()
+    if (wasOpen) { wasOpen = false; closeThemeMenu(); return }
+    const at = btn.getBoundingClientRect()
+    themeMenu = showContextMenu(at.left, at.bottom + 2, rows.map((r): MenuEntry => ({
+      id: r.id, icon: r.icon, label: THEME_LABEL[r.setting], checked: theme.setting === r.setting,
+      run: () => window.tether.setTheme(normalizeTheme(r.setting)),
+    })), btn, undefined, { id: 'theme', level: 'fixo' })
+    themeMenu?.element.querySelector<HTMLElement>('li[aria-checked="true"]')?.focus()
   })
 }
 
@@ -5696,8 +5694,7 @@ function closeToolbarPopups(): void {
   bell?.close()
   $('conn-wrap').classList.remove('pinned')
   $('conn').setAttribute('aria-expanded', 'false')
-  $('theme-menu').hidden = true
-  $('btn-theme').setAttribute('aria-expanded', 'false')
+  closeThemeMenu()
 }
 
 /** Fills the connection popover from the last connection state and the slots. */
@@ -5729,7 +5726,7 @@ function setupUi(): void {
   bell = setupBell({
     openSlot: slotId => openSlot(slotId, true, true),
     showSettings: key => { if (settingsRevealer) settingsRevealer(key); else void commands.run('settings.show', 'menu') },
-    closeOthers: () => { statusBar?.close(); $('conn-wrap').classList.remove('pinned'); $('theme-menu').hidden = true; $('btn-theme').setAttribute('aria-expanded', 'false') },
+    closeOthers: () => { statusBar?.close(); $('conn-wrap').classList.remove('pinned'); closeThemeMenu() },
   })
   $('btn-new').addEventListener('click', () => { void openNewDialog() })
   $('btn-drawer').addEventListener('click', () => setDrawerOpen(!drawer.isOpen))

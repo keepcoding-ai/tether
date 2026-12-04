@@ -124,7 +124,7 @@ async function setTheme(page: Page, scheme: 'dark' | 'light'): Promise<void> {
   await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r())))))
   if (await page.locator('[data-tb-collapsed] #btn-theme, #btn-theme[data-tb-collapsed]').count() === 0) {
     await page.click('#btn-theme')
-    await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+    await page.click(`#ctx-menu li[data-row-id="theme.${scheme}"]`)
   } else {
     await page.click('#btn-menu')
     await page.click('#app-menu > li.sub[data-submenu="tools"]')

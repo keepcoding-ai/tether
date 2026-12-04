@@ -151,8 +151,8 @@ async function clickInto(page: Page, id: string): Promise<void> {
 
 async function setTheme(page: Page, t: string): Promise<void> {
   await page.click('#btn-theme')
-  await page.waitForSelector('#theme-menu:not([hidden])')
-  await page.click(`#theme-menu li[data-theme="${t}"]`)
+  await page.waitForSelector('#ctx-menu')
+  await page.click(`#ctx-menu li[data-row-id="theme.${t}"]`)
   await page.waitForFunction(t => (document.querySelector('html') as unknown as { dataset: Record<string, string> }).dataset.theme === t, t)
 }
 

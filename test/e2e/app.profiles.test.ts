@@ -199,8 +199,8 @@ async function shoot(page: Page, name: string): Promise<void> {
 async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
   // Through the in-app menu (the native menu bar is hidden; the toolbar menu is how the user gets there).
   await page.click('#btn-theme')
-  await page.waitForSelector('#theme-menu:not([hidden])')
-  await page.click(`#theme-menu li[data-theme="${scheme}"]`)
+  await page.waitForSelector('#ctx-menu')
+  await page.click(`#ctx-menu li[data-row-id="theme.${scheme}"]`)
   await page.waitForFunction(s => (document.querySelector('html') as { dataset: { theme?: string } }).dataset.theme === s, scheme)
 }
 

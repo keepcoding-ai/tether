@@ -132,7 +132,7 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     const output = async (name: string): Promise<OutSnap> => (await win.evaluate(n => window.__tether.processesOutput(n), name))!
     const setTheme = async (scheme: 'light' | 'dark'): Promise<void> => {
       await win.click('#btn-theme')
-      await win.click(`#theme-menu li[data-theme="${scheme}"]`)
+      await win.click(`#ctx-menu li[data-row-id="theme.${scheme}"]`)
       await win.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
       await sleep(300)
     }
