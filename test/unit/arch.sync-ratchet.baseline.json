@@ -3,6 +3,10 @@
     "src/daemon/main.ts": {
       "max": 4,
       "reason": "runs once before tetherd serves: mkdir of the home, pid file read / write / remove"
+    },
+    "src/ptyd/exit-trace.ts": {
+      "max": 2,
+      "reason": "the `exit` event of tether-ptyd allows nothing async: one append to the log and one write of the beat file, once, as the process dies (the loop is already gone)"
     }
   },
   "cliOnly": {
