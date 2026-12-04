@@ -164,12 +164,12 @@ const FRAME_GESTURE: RowRule = { ids: FRAME_GESTURE_IDS, label: new RegExp(FRAME
 const PEEK_ROW: RowRule = exact(PEEK_ID, 'Espiar')
 /**
  * The pane's own rows that are about the agent that runs in it, in the agent block's order (the caller's rows fit in by id).
- * The ids of the extensions' rows are the ones they declare: 'regency.talk', 'regency.agent-has', 'channels.join',
+ * The ids of the extensions' rows are the ones they declare: 'regency.talk', 'regency.show-agent', 'channels.join',
  * 'regency.give-desk', 'browser.see-agent'.
  */
 export const AGENT_ROWS: readonly RowRule[] = [
   { ids: ['regency.talk'], label: /^Falar com / },
-  { ids: ['regency.agent-has'], label: /^O que .+ tem$/ },
+  { ids: ['regency.show-agent'], label: /^O que .+ tem$/ },
   { ids: ['channels.join'], label: /^Chamar para um canal/ },
   { ids: ['regency.give-desk'], label: /^Dar uma mesa nova/ },
   { ids: ['browser.see-agent'], label: /^Ver guias d/ },
