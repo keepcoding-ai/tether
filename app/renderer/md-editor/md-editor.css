@@ -149,9 +149,9 @@
 .md-mode-rich .md-table-widget th, .md-mode-rich .md-table-widget td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
 .md-mode-rich .md-table-widget th { background: var(--bg-2); color: var(--md-strong); font-weight: 650; }
 
-/* ---------------- minimap (minimap.ts): a column at the right, the editor narrows to make room ---------------- */
+/* ---------------- minimap (minimap.ts): a column left of the vertical scrollbar; the text narrows to make room ---------------- */
 .md-editor { --md-minimap-width: 72px; }
-.md-editor.md-has-minimap .cm-editor { margin-right: var(--md-minimap-width); }
+.md-editor.md-has-minimap .cm-content { margin-right: var(--md-minimap-width); }
 .md-minimap {
   position: absolute; top: 0; right: 0; bottom: 0; width: var(--md-minimap-width);
   border-left: 1px solid color-mix(in srgb, var(--border) 60%, transparent); box-sizing: border-box;

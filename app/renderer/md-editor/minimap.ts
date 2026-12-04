@@ -201,6 +201,9 @@ class Minimap implements PluginValue {
   private lines(): number { return this.view.state.doc.lines }
 
   private draw(): void {
+    // The column sits left of the editor's vertical scrollbar (as Monaco's does): its right edge is the scrollbar's width in.
+    const sb = this.view.scrollDOM.offsetWidth - this.view.scrollDOM.clientWidth
+    this.el.style.right = `${Math.max(0, sb)}px`
     const height = this.el.clientHeight, width = this.el.clientWidth
     if (!height || !width) return
     const lh = lineHeightFor(this.lines(), height)
