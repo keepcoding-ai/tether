@@ -1840,7 +1840,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.systemDesks.onDidChangeActive(e => { if (e.id === DESK_ID && e.active) goToOldestAsk(); refreshPad() }),
     ui.agents.tabMenu(slotId => {
       if (!padTabs().some(t => t.ownerSlotId === slotId)) return []
-      return [{ icon: 'globe-simple', label: padSeeAgent(agentName(slotId)), run: () => seeAgent(slotId) }]
+      return [{ icon: 'globe-simple', label: padSeeAgent(agentName(slotId)), run: () => seeAgent(slotId), group: 'agent' }]
     }),
     // The agent's name or life changed (it exited): every chip is dressed again.
     ipc.on('agent', a => { slots.set(a.slotId, a); for (const p of panels.values()) p.repaintOwner(); refreshTabs(); refreshPad() }),
