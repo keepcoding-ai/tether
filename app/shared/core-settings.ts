@@ -3,7 +3,7 @@
 // Origin: https://github.com/microsoft/vscode, commit 7faf984945fefaceb533ca1d851697a2e72e4e68
 //   src/vs/workbench/browser/workbench.contribution.ts (the workbench registers its own settings as a configuration node
 //     with titles, descriptions, enum descriptions and order, like any contribution)
-// Adapted: only what the settings page edits as a value. `terminal` (its own dialog) and `confirmations` (remembered answers)
+// Adapted: only what the settings page edits as a value. `terminal` (its own dialog), `confirmations` (remembered answers) and `ui.menus` (the menu marks)
 // stay out: they are objects the core writes whole. Defaults and enums come from ui-settings.ts / theme.ts, so the readers
 // there (normalizeUi, normalizeTheme) and the registry cannot drift (a unit test holds that too). Pure.
 import type { ConfigurationNode } from './vscode-configuration-registry.ts'
