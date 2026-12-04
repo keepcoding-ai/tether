@@ -24,7 +24,8 @@ describe('processTabView', () => {
   test('ended with a notice nobody saw: the warn mark; seen, the idle one', () => {
     const v = processTabView('web', { ...proc('exited'), attention: true }, NOW)
     assert.equal(v.marks?.[0]?.kind === 'process' && v.marks[0].state, 'warn')
-    assert.equal(processTabView('web', proc('exited'), NOW).marks?.[0]?.kind === 'process' && processTabView('web', proc('exited'), NOW).marks?.[0]?.state, 'idle')
+    const seen = processTabView('web', proc('exited'), NOW)
+    assert.equal(seen.marks?.[0]?.kind === 'process' && seen.marks[0].state, 'idle')
   })
   test('forgotten: idle, and the tip says so', () => {
     const v = processTabView('web', undefined, NOW)
