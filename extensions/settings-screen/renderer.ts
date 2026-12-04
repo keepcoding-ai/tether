@@ -47,9 +47,9 @@ export function activate(ui: TetherUi): IDisposable[] {
     const entries: ContextMenuEntry[] = [
       { id: 'settings.open-file', icon: 'brackets-curly', label: 'Abrir settings.json', run: () => { void ui.configuration.openFile() } },
       'sep',
-      { id: 'settings.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
+      { id: 'settings.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
       'sep',
-      { id: 'settings.close', icon: 'x', label: 'Fechar', run: () => ui.panes.close(id) },
+      { id: 'settings.close', sameAs: 'pane.close', icon: 'x', label: 'Fechar', run: () => ui.panes.close(id) },
     ]
     ui.menus.context(x, y, entries)
   }

@@ -99,6 +99,12 @@ export interface ContextMenuItem {
    * the label. A row without one gets '<extension id>.<slug of the label>' and a console warning.
    */
   id?: string
+  /**
+   * The core's action this row is the extension's own form of ('pane.copy-link' for its "Copiar link do painel"): the core
+   * then treats it as that action (it does not add its own, it keeps the close last, it gives it the same pin), whatever
+   * the row's id and wording.
+   */
+  sameAs?: CoreRowId
   icon: string
   label: string
   run(): void
@@ -122,6 +128,8 @@ export interface ContextMenuItem {
   group?: TabMenuGroup
   children?: readonly ContextMenuRow[]
 }
+/** The core's pane actions an extension's row may stand for (`ContextMenuItem.sameAs`). */
+export type CoreRowId = 'pane.copy-link' | 'pane.move' | 'pane.rename' | 'pane.close'
 export type ContextMenuEntry = ContextMenuItem | 'sep'
 /** A line of plain text naming what the rows under it are about ("Dona: Atrium · comanda 4 guias"); not an item, never pinned. */
 export interface ContextMenuHeading { heading: string }

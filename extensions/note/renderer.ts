@@ -392,7 +392,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       { id: 'note.new-panel', icon: 'plus', label: ui.panes.newPanelLabel, run: () => ui.panes.newPanelDialog(id) },
       { id: 'note.new-note', icon: 'note-pencil', label: 'Nova nota', run: () => { void newNote() } },
       'sep',
-      { id: 'note.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { void ui.panes.startRename(id) } },
+      { id: 'note.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { void ui.panes.startRename(id) } },
       { id: 'note.toggle-minimap', icon: 'map-trifold', label: 'Minimapa neste editor', checked: note.minimapEnabled(), run: () => note.setMinimapOverride(!note.minimapEnabled()) },
       { id: 'note.toggle-line-numbers', icon: 'list-numbers', label: 'Números de linha neste editor', checked: note.lineNumbersEnabled(), run: () => note.setLineNumbersOverride(!note.lineNumbersEnabled()) },
       { id: 'note.toggle-word-wrap', icon: 'arrow-elbow-down-left', label: 'Quebra de linha neste editor', checked: note.wordWrapEnabled(), run: () => note.setWordWrapOverride(!note.wordWrapEnabled()) },
@@ -401,14 +401,14 @@ export function activate(ui: TetherUi): IDisposable[] {
       ...(note.wordWrapOverride !== undefined ? [{ id: 'note.reset-word-wrap', icon: 'arrow-counter-clockwise', label: 'Quebra de linha: usar o padrão', run: () => note.setWordWrapOverride(undefined) }] : []),
       { id: 'note.save-as', icon: 'floppy-disk', label: 'Salvar nota como…', run: () => { void saveNoteAs(id) } },
       ...(isPreviewablePath(note.path) ? [{ id: 'note.open-preview', icon: 'eye', label: 'Abrir prévia', run: () => { openPreview({ side: false, reference: id }) } }, { id: 'note.open-preview-side', icon: 'square-split-horizontal', label: 'Abrir prévia ao lado', run: () => { openPreview({ side: true, reference: id }) } }] : []),
-      { id: 'note.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
+      { id: 'note.copy-link', sameAs: 'pane.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
       { id: 'note.copy-path', icon: 'copy', label: 'Copiar caminho da nota', run: () => ui.shell.writeClipboard(note.path) },
       { id: 'note.open-folder', icon: 'folder-open', label: 'Abrir pasta da nota no Explorer', run: () => openFolder(note.path) },
       ...revealEntry(),
       'sep',
-      { id: 'note.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
+      { id: 'note.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
       'sep',
-      { id: 'note.close', icon: 'x', label: 'Fechar nota', run: () => ui.panes.close(id) },
+      { id: 'note.close', sameAs: 'pane.close', icon: 'x', label: 'Fechar nota', run: () => ui.panes.close(id) },
     ])
   }
 
@@ -420,14 +420,14 @@ export function activate(ui: TetherUi): IDisposable[] {
       ...(preview.kind === 'image' && !isSvgPath(preview.path) ? [] : [{ id: 'note.preview-source', icon: 'note-pencil', label: preview.kind === 'md' ? 'Abrir o arquivo-fonte' : 'Ver código', run: () => openPreviewSource(id) }]),
       ...(preview instanceof ImagePreviewPanel ? [{ id: 'note.preview-reload-image', icon: 'arrow-clockwise', label: 'Recarregar a imagem', run: () => preview.reload() }] : []),
       ...(preview instanceof HtmlPreviewPanel ? [{ id: 'note.preview-open-browser', icon: 'arrow-square-out', label: 'Abrir no navegador', run: () => openInBrowser(preview.path) }, { id: 'note.preview-reload-page', icon: 'arrow-clockwise', label: 'Recarregar a página', run: () => preview.reload() }] : []),
-      { id: 'note.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
+      { id: 'note.copy-link', sameAs: 'pane.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
       { id: 'note.preview-copy-path', icon: 'copy', label: 'Copiar caminho do arquivo', run: () => ui.shell.writeClipboard(preview.path) },
       { id: 'note.preview-open-folder', icon: 'folder-open', label: 'Abrir pasta do arquivo no Explorer', run: () => openFolder(preview.path) },
       ...revealEntry(),
       'sep',
-      { id: 'note.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
+      { id: 'note.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
       'sep',
-      { id: 'note.close-preview', icon: 'x', label: 'Fechar prévia', run: () => ui.panes.close(id) },
+      { id: 'note.close-preview', sameAs: 'pane.close', icon: 'x', label: 'Fechar prévia', run: () => ui.panes.close(id) },
     ])
   }
 

@@ -675,10 +675,10 @@ export function activate(ui: TetherUi): IDisposable[] {
         const p = ui.procs.get(name)
         ui.menus.context(x, y, [
           ...(p ? [...menuEntries(p, { inPane: true }), 'sep' as const] : []),
-          { id: 'processes.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
-          { id: 'processes.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
+          { id: 'processes.copy-link', sameAs: 'pane.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
+          { id: 'processes.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
           'sep',
-          { id: 'processes.close', icon: 'x', label: 'Fechar painel', run: () => ui.panes.close(id) },
+          { id: 'processes.close', sameAs: 'pane.close', icon: 'x', label: 'Fechar painel', run: () => ui.panes.close(id) },
         ])
       },
     }),

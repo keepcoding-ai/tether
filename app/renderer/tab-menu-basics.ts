@@ -1,8 +1,14 @@
 // The floor of every tab's menu (pure): whatever a pane type draws (or nothing, when it has no menu), the menu ends with
-// "Copiar link do painel" and a close. Rows are told apart by id; a type's own close (any id in CLOSE_IDS) counts as the close.
+// "Copiar link do painel" and a close. Rows are told apart by id; a type's own close (any id in CLOSE_IDS) counts as the close,
+// and so does an extension's row that declares it stands for one (`sameAs`, ext-api.ts ContextMenuItem).
 import { hasDerivedId } from './menu-row-ids.ts'
 
-export interface BasicItem { id?: string; label: string }
+export interface BasicItem {
+  id?: string
+  label: string
+  /** The core action an extension's row is its own form of ('pane.copy-link'): it matches that id too. */
+  sameAs?: string
+}
 
 export const LINK_LABEL = 'Copiar link do painel'
 export const CLOSE_LABEL = 'Fechar'
@@ -19,11 +25,13 @@ export function isCloseLabel(label: string): boolean {
 }
 
 /**
- * Whether `item` is one of the actions `ids`. A row with an id of its own matches by id only.
+ * Whether `item` is one of the actions `ids`: by its id, or by the core action it declares it stands for (`sameAs`). A row
+ * with an id of its own matches by id only, never by its wording.
  */
 export function isActionRow(item: BasicItem, ids: string | readonly string[], label: string | ((label: string) => boolean)): boolean {
   const wanted = typeof ids === 'string' ? [ids] : ids
   if (item.id !== undefined && wanted.includes(item.id)) return true
+  if (item.sameAs !== undefined && wanted.includes(item.sameAs)) return true
   // Fallback for extension rows without an explicit id; goes away when every extension declares ids.
   if (item.id === undefined || hasDerivedId(item)) return typeof label === 'string' ? item.label === label : label(item.label)
   return false
