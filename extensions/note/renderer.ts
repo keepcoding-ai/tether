@@ -60,6 +60,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   const bigHeadings = (): boolean => ui.settings.get<boolean>('bigHeadings') ?? NOTE_PREF_DEFAULTS.bigHeadings
   const richFont = (): NoteRichFont => { const v = ui.settings.get<string>('richFont'); return isNoteRichFont(v) ? v : NOTE_PREF_DEFAULTS.richFont }
   const richWidth = (): NoteRichWidth => { const v = ui.settings.get<string>('richWidth'); return isNoteRichWidth(v) ? v : NOTE_PREF_DEFAULTS.richWidth }
+  const fitNarrow = (): boolean => ui.settings.get<boolean>('fitNarrow') ?? NOTE_PREF_DEFAULTS.fitNarrow
   const activeId = (): string | undefined => ui.panes.activeId()
   const setActive = (id: string): void => ui.panes.find(id)?.api.setActive()
 
@@ -85,7 +86,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const p = ui.panes.find(panel.id)
       if (!p) return
       const view = panel.viewState()
-      p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null, mode: panel.modeOverride ?? null, lang: panel.langOverride ?? null, outline: panel.outlineOverride ?? null, outlineSide: panel.outlineSideOverride ?? null, bigHeadings: panel.bigHeadingsOverride ?? null, richFont: panel.richFontOverride ?? null, richWidth: panel.richWidthOverride ?? null }))
+      p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null, mode: panel.modeOverride ?? null, lang: panel.langOverride ?? null, outline: panel.outlineOverride ?? null, outlineSide: panel.outlineSideOverride ?? null, bigHeadings: panel.bigHeadingsOverride ?? null, richFont: panel.richFontOverride ?? null, richWidth: panel.richWidthOverride ?? null, fitNarrow: panel.fitNarrowOverride ?? null }))
       ui.layout.scheduleSave()
     },
     onDirtyChange: panel => ui.panes.refreshTab(panel.id),
@@ -102,6 +103,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     getBigHeadings: bigHeadings,
     getRichFont: richFont,
     getRichWidth: richWidth,
+    getFitNarrow: fitNarrow,
   }
 
   /** Adds the pane of a note (in the reference's group by default, or at `target` relative to it). */
@@ -661,6 +663,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.settings.onChange('bigHeadings', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
     ui.settings.onChange('richFont', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
     ui.settings.onChange('richWidth', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
+    ui.settings.onChange('fitNarrow', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
   )
   // Editors can be created (a restored layout) before the web font is in: Monaco then caches the fallback font's
   // character widths and draws the caret off the text. Whenever a face finishes loading, measure again.

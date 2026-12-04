@@ -38,6 +38,7 @@ export const manifest: ExtensionManifest = {
       bigHeadings: { type: 'boolean', default: NOTE_PREF_DEFAULTS.bigHeadings, title: 'Títulos maiores', description: 'No modo Formatado, os títulos de uma nota markdown aparecem em letra maior que o texto.', section: FORMATTED, order: 20 },
       richFont: { type: 'string', enum: richFont.values, enumLabels: richFont.labels, default: NOTE_PREF_DEFAULTS.richFont, title: 'Fonte do texto', description: 'No modo Rico, a letra do texto: a mesma da interface ou uma serifada, de leitura.', section: RICH, order: 30 },
       richWidth: { type: 'string', enum: richWidth.values, enumLabels: richWidth.labels, default: NOTE_PREF_DEFAULTS.richWidth, title: 'Largura do texto', description: 'No modo Rico, até onde a coluna do texto se alarga: estreita, média, larga ou a largura inteira da guia.', section: RICH, order: 31 },
+      fitNarrow: { type: 'boolean', default: NOTE_PREF_DEFAULTS.fitNarrow, title: 'Ajustar à guia estreita', description: 'No modo Rico, quando a guia é mais estreita que a largura do texto: ligado, o texto encolhe para caber; desligado, o texto mantém a largura e a guia rola para o lado.', section: RICH, order: 32 },
     },
     commands: [
       { command: 'note.new', title: 'Nova nota', category: NOTE, icon: 'note-pencil' },

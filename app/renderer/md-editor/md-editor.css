@@ -97,6 +97,8 @@
   padding-top: 24px;
 }
 .md-mode-rich .cm-content { max-width: var(--md-rich-width, 820px); margin: 0 auto; padding: 0 28px; box-sizing: border-box; width: 100%; }
+/* fitNarrow off with a fixed width: the column keeps its width (lines still wrap at it) and the scroller scrolls sideways. */
+.md-mode-rich.md-rich-fixed .cm-content { width: var(--md-rich-width); max-width: none; flex: none; }
 .md-mode-rich .cm-line { padding: 0; }
 .md-mode-rich .md-mark { font-family: var(--md-rich-font, var(--ui)); }
 .md-mode-rich .cm-line.md-h { color: var(--md-strong); font-weight: 650; }

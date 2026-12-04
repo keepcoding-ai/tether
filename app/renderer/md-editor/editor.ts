@@ -26,6 +26,8 @@ export interface MdEditorOptions {
   richFont: 'ui' | 'serif'
   /** Maximum width of the rich text column, px; null: the whole width. */
   richWidth: number | null
+  /** False with a fixed `richWidth`: the column keeps that width and the editor scrolls sideways when narrower. */
+  fitNarrow: boolean
   onChange(change: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void
   onSelection?(sel: { line: number; column: number; selected: number }): void
   onScroll?(): void
@@ -49,6 +51,7 @@ export interface MdEditor {
   setBigHeadings(b: boolean): void
   setRichFont(f: 'ui' | 'serif'): void
   setRichWidth(px: number | null): void
+  setFitNarrow(b: boolean): void
   setReadOnly(b: boolean): void
   /** 0-based fractional source line at the top of the viewport. */
   topLine(): number
@@ -106,9 +109,9 @@ function listIndent(dir: 1 | -1): Command {
 const RICH_FONTS = { ui: 'var(--ui, "Segoe UI", system-ui, sans-serif)', serif: 'Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif' }
 
 /** The root's class and custom properties for a mode and the look options: what the stylesheet (md-editor.css) reads. Pure. */
-export function rootLook(look: { mode: MdMode; bigHeadings: boolean; richFont: 'ui' | 'serif'; richWidth: number | null }): { className: string; vars: Record<string, string> } {
+export function rootLook(look: { mode: MdMode; bigHeadings: boolean; richFont: 'ui' | 'serif'; richWidth: number | null; fitNarrow: boolean }): { className: string; vars: Record<string, string> } {
   return {
-    className: `md-editor md-mode-${look.mode}` + (look.bigHeadings ? ' md-big-headings' : ''),
+    className: `md-editor md-mode-${look.mode}` + (look.bigHeadings ? ' md-big-headings' : '') + (!look.fitNarrow && look.richWidth !== null ? ' md-rich-fixed' : ''),
     vars: { '--md-rich-font': RICH_FONTS[look.richFont], '--md-rich-width': look.richWidth === null ? 'none' : `${look.richWidth}px` },
   }
 }
@@ -123,12 +126,13 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   let bigHeadings = opts.bigHeadings
   let richFont = opts.richFont
   let richWidth = opts.richWidth
+  let fitNarrow = opts.fitNarrow
   const modeC = new Compartment(), wrapC = new Compartment(), gutterC = new Compartment(), readOnlyC = new Compartment()
 
   const root = doc.createElement('div')
   parent.append(root)
   const paintRoot = () => {
-    const look = rootLook({ mode, bigHeadings, richFont, richWidth })
+    const look = rootLook({ mode, bigHeadings, richFont, richWidth, fitNarrow })
     root.className = look.className
     for (const [name, value] of Object.entries(look.vars)) root.style.setProperty(name, value)
   }
@@ -374,6 +378,13 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
       if (px === richWidth) return
       keepTop(() => {
         richWidth = px
+        paintRoot()
+      })
+    },
+    setFitNarrow(b) {
+      if (b === fitNarrow) return
+      keepTop(() => {
+        fitNarrow = b
         paintRoot()
       })
     },

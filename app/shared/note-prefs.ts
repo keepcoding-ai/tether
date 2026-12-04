@@ -27,6 +27,7 @@ export interface NotePrefs {
   bigHeadings: boolean
   richFont: NoteRichFont
   richWidth: NoteRichWidth
+  fitNarrow: boolean
 }
 
 export type NotePrefId = keyof NotePrefs
@@ -76,6 +77,7 @@ export const NOTE_PREFS: readonly NotePrefDef[] = [
     id: 'richWidth', group: 'rich', label: 'Largura do texto', kind: 'choice', default: 'medium', languages: 'markdown', modes: ['rich'],
     options: [{ value: 'narrow', label: 'Estreita' }, { value: 'medium', label: 'Média' }, { value: 'wide', label: 'Larga' }, { value: 'full', label: 'Inteira' }],
   },
+  { id: 'fitNarrow', group: 'rich', label: 'Ajustar à guia estreita', kind: 'switch', default: true, languages: 'markdown', modes: ['rich'] },
 ]
 
 const BY_ID = new Map<NotePrefId, NotePrefDef>(NOTE_PREFS.map(d => [d.id, d]))
