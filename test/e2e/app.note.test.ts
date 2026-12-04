@@ -22,6 +22,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { clickMenuItem } from './menu-helpers.ts'
+import { renameNoteTab } from './note-helpers.ts'
 
 type Note = {
   id: string; path: string; text: string; savedText: string; dirty: boolean
@@ -164,6 +165,9 @@ test('app note: Monaco tab, autosave, column selection and multi-cursor, palette
     assert.equal(resolve(note!.path), resolve(notesDir, readdirSync(notesDir)[0]!), 'the file lives in <cwd>/.tether/notes')
     assert.ok(existsSync(note!.path) && readFileSync(note!.path, 'utf8') === '', 'created empty')
     assert.equal(await page.evaluate(id => window.__tether.frameOf(id), noteId), await page.evaluate(id => window.__tether.frameOf(id), shell!), 'same frame as the pane')
+    // "Nova nota" is markdown (the markdown engine); this test is about Monaco, so the note moves to a plain-text file.
+    await renameNoteTab(page, noteId, 'notas.txt')
+    note = await noteOf(page, noteId)
     await page.locator(`.note-panel[data-note-id="${noteId}"] .monaco-editor`).click()
     await page.waitForFunction(id => window.__tether.note(id)?.focused === true, noteId)
     assert.ok(await focusInEditor(page), 'the editor has the keyboard')
@@ -263,11 +267,11 @@ test('app note: Monaco tab, autosave, column selection and multi-cursor, palette
     await page.locator('.tether-tab[data-pane-type="note"]').dblclick()
     const rename = page.locator('.tether-tab[data-pane-type="note"] input.rename')
     await rename.waitFor()
-    await rename.fill('ideias')
+    await rename.fill('ideias.txt')
     await rename.press('Enter')
-    await page.waitForFunction(id => /ideias\.md$/.test(window.__tether.note(id)?.path ?? ''), noteId)
-    assert.ok(existsSync(join(notesDir, 'ideias.md')) && readdirSync(notesDir).length === 1, 'the file was renamed')
-    assert.equal(await page.locator('.tether-tab[data-pane-type="note"] .text').innerText(), 'ideias.md')
+    await page.waitForFunction(id => /ideias\.txt$/.test(window.__tether.note(id)?.path ?? ''), noteId)
+    assert.ok(existsSync(join(notesDir, 'ideias.txt')) && readdirSync(notesDir).length === 1, 'the file was renamed')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="note"] .text').innerText(), 'ideias.txt')
     assert.deepEqual(await page.evaluate(() => window.__tether.wordWrap()), { setting: false, editors: ['off'] }, 'wrap stays off after the relaunch')
     await page.evaluate(id => window.__tether.movePaneToDrawer(id), noteId)
     await page.waitForFunction(id => window.__tether.inDrawer(id), noteId)
@@ -275,7 +279,7 @@ test('app note: Monaco tab, autosave, column selection and multi-cursor, palette
     await page.evaluate(id => window.__tether.movePaneFromDrawer(id), noteId)
     await page.waitForFunction(id => !window.__tether.inDrawer(id), noteId)
     await page.waitForFunction(id => window.__tether.note(id)?.text === '> alpha one\r\n> beta two (fora)\r\n> gamma three', noteId)
-    assert.equal((await noteOf(page, noteId))!.path, join(notesDir, 'ideias.md'))
+    assert.equal((await noteOf(page, noteId))!.path, join(notesDir, 'ideias.txt'))
 
     // 7. A cursor, a selection and a scroll to remember; then the app is killed.
     await page.locator(`.note-panel[data-note-id="${noteId}"] .monaco-editor`).click()
@@ -311,7 +315,7 @@ test('app note: Monaco tab, autosave, column selection and multi-cursor, palette
     assert.equal(after.scrollTop, before.scrollTop, `same scroll (viewport before ${JSON.stringify(before.viewport)}, after ${JSON.stringify(after.viewport)})`)
     assert.equal(await page.evaluate(id => window.__tether.frameOf(id), noteId), before.frame, 'same frame')
     assert.equal(await page.evaluate(id => window.__tether.frameOf(id), shell!), before.frame, 'next to the same pane')
-    assert.equal(await page.locator('.tether-tab[data-pane-type="note"] .text').innerText(), 'ideias.md')
+    assert.equal(await page.locator('.tether-tab[data-pane-type="note"] .text').innerText(), 'ideias.txt')
 
     // 8. Light screenshot.
     await page.evaluate(() => window.__tether.runCommand('theme.light'))

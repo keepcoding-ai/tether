@@ -144,7 +144,7 @@ test('menu de link no editor de notas: linhas do link no topo do menu do editor;
     await page.waitForFunction(() => window.__tether.panelIds().length === 1)
     const slot = (await page.evaluate(() => window.__tether.panelIds()))[0]!
 
-    const mdPath = join(base, 'ligacoes.md')
+    const mdPath = join(base, 'ligacoes.txt')
     writeFileSync(mdPath, `Texto simples sem ligacao nenhuma aqui\n\nsite http://localhost:9/y fim\n\nguia tether://tab/${slot} fim\n`)
     await page.evaluate(path => window.__tether.openNote(path), mdPath)
     await page.waitForFunction(() => window.__tether.notes().length === 1 && window.__tether.notes()[0]!.text.length > 0)

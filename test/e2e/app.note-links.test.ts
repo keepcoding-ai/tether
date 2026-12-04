@@ -12,6 +12,7 @@ import { _electron, type ElectronApplication } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { clickMenuItem } from './menu-helpers.ts'
+import { renameNoteTab } from './note-helpers.ts'
 
 type Hooks = { notes(): { id: string }[]; connection(): { connected: boolean; pid?: number } | undefined; activeId(): string | undefined }
 declare const window: { __tether: Hooks }
@@ -71,6 +72,8 @@ test('app note links: Ctrl+click on a tether://tab link activates that tab; a pl
     await page.waitForFunction(() => window.__tether.notes().length === 1)
     const dlg = page.locator('dialog.ask[data-dialog="note-gitignore"][open]')
     if (await dlg.count()) { await dlg.locator('button.choice').first().click() }
+    const noteId = (await page.evaluate(() => window.__tether.notes()))[0]!.id
+    await renameNoteTab(page, noteId, 'nota.txt') // the subject is Monaco's link detector: a plain-text file stays on it
     await page.locator('.note-panel .monaco-editor').first().click()
     await page.keyboard.type(`> Guia do agente: tether://tab/${tabId}`)
     // Monaco looks for links at least 1 s after the typing (links.js, LinkDetector): the link itself says it is done.

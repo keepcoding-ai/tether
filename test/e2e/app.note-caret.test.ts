@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { renameNoteTab } from './note-helpers.ts'
 import { clickMenuItem } from './menu-helpers.ts'
 
 type Hooks = { panelIds(): string[]; notes(): { id: string }[]; connection(): { connected: boolean; pid?: number } | undefined; activate(id: string): void }
@@ -90,6 +91,8 @@ test('app note caret: sits at the end of the typed text (font measured after the
     await page.waitForFunction(() => window.__tether.notes().length === 1)
     const dlg = page.locator('dialog.ask[data-dialog="note-gitignore"][open]')
     if (await dlg.count()) { await dlg.locator('button.choice').first().click() }
+    // The subject is the caret as Monaco measures it: a plain-text file stays on Monaco ("Nova nota" is markdown).
+    await renameNoteTab(page, (await page.evaluate(() => window.__tether.notes()))[0]!.id, 'nota.txt')
     const editor = page.locator('.note-panel .monaco-editor').first()
     await editor.click()
     for (const text of ['criar um painel lateral para a fra', 'WWWW iiii mmmm criar um painel lateral para a fra criar um painel lateral para a fra']) {

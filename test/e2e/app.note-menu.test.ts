@@ -14,6 +14,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { clickMenuItem } from './menu-helpers.ts'
+import { renameNoteTab } from './note-helpers.ts'
 
 type Hooks = {
   panelIds(): string[]
@@ -123,6 +124,7 @@ test('app note menu: the editor context menu is opaque, bordered and shadowed in
     await clickMenuItem(page, 'note.new')
     await page.waitForFunction(() => window.__tether.notes().length === 1)
     const noteId = (await page.evaluate(() => window.__tether.notes()))[0]!.id
+    await renameNoteTab(page, noteId, 'nota.txt') // the subject is Monaco's context menu: a plain-text file stays on it
     await page.locator(`.note-panel[data-note-id="${noteId}"] .monaco-editor`).click()
     await page.keyboard.type('alpha one two three')
 

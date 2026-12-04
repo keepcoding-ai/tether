@@ -16,6 +16,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { renameNoteTab } from './note-helpers.ts'
 
 type MinimapState = { setting: boolean; editors: { id: string; override: boolean | null; enabled: boolean; shown: { option: boolean; width: number }; visible: boolean }[] }
 type Hooks = {
@@ -119,6 +120,7 @@ test('app note: minimap toggled in general and per editor, remembered across ses
       assert.equal(await page.evaluate(() => window.__tether.runCommand('note.new')), 'ran')
       await page.waitForFunction(n => window.__tether.notes().length === n, n)
       const id = (await page.evaluate(() => window.__tether.notes()))[n - 1]!.id
+      await renameNoteTab(page, id, `nota-${n}.txt`) // the subject is Monaco: a plain-text file stays on it
       await focusEditor(page, id)
       await page.keyboard.insertText(body)
     }
