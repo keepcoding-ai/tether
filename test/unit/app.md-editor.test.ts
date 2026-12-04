@@ -10,6 +10,7 @@ import {
   minimalChange, tableModel, taskToggle, wikilinks, yamlTokens,
 } from '../../app/renderer/md-editor/syntax.ts'
 import { buildInline, buildTables, modeExtension } from '../../app/renderer/md-editor/decorate.ts'
+import { rootLook } from '../../app/renderer/md-editor/editor.ts'
 import { revealField, selectionLines, setPointerHeld } from '../../app/renderer/md-editor/reveal.ts'
 
 const make = (doc: string, extra: Extension = []): EditorState => {
@@ -194,4 +195,17 @@ test('table cells: a wikilink wins over the brackets the parser reads as links; 
   const m = tableModel(s, table!)
   assert.deepEqual(m.rows[1]![1]!.inline, [{ t: 'code', text: '[[no]]' }])
   assert.deepEqual(m.rows[1]![0]!.inline.filter(p => typeof p !== 'string'), [{ t: 'wikilink', target: 'nota', text: 'nota' }])
+})
+
+test('rootLook: the class and the custom properties the stylesheet reads for a look', () => {
+  const base = { mode: 'formatted', bigHeadings: true, richFont: 'ui', richWidth: 820 } as const
+  const a = rootLook(base)
+  assert.equal(a.className, 'md-editor md-mode-formatted md-big-headings')
+  assert.equal(a.vars['--md-rich-width'], '820px')
+  assert.match(a.vars['--md-rich-font']!, /^var\(--ui/)
+  assert.equal(rootLook({ ...base, bigHeadings: false }).className, 'md-editor md-mode-formatted', 'the class goes with the option')
+  assert.equal(rootLook({ ...base, mode: 'rich' }).className, 'md-editor md-mode-rich md-big-headings')
+  assert.match(rootLook({ ...base, richFont: 'serif' }).vars['--md-rich-font']!, /Georgia/)
+  assert.equal(rootLook({ ...base, richWidth: 640 }).vars['--md-rich-width'], '640px')
+  assert.equal(rootLook({ ...base, richWidth: null }).vars['--md-rich-width'], 'none', 'the whole width')
 })

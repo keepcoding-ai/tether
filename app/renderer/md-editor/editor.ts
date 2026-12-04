@@ -23,8 +23,8 @@ export interface MdEditorOptions {
   lineNumbers: boolean
   bigHeadings: boolean
   richFont: 'ui' | 'serif'
-  /** Maximum width of the rich text column, px. */
-  richWidth: number
+  /** Maximum width of the rich text column, px; null: the whole width. */
+  richWidth: number | null
   onChange(change: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void
   onSelection?(sel: { line: number; column: number; selected: number }): void
   onScroll?(): void
@@ -47,7 +47,7 @@ export interface MdEditor {
   setLineNumbers(b: boolean): void
   setBigHeadings(b: boolean): void
   setRichFont(f: 'ui' | 'serif'): void
-  setRichWidth(px: number): void
+  setRichWidth(px: number | null): void
   setReadOnly(b: boolean): void
   /** 0-based fractional source line at the top of the viewport. */
   topLine(): number
@@ -104,6 +104,14 @@ function listIndent(dir: 1 | -1): Command {
 
 const RICH_FONTS = { ui: 'var(--ui, "Segoe UI", system-ui, sans-serif)', serif: 'Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif' }
 
+/** The root's class and custom properties for a mode and the look options: what the stylesheet (md-editor.css) reads. Pure. */
+export function rootLook(look: { mode: MdMode; bigHeadings: boolean; richFont: 'ui' | 'serif'; richWidth: number | null }): { className: string; vars: Record<string, string> } {
+  return {
+    className: `md-editor md-mode-${look.mode}` + (look.bigHeadings ? ' md-big-headings' : ''),
+    vars: { '--md-rich-font': RICH_FONTS[look.richFont], '--md-rich-width': look.richWidth === null ? 'none' : `${look.richWidth}px` },
+  }
+}
+
 interface ViewStateV1 { v: 1; selection: unknown; top: number }
 
 export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions): MdEditor {
@@ -113,13 +121,15 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   let wordWrap = opts.wordWrap
   let bigHeadings = opts.bigHeadings
   let richFont = opts.richFont
+  let richWidth = opts.richWidth
   const modeC = new Compartment(), wrapC = new Compartment(), gutterC = new Compartment(), readOnlyC = new Compartment()
 
   const root = doc.createElement('div')
   parent.append(root)
   const paintRoot = () => {
-    root.className = `md-editor md-mode-${mode}` + (bigHeadings ? ' md-big-headings' : '')
-    root.style.setProperty('--md-rich-font', RICH_FONTS[richFont])
+    const look = rootLook({ mode, bigHeadings, richFont, richWidth })
+    root.className = look.className
+    for (const [name, value] of Object.entries(look.vars)) root.style.setProperty(name, value)
   }
   const applyAppearance = (a: MdAppearance) => {
     root.style.setProperty('--md-font', a.fontFamily)
@@ -130,7 +140,6 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   }
   paintRoot()
   applyAppearance(opts.appearance)
-  root.style.setProperty('--md-rich-width', `${opts.richWidth}px`)
 
   let disposed = false
   const kit = createWidgetKit({ openLink: (t, e) => opts.openLink?.(t, e) })
@@ -317,19 +326,25 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
       view.dispatch({ effects: gutterC.reconfigure(b ? lineNumbers() : []) })
     },
     setBigHeadings(b) {
+      if (b === bigHeadings) return
       keepTop(() => {
         bigHeadings = b
         paintRoot()
       })
     },
     setRichFont(f) {
+      if (f === richFont) return
       keepTop(() => {
         richFont = f
         paintRoot()
       })
     },
     setRichWidth(px) {
-      keepTop(() => { root.style.setProperty('--md-rich-width', `${px}px`) })
+      if (px === richWidth) return
+      keepTop(() => {
+        richWidth = px
+        paintRoot()
+      })
     },
     setReadOnly(b) {
       view.dispatch({ effects: readOnlyC.reconfigure(b ? EditorState.readOnly.of(true) : []) })
