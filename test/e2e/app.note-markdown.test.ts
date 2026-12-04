@@ -9,7 +9,11 @@
 //      word wrap there; the `.ts` offers Cru and Formatado, and Cru draws every token in one colour without touching the
 //      model's language nor the file; a `.txt` has no switcher; a narrow pane keeps the strip on one line;
 //   7. the language box (the chip): TypeScript chosen on a `.md` turns the editor into Monaco with the file untouched, the choice
-//      survives a relaunch, "Detectar" brings the markdown editor back; the rich mode draws no line numbers.
+//      survives a relaunch, "Detectar" brings the markdown editor back; the rich mode draws no line numbers;
+//   8. the outline: the strip's "Sumário" opens the box with the document's sections, a row takes the cursor to its line;
+//      Alt+S opens it and Esc gives the keyboard back; the pin makes it a column at the LEFT of the editor, the side setting
+//      moves it to the right, a narrow pane turns it back into the box (and widening brings the column back); a `.ts` has no
+//      outline button.
 // With NOTE_STRIP_SHOTS set to a folder, the window is captured there at each look the strip has.
 // Every kill goes through test/kill.ts (pid + creation time).
 import { test } from 'node:test'
@@ -23,7 +27,8 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 
-type Note = { id: string; path: string; text: string; savedText: string; dirty: boolean; focused: boolean; error: string | undefined }
+type Note = { id: string; path: string; text: string; savedText: string; dirty: boolean; focused: boolean; error: string | undefined; cursor: { lineNumber: number } | undefined }
+type Outline = { form: string; open: boolean; count: string; pin: string; sections: Array<{ level: number; text: string; line: number; here: boolean }>; override: string | null; column: { left: number; width: number } | undefined; editor: { left: number; width: number } | undefined }
 type Hooks = {
   panelIds(): string[]
   connection(): { connected: boolean; pid?: number } | undefined
@@ -38,6 +43,8 @@ type Hooks = {
   noteStrip(id: string): { shown: boolean; modes: string[]; current: string; switcher: string; language: string; languageId: string; mode: string } | undefined
   wordWrap(): { setting: boolean }
   activatePanel(id: string): void
+  noteOutline(id: string): Outline | undefined
+  noteSetting(key: 'outline' | 'outlineSide', value: string): void
 }
 declare const window: { __tether: Hooks }
 declare const document: { querySelectorAll(sel: string): { length: number } }
@@ -212,12 +219,12 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     const openBox = async (): Promise<void> => { await page.locator(chip).click(); await page.locator(`${langBox}:not([hidden])`).waitFor() }
     await openBox()
     assert.equal(await page.locator(`${langBox} .nl-how`).textContent(), 'detectada pelo nome')
-    assert.equal(await page.locator(`${langBox} .nl-row.here .t`).textContent(), 'Detectar pelo nome do arquivo')
-    assert.equal(await page.locator(`${langBox} .nl-row.here .n`).textContent(), 'Markdown')
-    await page.waitForFunction(sel => (document as unknown as { activeElement: { className: string } }).activeElement.className === sel, 'nl-filter')
+    assert.equal(await page.locator(`${langBox} .nb-row.here .t`).textContent(), 'Detectar pelo nome do arquivo')
+    assert.equal(await page.locator(`${langBox} .nb-row.here .n`).textContent(), 'Markdown')
+    await page.waitForFunction(sel => (document as unknown as { activeElement: { className: string } }).activeElement.className === sel, 'nb-filter')
     await shot(page, '5-caixa-linguagem.png')
     await page.keyboard.type('type')
-    assert.equal(await page.locator(`${langBox} .nl-row`).count(), 1, 'the filter keeps TypeScript only')
+    assert.equal(await page.locator(`${langBox} .nb-row`).count(), 1, 'the filter keeps TypeScript only')
     await page.keyboard.press('Enter')
     await page.locator(`${panel(noteId)} .monaco-editor`).waitFor()
     assert.equal(await page.locator(`${panel(noteId)} .md-editor`).count(), 0, 'the markdown engine is gone')
@@ -245,12 +252,79 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     assert.equal(readFileSync(mdPath, 'utf8'), outside, 'the relaunch did not rewrite the file')
     await openBox()
     assert.equal(await page.locator(`${langBox} .nl-how`).textContent(), 'escolhida por você')
-    await page.locator(`${langBox} .nl-row`).first().click()
+    await page.locator(`${langBox} .nb-row`).first().click()
     await page.locator(`${panel(noteId)} .note-editor .md-editor`).waitFor()
     assert.equal(await page.locator(`${panel(noteId)} .monaco-editor`).count(), 0, 'a new markdown editor again')
     await sleep(700)
     assert.equal(readFileSync(mdPath, 'utf8'), outside)
     assert.equal((await noteOf(page, noteId))!.dirty, false)
+
+    // 8. The outline. A document with sections in three levels comes from outside (the note is clean: it reloads).
+    const outlineDoc = ['# Plano do trimestre', 'Uma linha de abertura.', '', '## Metas', 'texto', '', '### Receita', 'texto', '', '### Equipe', 'texto', '',
+      '## Riscos', '```', '# não é título', '```', '', '### Prazo', 'texto', '', '## Próximos passos', 'texto', ''].join(eol)
+    writeFileSync(mdPath, outlineDoc)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, outlineDoc] as const)
+    const outlineOf = () => page.evaluate(id => window.__tether.noteOutline(id), noteId)
+    const tocBox = `${panel(noteId)} .no-box`
+    const tocBtn = `${strip(noteId)} [data-action="toc"]`
+    assert.equal(await page.locator(tocBtn).isVisible(), true, 'a markdown note has the outline button')
+    assert.equal(await page.locator(tocBtn).isDisabled(), false)
+    await page.locator(tocBtn).click()
+    await page.locator(`${tocBox}:not([hidden])`).waitFor()
+    await page.waitForFunction(sel => (document as unknown as { activeElement: { className: string } }).activeElement.className === sel, 'nb-filter')
+    const opened = (await outlineOf())!
+    assert.equal(opened.form, 'menu')
+    assert.deepEqual(opened.sections.map(s => `${s.level} ${s.text}`), ['1 Plano do trimestre', '2 Metas', '3 Receita', '3 Equipe', '2 Riscos', '3 Prazo', '2 Próximos passos'], 'the headings, none from the code block')
+    assert.equal(opened.count, '7 seções')
+    assert.equal(await page.locator(`${tocBox} .nb-row`).count(), 7)
+    await shot(page, '7-sumario-caixinha.png')
+    const target = opened.sections.find(s => s.text === 'Prazo')!
+    await page.locator(`${tocBox} .nb-row[data-line="${target.line}"]`).click()
+    await page.locator(`${tocBox}[hidden]`).waitFor({ state: 'attached' })
+    await page.waitForFunction(([id, line]) => window.__tether.note(id as string)?.cursor?.lineNumber === line, [noteId, target.line] as const)
+    await page.waitForFunction(id => window.__tether.note(id)?.focused === true, noteId)
+    // Alt+S opens it from the editor, with the cursor's section marked; Esc closes it and gives the keyboard back.
+    await page.keyboard.press('Alt+s')
+    await page.locator(`${tocBox}:not([hidden])`).waitFor()
+    assert.equal(await page.locator(`${tocBox} .nb-row[aria-current="location"] .t`).textContent(), 'Prazo', 'the section of the cursor is marked')
+    await page.keyboard.press('Escape')
+    await page.locator(`${tocBox}[hidden]`).waitFor({ state: 'attached' })
+    await page.waitForFunction(id => window.__tether.note(id)?.focused === true, noteId)
+    assert.equal(readFileSync(mdPath, 'utf8'), outlineDoc, 'the outline typed nothing')
+    // The pin: a column at the left of the editor, kept by the tab.
+    await page.locator(tocBtn).click()
+    await page.locator(`${tocBox}:not([hidden])`).waitFor()
+    assert.equal(await page.locator(`${tocBox} .nb-pin`).getAttribute('title'), 'Fixar na lateral')
+    await page.locator(`${tocBox} .nb-pin`).click()
+    await page.waitForFunction(id => { const o = window.__tether.noteOutline(id); return !!o && o.form === 'left' && !!o.column && !!o.editor && o.column.left < o.editor.left }, noteId)
+    const left = (await outlineOf())!
+    assert.equal(left.override, 'side', 'the pin is the tab own shape')
+    assert.ok(left.column!.width > 200 && left.column!.width < 280, `about 240 px (${left.column!.width})`)
+    assert.equal(await page.locator(`${tocBox} .nb-pin`).getAttribute('title'), 'Desafixar (voltar à caixinha)')
+    assert.equal(await page.locator(tocBtn).getAttribute('aria-pressed'), 'true', 'the strip button is on while the column shows')
+    await sleep(600)
+    assert.match(JSON.stringify(await page.evaluate(() => window.__tether.layout())), /"outline":"side"/, 'the layout carries the shape in the tab params')
+    await shot(page, '8-sumario-lateral-esquerda.png')
+    // The side setting moves the column to the right of the editor.
+    await page.evaluate(() => window.__tether.noteSetting('outlineSide', 'right'))
+    await page.waitForFunction(id => { const o = window.__tether.noteOutline(id); return !!o && o.form === 'right' && !!o.column && !!o.editor && o.column.left > o.editor.left }, noteId)
+    await shot(page, '9-sumario-lateral-direita.png')
+    // A narrow pane: the box again, whatever the shape; wide again, the column comes back.
+    const setWidth = (w: string) => page.evaluate(([sel, w]) => {
+      const el = (document as unknown as { querySelector(s: string): { style: Record<string, string> } | null }).querySelector(sel!)
+      if (el) { el.style.width = w!; el.style.maxWidth = w! }
+    }, [panel(noteId), w] as const)
+    await setWidth('420px')
+    await page.waitForFunction(id => { const o = window.__tether.noteOutline(id); return !!o && o.form === 'menu' && !o.open }, noteId)
+    await page.locator(tocBtn).click()
+    await page.locator(`${tocBox}:not([hidden])`).waitFor()
+    assert.equal((await outlineOf())!.column, undefined, 'a box, not a column')
+    await page.keyboard.press('Escape')
+    await setWidth('')
+    await page.waitForFunction(id => { const o = window.__tether.noteOutline(id); return !!o && o.form === 'right' && o.open }, noteId)
+    // Unpinned again: the box, for the rest of the test.
+    await page.locator(`${tocBox} .nb-pin`).click()
+    await page.waitForFunction(id => window.__tether.noteOutline(id)?.form === 'menu', noteId)
 
     // 5. A .ts file in the same session opens in Monaco.
     await page.evaluate(p => window.__tether.openNote(p), tsPath)
@@ -268,6 +342,7 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     const tsStrip = () => page.evaluate(id => window.__tether.noteStrip(id), tsNote.id)
     await page.locator(`${strip(tsNote.id)}`).waitFor()
     assert.deepEqual((await tsStrip())!.modes, ['raw', 'formatted'])
+    assert.equal(await page.locator(`${strip(tsNote.id)} [data-action="toc"]`).isVisible(), false, 'no outline for code')
     assert.equal((await tsStrip())!.mode, 'formatted')
     await page.waitForFunction(id => (document as unknown as { querySelectorAll(s: string): { length: number } }).querySelectorAll(`.note-panel[data-note-id="${id}"] .view-lines span[class*="mtk"]`).length > 2, tsNote.id)
     assert.ok(await tokenColors(tsNote.id) > 1, 'Formatado: the tokens have their colours')
