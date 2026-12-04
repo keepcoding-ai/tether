@@ -1,0 +1,183 @@
+// E2E of the markdown engine of the note tab: against the real tetherd on a private home/pipe, hidden window.
+//   1. a `.md` file opens in the new editor (`.md-editor` inside `.note-editor`, no Monaco), typing lands on disk exactly;
+//   2. the three modes (`note.mode.raw|formatted|rich`) change the editor's class and nothing else: the file stays as it
+//      was and the note never turns dirty;
+//   3. the mode belongs to the tab: it survives the pane going to the drawer and back, and the app being killed and relaunched;
+//   4. the file changed outside while the note is clean reloads the text;
+//   5. a `.ts` file in the same session opens in Monaco (`.monaco-editor`, no `.md-editor`).
+// Every kill goes through test/kill.ts (pid + creation time).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { claim, killOwned, type Owned } from '../kill.ts'
+import { killElectron } from './electron.ts'
+
+type Note = { id: string; path: string; text: string; savedText: string; dirty: boolean; focused: boolean; error: string | undefined }
+type Hooks = {
+  panelIds(): string[]
+  connection(): { connected: boolean; pid?: number } | undefined
+  runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
+  notes(): Note[]
+  note(id: string): Note | undefined
+  openNote(path: string): Promise<void>
+  inDrawer(id: string): boolean
+  movePaneToDrawer(id: string): void
+  movePaneFromDrawer(id: string): void
+  layout(): unknown
+}
+declare const window: { __tether: Hooks }
+declare const document: { querySelectorAll(sel: string): { length: number } }
+
+const require = createRequire(import.meta.url)
+const root = resolve(import.meta.dirname, '..', '..')
+const electronPath = require('electron') as string
+const mainPath = join(root, 'app', 'dist', 'main.cjs')
+const pipe = `\\\\.\\pipe\\tether-note-markdown-${process.pid}`
+const daemonMain = join(root, 'src', 'daemon', 'main.ts')
+
+const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
+function pidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
+}
+
+async function launch(home: string): Promise<{ app: ElectronApplication; page: Page }> {
+  const env: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE')) env[k] = v
+  env.TETHER_PIPE = pipe
+  env.TETHER_HOME = home
+  env.TETHER_E2E_HIDDEN = '1'
+  const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(15_000)
+  page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
+  page.on('console', m => { if (m.type() === 'error') console.error(`renderer console: ${m.text().slice(0, 300)}`) })
+  await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
+  return { app, page }
+}
+
+async function createShell(page: Page, cwd: string): Promise<void> {
+  const before = await page.locator('.tether-tab').count()
+  await page.click('#btn-new')
+  await page.waitForSelector('#dlg-new[open]')
+  await page.fill('#dlg-new .ch-path-input', cwd)
+  await page.click('#dlg-new .ch-item[data-id=\"powershell\"]')
+  await page.click('#dlg-new .btn.primary.go') // two steps: the click selects, the button opens
+  await page.waitForFunction(() => document.querySelectorAll('#dlg-new[open]').length === 0)
+  await page.waitForFunction(n => document.querySelectorAll('.tether-tab').length === n, before + 1)
+}
+
+const noteOf = (page: Page, id: string) => page.evaluate(id => window.__tether.note(id), id)
+const panel = (id: string) => `.note-panel[data-note-id="${id}"]`
+const modeClass = (page: Page, id: string) => page.locator(`${panel(id)} .note-editor .md-editor`).getAttribute('class')
+const waitSaved = (page: Page, id: string, text: string) => page.waitForFunction(([id, text]) => { const n = window.__tether.note(id!); return !!n && n.text === text && !n.dirty }, [id, text] as const)
+
+/** Switches the mode through its command and waits for the editor to wear it. */
+async function setMode(page: Page, id: string, mode: 'raw' | 'formatted' | 'rich'): Promise<void> {
+  assert.equal(await page.evaluate(m => window.__tether.runCommand(`note.mode.${m}`), mode), 'ran', `note.mode.${mode} ran`)
+  await page.waitForFunction(([sel, m]) => { const el = (document as unknown as { querySelector(s: string): { className: string } | null }).querySelector(sel!); return !!el && el.className.split(' ').includes(`md-mode-${m}`) }, [`${panel(id)} .md-editor`, mode] as const)
+}
+
+test('app note markdown: new editor for .md, exact autosave, three modes that leave the file alone, mode kept by the tab, outside change, .ts on Monaco', async () => {
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  assert.equal(build.status, 0, 'app build failed')
+  const home = mkdtempSync(join(tmpdir(), 'tether-notemd-'))
+  const dir = mkdtempSync(join(tmpdir(), 'tether-notemd-dir-'))
+  mkdirSync(join(dir, 'src'))
+  const mdPath = join(dir, 'ideias.md')
+  const tsPath = join(dir, 'src', 'codigo.ts')
+  writeFileSync(mdPath, '')
+  writeFileSync(tsPath, 'export const x: number = 1\n')
+  const daemons: Owned[] = []
+  let app: ElectronApplication | undefined
+  try {
+    let page: Page
+    ;({ app, page } = await launch(home))
+    const daemonPid = (await page.evaluate(() => window.__tether.connection()))?.pid
+    assert.ok(daemonPid && pidAlive(daemonPid), 'the app spawned a tetherd')
+    daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
+    await createShell(page, dir)
+
+    // 1. A .md opens in the new editor; typing is written to disk exactly.
+    await page.evaluate(p => window.__tether.openNote(p), mdPath)
+    await page.waitForFunction(() => window.__tether.notes().length === 1)
+    const noteId = (await page.evaluate(() => window.__tether.notes()))[0]!.id
+    await page.locator(`${panel(noteId)} .note-editor .md-editor`).waitFor()
+    assert.equal(await page.locator(`${panel(noteId)} .monaco-editor`).count(), 0, 'no Monaco on a markdown note')
+    await page.locator(`${panel(noteId)} .md-editor .cm-content`).click()
+    await page.waitForFunction(id => window.__tether.note(id)?.focused === true, noteId)
+    await page.keyboard.type('# Titulo')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('texto com acentuacao: ação, coração')
+    const note = (await noteOf(page, noteId))!
+    await waitSaved(page, noteId, note.text)
+    const eol = note.text.includes('\r\n') ? '\r\n' : '\n'
+    const typed = `# Titulo${eol}texto com acentuacao: ação, coração`
+    await waitSaved(page, noteId, typed)
+    assert.equal(readFileSync(mdPath, 'utf8'), typed, 'the file on disk is exactly what was typed')
+
+    // 2. The three modes: the editor changes, the file does not, the note never turns dirty.
+    for (const mode of ['raw', 'formatted', 'rich', 'raw'] as const) {
+      await setMode(page, noteId, mode)
+      await sleep(700) // longer than the save debounce: a spurious write would show by now
+      const n = (await noteOf(page, noteId))!
+      assert.equal(n.dirty, false, `${mode}: not dirty`)
+      assert.equal(n.text, typed, `${mode}: same text`)
+      assert.equal(readFileSync(mdPath, 'utf8'), typed, `${mode}: the file is untouched`)
+    }
+
+    // 3. The mode belongs to the tab: rich, then the drawer round trip and a kill + relaunch keep it.
+    await setMode(page, noteId, 'rich')
+    await sleep(600) // the layout debounce
+    assert.match(JSON.stringify(await page.evaluate(() => window.__tether.layout())), /"mode":"rich"/, 'the layout carries the mode in the tab params')
+    await page.evaluate(id => window.__tether.movePaneToDrawer(id), noteId)
+    await page.waitForFunction(id => window.__tether.inDrawer(id), noteId)
+    await page.evaluate(id => window.__tether.movePaneFromDrawer(id), noteId)
+    await page.waitForFunction(id => !window.__tether.inDrawer(id), noteId)
+    await page.locator(`${panel(noteId)} .md-editor.md-mode-rich`).waitFor()
+    await sleep(600)
+    await killElectron(app, root)
+    app = undefined
+    ;({ app, page } = await launch(home))
+    await page.waitForFunction(() => window.__tether.notes().length === 1)
+    await page.waitForFunction(id => window.__tether.note(id)?.text.length! > 0, noteId)
+    await page.locator(`${panel(noteId)} .md-editor.md-mode-rich`).waitFor()
+    assert.equal((await noteOf(page, noteId))!.text, typed, 'the text came back')
+    assert.equal(readFileSync(mdPath, 'utf8'), typed, 'and the file was not rewritten by the relaunch')
+
+    // 4. Changed outside while clean: the text reloads.
+    const outside = `# Titulo${eol}texto mudado por fora`
+    writeFileSync(mdPath, outside)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, outside] as const)
+    const reloaded = (await noteOf(page, noteId))!
+    assert.equal(reloaded.dirty, false)
+    assert.equal(await page.evaluate(() => document.querySelectorAll('dialog.ask[open]').length), 0, 'no conflict dialog for a clean note')
+    assert.equal(await modeClass(page, noteId).then(c => c?.includes('md-mode-rich')), true, 'the mode stays after the reload')
+
+    // 5. A .ts file in the same session opens in Monaco.
+    await page.evaluate(p => window.__tether.openNote(p), tsPath)
+    await page.waitForFunction(() => window.__tether.notes().length === 2)
+    const tsNote = (await page.evaluate(() => window.__tether.notes())).find(n => n.path.toLowerCase().endsWith('codigo.ts'))!
+    await page.locator(`${panel(tsNote.id)} .monaco-editor`).waitFor()
+    assert.equal(await page.locator(`${panel(tsNote.id)} .md-editor`).count(), 0, 'no markdown engine on a .ts note')
+    assert.equal(tsNote.text, 'export const x: number = 1\n')
+  } finally {
+    if (app) await killElectron(app, root).catch(e => console.error(String(e)))
+    for (const d of daemons) {
+      const r = await killOwned(d, { tree: true })
+      if (r === 'not-ours') console.error(`tetherd cleanup: pid ${d.pid} is no longer ours; not killed`)
+    }
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline && daemons.some(d => pidAlive(d.pid))) await sleep(200)
+    for (const d of [home, dir]) {
+      for (let i = 0; i < 5; i++) {
+        try { rmSync(d, { recursive: true, force: true }); break } catch { await sleep(300) }
+      }
+    }
+  }
+})
