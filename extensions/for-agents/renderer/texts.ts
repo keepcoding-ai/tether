@@ -26,6 +26,7 @@ export const L = {
   inventoryDesk: (o: string) => `O que ${o} pode aqui…`,
   givePane: 'Dar esta guia a um agente…',
   givePaneOther: 'Dar esta guia a outro agente…',
+  givePaneSelf: 'Dar esta guia ao próprio agente…',
   givePaneOtherShort: 'Dar a outro agente…',
   giveDesk: 'Dar a mesa a um agente…',
   giveDeskOther: 'Dar a mesa a outro agente…',

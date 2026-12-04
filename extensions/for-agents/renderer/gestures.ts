@@ -159,6 +159,15 @@ export function gestures(ui: TetherUi): IDisposable[] {
     }
   }
 
+  /** "Dar esta guia ao próprio agente…": step 2 only, with the pane itself as the owner ("de si"); "Voltar" opens the picker. */
+  async function giveSelf(t: Target): Promise<void> {
+    const answer = await ui.dialogs.ask(dialogFor(readFacts(ui), t, t.id))
+    if (answer.choice === 'back') return giveFlow(t)
+    if (answer.choice !== 'give') return
+    remember(t.id)
+    await w.give(t, t.id)
+  }
+
   async function revokeDesk(t: Target): Promise<void> {
     const f = readFacts(ui)
     const o = f.deskOwner.get(t.id)
@@ -203,6 +212,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
       case 'pause-all': done(w.freeze(act.owner)); return
       case 'resume-all': done(w.unfreeze(act.owner)); return
       case 'give': done(giveFlow(act.target)); return
+      case 'give-self': done(giveSelf(act.target)); return
       case 'revoke': done(act.target.kind === 'desk' ? revokeDesk(act.target) : w.revoke(act.target)); return
       case 'keep-desk': done(w.revoke({ kind: 'desk', id: act.deskId })); return
       case 'inventory': void ui.commands.run('for-agents.inventory', act.target); return

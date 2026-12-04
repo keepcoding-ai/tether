@@ -25,6 +25,7 @@ export type Action =
   | { do: 'pause-all'; owner: OwnerId }
   | { do: 'resume-all'; owner: OwnerId }
   | { do: 'give'; target: Target }
+  | { do: 'give-self'; target: Target }
   | { do: 'revoke'; target: Target }
   | { do: 'inventory'; target: Target }
   | { do: 'keep-desk'; deskId: string }
@@ -190,19 +191,21 @@ export function paneMenuParts(f: MenuFacts, paneId: string): PaneMenuParts {
   const t = pane(paneId)
   const pane1: Row[] = []
   const cmd = eff.commander
+  // An agent's own tab can be given to itself ("de si") in one click, without the picker.
+  const selfRow: Row[] = p.agent && eff.via !== 'self' ? [item('robot', L.givePaneSelf, { do: 'give-self', target: t })] : []
 
   if (cmd === undefined) {
     if (eff.ended?.on === 'pane') {
       const w = f.waiting?.(paneId)
       pane1.push({ kind: 'info', text: INFO.paneEnded(eff.ended.name, w?.kind === 'waiting') })
       if (w?.kind === 'waiting') pane1.push({ kind: 'info', text: INFO.answerInPane })
-      pane1.push(item('robot', L.givePane, { do: 'give', target: t }))
+      pane1.push(item('robot', L.givePane, { do: 'give', target: t }), ...selfRow)
       const deskOwner = p.deskId !== undefined ? liveOwner(f.deskOwner.get(p.deskId)) : undefined
       pane1.push(deskOwner !== undefined
         ? item('arrow-u-up-left', L.returnToDesk(f.nameOf(deskOwner)), { do: 'revoke', target: t })
         : item('check', L.keepPane, { do: 'revoke', target: t }))
     } else {
-      pane1.push(item('robot', L.givePane, { do: 'give', target: t }))
+      pane1.push(item('robot', L.givePane, { do: 'give', target: t }), ...selfRow)
     }
   } else {
     const n = f.nameOf(cmd)
@@ -235,10 +238,10 @@ export function paneMenuParts(f: MenuFacts, paneId: string): PaneMenuParts {
         const take = item('hand-grabbing', w ? L.takeAndAnswer : L.take, { do: 'take', target: t }, { pin: 'icon' })
         if (w) pane1.push({ kind: 'info', text: INFO.paneWaits(n, waitingWhat(w.kind), w.at ? clockOfFacts(f, w.at) : '') }, goTo, take)
         else pane1.push({ kind: 'info', text: INFO.paneByDesk(n) }, take)
-        pane1.push(pause, item('robot', L.givePaneOther, { do: 'give', target: t }), inventory)
+        pane1.push(pause, item('robot', L.givePaneOther, { do: 'give', target: t }), ...selfRow, inventory)
       } else if (eff.via === 'pane') {
         const take = item('hand-grabbing', w ? L.takeAndAnswer : L.take, { do: 'take', target: t }, { pin: 'icon' })
-        const tail = [item('swap', L.givePaneOtherShort, { do: 'give', target: t }), item('arrow-u-up-left', L.backToDesk(n), { do: 'revoke', target: t }), inventory]
+        const tail = [item('swap', L.givePaneOtherShort, { do: 'give', target: t }), ...selfRow, item('arrow-u-up-left', L.backToDesk(n), { do: 'revoke', target: t }), inventory]
         if (w) pane1.push({ kind: 'info', text: INFO.paneWaits(n, waitingWhat(w.kind), w.at ? clockOfFacts(f, w.at) : '') }, goTo, take, pause, ...tail)
         else pane1.push({ kind: 'info', text: INFO.paneGiven(n, eff.viewer !== undefined ? f.nameOf(eff.viewer) : undefined) }, take, pause, goTo, ...tail)
       } else {
