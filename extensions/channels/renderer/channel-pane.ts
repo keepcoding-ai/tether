@@ -43,7 +43,7 @@ import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
-import { MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
+import { CHANNEL_MENU_ROW_ID, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
 import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
 import {
   agentLinkOf, applyLine, applyPage, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
@@ -391,12 +391,12 @@ export function createChannelViews(host: ChannelHost) {
     imageMenu(x: number, y: number, path: string): void {
       const target = { kind: 'file' as const, path }
       host.menu(x, y, [
-        { icon: 'file-image', label: 'Ver imagem', hint: 'Enter', run: () => this.viewer.open(path) },
-        { icon: 'arrow-square-out', label: 'Abrir', run: () => host.follow(target) },
-        { icon: 'arrow-square-out', label: 'Abrir ao lado', run: () => host.follow(target, { side: true }) },
-        { icon: 'clipboard-text', label: 'Copiar caminho', run: () => this.copy(path) },
+        { id: 'channels.view-image', icon: 'file-image', label: 'Ver imagem', hint: 'Enter', run: () => this.viewer.open(path) },
+        { id: 'channels.open-file', icon: 'arrow-square-out', label: 'Abrir', run: () => host.follow(target) },
+        { id: 'channels.open-file-side', icon: 'arrow-square-out', label: 'Abrir ao lado', run: () => host.follow(target, { side: true }) },
+        { id: 'channels.copy-path', icon: 'clipboard-text', label: 'Copiar caminho', run: () => this.copy(path) },
         'sep',
-        { icon: 'dots-three', label: 'Mais opções do arquivo…', run: () => { host.linkMenu(x, y, target) } },
+        { id: 'channels.file-options', icon: 'dots-three', label: 'Mais opções do arquivo…', run: () => { host.linkMenu(x, y, target) } },
       ])
     }
 
@@ -1103,16 +1103,16 @@ export function createChannelViews(host: ChannelHost) {
       this.menuReturn = { seq, until: Date.now() + JOIN_FOCUS_MS }
       const rows: ContextMenuRow[] = [{ heading: `Enquete de ${c.author} · ${c.clock}` }]
       if (c.canVote) {
-        for (const o of c.options) rows.push({ icon: '', label: `Votar "${o.text}"`, hint: String(o.n), checked: c.mineOption === o.n, run: () => this.chooseOption(seq, o.n) })
-        rows.push({ icon: '', label: 'Votar com motivo…', hint: 'M', run: () => this.openReason(seq) })
+        for (const o of c.options) rows.push({ id: `channels.vote:${o.n}`, icon: '', label: `Votar "${o.text}"`, hint: String(o.n), checked: c.mineOption === o.n, run: () => this.chooseOption(seq, o.n) })
+        rows.push({ id: 'channels.vote-reason', icon: '', label: 'Votar com motivo…', hint: 'M', run: () => this.openReason(seq) })
       }
       if (c.canClose) {
         rows.push('sep')
-        rows.push({ icon: ICON.close, label: 'Encerrar agora…', hint: c.mineAuthor ? 'autora ou você' : 'você', danger: true, run: () => { void this.closePoll(seq) } })
+        rows.push({ id: 'channels.close-poll', icon: ICON.close, label: 'Encerrar agora…', hint: c.mineAuthor ? 'autora ou você' : 'você', danger: true, run: () => { void this.closePoll(seq) } })
       }
       rows.push('sep')
-      rows.push({ icon: 'clipboard-text', label: 'Copiar pergunta', run: () => this.copy(c.question) })
-      rows.push({ icon: 'clipboard-text', label: 'Copiar referência', hint: ref, run: () => this.copy(ref) })
+      rows.push({ id: 'channels.copy-question', icon: 'clipboard-text', label: 'Copiar pergunta', run: () => this.copy(c.question) })
+      rows.push({ id: 'channels.copy-ref', icon: 'clipboard-text', label: 'Copiar referência', hint: ref, run: () => this.copy(ref) })
       host.menu(x, y, rows as ContextMenuEntry[])
     }
 
@@ -1658,7 +1658,7 @@ export function createChannelViews(host: ChannelHost) {
       }
       const rowOf = (e: ChannelMenuEntry): ContextMenuRow =>
         e === 'sep' || 'heading' in e ? e
-          : { icon: e.icon, label: e.label, run: run[e.id], ...(e.danger ? { danger: true } : {}), ...(e.checked !== undefined ? { checked: e.checked } : {}), ...(e.disabled ? { disabled: true } : {}) }
+          : { id: CHANNEL_MENU_ROW_ID[e.id], icon: e.icon, label: e.label, run: run[e.id], ...(e.danger ? { danger: true } : {}), ...(e.checked !== undefined ? { checked: e.checked } : {}), ...(e.disabled ? { disabled: true } : {}) }
       const entries = channelMenu(answer.channel, answer, { membersOpen: this.sideShown(), ...(star ? { star } : {}) })
       if (this.kind === 'pane') return entries.map(rowOf)
       // Embedded: no tab to link, move or close (and no members' toggle when the column lives in the host); "Abrir como guia"
@@ -1669,7 +1669,7 @@ export function createChannelViews(host: ChannelHost) {
       return entries.flatMap((e): ContextMenuRow[] => {
         if (e === 'sep' || 'heading' in e) return [rowOf(e)]
         if (omit(e.id)) return []
-        return e.id === 'channelLink' ? [{ icon: 'arrow-square-out', label: OPEN_AS_TAB, run: () => host.follow({ kind: 'channel', id: channel }) }, rowOf(e)] : [rowOf(e)]
+        return e.id === 'channelLink' ? [{ id: 'channels.open-as-tab', icon: 'arrow-square-out', label: OPEN_AS_TAB, run: () => host.follow({ kind: 'channel', id: channel }) }, rowOf(e)] : [rowOf(e)]
       })
     }
 
@@ -2116,14 +2116,14 @@ export function createChannelViews(host: ChannelHost) {
         const who = line.from.id === USER || line.from.role === 'moderator' ? 'você' : line.from.name
         rows.push({ heading: `Reagir à fala de ${who}` })
         // The key of the picker is written beside "Outro emoji…"; the digits 1-5 react from the speech itself (the picker lists them too).
-        for (const f of FIVE) rows.push({ icon: '', label: `${f.emoji}  ${f.label}`, checked: mine.has(reactionKey(f.emoji)), run: () => this.reactTo(seq, f.emoji) })
-        rows.push({ icon: '', label: '🙂  Outro emoji…', hint: this.reactKeyLabel(), run: () => this.openPicker(seq) })
+        for (const f of FIVE) rows.push({ id: `channels.react:${reactionKey(f.emoji)}`, icon: '', label: `${f.emoji}  ${f.label}`, checked: mine.has(reactionKey(f.emoji)), run: () => this.reactTo(seq, f.emoji) })
+        rows.push({ id: 'channels.react-other', icon: '', label: '🙂  Outro emoji…', hint: this.reactKeyLabel(), run: () => this.openPicker(seq) })
         rows.push('sep')
         // The narrow composition has no hover bar: its "Responder" is here too.
-        if (replies) rows.push({ icon: 'arrow-u-up-left', label: REF_TEXT.reply, run: () => this.replyTo(seq) })
+        if (replies) rows.push({ id: 'channels.reply', icon: 'arrow-u-up-left', label: REF_TEXT.reply, run: () => this.replyTo(seq) })
       }
-      rows.push({ icon: 'clipboard-text', label: 'Copiar texto', run: () => this.copy(line.body) })
-      rows.push({ icon: 'clipboard-text', label: REF_TEXT.copyRef, hint: this.refOf(seq), run: () => this.copyRef(seq) })
+      rows.push({ id: 'channels.copy-text', icon: 'clipboard-text', label: 'Copiar texto', run: () => this.copy(line.body) })
+      rows.push({ id: 'channels.copy-ref', icon: 'clipboard-text', label: REF_TEXT.copyRef, hint: this.refOf(seq), run: () => this.copyRef(seq) })
       host.menu(x, y, rows as ContextMenuEntry[])
     }
 
@@ -2133,7 +2133,7 @@ export function createChannelViews(host: ChannelHost) {
       const sense = p.name ? FIVE.find(f => f.name === p.name)?.sense : undefined
       const rows: ContextMenuRow[] = [
         { heading: `${p.emoji} ${sense ? `${sense} · ` : ''}${p.count}` },
-        { icon: '', label: p.mine ? 'Tirar minha reação' : `Reagir com ${p.emoji} também`, run: () => this.reactTo(seq, p.emoji) },
+        { id: `channels.react:${reactionKey(p.emoji)}`, icon: '', label: p.mine ? 'Tirar minha reação' : `Reagir com ${p.emoji} também`, run: () => this.reactTo(seq, p.emoji) },
         'sep',
         { heading: 'Quem reagiu' },
         ...p.by.map((b): ContextMenuRow => ({ heading: b.id === USER ? 'Você' : b.name })),
@@ -2149,7 +2149,7 @@ export function createChannelViews(host: ChannelHost) {
       for (const p of hidden) {
         const sense = p.name ? FIVE.find(f => f.name === p.name)?.sense : undefined
         rows.push({
-          icon: '', label: `${p.emoji}  ${p.count} · ${whoText(p.by)}${sense ? ` · ${sense}` : ''}`,
+          id: `channels.react:${reactionKey(p.emoji)}`, icon: '', label: `${p.emoji}  ${p.count} · ${whoText(p.by)}${sense ? ` · ${sense}` : ''}`,
           ...(readOnly ? { disabled: true } : { checked: p.mine }), run: () => this.reactTo(seq, p.emoji),
         })
       }
@@ -2701,7 +2701,7 @@ export function createChannelViews(host: ChannelHost) {
       while (kept.length > 0 && kept[kept.length - 1] === 'sep') kept.pop()
       const rows: ContextMenuRow[] = kept.map((e): ContextMenuRow =>
         e === 'sep' || 'heading' in e ? e
-          : { icon: e.icon, label: e.label, run: run[e.id]!, ...(e.hint ? { hint: e.hint } : {}), ...(e.danger ? { danger: true } : {}) })
+          : { id: MEMBER_MENU_ROW_ID[e.id], icon: e.icon, label: e.label, run: run[e.id]!, ...(e.hint ? { hint: e.hint } : {}), ...(e.danger ? { danger: true } : {}) })
       // The menu takes headings (the core's `fromExtMenu`); only its declared parameter type leaves them out.
       host.menu(x, y, rows as ContextMenuEntry[])
     }
