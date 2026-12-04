@@ -72,6 +72,60 @@ export function isModeSwitcherPlace(value: unknown): value is ModeSwitcherPlace 
   return value === 'top' || value === 'bottom' || value === 'hidden'
 }
 
+/** How a markdown note shows its outline (settings.json `extensions.note.outline`): a box under the strip, or a column beside the text. */
+export type NoteOutlineShape = 'menu' | 'side'
+/** Which side of the text the outline column goes (settings.json `extensions.note.outlineSide`). */
+export type NoteOutlineSide = 'left' | 'right'
+
+export function isNoteOutlineShape(value: unknown): value is NoteOutlineShape {
+  return value === 'menu' || value === 'side'
+}
+
+export function isNoteOutlineSide(value: unknown): value is NoteOutlineSide {
+  return value === 'left' || value === 'right'
+}
+
+/**
+ * Below this width of the note pane, px, the outline column does not fit beside the text: the outline is always the box.
+ * The same rule as the strip's container query that sheds the word count (note.css, `max-width: 560px`).
+ */
+export const NOTE_OUTLINE_SIDE_MIN_WIDTH = 560
+
+/** What the outline is on screen: none (not a markdown note), the box, or the column on one side. */
+export type NoteOutlineForm = 'none' | 'menu' | NoteOutlineSide
+
+/** The outline's form for a note: the tab's own shape and side over the general ones; a narrow pane always gets the box. */
+export function noteOutlineForm(input: { markdown: boolean; shape: NoteOutlineShape; side: NoteOutlineSide; width: number | undefined }): NoteOutlineForm {
+  if (!input.markdown) return 'none'
+  if (input.shape === 'menu' || (input.width !== undefined && input.width < NOTE_OUTLINE_SIDE_MIN_WIDTH)) return 'menu'
+  return input.side
+}
+
+/** A heading of a markdown note (1-based line), as the markdown editor finds it. */
+export interface NoteSection { level: number; text: string; line: number }
+
+/** The section the cursor is in: the last heading at or above its line (undefined above the first heading). */
+export function currentSection(sections: readonly NoteSection[], cursorLine: number): NoteSection | undefined {
+  let here: NoteSection | undefined
+  for (const s of sections) {
+    if (s.line > cursorLine) break
+    here = s
+  }
+  return here
+}
+
+/** The sections whose title has `query` (case and accents aside); a blank query keeps them all. */
+export function filterSections(sections: readonly NoteSection[], query: string): NoteSection[] {
+  const fold = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  const q = fold(query.trim())
+  return q ? sections.filter(s => fold(s.text).includes(q)) : [...sections]
+}
+
+/** "1 seção", "12 seções". */
+export function sectionsCount(n: number): string {
+  return n === 1 ? '1 seção' : `${n} seções`
+}
+
 /** The name a person reads for each mode (tooltips and the switcher), and its one-letter form for a narrow pane. */
 export const NOTE_MODE_LABELS: Readonly<Record<NoteMode, { name: string; letter: string }>> = {
   raw: { name: 'Cru', letter: 'C' },
@@ -138,6 +192,10 @@ export interface NoteParams {
      * name decides. Not a setting: it has no general value.
      */
     lang?: string
+    /** This tab's own outline shape; absent means the general setting (`extensions.note.outline`). */
+    outline?: NoteOutlineShape
+    /** This tab's own side of the outline column; absent means the general setting (`extensions.note.outlineSide`). */
+    outlineSide?: NoteOutlineSide
   }
 }
 
@@ -146,15 +204,16 @@ export function noteParams(params: unknown): NoteParams['note'] | undefined {
   if (!params || typeof params !== 'object') return undefined
   const note = (params as { note?: unknown }).note
   if (!note || typeof note !== 'object' || typeof (note as { path?: unknown }).path !== 'string') return undefined
-  const { path, view, cwd, minimap, lineNumbers, wordWrap, mode, lang } = note as { path: string; view?: unknown; cwd?: unknown; minimap?: unknown; lineNumbers?: unknown; wordWrap?: unknown; mode?: unknown; lang?: unknown }
-  return { path, ...(view && typeof view === 'object' ? { view: view as NoteView } : {}), ...(typeof cwd === 'string' && cwd !== '' ? { cwd } : {}), ...(typeof minimap === 'boolean' ? { minimap } : {}), ...(typeof lineNumbers === 'boolean' ? { lineNumbers } : {}), ...(typeof wordWrap === 'boolean' ? { wordWrap } : {}), ...(isNoteMode(mode) ? { mode } : {}), ...(typeof lang === 'string' && lang !== '' ? { lang } : {}) }
+  const { path, view, cwd, minimap, lineNumbers, wordWrap, mode, lang, outline, outlineSide } = note as { path: string; view?: unknown; cwd?: unknown; minimap?: unknown; lineNumbers?: unknown; wordWrap?: unknown; mode?: unknown; lang?: unknown; outline?: unknown; outlineSide?: unknown }
+  return { path, ...(view && typeof view === 'object' ? { view: view as NoteView } : {}), ...(typeof cwd === 'string' && cwd !== '' ? { cwd } : {}), ...(typeof minimap === 'boolean' ? { minimap } : {}), ...(typeof lineNumbers === 'boolean' ? { lineNumbers } : {}), ...(typeof wordWrap === 'boolean' ? { wordWrap } : {}), ...(isNoteMode(mode) ? { mode } : {}), ...(typeof lang === 'string' && lang !== '' ? { lang } : {}), ...(isNoteOutlineShape(outline) ? { outline } : {}), ...(isNoteOutlineSide(outlineSide) ? { outlineSide } : {}) }
 }
 
 /**
  * The params with the note's view replaced (or the path changed); other params are kept, the opening folder too when `note` names none.
- * `minimap`, `lineNumbers`, `wordWrap`, `mode` and `lang`: absent keeps the stored choice, `null` clears it (back to the general setting), a value sets it.
+ * `minimap`, `lineNumbers`, `wordWrap`, `mode`, `lang`, `outline` and `outlineSide`: absent keeps the stored choice, `null` clears it
+ * (back to the general setting), a value sets it.
  */
-export function withNote(params: Record<string, unknown> | undefined, note: Omit<NoteParams['note'], 'minimap' | 'lineNumbers' | 'wordWrap' | 'mode' | 'lang'> & { minimap?: boolean | null; lineNumbers?: boolean | null; wordWrap?: boolean | null; mode?: NoteMode | null; lang?: string | null }): Record<string, unknown> {
+export function withNote(params: Record<string, unknown> | undefined, note: Omit<NoteParams['note'], 'minimap' | 'lineNumbers' | 'wordWrap' | 'mode' | 'lang' | 'outline' | 'outlineSide'> & { minimap?: boolean | null; lineNumbers?: boolean | null; wordWrap?: boolean | null; mode?: NoteMode | null; lang?: string | null; outline?: NoteOutlineShape | null; outlineSide?: NoteOutlineSide | null }): Record<string, unknown> {
   const current = noteParams(params)
   const cwd = note.cwd ?? current?.cwd
   const minimap = note.minimap === undefined ? current?.minimap : note.minimap ?? undefined
@@ -162,7 +221,9 @@ export function withNote(params: Record<string, unknown> | undefined, note: Omit
   const wordWrap = note.wordWrap === undefined ? current?.wordWrap : note.wordWrap ?? undefined
   const mode = note.mode === undefined ? current?.mode : note.mode ?? undefined
   const lang = note.lang === undefined ? current?.lang : note.lang ?? undefined
-  return { ...(params ?? {}), note: { path: note.path, ...(note.view ? { view: note.view } : {}), ...(cwd ? { cwd } : {}), ...(minimap !== undefined ? { minimap } : {}), ...(lineNumbers !== undefined ? { lineNumbers } : {}), ...(wordWrap !== undefined ? { wordWrap } : {}), ...(mode !== undefined ? { mode } : {}), ...(lang ? { lang } : {}) } }
+  const outline = note.outline === undefined ? current?.outline : note.outline ?? undefined
+  const outlineSide = note.outlineSide === undefined ? current?.outlineSide : note.outlineSide ?? undefined
+  return { ...(params ?? {}), note: { path: note.path, ...(note.view ? { view: note.view } : {}), ...(cwd ? { cwd } : {}), ...(minimap !== undefined ? { minimap } : {}), ...(lineNumbers !== undefined ? { lineNumbers } : {}), ...(wordWrap !== undefined ? { wordWrap } : {}), ...(mode !== undefined ? { mode } : {}), ...(lang ? { lang } : {}), ...(outline !== undefined ? { outline } : {}), ...(outlineSide !== undefined ? { outlineSide } : {}) } }
 }
 
 /** What the tab shows: the file name. */

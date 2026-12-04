@@ -24,6 +24,8 @@ export const manifest: ExtensionManifest = {
       markdownOpenIn: { type: 'string', enum: ['raw', 'formatted', 'rich'], enumLabels: ['Cru', 'Formatado', 'Rico'], default: 'rich', title: 'Modo ao abrir uma nota markdown', description: 'Como uma nota markdown aparece ao abrir, quando a guia ainda não tem um modo seu: o texto cru, o texto formatado com as marcas à vista, ou rico, com as marcas escondidas.' },
       openIn: { type: 'string', enum: ['raw', 'formatted'], enumLabels: ['Cru', 'Formatado'], default: 'formatted', title: 'Modo ao abrir um arquivo de código', description: 'Como um arquivo de código aparece ao abrir, quando a guia ainda não tem um modo seu: o texto cru, sem cores, ou formatado, com as cores da linguagem.' },
       modeSwitcher: { type: 'string', enum: ['top', 'bottom', 'hidden'], enumLabels: ['No topo', 'No rodapé', 'Escondido'], default: 'top', title: 'Seletor de modo da nota', description: 'Onde ficam os botões Cru, Formatado e Rico: na faixa do topo da nota, numa barra no rodapé, ou escondidos (os comandos de modo continuam valendo).' },
+      outline: { type: 'string', enum: ['menu', 'side'], enumLabels: ['Caixinha', 'Lateral'], default: 'menu', title: 'Sumário', description: 'Como o sumário de uma nota markdown aparece: numa caixinha aberta pelo botão Sumário, ou numa lateral fixa ao lado do texto. Numa guia estreita ele é sempre a caixinha.' },
+      outlineSide: { type: 'string', enum: ['left', 'right'], enumLabels: ['Esquerda', 'Direita'], default: 'left', title: 'Lado da lateral', description: 'De que lado do texto fica o sumário quando ele está na lateral.' },
       personalFolder: { type: 'string', default: '~/.tether/notes', title: 'Pasta das minhas notas', description: 'Onde "Nova nota" grava quando o destino é "Minhas notas". ~ é a sua pasta de usuário.' },
     },
     commands: [
@@ -45,6 +47,8 @@ export const manifest: ExtensionManifest = {
       { command: 'note.mode.formatted', title: 'Nota: modo Formatado', category: NOTE, icon: 'note-pencil', when: 'note.modes' },
       { command: 'note.mode.rich', title: 'Nota: modo Rico', category: NOTE, icon: 'note-pencil', when: 'note.markdown' },
       { command: 'note.language', title: 'Nota: escolher linguagem', category: NOTE, icon: 'code', when: 'focus == editor' },
+      { command: 'note.outline', title: 'Nota: sumário', category: NOTE, icon: 'list-bullets', keepKeyWhenUnavailable: true, when: 'note.markdown' },
+      { command: 'note.outline.dock', title: 'Nota: fixar ou desafixar o sumário', category: NOTE, icon: 'sidebar-simple', when: 'note.markdown' },
       { command: 'note.mode.cycle', title: 'Nota: alternar modo', category: NOTE, icon: 'note-pencil', when: 'note.modes' },
     ],
     keybindings: [
@@ -53,6 +57,7 @@ export const manifest: ExtensionManifest = {
       { key: 'ctrl+shift+s', command: 'note.save-as', where: ['note'] },
       { key: 'ctrl+shift+v', command: 'markdown.preview', where: ['note'] }, // in a terminal Ctrl+Shift+V pastes (PANE_SHORTCUTS)
       { key: 'ctrl+k v', command: 'markdown.preview.side', where: ['note'] },
+      { key: 'alt+s', command: 'note.outline', where: ['note'] },            // the outline of a markdown note (a code file keeps the key)
     ],
     menus: {
       app: [
