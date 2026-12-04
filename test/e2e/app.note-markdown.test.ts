@@ -515,6 +515,14 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     }, [bar, panel(noteId)] as const)
     assert.ok(narrow.bar.left >= narrow.pane.left && narrow.bar.right <= narrow.pane.right, 'the bar stays inside the pane')
     await shot(page, '11-busca-estreita.png')
+    // Under 440 px the bar is a strip across the top of the editor and nothing is under it: the first line starts below it.
+    const strip440 = await page.evaluate(([b, ed]) => {
+      const q = (s: string) => (document as unknown as { querySelector(q: string): { getBoundingClientRect(): { left: number; right: number; top: number; bottom: number } } | null }).querySelector(s)!.getBoundingClientRect()
+      return { bar: q(b!), host: q(`${ed} .md-editor`), line: q(`${ed} .md-editor .cm-line`), pane: q(ed!) }
+    }, [bar, `${panel(noteId)} .note-editor`] as const)
+    assert.ok(Math.abs(strip440.bar.left - strip440.pane.left) <= 1 && Math.abs(strip440.bar.right - strip440.pane.right) <= 1, 'the strip takes the width of the pane')
+    assert.ok(strip440.line.top >= strip440.bar.bottom - 1, 'the first line is below the strip')
+    await shot(page, '20-find-narrow.png')
     await page.evaluate(sel => {
       const el = (document as unknown as { querySelector(s: string): { style: Record<string, string> } | null }).querySelector(sel!)
       if (el) { el.style.width = ''; el.style.maxWidth = '' }
@@ -562,6 +570,28 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     await page.evaluate(id => window.__tether.activatePanel(id), noteId)
     await page.waitForFunction(id => window.__tether.activeId() === id, noteId)
     // The hover tip names the gestures of a link (Ctrl is the link key in a text editor).
+    // The same address loose inside a rendered table (Rico): drawn as a link, and Ctrl+click follows it; a plain click turns the table into text.
+    const tableDoc = ['# Tabela', '', '| quem | guia |', '|---|---|', `| agente | ${tetherLink} |`, '', 'fim', ''].join(eol)
+    writeFileSync(mdPath, tableDoc)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, tableDoc] as const)
+    await setMode(page, noteId, 'rich')
+    const tableLink = `${panel(noteId)} .md-table-widget .md-link[data-found]`
+    await page.locator(tableLink).waitFor()
+    assert.equal(await page.locator(tableLink).textContent(), tetherLink, 'the loose address in the cell is a link')
+    await page.evaluate(id => window.__tether.activatePanel(id), noteId)
+    await page.locator(tableLink).click({ modifiers: ['Control'] })
+    await page.waitForFunction(id => window.__tether.activeId() === id, shellId)
+    await page.evaluate(id => window.__tether.activatePanel(id), noteId)
+    await page.waitForFunction(id => window.__tether.activeId() === id, noteId)
+    await shot(page, '21-table-link.png')
+    await page.locator(tableLink).click({ button: 'right' })
+    await page.waitForSelector('#ctx-menu')
+    assert.ok((await page.locator('#ctx-menu li').allTextContents()).some(r => /Abrir/.test(r)), 'the menu of a link opens from the cell')
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => (document as unknown as { getElementById(id: string): unknown }).getElementById('ctx-menu') === null)
+    writeFileSync(mdPath, linkDoc)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, linkDoc] as const)
+    await page.locator(looseLink).first().waitFor()
     await page.locator(looseLink).first().hover()
     await page.locator('.md-editor .cm-tooltip .md-link-tip').waitFor()
     assert.match((await page.locator('.md-editor .cm-tooltip .md-link-tip').textContent())!, /^Ctrl\+clique: abrir · Ctrl\+Alt\+clique: espiar · Ctrl\+Shift\+clique: visualizar · botão direito: menu$/)
@@ -713,7 +743,11 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     const mmBox = (await page.locator(mm).boundingBox())!
     const paneBox = (await page.locator(panel(noteId)).boundingBox())!
     assert.ok(mmBox.width >= 40 && mmBox.width <= 120, `a narrow column (${mmBox.width}px)`)
-    assert.ok(Math.abs(mmBox.x + mmBox.width - (paneBox.x + paneBox.width)) <= 2, 'at the right edge of the pane')
+    // Left of the vertical scrollbar, as Monaco's: the column ends where the scrollbar begins, and the scrollbar is at the pane's edge.
+    const scroller = await page.locator(`${panel(noteId)} .md-editor .cm-scroller`).evaluate(el => ({ sb: (el as HTMLElement).offsetWidth - el.clientWidth, right: el.getBoundingClientRect().right }))
+    assert.ok(scroller.sb > 0, `the editor shows a vertical scrollbar (${scroller.sb}px)`)
+    assert.ok(Math.abs(mmBox.x + mmBox.width - (scroller.right - scroller.sb)) <= 2, 'the minimap ends where the scrollbar begins')
+    assert.ok(scroller.right <= paneBox.x + paneBox.width + 2 && scroller.right >= paneBox.x + paneBox.width - 40, 'the scrollbar is at the right edge')
     assert.ok((await mdMinimapOf())!.shown.width > 0 && (await mdMinimapOf())!.shown.option)
     await prefsOpen()
     assert.equal(await page.locator(`${prefsRow('minimap')}.na`).count(), 0, 'in Formatado, "Minimapa" acts')
@@ -730,6 +764,7 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     })
     assert.ok(inked > 200, `the miniature is drawn (${inked} pixels)`)
     await shot(page, '17-minimap.png')
+    await shot(page, '22-minimap-left.png')
     // A drag of the visible region up to the top brings the start back.
     const region = (await page.locator(`${mm} .md-minimap-view`).boundingBox())!
     await page.mouse.move(region.x + region.width / 2, region.y + region.height / 2)
