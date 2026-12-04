@@ -150,8 +150,11 @@ async function closeMenu(page: Page): Promise<void> {
 }
 // The rows of a link's menu (link-menu-rules.ts linkMenuPlan): follow, then peek and view for what has a quick view.
 const PEEK_ROWS_OPEN = ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]']
-const URL_MENU = [...PEEK_ROWS_OPEN, 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Copiar link']
-const TAB_MENU = [...PEEK_ROWS_OPEN, '-', 'Copiar link']
+// A link's menu is a surface's menu ('link'): the strip of pins on top (no pin yet: no text of its own), then the rows, then
+// the settings block ("Ações rápidas…"); a link closes nothing, so no close block.
+const linkMenu = (rows: string[]): string[] => ['', '-', ...rows, '-', 'Ações rápidas…']
+const URL_MENU = linkMenu([...PEEK_ROWS_OPEN, 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Copiar link'])
+const TAB_MENU = linkMenu([...PEEK_ROWS_OPEN, '-', 'Copiar link'])
 const pick = (page: Page, label: string): Promise<void> => page.locator('#ctx-menu li', { hasText: label }).first().click()
 const waitClosed = (page: Page): Promise<unknown> => page.waitForSelector('#peek', { state: 'hidden' })
 
@@ -216,7 +219,7 @@ test('menu de link: botão direito no terminal (http, guia, arquivo), Alt+clique
     await focusPane(page, host)
 
     const fileRows = await rightClick(page, await pointOf(page, host, fileText))
-    assert.deepEqual(fileRows, [...PEEK_ROWS_OPEN, 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar na pasta do sistema', '-', 'Copiar caminho', 'Copiar caminho relativo'])
+    assert.deepEqual(fileRows, linkMenu([...PEEK_ROWS_OPEN, 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar na pasta do sistema', '-', 'Copiar caminho', 'Copiar caminho relativo']))
     await pick(page, 'Copiar caminho')
     for (let i = 0; i < 30 && !(await clip()).toLowerCase().endsWith('alvo.ts'); i++) await sleep(100)
     assert.equal((await clip()).replace(/\\/g, '/').toLowerCase(), filePath.replace(/\\/g, '/').toLowerCase())
