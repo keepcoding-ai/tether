@@ -7,7 +7,8 @@ import { EditorView, crosshairCursor, drawSelection, dropCursor, keymap, lineNum
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { indentUnit } from '@codemirror/language'
 import { markdownKeymap } from '@codemirror/lang-markdown'
-import { colorizeFacet, modeExtension, widgetKitFacet } from './decorate.ts'
+import { codeTokensFacet, colorizeFacet, modeExtension, refreshCodeTokens, widgetKitFacet } from './decorate.ts'
+import type { CodeTokens } from './code-tokens.ts'
 import { gotoMatchSpec, searchExtension, searchStateOf, setSearchSpec, type MdSearchOptions } from './find.ts'
 import { linksExtension, linkUnderPointer, type MdLinks } from './links.ts'
 import { fractionalLineAt, minimapExtension } from './minimap.ts'
@@ -38,6 +39,8 @@ export interface MdEditorOptions {
   onBlur?(): void
   /** Colourer of fenced code (offsets relative to the code); a small built-in one covers a few languages. */
   colorize?: Colorize
+  /** Asynchronous colourer of fenced code (code-tokens.ts), tried first; while it answers, the one above covers. */
+  codeTokens?: CodeTokens
   /** The app's links (links.ts): the finder of loose links, what a gesture on a link does, its tip. */
   links?: MdLinks
 }
@@ -74,6 +77,8 @@ export interface MdEditor {
   /** How many matches the search has and which is the current one (-1 when none). */
   searchState(): { count: number; current: number }
   clearSearch(): void
+  /** Colour the fenced code again from scratch (the colours `codeTokens` names changed, as on a theme switch). */
+  refreshCodeTokens(): void
   focus(): void
   hasFocus(): boolean
   layout(): void
@@ -251,6 +256,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     searchExtension,
     widgetKitFacet.of(kit),
     opts.colorize ? colorizeFacet.of(opts.colorize) : [],
+    opts.codeTokens ? codeTokensFacet.of(opts.codeTokens) : [],
     pointer,
     opts.links ? linksExtension(opts.links) : [],
     listener,
@@ -435,6 +441,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     clearSearch() {
       if (searchStateOf(view.state).query) view.dispatch(setSearchSpec('', { caseSensitive: false }))
     },
+    refreshCodeTokens: () => refreshCodeTokens(view),
     focus: () => view.focus(),
     hasFocus: () => view.hasFocus,
     layout: () => view.requestMeasure(),
@@ -451,5 +458,6 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
 }
 
 export type { MdSearchOptions } from './find.ts'
+export type { CodeLineTokens, CodeTokens } from './code-tokens.ts'
 export type { Colorize, MdChange, MdLinkTarget, MdToken } from './syntax.ts'
 export type { MdFoundLink, MdLinks } from './links.ts'
