@@ -9,10 +9,12 @@
 import { barLayout, collapseOrder, customizationOf, presetPins, stateFor, type LevelInput, type Pin } from '../shared/actions/index.ts'
 import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow } from './ext-api.ts'
 import { icon } from './icons.ts'
-import { menuTree, type MenuTreeOps, type TreeStripPin } from './menu-tree.ts'
+import { menuCatalog, menuTree, type MenuTreeOps, type TreeStripPin } from './menu-tree.ts'
 import { applyMovePin, getMenuState, onMenuStateChange } from './menu-state.ts'
 import { pinButton } from './pin-button.ts'
 import { attachPinDrag } from './pin-drag.ts'
+import { noteSurface } from './surface-catalog.ts'
+import { isCloseRow, TAB_CLOSE_ID } from './tab-menu-basics.ts'
 import { openPinMenu } from './pin-menu.ts'
 
 /** The surface whose marks the bar shows, with the level the app gives it (as showContextMenu's surface). */
@@ -123,6 +125,8 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     // A level without the pin keeps the app's preset: the person's written pins do not count there.
     const written = can.marks.pin ? getMenuState() : { version: 1 as const }
     const tree = menuTree<ContextMenuItem>(entries, stateFor(written, surface, preset), OPS, { level: { marks: { pin: true } } })
+    // What the surface shows, read as its menu reads it, for the quick-actions screen (surface-catalog.ts).
+    noteSurface({ id: surface, ...menuCatalog<ContextMenuItem>(entries, item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined)), customization: can, preset })
     const { left, right } = barLayout(tree.strip)
     pins = [...left, ...right]
     buttons.clear()

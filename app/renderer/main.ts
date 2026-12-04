@@ -61,7 +61,8 @@ import type { Mark } from '../shared/actions/mutate.ts'
 import { applyMark, applyMovePin, getMenuState, onMenuStateChange } from './menu-state.ts'
 import { attachPinDrag } from './pin-drag.ts'
 import { openPinMenu, setPinMenuHost } from './pin-menu.ts'
-import { menuTree, type RowMarks, type TreeStripPin } from './menu-tree.ts'
+import { menuCatalog, menuTree, type CloseKind, type RowMarks, type TreeStripPin } from './menu-tree.ts'
+import { noteSurface } from './surface-catalog.ts'
 import { GROUP_SUBMENUS, groupedTabMenu, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
 import type { SearchTab } from './session-search-rules.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
@@ -4134,14 +4135,17 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     const quick = (): void => { close(false); openQuickActions(surface) }
     preset = withPreset ? presetPins(given) : undefined
     marked = stateFor(getMenuState(), surface, preset)
+    const closeKind = (item: MenuItem): CloseKind => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined)
     const tree = menuTree<MenuItem>(given, marked, {
-      closeKind: item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined),
+      closeKind,
       hiddenRow: children => ({ id: 'menu.hidden', icon: 'eye-closed', label: 'Ocultos', children, run: () => {} }),
       quickActionsRow: () => ({ id: 'menu.quick-actions', icon: 'sliders-horizontal', label: 'Ações rápidas…', run: () => openQuickActions(surface) }),
       hiddenGroupRow: group => ({ ...group, inert: true, run: () => {} }),
     }, level !== undefined ? { level } : {})
     marksOf = tree.marksOf
     const can = tree.customization
+    // What the surface shows, for the quick-actions screen to list with no menu open (surface-catalog.ts).
+    noteSurface({ id: surface, ...menuCatalog(given, closeKind), customization: can, ...(preset ? { preset } : {}) })
     // The strip is where pins go: a level without the pin has none (and no ⚙, the editor's other door, without the editor).
     if (!withStrip || (!can.marks.pin && !can.editor)) return { rows: tree.rows }
     const edit: StripEdit = { surface, customization: can, ...(preset ? { preset } : {}), close: () => close(false), ...(explicitOpener ? { opener: explicitOpener } : {}) }

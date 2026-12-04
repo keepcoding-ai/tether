@@ -94,7 +94,7 @@ const isSep = (e: unknown): e is typeof SEP => e === SEP
 const isHeading = (e: unknown): e is { heading: string } => typeof e === 'object' && e !== null && 'heading' in e
 
 /** The input read as actions and groups, the body's layout (one block per stretch between separators) and the close rows. */
-function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], ops: MenuTreeOps<I>) {
+function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (item: I) => CloseKind) {
   const actions: TreeAction<I>[] = []
   const groups: Group[] = []
   const groupItem = new Map<string, I>()
@@ -141,7 +141,7 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], ops: MenuTre
       }
       continue
     }
-    const kind = ops.closeKind(item)
+    const kind = closeKind(item)
     const id = own(item.id)
     actions.push({
       id: id ?? anonId(), label: item.label, icon: item.icon, dynamic: id === undefined || item.dynamic === true, item, part: 0,
@@ -159,7 +159,7 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], ops: MenuTre
 export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], written: ResolvedMenuState, ops: MenuTreeOps<I>, opts: MenuTreeOptions = {}): MenuTree<I> {
   const customization = customizationOf(opts.level ?? 'completo')
   const state = withinLevel(written, customization)
-  const { actions, groups, groupItem, groupHeading, markableGroups, layout } = read(entries, ops)
+  const { actions, groups, groupItem, groupHeading, markableGroups, layout } = read(entries, item => ops.closeKind(item))
   const r = resolve(actions, groups, state, { layout, customization })
 
   const allowed = (list: readonly Mark[]): readonly Mark[] => list.filter(m => customization.marks[m])
@@ -244,4 +244,26 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
     side: p.side,
   }))
   return { strip, rows, marksOf: item => marks.get(item), customization }
+}
+
+/** A group of a menu's catalog; `fixed`: its id is derived (a second group of the same name), so it takes no mark. */
+export interface CatalogGroup extends Group { fixed?: boolean }
+
+/** A menu's actions and groups as the tree reads them, without the caller's items: what the quick-actions screen lists. */
+export interface MenuCatalog {
+  actions: Action[]
+  groups: CatalogGroup[]
+}
+
+/** The catalog of `entries`: the same reading as `menuTree` (ids, groups, `dynamic`, the close block), as plain data. */
+export function menuCatalog<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (item: I) => CloseKind): MenuCatalog {
+  const { actions, groups, markableGroups } = read(entries, closeKind)
+  return {
+    actions: actions.map(a => ({
+      id: a.id, label: a.label,
+      ...(a.icon ? { icon: a.icon } : {}), ...(a.group !== undefined ? { group: a.group } : {}), ...(a.dynamic === true ? { dynamic: true } : {}),
+      ...(a.close === true ? { close: true } : {}), ...(a.closeLast === true ? { closeLast: true } : {}),
+    })),
+    groups: groups.map(g => (markableGroups.has(g.id) ? g : { ...g, fixed: true })),
+  }
 }
