@@ -5,7 +5,7 @@
 // A note is a pane like a terminal (same dockview, same layout.json), but it has no slot in tetherd: the pane
 // id carries a prefix the layout code recognizes (`isNotePanelId`) so the restore never prunes it as a slot the
 // daemon does not know. Its state for the next launch lives in the pane's params (`NoteParams`): the file's
-// path and Monaco's view state (cursor, selections, scroll, folds). That is the model the layout already has
+// path and the editor's view state (cursor, selections, scroll, folds). That is the model the layout already has
 // for the status bar (`details`): the arrangement file says what each tab shows and how, nothing else does.
 
 export const NOTE_COMPONENT = 'note'
@@ -26,8 +26,25 @@ export function newNotePanelId(now: number = Date.now(), random: number = Math.r
   return `${NOTE_PANEL_PREFIX}${now.toString(36).padStart(9, '0')}-${Math.floor(random * 36 ** 4).toString(36).padStart(4, '0')}`
 }
 
-/** Monaco's `ICodeEditorViewState` as the layout keeps it: opaque JSON (the editor reads it back). */
+/**
+ * The editor's view state as the layout keeps it: opaque JSON that the editor reads back. Monaco's `ICodeEditorViewState`
+ * for most files; the markdown editor's own (`{ v: 1, selection, top }`, app/renderer/md-editor) for markdown notes.
+ * Each engine ignores the other's (`isMarkdownView`).
+ */
 export type NoteView = Record<string, unknown>
+
+/** The markdown editor's three modes over the same text. */
+export type NoteMode = 'raw' | 'formatted' | 'rich'
+export const NOTE_MODES: readonly NoteMode[] = ['raw', 'formatted', 'rich']
+
+export function isNoteMode(value: unknown): value is NoteMode {
+  return typeof value === 'string' && (NOTE_MODES as readonly string[]).includes(value)
+}
+
+/** The view state written by the markdown editor (not Monaco's). */
+export function isMarkdownView(view: unknown): boolean {
+  return !!view && typeof view === 'object' && (view as { v?: unknown }).v === 1
+}
 
 export interface NoteParams {
   note: {
@@ -43,6 +60,8 @@ export interface NoteParams {
     lineNumbers?: boolean
     /** This editor's own word-wrap choice; absent means it follows the general setting (`extensions.note.wordWrap`). */
     wordWrap?: boolean
+    /** The markdown editor's mode for this tab; absent means the general setting (`extensions.note.markdownOpenIn`). */
+    mode?: NoteMode
   }
 }
 
@@ -51,21 +70,22 @@ export function noteParams(params: unknown): NoteParams['note'] | undefined {
   if (!params || typeof params !== 'object') return undefined
   const note = (params as { note?: unknown }).note
   if (!note || typeof note !== 'object' || typeof (note as { path?: unknown }).path !== 'string') return undefined
-  const { path, view, cwd, minimap, lineNumbers, wordWrap } = note as { path: string; view?: unknown; cwd?: unknown; minimap?: unknown; lineNumbers?: unknown; wordWrap?: unknown }
-  return { path, ...(view && typeof view === 'object' ? { view: view as NoteView } : {}), ...(typeof cwd === 'string' && cwd !== '' ? { cwd } : {}), ...(typeof minimap === 'boolean' ? { minimap } : {}), ...(typeof lineNumbers === 'boolean' ? { lineNumbers } : {}), ...(typeof wordWrap === 'boolean' ? { wordWrap } : {}) }
+  const { path, view, cwd, minimap, lineNumbers, wordWrap, mode } = note as { path: string; view?: unknown; cwd?: unknown; minimap?: unknown; lineNumbers?: unknown; wordWrap?: unknown; mode?: unknown }
+  return { path, ...(view && typeof view === 'object' ? { view: view as NoteView } : {}), ...(typeof cwd === 'string' && cwd !== '' ? { cwd } : {}), ...(typeof minimap === 'boolean' ? { minimap } : {}), ...(typeof lineNumbers === 'boolean' ? { lineNumbers } : {}), ...(typeof wordWrap === 'boolean' ? { wordWrap } : {}), ...(isNoteMode(mode) ? { mode } : {}) }
 }
 
 /**
  * The params with the note's view replaced (or the path changed); other params are kept, the opening folder too when `note` names none.
- * `minimap`, `lineNumbers` and `wordWrap`: absent keeps the stored choice, `null` clears it (back to the general setting), a boolean sets it.
+ * `minimap`, `lineNumbers`, `wordWrap` and `mode`: absent keeps the stored choice, `null` clears it (back to the general setting), a value sets it.
  */
-export function withNote(params: Record<string, unknown> | undefined, note: Omit<NoteParams['note'], 'minimap' | 'lineNumbers' | 'wordWrap'> & { minimap?: boolean | null; lineNumbers?: boolean | null; wordWrap?: boolean | null }): Record<string, unknown> {
+export function withNote(params: Record<string, unknown> | undefined, note: Omit<NoteParams['note'], 'minimap' | 'lineNumbers' | 'wordWrap' | 'mode'> & { minimap?: boolean | null; lineNumbers?: boolean | null; wordWrap?: boolean | null; mode?: NoteMode | null }): Record<string, unknown> {
   const current = noteParams(params)
   const cwd = note.cwd ?? current?.cwd
   const minimap = note.minimap === undefined ? current?.minimap : note.minimap ?? undefined
   const lineNumbers = note.lineNumbers === undefined ? current?.lineNumbers : note.lineNumbers ?? undefined
   const wordWrap = note.wordWrap === undefined ? current?.wordWrap : note.wordWrap ?? undefined
-  return { ...(params ?? {}), note: { path: note.path, ...(note.view ? { view: note.view } : {}), ...(cwd ? { cwd } : {}), ...(minimap !== undefined ? { minimap } : {}), ...(lineNumbers !== undefined ? { lineNumbers } : {}), ...(wordWrap !== undefined ? { wordWrap } : {}) } }
+  const mode = note.mode === undefined ? current?.mode : note.mode ?? undefined
+  return { ...(params ?? {}), note: { path: note.path, ...(note.view ? { view: note.view } : {}), ...(cwd ? { cwd } : {}), ...(minimap !== undefined ? { minimap } : {}), ...(lineNumbers !== undefined ? { lineNumbers } : {}), ...(wordWrap !== undefined ? { wordWrap } : {}), ...(mode !== undefined ? { mode } : {}) } }
 }
 
 /** What the tab shows: the file name. */
