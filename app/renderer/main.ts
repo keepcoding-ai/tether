@@ -54,7 +54,7 @@ import { setupToolbarOverflow } from './toolbar-overflow.ts'
 import { CLOSE_LABEL, LINK_ID, LINK_LABEL, PEEK_ID, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
 import { dynamicRowId, withExtRowIds } from './menu-row-ids.ts'
 import { groupId } from '../shared/actions/types.ts'
-import { stateFor, type ResolvedMenuState } from '../shared/actions/schema.ts'
+import { stateFor, type LevelInput, type ResolvedMenuState } from '../shared/actions/schema.ts'
 import type { Mark } from '../shared/actions/mutate.ts'
 import { applyMark, getMenuState, onMenuStateChange } from './menu-state.ts'
 import { menuTree, type RowMarks, type TreeStripPin } from './menu-tree.ts'
@@ -3997,12 +3997,14 @@ async function sendSetProfile(slot: SlotState, profileId: string | null, name: s
  * tab's menu runs it as is). `tip`: tooltip. `children`: a submenu row (menu-submenus.ts), one level; `run` is not called.
  */
 /** `dynamic`: a row of a list of live objects (menu-row-ids.ts dynamicRowId); it takes no mark (hide, star, pin). */
-interface MenuItem { id?: string; sameAs?: CoreRowId; dynamic?: boolean; icon: IconName; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
+interface MenuItem { id?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
 /** A thin line between groups of items. */
 const SEP = 'sep' as const
 /** A line naming what the items under it act on (a pad's title over its items); not an item. */
 interface MenuHeading { heading: string }
 type MenuEntry = MenuItem | MenuHeading | typeof SEP
+/** A menu's surface with the level the app gives it there (menu manifesto, "Níveis de customização"). */
+interface MenuSurface { id: string; level?: LevelInput }
 
 /**
  * The pad whose items the next context menu appends (its title, then close, move…): set by the "⋯" of a frame inside a
@@ -4052,9 +4054,12 @@ function rowIcon(name: string): SVGSVGElement[] {
  * Opened from a modal dialog it lives inside the dialog, in the top layer: outside, it would be inert and under it.
  * `surface`: the stable name of the menu ('tab', 'desk', 'pad', 'link', 'ext:<extension>:<menu>') whose marks the person's
  * menu state holds; with one the menu is drawn by menu-tree.ts (strip of pins, quick rows, body, "Ocultos ›",
- * "Ações rápidas…", close last). Without one it is drawn as given, with no customization.
+ * "Ações rápidas…", close last). Without one it is drawn as given, with no customization. The surface may come with the
+ * level the app gives it (`{ id, level }`, menu-tree.ts MenuTreeOptions); a bare name is the `completo` level.
  */
-function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpener?: HTMLElement, onClose?: () => void, surface?: string): SelectMenu | undefined {
+function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpener?: HTMLElement, onClose?: () => void, menuSurface?: string | MenuSurface): SelectMenu | undefined {
+  const surface = typeof menuSurface === 'string' ? menuSurface : menuSurface?.id
+  const level = typeof menuSurface === 'string' ? undefined : menuSurface?.level
   if (menuCapture) { menuCapture.push(...items); return undefined }
   const opener = explicitOpener ?? menuOpener
   menuOpener = undefined
@@ -4120,9 +4125,13 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       closeKind: item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined),
       hiddenRow: children => ({ id: 'menu.hidden', icon: 'eye-closed', label: 'Ocultos', children, run: () => {} }),
       quickActionsRow: () => ({ id: 'menu.quick-actions', icon: 'sliders-horizontal', label: 'Ações rápidas…', run: () => openQuickActions(surface) }),
-    })
+      hiddenGroupRow: group => ({ ...group, inert: true, run: () => {} }),
+    }, level !== undefined ? { level } : {})
     marksOf = tree.marksOf
-    return { rows: tree.rows, strip: menuStrip(tree.strip, run, quick, (pin, at) => { close(false); showContextMenu(at.left, at.bottom + 2, pin.item.children ?? [], explicitOpener) }) }
+    const can = tree.customization
+    // The strip is where pins go: a level without the pin has none (and no ⚙, the editor's other door, without the editor).
+    if (!can.marks.pin && !can.editor) return { rows: tree.rows }
+    return { rows: tree.rows, strip: menuStrip(tree.strip, run, can.editor ? quick : undefined, (pin, at) => { close(false); showContextMenu(at.left, at.bottom + 2, pin.item.children ?? [], explicitOpener) }) }
   }
   /** The slot on the right of a row that takes marks: the shortcut (or other trail) at rest, the marks under the pointer or focus. */
   const slotOf = (item: MenuItem, m: RowMarks): HTMLElement => {
@@ -4166,6 +4175,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     if (item.danger) li.classList.add('danger')
     if (item.disabled) li.setAttribute('aria-disabled', 'true')
     if (item.tip) li.title = item.tip
+    if (item.inert) li.classList.add('inert')
     li.append(...rowIcon(item.icon), ...(item.lead ? [item.lead] : []), document.createTextNode(item.label))
     if (item.checked) li.append(icon('check', 'ctx-check'))
     if (m) li.append(slotOf(item, m))
@@ -4173,7 +4183,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     if (item.attention) { const dot = document.createElement('span'); dot.className = 'attn-dot'; dot.setAttribute('aria-label', 'pede atenção'); li.append(dot) }
     li.addEventListener('click', ev => {
       ev.stopPropagation()
-      if (item.disabled) return
+      if (item.disabled || item.inert) return
       run(item)
     })
     return li
@@ -4232,10 +4242,10 @@ const MARK_LOOK: Record<Mark, { off: IconName; on: IconName; set: string; unset:
 
 /**
  * The strip of pins on top of a surface's menu: a button per pin (its icon; its label too when the pin asks for text or
- * has no icon), and the ⚙ at the far right, always there so the place of the settings never moves. A group pin opens
- * its submenu below it.
+ * has no icon), and the ⚙ at the far right, always there so the place of the settings never moves (when the level has
+ * the editor: `settings` absent, no ⚙). A group pin opens its submenu below it.
  */
-function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem) => void, settings: () => void, openGroup: (pin: TreeStripPin<MenuItem>, at: DOMRect) => void): HTMLElement {
+function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem) => void, settings: (() => void) | undefined, openGroup: (pin: TreeStripPin<MenuItem>, at: DOMRect) => void): HTMLElement {
   const li = document.createElement('li')
   li.className = 'ctx-strip'; li.setAttribute('role', 'group'); li.setAttribute('aria-label', 'Ações fixadas')
   const bar = document.createElement('div'); bar.className = 'ctx-pins'
@@ -4255,11 +4265,13 @@ function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem
     b.addEventListener('click', ev => { ev.stopPropagation(); if (pin.isGroup) openGroup(pin, b.getBoundingClientRect()); else run(pin.item) })
     bar.append(b)
   }
-  const gear = document.createElement('button'); gear.type = 'button'; gear.className = 'ctx-pins-gear'
-  gear.title = 'Ações rápidas…'; gear.setAttribute('aria-label', 'Ações rápidas…')
-  gear.append(icon('sliders-horizontal'))
-  gear.addEventListener('click', ev => { ev.stopPropagation(); settings() })
-  bar.append(gear)
+  if (settings) {
+    const gear = document.createElement('button'); gear.type = 'button'; gear.className = 'ctx-pins-gear'
+    gear.title = 'Ações rápidas…'; gear.setAttribute('aria-label', 'Ações rápidas…')
+    gear.append(icon('sliders-horizontal'))
+    gear.addEventListener('click', ev => { ev.stopPropagation(); settings() })
+    bar.append(gear)
+  }
   li.append(bar)
   return li
 }

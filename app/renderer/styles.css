@@ -1002,6 +1002,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #ctx-menu li:hover, #ctx-menu li:focus { background: var(--bg-hover-2); }
 #ctx-menu li[aria-disabled="true"] { opacity: .5; cursor: default; }
 #ctx-menu li[aria-disabled="true"]:hover { background: none; }
+/* The name of a hidden group inside "Ocultos ›": it carries the group's marks and runs nothing. */
+#ctx-menu li.inert { cursor: default; }
 #ctx-menu li .ctx-check { margin-left: auto; color: var(--accent); }
 #ctx-menu li kbd { margin-left: auto; padding-left: 16px; font: 11px var(--ui); color: var(--fg-dim); }
 #ctx-menu li.danger { color: var(--err); }

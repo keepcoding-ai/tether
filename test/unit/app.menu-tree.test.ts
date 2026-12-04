@@ -125,3 +125,93 @@ test('marksOf: a row without an id, with a taken id or dynamic takes no mark; a 
   const groups = t.rows.filter(e => e !== 'sep' && !('heading' in e) && e.label === 'G') as Item[]
   assert.deepEqual(groups.map(g => t.marksOf(g)?.id), ['group:G', undefined])
 })
+
+// ---- the levels (menu manifesto, "Níveis de customização") ----
+
+const ALL_MARKED: MenuStateDocInput = { version: 1, menus: { tab: { pins: [{ id: 'tab.rename' }], starred: ['sleep.suspend'], hidden: ['tab.peek'] } } }
+const at = (rows: readonly TreeEntry<Item>[], id: string): Item => {
+  for (const e of rows) {
+    if (e === 'sep' || 'heading' in e) continue
+    if (e.id === id) return e
+    const inner = e.children ? at(e.children, id) : undefined
+    if (inner) return inner
+  }
+  return undefined as unknown as Item
+}
+
+test('level fixo: the written marks are ignored, no row takes a mark, no "Ocultos ›" nor "Ações rápidas…"', () => {
+  const t = menuTree(menu, stateFor(ALL_MARKED, 'tab'), ops, { level: 'fixo' })
+  assert.deepEqual(t.strip, [])
+  assert.deepEqual(show(t.rows), [
+    '# Guia', 'Renomear', 'Espiar', '---',
+    'Novo > [Nota, ---, # Web, Navegador]', 'Dormir > [Hibernar, Suspender]', '---',
+    '# Explorador', 'Fechar Explorador', '---',
+    'Fechar',
+  ])
+  for (const id of ['tab.rename', 'group:Novo', 'new.note', 'tab.close']) assert.equal(t.marksOf(at(t.rows, id)), undefined, id)
+  assert.deepEqual(t.customization.marks, { hide: false, star: false, pin: false })
+  assert.equal(t.customization.editor, false)
+})
+
+test('levels marcar and ajustar: the three marks and the strip, no "Ações rápidas…"; completo adds it', () => {
+  for (const level of ['marcar', 'ajustar'] as const) {
+    const t = menuTree(menu, stateFor(ALL_MARKED, 'tab'), ops, { level })
+    assert.deepEqual(t.strip.map(p => p.id), ['tab.rename'], level)
+    assert.deepEqual(show(t.rows), [
+      'Suspender', '---',
+      '# Guia', 'Renomear', '---',
+      'Novo > [Nota, ---, # Web, Navegador]', 'Hibernar', '---',
+      '# Explorador', 'Fechar Explorador', '---',
+      'Ocultos 1 > [# Guia, Espiar]', '---',
+      'Fechar',
+    ], level)
+    assert.deepEqual(t.marksOf(at(t.rows, 'tab.rename'))?.marks, ['hide', 'pin', 'star'], level)
+    assert.deepEqual(t.marksOf(at(t.rows, 'tab.close'))?.marks, ['pin'], level)
+    assert.equal(t.customization.editor, false, level)
+  }
+  assert.equal(menuTree(menu, stateFor(ALL_MARKED, 'ajustar'), ops, { level: 'ajustar' }).customization.pinStyle, true, 'ajustar carries the pin style (M4)')
+  const full = menuTree(menu, stateFor(ALL_MARKED, 'tab'), ops, { level: 'completo' })
+  assert.ok(show(full.rows).includes('Ações rápidas…'))
+  assert.equal(full.customization.editor, true)
+  // With no level said, a surface's menu is completo.
+  assert.deepEqual(show(menuTree(menu, stateFor(ALL_MARKED, 'tab'), ops).rows), show(full.rows))
+})
+
+test('level key by key: only the hide is on, so stars and pins written are ignored and rows take the hide alone', () => {
+  const t = menuTree(menu, stateFor(ALL_MARKED, 'tab'), ops, { level: { marks: { hide: true } } })
+  assert.deepEqual(t.strip, [])
+  assert.equal(show(t.rows)[0], '# Guia', 'no quick rows')
+  assert.ok(show(t.rows).includes('Ocultos 1 > [# Guia, Espiar]'))
+  assert.deepEqual(t.marksOf(at(t.rows, 'tab.rename'))?.marks, ['hide'])
+  assert.equal(t.marksOf(at(t.rows, 'tab.close')), undefined, 'the close takes only the pin, which is off')
+})
+
+// ---- submenus an extension gives ----
+
+test('an empty submenu stays where it was given (drawn disabled by the drawer), taking no mark; a one-item group is a loose row', () => {
+  const rows: TreeEntry<Item>[] = [
+    { id: 'a', label: 'A' },
+    { id: 'group:Vazio', label: 'Vazio', children: [] },
+    { id: 'group:SoTitulo', label: 'Só título', children: [{ heading: 'Nada' }, 'sep'] },
+    { id: 'group:Um', label: 'Um', children: [{ id: 'one', label: 'Único' }] },
+    { id: 'b', label: 'B' },
+  ]
+  const t = menuTree(rows, stateFor(EMPTY, 's'), ops)
+  assert.deepEqual(show(t.rows), ['A', 'Vazio > []', 'Só título > [# Nada, ---]', 'Único', 'B', '---', 'Ações rápidas…'])
+  assert.equal(t.marksOf(t.rows[1] as Item), undefined)
+  assert.equal(t.rows[1], rows[1], 'the caller\'s own row')
+})
+
+// ---- a hidden group inside "Ocultos ›" ----
+
+test('a hidden group: inside "Ocultos ›" its name is a row with the group\'s marks (to undo the hide), over its members', () => {
+  const withTitle: MenuTreeOps<Item> = { ...ops, hiddenGroupRow: g => ({ ...g, label: `[${g.label}]` }) }
+  const t = menuTree(menu, stateFor({ version: 1, menus: { tab: { hidden: ['group:Dormir'] } } }, 'tab'), withTitle)
+  const hidden = t.rows.find(e => e !== 'sep' && !('heading' in e) && e.id === 'menu.hidden') as Item
+  assert.deepEqual(show(hidden.children!), ['[Dormir]', 'Hibernar', 'Suspender'])
+  const title = hidden.children![0] as Item
+  assert.equal(title.children, undefined, 'not a submenu: the drawer opens one level')
+  assert.deepEqual(t.marksOf(title), { id: 'group:Dormir', marks: ['hide', 'pin', 'star'] })
+  // Without the op it is a heading, as before; at level fixo nothing is hidden at all.
+  assert.deepEqual(show((of({ version: 1, menus: { tab: { hidden: ['group:Dormir'] } } }).rows.find(e => e !== 'sep' && !('heading' in e) && e.id === 'menu.hidden') as Item).children!), ['# Dormir', 'Hibernar', 'Suspender'])
+})

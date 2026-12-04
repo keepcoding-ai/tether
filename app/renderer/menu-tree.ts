@@ -4,7 +4,11 @@
 //
 // Order of the menu: the strip of pins; the quick rows (starred); the body; the settings block ("Ocultos ›" when something
 // reposes hidden, then "Ações rápidas…"); the close block. With no marks written the body is the input, in its order.
-import { groupId, isGroupId, resolve, type Action, type Group, type Mark, type ResolvedMenuState, type Row } from '../shared/actions/index.ts'
+//
+// The surface's level (menu manifesto, "Níveis de customização") decides what of that the person gets: `fixo` draws the
+// input as given (no marks, no strip, no settings block); `marcar` and `ajustar` add the three marks and the strip; `completo`
+// adds the editor's door ("Ações rápidas…", the ⚙ of the strip). A mark the level turns off is ignored in the written state.
+import { customizationOf, groupId, isGroupId, resolve, withinLevel, type Action, type Customization, type Group, type LevelInput, type Mark, type ResolvedMenuState, type Row } from '../shared/actions/index.ts'
 
 /** A row of the menu as the caller writes it: an item, a separator or a heading. */
 export type TreeEntry<I> = 'sep' | { heading: string } | I
@@ -29,6 +33,16 @@ export interface MenuTreeOps<I> {
   hiddenRow(children: TreeEntry<I>[], count: number): I
   /** The "Ações rápidas…" row (the editor of the marks). */
   quickActionsRow(): I
+  /**
+   * Inside "Ocultos ›", the row naming a hidden group over its members: it takes the group's marks (so the hide can be undone)
+   * and runs nothing. Absent: a heading with the group's name.
+   */
+  hiddenGroupRow?(group: I): I
+}
+
+export interface MenuTreeOptions {
+  /** The surface's level, by name or key by key. Default `completo` (a surface's menu with nothing said is fully open). */
+  level?: LevelInput
 }
 
 /** An action of the tree: the item it came from, and where it sat (its heading, its part of a submenu). */
@@ -62,9 +76,12 @@ export interface MenuTree<I> {
   rows: TreeEntry<I>[]
   /**
    * The marks of a row of `rows` (a submenu's rows included): none for a dynamic row, a row without a stable id (or with
-   * an id another row took first), and the rows the tree adds itself ("Ocultos ›", "Ações rápidas…").
+   * an id another row took first), the rows the tree adds itself ("Ocultos ›", "Ações rápidas…"), and every row when the
+   * level takes no mark.
    */
   marksOf(item: I): RowMarks | undefined
+  /** What the level lets the person do here: the drawer reads it for the strip (`marks.pin`) and its ⚙ (`editor`). */
+  customization: Customization
 }
 
 const ALL_MARKS: readonly Mark[] = ['hide', 'pin', 'star']
@@ -95,6 +112,13 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], ops: MenuTre
     if (isSep(e)) { layout.push([]); heading = undefined; continue }
     if (isHeading(e)) { heading = { key: headings++, text: e.heading }; continue }
     const item = e as I
+    // A submenu with no item of its own (an extension's empty group) stays where it was given, drawn disabled; it takes no
+    // mark, having nothing to act on.
+    if (item.children && !item.children.some(c => !isSep(c) && !isHeading(c) && !(c as I).children)) {
+      actions.push({ id: anonId(), label: item.label, icon: item.icon, dynamic: true, item, part: 0, ...(heading ? { heading } : {}) })
+      layout[layout.length - 1]!.push(actions[actions.length - 1]!.id)
+      continue
+    }
     if (item.children) {
       const stable = own(item.id !== undefined && isGroupId(item.id) ? item.id : groupId(item.label))
       const gid = stable ?? own(groupId(`${item.label}#${anon++}`))!
@@ -130,14 +154,20 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], ops: MenuTre
  * The menu of `entries` with the marks of `state`. The rows come back as the caller's own objects; a group comes back as
  * its submenu row with the members that are drawn there, its separators and headings included.
  */
-export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], state: ResolvedMenuState, ops: MenuTreeOps<I>): MenuTree<I> {
+export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], written: ResolvedMenuState, ops: MenuTreeOps<I>, opts: MenuTreeOptions = {}): MenuTree<I> {
+  const customization = customizationOf(opts.level ?? 'completo')
+  const state = withinLevel(written, customization)
   const { actions, groups, groupItem, groupHeading, markableGroups, layout } = read(entries, ops)
-  const r = resolve(actions, groups, state, { layout })
+  const r = resolve(actions, groups, state, { layout, customization })
 
+  const allowed = (list: readonly Mark[]): readonly Mark[] => list.filter(m => customization.marks[m])
+  const rowMarks = allowed(ALL_MARKS)
+  const closeMarks = allowed(CLOSE_MARKS)
   const marks = new Map<I, RowMarks>()
+  const mark = (item: I, id: string, list: readonly Mark[]): void => { if (list.length > 0) marks.set(item, { id, marks: list }) }
   for (const a of actions) {
     if (a.dynamic === true) continue
-    marks.set(a.item, { id: a.id, marks: a.close === true || a.closeLast === true ? CLOSE_MARKS : ALL_MARKS })
+    mark(a.item, a.id, a.close === true || a.closeLast === true ? closeMarks : rowMarks)
   }
 
   /** A group's members as its submenu's rows: a separator between two parts, a heading where it changes. */
@@ -156,7 +186,16 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], s
   }
   const submenu = (gid: string, list: readonly TreeAction<I>[]): I => {
     const row: I = { ...groupItem.get(gid)!, children: members(list) }
-    if (markableGroups.has(gid)) marks.set(row, { id: gid, marks: ALL_MARKS })
+    if (markableGroups.has(gid)) mark(row, gid, rowMarks)
+    return row
+  }
+
+  /** The row naming a hidden group inside "Ocultos ›": with the group's marks, so its hide can be undone there. */
+  const groupTitle = (gid: string, label: string): TreeEntry<I> => {
+    if (!ops.hiddenGroupRow) return { heading: label }
+    const { children: _children, ...rest } = groupItem.get(gid)!
+    const row = ops.hiddenGroupRow(rest as I)
+    if (markableGroups.has(gid)) mark(row, gid, rowMarks)
     return row
   }
 
@@ -170,7 +209,7 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], s
       shown = heading?.key
       if (row.kind === 'action') out.push(row.action.item)
       // Inside "Ocultos ›" a group is its name over its rows: the drawer opens one level of submenu.
-      else if (flatGroups) out.push({ heading: row.group.label }, ...members(row.actions).filter(e => !isHeading(e)))
+      else if (flatGroups) out.push(groupTitle(row.group.id, row.group.label), ...members(row.actions).filter(e => !isHeading(e)))
       else out.push(submenu(row.group.id, row.actions))
     }
     return out
@@ -188,7 +227,7 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], s
 
   const settings: I[] = []
   if (r.hiddenCount > 0) settings.push(ops.hiddenRow(join(r.hidden.map(b => block(b, true))), r.hiddenCount))
-  settings.push(ops.quickActionsRow())
+  if (customization.editor) settings.push(ops.quickActionsRow())
 
   // The close block is the last one, and 'Fechar' its last row: nothing comes after it, whatever came after it in the input.
   const rows = join([block(r.starred), ...r.body.map(b => block(b)), settings, r.close.map(a => a.item)])
@@ -200,5 +239,5 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], s
     text: p.text,
     hasIcon: p.hasIcon,
   }))
-  return { strip, rows, marksOf: item => marks.get(item) }
+  return { strip, rows, marksOf: item => marks.get(item), customization }
 }
