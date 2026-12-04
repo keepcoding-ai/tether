@@ -20,7 +20,8 @@ import type { FixedBinding } from '../../app/renderer/keybindings-rules.ts'
 import { fileOpenFailedSituation, type OpenFileOptions } from '../../app/renderer/file-open.ts'
 import { isHtmlPath, isImagePath, isPreviewablePath, isSvgPath, newPreviewPanelId, withPreview } from '../../app/shared/preview.ts'
 import { stripTether } from '../../app/shared/tether-folder.ts'
-import { cleanNoteName, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote } from '../../app/shared/notes.ts'
+import { cleanNoteName, isNoteMode, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type NoteMode } from '../../app/shared/notes.ts'
+import { openMarkdownLink } from '../../app/renderer/note-md-links.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { noteConflictChoice } from './conflict-choice.ts'
 import { noteConflictSituation, noteGitignoreSituation, noteSaveAsFailedSituation } from './situations.ts'
@@ -51,6 +52,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   const wordWrap = (): boolean => ui.settings.get<boolean>('wordWrap') ?? true
   const minimap = (): boolean => ui.settings.get<boolean>('minimap') ?? true
   const lineNumbers = (): boolean => ui.settings.get<boolean>('lineNumbers') ?? true
+  const markdownOpenIn = (): NoteMode => { const v = ui.settings.get<string>('markdownOpenIn'); return isNoteMode(v) ? v : 'rich' }
   const activeId = (): string | undefined => ui.panes.activeId()
   const setActive = (id: string): void => ui.panes.find(id)?.api.setActive()
 
@@ -70,13 +72,13 @@ export function activate(ui: TetherUi): IDisposable[] {
       // The actions stay registered while the focus is on a transient surface (the palette lists them); the next
       // focused note replaces them, and a disposed note removes its own.
       if (focused) { editorCommandsOff?.dispose(); editorCommandsOff = ui.commands.register(...panel.commands()); editorCommandsOwner = panel }
-      else if (editorCommandsOwner === panel && !panel.editor) { editorCommandsOff?.dispose(); editorCommandsOff = undefined; editorCommandsOwner = undefined }
+      else if (editorCommandsOwner === panel && panel.isDisposed) { editorCommandsOff?.dispose(); editorCommandsOff = undefined; editorCommandsOwner = undefined }
     },
     onViewChange: panel => {
       const p = ui.panes.find(panel.id)
       if (!p) return
       const view = panel.viewState()
-      p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null }))
+      p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null, mode: panel.modeOverride ?? null }))
       ui.layout.scheduleSave()
     },
     onDirtyChange: panel => ui.panes.refreshTab(panel.id),
@@ -85,6 +87,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     onSourceChange: panel => { for (const p of previewsOf(panel.path)) p.sourceChanged() },
     onScroll: panel => { for (const p of previewsOf(panel.path)) p.editorScrolled(panel) },
     onPathChange: (panel, from) => { for (const p of previewsOf(from)) p.setPath(panel.path) },
+    getMarkdownMode: markdownOpenIn,
+    openLink: (panel, target) => { void openMarkdownLink(target, panel.path) },
   }
 
   /** Adds the pane of a note (in the reference's group by default, or at `target` relative to it). */
@@ -485,7 +489,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     settle: id => notes.get(id)?.settle() ?? true,
     focus: id => notes.get(id)?.focus(),
     // The preview family's commands act on a note whose file can be previewed (markdown or HTML).
-    contextFlags: id => isPreviewablePath(notes.get(id)?.path ?? '') ? ['markdown.note'] : [],
+    // 'note.markdown': the tab is drawn by the markdown editor (its modes apply).
+    contextFlags: id => { const n = notes.get(id); return [...(isPreviewablePath(n?.path ?? '') ? ['markdown.note'] : []), ...(n?.isMarkdown ? ['note.markdown'] : [])] },
     closedEntry: id => {
       const path = notes.get(id)?.path
       if (path === undefined) return undefined
@@ -497,7 +502,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     // The tab strip's "prévia ao lado" button.
     canPreviewSide: id => { const n = notes.get(id); return !!n && isPreviewablePath(n.path) },
     previewSide: id => { openPreview({ side: true, reference: id }) },
-    // A two-key chord whose second key is the editor's (Ctrl+K Ctrl+C…): Monaco runs it.
+    // A two-key chord whose second key is the editor's (Ctrl+K Ctrl+C…): Monaco runs it (a markdown note has none).
     editorChord: (id, first, second) => { const ed = notes.get(id)?.editor; return !!ed && !!editorChordCommand(ed, first, second) },
     runEditorChord: (id, first, ev) => { const ed = notes.get(id)?.editor; if (ed) runEditorChord(ed, first, ev) },
   }
@@ -527,6 +532,10 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('note.line-numbers', () => { const n = notes.get(activeNoteId() ?? ''); n?.setLineNumbersOverride(!n.lineNumbersEnabled()) }),
     ui.commands.registerCommand('note.line-numbers.reset', () => notes.get(activeNoteId() ?? '')?.setLineNumbersOverride(undefined)),
     ui.commands.registerCommand('note.minimap.reset', () => notes.get(activeNoteId() ?? '')?.setMinimapOverride(undefined)),
+    ui.commands.registerCommand('note.mode.raw', () => notes.get(activeNoteId() ?? '')?.setMode('raw')),
+    ui.commands.registerCommand('note.mode.formatted', () => notes.get(activeNoteId() ?? '')?.setMode('formatted')),
+    ui.commands.registerCommand('note.mode.rich', () => notes.get(activeNoteId() ?? '')?.setMode('rich')),
+    ui.commands.registerCommand('note.mode.cycle', () => notes.get(activeNoteId() ?? '')?.cycleMode()),
   )
 
   // ---------- chooser items ----------
@@ -654,7 +663,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     setting: lineNumbers(),
     editors: [...notes.values()].map(n => ({ id: n.id, override: n.lineNumbersOverride ?? null, enabled: n.lineNumbersEnabled(), shown: n.lineNumbersShown(), visible: n.element.offsetWidth > 0 })),
   }))
-  ui.test.expose('scrollNote', (id: string, top: number) => { notes.get(id)?.editor?.setScrollTop(top, 1 /* ScrollType.Immediate */) })
+  ui.test.expose('scrollNote', (id: string, top: number) => { notes.get(id)?.setScrollTop(top) })
   ui.test.expose('previews', () => [...previews.values()].flatMap(p => (p instanceof PreviewPanel ? [p.snapshot()] : [])))
   ui.test.expose('preview', (id: string) => { const p = previews.get(id); return p instanceof PreviewPanel ? p.snapshot() : undefined })
   ui.test.expose('previewRect', (id: string, selector: string) => { const p = previews.get(id); return p instanceof PreviewPanel ? p.rectOf(selector) : undefined })

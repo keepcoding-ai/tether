@@ -1,5 +1,11 @@
-// One dockview panel = one note: a Monaco editor (app/renderer/monaco.ts) over a markdown file. The pane has no
-// slot in tetherd; its identity is the file (pane params, app/shared/notes.ts) and its text lives only on disk:
+// One dockview panel = one note: an editor over a text file. The pane has no slot in tetherd; its identity is the file
+// (pane params, app/shared/notes.ts) and its text lives only on disk. The file's buffer is always Monaco's text model,
+// shared by uri between the tabs on one file; what draws it depends on the language Monaco gives the file:
+//   - markdown: the markdown editor (app/renderer/md-editor, CodeMirror) is the view, one per tab, and mirrors the model
+//     both ways by ranges (typing → model edits; any other change of the model → the editor's external edit). No Monaco
+//     editor is attached to such a model;
+//   - anything else: a Monaco editor (app/renderer/monaco.ts) on the model.
+// Everything below about the file (saving, conflicts, rename) works on the model and does not know which view draws it:
 //   - every change is written after a short pause (atomic write in main), so a killed app loses at most the
 //     last fraction of a second of typing; the page's unload flushes what is still pending. The file is read first: a
 //     version the note does not know is asked about, and nothing is written while the read fails (a flush cannot wait for it);
@@ -20,7 +26,8 @@ import { terminalFontOptions, type TerminalAppearance } from '../shared/terminal
 import type { ColorScheme } from '../shared/theme.ts'
 import type { NoteRead, NoteWritten } from '../shared/api.ts'
 import type { LineColumn } from '../shared/file-open.ts'
-import { externalChangeAction, noteParams, noteTitle, type NoteView } from '../shared/notes.ts'
+import { externalChangeAction, isMarkdownView, NOTE_MODES, noteParams, noteTitle, type NoteMode, type NoteView } from '../shared/notes.ts'
+import { createMarkdownEditor, type MdAppearance, type MdChange, type MdEditor, type MdLinkTarget } from './md-editor/editor.ts'
 
 /** How long after the last keystroke the text is written. */
 export const NOTE_SAVE_DEBOUNCE_MS = 300
@@ -75,6 +82,60 @@ export interface NoteHost {
   onScroll(panel: NotePanel): void
   /** The note now lives at another path (renamed or saved as). */
   onPathChange(panel: NotePanel, from: string): void
+  /** The mode a markdown note opens in when its tab has none of its own (settings.json `extensions.note.markdownOpenIn`). */
+  getMarkdownMode(): NoteMode
+  /** Ctrl+click on a link in the markdown editor. */
+  openLink(panel: NotePanel, target: MdLinkTarget): void
+}
+
+/** The markdown editor's look for the app's appearance (the terminal font, as the Monaco editor uses it). */
+function mdAppearance(appearance: TerminalAppearance): MdAppearance {
+  const font = terminalFontOptions(appearance)
+  return { fontFamily: font.fontFamily, fontSize: font.fontSize, fontWeight: font.fontWeight, lineHeight: font.lineHeight, ligatures: appearance.ligatures }
+}
+
+/** Width of the rich mode's text column, px (until the preferences screen sets it). */
+const RICH_WIDTH = 820
+
+/** Monaco's `EndOfLinePreference.LF`: the model's text with "\n" breaks, as the markdown editor holds it. */
+const EOL_LF = 1 as monaco.editor.EndOfLinePreference.LF
+
+/**
+ * The model position of an offset of the markdown editor's text. The editor counts every line break as one character;
+ * the model counts its own EOL ("\r\n" in a CRLF file: two), so each break before the position adds one.
+ */
+function modelPositionOf(model: monaco.editor.ITextModel, offset: number): monaco.IPosition {
+  const extra = model.getEOL().length - 1
+  if (extra === 0) return model.getPositionAt(offset)
+  // The editor's offset of the start of line n; the last line starting at or before `offset` holds it.
+  const lineStart = (n: number): number => model.getOffsetAt({ lineNumber: n, column: 1 }) - (n - 1) * extra
+  let lo = 1, hi = model.getLineCount()
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (lineStart(mid) <= offset) lo = mid
+    else hi = mid - 1
+  }
+  return { lineNumber: lo, column: Math.min(offset - lineStart(lo) + 1, model.getLineMaxColumn(lo)) }
+}
+
+/**
+ * The smallest run of whole lines that turns `a` into `b`: [from, to) in `a` and what replaces it. Whole lines keep a
+ * "\r\n" pair together, and the cursor on an untouched line stays where it is.
+ */
+function changedLines(a: string, b: string): { from: number; to: number; insert: string } | undefined {
+  if (a === b) return undefined
+  const max = Math.min(a.length, b.length)
+  let p = 0
+  while (p < max && a.charCodeAt(p) === b.charCodeAt(p)) p++
+  let s = 0
+  while (s < max - p && a.charCodeAt(a.length - 1 - s) === b.charCodeAt(b.length - 1 - s)) s++
+  p = p === 0 ? 0 : a.lastIndexOf('\n', p - 1) + 1
+  const end = a.length - s
+  if (end > 0 && end < a.length && a[end - 1] !== '\n') {
+    const nl = a.indexOf('\n', end)
+    s = nl < 0 ? 0 : a.length - (nl + 1)
+  }
+  return { from: p, to: a.length - s, insert: b.slice(p, b.length - s) }
 }
 
 /** What a test reads of a note. */
@@ -176,8 +237,19 @@ export class NotePanel implements IContentRenderer {
   path = ''
   /** The folder the file was opened from (Quick Open's root), when it was. */
   cwd: string | undefined
+  /** The Monaco editor, for a file that is not markdown (undefined for a markdown note: see `md`). */
   editor: Editor | undefined
+  /** The markdown editor of a markdown note, built once its text is read (its undo history starts at the file's text). */
+  md: MdEditor | undefined
+  /** This tab's own markdown mode (undefined: follows the general setting). Persisted in the pane params. */
+  modeOverride: NoteMode | undefined
   private model: monaco.editor.ITextModel | undefined
+  /** The model is being changed by this tab's own typing: its change event is not mirrored back into this tab's editor. */
+  private mirroring = false
+  /** This tab's subscription to its model (markdown notes). */
+  private modelSub: { dispose(): void } | undefined
+  /** What the view (Monaco editor or markdown editor) registered: goes with the view. */
+  private readonly viewDisposers: Array<{ dispose(): void }> = []
   private api: DockviewPanelApi | undefined
   private readonly host: NoteHost
   private readonly editorHost: HTMLElement
@@ -227,6 +299,8 @@ export class NotePanel implements IContentRenderer {
     this.notices.conflict.row.append(resolve)
     notices.append(this.notices.conflict.row, this.notices.failure.row)
     this.element.append(notices, this.editorHost, root)
+    // A wheel turn is the person taking over the scroll: the saved view stops being re-applied.
+    this.editorHost.addEventListener('wheel', () => { this.pendingView = undefined }, { passive: true })
   }
 
   init(params: GroupPanelPartInitParameters): void {
@@ -243,6 +317,7 @@ export class NotePanel implements IContentRenderer {
     this.minimapOverride = note.minimap
     this.lineNumbersOverride = note.lineNumbers
     this.wordWrapOverride = note.wordWrap
+    this.modeOverride = note.mode
     this.initialView = note.view
     this.createEditor()
     this.disposers.push(followActive(params.api, () => this.focus()))
@@ -250,16 +325,24 @@ export class NotePanel implements IContentRenderer {
   }
 
   private createEditor(): void {
-    const appearance = this.host.getAppearance()
-    const font = terminalFontOptions(appearance)
-    const theme = defineTheme(this.host.getScheme())
     const uri = monaco.Uri.file(this.path)
     // No language named: Monaco takes it from the file's extension (markdown for notes, the type for files Quick Open opens).
     this.model = monaco.editor.getModel(uri) ?? monaco.editor.createModel('', undefined, uri)
     this.file = noteFileOf(this.model)
     this.file.panels.add(this)
+    // A markdown note's editor is built by `load`, over the text read.
+    if (!this.isMarkdown) this.createMonaco(this.model)
+  }
+
+  /** The file is markdown (by its extension, as Monaco names the model's language): the markdown editor draws it. */
+  get isMarkdown(): boolean { return this.model?.getLanguageId() === 'markdown' }
+
+  private createMonaco(model: monaco.editor.ITextModel): void {
+    const appearance = this.host.getAppearance()
+    const font = terminalFontOptions(appearance)
+    const theme = defineTheme(this.host.getScheme())
     this.editor = monaco.editor.create(this.editorHost, {
-      model: this.model,
+      model,
       theme,
       automaticLayout: true,
       fontFamily: font.fontFamily,
@@ -302,34 +385,175 @@ export class NotePanel implements IContentRenderer {
     })
     const editor = this.editor
     // Completion is on for JSON only (the language service completes settings.json from its schema); notes and other files keep it off.
-    if (this.model.getLanguageId() === 'json') {
+    if (model.getLanguageId() === 'json') {
       editor.updateOptions({ quickSuggestions: { strings: true, other: true, comments: false }, suggestOnTriggerCharacters: true, acceptSuggestionOnEnter: 'on', tabCompletion: 'on' })
     }
     // Right click on a link: the link's rows on top of the editor's menu (monaco-links.ts).
     installNoteLinkMenu(editor, () => this.path.replace(/[\\/][^\\/]*$/, ''))
-    // A wheel turn is the person taking over the scroll: the saved view stops being re-applied.
-    this.editorHost.addEventListener('wheel', () => { this.pendingView = undefined }, { passive: true })
     // VS Code's Alt+Z, which Monaco alone does not ship.
     editor.addAction({
       id: 'tether.toggleWordWrap', label: 'Alternar quebra de linha', keybindings: [monaco.KeyMod.Alt | monaco.KeyCode.KeyZ],
       run: () => this.host.toggleWordWrap(),
     })
-    this.disposers.push(
-      editor.onDidChangeModelContent(() => { this.pendingView = undefined; this.scheduleSave(); this.scheduleView(); this.syncDirty(); if (this.loaded) this.host.onSourceChange(this) }),
+    this.viewDisposers.push(
+      editor.onDidChangeModelContent(() => this.contentChanged()),
       editor.onDidChangeCursorSelection(e => { if (e.reason === monaco.editor.CursorChangeReason.Explicit) this.pendingView = undefined; this.scheduleView() }),
       editor.onDidScrollChange(() => { this.scheduleView(); this.scrolled() }),
       editor.onDidChangeHiddenAreas(() => this.scheduleView()),
       // The restored scroll is clamped to the viewport the editor had at the time (a tab still hidden, a window
       // the OS resizes right after): the saved view is applied again on the layouts that follow, for a moment.
       editor.onDidLayoutChange(() => this.reapplyPendingView()),
-      editor.onDidFocusEditorWidget(() => { this.focused = true; this.host.onFocus(this, true) }),
-      editor.onDidBlurEditorWidget(() => { this.focused = false; this.flushView(); this.host.onFocus(this, false) }),
+      editor.onDidFocusEditorWidget(() => this.focusChanged(true)),
+      editor.onDidBlurEditorWidget(() => this.focusChanged(false)),
     )
+  }
+
+  /** The text of the model changed (typed, loaded, reloaded, replaced by another tab or by a search). */
+  private contentChanged(): void {
+    this.pendingView = undefined
+    this.scheduleSave()
+    this.scheduleView()
+    this.syncDirty()
+    if (this.loaded) this.host.onSourceChange(this)
+  }
+
+  private focusChanged(focused: boolean): void {
+    this.focused = focused
+    if (!focused) this.flushView()
+    this.host.onFocus(this, focused)
+  }
+
+  // ---------- the markdown editor, a view of the model ----------
+
+  /** Builds the markdown editor over the model's text and starts mirroring (the note was read). */
+  private createMd(): void {
+    const model = this.model
+    if (this.md || !model) return
+    this.md = createMarkdownEditor(this.editorHost, {
+      text: model.getValue(EOL_LF),
+      mode: this.mode(),
+      appearance: mdAppearance(this.host.getAppearance()),
+      wordWrap: this.wordWrapEnabled(),
+      lineNumbers: this.lineNumbersEnabled(),
+      bigHeadings: true,
+      richFont: 'ui',
+      richWidth: RICH_WIDTH,
+      // Only typing goes to the model; an external edit came from it.
+      onChange: change => { if (change.origin === 'user') this.mirrorToModel(change.changes, change.text) },
+      onSelection: () => this.scheduleView(),
+      onScroll: () => { this.scheduleView(); this.scrolled() },
+      onFocus: () => this.focusChanged(true),
+      onBlur: () => this.focusChanged(false),
+      openLink: target => this.host.openLink(this, target),
+    })
+    this.watchModel()
+  }
+
+  /** Listens to the model this tab shows now (markdown notes: the Monaco editor listens by itself otherwise). */
+  private watchModel(): void {
+    this.modelSub?.dispose()
+    const model = this.model
+    this.modelSub = model?.onDidChangeContent(e => {
+      if (this.md && !this.mirroring) this.mirrorFromModel(model, e)
+      this.contentChanged()
+    })
+  }
+
+  /** The editor's text is the model's (a change both missed, or a model swapped under it): set it as an external edit. */
+  private syncMdFromModel(): void {
+    const want = this.model?.getValue(EOL_LF)
+    if (this.md && want !== undefined && this.md.getText() !== want) this.md.applyExternal({ fullText: want })
+  }
+
+  /** Typing in the markdown editor: the same ranges replaced in the model (in the model's EOL). */
+  private mirrorToModel(changes: readonly MdChange[], text: () => string): void {
+    const model = this.model
+    if (!model) return
+    const eol = model.getEOL()
+    const toModel = (s: string): string => (eol === '\n' ? s : s.replace(/\n/g, eol))
+    const ops = changes.map(c => {
+      const start = modelPositionOf(model, c.from)
+      const end = c.to === c.from ? start : modelPositionOf(model, c.to)
+      return { range: { startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column }, text: toModel(c.insert) }
+    })
+    this.mirroring = true
+    try {
+      model.applyEdits(ops)
+      const want = text()
+      if (model.getValue(EOL_LF) !== want) {
+        // Never two texts for one file: the editor's, which the person just typed into, wins.
+        console.error(`nota ${this.path}: o espelho do editor divergiu do arquivo em memória; texto do editor adotado`)
+        model.applyEdits([{ range: model.getFullModelRange(), text: toModel(want) }])
+      }
+    } finally {
+      this.mirroring = false
+    }
+  }
+
+  /** A change of the model that this tab did not type: the same ranges, as an external edit of its markdown editor. */
+  private mirrorFromModel(model: monaco.editor.ITextModel, e: monaco.editor.IModelContentChangedEvent): void {
+    const md = this.md
+    if (!md || model !== this.model) return
+    const extra = model.getEOL().length - 1
+    if (!e.isFlush) {
+      md.applyExternal(e.changes.map(c => ({
+        from: c.rangeOffset - (c.range.startLineNumber - 1) * extra,
+        to: c.rangeOffset + c.rangeLength - (c.range.endLineNumber - 1) * extra,
+        insert: extra ? c.text.replace(/\r\n?/g, '\n') : c.text,
+      })))
+    }
+    const want = model.getValue(EOL_LF)
+    if (md.getText() !== want) {
+      if (!e.isFlush) console.error(`nota ${this.path}: o espelho do arquivo em memória divergiu do editor; texto do arquivo adotado`)
+      md.applyExternal({ fullText: want })
+    }
+  }
+
+  /** The markdown mode in force: this tab's own, else the general setting. */
+  mode(): NoteMode { return this.modeOverride ?? this.host.getMarkdownMode() }
+
+  /** "Nota: modo …": this tab's mode, kept in its params. The text is not touched. */
+  setMode(mode: NoteMode): void {
+    if (!this.isMarkdown) return
+    this.modeOverride = mode
+    this.md?.setMode(mode)
+    this.flushView()
+  }
+
+  /** "Nota: alternar modo": the next of Cru, Formatado, Rico. */
+  cycleMode(): void {
+    const at = NOTE_MODES.indexOf(this.md?.getMode() ?? this.mode())
+    this.setMode(NOTE_MODES[(at + 1) % NOTE_MODES.length]!)
+  }
+
+  /** Drops the view (Monaco editor or markdown editor) and what it registered; the model stays. */
+  private disposeView(): void {
+    for (const d of this.viewDisposers.splice(0)) d.dispose()
+    this.modelSub?.dispose()
+    this.modelSub = undefined
+    this.editor?.dispose()
+    this.editor = undefined
+    this.md?.dispose()
+    this.md = undefined
   }
 
   /** The saved view still to settle (dropped at the first thing the person does in the editor). */
   private pendingView: NoteView | undefined
   private pendingUntil = 0
+
+  /** The view saved in the params, by the engine that wrote it: the other engine's is ignored (opens at the top). */
+  private restoreInitialView(view: NoteView): void {
+    if (this.md) {
+      if (isMarkdownView(view)) this.md.restoreViewState(view)
+      return
+    }
+    if (!this.editor || isMarkdownView(view)) return
+    try {
+      this.editor.restoreViewState(view as unknown as ViewState)
+      this.pendingView = view
+      this.pendingUntil = Date.now() + VIEW_SETTLE_MS
+    } catch (err) { console.warn(`nota ${this.id}: estado da visão ignorado`, err) }
+  }
 
   private reapplyPendingView(): void {
     if (!this.pendingView || !this.editor) return
@@ -349,15 +573,16 @@ export class NotePanel implements IContentRenderer {
       r = await this.readFile(path)
     } while (path !== this.path && !this.disposed)
     this.loading = false
-    if (this.disposed || !this.model || !this.editor) return
+    if (this.disposed || !this.model) return
     if (!r.ok && !r.missing) {
       // Not an empty note: the text is unknown, so there is nothing to edit nor to write (`loaded` stays false).
-      this.editor.updateOptions({ readOnly: true })
+      // A markdown note has no editor yet: there is nothing to type into.
+      this.editor?.updateOptions({ readOnly: true })
       this.showState('x-circle', 'Não foi possível ler a nota', r.message, true)
       if (this.api) focusIfStillActive(this.api, () => this.focus())
       return
     }
-    this.editor.updateOptions({ readOnly: false })
+    this.editor?.updateOptions({ readOnly: false })
     this.hideState()
     // Another tab has the file: its text (maybe not written yet) stays, and what the disk holds is judged as any change.
     const shared = this.loadedPanel() !== undefined
@@ -368,14 +593,9 @@ export class NotePanel implements IContentRenderer {
       this.model.setValue(text)
     }
     this.loaded = true
+    if (this.isMarkdown) this.createMd()
     this.showNotice()
-    if (this.initialView) {
-      try {
-        this.editor.restoreViewState(this.initialView as unknown as ViewState)
-        this.pendingView = this.initialView
-        this.pendingUntil = Date.now() + VIEW_SETTLE_MS
-      } catch (err) { console.warn(`nota ${this.id}: estado da visão ignorado`, err) }
-    }
+    if (this.initialView) this.restoreInitialView(this.initialView)
     this.syncDirty()
     this.watch()
     if (shared) void this.onExternalChange()
@@ -388,7 +608,16 @@ export class NotePanel implements IContentRenderer {
 
   /** Puts the cursor at a line (and column), centred, as Quick Open's `file:42:7` asks; waits for the text when it is still loading. */
   reveal(pos: LineColumn): void {
-    if (!this.loaded || !this.editor || !this.model) { this.pendingReveal = pos; return }
+    if (!this.loaded || (!this.editor && !this.md) || !this.model) { this.pendingReveal = pos; return }
+    if (this.md) {
+      // The markdown editor clamps to its text.
+      const column = pos.column ?? 1
+      if (pos.endLine !== undefined || pos.endColumn !== undefined) this.md.reveal(pos.line, column, pos.endLine ?? pos.line, pos.endColumn ?? column)
+      else this.md.reveal(pos.line, column)
+      this.scheduleView()
+      return
+    }
+    if (!this.editor) return
     const lineNumber = Math.min(Math.max(1, pos.line), this.model.getLineCount())
     const column = Math.min(Math.max(1, pos.column ?? 1), this.model.getLineMaxColumn(lineNumber))
     this.pendingView = undefined
@@ -414,7 +643,17 @@ export class NotePanel implements IContentRenderer {
   /** Where the editor stopped after a scroll the preview asked for: its scroll event, whenever it comes, is the echo. */
   private expectedTop: number | undefined
 
+  /** The markdown editor's version of `expectedTop`: the source line it was asked to put at the top (it settles over a few frames). */
+  private expectedLine: number | undefined
+
   private scrolled(): void {
+    if (this.md) {
+      if (this.expectedLine !== undefined && Math.abs(this.md.topLine() - this.expectedLine) <= 0.05) return
+      if (performance.now() < this.syncSuppressUntil) return
+      this.expectedLine = undefined
+      this.host.onScroll(this)
+      return
+    }
     const top = this.editor?.getScrollTop() ?? 0
     if (this.expectedTop !== undefined && Math.abs(top - this.expectedTop) <= 1.5) return
     this.expectedTop = undefined
@@ -429,6 +668,7 @@ export class NotePanel implements IContentRenderer {
 
   /** The source line at the top of the editor, 0-based and fractional (3.5: halfway down the fourth line), by what is drawn (wrapped and folded lines count as they look). */
   topLine(): number {
+    if (this.md) return this.md.topLine()
     const e = this.editor
     if (!e) return 0
     const first = e.getVisibleRanges()[0]?.startLineNumber ?? 1
@@ -440,6 +680,12 @@ export class NotePanel implements IContentRenderer {
 
   /** Scrolls so that source line `line` (0-based, fractional) is at the top; the echo is not told back to the preview. */
   scrollToLine(line: number): void {
+    if (this.md) {
+      this.syncSuppressUntil = performance.now() + SYNC_ECHO_MS
+      this.expectedLine = line
+      this.md.scrollToLine(line)
+      return
+    }
     const e = this.editor
     if (!e || !this.model) return
     const whole = Math.min(this.model.getLineCount() - 1, Math.max(0, Math.floor(line)))
@@ -797,11 +1043,22 @@ export class NotePanel implements IContentRenderer {
 
   /** The disk's text into the editor, as one undoable edit, with the cursor where it was (clamped by Monaco). */
   private replaceText(text: string): void {
-    if (!this.editor || !this.model) return
-    const view = this.editor.saveViewState()
-    this.editor.executeEdits('disk', [{ range: this.model.getFullModelRange(), text }])
-    this.editor.pushUndoStop()
-    if (view) this.editor.restoreViewState(view)
+    if (!this.model) return
+    if (this.editor) {
+      const view = this.editor.saveViewState()
+      this.editor.executeEdits('disk', [{ range: this.model.getFullModelRange(), text }])
+      this.editor.pushUndoStop()
+      if (view) this.editor.restoreViewState(view)
+    } else if (this.md) {
+      // Only the lines that changed: every markdown tab on the file gets them as one undoable edit, its cursor mapped through it.
+      const model = this.model
+      const change = changedLines(model.getValue(), text)
+      if (change) {
+        const start = model.getPositionAt(change.from)
+        const end = model.getPositionAt(change.to)
+        model.applyEdits([{ range: { startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column }, text: change.insert }])
+      }
+    } else return
     this.file.unconfirmed = [] // someone else wrote after us
     this.markSaved(this.file, text)
     this.scheduleView()
@@ -829,12 +1086,12 @@ export class NotePanel implements IContentRenderer {
    * What is known of the disk, and an open conflict, go with the text.
    */
   private rebindModel(): void {
-    if (!this.editor || !this.model) return
+    if (!this.model) return
     const uri = monaco.Uri.file(this.path)
     if (this.model.uri.toString() === uri.toString()) return
     const old = this.model
     const text = old.getValue()
-    const view = this.editor.saveViewState()
+    const view = this.editor?.saveViewState()
     const existing = monaco.editor.getModel(uri)
     // Not read yet: there is no text of this note to take along (and none to put over another tab's).
     if (this.loaded && existing && existing.getValue() !== text) existing.setValue(text)
@@ -849,9 +1106,37 @@ export class NotePanel implements IContentRenderer {
       if (from.readTimer) this.readLater(this.file)
     }
     this.leaveFile(from)
-    this.editor.setModel(this.model)
+    this.rebindView(view)
+    if (!this.modelInUse(old)) old.dispose()
+  }
+
+  /**
+   * The view follows the model `rebindModel` just put in place. A new extension may change the language: markdown
+   * gets the markdown editor, anything else Monaco (the undo history and the view state stay with the old view).
+   */
+  private rebindView(view: monaco.editor.ICodeEditorViewState | null | undefined): void {
+    const model = this.model
+    if (!model) return
+    if (this.isMarkdown) {
+      if (this.editor) this.disposeView()
+      if (this.md) { this.watchModel(); this.syncMdFromModel() }
+      else if (this.loaded) this.createMd()
+      return
+    }
+    if (!this.editor) {
+      this.disposeView()
+      this.createMonaco(model)
+      // A failed read leaves nothing to edit (see `load`).
+      if (!this.loaded && !this.state.retry.hidden) this.editor!.updateOptions({ readOnly: true })
+      return
+    }
+    this.editor.setModel(model)
     if (view) this.editor.restoreViewState(view)
-    if (!monaco.editor.getEditors().some(e => e.getModel() === old)) old.dispose()
+  }
+
+  /** A model stays while a Monaco editor or a tab still shows it (markdown tabs have no Monaco editor). */
+  private modelInUse(model: monaco.editor.ITextModel): boolean {
+    return monaco.editor.getEditors().some(e => e.getModel() === model) || (noteFiles.get(model)?.panels.size ?? 0) > 0
   }
 
   /** The buffer is this note's file's (never write one file's text into another). */
@@ -902,6 +1187,7 @@ export class NotePanel implements IContentRenderer {
   // ---------- view state ----------
 
   viewState(): NoteView | undefined {
+    if (this.md) return this.md.getViewState() as NoteView
     const v = this.editor?.saveViewState()
     return v ? (v as unknown as NoteView) : undefined
   }
@@ -920,11 +1206,15 @@ export class NotePanel implements IContentRenderer {
 
   focus(): void {
     if (!this.state.root.hidden && !this.state.retry.hidden) this.state.retry.focus()
+    else if (this.md) this.md.focus()
     else this.editor?.focus()
   }
 
   /** The wordWrap option the editor runs with right now ("on" / "off"). */
-  wordWrapOption(): string { return this.editor ? String(this.editor.getOption(monaco.editor.EditorOption.wordWrap)) : '' }
+  wordWrapOption(): string {
+    if (this.md) return this.wordWrapEnabled() ? 'on' : 'off'
+    return this.editor ? String(this.editor.getOption(monaco.editor.EditorOption.wordWrap)) : ''
+  }
 
   /** This editor's own minimap choice (undefined: follows the general setting). Persisted in the pane params. */
   minimapOverride: boolean | undefined
@@ -932,8 +1222,9 @@ export class NotePanel implements IContentRenderer {
   /** Whether the minimap shows: the editor's own choice wins over the general setting. */
   minimapEnabled(): boolean { return this.minimapOverride ?? this.host.getMinimap() }
 
-  /** What the editor really runs with: the minimap option and the width of Monaco's element (0 when hidden, or when the tab is not showing). */
+  /** What the editor really runs with: the minimap option and the width of Monaco's element (0 when hidden, or when the tab is not showing). The markdown editor has no minimap. */
   minimapShown(): { option: boolean; width: number } {
+    if (!this.editor) return { option: false, width: 0 }
     const el = this.element.querySelector<HTMLElement>('.monaco-editor .minimap')
     return { option: !!this.editor?.getOption(monaco.editor.EditorOption.minimap).enabled, width: el ? el.offsetWidth : 0 }
   }
@@ -956,12 +1247,20 @@ export class NotePanel implements IContentRenderer {
 
   /** What the editor really runs with: the lineNumbers render type and the width of Monaco's gutter numbers (0 when hidden, or when the tab is not showing). */
   lineNumbersShown(): { option: number; width: number } {
+    if (this.md) {
+      // Monaco's render types: 1 on, 0 off.
+      const gutter = this.md.dom.querySelector<HTMLElement>('.cm-lineNumbers')
+      return { option: this.lineNumbersEnabled() ? 1 : 0, width: gutter ? gutter.offsetWidth : 0 }
+    }
     const el = this.element.querySelector<HTMLElement>('.monaco-editor .line-numbers')
     return { option: this.editor ? this.editor.getOption(monaco.editor.EditorOption.lineNumbers).renderType : -1, width: el ? el.offsetWidth : 0 }
   }
 
   /** Applies the effective line numbers to the editor (after the general setting or the override changed). */
-  refreshLineNumbers(): void { this.editor?.updateOptions({ lineNumbers: this.lineNumbersEnabled() ? 'on' : 'off' }) }
+  refreshLineNumbers(): void {
+    this.editor?.updateOptions({ lineNumbers: this.lineNumbersEnabled() ? 'on' : 'off' })
+    this.md?.setLineNumbers(this.lineNumbersEnabled())
+  }
 
   /** "Números de linha deste editor": sets the editor's own choice; undefined resets it to the general setting. */
   setLineNumbersOverride(value: boolean | undefined): void {
@@ -977,7 +1276,10 @@ export class NotePanel implements IContentRenderer {
   wordWrapEnabled(): boolean { return this.wordWrapOverride ?? this.host.getWordWrap() }
 
   /** Applies the effective word wrap to the editor (after the general setting or the override changed). */
-  refreshWordWrap(): void { this.editor?.updateOptions({ wordWrap: this.wordWrapEnabled() ? 'on' : 'off' }) }
+  refreshWordWrap(): void {
+    this.editor?.updateOptions({ wordWrap: this.wordWrapEnabled() ? 'on' : 'off' })
+    this.md?.setWordWrap(this.wordWrapEnabled())
+  }
 
   /** "Quebra de linha deste editor": sets the editor's own choice; undefined resets it to the general setting. */
   setWordWrapOverride(value: boolean | undefined): void {
@@ -989,6 +1291,7 @@ export class NotePanel implements IContentRenderer {
   setAppearance(appearance: TerminalAppearance): void {
     const font = terminalFontOptions(appearance)
     this.editor?.updateOptions({ fontFamily: font.fontFamily, fontSize: font.fontSize, fontWeight: String(font.fontWeight), fontLigatures: appearance.ligatures, lineHeight: Math.round(font.fontSize * font.lineHeight) })
+    this.md?.setAppearance(mdAppearance(appearance))
   }
 
   private showState(ic: Parameters<typeof icon>[0], title: string, text: string, retry = false): void {
@@ -1029,7 +1332,43 @@ export class NotePanel implements IContentRenderer {
 
   // ---------- tests ----------
 
+  /** The markdown editor's scrolling element (CodeMirror's), for the test hooks. */
+  private mdScroller(): HTMLElement | null { return this.md?.dom.querySelector<HTMLElement>('.cm-scroller') ?? null }
+
+  /** Scrolls the editor to `top` pixels (a test's stand-in for the wheel). */
+  setScrollTop(top: number): void {
+    if (this.editor) this.editor.setScrollTop(top, monaco.editor.ScrollType.Immediate)
+    else { const el = this.mdScroller(); if (el) el.scrollTop = top }
+  }
+
+  private mdSnapshot(md: MdEditor): NoteSnapshot {
+    const text = md.getText()
+    const lineStarts = [0]
+    for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lineStarts.push(i + 1)
+    const at = (offset: number): { line: number; column: number } => {
+      let lo = 0, hi = lineStarts.length - 1
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lineStarts[mid]! <= offset) lo = mid; else hi = mid - 1 }
+      return { line: lo + 1, column: offset - lineStarts[lo]! + 1 }
+    }
+    const vs = md.getViewState() as { selection?: { ranges?: { anchor: number; head: number }[]; main?: number } }
+    const ranges = (vs.selection?.ranges ?? []).map(r => ({ start: at(Math.min(r.anchor, r.head)), end: at(Math.max(r.anchor, r.head)), head: at(r.head) }))
+    const main = ranges[vs.selection?.main ?? 0]
+    const scroller = this.mdScroller()
+    return {
+      id: this.id, path: this.path, text: this.text, savedText: this.savedText, dirty: this.dirty,
+      cursor: main ? { lineNumber: main.head.line, column: main.head.column } : undefined,
+      selections: ranges.map(r => ({ startLineNumber: r.start.line, startColumn: r.start.column, endLineNumber: r.end.line, endColumn: r.end.column })),
+      selection: main ? { startLine: main.start.line, startColumn: main.start.column, endLine: main.end.line, endColumn: main.end.column } : undefined,
+      scrollTop: scroller?.scrollTop ?? 0,
+      topLine: this.topLine(),
+      viewport: { width: scroller?.clientWidth ?? 0, height: scroller?.clientHeight ?? 0, scrollHeight: scroller?.scrollHeight ?? 0 },
+      focused: this.focused,
+      error: this.lastError,
+    }
+  }
+
   snapshot(): NoteSnapshot {
+    if (this.md) return this.mdSnapshot(this.md)
     const pos = this.editor?.getPosition()
     const sel = this.editor?.getSelection()
     return {
@@ -1060,14 +1399,13 @@ export class NotePanel implements IContentRenderer {
     this.leaveFile(this.file)
     this.unwatch()
     for (const d of this.disposers.splice(0)) d.dispose()
-    this.editor?.dispose()
-    this.editor = undefined
+    this.disposeView()
     // Told after the editor is gone: the host drops the actions it had registered for this note.
     this.focused = false
     this.host.onFocus(this, false)
     this.host.onSourceChange(this)
-    // The model is shared by uri: it goes when no editor shows it any more.
-    if (this.model && !monaco.editor.getEditors().some(e => e.getModel() === this.model)) this.model.dispose()
+    // The model is shared by uri: it goes when no editor nor tab shows it any more.
+    if (this.model && !this.modelInUse(this.model)) this.model.dispose()
     this.model = undefined
   }
 }

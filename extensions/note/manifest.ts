@@ -21,6 +21,7 @@ export const manifest: ExtensionManifest = {
       wordWrap: { type: 'boolean', default: true, title: 'Quebra de linha no editor', description: 'Linhas longas quebram na largura do editor em vez de rolar para o lado.' },
       minimap: { type: 'boolean', default: true, title: 'Minimapa nos editores', description: 'Uma miniatura do arquivo à direita do editor, para ver e saltar pelo texto.' },
       lineNumbers: { type: 'boolean', default: true, title: 'Números de linha nos editores', description: 'Os números das linhas à esquerda do texto.' },
+      markdownOpenIn: { type: 'string', enum: ['raw', 'formatted', 'rich'], enumLabels: ['Cru', 'Formatado', 'Rico'], default: 'rich', title: 'Modo ao abrir uma nota markdown', description: 'Como uma nota markdown aparece ao abrir, quando a guia ainda não tem um modo seu: o texto cru, o texto formatado com as marcas à vista, ou rico, com as marcas escondidas.' },
       personalFolder: { type: 'string', default: '~/.tether/notes', title: 'Pasta das minhas notas', description: 'Onde "Nova nota" grava quando o destino é "Minhas notas". ~ é a sua pasta de usuário.' },
     },
     commands: [
@@ -38,6 +39,10 @@ export const manifest: ExtensionManifest = {
       { command: 'ui.line-numbers', title: 'Números de linha: ligar/desligar', category: LOOK, icon: 'list-numbers' },
       { command: 'note.line-numbers', title: 'Números de linha deste editor: ligar/desligar', category: NOTE, icon: 'list-numbers', when: 'focus == editor' },
       { command: 'note.line-numbers.reset', title: 'Números de linha deste editor: usar o padrão', category: NOTE, icon: 'arrow-counter-clockwise', when: 'focus == editor' },
+      { command: 'note.mode.raw', title: 'Nota: modo Cru', category: NOTE, icon: 'note-pencil', when: 'note.markdown' },
+      { command: 'note.mode.formatted', title: 'Nota: modo Formatado', category: NOTE, icon: 'note-pencil', when: 'note.markdown' },
+      { command: 'note.mode.rich', title: 'Nota: modo Rico', category: NOTE, icon: 'note-pencil', when: 'note.markdown' },
+      { command: 'note.mode.cycle', title: 'Nota: alternar modo', category: NOTE, icon: 'note-pencil', when: 'note.markdown' },
     ],
     keybindings: [
       { key: 'ctrl+o', command: 'note.open' },                          // "open file" (window and note; in a terminal Ctrl+O is Claude Code's verbose toggle)

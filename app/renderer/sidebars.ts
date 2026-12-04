@@ -96,7 +96,7 @@ export class SideBars {
       if (ev.key !== 'Escape' || ev.defaultPrevented || !this.narrow || (!this.openOn('left') && !this.openOn('right'))) return
       // Esc belongs to what is being typed in or run (terminal, editor, inputs, open dialogs): the drawer takes it only from its chrome.
       const t = ev.target as Element | null
-      if (t?.closest?.('input, textarea, select, [contenteditable="true"], .xterm, .monaco-editor, dialog[open], [role="dialog"]:not([hidden])')) return
+      if (t?.closest?.('input, textarea, select, [contenteditable="true"], .xterm, .monaco-editor, .md-editor, dialog[open], [role="dialog"]:not([hidden])')) return
       ev.preventDefault()
       this.closeDrawer()
     })
