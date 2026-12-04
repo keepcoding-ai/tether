@@ -4,7 +4,11 @@
 //      was and the note never turns dirty;
 //   3. the mode belongs to the tab: it survives the pane going to the drawer and back, and the app being killed and relaunched;
 //   4. the file changed outside while the note is clean reloads the text;
-//   5. a `.ts` file in the same session opens in Monaco (`.monaco-editor`, no `.md-editor`).
+//   5. a `.ts` file in the same session opens in Monaco (`.monaco-editor`, no `.md-editor`);
+//   6. the strip over the editor: three modes on the markdown note, a click switches and the file stays; Alt+Z flips the
+//      word wrap there; the `.ts` offers Cru and Formatado, and Cru draws every token in one colour without touching the
+//      model's language nor the file; a `.txt` has no switcher; a narrow pane keeps the strip on one line.
+// With NOTE_STRIP_SHOTS set to a folder, the window is captured there at each look the strip has.
 // Every kill goes through test/kill.ts (pid + creation time).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -29,6 +33,9 @@ type Hooks = {
   movePaneToDrawer(id: string): void
   movePaneFromDrawer(id: string): void
   layout(): unknown
+  noteStrip(id: string): { shown: boolean; modes: string[]; current: string; switcher: string; language: string; languageId: string; mode: string } | undefined
+  wordWrap(): { setting: boolean }
+  activatePanel(id: string): void
 }
 declare const window: { __tether: Hooks }
 declare const document: { querySelectorAll(sel: string): { length: number } }
@@ -91,6 +98,10 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
   mkdirSync(join(dir, 'src'))
   const mdPath = join(dir, 'ideias.md')
   const tsPath = join(dir, 'src', 'codigo.ts')
+  const txtPath = join(dir, 'leia.txt')
+  writeFileSync(txtPath, 'só texto\n')
+  const shots = process.env.NOTE_STRIP_SHOTS
+  const shot = async (page: Page, name: string): Promise<void> => { if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, name) }) } }
   writeFileSync(mdPath, '')
   writeFileSync(tsPath, 'export const x: number = 1\n')
   const daemons: Owned[] = []
@@ -159,6 +170,31 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     assert.equal(await page.evaluate(() => document.querySelectorAll('dialog.ask[open]').length), 0, 'no conflict dialog for a clean note')
     assert.equal(await modeClass(page, noteId).then(c => c?.includes('md-mode-rich')), true, 'the mode stays after the reload')
 
+    // 6a. The strip of the markdown note: three modes, a click switches the editor and the file stays as it was.
+    const strip = (id: string) => `${panel(id)} .note-strip`
+    await page.locator(strip(noteId)).waitFor()
+    assert.deepEqual((await page.evaluate(id => window.__tether.noteStrip(id), noteId))!.modes, ['raw', 'formatted', 'rich'])
+    assert.equal(await page.locator(`${strip(noteId)} .ns-mode`).count(), 3)
+    await page.locator(`${strip(noteId)} .ns-mode[data-mode="formatted"]`).click()
+    await page.locator(`${panel(noteId)} .md-editor.md-mode-formatted`).waitFor()
+    assert.equal(await page.locator(`${strip(noteId)} .ns-mode[data-mode="formatted"]`).getAttribute('aria-pressed'), 'true')
+    await page.waitForFunction(id => window.__tether.note(id)?.focused === true, noteId) // the click gives the keyboard back
+    await sleep(700)
+    assert.equal(readFileSync(mdPath, 'utf8'), outside, 'switching by the strip leaves the file alone')
+    assert.equal((await noteOf(page, noteId))!.dirty, false)
+    await shot(page, '1-markdown-formatado.png')
+    await page.locator(`${strip(noteId)} .ns-mode[data-mode="rich"]`).click()
+    await page.locator(`${panel(noteId)} .md-editor.md-mode-rich`).waitFor()
+    await shot(page, '2-markdown-rico.png')
+    // Alt+Z in the markdown editor flips the word wrap, as it does in Monaco.
+    const wrap = (await page.evaluate(() => window.__tether.wordWrap())).setting
+    await page.locator(`${panel(noteId)} .md-editor .cm-content`).click()
+    await page.keyboard.press('Alt+z')
+    await page.waitForFunction(w => window.__tether.wordWrap().setting === !w, wrap)
+    await page.keyboard.press('Alt+z')
+    await page.waitForFunction(w => window.__tether.wordWrap().setting === w, wrap)
+    assert.equal(readFileSync(mdPath, 'utf8'), outside, 'Alt+Z typed nothing')
+
     // 5. A .ts file in the same session opens in Monaco.
     await page.evaluate(p => window.__tether.openNote(p), tsPath)
     await page.waitForFunction(() => window.__tether.notes().length === 2)
@@ -166,6 +202,57 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     await page.locator(`${panel(tsNote.id)} .monaco-editor`).waitFor()
     assert.equal(await page.locator(`${panel(tsNote.id)} .md-editor`).count(), 0, 'no markdown engine on a .ts note')
     assert.equal(tsNote.text, 'export const x: number = 1\n')
+
+    // 6b. The .ts: Cru and Formatado. Cru draws every token in one colour; the model keeps its language and the file stays.
+    const tokenColors = (id: string) => page.evaluate(sel => {
+      const spans = (document as unknown as { querySelectorAll(s: string): ArrayLike<Element> }).querySelectorAll(sel)
+      return new Set(Array.from(spans, s => getComputedStyle(s).color)).size
+    }, `${panel(id)} .monaco-editor .view-lines span[class*="mtk"]`)
+    const tsStrip = () => page.evaluate(id => window.__tether.noteStrip(id), tsNote.id)
+    await page.locator(`${strip(tsNote.id)}`).waitFor()
+    assert.deepEqual((await tsStrip())!.modes, ['raw', 'formatted'])
+    assert.equal((await tsStrip())!.mode, 'formatted')
+    await page.waitForFunction(id => (document as unknown as { querySelectorAll(s: string): { length: number } }).querySelectorAll(`.note-panel[data-note-id="${id}"] .view-lines span[class*="mtk"]`).length > 2, tsNote.id)
+    assert.ok(await tokenColors(tsNote.id) > 1, 'Formatado: the tokens have their colours')
+    await shot(page, '3-ts-formatado.png')
+    await page.locator(`${strip(tsNote.id)} .ns-mode[data-mode="raw"]`).click()
+    await page.waitForFunction(id => window.__tether.noteStrip(id)?.mode === 'raw', tsNote.id)
+    assert.equal(await tokenColors(tsNote.id), 1, 'Cru: one colour for every token')
+    assert.equal((await tsStrip())!.languageId, 'typescript', 'the model keeps its language')
+    assert.equal((await tsStrip())!.language, 'TypeScript', 'and the chip shows it')
+    await sleep(700)
+    assert.equal(readFileSync(tsPath, 'utf8'), 'export const x: number = 1\n', 'switching leaves the .ts alone')
+    assert.equal((await noteOf(page, tsNote.id))!.dirty, false)
+    await shot(page, '3b-ts-cru.png')
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('note.mode.formatted')), 'ran', 'the mode commands act on code')
+    await page.waitForFunction(id => window.__tether.noteStrip(id)?.current === 'formatted', tsNote.id)
+    assert.ok(await tokenColors(tsNote.id) > 1, 'Formatado again: colours back')
+
+    // 6c. A .txt: plain text, no switcher.
+    await page.evaluate(p => window.__tether.openNote(p), txtPath)
+    await page.waitForFunction(() => window.__tether.notes().length === 3)
+    const txtNote = (await page.evaluate(() => window.__tether.notes())).find(n => n.path.toLowerCase().endsWith('leia.txt'))!
+    await page.locator(`${strip(txtNote.id)}`).waitFor()
+    assert.equal(await page.locator(`${panel(txtNote.id)} .ns-mode:visible`).count(), 0, 'no switcher for plain text')
+    assert.equal((await page.evaluate(id => window.__tether.noteStrip(id), txtNote.id))!.switcher, 'none')
+    assert.equal((await page.evaluate(id => window.__tether.noteStrip(id), txtNote.id))!.language, 'Texto simples')
+
+    // 6d. A narrow pane: the markdown note in a column of about 320 px keeps the strip on one line.
+    await page.evaluate(id => window.__tether.activatePanel(id), noteId)
+    await page.locator(strip(noteId)).waitFor()
+    await page.evaluate(sel => {
+      const el = (document as unknown as { querySelector(s: string): { style: Record<string, string> } | null }).querySelector(sel)
+      if (el) { el.style.width = '320px'; el.style.maxWidth = '320px' }
+    }, panel(noteId))
+    await sleep(300)
+    const box = await page.evaluate(sel => {
+      const el = (document as unknown as { querySelector(s: string): { clientWidth: number; scrollWidth: number; getBoundingClientRect(): { height: number } } | null }).querySelector(sel)
+      return el ? { height: el.getBoundingClientRect().height, client: el.clientWidth, scroll: el.scrollWidth } : undefined
+    }, strip(noteId))
+    assert.ok(box, 'the strip is there')
+    assert.ok(box.height <= 31, `one line (${box.height}px)`)
+    assert.ok(box.scroll <= box.client + 1, `nothing overflows (${box.scroll} > ${box.client})`)
+    await shot(page, '4-guia-estreita.png')
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) {

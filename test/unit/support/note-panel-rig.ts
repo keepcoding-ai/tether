@@ -22,6 +22,11 @@ export interface Note {
   readonly md: FakeMd | undefined
   readonly isMarkdown: boolean
   readonly modeOverride: string | undefined
+  readonly strip: { snapshot(): StripSnapshot; readonly root: FakeElement; readonly foot: FakeElement }
+  mode(): string
+  modes(): readonly string[]
+  languageId(): string
+  applyMode(): void
   setMode(mode: string): void
   cycleMode(): void
   viewState(): unknown
@@ -37,6 +42,8 @@ export interface Note {
   dispose(): void
 }
 
+export interface StripSnapshot { shown: boolean; name: string; folder: string; language: string; modes: string[]; current: string | undefined; switcher: 'top' | 'bottom' | 'none'; counters: string; toc: boolean }
+
 type Listener = () => void
 const none = { dispose() {} }
 
@@ -45,6 +52,10 @@ export class FakeElement {
   textContent = ''
   hidden = false
   type = ''
+  title = ''
+  disabled = false
+  parentElement: FakeElement | null = null
+  readonly attributes: Record<string, string> = {}
   clientHeight = 100
   readonly dataset: Record<string, string> = {}
   readonly style: Record<string, string> = {}
@@ -53,12 +64,33 @@ export class FakeElement {
   readonly tag: string
   focusCount = 0
   constructor(tag: string) { this.tag = tag }
-  append(...nodes: FakeElement[]): void { this.children.push(...nodes) }
-  setAttribute(): void {}
+  /** As the DOM: a node appended elsewhere leaves its old parent. */
+  append(...nodes: FakeElement[]): void { for (const n of nodes) { n.detach(); n.parentElement = this; this.children.push(n) } }
+  insertBefore(node: FakeElement, ref: FakeElement | null): void {
+    node.detach()
+    node.parentElement = this
+    const at = ref ? this.children.indexOf(ref) : -1
+    if (at < 0) this.children.push(node)
+    else this.children.splice(at, 0, node)
+  }
+  replaceChildren(...nodes: FakeElement[]): void { for (const c of this.children.splice(0)) c.parentElement = null; this.append(...nodes) }
+  private detach(): void {
+    const p = this.parentElement
+    if (!p) return
+    const at = p.children.indexOf(this)
+    if (at >= 0) p.children.splice(at, 1)
+    this.parentElement = null
+  }
+  setAttribute(name: string, value: string): void { this.attributes[name] = String(value) }
+  getAttribute(name: string): string | null { return this.attributes[name] ?? null }
   querySelector(): null { return null }
   addEventListener(type: string, fn: Listener): void { this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]) }
   focus(): void { this.focusCount++ }
-  click(): void { for (const fn of this.listeners.get('click') ?? []) fn() }
+  click(): void { this.dispatch('click', {}) }
+  /** Calls the listeners of `type` with `ev` (what the panel reads of an event). */
+  dispatch(type: string, ev: object): void { for (const fn of this.listeners.get(type) ?? []) (fn as (e: object) => void)(ev) }
+  /** Every element under this one (not itself), shown or not. */
+  all(): FakeElement[] { return this.children.flatMap(c => [c, ...c.all()]) }
   /** This element and everything under it that shows (nothing under a hidden one). */
   shown(): FakeElement[] { return this.hidden ? [] : [this, ...this.children.flatMap(c => c.shown())] }
 }
@@ -86,7 +118,10 @@ export class FakeModel {
   private normalize(text: string): string { return text.replace(/\r\n|\r|\n/g, this.eol) }
   getValue(eol?: number): string { return eol === 1 ? this.value.replace(/\r\n/g, '\n') : this.value }
   getEOL(): string { return this.eol }
-  getLanguageId(): string { return /\.(md|markdown)$/i.test(this.uri.toString()) ? 'markdown' : 'plaintext' }
+  getLanguageId(): string {
+    const ext = /\.([^./\\]+)$/.exec(this.uri.toString())?.[1]?.toLowerCase() ?? ''
+    return LANGUAGES[ext] ?? 'plaintext'
+  }
   private lines(): string[] { return this.value.split(this.eol) }
   getLineCount(): number { return this.lines().length }
   getLineMaxColumn(n: number): number { return (this.lines()[n - 1]?.length ?? 0) + 1 }
@@ -130,6 +165,9 @@ export class FakeModel {
   dispose(): void { this.disposed = true; models.delete(this.uri.toString()) }
   disposed = false
 }
+
+/** The languages Monaco gives a few extensions (by its registered ones); anything else is plain text. */
+const LANGUAGES: Record<string, string> = { md: 'markdown', markdown: 'markdown', ts: 'typescript', js: 'javascript', json: 'json', css: 'css', py: 'python' }
 
 const models = new Map<string, FakeModel>()
 const editors = new Set<FakeEditor>()
@@ -281,12 +319,13 @@ const source = (code: string): string => `data:text/javascript,${encodeURICompon
 const STUBS: Record<string, string> = {
   './monaco.ts': source('export const monaco = globalThis.__noteRig.monaco; export const defineTheme = () => "t"; export const THEME_NAME = "t"'),
   './monaco-links.ts': source('export const installNoteLinkMenu = () => {}'),
-  './icons.ts': source('export const setIcon = () => {}'),
+  './icons.ts': source('export const setIcon = () => {}; export const icon = () => globalThis.document.createElement("svg")'),
   './md-editor/editor.ts': source('export const createMarkdownEditor = (...a) => globalThis.__noteRig.createMarkdownEditor(...a)'),
 }
 registerHooks({
   resolve: (specifier, context, next) => {
-    const stub = context.parentURL?.endsWith('/app/renderer/note-panel.ts') ? STUBS[specifier] : undefined
+    const parent = context.parentURL ?? ''
+    const stub = parent.endsWith('/app/renderer/note-panel.ts') || parent.endsWith('/app/renderer/note-strip.ts') ? STUBS[specifier] : undefined
     return stub ? { url: stub, shortCircuit: true } : next(specifier, context)
   },
 })
@@ -331,6 +370,12 @@ export class Rig {
   readonly views: { view: unknown; mode: string | undefined }[] = []
   /** The markdown mode of the general setting. */
   markdownMode = 'rich'
+  /** The mode of the general setting for a file Monaco draws (`extensions.note.openIn`). */
+  codeMode = 'formatted'
+  /** Where the mode switcher goes (`extensions.note.modeSwitcher`). */
+  modeSwitcher = 'top'
+  /** How many times the word wrap was flipped (Alt+Z, the command). */
+  wrapToggles = 0
   /** A path of this rig's own (Monaco's models are global). */
   readonly path = `C:\\notes\\${++seq}\\a.md`
 
@@ -353,11 +398,11 @@ export class Rig {
       unwatch: (): void => {},
     },
     getScheme: () => 'dark', getAppearance: () => ({ ligatures: false, fontFamily: 'x', fontSize: 12, lineHeight: 1.2, fontWeight: 400 }),
-    getWordWrap: () => true, toggleWordWrap() {}, getMinimap: () => false, getLineNumbers: () => true,
+    getWordWrap: () => true, toggleWordWrap: (): void => { this.wrapToggles++ }, getMinimap: () => false, getLineNumbers: () => true,
     saveAsFailed: async (message: string): Promise<void> => { this.saveAsFailures.push(message) },
     onFocus() {}, onDirtyChange() {}, onSourceChange() {}, onScroll() {}, onPathChange() {},
     onViewChange: (n: Note): void => { this.views.push({ view: n.viewState(), mode: n.modeOverride }) },
-    getMarkdownMode: () => this.markdownMode, openLink() {},
+    getMarkdownMode: () => this.markdownMode, getCodeMode: () => this.codeMode, getModeSwitcher: () => this.modeSwitcher, openLink() {},
     askConflict: (): Promise<Choice> => {
       if (this.onAsk) return this.onAsk()
       const g = gate<Choice>()
@@ -419,7 +464,15 @@ export function modelOf(path: string): FakeModel {
 }
 
 /** The texts a note shows over its editor (nothing while the state card is hidden). */
-export function shownTexts(n: Note): string[] { return n.element.shown().map(e => e.textContent).filter(t => t !== '') }
+export function shownTexts(n: Note): string[] { return messages(n).flatMap(e => e.shown()).map(e => e.textContent).filter(t => t !== '') }
+
+/** What the note says over its editor: its children but the strip (the file, the counters and the modes, always there). */
+function messages(n: Note): FakeElement[] { return n.element.children.filter(c => c !== n.strip.root && c !== n.strip.foot) }
+
+/** The strip's mode buttons, wherever the switcher is (an empty list when it is not drawn). */
+export function modeButtons(n: Note): FakeElement[] {
+  return [n.strip.root, n.strip.foot].flatMap(r => r.shown()).filter(e => e.tag === 'button' && e.dataset.mode !== undefined)
+}
 
 /** The state card that lies over the editor shows (the styles that place it are the app's: only its use is seen here). */
 export function covered(n: Note): boolean {
@@ -427,5 +480,5 @@ export function covered(n: Note): boolean {
 }
 
 export function shownButton(n: Note, label: string): FakeElement | undefined {
-  return n.element.shown().find(e => e.tag === 'button' && e.textContent === label)
+  return messages(n).flatMap(e => e.shown()).find(e => e.tag === 'button' && e.textContent === label)
 }
