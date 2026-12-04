@@ -24,6 +24,7 @@ import { DoorHost } from '../../src/daemon/door/host.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -60,7 +61,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
 }
 
 /** A menu's own rows as text: '—' a separator, '# …' a heading, a pin shows nothing (the pins are read apart). */
-const rowsOf = (page: Page): Promise<string[]> => page.locator('#ctx-menu > li').evaluateAll(lis => lis.map(li => {
+const rowsOf = (page: Page, selector = '#ctx-menu > li'): Promise<string[]> => page.locator(selector).evaluateAll(lis => lis.map(li => {
   if (li.classList.contains('sep')) return '—'
   if (li.classList.contains('hd')) return `# ${li.textContent ?? ''}`
   return [...li.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent ?? '').join('').trim()
@@ -142,13 +143,25 @@ test('for-agents gestures: menus by state, giving with the picker and the dialog
       await page.screenshot({ path: join(dir, `u2-${name}-light.png`), clip: { x, y, width: Math.max(...boxes.map(b => b.x + b.width)) + 10 - x, height: Math.max(...boxes.map(b => b.y + b.height)) + 10 - y } })
     }
     const openPill = async (d: string): Promise<string[]> => { await pill(d).click({ button: 'right' }); await page.waitForSelector('#ctx-menu li'); return rowsOf(page) }
-    const openTab = async (id: string): Promise<string[]> => { await tab(id).click({ button: 'right' }); await page.waitForSelector('#ctx-menu li'); return rowsOf(page) }
+    // A tab's menu groups the agent's rows in "Agente ›": the rows come back with that submenu opened in place of its own row.
+    const openTab = async (id: string): Promise<string[]> => {
+      await tab(id).click({ button: 'right' }); await page.waitForSelector('#ctx-menu li')
+      const root = await rowsOf(page)
+      const at = root.indexOf('Agente')
+      if (at < 0) return root
+      await page.locator('#ctx-menu > li.sub', { has: page.locator('xpath=self::li[./text()[normalize-space()="Agente"]]') }).hover()
+      await page.waitForSelector('#ctx-menu > li.sub[aria-expanded="true"]')
+      return [...root.slice(0, at), ...await rowsOf(page, '#ctx-menu > li.sub[aria-expanded="true"] > ul.submenu > li'), ...root.slice(at + 1)]
+    }
     /** Clicks a row of the open menu by its own text, exactly (the agent's letter or emblem before it is aria-hidden, not the label). The gesture must change neither the active pane nor the visible desk. */
     const choose = async (label: string, keepsView = true): Promise<void> => {
       const before = await state()
       const at = (await rowsOf(page)).flatMap((l, i) => (l === label ? [i] : []))
-      assert.equal(at.length, 1, `one row of the menu is exactly "${label}"`)
-      await page.locator('#ctx-menu > li').nth(at[0]!).click()
+      if (at.length === 0) await clickCtxItem(page, label) // a row inside a submenu of the tab menu
+      else {
+        assert.equal(at.length, 1, `one row of the menu is exactly "${label}"`)
+        await page.locator('#ctx-menu > li').nth(at[0]!).click()
+      }
       if (keepsView) { await page.waitForTimeout(150); assert.deepEqual(await state(), before, `"${label}" did not activate a pane nor change the desk`) }
     }
     const pillStrip = '#desk-switch'
@@ -285,8 +298,11 @@ test('for-agents gestures: menus by state, giving with the picker and the dialog
     await until(() => obj<{ owner: string }>('pane', K, 'owner')?.owner === K && heldBy(K) === byK, 'the own pane is held by Kai')
     assert.equal(routeOf(K), undefined, 'the own pane has no route: its request goes to the person')
     const selfMenu = await openTab(K)
-    assert.deepEqual(selfMenu.slice(0, 5), ['# É dono de 1 guia em kai-aware', 'Pausar Kai em tudo', 'O que é de Kai', '—', '# Dada a Kai, que roda nela (comanda a si mesmo)'])
-    assert.deepEqual(selfMenu.slice(5, 8), ['Pausar Kai em si mesmo', 'O que Kai pode em si…', 'Tirar de Kai (volta para a mesa)'])
+    // On top the owner's title and "Pausar em tudo"; in "Agente ›" what is theirs (one line), then the pane's own state.
+    assert.deepEqual(selfMenu.slice(0, 4), ['# É dono de 1 guia em kai-aware', 'Pausar Kai em tudo', '—', '# O que é de Kai'])
+    assert.match(selfMenu[4]!, /\(guia\)$/)
+    assert.deepEqual(selfMenu.slice(5, 7), ['—', '# Dada a Kai, que roda nela (comanda a si mesmo)'])
+    assert.deepEqual(selfMenu.slice(7, 10), ['Pausar Kai em si mesmo', 'O que Kai pode em si…', 'Tirar de Kai (volta para a mesa)'])
     await shot('aba-propria', '#ctx-menu', `.tether-tab[data-slot="${K}"]`)
     await closeMenu()
 
@@ -310,8 +326,7 @@ test('for-agents gestures: menus by state, giving with the picker and the dialog
 
     // The owner's tab: what is theirs, and "em tudo".
     const ownerMenu = await openTab(A)
-    assert.deepEqual(ownerMenu.slice(0, 5), ['# É dono de 1 mesa (kai-aware)', 'Pausar Atrium em tudo', 'O que é de Atrium', '—', 'Dar esta guia a um agente…'])
-    await page.locator('#ctx-menu > li.sub', { hasText: 'O que é de Atrium' }).click()
+    assert.deepEqual(ownerMenu.slice(0, 7), ['# É dono de 1 mesa (kai-aware)', 'Pausar Atrium em tudo', '—', '# O que é de Atrium', 'kai-aware (mesa)', '—', 'Dar esta guia a um agente…'])
     await page.locator('#ctx-menu ul.submenu:not([hidden])').waitFor()
     await shot('aba-do-dono-submenu', '#ctx-menu', '#ctx-menu ul.submenu:not([hidden])')
     await closeMenu()
