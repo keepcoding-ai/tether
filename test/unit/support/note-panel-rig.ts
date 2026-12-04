@@ -22,6 +22,11 @@ export interface Note {
   readonly md: FakeMd | undefined
   readonly isMarkdown: boolean
   readonly modeOverride: string | undefined
+  readonly langOverride: string | undefined
+  setLanguage(id: string | undefined): void
+  openLanguageBox(): void
+  lineNumbersShown(): { option: number; width: number }
+  setLineNumbersOverride(value: boolean | undefined): void
   readonly strip: { snapshot(): StripSnapshot; readonly root: FakeElement; readonly foot: FakeElement }
   mode(): string
   modes(): readonly string[]
@@ -118,7 +123,12 @@ export class FakeModel {
   private normalize(text: string): string { return text.replace(/\r\n|\r|\n/g, this.eol) }
   getValue(eol?: number): string { return eol === 1 ? this.value.replace(/\r\n/g, '\n') : this.value }
   getEOL(): string { return this.eol }
+  /** A language set by `setModelLanguage` (shared by every tab on the model, as Monaco's is). */
+  language: string | undefined
+  readonly languageListeners = new Set<() => void>()
+  onDidChangeLanguage(fn: () => void): { dispose(): void } { this.languageListeners.add(fn); return { dispose: () => { this.languageListeners.delete(fn) } } }
   getLanguageId(): string {
+    if (this.language) return this.language
     const ext = /\.([^./\\]+)$/.exec(this.uri.toString())?.[1]?.toLowerCase() ?? ''
     return LANGUAGES[ext] ?? 'plaintext'
   }
@@ -300,19 +310,21 @@ const mds = new Set<FakeMd>()
 const uriOf = (path: string): { toString(): string } => ({ toString: () => `file:///${path.replace(/\\/g, '/')}` })
 const monaco = {
   Uri: { file: uriOf },
+  languages: { getLanguages: () => ['plaintext', 'markdown', 'typescript', 'javascript', 'json', 'css', 'python'].map(id => ({ id })) },
   KeyMod: { Alt: 0 }, KeyCode: { KeyZ: 0 },
   editor: {
     getModel: (uri: { toString(): string }) => models.get(uri.toString()) ?? null,
     createModel: (text: string, _language: unknown, uri: { toString(): string }) => new FakeModel(text, uri),
     create: (_host: unknown, options: Record<string, unknown>) => new FakeEditor(options),
     getEditors: () => [...editors],
+    setModelLanguage: (model: FakeModel, id: string) => { model.language = id; for (const fn of [...model.languageListeners]) fn() },
     CursorChangeReason: { Explicit: 3 },
   },
 }
 
 const g = globalThis as unknown as Record<string, unknown>
 g.__noteRig = { monaco, createMarkdownEditor: (_parent: unknown, opts: MdOptions) => new FakeMd(opts) }
-g.document = { createElement: (tag: string) => new FakeElement(tag), activeElement: null }
+g.document = { createElement: (tag: string) => new FakeElement(tag), activeElement: null, addEventListener() {} }
 g.requestAnimationFrame = (fn: () => void) => { fn(); return 0 }
 
 const source = (code: string): string => `data:text/javascript,${encodeURIComponent(code)}`
@@ -367,7 +379,7 @@ export class Rig {
   onAsk: (() => Promise<Choice>) | undefined
   private readonly open = new Set<Note>()
   /** Every view change told to the host: the panel's view state and its own mode, as the pane params get them. */
-  readonly views: { view: unknown; mode: string | undefined }[] = []
+  readonly views: { view: unknown; mode: string | undefined; lang: string | undefined }[] = []
   /** The markdown mode of the general setting. */
   markdownMode = 'rich'
   /** The mode of the general setting for a file Monaco draws (`extensions.note.openIn`). */
@@ -401,7 +413,7 @@ export class Rig {
     getWordWrap: () => true, toggleWordWrap: (): void => { this.wrapToggles++ }, getMinimap: () => false, getLineNumbers: () => true,
     saveAsFailed: async (message: string): Promise<void> => { this.saveAsFailures.push(message) },
     onFocus() {}, onDirtyChange() {}, onSourceChange() {}, onScroll() {}, onPathChange() {},
-    onViewChange: (n: Note): void => { this.views.push({ view: n.viewState(), mode: n.modeOverride }) },
+    onViewChange: (n: Note): void => { this.views.push({ view: n.viewState(), mode: n.modeOverride, lang: n.langOverride }) },
     getMarkdownMode: () => this.markdownMode, getCodeMode: () => this.codeMode, getModeSwitcher: () => this.modeSwitcher, openLink() {},
     askConflict: (): Promise<Choice> => {
       if (this.onAsk) return this.onAsk()

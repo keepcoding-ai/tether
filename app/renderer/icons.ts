@@ -117,6 +117,8 @@ import magnifyingGlassMinus from '@phosphor-icons/core/assets/regular/magnifying
 import broom from '@phosphor-icons/core/assets/regular/broom.svg'
 import fileMagnifyingGlass from '@phosphor-icons/core/assets/regular/file-magnifying-glass.svg'
 import treeView from '@phosphor-icons/core/assets/regular/tree-view.svg'
+import listBullets from '@phosphor-icons/core/assets/regular/list-bullets.svg'
+import codeIcon from '@phosphor-icons/core/assets/regular/code.svg'
 import arrowsOutLineVertical from '@phosphor-icons/core/assets/regular/arrows-out-line-vertical.svg'
 import stopIcon from '@phosphor-icons/core/assets/regular/stop.svg'
 import checks from '@phosphor-icons/core/assets/regular/checks.svg'
@@ -266,6 +268,8 @@ const SVG = {
   broom,
   'file-magnifying-glass': fileMagnifyingGlass,
   'tree-view': treeView,
+  'list-bullets': listBullets,
+  code: codeIcon,
   'arrows-out-line-vertical': arrowsOutLineVertical,
   stop: stopIcon,
   checks,

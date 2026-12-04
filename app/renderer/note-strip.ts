@@ -1,6 +1,6 @@
 // The note's strip (app/renderer/note-panel.ts): a 30 px row over the editor, in the mould of the previews' strips
 // (`.hp-strip`, note.css). Left: the file's icon, name and folder. Right: the cursor counters, the outline button
-// (markdown only), the language chip, the mode switcher and the tab's preferences. The switcher may live instead in a
+// (markdown only), the language chip (it opens the language box), the mode switcher and the tab's preferences. The switcher may live instead in a
 // small bar at the pane's foot (`modeSwitcher: 'bottom'`) or nowhere (`'hidden'`); it is not drawn for a file with one
 // mode. A narrow pane sheds the less important parts by container queries (note.css), never by script.
 //
@@ -13,6 +13,8 @@ import { languageName, NOTE_MODE_LABELS, noteDirOf, noteTitle, type ModeSwitcher
 export interface NoteStripHost {
   /** A mode button was pressed. */
   setMode(mode: NoteMode): void
+  /** The language chip was pressed: the language box opens under it. */
+  openLanguage(): void
   /** The keyboard goes back to the editor (after any click in the strip). */
   focusEditor(): void
 }
@@ -82,9 +84,10 @@ export class NoteStrip {
     this.extra = el('span', 'ns-extra')
     this.counters.append(this.position, this.extra)
     this.sep = el('span', 'ns-sep')
-    this.toc = this.button('toc', 'tree-view', 'Sumário', 'Sumário')
+    this.toc = this.button('toc', 'list-bullets', 'Sumário', 'Sumário')
     this.toc.disabled = true
-    this.lang = this.button('language', 'brackets-curly', '', 'Linguagem deste arquivo')
+    this.lang = this.button('language', 'code', '', 'Linguagem deste arquivo')
+    this.lang.addEventListener('click', () => this.host.openLanguage())
     this.langName = el('span', 't ns-lang-name')
     this.lang.append(this.langName)
     this.seg = el('div', 'ns-seg')

@@ -29,6 +29,7 @@ import type { LineColumn } from '../shared/file-open.ts'
 import { externalChangeAction, isMarkdownView, nextNoteMode, noteModesFor, noteParams, noteTitle, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteView } from '../shared/notes.ts'
 import { createMarkdownEditor, type MdAppearance, type MdChange, type MdEditor, type MdLinkTarget } from './md-editor/editor.ts'
 import { countWords, NoteStrip } from './note-strip.ts'
+import { NoteLanguageBox } from './note-language.ts'
 
 /** How long after the last keystroke the text is written. */
 export const NOTE_SAVE_DEBOUNCE_MS = 300
@@ -262,6 +263,13 @@ export class NotePanel implements IContentRenderer {
   private readonly viewDisposers: Array<{ dispose(): void }> = []
   private api: DockviewPanelApi | undefined
   private readonly host: NoteHost
+  private readonly langBox: NoteLanguageBox
+  /** This tab's own language (Monaco id); undefined: the file name decides. Kept in the pane params. */
+  langOverride: string | undefined
+  /** The subscription to the model's language (the model is shared by the tabs of one file). */
+  private langSub: { dispose(): void } | undefined
+  /** This tab is the one changing the model's language: its own listener stays quiet. */
+  private changingLanguage = false
   private readonly editorHost: HTMLElement
   /** The card over the editor. */
   private readonly state: { root: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement; retry: HTMLButtonElement }
@@ -308,8 +316,9 @@ export class NotePanel implements IContentRenderer {
     resolve.addEventListener('click', () => { void this.resolveConflict() })
     this.notices.conflict.row.append(resolve)
     notices.append(this.notices.conflict.row, this.notices.failure.row)
-    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus() })
-    this.element.append(this.strip.root, notices, this.editorHost, this.strip.foot, root)
+    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox() })
+    this.langBox = new NoteLanguageBox({ choose: id => this.setLanguage(id), closed: () => this.focus() })
+    this.element.append(this.strip.root, notices, this.editorHost, this.strip.foot, this.langBox.root, root)
     // A wheel turn is the person taking over the scroll: the saved view stops being re-applied.
     this.editorHost.addEventListener('wheel', () => { this.pendingView = undefined }, { passive: true })
   }
@@ -329,6 +338,7 @@ export class NotePanel implements IContentRenderer {
     this.lineNumbersOverride = note.lineNumbers
     this.wordWrapOverride = note.wordWrap
     this.modeOverride = note.mode
+    this.langOverride = note.lang
     this.initialView = note.view
     this.strip.setFile(this.path)
     this.createEditor()
@@ -342,6 +352,8 @@ export class NotePanel implements IContentRenderer {
     this.model = monaco.editor.getModel(uri) ?? monaco.editor.createModel('', undefined, uri)
     this.file = noteFileOf(this.model)
     this.file.panels.add(this)
+    this.applyLanguageOverride()
+    this.watchLanguage()
     // A markdown note's editor is built by `load`, over the text read.
     if (!this.isMarkdown) this.createMonaco(this.model)
   }
@@ -471,7 +483,7 @@ export class NotePanel implements IContentRenderer {
       mode: this.mode(),
       appearance: mdAppearance(this.host.getAppearance()),
       wordWrap: this.wordWrapEnabled(),
-      lineNumbers: this.lineNumbersEnabled(),
+      lineNumbers: this.markdownNumbers(),
       bigHeadings: true,
       richFont: 'ui',
       richWidth: RICH_WIDTH,
@@ -558,6 +570,73 @@ export class NotePanel implements IContentRenderer {
   /** The language Monaco gives the file (by its extension), whichever view draws it. */
   languageId(): string { return this.model?.getLanguageId() ?? 'plaintext' }
 
+  // ---------- the language ----------
+
+  /** The language the file's name gives, by Monaco's own detection (a scratch model under another uri with the same name). */
+  private detectedLanguage(): string {
+    const probe = monaco.editor.createModel('', undefined, monaco.Uri.file(`/__language_probe__/${noteTitle(this.path)}`))
+    const id = probe.getLanguageId()
+    probe.dispose()
+    return id
+  }
+
+  /** Puts this tab's own language on the model, when it has one and the model differs. */
+  private applyLanguageOverride(): void {
+    const model = this.model
+    if (!model || !this.langOverride || model.getLanguageId() === this.langOverride) return
+    this.changingLanguage = true
+    try { monaco.editor.setModelLanguage(model, this.langOverride) } finally { this.changingLanguage = false }
+  }
+
+  private watchLanguage(): void {
+    this.langSub?.dispose()
+    this.langSub = this.model?.onDidChangeLanguage(() => this.languageChangedByAnother())
+  }
+
+  /**
+   * "Linguagem": this tab's own choice (undefined: back to what the file name says). The model is Monaco's, shared by the tabs
+   * of the file, so the language changes for all of them; the other tabs adopt it (`languageChangedByAnother`).
+   */
+  setLanguage(id: string | undefined): void {
+    const model = this.model
+    if (!model) return
+    this.langOverride = id
+    const target = id ?? this.detectedLanguage()
+    if (model.getLanguageId() !== target) {
+      this.changingLanguage = true
+      try { monaco.editor.setModelLanguage(model, target) } finally { this.changingLanguage = false }
+    }
+    this.followLanguage()
+    this.flushView()
+  }
+
+  /** Another tab of this file changed the model's language: this tab shows it and keeps it as its own choice. */
+  private languageChangedByAnother(): void {
+    if (this.changingLanguage || !this.model) return
+    const id = this.model.getLanguageId()
+    this.langOverride = id === this.detectedLanguage() ? undefined : id
+    this.followLanguage()
+    this.flushView()
+  }
+
+  /** The view and the mode follow the model's language: markdown gets the markdown editor, anything else Monaco (as after a rename). */
+  private followLanguage(): void {
+    if (!this.model) return
+    // A mode the new language does not offer is dropped: the general setting (or the language's first mode) takes over.
+    if (this.modeOverride && !this.modes().includes(this.modeOverride)) this.modeOverride = undefined
+    this.rebindView(this.editor?.saveViewState())
+    this.applyMode()
+    this.refreshLineNumbers()
+  }
+
+  /** "Nota: escolher linguagem": opens the language box under the strip. */
+  openLanguageBox(): void {
+    if (!this.model || !this.loaded) return
+    const detected = this.detectedLanguage()
+    const registered = monaco.languages.getLanguages().map(l => l.id)
+    this.langBox.open({ current: this.languageId(), detected, manual: this.languageId() !== detected, registered })
+  }
+
   /** The modes this file offers (app/shared/notes.ts noteModesFor). */
   modes(): readonly NoteMode[] { return noteModesFor(this.languageId()) }
 
@@ -591,6 +670,7 @@ export class NotePanel implements IContentRenderer {
     const mode = this.mode()
     this.element.dataset.mode = mode
     if (this.md && this.md.getMode() !== mode) this.md.setMode(mode)
+    this.md?.setLineNumbers(this.markdownNumbers())
     this.editor?.updateOptions({ bracketPairColorization: { enabled: mode !== 'raw' } })
     this.strip.setLanguage(this.languageId())
     this.strip.setModes(this.modes(), mode, this.host.getModeSwitcher())
@@ -1172,6 +1252,9 @@ export class NotePanel implements IContentRenderer {
     // Not read yet: there is no text of this note to take along (and none to put over another tab's).
     if (this.loaded && existing && existing.getValue() !== text) existing.setValue(text)
     this.model = existing ?? monaco.editor.createModel(this.loaded ? text : '', undefined, uri)
+    // The new name detects the language of a fresh model; a language this tab chose stays.
+    this.applyLanguageOverride()
+    this.watchLanguage()
     const from = this.file
     this.file = noteFileOf(this.model)
     this.file.panels.add(this)
@@ -1318,6 +1401,9 @@ export class NotePanel implements IContentRenderer {
   /** This editor's own line-numbers choice (undefined: follows the general setting). Persisted in the pane params. */
   lineNumbersOverride: boolean | undefined
 
+  /** The markdown editor's gutter: the preference, except in the rich mode, which never has line numbers. */
+  private markdownNumbers(): boolean { return this.lineNumbersEnabled() && this.mode() !== 'rich' }
+
   /** Whether the line numbers show: the editor's own choice wins over the general setting. */
   lineNumbersEnabled(): boolean { return this.lineNumbersOverride ?? this.host.getLineNumbers() }
 
@@ -1326,7 +1412,7 @@ export class NotePanel implements IContentRenderer {
     if (this.md) {
       // Monaco's render types: 1 on, 0 off.
       const gutter = this.md.dom.querySelector<HTMLElement>('.cm-lineNumbers')
-      return { option: this.lineNumbersEnabled() ? 1 : 0, width: gutter ? gutter.offsetWidth : 0 }
+      return { option: this.markdownNumbers() ? 1 : 0, width: gutter ? gutter.offsetWidth : 0 }
     }
     const el = this.element.querySelector<HTMLElement>('.monaco-editor .line-numbers')
     return { option: this.editor ? this.editor.getOption(monaco.editor.EditorOption.lineNumbers).renderType : -1, width: el ? el.offsetWidth : 0 }
@@ -1335,7 +1421,7 @@ export class NotePanel implements IContentRenderer {
   /** Applies the effective line numbers to the editor (after the general setting or the override changed). */
   refreshLineNumbers(): void {
     this.editor?.updateOptions({ lineNumbers: this.lineNumbersEnabled() ? 'on' : 'off' })
-    this.md?.setLineNumbers(this.lineNumbersEnabled())
+    this.md?.setLineNumbers(this.markdownNumbers())
   }
 
   /** "Números de linha deste editor": sets the editor's own choice; undefined resets it to the general setting. */
@@ -1477,6 +1563,8 @@ export class NotePanel implements IContentRenderer {
     this.leaveFile(this.file)
     this.unwatch()
     for (const d of this.disposers.splice(0)) d.dispose()
+    this.langSub?.dispose()
+    this.langSub = undefined
     this.disposeView()
     // Told after the editor is gone: the host drops the actions it had registered for this note.
     this.focused = false

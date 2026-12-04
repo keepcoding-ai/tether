@@ -80,7 +80,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const p = ui.panes.find(panel.id)
       if (!p) return
       const view = panel.viewState()
-      p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null, mode: panel.modeOverride ?? null }))
+      p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null, mode: panel.modeOverride ?? null, lang: panel.langOverride ?? null }))
       ui.layout.scheduleSave()
     },
     onDirtyChange: panel => ui.panes.refreshTab(panel.id),
@@ -539,6 +539,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('note.mode.raw', () => notes.get(activeNoteId() ?? '')?.setMode('raw')),
     ui.commands.registerCommand('note.mode.formatted', () => notes.get(activeNoteId() ?? '')?.setMode('formatted')),
     ui.commands.registerCommand('note.mode.rich', () => notes.get(activeNoteId() ?? '')?.setMode('rich')),
+    ui.commands.registerCommand('note.language', () => notes.get(activeNoteId() ?? '')?.openLanguageBox()),
     ui.commands.registerCommand('note.mode.cycle', () => notes.get(activeNoteId() ?? '')?.cycleMode()),
   )
 

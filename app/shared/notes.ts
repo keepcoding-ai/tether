@@ -95,6 +95,19 @@ export function languageName(id: string): string {
   return LANGUAGE_NAMES[id] ?? (id ? id.charAt(0).toUpperCase() + id.slice(1) : LANGUAGE_NAMES.plaintext!)
 }
 
+/**
+ * The languages the language box lists: `registered` (Monaco's ids) without repeats, plain text and markdown on top, the rest
+ * by the name a person reads. `query` keeps the ones whose name or id has it (case and accents aside).
+ */
+export function languageChoices(registered: readonly string[], query = ''): string[] {
+  const fold = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const top = ['plaintext', 'markdown']
+  const ids = [...new Set([...top, ...registered])]
+  const rest = ids.filter(id => !top.includes(id)).sort((a, b) => languageName(a).localeCompare(languageName(b), 'pt'))
+  const q = fold(query.trim())
+  return [...top, ...rest].filter(id => !q || fold(languageName(id)).includes(q) || fold(id).includes(q))
+}
+
 /** The view state written by the markdown editor (not Monaco's). */
 export function isMarkdownView(view: unknown): boolean {
   return !!view && typeof view === 'object' && (view as { v?: unknown }).v === 1
@@ -119,6 +132,11 @@ export interface NoteParams {
      * `extensions.note.openIn` for a file Monaco draws). A mode the file does not offer falls back to that setting.
      */
     mode?: NoteMode
+    /**
+     * This tab's own language (a Monaco language id), chosen by the person over the one the file name gives; absent means the
+     * name decides. Not a setting: it has no general value.
+     */
+    lang?: string
   }
 }
 
@@ -127,22 +145,23 @@ export function noteParams(params: unknown): NoteParams['note'] | undefined {
   if (!params || typeof params !== 'object') return undefined
   const note = (params as { note?: unknown }).note
   if (!note || typeof note !== 'object' || typeof (note as { path?: unknown }).path !== 'string') return undefined
-  const { path, view, cwd, minimap, lineNumbers, wordWrap, mode } = note as { path: string; view?: unknown; cwd?: unknown; minimap?: unknown; lineNumbers?: unknown; wordWrap?: unknown; mode?: unknown }
-  return { path, ...(view && typeof view === 'object' ? { view: view as NoteView } : {}), ...(typeof cwd === 'string' && cwd !== '' ? { cwd } : {}), ...(typeof minimap === 'boolean' ? { minimap } : {}), ...(typeof lineNumbers === 'boolean' ? { lineNumbers } : {}), ...(typeof wordWrap === 'boolean' ? { wordWrap } : {}), ...(isNoteMode(mode) ? { mode } : {}) }
+  const { path, view, cwd, minimap, lineNumbers, wordWrap, mode, lang } = note as { path: string; view?: unknown; cwd?: unknown; minimap?: unknown; lineNumbers?: unknown; wordWrap?: unknown; mode?: unknown; lang?: unknown }
+  return { path, ...(view && typeof view === 'object' ? { view: view as NoteView } : {}), ...(typeof cwd === 'string' && cwd !== '' ? { cwd } : {}), ...(typeof minimap === 'boolean' ? { minimap } : {}), ...(typeof lineNumbers === 'boolean' ? { lineNumbers } : {}), ...(typeof wordWrap === 'boolean' ? { wordWrap } : {}), ...(isNoteMode(mode) ? { mode } : {}), ...(typeof lang === 'string' && lang !== '' ? { lang } : {}) }
 }
 
 /**
  * The params with the note's view replaced (or the path changed); other params are kept, the opening folder too when `note` names none.
- * `minimap`, `lineNumbers`, `wordWrap` and `mode`: absent keeps the stored choice, `null` clears it (back to the general setting), a value sets it.
+ * `minimap`, `lineNumbers`, `wordWrap`, `mode` and `lang`: absent keeps the stored choice, `null` clears it (back to the general setting), a value sets it.
  */
-export function withNote(params: Record<string, unknown> | undefined, note: Omit<NoteParams['note'], 'minimap' | 'lineNumbers' | 'wordWrap' | 'mode'> & { minimap?: boolean | null; lineNumbers?: boolean | null; wordWrap?: boolean | null; mode?: NoteMode | null }): Record<string, unknown> {
+export function withNote(params: Record<string, unknown> | undefined, note: Omit<NoteParams['note'], 'minimap' | 'lineNumbers' | 'wordWrap' | 'mode' | 'lang'> & { minimap?: boolean | null; lineNumbers?: boolean | null; wordWrap?: boolean | null; mode?: NoteMode | null; lang?: string | null }): Record<string, unknown> {
   const current = noteParams(params)
   const cwd = note.cwd ?? current?.cwd
   const minimap = note.minimap === undefined ? current?.minimap : note.minimap ?? undefined
   const lineNumbers = note.lineNumbers === undefined ? current?.lineNumbers : note.lineNumbers ?? undefined
   const wordWrap = note.wordWrap === undefined ? current?.wordWrap : note.wordWrap ?? undefined
   const mode = note.mode === undefined ? current?.mode : note.mode ?? undefined
-  return { ...(params ?? {}), note: { path: note.path, ...(note.view ? { view: note.view } : {}), ...(cwd ? { cwd } : {}), ...(minimap !== undefined ? { minimap } : {}), ...(lineNumbers !== undefined ? { lineNumbers } : {}), ...(wordWrap !== undefined ? { wordWrap } : {}), ...(mode !== undefined ? { mode } : {}) } }
+  const lang = note.lang === undefined ? current?.lang : note.lang ?? undefined
+  return { ...(params ?? {}), note: { path: note.path, ...(note.view ? { view: note.view } : {}), ...(cwd ? { cwd } : {}), ...(minimap !== undefined ? { minimap } : {}), ...(lineNumbers !== undefined ? { lineNumbers } : {}), ...(wordWrap !== undefined ? { wordWrap } : {}), ...(mode !== undefined ? { mode } : {}), ...(lang ? { lang } : {}) } }
 }
 
 /** What the tab shows: the file name. */

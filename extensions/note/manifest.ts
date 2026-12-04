@@ -44,6 +44,7 @@ export const manifest: ExtensionManifest = {
       { command: 'note.mode.raw', title: 'Nota: modo Cru', category: NOTE, icon: 'note-pencil', when: 'note.modes' },
       { command: 'note.mode.formatted', title: 'Nota: modo Formatado', category: NOTE, icon: 'note-pencil', when: 'note.modes' },
       { command: 'note.mode.rich', title: 'Nota: modo Rico', category: NOTE, icon: 'note-pencil', when: 'note.markdown' },
+      { command: 'note.language', title: 'Nota: escolher linguagem', category: NOTE, icon: 'code', when: 'focus == editor' },
       { command: 'note.mode.cycle', title: 'Nota: alternar modo', category: NOTE, icon: 'note-pencil', when: 'note.modes' },
     ],
     keybindings: [
