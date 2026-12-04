@@ -2,6 +2,7 @@
 // Only an edit flagged with `flashEdit` marks lines; typing, undo, another tab's edit and a search replace are not flagged.
 import { Annotation, StateEffect, StateField, type ChangeSet, type EditorState, type Text, type Extension } from '@codemirror/state'
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view'
+import { lineHunks } from './diff.ts'
 
 /** How long the marks stay: the stylesheet's fade (md-editor.css .md-flash) lasts the same. */
 export const FLASH_MS = 1500
@@ -12,35 +13,16 @@ const clearFlash = StateEffect.define<null>()
 
 const flashLine = Decoration.line({ class: 'md-flash' })
 
-/** Above this many cells (old lines x new lines) the middle of a block is not diffed: all its new lines flash. */
-const DIFF_CELLS_MAX = 4_000_000
-
 const linesOf = (doc: Text, from: number, to: number): string[] => {
   const out: string[] = []
   for (let n = doc.lineAt(from).number, end = doc.lineAt(to).number; n <= end; n++) out.push(doc.line(n).text)
   return out
 }
 
-/** Which of the lines `b` are not in `a`, by a longest-common-subsequence of whole lines (common head and tail trimmed first). */
+/** Which of the lines `b` are not in `a` (see lineHunks). */
 function newLines(a: string[], b: string[]): boolean[] {
   const fresh = new Array<boolean>(b.length).fill(false)
-  let head = 0
-  while (head < a.length && head < b.length && a[head] === b[head]) head++
-  let tail = 0
-  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++
-  const am = a.slice(head, a.length - tail), bm = b.slice(head, b.length - tail)
-  if (am.length * bm.length > DIFF_CELLS_MAX) { fresh.fill(true, head, b.length - tail); return fresh }
-  // len[i][j]: the common subsequence of am[i..] and bm[j..].
-  const w = bm.length + 1
-  const len = new Int32Array((am.length + 1) * w)
-  for (let i = am.length - 1; i >= 0; i--) {
-    for (let j = bm.length - 1; j >= 0; j--) len[i * w + j] = am[i] === bm[j] ? len[(i + 1) * w + j + 1]! + 1 : Math.max(len[(i + 1) * w + j]!, len[i * w + j + 1]!)
-  }
-  let i = 0, j = 0
-  while (j < bm.length) {
-    if (i < am.length && am[i] === bm[j]) { i++; j++ } else if (i < am.length && len[(i + 1) * w + j]! >= len[i * w + j + 1]!) i++
-    else fresh[head + j++] = true
-  }
+  for (const h of lineHunks(a, b)) fresh.fill(true, h.bFrom, h.bTo)
   return fresh
 }
 

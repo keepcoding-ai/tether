@@ -5,8 +5,9 @@ import { Language, LanguageSupport, ensureSyntaxTree, syntaxTree } from '@codemi
 import { commonmarkLanguage } from '@codemirror/lang-markdown'
 import { GFM, type BlockContext, type Line, type MarkdownConfig, type MarkdownParser } from '@lezer/markdown'
 import { Parser, TreeFragment, type Input, type PartialParse, type SyntaxNode } from '@lezer/common'
-import { Annotation, Transaction, type EditorState, type Extension, type TransactionSpec } from '@codemirror/state'
+import { Annotation, EditorSelection, Transaction, type ChangeSet, type EditorState, type Extension, type Text, type TransactionSpec } from '@codemirror/state'
 import { isolateHistory } from '@codemirror/commands'
+import { lineHunks } from './diff.ts'
 import { flashEdit } from './flash.ts'
 
 export interface MdChange { from: number; to: number; insert: string }
@@ -465,11 +466,68 @@ export function minimalChange(a: string, b: string): MdChange | null {
   return { from: p, to: a.length - s, insert: b.slice(p, b.length - s) }
 }
 
+/** The common prefix and suffix of two strings, never cutting a surrogate pair in half. */
+function commonEnds(a: string, b: string): { head: number; tail: number } {
+  const max = Math.min(a.length, b.length)
+  let head = 0
+  while (head < max && a.charCodeAt(head) === b.charCodeAt(head)) head++
+  if (head && /[\uD800-\uDBFF]/.test(a[head - 1]!)) head--
+  let tail = 0
+  while (tail < max - head && a.charCodeAt(a.length - 1 - tail) === b.charCodeAt(b.length - 1 - tail)) tail++
+  if (tail && /[\uDC00-\uDFFF]/.test(a[a.length - tail]!)) tail--
+  return { head, tail }
+}
+
+const withEol = (s: string): string[] => (s ? s.split(/(?<=\n)/) : [])
+
+/**
+ * The smallest edits that make the document what `changes` say: each change is cut along the lines it leaves as they were
+ * and trimmed to the characters that differ. A host that replaces a run of whole lines (the disk reload does) would
+ * otherwise swallow the untouched lines inside it, and the cursor or selection on them with them.
+ */
+export function refineChanges(doc: Text, changes: readonly MdChange[]): MdChange[] {
+  const out: MdChange[] = []
+  for (const c of changes) {
+    const was = withEol(doc.sliceString(c.from, c.to)), now = withEol(c.insert)
+    const start = (lines: string[], at: number): number => lines.slice(0, at).reduce((n, l) => n + l.length, 0)
+    const hunks = lineHunks(was, now)
+    // Equal text (a no-op change) has no hunk; an empty one needs none either.
+    for (const h of hunks) {
+      const old = was.slice(h.aFrom, h.aTo).join(''), neu = now.slice(h.bFrom, h.bTo).join('')
+      const { head, tail } = commonEnds(old, neu)
+      const from = c.from + start(was, h.aFrom) + head
+      const to = c.from + start(was, h.aTo) - tail
+      const insert = neu.slice(head, neu.length - tail)
+      if (to > from || insert) out.push({ from, to, insert })
+    }
+  }
+  return out
+}
+
+/**
+ * The selection after `changes`, where the one CodeMirror maps would be wrong: a range whose both ends sat inside text the
+ * edit replaced turns inside out (it would span the whole new text, head at its start) and stays drawn for good. Such a
+ * range becomes a cursor at the start of the replacement. Null when every range maps as it is.
+ */
+function selectionAfter(state: EditorState, changes: ChangeSet): EditorSelection | null {
+  let inside = false
+  const ranges = state.selection.ranges.map(r => {
+    if (r.empty) return r.map(changes)
+    const from = changes.mapPos(r.from, 1), to = changes.mapPos(r.to, -1)
+    if (from <= to) return r.map(changes)
+    inside = true
+    return EditorSelection.cursor(to)
+  })
+  return inside ? EditorSelection.create(ranges, state.selection.mainIndex) : null
+}
+
 /** The transaction of an external edit: its own undo step, the selection mapped through it, flagged as external (with `flash`, its changed lines are marked to flash). */
 export function externalSpec(state: EditorState, input: MdChange[] | { fullText: string }, flash = false): TransactionSpec | null {
-  const changes = Array.isArray(input) ? input : minimalChange(state.doc.toString(), input.fullText)
-  if (!changes || (Array.isArray(changes) && changes.length === 0)) return null
-  return { changes, annotations: [externalEdit.of(true), isolateHistory.of('full'), Transaction.userEvent.of('external'), ...(flash ? [flashEdit.of(true)] : [])] }
+  const asked = Array.isArray(input) ? input : [minimalChange(state.doc.toString(), input.fullText)].filter((c): c is MdChange => c !== null)
+  const changes = refineChanges(state.doc, asked)
+  if (changes.length === 0) return null
+  const selection = selectionAfter(state, state.changes(changes))
+  return { changes, ...(selection ? { selection } : {}), annotations: [externalEdit.of(true), isolateHistory.of('full'), Transaction.userEvent.of('external'), ...(flash ? [flashEdit.of(true)] : [])] }
 }
 
 export function changeOrigin(tr: Transaction): 'user' | 'external' {
