@@ -14,7 +14,7 @@ export function createMenus(ui: TetherUi, dir: Directory, open: (channelId: stri
     if (pane.id.startsWith(CHANNEL_PANE_PREFIX)) return []
     const agent = ui.agents.list().find(a => a.paneId === pane.id)
     if (!agent || !anyOpen()) return []
-    return [{ icon: ICON.join, label: MENU.join, run: () => { void ui.commands.run(CMD.join, { agent: agent.slotId }) } }]
+    return [{ icon: ICON.join, label: MENU.join, run: () => { void ui.commands.run(CMD.join, { agent: agent.slotId }) }, group: 'agent' }]
   })
 
   const pill = ui.desks.menu((deskId): ContextMenuRow[] => {
