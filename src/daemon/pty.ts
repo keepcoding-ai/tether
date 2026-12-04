@@ -1,5 +1,6 @@
 // One pseudo-terminal owned by the daemon: spawn, write, resize, kill the whole tree, release the console.
 // Wraps node-pty 1.1 with the Windows workarounds the E2E harness proved (test/e2e/harness.ts).
+import { NativeQueue, nativeQueue } from './native-queue.ts'
 import * as pty from 'node-pty'
 import { agentExecutor } from '../agents/agent-exec.ts'
 import type { LaunchPlan } from '../agents/types.ts'
@@ -78,7 +79,12 @@ export function withUtf8Locale(env: Record<string, string>, platform: NodeJS.Pla
   return { ...env, LANG: `${language}.UTF-8` }
 }
 
-export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
+/** Opens the terminal through the native queue (ptyd): one node-pty call at a time; resize and release follow the same queue. */
+export function spawnPtyQueued(plan: PtyPlan, opts: SpawnOptions, queue: NativeQueue = nativeQueue): Promise<PtyHandle> {
+  return queue.run('spawn', () => spawnPty(plan, opts, queue))
+}
+
+export function spawnPty(plan: PtyPlan, opts: SpawnOptions, queue?: NativeQueue): PtyHandle {
   const p = pty.spawn(plan.command, plan.args, {
     cols: opts.cols,
     rows: opts.rows,
@@ -94,12 +100,13 @@ export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
     disposed = true
     dispose(p)
   }
+  const releaseQueued = (): void => { if (queue) queue.post('release', release); else release() }
   const exited = new Promise<PtyExit>((resolve) => {
     p.onExit((e) => {
       exit = { exitCode: e.exitCode ?? -1, signal: e.signal } // killed trees report no code on Windows
       opts.onExit(exit)
       resolve(exit)
-      setTimeout(release, 1_100).unref() // after node-pty's own 1 s flush window
+      setTimeout(releaseQueued, 1_100).unref() // after node-pty's own 1 s flush window
     })
   })
   p.onData(opts.onData)
@@ -110,16 +117,17 @@ export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
     write(data) { if (!exit) p.write(data) },
     resize(cols, rows) {
       if (exit || cols < 1 || rows < 1) return
-      try { p.resize(cols, rows) } catch { /* process may be dying */ }
+      const doResize = (): void => { if (!exit) try { p.resize(cols, rows) } catch { /* process may be dying */ } }
+      if (queue) queue.post('resize', doResize); else doResize()
     },
-    release,
+    release: releaseQueued,
     pendingInput() {
       const sock = (p as unknown as { _agent?: { _inSocket?: { writableLength?: number } } })._agent?._inSocket
       return sock?.writableLength ?? 0
     },
     async kill(timeoutMs = 10_000) {
       if (!exit) await killTree(p.pid)
-      release()
+      releaseQueued()
       let timer: NodeJS.Timeout | undefined
       await Promise.race([exited, new Promise<void>((r) => { timer = setTimeout(r, timeoutMs) })])
       clearTimeout(timer)

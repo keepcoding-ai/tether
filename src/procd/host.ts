@@ -7,7 +7,7 @@ import { createServer, type Server, type Socket } from 'node:net'
 import { processStartTime } from '../core/liveness.ts'
 import { encode, guessId, LineParser } from '../daemon/ndjson.ts'
 import { clientProof, daemonProof, discardKeyFile, fillKeyFile, hostKeyPath, isNonce, newNonce, prepareKeyFile, sameProof, servePipeHome, unservePipeHome } from '../daemon/pipe-key.ts'
-import { killTree, spawnPty, type PtyHandle } from '../daemon/pty.ts'
+import { killTree, spawnPtyQueued, type PtyHandle } from '../daemon/pty.ts'
 import { Scrollback } from '../daemon/scrollback.ts'
 import { makePrioritySetter, prioritiesEnabled, PRIORITY_BELOW_NORMAL, type SetPriority } from './priority.ts'
 import {
@@ -508,7 +508,7 @@ export class ProcHost {
     let pty: PtyHandle
     const finish = (code: number): Promise<void> => this.onRunExit(req.name, home, () => run, identity, log, code, resolveEnded)
     try {
-      pty = spawnPty(req.plan, {
+      pty = await spawnPtyQueued(req.plan, {
         cols: req.cols > 0 ? req.cols : 120,
         rows: req.rows > 0 ? req.rows : 30,
         onData: (data) => {
