@@ -256,9 +256,13 @@ export type MdInline =
   | { t: 'wikilink'; target: string; text: string }
 
 export interface MdTableCell { from: number; inline: MdInline[] }
+/** A loose link the host found inside the table: its text, the table-relative offset it starts at, and what the host wants back. */
+export interface MdTableLoose { offset: number; text: string; ref: unknown }
 export interface MdTableModel {
   /** The source text of the table: equal sources render equal tables. */
   source: string
+  /** Loose links (links.ts finds) inside the table; the widget draws them in the cell that holds them. */
+  loose?: MdTableLoose[]
   /** Header row first. Cell offsets are relative to the table start. */
   rows: MdTableCell[][]
   align: ('left' | 'center' | 'right' | null)[]

@@ -161,7 +161,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   applyAppearance(opts.appearance)
 
   let disposed = false
-  const kit = createWidgetKit({ link: (t, e) => opts.links?.gesture(t, e) === true })
+  const kit = createWidgetKit({ link: (t, e) => opts.links?.gesture(t, e) === true, tip: t => opts.links?.tip?.(t) })
   const wrapExt = () => (wordWrap || mode === 'rich' ? EditorView.lineWrapping : [])
 
   // The held-button freeze (reveal.ts): set on a primary-button press in the content, released on any button up.

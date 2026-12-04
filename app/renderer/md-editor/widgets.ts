@@ -8,6 +8,8 @@ import { taskToggle, type MdInline, type MdLinkTarget, type MdTableModel } from 
 export interface WidgetHost {
   /** A mouse event on a link of a rendered table; true: the host took it (a link gesture), else it is the table's own. */
   link(target: MdLinkTarget, ev: MouseEvent): boolean
+  /** The one-line tip of a link, shown as the browser's title when the pointer rests on it. */
+  tip?(target: MdLinkTarget): string | undefined
 }
 
 const BULLETS = ['•', '◦', '▪']
@@ -127,11 +129,16 @@ class TableWidget extends WidgetType {
     const body = table.createTBody()
     for (const r of rows) fill(body.insertRow(), r, 'td')
     box.append(table)
+    this.drawLoose(doc, box)
     // A click puts the cursor in the clicked cell's source, which turns the table back into text; a link gesture (Ctrl+click,
     // the middle button, the context menu) goes to the host as everywhere else in the editor.
     const linkOf = (e: MouseEvent): MdLinkTarget | undefined => {
-      const link = (e.target instanceof Element ? e.target : null)?.closest<HTMLElement>('[data-href],[data-wikilink]')
+      const link = (e.target instanceof Element ? e.target : null)?.closest<HTMLElement>('[data-href],[data-wikilink],[data-found]')
       if (!link) return undefined
+      if (link.dataset.found !== undefined) {
+        const loose = this.model.loose?.[Number(link.dataset.found)]
+        return loose ? { kind: 'found', value: loose.text, ref: loose.ref } : undefined
+      }
       const w = link.dataset.wikilink
       const href = link.dataset.href ?? ''
       return w !== undefined ? { kind: 'wikilink', value: w } : { kind: /^[a-z][a-z0-9+.-]*:/i.test(href) ? 'url' : 'path', value: href }
@@ -159,8 +166,37 @@ class TableWidget extends WidgetType {
     box.addEventListener('contextmenu', e => { take(e) })
     return box
   }
+  /** Draws each loose link of the model as a link in the cell that holds it (the first unclaimed occurrence of its text). */
+  private drawLoose(doc: Document, box: HTMLElement): void {
+    const loose = this.model.loose ?? []
+    if (loose.length === 0) return
+    const cells = [...box.querySelectorAll<HTMLElement>('[data-offset]')]
+    loose.forEach((l, i) => {
+      let cell: HTMLElement | undefined
+      for (const c of cells) if (Number(c.dataset.offset) <= l.offset) cell = c
+      if (!cell) return
+      const walker = doc.createTreeWalker(cell, NodeFilter.SHOW_TEXT)
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if ((n.parentElement)?.closest('.md-link,.md-wikilink,.md-code')) continue
+        const text = n as Text
+        const at = text.data.indexOf(l.text)
+        if (at < 0) continue
+        const target = text.splitText(at)
+        target.splitText(l.text.length)
+        const span = doc.createElement('span')
+        span.className = 'md-link'
+        span.dataset.found = String(i)
+        const tip = this.host.tip?.({ kind: 'found', value: l.text, ref: l.ref })
+        if (tip) span.title = tip
+        target.replaceWith(span)
+        span.append(target)
+        return
+      }
+    })
+  }
   override eq(o: TableWidget): boolean {
-    return o.model.source === this.model.source
+    const a = this.model.loose ?? [], b = o.model.loose ?? []
+    return o.model.source === this.model.source && a.length === b.length && a.every((l, i) => l.offset === b[i]!.offset && l.text === b[i]!.text && l.ref === b[i]!.ref)
   }
   override get estimatedHeight(): number {
     return 16 + this.model.rows.length * 30

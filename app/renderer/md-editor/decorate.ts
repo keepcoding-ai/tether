@@ -9,7 +9,8 @@ import { Facet, StateEffect, StateField, type EditorState, type Extension, type 
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate, type WidgetType } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
-import { fallbackColorize, inLiteral, tableModel, wikilinks, yamlTokens, type Colorize, type MdTableModel, type MdToken } from './syntax.ts'
+import { fallbackColorize, inLiteral, tableModel, wikilinks, yamlTokens, type Colorize, type MdTableLoose, type MdTableModel, type MdToken } from './syntax.ts'
+import { claimedByMarkdown, foundField, unclaimed } from './links.ts'
 import { lineRevealed, rangeRevealed, revealField, type LineRanges } from './reveal.ts'
 import { AsyncCodeCache, fenceLanguage, type CodeTokens } from './code-tokens.ts'
 
@@ -356,6 +357,13 @@ export function buildInline(state: EditorState, from: number, to: number, cache 
   return { deco: Decoration.set(out, true), atomic: Decoration.set(atomic, true) }
 }
 
+/** The host's loose links (links.ts) inside [from, to) that markdown does not claim, offsets relative to `from`. */
+function looseInTable(state: EditorState, from: number, to: number): MdTableLoose[] {
+  const inside = (state.field(foundField, false) ?? []).filter(l => l.from >= from && l.to <= to)
+  if (inside.length === 0) return []
+  return unclaimed(inside, claimedByMarkdown(state, from, to)).map(l => ({ offset: l.from - from, text: state.sliceDoc(l.from, l.to), ref: l.ref }))
+}
+
 /** Rendered tables (rich mode): block replacements over whole lines, from the block structure of the whole document. */
 export function buildTables(state: EditorState): DecorationSet {
   const kit = state.facet(widgetKitFacet)
@@ -367,6 +375,7 @@ export function buildTables(state: EditorState): DecorationSet {
       if (n.name === 'Table') {
         if (tableRenders(state, n.node, lines)) {
           const model = tableModel(state, n.node)
+          model.loose = looseInTable(state, n.from, n.to)
           out.push(Decoration.replace({ widget: kit.table(model), block: true }).range(n.from, n.to))
         }
         return false
@@ -380,7 +389,7 @@ export function buildTables(state: EditorState): DecorationSet {
 const tableField = StateField.define<DecorationSet>({
   create: buildTables,
   update(value, tr) {
-    const changed = tr.docChanged || tr.startState.field(revealField, false) !== tr.state.field(revealField, false) || syntaxTree(tr.startState) !== syntaxTree(tr.state)
+    const changed = tr.docChanged || tr.startState.field(foundField, false) !== tr.state.field(foundField, false) || tr.startState.field(revealField, false) !== tr.state.field(revealField, false) || syntaxTree(tr.startState) !== syntaxTree(tr.state)
     return changed ? buildTables(tr.state) : value
   },
   provide: f => EditorView.decorations.from(f),
