@@ -1,0 +1,78 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { DEFAULT_UI, normalizeUi, type UiSettings } from '../../app/shared/ui-settings.ts'
+import { applyMark, applyMovePin, applyMoveStar, applyPin, connectMenuState, getMenuState, onMenuStateChange, resetMenuState } from '../../app/renderer/menu-state.ts'
+
+/** A fake `window.tether` that behaves like main: setUi normalizes and echoes through onUi. */
+function fake(stored: unknown) {
+  let ui = normalizeUi(stored)
+  let listener: (u: UiSettings) => void = () => {}
+  const writes: UiSettings[] = []
+  return {
+    writes,
+    push: (raw: unknown) => { ui = normalizeUi(raw); listener(ui) },
+    api: {
+      getUi: async () => ui,
+      setUi: (u: UiSettings) => { writes.push(u); ui = normalizeUi(u); listener(ui) },
+      onUi: (l: (u: UiSettings) => void) => { listener = l; return () => {} },
+    },
+  }
+}
+
+test('menu state: absent reads as the empty document', async () => {
+  resetMenuState()
+  assert.deepEqual(DEFAULT_UI.menus, { version: 1, menus: {} })
+  await connectMenuState(fake({}).api)
+  assert.deepEqual(getMenuState(), { version: 1, menus: {} })
+})
+
+test('menu state: invalid reads as the empty document, without throwing', async () => {
+  for (const bad of [null, 'x', { version: 2, menus: {} }, { version: 1, menus: { tab: { hidden: [1] } } }]) {
+    resetMenuState()
+    await connectMenuState(fake({ menus: bad }).api)
+    assert.deepEqual(getMenuState(), { version: 1, menus: {} })
+  }
+})
+
+test('menu state: applyMark and applyPin write the minimal document through setUi', async () => {
+  resetMenuState()
+  const f = fake({ zoom: 120 })
+  await connectMenuState(f.api)
+  await applyMark('tab', 'tab.rename', 'hide')
+  assert.deepEqual(f.writes.at(-1)!.menus, { version: 1, menus: { tab: { hidden: ['tab.rename'] } } })
+  assert.equal(f.writes.at(-1)!.zoom, 120, 'the other preferences ride along')
+  await applyPin('tab', 'tab.close', { mode: 'risk' })
+  assert.deepEqual(f.writes.at(-1)!.menus.menus?.tab?.pins, [{ id: 'tab.close', mode: 'risk' }])
+  assert.deepEqual(getMenuState().menus.tab?.hidden, ['tab.rename'])
+})
+
+test('menu state: moves reorder the lists', async () => {
+  resetMenuState()
+  const f = fake({})
+  await connectMenuState(f.api)
+  for (const id of ['a', 'b', 'c']) await applyMark('tab', id, 'star')
+  await applyMoveStar('tab', 'c', 'a')
+  assert.deepEqual(getMenuState().menus.tab?.starred, ['c', 'a', 'b'])
+  for (const id of ['x', 'y']) await applyMark('tab', id, 'pin')
+  await applyMovePin('tab', 'y', 'x', 'left')
+  assert.deepEqual(getMenuState().menus.tab?.pins?.map(p => [p.id, p.side]), [['y', 'left'], ['x', 'right']])
+})
+
+test('menu state: listeners hear a write here and a change from outside, not an unrelated one', async () => {
+  resetMenuState()
+  const f = fake({})
+  await connectMenuState(f.api)
+  let heard = 0
+  const off = onMenuStateChange(() => { heard++ })
+  await applyMark('tab', 'a', 'star')
+  assert.equal(heard, 1)
+  f.push({ menus: { version: 1, menus: { tab: { hidden: ['z'] } } } }) // the file edited by hand
+  assert.equal(heard, 2)
+  assert.deepEqual(getMenuState().menus.tab?.hidden, ['z'])
+  f.push({ menus: { version: 1, menus: { tab: { hidden: ['z'] } } }, zoom: 150 })
+  assert.equal(heard, 2)
+  off()
+  await applyMark('tab', 'b', 'star')
+  assert.equal(heard, 2)
+})
+
