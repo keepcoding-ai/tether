@@ -994,6 +994,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #ctx-menu {
   position: fixed; z-index: 70; min-width: 220px; margin: 0; padding: 4px; list-style: none;
   background: var(--bg-3); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow);
+  /* In a short window the menu is capped to the viewport and scrolls, so its last rows stay reachable (main.ts clamps the position after measuring). */
+  max-height: calc(100vh - 8px); overflow-y: auto; overscroll-behavior: contain;
 }
 #ctx-menu li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 4px; cursor: pointer; outline: none; font-size: 12.5px; }
 #ctx-menu li .ph { width: 15px; height: 15px; color: var(--fg-dim); }
