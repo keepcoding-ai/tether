@@ -548,6 +548,7 @@ export class NotePanel implements IContentRenderer {
       appearance: mdAppearance(this.host.getAppearance()),
       wordWrap: this.wordWrapEnabled(),
       lineNumbers: this.markdownNumbers(),
+      minimap: this.markdownMinimap(),
       bigHeadings: this.bigHeadingsEnabled(),
       richFont: this.richFontInForce(),
       richWidth: NOTE_RICH_WIDTH_PX[this.richWidthInForce()],
@@ -738,6 +739,7 @@ export class NotePanel implements IContentRenderer {
     this.element.dataset.mode = mode
     if (this.md && this.md.getMode() !== mode) this.md.setMode(mode)
     this.md?.setLineNumbers(this.markdownNumbers())
+    this.md?.setMinimap(this.markdownMinimap())
     this.editor?.updateOptions({ bracketPairColorization: { enabled: mode !== 'raw' } })
     this.strip.setLanguage(this.languageId())
     this.strip.setModes(this.modes(), mode, this.host.getModeSwitcher())
@@ -1657,15 +1659,25 @@ export class NotePanel implements IContentRenderer {
   /** Whether the minimap shows: the editor's own choice wins over the general setting. */
   minimapEnabled(): boolean { return this.minimapOverride ?? this.host.getMinimap() }
 
-  /** What the editor really runs with: the minimap option and the width of Monaco's element (0 when hidden, or when the tab is not showing). The markdown editor has no minimap. */
+  /** The markdown editor's minimap: the preference, except in the rich mode, which never has one (it acts in raw and formatted). */
+  private markdownMinimap(): boolean { return this.minimapEnabled() && this.mode() !== 'rich' }
+
+  /** What the editor really runs with: the minimap option and the width of the minimap element (0 when hidden, or when the tab is not showing). */
   minimapShown(): { option: boolean; width: number } {
+    if (this.md) {
+      const el = this.md.dom.querySelector<HTMLElement>('.md-minimap')
+      return { option: this.markdownMinimap(), width: el ? el.offsetWidth : 0 }
+    }
     if (!this.editor) return { option: false, width: 0 }
     const el = this.element.querySelector<HTMLElement>('.monaco-editor .minimap')
     return { option: !!this.editor?.getOption(monaco.editor.EditorOption.minimap).enabled, width: el ? el.offsetWidth : 0 }
   }
 
   /** Applies the effective minimap to the editor (after the general setting or the override changed). */
-  refreshMinimap(): void { this.editor?.updateOptions({ minimap: { enabled: this.minimapEnabled(), renderCharacters: false } }) }
+  refreshMinimap(): void {
+    this.editor?.updateOptions({ minimap: { enabled: this.minimapEnabled(), renderCharacters: false } })
+    this.md?.setMinimap(this.markdownMinimap())
+  }
 
   /** "Minimapa deste editor": flips what the editor shows now as its own choice; undefined resets it to the general setting. */
   setMinimapOverride(value: boolean | undefined): void {

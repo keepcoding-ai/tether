@@ -274,7 +274,7 @@ export class FakeEditor {
 }
 
 type MdChange = { from: number; to: number; insert: string }
-type MdOptions = { text: string; mode: string; wordWrap: boolean; lineNumbers: boolean; bigHeadings: boolean; richFont: string; richWidth: number | null; fitNarrow: boolean; onChange(c: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void; onSelection?(sel: { line: number; column: number; selected: number }): void; onFocus?(): void; onBlur?(): void }
+type MdOptions = { text: string; mode: string; wordWrap: boolean; lineNumbers: boolean; minimap?: boolean; bigHeadings: boolean; richFont: string; richWidth: number | null; fitNarrow: boolean; onChange(c: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void; onSelection?(sel: { line: number; column: number; selected: number }): void; onFocus?(): void; onBlur?(): void }
 
 /** The smallest replacement from `a` to `b`. */
 function diff(a: string, b: string): MdChange | null {
@@ -295,6 +295,7 @@ export class FakeMd {
   readOnly = false
   wordWrap: boolean
   lineNumbers: boolean
+  minimap: boolean
   /** The markdown modes' look as the editor holds it now, and every change asked of it (the first entry is the one it was built with). */
   look: { bigHeadings: boolean; richFont: string; richWidth: number | null; fitNarrow: boolean }
   readonly lookCalls: string[] = []
@@ -308,7 +309,7 @@ export class FakeMd {
   sel = { from: 0, to: 0 }
   private found = { query: '', caseSensitive: false, matches: [] as MdMatch[], current: -1 }
   private readonly opts: MdOptions
-  constructor(opts: MdOptions) { this.opts = opts; this.value = opts.text.replace(/\r\n?/g, '\n'); this.mode = opts.mode; this.wordWrap = opts.wordWrap; this.lineNumbers = opts.lineNumbers; this.look = { bigHeadings: opts.bigHeadings, richFont: opts.richFont, richWidth: opts.richWidth, fitNarrow: opts.fitNarrow }; mds.add(this) }
+  constructor(opts: MdOptions) { this.opts = opts; this.value = opts.text.replace(/\r\n?/g, '\n'); this.mode = opts.mode; this.wordWrap = opts.wordWrap; this.lineNumbers = opts.lineNumbers; this.minimap = opts.minimap === true; this.look = { bigHeadings: opts.bigHeadings, richFont: opts.richFont, richWidth: opts.richWidth, fitNarrow: opts.fitNarrow }; mds.add(this) }
   /** The person types: the whole text becomes `next` (one step), told as the smallest change. */
   type(next: string): void {
     if (this.readOnly) return
@@ -351,6 +352,7 @@ export class FakeMd {
   setAppearance(): void {}
   setWordWrap(b: boolean): void { this.wordWrap = b }
   setLineNumbers(b: boolean): void { this.lineNumbers = b }
+  setMinimap(b: boolean): void { this.minimap = b }
   setBigHeadings(b: boolean): void { this.look.bigHeadings = b; this.lookCalls.push(`bigHeadings ${b}`) }
   setRichFont(f: string): void { this.look.richFont = f; this.lookCalls.push(`richFont ${f}`) }
   setRichWidth(px: number | null): void { this.look.richWidth = px; this.lookCalls.push(`richWidth ${px}`) }

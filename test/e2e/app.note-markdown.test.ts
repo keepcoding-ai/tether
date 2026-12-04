@@ -691,6 +691,71 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     }, panel(noteId))
     await sleep(200)
 
+    // 12c. The minimap of the markdown note (`extensions.note.minimap`, on by default): a column at the right in Cru and Formatado,
+    // none in Rico; a press scrolls the editor there and a drag of the visible region follows; the tab's own value and the general
+    // setting turn it off.
+    const mm = `${panel(noteId)} .md-minimap`
+    type MinimapEditors = { minimap(): { editors: Array<{ id: string; enabled: boolean; shown: { option: boolean; width: number } }> } }
+    const mdMinimapOf = () => page.evaluate(id => (window.__tether as unknown as MinimapEditors).minimap().editors.find(e => e.id === id), noteId)
+    const topOf = async (): Promise<number> => (await lookOf())!.topLine
+    assert.equal(await page.locator(mm).count(), 0, 'Rico has no minimap')
+    assert.deepEqual((await mdMinimapOf())!.shown, { option: false, width: 0 })
+    await prefsOpen()
+    assert.equal(await page.locator(`${prefsRow('minimap')}.na`).count(), 1, 'in Rico, "Minimapa" is dim')
+    assert.match((await page.locator(prefsRow('minimap')).getAttribute('title')) ?? '', /modos Cru e Formatado/)
+    await page.keyboard.press('Escape')
+    const textBeforeMinimap = (await noteOf(page, noteId))!.text
+    const mapDoc = Array.from({ length: 600 }, (_, i) => (i % 50 === 0 ? `## Seção ${i / 50 + 1}` : `linha ${i} ${'texto '.repeat(i % 9)}`)).join(eol)
+    writeFileSync(mdPath, mapDoc)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, mapDoc] as const)
+    await setMode(page, noteId, 'formatted')
+    await page.locator(mm).waitFor()
+    const mmBox = (await page.locator(mm).boundingBox())!
+    const paneBox = (await page.locator(panel(noteId)).boundingBox())!
+    assert.ok(mmBox.width >= 40 && mmBox.width <= 120, `a narrow column (${mmBox.width}px)`)
+    assert.ok(Math.abs(mmBox.x + mmBox.width - (paneBox.x + paneBox.width)) <= 2, 'at the right edge of the pane')
+    assert.ok((await mdMinimapOf())!.shown.width > 0 && (await mdMinimapOf())!.shown.option)
+    await prefsOpen()
+    assert.equal(await page.locator(`${prefsRow('minimap')}.na`).count(), 0, 'in Formatado, "Minimapa" acts')
+    await page.keyboard.press('Escape')
+    // A press near the bottom brings the end of the document; the canvas is drawn.
+    await page.mouse.click(mmBox.x + mmBox.width / 2, mmBox.y + mmBox.height * 0.9)
+    await page.waitForFunction(id => (window.__tether.noteLook(id)?.topLine ?? 0) > 400, noteId)
+    const inked = await page.locator(`${mm} canvas`).evaluate(c => {
+      const cv = c as unknown as { width: number; height: number; getContext(k: '2d'): { getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray } } }
+      const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data
+      let n = 0
+      for (let i = 3; i < d.length; i += 4) if (d[i]! > 0) n++
+      return n
+    })
+    assert.ok(inked > 200, `the miniature is drawn (${inked} pixels)`)
+    await shot(page, '17-minimap.png')
+    // A drag of the visible region up to the top brings the start back.
+    const region = (await page.locator(`${mm} .md-minimap-view`).boundingBox())!
+    await page.mouse.move(region.x + region.width / 2, region.y + region.height / 2)
+    await page.mouse.down()
+    for (const f of [0.6, 0.3, 0]) await page.mouse.move(region.x + region.width / 2, mmBox.y + (region.y - mmBox.y) * f + region.height / 2, { steps: 3 })
+    await page.mouse.up()
+    await page.waitForFunction(id => (window.__tether.noteLook(id)?.topLine ?? 99) < 5, noteId)
+    assert.ok(await topOf() < 5)
+    // Cru keeps it.
+    await setMode(page, noteId, 'raw')
+    assert.equal(await page.locator(mm).count(), 1, 'Cru has the minimap')
+    // The tab's own value turns it off and "↺" gives it back; the general setting does the same for every tab.
+    await prefsOpen()
+    await page.locator(`${prefsBox} .np-switch[data-pref="minimap"]`).click()
+    await page.locator(mm).waitFor({ state: 'detached' })
+    await page.locator(`${prefsRow('minimap')} .np-reset`).click()
+    await page.locator(mm).waitFor()
+    await page.keyboard.press('Escape')
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('ui.minimap')), 'ran')
+    await page.locator(mm).waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('ui.minimap')), 'ran')
+    await page.locator(mm).waitFor()
+    writeFileSync(mdPath, textBeforeMinimap)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, textBeforeMinimap] as const)
+    await setMode(page, noteId, 'rich')
+
     // 5. A .ts file in the same session opens in Monaco.
     await page.evaluate(p => window.__tether.openNote(p), tsPath)
     await page.waitForFunction(() => window.__tether.notes().length === 2)
