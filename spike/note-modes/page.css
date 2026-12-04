@@ -1,0 +1,111 @@
+/* Page chrome and per-mode look of the note-modes spike. Colours are the tether tokens (dark scheme). */
+@font-face { font-family: "Fira Code"; font-style: normal; font-weight: 300 700; font-display: block; src: url("FiraCode-VF.woff2") format("woff2"); }
+
+:root {
+  --bg: #1b1b1f; --bg-2: #232329; --bg-3: #2c2c34; --fg: #d8d8dc; --fg-dim: #9a9aa3; --accent: #6aa6ff; --on-accent: #0d1320;
+  --border: #35353d; --ok: #5fcf80; --warn: #e6b450; --frame-bg: #1e1e23;
+  --mono: "Fira Code", "Cascadia Mono", Consolas, monospace;
+  --ui: "Segoe UI", system-ui, sans-serif;
+  --h1: var(--warn); --h2: #8ecae6; --h3: #b8a1e3; --code: #e6a37a; --fm: #7fa58b;
+  --rich-width: 820px;
+  color-scheme: dark;
+}
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--frame-bg); color: var(--fg); font: 13px var(--ui); }
+header { display: flex; gap: 16px; align-items: center; padding: 8px 14px; background: var(--bg-2); border-bottom: 1px solid var(--border); }
+#modes { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+#modes button { font: inherit; color: var(--fg-dim); background: none; border: 0; padding: 5px 14px; cursor: pointer; }
+#modes button + button { border-left: 1px solid var(--border); }
+#modes button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+main { flex: 1; min-height: 0; }
+#ed { height: 100%; }
+#ed .cm-editor { height: 100%; background: transparent; color: var(--fg); }
+#ed .cm-editor.cm-focused { outline: none; }
+#ed .cm-scroller { overflow: auto; }
+#ed .cm-content { caret-color: var(--fg); }
+#ed .cm-cursor { border-left-color: var(--fg); }
+#ed .cm-selectionBackground, #ed .cm-focused .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 38%, transparent) !important; }
+
+/* ---- 1. cru and 2. formatado: fixed font ---- */
+#ed.m1 .cm-scroller, #ed.m2 .cm-scroller { font-family: var(--mono); font-size: 14px; font-weight: 350; line-height: 1.35; padding: 8px 12px 120px; }
+#ed.m1 .cm-content, #ed.m2 .cm-content { font-family: var(--mono); padding: 0; }
+#ed.m1 .cm-line, #ed.m2 .cm-line { padding: 0 6px; }
+
+/* ---- 3. rico: proportional font ---- */
+#ed.m3 .cm-scroller { font-family: var(--ui); font-size: 16px; font-weight: 400; line-height: 1.65; padding: 24px 0 120px; }
+#ed.m3 .cm-content { font-family: var(--ui); max-width: var(--rich-width); margin: 0 auto; padding: 0 28px; }
+
+/* ---- source-code colours shared by the fenced block (lowlight classes for B; C uses its own highlight style) ---- */
+.hljs-comment { color: #7a8190; font-style: italic; }
+.hljs-string { color: #a8d18d; }
+.hljs-number, .hljs-literal { color: #d7a65f; }
+.hljs-keyword, .hljs-built_in { color: #c594e6; }
+.hljs-title, .hljs-title.function_ { color: #7fb2ff; }
+.hljs-type, .hljs-title.class_ { color: #6fc3d6; }
+.hljs-attr, .hljs-property, .hljs-params { color: #e6a37a; }
+
+/* ================= candidate C (classes of c.ts) ================= */
+.v-c .mk { color: var(--fg-dim); opacity: .6; font-weight: 350; font-style: normal; }
+.v-c .m2 .cm-line.h1, .v-c .m2 .cm-line.h2, .v-c .m2 .cm-line.h3, .v-c .m2 .cm-line.h4 { font-weight: 700; }
+.v-c .m2 .cm-line.h1 { color: var(--h1); font-size: 1.55em; }
+.v-c .m2 .cm-line.h2 { color: var(--h2); font-size: 1.3em; }
+.v-c .m2 .cm-line.h3 { color: var(--h3); font-size: 1.12em; }
+.v-c .b { color: #fff; font-weight: 700; }
+.v-c .i { font-style: italic; }
+.v-c .st { text-decoration: line-through; }
+.v-c .lk { color: var(--accent); }
+.v-c .cd { font-family: var(--mono); background: var(--bg-3); color: var(--code); border-radius: 3px; }
+.v-c .m3 .cd { font-size: .88em; }
+.v-c .cm-line.fm { color: var(--fm); }
+.v-c .k { color: color-mix(in srgb, var(--fm) 60%, #fff); }
+.v-c .wl { color: var(--h1); }
+.v-c .tb { color: var(--ok); }
+.v-c .lm { color: var(--h1); }
+.v-c .cm-line.done { color: var(--fg-dim); }
+.v-c .cm-line.q { color: #b9c0a0; }
+.v-c #ed.m2 .cm-line.li { padding-left: calc(6px + var(--ind)); text-indent: calc(-1 * var(--ind)); }
+.v-c .cm-line.cb { background: color-mix(in srgb, #000 22%, transparent); }
+.v-c .m3 .cm-line.h1 { font-size: 2em; font-weight: 700; color: #fff; line-height: 1.25; padding-bottom: .15em; }
+.v-c .m3 .cm-line.h2 { font-size: 1.5em; font-weight: 650; color: #fff; line-height: 1.3; padding-top: .5em; border-bottom: 1px solid var(--border); }
+.v-c .m3 .cm-line.h3 { font-size: 1.2em; font-weight: 650; color: #fff; padding-top: .4em; }
+.v-c .m3 .cm-line.li { padding-left: 30px; text-indent: -22px; }
+.v-c .m3 .bullet, .v-c .m3 .cm-line.li .lm { display: inline-block; width: 22px; text-indent: 0; color: var(--fg-dim); }
+.v-c .m3 .cm-line.li.ol .lm { width: auto; min-width: 22px; padding-right: 5px; }
+.v-c .task-box { display: inline-block; width: 22px; text-indent: 0; vertical-align: -2px; }
+.v-c .task-box input { appearance: none; width: 15px; height: 15px; margin: 0; border: 1.5px solid var(--fg-dim); border-radius: 4px; background: none; cursor: pointer; position: relative; }
+.v-c .task-box input:checked { background: var(--accent); border-color: var(--accent); }
+.v-c .task-box input:checked::after { content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.v-c .m3 .cm-line.done { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--fg-dim) 60%, transparent); }
+.v-c .m3 .cm-line.q { border-left: 3px solid var(--border); padding-left: 14px; }
+.v-c .m3 .cm-line.fm, .v-c .m3 .cm-line.trow, .v-c .m3 .cm-line.cb { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; }
+.v-c .m3 .cm-line.fm { background: color-mix(in srgb, var(--fg) 4%, transparent); padding-left: 14px; }
+.v-c .m3 .cm-line.cb { padding-left: 14px; padding-right: 14px; }
+.v-c .m3 .cm-line.cb-open { border-radius: 8px 8px 0 0; padding-top: 4px; }
+.v-c .m3 .cm-line.cb-close { border-radius: 0 0 8px 8px; padding-bottom: 4px; }
+.v-c .cb-lang { color: var(--fg-dim); font: 11px var(--ui); text-transform: uppercase; letter-spacing: .06em; }
+.v-c .tblw { padding: 8px 0; cursor: text; overflow-x: auto; }
+.v-c .tblw table { border-collapse: collapse; font-size: 14px; line-height: 1.45; }
+.v-c .tblw th, .v-c .tblw td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
+.v-c .tblw th { background: var(--bg-2); color: #fff; }
+
+/* ================= candidate B (classes of codemirror-live-markdown) ================= */
+/* Its theme reads shadcn-style HSL triplets: mapped to the tether dark tokens. */
+.v-b #ed {
+  --foreground: 240 6% 86%; --muted-foreground: 240 4% 62%; --muted: 240 8% 18%; --border: 240 8% 22%;
+  --primary: 217 100% 71%; --background: 240 6% 11%;
+  --md-heading: 0 0% 100%; --md-bold: 0 0% 100%; --md-italic: 240 6% 86%; --md-link: 217 100% 71%;
+}
+/* Formatado: the plugin only tags the markers (cm-formatting-*); the theme that would style them belongs to Rico. */
+.v-b .m2 .cm-formatting-inline, .v-b .m2 .cm-formatting-block { color: var(--fg-dim); opacity: .6; }
+.v-b .m2 .cm-header-1, .v-b .m2 .cm-header-2, .v-b .m2 .cm-header-3 { font-weight: 700; }
+.v-b .m2 .cm-header-1 { color: var(--h1); font-size: 1.55em; }
+.v-b .m2 .cm-header-2 { color: var(--h2); font-size: 1.3em; }
+.v-b .m2 .cm-header-3 { color: var(--h3); font-size: 1.12em; }
+.v-b .m2 .cm-strong { color: #fff; font-weight: 700; }
+.v-b .m2 .cm-emphasis { font-style: italic; }
+.v-b .m2 .cm-strikethrough { text-decoration: line-through; }
+.v-b .m2 .cm-link { color: var(--accent); }
+.v-b .m2 .cm-code { font-family: var(--mono); background: var(--bg-3); color: var(--code); border-radius: 3px; }
+/* Rico: the library theme sets its own fonts; ours win for the "Segoe UI" requirement. */
+.v-b #ed.m3 .cm-content { font-family: var(--ui); }
+.v-b #ed.m3 .cm-line { padding: 0; }
