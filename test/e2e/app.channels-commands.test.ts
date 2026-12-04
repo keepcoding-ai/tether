@@ -29,6 +29,7 @@ import { registerChannelRequests } from '../../extensions/channels/daemon/reques
 import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { USER } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { revealCtxItem } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -278,9 +279,11 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     await tabOf(b).waitFor()
     await tabOf(b).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    assert.ok((await menuLabels()).includes('Chamar para um canal…'), `the agent's tab menu: ${(await menuLabels()).join(' | ')}`)
+    // The row lives in the "Agente ›" submenu of the agent's tab menu: revealed (opened) like the person does.
+    const joinRow = await revealCtxItem(page, 'Chamar para um canal…')
+    assert.equal(await joinRow.count(), 1, `the agent's tab menu: ${(await menuLabels()).join(' | ')}`)
     await page.screenshot({ path: join(SHOTS, 'menu-aba-agente.png') })
-    await page.locator('#ctx-menu li', { hasText: 'Chamar para um canal…' }).click()
+    await joinRow.click()
     await picker.waitFor()
     assert.equal(await title(), 'Chamar agente a que canal?')
     await page.keyboard.press('Escape')

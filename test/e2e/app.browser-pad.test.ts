@@ -24,6 +24,7 @@ import type { ElectronApplication, Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
+import { revealCtxItem } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 import { FAKE_SOUL_CMD as FAKE_SOUL, daemonMain, launchHidden, pidAlive, rawCdp, root, sleep, inBrowser } from './browser-kit.ts'
 
@@ -217,9 +218,10 @@ test('browser pad: list by agent, filter, taken on top, moved tab, pause, reopen
     // ---- 2. "Ver guias do ‹agente›" in the agent pane's tab menu ----
     await win.locator('.tether-tab', { hasText: 'Sonda' }).first().click({ button: 'right' })
     await win.waitForSelector('#ctx-menu')
-    const items = await win.locator('#ctx-menu li[role=menuitem]').allTextContents()
-    assert.ok(items.includes('Ver guias do Sonda'), `the menu: ${items.join(' | ')}`)
-    await win.click('#ctx-menu li:has-text("Ver guias do Sonda")')
+    // The row lives in the "Agente ›" submenu of the tab menu: revealed (opened) like the person does.
+    const seeRow = await revealCtxItem(win, 'Ver guias do Sonda')
+    assert.equal(await seeRow.count(), 1, `the menu: ${(await win.locator('#ctx-menu li').allTextContents()).join(' | ')}`)
+    await seeRow.click()
     v = await until('filtered to Sonda', async () => { const x = await pad(); return x.filter === 'Só as guias do Sonda' ? x : undefined })
     assert.deepEqual(v.groups.map(g => g.slotId), [sonda])
     assert.deepEqual(v.buttonsInContent, [], 'the filter line has no button: "Mostrar todas" is in the header')
