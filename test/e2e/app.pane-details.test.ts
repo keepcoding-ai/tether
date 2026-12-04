@@ -15,6 +15,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 
 type Hooks = {
   panelIds(): string[]
@@ -80,7 +81,7 @@ async function settledRows(page: Page, id: string): Promise<number> {
 
 async function tabMenu(page: Page, label: string): Promise<void> {
   await page.locator('.tether-tab').first().click({ button: 'right' })
-  await page.locator('#ctx-menu [role=menuitem]', { hasText: label }).click()
+  await clickCtxItem(page, label)
 }
 
 test('pane details: collapsed by default, three ways to toggle, refit, persistence, situations', async () => {

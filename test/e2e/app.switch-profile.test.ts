@@ -24,6 +24,7 @@ import { DaemonClient } from '../../src/daemon/client.ts'
 import type { Profile, SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, killTestPtyd, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 import { clickMenuItem } from './menu-helpers.ts'
 import { aliveProcs, CLAUDE_DIALECT, processTree, type Proc } from './harness.ts'
 
@@ -331,7 +332,7 @@ test('switch profile: a Claude panel without a profile gets "Claude modo dev" no
     // ---- 5. the tab's right-click menu and the ≡ menu open the same dialog ----
     await page.locator('.tether-tab').first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu')
-    await page.click('#ctx-menu li:has-text("Trocar perfil…")')
+    await clickCtxItem(page, 'Trocar perfil…')
     dlg = hooks.dialog(page, 'switch-profile')
     await dlg.waitFor()
     await page.keyboard.press('Escape')

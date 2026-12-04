@@ -18,6 +18,7 @@ import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { revealCtxItem } from './ctx-menu-helpers.ts'
 import { buildIconIndex, searchIcons } from '../../app/renderer/emblem-rules.ts'
 import { EMBLEM_ICONS } from '../../app/renderer/emblem-icons.ts'
 
@@ -90,7 +91,7 @@ async function focusShell(page: Page, id: string): Promise<void> {
 /** Right-click on the tab → "Emblema…" → the popover. */
 async function openPopover(page: Page, id: string, shotMenu?: string): Promise<void> {
   await page.click(tab(id), { button: 'right' })
-  const item = page.locator('#ctx-menu li[role^=menuitem]', { hasText: 'Emblema…' })
+  const item = await revealCtxItem(page, 'Emblema…')
   await item.waitFor()
   if (shotMenu) await shot(page, shotMenu)
   await item.click()
