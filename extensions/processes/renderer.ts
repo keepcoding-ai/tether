@@ -151,6 +151,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   const menuEntries = (p: ProcState, opts: { inPane?: boolean } = {}): ContextMenuEntry[] => menuActions(p)
     .filter(a => !(opts.inPane && a === 'history'))
     .map(a => ({
+      // hold and release are one toggle row: one id for both states.
+      id: `processes.${a === 'release' ? 'hold' : a}`,
       icon: a === 'copy-command' ? 'copy' : a === 'history' ? 'clock-counter-clockwise' : a === 'hold' ? 'push-pin' : a === 'release' ? 'push-pin-fill' : 'trash',
       label: MENU_LABELS[a],
       ...(a === 'forget' ? { danger: true } : {}),
@@ -673,10 +675,10 @@ export function activate(ui: TetherUi): IDisposable[] {
         const p = ui.procs.get(name)
         ui.menus.context(x, y, [
           ...(p ? [...menuEntries(p, { inPane: true }), 'sep' as const] : []),
-          { icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
-          { icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
+          { id: 'processes.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
+          { id: 'processes.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
           'sep',
-          { icon: 'x', label: 'Fechar painel', run: () => ui.panes.close(id) },
+          { id: 'processes.close', icon: 'x', label: 'Fechar painel', run: () => ui.panes.close(id) },
         ])
       },
     }),
