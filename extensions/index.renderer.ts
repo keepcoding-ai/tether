@@ -13,6 +13,7 @@ import * as explorer from './explorer/renderer.ts'
 import * as search from './search/renderer.ts'
 import * as keybindingsScreen from './keybindings-screen/renderer.ts'
 import * as settingsScreen from './settings-screen/renderer.ts'
+import * as quickActions from './quick-actions/renderer.ts'
 import * as perfScreen from './perf-screen/renderer.ts'
 import * as webBridge from './web-bridge/renderer.ts'
 import * as browser from './browser/renderer.ts'
@@ -46,6 +47,7 @@ export const extensions: readonly ExtensionEntry<TetherUi>[] = [
   { manifest: search.manifest, activate: search.activate },
   { manifest: keybindingsScreen.manifest, activate: keybindingsScreen.activate },
   { manifest: settingsScreen.manifest, activate: settingsScreen.activate },
+  { manifest: quickActions.manifest, activate: quickActions.activate },
   { manifest: perfScreen.manifest, activate: perfScreen.activate },
   { manifest: webBridge.manifest, activate: webBridge.activate },
   { manifest: browser.manifest, activate: browser.activate },

@@ -30,6 +30,7 @@ import { manifest as regency } from './regency/manifest.ts'
 import { manifest as remote } from './remote/manifest.ts'
 import { manifest as search } from './search/manifest.ts'
 import { manifest as settingsScreen } from './settings-screen/manifest.ts'
+import { manifest as quickActions } from './quick-actions/manifest.ts'
 import { manifest as skills } from './skills/manifest.ts'
 import { manifest as soul } from './soul/manifest.ts'
 import { manifest as sync } from './sync/manifest.ts'
@@ -63,6 +64,7 @@ export const manifests: readonly ExtensionManifest[] = [
   remote,
   search,
   settingsScreen,
+  quickActions,
   skills,
   soul,
   sync,
