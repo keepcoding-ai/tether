@@ -26,8 +26,9 @@ import { terminalFontOptions, type TerminalAppearance } from '../shared/terminal
 import type { ColorScheme } from '../shared/theme.ts'
 import type { NoteRead, NoteWritten } from '../shared/api.ts'
 import type { LineColumn } from '../shared/file-open.ts'
-import { externalChangeAction, isMarkdownView, NOTE_MODES, noteParams, noteTitle, type NoteMode, type NoteView } from '../shared/notes.ts'
+import { externalChangeAction, isMarkdownView, nextNoteMode, noteModesFor, noteParams, noteTitle, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteView } from '../shared/notes.ts'
 import { createMarkdownEditor, type MdAppearance, type MdChange, type MdEditor, type MdLinkTarget } from './md-editor/editor.ts'
+import { countWords, NoteStrip } from './note-strip.ts'
 
 /** How long after the last keystroke the text is written. */
 export const NOTE_SAVE_DEBOUNCE_MS = 300
@@ -37,6 +38,8 @@ const VIEW_THROTTLE_MS = 250
 const VIEW_SETTLE_MS = 3000
 /** After a scroll that came from the preview, the editor's own scroll events count as its echo for this long. */
 const SYNC_ECHO_MS = 160
+/** The strip's word count waits for this pause in typing (counting is a pass over the whole text). */
+const WORD_COUNT_DELAY_MS = 400
 /** A failed write is retried after this. */
 const SAVE_RETRY_MS = 2000
 /** How many texts the disk may hold, beside `savedText`, are kept (NoteFile.unconfirmed). */
@@ -84,6 +87,10 @@ export interface NoteHost {
   onPathChange(panel: NotePanel, from: string): void
   /** The mode a markdown note opens in when its tab has none of its own (settings.json `extensions.note.markdownOpenIn`). */
   getMarkdownMode(): NoteMode
+  /** The mode a file Monaco draws opens in when its tab has none of its own (settings.json `extensions.note.openIn`). */
+  getCodeMode(): CodeMode
+  /** Where the mode switcher goes (settings.json `extensions.note.modeSwitcher`). */
+  getModeSwitcher(): ModeSwitcherPlace
   /** Ctrl+click on a link in the markdown editor. */
   openLink(panel: NotePanel, target: MdLinkTarget): void
 }
@@ -241,8 +248,11 @@ export class NotePanel implements IContentRenderer {
   editor: Editor | undefined
   /** The markdown editor of a markdown note, built once its text is read (its undo history starts at the file's text). */
   md: MdEditor | undefined
-  /** This tab's own markdown mode (undefined: follows the general setting). Persisted in the pane params. */
+  /** This tab's own mode (undefined: follows the general setting). Persisted in the pane params. */
   modeOverride: NoteMode | undefined
+  /** The row over the editor: the file, the counters, the language and the mode switcher. */
+  readonly strip: NoteStrip
+  private countTimer: ReturnType<typeof setTimeout> | undefined
   private model: monaco.editor.ITextModel | undefined
   /** The model is being changed by this tab's own typing: its change event is not mirrored back into this tab's editor. */
   private mirroring = false
@@ -298,7 +308,8 @@ export class NotePanel implements IContentRenderer {
     resolve.addEventListener('click', () => { void this.resolveConflict() })
     this.notices.conflict.row.append(resolve)
     notices.append(this.notices.conflict.row, this.notices.failure.row)
-    this.element.append(notices, this.editorHost, root)
+    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus() })
+    this.element.append(this.strip.root, notices, this.editorHost, this.strip.foot, root)
     // A wheel turn is the person taking over the scroll: the saved view stops being re-applied.
     this.editorHost.addEventListener('wheel', () => { this.pendingView = undefined }, { passive: true })
   }
@@ -319,6 +330,7 @@ export class NotePanel implements IContentRenderer {
     this.wordWrapOverride = note.wordWrap
     this.modeOverride = note.mode
     this.initialView = note.view
+    this.strip.setFile(this.path)
     this.createEditor()
     this.disposers.push(followActive(params.api, () => this.focus()))
     void this.load()
@@ -397,7 +409,7 @@ export class NotePanel implements IContentRenderer {
     })
     this.viewDisposers.push(
       editor.onDidChangeModelContent(() => this.contentChanged()),
-      editor.onDidChangeCursorSelection(e => { if (e.reason === monaco.editor.CursorChangeReason.Explicit) this.pendingView = undefined; this.scheduleView() }),
+      editor.onDidChangeCursorSelection(e => { if (e.reason === monaco.editor.CursorChangeReason.Explicit) this.pendingView = undefined; this.scheduleView(); this.countMonacoPosition() }),
       editor.onDidScrollChange(() => { this.scheduleView(); this.scrolled() }),
       editor.onDidChangeHiddenAreas(() => this.scheduleView()),
       // The restored scroll is clamped to the viewport the editor had at the time (a tab still hidden, a window
@@ -406,6 +418,7 @@ export class NotePanel implements IContentRenderer {
       editor.onDidFocusEditorWidget(() => this.focusChanged(true)),
       editor.onDidBlurEditorWidget(() => this.focusChanged(false)),
     )
+    this.applyMode()
   }
 
   /** The text of the model changed (typed, loaded, reloaded, replaced by another tab or by a search). */
@@ -414,7 +427,31 @@ export class NotePanel implements IContentRenderer {
     this.scheduleSave()
     this.scheduleView()
     this.syncDirty()
+    this.scheduleWordCount()
     if (this.loaded) this.host.onSourceChange(this)
+  }
+
+  /** The strip's word count, after a pause in typing: one pass over the text per pause, never one per keystroke. */
+  private scheduleWordCount(): void {
+    if (this.countTimer) clearTimeout(this.countTimer)
+    this.countTimer = setTimeout(() => {
+      this.countTimer = undefined
+      if (!this.disposed && this.model) this.strip.setWords(countWords(this.model.getValue()))
+    }, WORD_COUNT_DELAY_MS)
+  }
+
+  /** The Monaco cursor and how many characters its selections hold (by offsets: no text is copied). */
+  private countMonacoPosition(): void {
+    const editor = this.editor, model = this.model
+    const pos = editor?.getPosition()
+    if (!editor || !model || !pos) return
+    // A CRLF break counts as one character, as the markdown editor counts it.
+    const extra = model.getEOL().length - 1
+    let selected = 0
+    for (const s of editor.getSelections() ?? []) {
+      selected += model.getOffsetAt({ lineNumber: s.endLineNumber, column: s.endColumn }) - model.getOffsetAt({ lineNumber: s.startLineNumber, column: s.startColumn }) - (s.endLineNumber - s.startLineNumber) * extra
+    }
+    this.strip.setPosition(pos.lineNumber, pos.column, selected)
   }
 
   private focusChanged(focused: boolean): void {
@@ -440,13 +477,22 @@ export class NotePanel implements IContentRenderer {
       richWidth: RICH_WIDTH,
       // Only typing goes to the model; an external edit came from it.
       onChange: change => { if (change.origin === 'user') this.mirrorToModel(change.changes, change.text) },
-      onSelection: () => this.scheduleView(),
+      onSelection: sel => { this.scheduleView(); this.strip.setPosition(sel.line, sel.column, sel.selected) },
       onScroll: () => { this.scheduleView(); this.scrolled() },
       onFocus: () => this.focusChanged(true),
       onBlur: () => this.focusChanged(false),
       openLink: target => this.host.openLink(this, target),
     })
+    // Alt+Z flips the word wrap, as the Monaco editor's action does (the markdown editor has no such key of its own).
+    this.md.dom.addEventListener('keydown', (ev: KeyboardEvent) => {
+      if (ev.altKey && !ev.ctrlKey && !ev.shiftKey && !ev.metaKey && ev.code === 'KeyZ') {
+        ev.preventDefault()
+        ev.stopPropagation()
+        this.host.toggleWordWrap()
+      }
+    }, true)
     this.watchModel()
+    this.applyMode()
   }
 
   /** Listens to the model this tab shows now (markdown notes: the Monaco editor listens by itself otherwise). */
@@ -509,21 +555,45 @@ export class NotePanel implements IContentRenderer {
     }
   }
 
-  /** The markdown mode in force: this tab's own, else the general setting. */
-  mode(): NoteMode { return this.modeOverride ?? this.host.getMarkdownMode() }
+  /** The language Monaco gives the file (by its extension), whichever view draws it. */
+  languageId(): string { return this.model?.getLanguageId() ?? 'plaintext' }
 
-  /** "Nota: modo …": this tab's mode, kept in its params. The text is not touched. */
+  /** The modes this file offers (app/shared/notes.ts noteModesFor). */
+  modes(): readonly NoteMode[] { return noteModesFor(this.languageId()) }
+
+  /** The mode in force: this tab's own, else the general setting of its engine; one the file does not offer falls back. */
+  mode(): NoteMode {
+    const modes = this.modes()
+    if (this.modeOverride && modes.includes(this.modeOverride)) return this.modeOverride
+    const general = this.isMarkdown ? this.host.getMarkdownMode() : this.host.getCodeMode()
+    return modes.includes(general) ? general : modes[0]!
+  }
+
+  /** "Nota: modo …": this tab's mode, kept in its params. The text is not touched. A file with one mode has nothing to set. */
   setMode(mode: NoteMode): void {
-    if (!this.isMarkdown) return
+    const modes = this.modes()
+    if (modes.length < 2 || !modes.includes(mode)) return
     this.modeOverride = mode
-    this.md?.setMode(mode)
+    this.applyMode()
     this.flushView()
   }
 
-  /** "Nota: alternar modo": the next of Cru, Formatado, Rico. */
-  cycleMode(): void {
-    const at = NOTE_MODES.indexOf(this.md?.getMode() ?? this.mode())
-    this.setMode(NOTE_MODES[(at + 1) % NOTE_MODES.length]!)
+  /** "Nota: alternar modo": the next of the modes the file offers. */
+  cycleMode(): void { this.setMode(nextNoteMode(this.modes(), this.md?.getMode() ?? this.mode())) }
+
+  /**
+   * Puts the mode in force on the view and the strip (after a choice, a setting, or a view that changed engine). In
+   * Monaco, "raw" is the same model drawn without colour: the pane's `data-mode` turns every token to the editor's text
+   * colour (note.css) and bracket pairs stop being coloured; the model's language, text and undo stay as they are, so
+   * another tab on the same file keeps its own mode.
+   */
+  applyMode(): void {
+    const mode = this.mode()
+    this.element.dataset.mode = mode
+    if (this.md && this.md.getMode() !== mode) this.md.setMode(mode)
+    this.editor?.updateOptions({ bracketPairColorization: { enabled: mode !== 'raw' } })
+    this.strip.setLanguage(this.languageId())
+    this.strip.setModes(this.modes(), mode, this.host.getModeSwitcher())
   }
 
   /** Drops the view (Monaco editor or markdown editor) and what it registered; the model stays. */
@@ -594,9 +664,13 @@ export class NotePanel implements IContentRenderer {
     }
     this.loaded = true
     if (this.isMarkdown) this.createMd()
+    this.strip.setShown(true)
+    this.applyMode()
+    this.scheduleWordCount()
     this.showNotice()
     if (this.initialView) this.restoreInitialView(this.initialView)
     this.syncDirty()
+    this.countMonacoPosition()
     this.watch()
     if (shared) void this.onExternalChange()
     this.host.onSourceChange(this)
@@ -1070,7 +1144,9 @@ export class NotePanel implements IContentRenderer {
     this.unwatch()
     const from = this.path
     this.path = path
+    this.strip.setFile(path)
     this.rebindModel()
+    this.applyMode()
     this.api?.setTitle(noteTitle(path))
     if (this.loaded) this.watch()
     this.flushView()
@@ -1300,6 +1376,7 @@ export class NotePanel implements IContentRenderer {
     this.state.text.textContent = text
     this.state.retry.hidden = !retry
     this.state.root.hidden = false
+    this.strip.setShown(false)
   }
 
   private hideState(): void { this.state.root.hidden = true }
@@ -1389,6 +1466,7 @@ export class NotePanel implements IContentRenderer {
     if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = undefined }
     if (this.viewTimer) { clearTimeout(this.viewTimer); this.viewTimer = undefined }
     if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = undefined }
+    if (this.countTimer) { clearTimeout(this.countTimer); this.countTimer = undefined }
     // What is still pending goes to disk (another tab that holds the same text writes it itself; an open conflict holds it
     // back); the params get the last view state before the pane is serialized elsewhere (a move).
     const heir = [...this.file.panels].find(p => p !== this && p.loaded)

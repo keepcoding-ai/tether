@@ -15,6 +15,61 @@
   min-height: 0;
   min-width: 0;
 }
+
+/* The strip over the editor (app/renderer/note-strip.ts): the previews' strip (`.hp-strip`, below), plus the note's own
+   parts. It never wraps: a narrow pane sheds parts by priority (the container queries at the end of this block). */
+.note-panel { container: note-panel / inline-size; }
+.note-panel .note-strip { overflow: hidden; white-space: nowrap; }
+.note-panel .note-strip[hidden], .note-panel .ns-foot[hidden], .note-panel .note-strip [hidden] { display: none; }
+.note-panel .ns-name { flex: 0 1 auto; }
+.note-panel .ns-folder { min-width: 0; flex: 0 1000 auto; overflow: hidden; text-overflow: ellipsis; }
+.note-panel .ns-counters { flex: none; font-variant-numeric: tabular-nums; }
+.note-panel .ns-extra::before { content: ' · '; }
+.note-panel .ns-sep { flex: none; width: 1px; height: 16px; margin: 0 2px; background: var(--border); }
+.note-panel .ns-icon { display: inline-flex; }
+.note-panel .ns-btn { border: 0; background: none; cursor: pointer; }
+.note-panel .ns-btn:hover { background: var(--bg-hover); color: var(--fg); }
+.note-panel .ns-btn:disabled { opacity: .35; cursor: default; background: none; color: var(--fg-dim); }
+.note-panel .ns-btn:focus-visible,
+.note-panel .ns-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* The mode switcher: buttons side by side on a sunken track, the pressed one raised and underlined in the accent. */
+.note-panel .ns-seg { display: flex; flex: none; padding: 2px; gap: 1px; border-radius: 6px; background: var(--bg-2); }
+.note-panel .ns-mode {
+  height: 20px; padding: 0 9px; border: 0; border-radius: 4px;
+  background: none; color: var(--fg-dim); font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.note-panel .ns-mode:hover { color: var(--fg); }
+.note-panel .ns-mode[aria-pressed="true"] { background: var(--bg-hover); color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }
+.note-panel .ns-mode .ns-short { display: none; }
+/* `modeSwitcher: bottom`: the switcher alone, at the right of a thin bar under the editor. */
+.note-panel .ns-foot {
+  flex: none; display: flex; justify-content: flex-end; align-items: center;
+  height: 28px; padding: 0 8px; border-top: 1px solid var(--border);
+}
+@container note-panel (max-width: 640px) {
+  .note-panel .ns-folder { display: none; }
+}
+@container note-panel (max-width: 560px) {
+  .note-panel .ns-extra { display: none; }
+}
+@container note-panel (max-width: 480px) {
+  .note-panel .ns-counters, .note-panel .ns-sep { display: none; }
+}
+@container note-panel (max-width: 440px) {
+  .note-panel .ns-btn .t { display: none; }
+  .note-panel .ns-mode { padding: 0 7px; }
+  .note-panel .ns-mode .ns-long { display: none; }
+  .note-panel .ns-mode .ns-short { display: inline; }
+}
+
+/* Raw mode of a file Monaco draws: the same model, every token in the editor's text colour and style. */
+.note-panel[data-mode="raw"] .monaco-editor .view-lines span[class*="mtk"],
+.note-panel[data-mode="raw"] .monaco-editor .sticky-widget span[class*="mtk"] {
+  color: var(--vscode-editor-foreground) !important;
+  font-style: normal !important;
+  font-weight: inherit !important;
+  text-decoration: none !important;
+}
 /* Monaco measures its container: the host must have a real size and no padding. */
 .note-panel .note-editor .monaco-editor,
 .note-panel .note-editor .monaco-editor .overflow-guard {
@@ -86,7 +141,8 @@
 
 /* The HTML preview (app/renderer/html-preview-panel.ts): a thin strip with the file and its actions, then the page. The page is the
    author's: nothing here styles it; the webview is only given the room. */
-.html-preview .hp-strip {
+.html-preview .hp-strip,
+.note-panel .hp-strip {
   flex: none;
   display: flex;
   align-items: center;
@@ -97,20 +153,21 @@
   color: var(--fg-dim);
   font-size: 12px;
 }
-.html-preview .hp-kind { display: inline-flex; flex: none; }
-.html-preview .hp-kind .ph { width: 15px; height: 15px; }
-.html-preview .hp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
-.html-preview .hp-spacer { flex: 1 1 auto; }
+.html-preview .hp-kind, .note-panel .hp-kind { display: inline-flex; flex: none; }
+.html-preview .hp-kind .ph, .note-panel .hp-kind .ph { width: 15px; height: 15px; }
+.html-preview .hp-name, .note-panel .hp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.html-preview .hp-spacer, .note-panel .hp-spacer { flex: 1 1 auto; }
 .html-preview .hp-blocked { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--x-alert, var(--fg-dim)); cursor: help; }
 .html-preview .hp-blocked[hidden] { display: none; }
 .html-preview .hp-blocked .ph { width: 14px; height: 14px; }
-.html-preview .hp-btn {
+.html-preview .hp-btn,
+.note-panel .hp-btn {
   display: inline-flex; align-items: center; gap: 5px;
   flex: none; height: 22px; padding: 0 7px; border-radius: 5px;
   font-size: 12px; color: var(--fg-dim);
 }
-.html-preview .hp-btn .ph { width: 14px; height: 14px; }
-.html-preview .hp-btn:hover { background: var(--bg-hover); color: var(--fg); }
+.html-preview .hp-btn .ph, .note-panel .hp-btn .ph { width: 14px; height: 14px; }
+.html-preview .hp-btn:hover, .note-panel .hp-btn:hover { background: var(--bg-hover); color: var(--fg); }
 .html-preview .hp-body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
 .html-preview .hp-view { flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%; height: 100%; display: flex; background: #fff; }
 .html-preview .note-state {

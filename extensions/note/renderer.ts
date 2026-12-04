@@ -20,7 +20,7 @@ import type { FixedBinding } from '../../app/renderer/keybindings-rules.ts'
 import { fileOpenFailedSituation, type OpenFileOptions } from '../../app/renderer/file-open.ts'
 import { isHtmlPath, isImagePath, isPreviewablePath, isSvgPath, newPreviewPanelId, withPreview } from '../../app/shared/preview.ts'
 import { stripTether } from '../../app/shared/tether-folder.ts'
-import { cleanNoteName, isNoteMode, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type NoteMode } from '../../app/shared/notes.ts'
+import { cleanNoteName, isCodeMode, isModeSwitcherPlace, isNoteMode, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type CodeMode, type ModeSwitcherPlace, type NoteMode } from '../../app/shared/notes.ts'
 import { openMarkdownLink } from '../../app/renderer/note-md-links.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { noteConflictChoice } from './conflict-choice.ts'
@@ -53,6 +53,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   const minimap = (): boolean => ui.settings.get<boolean>('minimap') ?? true
   const lineNumbers = (): boolean => ui.settings.get<boolean>('lineNumbers') ?? true
   const markdownOpenIn = (): NoteMode => { const v = ui.settings.get<string>('markdownOpenIn'); return isNoteMode(v) ? v : 'rich' }
+  const codeOpenIn = (): CodeMode => { const v = ui.settings.get<string>('openIn'); return isCodeMode(v) ? v : 'formatted' }
+  const modeSwitcher = (): ModeSwitcherPlace => { const v = ui.settings.get<string>('modeSwitcher'); return isModeSwitcherPlace(v) ? v : 'top' }
   const activeId = (): string | undefined => ui.panes.activeId()
   const setActive = (id: string): void => ui.panes.find(id)?.api.setActive()
 
@@ -88,6 +90,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     onScroll: panel => { for (const p of previewsOf(panel.path)) p.editorScrolled(panel) },
     onPathChange: (panel, from) => { for (const p of previewsOf(from)) p.setPath(panel.path) },
     getMarkdownMode: markdownOpenIn,
+    getCodeMode: codeOpenIn,
+    getModeSwitcher: modeSwitcher,
     openLink: (panel, target) => { void openMarkdownLink(target, panel.path) },
   }
 
@@ -489,8 +493,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     settle: id => notes.get(id)?.settle() ?? true,
     focus: id => notes.get(id)?.focus(),
     // The preview family's commands act on a note whose file can be previewed (markdown or HTML).
-    // 'note.markdown': the tab is drawn by the markdown editor (its modes apply).
-    contextFlags: id => { const n = notes.get(id); return [...(isPreviewablePath(n?.path ?? '') ? ['markdown.note'] : []), ...(n?.isMarkdown ? ['note.markdown'] : [])] },
+    // 'note.markdown': the tab is drawn by the markdown editor (its three modes apply); 'note.modes': the file offers more than one mode.
+    contextFlags: id => { const n = notes.get(id); return [...(isPreviewablePath(n?.path ?? '') ? ['markdown.note'] : []), ...(n?.isMarkdown ? ['note.markdown'] : []), ...(n && n.modes().length > 1 ? ['note.modes'] : [])] },
     closedEntry: id => {
       const path = notes.get(id)?.path
       if (path === undefined) return undefined
@@ -631,6 +635,10 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.settings.onChange('wordWrap', v => { for (const n of notes.values()) n.refreshWordWrap() }),
     ui.settings.onChange('minimap', () => { for (const n of notes.values()) n.refreshMinimap() }),
     ui.settings.onChange('lineNumbers', () => { for (const n of notes.values()) n.refreshLineNumbers() }),
+    // The general modes and the switcher's place: every tab follows at once (a tab's own mode stays).
+    ui.settings.onChange('markdownOpenIn', () => { for (const n of notes.values()) n.applyMode() }),
+    ui.settings.onChange('openIn', () => { for (const n of notes.values()) n.applyMode() }),
+    ui.settings.onChange('modeSwitcher', () => { for (const n of notes.values()) n.applyMode() }),
   )
   // Editors can be created (a restored layout) before the web font is in: Monaco then caches the fallback font's
   // character widths and draws the caret off the text. Whenever a face finishes loading, measure again.
@@ -679,6 +687,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (action === 'reload') p.reload()
     else if (typeof path === 'string') p.setPath(path) // what a rename of the file does
   })
+  ui.test.expose('noteStrip', (id: string) => { const n = notes.get(id); return n ? { ...n.strip.snapshot(), mode: n.mode(), languageId: n.languageId() } : undefined })
   ui.test.expose('notes', () => [...notes.values()].map(n => n.snapshot()))
   ui.test.expose('note', (id: string) => notes.get(id)?.snapshot())
   ui.test.expose('newNote', newNote)
