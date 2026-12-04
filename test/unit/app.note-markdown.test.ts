@@ -86,6 +86,23 @@ test('(b) a change on disk with nothing pending reaches the markdown editor, as 
   mirrorHeld()
 })
 
+test('(b) only a disk reload asks the editor to flash its lines: another tab\'s typing and the undo do not', async () => {
+  rig.disk.set(rig.path, 'a\nb\nc\n')
+  const a = await rig.note()
+  const b = await rig.note()
+  a.md!.type('a\nb\nc\nd\n')
+  assert.deepEqual(b.md!.flashes, [false], 'typing in another tab: no flash')
+  await pass(1000) // saved: nothing pending, so the disk's change reloads
+  await rig.outside(a, 'a\nB\nc\nd\n')
+  assert.equal(a.md!.flashes.at(-1), true, 'the reload flashes in the tab that saw it')
+  assert.equal(b.md!.flashes.at(-1), true, 'and in every tab on the file')
+  const before = a.md!.flashes.length
+  assert.ok(a.md!.undo())
+  assert.equal(a.md!.flashes.length, before, 'the undo does not come back through the mirror as a flash')
+  assert.equal(b.md!.flashes.at(-1), false, 'in the other tab the undo is an edit from another tab')
+  mirrorHeld()
+})
+
 test('(c) a change on disk with an edit pending asks, and nothing is written', async () => {
   rig.disk.set(rig.path, 'first')
   const n = await rig.note()

@@ -274,7 +274,7 @@ export class FakeEditor {
 }
 
 type MdChange = { from: number; to: number; insert: string }
-type MdOptions = { text: string; mode: string; wordWrap: boolean; lineNumbers: boolean; bigHeadings: boolean; richFont: string; richWidth: number | null; fitNarrow: boolean; onChange(c: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void; onSelection?(sel: { line: number; column: number; selected: number }): void; onFocus?(): void; onBlur?(): void }
+type MdOptions = { text: string; mode: string; wordWrap: boolean; lineNumbers: boolean; minimap?: boolean; bigHeadings: boolean; richFont: string; richWidth: number | null; fitNarrow: boolean; onChange(c: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void; onSelection?(sel: { line: number; column: number; selected: number }): void; onFocus?(): void; onBlur?(): void }
 
 /** The smallest replacement from `a` to `b`. */
 function diff(a: string, b: string): MdChange | null {
@@ -295,6 +295,7 @@ export class FakeMd {
   readOnly = false
   wordWrap: boolean
   lineNumbers: boolean
+  minimap: boolean
   /** The markdown modes' look as the editor holds it now, and every change asked of it (the first entry is the one it was built with). */
   look: { bigHeadings: boolean; richFont: string; richWidth: number | null; fitNarrow: boolean }
   readonly lookCalls: string[] = []
@@ -303,12 +304,14 @@ export class FakeMd {
   private readonly undoStack: string[] = []
   /** Every external edit applied (the mirror from the model). */
   readonly external: (MdChange[] | { fullText: string })[] = []
+  /** Whether each of them asked to flash its lines (a disk reload), in step with `external`. */
+  readonly flashes: boolean[] = []
   restored: unknown
   /** The selection (offsets), as the markdown editor keeps it; find moves it. */
   sel = { from: 0, to: 0 }
   private found = { query: '', caseSensitive: false, matches: [] as MdMatch[], current: -1 }
   private readonly opts: MdOptions
-  constructor(opts: MdOptions) { this.opts = opts; this.value = opts.text.replace(/\r\n?/g, '\n'); this.mode = opts.mode; this.wordWrap = opts.wordWrap; this.lineNumbers = opts.lineNumbers; this.look = { bigHeadings: opts.bigHeadings, richFont: opts.richFont, richWidth: opts.richWidth, fitNarrow: opts.fitNarrow }; mds.add(this) }
+  constructor(opts: MdOptions) { this.opts = opts; this.value = opts.text.replace(/\r\n?/g, '\n'); this.mode = opts.mode; this.wordWrap = opts.wordWrap; this.lineNumbers = opts.lineNumbers; this.minimap = opts.minimap === true; this.look = { bigHeadings: opts.bigHeadings, richFont: opts.richFont, richWidth: opts.richWidth, fitNarrow: opts.fitNarrow }; mds.add(this) }
   /** The person types: the whole text becomes `next` (one step), told as the smallest change. */
   type(next: string): void {
     if (this.readOnly) return
@@ -332,8 +335,9 @@ export class FakeMd {
   }
   get undoDepth(): number { return this.undoStack.length }
   getText(): string { return this.value }
-  applyExternal(input: MdChange[] | { fullText: string }): void {
+  applyExternal(input: MdChange[] | { fullText: string }, o?: { flash?: boolean }): void {
     this.external.push(input)
+    this.flashes.push(o?.flash === true)
     let next: string
     if (Array.isArray(input)) {
       next = this.value
@@ -351,6 +355,7 @@ export class FakeMd {
   setAppearance(): void {}
   setWordWrap(b: boolean): void { this.wordWrap = b }
   setLineNumbers(b: boolean): void { this.lineNumbers = b }
+  setMinimap(b: boolean): void { this.minimap = b }
   setBigHeadings(b: boolean): void { this.look.bigHeadings = b; this.lookCalls.push(`bigHeadings ${b}`) }
   setRichFont(f: string): void { this.look.richFont = f; this.lookCalls.push(`richFont ${f}`) }
   setRichWidth(px: number | null): void { this.look.richWidth = px; this.lookCalls.push(`richWidth ${px}`) }
@@ -402,6 +407,7 @@ export class FakeMd {
   }
   searchState(): { count: number; current: number } { return { count: this.found.matches.length, current: this.found.current } }
   clearSearch(): void { this.found = { query: '', caseSensitive: false, matches: [], current: -1 } }
+  refreshCodeTokens(): void {}
   /** The cursor moves to a 1-based line (what CodeMirror tells as a selection). */
   moveCursor(line: number): void { this.opts.onSelection?.({ line, column: 1, selected: 0 }) }
   focus(): void {}
@@ -433,7 +439,7 @@ g.requestAnimationFrame = (fn: () => void) => { fn(); return 0 }
 
 const source = (code: string): string => `data:text/javascript,${encodeURIComponent(code)}`
 const STUBS: Record<string, string> = {
-  './monaco.ts': source('export const monaco = globalThis.__noteRig.monaco; export const defineTheme = () => "t"; export const THEME_NAME = "t"'),
+  './monaco.ts': source('export const monaco = globalThis.__noteRig.monaco; export const defineTheme = () => "t"; export const THEME_NAME = "t"; export const languageIdFor = () => undefined; export const colorizeSpans = async () => undefined; export const applySchemeTheme = () => false; export const watchSchemeSwitch = () => ({ dispose() {} })'),
   './monaco-links.ts': source('export const installNoteLinkMenu = () => {}'),
   './icons.ts': source('export const setIcon = () => {}; export const icon = () => globalThis.document.createElement("svg")'),
   './md-editor/editor.ts': source('export const createMarkdownEditor = (...a) => globalThis.__noteRig.createMarkdownEditor(...a)'),

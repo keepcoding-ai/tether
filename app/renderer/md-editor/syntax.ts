@@ -7,6 +7,7 @@ import { GFM, type BlockContext, type Line, type MarkdownConfig, type MarkdownPa
 import { Parser, TreeFragment, type Input, type PartialParse, type SyntaxNode } from '@lezer/common'
 import { Annotation, Transaction, type EditorState, type Extension, type TransactionSpec } from '@codemirror/state'
 import { isolateHistory } from '@codemirror/commands'
+import { flashEdit } from './flash.ts'
 
 export interface MdChange { from: number; to: number; insert: string }
 export interface MdToken { from: number; to: number; cls: string }
@@ -255,9 +256,13 @@ export type MdInline =
   | { t: 'wikilink'; target: string; text: string }
 
 export interface MdTableCell { from: number; inline: MdInline[] }
+/** A loose link the host found inside the table: its text, the table-relative offset it starts at, and what the host wants back. */
+export interface MdTableLoose { offset: number; text: string; ref: unknown }
 export interface MdTableModel {
   /** The source text of the table: equal sources render equal tables. */
   source: string
+  /** Loose links (links.ts finds) inside the table; the widget draws them in the cell that holds them. */
+  loose?: MdTableLoose[]
   /** Header row first. Cell offsets are relative to the table start. */
   rows: MdTableCell[][]
   align: ('left' | 'center' | 'right' | null)[]
@@ -460,11 +465,11 @@ export function minimalChange(a: string, b: string): MdChange | null {
   return { from: p, to: a.length - s, insert: b.slice(p, b.length - s) }
 }
 
-/** The transaction of an external edit: its own undo step, the selection mapped through it, flagged as external. */
-export function externalSpec(state: EditorState, input: MdChange[] | { fullText: string }): TransactionSpec | null {
+/** The transaction of an external edit: its own undo step, the selection mapped through it, flagged as external (with `flash`, its changed lines are marked to flash). */
+export function externalSpec(state: EditorState, input: MdChange[] | { fullText: string }, flash = false): TransactionSpec | null {
   const changes = Array.isArray(input) ? input : minimalChange(state.doc.toString(), input.fullText)
   if (!changes || (Array.isArray(changes) && changes.length === 0)) return null
-  return { changes, annotations: [externalEdit.of(true), isolateHistory.of('full'), Transaction.userEvent.of('external')] }
+  return { changes, annotations: [externalEdit.of(true), isolateHistory.of('full'), Transaction.userEvent.of('external'), ...(flash ? [flashEdit.of(true)] : [])] }
 }
 
 export function changeOrigin(tr: Transaction): 'user' | 'external' {

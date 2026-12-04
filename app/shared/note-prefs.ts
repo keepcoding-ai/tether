@@ -58,7 +58,7 @@ const TEXT_MODES: readonly NoteMode[] = ['raw', 'formatted']
 /** The list, in the order the box shows it. */
 export const NOTE_PREFS: readonly NotePrefDef[] = [
   { id: 'wordWrap', group: 'general', label: 'Quebra de linha', kind: 'switch', default: true, languages: 'any', modes: TEXT_MODES },
-  { id: 'minimap', group: 'general', label: 'Minimapa', kind: 'switch', default: true, languages: 'code', modes: TEXT_MODES },
+  { id: 'minimap', group: 'general', label: 'Minimapa', kind: 'switch', default: true, languages: 'any', modes: TEXT_MODES },
   { id: 'lineNumbers', group: 'general', label: 'Números de linha', kind: 'switch', default: true, languages: 'any', modes: TEXT_MODES },
   {
     id: 'outline', group: 'markdown', label: 'Sumário', kind: 'choice', default: 'menu', languages: 'markdown', modes: NOTE_MODES,

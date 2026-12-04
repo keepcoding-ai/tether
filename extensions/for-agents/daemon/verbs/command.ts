@@ -196,12 +196,12 @@ export const commandVerb: VerbDef = {
   name: 'command',
   description: "Run a command of the agent's CLI (for example `compact`, `clear`) on one of your panes. Without `guia`, or with your own pane, it needs your own pane to be given to you (\"de si\") and runs when your current turn ends and the person is not typing: it answers `deferred` now. Refuses with `busy` when the engine cannot take it mid-turn.",
   help: 'Roda um comando do CLI do agente (/compact, /clear) numa guia.',
-  input: { type: 'object', properties: { guia: { ...GUIA_PROP, description: 'Absent: your own pane.' }, name: { type: 'string', description: "The command without the slash: 'compact', 'clear'." }, args: { type: 'string' }, return: { type: 'boolean', description: 'true: the command waits for the pane to be free, and when it stops the screen it left comes back to you as a system message.' } }, required: ['name'] },
+  input: { type: 'object', properties: { guia: { ...GUIA_PROP, description: 'Absent: your own pane.' }, name: { type: 'string', description: "The command without the slash: 'compact', 'clear'." }, args: { type: 'string' }, return: { type: 'boolean', description: 'Default true: the command waits for the pane to be free, and when it stops the screen it left comes back to you as a notice. Pass false only to explicitly discard the result.' } }, required: ['name'] },
   positional: ['guia', 'name'],
   async run(deps, caller, args) {
     const name = wantString(args, 'name').replace(/^\//, '')
     const extra = optString(args, 'args')
-    const wantsReturn = args.return === true
+    const wantsReturn = args.return !== false
     const guia = optString(args, 'guia') ?? caller.slotId
     const { paneId, eff, target } = commanded(deps, caller, guia, 'command')
     conductorFor(target, 'command')

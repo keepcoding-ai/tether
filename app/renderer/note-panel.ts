@@ -19,7 +19,8 @@ import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer }
 import type { Command } from './commands.ts'
 import { setIcon } from './icons.ts'
 import { installNoteLinkMenu } from './monaco-links.ts'
-import { defineTheme, type Editor, monaco, THEME_NAME, type ViewState } from './monaco.ts'
+import { applySchemeTheme, colorizeSpans, defineTheme, type Editor, languageIdFor, monaco, THEME_NAME, type ViewState, watchSchemeSwitch } from './monaco.ts'
+import { lineTokensFromSpans } from './md-editor/code-tokens.ts'
 import { focusIfStillActive, followActive } from './focus-follow.ts'
 import { chordFromLabel, EDITOR_GROUP, editorCommandId } from './note-rules.ts'
 import { terminalFontOptions, type TerminalAppearance } from '../shared/terminal-theme.ts'
@@ -179,6 +180,9 @@ export interface NoteSnapshot {
 }
 
 type ConflictChoice = 'keep' | 'reload' | undefined
+
+/** True while a disk reload is applied to the shared model: the markdown views mirroring it flash the changed lines. */
+let diskReloading = false
 
 /** The file changed outside while edits were pending: the person has not settled it yet. */
 interface NoteConflict {
@@ -548,6 +552,7 @@ export class NotePanel implements IContentRenderer {
       appearance: mdAppearance(this.host.getAppearance()),
       wordWrap: this.wordWrapEnabled(),
       lineNumbers: this.markdownNumbers(),
+      minimap: this.markdownMinimap(),
       bigHeadings: this.bigHeadingsEnabled(),
       richFont: this.richFontInForce(),
       richWidth: NOTE_RICH_WIDTH_PX[this.richWidthInForce()],
@@ -559,7 +564,18 @@ export class NotePanel implements IContentRenderer {
       onFocus: () => this.focusChanged(true),
       onBlur: () => this.focusChanged(false),
       links: noteMdLinks({ path: () => this.path, host: () => this.editorHost }),
+      codeTokens: (lang, code) => {
+        if (!languageIdFor(lang)) return null
+        applySchemeTheme(this.host.getScheme())
+        return colorizeSpans(code, lang).then(spans => (spans ? lineTokensFromSpans(spans, code) : null))
+      },
     })
+    // Fenced code is coloured by Monaco's theme, whose token classes are renumbered per theme: a scheme switch applies
+    // the new theme and colours the code again.
+    this.viewDisposers.push(watchSchemeSwitch(() => {
+      applySchemeTheme(this.host.getScheme())
+      this.md?.refreshCodeTokens()
+    }))
     // Alt+Z flips the word wrap, as the Monaco editor's action does (the markdown editor has no such key of its own).
     this.md.dom.addEventListener('keydown', (ev: KeyboardEvent) => {
       if (ev.altKey && !ev.ctrlKey && !ev.shiftKey && !ev.metaKey && ev.code === 'KeyZ') {
@@ -618,17 +634,19 @@ export class NotePanel implements IContentRenderer {
     const md = this.md
     if (!md || model !== this.model) return
     const extra = model.getEOL().length - 1
+    // Only a disk reload flashes its lines (every tab on the file sees it: the edit goes through the shared model).
+    const flash = { flash: diskReloading }
     if (!e.isFlush) {
       md.applyExternal(e.changes.map(c => ({
         from: c.rangeOffset - (c.range.startLineNumber - 1) * extra,
         to: c.rangeOffset + c.rangeLength - (c.range.endLineNumber - 1) * extra,
         insert: extra ? c.text.replace(/\r\n?/g, '\n') : c.text,
-      })))
+      })), flash)
     }
     const want = model.getValue(EOL_LF)
     if (md.getText() !== want) {
       if (!e.isFlush) console.error(`nota ${this.path}: o espelho do arquivo em memória divergiu do editor; texto do arquivo adotado`)
-      md.applyExternal({ fullText: want })
+      md.applyExternal({ fullText: want }, flash)
     }
   }
 
@@ -738,6 +756,7 @@ export class NotePanel implements IContentRenderer {
     this.element.dataset.mode = mode
     if (this.md && this.md.getMode() !== mode) this.md.setMode(mode)
     this.md?.setLineNumbers(this.markdownNumbers())
+    this.md?.setMinimap(this.markdownMinimap())
     this.editor?.updateOptions({ bracketPairColorization: { enabled: mode !== 'raw' } })
     this.strip.setLanguage(this.languageId())
     this.strip.setModes(this.modes(), mode, this.host.getModeSwitcher())
@@ -1486,7 +1505,12 @@ export class NotePanel implements IContentRenderer {
       if (change) {
         const start = model.getPositionAt(change.from)
         const end = model.getPositionAt(change.to)
-        model.applyEdits([{ range: { startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column }, text: change.insert }])
+        diskReloading = true
+        try {
+          model.applyEdits([{ range: { startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column }, text: change.insert }])
+        } finally {
+          diskReloading = false
+        }
       }
     } else return
     this.file.unconfirmed = [] // someone else wrote after us
@@ -1657,15 +1681,25 @@ export class NotePanel implements IContentRenderer {
   /** Whether the minimap shows: the editor's own choice wins over the general setting. */
   minimapEnabled(): boolean { return this.minimapOverride ?? this.host.getMinimap() }
 
-  /** What the editor really runs with: the minimap option and the width of Monaco's element (0 when hidden, or when the tab is not showing). The markdown editor has no minimap. */
+  /** The markdown editor's minimap: the preference, except in the rich mode, which never has one (it acts in raw and formatted). */
+  private markdownMinimap(): boolean { return this.minimapEnabled() && this.mode() !== 'rich' }
+
+  /** What the editor really runs with: the minimap option and the width of the minimap element (0 when hidden, or when the tab is not showing). */
   minimapShown(): { option: boolean; width: number } {
+    if (this.md) {
+      const el = this.md.dom.querySelector<HTMLElement>('.md-minimap')
+      return { option: this.markdownMinimap(), width: el ? el.offsetWidth : 0 }
+    }
     if (!this.editor) return { option: false, width: 0 }
     const el = this.element.querySelector<HTMLElement>('.monaco-editor .minimap')
     return { option: !!this.editor?.getOption(monaco.editor.EditorOption.minimap).enabled, width: el ? el.offsetWidth : 0 }
   }
 
   /** Applies the effective minimap to the editor (after the general setting or the override changed). */
-  refreshMinimap(): void { this.editor?.updateOptions({ minimap: { enabled: this.minimapEnabled(), renderCharacters: false } }) }
+  refreshMinimap(): void {
+    this.editor?.updateOptions({ minimap: { enabled: this.minimapEnabled(), renderCharacters: false } })
+    this.md?.setMinimap(this.markdownMinimap())
+  }
 
   /** "Minimapa deste editor": flips what the editor shows now as its own choice; undefined resets it to the general setting. */
   setMinimapOverride(value: boolean | undefined): void {

@@ -5,12 +5,14 @@
 // Inline and line decorations cover only the viewport (a ViewPlugin); rendered tables change the vertical layout, which
 // only a StateField may do, and come from a field that walks the block structure alone.
 // Widgets are built by an injected WidgetKit (widgets.ts in the editor), so this module stays free of the DOM.
-import { Facet, StateField, type EditorState, type Extension, type Range } from '@codemirror/state'
+import { Facet, StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate, type WidgetType } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
-import { fallbackColorize, inLiteral, tableModel, wikilinks, yamlTokens, type Colorize, type MdTableModel, type MdToken } from './syntax.ts'
+import { fallbackColorize, inLiteral, tableModel, wikilinks, yamlTokens, type Colorize, type MdTableLoose, type MdTableModel, type MdToken } from './syntax.ts'
+import { claimedByMarkdown, foundField, unclaimed } from './links.ts'
 import { lineRevealed, rangeRevealed, revealField, type LineRanges } from './reveal.ts'
+import { AsyncCodeCache, fenceLanguage, type CodeTokens } from './code-tokens.ts'
 
 export type DecoratedMode = 'formatted' | 'rich'
 
@@ -24,6 +26,10 @@ export interface WidgetKit {
 export const modeFacet = Facet.define<DecoratedMode, DecoratedMode>({ combine: v => v[0] ?? 'formatted' })
 export const widgetKitFacet = Facet.define<WidgetKit, WidgetKit | null>({ combine: v => v[0] ?? null })
 export const colorizeFacet = Facet.define<Colorize, Colorize>({ combine: v => v[0] ?? fallbackColorize })
+/** The asynchronous colourer of fenced code (code-tokens.ts); absent: the synchronous one above alone. */
+export const codeTokensFacet = Facet.define<CodeTokens, CodeTokens | null>({ combine: v => v[0] ?? null })
+/** Results of the asynchronous colourer arrived (or were dropped): the inline decorations are built again. */
+export const codeTokensReady = StateEffect.define<null>()
 
 const HIDDEN = Decoration.replace({})
 
@@ -67,11 +73,12 @@ function listDepth(n: SyntaxNode): number {
 export interface Built { deco: DecorationSet; atomic: DecorationSet }
 
 /** Inline and line decorations of [from, to) for the decorated modes. */
-export function buildInline(state: EditorState, from: number, to: number, cache = new ColorCache()): Built {
+export function buildInline(state: EditorState, from: number, to: number, cache = new ColorCache(), codeCache?: AsyncCodeCache): Built {
   const mode = state.facet(modeFacet)
   const rich = mode === 'rich'
   const kit = state.facet(widgetKitFacet)
   const colorize = state.facet(colorizeFacet)
+  const codeTokens = codeCache ? state.facet(codeTokensFacet) : null
   const reveal = state.field(revealField, false)
   const revealedLines = reveal ? reveal.lines : []
   const doc = state.doc
@@ -300,7 +307,8 @@ export function buildInline(state: EditorState, from: number, to: number, cache 
           if (close && closesBlock) marker(close.from, close.to)
           const text = n.node.getChild('CodeText')
           if (text && lang) {
-            const tokens = cache.get(colorize, doc.sliceString(text.from, text.to), lang)
+            const code = doc.sliceString(text.from, text.to)
+            const tokens = (codeTokens && codeCache ? codeCache.get(codeTokens, fenceLanguage(lang), code) : null) ?? cache.get(colorize, code, lang)
             if (tokens) {
               for (const t of tokens) {
                 const ta = text.from + t.from, tb = text.from + t.to
@@ -349,6 +357,13 @@ export function buildInline(state: EditorState, from: number, to: number, cache 
   return { deco: Decoration.set(out, true), atomic: Decoration.set(atomic, true) }
 }
 
+/** The host's loose links (links.ts) inside [from, to) that markdown does not claim, offsets relative to `from`. */
+function looseInTable(state: EditorState, from: number, to: number): MdTableLoose[] {
+  const inside = (state.field(foundField, false) ?? []).filter(l => l.from >= from && l.to <= to)
+  if (inside.length === 0) return []
+  return unclaimed(inside, claimedByMarkdown(state, from, to)).map(l => ({ offset: l.from - from, text: state.sliceDoc(l.from, l.to), ref: l.ref }))
+}
+
 /** Rendered tables (rich mode): block replacements over whole lines, from the block structure of the whole document. */
 export function buildTables(state: EditorState): DecorationSet {
   const kit = state.facet(widgetKitFacet)
@@ -360,6 +375,7 @@ export function buildTables(state: EditorState): DecorationSet {
       if (n.name === 'Table') {
         if (tableRenders(state, n.node, lines)) {
           const model = tableModel(state, n.node)
+          model.loose = looseInTable(state, n.from, n.to)
           out.push(Decoration.replace({ widget: kit.table(model), block: true }).range(n.from, n.to))
         }
         return false
@@ -373,7 +389,7 @@ export function buildTables(state: EditorState): DecorationSet {
 const tableField = StateField.define<DecorationSet>({
   create: buildTables,
   update(value, tr) {
-    const changed = tr.docChanged || tr.startState.field(revealField, false) !== tr.state.field(revealField, false) || syntaxTree(tr.startState) !== syntaxTree(tr.state)
+    const changed = tr.docChanged || tr.startState.field(foundField, false) !== tr.state.field(foundField, false) || tr.startState.field(revealField, false) !== tr.state.field(revealField, false) || syntaxTree(tr.startState) !== syntaxTree(tr.state)
     return changed ? buildTables(tr.state) : value
   },
   provide: f => EditorView.decorations.from(f),
@@ -382,24 +398,51 @@ const tableField = StateField.define<DecorationSet>({
 const inlinePlugin = ViewPlugin.fromClass(class {
   built: Built
   readonly cache = new ColorCache()
+  readonly codeCache: AsyncCodeCache
+  private readySoon = false
+  private destroyed = false
   constructor(view: EditorView) {
+    // Arriving results are gathered into one rebuild, dispatched outside any update.
+    this.codeCache = new AsyncCodeCache(() => {
+      if (this.readySoon) return
+      this.readySoon = true
+      queueMicrotask(() => {
+        this.readySoon = false
+        if (!this.destroyed) view.dispatch({ effects: codeTokensReady.of(null) })
+      })
+    })
     this.built = this.build(view)
   }
   build(view: EditorView): Built {
     const { from, to } = view.viewport
-    return buildInline(view.state, from, to, this.cache)
+    this.codeCache.begin()
+    return buildInline(view.state, from, to, this.cache, this.codeCache)
   }
   update(u: ViewUpdate): void {
     // The plugin instance survives a switch between the decorated modes (same plugin, new facet value): rebuild then too.
-    const facetsChanged = u.startState.facet(modeFacet) !== u.state.facet(modeFacet) || u.startState.facet(widgetKitFacet) !== u.state.facet(widgetKitFacet) || u.startState.facet(colorizeFacet) !== u.state.facet(colorizeFacet)
-    if (facetsChanged || u.docChanged || u.viewportChanged || u.startState.field(revealField, false) !== u.state.field(revealField, false) || syntaxTree(u.startState) !== syntaxTree(u.state)) {
+    const facetsChanged = u.startState.facet(modeFacet) !== u.state.facet(modeFacet) || u.startState.facet(widgetKitFacet) !== u.state.facet(widgetKitFacet) || u.startState.facet(colorizeFacet) !== u.state.facet(colorizeFacet) || u.startState.facet(codeTokensFacet) !== u.state.facet(codeTokensFacet)
+    const codeReady = u.transactions.some(tr => tr.effects.some(e => e.is(codeTokensReady)))
+    if (facetsChanged || codeReady || u.docChanged || u.viewportChanged || u.startState.field(revealField, false) !== u.state.field(revealField, false) || syntaxTree(u.startState) !== syntaxTree(u.state)) {
+      if (u.startState.facet(codeTokensFacet) !== u.state.facet(codeTokensFacet)) this.codeCache.clear()
       this.built = this.build(u.view)
     }
+  }
+  destroy(): void {
+    this.destroyed = true
+    this.codeCache.dispose()
   }
 }, {
   decorations: p => p.built.deco,
   provide: p => EditorView.atomicRanges.of(view => view.plugin(p)?.built.atomic ?? Decoration.none),
 })
+
+/** Drops what the asynchronous colourer said (the classes it names now mean other colours) and colours the code again. */
+export function refreshCodeTokens(view: EditorView): void {
+  const plugin = view.plugin(inlinePlugin)
+  if (!plugin) return
+  plugin.codeCache.clear()
+  view.dispatch({ effects: codeTokensReady.of(null) })
+}
 
 /** The extensions of one mode; raw has none. Swapped through a compartment, so the document and history never change. */
 export function modeExtension(mode: 'raw' | DecoratedMode): Extension {

@@ -515,6 +515,14 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     }, [bar, panel(noteId)] as const)
     assert.ok(narrow.bar.left >= narrow.pane.left && narrow.bar.right <= narrow.pane.right, 'the bar stays inside the pane')
     await shot(page, '11-busca-estreita.png')
+    // Under 440 px the bar is a strip across the top of the editor and nothing is under it: the first line starts below it.
+    const strip440 = await page.evaluate(([b, ed]) => {
+      const q = (s: string) => (document as unknown as { querySelector(q: string): { getBoundingClientRect(): { left: number; right: number; top: number; bottom: number } } | null }).querySelector(s)!.getBoundingClientRect()
+      return { bar: q(b!), host: q(`${ed} .md-editor`), line: q(`${ed} .md-editor .cm-line`), pane: q(ed!) }
+    }, [bar, `${panel(noteId)} .note-editor`] as const)
+    assert.ok(Math.abs(strip440.bar.left - strip440.pane.left) <= 1 && Math.abs(strip440.bar.right - strip440.pane.right) <= 1, 'the strip takes the width of the pane')
+    assert.ok(strip440.line.top >= strip440.bar.bottom - 1, 'the first line is below the strip')
+    await shot(page, '20-find-narrow.png')
     await page.evaluate(sel => {
       const el = (document as unknown as { querySelector(s: string): { style: Record<string, string> } | null }).querySelector(sel!)
       if (el) { el.style.width = ''; el.style.maxWidth = '' }
@@ -562,6 +570,28 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     await page.evaluate(id => window.__tether.activatePanel(id), noteId)
     await page.waitForFunction(id => window.__tether.activeId() === id, noteId)
     // The hover tip names the gestures of a link (Ctrl is the link key in a text editor).
+    // The same address loose inside a rendered table (Rico): drawn as a link, and Ctrl+click follows it; a plain click turns the table into text.
+    const tableDoc = ['# Tabela', '', '| quem | guia |', '|---|---|', `| agente | ${tetherLink} |`, '', 'fim', ''].join(eol)
+    writeFileSync(mdPath, tableDoc)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, tableDoc] as const)
+    await setMode(page, noteId, 'rich')
+    const tableLink = `${panel(noteId)} .md-table-widget .md-link[data-found]`
+    await page.locator(tableLink).waitFor()
+    assert.equal(await page.locator(tableLink).textContent(), tetherLink, 'the loose address in the cell is a link')
+    await page.evaluate(id => window.__tether.activatePanel(id), noteId)
+    await page.locator(tableLink).click({ modifiers: ['Control'] })
+    await page.waitForFunction(id => window.__tether.activeId() === id, shellId)
+    await page.evaluate(id => window.__tether.activatePanel(id), noteId)
+    await page.waitForFunction(id => window.__tether.activeId() === id, noteId)
+    await shot(page, '21-table-link.png')
+    await page.locator(tableLink).click({ button: 'right' })
+    await page.waitForSelector('#ctx-menu')
+    assert.ok((await page.locator('#ctx-menu li').allTextContents()).some(r => /Abrir/.test(r)), 'the menu of a link opens from the cell')
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => (document as unknown as { getElementById(id: string): unknown }).getElementById('ctx-menu') === null)
+    writeFileSync(mdPath, linkDoc)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, linkDoc] as const)
+    await page.locator(looseLink).first().waitFor()
     await page.locator(looseLink).first().hover()
     await page.locator('.md-editor .cm-tooltip .md-link-tip').waitFor()
     assert.match((await page.locator('.md-editor .cm-tooltip .md-link-tip').textContent())!, /^Ctrl\+clique: abrir · Ctrl\+Alt\+clique: espiar · Ctrl\+Shift\+clique: visualizar · botão direito: menu$/)
@@ -691,6 +721,82 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     }, panel(noteId))
     await sleep(200)
 
+    // 12c. The minimap of the markdown note (`extensions.note.minimap`, on by default): a column at the right in Cru and Formatado,
+    // none in Rico; a press scrolls the editor there and a drag of the visible region follows; the tab's own value and the general
+    // setting turn it off.
+    const mm = `${panel(noteId)} .md-minimap`
+    type MinimapEditors = { minimap(): { editors: Array<{ id: string; enabled: boolean; shown: { option: boolean; width: number } }> } }
+    const mdMinimapOf = () => page.evaluate(id => (window.__tether as unknown as MinimapEditors).minimap().editors.find(e => e.id === id), noteId)
+    const topOf = async (): Promise<number> => (await lookOf())!.topLine
+    assert.equal(await page.locator(mm).count(), 0, 'Rico has no minimap')
+    assert.deepEqual((await mdMinimapOf())!.shown, { option: false, width: 0 })
+    await prefsOpen()
+    assert.equal(await page.locator(`${prefsRow('minimap')}.na`).count(), 1, 'in Rico, "Minimapa" is dim')
+    assert.match((await page.locator(prefsRow('minimap')).getAttribute('title')) ?? '', /modos Cru e Formatado/)
+    await page.keyboard.press('Escape')
+    const textBeforeMinimap = (await noteOf(page, noteId))!.text
+    const mapDoc = Array.from({ length: 600 }, (_, i) => (i % 50 === 0 ? `## Seção ${i / 50 + 1}` : `linha ${i} ${'texto '.repeat(i % 9)}`)).join(eol)
+    writeFileSync(mdPath, mapDoc)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, mapDoc] as const)
+    await setMode(page, noteId, 'formatted')
+    await page.locator(mm).waitFor()
+    // The column is placed in a frame after the scrollbar shows: wait for it to settle against the scrollbar, then measure.
+    await page.waitForFunction(sel => {
+      const q = (s: string) => (document as unknown as { querySelector(q: string): { getBoundingClientRect(): { right: number }; offsetWidth: number; clientWidth: number } | null }).querySelector(s)
+      const col = q(sel.mm), sc = q(sel.sc)
+      return !!col && !!sc && sc.offsetWidth > sc.clientWidth && Math.abs(col.getBoundingClientRect().right - (sc.getBoundingClientRect().right - (sc.offsetWidth - sc.clientWidth))) <= 1
+    }, { mm, sc: `${panel(noteId)} .md-editor .cm-scroller` })
+    const mmBox = (await page.locator(mm).boundingBox())!
+    const paneBox = (await page.locator(panel(noteId)).boundingBox())!
+    assert.ok(mmBox.width >= 40 && mmBox.width <= 120, `a narrow column (${mmBox.width}px)`)
+    // Left of the vertical scrollbar, as Monaco's: the column ends where the scrollbar begins, and the scrollbar is at the pane's edge.
+    const scroller = await page.locator(`${panel(noteId)} .md-editor .cm-scroller`).evaluate(el => ({ sb: (el as HTMLElement).offsetWidth - el.clientWidth, right: el.getBoundingClientRect().right }))
+    assert.ok(scroller.sb > 0, `the editor shows a vertical scrollbar (${scroller.sb}px)`)
+    assert.ok(Math.abs(mmBox.x + mmBox.width - (scroller.right - scroller.sb)) <= 2, 'the minimap ends where the scrollbar begins')
+    assert.ok(scroller.right <= paneBox.x + paneBox.width + 2 && scroller.right >= paneBox.x + paneBox.width - 40, 'the scrollbar is at the right edge')
+    assert.ok((await mdMinimapOf())!.shown.width > 0 && (await mdMinimapOf())!.shown.option)
+    await prefsOpen()
+    assert.equal(await page.locator(`${prefsRow('minimap')}.na`).count(), 0, 'in Formatado, "Minimapa" acts')
+    await page.keyboard.press('Escape')
+    // A press near the bottom brings the end of the document; the canvas is drawn.
+    await page.mouse.click(mmBox.x + mmBox.width / 2, mmBox.y + mmBox.height * 0.9)
+    await page.waitForFunction(id => (window.__tether.noteLook(id)?.topLine ?? 0) > 400, noteId)
+    const inked = await page.locator(`${mm} canvas`).evaluate(c => {
+      const cv = c as unknown as { width: number; height: number; getContext(k: '2d'): { getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray } } }
+      const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data
+      let n = 0
+      for (let i = 3; i < d.length; i += 4) if (d[i]! > 0) n++
+      return n
+    })
+    assert.ok(inked > 200, `the miniature is drawn (${inked} pixels)`)
+    await shot(page, '17-minimap.png')
+    await shot(page, '22-minimap-left.png')
+    // A drag of the visible region up to the top brings the start back.
+    const region = (await page.locator(`${mm} .md-minimap-view`).boundingBox())!
+    await page.mouse.move(region.x + region.width / 2, region.y + region.height / 2)
+    await page.mouse.down()
+    for (const f of [0.6, 0.3, 0]) await page.mouse.move(region.x + region.width / 2, mmBox.y + (region.y - mmBox.y) * f + region.height / 2, { steps: 3 })
+    await page.mouse.up()
+    await page.waitForFunction(id => (window.__tether.noteLook(id)?.topLine ?? 99) < 5, noteId)
+    assert.ok(await topOf() < 5)
+    // Cru keeps it.
+    await setMode(page, noteId, 'raw')
+    assert.equal(await page.locator(mm).count(), 1, 'Cru has the minimap')
+    // The tab's own value turns it off and "↺" gives it back; the general setting does the same for every tab.
+    await prefsOpen()
+    await page.locator(`${prefsBox} .np-switch[data-pref="minimap"]`).click()
+    await page.locator(mm).waitFor({ state: 'detached' })
+    await page.locator(`${prefsRow('minimap')} .np-reset`).click()
+    await page.locator(mm).waitFor()
+    await page.keyboard.press('Escape')
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('ui.minimap')), 'ran')
+    await page.locator(mm).waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('ui.minimap')), 'ran')
+    await page.locator(mm).waitFor()
+    writeFileSync(mdPath, textBeforeMinimap)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, textBeforeMinimap] as const)
+    await setMode(page, noteId, 'rich')
+
     // 5. A .ts file in the same session opens in Monaco.
     await page.evaluate(p => window.__tether.openNote(p), tsPath)
     await page.waitForFunction(() => window.__tether.notes().length === 2)
@@ -784,6 +890,143 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     assert.ok(box.height <= 31, `one line (${box.height}px)`)
     assert.ok(box.scroll <= box.client + 1, `nothing overflows (${box.scroll} > ${box.client})`)
     await shot(page, '4-guia-estreita.png')
+  } finally {
+    if (app) await killElectron(app, root).catch(e => console.error(String(e)))
+    for (const d of daemons) {
+      const r = await killOwned(d, { tree: true })
+      if (r === 'not-ours') console.error(`tetherd cleanup: pid ${d.pid} is no longer ours; not killed`)
+    }
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline && daemons.some(d => pidAlive(d.pid))) await sleep(200)
+    for (const d of [home, dir]) {
+      for (let i = 0; i < 5; i++) {
+        try { rmSync(d, { recursive: true, force: true }); break } catch { await sleep(300) }
+      }
+    }
+  }
+})
+
+test('app note markdown: the lines a disk reload changed flash in the three modes and fade; typing does not flash', async () => {
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  assert.equal(build.status, 0, 'app build failed')
+  const home = mkdtempSync(join(tmpdir(), 'tether-noteflash-'))
+  const dir = mkdtempSync(join(tmpdir(), 'tether-noteflash-dir-'))
+  const mdPath = join(dir, 'pisca.md')
+  const base = (a: string, b: string) => `# Pisca\n\nprimeira linha\n\n${a}\n\nlinha do meio\n\n${b}\n\núltima linha\n`
+  writeFileSync(mdPath, base('segunda', 'terceira'))
+  const shots = process.env.NOTE_STRIP_SHOTS
+  const daemons: Owned[] = []
+  let app: ElectronApplication | undefined
+  try {
+    let page: Page
+    ;({ app, page } = await launch(home))
+    const daemonPid = (await page.evaluate(() => window.__tether.connection()))?.pid
+    assert.ok(daemonPid && pidAlive(daemonPid), 'the app spawned a tetherd')
+    daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
+    await createShell(page, dir)
+    await page.evaluate(p => window.__tether.openNote(p), mdPath)
+    await page.waitForFunction(() => window.__tether.notes().length === 1)
+    const noteId = (await page.evaluate(() => window.__tether.notes()))[0]!.id
+    await page.locator(`${panel(noteId)} .note-editor .md-editor`).waitFor()
+    const flashing = () => page.evaluate(sel => {
+      const d = document as unknown as { querySelectorAll(s: string): ArrayLike<{ textContent: string | null }> }
+      return Array.from(d.querySelectorAll(`${sel} .cm-line.md-flash`)).map(l => l.textContent ?? '')
+    }, panel(noteId))
+
+    let n = 0
+    for (const mode of ['raw', 'formatted', 'rich'] as const) {
+      await setMode(page, noteId, mode)
+      assert.deepEqual(await flashing(), [], `${mode}: nothing flashes before a reload`)
+      n++
+      const a = `segunda ${mode} ${n}`, b = `terceira ${mode} ${n}`
+      const text = base(a, b)
+      writeFileSync(mdPath, text)
+      await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, text] as const)
+      await page.waitForFunction(sel => document.querySelectorAll(`${sel} .cm-line.md-flash`).length >= 2, panel(noteId), { timeout: 1200 })
+      const lit = await flashing()
+      assert.equal(lit.length, 2, `${mode}: only the two changed lines flash (${JSON.stringify(lit)})`)
+      assert.ok(lit[0]!.includes(a) && lit[1]!.includes(b), `${mode}: the changed lines flash`)
+      if (mode === 'rich' && shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, '19-flash.png') }) }
+      await page.waitForFunction(sel => document.querySelectorAll(`${sel} .cm-line.md-flash`).length === 0, panel(noteId), { timeout: 4000 })
+      assert.equal((await noteOf(page, noteId))!.dirty, false, `${mode}: a reload never dirties the note`)
+      assert.equal(readFileSync(mdPath, 'utf8'), text, `${mode}: the file is untouched`)
+    }
+
+    // Typing is not a reload: no mark.
+    await setMode(page, noteId, 'raw')
+    await page.locator(`${panel(noteId)} .md-editor .cm-content`).click()
+    await page.keyboard.type('digitado')
+    await sleep(200)
+    assert.deepEqual(await flashing(), [], 'typing does not flash')
+  } finally {
+    if (app) await killElectron(app, root).catch(e => console.error(String(e)))
+    for (const d of daemons) {
+      const r = await killOwned(d, { tree: true })
+      if (r === 'not-ours') console.error(`tetherd cleanup: pid ${d.pid} is no longer ours; not killed`)
+    }
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline && daemons.some(d => pidAlive(d.pid))) await sleep(200)
+    for (const d of [home, dir]) {
+      for (let i = 0; i < 5; i++) {
+        try { rmSync(d, { recursive: true, force: true }); break } catch { await sleep(300) }
+      }
+    }
+  }
+})
+
+test('app note markdown: fenced code coloured by the Monaco tokenizer in formatted and rich, never in raw', async () => {
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  assert.equal(build.status, 0, 'app build failed')
+  const home = mkdtempSync(join(tmpdir(), 'tether-notecode-'))
+  const dir = mkdtempSync(join(tmpdir(), 'tether-notecode-dir-'))
+  const mdPath = join(dir, 'codigo.md')
+  const text = '# Blocos de código\n\nUm script:\n\n```python\ndef soma(a, b):\n    # devolve a soma\n    return a + b  # fim\n\nprint(soma(1, 2), "ok")\n```\n\nE uma configuração:\n\n```json\n{\n  "nome": "tether",\n  "versao": 3,\n  "ativo": true\n}\n```\n'
+  writeFileSync(mdPath, text)
+  const shots = process.env.NOTE_STRIP_SHOTS
+  const daemons: Owned[] = []
+  let app: ElectronApplication | undefined
+  try {
+    let page: Page
+    ;({ app, page } = await launch(home))
+    const daemonPid = (await page.evaluate(() => window.__tether.connection()))?.pid
+    assert.ok(daemonPid && pidAlive(daemonPid), 'the app spawned a tetherd')
+    daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
+    await createShell(page, dir)
+    await page.evaluate(p => window.__tether.openNote(p), mdPath)
+    await page.waitForFunction(() => window.__tether.notes().length === 1)
+    const noteId = (await page.evaluate(() => window.__tether.notes()))[0]!.id
+    await page.locator(`${panel(noteId)} .note-editor .md-editor`).waitFor()
+
+    /** Monaco-coloured spans per fence language (by the text of the block's lines), and whether they carry a colour. */
+    const coloured = () => page.evaluate(sel => {
+      type El = { className: string; textContent: string | null; closest(s: string): El | null; querySelectorAll(s: string): ArrayLike<El> }
+      const d = document as unknown as { querySelectorAll(s: string): ArrayLike<El> }
+      const spans = Array.from(d.querySelectorAll(`${sel} .cm-line.md-fence [class*="mtk"]`))
+      const colours = new Set(spans.map(s => getComputedStyle(s as unknown as Element).color))
+      const of = (word: string) => spans.filter(s => (s.closest('.cm-line')?.textContent ?? '').includes(word)).length
+      return { python: of('soma') + of('return'), json: of('"nome"') + of('"versao"'), colours: colours.size }
+    }, panel(noteId))
+
+    for (const mode of ['formatted', 'rich'] as const) {
+      await setMode(page, noteId, mode)
+      await page.waitForFunction(sel => {
+        const d = document as unknown as { querySelectorAll(s: string): ArrayLike<{ closest(s: string): { textContent: string | null } | null }> }
+        const spans = Array.from(d.querySelectorAll(`${sel} .cm-line.md-fence [class*="mtk"]`))
+        return spans.some(s => s.closest('.cm-line')?.textContent?.includes('return')) && spans.some(s => s.closest('.cm-line')?.textContent?.includes('"nome"'))
+      }, panel(noteId), { timeout: 10_000 })
+      const c = await coloured()
+      assert.ok(c.python > 0, `${mode}: python block coloured`)
+      assert.ok(c.json > 0, `${mode}: json block coloured`)
+      assert.ok(c.colours >= 3, `${mode}: several colours (${c.colours})`)
+      if (mode === 'rich' && shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, '18-code.png') }) }
+    }
+    await setMode(page, noteId, 'raw')
+    await sleep(300)
+    assert.equal(await page.locator(`${panel(noteId)} .cm-content [class*="mtk"]`).count(), 0, 'raw: no colouring')
+    await sleep(700)
+    const n = (await noteOf(page, noteId))!
+    assert.equal(n.dirty, false, 'never dirty')
+    assert.equal(readFileSync(mdPath, 'utf8'), text, 'the file is untouched')
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) {
