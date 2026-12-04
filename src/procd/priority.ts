@@ -17,13 +17,15 @@ export function prioritiesEnabled(env: Record<string, string | undefined> = proc
 
 /**
  * A setter that never throws: the first failure is reported once through `log`, later ones are ignored.
- * `enabled: false` gives a no-op.
+ * `enabled: false` gives a no-op. A pid that is not a positive integer is ignored: os.setPriority(0, …) would change
+ * the CALLER's own priority, not a child's.
  */
 export function makePrioritySetter(opts: { enabled?: boolean; set?: SetPriority; log?: (msg: string) => void } = {}): SetPriority {
   if (opts.enabled === false) return () => {}
   const set = opts.set ?? osSetPriority
   let reported = false
   return (pid, priority) => {
+    if (!Number.isInteger(pid) || pid <= 0) return
     try {
       set(pid, priority)
     } catch (e) {

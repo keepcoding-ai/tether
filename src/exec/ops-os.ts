@@ -17,8 +17,12 @@ import type { ProcPlan } from '../procd/protocol.ts'
 
 // ---- kill a tree ----
 
-/** Kills a process tree by pid. Windows: taskkill /T /F; elsewhere: children by parent pid, then SIGKILL. Never rejects. */
+/**
+ * Kills a process tree by pid. Windows: taskkill /T /F; elsewhere: children by parent pid, then SIGKILL. Never rejects.
+ * Refuses a pid that names no process of ours (not an integer above 4): `taskkill /PID 0 /T` aims at the whole machine.
+ */
 export function killTree(pid: number): Promise<null> {
+  if (!Number.isInteger(pid) || pid <= 4) return Promise.resolve(null)
   return new Promise((resolve) => {
     if (process.platform === 'win32') {
       execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve(null))

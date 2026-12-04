@@ -74,7 +74,7 @@ describe('PanelHost: spawn, write, resize, kill, adopt', () => {
     const s = new Sink()
     const h = await r.panel.spawn('a', plan(r.home), { ...SIZE, ...s.cb })
     assert.equal(r.ensured.n, 0, 'tryOpen found the host; ensure was not needed')
-    assert.ok(h.pid > 0 && pidAlive(h.pid))
+    assert.ok(h.pid !== undefined && h.pid > 0 && pidAlive(h.pid))
     h.write('alpha\r')
     await waitUntil(() => s.text.includes('alpha'), 10_000, 'alpha echoed')
     h.resize(80, 24)
@@ -89,7 +89,7 @@ describe('PanelHost: spawn, write, resize, kill, adopt', () => {
   test('kill ends the process by pid, reports one exit, and exited resolves', async () => {
     const s = new Sink()
     const h = await r.panel.spawn('k', plan(r.home), { ...SIZE, ...s.cb })
-    const pid = h.pid
+    const pid = h.pid!
     await h.kill()
     assert.ok(h.exit)
     await waitUntil(() => !pidAlive(pid), 10_000, 'process gone')
@@ -106,7 +106,7 @@ describe('PanelHost: spawn, write, resize, kill, adopt', () => {
     assert.equal(s.exit, 3)
     assert.ok(s.text.includes('bye'), 'bye was delivered')
     assert.equal(s.events.at(-1), 'exit', 'exit is the last event')
-    assert.ok(!pidAlive(h.pid))
+    assert.ok(!pidAlive(h.pid!))
     // the name is reusable after a natural end
     const s2 = new Sink()
     const h2 = await r.panel.spawn('n', plan(r.home), { ...SIZE, ...s2.cb })
