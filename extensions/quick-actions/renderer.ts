@@ -5,7 +5,7 @@ import type { ContextMenuEntry, PaneType, TetherUi } from '../../app/renderer/ex
 import { setQuickActionsOpener } from '../../app/renderer/surface-catalog.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { QUICK_ACTIONS_LAYOUT } from './layouts.ts'
-import { manifest } from './manifest.ts'
+import { CMD, manifest } from './manifest.ts'
 import { QuickActionsPanel, quickActionsTab } from './panel.ts'
 
 export { manifest }
@@ -59,6 +59,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   return [
     ui.panes.register(type),
+    ui.commands.registerCommand(CMD.open, () => show()),
     { dispose: () => setQuickActionsOpener(undefined) },
   ]
 }

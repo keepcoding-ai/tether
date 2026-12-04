@@ -6,6 +6,9 @@
 import type { ExtensionManifest } from '../types.ts'
 import { QUICK_ACTIONS_LAYOUT } from './layouts.ts'
 
+/** The command's id. Ids never change: keybindings.json names them. */
+export const CMD = { open: 'quick-actions.open' } as const
+
 export const manifest: ExtensionManifest = {
   id: 'quick-actions',
   version: '1.0.0',
@@ -14,5 +17,6 @@ export const manifest: ExtensionManifest = {
   hosts: ['renderer'],
   contributes: {
     paneTypes: [QUICK_ACTIONS_LAYOUT],
+    commands: [{ command: CMD.open, title: 'Ações rápidas…', category: 'Ações rápidas', icon: 'sliders-horizontal' }],
   },
 }

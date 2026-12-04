@@ -62,7 +62,7 @@ import { applyMark, applyMovePin, getMenuState, onMenuStateChange } from './menu
 import { attachPinDrag } from './pin-drag.ts'
 import { openPinMenu, setPinMenuHost } from './pin-menu.ts'
 import { menuCatalog, menuTree, type CloseKind, type RowMarks, type TreeStripPin } from './menu-tree.ts'
-import { noteSurface } from './surface-catalog.ts'
+import { noteSurface, openQuickActionsScreen } from './surface-catalog.ts'
 import { GROUP_SUBMENUS, groupedTabMenu, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
 import type { SearchTab } from './session-search-rules.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
@@ -4304,8 +4304,8 @@ function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem
 }
 
 /** The editor of a surface's marks: the "Ações rápidas…" row and the ⚙ of the strip open it. */
-function openQuickActions(_surface: string): void {
-  // TODO(M5): the quick-actions editor (menu manifesto, "O editor"); until it exists the row and the ⚙ only close the menu.
+function openQuickActions(surface: string): void {
+  openQuickActionsScreen(surface) // false when the extension is off: the row and the ⚙ then only close the menu
 }
 
 /**
