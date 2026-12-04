@@ -86,3 +86,5 @@
 .pr-tl-who { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-tl-what { color: var(--fg); }
 .pr-tl-why { color: var(--fg-dim); font-style: italic; }
+.pr-group-head.collapsible { cursor: pointer; user-select: none; }
+.pr-group-tools { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; text-transform: none; letter-spacing: 0; font-weight: 400; }

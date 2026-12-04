@@ -146,3 +146,15 @@ test('date: the clock time today, "ontem" yesterday, "há N dias" before (calend
   assert.equal(whenText(ended('stopped', at(3, 23, 50)), now), `parado ontem ${clockTime(at(3, 23, 50)).slice(0, 5)}`)
   assert.equal(whenText(ended('exited', at(4, 8, 0), 0), now), `encerrou sozinho ${clockTime(at(4, 8, 0)).slice(0, 5)} (0)`)
 })
+
+test('groups by age: down for more than 7 days goes to "Antigos"; attention wins; recent stays "Parados"', () => {
+  const ago = (days: number): string => new Date(NOW - days * 86_400_000).toISOString()
+  const down = (name: string, days: number, extra: Partial<ProcState> = {}): ProcState => proc(name, { status: 'stopped', exit: { at: ago(days), cause: 'own' }, ...extra })
+  assert.equal(groupOf(down('a', 8), NOW), 'old')
+  assert.equal(groupOf(down('a', 6), NOW), 'stopped')
+  assert.equal(groupOf(down('a', 8, { attention: true }), NOW), 'attention')
+  const groups = procGroups([down('a', 8), down('b', 6), down('c', 9, { attention: true }), proc('d')], NOW)
+  assert.deepEqual(groups.map(g => [g.id, g.title, g.procs.map(p => p.name)]), [
+    ['attention', 'Pedem atenção', ['c']], ['running', 'Rodando', ['d']], ['stopped', 'Parados', ['b']], ['old', 'Antigos', ['a']],
+  ])
+})

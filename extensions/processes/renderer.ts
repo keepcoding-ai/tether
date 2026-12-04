@@ -22,7 +22,7 @@ import type { PortRow } from '../../src/daemon/ports.ts'
 import type { ProcEvent, ProcState } from '../../src/daemon/procs.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import {
-  ACTION_LABELS, chipOf, commandLine, EMPTY_TEXT, FORCE_REASON, FORGET_CONFIRM, FORGOTTEN, HOLD_DURATION, HOLD_PURPOSE, inUseDialog,
+  ACTION_LABELS, chipOf, commandLine, EMPTY_TEXT, FORCE_REASON, FORGET_ALL_CONFIRM, FORGET_ALL_LABEL, FORGET_CONFIRM, FORGOTTEN, HOLD_DURATION, HOLD_PURPOSE, inUseDialog,
   markOf, memoryText, MENU_LABELS, menuActions, NO_OUTPUT, othersUses, portRowView, portViews, procBadge, procGroups, type RowAction,
   rowActions, runSeparator, summaryText, timelineItem, untilText, WAIT_MS, waitingText, whenText, type MenuAction,
 } from './proc-rules.ts'
@@ -138,6 +138,18 @@ export function activate(ui: TetherUi): IDisposable[] {
       case 'release': showError(name, await ui.procs.release(name)); redraw(); return
       case 'forget': rowOf(name).confirmForget = true; redraw(); return
     }
+  }
+
+  /** The "Antigos" group: open or collapsed (collapsed by default), and its batch-forget confirmation. */
+  let oldOpen = false
+  let confirmForgetOld = false
+  /** Forgets every process of "Antigos", one by one, through the same verb (and the same refusals) as a single forget. */
+  async function forgetOld(): Promise<void> {
+    confirmForgetOld = false
+    const now = Date.now()
+    const names = procGroups(ui.procs.list(), now).find(g => g.id === 'old')?.procs.map(p => p.name) ?? []
+    redraw()
+    for (const name of names) await forget(name)
   }
 
   async function forget(name: string): Promise<void> {
@@ -323,7 +335,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const root = el('div', 'pr-pad-in')
       root.dataset.view = this.view
       const head = el('div', 'pr-head')
-      const summary = el('div', 'pr-summary', summaryText(list))
+      const summary = el('div', 'pr-summary', summaryText(list, now))
       summary.dataset.role = 'summary'
       const toggle = el('div', 'pr-toggle')
       toggle.setAttribute('role', 'group')
@@ -339,12 +351,28 @@ export function activate(ui: TetherUi): IDisposable[] {
       root.append(body)
       if (this.view === 'ports') this.drawPorts(body)
       else if (!list.length) body.append(el('p', 'pr-empty', EMPTY_TEXT))
-      else for (const g of procGroups(list)) {
+      else for (const g of procGroups(list, now)) {
         const section = el('section', 'pr-group')
         section.dataset.group = g.id
         const h = el('h3', 'pr-group-head', g.title)
         h.append(el('span', 'pr-count', String(g.procs.length)))
         section.append(h)
+        if (g.id === 'old') {
+          // Collapsed by default: the header toggles; the batch forget lives in the header and confirms there.
+          section.dataset.collapsed = String(!oldOpen)
+          h.classList.add('collapsible')
+          h.append(icon(oldOpen ? 'caret-down' : 'caret-right'))
+          h.addEventListener('click', () => { oldOpen = !oldOpen; redraw() })
+          const tools = el('span', 'pr-group-tools')
+          if (confirmForgetOld) {
+            tools.dataset.role = 'confirm'
+            tools.append(el('span', 'pr-confirm', FORGET_ALL_CONFIRM(g.procs.length)),
+              keyed(button('pr-btn danger', 'Esquecer', () => { void forgetOld() }), 'forget-old-yes'),
+              keyed(button('pr-btn', 'Cancelar', () => { confirmForgetOld = false; redraw() }), 'forget-old-no'))
+          } else tools.append(keyed(button('pr-btn quiet-danger', FORGET_ALL_LABEL, () => { confirmForgetOld = true; redraw() }), 'forget-old'))
+          h.append(tools)
+          if (!oldOpen) { body.append(section); continue }
+        }
         for (const p of g.procs) section.append(this.row(p, now))
         body.append(section)
       }
@@ -361,8 +389,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       if (p.card.description) row.title = p.card.description
       const l1 = el('div', 'pr-l1')
       const mark = el('span', 'pr-mark')
-      mark.dataset.mark = markOf(p)
-      if (markOf(p) === 'warn') mark.append(icon('warning'))
+      mark.dataset.mark = markOf(p, now)
+      if (markOf(p, now) === 'warn') mark.append(icon('warning'))
       l1.append(mark, el('span', 'pr-name', p.name))
       const far = procAfarBadge(p)
       if (far) {
@@ -674,6 +702,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       groups: [...root.querySelectorAll<HTMLElement>('.pr-group')].map(g => ({
         id: g.dataset.group ?? '',
         title: text(g.querySelector('.pr-group-head')),
+        collapsed: g.dataset.collapsed === 'true',
+        count: Number(text(g.querySelector('.pr-group-head .pr-count'))),
         rows: [...g.querySelectorAll<HTMLElement>('.pr-row')].map(r => ({
           name: r.dataset.proc ?? '', status: r.dataset.status ?? '', title: r.title,
           when: text(r.querySelector('[data-role="when"]')), facts: text(r.querySelector('[data-role="facts"]')), people: text(r.querySelector('[data-role="people"]')),
