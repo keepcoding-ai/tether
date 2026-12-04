@@ -210,6 +210,13 @@
 .note-panel .nf-bar.narrow .nf-input { flex-basis: 60px; width: 60px; }
 .note-panel .nf-bar.narrow .nf-count { min-width: 0; }
 .note-panel .nf-bar.narrow .nf-sep { margin: 0 2px; }
+/* Below the narrow width the open bar is a strip across the top of the editor's host, and the editor takes what is left. */
+.note-panel .note-editor.find-strip { display: flex; flex-direction: column; }
+.note-panel .note-editor.find-strip > .nf-bar.strip {
+  position: static; flex: none; width: auto; max-width: none; border-width: 0 0 1px; border-radius: 0; box-shadow: none; padding: 0 6px 0 10px;
+}
+.note-panel .note-editor.find-strip > .nf-bar.strip .nf-input { flex: 1 1 60px; width: auto; }
+.note-panel .note-editor.find-strip > .md-editor { flex: 1 1 0; height: auto; min-height: 0; }
 /* The outline's box floats at the same corner: in a pane wide enough for both, the bar sits to its left. */
 @container note-panel (min-width: 820px) {
   .note-panel.with-outline-box .nf-bar { right: 374px; }

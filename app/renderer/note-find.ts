@@ -125,6 +125,7 @@ export class NoteFind {
       const picked = provider.selection()
       if (picked && !/[\r\n]/.test(picked) && picked.toLowerCase() !== this.input.value.toLowerCase()) this.input.value = picked
       this.root.hidden = false
+      this.syncStrip()
       this.paintCase()
     }
     this.input.focus()
@@ -144,6 +145,7 @@ export class NoteFind {
     this.cancel()
     if (!this.isOpen) return
     this.root.hidden = true
+    this.syncStrip()
     this.searched = ''
     this.host.provider()?.clear()
   }
@@ -165,7 +167,15 @@ export class NoteFind {
     if (narrow === this.narrow) return
     this.narrow = narrow
     this.root.classList.toggle('narrow', narrow)
+    this.syncStrip()
     this.paint()
+  }
+
+  /** In a narrow pane the open bar is a strip at the top of the editor's host and the editor gives it the room (note.css `.find-strip`). */
+  private syncStrip(): void {
+    const strip = this.narrow && this.isOpen
+    this.root.classList.toggle('strip', strip)
+    this.root.parentElement?.classList.toggle('find-strip', strip)
   }
 
   snapshot(): NoteFindSnapshot {
