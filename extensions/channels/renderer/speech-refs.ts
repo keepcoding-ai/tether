@@ -7,33 +7,8 @@ import { markdownPlain } from './speech-markdown.ts'
 /** The address of speech `seq` of a channel: the same text the agents get as `ref`. */
 export const speechRef = (channelName: string, seq: number): string => `${channelName}#${seq}`
 
-/**
- * `<name>#<seq>`: a channel's name as the channels take it (letters, digits and inner hyphens) glued to `#` and a number. Not after
- * a letter, digit, `_`, `-`, `@`, `#`, `.`, `/`, `:` or `\` (a longer word, a mention, a path or an address's fragment), and not
- * followed by a letter, digit, `_` or `#` (`v1#2a`). A bare `#123` (a colour, an issue) has no name and never matches.
- */
-const SPEECH_REF = /(?<![\p{L}\p{N}_@#./:\\-])([\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?)#([1-9][0-9]{0,8})(?![\p{L}\p{N}_#])/gu
-
-/** A speech's address found in a text: where it is, the channel's name as known and the speech's number. */
-export interface SpeechRefSpan { start: number; end: number; name: string; seq: number }
-
-/**
- * The addresses in `text` that name one of the known channels (whole name, case-blind); `exists` may refuse a speech that is known
- * not to be there (a number past the channel's last). Anything else stays text.
- */
-export function speechRefSpans(text: string, names: readonly string[], exists?: (name: string, seq: number) => boolean): SpeechRefSpan[] {
-  if (names.length === 0 || !text.includes('#')) return []
-  const out: SpeechRefSpan[] = []
-  for (const m of text.matchAll(SPEECH_REF)) {
-    const token = m[1]!.toLowerCase()
-    const name = names.find(n => n.toLowerCase() === token)
-    if (name === undefined) continue
-    const seq = Number(m[2])
-    if (exists && !exists(name, seq)) continue
-    out.push({ start: m.index, end: m.index + m[0].length, name, seq })
-  }
-  return out
-}
+// Where a speech's address sits in a text is the core's rule (app/shared/linkify.ts): the same on every surface.
+export { speechRefSpans, type SpeechRefSpan } from '../../../app/shared/linkify.ts'
 
 /**
  * Whether speech `seq` may be in a channel whose last known number is `last` (0 or less: not known, any number may be).

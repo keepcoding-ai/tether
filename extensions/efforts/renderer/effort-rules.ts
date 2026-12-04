@@ -4,6 +4,7 @@ import type { Checklist, ChecklistCount } from '../checklist-rules.ts'
 import { isOpen, STATUSES, STATUS_LABEL, type Decision, type Effort, type Status } from '../rules.ts'
 import { OWNER_STATE_LABEL, type OwnerState } from './workbench-rules.ts'
 import type { SelectRow } from '../../../app/renderer/select-rules.ts'
+import { CARD_PEEK_HINTS } from '../../../app/shared/card-gesture.ts'
 
 /** What the daemon's `read` gives (the part of it the pane uses; the body, attachments and activity are the next step's). */
 export interface EffortRead {
@@ -213,8 +214,7 @@ export function peekSize(g: Gesture, last: PeekSize): PeekSize {
 /** The footer's hints of the Workbench, in the order of the print. */
 export const WORKBENCH_HINTS: readonly { keys: readonly string[]; text: string }[] = [
   { keys: ['Clique'], text: 'abre como guia' },
-  { keys: ['Alt', 'clique'], text: 'espia' },
-  { keys: ['Ctrl', 'clique'], text: 'espia ampliado' },
+  ...CARD_PEEK_HINTS.map(h => ({ keys: [...h.keys, 'clique'], text: h.text })),
   { keys: ['Espaço'], text: 'espia no último tamanho' },
   { keys: ['Esc'], text: 'fecha' },
 ]

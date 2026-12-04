@@ -8,6 +8,7 @@
 // the remote web client's own): it knows neither the app's `TetherUi` nor the dockview. Its tab is tab.ts.
 import { quickAbilities, type QuickFrame } from '../../../app/renderer/quick-card-rules.ts'
 import type { IdentityInput } from '../../../app/renderer/agent-identity.ts'
+import { cardHow } from '../../../app/shared/card-gesture.ts'
 import type { ContextMenuEntry } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../../channels/daemon/requests.ts'
 import { channelGroupFolds, GROUP_IDS } from '../../channels/renderer/channel-groups.ts'
@@ -1700,7 +1701,7 @@ export class RegencyPane {
     if (t.closest('.rg-dec-ans')) return
     const row = t.closest<HTMLElement>('[data-target]')
     const effort = targetOf(row?.dataset.target)
-    if (effort?.kind === 'effort') { this.clickEffort(effort.id, { alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey }); return }
+    if (effort?.kind === 'effort') { this.clickEffort(effort.id, cardHow(ev)); return }
     // The second click of a double click is the dblclick's (it goes to the tab): it must not close the card the first opened.
     if (row && ev.detail > 1 && row.matches(QUICK_ROWS) && !t.closest('.rg-caret')) return
     if (row) this.activate(row, t.closest('.rg-caret') !== null)

@@ -932,7 +932,7 @@ var init_client = __esm({
 });
 
 // src/texts.ts
-var SERVER_NAME, SERVER_INSTRUCTIONS, REF, REF_OR_POINT, X, Y, COMMON_PARAMS, BRIDGE_TOOL_TEXTS, BROWSER_TEXTS, DAEMON_TEXTS;
+var SERVER_NAME, SERVER_INSTRUCTIONS, REF, REF_OR_POINT, X, Y, MOTION, COMMON_PARAMS, BRIDGE_TOOL_TEXTS, BROWSER_TEXTS, DAEMON_TEXTS;
 var init_texts = __esm({
   "src/texts.ts"() {
     "use strict";
@@ -942,6 +942,7 @@ var init_texts = __esm({
     REF_OR_POINT = `${REF} Alternatively give x and y instead of ref.`;
     X = "Horizontal pixel coordinate in the viewport (use together with y, instead of ref).";
     Y = "Vertical pixel coordinate in the viewport (use together with x, instead of ref).";
+    MOTION = '"smart" (default): human path while the page is visible, straight to the target when it is hidden or minimized (or when the pointer stalls mid-path). "simulate": always the human path. "direct": straight to the target, no path.';
     COMMON_PARAMS = {
       browser: "Which connected browser to act in: its id or its name, as listed by list_browsers. Optional when exactly one browser is connected. With several connected and this omitted, the call goes to the browser the user focused most recently and the result starts with a Notice saying which one; pass browser to choose. If no browser has reported focus yet the call fails with BROWSER_AMBIGUOUS: ask the user which one, unless they already said.",
       tab: "Tab id from the tabs tool. Optional: defaults to the current tab of that browser."
@@ -1006,12 +1007,13 @@ var init_texts = __esm({
           x: X,
           y: Y,
           button: '"left" (default), "right" or "middle".',
-          count: "1 (default), 2 (double click) or 3 (triple click)."
+          count: "1 (default), 2 (double click) or 3 (triple click).",
+          motion: MOTION
         }
       },
       hover: {
         description: "Move the pointer to the element or point along a human path and leave it there (real :hover, tooltips and menus open).",
-        params: { ref: REF_OR_POINT, x: X, y: Y }
+        params: { ref: REF_OR_POINT, x: X, y: Y, motion: MOTION }
       },
       drag: {
         description: "Press at the source, move along a human path with the button held, release at the destination. Mouse-driven drag only: native HTML5 drag-and-drop is not synthesized.",
@@ -1021,7 +1023,8 @@ var init_texts = __esm({
           y: "Source y (instead of ref).",
           toRef: "Destination element ref.",
           toX: "Destination x (instead of toRef).",
-          toY: "Destination y (instead of toRef)."
+          toY: "Destination y (instead of toRef).",
+          motion: MOTION
         }
       },
       scroll: {
@@ -19933,7 +19936,7 @@ function assertValidCall(tool, args, opts = {}) {
   }
   return t;
 }
-var str2, num2, int3, bool2, BRIDGE_CATALOG, SHELL_ONLY_TOOLS, EXPECT, INTERNAL_CATALOG;
+var str2, num2, int3, bool2, motion, BRIDGE_CATALOG, SHELL_ONLY_TOOLS, EXPECT, INTERNAL_CATALOG;
 var init_catalog2 = __esm({
   "src/catalog.ts"() {
     "use strict";
@@ -19944,6 +19947,7 @@ var init_catalog2 = __esm({
     num2 = { type: "number" };
     int3 = { type: "integer" };
     bool2 = { type: "boolean" };
+    motion = { type: "string", enum: ["smart", "simulate", "direct"] };
     BRIDGE_CATALOG = Object.freeze([
       def2("list_browsers", {}, [], { common: false }),
       def2("navigate", { url: str2, action: { ...str2, enum: ["back", "forward", "reload"] } }),
@@ -19963,10 +19967,11 @@ var init_catalog2 = __esm({
         x: num2,
         y: num2,
         button: { ...str2, enum: ["left", "right", "middle"] },
-        count: { ...int3, enum: [1, 2, 3] }
+        count: { ...int3, enum: [1, 2, 3] },
+        motion
       }),
-      def2("hover", { ref: str2, x: num2, y: num2 }),
-      def2("drag", { ref: str2, x: num2, y: num2, toRef: str2, toX: num2, toY: num2 }),
+      def2("hover", { ref: str2, x: num2, y: num2, motion }),
+      def2("drag", { ref: str2, x: num2, y: num2, toRef: str2, toX: num2, toY: num2, motion }),
       def2("scroll", { ref: str2, x: num2, y: num2, byX: num2, byY: num2, to: { ...str2, enum: ["top", "bottom"] } }),
       def2("type", { text: str2, ref: str2, mode: { ...str2, enum: ["keys", "paste"] } }, ["text"]),
       def2("pressKey", { key: str2, hold: { type: "string[]" } }, ["key"]),
@@ -25141,7 +25146,8 @@ var init_registry = __esm({
         if (callId !== void 0 && conn.pending.has(callId)) {
           return Promise.reject(Object.assign(new Error(`call id "${callId}" is already in flight on this browser`), { code: "INVALID_ARGUMENT" }));
         }
-        return this.request(conn, tool, (rid) => client ? { t: "call", rid, tool, args, client } : { t: "call", rid, tool, args }, timeoutMs, callId, client?.id, {
+        const budget = Number.isFinite(timeoutMs) && timeoutMs > 0 ? { timeoutMs } : {};
+        return this.request(conn, tool, (rid) => client ? { t: "call", rid, tool, args, client, ...budget } : { t: "call", rid, tool, args, ...budget }, timeoutMs, callId, client?.id, {
           inspect: tool !== "diagnose"
         });
       }
@@ -25225,9 +25231,9 @@ var init_registry = __esm({
         const rid = callId ?? randomUUID();
         this.expired.delete(rid);
         return new Promise((resolve9, reject) => {
-          const onTimeout = () => {
+          const onTimeout = (byExtension = false) => {
             conn.pending.delete(rid);
-            if (opts.remember !== false) this.noteExpired(rid, { browser: conn.info.id, what, deadlineAt: Date.now(), ...client ? { client } : {} });
+            if (opts.remember !== false && !byExtension) this.noteExpired(rid, { browser: conn.info.id, what, deadlineAt: Date.now(), ...client ? { client } : {} });
             const message = `browser "${conn.info.name}" did not answer ${what} within ${timeoutMs} ms`;
             if (!opts.inspect) {
               reject(new BridgeError("CALL_TIMEOUT", message));
@@ -25239,8 +25245,8 @@ var init_registry = __esm({
               reject(new BridgeError("CALL_TIMEOUT", `${message}; ${describeInspect(inspect)}${extra?.suffix ?? ""}`, { inspect, ...extra?.data ?? {} }));
             })();
           };
-          const timer = timeoutMs > 0 && timeoutMs <= MAX_TIMER_MS ? setTimeout(onTimeout, timeoutMs) : void 0;
-          conn.pending.set(rid, { resolve: resolve9, reject, timer, what, startedAt: Date.now(), ...client ? { client } : {} });
+          const timer = timeoutMs > 0 && timeoutMs <= MAX_TIMER_MS ? setTimeout(() => onTimeout(), timeoutMs) : void 0;
+          conn.pending.set(rid, { resolve: resolve9, reject, timer, what, startedAt: Date.now(), ...client ? { client } : {}, ...opts.inspect ? { cancelled: () => onTimeout(true) } : {} });
           try {
             conn.send(build2(rid));
           } catch (e) {
@@ -25270,6 +25276,11 @@ var init_registry = __esm({
         const p = conn.pending.get(rid);
         if (!p) return false;
         clearTimeout(p.timer);
+        const data = outcome.ok ? void 0 : outcome.error.data;
+        if (!outcome.ok && outcome.error.code === "CALL_TIMEOUT" && data?.cancelled === true && p.cancelled) {
+          p.cancelled();
+          return true;
+        }
         conn.pending.delete(rid);
         if (outcome.ok) p.resolve(outcome.value);
         else p.reject(new RemoteError(outcome.error));
@@ -25337,6 +25348,7 @@ async function startDaemon(opts) {
     log
   });
   const traceLog = createTraceLog(traceLogPath(opts.home));
+  const sentDumps = /* @__PURE__ */ new Map();
   const dumps = createDumps(join8(dirname6(traceLogPath(opts.home)), "debug"), opts.dumpsMax);
   const debugOf = (_c, conn) => debugFromRequest(conn?.debugRequest);
   const modeInfo = (conn) => {
@@ -25457,8 +25469,11 @@ async function startDaemon(opts) {
   registry2.onTimeout = async (conn, rid, tool, inspect, message) => {
     if (!debugOf(current(), conn).on) return void 0;
     let pieces;
+    const sent = sentDumps.get(rid);
+    sentDumps.delete(rid);
     try {
-      pieces = await registry2.ask(conn, "dump", (irid) => ({ t: "dump-request", rid: irid, call: rid }), DUMP_REQUEST_TIMEOUT_MS, `${rid}.dump`);
+      if (sent) pieces = sent;
+      else pieces = await registry2.ask(conn, "dump", (irid) => ({ t: "dump-request", rid: irid, call: rid }), DUMP_REQUEST_TIMEOUT_MS, `${rid}.dump`);
       if (!pieces || typeof pieces !== "object") throw new Error("the answer was not a dump");
     } catch (e) {
       const why = `extension did not answer the dump request (${toWireError(e).code})`;
@@ -25784,6 +25799,10 @@ async function startDaemon(opts) {
       if (msg.t === "ping") return conn.send({ t: "pong" });
       if (msg.t === "dump") {
         if (typeof msg.call === "string" && msg.pieces && typeof msg.pieces === "object" && debugOf(current(), conn).on) {
+          sentDumps.set(msg.call, msg.pieces);
+          while (sentDumps.size > 20) sentDumps.delete(sentDumps.keys().next().value);
+          const err = msg.pieces.call?.error;
+          if (err?.code === "CALL_TIMEOUT" && err.data?.cancelled === true) return;
           const dir = dumps.write(msg.call, msg.pieces);
           if (dir) trace("dump", { callId: msg.call, browser: conn.info.id, dir }, conn);
         }
@@ -25797,8 +25816,8 @@ async function startDaemon(opts) {
         if (before !== after.on) log("debug_request", { browser: conn.info.id, on: after.on });
         return;
       }
-      if (msg.t === "trace") {
-        if (!Array.isArray(msg.events) || !debugOf(current(), conn).on) return;
+      if (msg.t === "trace" && "events" in msg && Array.isArray(msg.events)) {
+        if (!debugOf(current(), conn).on) return;
         for (const ev of msg.events.slice(0, TRACE_BATCH_MAX)) {
           if (!isTraceEvent(ev)) continue;
           const { event, ...fields } = ev;
@@ -25835,6 +25854,15 @@ async function startDaemon(opts) {
       if (msg.t === "policy") {
         const policy = sanitizePolicy(msg.policy);
         if (policy) conn.policy = policy;
+        return;
+      }
+      if (msg.t === "trace" && "event" in msg && typeof msg.event === "string") {
+        const fields = {};
+        for (const [k, v] of Object.entries(msg.detail ?? {}).slice(0, 20)) {
+          if (v === null || typeof v === "number" || typeof v === "boolean") fields[k.slice(0, 40)] = v;
+          else if (typeof v === "string") fields[k.slice(0, 40)] = v.slice(0, 200);
+        }
+        log("ext_trace", { browser: conn.info.id, event: msg.event.slice(0, 60), ...fields });
         return;
       }
     });

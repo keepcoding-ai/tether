@@ -25,6 +25,7 @@ import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { stopPtyd } from './ptyd-driver.ts'
 
 type Snapshot = { daemon: string; everUp: boolean; paused: boolean; pauseSupported: boolean; browsers: { id: string; name: string; tabs: number }[]; agents: { clientId: string; slotId?: string; name: string; tabs: number; lastTool?: string }[]; version: { vendored?: string; installed?: string; pendingReload: boolean }; options?: { browserName: string } }
 type Status = { snapshot: Snapshot; state: string; badge: number | 'dot' | undefined; title: string; watching: boolean }
@@ -382,6 +383,7 @@ test('web-bridge: status icon, popover, Pausar/Retomar, release, foco no painel 
       const r = await killOwned(d, { tree: true })
       if (r === 'not-ours') console.error(`cleanup: pid ${d.pid} is no longer ours; not killed`)
     }
+    await stopPtyd(home).catch(e => console.error(String(e)))
     const deadline = Date.now() + 10_000
     while (Date.now() < deadline && daemons.some(d => pidAlive(d.pid))) await sleep(200)
     for (let i = 0; i < 5; i++) {

@@ -1,8 +1,9 @@
 // The one link element of the app: every surface that shows a link asks for it here and the link is born with every gesture
 // (link-gesture-rules.ts), the common opener (link-open.ts openLink) and the common menu (link-menu.ts showLinkMenu). The
 // rule of gestures is pure and tested; this is the thin DOM over it. Exposed to the extensions as `ui.links.element`.
-import type { LinkTarget } from '../shared/links.ts'
+import { type LinkTarget, registeredKindOf } from '../shared/links.ts'
 import { type LinkAct, type LinkHow, hasOutside, linkEventPlan, linkGestureTip } from './link-gesture-rules.ts'
+import { linkKindHandler } from './link-kinds.ts'
 import { IS_MAC, type LinkOrigin, openLink } from './link-open.ts'
 import { showLinkMenu } from './link-menu.ts'
 import { linkCopyText } from './link-menu-rules.ts'
@@ -37,7 +38,11 @@ export function paneAreaOf(el: Element): HTMLElement | undefined {
 export function linkElement(target: LinkTarget, opts: LinkElementOptions = {}): HTMLAnchorElement {
   const a = document.createElement('a')
   a.className = opts.className ? `tether-link ${opts.className}` : 'tether-link'
-  a.textContent = opts.text ?? linkCopyText(target) ?? ''
+  const registered = registeredKindOf(target)
+  const kind = registered ? linkKindHandler(registered.kind) : undefined
+  a.textContent = opts.text ?? (registered ? kind?.label?.(registered.id) : undefined) ?? linkCopyText(target) ?? ''
+  // A kind of target no extension serves now (an effort with the efforts extension off): plain text, no gesture, no menu.
+  if (registered && !kind) { a.classList.add('tether-link-inert'); return a }
   // No href: an anchor with one has gestures of its own (Shift+click opens a window, Alt+click downloads) that a click that is
   // not ours would set off. Without it the element needs its role and its place in the Tab order back.
   a.setAttribute('role', 'link')

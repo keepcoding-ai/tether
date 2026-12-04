@@ -19,6 +19,7 @@ import { type SurfaceStage, SurfaceManager } from '../../app/main/surfaces.ts'
 import { SurfaceBridge } from '../../app/main/surface-bridge.ts'
 import type { Rect, Size } from '../../app/main/surface-rules.ts'
 import type { AgentExit, AgentInfo, AgentRemoval, MainAgents, TetherMain } from '../../app/main/ext-api.ts'
+import { scaledRect, wholePixels } from './scale-rules.ts'
 import { canEmbed, embed, focus, hwndOf, place, raise } from '../../app/main/win32-embed.ts'
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { SettingValue } from '../../app/shared/vscode-configuration-registry.ts'
@@ -145,11 +146,11 @@ class EmbeddedStage implements SurfaceStage {
     view.setBounds({ x: 0, y: 0, width: rect.width, height: rect.height })
     if (view !== this.page) return
     if (this.embedded) {
-      const s = this.host.state.scale
-      place(this.hwnd, rect.x * s, rect.y * s, rect.width * s, rect.height * s)
+      const d = scaledRect(rect, this.host.state.scale)
+      place(this.hwnd, d.x, d.y, d.width, d.height)
       if (!this.shown) { this.shown = true; this.carrier.showInactive() }
     } else {
-      this.carrier.setContentBounds({ x: Math.round(rect.x), y: Math.round(rect.y), width: Math.max(1, Math.round(rect.width)), height: Math.max(1, Math.round(rect.height)) })
+      this.carrier.setContentBounds(wholePixels(rect))
     }
   }
   focusInterface(): void { this.host.webContents.focus() }
