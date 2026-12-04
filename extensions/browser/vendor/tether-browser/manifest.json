@@ -5,9 +5,9 @@
   "node": {
     "min": "20"
   },
-  "commit": "12cafbf6b8032e9d1d312ba32653479978da83f3",
-  "builtAt": "2026-12-02T06:26:42.582Z",
-  "contentSha256": "eac1e50cf48ce8d7a9fdb8cb9c5766e657462f4b5d3bd546ffd303f548f9edda",
+  "commit": "3c65a4578da9416ef22c9602a56dc0e40a0cd07e",
+  "builtAt": "2026-12-04T15:19:55.388Z",
+  "contentSha256": "df1370f633a939338ba388894d2c04d81d2c789dbaf28ab94e53ba26d310a8a7",
   "files": {
     "node_modules/playwright-core/LICENSE": "45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb",
     "node_modules/playwright-core/NOTICE": "6d602191187b35b9b01d2cffa01c8469c2c8d9de8a96f1bf868e0f264f51c81d",
@@ -119,6 +119,6 @@
     "node_modules/playwright-core/lib/webp_codec.wasm": "164cd9583a3e4d081f767d3b41ff0a730443dc7535fcc5caff83561463384b79",
     "node_modules/playwright-core/lib/xdg-open": "7d759d54f0d4ce1beeb34ee62c587985b5042374e8de237b0dcb8cd47aa698cf",
     "node_modules/playwright-core/package.json": "f061c58427e47e843e26d201f0a57076c734e57c734ecbbd87d4a23b7a20db9b",
-    "server.mjs": "02701be4ea955a5fe192686023762800b86bd28e2a3155235fa22710404abab7"
+    "server.mjs": "ba5ccd944c8f54abc9db49e187ac5f78d7884ae0d0202916b38b81285199ef53"
   }
 }

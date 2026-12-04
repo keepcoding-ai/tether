@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import type { ElectronApplication, Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
-import { daemonMain, launchHidden, pidAlive, rawCdp, root, sleep } from './browser-kit.ts'
+import { daemonMain, launchHidden, mcpServer, pidAlive, rawCdp, root, sleep } from './browser-kit.ts'
 
 type Pane = { id: string; tabId?: string; state?: string }
 type Hooks = { connection(): { connected: boolean; pid?: number } | undefined; browserPanes(): Pane[]; browserReveal(id: string): void }
@@ -81,6 +81,7 @@ test('browser process: killed, the app stays up and the tabs crash; Reabrir rest
   const endpointFile = join(home, 'browser', 'endpoint.json')
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
+  let mcp: ReturnType<typeof mcpServer> | undefined
   try {
     let page: Page
     ;({ app, page } = await launchHidden(home, pipe))
@@ -98,9 +99,22 @@ test('browser process: killed, the app stays up and the tabs crash; Reabrir rest
     const agent = await rawCdp(port1, KEY)
     assert.equal((await agent.call('Target.getTargets')).result.targetInfos.length, 2, 'the agent sees its two tabs')
 
-    // ---- 1. kill the browser process ----
+    // ---- 1. kill the browser process (with a real agent call in flight) ----
     console.log('step 1')
+    mcp = mcpServer(endpointFile, join(home, 'browser', 'keys', 'agent-a.key'))
+    const warm = await mcp.tool('WebTabs')
+    assert.equal(warm.isError, false, `the agent's tools work before the kill: ${warm.text}`)
+    const inFlight = mcp.tool('WebWait', { text: 'never-on-this-page', timeoutMs: 60_000 }, 45_000)
+    await sleep(1500) // let the wait reach the page
+    const killedAt = Date.now()
     killBrowser(pid1)
+    const failed = await inFlight
+    console.log(`in-flight call: ${Date.now() - killedAt} ms, isError=${failed.isError}: ${failed.text.slice(0, 300)}`)
+    assert.ok(Date.now() - killedAt < 30_000, 'the in-flight call returns soon after the kill, not at its own timeout')
+    assert.equal(failed.isError, true, 'the in-flight call fails')
+    assert.match(failed.text, /^\[[A-Z_]{4,}\]/, `a named error (tether code), got: ${failed.text}`)
+    assert.doesNotMatch(failed.text, /^\[INTERNAL\]/, `not the generic internal failure, got: ${failed.text}`)
+    assert.doesNotMatch(failed.text, /EPIPE|ECONNRESET|socket hang up|Target closed|WebSocket|no answer/i, 'not a raw socket error')
     await until('tabs crashed', async () => [await stateOf(page, a), await stateOf(page, b)], v => v[0] === 'crashed' && v[1] === 'crashed')
     assert.equal(await crashText(page, a), 'O navegador parou')
     assert.ok(pidAlive(mainPid), 'the app is alive')
@@ -143,6 +157,7 @@ test('browser process: killed, the app stays up and the tabs crash; Reabrir rest
     await until('a back', () => stateOf(page, a), v => v === 'live', 20_000)
     await until('a loaded', () => titleOf(app!, a), v => v === 'P/a')
   } finally {
+    mcp?.child.kill()
     if (app) await killElectron(app, root).catch(() => {})
     for (const d of daemons) await killOwned(d).catch(() => {})
     server.close()

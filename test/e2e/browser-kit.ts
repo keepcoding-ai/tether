@@ -1,6 +1,7 @@
 // Shared bits of the browser E2E tests (Tether Browser E5-E6): the app launched hidden with a private home and pipe, and a raw
 // CDP client over the gatekeeper's WebSocket. The harness's own Playwright is attached to every page of the app and dismisses a
 // JavaScript dialog nobody listens to: `launchHidden` listens (and does nothing), so a tab's dialog waits for the agent's CDP.
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
@@ -81,4 +82,41 @@ export async function rawCdp(port: number, key: string, headers: Record<string, 
  */
 export function inBrowser<R>(app: ElectronApplication, fn: ((electron: any, a: any) => R) | Function, arg?: unknown): Promise<Awaited<R>> {
   return app.evaluate((_e, x) => ((globalThis as Record<string, unknown>).__browserEval as (src: string, a: unknown) => Promise<unknown>)(x.src, x.a), { src: fn.toString(), a: arg ?? null }) as Promise<Awaited<R>>
+}
+
+/** The vendored MCP server (the agent's real tools) over stdio, adopting the app's browser through its endpoint and a key file. */
+export function mcpServer(endpointFile: string, keyFile: string): { child: ChildProcessWithoutNullStreams; tool(name: string, args?: object, ms?: number): Promise<{ text: string; isError: boolean }> } {
+  const env = cleanEnv()
+  env.ELECTRON_RUN_AS_NODE = '1'
+  const child = spawn(electronPath, [serverMjs, '--adopt-endpoint-file', endpointFile, '--adopt-key-file', keyFile], { env, stdio: 'pipe', windowsHide: true })
+  const pending = new Map<number, (m: any) => void>()
+  let buf = ''
+  let next = 10
+  child.stdout.on('data', (d: Buffer) => {
+    buf += d.toString('utf8')
+    for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+      const line = buf.slice(0, i).trim()
+      buf = buf.slice(i + 1)
+      if (!line) continue
+      try { const m = JSON.parse(line); if (m.id !== undefined) pending.get(m.id)?.(m) } catch { /* not ours */ }
+    }
+  })
+  child.stderr.on('data', () => {})
+  const rpc = (method: string, params: object): Promise<any> => new Promise(r => {
+    const id = ++next
+    pending.set(id, r)
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+  })
+  const ready = rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'browser-kit', version: '1' } })
+    .then(() => { child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n') })
+  return {
+    child,
+    tool: async (name, args = {}, ms = 30_000) => {
+      await ready
+      const m = await Promise.race([rpc('tools/call', { name, arguments: args }), sleep(ms).then(() => ({ error: { message: `${name}: no answer in ${ms} ms` } }))])
+      if (m.error) return { text: String(m.error.message), isError: true }
+      const text = (m.result.content ?? []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n')
+      return { text, isError: m.result.isError === true }
+    },
+  }
 }
