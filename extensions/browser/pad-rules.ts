@@ -304,6 +304,9 @@ export function padMenu(all: PadModel, filtered: boolean): (PadMenuItem | 'sep')
 export type PadGroupMenuId = 'pause-agent' | 'resume-agent' | 'see-agent' | 'close-agent'
 export interface PadGroupMenuItem { id: PadGroupMenuId; icon: string; label: string; pin?: MenuPin; danger?: boolean }
 
+/** The stable menu-row id of an agent header's row; pause and resume are one toggle, so one id in both states. */
+export const padGroupMenuRowId = (id: PadGroupMenuId): string => id === 'resume-agent' ? 'browser.pause-agent' : `browser.${id}`
+
 /** The agent header's menu. An ended agent has no brake: nobody answers on its tabs. */
 export function padGroupMenu(g: PadGroup): (PadGroupMenuItem | 'sep')[] {
   const see: PadGroupMenuItem = { id: 'see-agent', icon: 'list', label: padSeeAgent(g.name) }

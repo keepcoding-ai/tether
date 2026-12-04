@@ -70,6 +70,18 @@ test('resolve: the 8 combinations of the three marks on one action', () => {
   }
 })
 
+test('resolve: a dynamic row ignores hide, star and pin on its own id, in all 8 combinations; its group\'s marks hold', () => {
+  const id = 'tab.wake:p1'
+  const withDynamic: Action[] = [...actions, { id, label: 'bancada', dynamic: true }, { id: 'tab.wake:p2', label: 'obra', dynamic: true, group: DORMIR }]
+  for (const hide of [false, true]) for (const star of [false, true]) for (const pin of [false, true]) {
+    const r = resolve(withDynamic, groups, st({ hidden: hide ? [id] : [], starred: star ? [id] : [], pins: pin ? [{ id, side: 'right', mode: 'none', text: false }] : [] }), { layout })
+    assert.deepEqual(where(r, id), { strip: false, starred: false, body: true, hidden: false }, `hide=${hide} star=${star} pin=${pin}`)
+    assert.equal(r.hiddenCount, 0)
+  }
+  const grouped = resolve(withDynamic, groups, st({ hidden: [DORMIR] }), { layout })
+  assert.equal(where(grouped, 'tab.wake:p2').hidden, true, 'a hidden group still takes its dynamic rows with it')
+})
+
 test('resolve: a hidden group reposes whole under hidden, with the same structure', () => {
   const r = run({ hidden: [NOVO] })
   assert.equal(showBlocks(r.body), 'tab.rename tab.peek | group:Dormir[sleep.hibernate,sleep.suspend] solo.only')

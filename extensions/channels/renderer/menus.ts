@@ -14,14 +14,14 @@ export function createMenus(ui: TetherUi, dir: Directory, open: (channelId: stri
     if (pane.id.startsWith(CHANNEL_PANE_PREFIX)) return []
     const agent = ui.agents.list().find(a => a.paneId === pane.id)
     if (!agent || !anyOpen()) return []
-    return [{ icon: ICON.join, label: MENU.join, run: () => { void ui.commands.run(CMD.join, { agent: agent.slotId }) }, group: 'agent' }]
+    return [{ id: CMD.join, icon: ICON.join, label: MENU.join, run: () => { void ui.commands.run(CMD.join, { agent: agent.slotId }) }, group: 'agent' }]
   })
 
   const pill = ui.desks.menu((deskId): ContextMenuRow[] => {
     const rows: ContextMenuRow[] = []
     const here = dir.list().find(c => c.desk === deskId && !c.closed)
-    if (here) rows.push({ icon: ICON.channel, label: MENU.openDesk(here.name), run: () => openAtDesk(here.id, deskId, here.name) })
-    if (dir.list().length > 0) rows.push({ icon: ICON.channel, label: MENU.openAny, run: () => { void ui.commands.run(CMD.open) } })
+    if (here) rows.push({ id: 'channels.open-desk', icon: ICON.channel, label: MENU.openDesk(here.name), run: () => openAtDesk(here.id, deskId, here.name) })
+    if (dir.list().length > 0) rows.push({ id: CMD.open, icon: ICON.channel, label: MENU.openAny, run: () => { void ui.commands.run(CMD.open) } })
     return rows
   })
 

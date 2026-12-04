@@ -16,6 +16,14 @@ export function derivedRowId(ext: string, label: string): string {
   return `${ext}.${slugOfLabel(label)}`
 }
 
+/**
+ * The id of a row of a list built from live objects (the hidden tabs, the sleeping desks): '<action>:<object id>'
+ * ('tab.wake:<paneId>'). Such a row is `dynamic`: its id lives as long as its object, so it takes no mark.
+ */
+export function dynamicRowId(action: string, objectId: string): string {
+  return `${action}:${objectId}`
+}
+
 /** The ids already warned about: one warning per id, not one per menu opening. */
 const warned = new Set<string>()
 

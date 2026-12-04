@@ -7,7 +7,7 @@ import { argOf } from '../../extensions/channels/renderer/commands.ts'
 import type { ChannelSummary, MemberInfo } from '../../extensions/channels/daemon/requests.ts'
 import type { MembersAnswer } from '../../extensions/channels/renderer/view-model.ts'
 import {
-  agentNameMenu, channelDetail, channelItem, channelMenu, channelPick, closeDialog, createRow, failedDialog, findChannel, inScope, joinItems, joinResultDialog, memberItems, memberMenu, muteDialog, openGroupFolds, pickFolds, PICK, refusedDialog, removeDialog, reopenDialog,
+  CHANNEL_MENU_ROW_ID, MEMBER_MENU_ROW_ID, agentNameMenu, channelDetail, channelItem, channelMenu, channelPick, closeDialog, createRow, failedDialog, findChannel, inScope, joinItems, joinResultDialog, memberItems, memberMenu, muteDialog, openGroupFolds, pickFolds, PICK, refusedDialog, removeDialog, reopenDialog,
   type AgentChoice,
 } from '../../extensions/channels/renderer/texts.ts'
 
@@ -99,6 +99,23 @@ test('channelPick with stars: Favoritos first, the desk\'s channel featured abov
   // "Reabrir": only closed channels, so only Encerrados, starred or not.
   const reopen = channelPick([CONF, zeta, oldStar, OLD], 'closed', 'desk-1')
   assert.deepEqual([...new Set(reopen.items.map(i => i.group))], ['Encerrados'])
+})
+
+test('menu row ids: every row of the channel and member menus has a "channels.<verb>" id, unique within a menu; toggles keep one id', () => {
+  const rowIds = (m: (ReturnType<typeof channelMenu>[number] | ReturnType<typeof memberMenu>[number])[], map: Record<string, string>): string[] =>
+    m.flatMap(e => (e === 'sep' || 'heading' in e ? [] : [map[e.id]!]))
+  for (const id of [...Object.values(CHANNEL_MENU_ROW_ID), ...Object.values(MEMBER_MENU_ROW_ID)]) assert.match(id, /^channels.[a-z]+(-[a-z]+)*$/)
+  for (const c of [CONF, OLD, OBRA]) {
+    const ids = rowIds(channelMenu(c, { channel: c, members: [], removed: [] }, { membersOpen: true, star: { on: true } }), CHANNEL_MENU_ROW_ID)
+    assert.equal(new Set(ids).size, ids.length)
+  }
+  assert.equal(MEMBER_MENU_ROW_ID.mute, MEMBER_MENU_ROW_ID.unmute)
+  for (const muted of [false, true]) {
+    const ids = rowIds(memberMenu({ name: 'x', owner: false, muted, fromDesk: false }), MEMBER_MENU_ROW_ID)
+    assert.equal(new Set(ids).size, ids.length)
+  }
+  assert.equal(CHANNEL_MENU_ROW_ID.close, CMD.close)
+  assert.equal(CHANNEL_MENU_ROW_ID.reopen, CMD.reopen)
 })
 
 test('channelMenu: the star row only where the host can star, by the current state, in open, closed and desk channels', () => {

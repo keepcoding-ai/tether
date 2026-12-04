@@ -1,9 +1,38 @@
 // The menus of a view that manages desks and panes apart from the strip and the tabs (the Regência): the core's own
 // desk-pill and tab menus, aimed at a target, reshaped by rule. The core builds the entries; these rules only move,
 // replace and add rows, so the pill's and the tab's menus called as always stay exactly as they are.
+// Rows are told apart by id; the label is read only for a row without an id of its own (tab-menu-basics.ts isActionRow).
+import { LINK_ID, PEEK_ID, isActionRow, isCloseRow, type BasicItem } from './tab-menu-basics.ts'
+
+/** The row behind an entry (its id and label), or undefined for a separator or a heading. Return the entry itself: the
+ * mark of a derived id (menu-row-ids.ts) lives on it. */
+export type ItemOf<E> = (e: E) => BasicItem | undefined
+
+/** A kind of row: its ids, and the wording that names it when a row has no id of its own (an extension's, undeclared). */
+export interface RowRule { ids: readonly string[]; label: RegExp }
+
+/** Whether the entry is a row of `rule`. */
+function isRow<E>(e: E, rule: RowRule, itemOf: ItemOf<E>): boolean {
+  const item = itemOf(e)
+  return item !== undefined && isActionRow(item, rule.ids, l => rule.label.test(l))
+}
+
+/** The index of the first rule the entry matches; `rules.length` when none. */
+function rankOf<E>(e: E, rules: readonly RowRule[], itemOf: ItemOf<E>): number {
+  const i = rules.findIndex(r => isRow(e, r, itemOf))
+  return i < 0 ? rules.length : i
+}
+
+/** A rule of one exact label. */
+const exact = (ids: string | readonly string[], label: string): RowRule => ({
+  ids: typeof ids === 'string' ? [ids] : ids, label: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
+})
 
 /** The pill menu's four "move" rows, gathered under one submenu in a manager. */
 export const DESK_MOVE_LABELS: readonly string[] = ['Mover para a esquerda', 'Mover para a direita', 'Mover para o início', 'Mover para o fim']
+export const DESK_MOVE_IDS: readonly string[] = ['desk.move-left', 'desk.move-right', 'desk.move-first', 'desk.move-last']
+const DESK_MOVE: RowRule = { ids: DESK_MOVE_IDS, label: /^Mover para (a esquerda|a direita|o início|o fim)$/ }
+const DESK_CLOSE: RowRule = exact('desk.close', 'Fechar mesa…')
 export const DESK_PLACE_LABEL = 'Mudar de lugar'
 export const GO_DESK_LABEL = 'Ir até a mesa'
 export const GO_PANE_LABEL = 'Ir até a guia'
@@ -12,8 +41,10 @@ export const WAKE_PANE_LABEL = 'Despertar guia'
 export const EMBLEM_LABEL = 'Emblema…'
 /** The rename row of the pill ("Renomear") and of the tab ("Renomear…"). */
 export const RENAME_LABELS: readonly string[] = ['Renomear', 'Renomear…']
+const RENAME: RowRule = { ids: ['desk.rename', 'pane.rename'], label: /^Renomear…?$/ }
 /** "Acordar guia" goes right after the last of these the pane's menu has (the slot menu's name-and-process group). */
 export const WAKE_PANE_AFTER: readonly string[] = ['Renomear…', 'Trocar perfil…', 'Reiniciar agente']
+const WAKE_PANE_AFTER_RULE: RowRule = { ids: ['pane.rename', 'pane.switch-profile', 'pane.restart'], label: /^(Renomear…|Trocar perfil…|Reiniciar agente)$/ }
 
 /** Separators never lead, trail or come two in a row. */
 function tidy<E>(entries: readonly E[], sep: E): E[] {
@@ -26,10 +57,10 @@ function tidy<E>(entries: readonly E[], sep: E): E[] {
   return out
 }
 
-/** `entries` with the rename row (by label) replaced by `rename`; none given: as they are. */
-function withRename<E>(entries: readonly E[], rename: E | undefined, labelOf: (e: E) => string | undefined): E[] {
+/** `entries` with the rename row replaced by `rename`; none given: as they are. */
+function withRename<E>(entries: readonly E[], rename: E | undefined, itemOf: ItemOf<E>): E[] {
   if (rename === undefined) return [...entries]
-  return entries.map(e => (RENAME_LABELS.includes(labelOf(e) ?? '') ? rename : e))
+  return entries.map(e => (isRow(e, RENAME, itemOf) ? rename : e))
 }
 
 /** The caller's rows, then the go row alone at the very end (each its own group). */
@@ -50,16 +81,16 @@ export interface ManagerDeskParts<E> {
  * The pill menu's own items (before the extensions' group joins them) for a manager: the rename replaced, the four move
  * rows in one submenu where the first of them was, and "Acordar mesa" before "Fechar mesa…" when given.
  */
-export function managerDeskItems<E>(items: readonly E[], parts: ManagerDeskParts<E>, labelOf: (e: E) => string | undefined): E[] {
-  const renamed = withRename(items, parts.rename, labelOf)
-  const moves = renamed.filter(e => DESK_MOVE_LABELS.includes(labelOf(e) ?? ''))
+export function managerDeskItems<E>(items: readonly E[], parts: ManagerDeskParts<E>, itemOf: ItemOf<E>): E[] {
+  const renamed = withRename(items, parts.rename, itemOf)
+  const moves = renamed.filter(e => isRow(e, DESK_MOVE, itemOf))
   const out: E[] = []
   for (const e of renamed) {
-    if (!DESK_MOVE_LABELS.includes(labelOf(e) ?? '')) out.push(e)
+    if (!isRow(e, DESK_MOVE, itemOf)) out.push(e)
     else if (e === moves[0]) out.push(parts.place(moves))
   }
   if (parts.wake !== undefined) {
-    const close = out.findIndex(e => labelOf(e) === 'Fechar mesa…')
+    const close = out.findIndex(e => isRow(e, DESK_CLOSE, itemOf))
     out.splice(close < 0 ? out.length : close, 0, parts.wake)
   }
   return out
@@ -93,8 +124,8 @@ export interface ManagerPaneParts<E> {
  * A pane's menu for a manager, from `base` (the pane's own menu with its primaries unpinned) and the two top rows the
  * menu had so far (`top`: "Focar guia", "Fechar guia"). With no parts beyond `extra: []`: `[...top, sep, ...base]`, as before.
  */
-export function managerPaneEntries<E>(base: readonly E[], top: readonly E[], parts: ManagerPaneParts<E>, sep: E, labelOf: (e: E) => string | undefined): E[] {
-  const own = withRename(base, parts.rename, labelOf)
+export function managerPaneEntries<E>(base: readonly E[], top: readonly E[], parts: ManagerPaneParts<E>, sep: E, itemOf: ItemOf<E>): E[] {
+  const own = withRename(base, parts.rename, itemOf)
   const full = parts.goLast
   if (full === undefined) {
     const before = [...top, sep, ...own]
@@ -103,7 +134,7 @@ export function managerPaneEntries<E>(base: readonly E[], top: readonly E[], par
   const rows = [...own]
   if (full.wake !== undefined) {
     let at = -1
-    rows.forEach((e, i) => { if (WAKE_PANE_AFTER.includes(labelOf(e) ?? '')) at = i })
+    rows.forEach((e, i) => { if (isRow(e, WAKE_PANE_AFTER_RULE, itemOf)) at = i })
     rows.splice(at + 1, 0, full.wake)
   }
   // Where the tab menu puts it: before the menu's last group (tab-emblems.ts, showContextMenu).
@@ -124,25 +155,41 @@ export const OWNER_BLOCK = (owner: string): string => `Quem manda aqui: ${owner}
 export const FRAME_GESTURES: readonly RegExp[] = [
   /^Novo painel/, /^Duplicar /, /^Novo quadro/, /^(Mostrar|Ocultar) barra de status$/, /^Dividir /,
 ]
-/** Every close row of the pane's own menu ("Fechar painel…", "Fechar"): the block has one, "Fechar guia". */
-const CLOSE_ROW = /^Fechar\b/
-/** The pane's own rows that are about the agent that runs in it, in the agent block's order (the caller's rows fit in by label). */
-export const AGENT_ROWS: readonly RegExp[] = [
-  /^Falar com /, /^O que .+ tem$/, /^Chamar para um canal/, /^Dar uma mesa nova/, /^Ver guias d/, /^Trocar perfil/, /^Reiniciar agente/,
+/** The frame's gestures by id: new and duplicated panes, a new frame, split into an empty pane, the status bar. */
+export const FRAME_GESTURE_IDS: readonly string[] = [
+  'pane.new', 'pane.duplicate.pane.right', 'pane.duplicate.pane.below', 'pane.new-at-frame-edge', 'frame.new',
+  'pane.split-empty.pane.right', 'pane.split-empty.pane.below', 'pane.details',
+]
+const FRAME_GESTURE: RowRule = { ids: FRAME_GESTURE_IDS, label: new RegExp(FRAME_GESTURES.map(r => r.source).join('|')) }
+const PEEK_ROW: RowRule = exact(PEEK_ID, 'Espiar')
+/**
+ * The pane's own rows that are about the agent that runs in it, in the agent block's order (the caller's rows fit in by id).
+ * The ids of the extensions' rows are the ones they declare: 'regency.talk', 'regency.show-agent', 'channels.join',
+ * 'regency.give-desk', 'browser.see-agent'.
+ */
+export const AGENT_ROWS: readonly RowRule[] = [
+  { ids: ['regency.talk'], label: /^Falar com / },
+  { ids: ['regency.show-agent'], label: /^O que .+ tem$/ },
+  { ids: ['channels.join'], label: /^Chamar para um canal/ },
+  { ids: ['regency.give-desk'], label: /^Dar uma mesa nova/ },
+  { ids: ['browser.see-agent'], label: /^Ver guias d/ },
+  exact('pane.switch-profile', 'Trocar perfil…'),
+  exact('pane.restart', 'Reiniciar agente'),
 ]
 /** The tab block's order: these first, by rank; the pane type's own rows after them, as its menu has them. */
-const PANE_ROWS: readonly RegExp[] = [
-  /^Espiar$/, /^Renomear/, /^Mover…$/, /^Emblema…$/, /^(Hibernar|Despertar) guia$/, /^Marcar como /, /^Copiar link do painel$/,
+const PANE_ROWS: readonly RowRule[] = [
+  PEEK_ROW,
+  { ids: ['pane.rename'], label: /^Renomear/ },
+  exact('pane.move', 'Mover…'),
+  exact('tab.emblem', 'Emblema…'),
+  { ids: ['pane.hibernate', 'tab.wake'], label: /^(Hibernar|Despertar) guia$/ },
+  { ids: ['pane.mark-unread'], label: /^Marcar como / },
+  { ids: [LINK_ID], label: /^Copiar link do painel$/ },
 ]
 /** The ownership block's line that says only what its title says ("Comandada por X, pela mesa"): left out. */
 const SAME_AS_TITLE: readonly RegExp[] = [/^Comandada por [^·]+$/]
 /** The agent's own section of the ownership rows (what it owns, "Pausar X em tudo"): it goes to the agent block. */
 const AGENT_OWNS = /^(É dono de|Pausada em tudo)/
-
-const rankOf = (label: string | undefined, rules: readonly RegExp[]): number => {
-  const i = label === undefined ? -1 : rules.findIndex(r => r.test(label))
-  return i < 0 ? rules.length : i
-}
 
 export interface ManagerGroups<E> {
   /** The block's title row (an information line). */
@@ -164,27 +211,27 @@ export interface ManagerGroups<E> {
  */
 export function managerGroupedEntries<E>(
   base: readonly E[], top: readonly E[], parts: ManagerPaneParts<E> & { goLast: NonNullable<ManagerPaneParts<E>['goLast']> }, groups: ManagerGroups<E>,
-  sep: E, labelOf: (e: E) => string | undefined,
+  sep: E, itemOf: ItemOf<E>,
 ): E[] {
   const full = parts.goLast
   const isHeading = (e: E): boolean => e !== sep && groups.headingOf(e) !== undefined
   const agent: E[] = []
   const known: E[] = []
   const own: E[] = []
-  for (const e of withRename(base, parts.rename, labelOf)) {
-    const label = labelOf(e)
-    if (label !== undefined && (CLOSE_ROW.test(label) || FRAME_GESTURES.some(r => r.test(label)))) continue
-    if (label !== undefined && groups.peek !== undefined && /^Espiar$/.test(label)) { known.push(groups.peek); continue }
-    if (groups.agent !== undefined && label !== undefined && rankOf(label, AGENT_ROWS) < AGENT_ROWS.length) agent.push(e)
-    else if (label !== undefined && rankOf(label, PANE_ROWS) < PANE_ROWS.length) known.push(e)
+  for (const e of withRename(base, parts.rename, itemOf)) {
+    const item = itemOf(e)
+    if (item !== undefined && (isCloseRow(item) || isRow(e, FRAME_GESTURE, itemOf))) continue
+    if (groups.peek !== undefined && isRow(e, PEEK_ROW, itemOf)) { known.push(groups.peek); continue }
+    if (groups.agent !== undefined && rankOf(e, AGENT_ROWS, itemOf) < AGENT_ROWS.length) agent.push(e)
+    else if (rankOf(e, PANE_ROWS, itemOf) < PANE_ROWS.length) known.push(e)
     else own.push(e)
   }
   if (groups.peek !== undefined && !known.includes(groups.peek)) known.push(groups.peek)
   if (full.wake !== undefined) known.push(full.wake)
   if (full.emblem !== undefined) known.push(full.emblem)
   for (const e of parts.extra) (groups.agent !== undefined ? agent : own).push(e)
-  agent.sort((a, b) => rankOf(labelOf(a), AGENT_ROWS) - rankOf(labelOf(b), AGENT_ROWS))
-  known.sort((a, b) => rankOf(labelOf(a), PANE_ROWS) - rankOf(labelOf(b), PANE_ROWS))
+  agent.sort((a, b) => rankOf(a, AGENT_ROWS, itemOf) - rankOf(b, AGENT_ROWS, itemOf))
+  known.sort((a, b) => rankOf(a, PANE_ROWS, itemOf) - rankOf(b, PANE_ROWS, itemOf))
 
   // The ownership rows come in groups; the one about what the agent itself owns goes to the agent's block.
   const chunks: E[][] = [[]]

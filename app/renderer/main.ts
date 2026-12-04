@@ -52,7 +52,7 @@ import { createSessionsMenu, type SessionsMenu } from './sessions-menu.ts'
 import { createQuickMenu, type QuickMenu } from './quick-menu.ts'
 import { setupToolbarOverflow } from './toolbar-overflow.ts'
 import { CLOSE_LABEL, LINK_ID, LINK_LABEL, PEEK_ID, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
-import { withExtRowIds } from './menu-row-ids.ts'
+import { dynamicRowId, withExtRowIds } from './menu-row-ids.ts'
 import { groupId } from '../shared/actions/types.ts'
 import { GROUP_SUBMENUS, groupedTabMenu, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
 import type { SearchTab } from './session-search-rules.ts'
@@ -677,9 +677,9 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
           const s = slots.get(id)
           return { icon: paneTabs.get(id)?.icon ?? (liveTypeOf(paneTypes, id)?.icon as IconName | undefined) ?? 'question', label: findPanel(id)?.api.title ?? id, attention: !!paneAttention(id), busy: s?.turn === 'busy' }
         },
-        showHidden: (x, y, list, pick, opener) => showContextMenu(x, y, list.map(t => ({ icon: t.icon, label: t.label, attention: t.attention, run: () => pick(t.id) })), opener),
+        showHidden: (x, y, list, pick, opener) => showContextMenu(x, y, list.map(t => ({ id: dynamicRowId('tab.go', t.id), dynamic: true, icon: t.icon, label: t.label, attention: t.attention, run: () => pick(t.id) })), opener),
         isAsleep: id => asleepPanes.has(id),
-        showAsleep: (x, y, list, wake, opener) => showContextMenu(x, y, [{ heading: 'Guias hibernadas' }, ...list.map(t => ({ icon: t.icon, label: t.label, attention: t.attention, ...leadOf(t.id, t.label), run: () => { wake(t.id); void startSlot(t.id) } }))], opener),
+        showAsleep: (x, y, list, wake, opener) => showContextMenu(x, y, [{ heading: 'Guias hibernadas' }, ...list.map(t => ({ id: dynamicRowId('tab.wake', t.id), dynamic: true, icon: t.icon, label: t.label, attention: t.attention, ...leadOf(t.id, t.label), run: () => { wake(t.id); void startSlot(t.id) } }))], opener),
         paneMenu: (id, x, y, opener) => {
           menuOpener = opener
           // A pad that absorbs its header: its frame's "⋯" is the pad's menu too (the pad's items after the pane's).
@@ -742,8 +742,8 @@ function setupDock(): void {
     rename: (id, name) => desks.rename(id, name),
     recolor: (id, color) => desks.recolor(id, color),
     menu: (id, x, y) => showDeskMenu(id, x, y),
-    sleepMenu: (entries, x, y, wake, opener) => showContextMenu(x, y, [{ heading: 'Mesas hibernadas' }, ...entries.map(e => ({ icon: 'sun' as const, label: `Despertar ${e.name}`, run: () => wake(e.id) }))], opener),
-    overflowMenu: (entries, x, y, pick, opener) => showContextMenu(x, y, entries.map(e => ({ icon: 'cards' as const, label: e.attention > 0 ? `${e.name} (${e.attention})` : e.name, ...overflowSealsTrail(e.seals), run: () => pick(e.id) })), opener),
+    sleepMenu: (entries, x, y, wake, opener) => showContextMenu(x, y, [{ heading: 'Mesas hibernadas' }, ...entries.map(e => ({ id: dynamicRowId('desk.wake', e.id), dynamic: true, icon: 'sun' as const, label: `Despertar ${e.name}`, run: () => wake(e.id) }))], opener),
+    overflowMenu: (entries, x, y, pick, opener) => showContextMenu(x, y, entries.map(e => ({ id: dynamicRowId('desk.go', e.id), dynamic: true, icon: 'cards' as const, label: e.attention > 0 ? `${e.name} (${e.attention})` : e.name, ...overflowSealsTrail(e.seals), run: () => pick(e.id) })), opener),
     hint: position => shortcutHint(`desk.go.${position}`),
     move: (id, to) => desks.move(id, to),
     goToPill: id => {
@@ -1581,7 +1581,8 @@ function noSuspendMenuEntry(slotId: string): MenuEntry[] {
   const s = slots.get(slotId)
   if (!s || s.kind === 'shell') return []
   const on = suspended.isNoSuspend(slotId)
-  return [{ id: on ? 'pane.allow-suspend' : 'pane.no-suspend', icon: 'push-pin', label: on ? ALLOW_SUSPEND_LABEL : NO_SUSPEND_LABEL, checked: on, run: () => setNoSuspend(slotId, !on) }]
+  // One id in both states: a mark on the row stays when the state turns (the label says which way it goes).
+  return [{ id: 'pane.no-suspend', icon: 'push-pin', label: on ? ALLOW_SUSPEND_LABEL : NO_SUSPEND_LABEL, checked: on, run: () => setNoSuspend(slotId, !on) }]
 }
 
 /** "Hibernar guia": a live pane that is not restarting or stopping, nor already on its way to sleep. */
@@ -1622,7 +1623,7 @@ function deskMenuEntries(id: string, at: () => { x: number; y: number }, opts?: 
     place: children => ({ id: 'desk.place', icon: 'arrows-left-right', label: DESK_PLACE_LABEL, run: () => {}, children }),
     ...(rename ? { rename: { id: 'desk.rename', icon: 'pencil-simple', label: 'Renomear', run: () => rename() } } : {}),
     ...(desks.desks[index]?.asleep ? { wake: { id: 'desk.wake', icon: 'sun', label: WAKE_DESK_LABEL, run: () => { wakeDesk(id, undefined, opts.onWake) } } } : {}),
-  }, labelOfEntry)
+  }, itemOfEntry)
   const grouped = withDeskMenuGroup<MenuEntry>(managed, fromExtMenu(door.deskMenuItems(id)), SEP, idOfEntry, ['desk.hibernate', 'desk.wake', 'desk.close'])
   const go: MenuItem | undefined = opts.goLast ? { id: 'desk.go', icon: 'arrow-right', label: GO_DESK_LABEL, pin: 'primary', run: () => { revealDesk(id) } } : undefined
   return managerDeskTail<MenuEntry>(grouped, fromExtMenu(opts.extra ?? []), go, SEP)
@@ -3948,7 +3949,8 @@ function unreadMenuEntry(slotId: string): MenuEntry[] {
   const slot = slots.get(slotId)
   if (!slot) return []
   const held = !!slot.attentionHeld
-  return [{ id: held ? 'pane.mark-read' : 'pane.mark-unread', icon: 'bell', label: unreadLabel(held), run: () => { void setUnread(slotId, !held) } }]
+  // One id in both states: a mark on the row stays when the state turns (the label says which way it goes).
+  return [{ id: 'pane.mark-unread', icon: 'bell', label: unreadLabel(held), run: () => { void setUnread(slotId, !held) } }]
 }
 
 const RESTART_UNREGISTERED_TIP = 'O agente ainda não registrou a sessão; reiniciar agora perderia a conversa.'
@@ -3988,7 +3990,8 @@ async function sendSetProfile(slot: SlotState, profileId: string | null, name: s
  * an extension's row without one gets a derived id, menu-row-ids.ts). `pin`: how the item also shows outside the menu (ext-api MenuPin). `standalone`: it acts without the pane on screen (a closed
  * tab's menu runs it as is). `tip`: tooltip. `children`: a submenu row (menu-submenus.ts), one level; `run` is not called.
  */
-interface MenuItem { id?: string; icon: IconName; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
+/** `dynamic`: a row of a list of live objects (menu-row-ids.ts dynamicRowId); it takes no mark (hide, star, pin). */
+interface MenuItem { id?: string; dynamic?: boolean; icon: IconName; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
 /** A thin line between groups of items. */
 const SEP = 'sep' as const
 /** A line naming what the items under it act on (a pad's title over its items); not an item. */
@@ -4254,13 +4257,13 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
       owner: g.owner,
       ...(g.agent !== undefined ? { agent: g.agent } : {}),
       ...(peekRow ? { peek: peekRow } : {}),
-    }, SEP, labelOfEntry)
+    }, SEP, itemOfEntry)
   }
   return managerPaneEntries<MenuEntry>(rest, [focus, close], {
     ...(renameRow ? { rename: renameRow } : {}),
     extra: fromExtMenu(opts.extra ?? []),
     ...(full ? { goLast: full } : {}),
-  }, SEP, labelOfEntry)
+  }, SEP, itemOfEntry)
 }
 
 /**
@@ -4269,7 +4272,7 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
  */
 function basePaneEntries(id: string, forManager = false, withTop = true): MenuEntry[] {
   const slot = slots.get(id)
-  // An agent's tab menu is in groups; a manager's keeps the flat rows its rules reshape by label (manager-menu-rules.ts).
+  // An agent's tab menu is in groups; a manager's keeps the flat rows its rules reshape by id (manager-menu-rules.ts).
   if (slot && !forManager) return slotGroupedEntries(slot)
   const own = slot ? slotMenuEntries(slot) : empties.has(id) ? emptyMenuEntries(id) : typeMenuEntries(id)
   const pane = describePane(id)
@@ -4310,9 +4313,9 @@ function idOfEntry(e: MenuEntry): string | undefined {
   return e === SEP || 'heading' in e ? undefined : e.id
 }
 
-/** An entry's label (none for a separator or a heading). */
-function labelOfEntry(e: MenuEntry): string | undefined {
-  return e === SEP || 'heading' in e ? undefined : e.label
+/** An entry's row as it is (its id, its label, the mark of a derived id), or none for a separator or a heading. */
+function itemOfEntry(e: MenuEntry): MenuItem | undefined {
+  return e === SEP || 'heading' in e ? undefined : e
 }
 
 /** The menu of `paneMenuEntries` at page coordinates; it does not activate the pane (the view that asked keeps its state). */
@@ -5172,8 +5175,8 @@ const commandHost: CommandHost = {
   asleepMenu: () => {
     const ids = deskPanes(desks.activeDeskId).map(p => p.id).filter(id => asleepPanes.has(id))
     const items: MenuEntry[] = ids.length
-      ? ids.map(id => ({ icon: (slots.get(id) ? KIND_ICON[slots.get(id)!.kind] : undefined) ?? 'terminal-window', label: findPanel(id)?.api.title ?? id, ...leadOf(id, findPanel(id)?.api.title ?? id), run: () => { findPanel(id)?.api.setActive(); void startSlot(id) } }))
-      : [{ icon: 'moon' as const, label: 'Nenhuma guia hibernada nesta mesa', run: () => {} }]
+      ? ids.map(id => ({ id: dynamicRowId('tab.wake', id), dynamic: true, icon: (slots.get(id) ? KIND_ICON[slots.get(id)!.kind] : undefined) ?? 'terminal-window', label: findPanel(id)?.api.title ?? id, ...leadOf(id, findPanel(id)?.api.title ?? id), run: () => { findPanel(id)?.api.setActive(); void startSlot(id) } }))
+      : [{ id: 'tab.wake.none', dynamic: true, icon: 'moon' as const, label: 'Nenhuma guia hibernada nesta mesa', run: () => {} }]
     showContextMenu(Math.round(innerWidth / 2) - 120, 80, [{ heading: 'Guias hibernadas' }, ...items])
   },
   toggleUnread: id => { const s = slots.get(id); if (s) void setUnread(id, !s.attentionHeld) },

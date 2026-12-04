@@ -103,8 +103,8 @@ export function inventoryPad(ui: Ui): IDisposable[] {
       const m = this.model
       if (!m) return []
       const out: ContextMenuEntry[] = []
-      if (m.owner) { const id = m.owner.id; out.push({ icon: 'arrow-square-out', label: T.goTo(m.owner.name), pin: 'icon', run: () => { ui.agents.focus(id) } }) }
-      out.push({ icon: 'arrow-counter-clockwise', label: T.allOn, pin: 'primary', disabled: m.writes.length === 0, run: () => this.allOn() })
+      if (m.owner) { const id = m.owner.id; out.push({ id: 'for-agents.go-to-owner', icon: 'arrow-square-out', label: T.goTo(m.owner.name), pin: 'icon', run: () => { ui.agents.focus(id) } }) }
+      out.push({ id: 'for-agents.all-on', icon: 'arrow-counter-clockwise', label: T.allOn, pin: 'primary', disabled: m.writes.length === 0, run: () => this.allOn() })
       return out
     }
 

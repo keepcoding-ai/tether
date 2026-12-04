@@ -6,11 +6,22 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  CLOSE_TAB, CLOSE_TAB_SITUATION, TAB_ACTION_ICON, agentUsing, closeNeedsConfirm, closeTabDialog, tabActions, type TabActionState,
+  CLOSE_TAB, CLOSE_TAB_SITUATION, TAB_ACTION_ICON, TAB_ACTION_MENU_ID, agentUsing, closeNeedsConfirm, closeTabDialog, tabActions, type TabActionState,
 } from '../../extensions/browser/tab-actions.ts'
 
 const st = (over: Partial<TabActionState> = {}): TabActionState => ({ holder: 'agent', paused: false, loaded: true, agentAlive: true, ...over })
 const ids = (s: TabActionState): string[] => tabActions(s, 'Sonda').map(a => a.id)
+
+describe('browser tab actions: the menu row ids', () => {
+  test('every action has a "browser.<verb>" id; pause and resume are one toggle with one id; ids are unique within a menu', () => {
+    for (const id of Object.keys(TAB_ACTION_ICON) as (keyof typeof TAB_ACTION_ICON)[]) assert.match(TAB_ACTION_MENU_ID[id], /^browser.[a-z]+(-[a-z]+)*$/)
+    assert.equal(TAB_ACTION_MENU_ID.pause, TAB_ACTION_MENU_ID.resume)
+    for (const s of [st(), st({ holder: 'user', asking: true }), st({ holder: 'user' }), st({ paused: true }), st({ own: true })]) {
+      const menuIds = tabActions(s, 'Sonda').map(a => TAB_ACTION_MENU_ID[a.id])
+      assert.equal(new Set(menuIds).size, menuIds.length)
+    }
+  })
+})
 
 describe('browser tab actions: what each state offers', () => {
   test('the agent has it: take, pause, close (close asks)', () => {

@@ -381,7 +381,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   /** "Revelar no explorador" (the explorer extension's command, acting on the active pane's file); absent while that extension is off. */
   const revealEntry = (): ContextMenuEntry[] => ui.commands.ids().includes('explorer.reveal')
-    ? [{ icon: 'target', label: 'Revelar no explorador', run: () => { void ui.commands.run('explorer.reveal') } }]
+    ? [{ id: 'note.reveal', icon: 'target', label: 'Revelar no explorador', run: () => { void ui.commands.run('explorer.reveal') } }]
     : []
 
   /** The note's tab menu: new things next to it, the file (rename, save as, its folder), where it lives, close. */
@@ -389,26 +389,26 @@ export function activate(ui: TetherUi): IDisposable[] {
     const note = notes.get(id)
     if (!note) return
     ui.menus.context(x, y, [
-      { icon: 'plus', label: ui.panes.newPanelLabel, run: () => ui.panes.newPanelDialog(id) },
-      { icon: 'note-pencil', label: 'Nova nota', run: () => { void newNote() } },
+      { id: 'note.new-panel', icon: 'plus', label: ui.panes.newPanelLabel, run: () => ui.panes.newPanelDialog(id) },
+      { id: 'note.new-note', icon: 'note-pencil', label: 'Nova nota', run: () => { void newNote() } },
       'sep',
-      { icon: 'pencil-simple', label: 'Renomear…', run: () => { void ui.panes.startRename(id) } },
-      { icon: 'map-trifold', label: 'Minimapa neste editor', checked: note.minimapEnabled(), run: () => note.setMinimapOverride(!note.minimapEnabled()) },
-      { icon: 'list-numbers', label: 'Números de linha neste editor', checked: note.lineNumbersEnabled(), run: () => note.setLineNumbersOverride(!note.lineNumbersEnabled()) },
-      { icon: 'arrow-elbow-down-left', label: 'Quebra de linha neste editor', checked: note.wordWrapEnabled(), run: () => note.setWordWrapOverride(!note.wordWrapEnabled()) },
-      ...(note.lineNumbersOverride !== undefined ? [{ icon: 'arrow-counter-clockwise', label: 'Números de linha: usar o padrão', run: () => note.setLineNumbersOverride(undefined) }] : []),
-      ...(note.minimapOverride !== undefined ? [{ icon: 'arrow-counter-clockwise', label: 'Minimapa: usar o padrão', run: () => note.setMinimapOverride(undefined) }] : []),
-      ...(note.wordWrapOverride !== undefined ? [{ icon: 'arrow-counter-clockwise', label: 'Quebra de linha: usar o padrão', run: () => note.setWordWrapOverride(undefined) }] : []),
-      { icon: 'floppy-disk', label: 'Salvar nota como…', run: () => { void saveNoteAs(id) } },
-      ...(isPreviewablePath(note.path) ? [{ icon: 'eye', label: 'Abrir prévia', run: () => { openPreview({ side: false, reference: id }) } }, { icon: 'square-split-horizontal', label: 'Abrir prévia ao lado', run: () => { openPreview({ side: true, reference: id }) } }] : []),
-      { icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
-      { icon: 'copy', label: 'Copiar caminho da nota', run: () => ui.shell.writeClipboard(note.path) },
-      { icon: 'folder-open', label: 'Abrir pasta da nota no Explorer', run: () => openFolder(note.path) },
+      { id: 'note.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { void ui.panes.startRename(id) } },
+      { id: 'note.toggle-minimap', icon: 'map-trifold', label: 'Minimapa neste editor', checked: note.minimapEnabled(), run: () => note.setMinimapOverride(!note.minimapEnabled()) },
+      { id: 'note.toggle-line-numbers', icon: 'list-numbers', label: 'Números de linha neste editor', checked: note.lineNumbersEnabled(), run: () => note.setLineNumbersOverride(!note.lineNumbersEnabled()) },
+      { id: 'note.toggle-word-wrap', icon: 'arrow-elbow-down-left', label: 'Quebra de linha neste editor', checked: note.wordWrapEnabled(), run: () => note.setWordWrapOverride(!note.wordWrapEnabled()) },
+      ...(note.lineNumbersOverride !== undefined ? [{ id: 'note.reset-line-numbers', icon: 'arrow-counter-clockwise', label: 'Números de linha: usar o padrão', run: () => note.setLineNumbersOverride(undefined) }] : []),
+      ...(note.minimapOverride !== undefined ? [{ id: 'note.reset-minimap', icon: 'arrow-counter-clockwise', label: 'Minimapa: usar o padrão', run: () => note.setMinimapOverride(undefined) }] : []),
+      ...(note.wordWrapOverride !== undefined ? [{ id: 'note.reset-word-wrap', icon: 'arrow-counter-clockwise', label: 'Quebra de linha: usar o padrão', run: () => note.setWordWrapOverride(undefined) }] : []),
+      { id: 'note.save-as', icon: 'floppy-disk', label: 'Salvar nota como…', run: () => { void saveNoteAs(id) } },
+      ...(isPreviewablePath(note.path) ? [{ id: 'note.open-preview', icon: 'eye', label: 'Abrir prévia', run: () => { openPreview({ side: false, reference: id }) } }, { id: 'note.open-preview-side', icon: 'square-split-horizontal', label: 'Abrir prévia ao lado', run: () => { openPreview({ side: true, reference: id }) } }] : []),
+      { id: 'note.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
+      { id: 'note.copy-path', icon: 'copy', label: 'Copiar caminho da nota', run: () => ui.shell.writeClipboard(note.path) },
+      { id: 'note.open-folder', icon: 'folder-open', label: 'Abrir pasta da nota no Explorer', run: () => openFolder(note.path) },
       ...revealEntry(),
       'sep',
-      { icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
+      { id: 'note.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
       'sep',
-      { icon: 'x', label: 'Fechar nota', run: () => ui.panes.close(id) },
+      { id: 'note.close', icon: 'x', label: 'Fechar nota', run: () => ui.panes.close(id) },
     ])
   }
 
@@ -417,17 +417,17 @@ export function activate(ui: TetherUi): IDisposable[] {
     const preview = previews.get(id)
     if (!preview) return
     ui.menus.context(x, y, [
-      ...(preview.kind === 'image' && !isSvgPath(preview.path) ? [] : [{ icon: 'note-pencil', label: preview.kind === 'md' ? 'Abrir o arquivo-fonte' : 'Ver código', run: () => openPreviewSource(id) }]),
-      ...(preview instanceof ImagePreviewPanel ? [{ icon: 'arrow-clockwise', label: 'Recarregar a imagem', run: () => preview.reload() }] : []),
-      ...(preview instanceof HtmlPreviewPanel ? [{ icon: 'arrow-square-out', label: 'Abrir no navegador', run: () => openInBrowser(preview.path) }, { icon: 'arrow-clockwise', label: 'Recarregar a página', run: () => preview.reload() }] : []),
-      { icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
-      { icon: 'copy', label: 'Copiar caminho do arquivo', run: () => ui.shell.writeClipboard(preview.path) },
-      { icon: 'folder-open', label: 'Abrir pasta do arquivo no Explorer', run: () => openFolder(preview.path) },
+      ...(preview.kind === 'image' && !isSvgPath(preview.path) ? [] : [{ id: 'note.preview-source', icon: 'note-pencil', label: preview.kind === 'md' ? 'Abrir o arquivo-fonte' : 'Ver código', run: () => openPreviewSource(id) }]),
+      ...(preview instanceof ImagePreviewPanel ? [{ id: 'note.preview-reload-image', icon: 'arrow-clockwise', label: 'Recarregar a imagem', run: () => preview.reload() }] : []),
+      ...(preview instanceof HtmlPreviewPanel ? [{ id: 'note.preview-open-browser', icon: 'arrow-square-out', label: 'Abrir no navegador', run: () => openInBrowser(preview.path) }, { id: 'note.preview-reload-page', icon: 'arrow-clockwise', label: 'Recarregar a página', run: () => preview.reload() }] : []),
+      { id: 'note.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
+      { id: 'note.preview-copy-path', icon: 'copy', label: 'Copiar caminho do arquivo', run: () => ui.shell.writeClipboard(preview.path) },
+      { id: 'note.preview-open-folder', icon: 'folder-open', label: 'Abrir pasta do arquivo no Explorer', run: () => openFolder(preview.path) },
       ...revealEntry(),
       'sep',
-      { icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
+      { id: 'note.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
       'sep',
-      { icon: 'x', label: 'Fechar prévia', run: () => ui.panes.close(id) },
+      { id: 'note.close-preview', icon: 'x', label: 'Fechar prévia', run: () => ui.panes.close(id) },
     ])
   }
 

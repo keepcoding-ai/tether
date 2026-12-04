@@ -34,8 +34,25 @@ export type Action =
 export type Row =
   | { kind: 'info'; text: string }
   | { kind: 'sep' }
-  | { kind: 'item'; icon: string; label: string; act: Action; pin?: MenuPin; danger?: boolean; disabled?: boolean; agent?: OwnerId }
-  | { kind: 'submenu'; icon: string; label: string; children: Row[] }
+  | { kind: 'item'; id?: string; icon: string; label: string; act: Action; pin?: MenuPin; danger?: boolean; disabled?: boolean; agent?: OwnerId }
+  | { kind: 'submenu'; id?: string; icon: string; label: string; children: Row[] }
+
+/**
+ * The stable id of the row that stands for an action ('for-agents.<verb>', the id of the command where the action is one). Pause and
+ * resume are one toggle (one id in both states: the row that hands the pane back after the person took it is the command "return",
+ * its own row); "go" is one row per desk or tab, so its id ends in the object's.
+ */
+export function rowIdOf(act: Action): string {
+  switch (act.do) {
+    case 'go-owner': return 'for-agents.go-to-owner'
+    case 'go': return `for-agents.go:${act.target.kind}:${act.target.id}`
+    case 'pause': case 'resume': return 'for-agents.pause'
+    case 'pause-all': case 'resume-all': return 'for-agents.pause-all'
+    default: return `for-agents.${act.do}`
+  }
+}
+/** The id of the row that hands back what the person took: the command "return", not the pause toggle. */
+const RETURN_ID = 'for-agents.return'
 
 /** A request waiting on a pane, when the app can tell (the pane's attention, routed to its owner or the person's own). */
 export interface Waiting { kind: 'waiting' | 'done'; at?: string }
@@ -74,7 +91,7 @@ export function effOf(f: MenuFacts, paneId: string): Effective {
 }
 
 const liveOwner = (o: Ownership | undefined): OwnerId | undefined => (o && !o.ended ? o.owner : undefined)
-const item = (icon: string, label: string, act: Action, extra: { pin?: MenuPin; danger?: boolean; agent?: OwnerId } = {}): Row => ({ kind: 'item', icon, label, act, ...extra })
+const item = (icon: string, label: string, act: Action, extra: { id?: string; pin?: MenuPin; danger?: boolean; agent?: OwnerId } = {}): Row => ({ kind: 'item', icon, label, act, ...extra })
 const pane = (id: string): Target => ({ kind: 'pane', id })
 const desk = (id: string): Target => ({ kind: 'desk', id })
 
@@ -104,7 +121,7 @@ export function deskMenu(f: MenuFacts, deskId: string): Row[] {
   const revoke = item('link-break', L.revokeDesk(n),{ do: 'revoke', target: t }, { danger: true })
 
   if (hand?.why === 'taken') {
-    return [{ kind: 'info', text: INFO.deskTaken(n) }, item('arrow-u-up-left', L.returnDesk(n), { do: 'resume', target: t }), inventory, revoke]
+    return [{ kind: 'info', text: INFO.deskTaken(n) }, item('arrow-u-up-left', L.returnDesk(n), { do: 'resume', target: t }, { id: RETURN_ID }), inventory, revoke]
   }
   if (hand?.why === 'paused') {
     return [{ kind: 'info', text: INFO.deskPaused(n, clockOfFacts(f, hand.since)) }, item('play', L.resumeDesk(n), { do: 'resume', target: t }), goTo, takeIt, inventory, passIt, revoke]
@@ -218,8 +235,8 @@ export function paneMenuParts(f: MenuFacts, paneId: string): PaneMenuParts {
       if (what === 'taken') {
         pane1.push({ kind: 'info', text: INFO.paneTaken(before) })
         pane1.push(src.at === 'desk'
-          ? item('arrow-u-up-left', L.returnDesk(n), { do: 'resume', target }, { pin: 'highlight' })
-          : item('arrow-u-up-left', L.returnPane(n), { do: 'resume', target }, { pin: 'highlight' }))
+          ? item('arrow-u-up-left', L.returnDesk(n), { do: 'resume', target }, { pin: 'highlight', id: RETURN_ID })
+          : item('arrow-u-up-left', L.returnPane(n), { do: 'resume', target }, { pin: 'highlight', id: RETURN_ID }))
       } else {
         pane1.push({ kind: 'info', text: src.at === 'all' ? INFO.ownerPausedAll(clockOfFacts(f, src.since)) : INFO.panePaused(n, clockOfFacts(f, src.since)) })
         pane1.push(src.at === 'all'
@@ -266,9 +283,9 @@ export function toRows(rows: readonly Row[], run: (act: Action) => void, group?:
     if (r.kind === 'info') out.push({ heading: r.text })
     else if (r.kind === 'sep') out.push('sep')
     else if (r.kind === 'item') {
-      out.push({ icon: r.icon, label: r.label, run: () => run(r.act), ...(r.pin ? { pin: r.pin } : {}), ...(r.danger ? { danger: true } : {}), ...(r.disabled ? { disabled: true } : {}), ...(r.agent ? { agent: r.agent } : {}), ...(group ? { group } : {}) })
+      out.push({ id: r.id ?? rowIdOf(r.act), icon: r.icon, label: r.label, run: () => run(r.act), ...(r.pin ? { pin: r.pin } : {}), ...(r.danger ? { danger: true } : {}), ...(r.disabled ? { disabled: true } : {}), ...(r.agent ? { agent: r.agent } : {}), ...(group ? { group } : {}) })
     } else {
-      out.push({ icon: r.icon, label: r.label, run: () => {}, children: toRows(r.children, run) })
+      out.push({ ...(r.id ? { id: r.id } : {}), icon: r.icon, label: r.label, run: () => {}, children: toRows(r.children, run) })
     }
   }
   return out

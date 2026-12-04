@@ -40,6 +40,12 @@ export const TAB_ACTION_ICON: Record<TabActionId, string> = {
   take: 'hand-grabbing', 'give-back': 'arrow-u-up-left', decline: 'x-circle', pause: 'pause', resume: 'play', 'clean-reload': 'arrow-clockwise', close: 'x',
 }
 
+/** The stable menu-row id of each action; pause and resume are one toggle, so one id in both states. */
+export const TAB_ACTION_MENU_ID: Record<TabActionId, string> = {
+  take: 'browser.take', 'give-back': 'browser.give-back', decline: 'browser.decline', pause: 'browser.pause', resume: 'browser.pause',
+  'clean-reload': 'browser.clean-reload', close: 'browser.close-tab',
+}
+
 export const CLOSE_TAB = 'Fechar guia'
 export const CLOSE_TAB_SITUATION = 'browser.close-tab'
 
