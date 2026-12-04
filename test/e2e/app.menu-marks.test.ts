@@ -3,7 +3,8 @@
 //   1. the slot on the right of a row shows the shortcut at rest and the marks under the pointer, and the menu keeps its width;
 //   2. a mark is an edit: the menu stays open in place; a star takes the row up to the quick rows, a pin adds it to the strip,
 //      a hide moves it under "Ocultos ›"; a mark on a row of an open submenu keeps that submenu open;
-//   3. the marks hold when the menu opens again, and after the app starts again.
+//   3. the marks hold when the menu opens again, and after the app starts again;
+//   4. a hidden group's name under "Ocultos ›" takes the group's marks, runs nothing, and its hide brings the group back.
 // Every kill goes through test/kill.ts (pid + creation time); the daemon here is closed in-process.
 import { before, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -158,6 +159,24 @@ test('menu marks: shortcut at rest, marks on hover, marking edits in place and p
     await page.evaluate(id => window.__tether.openSlot(id), shellId).catch(() => {})
     await tab(page).waitFor()
     await check(page, 'after a restart')
+
+    // ---- 4. a hidden group comes back from "Ocultos ›": its name there takes the group's marks ----
+    await openMenu(page)
+    await clickMark(page, groupId, 'hide')
+    const hiddenGroup = page.locator(`#ctx-menu > li[data-row-id="menu.hidden"] > ul.submenu > li[data-row-id="${groupId}"]`)
+    await hiddenGroup.waitFor({ state: 'attached' })
+    assert.equal(await page.locator(`#ctx-menu > li.sub[data-row-id="${groupId}"]`).count(), 0, 'the hidden group left the body')
+    assert.equal(await hiddenGroup.locator(':scope > .ctx-slot .ctx-mark').count(), 3, 'its name under "Ocultos ›" takes the three marks')
+    assert.equal(await hiddenGroup.locator(':scope > .ctx-slot button[data-mark="hide"]').getAttribute('aria-pressed'), 'true', 'the hide reads on')
+    await row(page, 'menu.hidden').hover()
+    await page.waitForSelector('#ctx-menu > li[data-row-id="menu.hidden"][aria-expanded="true"]')
+    await hiddenGroup.click({ position: { x: 20, y: 8 } })
+    assert.equal(await page.locator('#ctx-menu').count(), 1, 'a click on the name runs nothing: the menu stays open')
+    await hiddenGroup.hover()
+    await hiddenGroup.locator(':scope > .ctx-slot button[data-mark="hide"]').click()
+    await page.locator(`#ctx-menu > li.sub[data-row-id="${groupId}"]`).waitFor()
+    assert.equal(await page.locator(`#ctx-menu li[data-row-id="menu.hidden"] li[data-row-id="${groupId}"]`).count(), 0, 'the group is back in the body')
+    await closeMenu(page)
     // A click on the row, off the marks, is a pick: it runs and closes the menu ("Ações rápidas…" runs the editor's door).
     await openMenu(page)
     await row(page, 'menu.quick-actions').click({ position: { x: 20, y: 8 } })
