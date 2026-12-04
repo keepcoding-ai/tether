@@ -18,6 +18,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { agentHue } from '../../app/shared/agent-color.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -299,7 +300,7 @@ test('door marks K1.2-K1.5: struck and clickable seal, emblem sets, the tab line
     // The status bar of the pane the line goes in, shown (it starts hidden).
     await tabOf(page, given).click()
     await tabOf(page, given).click({ button: 'right' })
-    await page.locator('#ctx-menu li', { hasText: 'Mostrar barra de status' }).click()
+    await clickCtxItem(page, 'Mostrar barra de status')
     const bar = page.locator(`.panel[data-slot-id="${given}"] .status-bar`)
     await bar.waitFor()
     const hueA = agentHue('claude-1')
