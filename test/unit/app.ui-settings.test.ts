@@ -8,7 +8,7 @@ test('ui settings: malformed reads as the defaults; word wrap is no longer a cor
 })
 
 test('ui settings: the signal modes default to line on, folder border off, dim off', () => {
-  assert.deepEqual(DEFAULT_UI, { deskLine: true, tabBorder: false, dimUnfocused: false, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: 100, chatTextScale: 100 })
+  assert.deepEqual(DEFAULT_UI, { deskLine: true, tabBorder: false, dimUnfocused: false, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: 100, chatTextScale: 100, menus: { version: 1, menus: {} } })
   for (const raw of [undefined, null, {}, 'x', { tabBorder: 1, dimUnfocused: 'on' }]) {
     const ui = normalizeUi(raw)
     assert.equal(ui.deskLine, true)
@@ -18,10 +18,10 @@ test('ui settings: the signal modes default to line on, folder border off, dim o
 })
 
 test('ui settings: every flag is read independently and round-trips', () => {
-  assert.deepEqual(normalizeUi({ deskLine: false }), { deskLine: false, tabBorder: false, dimUnfocused: false, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: 100, chatTextScale: 100 })
-  assert.deepEqual(normalizeUi({ tabBorder: true }), { deskLine: true, tabBorder: true, dimUnfocused: false, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: 100, chatTextScale: 100 })
-  assert.deepEqual(normalizeUi({ dimUnfocused: true, dimLevel: 'medium' }), { deskLine: true, tabBorder: false, dimUnfocused: true, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: 100, chatTextScale: 100 })
-  const all = { deskLine: false, tabBorder: true, dimUnfocused: true, dimLevel: 'strong', fixedDeskLabel: 'icon', tabClose: true, padsFollowFocus: true, zoom: 130, chatTextScale: 80 }
+  assert.deepEqual(normalizeUi({ deskLine: false }), { deskLine: false, tabBorder: false, dimUnfocused: false, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: 100, chatTextScale: 100, menus: { version: 1, menus: {} } })
+  assert.deepEqual(normalizeUi({ tabBorder: true }), { deskLine: true, tabBorder: true, dimUnfocused: false, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: 100, chatTextScale: 100, menus: { version: 1, menus: {} } })
+  assert.deepEqual(normalizeUi({ dimUnfocused: true, dimLevel: 'medium' }), { deskLine: true, tabBorder: false, dimUnfocused: true, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: 100, chatTextScale: 100, menus: { version: 1, menus: {} } })
+  const all = { deskLine: false, tabBorder: true, dimUnfocused: true, dimLevel: 'strong', fixedDeskLabel: 'icon', tabClose: true, padsFollowFocus: true, zoom: 130, chatTextScale: 80, menus: { version: 1, menus: { tab: { hidden: ['tab.close'] } } } }
   assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify(all))), all)
 })
 
@@ -33,7 +33,7 @@ test('ui settings: tabClose defaults to true, reads false, and a malformed value
 
 test('ui settings: the dim level defaults to medium, migrates an old "on" to medium, and rejects unknown values', () => {
   assert.equal(DEFAULT_UI.dimLevel, 'medium')
-  assert.deepEqual(normalizeUi({ dimUnfocused: true }), { deskLine: true, tabBorder: false, dimUnfocused: true, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: 100, chatTextScale: 100 })
+  assert.deepEqual(normalizeUi({ dimUnfocused: true }), { deskLine: true, tabBorder: false, dimUnfocused: true, dimLevel: 'medium', fixedDeskLabel: 'iconName', tabClose: true, padsFollowFocus: false, zoom: 100, chatTextScale: 100, menus: { version: 1, menus: {} } })
   for (const l of ['weak', 'medium', 'strong'] as const) assert.equal(normalizeUi({ dimUnfocused: true, dimLevel: l }).dimLevel, l)
   for (const bad of ['fraco', 3, null, {}, 'STRONG']) assert.equal(normalizeUi({ dimLevel: bad }).dimLevel, 'medium')
 })
@@ -75,4 +75,10 @@ test('chat text scale: the old px size (extensions.channels.fontSize) reads as a
   assert.equal(normalizeUi({ chatTextScale: 90 }, 16).chatTextScale, 90, 'a scale of its own wins')
   assert.equal(normalizeUi({}, 'x').chatTextScale, 100)
   assert.equal(normalizeUi({}, 16).zoom, 100, 'the legacy size never touches the window zoom')
+})
+
+test('ui settings: menus keeps a valid document as written and reads anything else as empty', () => {
+  const doc = { version: 1, menus: { tab: { pins: [{ id: 'tab.close' }] } } }
+  assert.deepEqual(normalizeUi({ menus: doc }).menus, doc)
+  for (const bad of [null, 'x', 3, { version: 2, menus: {} }, { version: 1, menus: { tab: { hidden: 'a' } } }]) assert.deepEqual(normalizeUi({ menus: bad }).menus, { version: 1, menus: {} })
 })
