@@ -82,6 +82,10 @@ describe('A. the core\'s tab menus: every row has an id, none repeated', () => {
     assert.deepEqual(repeated(ids), [])
     assert.ok(ids.flat().includes('pane.close') && ids.flat().includes('pane.copy-link') && ids.flat().includes('tab.peek'))
   })
+  test('a toggle row keeps one id in both states, so its mark survives the turn', () => {
+    assert.deepEqual(menuIds([], ['noSuspendMenuEntry']).ids, [['pane.no-suspend']])
+    assert.deepEqual(menuIds([], ['unreadMenuEntry']).ids, [['pane.mark-unread']])
+  })
   test('empty tab (emptyMenuEntries)', () => {
     const { missing, ids } = menuIds(['emptyMenuEntries'], [])
     assert.deepEqual(missing, [])

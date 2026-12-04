@@ -1581,7 +1581,8 @@ function noSuspendMenuEntry(slotId: string): MenuEntry[] {
   const s = slots.get(slotId)
   if (!s || s.kind === 'shell') return []
   const on = suspended.isNoSuspend(slotId)
-  return [{ id: on ? 'pane.allow-suspend' : 'pane.no-suspend', icon: 'push-pin', label: on ? ALLOW_SUSPEND_LABEL : NO_SUSPEND_LABEL, checked: on, run: () => setNoSuspend(slotId, !on) }]
+  // One id in both states: a mark on the row stays when the state turns (the label says which way it goes).
+  return [{ id: 'pane.no-suspend', icon: 'push-pin', label: on ? ALLOW_SUSPEND_LABEL : NO_SUSPEND_LABEL, checked: on, run: () => setNoSuspend(slotId, !on) }]
 }
 
 /** "Hibernar guia": a live pane that is not restarting or stopping, nor already on its way to sleep. */
@@ -3948,7 +3949,8 @@ function unreadMenuEntry(slotId: string): MenuEntry[] {
   const slot = slots.get(slotId)
   if (!slot) return []
   const held = !!slot.attentionHeld
-  return [{ id: held ? 'pane.mark-read' : 'pane.mark-unread', icon: 'bell', label: unreadLabel(held), run: () => { void setUnread(slotId, !held) } }]
+  // One id in both states: a mark on the row stays when the state turns (the label says which way it goes).
+  return [{ id: 'pane.mark-unread', icon: 'bell', label: unreadLabel(held), run: () => { void setUnread(slotId, !held) } }]
 }
 
 const RESTART_UNREGISTERED_TIP = 'O agente ainda não registrou a sessão; reiniciar agora perderia a conversa.'
