@@ -19,6 +19,9 @@
 //   9. find (Ctrl+F) on the markdown note: the bar at the editor's corner, the count while typing, Enter / Shift+Enter / F3 round the
 //      ends, a match inside a rendered table revealed as text, the case switch, edits, Esc and the text remembered, a narrow pane;
 //      a `.ts` keeps Monaco's own find.
+//  12. the tab's preferences box ("Nesta guia"): the strip's button opens it (Tab walks inside, Esc gives the keyboard back); a control
+//      writes the tab's own value and the editor follows, the button takes the accent while the tab differs, "↺" gives one back and
+//      "Voltar tudo" all, the palette commands act, a narrow pane holds the box; a `.ts` lists only "Geral".
 // With NOTE_STRIP_SHOTS set to a folder, the window is captured there at each look the strip has.
 // Every kill goes through test/kill.ts (pid + creation time).
 import { test } from 'node:test'
@@ -587,6 +590,107 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     assert.equal((await noteOf(page, noteId))!.dirty, false)
     await setMode(page, noteId, 'rich')
 
+    // 12. The tab's preferences box ("Nesta guia"): the strip's button opens it; a control writes the tab's own value and the editor
+    // follows; the button takes the accent while the tab differs; "↺" gives one back, "Voltar tudo" all; Esc gives the keyboard back.
+    const prefsBtn = `${strip(noteId)} [data-action="prefs"]`
+    const prefsBox = `${panel(noteId)} .np-box`
+    const prefsOpen = async (): Promise<void> => { await page.locator(prefsBtn).click(); await page.locator(`${prefsBox}:not([hidden])`).waitFor() }
+    const prefsDiffer = (): Promise<boolean> => page.locator(prefsBtn).evaluate(b => b.classList.contains('differs'))
+    const prefsRow = (id: string) => `${prefsBox} .np-row[data-pref="${id}"]`
+    const prefsFocusInside = (): Promise<boolean> => page.evaluate(sel => { const a = (document as unknown as { activeElement: { closest(s: string): unknown } | null }).activeElement; return !!a && !!a.closest(sel) }, prefsBox)
+    await page.locator(`${panel(noteId)} .md-editor .cm-content`).click()
+    assert.equal(await page.locator(prefsBtn).isDisabled(), false, 'the preferences button is on')
+    assert.equal(await prefsDiffer(), false, 'nothing differs: the button keeps its colour')
+    const prefsBtnWidth = (await page.locator(prefsBtn).boundingBox())!.width
+    await prefsOpen()
+    assert.deepEqual(await page.locator(`${prefsBox} .nb-label`).allTextContents(), ['Geral', 'Markdown', 'Markdown › Formatado', 'Markdown › Rico'])
+    assert.equal(await page.locator(`${prefsBox} .nb-head .nb-hint`).textContent(), 'segue o geral')
+    assert.equal(await prefsFocusInside(), true, 'the box has the keys')
+    assert.equal(await page.locator(`${prefsBox} .nb-foot [data-action="prefs-reset-all"]`).isDisabled(), true, '"Voltar tudo" is off while nothing differs')
+    assert.equal(await page.locator(`${prefsRow('bigHeadings')}.na`).count(), 1, 'in Rico, "Títulos maiores" is dim')
+    assert.match((await page.locator(prefsRow('bigHeadings')).getAttribute('title')) ?? '', /modo Formatado/, 'and says where it acts')
+    assert.equal(await page.locator(`${prefsRow('richWidth')}.na`).count(), 0)
+    assert.equal(await page.locator(`${prefsBox} button.np-opt[data-pref="richWidth"][data-value="medium"]`).getAttribute('aria-pressed'), 'true', 'the value in force')
+    // A choice: the editor follows the tab, the general setting stays.
+    await page.locator(`${prefsBox} button.np-opt[data-pref="richWidth"][data-value="wide"]`).click()
+    await page.waitForFunction(id => window.__tether.noteLook(id)?.richWidth === '1100px', noteId)
+    assert.equal(await prefsDiffer(), true, 'the button takes the accent')
+    assert.equal((await page.locator(prefsBtn).boundingBox())!.width, prefsBtnWidth, 'and keeps its width')
+    assert.equal(await page.locator(`${prefsRow('richWidth')}.differs`).count(), 1)
+    assert.equal(await page.locator(`${prefsBox} .nb-head .nb-hint`).textContent(), '1 diferente do geral')
+    assert.equal(await page.locator(`${prefsRow('richWidth')} .np-reset`).isEnabled(), true)
+    assert.equal(await page.locator(`${prefsRow('richFont')} .np-reset`).isEnabled(), false)
+    assert.equal(await prefsFocusInside(), true, 'the keys stayed in the box')
+    assert.match(String((await lookOf())!.overrides.richWidth), /wide/)
+    const colorOf = (sel: string) => page.locator(sel).evaluate(b => getComputedStyle(b).color)
+    assert.notEqual(await colorOf(prefsBtn), await colorOf(`${strip(noteId)} [data-action="language"]`), 'the accent is drawn')
+    await shot(page, '15-prefs-nota.png')
+    // A switch.
+    await page.locator(`${prefsBox} .np-switch[data-pref="fitNarrow"]`).click()
+    await page.waitForFunction(id => /md-rich-fixed/.test(window.__tether.noteLook(id)?.className ?? ''), noteId)
+    assert.equal(await page.locator(`${prefsBox} .np-switch[data-pref="fitNarrow"]`).getAttribute('aria-checked'), 'false')
+    assert.equal(await page.locator(`${prefsBox} .nb-head .nb-hint`).textContent(), '2 diferentes do geral')
+    // "↺" of one: only that one goes back, and the button still differs.
+    await page.locator(`${prefsRow('richWidth')} .np-reset`).click()
+    await page.waitForFunction(id => window.__tether.noteLook(id)?.richWidth === '820px', noteId)
+    assert.equal(await page.locator(`${prefsRow('richWidth')}.differs`).count(), 0)
+    assert.equal(await prefsDiffer(), true, 'fitNarrow still differs')
+    assert.match(String((await lookOf())!.className), /md-rich-fixed/)
+    assert.equal(await prefsFocusInside(), true, 'the keys stay in the box after the "↺" goes away')
+    // "Voltar tudo".
+    await page.locator(`${prefsBox} [data-action="prefs-reset-all"]`).click()
+    await page.waitForFunction(id => !/md-rich-fixed/.test(window.__tether.noteLook(id)?.className ?? 'md-rich-fixed'), noteId)
+    assert.equal(await prefsDiffer(), false, 'the button is normal again')
+    assert.deepEqual(Object.keys((await lookOf())!.overrides), [], 'no own preference left in the tab')
+    assert.equal(await page.locator(`${prefsBox} [data-action="prefs-reset-all"]`).isDisabled(), true)
+    assert.equal(await prefsFocusInside(), true)
+    // Tab walks inside the box; Esc closes it and gives the keyboard back to the editor.
+    for (let i = 0; i < 4; i++) await page.keyboard.press('Tab')
+    assert.equal(await prefsFocusInside(), true, 'Tab stays among the box\'s controls')
+    await page.keyboard.press('Escape')
+    await page.locator(`${prefsBox}[hidden]`).waitFor({ state: 'attached' })
+    await page.waitForFunction(id => window.__tether.note(id)?.focused === true, noteId)
+    // The button toggles; a click outside closes.
+    await prefsOpen()
+    await page.locator(prefsBtn).click()
+    await page.locator(`${prefsBox}[hidden]`).waitFor({ state: 'attached' })
+    await prefsOpen()
+    await page.locator(`${panel(noteId)} .md-editor .cm-content`).click()
+    await page.locator(`${prefsBox}[hidden]`).waitFor({ state: 'attached' })
+    // The commands of the palette.
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('note.fit-narrow')), 'ran')
+    await page.waitForFunction(id => /md-rich-fixed/.test(window.__tether.noteLook(id)?.className ?? ''), noteId)
+    assert.equal(await prefsDiffer(), true)
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('note.prefs')), 'ran')
+    await page.locator(`${prefsBox}:not([hidden])`).waitFor()
+    assert.equal(await page.locator(`${prefsRow('fitNarrow')}.differs`).count(), 1)
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(id => window.__tether.note(id)?.focused === true, noteId)
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('note.prefs.reset')), 'ran')
+    await page.waitForFunction(id => !/md-rich-fixed/.test(window.__tether.noteLook(id)?.className ?? 'md-rich-fixed'), noteId)
+    assert.equal(await prefsDiffer(), false)
+    // A narrow pane: the box fits inside it, and nothing in it spills out sideways.
+    await page.evaluate(sel => {
+      const el = (document as unknown as { querySelector(s: string): { style: Record<string, string> } | null }).querySelector(sel)
+      if (el) { el.style.width = '320px'; el.style.maxWidth = '320px' }
+    }, panel(noteId))
+    await sleep(300)
+    await prefsOpen()
+    const fit = await page.evaluate(([p, b]) => {
+      const q = (s: string) => (document as unknown as { querySelector(q: string): { getBoundingClientRect(): { left: number; right: number }; scrollWidth: number; clientWidth: number } | null }).querySelector(s)!
+      const pane = q(p!).getBoundingClientRect(), box = q(b!).getBoundingClientRect(), list = q(`${b} .nb-list`)
+      return { inside: box.left >= pane.left - 0.5 && box.right <= pane.right + 0.5, spill: list.scrollWidth - list.clientWidth }
+    }, [panel(noteId), prefsBox] as const)
+    assert.equal(fit.inside, true, 'the box is inside the narrow pane')
+    assert.ok(fit.spill <= 1, `no sideways spill in the box (${fit.spill}px)`)
+    await shot(page, '15b-prefs-estreita.png')
+    await page.keyboard.press('Escape')
+    await page.evaluate(sel => {
+      const el = (document as unknown as { querySelector(s: string): { style: Record<string, string> } | null }).querySelector(sel)
+      if (el) { el.style.width = ''; el.style.maxWidth = '' }
+    }, panel(noteId))
+    await sleep(200)
+
     // 5. A .ts file in the same session opens in Monaco.
     await page.evaluate(p => window.__tether.openNote(p), tsPath)
     await page.waitForFunction(() => window.__tether.notes().length === 2)
@@ -628,6 +732,32 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     assert.equal(await page.locator(`${panel(tsNote.id)} .nf-bar:not([hidden])`).count(), 0, 'no bar of the note on code')
     await page.keyboard.press('Escape')
     await page.locator(`${panel(tsNote.id)} .monaco-editor .find-widget.visible`).waitFor({ state: 'detached' })
+
+    // 12b. The preferences box of a code file: only the "Geral" group; the minimap is the tab's own, and "↺" gives it back.
+    await page.locator(`${panel(tsNote.id)} .monaco-editor .view-lines`).click()
+    const tsPrefsBtn = `${strip(tsNote.id)} [data-action="prefs"]`
+    const tsPrefsBox = `${panel(tsNote.id)} .np-box`
+    await page.locator(tsPrefsBtn).click()
+    await page.locator(`${tsPrefsBox}:not([hidden])`).waitFor()
+    assert.deepEqual(await page.locator(`${tsPrefsBox} .nb-label`).allTextContents(), ['Geral'], 'a code file: only the general group')
+    assert.deepEqual(await page.locator(`${tsPrefsBox} .np-row`).evaluateAll(rows => rows.map(r => (r as unknown as { dataset: { pref: string } }).dataset.pref)), ['wordWrap', 'minimap', 'lineNumbers'])
+    assert.equal(await page.locator(`${tsPrefsBox} .np-row.na`).count(), 0, 'all three act in a code file')
+    assert.equal(await page.locator(tsPrefsBtn).evaluate(b => b.classList.contains('differs')), false)
+    const minimapOf = () => page.evaluate(id => (window.__tether as unknown as { minimap(): { editors: Array<{ id: string; enabled: boolean; override: boolean | null }> } }).minimap().editors.find(e => e.id === id), tsNote.id)
+    assert.equal((await minimapOf())!.enabled, true, 'the minimap is on by default')
+    await page.locator(`${tsPrefsBox} .np-switch[data-pref="minimap"]`).click()
+    await page.waitForFunction(id => (window.__tether as unknown as { minimap(): { editors: Array<{ id: string; enabled: boolean }> } }).minimap().editors.find(e => e.id === id)?.enabled === false, tsNote.id)
+    assert.equal((await minimapOf())!.override, false, 'the tab\'s own value')
+    assert.equal(await page.locator(tsPrefsBtn).evaluate(b => b.classList.contains('differs')), true)
+    assert.equal((await page.evaluate(() => (window.__tether as unknown as { minimap(): { setting: boolean } }).minimap().setting)), true, 'the general setting is not touched')
+    await shot(page, '16-prefs-codigo.png')
+    await page.locator(`${tsPrefsBox} .np-row[data-pref="minimap"] .np-reset`).click()
+    await page.waitForFunction(id => (window.__tether as unknown as { minimap(): { editors: Array<{ id: string; enabled: boolean }> } }).minimap().editors.find(e => e.id === id)?.enabled === true, tsNote.id)
+    assert.equal(await page.locator(tsPrefsBtn).evaluate(b => b.classList.contains('differs')), false)
+    await page.keyboard.press('Escape')
+    await page.locator(`${tsPrefsBox}[hidden]`).waitFor({ state: 'attached' })
+    await page.waitForFunction(id => window.__tether.note(id)?.focused === true, tsNote.id)
+    assert.equal(readFileSync(tsPath, 'utf8'), 'export const x: number = 1\n', 'the preferences typed nothing into the file')
 
     // 6c. A .txt: plain text, no switcher.
     await page.evaluate(p => window.__tether.openNote(p), txtPath)

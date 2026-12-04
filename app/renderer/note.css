@@ -124,7 +124,7 @@
 .note-panel .np-row {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 30px; padding: 2px 8px; color: var(--fg); font-size: 12.5px;
 }
-.note-panel .np-name { flex: 1 1 120px; min-width: 0; }
+.note-panel .np-name { flex: 1 1 96px; min-width: 0; }
 .note-panel .np-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-panel .np-why { display: block; color: var(--fg-dim); font-size: 11px; }
 .note-panel .np-why[hidden] { display: none; }
