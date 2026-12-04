@@ -1,6 +1,8 @@
 // The real NotePanel (app/renderer/note-panel.ts) under plain Node, over a disk the test holds. Only what needs a browser
-// is replaced: Monaco (text models shared by uri, as Monaco shares them, and editors that tell their changes), the link
-// menu, the icons and the few DOM calls the panel makes. Timers are the test's: `mock.timers` with 'setTimeout' alone.
+// is replaced: Monaco (text models shared by uri, as Monaco shares them, with its change events, EOL and the language
+// taken from the extension; editors that tell their changes), the markdown editor (a stand-in with the same interface:
+// typing, external edits, undo), the link menu, the icons and the few DOM calls the panel makes. Timers are the test's:
+// `mock.timers` with 'setTimeout' alone.
 import { mock } from 'node:test'
 import { registerHooks } from 'node:module'
 
@@ -17,6 +19,12 @@ export interface Note {
   readonly isReady: boolean
   readonly element: FakeElement
   readonly editor: FakeEditor | undefined
+  readonly md: FakeMd | undefined
+  readonly isMarkdown: boolean
+  readonly modeOverride: string | undefined
+  setMode(mode: string): void
+  cycleMode(): void
+  viewState(): unknown
   init(params: unknown): void
   save(): Promise<void>
   saveAs(path: string): Promise<boolean>
@@ -55,18 +63,72 @@ export class FakeElement {
   shown(): FakeElement[] { return this.hidden ? [] : [this, ...this.children.flatMap(c => c.shown())] }
 }
 
-class FakeModel {
+interface Pos { lineNumber: number; column: number }
+interface Range { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number }
+interface ContentChange { range: Range; rangeOffset: number; rangeLength: number; text: string }
+export interface ContentEvent { changes: ContentChange[]; isFlush: boolean }
+
+/** Monaco's text model as far as the panel uses it: one EOL for the whole text (the first one found), offsets counting it. */
+export class FakeModel {
   readonly uri: { toString(): string }
   private value: string
-  readonly listeners = new Set<Listener>()
-  constructor(value: string, uri: { toString(): string }) { this.value = value; this.uri = uri; models.set(uri.toString(), this) }
-  getValue(): string { return this.value }
-  setValue(text: string): void { this.value = text; for (const fn of [...this.listeners]) fn() }
-  getLanguageId(): string { return 'markdown' }
-  getFullModelRange(): object { return {} }
-  getLineCount(): number { return this.value.split('\n').length }
-  getLineMaxColumn(): number { return 1 }
-  dispose(): void { models.delete(this.uri.toString()) }
+  private eol: string
+  readonly listeners = new Set<(e: ContentEvent) => void>()
+  /** Every change event, in order. */
+  readonly events: ContentEvent[] = []
+  constructor(value: string, uri: { toString(): string }) {
+    this.uri = uri
+    this.eol = '\n'
+    if (value) this.eol = (value.match(/\r\n/g) ?? []).length * 2 > (value.match(/\r\n|\r|\n/g) ?? []).length ? '\r\n' : '\n'
+    this.value = this.normalize(value)
+    models.set(uri.toString(), this)
+  }
+  private normalize(text: string): string { return text.replace(/\r\n|\r|\n/g, this.eol) }
+  getValue(eol?: number): string { return eol === 1 ? this.value.replace(/\r\n/g, '\n') : this.value }
+  getEOL(): string { return this.eol }
+  getLanguageId(): string { return /\.(md|markdown)$/i.test(this.uri.toString()) ? 'markdown' : 'plaintext' }
+  private lines(): string[] { return this.value.split(this.eol) }
+  getLineCount(): number { return this.lines().length }
+  getLineMaxColumn(n: number): number { return (this.lines()[n - 1]?.length ?? 0) + 1 }
+  getPositionAt(offset: number): Pos {
+    let rest = Math.max(0, Math.min(offset, this.value.length))
+    const lines = this.lines()
+    for (let i = 0; i < lines.length; i++) {
+      if (rest <= lines[i]!.length) return { lineNumber: i + 1, column: rest + 1 }
+      rest -= lines[i]!.length + this.eol.length
+      if (rest < 0) return { lineNumber: i + 1, column: lines[i]!.length + 1 }
+    }
+    return { lineNumber: lines.length, column: lines.at(-1)!.length + 1 }
+  }
+  getOffsetAt(p: Pos): number {
+    const lines = this.lines()
+    let off = 0
+    for (let i = 0; i < p.lineNumber - 1; i++) off += lines[i]!.length + this.eol.length
+    return off + Math.min(p.column - 1, lines[p.lineNumber - 1]?.length ?? 0)
+  }
+  getFullModelRange(): Range { const n = this.getLineCount(); return { startLineNumber: 1, startColumn: 1, endLineNumber: n, endColumn: this.getLineMaxColumn(n) } }
+  private emit(e: ContentEvent): void { this.events.push(e); for (const fn of [...this.listeners]) fn(e) }
+  setValue(text: string): void {
+    const range = this.getFullModelRange(), length = this.value.length
+    // As Monaco: a new text brings its own EOL (CRLF when most breaks are), "\n" for one without breaks.
+    const breaks = text.match(/\r\n|\r|\n/g) ?? []
+    this.eol = breaks.filter(b => b === '\r\n').length * 2 > breaks.length ? '\r\n' : '\n'
+    this.value = this.normalize(text)
+    this.emit({ isFlush: true, changes: [{ range, rangeOffset: 0, rangeLength: length, text: this.value }] })
+  }
+  /** Ranges of the text before the edit; applied from the last to the first, as Monaco does. */
+  applyEdits(ops: { range: Range; text: string }[]): void {
+    const changes = ops.map(op => {
+      const from = this.getOffsetAt({ lineNumber: op.range.startLineNumber, column: op.range.startColumn })
+      const to = this.getOffsetAt({ lineNumber: op.range.endLineNumber, column: op.range.endColumn })
+      return { range: op.range, rangeOffset: from, rangeLength: to - from, text: this.normalize(op.text) }
+    }).sort((a, b) => b.rangeOffset - a.rangeOffset)
+    for (const c of changes) this.value = this.value.slice(0, c.rangeOffset) + c.text + this.value.slice(c.rangeOffset + c.rangeLength)
+    this.emit({ isFlush: false, changes })
+  }
+  onDidChangeContent(fn: (e: ContentEvent) => void): { dispose(): void } { this.listeners.add(fn); return { dispose: () => { this.listeners.delete(fn) } } }
+  dispose(): void { this.disposed = true; models.delete(this.uri.toString()) }
+  disposed = false
 }
 
 const models = new Map<string, FakeModel>()
@@ -85,7 +147,7 @@ export class FakeEditor {
   }
   /** The person types: nothing happens in a read-only editor, as in Monaco. */
   type(text: string): void { if (this.options.readOnly !== true) this.model.setValue(text) }
-  executeEdits(_source: string, edits: { text: string }[]): void { for (const e of edits) this.type(e.text) }
+  executeEdits(_source: string, edits: { text: string }[]): void { for (const e of edits) this.model.setValue(e.text) }
   getModel(): FakeModel { return this.model }
   setModel(model: FakeModel): void { this.model.listeners.delete(this.changed); this.model = model; model.listeners.add(this.changed) }
   updateOptions(o: Record<string, unknown>): void { Object.assign(this.options, o) }
@@ -112,6 +174,91 @@ export class FakeEditor {
   dispose(): void { this.model.listeners.delete(this.changed); editors.delete(this) }
 }
 
+type MdChange = { from: number; to: number; insert: string }
+type MdOptions = { text: string; mode: string; wordWrap: boolean; lineNumbers: boolean; onChange(c: { text(): string; changes: MdChange[]; origin: 'user' | 'external' }): void; onFocus?(): void; onBlur?(): void }
+
+/** The smallest replacement from `a` to `b`. */
+function diff(a: string, b: string): MdChange | null {
+  if (a === b) return null
+  const max = Math.min(a.length, b.length)
+  let p = 0
+  while (p < max && a[p] === b[p]) p++
+  let s = 0
+  while (s < max - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++
+  return { from: p, to: a.length - s, insert: b.slice(p, b.length - s) }
+}
+
+/** The markdown editor (app/renderer/md-editor/editor.ts MdEditor) without the DOM: a text, its modes and its undo steps. */
+export class FakeMd {
+  readonly dom = new FakeElement('div')
+  private value: string
+  mode: string
+  readOnly = false
+  wordWrap: boolean
+  lineNumbers: boolean
+  disposed = false
+  /** Texts before each step, for undo (typing and external edits alike, as CodeMirror's history keeps both). */
+  private readonly undoStack: string[] = []
+  /** Every external edit applied (the mirror from the model). */
+  readonly external: (MdChange[] | { fullText: string })[] = []
+  restored: unknown
+  private readonly opts: MdOptions
+  constructor(opts: MdOptions) { this.opts = opts; this.value = opts.text.replace(/\r\n?/g, '\n'); this.mode = opts.mode; this.wordWrap = opts.wordWrap; this.lineNumbers = opts.lineNumbers; mds.add(this) }
+  /** The person types: the whole text becomes `next` (one step), told as the smallest change. */
+  type(next: string): void {
+    if (this.readOnly) return
+    const c = diff(this.value, next)
+    if (!c) return
+    this.undoStack.push(this.value)
+    this.value = next
+    this.opts.onChange({ text: () => this.value, changes: [c], origin: 'user' })
+  }
+  /** Ctrl+Z: the last step undone, which is typing as far as the panel knows. */
+  undo(): boolean {
+    const prev = this.undoStack.pop()
+    if (prev === undefined) return false
+    const c = diff(this.value, prev)!
+    this.value = prev
+    this.opts.onChange({ text: () => this.value, changes: [c], origin: 'user' })
+    return true
+  }
+  get undoDepth(): number { return this.undoStack.length }
+  getText(): string { return this.value }
+  applyExternal(input: MdChange[] | { fullText: string }): void {
+    this.external.push(input)
+    let next: string
+    if (Array.isArray(input)) {
+      next = this.value
+      for (const c of [...input].sort((a, b) => b.from - a.from)) next = next.slice(0, c.from) + c.insert + next.slice(c.to)
+    } else next = input.fullText
+    if (next === this.value) return
+    const changes = Array.isArray(input) ? input : [diff(this.value, next)!]
+    this.undoStack.push(this.value)
+    this.value = next
+    this.opts.onChange({ text: () => this.value, changes, origin: 'external' })
+  }
+  setMode(m: string): void { this.mode = m }
+  getMode(): string { return this.mode }
+  setAppearance(): void {}
+  setWordWrap(b: boolean): void { this.wordWrap = b }
+  setLineNumbers(b: boolean): void { this.lineNumbers = b }
+  setBigHeadings(): void {}
+  setRichFont(): void {}
+  setRichWidth(): void {}
+  setReadOnly(b: boolean): void { this.readOnly = b }
+  topLine(): number { return 0 }
+  scrollToLine(): void {}
+  reveal(): void {}
+  getViewState(): unknown { return { v: 1, selection: { ranges: [{ anchor: 0, head: 0 }], main: 0 }, top: 0 } }
+  restoreViewState(s: unknown): void { this.restored = s }
+  headings(): [] { return [] }
+  focus(): void {}
+  hasFocus(): boolean { return false }
+  layout(): void {}
+  dispose(): void { this.disposed = true; mds.delete(this) }
+}
+const mds = new Set<FakeMd>()
+
 const uriOf = (path: string): { toString(): string } => ({ toString: () => `file:///${path.replace(/\\/g, '/')}` })
 const monaco = {
   Uri: { file: uriOf },
@@ -126,7 +273,7 @@ const monaco = {
 }
 
 const g = globalThis as unknown as Record<string, unknown>
-g.__noteRig = { monaco }
+g.__noteRig = { monaco, createMarkdownEditor: (_parent: unknown, opts: MdOptions) => new FakeMd(opts) }
 g.document = { createElement: (tag: string) => new FakeElement(tag), activeElement: null }
 g.requestAnimationFrame = (fn: () => void) => { fn(); return 0 }
 
@@ -135,6 +282,7 @@ const STUBS: Record<string, string> = {
   './monaco.ts': source('export const monaco = globalThis.__noteRig.monaco; export const defineTheme = () => "t"; export const THEME_NAME = "t"'),
   './monaco-links.ts': source('export const installNoteLinkMenu = () => {}'),
   './icons.ts': source('export const setIcon = () => {}'),
+  './md-editor/editor.ts': source('export const createMarkdownEditor = (...a) => globalThis.__noteRig.createMarkdownEditor(...a)'),
 }
 registerHooks({
   resolve: (specifier, context, next) => {
@@ -179,6 +327,10 @@ export class Rig {
   /** Replaces the question while set. */
   onAsk: (() => Promise<Choice>) | undefined
   private readonly open = new Set<Note>()
+  /** Every view change told to the host: the panel's view state and its own mode, as the pane params get them. */
+  readonly views: { view: unknown; mode: string | undefined }[] = []
+  /** The markdown mode of the general setting. */
+  markdownMode = 'rich'
   /** A path of this rig's own (Monaco's models are global). */
   readonly path = `C:\\notes\\${++seq}\\a.md`
 
@@ -203,7 +355,9 @@ export class Rig {
     getScheme: () => 'dark', getAppearance: () => ({ ligatures: false, fontFamily: 'x', fontSize: 12, lineHeight: 1.2, fontWeight: 400 }),
     getWordWrap: () => true, toggleWordWrap() {}, getMinimap: () => false, getLineNumbers: () => true,
     saveAsFailed: async (message: string): Promise<void> => { this.saveAsFailures.push(message) },
-    onFocus() {}, onViewChange() {}, onDirtyChange() {}, onSourceChange() {}, onScroll() {}, onPathChange() {},
+    onFocus() {}, onDirtyChange() {}, onSourceChange() {}, onScroll() {}, onPathChange() {},
+    onViewChange: (n: Note): void => { this.views.push({ view: n.viewState(), mode: n.modeOverride }) },
+    getMarkdownMode: () => this.markdownMode, openLink() {},
     askConflict: (): Promise<Choice> => {
       if (this.onAsk) return this.onAsk()
       const g = gate<Choice>()
@@ -212,10 +366,10 @@ export class Rig {
     },
   }
 
-  async note(path = this.path): Promise<Note> {
+  async note(path = this.path, extra: Record<string, unknown> = {}): Promise<Note> {
     const n = new NotePanel(this.host)
     const api = { id: `note:${++seq}`, isActive: false, onDidActiveChange: () => none, setTitle() {} }
-    n.init({ api, params: { note: { path } } })
+    n.init({ api, params: { note: { path, ...extra } } })
     this.open.add(n)
     await drain()
     return n
@@ -232,7 +386,7 @@ export class Rig {
   async conflict(first = 'first', typed = 'mine', theirs = 'theirs'): Promise<Note> {
     this.disk.set(this.path, first)
     const n = await this.note()
-    n.editor!.type(typed)
+    typeIn(n, typed)
     await this.outside(n, theirs)
     return n
   }
@@ -246,6 +400,22 @@ export class Rig {
   get onDisk(): string | undefined { return this.disk.get(this.path) }
 
   closeAll(): void { for (const n of this.open) n.dispose() }
+}
+
+/**
+ * The person types in the note's editor, whichever draws it: its whole text becomes `text`. A markdown note that was not
+ * read has no editor yet: there is nothing to type into.
+ */
+export function typeIn(n: Note, text: string): void {
+  if (n.md) n.md.type(text)
+  else n.editor?.type(text)
+}
+
+/** The shared model of a file (what other tabs, a reload or a search change). */
+export function modelOf(path: string): FakeModel {
+  const m = models.get(uriOf(path).toString())
+  if (!m) throw new Error(`sem modelo para ${path}`)
+  return m
 }
 
 /** The texts a note shows over its editor (nothing while the state card is hidden). */

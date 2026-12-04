@@ -2,7 +2,7 @@
 // NotePanel runs over a disk the test holds (support/note-panel-rig.ts).
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { drain, FAILED_READ, gate, pass, Rig, type Note, type Written } from './support/note-panel-rig.ts'
+import { drain, FAILED_READ, gate, pass, Rig, type Note, type Written, typeIn } from './support/note-panel-rig.ts'
 
 let rig: Rig
 let other: string
@@ -71,7 +71,7 @@ test('a conflict that came during the write says that the copy was written', asy
   const n: Note = await rig.note()
   const write = gate<Written>()
   rig.onWrite = () => write.promise
-  n.editor!.type('mine')
+  typeIn(n, 'mine')
   const done = n.saveAs(other)
   await drain()
   await rig.outside(n, 'theirs')
@@ -84,7 +84,7 @@ test('a conflict that came during the write says that the copy was written', asy
 test('it works: nothing is shown', async () => {
   rig.disk.set(rig.path, 'first')
   const n = await rig.note()
-  n.editor!.type('mine')
+  typeIn(n, 'mine')
   assert.equal(await n.saveAs(other), true)
   await pass(1000)
   assert.deepEqual([rig.saveAsFailures, n.path, rig.disk.get(other), n.dirty], [[], other, 'mine', false])

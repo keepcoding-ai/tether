@@ -3,7 +3,7 @@
 // (support/note-panel-rig.ts).
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { covered, drain, FAILED_READ, gate, pass, Rig, shownButton, shownTexts, type Note, type Written } from './support/note-panel-rig.ts'
+import { covered, drain, FAILED_READ, gate, pass, Rig, shownButton, shownTexts, type Note, type Written, typeIn } from './support/note-panel-rig.ts'
 
 let rig: Rig
 beforeEach(() => { mock.timers.enable({ apis: ['setTimeout'] }); mock.method(console, 'error', () => {}); rig = new Rig() })
@@ -26,7 +26,7 @@ async function postponed(): Promise<[Note, Note]> {
   rig.disk.set(rig.path, 'first')
   const a = await rig.note()
   const b = await rig.note()
-  a.editor!.type('mine')
+  typeIn(a, 'mine')
   await rig.outside(a, 'theirs')
   await rig.answer(undefined)
   return [a, b]
@@ -37,10 +37,10 @@ test('a failed write does not cover the text, in any tab, and goes when a write 
   const a = await rig.note()
   const b = await rig.note()
   rig.onWrite = () => ({ ok: false, message: 'EBUSY' })
-  a.editor!.type('mine')
+  typeIn(a, 'mine')
   await pass(400)
   for (const n of [a, b]) assert.deepEqual(notices(n), [WRITE])
-  b.editor!.type('mine, more')
+  typeIn(b, 'mine, more')
   assert.equal(a.text, 'mine, more', 'it can still be edited')
   rig.onWrite = undefined
   await pass(2000)
@@ -53,7 +53,7 @@ test('a failed write, then a failed read, then neither: each takes the other\'s 
   rig.disk.set(rig.path, 'first')
   const n = await rig.note()
   rig.onWrite = () => ({ ok: false, message: 'EBUSY' })
-  n.editor!.type('mine')
+  typeIn(n, 'mine')
   await pass(400)
   rig.onRead = () => FAILED_READ
   await pass(2000)
@@ -167,7 +167,7 @@ test('a postponed conflict and a failed write show together, in every tab', asyn
   const c = await rig.note(to)
   const write = gate<Written>()
   rig.onWrite = () => write.promise
-  c.editor!.type('other, more')
+  typeIn(c, 'other, more')
   await pass(400)
   rig.disk.set(to, 'theirs')
   a.setPath(to)

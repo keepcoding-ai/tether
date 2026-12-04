@@ -2,7 +2,7 @@
 // holds the write until a read works. The real NotePanel runs over a disk the test holds (support/note-panel-rig.ts).
 import { afterEach, beforeEach, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { covered, drain, FAILED_READ, gate, pass, Rig, shownTexts, type Note, type Read, type Written } from './support/note-panel-rig.ts'
+import { covered, drain, FAILED_READ, gate, pass, Rig, shownTexts, type Note, type Read, type Written, typeIn } from './support/note-panel-rig.ts'
 
 let rig: Rig
 beforeEach(() => { mock.timers.enable({ apis: ['setTimeout'] }); mock.method(console, 'error', () => {}); rig = new Rig() })
@@ -17,7 +17,7 @@ async function opened(text = 'first'): Promise<Note> {
 
 /** Types and lets the autosave run. */
 async function saved(n: Note, text: string): Promise<void> {
-  n.editor!.type(text)
+  typeIn(n, text)
   await pass(400)
 }
 
@@ -29,7 +29,7 @@ describe('the file changed and no notice came', () => {
   ] as const) {
     test(`${how}: asks, and writes nothing`, async () => {
       const n = await opened()
-      n.editor!.type('mine')
+      typeIn(n, 'mine')
       rig.disk.set(rig.path, 'theirs')
       await go(n)
       await drain()
@@ -52,7 +52,7 @@ describe('the file changed and no notice came', () => {
   test('another tab of the file', async () => {
     const a = await opened()
     const b = await rig.note()
-    a.editor!.type('mine')
+    typeIn(a, 'mine')
     rig.disk.set(rig.path, 'theirs')
     await b.save()
     assert.deepEqual([rig.onDisk, rig.questions.length], ['theirs', 1])
@@ -60,7 +60,7 @@ describe('the file changed and no notice came', () => {
 
   test('a missing file that appeared', async () => {
     const n = await rig.note()
-    n.editor!.type('mine')
+    typeIn(n, 'mine')
     rig.disk.set(rig.path, 'theirs')
     await pass(400)
     assert.deepEqual([rig.onDisk, rig.questions.length], ['theirs', 1])
@@ -68,7 +68,7 @@ describe('the file changed and no notice came', () => {
 
   test('it holds the editor\'s text: saved, with no write', async () => {
     const n = await opened()
-    n.editor!.type('mine')
+    typeIn(n, 'mine')
     rig.disk.set(rig.path, 'mine')
     await pass(400)
     assert.deepEqual([rig.writes.length, n.dirty, rig.questions.length], [0, false, 0])
@@ -77,11 +77,11 @@ describe('the file changed and no notice came', () => {
   test('the edit was undone during the read: the note shows the disk', async () => {
     const n = await opened()
     const read = gate<Read>()
-    n.editor!.type('mine')
+    typeIn(n, 'mine')
     rig.disk.set(rig.path, 'theirs')
     rig.onRead = () => read.promise
     await pass(400)
-    n.editor!.type('first')
+    typeIn(n, 'first')
     rig.onRead = undefined
     read.open(rig.readDisk(rig.path))
     await pass(400)
@@ -97,7 +97,7 @@ describe('an older text of ours put back from outside is a version of the disk l
       const n = await r.note()
       await saved(n, 'one')
       await saved(n, 'two')
-      n.editor!.type('three')
+      typeIn(n, 'three')
       if (told) await r.outside(n, 'one')
       else r.disk.set(r.path, 'one')
       await pass(400)
@@ -121,7 +121,7 @@ describe('our own writes are never a conflict', () => {
     const b = await rig.note()
     for (const text of ['o', 'on', 'one', 'one ', 'one t', 'one two']) {
       await saved(text.length % 2 ? a : b, text)
-      a.editor!.type(`${text}…`)
+      typeIn(a, `${text}…`)
       void a.onExternalChange()
       await drain()
     }
@@ -134,7 +134,7 @@ describe('our own writes are never a conflict', () => {
     const read = gate<Read>()
     rig.onRead = () => read.promise
     await saved(n, 'one')
-    n.editor!.type('one two')
+    typeIn(n, 'one two')
     rig.onRead = undefined
     read.open(rig.readDisk(rig.path))
     await pass(400)
@@ -146,7 +146,7 @@ describe('our own writes are never a conflict', () => {
     const write = gate<Written>()
     rig.onWrite = () => write.promise
     await saved(n, 'one')
-    n.editor!.type('one two')
+    typeIn(n, 'one two')
     rig.disk.set(rig.path, 'one') // the write landed, its answer is on the way
     void n.onExternalChange()
     await pass(400)
@@ -166,7 +166,7 @@ describe('our own writes are never a conflict', () => {
       rig.disk.set(to, landed ? 'one' : 'first')
       rig.disk.delete(rig.path)
       n.setPath(to)
-      n.editor!.type('one two')
+      typeIn(n, 'one two')
       rig.onWrite = undefined
       await pass(400)
       assert.deepEqual([rig.questions.length, rig.disk.get(to), n.dirty], [0, 'one two', false])
@@ -204,7 +204,7 @@ describe('our own writes are never a conflict', () => {
     test(`the page stayed after a flush (${landed ? 'it landed' : 'it was lost'})`, async () => {
       const n = await opened()
       await saved(n, 'one')
-      n.editor!.type('two')
+      typeIn(n, 'two')
       n.flush()
       if (!landed) rig.disk.set(rig.path, 'one')
       await saved(n, 'three')
@@ -220,7 +220,7 @@ describe('our own writes are never a conflict', () => {
       if (phase === 'read') rig.onRead = () => read.promise
       else rig.onWrite = () => write.promise
       await saved(n, 'one')
-      n.editor!.type('two')
+      typeIn(n, 'two')
       n.flush()
       assert.equal(rig.onDisk, 'two')
       rig.onRead = undefined
@@ -240,7 +240,7 @@ describe('our own writes are never a conflict', () => {
     const write = gate<Written>()
     rig.onWrite = async () => { await write.promise; return { ok: true, mtimeMs: 0 } }
     await saved(n, 'one')
-    n.editor!.type('two')
+    typeIn(n, 'two')
     n.flush()
     rig.onWrite = undefined
     write.open({ ok: true, mtimeMs: 0 })
@@ -280,7 +280,7 @@ describe('a failed read holds the write', () => {
 
   test('after a notice: the pending save waits for a read, which finds the other version', async () => {
     const n = await opened()
-    n.editor!.type('mine')
+    typeIn(n, 'mine')
     rig.onRead = () => FAILED_READ
     await rig.outside(n, 'theirs')
     await pass(5000)

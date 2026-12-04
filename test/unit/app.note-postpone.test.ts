@@ -3,7 +3,7 @@
 // NotePanel runs over a disk the test holds (support/note-panel-rig.ts).
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { covered, drain, FAILED_READ, gate, pass, Rig, shownButton, shownTexts, type FakeElement, type Note, type Read } from './support/note-panel-rig.ts'
+import { covered, drain, FAILED_READ, gate, pass, Rig, shownButton, shownTexts, type FakeElement, type Note, type Read, typeIn } from './support/note-panel-rig.ts'
 import { noteConflictChoice } from '../../extensions/note/conflict-choice.ts'
 
 let rig: Rig
@@ -28,7 +28,7 @@ async function postponed(): Promise<Note> {
 
 test('the question stays closed, nothing is written, and the notice does not cover the editor', async () => {
   const n = await postponed()
-  n.editor!.type('mine, more')
+  typeIn(n, 'mine, more')
   await pass(10_000)
   await n.save()
   assert.equal(await n.settle(), false)
@@ -126,7 +126,7 @@ test('the disk came to hold the editor\'s text: settled, and the notice goes', a
   const n = await postponed()
   await rig.outside(n, 'mine')
   assert.deepEqual([n.dirty, shownTexts(n), rig.questions.length, rig.writes.length], [false, [], 1, 0])
-  n.editor!.type('mine, more')
+  typeIn(n, 'mine, more')
   await pass(1000)
   assert.equal(rig.onDisk, 'mine, more')
 })
@@ -135,7 +135,7 @@ test('every tab of the file shows the notice, one opened later too, and any of t
   rig.disk.set(rig.path, 'first')
   const a = await rig.note()
   const b = await rig.note()
-  a.editor!.type('mine')
+  typeIn(a, 'mine')
   await rig.outside(a, 'theirs')
   await esc()
   const c = await rig.note()
@@ -155,7 +155,7 @@ test('the tab that asked closed: another one settles it', async () => {
   rig.disk.set(rig.path, 'first')
   const a = await rig.note()
   const b = await rig.note()
-  a.editor!.type('mine')
+  typeIn(a, 'mine')
   await rig.outside(a, 'theirs')
   a.dispose() // with the question open
   await esc()
@@ -185,7 +185,7 @@ test('one of two tabs renamed while postponed: each file has its own conflict to
   rig.disk.set(rig.path, 'first')
   const a = await rig.note()
   const b = await rig.note()
-  a.editor!.type('mine')
+  typeIn(a, 'mine')
   await rig.outside(a, 'theirs')
   await esc()
   const to = `${rig.path}.renamed.md`
@@ -207,7 +207,7 @@ test('renamed with the question open, then Esc: both files keep a notice of thei
   rig.disk.set(rig.path, 'first')
   const a = await rig.note()
   const b = await rig.note()
-  a.editor!.type('mine')
+  typeIn(a, 'mine')
   await rig.outside(a, 'theirs')
   const to = `${rig.path}.renamed.md`
   rig.disk.set(to, 'theirs')

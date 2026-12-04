@@ -3,7 +3,7 @@
 // disk the test holds (support/note-panel-rig.ts).
 import { afterEach, beforeEach, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { drain, FAILED_READ, gate, pass, Rig, shownTexts, type Read, type Written } from './support/note-panel-rig.ts'
+import { drain, FAILED_READ, gate, pass, Rig, shownTexts, type Read, type Written, typeIn } from './support/note-panel-rig.ts'
 import { noteConflictChoice } from '../../extensions/note/conflict-choice.ts'
 
 let rig: Rig
@@ -15,7 +15,7 @@ describe('while the question is open nothing writes over the file', () => {
     const n = await rig.conflict()
     assert.equal(rig.questions.length, 1)
     await pass(1000)
-    n.editor!.type('mine, more')
+    typeIn(n, 'mine, more')
     await pass(1000)
     await n.save()
     assert.equal(await n.settle(), false)
@@ -29,7 +29,7 @@ describe('while the question is open nothing writes over the file', () => {
     rig.disk.set(rig.path, 'first')
     const n = await rig.note()
     rig.onWrite = () => ({ ok: false, message: 'EBUSY' })
-    n.editor!.type('mine')
+    typeIn(n, 'mine')
     await pass(400)
     assert.equal(rig.writes.length, 1)
     rig.onWrite = undefined
@@ -79,7 +79,7 @@ describe('while the question is open nothing writes over the file', () => {
     rig.disk.set(to, 'theirs')
     rig.disk.delete(rig.path)
     n.setPath(to)
-    n.editor!.type('mine, renamed')
+    typeIn(n, 'mine, renamed')
     await pass(1000)
     assert.equal(rig.disk.get(to), 'theirs')
     assert.equal(rig.questions.length, 1, 'the question on screen is still the one')
@@ -93,7 +93,7 @@ describe('while the question is open nothing writes over the file', () => {
     rig.disk.set(rig.path, 'first')
     const a = await rig.note()
     const b = await rig.note()
-    a.editor!.type('mine')
+    typeIn(a, 'mine')
     await rig.outside(a, 'theirs')
     await pass(1000)
     await b.save()
@@ -120,9 +120,9 @@ describe('the choice', () => {
     rig.disk.set(rig.path, 'first')
     const a = await rig.note()
     const b = await rig.note()
-    a.editor!.type('mine')
+    typeIn(a, 'mine')
     await rig.outside(a, 'theirs')
-    b.editor!.type('mine, more')
+    typeIn(b, 'mine, more')
     await pass(1000)
     rig.questions[0]!.open('keep')
     await pass(1000)
@@ -135,7 +135,7 @@ describe('the choice', () => {
     rig.disk.set(rig.path, 'first')
     const a = await rig.note()
     const b = await rig.note()
-    a.editor!.type('mine')
+    typeIn(a, 'mine')
     await rig.outside(a, 'theirs')
     rig.questions[0]!.open('reload')
     await drain()
@@ -187,7 +187,7 @@ describe('the choice', () => {
     rig.onAsk = () => Promise.reject(new Error('dialog'))
     rig.disk.set(rig.path, 'first')
     const n = await rig.note()
-    n.editor!.type('mine')
+    typeIn(n, 'mine')
     rig.disk.set(rig.path, 'theirs')
     void n.onExternalChange().catch(() => {}) // today it rejects; the failure is the one below
     await pass(1000)
@@ -211,10 +211,10 @@ describe('the choice', () => {
     rig.disk.set(rig.path, 'first')
     const a = await rig.note()
     const b = await rig.note()
-    a.editor!.type('mine')
+    typeIn(a, 'mine')
     await rig.outside(a, 'theirs')
     a.dispose()
-    b.editor!.type('mine, b')
+    typeIn(b, 'mine, b')
     await pass(1000)
     assert.equal(rig.onDisk, 'theirs')
     rig.questions[0]!.open('keep')
@@ -235,7 +235,7 @@ describe('a write and a change at the same time', () => {
   test('told of a change, the note reads the file before any write starts', async () => {
     rig.disk.set(rig.path, 'first')
     const n = await rig.note()
-    n.editor!.type('mine')
+    typeIn(n, 'mine')
     const read = gate<Read>()
     rig.onRead = () => read.promise
     rig.disk.set(rig.path, 'theirs')
@@ -253,9 +253,9 @@ describe('a write and a change at the same time', () => {
     const n = await rig.note()
     const write = gate<Written>()
     rig.onWrite = () => write.promise
-    n.editor!.type('mine')
+    typeIn(n, 'mine')
     await pass(400)
-    n.editor!.type('mine, more')
+    typeIn(n, 'mine, more')
     await rig.outside(n, 'theirs')
     rig.onWrite = undefined
     write.open({ ok: false, message: 'EBUSY' })
@@ -268,10 +268,10 @@ describe('a write and a change at the same time', () => {
 test('without a conflict, flush and dispose still write what is pending', async () => {
   rig.disk.set(rig.path, 'first')
   const a = await rig.note()
-  a.editor!.type('one')
+  typeIn(a, 'one')
   a.flush()
   assert.equal(rig.onDisk, 'one')
-  a.editor!.type('two')
+  typeIn(a, 'two')
   a.dispose()
   assert.equal(rig.onDisk, 'two')
 })
@@ -280,7 +280,7 @@ test('without a conflict, the text of a closed tab is written by the other tab o
   rig.disk.set(rig.path, 'first')
   const a = await rig.note()
   const b = await rig.note()
-  a.editor!.type('one')
+  typeIn(a, 'one')
   a.dispose()
   await pass(1000)
   assert.deepEqual([rig.onDisk, b.dirty], ['one', false])

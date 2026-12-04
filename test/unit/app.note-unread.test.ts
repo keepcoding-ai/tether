@@ -3,7 +3,7 @@
 // (support/note-panel-rig.ts).
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { drain, FAILED_READ, gate, pass, Rig, shownButton, shownTexts, type Note, type Read } from './support/note-panel-rig.ts'
+import { drain, FAILED_READ, gate, pass, Rig, shownButton, shownTexts, type Note, type Read, typeIn, modelOf } from './support/note-panel-rig.ts'
 
 let rig: Rig
 beforeEach(() => { mock.timers.enable({ apis: ['setTimeout'] }); mock.method(console, 'error', () => {}); rig = new Rig() })
@@ -22,7 +22,7 @@ test('a failed read shows the error with "Tentar de novo" and takes no edit', as
   assert.equal(n.isReady, false)
   assert.ok(shownTexts(n).includes('Não foi possível ler a nota'))
   assert.ok(shownButton(n, 'Tentar de novo'))
-  n.editor!.type('mine')
+  typeIn(n, 'mine')
   assert.equal(n.text, '')
   n.focus()
   assert.equal(shownButton(n, 'Tentar de novo')!.focusCount, 1, 'the keyboard goes to the button')
@@ -30,7 +30,7 @@ test('a failed read shows the error with "Tentar de novo" and takes no edit', as
 
 test('no path writes: autosave, "Salvar nota", "Salvar nota como…", settle, flush, dispose', async () => {
   const n = await unread()
-  n.editor!.getModel().setValue('not from the file') // something other than the keyboard changes the shared model
+  modelOf(n.path).setValue('not from the file') // something other than the keyboard changes the shared model
   await pass(5000)
   await n.save()
   assert.equal(await n.saveAs(`${rig.path}.other.md`), false)
@@ -72,7 +72,7 @@ test('"Tentar de novo": failing again, a double click, then the text', async () 
   assert.deepEqual([n.text, n.isReady, n.dirty], ['theirs', true, false])
   assert.deepEqual(shownTexts(n), [])
   assert.deepEqual(rig.watched, [rig.path])
-  n.editor!.type('mine')
+  typeIn(n, 'mine')
   await pass(1000)
   assert.equal(rig.onDisk, 'mine')
 })
@@ -92,7 +92,7 @@ test('closed during the new read: nothing happens', async () => {
 test('a missing file is an empty note that the first key creates; an empty file is an empty note', async () => {
   const missing = await rig.note()
   assert.deepEqual([missing.isReady, missing.text, shownTexts(missing)], [true, '', []])
-  missing.editor!.type('m')
+  typeIn(missing, 'm')
   await pass(1000)
   assert.equal(rig.onDisk, 'm')
   const emptyPath = `${rig.path}.empty.md`
@@ -106,7 +106,7 @@ test('a missing file is an empty note that the first key creates; an empty file 
 test('another tab holds the file: the failed one changes neither its text nor the disk', async () => {
   rig.disk.set(rig.path, 'theirs')
   const a = await rig.note()
-  a.editor!.type('mine')
+  typeIn(a, 'mine')
   rig.onRead = () => FAILED_READ
   const b = await rig.note()
   assert.deepEqual([a.text, b.isReady], ['mine', false])
