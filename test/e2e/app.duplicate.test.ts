@@ -364,10 +364,16 @@ test('new panel: "Novo painel…" chooses; "Duplicar painel" clones profile + fo
       'Novo', 'Dormir', 'Pasta e link', 'Ajustes', '—',
       'Fechar painel…',
     ]
-    // (the computer extension adds its own row when it is up: not what this test is about)
-    const rootRows = async (): Promise<string[]> => (await ctxRows(page)).filter(r => r !== 'Uso do computador')
-    assert.deepEqual(await rootRows(), want)
     const submenuRows = async (group: string): Promise<string[]> => ctxRows(page, `xpath=//ul[@id='ctx-menu']/li[contains(@class,'sub')][./text()[normalize-space()="${group}"]]/ul/li`)
+    // (the computer extension adds its own row to the "Agente" group when it is up: not what this test is about; with it the
+    // group is a submenu, without it the owner's row stands in the line)
+    const rootRows = async (): Promise<string[]> => {
+      const rows = await ctxRows(page)
+      if (rows[0] !== 'Agente') return rows
+      assert.deepEqual((await submenuRows('Agente')).filter(r => r !== 'Uso do computador' && r !== '—'), ['Dar esta guia a um agente…'])
+      return ['Dar esta guia a um agente…', ...rows.slice(1)]
+    }
+    assert.deepEqual(await rootRows(), want)
     assert.deepEqual(await submenuRows('Novo'), ['Novo painel…', 'Duplicar painel à direita', 'Duplicar painel abaixo', 'Novo painel na borda do quadro…', 'Novo quadro…'])
     assert.deepEqual(await submenuRows('Pasta e link'), ['Copiar link do painel', 'Copiar pasta', 'Abrir pasta no Explorer'])
     assert.deepEqual(await submenuRows('Ajustes'), ['Trocar perfil…', 'Emblema…', 'Mostrar barra de status'])
