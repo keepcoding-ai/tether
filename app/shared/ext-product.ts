@@ -13,7 +13,7 @@ export interface ProductExtensions {
 }
 
 export const PRODUCT_EXTENSIONS: ProductExtensions = {
-  builtin: ['pause', 'settings-screen', 'keybindings-screen', 'note', 'skills'],
+  builtin: ['pause', 'settings-screen', 'keybindings-screen', 'perf-screen', 'note', 'skills'],
   default: [
     'claude', 'codex', 'soul', 'hands', 'explorer', 'search', 'quick-open', 'frame-pads', 'panel-pad-manager', 'processes',
     'context', 'for-agents', 'channels', 'browser', 'web-bridge', 'computer', 'remote', 'sync',

@@ -105,6 +105,7 @@ const EXPECTED: Array<[string, string, string | null, string | null, string | nu
   ['sessions.search', 'Buscar sessão…', 'Ctrl+Shift+J', null, 'false'],
   ['sessions.menu', 'Sessões…', null, null, 'false'],
   ['keybindings.show', 'Atalhos de teclado', 'Ctrl+K Ctrl+S', null, 'false'],
+  ['perf.show', 'Desempenho', null, null, 'false'],
   ['extensions.show', 'Extensões', null, null, 'false'],
   ['daemon.restart', 'Reiniciar o tetherd…', null, null, 'false'],
   ['theme.pick', 'Tema: claro, escuro ou automático…', 'Ctrl+K Ctrl+T', null, 'false'],
