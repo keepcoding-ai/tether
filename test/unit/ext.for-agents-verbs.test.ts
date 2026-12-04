@@ -450,7 +450,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
   test('command: on a pane of the owner at once; busy from the conductor; on its own pane deferred to the end of the turn', async () => {
     await quiet()
     const r = await call(A, 'command', { guia: p1, name: 'compact' })
-    assert.deepEqual([data(r).sent, data(r).proven], [true, true])
+    assert.deepEqual([data(r).sent, data(r).proven], [true, undefined])
     await waitUntil(() => screenOf(p1).includes('IN:"/compact"'), 10_000, '/compact typed')
     // With `return` the commanded pane is queued, not typed on the spot; it goes when the pane is idle.
     const rr = await call(A, 'command', { guia: p1, name: 'status', return: true })

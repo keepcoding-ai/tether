@@ -217,19 +217,16 @@ describe('PendingCommands with return', () => {
     assert.deepEqual(claims, [`claim:${PANE}`, `release:${PANE}:true`])
   })
 
-  test('with return, not proven by the probe: no watch, back to the queue once; the second time the owner is told', async () => {
+  test('with return, a command the conductor did not prove is typed once; the watch goes up and no "não rodou" reaches the owner', async () => {
     provenOk = false
     pending.add(PANE, OWNER, 'compact', undefined, true)
     await pending.flush()
-    assert.equal(fc.timers(), 0, 'no screen to hand back')
-    assert.equal(pending.count(PANE), 1, 'back in the queue')
-    assert.deepEqual(claims, [`claim:${PANE}`], 'the claim holds for the retry')
-    await fc.advance(2_000)
+    assert.equal(fc.timers(), 1, 'the watch is up')
+    assert.equal(pending.count(PANE), 0, 'out of the queue')
+    await fc.advance(10_000)
     await pending.flush()
-    assert.deepEqual(events.filter((e) => e.startsWith('type:')), ['type:compact', 'type:compact'])
-    assert.equal(pending.count(PANE), 0)
-    assert.equal(delivered.length, 1)
-    assert.match(delivered[0]!.msg.body, /comando \/compact: não rodou; a sonda não viu o comando na guia em duas tentativas/)
+    assert.deepEqual(events.filter((e) => e.startsWith('type:')), ['type:compact'], 'typed exactly once')
+    assert.deepEqual(delivered.filter((d) => /não rodou/.test(d.msg.body)), [], 'no failure notice')
     assert.deepEqual(claims, [`claim:${PANE}`, `release:${PANE}:true`])
   })
 

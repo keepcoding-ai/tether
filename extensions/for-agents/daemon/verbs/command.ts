@@ -15,8 +15,6 @@ import { awakeTarget, ok, commanded, optString, refuse, touch, wantString, GUIA_
 
 const GIVE_UP_MS = 5 * 60_000
 const POLL_MS = 500
-/** A command the probe did not see run goes back to the head once, after this long (the first try may still be landing). */
-const RETRY_AFTER_MS = 2_000
 
 interface Waiting {
   owner: string
@@ -26,10 +24,6 @@ interface Waiting {
   ret: boolean
   /** What held it at the last look, in words (said to the owner if it is given up). */
   heldBy?: string
-  /** Tries the probe did not prove (`proven: false`): one goes back to the queue, the second is given up. */
-  unproven?: number
-  /** Not tried again before this time (ms, the clock's): set when it goes back to the queue. */
-  retryAt?: number
 }
 
 /** A raw read as text, through a throwaway terminal (the incremental reader of the context ignores `since`). */
@@ -41,12 +35,11 @@ async function renderRaw(raw: ScreenRead): Promise<string> {
   } finally { readers.dispose() }
 }
 
-/** Runs the command through the conductor for `owner`. */
-export async function runCommand(deps: VerbDeps, owner: string, paneId: string, name: string, args: string | undefined): Promise<{ proven: boolean }> {
+/** Types the command through the conductor for `owner`, once: the tether is the hand and does not judge what the command does. */
+export async function runCommand(deps: VerbDeps, owner: string, paneId: string, name: string, args: string | undefined): Promise<void> {
   const target = targetOf(deps, paneId)
   const c = conductorFor(target, 'command')
-  const r = await c.command!(buildContext(deps as ContextDeps, owner, target), name, args)
-  return { proven: r.proven }
+  await c.command!(buildContext(deps as ContextDeps, owner, target), name, args)
 }
 
 /**
@@ -116,20 +109,18 @@ export class PendingCommands {
         const delegating = slot.turn === 'busy' && slot.delegating === true
         const busy = slot.turn === 'busy' && !(delegating && next.owner === paneId)
         next.heldBy = busy ? (delegating ? 'subagentes em background' : 'turno busy')
-          : next.retryAt !== undefined && this.clock.now() < next.retryAt ? 'nova tentativa (a sonda não viu o comando)'
-            : deps.gate.check(paneId, next.owner) !== undefined ? 'pessoa na guia'
-              : !deps.api.delivery.quiet(paneId) ? 'avisos do tether na caixa' : undefined
+          : deps.gate.check(paneId, next.owner) !== undefined ? 'pessoa na guia'
+            : !deps.api.delivery.quiet(paneId) ? 'avisos do tether na caixa' : undefined
         if (next.heldBy !== undefined) continue
         list.shift()
         if (next.ret) await this.fireWithReturn(deps, paneId, next)
         else {
           try {
-            const r = await runCommand(deps, next.owner, paneId, next.name, next.args)
+            await runCommand(deps, next.owner, paneId, next.name, next.args)
             touch(deps, paneId, next.owner, 'command')
-            if (!r.proven) await this.unproven(deps, paneId, next)
           } catch (e) { deps.api.log(`comando ${next.name} de ${paneId} falhou: ${(e as Error).message}`) }
         }
-        // The command was typed (or tried): the pane settles before a delivery or the ronda may start a turn there.
+        // The command was typed (or failed): the pane settles before a delivery or the ronda may start a turn there.
         if (list.length === 0) this.release(paneId, true)
       }
       for (const [paneId, list] of [...this.byPane]) if (list.length === 0) { this.byPane.delete(paneId); this.release(paneId, false) }
@@ -145,10 +136,8 @@ export class PendingCommands {
     const mark = deps.api.slots.readScreen(paneId).end
     const typedAt = this.clock.now()
     try {
-      const r = await runCommand(deps, next.owner, paneId, next.name, next.args)
+      await runCommand(deps, next.owner, paneId, next.name, next.args)
       touch(deps, paneId, next.owner, 'command')
-      // Not seen running: no screen to hand back yet (it goes back to the queue once, or the owner is told).
-      if (!r.proven) { await this.unproven(deps, paneId, next); return }
     } catch (e) {
       deps.api.log(`comando ${next.name} de ${paneId} falhou: ${(e as Error).message}`)
       await this.deliver(deps, next.owner, `comando ${label} falhou: ${(e as Error).message}`)
@@ -174,27 +163,6 @@ export class PendingCommands {
       const body = returnBody(label, result)
       if (body !== undefined) await this.deliver(deps, next.owner, body)
     }).catch((e: unknown) => { this.watches.delete(watch); deps.api.log(`retorno de ${next.name} em ${paneId} falhou: ${(e as Error).message}`) })
-  }
-
-  /**
-   * The probe did not see the command run: the first time it goes back to the head of the pane's queue with a new deadline
-   * (tried again after RETRY_AFTER_MS); the second time it is given up and the owner is told why.
-   */
-  private async unproven(deps: VerbDeps, paneId: string, next: Waiting): Promise<void> {
-    next.unproven = (next.unproven ?? 0) + 1
-    if (next.unproven === 1) {
-      deps.api.log(`comando ${next.name} de ${paneId} não provado pela sonda; de volta à fila uma vez`)
-      const now = this.clock.now()
-      next.since = now
-      next.retryAt = now + RETRY_AFTER_MS
-      delete next.heldBy
-      const list = this.byPane.get(paneId) ?? []
-      list.unshift(next)
-      this.byPane.set(paneId, list)
-      return
-    }
-    deps.api.log(`comando ${next.name} de ${paneId} não provado pela sonda pela segunda vez; desisto`)
-    await this.deliver(deps, next.owner, `comando /${next.name}: não rodou; a sonda não viu o comando na guia em duas tentativas`)
   }
 
   /** Ends the pane's reservation, if it has one: `typed` makes the pane settle first. */
@@ -249,8 +217,8 @@ export const commandVerb: VerbDef = {
       deps.pending.add(paneId, caller.slotId, name, extra, true)
       return ok(`Comando ${name} na fila da guia; vai quando o turno dela acabar e a pessoa estiver quieta, e o resultado volta como aviso.`, { deferred: true, return: true })
     }
-    const r = await runCommand(deps, caller.slotId, paneId, name, extra)
+    await runCommand(deps, caller.slotId, paneId, name, extra)
     touch(deps, paneId, caller.slotId, 'command')
-    return ok(`Comando ${name} enviado.`, { sent: true, proven: r.proven }, r.proven)
+    return ok(`Comando ${name} enviado.`, { sent: true })
   },
 }

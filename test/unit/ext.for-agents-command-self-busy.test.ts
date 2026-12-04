@@ -149,24 +149,19 @@ describe('PendingCommands: a command of oneself on a pane that stays busy', () =
     assert.deepEqual(order, [`claim:${PANE}`, `release:${PANE}:false`])
   })
 
-  test('not proven by the probe: back to the head once (new deadline, after a pause); the second time the owner is told', async () => {
+  test('a command the conductor did not prove is typed exactly once: no retry, no "não rodou" notice, the next one goes', async () => {
     proven = false
     pending.add(PANE, PANE, 'compact', undefined)
     pending.add(PANE, PANE, 'clear', undefined)
     delete slot.turn
     await pending.flush()
     assert.deepEqual(events, ['type:compact'])
-    assert.deepEqual(pending.held(PANE).map((h) => h.name), ['compact', 'clear'], 'back at the head')
-    assert.equal(pending.held(PANE)[0]!.since, new Date(fc.clock.now()).toISOString(), 'a new deadline')
+    assert.deepEqual(pending.held(PANE).map((h) => h.name), ['clear'], 'compact left the queue')
+    fc.advance(10_000)
     await pending.flush()
-    assert.deepEqual(events, ['type:compact'], 'not again at once')
-    assert.match(pending.held(PANE)[0]!.heldBy ?? '', /nova tentativa/)
-    fc.advance(2_000); await pending.flush()
-    assert.deepEqual(events, ['type:compact', 'type:compact'], 'the one retry')
-    assert.equal(delivered.length, 1)
-    assert.equal((delivered[0] as { msg: { body: string } }).msg.body, 'comando /compact: não rodou; a sonda não viu o comando na guia em duas tentativas')
-    assert.deepEqual(pending.held(PANE).map((h) => h.name), ['clear'], 'given up; the next one waits')
-    assert.deepEqual(order, [`claim:${PANE}`, 'deliver'], 'the claim stays for clear')
+    assert.deepEqual(events, ['type:compact', 'type:clear'], 'each typed once')
+    assert.deepEqual(delivered, [], 'nothing said to the owner')
+    assert.deepEqual(order, [`claim:${PANE}`, `release:${PANE}:true`])
   })
 
   test('real AttentionState: done with a background subagent keeps the turn busy and says the main turn ended', () => {
