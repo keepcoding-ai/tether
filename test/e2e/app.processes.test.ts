@@ -3,7 +3,7 @@
 // started through the CLI as an agent would:
 //   - the empty state; a process started by the CLI shows up without a reload; summary and groups;
 //   - Parar and Iniciar by the buttons (the history says "você (pelo app)");
-//   - a process killed from outside goes to "Pedem atenção" with its code, the icon counts 1, and seeing the pad clears it;
+//   - a process killed from outside goes to "Pedem atenção" with its code, the icon counts 1, and opening its output clears it (showing the pad does not);
 //   - looking never acts: opening the pad, switching views, the "⋯", opening and closing the output pane change no pid,
 //     no run, and add no event to any history;
 //   - a restart over someone else's use opens the dialog with the board, waiting is the default (and waits), "Reiniciar
@@ -184,11 +184,22 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     assert.deepEqual(crashed.actions, ['Ver saída', 'Iniciar', 'more'])
     assert.equal((await proc('crash'))!.attention, true)
     await win.evaluate(() => window.__tether.processesOpenPad())
-    await until('badge cleared by seeing the pad', async () => (await pad()).badge === null)
-    await until('attention cleared in tetherd', async () => !(await proc('crash'))!.attention)
+    // the board opens with the notice still unseen: showing the pad clears nothing
+    await sleep(800)
     v = await pad()
+    assert.equal(v.badge?.count, 1)
+    assert.equal(await groupOf('crash'), 'attention')
+    assert.equal((await proc('crash'))!.attention, true)
     assert.deepEqual(v.groups.map(g => g.title.replace(/\d+$/, '')), ['Pedem atenção', 'Rodando', 'Parados'])
     assert.match(v.summary, /^1 rodando · 1 pede atenção · 1 parado/)
+    // opening its output is the look: the notice clears and the row moves to "Parados"
+    await click('crash', 'output')
+    await until('badge cleared by seeing the output', async () => (await pad()).badge === null)
+    await until('attention cleared in tetherd', async () => !(await proc('crash'))!.attention)
+    await until('crash moved to stopped', async () => (await groupOf('crash')) === 'stopped')
+    v = await pad()
+    assert.deepEqual(v.groups.map(g => g.title.replace(/\d+$/, '')), ['Rodando', 'Parados'])
+    assert.match(v.summary, /^1 rodando · 2 parados/)
 
     // ---- looking never acts ----
     const snapshot = async (): Promise<string> => JSON.stringify(await Promise.all(['web', 'worker', 'crash'].map(async n => {
@@ -250,7 +261,7 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     const out = v.ports.find(r => r.port === outsidePort)!
     assert.match(out.who, new RegExp(`^fora do tether: .*pid ${process.pid}$`))
 
-    // ---- captures: the three groups, the ports view, light and dark ----
+    // ---- captures: the groups, the ports view, light and dark ----
     await setTheme('light')
     await win.locator(PAD_SECTION).screenshot({ path: join(artifacts, 'processes-ports-light.png') })
     await setTheme('dark')

@@ -24,18 +24,23 @@ test('afar: `{}` wears "visto de longe" (the record\'s word), absent wears nothi
   assert.match(b.tip, /^O registro deste processo está sendo lido de longe/)
 })
 
-test('groups: attention, running, stopped, in that order, empty ones left out, each by name', () => {
-  assert.equal(groupOf('exited'), 'attention')
-  assert.equal(groupOf('host-lost'), 'attention')
-  assert.equal(groupOf('failed'), 'attention')
-  assert.equal(groupOf('stopping'), 'running')
-  assert.equal(groupOf('stopped'), 'stopped')
-  const g = procGroups([proc('web'), proc('b', { status: 'stopped' }), proc('dota', { status: 'exited' }), proc('api')])
+test('groups: attention is an UNSEEN notice, not a state; seen, the ended process is just stopped', () => {
+  assert.equal(groupOf(proc('a', { status: 'exited', attention: true })), 'attention')
+  assert.equal(groupOf(proc('a', { status: 'host-lost', attention: true })), 'attention')
+  assert.equal(groupOf(proc('a', { status: 'exited' })), 'stopped')
+  assert.equal(groupOf(proc('a', { status: 'failed' })), 'stopped')
+  assert.equal(groupOf(proc('a', { status: 'stopped' })), 'stopped')
+  assert.equal(groupOf(proc('a', { status: 'stopping' })), 'running')
+  const g = procGroups([proc('web'), proc('b', { status: 'stopped' }), proc('dota', { status: 'exited', attention: true }), proc('old', { status: 'exited' }), proc('api')])
   assert.deepEqual(g.map(x => [x.id, x.title, x.procs.map(p => p.name)]), [
     ['attention', 'Pedem atenção', ['dota']],
     ['running', 'Rodando', ['api', 'web']],
-    ['stopped', 'Parados', ['b']],
+    ['stopped', 'Parados', ['b', 'old']],
   ])
+  // the board opens with the unseen notice still in "Pedem atenção"; seeing it (tetherd clears `attention`) moves it
+  const open = [proc('dota', { status: 'exited', attention: true })]
+  assert.deepEqual(procGroups(open).map(x => x.id), ['attention'])
+  assert.deepEqual(procGroups(open.map(p => ({ ...p, attention: undefined }))).map(x => x.id), ['stopped'])
   assert.deepEqual(procGroups([proc('a')]).map(x => x.id), ['running'])
   assert.deepEqual(procGroups([]), [])
   assert.match(EMPTY_TEXT, /^Nenhum processo\./)
@@ -44,12 +49,12 @@ test('groups: attention, running, stopped, in that order, empty ones left out, e
 test('summary: only the parts that are not zero; memory of live ones, in MB or GB with a comma', () => {
   const list = [
     ...['a', 'b', 'c', 'd', 'e'].map(n => proc(n, { memoryMB: 240 })),
-    proc('x', { status: 'exited', memoryMB: 999 }),
+    proc('x', { status: 'exited', attention: true, memoryMB: 999 }),
     proc('s1', { status: 'stopped' }), proc('s2', { status: 'stopped' }),
   ]
   assert.equal(summaryText(list), '5 rodando · 1 pede atenção · 2 parados · ~1,2 GB')
   assert.equal(summaryText([proc('a', { memoryMB: 310 })]), '1 rodando · ~310 MB')
-  assert.equal(summaryText([proc('a', { status: 'exited' }), proc('b', { status: 'failed' }), proc('c', { status: 'stopped' })]), '2 pedem atenção · 1 parado')
+  assert.equal(summaryText([proc('a', { status: 'exited', attention: true }), proc('b', { status: 'host-lost', attention: true }), proc('c', { status: 'stopped' })]), '2 pedem atenção · 1 parado')
   assert.equal(summaryText([]), '')
   assert.equal(memoryText(1024), '1,0 GB')
 })

@@ -1,8 +1,8 @@
 // The processes extension's renderer side (slices 5 and 6): the pad "Processos" and the `process` pane.
-// The pad lists tetherd's background processes by state, in the order of what asks for action ("Pedem atenção", "Rodando",
+// The pad lists tetherd's background processes by state and unseen notice, in the order of what asks for action ("Pedem atenção", "Rodando",
 // "Parados"), with the summary on top, dense rows (state and time, ports as links, memory, who started it and who uses
 // it), labelled actions (watch, restart, stop, start) and the "⋯" (copy the command, the history, hold or let go,
-// forget); its icon counts only what asks for attention, cleared when the person sees the pad. "Portas" shows who listens
+// forget); its icon counts only what asks for attention, cleared when the person opens its output. "Portas" shows who listens
 // where. Looking never acts: opening, hovering, switching views, the "⋯" and the output pane change no process; every
 // effect comes from a labelled button. A stop or restart that others' uses refuse asks in the core's dialog (waiting is
 // the default, going ahead is destructive); forgetting confirms on the row itself.
@@ -232,12 +232,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (shown && !clock) clock = setInterval(() => { for (const p of pads) if (p.visible) p.draw() }, MINUTE)
     if (!shown && clock) { clearInterval(clock); clock = undefined }
   }
-  /** Seeing the pad is the only look that does something: it clears the attention of what it shows. */
-  const markSeen = (): void => {
-    if (![...pads].some(p => p.visible)) return
-    for (const p of ui.procs.list()) if (p.attention) void ui.procs.seen(p.name)
-  }
-
   async function loadPorts(): Promise<void> {
     const r = await ui.procs.ports()
     if (r.t === 'error') { portsError = r.message; ports = undefined } else { portsError = undefined; ports = r.ports ?? [] }
@@ -261,7 +255,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     setVisible(visible: boolean): void {
       this.visible = visible
       syncClock()
-      if (visible) { this.draw(); markSeen() }
+      if (visible) this.draw()
     }
     setView(v: View, host?: { persist(): void }): void {
       if (this.view === v) return
@@ -413,6 +407,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   // ---------- the output pane ----------
 
   function openOutput(name: string, timeline: boolean): void {
+    // Looking at the output is the look that clears the notice: the row leaves "Pedem atenção" for "Parados".
+    if (ui.procs.get(name)?.attention) void ui.procs.seen(name)
     const id = paneIdOf(name)
     const live = outputs.get(id)
     if (ui.panes.find(id)) {
@@ -724,8 +720,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand(OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
     ui.procs.onDidChange(e => {
       if (e.names) for (const n of e.names) if (!ui.procs.get(n)) rows.delete(n)
-      // A process that asks for attention while the pad is shown is seen at once.
-      if (ui.procs.list().some(p => p.attention)) markSeen()
       redraw()
     }),
     ui.agents.onDidChange(() => redraw()),
