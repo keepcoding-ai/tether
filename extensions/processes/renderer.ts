@@ -216,6 +216,16 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   function people(p: ProcState, into: HTMLElement): void {
     if (p.startedBy) into.append(el('span', 'pr-dim', 'iniciado por '), chip(p.startedBy, 0))
+    // Who stopped it and why: a stop on purpose is told apart from one that was abandoned.
+    if (p.status === 'stopped' && (p.stoppedBy || p.reason)) {
+      if (into.childNodes.length) into.append(el('span', 'pr-sep', '·'))
+      if (p.stoppedBy) into.append(el('span', 'pr-dim', 'parado por '), chip(p.stoppedBy, -1))
+      if (p.reason) {
+        const why = el('span', 'pr-dim', `${p.stoppedBy ? ' · ' : ''}motivo: ${p.reason}`)
+        why.dataset.role = 'stop-reason'
+        into.append(why)
+      }
+    }
     for (const [i, u] of (p.uses ?? []).entries()) {
       if (into.childNodes.length) into.append(el('span', 'pr-sep', '·'))
       into.append(el('span', 'pr-dim', 'em uso por '), chip(u.by, i + 1), el('span', 'pr-dim', ` ${untilText(u)}`))
