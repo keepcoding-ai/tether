@@ -94,6 +94,11 @@ export type MenuPin = 'icon' | 'primary' | 'highlight'
  * `run` is not called. One level only: a child's own `children` are ignored. A submenu with no rows is drawn disabled.
  */
 export interface ContextMenuItem {
+  /**
+   * The row's stable id ('<extension>.<verb>', e.g. 'note.reveal'): what marks, shortcuts and the menu state refer to, never
+   * the label. A row without one gets '<extension id>.<slug of the label>' and a console warning.
+   */
+  id?: string
   icon: string
   label: string
   run(): void
