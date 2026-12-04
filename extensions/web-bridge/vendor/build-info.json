@@ -1,7 +1,7 @@
 {
   "name": "tether-bridge",
   "version": "0.2.0",
-  "extensionVersion": "0.2.0.6871",
+  "extensionVersion": "0.2.0.9486",
   "extensionId": "injmgjkjjfjeamlnnpacjcfnfkjgpmnk",
   "brand": {
     "slug": "tether",
@@ -60,12 +60,12 @@
   },
   "bundle": {
     "file": "atrium-bridge.mjs",
-    "sha256": "e19a508d695786272eb7a91bc1a11e836fed5c6ddf749a87ad7afc03a9f3e5e3",
-    "bytes": 1013216
+    "sha256": "36115b9270ae3a20cece724b2385f5af84569da0c350b2d0cf2c5a3df844f1df",
+    "bytes": 1015029
   },
   "extension": {
     "dir": "extension",
-    "sha256": "c29dfea447a807ae8874273a1f8d062e3eccc735ca18c6e970942f961a9f5c37",
+    "sha256": "933c913c7774d1d9bcc931d5d8bb41bfc5ca88721487cf6164d989714145761e",
     "files": 15
   }
 }

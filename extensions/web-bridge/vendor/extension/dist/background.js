@@ -60,7 +60,18 @@ function clipForTrace(value, max = TRACE_VALUE_MAX) {
 }
 
 // extension/src/calls.ts
+var ABORT_MARGIN_MS = 1e3;
+var MIN_BUDGET_MS = 500;
+var NO_BUDGET = { signal: new AbortController().signal, deadline: Infinity, totalMs: Infinity };
 var HISTORY_MAX = 200;
+var INSPECT_CAPTURE_MS = 300;
+var CANCELLED_MAX = 50;
+var cancelled = /* @__PURE__ */ new Map();
+function rememberCancelled(callId, report) {
+  cancelled.delete(callId);
+  cancelled.set(callId, report);
+  while (cancelled.size > CANCELLED_MAX) cancelled.delete(cancelled.keys().next().value);
+}
 var live = /* @__PURE__ */ new Map();
 var queues = /* @__PURE__ */ new Map();
 var running = /* @__PURE__ */ new Map();
@@ -70,13 +81,39 @@ var localIds = 0;
 function localCallId() {
   return `local-${++localIds}`;
 }
-function beginCall(callId, tool, client) {
+function beginCall(callId, tool, client, timeoutMs) {
   const now = Date.now();
-  live.set(callId, { callId, tool, ...client ? { client } : {}, startedAt: now, stage: "start", stageAt: now });
+  const finite = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0;
+  const budgetMs = finite ? Math.max(MIN_BUDGET_MS, timeoutMs - ABORT_MARGIN_MS) : Infinity;
+  const c = { callId, tool, ...client ? { client } : {}, startedAt: now, stage: "start", stageAt: now, abort: new AbortController(), deadline: now + budgetMs };
+  if (finite) {
+    c.timer = setTimeout(() => {
+      void Promise.race([inspectCall(callId), new Promise((r) => setTimeout(() => r({ found: false }), INSPECT_CAPTURE_MS))]).then((report) => rememberCancelled(callId, report)).catch(() => void 0).finally(() => c.abort.abort());
+    }, budgetMs);
+  }
+  live.set(callId, c);
+}
+function budgetOf(callId) {
+  const c = live.get(callId);
+  return c ? { signal: c.abort.signal, deadline: c.deadline, totalMs: c.deadline - c.startedAt } : NO_BUDGET;
+}
+function budgetError(callId) {
+  const c = live.get(callId);
+  if (!c) return new BridgeError("CALL_TIMEOUT", "the call ran out of time; the tab queue is free for the next call");
+  const now = Date.now();
+  const v = view(c, now);
+  const where2 = c.stage === "queued" ? "while waiting in the tab queue" : `at stage "${c.stage}"`;
+  const cdp = v.cdp ? ` (last browser command ${v.cdp.method}${v.cdp.pending ? ", still pending" : ""})` : "";
+  return new BridgeError(
+    "CALL_TIMEOUT",
+    `${c.tool} ran out of time after ${now - c.startedAt} ms ${where2}${cdp}; it was cancelled and the tab queue is free for the next call (call ${callId})`,
+    { stage: c.stage, ...v.cdp ? { cdp: v.cdp } : {}, queueFree: true, cancelled: true }
+  );
 }
 function endCall(callId, outcome) {
   const c = live.get(callId);
   if (!c) return;
+  if (c.timer) clearTimeout(c.timer);
   live.delete(callId);
   if (c.tabId !== void 0) leaveQueue(callId, c.tabId);
   history.push({
@@ -105,7 +142,13 @@ function setCallStage(callId, stage2) {
   const c = live.get(callId);
   if (c) setStageOf(c, stage2);
 }
-function stage(tabId, stage2, progress) {
+function tabOf(at) {
+  if (typeof at === "number") return at;
+  return at.budget?.signal.aborted ? void 0 : at.tabId;
+}
+function stage(at, stage2, progress) {
+  const tabId = tabOf(at);
+  if (tabId === void 0) return;
   const id = running.get(tabId);
   const c = id ? live.get(id) : void 0;
   if (c) setStageOf(c, stage2, progress);
@@ -209,7 +252,9 @@ function flushTrace() {
 function traceGate(callId, gate, decision, reason2) {
   traceEvent({ event: "gate", callId, gate, decision, reason: reason2 });
 }
-function traceTyping(tabId, text, target) {
+function traceTyping(at, text, target) {
+  const tabId = tabOf(at);
+  if (tabId === void 0) return;
   const id = running.get(tabId);
   const c = id ? live.get(id) : void 0;
   if (target.secret && c) c.secret = text;
@@ -235,7 +280,9 @@ function noteTargetHint(callId, hint) {
   if (typeof hint.y === "number") h.y = hint.y;
   if (Object.keys(h).length) c.hint = h;
 }
-function noteAim(tabId, aim2) {
+function noteAim(at, aim2) {
+  const tabId = tabOf(at);
+  if (tabId === void 0) return;
   const id = running.get(tabId);
   const c = id ? live.get(id) : void 0;
   if (c) c.aim = aim2;
@@ -293,7 +340,7 @@ async function tabView(tabId) {
 async function inspectCall(callId) {
   const now = Date.now();
   const c = live.get(callId);
-  if (!c) return { found: false };
+  if (!c) return cancelled.get(callId) ?? { found: false };
   const call = view(c, now);
   const report = { found: true, call };
   if (c.tabId !== void 0) {
@@ -1116,6 +1163,8 @@ var CURRENT_BY_OWNER_KEY = "currentByOwner";
 var CLIENT_NAMES_KEY = "clientNames";
 var WINDOW_BY_OWNER_KEY = "windowByOwner";
 var GROUPS_BY_OWNER_KEY = "groupsByOwner";
+var WINDOW_LOST_KEY = "windowLost";
+var EPOCH_KEY = "sessionEpoch";
 var cache = null;
 async function load() {
   if (!cache) cache = (await chrome.storage.session.get(SCOPE_KEY))[SCOPE_KEY] ?? {};
@@ -1191,12 +1240,52 @@ async function clearCurrent(owner) {
 async function windowByOwner() {
   return (await chrome.storage.session.get(WINDOW_BY_OWNER_KEY))[WINDOW_BY_OWNER_KEY] ?? {};
 }
+async function lostByOwner() {
+  return (await chrome.storage.session.get(WINDOW_LOST_KEY))[WINDOW_LOST_KEY] ?? {};
+}
+async function lastWindowLoss(owner) {
+  return (await lostByOwner())[owner];
+}
+async function sessionEpoch() {
+  const stored = (await chrome.storage.session.get(EPOCH_KEY))[EPOCH_KEY];
+  if (stored !== void 0) return { since: stored, fresh: false };
+  const since = Date.now();
+  await chrome.storage.session.set({ [EPOCH_KEY]: since });
+  return { since, fresh: true };
+}
+var closingWindows = /* @__PURE__ */ new Map();
+function noteTabRemoved(windowId, isWindowClosing) {
+  if (!isWindowClosing) return;
+  const c = closingWindows.get(windowId) ?? { tabs: 0, byAgent: false };
+  c.tabs++;
+  closingWindows.set(windowId, c);
+}
+function noteAgentClosedTab(windowId) {
+  const c = closingWindows.get(windowId) ?? { tabs: 0, byAgent: false };
+  c.byAgent = true;
+  closingWindows.set(windowId, c);
+}
+async function recordLoss(owner, loss) {
+  const map = await lostByOwner();
+  map[owner] = loss;
+  await chrome.storage.session.set({ [WINDOW_LOST_KEY]: map });
+  publishTrace("window_forgotten", {
+    owner,
+    windowId: loss.windowId,
+    cause: loss.cause,
+    ...loss.detail !== void 0 ? { detail: loss.detail } : {}
+  });
+}
 async function getWindow(owner) {
   const id = (await windowByOwner())[owner];
   if (id === void 0) return null;
-  const win = await chrome.windows.get(id).catch(() => null);
+  let failure;
+  const win = await chrome.windows.get(id).catch((e) => {
+    failure = e instanceof Error ? e.message : String(e);
+    return null;
+  });
   if (win) return id;
-  await clearWindow(owner);
+  await clearWindow(owner, "windows.get-failed", failure);
   return null;
 }
 async function setWindow(owner, windowId) {
@@ -1204,18 +1293,25 @@ async function setWindow(owner, windowId) {
   map[owner] = windowId;
   await chrome.storage.session.set({ [WINDOW_BY_OWNER_KEY]: map });
 }
-async function clearWindow(owner) {
+async function clearWindow(owner, cause = "cleared", detail) {
   const map = await windowByOwner();
   if (!(owner in map)) return;
+  const windowId = map[owner];
   delete map[owner];
   await chrome.storage.session.set({ [WINDOW_BY_OWNER_KEY]: map });
+  await recordLoss(owner, { cause, windowId, at: Date.now(), ...detail !== void 0 ? { detail } : {} });
 }
 async function forgetWindow(windowId) {
+  const closing = closingWindows.get(windowId);
+  closingWindows.delete(windowId);
   const map = await windowByOwner();
   const owners = Object.keys(map).filter((o) => map[o] === windowId);
   if (!owners.length) return;
   for (const o of owners) delete map[o];
   await chrome.storage.session.set({ [WINDOW_BY_OWNER_KEY]: map });
+  const cause = closing?.byAgent ? "onRemoved:agent-closed-last-tab" : "onRemoved";
+  const detail = `tabsClosedWithWindow=${closing?.tabs ?? 0}`;
+  for (const o of owners) await recordLoss(o, { cause, windowId, at: Date.now(), detail });
 }
 async function clientNames() {
   return (await chrome.storage.session.get(CLIENT_NAMES_KEY))[CLIENT_NAMES_KEY] ?? {};
@@ -1426,6 +1522,10 @@ async function publishFocusIfFocused() {
   const win = await chrome.windows.getLastFocused().catch(() => null);
   if (win?.focused) publishFocus();
 }
+function publishTrace(event2, detail) {
+  console.info(`[bridge-trace] ${event2}`, detail);
+  sender?.({ t: "trace", event: event2, detail });
+}
 
 // extension/src/session.ts
 var CONSOLE_CAP = 1e3;
@@ -1448,14 +1548,51 @@ function consoleLevel(type2) {
       return "log";
   }
 }
+function cancelledError(method) {
+  return new BridgeError("CALL_TIMEOUT", `cancelled: the call ran out of time${method ? ` before ${method}` : ""}`);
+}
+function withBudget(s, budget) {
+  const { signal } = budget;
+  const transport = {
+    send: async (method, params) => {
+      if (signal.aborted) throw cancelledError(method);
+      const result = await s.transport.send(method, params);
+      if (signal.aborted) throw cancelledError(method);
+      return result;
+    }
+  };
+  return new Proxy(s, {
+    get(target, key) {
+      if (key === "transport") return transport;
+      if (key === "budget") return budget;
+      if (key === "unbudgeted") return target;
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+    set(target, key, value) {
+      if (signal.aborted) return true;
+      return Reflect.set(target, key, value, target);
+    }
+  });
+}
 var TabSession = class {
   tabId;
   transport;
+  /** Only on the per-call view (`withBudget`): the budget of the call that holds the tab. */
+  budget;
+  /** Only on the per-call view: the real session, for the one read that must outlive a cancelled call (page-events.ts). */
+  unbudgeted;
   attached = false;
   /** ref do último snapshot -> backendNodeId. Vazio depois de uma navegação. */
   refs = /* @__PURE__ */ new Map();
   pointer = null;
   held = /* @__PURE__ */ new Set();
+  /**
+   * A button this bridge pressed and has not confirmed released (a call cancelled between press and release leaves it
+   * down in Chrome). Set before the press is sent, cleared only after the release went through; the next pointer
+   * gesture on this tab releases it first (pointer.ts, `releaseStalePress`).
+   */
+  pressed = null;
   console = [];
   /** Id do frame principal (Page.getFrameTree no attach, atualizado a cada frameNavigated do topo). */
   mainFrameId = null;
@@ -1722,10 +1859,57 @@ async function releaseClient(clientId) {
     released.push(tabId);
   }
   await clearCurrent(clientId);
+  await clearWindow(clientId, "release-client", `releasedTabs=${released.length}`);
   const groups = await collapseOwnerGroups(clientId);
   await forgetClient(clientId);
   scheduleTabs();
   return { released, groups };
+}
+var RELEASE_GRACE_MS = 3 * 6e4;
+var RELEASE_GRACE_OVERRIDE_KEY = "bridge:release-grace-ms";
+var RELEASING_KEY = "bridge:releasing";
+var RELEASE_ALARM = "bridge-release-due";
+async function loadReleasing() {
+  return (await chrome.storage.session.get(RELEASING_KEY))[RELEASING_KEY] ?? {};
+}
+async function saveReleasing(map) {
+  if (Object.keys(map).length === 0) await chrome.storage.session.remove(RELEASING_KEY);
+  else await chrome.storage.session.set({ [RELEASING_KEY]: map });
+  const next = Math.min(...Object.values(map));
+  if (Number.isFinite(next)) await chrome.alarms.create(RELEASE_ALARM, { when: next });
+  else await chrome.alarms.clear(RELEASE_ALARM);
+}
+async function graceMs() {
+  const override = (await chrome.storage.session.get(RELEASE_GRACE_OVERRIDE_KEY))[RELEASE_GRACE_OVERRIDE_KEY];
+  return typeof override === "number" && override >= 0 ? override : RELEASE_GRACE_MS;
+}
+async function requestRelease(clientId) {
+  const grace = await graceMs();
+  if (grace === 0) return releaseClient(clientId);
+  const map = await loadReleasing();
+  map[clientId] = Date.now() + grace;
+  await saveReleasing(map);
+  return { released: [], groups: 0, deferredUntil: map[clientId] };
+}
+async function cancelPendingRelease(clientId) {
+  if (clientId === void 0) return;
+  const map = await loadReleasing();
+  if (!(clientId in map)) return;
+  if (map[clientId] <= Date.now()) {
+    await runDueReleases();
+    return;
+  }
+  delete map[clientId];
+  await saveReleasing(map);
+}
+async function runDueReleases() {
+  const map = await loadReleasing();
+  const now = Date.now();
+  const due = Object.keys(map).filter((id) => map[id] <= now);
+  if (due.length === 0) return;
+  for (const id of due) delete map[id];
+  await saveReleasing(map);
+  for (const id of due) await releaseClient(id).catch(() => void 0);
 }
 async function releaseAll() {
   const released = [];
@@ -1774,7 +1958,8 @@ function watchBrowserEvents() {
     if (s) s.attached = false;
     if (reason2 === "canceled_by_user") void releaseControl(tabId);
   });
-  chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
+    noteTabRemoved(removeInfo.windowId, removeInfo.isWindowClosing);
     sessions.delete(tabId);
     void removeScope(tabId);
   });
@@ -2079,6 +2264,15 @@ async function createBlankTab(client, preference) {
   }
   const win = await chrome.windows.create({ url: "about:blank", focused: false });
   const windowId = win.id;
+  const [loss, epoch, scopeSize] = await Promise.all([lastWindowLoss(client.id), sessionEpoch(), listEntries().then((e) => e.length)]);
+  publishTrace("window_created", {
+    owner: client.id,
+    windowId,
+    reason: loss?.cause ?? "no-record",
+    ...loss ? { lostWindowId: loss.windowId, lostAgoMs: Date.now() - loss.at, ...loss.detail !== void 0 ? { lostDetail: loss.detail } : {} } : {},
+    sessionAgeMs: Date.now() - epoch.since,
+    scopeSize
+  });
   const first = win.tabs?.[0] ?? (await chrome.tabs.query({ windowId }))[0];
   if (!first?.id) throw new BridgeError("INTERNAL", `the new window ${windowId} has no tab`);
   await setWindow(client.id, windowId);
@@ -2106,6 +2300,8 @@ async function tabs(a, client) {
       if (a.tab === void 0) throw new BrowserError("INVALID_ARGUMENT", 'tabs close: "tab" is required');
       const id = await resolveTabId(a.tab, client);
       await releaseControl(id);
+      const closing = await chrome.tabs.get(id).catch(() => null);
+      if (closing) noteAgentClosedTab(closing.windowId);
       await chrome.tabs.remove(id);
       return { closed: String(id) };
     }
@@ -2152,412 +2348,46 @@ async function applySeed() {
   return true;
 }
 
-// extension/src/pointer.ts
-var rng = mulberry32(Math.random() * 2 ** 32 >>> 0);
-var HIT_TEST = `function(p){const topAt=${String(pageFn(topAt))};const inspect=${String(pageFn(inspect))};const el=topAt(p);if(!el)return null;return inspect({top:el,target:(this instanceof Element)?this:null})}`;
-function hasPoint(a) {
-  return typeof a.x === "number" && typeof a.y === "number";
-}
-async function viewport(s) {
-  const m = await s.transport.send("Page.getLayoutMetrics");
-  const v = m.cssVisualViewport;
-  return { width: v.clientWidth, height: v.clientHeight, pageX: v.pageX, pageY: v.pageY };
-}
-function backendNodeOf(s, ref) {
-  const id = s.refs.get(ref);
-  if (id !== void 0) return id;
-  if (s.refs.size === 0) {
-    throw new BrowserError("STALE_REF", `ref "${ref}" is stale: no snapshot of this tab since its last navigation; take a new snapshot`);
+// extension/src/queue.ts
+var locks = /* @__PURE__ */ new Map();
+function untilAborted(work, signal, callId) {
+  if (signal.aborted) {
+    work.catch(() => void 0);
+    return Promise.reject(budgetError(callId));
   }
-  throw new BrowserError("REF_NOT_FOUND", `ref "${ref}" is not in the latest snapshot of this tab; take a new snapshot`);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      work.catch(() => void 0);
+      reject(budgetError(callId));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(e);
+      }
+    );
+  });
 }
-async function nodeBox(s, backendNodeId, ref) {
-  const t = s.transport;
-  try {
-    await t.send("DOM.scrollIntoViewIfNeeded", { backendNodeId });
-  } catch (e) {
-    throw new BrowserError("STALE_REF", `ref "${ref}" no longer exists in the page; take a new snapshot`, { cause: e });
-  }
-  let quad;
-  try {
-    quad = (await t.send("DOM.getBoxModel", { backendNodeId })).model.border;
-  } catch (e) {
-    throw new BrowserError("TARGET_NOT_VISIBLE", `ref "${ref}" has no visible box (hidden or not rendered)`, { cause: e });
-  }
-  const xs = [quad[0], quad[2], quad[4], quad[6]];
-  const ys = [quad[1], quad[3], quad[5], quad[7]];
-  const box = {
-    x: Math.min(...xs),
-    y: Math.min(...ys),
-    width: Math.max(...xs) - Math.min(...xs),
-    height: Math.max(...ys) - Math.min(...ys)
-  };
-  const vp = await viewport(s);
-  const clipped = clipToViewport(box, vp);
-  if (!clipped) throw new BrowserError("TARGET_NOT_VISIBLE", `ref "${ref}" is outside the visible viewport`);
-  return { box, clipped };
-}
-async function hitAt(s, p, objectId) {
-  const t = s.transport;
-  if (objectId) {
-    const r = await t.send("Runtime.callFunctionOn", {
-      objectId,
-      functionDeclaration: HIT_TEST,
-      arguments: [{ value: p }],
-      returnByValue: true
-    });
-    return r.result?.value ?? null;
-  }
-  return pageEval(t, `(${HIT_TEST}).call(null, ${JSON.stringify(p)})`);
-}
-async function aim(s, a, what = "target") {
-  stage(s.tabId, "aim");
-  if (a.ref !== void 0) {
-    const backendNodeId = backendNodeOf(s, a.ref);
-    const { clipped } = await nodeBox(s, backendNodeId, a.ref);
-    const objectId = (await s.transport.send("DOM.resolveNode", { backendNodeId })).object.objectId;
+function inTabQueue(tabId, callId, fn) {
+  const { signal } = budgetOf(callId);
+  enqueue(callId, tabId);
+  const turn = async () => {
+    if (signal.aborted) throw budgetError(callId);
+    startRunning(callId, tabId);
     try {
-      let occluder;
-      for (const p of candidatePoints(clipped)) {
-        const point = { x: Math.round(p.x), y: Math.round(p.y) };
-        const hit = await hitAt(s, point, objectId);
-        if (hit?.isTarget) {
-          noteAim(s.tabId, { ref: a.ref, x: point.x, y: point.y, box: clipped, hit: hit.desc, covered: false });
-          return { ...point, ref: a.ref, box: clipped, hit: hit.desc };
-        }
-        if (occluder === void 0) occluder = hit?.desc ?? null;
-      }
-      noteAim(s.tabId, { ref: a.ref, box: clipped, covered: true, occluder: occluder ?? null });
-      throw new BrowserError("TARGET_OBSCURED", `ref "${a.ref}" is covered by ${describeOccluder(occluder ?? null)}`, {
-        occluder: occluder ?? null
-      });
+      return await untilAborted(fn(), signal, callId);
     } finally {
-      await s.transport.send("Runtime.releaseObject", { objectId }).catch(() => void 0);
+      leaveQueue(callId, tabId);
     }
-  }
-  if (hasPoint(a)) {
-    const point = { x: Math.round(a.x), y: Math.round(a.y) };
-    const hit = await hitAt(s, point);
-    noteAim(s.tabId, { x: point.x, y: point.y, hit: hit?.desc ?? null });
-    return { ...point, hit: hit?.desc ?? null };
-  }
-  throw new BrowserError("INVALID_ARGUMENT", `${what}: give a ref, or both x and y`);
-}
-async function travel(s, to) {
-  stage(s.tabId, "pointer");
-  const from = s.pointer ?? { x: 0, y: 0 };
-  for (const p of planPath(from, to, rng)) {
-    await mouseMove(s.transport, p.x, p.y, s.held);
-    await sleep(between(rng, 3, 12));
-  }
-  s.pointer = { x: to.x, y: to.y };
-}
-async function click(s, a) {
-  const target = await aim(s, a);
-  await travel(s, target);
-  await sleep(between(rng, 30, 90));
-  const button = a.button ?? "left";
-  const count = a.count ?? 1;
-  for (let i = 1; i <= count; i++) {
-    await mouseDown(s.transport, target.x, target.y, button, i);
-    await sleep(between(rng, 35, 90));
-    await mouseUp(s.transport, target.x, target.y, button, i);
-    if (i < count) await sleep(between(rng, 40, 90));
-  }
-  return { clicked: target.hit, x: target.x, y: target.y, ...target.ref ? { ref: target.ref } : {} };
-}
-async function hover(s, a) {
-  const target = await aim(s, a);
-  await travel(s, target);
-  return { hovered: target.hit, x: target.x, y: target.y, ...target.ref ? { ref: target.ref } : {} };
-}
-async function drag(s, a) {
-  const from = await aim(s, a, "drag source");
-  const to = await aim(s, { ref: a.toRef, x: a.toX, y: a.toY }, "drag destination");
-  await travel(s, from);
-  await sleep(between(rng, 30, 90));
-  await mouseDown(s.transport, from.x, from.y, "left");
-  s.held.add("left");
-  try {
-    await sleep(between(rng, 60, 120));
-    await travel(s, to);
-    await sleep(between(rng, 40, 100));
-  } finally {
-    s.held.delete("left");
-    await mouseUp(s.transport, to.x, to.y, "left");
-  }
-  return { from: { x: from.x, y: from.y, hit: from.hit }, to: { x: to.x, y: to.y, hit: to.hit } };
-}
-var SCROLL_POS = `(()=>{const e=document.scrollingElement||document.documentElement;return {x:Math.round(scrollX),y:Math.round(scrollY),maxX:Math.max(0,e.scrollWidth-innerWidth),maxY:Math.max(0,e.scrollHeight-innerHeight)}})()`;
-async function settledScroll(s) {
-  let prev = await pageEval(s.transport, SCROLL_POS);
-  for (let i = 0; i < 30; i++) {
-    await sleep(50);
-    const cur = await pageEval(s.transport, SCROLL_POS);
-    if (cur.x === prev.x && cur.y === prev.y) return cur;
-    prev = cur;
-  }
-  return prev;
-}
-var WHEEL_STEP = 120;
-async function scroll(s, a) {
-  const wantsDelta = a.byX !== void 0 || a.byY !== void 0;
-  if (!wantsDelta && a.to === void 0 && a.ref === void 0) {
-    throw new BrowserError("INVALID_ARGUMENT", 'scroll: give byX/byY, to ("top" or "bottom") or a ref');
-  }
-  const vp = await viewport(s);
-  let at = { x: Math.round(vp.width / 2), y: Math.round(vp.height / 2) };
-  if (a.ref !== void 0) {
-    const aimed = await aim(s, { ref: a.ref });
-    at = { x: aimed.x, y: aimed.y };
-  } else if (hasPoint(a)) {
-    at = { x: Math.round(a.x), y: Math.round(a.y) };
-  }
-  if (wantsDelta) {
-    const bx = a.byX ?? 0;
-    const by = a.byY ?? 0;
-    const n = Math.max(1, Math.ceil(Math.max(Math.abs(bx), Math.abs(by)) / WHEEL_STEP));
-    for (let i = 0; i < n; i++) {
-      await mouseWheel(s.transport, at.x, at.y, bx / n, by / n);
-      await sleep(between(rng, 8, 22));
-    }
-  } else if (a.to !== void 0) {
-    const step = Math.min(1200, Math.max(300, Math.round(vp.height * 0.8))) * (a.to === "top" ? -1 : 1);
-    let prev = await settledScroll(s);
-    for (let i = 0; ; i++) {
-      if (i >= 200) throw new BrowserError("SCROLL_INCOMPLETE", `scroll to ${a.to} did not reach the end after 200 wheel events (infinite page?)`);
-      await mouseWheel(s.transport, at.x, at.y, 0, step);
-      const cur = await settledScroll(s);
-      if (cur.y === prev.y) break;
-      prev = cur;
-    }
-  }
-  return { scroll: await settledScroll(s) };
-}
-
-// extension/src/page-events.ts
-var TYPES = ["pointerdown", "mousedown", "mouseup", "click", "focus", "blur", "keydown", "keyup", "beforeinput", "input", "change"];
-var COLLECT_MS = 2e3;
-var SELF_REMOVE_MS = 12e4;
-var MAX_EVENTS = 500;
-var INSTALL = `function(token, types, selfRemoveMs, maxEvents) {
-  const target = this && this.nodeType === 1 ? this : null;
-  const t0 = performance.now();
-  const list = [];
-  const seen = new WeakSet();
-  const onEvent = (e) => {
-    if (seen.has(e) || list.length >= maxEvents) return;
-    seen.add(e);
-    list.push({ e, t: performance.now() - t0, el: e.composedPath ? e.composedPath()[0] : e.target });
   };
-  const opts = { capture: true, passive: true };
-  for (const ty of types) { document.addEventListener(ty, onEvent, opts); if (target) target.addEventListener(ty, onEvent, opts); }
-  const remove = () => { for (const ty of types) { document.removeEventListener(ty, onEvent, opts); if (target) target.removeEventListener(ty, onEvent, opts); } };
-  const safety = setTimeout(() => { remove(); delete window[token]; }, selfRemoveMs);
-  const secretEl = (el) => !!el && el.tagName === 'INPUT' && (el.type === 'password' || /password/i.test(el.getAttribute('autocomplete') || ''));
-  const desc = (el) => {
-    if (!el || el.nodeType !== 1) return { tag: el === document ? '#document' : el === window ? '#window' : String((el && el.nodeName) || '?') };
-    const role = el.getAttribute('role');
-    return Object.assign({ tag: el.tagName.toLowerCase() }, role ? { role } : {}, el.id ? { id: el.id } : {});
-  };
-  window[token] = { collect() {
-    clearTimeout(safety); remove(); delete window[token];
-    return list.map(({ e, t, el }) => {
-      const secret = secretEl(el) || secretEl(target);
-      const onTarget = !!target && !!el && el.nodeType === 1 && (el === target || target.contains(el));
-      const out = { type: e.type, t: Math.round(t), onTarget, defaultPrevented: e.defaultPrevented, trusted: e.isTrusted };
-      if (!onTarget) out.node = desc(el);
-      if (secret) out.secret = true;
-      else {
-        if (e.type === 'keydown' || e.type === 'keyup') out.key = e.key;
-        if (e.inputType) out.inputType = e.inputType;
-      }
-      return out;
-    });
-  } };
-  return true;
-}`;
-async function targetObject(s, t) {
-  if (t.ref !== void 0) {
-    const backendNodeId = backendNodeOf(s, t.ref);
-    return (await s.transport.send("DOM.resolveNode", { backendNodeId })).object.objectId ?? null;
-  }
-  const expression = typeof t.x === "number" && typeof t.y === "number" ? `document.elementFromPoint(${Math.round(t.x)}, ${Math.round(t.y)})` : `(() => { let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el })()`;
-  const r = await s.transport.send("Runtime.evaluate", { expression });
-  return r.result?.objectId ?? null;
-}
-async function withPageEvents(s, callId, tool, target, fn) {
-  if (!isDebug()) return fn();
-  const token = `__atriumBridgeEvents_${Math.random().toString(36).slice(2)}`;
-  let installed = false;
-  let objectId = null;
-  try {
-    objectId = await targetObject(s, target).catch(() => null);
-    const args = [{ value: token }, { value: TYPES }, { value: SELF_REMOVE_MS }, { value: MAX_EVENTS }];
-    const r = objectId ? await s.transport.send("Runtime.callFunctionOn", { objectId, functionDeclaration: INSTALL, arguments: args, returnByValue: true }) : await s.transport.send("Runtime.evaluate", {
-      expression: `(${INSTALL}).call(null, ${JSON.stringify(token)}, ${JSON.stringify(TYPES)}, ${SELF_REMOVE_MS}, ${MAX_EVENTS})`,
-      returnByValue: true
-    });
-    installed = r.result?.value === true;
-    if (!installed) traceFor(callId, "page_events_unavailable", { tool, reason: "the listeners could not be installed" });
-  } catch (e) {
-    traceFor(callId, "page_events_unavailable", { tool, reason: e.message });
-  }
-  try {
-    return await fn();
-  } finally {
-    if (installed) await collect(s, callId, tool, token);
-    if (objectId) await s.transport.send("Runtime.releaseObject", { objectId }).catch(() => void 0);
-  }
-}
-async function collect(s, callId, tool, token) {
-  try {
-    const r = await withTimeout(
-      s.transport.send("Runtime.evaluate", { expression: `window[${JSON.stringify(token)}] ? window[${JSON.stringify(token)}].collect() : null`, returnByValue: true }),
-      COLLECT_MS,
-      () => new Error(`the page did not answer within ${COLLECT_MS} ms (the listeners remove themselves in ${SELF_REMOVE_MS / 1e3} s)`)
-    );
-    const events = r.result?.value;
-    if (!Array.isArray(events)) {
-      traceFor(callId, "page_events_unavailable", { tool, reason: "the page changed during the gesture (navigation or reload): the listeners are gone" });
-      notePageEvents(callId, { unavailable: "the page changed during the gesture" });
-      return;
-    }
-    traceFor(callId, "page_events", { tool, events });
-    notePageEvents(callId, events);
-  } catch (e) {
-    traceFor(callId, "page_events_unavailable", { tool, reason: e.message });
-    notePageEvents(callId, { unavailable: e.message });
-  }
-}
-
-// extension/src/forms.ts
-function dialogOpenError(d) {
-  return new BridgeError(
-    "DIALOG_OPEN",
-    `${d.type === "alert" ? "an" : "a"} ${d.type} dialog is open (${JSON.stringify(d.message)}); the page is blocked until you answer it with dialog {action:"accept"} or {action:"dismiss"}`,
-    { dialog: d }
-  );
-}
-var PENDING_GESTURE_MS = 5e3;
-async function dialog(s, a) {
-  const d = s.dialog;
-  if (!d) throw new BrowserError("NO_DIALOG", "there is no open dialog in this tab");
-  if (a.text !== void 0 && d.type !== "prompt") {
-    throw new BrowserError("INVALID_ARGUMENT", `dialog: "text" is only for a prompt; this is a ${d.type}`);
-  }
-  const accept = a.action === "accept";
-  const answer = d.type === "prompt" && accept ? a.text ?? d.defaultPrompt : void 0;
-  await s.transport.send("Page.handleJavaScriptDialog", { accept, ...answer !== void 0 ? { promptText: answer } : {} });
-  s.dialog = null;
-  const pending = s.pending;
-  s.pending = null;
-  if (pending) await withTimeout(pending.catch(() => void 0), PENDING_GESTURE_MS, () => new Error("pending gesture")).catch(() => void 0);
-  return { type: d.type, message: d.message, action: a.action, ...answer !== void 0 ? { text: answer } : {} };
-}
-async function withObject(s, ref, fn) {
-  const backendNodeId = backendNodeOf(s, ref);
-  let objectId;
-  try {
-    objectId = (await s.transport.send("DOM.resolveNode", { backendNodeId })).object.objectId;
-  } catch (e) {
-    throw new BrowserError("STALE_REF", `ref "${ref}" no longer exists in the page; take a new snapshot`, { cause: e });
-  }
-  try {
-    return await fn(objectId);
-  } finally {
-    await s.transport.send("Runtime.releaseObject", { objectId }).catch(() => void 0);
-  }
-}
-async function callOn(s, objectId, functionDeclaration, args = []) {
-  const r = await s.transport.send("Runtime.callFunctionOn", {
-    objectId,
-    functionDeclaration,
-    arguments: args.map((value) => ({ value })),
-    returnByValue: true
-  });
-  if (r.exceptionDetails) {
-    throw new BrowserError("EVALUATE_FAILED", `page script failed: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
-  }
-  return r.result?.value;
-}
-var PROBE_SELECT = `function () {
-  if (!(this instanceof HTMLSelectElement)) return null
-  return {
-    multiple: this.multiple,
-    selectedIndex: this.selectedIndex,
-    options: Array.from(this.options).map((o) => ({
-      value: o.value,
-      label: (o.label || o.text || '').replace(/\\s+/g, ' ').trim(),
-      disabled: o.disabled || !!(o.parentElement && o.parentElement.tagName === 'OPTGROUP' && o.parentElement.disabled),
-    })),
-  }
-}`;
-var SET_SELECT = `function (i) {
-  this.selectedIndex = i
-  this.dispatchEvent(new Event('input', { bubbles: true }))
-  this.dispatchEvent(new Event('change', { bubbles: true }))
-  return this.selectedIndex
-}`;
-async function select(s, a) {
-  if (a.value === void 0 === (a.label === void 0)) {
-    throw new BrowserError("INVALID_ARGUMENT", "select: give exactly one of value or label");
-  }
-  return withObject(s, a.ref, async (objectId) => {
-    const probe = await callOn(s, objectId, PROBE_SELECT);
-    if (!probe) {
-      throw new BrowserError("NOT_A_SELECT", `ref "${a.ref}" is not a native <select>; for a custom dropdown, click it and click its option`);
-    }
-    const by = a.value !== void 0 ? "value" : "label";
-    const wanted = a.value !== void 0 ? a.value : a.label.replace(/\s+/g, " ").trim();
-    const hits = probe.options.flatMap((o, i) => o[by] === wanted ? [i] : []);
-    const list = probe.options.map((o) => `${JSON.stringify(o.label)} (value ${JSON.stringify(o.value)}${o.disabled ? ", disabled" : ""})`).join(", ");
-    if (hits.length === 0) throw new BrowserError("OPTION_NOT_FOUND", `no option with ${by} ${JSON.stringify(wanted)}; options: ${list || "none"}`);
-    if (hits.length > 1) {
-      throw new BrowserError("OPTION_AMBIGUOUS", `${hits.length} options have ${by} ${JSON.stringify(wanted)}; select by ${by === "label" ? "value" : "label"} instead: ${list}`);
-    }
-    const index = hits[0];
-    const opt = probe.options[index];
-    if (opt.disabled) throw new BrowserError("OPTION_DISABLED", `option ${JSON.stringify(opt.label)} is disabled`);
-    const selected = { index, value: opt.value, label: opt.label };
-    if (!probe.multiple && probe.selectedIndex === index) return { selected, changed: false, trusted: false };
-    await s.transport.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch(() => void 0);
-    const now = await callOn(s, objectId, SET_SELECT, [index]);
-    if (now !== index) {
-      throw new BrowserError("SELECT_FAILED", `selecting ${JSON.stringify(opt.label)} left ${now >= 0 ? JSON.stringify(probe.options[now]?.label ?? "") : "nothing"} selected`);
-    }
-    return { selected, changed: true, trusted: false };
-  });
-}
-var PROBE_CHECKED = `function () {
-  const el = this
-  if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) return { checked: el.checked, kind: el.type }
-  const role = el.getAttribute('role')
-  if (role === 'checkbox' || role === 'radio' || role === 'switch' || role === 'menuitemcheckbox' || role === 'menuitemradio') {
-    return { checked: el.getAttribute('aria-checked') === 'true', kind: role }
-  }
-  return null
-}`;
-var SETTLE_MS = 500;
-async function setChecked(s, a) {
-  const probe = () => withObject(s, a.ref, (objectId) => callOn(s, objectId, PROBE_CHECKED));
-  const state = await probe();
-  if (!state) throw new BrowserError("NOT_CHECKABLE", `ref "${a.ref}" is not a checkbox, radio or switch (it has no checked state)`);
-  if (state.checked === a.checked) return { checked: state.checked, kind: state.kind, changed: false };
-  await click(s, { ref: a.ref });
-  const deadline = Date.now() + SETTLE_MS;
-  let now = await probe();
-  while (now && now.checked !== a.checked && Date.now() < deadline) {
-    await sleep(50);
-    now = await probe();
-  }
-  if (!now || now.checked !== a.checked) {
-    throw new BrowserError(
-      "STATE_NOT_CHANGED",
-      `clicking "${a.ref}" left it ${now?.checked ? "checked" : "unchecked"}; wanted ${a.checked ? "checked" : "unchecked"}` + (!a.checked && state.kind === "radio" ? " (a radio button cannot be unchecked by clicking it: check another one of its group)" : "")
-    );
-  }
-  return { checked: now.checked, kind: now.kind, changed: true };
+  const run = (locks.get(tabId) ?? Promise.resolve()).then(turn, turn);
+  locks.set(tabId, run.catch(() => void 0));
+  return untilAborted(run, signal, callId);
 }
 
 // extension/src/keys.ts
@@ -2734,28 +2564,711 @@ function charEvents(ch) {
   return [event(k.text !== void 0 ? "keyDown" : "rawKeyDown", k, 0, k.text), event("keyUp", k, 0)];
 }
 
+// extension/src/element.ts
+var FOCUS_CONFIRMED = `function(){let el=document.activeElement;while(el&&el.shadowRoot&&el.shadowRoot.activeElement)el=el.shadowRoot.activeElement;if(!el||el===document.body||el===document.documentElement)return false;return el===this||this.contains(el)}`;
+var ACTIVATABLE = `function(){const el=this instanceof Element?this:this.parentElement;return el?el.closest('button,a[href],summary,input[type=submit],input[type=button],input[type=reset],input[type=image],input[type=checkbox],input[type=radio]'):null}`;
+var ACTIVATION_KEY = `function(){const t=this.tagName.toLowerCase();const type=String(this.type||'').toLowerCase();return t==='input'&&(type==='checkbox'||type==='radio')?'Space':'Enter'}`;
+var ELEMENT_CLICK = `function(){const el=this instanceof Element?this:this.parentElement;if(!el)return false;el.click();return true}`;
+async function focusNode(t, node) {
+  let objectId = "objectId" in node ? node.objectId : void 0;
+  const own = objectId === void 0;
+  try {
+    await t.send("DOM.focus", { ...node });
+    objectId ??= (await t.send("DOM.resolveNode", { ...node })).object.objectId;
+    const r = await t.send("Runtime.callFunctionOn", { objectId, functionDeclaration: FOCUS_CONFIRMED, returnByValue: true });
+    return r.result?.value === true ? { ok: true } : { ok: false, why: "the focus did not stick" };
+  } catch (e) {
+    return { ok: false, why: `DOM.focus failed: ${e.message}` };
+  } finally {
+    if (own && objectId) await t.send("Runtime.releaseObject", { objectId }).catch(() => void 0);
+  }
+}
+async function keyboardActivate(t, objectId) {
+  const picked = (await t.send("Runtime.callFunctionOn", { objectId, functionDeclaration: ACTIVATABLE })).result;
+  if (!picked?.objectId) return "no native control to activate by key";
+  try {
+    const key = (await t.send("Runtime.callFunctionOn", { objectId: picked.objectId, functionDeclaration: ACTIVATION_KEY, returnByValue: true })).result?.value;
+    if (key !== "Enter" && key !== "Space") return "no activation key";
+    const focused = await focusNode(t, { objectId: picked.objectId });
+    if (!focused.ok) return focused.why;
+    for (const e of comboEvents(parseCombo(key))) await t.send("Input.dispatchKeyEvent", { ...e });
+    return null;
+  } finally {
+    await t.send("Runtime.releaseObject", { objectId: picked.objectId }).catch(() => void 0);
+  }
+}
+async function elementClick(t, objectId) {
+  const r = await t.send("Runtime.callFunctionOn", { objectId, functionDeclaration: ELEMENT_CLICK, returnByValue: true });
+  if (r.exceptionDetails) return `el.click() threw: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? "error"}`;
+  return r.result?.value === true ? null : "the node is not an element";
+}
+async function clickWithoutPointer(t, backendNodeId, isCancelled) {
+  const failures = [];
+  const attempt = async (name, run, objectId2) => {
+    try {
+      const why = await run(objectId2);
+      if (why === null) return true;
+      failures.push(`${name}: ${why}`);
+    } catch (e) {
+      if (isCancelled()) throw e;
+      failures.push(`${name}: ${e.message}`);
+    }
+    return false;
+  };
+  let objectId;
+  try {
+    objectId = (await t.send("DOM.resolveNode", { backendNodeId })).object.objectId;
+  } catch (e) {
+    if (isCancelled()) throw e;
+    return { used: null, failures: [`the node no longer exists: ${e.message}`] };
+  }
+  try {
+    if (await attempt("keyboard", (o) => keyboardActivate(t, o), objectId)) return { used: "keyboard" };
+    if (await attempt("element-click", (o) => elementClick(t, o), objectId)) return { used: "element-click" };
+    return { used: null, failures };
+  } finally {
+    await t.send("Runtime.releaseObject", { objectId }).catch(() => void 0);
+  }
+}
+
+// extension/src/motion.ts
+var MOTION_MODES = ["simulate", "direct", "smart"];
+var DEFAULT_MOTION = "smart";
+var SLOW_DISPATCH_MS = 500;
+var PROBE_TIMEOUT_MS = 1e3;
+function reportPointerPath(tool, path, fallback) {
+  publishTrace("pointer_path", {
+    tool,
+    requested: path.requested,
+    used: path.used,
+    reason: path.reason,
+    jumped: path.jumped,
+    steps: path.steps,
+    durationMs: path.durationMs,
+    slowestMs: path.slowestMs,
+    ...path.foreground ? { visibility: path.foreground.visibility, pageFocused: path.foreground.pageFocused, windowFocused: path.foreground.windowFocused, minimized: path.foreground.minimized } : {},
+    ...fallback ? { fallbackUsed: fallback.used, fallbackReason: fallback.reason } : {}
+  });
+}
+var isForeground = (f) => f.visibility === "visible" && !f.minimized;
+var PointerMotion = class {
+  constructor(transport, requested, deps) {
+    this.transport = transport;
+    this.requested = requested;
+    this.deps = deps;
+    this.now = deps.now ?? Date.now;
+  }
+  used;
+  reason = "requested";
+  foreground;
+  jumped = false;
+  steps = 0;
+  durationMs = 0;
+  slowestMs = 0;
+  now;
+  async resolve() {
+    if (this.used) return this.used;
+    if (this.requested !== "smart") {
+      this.used = this.requested;
+      this.reason = "requested";
+      return this.used;
+    }
+    try {
+      this.foreground = await withCeiling(this.deps.probe(), PROBE_TIMEOUT_MS);
+      const front = isForeground(this.foreground);
+      this.used = front ? "simulate" : "direct";
+      this.reason = front ? "foreground" : "background";
+    } catch {
+      this.used = "direct";
+      this.reason = "probe-failed";
+    }
+    return this.used;
+  }
+  async dispatch(p, held) {
+    const t0 = this.now();
+    await mouseMove(this.transport, p.x, p.y, held);
+    const took = this.now() - t0;
+    this.steps++;
+    if (took > this.slowestMs) this.slowestMs = took;
+    return took;
+  }
+  /** Moves the pointer from `from` to `to`, keeping the buttons in `held` pressed. Returns the final position. */
+  async travel(from, to, held, minSteps) {
+    const started = this.now();
+    try {
+      const mode = await this.resolve();
+      if (mode === "direct" || this.jumped) {
+        await this.dispatch(to, held);
+        return { x: to.x, y: to.y };
+      }
+      const path = planPath(from, to, this.deps.rng, minSteps);
+      for (let i = 0; i < path.length; i++) {
+        const took = await this.dispatch(path[i], held);
+        const last = i === path.length - 1;
+        if (!last && this.requested === "smart" && took > SLOW_DISPATCH_MS) {
+          this.jumped = true;
+          this.reason = "slow-dispatch";
+          await this.dispatch(to, held);
+          return { x: to.x, y: to.y };
+        }
+        if (!last) await this.deps.sleep(between(this.deps.rng, 3, 12));
+      }
+      return { x: to.x, y: to.y };
+    } finally {
+      this.durationMs += this.now() - started;
+    }
+  }
+  /** The path taken so far (call after the gesture). */
+  path() {
+    return {
+      requested: this.requested,
+      used: this.used ?? (this.requested === "simulate" ? "simulate" : "direct"),
+      reason: this.reason,
+      jumped: this.jumped,
+      steps: this.steps,
+      durationMs: this.durationMs,
+      slowestMs: this.slowestMs,
+      ...this.foreground ? { foreground: this.foreground } : {}
+    };
+  }
+};
+function withCeiling(p, ms) {
+  let timer2;
+  const timeout = new Promise((_, reject) => {
+    timer2 = setTimeout(() => reject(new Error("probe timeout")), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer2));
+}
+function motionMode(v) {
+  return typeof v === "string" && MOTION_MODES.includes(v) ? v : DEFAULT_MOTION;
+}
+
+// extension/src/pointer.ts
+var rng = mulberry32(Math.random() * 2 ** 32 >>> 0);
+var HIT_TEST = `function(p){const topAt=${String(pageFn(topAt))};const inspect=${String(pageFn(inspect))};const el=topAt(p);if(!el)return null;return inspect({top:el,target:(this instanceof Element)?this:null})}`;
+function hasPoint(a) {
+  return typeof a.x === "number" && typeof a.y === "number";
+}
+async function viewport(s) {
+  const m = await s.transport.send("Page.getLayoutMetrics");
+  const v = m.cssVisualViewport;
+  return { width: v.clientWidth, height: v.clientHeight, pageX: v.pageX, pageY: v.pageY };
+}
+function backendNodeOf(s, ref) {
+  const id = s.refs.get(ref);
+  if (id !== void 0) return id;
+  if (s.refs.size === 0) {
+    throw new BrowserError("STALE_REF", `ref "${ref}" is stale: no snapshot of this tab since its last navigation; take a new snapshot`);
+  }
+  throw new BrowserError("REF_NOT_FOUND", `ref "${ref}" is not in the latest snapshot of this tab; take a new snapshot`);
+}
+async function nodeBox(s, backendNodeId, ref) {
+  const t = s.transport;
+  try {
+    await t.send("DOM.scrollIntoViewIfNeeded", { backendNodeId });
+  } catch (e) {
+    throw new BrowserError("STALE_REF", `ref "${ref}" no longer exists in the page; take a new snapshot`, { cause: e });
+  }
+  let quad;
+  try {
+    quad = (await t.send("DOM.getBoxModel", { backendNodeId })).model.border;
+  } catch (e) {
+    throw new BrowserError("TARGET_NOT_VISIBLE", `ref "${ref}" has no visible box (hidden or not rendered)`, { cause: e });
+  }
+  const xs = [quad[0], quad[2], quad[4], quad[6]];
+  const ys = [quad[1], quad[3], quad[5], quad[7]];
+  const box = {
+    x: Math.min(...xs),
+    y: Math.min(...ys),
+    width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys)
+  };
+  const vp = await viewport(s);
+  const clipped = clipToViewport(box, vp);
+  if (!clipped) throw new BrowserError("TARGET_NOT_VISIBLE", `ref "${ref}" is outside the visible viewport`);
+  return { box, clipped };
+}
+async function hitAt(s, p, objectId) {
+  const t = s.transport;
+  if (objectId) {
+    const r = await t.send("Runtime.callFunctionOn", {
+      objectId,
+      functionDeclaration: HIT_TEST,
+      arguments: [{ value: p }],
+      returnByValue: true
+    });
+    return r.result?.value ?? null;
+  }
+  return pageEval(t, `(${HIT_TEST}).call(null, ${JSON.stringify(p)})`);
+}
+async function aim(s, a, what = "target") {
+  stage(s, "aim");
+  if (a.ref !== void 0) {
+    const backendNodeId = backendNodeOf(s, a.ref);
+    const { clipped } = await nodeBox(s, backendNodeId, a.ref);
+    const objectId = (await s.transport.send("DOM.resolveNode", { backendNodeId })).object.objectId;
+    try {
+      let occluder;
+      for (const p of candidatePoints(clipped)) {
+        const point = { x: Math.round(p.x), y: Math.round(p.y) };
+        const hit = await hitAt(s, point, objectId);
+        if (hit?.isTarget) {
+          noteAim(s, { ref: a.ref, x: point.x, y: point.y, box: clipped, hit: hit.desc, covered: false });
+          return { ...point, ref: a.ref, box: clipped, hit: hit.desc };
+        }
+        if (occluder === void 0) occluder = hit?.desc ?? null;
+      }
+      noteAim(s, { ref: a.ref, box: clipped, covered: true, occluder: occluder ?? null });
+      throw new BrowserError("TARGET_OBSCURED", `ref "${a.ref}" is covered by ${describeOccluder(occluder ?? null)}`, {
+        occluder: occluder ?? null
+      });
+    } finally {
+      await s.transport.send("Runtime.releaseObject", { objectId }).catch(() => void 0);
+    }
+  }
+  if (hasPoint(a)) {
+    const point = { x: Math.round(a.x), y: Math.round(a.y) };
+    const hit = await hitAt(s, point);
+    noteAim(s, { x: point.x, y: point.y, hit: hit?.desc ?? null });
+    return { ...point, hit: hit?.desc ?? null };
+  }
+  throw new BrowserError("INVALID_ARGUMENT", `${what}: give a ref, or both x and y`);
+}
+async function probeForeground(s) {
+  const [page, tab] = await Promise.all([
+    pageEval(s.transport, "({visibility:document.visibilityState,focused:document.hasFocus()})"),
+    chrome.tabs.get(s.tabId)
+  ]);
+  const win = await chrome.windows.get(tab.windowId);
+  return { visibility: page.visibility, pageFocused: page.focused, windowFocused: win.focused, minimized: win.state === "minimized" };
+}
+function motionFor(s, mode, transport = s.transport) {
+  return new PointerMotion(transport, motionMode(mode), { probe: () => probeForeground(s), rng, sleep });
+}
+async function travel(s, to, motion = motionFor(s, void 0)) {
+  stage(s, "pointer");
+  s.pointer = await motion.travel(s.pointer ?? { x: 0, y: 0 }, to, s.held);
+}
+function finish(tool, motion, fallback) {
+  const path = motion.path();
+  reportPointerPath(tool, path, fallback);
+  return { motion: { used: path.used, reason: path.reason, jumped: path.jumped }, ...fallback ? { fallback } : {} };
+}
+var PLAN_B_RESERVE_MS = 15e3;
+var PLAN_B_RESERVE_SHARE = 0.25;
+var PointerDropped = class extends Error {
+  constructor(reason2) {
+    super(`pointer dropped: ${reason2}`);
+    this.reason = reason2;
+  }
+};
+function budgetWatch(s) {
+  const deadline = s.budget?.deadline ?? Infinity;
+  const reserve = Math.min(PLAN_B_RESERVE_MS, PLAN_B_RESERVE_SHARE * (s.budget?.totalMs ?? Infinity));
+  let last = 0;
+  const check = () => {
+    if (deadline - Date.now() < reserve) throw new PointerDropped("low-budget");
+  };
+  return {
+    transport: {
+      send: async (method, params) => {
+        check();
+        const t0 = Date.now();
+        const result = await s.transport.send(method, params);
+        last = Date.now() - t0;
+        return result;
+      }
+    },
+    lastMs: () => last,
+    check
+  };
+}
+async function nodeAt(s, target) {
+  if (target.ref !== void 0) return backendNodeOf(s, target.ref);
+  try {
+    const r = await s.transport.send("DOM.getNodeForLocation", { x: target.x, y: target.y, includeUserAgentShadowDOM: false, ignorePointerEventsNone: true });
+    return typeof r.backendNodeId === "number" ? r.backendNodeId : null;
+  } catch (e) {
+    if (s.budget?.signal.aborted) throw e;
+    return null;
+  }
+}
+async function press(s, x, y, button, count = 1) {
+  s.pressed = { x, y, button };
+  await mouseDown(s.transport, x, y, button, count);
+}
+async function release(s, x, y, button, count = 1) {
+  await mouseUp(s.transport, x, y, button, count);
+  s.pressed = null;
+}
+async function releaseStalePress(s) {
+  const p = s.pressed;
+  if (!p) return;
+  await mouseUp(s.transport, s.pointer?.x ?? p.x, s.pointer?.y ?? p.y, p.button, 1);
+  s.held.delete(p.button);
+  s.pressed = null;
+  publishTrace("stale_press_released", { button: p.button });
+}
+async function click(s, a) {
+  await releaseStalePress(s);
+  const target = await aim(s, a);
+  const button = a.button ?? "left";
+  const count = a.count ?? 1;
+  const watch = button === "left" && count === 1 ? budgetWatch(s) : null;
+  const motion = motionFor(s, a.motion, watch?.transport);
+  try {
+    await travel(s, target, motion);
+    if (watch) {
+      const path = motion.path();
+      if ((path.used === "direct" || path.jumped) && watch.lastMs() > SLOW_DISPATCH_MS) throw new PointerDropped("slow-dispatch");
+      watch.check();
+    }
+  } catch (e) {
+    if (!(e instanceof PointerDropped)) throw e;
+    stage(s, "fallback");
+    const node = await nodeAt(s, target);
+    const done = node === null ? { used: null, failures: ["no DOM node at the target"] } : await clickWithoutPointer(s.transport, node, () => s.budget?.signal.aborted === true);
+    if (done.used) {
+      return { clicked: target.hit, x: target.x, y: target.y, ...target.ref ? { ref: target.ref } : {}, ...finish("click", motion, { used: done.used, reason: e.reason }) };
+    }
+    publishTrace("click_plan_b_failed", { reason: e.reason, failures: done.failures.join("; ").slice(0, 200) });
+    s.pointer = await motionFor(s, "direct").travel(s.pointer ?? { x: 0, y: 0 }, target, s.held);
+  }
+  await sleep(between(rng, 30, 90));
+  for (let i = 1; i <= count; i++) {
+    await press(s, target.x, target.y, button, i);
+    await sleep(between(rng, 35, 90));
+    await release(s, target.x, target.y, button, i);
+    if (i < count) await sleep(between(rng, 40, 90));
+  }
+  return { clicked: target.hit, x: target.x, y: target.y, ...target.ref ? { ref: target.ref } : {}, ...finish("click", motion) };
+}
+async function hover(s, a) {
+  await releaseStalePress(s);
+  const target = await aim(s, a);
+  const motion = motionFor(s, a.motion);
+  await travel(s, target, motion);
+  return { hovered: target.hit, x: target.x, y: target.y, ...target.ref ? { ref: target.ref } : {}, ...finish("hover", motion) };
+}
+async function drag(s, a) {
+  await releaseStalePress(s);
+  const from = await aim(s, a, "drag source");
+  const to = await aim(s, { ref: a.toRef, x: a.toX, y: a.toY }, "drag destination");
+  const motion = motionFor(s, a.motion);
+  await travel(s, from, motion);
+  await sleep(between(rng, 30, 90));
+  await press(s, from.x, from.y, "left");
+  s.held.add("left");
+  try {
+    await sleep(between(rng, 60, 120));
+    await travel(s, to, motion);
+    await sleep(between(rng, 40, 100));
+  } finally {
+    s.held.delete("left");
+    await release(s, to.x, to.y, "left");
+  }
+  return { from: { x: from.x, y: from.y, hit: from.hit }, to: { x: to.x, y: to.y, hit: to.hit }, ...finish("drag", motion) };
+}
+var SCROLL_POS = `(()=>{const e=document.scrollingElement||document.documentElement;return {x:Math.round(scrollX),y:Math.round(scrollY),maxX:Math.max(0,e.scrollWidth-innerWidth),maxY:Math.max(0,e.scrollHeight-innerHeight)}})()`;
+async function settledScroll(s) {
+  let prev = await pageEval(s.transport, SCROLL_POS);
+  for (let i = 0; i < 30; i++) {
+    await sleep(50);
+    const cur = await pageEval(s.transport, SCROLL_POS);
+    if (cur.x === prev.x && cur.y === prev.y) return cur;
+    prev = cur;
+  }
+  return prev;
+}
+var WHEEL_STEP = 120;
+async function scroll(s, a) {
+  const wantsDelta = a.byX !== void 0 || a.byY !== void 0;
+  if (!wantsDelta && a.to === void 0 && a.ref === void 0) {
+    throw new BrowserError("INVALID_ARGUMENT", 'scroll: give byX/byY, to ("top" or "bottom") or a ref');
+  }
+  const vp = await viewport(s);
+  let at = { x: Math.round(vp.width / 2), y: Math.round(vp.height / 2) };
+  if (a.ref !== void 0) {
+    const aimed = await aim(s, { ref: a.ref });
+    at = { x: aimed.x, y: aimed.y };
+  } else if (hasPoint(a)) {
+    at = { x: Math.round(a.x), y: Math.round(a.y) };
+  }
+  if (wantsDelta) {
+    const bx = a.byX ?? 0;
+    const by = a.byY ?? 0;
+    const n = Math.max(1, Math.ceil(Math.max(Math.abs(bx), Math.abs(by)) / WHEEL_STEP));
+    for (let i = 0; i < n; i++) {
+      await mouseWheel(s.transport, at.x, at.y, bx / n, by / n);
+      await sleep(between(rng, 8, 22));
+    }
+  } else if (a.to !== void 0) {
+    const step = Math.min(1200, Math.max(300, Math.round(vp.height * 0.8))) * (a.to === "top" ? -1 : 1);
+    let prev = await settledScroll(s);
+    for (let i = 0; ; i++) {
+      if (i >= 200) throw new BrowserError("SCROLL_INCOMPLETE", `scroll to ${a.to} did not reach the end after 200 wheel events (infinite page?)`);
+      await mouseWheel(s.transport, at.x, at.y, 0, step);
+      const cur = await settledScroll(s);
+      if (cur.y === prev.y) break;
+      prev = cur;
+    }
+  }
+  return { scroll: await settledScroll(s) };
+}
+
+// extension/src/page-events.ts
+var TYPES = ["pointerdown", "mousedown", "mouseup", "click", "focus", "blur", "keydown", "keyup", "beforeinput", "input", "change"];
+var COLLECT_MS = 2e3;
+var SELF_REMOVE_MS = 12e4;
+var MAX_EVENTS = 500;
+var INSTALL = `function(token, types, selfRemoveMs, maxEvents) {
+  const target = this && this.nodeType === 1 ? this : null;
+  const t0 = performance.now();
+  const list = [];
+  const seen = new WeakSet();
+  const onEvent = (e) => {
+    if (seen.has(e) || list.length >= maxEvents) return;
+    seen.add(e);
+    list.push({ e, t: performance.now() - t0, el: e.composedPath ? e.composedPath()[0] : e.target });
+  };
+  const opts = { capture: true, passive: true };
+  for (const ty of types) { document.addEventListener(ty, onEvent, opts); if (target) target.addEventListener(ty, onEvent, opts); }
+  const remove = () => { for (const ty of types) { document.removeEventListener(ty, onEvent, opts); if (target) target.removeEventListener(ty, onEvent, opts); } };
+  const safety = setTimeout(() => { remove(); delete window[token]; }, selfRemoveMs);
+  const secretEl = (el) => !!el && el.tagName === 'INPUT' && (el.type === 'password' || /password/i.test(el.getAttribute('autocomplete') || ''));
+  const desc = (el) => {
+    if (!el || el.nodeType !== 1) return { tag: el === document ? '#document' : el === window ? '#window' : String((el && el.nodeName) || '?') };
+    const role = el.getAttribute('role');
+    return Object.assign({ tag: el.tagName.toLowerCase() }, role ? { role } : {}, el.id ? { id: el.id } : {});
+  };
+  window[token] = { collect() {
+    clearTimeout(safety); remove(); delete window[token];
+    return list.map(({ e, t, el }) => {
+      const secret = secretEl(el) || secretEl(target);
+      const onTarget = !!target && !!el && el.nodeType === 1 && (el === target || target.contains(el));
+      const out = { type: e.type, t: Math.round(t), onTarget, defaultPrevented: e.defaultPrevented, trusted: e.isTrusted };
+      if (!onTarget) out.node = desc(el);
+      if (secret) out.secret = true;
+      else {
+        if (e.type === 'keydown' || e.type === 'keyup') out.key = e.key;
+        if (e.inputType) out.inputType = e.inputType;
+      }
+      return out;
+    });
+  } };
+  return true;
+}`;
+async function targetObject(s, t) {
+  if (t.ref !== void 0) {
+    const backendNodeId = backendNodeOf(s, t.ref);
+    return (await s.transport.send("DOM.resolveNode", { backendNodeId })).object.objectId ?? null;
+  }
+  const expression = typeof t.x === "number" && typeof t.y === "number" ? `document.elementFromPoint(${Math.round(t.x)}, ${Math.round(t.y)})` : `(() => { let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el })()`;
+  const r = await s.transport.send("Runtime.evaluate", { expression });
+  return r.result?.objectId ?? null;
+}
+async function withPageEvents(s, callId, tool, target, fn) {
+  if (!isDebug()) return fn();
+  const token = `__atriumBridgeEvents_${Math.random().toString(36).slice(2)}`;
+  let installed = false;
+  let objectId = null;
+  try {
+    objectId = await targetObject(s, target).catch(() => null);
+    const args = [{ value: token }, { value: TYPES }, { value: SELF_REMOVE_MS }, { value: MAX_EVENTS }];
+    const r = objectId ? await s.transport.send("Runtime.callFunctionOn", { objectId, functionDeclaration: INSTALL, arguments: args, returnByValue: true }) : await s.transport.send("Runtime.evaluate", {
+      expression: `(${INSTALL}).call(null, ${JSON.stringify(token)}, ${JSON.stringify(TYPES)}, ${SELF_REMOVE_MS}, ${MAX_EVENTS})`,
+      returnByValue: true
+    });
+    installed = r.result?.value === true;
+    if (!installed) traceFor(callId, "page_events_unavailable", { tool, reason: "the listeners could not be installed" });
+  } catch (e) {
+    traceFor(callId, "page_events_unavailable", { tool, reason: e.message });
+  }
+  try {
+    return await fn();
+  } finally {
+    if (installed) await collect(s.unbudgeted ?? s, callId, tool, token);
+    if (objectId) await s.transport.send("Runtime.releaseObject", { objectId }).catch(() => void 0);
+  }
+}
+async function collect(s, callId, tool, token) {
+  try {
+    const r = await withTimeout(
+      s.transport.send("Runtime.evaluate", { expression: `window[${JSON.stringify(token)}] ? window[${JSON.stringify(token)}].collect() : null`, returnByValue: true }),
+      COLLECT_MS,
+      () => new Error(`the page did not answer within ${COLLECT_MS} ms (the listeners remove themselves in ${SELF_REMOVE_MS / 1e3} s)`)
+    );
+    const events = r.result?.value;
+    if (!Array.isArray(events)) {
+      traceFor(callId, "page_events_unavailable", { tool, reason: "the page changed during the gesture (navigation or reload): the listeners are gone" });
+      notePageEvents(callId, { unavailable: "the page changed during the gesture" });
+      return;
+    }
+    traceFor(callId, "page_events", { tool, events });
+    notePageEvents(callId, events);
+  } catch (e) {
+    traceFor(callId, "page_events_unavailable", { tool, reason: e.message });
+    notePageEvents(callId, { unavailable: e.message });
+  }
+}
+
+// extension/src/forms.ts
+function dialogOpenError(d) {
+  return new BridgeError(
+    "DIALOG_OPEN",
+    `${d.type === "alert" ? "an" : "a"} ${d.type} dialog is open (${JSON.stringify(d.message)}); the page is blocked until you answer it with dialog {action:"accept"} or {action:"dismiss"}`,
+    { dialog: d }
+  );
+}
+var PENDING_GESTURE_MS = 5e3;
+async function dialog(s, a) {
+  const d = s.dialog;
+  if (!d) throw new BrowserError("NO_DIALOG", "there is no open dialog in this tab");
+  if (a.text !== void 0 && d.type !== "prompt") {
+    throw new BrowserError("INVALID_ARGUMENT", `dialog: "text" is only for a prompt; this is a ${d.type}`);
+  }
+  const accept = a.action === "accept";
+  const answer = d.type === "prompt" && accept ? a.text ?? d.defaultPrompt : void 0;
+  await s.transport.send("Page.handleJavaScriptDialog", { accept, ...answer !== void 0 ? { promptText: answer } : {} });
+  s.dialog = null;
+  const pending = s.pending;
+  s.pending = null;
+  if (pending) await withTimeout(pending.catch(() => void 0), PENDING_GESTURE_MS, () => new Error("pending gesture")).catch(() => void 0);
+  return { type: d.type, message: d.message, action: a.action, ...answer !== void 0 ? { text: answer } : {} };
+}
+async function withObject(s, ref, fn) {
+  const backendNodeId = backendNodeOf(s, ref);
+  let objectId;
+  try {
+    objectId = (await s.transport.send("DOM.resolveNode", { backendNodeId })).object.objectId;
+  } catch (e) {
+    throw new BrowserError("STALE_REF", `ref "${ref}" no longer exists in the page; take a new snapshot`, { cause: e });
+  }
+  try {
+    return await fn(objectId);
+  } finally {
+    await s.transport.send("Runtime.releaseObject", { objectId }).catch(() => void 0);
+  }
+}
+async function callOn(s, objectId, functionDeclaration, args = []) {
+  const r = await s.transport.send("Runtime.callFunctionOn", {
+    objectId,
+    functionDeclaration,
+    arguments: args.map((value) => ({ value })),
+    returnByValue: true
+  });
+  if (r.exceptionDetails) {
+    throw new BrowserError("EVALUATE_FAILED", `page script failed: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
+  }
+  return r.result?.value;
+}
+var PROBE_SELECT = `function () {
+  if (!(this instanceof HTMLSelectElement)) return null
+  return {
+    multiple: this.multiple,
+    selectedIndex: this.selectedIndex,
+    options: Array.from(this.options).map((o) => ({
+      value: o.value,
+      label: (o.label || o.text || '').replace(/\\s+/g, ' ').trim(),
+      disabled: o.disabled || !!(o.parentElement && o.parentElement.tagName === 'OPTGROUP' && o.parentElement.disabled),
+    })),
+  }
+}`;
+var SET_SELECT = `function (i) {
+  this.selectedIndex = i
+  this.dispatchEvent(new Event('input', { bubbles: true }))
+  this.dispatchEvent(new Event('change', { bubbles: true }))
+  return this.selectedIndex
+}`;
+async function select(s, a) {
+  if (a.value === void 0 === (a.label === void 0)) {
+    throw new BrowserError("INVALID_ARGUMENT", "select: give exactly one of value or label");
+  }
+  return withObject(s, a.ref, async (objectId) => {
+    const probe = await callOn(s, objectId, PROBE_SELECT);
+    if (!probe) {
+      throw new BrowserError("NOT_A_SELECT", `ref "${a.ref}" is not a native <select>; for a custom dropdown, click it and click its option`);
+    }
+    const by = a.value !== void 0 ? "value" : "label";
+    const wanted = a.value !== void 0 ? a.value : a.label.replace(/\s+/g, " ").trim();
+    const hits = probe.options.flatMap((o, i) => o[by] === wanted ? [i] : []);
+    const list = probe.options.map((o) => `${JSON.stringify(o.label)} (value ${JSON.stringify(o.value)}${o.disabled ? ", disabled" : ""})`).join(", ");
+    if (hits.length === 0) throw new BrowserError("OPTION_NOT_FOUND", `no option with ${by} ${JSON.stringify(wanted)}; options: ${list || "none"}`);
+    if (hits.length > 1) {
+      throw new BrowserError("OPTION_AMBIGUOUS", `${hits.length} options have ${by} ${JSON.stringify(wanted)}; select by ${by === "label" ? "value" : "label"} instead: ${list}`);
+    }
+    const index = hits[0];
+    const opt = probe.options[index];
+    if (opt.disabled) throw new BrowserError("OPTION_DISABLED", `option ${JSON.stringify(opt.label)} is disabled`);
+    const selected = { index, value: opt.value, label: opt.label };
+    if (!probe.multiple && probe.selectedIndex === index) return { selected, changed: false, trusted: false };
+    await s.transport.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch(() => void 0);
+    const now = await callOn(s, objectId, SET_SELECT, [index]);
+    if (now !== index) {
+      throw new BrowserError("SELECT_FAILED", `selecting ${JSON.stringify(opt.label)} left ${now >= 0 ? JSON.stringify(probe.options[now]?.label ?? "") : "nothing"} selected`);
+    }
+    return { selected, changed: true, trusted: false };
+  });
+}
+var PROBE_CHECKED = `function () {
+  const el = this
+  if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) return { checked: el.checked, kind: el.type }
+  const role = el.getAttribute('role')
+  if (role === 'checkbox' || role === 'radio' || role === 'switch' || role === 'menuitemcheckbox' || role === 'menuitemradio') {
+    return { checked: el.getAttribute('aria-checked') === 'true', kind: role }
+  }
+  return null
+}`;
+var SETTLE_MS = 500;
+async function setChecked(s, a) {
+  const probe = () => withObject(s, a.ref, (objectId) => callOn(s, objectId, PROBE_CHECKED));
+  const state = await probe();
+  if (!state) throw new BrowserError("NOT_CHECKABLE", `ref "${a.ref}" is not a checkbox, radio or switch (it has no checked state)`);
+  if (state.checked === a.checked) return { checked: state.checked, kind: state.kind, changed: false };
+  await click(s, { ref: a.ref });
+  const deadline = Date.now() + SETTLE_MS;
+  let now = await probe();
+  while (now && now.checked !== a.checked && Date.now() < deadline) {
+    await sleep(50);
+    now = await probe();
+  }
+  if (!now || now.checked !== a.checked) {
+    throw new BrowserError(
+      "STATE_NOT_CHANGED",
+      `clicking "${a.ref}" left it ${now?.checked ? "checked" : "unchecked"}; wanted ${a.checked ? "checked" : "unchecked"}` + (!a.checked && state.kind === "radio" ? " (a radio button cannot be unchecked by clicking it: check another one of its group)" : "")
+    );
+  }
+  return { checked: now.checked, kind: now.kind, changed: true };
+}
+
 // extension/src/keyboard.ts
 var rng2 = mulberry32(Math.random() * 2 ** 32 >>> 0);
 var FOCUS = `(()=>{let el=document.activeElement;while(el&&el.shadowRoot&&el.shadowRoot.activeElement)el=el.shadowRoot.activeElement;if(!el||el===document.body||el===document.documentElement)return null;const tag=el.tagName.toLowerCase();const noText=['button','submit','checkbox','radio','file','image','reset','range','color'];const editable=tag==='textarea'||(tag==='input'&&!noText.includes(el.type))||el.isContentEditable;const ac=String(el.getAttribute&&el.getAttribute('autocomplete')||'');const secret=(tag==='input'&&el.type==='password')||/password/i.test(ac);return {tag,editable,secret}})()`;
 async function send(s, e) {
   await s.transport.send("Input.dispatchKeyEvent", { ...e });
 }
+async function focusRef(s, ref) {
+  const focused = await focusNode(s.transport, { backendNodeId: backendNodeOf(s, ref) });
+  if (focused.ok) return true;
+  publishTrace("type_focus_fallback", { why: focused.why, ref });
+  return false;
+}
 async function type(s, a) {
-  if (a.ref !== void 0) await click(s, { ref: a.ref });
-  stage(s.tabId, "focus");
+  if (a.ref !== void 0 && !await focusRef(s, a.ref)) await click(s, { ref: a.ref });
+  stage(s, "focus");
   const focus = await pageEval(s.transport, FOCUS);
   if (!focus) throw new BrowserError("NO_FOCUS", "nothing has focus: pass a ref to type into, or click a field first");
   if (!focus.editable) throw new BrowserError("NOT_EDITABLE", `the focused element (<${focus.tag}>) does not accept text`);
-  traceTyping(s.tabId, a.text, { into: focus.tag, secret: focus.secret !== false });
+  traceTyping(s, a.text, { into: focus.tag, secret: focus.secret !== false });
   const mode = a.mode ?? "keys";
   const total = [...a.text].length;
   if (mode === "paste") {
-    stage(s.tabId, "typing", { done: 0, total });
+    stage(s, "typing", { done: 0, total });
     await insertText(s.transport, a.text);
   } else {
     let done = 0;
     for (const ch of a.text) {
-      stage(s.tabId, "typing", { done, total });
+      stage(s, "typing", { done, total });
       const events = charEvents(ch);
       if (events) for (const e of events) await send(s, e);
       else await insertText(s.transport, ch);
@@ -3530,7 +4043,7 @@ async function wait(s, a) {
   } else if (value !== void 0) {
     throw new BrowserError("INVALID_ARGUMENT", `wait ${a.for}: "value" is not used; drop it`);
   }
-  stage(s.tabId, "waiting");
+  stage(s, "waiting");
   const started = Date.now();
   const currentUrl = () => pageEval(s.transport, "location.href").catch(() => "");
   const done = async () => ({ matched: a.for, elapsedMs: Date.now() - started, url: await currentUrl() });
@@ -3597,21 +4110,6 @@ async function wait(s, a) {
 }
 
 // extension/src/tools.ts
-var locks = /* @__PURE__ */ new Map();
-function inTabQueue(tabId, callId, fn) {
-  enqueue(callId, tabId);
-  const turn = async () => {
-    startRunning(callId, tabId);
-    try {
-      return await fn();
-    } finally {
-      leaveQueue(callId, tabId);
-    }
-  };
-  const run = (locks.get(tabId) ?? Promise.resolve()).then(turn, turn);
-  locks.set(tabId, run.catch(() => void 0));
-  return run;
-}
 var DIALOG_RACE_MS = 6e5;
 async function guardedByDialog(s, tool, callId, fn) {
   setCallStage(callId, "dialog-guard");
@@ -3646,7 +4144,7 @@ async function onTabFor(tool, a, client, callId, fn) {
     setCallStage(callId, "attach");
     const s = await scopeGate(callId, () => attachedSession(tabId, client));
     traceGate(callId, "scope", "allow", `tab ${tabId} is in scope${client ? ` for ${client.id}` : ""}`);
-    return guardedByDialog(s, tool, callId, fn);
+    return guardedByDialog(withBudget(s, budgetOf(callId)), tool, callId, fn);
   });
 }
 var SCOPE_CODES = /* @__PURE__ */ new Set(["TAB_OUT_OF_SCOPE", "TAB_OWNED_BY_OTHER", "NO_ACTIVE_TAB"]);
@@ -3710,11 +4208,11 @@ async function runTool(tool, a, client, callId = localCallId()) {
     case "screenshot":
       return onTab(a, (s) => screenshot2(s, { fullPage: a.fullPage, ref: a.ref, format: a.format, quality: a.quality }));
     case "click":
-      return gesture(a, (s) => click(s, { ref: a.ref, x: a.x, y: a.y, button: a.button, count: a.count }));
+      return gesture(a, (s) => click(s, { ref: a.ref, x: a.x, y: a.y, button: a.button, count: a.count, motion: a.motion }));
     case "hover":
-      return gesture(a, (s) => hover(s, { ref: a.ref, x: a.x, y: a.y }));
+      return gesture(a, (s) => hover(s, { ref: a.ref, x: a.x, y: a.y, motion: a.motion }));
     case "drag":
-      return gesture(a, (s) => drag(s, { ref: a.ref, x: a.x, y: a.y, toRef: a.toRef, toX: a.toX, toY: a.toY }));
+      return gesture(a, (s) => drag(s, { ref: a.ref, x: a.x, y: a.y, toRef: a.toRef, toX: a.toX, toY: a.toY, motion: a.motion }));
     case "scroll":
       return onTab(a, (s) => scroll(s, { ref: a.ref, x: a.x, y: a.y, byX: a.byX, byY: a.byY, to: a.to }));
     case "type":
@@ -3855,11 +4353,12 @@ var DaemonConnection = class {
         void applySeed();
       } else if (msg.t === "call") {
         void this.handleCall(msg.rid, async () => {
+          await cancelPendingRelease(msg.client?.id);
           await noteCaller(msg.client);
           return runTool(msg.tool, msg.args, msg.client, msg.rid);
-        }, { tool: msg.tool, client: msg.client?.id });
+        }, { tool: msg.tool, client: msg.client?.id, timeoutMs: msg.timeoutMs });
       } else if (msg.t === "release") {
-        void this.handleCall(msg.rid, () => releaseClient(msg.client), { tool: "release" });
+        void this.handleCall(msg.rid, () => requestRelease(msg.client), { tool: "release" });
       } else if (msg.t === "release-all") {
         void this.handleCall(msg.rid, () => releaseAll(), { tool: "release-all" });
       } else if (msg.t === "inspect") {
@@ -3922,7 +4421,7 @@ var DaemonConnection = class {
   }
   /** Roda e responde. Com `traced`, a chamada entra na tabela em voo e, ao terminar, no anel (calls.ts). */
   async handleCall(rid, run, traced) {
-    if (traced) beginCall(rid, traced.tool, traced.client);
+    if (traced) beginCall(rid, traced.tool, traced.client, traced.timeoutMs);
     try {
       const value = await run();
       if (traced) endCall(rid, { ok: true });
@@ -3941,11 +4440,15 @@ var DaemonConnection = class {
 // extension/src/background.ts
 var connection = new DaemonConnection();
 watchBrowserEvents();
+void sessionEpoch().then(({ fresh }) => {
+  if (fresh) publishTrace("session_storage_fresh", { note: "scope and remembered agent windows were lost (extension reload/install or browser restart)" });
+});
 chrome.runtime.onStartup.addListener(() => void connection.ensure());
 chrome.runtime.onInstalled.addListener(() => void connection.ensure());
 void chrome.alarms.create("bridge-reconnect", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "bridge-reconnect") void connection.ensure();
+  if (alarm.name === "bridge-reconnect" || alarm.name === RELEASE_ALARM) void runDueReleases();
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && SETTINGS_KEYS.some((k) => k in changes)) void connection.restart();
