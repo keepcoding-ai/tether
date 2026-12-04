@@ -7,6 +7,7 @@ import { GFM, type BlockContext, type Line, type MarkdownConfig, type MarkdownPa
 import { Parser, TreeFragment, type Input, type PartialParse, type SyntaxNode } from '@lezer/common'
 import { Annotation, Transaction, type EditorState, type Extension, type TransactionSpec } from '@codemirror/state'
 import { isolateHistory } from '@codemirror/commands'
+import { flashEdit } from './flash.ts'
 
 export interface MdChange { from: number; to: number; insert: string }
 export interface MdToken { from: number; to: number; cls: string }
@@ -460,11 +461,11 @@ export function minimalChange(a: string, b: string): MdChange | null {
   return { from: p, to: a.length - s, insert: b.slice(p, b.length - s) }
 }
 
-/** The transaction of an external edit: its own undo step, the selection mapped through it, flagged as external. */
-export function externalSpec(state: EditorState, input: MdChange[] | { fullText: string }): TransactionSpec | null {
+/** The transaction of an external edit: its own undo step, the selection mapped through it, flagged as external (with `flash`, its changed lines are marked to flash). */
+export function externalSpec(state: EditorState, input: MdChange[] | { fullText: string }, flash = false): TransactionSpec | null {
   const changes = Array.isArray(input) ? input : minimalChange(state.doc.toString(), input.fullText)
   if (!changes || (Array.isArray(changes) && changes.length === 0)) return null
-  return { changes, annotations: [externalEdit.of(true), isolateHistory.of('full'), Transaction.userEvent.of('external')] }
+  return { changes, annotations: [externalEdit.of(true), isolateHistory.of('full'), Transaction.userEvent.of('external'), ...(flash ? [flashEdit.of(true)] : [])] }
 }
 
 export function changeOrigin(tr: Transaction): 'user' | 'external' {

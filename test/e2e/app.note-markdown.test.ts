@@ -865,6 +865,74 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
   }
 })
 
+test('app note markdown: the lines a disk reload changed flash in the three modes and fade; typing does not flash', async () => {
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  assert.equal(build.status, 0, 'app build failed')
+  const home = mkdtempSync(join(tmpdir(), 'tether-noteflash-'))
+  const dir = mkdtempSync(join(tmpdir(), 'tether-noteflash-dir-'))
+  const mdPath = join(dir, 'pisca.md')
+  const base = (a: string, b: string) => `# Pisca\n\nprimeira linha\n\n${a}\n\nlinha do meio\n\n${b}\n\núltima linha\n`
+  writeFileSync(mdPath, base('segunda', 'terceira'))
+  const shots = process.env.NOTE_STRIP_SHOTS
+  const daemons: Owned[] = []
+  let app: ElectronApplication | undefined
+  try {
+    let page: Page
+    ;({ app, page } = await launch(home))
+    const daemonPid = (await page.evaluate(() => window.__tether.connection()))?.pid
+    assert.ok(daemonPid && pidAlive(daemonPid), 'the app spawned a tetherd')
+    daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
+    await createShell(page, dir)
+    await page.evaluate(p => window.__tether.openNote(p), mdPath)
+    await page.waitForFunction(() => window.__tether.notes().length === 1)
+    const noteId = (await page.evaluate(() => window.__tether.notes()))[0]!.id
+    await page.locator(`${panel(noteId)} .note-editor .md-editor`).waitFor()
+    const flashing = () => page.evaluate(sel => {
+      const d = document as unknown as { querySelectorAll(s: string): ArrayLike<{ textContent: string | null }> }
+      return Array.from(d.querySelectorAll(`${sel} .cm-line.md-flash`)).map(l => l.textContent ?? '')
+    }, panel(noteId))
+
+    let n = 0
+    for (const mode of ['raw', 'formatted', 'rich'] as const) {
+      await setMode(page, noteId, mode)
+      assert.deepEqual(await flashing(), [], `${mode}: nothing flashes before a reload`)
+      n++
+      const a = `segunda ${mode} ${n}`, b = `terceira ${mode} ${n}`
+      const text = base(a, b)
+      writeFileSync(mdPath, text)
+      await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, text] as const)
+      await page.waitForFunction(sel => document.querySelectorAll(`${sel} .cm-line.md-flash`).length >= 2, panel(noteId), { timeout: 1200 })
+      const lit = await flashing()
+      assert.equal(lit.length, 2, `${mode}: only the two changed lines flash (${JSON.stringify(lit)})`)
+      assert.ok(lit[0]!.includes(a) && lit[1]!.includes(b), `${mode}: the changed lines flash`)
+      if (mode === 'rich' && shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, '19-flash.png') }) }
+      await page.waitForFunction(sel => document.querySelectorAll(`${sel} .cm-line.md-flash`).length === 0, panel(noteId), { timeout: 4000 })
+      assert.equal((await noteOf(page, noteId))!.dirty, false, `${mode}: a reload never dirties the note`)
+      assert.equal(readFileSync(mdPath, 'utf8'), text, `${mode}: the file is untouched`)
+    }
+
+    // Typing is not a reload: no mark.
+    await setMode(page, noteId, 'raw')
+    await page.locator(`${panel(noteId)} .md-editor .cm-content`).click()
+    await page.keyboard.type('digitado')
+    await sleep(200)
+    assert.deepEqual(await flashing(), [], 'typing does not flash')
+  } finally {
+    if (app) await killElectron(app, root).catch(e => console.error(String(e)))
+    for (const d of daemons) {
+      const r = await killOwned(d, { tree: true })
+      if (r === 'not-ours') console.error(`tetherd cleanup: pid ${d.pid} is no longer ours; not killed`)
+    }
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline && daemons.some(d => pidAlive(d.pid))) await sleep(200)
+    for (const d of [home, dir]) {
+      for (let i = 0; i < 5; i++) {
+        try { rmSync(d, { recursive: true, force: true }); break } catch { await sleep(300) }
+      }
+    }
+  }
+})
+
 test('app note markdown: fenced code coloured by the Monaco tokenizer in formatted and rich, never in raw', async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')

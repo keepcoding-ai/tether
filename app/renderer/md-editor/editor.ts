@@ -9,6 +9,7 @@ import { indentUnit } from '@codemirror/language'
 import { markdownKeymap } from '@codemirror/lang-markdown'
 import { codeTokensFacet, colorizeFacet, modeExtension, refreshCodeTokens, widgetKitFacet } from './decorate.ts'
 import type { CodeTokens } from './code-tokens.ts'
+import { FLASH_MS, clearFlashEffect, createFlashTimer, flashExtension, isFlashing } from './flash.ts'
 import { gotoMatchSpec, searchExtension, searchStateOf, setSearchSpec, type MdSearchOptions } from './find.ts'
 import { linksExtension, linkUnderPointer, type MdLinks } from './links.ts'
 import { fractionalLineAt, minimapExtension } from './minimap.ts'
@@ -47,8 +48,11 @@ export interface MdEditorOptions {
 export interface MdEditor {
   readonly dom: HTMLElement
   getText(): string
-  /** Apply an edit that did not come from typing (disk reload, another tab, search replace). Undoable, keeps cursor; must not fire onChange with origin 'user'. */
-  applyExternal(changes: MdChange[] | { fullText: string }): void
+  /**
+   * Apply an edit that did not come from typing (disk reload, another tab, search replace). Undoable, keeps cursor; must not fire onChange with origin 'user'.
+   * With `flash` (a disk reload) the lines that now hold new text flash for a moment, in the three modes; the view does not scroll.
+   */
+  applyExternal(changes: MdChange[] | { fullText: string }, opts?: { flash?: boolean }): void
   setMode(m: MdMode): void
   getMode(): MdMode
   setAppearance(a: MdAppearance): void
@@ -253,6 +257,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     Prec.high(keymap.of([...markdownKeymap, { key: 'Tab', run: listIndent(1), shift: listIndent(-1) }])),
     keymap.of([...defaultKeymap, ...historyKeymap]),
     revealField,
+    flashExtension,
     searchExtension,
     widgetKitFacet.of(kit),
     opts.colorize ? colorizeFacet.of(opts.colorize) : [],
@@ -269,6 +274,8 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   ]
 
   const view = new EditorView({ parent: root, state: EditorState.create({ doc: opts.text, extensions }) })
+  // The marks of a reload go after FLASH_MS (the stylesheet's fade), however many reloads came meanwhile.
+  const flashTimer = createFlashTimer(win, () => { if (!disposed && isFlashing(view.state)) view.dispatch({ effects: clearFlashEffect }) }, FLASH_MS)
   const onScroll = () => opts.onScroll?.()
   view.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
 
@@ -343,9 +350,11 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   return {
     dom: root,
     getText: () => view.state.doc.toString(),
-    applyExternal(changes) {
-      const spec = externalSpec(view.state, changes)
-      if (spec) view.dispatch(spec)
+    applyExternal(changes, o) {
+      const spec = externalSpec(view.state, changes, o?.flash === true)
+      if (!spec) return
+      view.dispatch(spec)
+      if (isFlashing(view.state)) flashTimer.restart()
     },
     setMode(m) {
       if (m === mode) return
@@ -447,6 +456,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     layout: () => view.requestMeasure(),
     dispose() {
       disposed = true
+      flashTimer.dispose()
       releasePointer?.()
       win.removeEventListener('keydown', onKey, true)
       win.removeEventListener('keyup', onKey, true)

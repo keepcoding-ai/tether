@@ -304,6 +304,8 @@ export class FakeMd {
   private readonly undoStack: string[] = []
   /** Every external edit applied (the mirror from the model). */
   readonly external: (MdChange[] | { fullText: string })[] = []
+  /** Whether each of them asked to flash its lines (a disk reload), in step with `external`. */
+  readonly flashes: boolean[] = []
   restored: unknown
   /** The selection (offsets), as the markdown editor keeps it; find moves it. */
   sel = { from: 0, to: 0 }
@@ -333,8 +335,9 @@ export class FakeMd {
   }
   get undoDepth(): number { return this.undoStack.length }
   getText(): string { return this.value }
-  applyExternal(input: MdChange[] | { fullText: string }): void {
+  applyExternal(input: MdChange[] | { fullText: string }, o?: { flash?: boolean }): void {
     this.external.push(input)
+    this.flashes.push(o?.flash === true)
     let next: string
     if (Array.isArray(input)) {
       next = this.value

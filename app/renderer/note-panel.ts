@@ -181,6 +181,9 @@ export interface NoteSnapshot {
 
 type ConflictChoice = 'keep' | 'reload' | undefined
 
+/** True while a disk reload is applied to the shared model: the markdown views mirroring it flash the changed lines. */
+let diskReloading = false
+
 /** The file changed outside while edits were pending: the person has not settled it yet. */
 interface NoteConflict {
   /** The disk's text the question is about: an answer only acts on this version. */
@@ -631,17 +634,19 @@ export class NotePanel implements IContentRenderer {
     const md = this.md
     if (!md || model !== this.model) return
     const extra = model.getEOL().length - 1
+    // Only a disk reload flashes its lines (every tab on the file sees it: the edit goes through the shared model).
+    const flash = { flash: diskReloading }
     if (!e.isFlush) {
       md.applyExternal(e.changes.map(c => ({
         from: c.rangeOffset - (c.range.startLineNumber - 1) * extra,
         to: c.rangeOffset + c.rangeLength - (c.range.endLineNumber - 1) * extra,
         insert: extra ? c.text.replace(/\r\n?/g, '\n') : c.text,
-      })))
+      })), flash)
     }
     const want = model.getValue(EOL_LF)
     if (md.getText() !== want) {
       if (!e.isFlush) console.error(`nota ${this.path}: o espelho do arquivo em memória divergiu do editor; texto do arquivo adotado`)
-      md.applyExternal({ fullText: want })
+      md.applyExternal({ fullText: want }, flash)
     }
   }
 
@@ -1500,7 +1505,12 @@ export class NotePanel implements IContentRenderer {
       if (change) {
         const start = model.getPositionAt(change.from)
         const end = model.getPositionAt(change.to)
-        model.applyEdits([{ range: { startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column }, text: change.insert }])
+        diskReloading = true
+        try {
+          model.applyEdits([{ range: { startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column }, text: change.insert }])
+        } finally {
+          diskReloading = false
+        }
       }
     } else return
     this.file.unconfirmed = [] // someone else wrote after us

@@ -170,3 +170,12 @@
 /* ---------------- find (find.ts): every match marked, the current one stronger ---------------- */
 .md-editor .md-find { background: color-mix(in srgb, var(--warn) 30%, transparent); border-radius: 2px; }
 .md-editor .md-find.md-find-current { background: color-mix(in srgb, var(--warn) 62%, transparent); outline: 1px solid var(--warn); outline-offset: -1px; }
+
+/* ---------------- flash (flash.ts): the lines a disk reload changed fade out; the timer drops the class after the same 1.5 s ---------------- */
+.md-editor { --md-flash-bg: color-mix(in srgb, var(--accent) 26%, transparent); }
+.md-editor .cm-line.md-flash { animation: md-flash 1.5s ease-out; }
+@keyframes md-flash { from { background-color: var(--md-flash-bg); } to { background-color: transparent; } }
+/* No motion asked: the mark shows at once and goes with the class, with no fade. */
+@media (prefers-reduced-motion: reduce) {
+  .md-editor .cm-line.md-flash { animation: none; background-color: var(--md-flash-bg); }
+}
