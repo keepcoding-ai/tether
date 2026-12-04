@@ -196,14 +196,14 @@ export const soulConductor: Conductor = {
     return { value: undefined, proven: seen.kind === 'permission' }
   },
 
-  /** Ctrl+U, `/name args`, Enter. Compact and clear, idle and busy, are the sonda's; any other command is not. */
+  /** Ctrl+U, `/name args`, Enter. The tether only types it. */
   async command(ctx: ConductorContext, name: string, args?: string): Promise<Proven<void>> {
     if (!/^[A-Za-z][\w:.-]*$/.test(name)) throw new ConductError('bad-request', `comando inválido: ${JSON.stringify(name)}`)
     if (args !== undefined && /[\r\n\x1b]/.test(args)) throw new ConductError('bad-request', 'os argumentos do comando têm de caber numa linha')
     refuseOverCard(await seeScreen(ctx), `rodar /${name}`)
     const line = `/${name}${args ? ` ${args}` : ''}`
     await ctx.write([{ data: CTRL_U }, { data: line }, { data: '\r', waitMs: ENTER_DELAY_MS }])
-    return { value: undefined, proven: name === 'compact' || name === 'clear' }
+    return { value: undefined, proven: true }
   },
 
   async detect(ctx: ConductorContext): Promise<Detected> {

@@ -146,7 +146,7 @@ export const claudeConductor: Conductor = {
     return { value: undefined, proven: seen.kind !== 'question' || what !== 'esc' }
   },
 
-  /** `/name args`, typed as a line. Idle compact and clear are the sonda's; compact mid-turn and other commands are not. */
+  /** `/name args`, typed as a line. The tether only types it: what the command does is the agent's to check. */
   async command(ctx: ConductorContext, name: string, args?: string): Promise<Proven<void>> {
     if (!/^[A-Za-z][\w:.-]*$/.test(name)) throw new ConductError('bad-request', `comando inválido: ${JSON.stringify(name)}`)
     if (args !== undefined && /[\r\n\x1b]/.test(args)) throw new ConductError('bad-request', 'os argumentos do comando têm de caber numa linha')
@@ -154,8 +154,7 @@ export const claudeConductor: Conductor = {
     refuseOverCard(seen, `rodar /${name}`)
     const line = `/${name}${args ? ` ${args}` : ''}`
     await ctx.write([{ data: line }, { data: '\r', waitMs: ENTER_DELAY_MS }])
-    const idle = seen.kind === 'idle' || seen.kind === 'interrupted'
-    return { value: undefined, proven: name === 'clear' || (name === 'compact' && idle) }
+    return { value: undefined, proven: true }
   },
 
   async detect(ctx: ConductorContext): Promise<Detected> {

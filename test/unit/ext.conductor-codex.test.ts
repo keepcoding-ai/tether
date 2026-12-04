@@ -292,7 +292,7 @@ describe('conductor-codex: the acts', () => {
     assert.deepEqual(f.keys, [{ keys: ['esc'] }])
   })
 
-  test('command: the slash line, 500 ms, Enter; compact is proven; busy (by the screen or by the turn) is refused with nothing typed', async () => {
+  test('command: the slash line, 500 ms, Enter; proven for every name; busy (by the screen or by the turn) is refused with nothing typed', async () => {
     const f = fakeCtx([IDLE])
     assert.deepEqual(await codexConductor.command!(f.ctx, 'compact'), { value: undefined, proven: true })
     assert.deepEqual(f.writes, [{ data: '/compact' }, { data: '\r', waitMs: 500 }])
@@ -300,7 +300,7 @@ describe('conductor-codex: the acts', () => {
       assert.equal(await codeOf(codexConductor.command!(ctx.ctx, 'compact')), 'busy', name)
       assert.deepEqual(ctx.writes, [], name)
     }
-    assert.equal((await codexConductor.command!(fakeCtx([IDLE]).ctx, 'model', 'gpt')).proven, false)
+    assert.equal((await codexConductor.command!(fakeCtx([IDLE]).ctx, 'model', 'gpt')).proven, true)
     assert.equal(await codeOf(codexConductor.command!(fakeCtx([IDLE]).ctx, '../x')), 'bad-request')
   })
 

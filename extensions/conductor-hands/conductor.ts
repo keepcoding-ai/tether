@@ -148,7 +148,7 @@ export const handsConductor: Conductor = {
     refuseOverCard(await seeScreen(ctx), `rodar /${name}`)
     const line = `/${name}${args ? ` ${args}` : ''}`
     await ctx.write([{ data: CTRL_U }, { data: line }, { data: '\r', waitMs: ENTER_DELAY_MS }])
-    return { value: undefined, proven: false }
+    return { value: undefined, proven: true }
   },
 
   async detect(ctx: ConductorContext): Promise<Detected> {

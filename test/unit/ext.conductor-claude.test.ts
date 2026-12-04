@@ -173,13 +173,13 @@ describe('conductor-claude: the acts', () => {
     assert.deepEqual(f.keys, [{ keys: ['esc'] }])
   })
 
-  test('command: the slash line, then Enter; compact idle and clear are proven, the rest is not', async () => {
+  test('command: the slash line, then Enter; the same proven for every name, busy or idle', async () => {
     const f = fakeCtx([IDLE])
     assert.deepEqual(await claudeConductor.command!(f.ctx, 'compact'), { value: undefined, proven: true })
     assert.deepEqual(f.writes, [{ data: '/compact' }, { data: '\r', waitMs: 150 }])
-    assert.equal((await claudeConductor.command!(fakeCtx([BUSY]).ctx, 'compact')).proven, false)
+    assert.equal((await claudeConductor.command!(fakeCtx([BUSY]).ctx, 'compact')).proven, true)
     assert.equal((await claudeConductor.command!(fakeCtx([BUSY]).ctx, 'clear')).proven, true)
-    assert.equal((await claudeConductor.command!(fakeCtx([IDLE]).ctx, 'model', 'haiku')).proven, false)
+    assert.equal((await claudeConductor.command!(fakeCtx([IDLE]).ctx, 'model', 'haiku')).proven, true)
     assert.equal(await codeOf(claudeConductor.command!(fakeCtx([IDLE]).ctx, '../x')), 'bad-request')
   })
 

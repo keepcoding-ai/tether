@@ -233,7 +233,7 @@ export const codexConductor: Conductor = {
         if (hasAll((await ctx.screen()).screen, NEW_CONVERSATION_DIALOG)) { await ctx.keys(['enter']); break }
       }
     }
-    return { value: undefined, proven: name === 'compact' }
+    return { value: undefined, proven: true }
   },
 
   async detect(ctx: ConductorContext): Promise<Detected> {
