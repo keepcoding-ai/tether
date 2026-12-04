@@ -8,6 +8,7 @@
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import type { RequestBody } from '../shared/api.ts'
+import { groupId } from '../shared/actions/types.ts'
 import { icon, KIND_ICON, type IconName } from './icons.ts'
 import { identityOf, markOf } from './agent-identity.ts'
 import { emblemOfPanel } from './tab-emblems.ts'
@@ -334,6 +335,7 @@ export function createSessionsMenu(host: SessionsMenuHost): SessionsMenu {
     for (const item of rowMenuPlan(group)) {
       if (item.sepBefore) out.push('sep')
       out.push({
+        id: item.submenu ? groupId(item.label) : `sessions.${item.action}`,
         icon: icons[item.action]!,
         label: item.label,
         ...(item.danger ? { danger: true } : {}),

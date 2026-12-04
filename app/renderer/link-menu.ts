@@ -7,8 +7,8 @@ type LinkMenuHandler = (x: number, y: number, target: LinkTarget, origin: LinkOr
 
 let handler: LinkMenuHandler | undefined
 
-/** One row of a link's menu as a surface that draws its own menu (the note editor's) takes it: the label, the key hint, what it does. */
-export type LinkMenuAct = 'sep' | { label: string; hint?: string; run(): void }
+/** One row of a link's menu as a surface that draws its own menu (the note editor's) takes it: its id, the label, the key hint, what it does. */
+export type LinkMenuAct = 'sep' | { id: string; label: string; hint?: string; run(): void }
 type LinkMenuRowsProvider = (target: LinkTarget, origin: LinkOrigin) => LinkMenuAct[]
 
 let rowsProvider: LinkMenuRowsProvider | undefined

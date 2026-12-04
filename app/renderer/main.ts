@@ -2195,6 +2195,8 @@ function menuEntriesOf(specs: readonly MenuSpec[]): MenuEntry[] {
     if ('heading' in s) return { heading: s.heading }
     const trail = s.trail ? Object.assign(document.createElement('kbd'), { textContent: s.trail }) : undefined
     return {
+      id: s.id,
+      ...(s.dynamic ? { dynamic: true } : {}),
       icon: s.icon,
       label: s.label,
       run: s.run ?? (() => {}),
@@ -4827,7 +4829,7 @@ function runLinkRow(action: LinkMenuAction, target: LinkTarget, origin: LinkOrig
 /** The same rows for a surface with a menu of its own (the note editor's Monaco menu): link-menu.ts linkMenuRows. */
 setLinkMenuRowsProvider((target, origin) => {
   return linkMenuPlan(target, linkMenuFacts(target, origin)).map((line): LinkMenuAct =>
-    line === 'sep' ? 'sep' : { label: line.label, ...(line.hint ? { hint: line.hint } : {}), run: () => runLinkRow(line.action, target, origin) })
+    line === 'sep' ? 'sep' : { id: `link.${line.action}`, label: line.label, ...(line.hint ? { hint: line.hint } : {}), run: () => runLinkRow(line.action, target, origin) })
 })
 
 function showLinkMenuAt(x: number, y: number, target: LinkTarget, origin: LinkOrigin): void {

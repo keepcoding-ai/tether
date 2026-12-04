@@ -120,9 +120,9 @@ export function installNoteLinkMenu(editor: monaco.editor.IStandaloneCodeEditor,
     hints.clear()
     const rows = event ? linkRowsAt(event, baseDir()) : []
     if (rows.length === 0) return show(actions, event)
-    const mine = rows.map((row, i) => {
+    const mine = rows.map(row => {
       if (row === 'sep') return new Separator()
-      const id = `tether.link.${i}`
+      const id = `tether.${row.id}`
       if (row.hint) hints.set(id, row.hint)
       return new Action(id, row.label, undefined, true, () => { row.run() })
     })

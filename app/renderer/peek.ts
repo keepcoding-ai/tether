@@ -34,6 +34,7 @@
 //     card's header and foot and on the row that opened it (quickEscCloses).
 // Another pane asked meanwhile takes its place (the one shown goes back to its tab first): one card at a time.
 import type { SlotState } from '../../src/daemon/protocol.ts'
+import { groupId } from '../shared/actions/types.ts'
 import { icon, ICON_NAMES, KIND_ICON, type IconName } from './icons.ts'
 import { identityOf, markOf } from './agent-identity.ts'
 import { emblemBadge, emblemOfPanel } from './tab-emblems.ts'
@@ -1137,6 +1138,7 @@ export class PeekCard {
         else if (item.action === 'close') this.dismiss()
       }
       entries.push({
+        id: item.submenu ? groupId(item.label) : `peek.${item.action}`,
         icon: icons[item.action],
         label: item.label,
         ...(item.disabled ? { disabled: true } : {}),
