@@ -14,6 +14,9 @@
 //      Alt+S opens it and Esc gives the keyboard back; the pin makes it a column at the LEFT of the editor, the side setting
 //      moves it to the right, a narrow pane turns it back into the box (and widening brings the column back); a `.ts` has no
 //      outline button.
+//   9. find (Ctrl+F) on the markdown note: the bar at the editor's corner, the count while typing, Enter / Shift+Enter / F3 round the
+//      ends, a match inside a rendered table revealed as text, the case switch, edits, Esc and the text remembered, a narrow pane;
+//      a `.ts` keeps Monaco's own find.
 // With NOTE_STRIP_SHOTS set to a folder, the window is captured there at each look the strip has.
 // Every kill goes through test/kill.ts (pid + creation time).
 import { test } from 'node:test'
@@ -326,6 +329,139 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     await page.locator(`${tocBox} .nb-pin`).click()
     await page.waitForFunction(id => window.__tether.noteOutline(id)?.form === 'menu', noteId)
 
+    // 9. Find (Ctrl+F) in the markdown note: a bar over the editor's corner, every match in the whole text, one of them current.
+    const findDoc = ['# Busca', 'A maçã vermelha e a Maçã verde.', '', '| fruta | cor |', '|---|---|', '| maçã | vermelha |', '| pera | verde |', '', 'Mais uma maçã no fim, com **maçã** em negrito.', ''].join(eol)
+    writeFileSync(mdPath, findDoc)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, findDoc] as const)
+    await setMode(page, noteId, 'rich')
+    const bar = `${panel(noteId)} .nf-bar`
+    const barCount = () => page.locator(`${bar} .nf-count`).textContent()
+    const inField = () => page.evaluate(() => (document as unknown as { activeElement: { className: string } }).activeElement.className)
+    const waitCount = (text: RegExp | string) => page.waitForFunction(([sel, t]) => { const s = (document as unknown as { querySelector(q: string): { textContent: string } | null }).querySelector(sel!)?.textContent ?? ''; return new RegExp(t!).test(s) }, [`${bar} .nf-count`, typeof text === 'string' ? `^${text}$` : text.source] as const)
+    const current = `${panel(noteId)} .md-editor .md-find-current`
+    await page.locator(`${panel(noteId)} .md-editor .cm-content`).click()
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('Control+f')
+    await page.locator(`${bar}:not([hidden])`).waitFor()
+    assert.equal(await inField(), 'nf-input', 'the field has the keyboard')
+    assert.equal(await barCount(), '', 'nothing typed, nothing counted')
+    const geo = await page.evaluate(([b, ed, st]) => {
+      const q = (s: string) => (document as unknown as { querySelector(q: string): { getBoundingClientRect(): { top: number; right: number; bottom: number; left: number } } | null }).querySelector(s)!.getBoundingClientRect()
+      return { bar: q(b!), editor: q(ed!), strip: q(st!) }
+    }, [bar, `${panel(noteId)} .note-editor`, strip(noteId)] as const)
+    assert.ok(geo.bar.top >= geo.strip.bottom - 1, 'the bar does not cover the strip')
+    assert.ok(geo.bar.top - geo.editor.top < 16 && geo.editor.right - geo.bar.right < 40, 'at the top right of the editor, over the text')
+    await page.keyboard.type('maçã')
+    await waitCount('1 de 5')
+    assert.equal(await page.locator(current).textContent(), 'maçã')
+    assert.ok(await page.locator(`${panel(noteId)} .md-editor .md-find`).count() >= 4, 'every match outside the rendered table is marked')
+    assert.equal(await page.locator(`${panel(noteId)} .md-table-widget`).count(), 1, 'the table is drawn')
+    await page.keyboard.press('Enter')
+    await waitCount('2 de 5')
+    assert.equal(await page.locator(current).textContent(), 'Maçã', 'case is ignored by default')
+    await page.keyboard.press('Enter')
+    await waitCount('3 de 5')
+    // The match inside the rendered table: its line is revealed, the table is text again and the match is seen.
+    await page.waitForFunction(sel => (document as unknown as { querySelectorAll(q: string): { length: number } }).querySelectorAll(sel!).length === 0, `${panel(noteId)} .md-table-widget`)
+    await page.locator(current).waitFor()
+    assert.equal(await page.locator(current).isVisible(), true, 'the match in the table can be seen')
+    assert.match(await page.locator(`${panel(noteId)} .md-editor .cm-line:has(.md-find-current)`).textContent() ?? '', /\| maçã \| vermelha \|/)
+    await shot(page, '10-busca.png')
+    await page.keyboard.press('Enter')
+    await waitCount('4 de 5')
+    await page.waitForFunction(sel => (document as unknown as { querySelectorAll(q: string): { length: number } }).querySelectorAll(sel!).length === 1, `${panel(noteId)} .md-table-widget`)
+    await page.keyboard.press('Enter')
+    await waitCount('5 de 5')
+    assert.equal(await page.locator(current).textContent(), 'maçã', 'a match inside **bold**: its line shows the markers, the match is seen')
+    await page.keyboard.press('Enter')
+    await waitCount('1 de 5')
+    await page.keyboard.press('Shift+Enter')
+    await waitCount('5 de 5')
+    // F3 and Shift+F3, from the field and from the editor.
+    await page.keyboard.press('F3')
+    await waitCount('1 de 5')
+    await page.keyboard.press('Shift+F3')
+    await waitCount('5 de 5')
+    await page.locator(`${panel(noteId)} .md-editor .cm-content`).click()
+    await page.waitForFunction(id => window.__tether.note(id)?.focused === true, noteId)
+    await page.keyboard.press('F3')
+    await waitCount('1 de 5')
+    assert.equal((await noteOf(page, noteId))!.text, findDoc, 'searching typed nothing')
+    // The case switch.
+    await page.keyboard.press('Control+f')
+    assert.equal(await inField(), 'nf-input', 'Ctrl+F with the bar open gives the field the keyboard back')
+    await page.locator(`${bar} .nf-case`).click()
+    assert.equal(await page.locator(`${bar} .nf-case`).getAttribute('aria-pressed'), 'true')
+    await waitCount(/^\d de 4$/)
+    await page.locator(`${bar} .nf-case`).click()
+    await waitCount(/^\d de 5$/)
+    // An edit with the bar open: the count follows (and undo takes it back).
+    await page.locator(`${panel(noteId)} .md-editor .cm-content`).click()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.type(' maçã')
+    await waitCount(/^\d de 6$/)
+    await page.keyboard.press('Control+z')
+    await waitCount(/^\d de 5$/)
+    // Esc closes it from the field: marks gone, keyboard in the editor, the text comes back with Ctrl+F.
+    await page.keyboard.press('Control+f')
+    await page.keyboard.press('Escape')
+    await page.locator(`${bar}[hidden]`).waitFor({ state: 'attached' })
+    assert.equal(await page.locator(`${panel(noteId)} .md-editor .md-find`).count(), 0, 'the marks are gone')
+    await page.waitForFunction(id => window.__tether.note(id)?.focused === true, noteId)
+    assert.equal(await page.evaluate(() => (document as unknown as { activeElement: { className: string } }).activeElement.className.includes('cm-content')), true, 'the keyboard is in the editor')
+    assert.equal(await page.locator('dialog[open]').count(), 0)
+    await page.keyboard.press('Control+f')
+    await page.locator(`${bar}:not([hidden])`).waitFor()
+    assert.equal(await page.locator(`${bar} .nf-input`).inputValue(), 'maçã', 'the text is remembered')
+    await waitCount(/^\d de 5$/)
+    // The modes keep the bar and its matches.
+    for (const mode of ['raw', 'formatted', 'rich'] as const) {
+      await setMode(page, noteId, mode)
+      assert.equal(await page.locator(`${bar}:not([hidden])`).count(), 1, `${mode}: the bar stays`)
+      await waitCount(/^\d de 5$/)
+    }
+    // A narrow pane: the bar shrinks ("3/5") and never passes the pane.
+    await page.evaluate(sel => {
+      const el = (document as unknown as { querySelector(s: string): { style: Record<string, string> } | null }).querySelector(sel!)
+      if (el) { el.style.width = '320px'; el.style.maxWidth = '320px' }
+    }, panel(noteId))
+    await waitCount(/^\d\/5$/)
+    const narrow = await page.evaluate(([b, p]) => {
+      const q = (s: string) => (document as unknown as { querySelector(q: string): { getBoundingClientRect(): { left: number; right: number } } | null }).querySelector(s)!.getBoundingClientRect()
+      return { bar: q(b!), pane: q(p!) }
+    }, [bar, panel(noteId)] as const)
+    assert.ok(narrow.bar.left >= narrow.pane.left && narrow.bar.right <= narrow.pane.right, 'the bar stays inside the pane')
+    await shot(page, '11-busca-estreita.png')
+    await page.evaluate(sel => {
+      const el = (document as unknown as { querySelector(s: string): { style: Record<string, string> } | null }).querySelector(sel!)
+      if (el) { el.style.width = ''; el.style.maxWidth = '' }
+    }, panel(noteId))
+    await waitCount(/^\d de 5$/)
+    await page.keyboard.press('Escape')
+    await page.locator(`${bar}[hidden]`).waitFor({ state: 'attached' })
+    // A match far down the text is brought to the middle of the view.
+    const longDoc = Array.from({ length: 300 }, (_, i) => (i === 250 ? 'aqui está o ALVO da busca' : `linha ${i + 1} de enchimento`)).join(eol) + eol
+    writeFileSync(mdPath, longDoc)
+    await page.waitForFunction(([id, t]) => window.__tether.note(id!)?.text === t, [noteId, longDoc] as const)
+    await page.locator(`${panel(noteId)} .md-editor .cm-content`).click()
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('Control+f')
+    await page.locator(`${bar}:not([hidden])`).waitFor()
+    await page.keyboard.type('alvo')
+    await waitCount('1 de 1')
+    await page.waitForFunction(([cur, ed]) => {
+      const q = (s: string) => (document as unknown as { querySelector(q: string): { getBoundingClientRect(): { top: number; bottom: number } } | null }).querySelector(s)?.getBoundingClientRect()
+      const a = q(cur!), b = q(ed!)
+      return !!a && !!b && a.top > b.top && a.bottom < b.bottom
+    }, [current, `${panel(noteId)} .md-editor .cm-scroller`] as const)
+    await page.keyboard.type('zzz')
+    await waitCount('Sem resultados')
+    await page.keyboard.press('Escape')
+    await page.locator(`${bar}[hidden]`).waitFor({ state: 'attached' })
+    await sleep(700)
+    assert.equal(readFileSync(mdPath, 'utf8'), longDoc, 'finding never touches the file')
+    assert.equal((await noteOf(page, noteId))!.dirty, false)
+
     // 5. A .ts file in the same session opens in Monaco.
     await page.evaluate(p => window.__tether.openNote(p), tsPath)
     await page.waitForFunction(() => window.__tether.notes().length === 2)
@@ -359,6 +495,14 @@ test('app note markdown: new editor for .md, exact autosave, three modes that le
     assert.equal(await page.evaluate(() => window.__tether.runCommand('note.mode.formatted')), 'ran', 'the mode commands act on code')
     await page.waitForFunction(id => window.__tether.noteStrip(id)?.current === 'formatted', tsNote.id)
     assert.ok(await tokenColors(tsNote.id) > 1, 'Formatado again: colours back')
+
+    // 9b. A code file keeps Monaco's own find: Ctrl+F opens its widget and not the note's bar.
+    await page.locator(`${panel(tsNote.id)} .monaco-editor .view-lines`).click()
+    await page.keyboard.press('Control+f')
+    await page.locator(`${panel(tsNote.id)} .monaco-editor .find-widget.visible`).waitFor()
+    assert.equal(await page.locator(`${panel(tsNote.id)} .nf-bar:not([hidden])`).count(), 0, 'no bar of the note on code')
+    await page.keyboard.press('Escape')
+    await page.locator(`${panel(tsNote.id)} .monaco-editor .find-widget.visible`).waitFor({ state: 'detached' })
 
     // 6c. A .txt: plain text, no switcher.
     await page.evaluate(p => window.__tether.openNote(p), txtPath)
