@@ -7,7 +7,7 @@ import { HostClient as Client } from '../procd/client.ts'
 import type { HostRun, ProcPlan } from '../procd/protocol.ts'
 import { perf } from '../core/perf.ts'
 import { PTYD_TARGET } from '../ptyd/paths.ts'
-import { killTree, type PtyExit, type PtyHandle } from './pty.ts'
+import { isRealPid, killTree, type PtyExit, type PtyHandle } from './pty.ts'
 
 /** How the connection to the host is made; replaceable in tests. */
 export interface PanelConnector {
@@ -73,13 +73,14 @@ class Sub {
 
   readonly name: string
   readonly run: number
-  readonly pid: number
+  /** The host replies with the pid once the process exists; undefined only from a host that did not send one. */
+  readonly pid: number | undefined
   readonly cb: PanelCallbacks
 
-  constructor(name: string, run: number, pid: number, cb: PanelCallbacks) {
+  constructor(name: string, run: number, pid: number | undefined, cb: PanelCallbacks) {
     this.name = name
     this.run = run
-    this.pid = pid
+    this.pid = isRealPid(pid) ? pid : undefined
     this.cb = cb
     this.exited = new Promise((r) => { this.resolveExit = r })
   }
@@ -134,7 +135,7 @@ export class PanelHost {
     const run = (this.runs.get(name) ?? 0) + 1
     this.runs.set(name, run)
     const reply = await conn.request({ t: 'spawn', name, run, plan, cols: opts.cols, rows: opts.rows, home: '' })
-    const sub = this.register(new Sub(name, run, reply.pid ?? -1, opts))
+    const sub = this.register(new Sub(name, run, reply.pid, opts))
     try {
       const a = await conn.request({ t: 'attach', name })
       sub.epoch = a.epoch ?? ''
@@ -143,7 +144,8 @@ export class PanelHost {
     } catch (e) {
       // Attached to nothing: end the pane rather than leave a process nobody hears.
       this.drop(sub)
-      void killTree(sub.pid)
+      if (sub.pid !== undefined) void killTree(sub.pid)
+      else conn.request({ t: 'stop', name, graceMs: 0 }).catch(() => {})
       throw e
     }
     return this.handle(sub)
@@ -292,6 +294,7 @@ export class PanelHost {
     }
     return {
       pid: sub.pid,
+      pidReady: Promise.resolve(sub.pid),
       exited: sub.exited,
       get exit() { return sub.exit },
       write(data) { if (!sub.exit) conn()?.write(sub.name, data) },
@@ -303,7 +306,11 @@ export class PanelHost {
       /** The socket buffer of the host client is not exposed, and the host caps the pty input itself (it drops above its ceiling): always 0. */
       pendingInput() { return 0 },
       kill: async (timeoutMs = 10_000) => {
-        if (!sub.exit) await killTree(sub.pid)
+        if (!sub.exit) {
+          // Without a pid the host, which holds the process, stops it: a tree is never killed by a pid we do not have.
+          if (sub.pid !== undefined) await killTree(sub.pid)
+          else await conn()?.request({ t: 'stop', name: sub.name, graceMs: 0 }).catch(() => {})
+        }
         release()
         let timer: NodeJS.Timeout | undefined
         await Promise.race([sub.exited, new Promise<void>((r) => { timer = setTimeout(r, timeoutMs) })])
