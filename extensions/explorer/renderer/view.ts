@@ -1229,6 +1229,7 @@ export class ExplorerView implements PadView {
       moreClass: 'ib xp-more',
       openMenu: (x, y, opener) => this.ui.menus.context(x, y, [...this.host.menuItems(), 'sep', ...this.menu()], opener),
     })
+    this.subs.push(moreBar)
     const follow = this.toggleButton('follow', 'target', 'Seguir o agente ativo')
     const autoReveal = this.toggleButton('autoReveal', 'eye', 'Revelar o arquivo ativo')
     this.topbar.append(
