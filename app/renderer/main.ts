@@ -4149,6 +4149,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       hiddenRow: children => ({ id: 'menu.hidden', icon: 'eye-closed', label: 'Ocultos', children, run: () => {} }),
       quickActionsRow: () => ({ id: 'menu.quick-actions', icon: 'sliders-horizontal', label: 'Ações rápidas…', run: () => openQuickActions(surface) }),
       hiddenGroupRow: group => ({ ...group, inert: true, run: () => {} }),
+      staysLast: item => item.danger === true,
     }, level !== undefined ? { level } : {})
     marksOf = tree.marksOf
     const can = tree.customization

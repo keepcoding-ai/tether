@@ -38,6 +38,12 @@ export interface MenuTreeOps<I> {
    * and runs nothing. Absent: a heading with the group's name.
    */
   hiddenGroupRow?(group: I): I
+  /**
+   * A row that stays with the close (a danger row, as "Encerrar canal…"). When the input's last stretch holds a close row and
+   * every other row of it stays last, those rows join the close block, before the close rows: the settings block ("Ações
+   * rápidas…") then comes before the whole stretch. Absent: no row stays with the close.
+   */
+  staysLast?(item: I): boolean
 }
 
 export interface MenuTreeOptions {
@@ -161,6 +167,7 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
   const state = withinLevel(written, customization)
   const { actions, groups, groupItem, groupHeading, markableGroups, layout } = read(entries, item => ops.closeKind(item))
   const r = resolve(actions, groups, state, { layout, customization })
+  const tail = trailingLast(entries, ops)
 
   const allowed = (list: readonly Mark[]): readonly Mark[] => list.filter(m => customization.marks[m])
   const rowMarks = allowed(ALL_MARKS)
@@ -232,7 +239,11 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
   if (customization.editor) settings.push(ops.quickActionsRow())
 
   // The close block is the last one, and 'Fechar' its last row: nothing comes after it, whatever came after it in the input.
-  const rows = join([block(r.starred), ...r.body.map(b => block(b)), settings, r.close.map(a => a.item)])
+  // The rows that stay with the close leave the body (where the person's marks left them there) for the close block.
+  const stays = (row: Row<TreeAction<I>>): boolean => row.kind === 'action' && tail.has(row.action.item)
+  const body = r.body.map(b => b.filter(row => !stays(row)))
+  const withClose = r.body.flatMap(b => b.filter(stays))
+  const rows = join([block(r.starred), ...body.map(b => block(b)), settings, [...block(withClose), ...r.close.map(a => a.item)]])
 
   const strip = r.strip.map((p): TreeStripPin<I> => ({
     id: p.id,
@@ -244,6 +255,16 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
     side: p.side,
   }))
   return { strip, rows, marksOf: item => marks.get(item), customization }
+}
+
+/** The rows of the input's last stretch that stay with its close row (none when the stretch has no close or another row). */
+function trailingLast<I extends TreeItem>(entries: readonly TreeEntry<I>[], ops: MenuTreeOps<I>): Set<I> {
+  if (!ops.staysLast) return new Set()
+  const stretch = entries.slice(entries.lastIndexOf(SEP) + 1).filter(e => !isHeading(e)) as I[]
+  const closes = stretch.filter(i => !i.children && ops.closeKind(i) !== undefined)
+  const others = stretch.filter(i => !closes.includes(i))
+  if (closes.length === 0 || others.length === 0 || !others.every(i => !i.children && ops.staysLast!(i))) return new Set()
+  return new Set(others)
 }
 
 /** A group of a menu's catalog; `fixed`: its id is derived (a second group of the same name), so it takes no mark. */
