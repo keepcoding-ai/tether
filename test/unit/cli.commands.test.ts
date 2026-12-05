@@ -77,6 +77,17 @@ describe('tether CLI', () => {
     assert.match(bad.stderr, /comando desconhecido: banana/)
   })
 
+  test('patrol and ronda reach the same command: same usage error, never "comando desconhecido"', () => {
+    const a = tether(env, 'patrol', '5m', 'extra')
+    const b = tether(env, 'ronda', '5m', 'extra')
+    assert.equal(a.status, 2)
+    assert.equal(b.status, a.status)
+    assert.equal(b.stderr, a.stderr)
+    assert.match(a.stderr, /só um intervalo/)
+    assert.match(a.stderr, /uso: tether patrol/)
+    assert.doesNotMatch(a.stderr + b.stderr, /comando desconhecido/)
+  })
+
   test('without a daemon: ls says tetherd parado and reads the store; --json is the raw state', () => {
     const createdAt = new Date().toISOString()
     createSlot(home, { v: 1, slotId: 'aa000001', name: 'frio', agent: 'shell', cwd, args: [], createdAt })
