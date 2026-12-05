@@ -79,6 +79,8 @@ export class SideBars {
   /** The saved state of each desk's per-desk pads (desk id → pad id → state), as read; live views overwrite at save time. */
   private readonly deskStates = new Map<string, Record<string, unknown>>()
   private readonly views = new Map<string, Mounted>()
+  /** What each mounted view set as its context (see PadHost.setContext). */
+  private readonly contexts = new WeakMap<HTMLElement, string>()
   /** The view keys whose view is being created right now (see ensureView). */
   private readonly creating = new Set<string>()
   /** A per-panel pad shown while no panel has the focus: just the blank view saying so (one per pad, no state). */
@@ -362,9 +364,8 @@ export class SideBars {
       m.wrapper.classList.toggle('shown', shown)
       m.wrapper.toggleAttribute('inert', !shown)
       m.wrapper.setAttribute('aria-hidden', String(!shown))
-      const title = m.wrapper.querySelector<HTMLElement>('.pad-desk')
-      if (title && m.deskId) title.textContent = this.host.deskName(m.deskId)
-      else if (title && m.panelId) title.textContent = this.host.panelName(m.panelId)
+      const head = m.wrapper.querySelector<HTMLElement>('.pad-head')
+      if (head && (m.deskId || m.panelId)) this.paintContext(head, this.contexts.get(m.wrapper), m.deskId, m.panelId)
       if (shown !== m.shown) { m.shown = shown; m.view.setVisible?.(shown) }
     }
     this.applyWidths()
@@ -454,8 +455,7 @@ export class SideBars {
     title.className = 'pad-title'
     title.textContent = pad.title
     head.append(title)
-    if (deskId) { const d = document.createElement('span'); d.className = 'pad-desk'; d.textContent = this.host.deskName(deskId); head.append(d) }
-    if (panelId) { const d = document.createElement('span'); d.className = 'pad-desk'; d.textContent = this.host.panelName(panelId); head.append(d) }
+    if (!pad.absorbsHeader) this.paintContext(head, undefined, deskId, panelId)
     const sp = document.createElement('span'); sp.className = 'sp'
     const body = document.createElement('div')
     body.className = 'pad-body'
@@ -502,6 +502,26 @@ export class SideBars {
     return { wrapper, body, bar, ...(header ? { header } : {}) }
   }
 
+  /**
+   * The dim "· text" after the pad's name: the view's context, then the desk's or panel's name ("context · desk").
+   * Touches the DOM only when the text changed; empty (a global pad with no context) leaves no element.
+   */
+  private paintContext(head: HTMLElement, context: string | undefined, deskId: string | undefined, panelId: string | undefined): void {
+    const name = deskId ? this.host.deskName(deskId) : panelId ? this.host.panelName(panelId) : undefined
+    const text = [context, name].filter(Boolean).join(' · ')
+    const cur = head.querySelector<HTMLElement>(':scope > .pad-context')
+    if (!text) { cur?.remove(); return }
+    if (!cur) {
+      const d = document.createElement('span')
+      d.className = 'pad-desk pad-context'
+      d.textContent = text
+      d.title = text
+      head.querySelector(':scope > .pad-title')?.after(d)
+      return
+    }
+    if (cur.textContent !== text) { cur.textContent = text; cur.title = text }
+  }
+
   /** Takes a wrapper out of the page and releases its action bar (observer and menu-state subscription). */
   private dropWrapper(w: { wrapper: HTMLElement; bar: ActionBar }): void {
     w.bar.dispose()
@@ -545,6 +565,13 @@ export class SideBars {
         menuItems: () => this.host.padMenuItems(pad.id),
         setMenuHosted: hosted => { wrapper.classList.toggle('menu-hosted', !!pad.absorbsHeader && hosted) },
         menuChanged: () => header?.refresh(),
+        setContext: text => {
+          const next = text || undefined
+          if (this.contexts.get(wrapper) === next) return
+          if (next === undefined) this.contexts.delete(wrapper); else this.contexts.set(wrapper, next)
+          const head = wrapper.querySelector<HTMLElement>(':scope > .pad-card > .pad-head')
+          if (head) this.paintContext(head, next, deskId, panelId)
+        },
       })
     } catch (err) {
       console.error(`prancheta ${pad.id}: a extensão falhou ao criar a vista`, err)
