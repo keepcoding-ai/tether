@@ -51,11 +51,38 @@ export interface ActionBarOptions {
 }
 export interface ActionBar { readonly element: HTMLElement; refresh(): void; dispose(): void }
 
+/**
+ * What the bars did since the last reset (the e2e of a pin reads it through `window.__tether.actionBars()`): live bars,
+ * refreshes, `entries()` calls and measures (fits that read the bar's width), with the time spent in each part.
+ */
+export const barStats = { live: 0, refreshes: 0, entries: 0, entriesMs: 0, noteMs: 0, measures: 0, fitMs: 0, refreshMs: 0, menuRedraws: 0, menuRedrawMs: 0 }
+/** Zeroes the counters (the live count stays). */
+export function resetBarStats(): void {
+  for (const k of Object.keys(barStats) as (keyof typeof barStats)[]) if (k !== 'live') barStats[k] = 0
+}
+
 /** The bar reads only the strip of the tree: the rows the tree adds itself are never drawn here. */
 const OPS: MenuTreeOps<ContextMenuItem> = {
   closeKind: () => undefined,
   hiddenRow: children => ({ id: 'menu.hidden', icon: 'eye-closed', label: 'Ocultos', children, run: () => {} }),
   quickActionsRow: () => ({ id: 'menu.quick-actions', icon: 'sliders-horizontal', label: 'Ações rápidas…', run: () => {} }),
+}
+
+/**
+ * The stale bars waiting to be seen, and the one watch that tells them an inert layer opened (a desk shown, a side bar or
+ * the drawer opened). The watch lives only while a bar waits, and only reads the `inert` attribute.
+ */
+const waiting = new Set<() => void>()
+let inertWatch: MutationObserver | undefined
+function wait(check: () => void): void {
+  waiting.add(check)
+  if (inertWatch || typeof MutationObserver === 'undefined') return
+  inertWatch = new MutationObserver(() => { for (const c of [...waiting]) c() })
+  inertWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['inert'], subtree: true })
+}
+function unwait(check: () => void): void {
+  waiting.delete(check)
+  if (waiting.size === 0 && inertWatch) { inertWatch.disconnect(); inertWatch = undefined }
 }
 
 /** A pin's look in the words the rows use for the preset ('highlight', 'primary', 'icon'); any other look is its mode. */
@@ -127,6 +154,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     // No measure to trust yet: a bar built apart from the page (a list that is rebuilt often makes a new one each time) or in a
     // hidden place has no width, and fitting to nothing would hide every pin. It shows all until the observer sees it placed.
     if (!bar.isConnected || bar.clientWidth === 0) return
+    barStats.measures++
     // What the shown buttons need against what the bar has. Not scrollWidth: the bar packs to the end, and what spills
     // over its start is not counted there.
     const gap = parseFloat(getComputedStyle(bar).columnGap) || 0
@@ -146,48 +174,80 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   }
 
   const refresh = (): void => {
+    if (stale) { stale = false; unwait(catchUp) }
+    const t0 = performance.now()
+    barStats.refreshes++
     const active = document.activeElement
     const focusKey = active instanceof HTMLElement && bar.contains(active) ? (active === more ? '' : active.dataset.id) : undefined
+    barStats.entries++
     const entries = o.entries()
+    const t1 = performance.now()
+    barStats.entriesMs += t1 - t0
     preset = presetPins(entries)
     // A level without the pin keeps the app's preset: the person's written pins do not count there.
     const written = can.marks.pin ? getMenuState() : { version: 1 as const }
     const tree = menuTree<ContextMenuItem>(entries, stateFor(written, surface, preset), OPS, { level: { marks: { pin: true } } })
     // What the surface shows, read as its menu reads it, for the quick-actions screen (surface-catalog.ts).
+    const t2 = performance.now()
     noteSurface({ id: surface, ...(surfaceLabel !== undefined ? { label: surfaceLabel } : {}), ...menuCatalog<ContextMenuItem>(entries, item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined)), customization: can, preset })
+    barStats.noteMs += performance.now() - t2
     const { left, right } = barLayout(tree.strip)
     pins = [...left, ...right]
     buttons.clear()
     for (const p of pins) buttons.set(p.id, button(p))
     bar.classList.toggle('ab-has-left', left.length > 0)
     bar.replaceChildren(...left.map(p => buttons.get(p.id)!), sp, ...right.map(p => buttons.get(p.id)!), ...(o.moreButton ? [] : [more]))
+    const t3 = performance.now()
     fit()
+    barStats.fitMs += performance.now() - t3
     if (focusKey !== undefined) {
       const target = focusKey === '' ? more : buttons.get(focusKey)
       if (target && !target.hidden) target.focus()
     }
+    barStats.refreshMs += performance.now() - t0
   }
 
   // The room: the bar is watched until it is placed, then its host (whose width does not follow the bar's pins). A fit
-  // runs once per frame and only when that width changed: what fit() hides never reaches the observer again.
+  // runs once per frame and only when that width changed: what fit() hides never reaches the observer again. A stale bar
+  // (it missed a change out of view) catches up instead of fitting.
   let host: HTMLElement | undefined
   let width = -1
   let frame = 0
   const ro = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
     if (!host && bar.parentElement) { host = bar.parentElement; ro!.unobserve(bar); ro!.observe(host) }
     const w = (host ?? bar).clientWidth
-    if (w === width || frame) return
+    const changed = w !== width
     width = w
-    frame = requestAnimationFrame(() => { frame = 0; fit() })
+    if (frame || (!changed && !stale)) return
+    frame = requestAnimationFrame(() => { frame = 0; if (stale) catchUp(); else fit() })
   })
   ro?.observe(bar)
+
+  // Out of view, a change costs nothing: the bar only marks itself stale and refreshes when it is next seen. Seen = placed,
+  // with a width (the observer's last word: no layout is read) and not in an inert layer (a desk out of view, a closed side
+  // bar or drawer; the peek's inert over what stays on screen does not count). Two signals bring it back: the observer
+  // (watched afresh, so the next time the host is rendered with a size it speaks, e.g. a tab shown again or a display:none
+  // lifted) and the inert layer opening (the shared watch below).
+  let stale = false
+  const seen = (): boolean => bar.isConnected && width > 0 && !bar.closest('[inert]:not([data-inert-onscreen])')
+  const catchUp = (): void => { if (stale && seen()) refresh() }
+  const onChange = (): void => {
+    if (seen()) { refresh(); return }
+    if (stale) return
+    stale = true
+    wait(catchUp)
+    if (ro) { const t = host ?? bar; ro.unobserve(t); ro.observe(t) }
+  }
   const undrag = attachPinDrag({
     container: bar,
     enabled: () => can.reorder,
     gap: () => sp,
     drop: (id, beforeId, side) => { void applyMovePin(surface, id, beforeId, side, preset) },
   })
-  const unfollow = onMenuStateChange(refresh)
+  // Only a change that touches this surface can change what the bar shows; a level without the pin never reads the document.
+  const unfollow = can.marks.pin ? onMenuStateChange(change => { if (change.touches(surface)) onChange() }) : () => {}
   refresh()
-  return { element: bar, refresh, dispose: () => { ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
+  barStats.live++
+  let disposed = false
+  return { element: bar, refresh, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } stale = false; unwait(catchUp); ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
 }

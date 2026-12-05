@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DEFAULT_UI, normalizeUi, type UiSettings } from '../../app/shared/ui-settings.ts'
-import { applyMark, applyMovePin, applyMoveStar, applyPin, connectMenuState, getMenuState, onMenuStateChange, resetMenuState } from '../../app/renderer/menu-state.ts'
+import { applyMark, applyMovePin, applyMoveStar, applyPin, connectMenuState, getMenuState, menuStateChange, onMenuStateChange, resetMenuState, type MenuStateChange } from '../../app/renderer/menu-state.ts'
 
 /** A fake `window.tether` that behaves like main: setUi normalizes and echoes through onUi. */
 function fake(stored: unknown) {
@@ -76,3 +76,25 @@ test('menu state: listeners hear a write here and a change from outside, not an 
   assert.equal(heard, 2)
 })
 
+test('menu state: a change says which surfaces it touched (its own entry; every surface for "*" or the document around)', async () => {
+  resetMenuState()
+  const f = fake({ menus: { version: 1, menus: { tab: { starred: ['a'] }, pad: { hidden: ['x'] } } } })
+  await connectMenuState(f.api)
+  const heard: MenuStateChange[] = []
+  const off = onMenuStateChange(c => { heard.push(c) })
+  await applyPin('tab', 'b', {})
+  assert.equal(heard.length, 1)
+  assert.equal(heard[0]!.touches('tab'), true)
+  assert.equal(heard[0]!.touches('pad'), false, 'another surface is untouched')
+  assert.equal(heard[0]!.touches('panel-status'), false)
+  await applyMark('*', 'z', 'hide')
+  assert.equal(heard.length, 2)
+  assert.equal(heard[1]!.touches('pad'), true, 'the shared entry touches every surface')
+  assert.equal(heard[1]!.touches('anything'), true)
+  off()
+  const doc = (menus: object): unknown => ({ version: 1, menus })
+  assert.equal(menuStateChange(doc({ tab: { starred: ['a'] } }), doc({ tab: { starred: ['a'] } })), undefined, 'the same document is no change')
+  assert.equal(menuStateChange(doc({ tab: { starred: ['a'] } }), doc({ tab: { starred: ['a'] }, pad: {} }))?.touches('pad'), true, 'a new surface entry touches it')
+  assert.equal(menuStateChange(doc({ tab: { starred: ['a'] }, pad: {} }), doc({ tab: { starred: ['a'] } }))?.touches('tab'), false, 'a removed entry touches only it')
+  assert.equal(menuStateChange(undefined, doc({ tab: { starred: ['a'] } }))?.touches('tab'), true)
+})
