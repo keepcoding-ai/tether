@@ -48,6 +48,10 @@ describe('the list', () => {
     assert.equal(notePrefActs('bigHeadings', code), false)
     assert.equal(notePrefActs('richWidth', md('rich')), true)
     assert.equal(notePrefActs('richWidth', md('raw')), false)
+    assert.equal(notePrefActs('collapseFrontmatter', md('rich')), true)
+    assert.equal(notePrefActs('collapseFrontmatter', md('formatted')), false)
+    assert.equal(notePrefActs('collapseFrontmatter', md('raw')), false)
+    assert.equal(notePrefActs('collapseFrontmatter', code), false)
     assert.equal(notePrefActs('minimap', code), true)
     assert.equal(notePrefActs('minimap', md('raw')), true, 'the markdown editor has its own minimap')
     assert.equal(notePrefActs('minimap', md('formatted')), true)
@@ -120,6 +124,15 @@ describe('the tab\'s params', () => {
     assert.deepEqual(noteParams(withNote(set, { path: 'a.md' })), { path: 'a.md', fitNarrow: false }, 'absent keeps')
     assert.deepEqual(noteParams(withNote(set, { path: 'a.md', fitNarrow: null })), { path: 'a.md' }, 'null clears')
   })
+
+  test('collapseFrontmatter is collapsed by default, read when a boolean, kept by withNote, set and cleared', () => {
+    assert.equal(NOTE_PREF_DEFAULTS.collapseFrontmatter, true)
+    assert.deepEqual(noteParams({ note: { path: 'a.md', collapseFrontmatter: false } }), { path: 'a.md', collapseFrontmatter: false })
+    assert.deepEqual(noteParams({ note: { path: 'a.md', collapseFrontmatter: 'no' } }), { path: 'a.md' })
+    const set = withNote(undefined, { path: 'a.md', collapseFrontmatter: false })
+    assert.deepEqual(noteParams(withNote(set, { path: 'a.md' })), { path: 'a.md', collapseFrontmatter: false }, 'absent keeps')
+    assert.deepEqual(noteParams(withNote(set, { path: 'a.md', collapseFrontmatter: null })), { path: 'a.md' }, 'null clears')
+  })
 })
 
 describe('the settings screen', () => {
@@ -136,7 +149,7 @@ describe('the settings screen', () => {
     assert.deepEqual(keysOf('Geral'), ['openIn', 'lineNumbers', 'wordWrap', 'minimap', 'modeSwitcher', 'personalFolder'])
     assert.deepEqual(keysOf('Markdown'), ['markdownOpenIn', 'outline', 'outlineSide'])
     assert.deepEqual(keysOf('Markdown › Formatado'), ['bigHeadings'])
-    assert.deepEqual(keysOf('Markdown › Rico'), ['richFont', 'richWidth', 'fitNarrow'])
+    assert.deepEqual(keysOf('Markdown › Rico'), ['richFont', 'richWidth', 'fitNarrow', 'collapseFrontmatter'])
   })
 
   test('the settings that a tab can set agree with the list: same type, default and options', () => {

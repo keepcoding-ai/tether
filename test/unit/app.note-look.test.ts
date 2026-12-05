@@ -17,7 +17,7 @@ afterEach(() => { rig.closeAll(); mock.timers.reset(); mock.restoreAll() })
 
 test('it opens with the general look: the values the code had fixed before', async () => {
   const n = await rig.note()
-  assert.deepEqual(n.md!.look, { bigHeadings: true, richFont: 'ui', richWidth: 820, fitNarrow: true })
+  assert.deepEqual(n.md!.look, { bigHeadings: true, richFont: 'ui', richWidth: 820, fitNarrow: true, collapseFrontmatter: true })
 })
 
 test('it opens with the general settings the person set', async () => {
@@ -25,14 +25,36 @@ test('it opens with the general settings the person set', async () => {
   rig.richFont = 'serif'
   rig.richWidth = 'narrow'
   const n = await rig.note()
-  assert.deepEqual(n.md!.look, { bigHeadings: false, richFont: 'serif', richWidth: 640, fitNarrow: true })
+  assert.deepEqual(n.md!.look, { bigHeadings: false, richFont: 'serif', richWidth: 640, fitNarrow: true, collapseFrontmatter: true })
+})
+
+test('collapseFrontmatter: collapsed by default, the own value of the tab wins, reset returns to the general one, and the chevron writes the value of the tab', async () => {
+  const free = await rig.note()
+  assert.equal(free.md!.look.collapseFrontmatter, true, 'collapsed is the general default')
+  rig.collapseFrontmatter = false
+  free.refreshMarkdownLook()
+  assert.equal(free.md!.look.collapseFrontmatter, false, 'the general setting reaches an open note')
+  const own = await rig.note(rig.path, { collapseFrontmatter: true })
+  assert.equal(own.md!.look.collapseFrontmatter, true, 'its own value wins')
+  own.setPrefOverride('collapseFrontmatter', false)
+  assert.equal(own.md!.look.collapseFrontmatter, false)
+  assert.deepEqual(rig.views.at(-1)!.prefs, { collapseFrontmatter: false })
+  own.setPrefOverride('collapseFrontmatter', undefined)
+  assert.equal(own.md!.look.collapseFrontmatter, false, 'back to the general setting')
+  assert.deepEqual(rig.views.at(-1)!.prefs, {})
+  // The chevron asks for the wanted value; it becomes the tab's own value and the editor follows.
+  own.md!.clickFrontmatterChevron(true)
+  assert.equal(own.collapseFrontmatterOverride, true)
+  assert.equal(own.md!.look.collapseFrontmatter, true)
+  assert.deepEqual(rig.views.at(-1)!.prefs, { collapseFrontmatter: true })
+  assert.equal(free.md!.look.collapseFrontmatter, false, 'another tab is untouched')
 })
 
 test('the tab\'s own value wins over the general setting, and the full width is no limit', async () => {
   rig.richFont = 'serif'
-  const n = await rig.note(rig.path, { bigHeadings: false, richFont: 'ui', richWidth: 'full', fitNarrow: true })
-  assert.deepEqual(n.md!.look, { bigHeadings: false, richFont: 'ui', richWidth: null, fitNarrow: true })
-  assert.deepEqual(n.effectivePrefs(), { wordWrap: true, minimap: false, lineNumbers: true, outline: 'menu', outlineSide: 'left', bigHeadings: false, richFont: 'ui', richWidth: 'full', fitNarrow: true })
+  const n = await rig.note(rig.path, { bigHeadings: false, richFont: 'ui', richWidth: 'full', fitNarrow: true, collapseFrontmatter: true })
+  assert.deepEqual(n.md!.look, { bigHeadings: false, richFont: 'ui', richWidth: null, fitNarrow: true, collapseFrontmatter: true })
+  assert.deepEqual(n.effectivePrefs(), { wordWrap: true, minimap: false, lineNumbers: true, outline: 'menu', outlineSide: 'left', bigHeadings: false, richFont: 'ui', richWidth: 'full', fitNarrow: true, collapseFrontmatter: true })
 })
 
 test('a general setting that changes reaches the tab that has no value of its own, and only that one', async () => {
@@ -42,8 +64,8 @@ test('a general setting that changes reaches the tab that has no value of its ow
   rig.bigHeadings = false
   free.refreshMarkdownLook()
   own.refreshMarkdownLook()
-  assert.deepEqual(free.md!.look, { bigHeadings: false, richFont: 'ui', richWidth: null, fitNarrow: true })
-  assert.deepEqual(own.md!.look, { bigHeadings: false, richFont: 'ui', richWidth: 1100, fitNarrow: true }, 'its own width stays')
+  assert.deepEqual(free.md!.look, { bigHeadings: false, richFont: 'ui', richWidth: null, fitNarrow: true, collapseFrontmatter: true })
+  assert.deepEqual(own.md!.look, { bigHeadings: false, richFont: 'ui', richWidth: 1100, fitNarrow: true, collapseFrontmatter: true }, 'its own width stays')
 })
 
 test('fitNarrow: the general setting and the tab\'s own value reach the editor, and a value that does not change is no call', async () => {
@@ -69,12 +91,12 @@ test('the tab\'s own value applies at once, goes to the params, and clearing it 
   n.setPrefOverride('richFont', 'serif')
   n.setPrefOverride('richWidth', 'wide')
   n.setPrefOverride('bigHeadings', false)
-  assert.deepEqual(md.look, { bigHeadings: false, richFont: 'serif', richWidth: 1100, fitNarrow: true })
+  assert.deepEqual(md.look, { bigHeadings: false, richFont: 'serif', richWidth: 1100, fitNarrow: true, collapseFrontmatter: true })
   assert.deepEqual(rig.views.at(-1)!.prefs, { bigHeadings: false, richFont: 'serif', richWidth: 'wide' })
   n.setPrefOverride('richFont', undefined)
   n.setPrefOverride('richWidth', undefined)
   n.setPrefOverride('bigHeadings', undefined)
-  assert.deepEqual(md.look, { bigHeadings: true, richFont: 'ui', richWidth: 820, fitNarrow: true })
+  assert.deepEqual(md.look, { bigHeadings: true, richFont: 'ui', richWidth: 820, fitNarrow: true, collapseFrontmatter: true })
   assert.deepEqual(rig.views.at(-1)!.prefs, {})
 })
 
