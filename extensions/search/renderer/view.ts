@@ -24,6 +24,7 @@
 // "Abrir novo editor de pesquisa" writes the results on screen as a `.code-search` document and opens it in the note
 // editor (search-editor.ts).
 import type { ContextMenuEntry, PadHost, PadView, TetherUi } from '../../../app/renderer/ext-api.ts'
+import { createActionBar } from '../../../app/renderer/action-bar.ts'
 import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import type { UiIpc } from '../../../app/shared/ext-ipc.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
@@ -257,6 +258,15 @@ export class SearchView implements PadView {
       describe: element => this.describe(element),
     })
 
+    // The pad's "⋯": the base's more button (a bar with no pins); the menu is the core's items, then the search's own.
+    const moreBar = createActionBar({
+      entries: () => [],
+      label: 'Ações da pesquisa',
+      surface: 'ext:search:topbar',
+      moreLabel: 'Mais ações da prancheta',
+      moreClass: 'ib srch-more',
+      openMenu: (x, y, opener) => this.showMore(x, y, opener),
+    })
     this.buttons = {
       // First of the group: the bar is right-aligned, so it appearing never moves the other icons.
       cancel: this.button('srch-cancel', 'stop', 'Cancelar pesquisa', () => this.cancel()),
@@ -265,9 +275,9 @@ export class SearchView implements PadView {
       editor: this.button('srch-editor', 'file-magnifying-glass', 'Abrir novo editor de pesquisa', () => this.openEditor()),
       view: this.button('srch-view', 'tree-view', 'Ver como árvore', () => this.setViewMode(this.viewMode === 'tree' ? 'list' : 'tree')),
       collapse: this.button('srch-collapse', 'arrows-in-line-vertical', 'Recolher tudo', () => this.toggleCollapse()),
-      more: this.button('srch-more', 'dots-three', 'Mais ações da prancheta', () => this.showMore()),
+      more: moreBar.element.querySelector<HTMLButtonElement>('.ab-more')!,
     }
-    this.topbar.append(el('span', 'srch-title', 'Pesquisar'), el('span', 'srch-sp'), ...Object.values(this.buttons))
+    this.topbar.append(el('span', 'srch-title', 'Pesquisar'), el('span', 'srch-sp'), ...Object.values(this.buttons).map(b => b === this.buttons.more ? moreBar.element : b))
     this.messageEl.setAttribute('role', 'status')
     this.messageEl.setAttribute('aria-live', 'polite')
     this.progress.setAttribute('aria-hidden', 'true')
@@ -1065,9 +1075,8 @@ export class SearchView implements PadView {
     b.setAttribute('aria-label', label)
   }
 
-  private showMore(): void {
-    const r = this.buttons.more.getBoundingClientRect()
-    this.ui.menus.context(r.left, r.bottom + 4, [...this.host.menuItems(), 'sep', ...this.menu()])
+  private showMore(x: number, y: number, opener: HTMLElement): void {
+    this.ui.menus.context(x, y, [...this.host.menuItems(), 'sep', ...this.menu()], opener)
   }
 
   private toggleCollapse(): void {
