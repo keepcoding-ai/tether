@@ -3,7 +3,7 @@
 // these same phrases.
 import { localTime } from '../cli/format.ts'
 import type { PortRow } from './ports.ts'
-import type { GuardedAction, ProcAuthor, ProcEvent, ProcState, UseView } from './procs.ts'
+import type { GuardedAction, ProcAuthor, ProcEvent, ProcState, ProcWait, UseView } from './procs.ts'
 
 
 export function statusText(s: Pick<ProcState, 'status' | 'exit'> & { external?: boolean }): string {
@@ -35,6 +35,19 @@ export function actionText(a: GuardedAction): string {
   return ACTION_TEXT[a] ?? a
 }
 
+/** The wait request in force: set, and not past its `until`. */
+export function activeWait(card: { wait?: ProcWait }, now = Date.now()): ProcWait | undefined {
+  const w = card.wait
+  if (!w) return undefined
+  if (w.until !== undefined && Date.parse(w.until) <= now) return undefined
+  return w
+}
+
+/** "espere: kai — e2e do checkout" (what the board shows of a wait request). */
+export function waitText(w: { who: string; reason: string }): string {
+  return `espere: ${w.who} — ${w.reason}`
+}
+
 /** "kai: e2e do checkout" (who still needs the process, and for what). */
 export function needText(n: { who: string; what: string }): string {
   return `${n.who}: ${n.what}`
@@ -52,6 +65,10 @@ export function eventText(e: ProcEvent): string {
     case 'use-expired': return `uso venceu às ${clockTime(e.until ?? e.ts)}`
     case 'refused-in-use': return `quis ${actionText(e.action ?? 'restart')}, recusado: em uso por ${(e.uses ?? []).map((u) => authorText(u.by)).join(', ')}`
     case 'forced': return `forçou ${actionText(e.action ?? 'restart')} sobre o uso de ${(e.over ?? []).map((u) => authorText(u.by)).join(', ')}`
+    case 'wait-set': return `pediu para esperar${e.until ? ` até ${clockTime(e.until)}` : ''}: ${e.reason ?? ''}`
+    case 'wait-cleared': return 'tirou o pedido de espera'
+    case 'refused-wait': return `quis ${actionText(e.action ?? 'restart')}, recusado: ${e.message ?? 'há um pedido de espera'}`
+    case 'forced-wait': return `passou por cima do pedido de espera para ${actionText(e.action ?? 'restart')}: ${e.message ?? ''}`
     case 'note-changed': return `atualizou a ficha${e.message ? `: ${e.message}` : ''}`
     case 'registered': return 'registrou o processo'
     case 'recipe-changed': return `alterou a receita: ${Object.keys(e.after ?? {}).join(', ')}`

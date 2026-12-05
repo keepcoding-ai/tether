@@ -21,6 +21,7 @@ import { buildPortRows, listListeners, ownerText, probePort, treeOwners, type Po
 import { LaunchError, planForAsync } from './proc-launch.ts'
 import {
   actionText,
+  activeWait,
   applyNote,
   authorText,
   checkName,
@@ -33,15 +34,18 @@ import {
   normalizeNoteInput,
   normalizeRecipe,
   othersUses,
+  normalizeWaitInput,
   ownerName,
   pendingRequest,
   ProcError,
   ProcFiles,
   PURPOSE_MAX,
+  isWaitHolder,
   recipeDiff,
   recipeOf,
   replay,
   statusText,
+  waitRefusalText,
   USE_DEFAULT,
   USE_MAX_MS,
   useKey,
@@ -57,6 +61,7 @@ import {
   type ProcRecipe,
   type ProcState,
   type ProcUse,
+  type ProcWait,
   type UseView,
 } from './procs.ts'
 import { flatText, formatInterval, parseInterval, RondaError } from './ronda.ts'
@@ -77,6 +82,8 @@ const NOTICE_PREFIX = '[tether] processes: '
 export interface GuardOptions {
   waitMs?: number
   force?: string
+  /** Go over a wait request (recorded in the history, the ones concerned are told). */
+  override?: boolean
 }
 
 export interface ProcManagerOptions {
@@ -101,6 +108,8 @@ export interface ProcManagerOptions {
   reconnectMs?: number
   /** Use durations in seconds are accepted (tests; the same switch as the ronda's). */
   allowSeconds?: boolean
+  /** The panels (slot ids) that go by this name: who looks after a process or needs it is a name, notices go to panels. */
+  slotsNamed?: (name: string) => string[]
   /** Is this one of tetherd's slots? (a use of a panel forgotten while tetherd was down ends at boot). */
   slotExists?: (slotId: string) => boolean
   /** A process started: a memory sample soon would show it. */
@@ -150,6 +159,7 @@ export class ProcManager {
   private readonly reconnectMs: number
   private readonly allowSeconds: boolean
   private readonly slotExists: ((slotId: string) => boolean) | undefined
+  private readonly slotsNamed: (name: string) => string[]
   private readonly sampleSoon: (() => void) | undefined
   private readonly onData: ((name: string, data: string) => void) | undefined
   private readonly protectedPids: (() => number[]) | undefined
@@ -178,6 +188,7 @@ export class ProcManager {
     this.reconnectMs = opts.reconnectMs ?? HOST_RECONNECT_MS
     this.allowSeconds = opts.allowSeconds ?? false
     this.slotExists = opts.slotExists
+    this.slotsNamed = opts.slotsNamed ?? (() => [])
     this.sampleSoon = opts.sampleSoon
     this.onData = opts.onData
     this.protectedPids = opts.protectedPids
@@ -402,6 +413,7 @@ export class ProcManager {
       const e = this.require(name)
       if (!isLive(e)) return this.state(e)
       const author = this.author(by, client)
+      this.waitGuard(e, 'stop', author, guard)
       const over = await this.guard(e, 'stop', author, guard)
       const run = replay(e.events).started!.run!
       const why = reason ?? guard.force
@@ -417,6 +429,7 @@ export class ProcManager {
     return this.locked(name, async () => {
       const e = this.require(name)
       const author = this.author(by, client)
+      this.waitGuard(e, 'restart', author, guard)
       const over = await this.guard(e, 'restart', author, guard)
       const why = reason ?? guard.force
       // A restart of a stopped process is its start: the same live ceiling from afar.
@@ -445,6 +458,7 @@ export class ProcManager {
       const left = isExternalLive(e) ? replay(e.events).started?.pid : undefined
       if (isLive(e) && left === undefined) throw new ProcError('proc-not-stopped', `${name} está rodando; pare antes: tether proc stop ${name}`)
       const author = this.author(by, client)
+      this.waitGuard(e, 'forget', author, guard)
       await this.guard(e, 'forget', author, guard)
       this.tellUsers(e, author, `${name} foi esquecido por ${authorText(author)}${guard.force ? `, motivo: ${quoted(guard.force)}` : ''}; seu uso acabou com ele`)
       try { await this.host?.request({ t: 'forget', name }) } catch { /* the host may not know it */ }
@@ -454,6 +468,46 @@ export class ProcManager {
       this.log(`proc ${name}: forgotten`)
       this.broadcast({ t: 'proc-removed', name })
       return left === undefined ? undefined : `${name} saiu do quadro; o processo externo (pid ${left}) segue rodando, intocado`
+    })
+  }
+
+  /** Asks everyone else to wait: no stop, restart or forget by another agent until lifted (or `until`). Replaces a wait of its own. */
+  wait(name: string, input: { reason: unknown; until?: unknown }, by: ProcBy | undefined, client: string | undefined): Promise<ProcState> {
+    const ask = normalizeWaitInput(input.reason, input.until)
+    return this.locked(name, async () => {
+      const e = this.require(name)
+      const author = this.author(by, client)
+      const who = ownerName(author)
+      if (!who) throw new ProcError('bad-request', 'só um agente ou shell pede espera; a pessoa não é recusada, ela vê o pedido no quadro')
+      const held = activeWait(e.card)
+      if (held && !isWaitHolder(held, author)) throw new ProcError('proc-waiting', `${held.who} já pediu para esperar ${name} (motivo: ${held.reason}); fale com ${held.who}`)
+      const wait: ProcWait = { who, reason: ask.reason, ...(ask.until ? { until: ask.until } : {}), at: new Date().toISOString() }
+      const card = { ...e.card, wait }
+      this.files.writeCard(card)
+      e.card = card
+      this.append(e, { kind: 'wait-set', by: author, reason: wait.reason, ...(wait.until ? { until: wait.until } : {}) })
+      this.tellKeepers(e, author, `${authorText(author)} pediu para esperar ${name}${wait.until ? ` até ${clockTime(wait.until)}` : ''}: ${quoted(wait.reason)}. Não pare, reinicie nem esqueça sem falar com ${who}`)
+      await this.files.flush(name)
+      return this.state(e)
+    })
+  }
+
+  /** Lifts the wait request (an expired one too). Only who asked, or the person, lifts a live one. */
+  unwait(name: string, by: ProcBy | undefined, client: string | undefined): Promise<ProcState> {
+    return this.locked(name, async () => {
+      const e = this.require(name)
+      const author = this.author(by, client)
+      const held = e.card.wait
+      if (!held) return this.state(e)
+      const live = activeWait(e.card)
+      if (live && !isWaitHolder(live, author)) throw new ProcError('proc-waiting', `o pedido de espera é de ${live.who}; só ${live.who} (ou a pessoa, pelo app) o tira`)
+      const { wait: _w, ...rest } = e.card
+      this.files.writeCard(rest)
+      e.card = rest
+      this.append(e, { kind: 'wait-cleared', by: author })
+      if (live) this.tellKeepers(e, author, `${authorText(author)} tirou o pedido de espera de ${name}`)
+      await this.files.flush(name)
+      return this.state(e)
     })
   }
 
@@ -651,6 +705,33 @@ export class ProcManager {
       if (u.key === skip || !u.key.startsWith('slot:') || !u.by.slotId) continue
       this.notice(u.by.slotId, text)
     }
+  }
+
+  /** Tells the panels of who looks after the process, who needs it and who asked to wait, except the author's own. */
+  private tellKeepers(e: Entry, except: ProcAuthor | undefined, text: string): void {
+    const skip = except ? ownerName(except)?.toLowerCase() : undefined
+    const names = new Set<string>()
+    for (const n of [e.card.owner, ...(e.card.needs ?? []).map((x) => x.who), e.card.wait?.who]) if (n && n.toLowerCase() !== skip) names.add(n)
+    const slots = new Set<string>()
+    for (const n of names) for (const id of this.slotsNamed(n)) if (id !== except?.slotId) slots.add(id)
+    for (const id of slots) this.notice(id, text)
+  }
+
+  /**
+   * A live wait request refuses the act of anyone but who asked (the person is not refused). `override` goes ahead,
+   * records it in the history and tells the ones concerned.
+   */
+  private waitGuard(e: Entry, action: GuardedAction, author: ProcAuthor, opts: GuardOptions): void {
+    const w = activeWait(e.card)
+    if (!w || isWaitHolder(w, author)) return
+    if (opts.override) {
+      this.append(e, { kind: 'forced-wait', by: author, action, message: `espera de ${w.who}: ${w.reason}` })
+      this.tellKeepers(e, author, `${authorText(author)} passou por cima do pedido de espera de ${w.who} para ${actionText(action)} ${e.card.name} (motivo da espera: ${quoted(w.reason)})`)
+      return
+    }
+    const text = waitRefusalText(e.card.name, action, w)
+    this.append(e, { kind: 'refused-wait', by: author, action, message: `${w.who} pediu para esperar: ${w.reason}` })
+    throw new ProcError('proc-waiting', text)
   }
 
   private notice(slotId: string, text: string): void {

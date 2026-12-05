@@ -234,6 +234,7 @@ export type ErrorCode =
   | 'proc-not-stopped'  // proc-forget of a live process
   | 'proc-host'         // the process host is unavailable or speaks another protocol version (message: what to do)
   | 'bad-adopt'        // proc-adopt refused: nothing was touched (message: why and what to do)
+  | 'proc-waiting'      // stop/restart/forget refused (or a wait taken over): someone asked to wait (message: who, why, the way out)
   | 'proc-in-use'       // stop/restart/forget refused: others declared a use (message = the board: who, until when, what for, options)
   | 'port-busy'         // proc-start refused: a declared port listens already, or another live process declares it (message: who)
   | 'proc-exists'       // proc-start with a recipe from the remote portal for a name that has a process already (RR5 B-3)
@@ -422,15 +423,18 @@ export type Request =
    * declared: refused with `proc-in-use` by default; `waitMs` holds the act until they end (at most 5 min);
    * `force` (the reason, not empty) goes ahead and records it.
    */
-  | { t: 'proc-stop'; id: number; name: string; reason?: string; by?: ProcBy; waitMs?: number; force?: string }
+  | { t: 'proc-stop'; id: number; name: string; reason?: string; by?: ProcBy; waitMs?: number; force?: string; override?: boolean }
   /** Stop and start again with the stored recipe; answers once the new run is up. */
-  | { t: 'proc-restart'; id: number; name: string; reason?: string; by?: ProcBy; waitMs?: number; force?: string }
+  | { t: 'proc-restart'; id: number; name: string; reason?: string; by?: ProcBy; waitMs?: number; force?: string; override?: boolean }
   /** Stopped only: card, history, run file, uses and logs go. */
   /** Bring a process that already runs outside tether into the board, with the COMPLETE recipe to restart it. Reply: `proc`. */
   | { t: 'proc-adopt'; id: number; name: string; pid: number; recipe: ProcRecipe; by?: ProcBy; note?: ProcNoteInput }
   /** Update the ficha of a process: purpose, owner, needs to add/renew and needs to drop (by `who`). Reply: `proc`. */
   | { t: 'proc-note'; id: number; name: string; note: ProcNoteInput; by?: ProcBy }
-  | { t: 'proc-forget'; id: number; name: string; by?: ProcBy; waitMs?: number; force?: string }
+  | { t: 'proc-forget'; id: number; name: string; by?: ProcBy; waitMs?: number; force?: string; override?: boolean }
+  /** Ask the others to wait: stop/restart/forget by anyone but the caller is refused (`proc-waiting`) until `until` (ISO) or `proc-unwait`. Reply: `proc`. */
+  | { t: 'proc-wait'; id: number; name: string; reason: string; until?: string; by?: ProcBy }
+  | { t: 'proc-unwait'; id: number; name: string; by?: ProcBy }
   /** Declare (or renew) the caller's use: `duration` like '15m' (default 15m, at most 60m), `purpose` required. Reply: `proc`. */
   | { t: 'proc-use'; id: number; name: string; duration?: string; purpose: string; by?: ProcBy }
   /** End the caller's use. Reply: `proc`, `released` (false: there was none). */

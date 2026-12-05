@@ -1,6 +1,6 @@
 ---
 name: processes
-argument-hint: "[ls | mine | ports | start | note | use | release | stop | restart | logs | history …]"
+argument-hint: "[ls | mine | ports | start | note | wait | unwait | use | release | stop | restart | logs | history …]"
 description: >-
   Processos de fundo geridos pelo tether: servidores, workers e loops que ficam rodando fora do seu terminal, sobrevivem ao seu painel e têm histórico de quem fez o quê. Use ANTES de subir qualquer coisa que fica rodando; antes de parar ou reiniciar algo que outro subiu; quando um teste falha contra um serviço (leia history e logs antes de investigar código); para escolher uma porta livre; e ao depender de um processo por mais que um instante (declare o uso com prazo e propósito, libere ao terminar).
 ---
@@ -23,6 +23,7 @@ Tudo passa pela CLI do tether, em qualquer shell: `node "$TETHER_CLI" proc …` 
 | subir algo que fica rodando | `proc start <nome> --port 3000 --cwd <pasta> --env NOME=valor --desc "…" -- <comando…>` |
 | esperar ficar pronto | `proc wait <nome>` (espera as portas ouvirem; se o processo cair antes, mostra o fim do log) |
 | dizer para que existe, quem cuida e quem precisa | `proc note <nome> --purpose "…" --need "quem:para quê"`; tire com `--done-need quem` |
+| pedir que os outros esperem | `proc wait <nome> --reason "…" [--until 30m\|14:20]`; tire com `proc unwait <nome>` |
 | depender dele por um tempo | `proc use <nome> 30m "para quê"` (padrão 15m, até 60m; declarar de novo renova) |
 | terminou de depender | `proc release <nome>` |
 | parar ou reiniciar | `proc stop <nome> --reason "…"`, `proc restart <nome> --reason "…"` |
@@ -38,6 +39,15 @@ Todo processo pode ter uma ficha, que a pessoa lê no quadro de Processos e os o
 - `--need "quem:para quê"`: quem ainda precisa dele e para quê (repete; o mesmo "quem" renova). Ao terminar de depender, `--done-need quem`.
 
 Declare a ficha já no `proc start` (também vale em `proc adopt`) e ajuste depois com `proc note`, rodando ou não. A ficha é só informação: não bloqueia `stop` nem `restart` (quem bloqueia é o uso declarado, abaixo) e o tether não a limpa sozinho. Ao acordar depois de compactar, `proc mine` devolve a lista do que é seu; `proc ls --owner <nome>` mostra o de outro.
+
+## Espere: peça que ninguém mexa
+
+Quando mexer no processo agora estragaria o que você faz (um teste longo, uma investigação em cima do estado dele), peça espera: `proc wait <nome> --reason "…" [--until 30m]` (`--until` aceita duração, `HH:MM` ou data ISO; sem ele vale até você tirar com `proc unwait <nome>`). Note que `proc wait <nome>` sem `--reason` é outra coisa: espera as portas ouvirem.
+
+- Enquanto vale, `stop`, `restart` e `rm` por outro agente são recusados (saída 3) com o seu nome e o motivo. Prazo vencido é como se não houvesse pedido.
+- Quem cuida, quem precisa (a ficha) e você recebem recado quando o pedido nasce, cai ou é atravessado.
+- Se você é quem recebe a recusa: fale com quem pediu. Só se for inevitável, repita com `--override`: o histórico guarda que você passou por cima e os envolvidos são avisados.
+- A pessoa, pelo app, não é recusada, mas vê "espere: <quem> — <motivo>" na linha do processo.
 
 ## Receita explícita e completa
 

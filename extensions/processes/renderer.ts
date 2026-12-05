@@ -274,13 +274,17 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   /** Who looks after it and who still needs it, compact: "cuida: kai · precisam: ana (e2e do checkout) +1". */
   function fichaLine(p: ProcState): HTMLElement | undefined {
-    const { owner, needs, needsTip } = fichaView(p)
-    if (!owner && !needs) return undefined
+    const { owner, needs, needsTip, wait, waitTip } = fichaView(p)
+    if (!owner && !needs && !wait) return undefined
     const line = el('div', 'pr-l3')
     line.dataset.role = 'ficha'
     if (owner) { const o = el('span', 'pr-dim', owner); o.dataset.role = 'owner'; line.append(o) }
     if (owner && needs) line.append(el('span', 'pr-sep', '·'))
     if (needs) { const n = el('span', 'pr-needs', needs); n.dataset.role = 'needs'; n.title = needsTip ?? ''; line.append(n) }
+    if (wait) {
+      if (owner || needs) line.append(el('span', 'pr-sep', '·'))
+      const w = el('span', 'pr-espere', wait); w.dataset.role = 'espere'; w.title = waitTip ?? ''; line.append(w)
+    }
     return line
   }
 
