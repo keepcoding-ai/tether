@@ -1,0 +1,150 @@
+// The "Processos" board under memory pressure (P6), against the real app (TETHER_TEST_EXTENSIONS=1, hidden window, private
+// home and pipe), a REAL tetherd and tether-procd: the header says how much memory the machine has free; every running
+// process shows what it uses and a stopped one what it used when it last ran ("usou"); "Ordenar: memória" puts the
+// heaviest first; "Pode liberar memória" shows ONLY on a running service (declares a port) with no wait request, and a
+// task without a port or a process someone asked to wait for never gets it (lifting the wait brings it).
+// Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test --test-concurrency=1 test/e2e/app.processes-memory.test.ts
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFile, spawnSync } from 'node:child_process'
+import { createServer } from 'node:net'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { ElectronApplication, Page } from 'playwright-core'
+import { claim, killOwned, type Owned } from '../kill.ts'
+import { killElectron } from './electron.ts'
+import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
+
+type Row = { name: string; status: string; memory: string; suggest: string }
+type PadSnap = { visible: boolean; view: string; sort: string; sysmem: string; sysmemFreeMB: number; groups: { id: string; rows: Row[] }[] }
+declare const window: {
+  __tether: {
+    connection(): { connected: boolean; pid?: number } | undefined
+    processesPad(): PadSnap | null
+    processesOpenPad(): void
+    runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
+  }
+}
+
+const CLI = join(root, 'bin', 'tether.mjs')
+const PAD = '#pads div[data-pad="processes.list"]'
+const pipe = `\\\\.\\pipe\\tether-procs-mem-${process.pid}`
+
+/** Stays up and light. */
+const LIGHT = `console.log('pronto ' + process.pid); setInterval(() => {}, 1 << 30)`
+/** Stays up holding ~300 MB it has touched (the working set sees it). */
+const HEAVY = `const b = Buffer.alloc(300 * 1024 * 1024, 1); console.log('pronto ' + b.length); setInterval(() => {}, 1 << 30)`
+
+const freePort = (): Promise<number> => new Promise(res => { const s = createServer().listen(0, '127.0.0.1', () => { const p = (s.address() as { port: number }).port; s.close(() => res(p)) }) })
+/** "310 MB" / "usou 1,5 GB" as MB. */
+const mb = (text: string): number => {
+  const m = /(\d+(?:,\d+)?)\s*(MB|GB)/.exec(text)
+  return m ? Number(m[1]!.replace(',', '.')) * (m[2] === 'GB' ? 1024 : 1) : NaN
+}
+
+async function until<T>(what: string, fn: () => Promise<T | undefined | false>, ms = 45_000): Promise<T> {
+  const end = Date.now() + ms
+  let last: unknown
+  while (Date.now() < end) {
+    try { const v = await fn(); if (v) return v as T } catch (e) { last = e }
+    await sleep(200)
+  }
+  throw new Error(`timed out: ${what}${last ? ` (${(last as Error).message})` : ''}`)
+}
+
+test('processes board: free memory in the header, memory per process (and the last one of a stopped), sort by memory, "Pode liberar memória" only where it is safe', { timeout: 300_000 }, async () => {
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
+  assert.equal(build.status, 0, 'app build failed')
+  const home = mkdtempSync(join(tmpdir(), 'tether-procs-mem-'))
+  const work = mkdtempSync(join(tmpdir(), 'tether-procs-mem-work-'))
+  writeFileSync(join(work, 'light.mjs'), LIGHT)
+  writeFileSync(join(work, 'heavy.mjs'), HEAVY)
+  const daemons: Owned[] = []
+  const seen = new Set<number>()
+  let app: ElectronApplication | undefined
+
+  const cli = (args: string[]): Promise<{ code: number; stdout: string; stderr: string }> => {
+    const env: NodeJS.ProcessEnv = { ...cleanEnv(), TETHER_HOME: home, TETHER_PIPE: pipe }
+    for (const k of ['TETHER_SLOT_ID', 'TETHER_PROCD_PIPE', 'TETHER_CLAUDE_ARGS']) delete env[k]
+    return new Promise(res => execFile(process.execPath, [CLI, ...args], { env, cwd: work, windowsHide: true, encoding: 'utf8', timeout: 60_000 },
+      (err, stdout, stderr) => res({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr })))
+  }
+  const ok = async (args: string[]): Promise<string> => { const r = await cli(args); assert.equal(r.code, 0, `${args.join(' ')}: ${r.stderr}${r.stdout}`); return r.stdout }
+
+  try {
+    let win: Page
+    ;({ app, page: win } = await launchHidden(home, pipe))
+    win.on('pageerror', e => console.error(`renderer error: ${e.message}`))
+    daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 820))
+    const pad = async (): Promise<PadSnap> => (await win.evaluate(() => window.__tether.processesPad()))!
+    const rowOf = async (name: string): Promise<Row | undefined> => (await pad()).groups.flatMap(g => g.rows).find(r => r.name === name)
+    const order = async (group: string): Promise<string[]> => (await pad()).groups.find(g => g.id === group)?.rows.map(r => r.name) ?? []
+
+    assert.equal(await win.evaluate(() => window.__tether.runCommand('processes.open')), 'ran')
+    await win.waitForSelector(`${PAD} .pr-empty`)
+
+    // ---- the header: the machine's free memory, read from tetherd ----
+    const head = await until('free memory in the header', async () => { const p = await pad(); return /^memória livre .+ de .+/.test(p.sysmem) ? p : undefined })
+    assert.ok(head.sysmemFreeMB > 0, `free ${head.sysmemFreeMB}`)
+
+    // ---- processes: three services (a port), one task (no port), one service somebody asked to wait for ----
+    const [pa, pb, ph, pw] = [await freePort(), await freePort(), await freePort(), await freePort()]
+    await ok(['proc', 'start', 'svc-a', '--port', String(pa), '--', 'node', join(work, 'light.mjs')])
+    await ok(['proc', 'start', 'svc-b', '--port', String(pb), '--', 'node', join(work, 'light.mjs')])
+    await ok(['proc', 'start', 'zz-heavy', '--port', String(ph), '--', 'node', join(work, 'heavy.mjs')])
+    await ok(['proc', 'start', 'job', '--', 'node', join(work, 'light.mjs')])
+    await ok(['proc', 'start', 'held', '--port', String(pw), '--', 'node', join(work, 'light.mjs')])
+    await ok(['proc', 'wait', 'held', '--as', 'kai', '--reason', 'e2e do checkout'])
+    for (const p of JSON.parse(await ok(['proc', 'ls', '--json'])) as { pid?: number }[]) if (p.pid) seen.add(p.pid)
+    const NAMES = ['svc-a', 'svc-b', 'zz-heavy', 'job', 'held']
+    await until('every running process measured', async () => { const rows = await Promise.all(NAMES.map(rowOf)); return rows.every(r => r && r.status === 'running' && /\d+ (MB|GB)/.test(r.memory)) })
+
+    // ---- the suggestion: a running, reversible service nobody asked to wait for; nothing else ----
+    for (const n of ['svc-a', 'svc-b', 'zz-heavy']) assert.equal((await rowOf(n))!.suggest, 'Pode liberar memória', n)
+    assert.equal((await rowOf('job'))!.suggest, '', 'a task without a port is not reversible')
+    assert.equal((await rowOf('held'))!.suggest, '', 'somebody asked to wait')
+    await ok(['proc', 'unwait', 'held', '--as', 'kai'])
+    await until('the wait lifted brings the suggestion', async () => (await rowOf('held'))!.suggest === 'Pode liberar memória')
+
+    // ---- sort: by name first, then by memory (the heavy one rises) ----
+    assert.equal((await pad()).sort, 'name')
+    assert.deepEqual(await order('running'), ['held', 'job', 'svc-a', 'svc-b', 'zz-heavy'])
+    await win.locator(`${PAD} button[data-keep="sort-memory"]`).click()
+    await until('sorted by memory', async () => (await pad()).sort === 'memory')
+    const byMemory = await order('running')
+    assert.equal(byMemory[0], 'zz-heavy', `heaviest first: ${byMemory.join(',')}`)
+    const used = await Promise.all(byMemory.map(async n => mb((await rowOf(n))!.memory)))
+    assert.ok(used.every((m, i) => i === 0 || m <= used[i - 1]!), `descending: ${used.join(',')}`)
+    assert.ok(used[0]! >= 250, `the heavy one shows its ~300 MB (${used[0]})`)
+    const heavyMB = used[0]!
+
+    // ---- a stopped process shows what it used ("usou"), and no suggestion ----
+    await ok(['proc', 'stop', 'zz-heavy'])
+    const down = await until('heavy stopped with its last memory', async () => { const r = await rowOf('zz-heavy'); return r && r.status === 'stopped' && /^usou \d/.test(r.memory) ? r : undefined })
+    assert.ok(Math.abs(mb(down.memory) - heavyMB) <= 5, `${down.memory} vs ${heavyMB}`)
+    assert.equal(down.suggest, '')
+    assert.equal((await pad()).groups.find(g => g.rows.some(r => r.name === 'zz-heavy'))?.id, 'stopped')
+
+    // ---- and back to the name ----
+    await win.locator(`${PAD} button[data-keep="sort-name"]`).click()
+    await until('sorted by name', async () => (await pad()).sort === 'name')
+    assert.deepEqual(await order('running'), ['held', 'job', 'svc-a', 'svc-b'])
+  } finally {
+    try {
+      const h = await cli(['proc', 'host', '--json'])
+      const host = h.code === 0 ? JSON.parse(h.stdout) as { pid: number } | null : null
+      if (host) seen.add(host.pid)
+      await cli(['proc', 'host', 'stop', '--force'])
+    } catch { /* tetherd gone: the host goes when its processes are stopped below */ }
+    if (app) await killElectron(app, root).catch(() => {})
+    for (const d of daemons) await killOwned(d, { tree: true })
+    for (let i = 0; i < 20 && (daemons.some(d => pidAlive(d.pid)) || [...seen].some(pidAlive)); i++) await sleep(500)
+    const left = [...seen].filter(pidAlive)
+    for (let i = 0; i < 5; i++) {
+      try { rmSync(home, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); break } catch { await sleep(300) }
+    }
+    assert.deepEqual(left, [], 'processes left after the test')
+  }
+})
