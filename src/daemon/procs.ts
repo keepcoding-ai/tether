@@ -7,7 +7,7 @@ import { procAdoptPath, procCardPath, procEventsPath, procRunPath, procsDir, pro
 import type { SlotStore } from '../core/slot-store.ts'
 import type { RunFile } from '../procd/protocol.ts'
 import { looksSecretName, looksSecretValue } from '../core/redact-args.ts'
-import { actionText, useText } from './proc-texts.ts'
+import { actionText, activeWait, clockTime, useText } from './proc-texts.ts'
 
 /** Lower case only: the name is a file name, and Windows would fold `Web` and `web` into one card. */
 export const PROC_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
@@ -16,7 +16,7 @@ export const SECRET_MASK = '•••'
 /** How many events `proc-info` returns. */
 export const INFO_EVENTS = 20
 
-export type ProcErrorCode = 'bad-adopt' | 'unknown-proc' | 'proc-running' | 'proc-not-stopped' | 'proc-host' | 'proc-in-use' | 'port-busy' | 'bad-request'
+export type ProcErrorCode = 'bad-adopt' | 'unknown-proc' | 'proc-running' | 'proc-not-stopped' | 'proc-host' | 'proc-in-use' | 'proc-waiting' | 'port-busy' | 'bad-request'
   | 'too-many' | 'proc-exists'
 
 export class ProcError extends Error {
@@ -84,7 +84,18 @@ export interface ProcNoteInput {
   doneNeeds?: string[]
 }
 
+/** A request to wait: `who` asks that nobody else stop, restart or forget the process, for `reason`, until `until` (absent: until lifted). */
+export interface ProcWait {
+  who: string
+  reason: string
+  until?: string
+  /** When it was asked. */
+  at: string
+}
+
 export interface ProcCard extends ProcNote {
+  /** The wait request in force (an expired one is ignored by `activeWait`; it stays until lifted or replaced). */
+  wait?: ProcWait
   v: 1
   name: string
   command: string
@@ -107,6 +118,7 @@ export type RecipeFields = Pick<ProcCard, 'command' | 'args' | 'cwd' | 'env' | '
 export type ProcEventKind =
   | 'registered' | 'recipe-changed' | 'started' | 'adopted' | 'start-failed' | 'stop-requested' | 'restart-requested' | 'ended' | 'forgotten'
   | 'use-declared' | 'use-released' | 'use-expired' | 'refused-in-use' | 'forced' | 'note-changed'
+  | 'wait-set' | 'wait-cleared' | 'refused-wait' | 'forced-wait'
 /** `external`: an adopted process vanished (or is no longer the recorded one): its exit code is unknown. */
 export type EndCause = 'requested' | 'own' | 'host' | 'external'
 /** Why a use ended before its time: its author released it, or the author's panel left (exited or was forgotten). */
@@ -336,7 +348,7 @@ export function deriveState(card: ProcCard, events: ProcEvent[], live: { runFile
 
 // ---- texts (Portuguese): in proc-texts.ts, free of node imports so the app's renderer shows the same phrases ----------
 
-export { actionText, authorText, clockTime, eventText, historyLine, needText, statusText, useText } from './proc-texts.ts'
+export { actionText, activeWait, authorText, clockTime, eventText, historyLine, needText, statusText, useText, waitText } from './proc-texts.ts'
 
 // ---- uses ---------------------------------------------------------------------------------------
 
@@ -469,6 +481,33 @@ export function applyNote(card: ProcNote, input: ProcNoteInput, now = new Date()
   if (JSON.stringify(needs) !== JSON.stringify(card.needs ?? [])) changed.push('needs')
   if (needs.length) note.needs = needs
   return { note, changed }
+}
+
+// ---- the wait request ("Espere") ----------------------------------------------------------------
+
+/** Is this author the one who asked to wait? The person (app) never is a stranger to it: she is not refused. */
+export function isWaitHolder(w: Pick<ProcWait, 'who'>, author: ProcAuthor): boolean {
+  if (author.kind === 'app') return true
+  return [author.label, author.name, author.slotId].some((n) => n !== undefined && n.toLowerCase() === w.who.toLowerCase())
+}
+
+/** The refusal text of an act met by a wait: who asked, why, until when, and the ways out. */
+export function waitRefusalText(name: string, action: GuardedAction, w: ProcWait): string {
+  return `não vou ${actionText(action)} ${name}: ${w.who} pediu para esperar${w.until ? ` (até ${clockTime(w.until)})` : ''}, motivo: ${w.reason}. Fale com ${w.who}; se for inevitável, repita com --override (fica no histórico e ${w.who} é avisado)`
+}
+
+/** A wait request from the wire, checked: `reason` required, `until` a future ISO time. Throws `bad-request`. */
+export function normalizeWaitInput(reason: unknown, until?: unknown, now = Date.now()): { reason: string; until?: string } {
+  const text = flat(reason)
+  if (!text) throw new ProcError('bad-request', 'diga o motivo: tether proc wait <nome> --reason "…" [--until <tempo>]')
+  const out: { reason: string; until?: string } = { reason: clip(text, PURPOSE_MAX) }
+  if (until !== undefined) {
+    const t = typeof until === 'string' ? Date.parse(until) : NaN
+    if (!Number.isFinite(t)) throw new ProcError('bad-request', 'until inválido')
+    if (t <= now) throw new ProcError('bad-request', 'until já passou: o pedido de espera nasceria vencido')
+    out.until = new Date(t).toISOString()
+  }
+  return out
 }
 
 /** The card with its ficha replaced (a field absent from `note` leaves the card). */

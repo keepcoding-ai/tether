@@ -266,8 +266,9 @@ function optText(v: unknown): string | undefined {
 }
 
 /** The guard part of a stop / restart / forget: `waitMs` within 0..5 min, `force` a reason that is not empty. */
-function guardOf(req: { waitMs?: unknown; force?: unknown }): GuardOptions {
+function guardOf(req: { waitMs?: unknown; force?: unknown; override?: unknown }): GuardOptions {
   const g: GuardOptions = {}
+  if (req.override === true) g.override = true
   if (req.waitMs !== undefined) {
     if (typeof req.waitMs !== 'number' || !Number.isFinite(req.waitMs) || req.waitMs < 0) throw new RequestError('bad-request', 'waitMs inválido')
     if (req.waitMs > WAIT_MAX_MS) throw new RequestError('bad-request', 'espera longa demais: o máximo é 5m')
@@ -626,6 +627,7 @@ class DaemonImpl implements Daemon {
       ...(opts.procHostReconnectMs !== undefined ? { reconnectMs: opts.procHostReconnectMs } : {}),
       allowSeconds: this.rondaAllowSeconds,
       slotExists: (slotId) => this.slotMap.has(slotId),
+      slotsNamed: (name) => [...this.slotMap.values()].filter((sl) => sl.meta.name?.toLowerCase() === name.toLowerCase()).map((sl) => sl.meta.slotId),
       protectedPids: () => {
         const pids = [...this.slotMap.values()].filter((s) => s.pty && !s.pty.exit).map((s) => s.pty!.pid).filter((p): p is number => p !== undefined)
         if (this.panelHost?.connected && this.panelHostPid !== undefined) pids.push(this.panelHostPid)
@@ -2763,6 +2765,10 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.stop(req.name, optText(req.reason), req.by, client.kind, guardOf(req))) }
       case 'proc-restart':
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.restart(req.name, optText(req.reason), req.by, client.kind, guardOf(req))) }
+      case 'proc-wait':
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.wait(req.name, { reason: req.reason, until: req.until }, req.by, client.kind)) }
+      case 'proc-unwait':
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.unwait(req.name, req.by, client.kind)) }
       case 'proc-use':
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.use(req.name, typeof req.duration === 'string' ? req.duration : undefined, typeof req.purpose === 'string' ? req.purpose : undefined, req.by, client.kind)) }
       case 'proc-release': {

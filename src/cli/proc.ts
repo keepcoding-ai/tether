@@ -6,7 +6,7 @@ import { userInfo } from 'node:os'
 import { procEventsPath, procLogPath, procLogsDir } from '../core/paths.ts'
 import { DaemonError, type DaemonClient } from '../daemon/client.ts'
 import { checkText, ownerText, type PortRow } from '../daemon/ports.ts'
-import { authorText, historyLine, needText, parseProcEvents, replay, statusText, useText, WAIT_DEFAULT_MS, WAIT_MAX_MS, type ProcBy, type ProcEvent, type ProcNoteInput, type ProcRecipe, type ProcState } from '../daemon/procs.ts'
+import { activeWait, authorText, historyLine, needText, parseProcEvents, replay, statusText, useText, waitText, WAIT_DEFAULT_MS, WAIT_MAX_MS, type ProcBy, type ProcEvent, type ProcNoteInput, type ProcRecipe, type ProcState } from '../daemon/procs.ts'
 import { formatInterval, parseInterval, RondaError } from '../daemon/ronda.ts'
 import { parseArgs, UsageError } from './args.ts'
 import { localTime, relativeTime, table, truncate } from './format.ts'
@@ -43,6 +43,12 @@ export const PROC_USAGE = `uso: tether proc <comando>
         a ficha diz para que o processo existe, quem cuida dele (padrão: quem o iniciou) e quem
         ainda precisa dele. --need repete e renova a do mesmo "quem"; --done-need a tira;
         --purpose "" limpa o texto. Vale também em start e adopt.
+  wait <nome> --reason "…" [--until <tempo|HH:MM>]
+                                      pede que os outros ESPEREM: stop, restart e rm por outro agente
+                                      são recusados (saída 3) com quem pediu e por quê, até você tirar
+                                      (unwait) ou o prazo vencer. --override faz mesmo assim: fica no
+                                      histórico e quem cuida, quem precisa e quem pediu são avisados
+  unwait <nome>                       tira o seu pedido de espera
   wait <nome> [--timeout 60s]         espera as portas declaradas ouvirem (sem portas: rodando);
                                       se o processo sair antes, mostra o fim do log
   stop <nome> [--reason "…"]          para (Ctrl+C, espera, depois a árvore)
@@ -132,6 +138,7 @@ export function fichaText(s: ProcState): string {
     c.purpose ? `  para quê: ${c.purpose}\n` : '',
     c.owner ? `  cuida: ${c.owner}\n` : '',
     ...(c.needs ?? []).map((n) => `  precisa: ${needText(n)}\n`),
+    activeWait(c) ? `  ${waitText(activeWait(c)!)}\n` : '',
   ].join('')
 }
 
@@ -145,6 +152,7 @@ export function listText(procs: ProcState[]): string {
     ...(s.card.purpose ? [`${s.name}: para ${s.card.purpose}`] : []),
     ...(s.card.needs?.length ? [`${s.name}: precisam dele: ${s.card.needs.map(needText).join('; ')}`] : []),
     ...(s.uses?.length ? [`${s.name}: ${usesText(s)}`] : []),
+    ...(activeWait(s.card) ? [`${s.name}: ${waitText(activeWait(s.card)!)}`] : []),
   ])
   if (notes.length) out += '\n' + notes.join('\n') + '\n'
   return out
@@ -175,6 +183,7 @@ export function describeInfo(s: ProcState, events: ProcEvent[]): string {
     c.description ? `  descrição:   ${c.description}` : '',
     c.purpose ? `  para quê:    ${c.purpose}` : '',
     c.owner ? `  cuida:       ${c.owner}` : '',
+    activeWait(c) ? `  ${waitText(activeWait(c)!)}${activeWait(c)!.until ? ` (até ${localTime(activeWait(c)!.until!)})` : ''}` : '',
     ...(c.needs ?? []).map((n, i) => `  ${i === 0 ? 'precisam:' : '         '}    ${needText(n)}`),
     c.ports.length ? `  portas:      ${s.ports ? portsText(s) : c.ports.join(', ')}` : '',
     Object.keys(c.env).length ? `  env:         ${Object.entries(c.env).map(([k, v]) => `${k}=${v}`).join(' ')}` : '',
@@ -193,6 +202,21 @@ function parseSince(raw: string, now = new Date()): number {
   const t = Date.parse(raw)
   if (Number.isNaN(t)) throw new UsageError(`--since inválido: ${raw} (use HH:MM ou uma data ISO)`)
   return t
+}
+
+/** `--until`: a duration (30m), `HH:MM` (today, or tomorrow when past) or an ISO time → ISO. */
+export function untilIso(raw: string, now = new Date()): string {
+  const t = raw.trim()
+  const hm = /^(\d{1,2}):(\d{2})$/.exec(t)
+  if (hm) {
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), Number(hm[1]), Number(hm[2]))
+    if (at.getTime() <= now.getTime()) at.setDate(at.getDate() + 1)
+    return at.toISOString()
+  }
+  try { return new Date(now.getTime() + parseInterval(t, true)).toISOString() } catch { /* not a duration */ }
+  const abs = Date.parse(t)
+  if (Number.isNaN(abs)) throw new UsageError(`--until inválido: ${raw} (use 30m, HH:MM ou uma data ISO)`)
+  return new Date(abs).toISOString()
 }
 
 function clock(iso: string): string {
@@ -280,15 +304,15 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
   // --force is a reason on stop/restart/rm ("motivo", it reaches whoever uses the process) and a switch elsewhere.
   const guarded = GUARDED.has(argv[0] ?? '')
   const a = parseArgs(guarded ? defaultWait(argv) : argv, {
-    valued: ['purpose', 'owner', 'pid', 'desc', 'cwd', 'grace', 'as', 'reason', 'tail', 'since', 'run', 'check', 'timeout', ...(guarded ? ['force', 'wait'] : [])],
-    flags: ['json', ...(guarded ? [] : ['force'])],
+    valued: ['purpose', 'owner', 'pid', 'desc', 'cwd', 'grace', 'as', 'reason', 'tail', 'since', 'run', 'check', 'timeout', 'until', ...(guarded ? ['force', 'wait'] : [])],
+    flags: ['json', ...(guarded ? ['override'] : ['force'])],
     multi: ['port', 'env', 'info', 'need', 'done-need'],
   })
   const sub = a.positional[0]
   if (!sub || sub === 'help') { io.out(PROC_USAGE); return sub ? 0 : 2 }
   if (sub === 'logs') return cmdLogs(a, io)
   if (sub === 'history') return cmdHistory(a, io)
-  if (!['ls', 'info', 'start', 'adopt', 'stop', 'restart', 'rm', 'host', 'use', 'release', 'ports', 'wait', 'note', 'mine'].includes(sub)) throw new UsageError(`subcomando desconhecido: proc ${sub}\n\n${PROC_USAGE}`)
+  if (!['ls', 'info', 'start', 'adopt', 'stop', 'restart', 'rm', 'host', 'use', 'release', 'ports', 'wait', 'unwait', 'note', 'mine'].includes(sub)) throw new UsageError(`subcomando desconhecido: proc ${sub}\n\n${PROC_USAGE}`)
   const recipeOpts = a.options.desc !== undefined || a.options.cwd !== undefined || a.options.grace !== undefined || a.multi.port || a.multi.env || a.multi.info
   if (sub !== 'start' && sub !== 'adopt' && (recipeOpts || a.rest.length)) throw new UsageError(`--port/--desc/--env/--cwd/--info/--grace e o comando só valem em proc start e proc adopt`)
   const fichaOpts = a.options.purpose !== undefined || a.multi.need || a.multi['done-need']
@@ -300,17 +324,21 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
   if (sub === 'note' && a.rest.length) throw new UsageError('proc note não leva comando; para mudar a receita use proc start')
   if (a.options.pid !== undefined && sub !== 'adopt') throw new UsageError('--pid só vale em proc adopt')
   if (a.options.check !== undefined && sub !== 'ports') throw new UsageError('--check só vale em proc ports')
+  const asksWait = sub === 'wait' && a.options.reason !== undefined
+  if (a.options.until !== undefined && !asksWait) throw new UsageError('--until só vale em proc wait --reason "…"')
+  if (asksWait && a.options.timeout !== undefined) throw new UsageError('--timeout é de proc wait sem --reason (esperar as portas); --reason pede espera dos outros')
   if (a.options.timeout !== undefined && sub !== 'wait') throw new UsageError('--timeout só vale em proc wait')
   if (a.flags.has('force') && sub !== 'start' && sub !== 'host') throw new UsageError('--force só vale em start, host stop, e com motivo em stop/restart/rm')
   if (guarded && a.options.force !== undefined && !a.options.force.trim()) throw new UsageError('--force pede um motivo: --force "motivo" (ele chega a quem usa)')
   if (guarded && a.options.force !== undefined && a.options.wait !== undefined) throw new UsageError('escolha --wait ou --force, não os dois')
   const waitMs = a.options.wait !== undefined ? interval(a.options.wait, '--wait', WAIT_MAX_MS) : undefined
-  const guard = { ...(waitMs !== undefined ? { waitMs } : {}), ...(a.options.force !== undefined ? { force: a.options.force } : {}) }
+  const guard = { ...(a.flags.has('override') ? { override: true } : {}), ...(waitMs !== undefined ? { waitMs } : {}), ...(a.options.force !== undefined ? { force: a.options.force } : {}) }
   let check: number | undefined
   if (a.options.check !== undefined) {
     check = Number(a.options.check)
     if (!Number.isInteger(check) || check <= 0 || check > 65535) throw new UsageError(`--check inválido: ${a.options.check}`)
   }
+  const until = a.options.until !== undefined ? untilIso(a.options.until) : undefined
   const timeoutMs = interval(a.options.timeout ?? '60s', '--timeout')
   let useArgs: { duration?: string; purpose: string } | undefined
   if (sub === 'use') {
@@ -436,7 +464,17 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
         return row?.listening || row?.declaredBy?.length ? 1 : 0
       }
       case 'wait':
+        if (asksWait) {
+          const s = (await client.request({ t: 'proc-wait', name, reason: a.options.reason!, ...(until ? { until } : {}), by: who })).proc!
+          io.out(a.flags.has('json') ? JSON.stringify(s, null, 2) + '\n' : `${name}: pedido de espera de ${s.card.wait?.who}${s.card.wait?.until ? ` até ${localTime(s.card.wait.until)}` : ''}; os outros agentes não o param, reiniciam nem esquecem (tether proc unwait ${name} tira)\n`)
+          return 0
+        }
         return await waitReady(client, name, timeoutMs, io)
+      case 'unwait': {
+        const s = (await client.request({ t: 'proc-unwait', name, by: who })).proc!
+        io.out(a.flags.has('json') ? JSON.stringify(s, null, 2) + '\n' : `${name}: sem pedido de espera\n`)
+        return 0
+      }
       case 'host': {
         if (a.positional[1] === 'stop') {
           await client.request({ t: 'proc-host-stop', ...(a.flags.has('force') ? { force: true } : {}), by: who })
@@ -454,7 +492,7 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
     return 0
   } catch (e) {
     // The board of a refusal by uses goes to stdout with exit 3: it is for the agent to read and decide (wait, force, talk).
-    if (e instanceof DaemonError && e.code === 'proc-in-use') { io.out(e.message + '\n'); return 3 }
+    if (e instanceof DaemonError && (e.code === 'proc-in-use' || e.code === 'proc-waiting')) { io.out(e.message + '\n'); return 3 }
     if (e instanceof DaemonError) { io.err(`tether: ${e.message}\n`); return 1 }
     throw e
   } finally {
