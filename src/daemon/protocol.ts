@@ -8,7 +8,7 @@ import type { Probe } from '../core/perf-probe.ts'
 import type { Profile, ProfileInput } from '../core/profile.ts'
 import type { PauseBatch } from './pause.ts'
 import type { Ronda } from './ronda.ts'
-import type { ProcBy, ProcEvent, ProcRecipe, ProcState } from './procs.ts'
+import type { ProcBy, ProcEvent, ProcNoteInput, ProcRecipe, ProcState } from './procs.ts'
 import type { PortRow } from './ports.ts'
 import type { SessionsSummary } from './sessions-index.ts'
 import type { QueryResult as SessionsQueryResult, SessionsQuery } from './sessions-query.ts'
@@ -409,13 +409,14 @@ export type Request =
   /** The last name seen per slot (src/core/agent-names.ts). Reply: `agentNames` (slot id to name). */
   | { t: 'agent-names'; id: number }
   /** Background processes (tether proc). `by`: who asks (CLI); the app sends none and is "você (pelo app)". */
-  | { t: 'proc-list'; id: number }
+  /** `owner`: only what that agent looks after; `mine`: only what the caller (`by`) looks after. */
+  | { t: 'proc-list'; id: number; owner?: string; mine?: boolean; by?: ProcBy }
   /** The process and its last events. */
   | { t: 'proc-info'; id: number; name: string }
   /** Register (or change the recipe of a stopped one) and start; no recipe = the stored one. Reply: `proc` (status failed when it did not start). */
   /** `force`: start even when a declared port is busy (else `port-busy`). */
   /** `device`: from the `remote` client only, the device that asks for a new process (RR5 M-2, src/daemon/afar-caps.ts). */
-  | { t: 'proc-start'; id: number; name: string; recipe?: ProcRecipe; by?: ProcBy; force?: boolean; device?: string }
+  | { t: 'proc-start'; id: number; name: string; recipe?: ProcRecipe; by?: ProcBy; force?: boolean; device?: string; note?: ProcNoteInput }
   /**
    * Ctrl+C, the card's grace, then the tree. Answers once it stopped. stop / restart / forget meet the uses others
    * declared: refused with `proc-in-use` by default; `waitMs` holds the act until they end (at most 5 min);
@@ -426,7 +427,9 @@ export type Request =
   | { t: 'proc-restart'; id: number; name: string; reason?: string; by?: ProcBy; waitMs?: number; force?: string }
   /** Stopped only: card, history, run file, uses and logs go. */
   /** Bring a process that already runs outside tether into the board, with the COMPLETE recipe to restart it. Reply: `proc`. */
-  | { t: 'proc-adopt'; id: number; name: string; pid: number; recipe: ProcRecipe; by?: ProcBy }
+  | { t: 'proc-adopt'; id: number; name: string; pid: number; recipe: ProcRecipe; by?: ProcBy; note?: ProcNoteInput }
+  /** Update the ficha of a process: purpose, owner, needs to add/renew and needs to drop (by `who`). Reply: `proc`. */
+  | { t: 'proc-note'; id: number; name: string; note: ProcNoteInput; by?: ProcBy }
   | { t: 'proc-forget'; id: number; name: string; by?: ProcBy; waitMs?: number; force?: string }
   /** Declare (or renew) the caller's use: `duration` like '15m' (default 15m, at most 60m), `purpose` required. Reply: `proc`. */
   | { t: 'proc-use'; id: number; name: string; duration?: string; purpose: string; by?: ProcBy }

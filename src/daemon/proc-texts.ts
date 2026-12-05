@@ -35,6 +35,11 @@ export function actionText(a: GuardedAction): string {
   return ACTION_TEXT[a] ?? a
 }
 
+/** "kai: e2e do checkout" (who still needs the process, and for what). */
+export function needText(n: { who: string; what: string }): string {
+  return `${n.who}: ${n.what}`
+}
+
 /** "kai (claude) até 14:20:00: e2e do checkout". */
 export function useText(u: UseView): string {
   return `${authorText(u.by)} até ${clockTime(u.until)}: ${u.purpose}`
@@ -47,6 +52,7 @@ export function eventText(e: ProcEvent): string {
     case 'use-expired': return `uso venceu às ${clockTime(e.until ?? e.ts)}`
     case 'refused-in-use': return `quis ${actionText(e.action ?? 'restart')}, recusado: em uso por ${(e.uses ?? []).map((u) => authorText(u.by)).join(', ')}`
     case 'forced': return `forçou ${actionText(e.action ?? 'restart')} sobre o uso de ${(e.over ?? []).map((u) => authorText(u.by)).join(', ')}`
+    case 'note-changed': return `atualizou a ficha${e.message ? `: ${e.message}` : ''}`
     case 'registered': return 'registrou o processo'
     case 'recipe-changed': return `alterou a receita: ${Object.keys(e.after ?? {}).join(', ')}`
     case 'adopted': return `adotou o processo externo (pid ${e.pid})`

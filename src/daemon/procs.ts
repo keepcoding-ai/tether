@@ -60,7 +60,31 @@ export interface ProcRecipe {
   stopGraceMs?: number
 }
 
-export interface ProcCard {
+/** Someone who still needs the process, and for what (the card's `needs`; one per `who`). */
+export interface ProcNeed {
+  who: string
+  what: string
+  /** When it was declared. */
+  at: string
+}
+
+/** The declared part of the card (the "ficha"): why it exists, who looks after it, who still needs it. Not part of the recipe. */
+export interface ProcNote {
+  purpose?: string
+  /** The agent that looks after the process. */
+  owner?: string
+  needs?: ProcNeed[]
+}
+
+/** What a request says about the ficha: the fields to set ('' clears purpose/owner), needs to add or renew, needs to drop. */
+export interface ProcNoteInput {
+  purpose?: string
+  owner?: string
+  needs?: { who: string; what: string }[]
+  doneNeeds?: string[]
+}
+
+export interface ProcCard extends ProcNote {
   v: 1
   name: string
   command: string
@@ -82,7 +106,7 @@ export type RecipeFields = Pick<ProcCard, 'command' | 'args' | 'cwd' | 'env' | '
 
 export type ProcEventKind =
   | 'registered' | 'recipe-changed' | 'started' | 'adopted' | 'start-failed' | 'stop-requested' | 'restart-requested' | 'ended' | 'forgotten'
-  | 'use-declared' | 'use-released' | 'use-expired' | 'refused-in-use' | 'forced'
+  | 'use-declared' | 'use-released' | 'use-expired' | 'refused-in-use' | 'forced' | 'note-changed'
 /** `external`: an adopted process vanished (or is no longer the recorded one): its exit code is unknown. */
 export type EndCause = 'requested' | 'own' | 'host' | 'external'
 /** Why a use ended before its time: its author released it, or the author's panel left (exited or was forgotten). */
@@ -312,13 +336,15 @@ export function deriveState(card: ProcCard, events: ProcEvent[], live: { runFile
 
 // ---- texts (Portuguese): in proc-texts.ts, free of node imports so the app's renderer shows the same phrases ----------
 
-export { actionText, authorText, clockTime, eventText, historyLine, statusText, useText } from './proc-texts.ts'
+export { actionText, authorText, clockTime, eventText, historyLine, needText, statusText, useText } from './proc-texts.ts'
 
 // ---- uses ---------------------------------------------------------------------------------------
 
 export const USE_DEFAULT = '15m'
 export const USE_MAX_MS = 60 * 60_000
 export const PURPOSE_MAX = 200
+export const NEED_WHO_MAX = 64
+export const NEEDS_MAX = 20
 /** --wait: default and ceiling. */
 export const WAIT_DEFAULT_MS = 60_000
 export const WAIT_MAX_MS = 5 * 60_000
@@ -372,6 +398,83 @@ export function parseUses(text: string): ProcUse[] {
   } catch {
     return []
   }
+}
+
+// ---- the ficha (purpose, owner, needs) ---------------------------------------------------------
+
+const flat = (x: unknown): string => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim() : '')
+
+function clip(text: string, max: number): string {
+  return text.length > max ? text.slice(0, max).trimEnd() + '…' : text
+}
+
+/** The name an author goes by as an owner: the label it acts as, else its panel's name; the person in the app owns nothing. */
+export function ownerName(by: ProcAuthor | undefined): string | undefined {
+  if (!by || by.kind === 'app') return undefined
+  return by.label ?? by.name ?? by.slotId ?? by.user
+}
+
+/** A ficha request from the wire, checked. Throws `bad-request`; undefined when it says nothing. */
+export function normalizeNoteInput(input: unknown): ProcNoteInput | undefined {
+  if (input === undefined || input === null) return undefined
+  if (typeof input !== 'object' || Array.isArray(input)) throw new ProcError('bad-request', 'ficha inválida')
+  const r = input as Record<string, unknown>
+  const out: ProcNoteInput = {}
+  if (r.purpose !== undefined) {
+    if (typeof r.purpose !== 'string') throw new ProcError('bad-request', 'purpose deve ser um texto')
+    out.purpose = clip(flat(r.purpose), PURPOSE_MAX)
+  }
+  if (r.owner !== undefined) {
+    if (typeof r.owner !== 'string') throw new ProcError('bad-request', 'owner deve ser um texto')
+    out.owner = clip(flat(r.owner), NEED_WHO_MAX)
+  }
+  if (r.needs !== undefined) {
+    if (!Array.isArray(r.needs)) throw new ProcError('bad-request', 'needs deve ser uma lista de {who, what}')
+    out.needs = r.needs.map((n) => {
+      const who = flat((n as { who?: unknown } | null)?.who)
+      const what = flat((n as { what?: unknown } | null)?.what)
+      if (!who || !what) throw new ProcError('bad-request', 'cada necessidade pede quem e para quê: --need "quem:para quê"')
+      return { who: clip(who, NEED_WHO_MAX), what: clip(what, PURPOSE_MAX) }
+    })
+  }
+  if (r.doneNeeds !== undefined) {
+    if (!Array.isArray(r.doneNeeds) || !r.doneNeeds.every((w) => typeof w === 'string')) throw new ProcError('bad-request', 'doneNeeds deve ser uma lista de nomes')
+    out.doneNeeds = r.doneNeeds.map(flat).filter(Boolean)
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+/**
+ * The card's ficha after applying a request: needs of the same `who` are renewed in place, `doneNeeds` drop, '' clears
+ * purpose/owner. Returns the new fields and the names of those that changed (empty: nothing changed).
+ */
+export function applyNote(card: ProcNote, input: ProcNoteInput, now = new Date().toISOString()): { note: ProcNote; changed: string[] } {
+  const note: ProcNote = {}
+  const changed: string[] = []
+  const purpose = input.purpose !== undefined ? input.purpose || undefined : card.purpose
+  if (purpose !== card.purpose) changed.push('purpose')
+  if (purpose) note.purpose = purpose
+  const owner = input.owner !== undefined ? input.owner || undefined : card.owner
+  if (owner !== card.owner) changed.push('owner')
+  if (owner) note.owner = owner
+  let needs = [...(card.needs ?? [])]
+  for (const n of input.needs ?? []) {
+    const at = needs.findIndex((x) => x.who.toLowerCase() === n.who.toLowerCase())
+    if (at < 0) needs.push({ who: n.who, what: n.what, at: now })
+    else if (needs[at]!.what !== n.what) needs[at] = { who: needs[at]!.who, what: n.what, at: now }
+  }
+  const drop = new Set((input.doneNeeds ?? []).map((w) => w.toLowerCase()))
+  if (drop.size) needs = needs.filter((x) => !drop.has(x.who.toLowerCase()))
+  if (needs.length > NEEDS_MAX) throw new ProcError('bad-request', `necessidades demais: o máximo é ${NEEDS_MAX}; encerre as que acabaram com --done-need`)
+  if (JSON.stringify(needs) !== JSON.stringify(card.needs ?? [])) changed.push('needs')
+  if (needs.length) note.needs = needs
+  return { note, changed }
+}
+
+/** The card with its ficha replaced (a field absent from `note` leaves the card). */
+export function withNote(card: ProcCard, note: ProcNote): ProcCard {
+  const { purpose: _p, owner: _o, needs: _n, ...rest } = card
+  return { ...rest, ...note }
 }
 
 // ---- files --------------------------------------------------------------------------------------

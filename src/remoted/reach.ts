@@ -41,7 +41,7 @@ export const PIPE_REACH = {
   'ronda-set': 'op', 'ronda-get': 'op', 'ronda-off': 'op',
   'proc-list': 'op', 'proc-info': 'op', 'proc-start': 'op', 'proc-stop': 'op', 'proc-restart': 'op',
   'proc-forget': 'op', 'proc-use': 'op', 'proc-release': 'op',
-  'proc-adopt': 'never', 'proc-ports': 'never',
+  'proc-adopt': 'never', 'proc-ports': 'never', 'proc-note': 'never',
   'proc-seen': 'never', 'proc-host': 'never', 'proc-host-stop': 'never',
   // A process's record, read only (RR6 6.4): `proc-attach` gives the run's scrollback and then its output, `proc-detach`
   // lets go. There is no message that writes to a process, so the class holds only what reads (REMOTE_OBSERVE_ARGS: the name, nothing else).

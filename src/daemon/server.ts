@@ -67,7 +67,7 @@ import { busyWait, DEBUG_BLOCK_MAX_MS } from './debug-block.ts'
 import { procdPipePath, type HostRun } from '../procd/protocol.ts'
 import { osUser, ProcManager, type GuardOptions } from './proc-manager.ts'
 import { AfarCaps } from './afar-caps.ts'
-import { ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from './procs.ts'
+import { ownerName, ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from './procs.ts'
 import { DoorHost } from './door/host.ts'
 import { typingOf } from './door/typing.ts'
 import { DoorError, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
@@ -2744,14 +2744,21 @@ class DaemonImpl implements Daemon {
         await this.store.flush(slotMetaPath(this.home, slot.meta.slotId)) // barrier: the profile is on disk before the reply
         return { t: 'ok', id, slot: this.stateOf(slot) }
       }
-      case 'proc-list':
-        return { t: 'ok', id, procs: await this.procs.list() }
+      case 'proc-list': {
+        // `mine`: the caller's own name decides; a caller with no name owns nothing (never "all").
+        const mine = req.mine === true ? (ownerName(this.procAuthor(req.by, client.kind)) ?? '') : undefined
+        const owner = mine ?? (typeof req.owner === 'string' ? req.owner : undefined)
+        if (owner !== undefined && !owner.trim()) return { t: 'ok', id, procs: [] }
+        return { t: 'ok', id, procs: await this.procs.list(owner !== undefined ? { owner } : {}) }
+      }
       case 'proc-info': {
         const { proc, events } = await this.procAct(() => this.procs.info(req.name))
         return { t: 'ok', id, proc, events }
       }
       case 'proc-start':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.start(req.name, req.recipe, req.by, client.kind, req.force === true, client.kind === 'remote' ? req.device : undefined)) }
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.start(req.name, req.recipe, req.by, client.kind, req.force === true, client.kind === 'remote' ? req.device : undefined, client.kind === 'remote' ? undefined : req.note)) }
+      case 'proc-note':
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.note(String(req.name), req.note, req.by, client.kind)) }
       case 'proc-stop':
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.stop(req.name, optText(req.reason), req.by, client.kind, guardOf(req))) }
       case 'proc-restart':
@@ -2765,7 +2772,7 @@ class DaemonImpl implements Daemon {
       case 'proc-ports':
         return { t: 'ok', id, ports: await this.procAct(() => this.procs.ports(req.check)) }
       case 'proc-adopt':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.adoptExternal(String(req.name), Number(req.pid), req.recipe, req.by, client.kind)) }
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.adoptExternal(String(req.name), Number(req.pid), req.recipe, req.by, client.kind, client.kind === 'remote' ? undefined : req.note)) }
       case 'proc-forget': {
         const note = await this.procAct(() => this.procs.forget(req.name, req.by, client.kind, guardOf(req)))
         return { t: 'ok', id, ...(note ? { note } : {}) }
