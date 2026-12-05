@@ -39,6 +39,7 @@ export const manifest: ExtensionManifest = {
       richFont: { type: 'string', enum: richFont.values, enumLabels: richFont.labels, default: NOTE_PREF_DEFAULTS.richFont, title: 'Fonte do texto', description: 'No modo Rico, a letra do texto: a mesma da interface ou uma serifada, de leitura.', section: RICH, order: 30 },
       richWidth: { type: 'string', enum: richWidth.values, enumLabels: richWidth.labels, default: NOTE_PREF_DEFAULTS.richWidth, title: 'Largura do texto', description: 'No modo Rico, até onde a coluna do texto se alarga: estreita, média, larga ou a largura inteira da guia.', section: RICH, order: 31 },
       fitNarrow: { type: 'boolean', default: NOTE_PREF_DEFAULTS.fitNarrow, title: 'Ajustar à guia estreita', description: 'No modo Rico, quando a guia é mais estreita que a largura do texto: ligado, o texto encolhe para caber; desligado, o texto mantém a largura e a guia rola para o lado.', section: RICH, order: 32 },
+      collapseFrontmatter: { type: 'boolean', default: NOTE_PREF_DEFAULTS.collapseFrontmatter, title: 'Recolher frontmatter', description: 'No modo Rico, o bloco de frontmatter do topo da nota aparece recolhido numa linha; um clique na seta expande ou recolhe naquela guia.', section: RICH, order: 33 },
     },
     commands: [
       { command: 'note.new', title: 'Nova nota', category: NOTE, icon: 'note-pencil' },
@@ -59,6 +60,7 @@ export const manifest: ExtensionManifest = {
       { command: 'note.word-wrap.reset', title: 'Quebra de linha deste editor: usar o padrão', category: NOTE, icon: 'arrow-counter-clockwise', when: 'focus == editor' },
       { command: 'note.big-headings', title: 'Títulos maiores deste editor: ligar/desligar', category: NOTE, icon: 'text-aa', when: 'note.markdown' },
       { command: 'note.fit-narrow', title: 'Ajustar à guia estreita neste editor: ligar/desligar', category: NOTE, icon: 'arrows-left-right', when: 'note.markdown' },
+      { command: 'note.collapse-frontmatter', title: 'Recolher frontmatter neste editor: ligar/desligar', category: NOTE, icon: 'caret-up', when: 'note.markdown' },
       { command: 'note.prefs', title: 'Nota: preferências desta guia', category: NOTE, icon: 'sliders-horizontal', when: 'focus == editor' },
       { command: 'note.prefs.reset', title: 'Nota: voltar esta guia ao padrão geral', category: NOTE, icon: 'arrow-counter-clockwise', when: 'focus == editor' },
       { command: 'note.mode.raw', title: 'Nota: modo Cru', category: NOTE, icon: 'note-pencil', when: 'note.modes' },

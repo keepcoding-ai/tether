@@ -62,6 +62,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   const richFont = (): NoteRichFont => { const v = ui.settings.get<string>('richFont'); return isNoteRichFont(v) ? v : NOTE_PREF_DEFAULTS.richFont }
   const richWidth = (): NoteRichWidth => { const v = ui.settings.get<string>('richWidth'); return isNoteRichWidth(v) ? v : NOTE_PREF_DEFAULTS.richWidth }
   const fitNarrow = (): boolean => ui.settings.get<boolean>('fitNarrow') ?? NOTE_PREF_DEFAULTS.fitNarrow
+  const collapseFrontmatter = (): boolean => ui.settings.get<boolean>('collapseFrontmatter') ?? NOTE_PREF_DEFAULTS.collapseFrontmatter
   const activeId = (): string | undefined => ui.panes.activeId()
   const setActive = (id: string): void => ui.panes.find(id)?.api.setActive()
 
@@ -87,7 +88,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const p = ui.panes.find(panel.id)
       if (!p) return
       const view = panel.viewState()
-      p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null, mode: panel.modeOverride ?? null, lang: panel.langOverride ?? null, outline: panel.outlineOverride ?? null, outlineSide: panel.outlineSideOverride ?? null, bigHeadings: panel.bigHeadingsOverride ?? null, richFont: panel.richFontOverride ?? null, richWidth: panel.richWidthOverride ?? null, fitNarrow: panel.fitNarrowOverride ?? null }))
+      p.api.updateParameters(withNote(p.params, { path: panel.path, ...(view ? { view } : {}), minimap: panel.minimapOverride ?? null, lineNumbers: panel.lineNumbersOverride ?? null, wordWrap: panel.wordWrapOverride ?? null, mode: panel.modeOverride ?? null, lang: panel.langOverride ?? null, outline: panel.outlineOverride ?? null, outlineSide: panel.outlineSideOverride ?? null, bigHeadings: panel.bigHeadingsOverride ?? null, richFont: panel.richFontOverride ?? null, richWidth: panel.richWidthOverride ?? null, fitNarrow: panel.fitNarrowOverride ?? null, collapseFrontmatter: panel.collapseFrontmatterOverride ?? null }))
       ui.layout.scheduleSave()
     },
     onDirtyChange: panel => ui.panes.refreshTab(panel.id),
@@ -106,6 +107,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     getRichFont: richFont,
     getRichWidth: richWidth,
     getFitNarrow: fitNarrow,
+    getCollapseFrontmatter: collapseFrontmatter,
   }
 
   /** Adds the pane of a note (in the reference's group by default, or at `target` relative to it). */
@@ -537,7 +539,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   // ---------- commands ----------
 
   /** "X deste editor: ligar/desligar" for an on/off preference: flips what the active note runs with now as its own value. */
-  function toggleOwnPref(id: 'wordWrap' | 'bigHeadings' | 'fitNarrow'): void {
+  function toggleOwnPref(id: 'wordWrap' | 'bigHeadings' | 'fitNarrow' | 'collapseFrontmatter'): void {
     const n = notes.get(activeNoteId() ?? '')
     n?.setPrefOverride(id, !n.effectivePrefs()[id])
   }
@@ -561,6 +563,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('note.word-wrap.reset', () => notes.get(activeNoteId() ?? '')?.setWordWrapOverride(undefined)),
     ui.commands.registerCommand('note.big-headings', () => toggleOwnPref('bigHeadings')),
     ui.commands.registerCommand('note.fit-narrow', () => toggleOwnPref('fitNarrow')),
+    ui.commands.registerCommand('note.collapse-frontmatter', () => toggleOwnPref('collapseFrontmatter')),
     ui.commands.registerCommand('note.prefs', () => notes.get(activeNoteId() ?? '')?.openPrefsBox()),
     ui.commands.registerCommand('note.prefs.reset', () => notes.get(activeNoteId() ?? '')?.resetPrefs()),
     ui.commands.registerCommand('note.mode.raw', () => notes.get(activeNoteId() ?? '')?.setMode('raw')),
@@ -680,6 +683,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.settings.onChange('richFont', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
     ui.settings.onChange('richWidth', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
     ui.settings.onChange('fitNarrow', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
+    ui.settings.onChange('collapseFrontmatter', () => { for (const n of notes.values()) n.refreshMarkdownLook() }),
   )
   // Any general preference changed: a tab's preferences button and box follow (whether it still differs from the general value).
   for (const d of NOTE_PREFS) subs.push(ui.settings.onChange(d.id, () => { for (const n of notes.values()) n.refreshPrefsUi() }))
