@@ -91,7 +91,7 @@ test('for-agents: only the soul and hands engines receive it; the others keep th
   assert.ok(existsSync(join(soulDir, 'skills', 'for-agents', 'SKILL.md')))
   const claudeDir = (await claudeSkills.inject(plan(), bundleOf(home))).args[1]!
   assert.ok(!existsSync(join(claudeDir, 'skills', 'for-agents')))
-  for (const n of ['todo', 'ronda', 'processes', 'llm-usage']) {
+  for (const n of ['todo', 'patrol', 'processes', 'llm-usage']) {
     assert.ok(existsSync(join(soulDir, 'skills', n, 'SKILL.md')))
     assert.ok(existsSync(join(claudeDir, 'skills', n, 'SKILL.md')))
   }
