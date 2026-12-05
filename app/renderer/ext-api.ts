@@ -105,6 +105,14 @@ export interface ContextMenuItem {
    * the row's id and wording.
    */
   sameAs?: CoreRowId
+  /**
+   * One face of a swap pair (Pausar ↔ Retomar): the id the pair's marks live under (pin, star, hide, the pin's look and
+   * place), shared by both faces, while `id` still names this face for running it and for its shortcut. Give only the face
+   * that shows now: the pair keeps one place in the bar and in the menu. A face's `pin` is its default look; its mode shows
+   * while the person keeps the pin's plain mode. Both faces declare the same text (`highlight`/`primary`, or `icon`).
+   * The copy of the base in core-ui has no `slot` yet.
+   */
+  slot?: string
   icon: string
   label: string
   run(): void

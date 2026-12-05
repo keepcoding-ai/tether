@@ -3,9 +3,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { menuTree, type MenuTreeOps, type TreeEntry } from '../../app/renderer/menu-tree.ts'
-import { stateFor, type MenuStateDocInput } from '../../app/shared/actions/index.ts'
+import { presetPins, setMark, setPin, stateFor, type MenuStateDocInput } from '../../app/shared/actions/index.ts'
 
-interface Item { id?: string; dynamic?: boolean; label: string; icon?: string; checked?: boolean; disabled?: boolean; children?: TreeEntry<Item>[] }
+interface Item { id?: string; slot?: string; pin?: 'highlight' | 'primary' | 'icon'; dynamic?: boolean; label: string; icon?: string; checked?: boolean; disabled?: boolean; children?: TreeEntry<Item>[] }
 
 const ops: MenuTreeOps<Item> = {
   closeKind: i => (i.id === 'tab.close' ? 'last' : i.id === 'pane.close' ? 'close' : undefined),
@@ -255,3 +255,92 @@ test('headings in a row all stay over the row that follows them (a channel\'s ow
   const t = menuTree([{ heading: 'Dono: X · 2 membros' }, { heading: 'encerrado' }, { id: 'c.end', label: 'Ir para o fim' }, 'sep', { id: 'tab.close', label: 'Fechar' }], stateFor(EMPTY, 'tab'), ops)
   assert.deepEqual(show(t.rows), ['# Dono: X · 2 membros', '# encerrado', 'Ir para o fim', '---', 'Ações rápidas…', '---', 'Fechar'])
 })
+
+// ---- A swap pair (Pausar ↔ Retomar): one slot for the marks, one face drawn at a time ----
+
+const pause: Item = { id: 'pad.pause', slot: 'pad.pause-resume', label: 'Pausar', icon: 'pause', pin: 'highlight' }
+const resume: Item = { id: 'pad.resume', slot: 'pad.pause-resume', label: 'Retomar', icon: 'play', pin: 'primary' }
+const padRows = (face: Item): TreeEntry<Item>[] => [
+  { id: 'pad.refresh', label: 'Atualizar', icon: 'arrow', pin: 'icon' },
+  face,
+  { id: 'pad.collapse', label: 'Recolher tudo', icon: 'minus', pin: 'primary' },
+  'sep',
+  { id: 'pad.close', label: 'Fechar', icon: 'x' },
+]
+const padOf = (doc: MenuStateDocInput, face: Item) => {
+  const rows = padRows(face)
+  const preset = presetPins(rows)
+  return { tree: menuTree(rows, stateFor(doc, 'pad', preset), ops), preset }
+}
+
+test('slot: whichever face shows, the slot is one strip entry at the same place, under the slot id', () => {
+  for (const doc of [EMPTY, { version: 1 as const, menus: { pad: { pins: [{ id: 'pad.refresh' }, { id: 'pad.pause-resume' }, { id: 'pad.collapse' }] } } }]) {
+    const a = padOf(doc, pause).tree, b = padOf(doc, resume).tree
+    assert.deepEqual(a.strip.map(p => p.id), b.strip.map(p => p.id))
+    const at = a.strip.findIndex(p => p.id === 'pad.pause-resume')
+    assert.ok(at >= 0, 'the slot is in the strip')
+    assert.equal(b.strip[at]!.id, 'pad.pause-resume')
+    assert.equal(a.strip[at]!.item, pause, 'the strip runs the face that shows')
+    assert.equal(b.strip[at]!.item, resume)
+  }
+})
+
+test('slot: the marks of a face are read and written under the slot id; the face keeps its own id', () => {
+  const { tree, preset } = padOf({ version: 1, menus: { pad: { pins: [], starred: ['pad.pause-resume'] } } }, resume)
+  assert.deepEqual(tree.marksOf(resume), { id: 'pad.pause-resume', marks: ['hide', 'pin', 'star'] })
+  assert.equal(resume.id, 'pad.resume')
+  assert.deepEqual(show(tree.rows).slice(0, 1), ['Retomar'], 'a star on the slot stars the face that shows')
+  // Pin and the pin's look go through the slot id, so the other face finds them.
+  let doc: MenuStateDocInput = setPin(EMPTY, 'pad', tree.marksOf(resume)!.id, { side: 'left' }, preset)
+  assert.equal(padOf(doc, pause).tree.strip.find(p => p.id === 'pad.pause-resume')?.side, 'left', 'a look set through Retomar holds for Pausar')
+  doc = setMark(doc, 'pad', tree.marksOf(resume)!.id, 'pin', preset)
+  assert.ok(!JSON.stringify(doc).includes('pad.resume') && !JSON.stringify(doc).includes('pad.pause"'), 'no face id in the document')
+  const back = padOf(doc, pause).tree
+  assert.deepEqual(back.strip.map(p => [p.id, p.side]), [['pad.collapse', 'right'], ['pad.refresh', 'right']], 'unpinned through Retomar: Pausar is out too')
+  const again = padOf(setMark(doc, 'pad', 'pad.pause-resume', 'pin', preset), pause).tree
+  assert.deepEqual(again.strip.map(p => p.id), ['pad.collapse', 'pad.refresh', 'pad.pause-resume'], 'pinned again through Pausar, under the slot id')
+  assert.equal(padOf(setMark(doc, 'pad', 'pad.pause-resume', 'pin', preset), resume).tree.strip.at(-1)?.item, resume, 'and Retomar shows there')
+})
+
+test('slot: the face\'s default mode shows while the stored mode is plain; the preset copy writes no mode; a chosen mode wins for both', () => {
+  const look = (doc: MenuStateDocInput, face: Item) => padOf(doc, face).tree.strip.find(p => p.id === 'pad.pause-resume')
+  assert.equal(look(EMPTY, pause)?.mode, 'primary', 'Pausar: highlight is the primary mode')
+  assert.equal(look(EMPTY, resume)?.mode, 'none')
+  assert.equal(look(EMPTY, pause)?.text, true)
+  // The person changes another pin: the preset is copied into the document, without the face's mode.
+  const { preset } = padOf(EMPTY, pause)
+  const copied = setPin(EMPTY, 'pad', 'pad.collapse', { side: 'left' }, preset)
+  const written = (copied.menus!.pad!.pins ?? []).find(p => p.id === 'pad.pause-resume')
+  assert.deepEqual(written, { id: 'pad.pause-resume', text: true })
+  assert.equal(look(copied, pause)?.mode, 'primary')
+  assert.equal(look(copied, resume)?.mode, 'none')
+  // A mode the person chose holds for both faces.
+  const chosen = setPin(copied, 'pad', 'pad.pause-resume', { mode: 'accent' }, preset)
+  assert.equal(look(chosen, pause)?.mode, 'accent')
+  assert.equal(look(chosen, resume)?.mode, 'accent')
+})
+
+test('without slot, the tree and the preset are what they were (snapshot of a marked menu)', () => {
+  const ops2: MenuTreeOps<Item> = ops
+  const menu2: TreeEntry<Item>[] = [
+    { heading: 'Guia' },
+    { id: 'tab.rename', label: 'Renomear', icon: 'pencil', pin: 'highlight' },
+    { id: 'tab.peek', label: 'Espiar', pin: 'icon' },
+    'sep',
+    { id: 'group:Novo', label: 'Novo', icon: 'plus', children: [{ id: 'new.note', label: 'Nota' }, 'sep', { heading: 'Web' }, { id: 'new.browser', label: 'Navegador', pin: 'primary' }] },
+    { id: 'group:Dormir', label: 'Dormir', children: [{ id: 'sleep.hibernate', label: 'Hibernar' }, { id: 'sleep.suspend', label: 'Suspender' }] },
+    'sep',
+    { id: 'tab.close', label: 'Fechar', icon: 'x' },
+  ]
+  const doc: MenuStateDocInput = { version: 1, menus: { tab: { pins: [{ id: 'group:Dormir', mode: 'risk' }, { id: 'tab.rename', text: true, side: 'left' }], starred: ['new.note'], hidden: ['tab.peek'] } } }
+  const t = menuTree(menu2, stateFor(doc, 'tab'), ops2)
+  const nest = (rows: readonly TreeEntry<Item>[]): unknown[] => rows.map(e => (e === 'sep' ? '---' : 'heading' in e ? `# ${e.heading}` : e.children ? [e.label, nest(e.children)] : e.label))
+  const marks: unknown[] = []
+  const walk = (rows: readonly TreeEntry<Item>[]): void => { for (const e of rows) if (e !== 'sep' && !('heading' in e)) { const m = t.marksOf(e); marks.push([e.label, m?.id ?? null, m?.marks ?? null]); if (e.children) walk(e.children) } }
+  walk(t.rows)
+  const now = { preset: presetPins(menu2), strip: t.strip.map(p => [p.id, p.item.label, p.isGroup, p.text, p.hasIcon, p.mode, p.side]), rows: nest(t.rows), marks }
+  // Captured from develop before the swap pair existed.
+  assert.deepEqual(now, SNAPSHOT)
+})
+
+const SNAPSHOT = {"preset":[{"id":"tab.rename","side":"right","mode":"primary","text":true},{"id":"new.browser","side":"right","mode":"none","text":true},{"id":"tab.peek","side":"right","mode":"none","text":false}],"strip":[["group:Dormir","Dormir",true,true,false,"risk","right"],["tab.rename","Renomear",false,true,true,"none","left"]],"rows":["Nota","---","# Guia","Renomear","---","# Web","Navegador",["Dormir",["Hibernar","Suspender"]],"---",["Ocultos 1",["# Guia","Espiar"]],"Ações rápidas…","---","Fechar"],"marks":[["Nota","new.note",["hide","pin","star"]],["Renomear","tab.rename",["hide","pin","star"]],["Navegador","new.browser",["hide","pin","star"]],["Dormir","group:Dormir",["hide","pin","star"]],["Hibernar","sleep.hibernate",["hide","pin","star"]],["Suspender","sleep.suspend",["hide","pin","star"]],["Ocultos 1",null,null],["Espiar","tab.peek",["hide","pin","star"]],["Ações rápidas…",null,null],["Fechar","tab.close",["pin"]]]}
