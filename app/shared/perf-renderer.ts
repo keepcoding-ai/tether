@@ -1,14 +1,19 @@
 // Always-on renderer ruler (E4.0), pure rules (no DOM, no Electron): the window stats the renderer collects each second,
-// the summary it sends the main every 5 s (only when something happened), the incident rules, the key->first-data echo
-// aggregation (shell vs agent), the main<->renderer heartbeat and the bounded rings the main keeps. The DOM side lives in
+// the summary it sends the main every 5 s (only when something happened), the incident rules, when the ruler asks the
+// window for a frame (FrameSampler: one per key and one per second, never a loop), the key->first-data echo aggregation
+// (shell vs agent), the main<->renderer heartbeat and the bounded rings the main keeps. The DOM side lives in
 // app/renderer/perf-collector.ts; the main side in app/main/perf-main.ts.
 
 /** A frame (or task, or timer turn) longer than this is an incident. */
 export const LONG_FRAME_INCIDENT_MS = 200
-/** No rAF for this long, with the window visible, is an incident. */
+/** A frame the ruler asked for and did not get for this long, with the window visible, is an incident. */
 export const RAF_STALL_INCIDENT_MS = 1000
-/** A summary goes out when the window saw a rAF gap or a timer lag of at least this. */
+/** A summary goes out when the window took at least this to serve an asked frame, or saw a timer lag of at least this. */
 export const NOTABLE_GAP_MS = 100
+/** While visible and idle, the ruler asks for one frame when its last frame is at least this old. */
+export const FRAME_SAMPLE_EVERY_MS = 1000
+/** Keys waiting for their painted frame (beyond this they are not measured). */
+const PENDING_KEYS_CAP = 32
 /** Summary cadence and how many the main keeps. */
 export const SUMMARY_EVERY_MS = 5000
 export const SUMMARY_RING_CAP = 60
@@ -47,6 +52,7 @@ export interface RendererSummary {
   windowMs: number
   visible: boolean
   longFrames: { count: number; maxMs: number }
+  /** Longest the window took to serve a frame the ruler asked for (sampled once a second and at every key), visible only. */
   rafGapMaxMs: number
   timerLagMaxMs: number
   /** Key event -> next painted frame. */
@@ -163,7 +169,7 @@ export class WindowStats {
   private readonly wall: () => number
   constructor(now: number, wall: () => number = Date.now) { this.startedAt = now; this.wall = wall }
 
-  /** The gap between two consecutive painted frames (only while the window is visible). */
+  /** The window took `ms` to serve a frame the ruler asked for (visible time only; see FrameSampler). */
   frameGap(ms: number): void {
     if (ms > this.rafGapMax) this.rafGapMax = ms
     if (ms > LONG_FRAME_INCIDENT_MS) { this.longFrames++; if (ms > this.longFrameMax) this.longFrameMax = ms; this.incidents.push({ at: this.wall(), kind: 'long-frame', ms: round(ms) }) }
@@ -178,7 +184,7 @@ export class WindowStats {
     if (ms > this.timerLagMax) this.timerLagMax = ms
     if (ms > LONG_FRAME_INCIDENT_MS) this.incidents.push({ at: this.wall(), kind: 'timer-lag', ms: round(ms) })
   }
-  /** rAF has not run for `ms` while visible (decided by the timer; the caller reports each stall once). */
+  /** A frame the ruler asked for is still not served after `ms` of visible time (FrameSampler reports each stall once). */
   rafStalled(ms: number): void { this.incidents.push({ at: this.wall(), kind: 'raf-stalled', ms: round(ms) }) }
   webglLost(slotId: string): void { this.incidents.push({ at: this.wall(), kind: 'webgl-lost', ms: 0, detail: slotId }) }
   /** A key event was painted `ms` after it happened. */
@@ -215,6 +221,66 @@ export class WindowStats {
 }
 
 function round(n: number): number { return Math.round(n * 10) / 10 }
+
+/**
+ * When the ruler asks the window for a frame, and what each served frame feeds. It never asks just to keep a loop alive:
+ * one request at a key (when none is pending) and one heartbeat request when visible, idle and the last frame is at least
+ * FRAME_SAMPLE_EVERY_MS old. The wait from request to frame feeds `frameGap`; a request unserved past
+ * RAF_STALL_INCIDENT_MS of visible time raises `rafStalled` once. Hidden time never counts: a document turning visible
+ * with a request pending restarts the wait. Clock values and the frame request are injected (no DOM).
+ */
+export class FrameSampler {
+  private readonly stats: WindowStats
+  private readonly request: () => void
+  private askedAt: number | undefined
+  private lastFrame: number
+  private wasVisible: boolean
+  private stallFlagged = false
+  private readonly keys: number[] = []
+
+  constructor(stats: WindowStats, request: () => void, now: number, visible: boolean) {
+    this.stats = stats; this.request = request; this.lastFrame = now; this.wasVisible = visible
+  }
+
+  get pending(): boolean { return this.askedAt !== undefined }
+
+  /** A key went down at `at`: it waits for the next frame; asks for one when none is pending. */
+  key(at: number, now: number, visible: boolean): void {
+    this.see(now, visible)
+    if (this.keys.length < PENDING_KEYS_CAP) this.keys.push(at)
+    if (!this.pending) this.ask(now)
+  }
+
+  /** The periodic timer: reports a stall once, or asks the heartbeat frame. */
+  tick(now: number, visible: boolean): void {
+    this.see(now, visible)
+    if (!visible) return
+    if (this.askedAt !== undefined) {
+      const age = now - this.askedAt
+      if (!this.stallFlagged && age > RAF_STALL_INCIDENT_MS) { this.stallFlagged = true; this.stats.rafStalled(age) }
+    } else if (now - this.lastFrame >= FRAME_SAMPLE_EVERY_MS) this.ask(now)
+  }
+
+  /** The document's visibility changed (or was observed). */
+  visibility(now: number, visible: boolean): void { this.see(now, visible) }
+
+  /** The asked frame ran: feeds the wait (visible only) and returns the key times it settles (empty when none). */
+  frame(now: number, visible: boolean): number[] {
+    this.see(now, visible)
+    if (this.askedAt !== undefined && visible) this.stats.frameGap(Math.max(0, now - this.askedAt))
+    this.askedAt = undefined
+    this.stallFlagged = false
+    this.lastFrame = now
+    return this.keys.splice(0)
+  }
+
+  private ask(now: number): void { this.askedAt = now; this.request() }
+
+  private see(now: number, visible: boolean): void {
+    if (visible && !this.wasVisible && this.askedAt !== undefined) this.askedAt = now
+    this.wasVisible = visible
+  }
+}
 
 /** Main -> renderer -> main round trip, measured by the main. */
 export class Heartbeat {

@@ -1,9 +1,10 @@
-// Always-on renderer ruler (E4.0): cheap, no CDP. One rAF loop (frame gaps, key -> painted frame), one 100 ms timer
-// (timer lag, rAF stall), a long-task / long-animation-frame observer, a once-a-second look at the visible terminals
+// Always-on renderer ruler (E4.0): cheap, no CDP. No rAF loop: one frame asked at a key and one per second while visible
+// (FrameSampler: time to serve an asked frame, frame stall, key -> painted frame), one 100 ms timer (timer lag, the
+// heartbeat frame, stall check), a long-task / long-animation-frame observer, a once-a-second look at the visible terminals
 // (xterm write backlog, time since last render, lost WebGL) and the key -> first data echo per pane kind. Every 5 s the
 // summary goes to the main, only when something happened; incidents go at once. The rules are in app/shared/perf-renderer.ts.
 import type { Terminal } from '@xterm/xterm'
-import { EchoTracker, RAF_STALL_INCIDENT_MS, SUMMARY_EVERY_MS, WindowStats, type PaneKind, type RendererReport } from '../shared/perf-renderer.ts'
+import { EchoTracker, FrameSampler, SUMMARY_EVERY_MS, WindowStats, type PaneKind, type RendererReport } from '../shared/perf-renderer.ts'
 
 /** What the collector needs of a terminal pane (TerminalPanel satisfies it). */
 /** `term` is undefined while a parked pane out of view has released its xterm (panel.ts): nothing to measure then. */
@@ -40,11 +41,9 @@ export function installPerfCollector(deps: CollectorDeps): () => void {
   const stats = new WindowStats(performance.now())
   const renders = new WeakMap<Terminal, number>()
   const wasWebgl = new Map<string, boolean>()
-  let lastRaf = performance.now()
-  let rafStalledFlagged = false
   let lastTimer = performance.now()
-  const pendingKeys: number[] = []
   let stopped = false
+  let rafId: number | undefined
   const visible = (): boolean => document.visibilityState === 'visible'
 
   const emit = (): void => {
@@ -60,26 +59,26 @@ export function installPerfCollector(deps: CollectorDeps): () => void {
     for (const t of keys) stats.keyPainted(now - t)
   }
 
-  const raf = (): void => {
+  // One frame per request: the callback never asks for the next one; FrameSampler decides when to ask again.
+  const onFrame = (): void => {
+    rafId = undefined
     if (stopped) return
-    const now = performance.now()
-    if (visible()) stats.frameGap(now - lastRaf)
-    lastRaf = now
-    rafStalledFlagged = false
-    if (pendingKeys.length) { settled.push(pendingKeys.splice(0)); channel.port2.postMessage(0) } // after this frame is handed to paint
+    const keys = sampler.frame(performance.now(), visible())
+    if (keys.length) { settled.push(keys); channel.port2.postMessage(0) } // after this frame is handed to paint
     emit()
-    requestAnimationFrame(raf)
   }
-  requestAnimationFrame(raf)
+  const sampler = new FrameSampler(stats, () => { rafId = requestAnimationFrame(onFrame) }, performance.now(), visible())
 
-  const onKey = (ev: KeyboardEvent): void => { if (pendingKeys.length < 32) pendingKeys.push(ev.timeStamp || performance.now()) }
+  const onKey = (ev: KeyboardEvent): void => { sampler.key(ev.timeStamp || performance.now(), performance.now(), visible()) }
   document.addEventListener('keydown', onKey, { capture: true, passive: true })
+  const onVisibility = (): void => { sampler.visibility(performance.now(), visible()) }
+  document.addEventListener('visibilitychange', onVisibility)
 
   const timer = setInterval(() => {
     const now = performance.now()
     stats.timerLag(Math.max(0, now - lastTimer - TIMER_MS))
     lastTimer = now
-    if (visible() && !rafStalledFlagged && now - lastRaf > RAF_STALL_INCIDENT_MS) { rafStalledFlagged = true; stats.rafStalled(now - lastRaf) }
+    sampler.tick(now, visible())
     emit()
   }, TIMER_MS)
 
@@ -91,7 +90,7 @@ export function installPerfCollector(deps: CollectorDeps): () => void {
       observer = new PerformanceObserver(list => { for (const e of list.getEntries()) stats.longTask(e.duration, type === 'longtask' ? 'long-task' : 'long-frame'); emit() })
       observer.observe({ type, buffered: false })
     }
-  } catch { /* no observer: the timer and rAF still see it */ }
+  } catch { /* no observer: the timer and the sampled frames still see it */ }
 
   const look = (): void => {
     const now = performance.now()
@@ -127,7 +126,9 @@ export function installPerfCollector(deps: CollectorDeps): () => void {
     stopped = true
     active = undefined
     clearInterval(timer); clearInterval(lookTimer); clearInterval(flushTimer)
+    if (rafId !== undefined) cancelAnimationFrame(rafId)
     document.removeEventListener('keydown', onKey, { capture: true })
+    document.removeEventListener('visibilitychange', onVisibility)
     observer?.disconnect()
     channel.port1.close()
   }
