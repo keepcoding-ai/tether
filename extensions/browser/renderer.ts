@@ -634,9 +634,10 @@ export function activate(ui: TetherUi): IDisposable[] {
     // The bar has three zones: navigation; the owner pill and the address (its ⓘ keeps the tab's facts); the actions.
     private readonly bar = el('div', 'br-web-bar')
     private readonly navEl = el('div', 'br-web-navs')
-    private readonly backBtn = el('button', 'br-web-nav')
-    private readonly fwdBtn = el('button', 'br-web-nav')
-    private readonly reloadBtn = el('button', 'br-web-nav')
+    private readonly navBar: ActionBar
+    /** What the navigation bar last drew: back, forward and reload answer only while the person holds the tab (U16). */
+    private navState = { back: false, forward: false, reload: false }
+    private navKey = ''
     private readonly ownerEl = el('button', 'br-web-owner')
     /** The agent that owns the tab: [engine icon] [emblem or letter] (empty for the person's own tab, which says "Você"). */
     private readonly ownerId = el('span', 'br-web-owner-id')
@@ -707,15 +708,13 @@ export function activate(ui: TetherUi): IDisposable[] {
     private checkQueued = false
 
     constructor() {
-      for (const [b, name, label, action] of [[this.backBtn, 'arrow-left', BACK, 'back'], [this.fwdBtn, 'arrow-right', FORWARD, 'forward'], [this.reloadBtn, 'arrow-clockwise', RELOAD, 'reload']] as const) {
-        b.type = 'button'
-        b.dataset.nav = action
-        b.title = label
-        b.setAttribute('aria-label', label)
-        b.append(icon(name))
-        b.addEventListener('click', () => { const id = this.info?.tabId; if (id && !b.disabled) void ipc.invoke(action, id) })
-      }
-      this.navEl.append(this.backBtn, this.fwdBtn, this.reloadBtn)
+      this.navBar = createActionBar({
+        label: 'Navegação da guia', moreLabel: 'Mais ações da guia', surface: 'ext:browser:nav',
+        entries: () => this.navEntries(),
+        actions: { 'browser.nav-back': 'back', 'browser.nav-forward': 'forward', 'browser.nav-reload': 'reload' },
+        openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? this.navEntries(), opener, barMenu('nav')),
+      })
+      this.navEl.append(this.navBar.element)
       this.ownerEl.type = 'button'
       this.ownerEl.dataset.role = 'owner'
       this.ownerLive.hidden = true
@@ -1198,11 +1197,24 @@ export function activate(ui: TetherUi): IDisposable[] {
       refreshPad()
     }
 
+    /** The navigation as menu rows: the bar shows their pins. */
+    private navEntries(): ContextMenuEntry[] {
+      const go = (action: 'back' | 'forward' | 'reload'): void => { const id = this.info?.tabId; if (id) void ipc.invoke(action, id) }
+      return [
+        { id: 'browser.nav-back', icon: 'arrow-left', label: BACK, pin: 'icon', disabled: !this.navState.back, run: () => go('back') },
+        { id: 'browser.nav-forward', icon: 'arrow-right', label: FORWARD, pin: 'icon', disabled: !this.navState.forward, run: () => go('forward') },
+        { id: 'browser.nav-reload', icon: 'arrow-clockwise', label: RELOAD, pin: 'icon', disabled: !this.navState.reload, run: () => go('reload') },
+      ]
+    }
+
     /** History and reload answer only while the person holds the tab (U16). */
     private paintNav(on: boolean): void {
-      this.backBtn.disabled = !(on && this.info?.canGoBack)
-      this.fwdBtn.disabled = !(on && this.info?.canGoForward)
-      this.reloadBtn.disabled = !on
+      const next = { back: !!(on && this.info?.canGoBack), forward: !!(on && this.info?.canGoForward), reload: on }
+      const key = `${next.back}|${next.forward}|${next.reload}`
+      if (key === this.navKey) return
+      this.navKey = key
+      this.navState = next
+      this.navBar.refresh()
     }
 
     /** The facts behind the ⓘ, and its dot while any of them applies. */
@@ -1276,6 +1288,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     dispose(): void {
       this.togglePop(false)
       this.actionBar.dispose()
+      this.navBar.dispose()
       this.binding?.dispose()
       this.ro?.disconnect()
       this.dockRo.disconnect()
@@ -1671,7 +1684,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ownerEnded: owner?.dataset.ended === 'true',
     ownerHue: owner?.style.getPropertyValue('--br-hue') ?? '',
     address: q('.br-web-url')?.textContent ?? '',
-    nav: Object.fromEntries([...p.element.querySelectorAll<HTMLButtonElement>('.br-web-nav')].map(b => [b.dataset.nav, !b.disabled])),
+    nav: Object.fromEntries([...p.element.querySelectorAll<HTMLButtonElement>('.br-web-navs .ab-act[data-action]')].map(b => [b.dataset.action, !b.disabled])),
     loadingShown: q('.br-web-spin')?.hidden === false,
     // The ⓘ's facts (shown in its popover) and its dot.
     infoFlag: q('.br-web-info')?.dataset.flag === 'true',
@@ -1718,7 +1731,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   ui.test.expose('browserClick', (tabId: string, where: string) => {
     const p = panels.get(paneIdOf(tabId))
     const sel = where === 'notice' ? '.br-web-note-act'
-      : where === 'back' || where === 'forward' || where === 'reload' ? `.br-web-nav[data-nav="${where}"]`
+      : where === 'back' || where === 'forward' || where === 'reload' ? `.br-web-navs .ab-act[data-action="${where}"]`
         : where === 'owner' ? '.br-web-owner' : where === 'info' ? '.br-web-info'
           : where === 'done' ? '.br-web-turn [data-action="give-back"]' : where === 'decline' ? '.br-web-turn [data-action="decline"]'
             : where === 'toggle' ? '.br-web-turn-toggle' : '.br-web-actions .ab-act[data-pin="highlight"]'
