@@ -4,7 +4,7 @@
 // renderer's memory is freed; the process stays, still connected to the daemon, to feed the tray). The daemon
 // keeps every slot running whatever the app does.
 // Built by app/build.mjs into app/dist/main.cjs (CommonJS: __dirname is available).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, screen, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, screen, shell, webContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -99,6 +99,11 @@ const RECENT_LIMIT = 12
 const DAEMON_START_TIMEOUT_MS = ((): number => {
   const n = Number(process.env.TETHER_DAEMON_START_TIMEOUT_MS)
   return Number.isFinite(n) && n > 0 ? n : 15_000
+})()
+/** Interval of the perf ruler (TETHER_APP_PERF_EVERY_MS, test and diagnostic knob): a finite number of at least 500, else 60 s. */
+const APP_PERF_EVERY_MS = ((): number => {
+  const n = Number(process.env.TETHER_APP_PERF_EVERY_MS)
+  return Number.isFinite(n) && n >= 500 ? n : 60_000
 })()
 /** E2E runs set this so the test windows never show up on the user's screen. */
 const hidden = process.env.TETHER_E2E_HIDDEN === '1'
@@ -1453,6 +1458,27 @@ function showStandaloneDialog(situation: string): Promise<{ answer: DialogAnswer
   })
 }
 
+/**
+ * pid -> view for the perf ruler: 'window' only for the app's main window (win); any other BrowserWindow
+ * (dialog, computer-use frame) that getType() calls 'window' is 'other-window'; every other webContents keeps its getType().
+ */
+function appPerfViews(): Map<number, string> {
+  const views = new Map<number, string>()
+  const mainWc = win && !win.isDestroyed() && !win.webContents.isDestroyed() ? win.webContents : undefined
+  for (const wc of webContents.getAllWebContents()) {
+    if (wc.isDestroyed()) continue
+    const pid = wc.getOSProcessId()
+    if (pid <= 0) continue
+    const type = wc.getType()
+    views.set(pid, type === 'window' && wc !== mainWc ? 'other-window' : type)
+  }
+  if (mainWc) {
+    const pid = mainWc.getOSProcessId()
+    if (pid > 0) views.set(pid, 'window')
+  }
+  return views
+}
+
 /** Interactive processes above normal (E2.7). settings.json "performance.priorities": false turns it off; read once, at boot. */
 function startPriorities(): void {
   const flat = (settingsStore.value as Record<string, unknown>)['performance.priorities']
@@ -1503,7 +1529,7 @@ async function start(): Promise<void> {
   await syncRunner.atOpen() // at most 8 s; a sync still running then reloads the window if it brings another arrangement
   if (!win) createWindow() // a second launch during that wait may have opened it already
   startPriorities()
-  startAppMemLog({ home, getMetrics: () => app.getAppMetrics() })
+  startAppMemLog({ home, getMetrics: () => app.getAppMetrics(), getViews: appPerfViews, everyMs: APP_PERF_EVERY_MS })
   setupTray()
   closeStandalone?.() // only now: with the main window up, closing it does not quit the app
   // The window of a relaunch must be the one in front, as the one it replaces was: a process started by another
