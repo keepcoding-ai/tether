@@ -36,6 +36,7 @@
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { groupId } from '../shared/actions/types.ts'
 import { icon, ICON_NAMES, KIND_ICON, type IconName } from './icons.ts'
+import { createActionBar } from './action-bar.ts'
 import { identityOf, markOf } from './agent-identity.ts'
 import { emblemBadge, emblemOfPanel } from './tab-emblems.ts'
 import type { TabEmblem } from './ext-api.ts'
@@ -227,7 +228,9 @@ export class PeekCard {
   /** The click that ends a drag is the drag's, not the pressed button's. */
   private swallowClick = false
   private readonly qvFoot = make('footer', 'qv-foot')
-  private readonly qvMenu = iconButton('ib qv-menu', 'dots-three', 'Ações desta guia')
+  /** The footer's "⋯" (the base's more button, built in the constructor): the pane's own menu. */
+  private readonly qvMenu: HTMLButtonElement
+  private readonly qvMenuBar: HTMLElement
   private readonly qvHint = make('span', 'qv-hint')
   private readonly qvNote = make('span', 'qv-note')
   private readonly qvWake = make('button', 'qv-wake')
@@ -295,13 +298,16 @@ export class PeekCard {
     const split = el('div', 'peek-split')
     split.append(this.openBtn, this.moreBtn)
     this.paintOpenButton(peekOpenButton(false))
-    this.menuBtn = el('button', 'peek-menu ib')
-    this.menuBtn.type = 'button'
-    this.menuBtn.title = 'Mais ações'
-    this.menuBtn.setAttribute('aria-label', 'Mais ações')
-    this.menuBtn.setAttribute('aria-haspopup', 'menu')
-    this.menuBtn.append(icon('dots-three'))
-    this.menuBtn.addEventListener('click', () => this.showMenu())
+    // The card's "⋯": the base's more button (a bar with no pins); the menu is the card's own (showMenu).
+    const menuBar = createActionBar({
+      entries: () => [],
+      label: 'Ações do cartão',
+      surface: 'peek:card',
+      moreLabel: 'Mais ações',
+      moreClass: 'ib peek-menu',
+      openMenu: () => this.showMenu(),
+    })
+    this.menuBtn = menuBar.element.querySelector<HTMLButtonElement>('.ab-more')!
     // The card's main action: "Fechar", the accent button at the right end (it keeps its colour as an icon in a narrow window).
     this.closeBtn = el('button', 'peek-close primary')
     this.closeBtn.type = 'button'
@@ -310,7 +316,7 @@ export class PeekCard {
     this.closeBtn.addEventListener('click', () => this.dismiss())
     this.scSize.hidden = true
     this.scSize.addEventListener('click', () => this.setSize(toggledSize(this.size)))
-    acts.append(split, this.scSize, this.menuBtn, this.closeBtn)
+    acts.append(split, this.scSize, menuBar.element, this.closeBtn)
     head.append(this.backBtn, id, acts)
     this.body = el('div', 'peek-body')
     this.foot = el('footer', 'peek-foot')
@@ -369,13 +375,21 @@ export class PeekCard {
       ev.preventDefault()
       this.backHome()
     })
-    this.qvMenu.setAttribute('aria-haspopup', 'menu')
-    this.qvMenu.addEventListener('click', () => {
-      const cur = this.current
-      if (cur?.kind !== 'pane') return
-      const r = this.qvMenu.getBoundingClientRect()
-      this.host.paneMenu(cur.paneId, Math.round(r.left), Math.round(r.bottom + 2), this.qvMenu)
+    const qvBar = createActionBar({
+      entries: () => [],
+      label: 'Ações desta guia',
+      surface: 'peek:quick-view',
+      moreLabel: 'Ações desta guia',
+      moreClass: 'ib qv-menu',
+      openMenu: (_x, _y, opener) => {
+        const cur = this.current
+        if (cur?.kind !== 'pane') return
+        const r = opener.getBoundingClientRect()
+        this.host.paneMenu(cur.paneId, Math.round(r.left), Math.round(r.bottom + 2), opener)
+      },
     })
+    this.qvMenuBar = qvBar.element
+    this.qvMenu = qvBar.element.querySelector<HTMLButtonElement>('.ab-more')!
     this.qvNote.hidden = true
     this.qvNote.setAttribute('role', 'status')
     this.qvWake.type = 'button'
@@ -383,7 +397,7 @@ export class PeekCard {
     this.qvWake.addEventListener('click', () => this.wake())
     this.qvGo.type = 'button'
     this.qvGo.addEventListener('click', () => this.goToPane())
-    this.qvFoot.append(this.qvMenu, this.qvHint, this.qvNote, make('span', 'qv-sp'), this.qvGo)
+    this.qvFoot.append(this.qvMenuBar, this.qvHint, this.qvNote, make('span', 'qv-sp'), this.qvGo)
   }
 
   get isOpen(): boolean { return this.current !== undefined }

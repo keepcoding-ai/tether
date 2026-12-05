@@ -52,7 +52,6 @@ const NOT_A_MENU_OR_BAR: Readonly<Record<string, string>> = {
  * button moved to createActionBar goes off the list. A new file here is a step back.
  */
 const LEFTOVERS: Readonly<Record<string, number>> = {
-  'app/renderer/peek.ts': 2, // the card header's "Mais ações" (menuBtn) and the quick view's footer (qvMenu)
   'app/renderer/sidebars.ts': 1, // the pad's floating "⋯" when the view absorbs the header (pad-float)
   'extensions/explorer/renderer/view.ts': 1, // xp-more in the explorer's top bar
   'extensions/panel-pad-manager/panel.ts': 1, // the "more" of each card (pf-act more)
