@@ -1,0 +1,337 @@
+// E2E of the window AT REST: with nothing happening, the renderer must stop producing frames. A state like real use (several
+// desks with shell panes, one shown and the others hidden; the search pad opened once and hidden again; a due ronda on a
+// panel of a hidden desk; desks, pads and panel headers redrawn several times), then a quiet stretch measured through the
+// window's own DevTools protocol (Playwright CDP session):
+//   A. main frames per second (BeginMainFrame events of a Tracing.start/end capture on the window's renderer main thread);
+//   B. style recalculations per second (Performance.getMetrics RecalcStyleCount); TaskDuration is REPORTED as busy %, not
+//      asserted (it depends on the machine's load);
+//   C. animations running in hidden places (document.getAnimations(), target or an ancestor hidden or zero-sized);
+//   D. live ResizeObserver objects (Runtime.queryObjects) before and after N rounds of redraws: they must not grow;
+//   E. who creates the ResizeObservers: the constructor is wrapped before app code runs (Page.addScriptToEvaluateOnNewDocument
+//      + reload) and every creation stack is grouped by its first app frame. Printed when the test fails or with
+//      TETHER_PERF_CENSUS=1. TETHER_PERF_DEBUG=1 also prints the frame-related event names of the trace.
+// The window is the E2E offscreen window (TETHER_E2E_HIDDEN: never on the person's screen, backgroundThrottling off, 30 fps);
+// a requestAnimationFrame burst proves it produces frames before a "few frames" reading is trusted.
+// Isolation: private TETHER_HOME (OS temp) and TETHER_PIPE, guarded by electron.ts/app-env.ts; every kill by identity.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { _electron, type CDPSession, type ElectronApplication, type Page } from 'playwright-core'
+import type { SlotState } from '../../src/daemon/protocol.ts'
+import { claim, killOwned, type Owned } from '../kill.ts'
+import { killElectron } from './electron.ts'
+import { ptydEnv, stopPtyd } from './ptyd-driver.ts'
+
+type Hooks = {
+  panelIds(): string[]
+  slots(): SlotState[]
+  connection(): { connected: boolean; pid?: number } | undefined
+  desks(): { id: string; panes: string[] }[]
+  activeDesk(): string | undefined
+  switchDesk(id: string): void
+  togglePad(id: string): void
+  openFolder(path: string): void
+  search?(): { searching: boolean; count: number } | undefined
+}
+type Census = { total: number; alive: number; top: [string, number, number][] }
+declare const window: {
+  __tether: Hooks
+  __roCensus?: () => Census
+  requestAnimationFrame(cb: (t: number) => void): number
+}
+declare const document: { querySelectorAll(selector: string): { length: number } }
+
+const require = createRequire(import.meta.url)
+const root = resolve(import.meta.dirname, '..', '..')
+const electronPath = require('electron') as string
+const mainPath = join(root, 'app', 'dist', 'main.cjs')
+const daemonMain = join(root, 'src', 'daemon', 'main.ts')
+const pipe = `\\\\.\\pipe\\tether-perf-idle-${process.pid}`
+const DESKS = 3
+const ROUNDS = 6
+const QUIET_S = 4
+const SETTLE_MS = 2500
+const CENSUS = process.env.TETHER_PERF_CENSUS === '1'
+const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
+
+// Runs in the page before any app code: wraps the ResizeObserver constructor (instances keep the native prototype, so
+// Runtime.queryObjects still finds them) and keeps, per creation site, a weak reference to each observer.
+const CENSUS_SCRIPT = `(() => {
+  const Native = window.ResizeObserver;
+  if (!Native || Native.__census) return;
+  const sites = new Map();
+  const site = stack => {
+    const lines = String(stack || '').split('\\n').slice(1).map(l => l.trim()).filter(l => l.startsWith('at '));
+    const app = lines.filter(l => !/__census|<anonymous>/.test(l));
+    const short = l => l.replace(/\\(?(?:file|https?):\\/\\/\\/?[^)]*?([^/\\\\)]+\\.(?:c?js|ts)):(\\d+):\\d+\\)?/, '($1:$2)');
+    return app.slice(0, 2).map(short).join(' <- ') || '(no stack)';
+  };
+  function ResizeObserver(cb) {
+    const o = new Native(cb);
+    const k = site(new Error().stack);
+    let s = sites.get(k); if (!s) { s = []; sites.set(k, s) }
+    s.push(new WeakRef(o));
+    return o;
+  }
+  ResizeObserver.prototype = Native.prototype;
+  ResizeObserver.__census = true;
+  window.ResizeObserver = ResizeObserver;
+  window.__roCensus = () => {
+    let total = 0, alive = 0; const top = [];
+    for (const [k, refs] of sites) { const a = refs.filter(r => r.deref()).length; total += refs.length; alive += a; top.push([k, refs.length, a]) }
+    top.sort((x, y) => y[1] - x[1]);
+    return { total, alive, top: top.slice(0, 12) };
+  };
+})()`
+
+async function launch(home: string): Promise<{ app: ElectronApplication; page: Page }> {
+  const env: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE')) env[k] = v
+  env.TETHER_PIPE = pipe
+  env.TETHER_HOME = home
+  ptydEnv(env, undefined)
+  env.TETHER_E2E_HIDDEN = '1'
+  delete env.TETHER_CLAUDE_ARGS
+  // Keep the renderer producing frames whatever the OS thinks of the window (the window itself is offscreen and unthrottled).
+  const switches = ['--disable-features=CalculateNativeWinOcclusion', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']
+  const app = await _electron.launch({ executablePath: electronPath, args: [...switches, mainPath], env })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(15_000)
+  page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
+  await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  return { app, page }
+}
+
+async function createShell(page: Page, cwd: string): Promise<string> {
+  const before = await page.evaluate(() => window.__tether.panelIds())
+  await page.click('#btn-new')
+  await page.waitForSelector('#dlg-new[open]')
+  await page.fill('#dlg-new .ch-path-input', cwd)
+  await page.click('#dlg-new .ch-item[data-id="powershell"]')
+  await page.click('#dlg-new .btn.primary.go')
+  await page.waitForFunction(() => document.querySelectorAll('#dlg-new[open]').length === 0)
+  await page.waitForFunction(before => window.__tether.panelIds().some(id => !before.includes(id)), before)
+  return (await page.evaluate(() => window.__tether.panelIds())).find(id => !before.includes(id))!
+}
+
+const frames = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>(r => { window.requestAnimationFrame(() => { window.requestAnimationFrame(() => r()) }) }))
+
+/** requestAnimationFrame callbacks in one second: what the window can draw when asked to. */
+const rafRate = (page: Page): Promise<number> => page.evaluate(() => new Promise<number>(r => {
+  let n = 0
+  let t0 = 0
+  const tick = (t: number): void => {
+    if (!t0) t0 = t
+    if (t - t0 >= 1000) { r(Math.round(n * 1000 / (t - t0))); return }
+    n++
+    window.requestAnimationFrame(tick)
+  }
+  window.requestAnimationFrame(tick)
+}))
+
+async function metrics(cdp: CDPSession): Promise<Record<string, number>> {
+  const r = await cdp.send('Performance.getMetrics')
+  return Object.fromEntries(r.metrics.map(m => [m.name, m.value]))
+}
+
+type TraceEvent = { name: string; ph: string; pid: number; tid: number; args?: { name?: string } }
+
+/** Traces `seconds` of the window and counts the main frames of its renderer's main thread. */
+async function quietStretch(cdp: CDPSession, rendererPid: number, seconds: number): Promise<{ beginMainFrame: number; styles: number; busyPct: number; span: number }> {
+  const events: TraceEvent[] = []
+  let done!: () => void
+  const complete = new Promise<void>(r => { done = r })
+  const onData = (p: { value: object[] }): void => { events.push(...(p.value as TraceEvent[])) }
+  cdp.on('Tracing.dataCollected', onData)
+  cdp.once('Tracing.tracingComplete', () => done())
+  const categories = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'devtools.timeline.frame', 'disabled-by-default-devtools.timeline.frame', 'cc', 'blink']
+  try {
+    const a = await metrics(cdp)
+    await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { recordMode: 'recordUntilFull', includedCategories: categories, excludedCategories: ['*'] } })
+    await sleep(seconds * 1000)
+    await cdp.send('Tracing.end')
+    const b = await metrics(cdp)
+    await Promise.race([complete, sleep(30_000)])
+    const dt = b.Timestamp! - a.Timestamp!
+    const mains = new Set(events.filter(e => e.ph === 'M' && e.name === 'thread_name' && e.pid === rendererPid && e.args?.name === 'CrRendererMain').map(e => e.tid))
+    // The main frame's marker on the renderer main thread: `BeginMainThreadFrame` (instant) in this Chromium, with
+    // `WebFrameWidgetImpl::BeginMainFrame` / `BeginMainFrame` as the slice; the largest count of the three is the frame count.
+    const onMain = (name: string): number => events.filter(e => e.pid === rendererPid && mains.has(e.tid) && e.name === name && e.ph !== 'E' && e.ph !== 'M').length
+    const bmf = Math.max(onMain('BeginMainThreadFrame'), onMain('WebFrameWidgetImpl::BeginMainFrame'), onMain('BeginMainFrame'))
+    if (process.env.TETHER_PERF_DEBUG === '1') { // the frame-related event names of the capture, to follow a Chromium rename
+      const by = new Map<string, number>()
+      for (const e of events) if (/Frame|UpdateLayoutTree|thread_name/.test(e.name)) { const k = `${e.name} ${e.ph} pid=${e.pid}${e.pid === rendererPid ? '*' : ''} tid=${e.tid}${mains.has(e.tid) ? '*' : ''} ${e.args?.name ?? ''}`; by.set(k, (by.get(k) ?? 0) + 1) }
+      console.log(`trace: ${events.length} events, renderer ${rendererPid}, main tids ${[...mains].join(',')}\n${[...by].sort((x, y) => y[1] - x[1]).slice(0, 40).map(([k, n]) => `${n} ${k}`).join('\n')}`)
+    }
+    return { beginMainFrame: bmf / dt, styles: (b.RecalcStyleCount! - a.RecalcStyleCount!) / dt, busyPct: (b.TaskDuration! - a.TaskDuration!) / dt * 100, span: dt }
+  } finally {
+    cdp.off('Tracing.dataCollected', onData)
+  }
+}
+
+/** Live ResizeObserver objects in the page (queryObjects collects garbage first). */
+async function liveObservers(cdp: CDPSession, ctor = 'ResizeObserver'): Promise<number> {
+  await cdp.send('HeapProfiler.collectGarbage')
+  const proto = await cdp.send('Runtime.evaluate', { expression: `${ctor}.prototype` })
+  const objs = await cdp.send('Runtime.queryObjects', { prototypeObjectId: proto.result.objectId! })
+  const len = await cdp.send('Runtime.callFunctionOn', { objectId: objs.objects.objectId!, functionDeclaration: 'function(){return this.length}', returnByValue: true })
+  await cdp.send('Runtime.releaseObject', { objectId: objs.objects.objectId! })
+  await cdp.send('Runtime.releaseObject', { objectId: proto.result.objectId! })
+  return len.result.value as number
+}
+
+type HiddenAnim = { name: string; target: string; hiddenBy: string }
+/** Running animations whose target (or an ancestor) is hidden, undisplayed or has no size. */
+const hiddenAnimations = (page: Page): Promise<HiddenAnim[]> => page.evaluate(() => {
+  type El = { tagName: string; className: unknown; parentElement: El | null; getBoundingClientRect(): { width: number; height: number } }
+  type Anim = { playState: string; animationName?: string; transitionProperty?: string; effect: { target: El | null; pseudoElement?: string | null } | null }
+  const d = document as unknown as { getAnimations(): Anim[] }
+  const w = window as unknown as { getComputedStyle(e: El): { visibility: string; display: string } }
+  const label = (e: El): string => {
+    const c = typeof e.className === 'string' ? e.className : String((e.className as { baseVal?: string })?.baseVal ?? '')
+    return e.tagName.toLowerCase() + (c.trim() ? '.' + c.trim().split(/\s+/).slice(0, 3).join('.') : '')
+  }
+  const out: { name: string; target: string; hiddenBy: string }[] = []
+  for (const a of d.getAnimations()) {
+    if (a.playState !== 'running') continue
+    const t = a.effect?.target
+    if (!t) continue
+    let hiddenBy = ''
+    for (let x: El | null = t; x; x = x.parentElement) {
+      const s = w.getComputedStyle(x)
+      if (s.display === 'none') { hiddenBy = `${label(x)} (display:none)`; break }
+      if (s.visibility === 'hidden') { hiddenBy = `${label(x)} (visibility:hidden)`; break }
+    }
+    if (!hiddenBy) { const r = t.getBoundingClientRect(); if (r.width === 0 || r.height === 0) hiddenBy = 'zero size' }
+    if (hiddenBy) out.push({ name: a.animationName || a.transitionProperty || 'animation', target: label(t) + (a.effect?.pseudoElement ?? ''), hiddenBy })
+  }
+  return out
+})
+
+test('perf: the window at rest draws no frames, recalculates no style, animates nothing hidden and leaks no observers', { timeout: 420_000 }, async () => {
+  const home = mkdtempSync(join(tmpdir(), 'tether-perf-idle-'))
+  const project = join(home, 'project')
+  mkdirSync(join(project, 'src'), { recursive: true })
+  for (let i = 0; i < 12; i++) writeFileSync(join(project, 'src', `file-${i}.ts`), `export const needle${i} = 'needle ${i}'\n// needle again\n`)
+  const daemons: Owned[] = []
+  let app: ElectronApplication | undefined
+  try {
+    let page: Page
+    ;({ app, page } = await launch(home))
+    const daemonPid = (await page.evaluate(() => window.__tether.connection()))!.pid!
+    daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
+
+    // The census hook must run before the app's code: install it for new documents and reload the (still empty) window.
+    let cdp = await page.context().newCDPSession(page)
+    await cdp.send('Page.enable')
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: CENSUS_SCRIPT })
+    await page.reload()
+    await page.waitForSelector('#conn.on', { timeout: 30_000 })
+    assert.ok(await page.evaluate(() => typeof window.__roCensus === 'function'), 'the ResizeObserver census is installed before the app code')
+    await cdp.detach()
+    cdp = await page.context().newCDPSession(page)
+    await cdp.send('Performance.enable')
+    const rendererPid = await app.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find(x => /\/renderer\/index\.html(\?|$)/.test(x.webContents.getURL()))
+      return w!.webContents.getOSProcessId()
+    })
+
+    // ---- the scenario: DESKS desks with a shell each, the project's search run once, a due ronda on a hidden desk ----
+    await page.evaluate(f => window.__tether.openFolder(f), project)
+    const shells: string[] = [await createShell(page, project)]
+    for (let i = 1; i < DESKS; i++) {
+      await page.keyboard.press('Control+Shift+N')
+      await page.waitForFunction(n => window.__tether.desks().length === n, i + 1)
+      shells.push(await createShell(page, project))
+    }
+    for (const id of shells) await page.waitForFunction(id => window.__tether.slots().some(s => s.slotId === id && s.status === 'running'), id, { timeout: 30_000 })
+    const deskIds = (await page.evaluate(() => window.__tether.desks())).map(d => d.id)
+    assert.ok(deskIds.length >= DESKS, `${DESKS} desks: ${deskIds.join(',')}`)
+
+    await page.keyboard.press('Control+Shift+F')
+    await page.waitForSelector('.pad[data-pad="search.view"]')
+    await page.keyboard.type('needle')
+    await page.waitForFunction(() => { const s = window.__tether.search?.(); return !!s && !s.searching && s.count > 0 }, undefined, { timeout: 20_000 }).catch(() => console.log('search: no results reached (the pad was opened all the same)'))
+
+    const send = (s: SlotState): Promise<void> => app!.evaluate(({ BrowserWindow }, ev) => {
+      const w = BrowserWindow.getAllWindows().find(x => /\/renderer\/index\.html(\?|$)/.test(x.webContents.getURL()))
+      w!.webContents.send('tether:event', ev)
+    }, { t: 'state', slot: s })
+    const rondaSlot = shells[shells.length - 1]!
+    const now = Date.now()
+    const ronda = { v: 1, intervalMs: 600_000, createdAt: new Date(now - 700_000).toISOString(), nextAt: new Date(now - 100_000).toISOString(), due: true }
+    const injectRonda = async (): Promise<void> => {
+      const s = (await page.evaluate(() => window.__tether.slots())).find(x => x.slotId === rondaSlot)!
+      await send({ ...s, ronda } as SlotState)
+    }
+    /** One round of redraws: every desk shown in turn, the search and processes pads opened and hidden, every slot re-sent. */
+    const round = async (): Promise<void> => {
+      for (const d of deskIds) { await page.evaluate(id => window.__tether.switchDesk(id), d); await frames(page) }
+      for (const pad of ['search.view', 'processes.list']) {
+        await page.evaluate(p => window.__tether.togglePad(p), pad); await frames(page)
+        await page.evaluate(p => window.__tether.togglePad(p), pad); await frames(page)
+      }
+      for (const s of await page.evaluate(() => window.__tether.slots())) await send(s.slotId === rondaSlot ? { ...s, ronda } as SlotState : s)
+      await frames(page)
+      await page.evaluate(id => window.__tether.switchDesk(id), deskIds[0]!)
+      await frames(page)
+    }
+    await round() // the first round creates what is created once (pad views, panes' bars)
+    // The search pad ends hidden; the active desk is the first, the ronda's desk is hidden.
+    const searchShown = async (): Promise<boolean> => page.evaluate(() => {
+      const p = (document as unknown as { querySelector(s: string): { getBoundingClientRect(): { width: number } } | null }).querySelector('.pad[data-pad="search.view"]')
+      return !!p && p.getBoundingClientRect().width > 0
+    })
+    if (await searchShown()) await page.evaluate(() => window.__tether.togglePad('search.view'))
+    await sleep(SETTLE_MS)
+    const roBefore = await liveObservers(cdp)
+    const ioBefore = await liveObservers(cdp, 'IntersectionObserver')
+    for (let i = 0; i < ROUNDS; i++) await round()
+    if (await searchShown()) await page.evaluate(() => window.__tether.togglePad('search.view'))
+    await injectRonda()
+    await sleep(SETTLE_MS)
+    const roAfter = await liveObservers(cdp)
+    const ioAfter = await liveObservers(cdp, 'IntersectionObserver')
+
+    const state = await page.evaluate(([ronda]) => {
+      const q = (s: string): number => document.querySelectorAll(s).length
+      return { activeDesk: window.__tether.activeDesk(), rondaDue: q('.status-bar .ronda.due'), rondaFor: ronda, actionBars: q('.action-bar'), srchProgress: q('.srch-progress') }
+    }, [rondaSlot])
+    const rondaDesk = (await page.evaluate(() => window.__tether.desks())).find(d => d.panes.includes(rondaSlot))?.id
+
+    // ---- the window can draw: a requestAnimationFrame burst reaches the window's frame rate ----
+    const raf = await rafRate(page)
+    assert.ok(raf >= 20, `the window produces frames when asked (requestAnimationFrame burst: ${raf}/s); a lower rate means the measure below cannot be trusted`)
+    await sleep(SETTLE_MS)
+
+    // ---- the quiet stretch ----
+    const quiet = await quietStretch(cdp, rendererPid, QUIET_S)
+    const hidden = await hiddenAnimations(page)
+    const census = await page.evaluate(() => window.__roCensus!())
+
+    const report = [
+      `scenario: ${deskIds.length} desks (active ${state.activeDesk}), ronda due on desk ${rondaDesk} (.ronda.due elements: ${state.rondaDue}), .srch-progress elements: ${state.srchProgress}, .action-bar elements: ${state.actionBars}`,
+      `frames available: requestAnimationFrame burst ${raf}/s`,
+      `A. main frames at rest: ${quiet.beginMainFrame.toFixed(1)}/s (BeginMainFrame over ${quiet.span.toFixed(1)} s)`,
+      `B. style recalcs at rest: ${quiet.styles.toFixed(1)}/s; main thread busy ${quiet.busyPct.toFixed(1)}% (TaskDuration, reported only)`,
+      `C. running animations in hidden places: ${hidden.length}${hidden.map(h => `\n     ${h.name} @ ${h.target} — hidden by ${h.hiddenBy}`).join('')}`,
+      `D. live ResizeObserver: ${roBefore} before ${ROUNDS} rounds of redraws, ${roAfter} after (IntersectionObserver ${ioBefore} -> ${ioAfter})`,
+      `E. ResizeObserver census: ${census.total} created, ${census.alive} alive; top creators (created / alive):${census.top.map(([k, n, a]) => `\n     ${String(n).padStart(5)} / ${String(a).padStart(5)}  ${k}`).join('')}`,
+    ].join('\n')
+    const fails = quiet.beginMainFrame > 2 || quiet.styles > 2 || hidden.length > 0 || roAfter > roBefore
+    if (fails || CENSUS) console.log(`\n${report}\n`)
+
+    assert.ok(quiet.beginMainFrame <= 2, `A: ${quiet.beginMainFrame.toFixed(1)} main frames per second at rest (≤ 2)\n${report}`)
+    assert.ok(quiet.styles <= 2, `B: ${quiet.styles.toFixed(1)} style recalcs per second at rest (≤ 2)\n${report}`)
+    assert.equal(hidden.length, 0, `C: running animations in hidden places\n${report}`)
+    assert.ok(roAfter <= roBefore, `D: live ResizeObservers grew from ${roBefore} to ${roAfter} across ${ROUNDS} rounds of redraws\n${report}`)
+  } finally {
+    if (app) await killElectron(app, root)
+    for (const d of daemons) await killOwned(d, { tree: true })
+    await stopPtyd(home)
+    try { rmSync(home, { recursive: true, force: true }) } catch { /* daemon files may linger a moment */ }
+  }
+})
