@@ -17,6 +17,7 @@
 //     returns), so the palette lists them with their chords.
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { Command } from './commands.ts'
+import type { ContextMenuEntry, ContextMenuRow } from './ext-api.ts'
 import { setIcon } from './icons.ts'
 import { installNoteLinkMenu } from './monaco-links.ts'
 import { applySchemeTheme, colorizeSpans, defineTheme, type Editor, languageIdFor, monaco, THEME_NAME, type ViewState, watchSchemeSwitch } from './monaco.ts'
@@ -90,6 +91,8 @@ export interface NoteHost {
   onSourceChange(panel: NotePanel): void
   /** The editor scrolled by the person (not echoing a preview's scroll): a preview of the file follows. */
   onScroll(panel: NotePanel): void
+  /** The "⋮" of the strip's action bar: `own` (the bar's rows) then the pane's menu, or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
+  onBarMenu(id: string, x: number, y: number, opener: HTMLElement, own: ContextMenuEntry[], rows?: ContextMenuRow[]): void
   /** The note now lives at another path (renamed or saved as). */
   onPathChange(panel: NotePanel, from: string): void
   /** The mode a markdown note opens in when its tab has none of its own (settings.json `extensions.note.markdownOpenIn`). */
@@ -352,7 +355,7 @@ export class NotePanel implements IContentRenderer {
     resolve.addEventListener('click', () => { void this.resolveConflict() })
     this.notices.conflict.row.append(resolve)
     notices.append(this.notices.conflict.row, this.notices.failure.row)
-    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox(), togglePrefs: () => this.togglePrefsBox(), toggleOutline: () => this.toggleOutline() })
+    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox(), togglePrefs: () => this.togglePrefsBox(), toggleOutline: () => this.toggleOutline(), openBarMenu: (x, y, opener, own, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, own, rows) } })
     this.langBox = new NoteLanguageBox({ choose: id => this.setLanguage(id), closed: () => this.focus() })
     this.prefsBox = new NotePrefsBox({
       state: () => ({ effective: this.effectivePrefs(), overrides: this.prefOverrides(), general: this.generalPrefs(), file: { markdown: this.isMarkdown, mode: this.mode() } }),

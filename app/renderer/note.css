@@ -35,10 +35,6 @@
 .note-panel .ns-extra::before { content: ' · '; }
 .note-panel .ns-sep { flex: none; width: 1px; height: 16px; margin: 0 2px; background: var(--border); }
 .note-panel .ns-icon { display: inline-flex; }
-.note-panel .ns-btn { border: 0; background: none; cursor: pointer; }
-.note-panel .ns-btn:hover { background: var(--bg-hover); color: var(--fg); }
-.note-panel .ns-btn:disabled { opacity: .35; cursor: default; background: none; color: var(--fg-dim); }
-.note-panel .ns-btn:focus-visible,
 .note-panel .ns-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 /* The mode switcher: buttons side by side on a sunken track, the pressed one raised and underlined in the accent. */
 .note-panel .ns-seg { display: flex; flex: none; padding: 2px; gap: 1px; border-radius: 6px; background: var(--bg-2); }
@@ -64,7 +60,6 @@
   .note-panel .ns-counters, .note-panel .ns-sep { display: none; }
 }
 @container note-panel (max-width: 440px) {
-  .note-panel .ns-btn .t { display: none; }
   .note-panel .ns-mode { padding: 0 7px; }
   .note-panel .ns-mode .ns-long { display: none; }
   .note-panel .ns-mode .ns-short { display: inline; }
@@ -159,7 +154,7 @@
 .note-panel .nb-act:disabled { opacity: .4; cursor: default; background: none; }
 .note-panel .np-opt:focus-visible, .note-panel .np-switch:focus-visible, .note-panel .np-reset:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 /* The strip's preferences button while the tab differs from the general settings: the accent colour, no dot, no change of width. */
-.note-panel .ns-btn[data-action="prefs"].differs, .note-panel .ns-btn[data-action="prefs"].differs:hover { color: var(--accent); }
+.note-panel .note-strip .ab-act[data-action="prefs"].differs, .note-panel .note-strip .ab-act[data-action="prefs"].differs:hover { color: var(--accent); }
 
 /* The outline (note-outline.ts). As a box: at the top right of the editor's row, under the strip's "Sumário" button. The
    headings are indented by level (the first two levels flush, as titles of the document and of its parts). */
@@ -178,7 +173,7 @@
 }
 .note-panel .no-box.docked[data-side="left"] { order: -1; border-left: 0; border-right: 1px solid var(--border); }
 /* The strip's "Sumário" while the outline shows. */
-.note-panel .ns-btn[data-action="toc"][data-on="true"] { background: var(--bg-hover); color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }
+.note-panel .note-strip .ab-act[data-action="toc"][data-on="true"] { box-shadow: inset 0 -2px 0 var(--accent); }
 
 /* The find bar (note-find.ts): a floating box at the top right of the editor, over the text and under the strip; it never
    pushes the text and never passes the pane's width (the field gives way). With the outline's box open it steps aside. */

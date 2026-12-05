@@ -6,6 +6,8 @@
 //
 // The strip only draws: the panel tells it the file, the language, the modes and the counters, and it calls back on a
 // click. Every button gives the keyboard back to the editor after it acts.
+import { createActionBar, type ActionBar } from './action-bar.ts'
+import type { ContextMenuEntry, ContextMenuRow } from './ext-api.ts'
 import { setIcon, type IconName } from './icons.ts'
 import { el } from './note-box.ts'
 import { fileIcon } from '../shared/quick-open.ts'
@@ -22,7 +24,12 @@ export interface NoteStripHost {
   toggleOutline(): void
   /** The keyboard goes back to the editor (after any click in the strip). */
   focusEditor(): void
+  /** The "⋮" of the strip's action bar: `own` (the bar's rows) then the pane's menu, or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
+  openBarMenu(x: number, y: number, opener: HTMLElement, own: ContextMenuEntry[], rows?: ContextMenuRow[]): void
 }
+
+/** The surface of the strip's action bar (the extension's name for it). */
+export const NOTE_STRIP_SURFACE = 'ext:note:note-strip'
 
 /** What the cursor counters say. `words` is undefined until it is first counted. */
 export interface StripCounts { line: number; column: number; selected: number; words: number | undefined }
@@ -62,11 +69,14 @@ export class NoteStrip {
   private readonly extra: HTMLElement
   private readonly counters: HTMLElement
   private readonly sep: HTMLElement
-  private readonly toc: HTMLButtonElement
-  private readonly lang: HTMLButtonElement
-  private readonly langName: HTMLElement
+  private readonly bar: ActionBar
+  /** What the bar shows: the outline button (markdown only) and its pressed state, the language's name, the tab's preferences differing. */
+  private tocShown = false
+  private tocOn = false
+  private languageText = ''
+  private languageId = ''
+  private prefsDiffers = false
   private readonly seg: HTMLElement
-  private readonly prefs: HTMLButtonElement
   private readonly modeButtons = new Map<NoteMode, HTMLButtonElement>()
   private counts: StripCounts = { line: 1, column: 1, selected: 0, words: undefined }
 
@@ -83,37 +93,42 @@ export class NoteStrip {
     this.extra = el('span', 'ns-extra')
     this.counters.append(this.position, this.extra)
     this.sep = el('span', 'ns-sep')
-    this.toc = this.button('toc', 'list-bullets', 'Sumário', 'Sumário')
-    this.toc.addEventListener('click', () => this.host.toggleOutline())
-    this.toc.setAttribute('aria-pressed', 'false')
-    this.lang = this.button('language', 'code', '', 'Linguagem deste arquivo')
-    this.lang.addEventListener('click', () => this.host.openLanguage())
-    this.langName = el('span', 't ns-lang-name')
-    this.lang.append(this.langName)
     this.seg = el('div', 'ns-seg')
     this.seg.setAttribute('role', 'group')
     this.seg.setAttribute('aria-label', 'Modo do editor')
-    this.prefs = this.button('prefs', 'sliders-horizontal', '', 'Preferências desta guia')
-    this.prefs.addEventListener('click', () => this.host.togglePrefs())
-    this.root.append(this.kind, this.name, this.folder, spacer, this.counters, this.sep, this.toc, this.lang, this.seg, this.prefs)
+    this.bar = createActionBar({
+      entries: () => this.barEntries(),
+      label: 'Ações da nota',
+      surface: NOTE_STRIP_SURFACE,
+      moreLabel: 'Mais ações da nota',
+      actions: { 'note.strip-toc': 'toc', 'note.strip-language': 'language', 'note.strip-prefs': 'prefs' },
+      openMenu: (x, y, opener, rows) => host.openBarMenu(x, y, opener, this.barEntries(), rows),
+    })
+    this.root.append(this.kind, this.name, this.folder, spacer, this.counters, this.sep, this.seg, this.bar.element)
     this.foot = el('div', 'ns-foot')
     this.foot.hidden = true
     this.renderCounts()
   }
 
-  /** A strip button: an icon, an optional label (`.t`, shed by a narrow pane) and a tooltip. */
-  private button(action: string, ic: IconName, label: string, tip: string): HTMLButtonElement {
-    const b = el('button', 'hp-btn ns-btn')
-    b.type = 'button'
-    b.dataset.action = action
-    b.title = tip
-    b.setAttribute('aria-label', tip)
-    const i = el('span', 'ns-icon')
-    setIcon(i, ic)
-    b.append(i)
-    if (label) { const t = el('span', 't'); t.textContent = label; b.append(t) }
-    b.addEventListener('click', () => this.host.focusEditor())
-    return b
+  /** The strip's actions as menu rows: the bar shows their pins. Each gives the keyboard back to the editor, then acts. */
+  private barEntries(): ContextMenuEntry[] {
+    const rows: ContextMenuEntry[] = []
+    if (this.tocShown) rows.push({ id: 'note.strip-toc', icon: 'list-bullets', label: 'Sumário', checked: this.tocOn, pin: 'icon', run: () => { this.host.focusEditor(); this.host.toggleOutline() } })
+    rows.push({ id: 'note.strip-language', icon: 'code', label: this.languageText || 'Linguagem deste arquivo', pin: 'primary', run: () => { this.host.focusEditor(); this.host.openLanguage() } })
+    rows.push({ id: 'note.strip-prefs', icon: 'sliders-horizontal', label: this.prefsDiffers ? 'Preferências desta guia (algumas diferem do geral)' : 'Preferências desta guia', pin: 'icon', run: () => { this.host.focusEditor(); this.host.togglePrefs() } })
+    return rows
+  }
+
+  /** Draws the bar again and puts back what the pins do not carry: the outline's `data-on`, the accent of the preferences button, the language id. */
+  private syncBar(): void {
+    this.bar.refresh()
+    const at = (action: string): HTMLElement | null => this.bar.element.querySelector<HTMLElement>(`[data-action="${action}"]`)
+    const toc = at('toc')
+    if (toc) toc.dataset.on = String(this.tocOn)
+    const prefs = at('prefs')
+    if (prefs) { prefs.classList.toggle('differs', this.prefsDiffers); prefs.dataset.differs = String(this.prefsDiffers) }
+    const lang = at('language')
+    if (lang) lang.dataset.language = this.languageId
   }
 
   /** Shown only over a note that has an editor (not over the cards of a missing or unreadable file). */
@@ -132,25 +147,24 @@ export class NoteStrip {
   }
 
   setLanguage(languageId: string): void {
-    const name = languageName(languageId)
-    this.langName.textContent = name
-    this.lang.title = `Linguagem: ${name}`
-    this.lang.setAttribute('aria-label', `Linguagem: ${name}`)
-    this.lang.dataset.language = languageId
-    this.toc.hidden = languageId !== 'markdown'
+    this.languageId = languageId
+    this.languageText = languageName(languageId)
+    this.tocShown = languageId === 'markdown'
+    this.syncBar()
   }
 
   /** The outline is on screen (its box open, or its column shown): the button looks pressed. */
   setOutlineShown(shown: boolean): void {
-    this.toc.setAttribute('aria-pressed', String(shown))
-    this.toc.dataset.on = String(shown)
+    if (this.tocOn === shown) return
+    this.tocOn = shown
+    this.syncBar()
   }
 
   /** The tab differs from the general settings in some preference: the button takes the accent colour (its width does not change). */
   setPrefsDiffer(differs: boolean): void {
-    this.prefs.classList.toggle('differs', differs)
-    this.prefs.dataset.differs = String(differs)
-    this.prefs.title = differs ? 'Preferências desta guia (algumas diferem do geral)' : 'Preferências desta guia'
+    if (this.prefsDiffers === differs) return
+    this.prefsDiffers = differs
+    this.syncBar()
   }
 
   /** The modes the file offers, the one in force, and where the switcher goes. One mode: no switcher. */
@@ -183,7 +197,7 @@ export class NoteStrip {
     this.seg.hidden = modes.length < 2 || place === 'hidden'
     const home = place === 'bottom' ? this.foot : this.root
     if (this.seg.parentElement !== home) {
-      if (home === this.root) this.root.insertBefore(this.seg, this.prefs)
+      if (home === this.root) this.root.insertBefore(this.seg, this.bar.element)
       else this.foot.append(this.seg)
     }
     this.foot.hidden = this.root.hidden || place !== 'bottom' || this.seg.hidden
@@ -215,14 +229,14 @@ export class NoteStrip {
       shown: !this.root.hidden,
       name: this.name.textContent ?? '',
       folder: this.folder.textContent ?? '',
-      language: this.langName.textContent ?? '',
+      language: this.languageText,
       modes: [...this.modeButtons.keys()],
       current: this.seg.dataset.current,
       switcher: where,
       counters: [this.position.textContent, this.extra.hidden ? '' : this.extra.textContent].filter(Boolean).join(' · '),
-      toc: !this.toc.hidden,
-      tocOn: this.toc.dataset.on === 'true',
-      prefsDiffer: this.prefs.dataset.differs === 'true',
+      toc: this.tocShown,
+      tocOn: this.tocOn,
+      prefsDiffer: this.prefsDiffers,
     }
   }
 }

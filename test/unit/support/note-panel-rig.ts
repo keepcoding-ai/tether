@@ -441,6 +441,7 @@ const source = (code: string): string => `data:text/javascript,${encodeURICompon
 const STUBS: Record<string, string> = {
   './monaco.ts': source('export const monaco = globalThis.__noteRig.monaco; export const defineTheme = () => "t"; export const THEME_NAME = "t"; export const languageIdFor = () => undefined; export const colorizeSpans = async () => undefined; export const applySchemeTheme = () => false; export const watchSchemeSwitch = () => ({ dispose() {} })'),
   './monaco-links.ts': source('export const installNoteLinkMenu = () => {}'),
+  './action-bar.ts': source('export const createActionBar = o => ({ element: globalThis.document.createElement("div"), refresh() { o.entries() }, dispose() {} })'),
   './icons.ts': source('export const setIcon = () => {}; export const icon = () => globalThis.document.createElement("svg")'),
   './md-editor/editor.ts': source('export const createMarkdownEditor = (...a) => globalThis.__noteRig.createMarkdownEditor(...a)'),
 }

@@ -94,6 +94,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     saveAsFailed: async reason => { await ui.dialogs.ask(noteSaveAsFailedSituation(reason)) },
     onSourceChange: panel => { for (const p of previewsOf(panel.path)) p.sourceChanged() },
     onScroll: panel => { for (const p of previewsOf(panel.path)) p.editorScrolled(panel) },
+    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? [...own, 'sep', ...ui.panes.tabMenuEntries(id)], opener, { menu: 'note-strip', strip: false, preset: true }),
     onPathChange: (panel, from) => { for (const p of previewsOf(from)) p.setPath(panel.path) },
     getMarkdownMode: markdownOpenIn,
     getCodeMode: codeOpenIn,
