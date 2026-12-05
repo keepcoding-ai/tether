@@ -357,32 +357,30 @@ test('new panel: "Novo painel…" chooses; "Duplicar painel" clones profile + fo
     // Panel 1 is alone in its group: its tab is the one in the group that holds its content.
     await page.locator(`.dv-groupview:has(.panel[data-slot-id="${id1}"]) .tether-tab`).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu')
-    // In groups (separators between): the owner's row; name, place and mark; Novo, Dormir, Pasta e link, Ajustes; close.
+    // In groups (separators between): the pin strip (the "" row: a strip of buttons, no text of its own); the "Agente" group (give the tab to an agent, or to its own agent);
+    // name, place and mark; Novo, Dormir, Pasta e link, Ajustes; "Ações rápidas…" (opens the pin editor); close.
     const want = [
-      'Dar esta guia a um agente…', '—',
+      '', '—',
+      'Agente', '—',
       'Renomear…', 'Espiar', 'Mover…', 'Reiniciar agente', 'Marcar como não lido', '—',
       'Novo', 'Dormir', 'Pasta e link', 'Ajustes', '—',
+      'Ações rápidas…', '—',
       'Fechar painel…',
     ]
     const submenuRows = async (group: string): Promise<string[]> => ctxRows(page, `xpath=//ul[@id='ctx-menu']/li[contains(@class,'sub')][./text()[normalize-space()="${group}"]]/ul/li`)
-    // (the computer extension adds its own row to the "Agente" group when it is up: not what this test is about; with it the
-    // group is a submenu, without it the owner's row stands in the line)
-    const rootRows = async (): Promise<string[]> => {
-      const rows = await ctxRows(page)
-      if (rows[0] !== 'Agente') return rows
-      assert.deepEqual((await submenuRows('Agente')).filter(r => r !== 'Uso do computador' && r !== '—'), ['Dar esta guia a um agente…'])
-      return ['Dar esta guia a um agente…', ...rows.slice(1)]
-    }
+    // (the computer extension adds its own row to the "Agente" group when it is up: not what this test is about)
+    const rootRows = ctxRows.bind(null, page, undefined)
+    assert.deepEqual((await submenuRows('Agente')).filter(r => r !== 'Uso do computador' && r !== '—'), ['Dar esta guia a um agente…', 'Dar esta guia ao próprio agente…'])
     assert.deepEqual(await rootRows(), want)
     assert.deepEqual(await submenuRows('Novo'), ['Novo painel…', 'Duplicar painel à direita', 'Duplicar painel abaixo', 'Novo painel na borda do quadro…', 'Novo quadro…'])
     assert.deepEqual(await submenuRows('Pasta e link'), ['Copiar link do painel', 'Copiar pasta', 'Abrir pasta no Explorer'])
     assert.deepEqual(await submenuRows('Ajustes'), ['Trocar perfil…', 'Emblema…', 'Mostrar barra de status'])
-    // "⋯" at the strip's right end opens the same menu (one source).
+    // "⋯" at the strip's right end opens the same rows (one source); the bar already shows the pins, so its menu has no pin strip of its own.
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('#ctx-menu'))
     await page.locator(`.dv-groupview:has(.panel[data-slot-id="${id1}"]) .dv-right-actions-container [data-action="pane-menu"]`).click()
     await page.waitForSelector('#ctx-menu')
-    assert.deepEqual(await rootRows(), want)
+    assert.deepEqual(await rootRows(), want.slice(2))
     await clickCtxItem(page, 'Novo painel…')
     await page.locator('#dlg-new[open]').waitFor()
     assert.ok(await page.locator('#dlg-new .where').isVisible())
