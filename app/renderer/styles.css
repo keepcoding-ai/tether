@@ -981,6 +981,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
    menu items take focus from script; the strip's buttons sit in a clipped row, so their ring goes inside. */
 .seg:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tab-actions button:focus-visible, .tether-tab .close:focus-visible { outline-offset: -2px; }
+/* The bar clips (overflow: hidden, for the collapse measurement), so its buttons draw the ring inside their box. */
+.action-bar button:focus-visible { outline-offset: -2px; }
 :is(#ctx-menu, #app-menu) li:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .desk-colors .swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .seg { transition: none; } .seg:active { transform: none; } }
