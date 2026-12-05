@@ -18,6 +18,7 @@ import { killElectron } from './electron.ts'
 
 type Hooks = {
   connection(): { connected: boolean; pid?: number } | undefined
+  processesSetContext(text: string): void
   sidebars(): { left: { strip: string[]; open?: string }; right: { strip: string[]; open?: string } } | undefined
 }
 type R = { left: number; right: number; top: number; bottom: number; width: number; height: number }
@@ -114,7 +115,7 @@ async function checkHead(page: Page, pad: string): Promise<void> {
 }
 
 test('pad head: inside the card, 32 px, title → pins → ⋯ → close', { timeout: 300_000 }, async () => {
-  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(shots, { recursive: true })
   const home = mkdtempSync(join(tmpBase, 'tether-pad-head-'))
@@ -148,6 +149,37 @@ test('pad head: inside the card, 32 px, title → pins → ⋯ → close', { tim
     const shot = join(shots, 'pad-head-dark.png')
     await page.screenshot({ path: shot })
     console.log(`screenshot: ${shot}`)
+
+    // ---- the context: the dim "· text" after the name, set by the view through the host ----
+    const ctxOf = (): Promise<{ text: string; title: string; cls: string; at: number; nodes: number } | null> => page.evaluate(sel => {
+      const head = document.querySelector(sel)!
+      const e = head.querySelector(':scope > .pad-context')
+      return e ? { text: (e as unknown as { textContent: string }).textContent, title: (e as unknown as { title: string }).title, cls: e.className, at: [...head.children].indexOf(e), nodes: head.children.length } : null
+    }, `#pads .pad.shown[data-pad="${PROCESSES}"] .pad-head`)
+    const setCtx = (t?: string): Promise<void> => page.evaluate(x => window.__tether.processesSetContext(x), t ?? '')
+    assert.equal(await ctxOf(), null, 'a global pad with no context: no element, no stray "·"')
+    await setCtx('3 rodando')
+    const c1 = (await ctxOf())!
+    assert.equal(c1.text, '3 rodando'); assert.equal(c1.title, '3 rodando'); assert.equal(c1.at, 1, 'right after the title')
+    assert.ok(c1.cls.split(/\s+/).includes('pad-desk'), 'keeps pad-desk')
+    const dot = await page.evaluate(sel => getComputedStyle(document.querySelector(sel)!, '::before').content, `#pads .pad.shown[data-pad="${PROCESSES}"] .pad-head .pad-context`)
+    assert.match(String(dot), /·/, 'the dim "· " mark')
+    // The same text again touches nothing in the header (MutationObserver sees no record).
+    await page.evaluate(sel => {
+      const w = window as unknown as { __padMut: { records: number } }
+      w.__padMut = { records: 0 }
+      const Obs = (globalThis as unknown as { MutationObserver: new (cb: (r: unknown[]) => void) => { observe(n: unknown, o: unknown): void } }).MutationObserver
+      new Obs(r => { w.__padMut.records += r.length }).observe(document.querySelector(sel), { subtree: true, childList: true, attributes: true, characterData: true })
+    }, `#pads .pad.shown[data-pad="${PROCESSES}"] .pad-head`)
+    await setCtx('3 rodando'); await setCtx('3 rodando')
+    await sleep(100)
+    assert.equal(await page.evaluate(() => (window as unknown as { __padMut: { records: number } }).__padMut.records), 0, 'same context twice: zero mutations in the header')
+    await setCtx('2 rodando')
+    assert.equal((await ctxOf())!.text, '2 rodando')
+    await setCtx(undefined)
+    assert.equal(await ctxOf(), null, 'cleared: the element is gone')
+    await setCtx('')
+    assert.equal(await ctxOf(), null)
 
     // The "⋯" still opens the pad's menu.
     await page.click(`#pads .pad.shown[data-pad="${CONTEXT}"] .pad-head .pad-more`)
