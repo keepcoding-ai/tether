@@ -17,8 +17,11 @@ export interface WebglHandle { dispose(): void }
 /** Loads a WebGL renderer on an opened xterm; `onLost` runs when the browser takes the context away. */
 export type WebglLoader = (term: Terminal, onLost: () => void) => WebglHandle | undefined
 
-/** Holds a terminal's rendering while it is out of view; `release` paints what is owed. Both are idempotent. */
-export interface RenderGate { hold(): void; release(): void }
+/**
+ * Holds a terminal's rendering while it is out of view; `release` paints what is owed. Both are idempotent. `paint`, when
+ * there, draws every row in this task (not in the next animation frame); without it the terminal refreshes as usual.
+ */
+export interface RenderGate { hold(): void; release(): void; paint?(): void }
 
 /**
  * The members of xterm's RenderService (6.0.0) the gate drives. Private ones too, kept by xterm's build (the WebGL
@@ -100,6 +103,14 @@ export function xtermRenderGate(term: Terminal): RenderGate {
       owed = new Map()
       rs._handleIntersectionChange({ isIntersecting: true })
     },
+    // xterm draws in an animation frame callback; one asked for in the task that shows the terminal can miss the first
+    // frame that shows it (that frame then paints the new WebGL canvas empty). Drawn here, that frame has the rows. The
+    // frame xterm queued still runs (one more full draw). Held, paused or without the members: xterm's own refresh.
+    paint(): void {
+      const rs = held ? undefined : renderServiceOf(term)
+      if (!rs || rs._isPaused) { term.refresh(0, term.rows - 1); return }
+      rs._renderRows(0, term.rows - 1)
+    },
   }
 }
 
@@ -155,7 +166,8 @@ export class WebglSlot {
 
   /**
    * Out of view: rendering held first, then WebGL released (the DOM renderer xterm puts in draws nothing yet).
-   * Back in view: WebGL loaded while still held, then released, so the rows are drawn once, by the renderer in view.
+   * Back in view: WebGL loaded while still held, then released, so the rows are drawn by the renderer in view, at once
+   * (the gate's `paint`): the first frame that shows the terminal has them.
    */
   setVisible(visible: boolean): void {
     if (this.hidden === !visible) return
@@ -167,7 +179,9 @@ export class WebglSlot {
     }
     this.load()
     this.gate.release()
-    // The new renderer starts blank: paint every row.
-    if (this.handle && this.term.element) this.term.refresh(0, this.term.rows - 1)
+    // The new renderer starts blank: paint every row now, so the frame that shows the terminal has them.
+    if (!this.handle || !this.term.element) return
+    if (this.gate.paint) this.gate.paint()
+    else this.term.refresh(0, this.term.rows - 1)
   }
 }
