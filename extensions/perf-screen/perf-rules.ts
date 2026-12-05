@@ -125,7 +125,7 @@ function rendererBand(get: PerfGet, since: number): Band {
     cells: !r ? [] : [
       cell('Quadros longos', count(t.longCount), t.longCount > 0 ? 'warn' : 'ok'),
       cell('Quadro mais longo', t.longCount > 0 || t.longMax > 0 ? fmtMs(t.longMax) : DASH, lagTone(t.longMax)),
-      cell('Intervalo entre quadros (máx)', fmtMs(t.rafGapMax), lagTone(t.rafGapMax)),
+      cell('Atraso de quadro (máx)', fmtMs(t.rafGapMax), lagTone(t.rafGapMax)),
       cell('Atraso de timer (máx)', fmtMs(t.timerLagMax), lagTone(t.timerLagMax)),
       echoCell('Eco tecla→dado, shell', echo?.shell),
       echoCell('Eco tecla→dado, agente', echo?.agent),
