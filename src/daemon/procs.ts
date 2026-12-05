@@ -151,6 +151,8 @@ export interface ProcEvent {
   code?: number
   /** ended: the real time of the exit (run.json); `ts` is when tetherd recorded it. */
   at?: string
+  /** ended: the last memory sample of the run (MB, the tree's working set), so a stopped process still tells what it used. */
+  memoryMB?: number
   /** ended: why the run ended; use-released: why the use ended. */
   cause?: EndCause | UseEndCause
   message?: string
@@ -189,6 +191,8 @@ export interface ProcState {
   ports?: { port: number; listening: boolean }[]
   /** Working set of the process tree, from the last memory sample (live processes only). */
   memoryMB?: number
+  /** A process that ended: what the run used by its last memory sample (absent when it ended before any sample). */
+  lastMemoryMB?: number
   /** Uses in force. */
   uses?: UseView[]
   /** Runs outside tether and was adopted (`pid` is the adopted one; no run, no log, no exit code). */
@@ -335,6 +339,7 @@ export function deriveState(card: ProcCard, events: ProcEvent[], live: { runFile
   }
   const end = r.ended
   s.exit = { ...(typeof end.code === 'number' ? { code: end.code } : {}), at: end.at ?? end.ts, cause: (end.cause as EndCause | undefined) ?? 'own' }
+  if (typeof end.memoryMB === 'number') s.lastMemoryMB = end.memoryMB
   if (end.cause === 'requested') {
     s.status = 'stopped'
     if (r.request?.by) s.stoppedBy = r.request.by

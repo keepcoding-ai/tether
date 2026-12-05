@@ -60,6 +60,7 @@ export function captureFocus(inside: boolean, hit: FocusHit | undefined): FocusK
   if (hit?.row !== undefined) return { scope: 'row', id: hit.row, ...(hit.ctl !== undefined ? { ctl: hit.ctl } : {}) }
   if (hit?.port !== undefined) return { scope: 'port', id: hit.port, ...(hit.ctl !== undefined ? { ctl: hit.ctl } : {}) }
   if (hit?.view !== undefined) return { scope: 'head', ctl: hit.view }
+  if (hit?.ctl?.startsWith('sort-')) return { scope: 'head', ctl: hit.ctl }   // the sort buttons of the board's header
   if (hit?.ctl === 'refresh') return { scope: 'bar', ctl: 'refresh' }
   return { scope: 'other' }
 }

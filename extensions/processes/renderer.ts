@@ -23,9 +23,9 @@ import type { PortRow } from '../../src/daemon/ports.ts'
 import type { ProcEvent, ProcState } from '../../src/daemon/procs.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import {
-  ACTION_LABELS, chipOf, commandLine, EMPTY_TEXT, fichaView, FORCE_REASON, FORGET_ALL_CONFIRM, FORGET_ALL_LABEL, FORGET_CONFIRM, FORGOTTEN, HOLD_DURATION, HOLD_PURPOSE, inUseDialog,
-  markOf, memoryText, MENU_LABELS, menuActions, NO_OUTPUT, othersUses, portRowView, portViews, procBadge, procGroups, type RowAction,
-  rowActions, runSeparator, summaryText, timelineItem, untilText, WAIT_MS, waitingText, whenText, type MenuAction,
+  ACTION_LABELS, canFreeMemory, chipOf, commandLine, EMPTY_TEXT, fichaView, FORCE_REASON, FORGET_ALL_CONFIRM, FORGET_ALL_LABEL, FORGET_CONFIRM, FORGOTTEN, HOLD_DURATION, HOLD_PURPOSE, inUseDialog,
+  FREE_MEMORY_TEXT, FREE_MEMORY_TIP, markOf, memoryLabel, MENU_LABELS, menuActions, NO_OUTPUT, othersUses, portRowView, portViews, procBadge, procGroups, type RowAction,
+  rowActions, runSeparator, SORT_LABELS, type SortId, summaryText, systemMemoryText, timelineItem, untilText, WAIT_MS, waitingText, whenText, type MenuAction,
 } from './proc-rules.ts'
 import { procAfarBadge } from './proc-afar.ts'
 import { captureFocus, restoreFocus, ScrollKeep, type FocusHit, type Focusable, type PadTree } from './pad-keep.ts'
@@ -53,6 +53,7 @@ const firstLine = (text: string): string => text.split('\n')[0] ?? text
 const keyed = <E extends HTMLElement>(e: E, key: string): E => { e.dataset.keep = key; return e }
 const paneIdOf = (name: string): string => `${PROCESS_PANE_PREFIX}${name}`
 const MINUTE = 60_000
+const SYS_MEMORY_EVERY_MS = 15_000
 
 type View = 'procs' | 'ports'
 
@@ -67,6 +68,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   let ports: PortRow[] | undefined
   let portsError: string | undefined
   let lastBadge: ReturnType<typeof procBadge>
+  /** The machine's memory as tetherd last said it (the header); read while a pad is shown. */
+  let sysMem: { freeMB: number; totalMB: number } | undefined
 
   // ---------- acts ----------
 
@@ -241,7 +244,14 @@ export function activate(ui: TetherUi): IDisposable[] {
         parts.push(a)
       } else parts.push(el('span', 'pr-port', v.text))
     }
-    if (p.memoryMB !== undefined && (p.status === 'running' || p.status === 'stopping')) parts.push(el('span', 'pr-mem', memoryText(p.memoryMB)))
+    const mem = memoryLabel(p)
+    if (mem) { const m = el('span', 'pr-mem', mem); m.dataset.role = 'memory'; parts.push(m) }
+    if (canFreeMemory(p)) {
+      const s = el('span', 'pr-suggest', FREE_MEMORY_TEXT)
+      s.dataset.role = 'free-memory'
+      s.title = FREE_MEMORY_TIP
+      parts.push(s)
+    }
     parts.forEach((part, i) => { if (i) into.append(el('span', 'pr-sep', '·')); into.append(part) })
   }
   function people(p: ProcState, into: HTMLElement): void {
@@ -291,11 +301,19 @@ export function activate(ui: TetherUi): IDisposable[] {
   // ---------- the pad ----------
 
   let clock: ReturnType<typeof setInterval> | undefined
-  /** Relative times tick once a minute, only while a pad is shown. */
+  let memClock: ReturnType<typeof setInterval> | undefined
+  /** Free memory of the machine: asked of tetherd, kept for the header (a failed read keeps the last one). */
+  async function loadSysMem(): Promise<void> {
+    const r = await ui.procs.memory()
+    if (r.t === 'ok' && r.memory) { sysMem = r.memory; redraw() }
+  }
+  /** Relative times tick once a minute and the machine's memory is read every 15 s, only while a pad is shown. */
   const syncClock = (): void => {
     const shown = [...pads].some(p => p.visible)
     if (shown && !clock) clock = setInterval(() => { for (const p of pads) if (p.visible) p.draw() }, MINUTE)
     if (!shown && clock) { clearInterval(clock); clock = undefined }
+    if (shown && !memClock) { void loadSysMem(); memClock = setInterval(() => { void loadSysMem() }, SYS_MEMORY_EVERY_MS) }
+    if (!shown && memClock) { clearInterval(memClock); memClock = undefined }
   }
   async function loadPorts(): Promise<void> {
     const r = await ui.procs.ports()
@@ -307,15 +325,23 @@ export function activate(ui: TetherUi): IDisposable[] {
     readonly element = el('div', 'pr-pad')
     visible = false
     view: View
+    sort: SortId
     private flashName: string | undefined
     constructor(state: unknown) {
       this.element.dataset.pad = PAD_ID
       this.view = (state as { view?: View } | undefined)?.view === 'ports' ? 'ports' : 'procs'
+      this.sort = (state as { sort?: SortId } | undefined)?.sort === 'memory' ? 'memory' : 'name'
       pads.add(this)
       this.draw()
       if (this.view === 'ports') void loadPorts()
     }
-    serialize(): unknown { return { view: this.view } }
+    serialize(): unknown { return { view: this.view, sort: this.sort } }
+    setSort(s: SortId): void {
+      if (this.sort === s) return
+      this.sort = s
+      this.host?.persist()
+      this.draw()
+    }
     focus(): void { this.element.querySelector<HTMLElement>('button')?.focus() }
     setVisible(visible: boolean): void {
       this.visible = visible
@@ -367,7 +393,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         .map(b => ({ ctl: b.dataset.action ?? b.dataset.keep ?? b.dataset.view ?? '', el: b }))
       return {
         controls: (scope, id) => named(scope === 'row' ? `.pr-row[data-proc="${CSS.escape(id)}"] button` : `.pr-port-row[data-port="${CSS.escape(id)}"] button`),
-        fixed: scope => named(scope === 'head' ? '.pr-chipbtn[data-view]' : '.pr-ports-bar button'),
+        fixed: scope => named(scope === 'head' ? '.pr-chipbtn[data-view], .pr-chipbtn[data-keep^="sort-"]' : '.pr-ports-bar button'),
       }
     }
     /** The bars of the rows on screen: disposed when the tree is rebuilt or the pad goes. */
@@ -392,13 +418,31 @@ export function activate(ui: TetherUi): IDisposable[] {
         b.setAttribute('aria-pressed', String(this.view === v))
         toggle.append(b)
       }
-      head.append(summary, toggle)
+      const tools = el('div', 'pr-head-tools')
+      tools.append(toggle)
+      if (this.view === 'procs') {
+        const sys = el('span', 'pr-sysmem', sysMem ? systemMemoryText(sysMem) : '')
+        sys.dataset.role = 'sysmem'
+        if (sysMem) sys.dataset.freeMb = String(sysMem.freeMB)
+        const sort = el('div', 'pr-toggle')
+        sort.setAttribute('role', 'group')
+        sort.setAttribute('aria-label', 'Ordenar')
+        sort.dataset.role = 'sort'
+        for (const s of ['name', 'memory'] as const) {
+          const b = keyed(button('pr-chipbtn', `Ordenar: ${SORT_LABELS[s].toLowerCase()}`, () => this.setSort(s)), `sort-${s}`)
+          b.dataset.sort = s
+          b.setAttribute('aria-pressed', String(this.sort === s))
+          sort.append(b)
+        }
+        tools.append(sort, sys)
+      }
+      head.append(summary, tools)
       root.append(head)
       const body = el('div', 'pr-body')
       root.append(body)
       if (this.view === 'ports') this.drawPorts(body)
       else if (!list.length) body.append(el('p', 'pr-empty', EMPTY_TEXT))
-      else for (const g of procGroups(list, now)) {
+      else for (const g of procGroups(list, now, this.sort)) {
         const section = el('section', 'pr-group')
         section.dataset.group = g.id
         const h = el('h3', 'pr-group-head', g.title)
@@ -756,6 +800,9 @@ export function activate(ui: TetherUi): IDisposable[] {
     return {
       visible: pad.visible,
       view: pad.view,
+      sort: pad.sort,
+      sysmem: text(root.querySelector('[data-role="sysmem"]')),
+      sysmemFreeMB: Number((root.querySelector<HTMLElement>('[data-role="sysmem"]'))?.dataset.freeMb ?? NaN),
       summary: text(root.querySelector('[data-role="summary"]')),
       empty: text(root.querySelector('.pr-empty')),
       badge: lastBadge ?? null,
@@ -766,6 +813,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         count: Number(text(g.querySelector('.pr-group-head .pr-count'))),
         rows: [...g.querySelectorAll<HTMLElement>('.pr-row')].map(r => ({
           name: r.dataset.proc ?? '', status: r.dataset.status ?? '', title: r.title,
+          memory: text(r.querySelector('[data-role="memory"]')), suggest: text(r.querySelector('[data-role="free-memory"]')),
           when: text(r.querySelector('[data-role="when"]')), facts: text(r.querySelector('[data-role="facts"]')), people: text(r.querySelector('[data-role="people"]')),
           purpose: text(r.querySelector('[data-role="purpose"]')), ficha: text(r.querySelector('[data-role="ficha"]')),
           error: text(r.querySelector('[data-role="error"]')), waiting: text(r.querySelector('[data-role="waiting"]')),
@@ -824,6 +872,6 @@ export function activate(ui: TetherUi): IDisposable[] {
       redraw()
     }),
     ui.agents.onDidChange(() => redraw()),
-    { dispose: () => { if (clock) clearInterval(clock) } },
+    { dispose: () => { if (clock) clearInterval(clock); if (memClock) clearInterval(memClock) } },
   ]
 }

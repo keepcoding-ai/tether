@@ -441,6 +441,8 @@ export type Request =
   | { t: 'proc-release'; id: number; name: string; by?: ProcBy }
   /** The ports view: listening ports (managed or outside tether) and declared ones; `check`: that port only. */
   | { t: 'proc-ports'; id: number; check?: number }
+  /** The machine's memory now (os.freemem / os.totalmem, in MB): the board's header. Reply: `memory`. */
+  | { t: 'proc-memory'; id: number }
   /** Someone looked: clears `attention`. */
   | { t: 'proc-seen'; id: number; name: string }
   /**
@@ -512,6 +514,8 @@ export type Reply =
       events?: ProcEvent[]
       /** proc-ports. */
       ports?: PortRow[]
+      /** proc-memory: free and total memory of the machine tetherd runs on. */
+      memory?: { freeMB: number; totalMB: number }
       /** proc-forget: something worth telling the caller (an adopted process was left running). */
       note?: string
       /** proc-release: whether the caller had a use. */
