@@ -5,10 +5,10 @@ import { test } from 'node:test'
 import { Compartment, EditorSelection, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, type Decoration, type DecorationSet } from '@codemirror/view'
 import { ensureSyntaxTree } from '@codemirror/language'
-import { frontmatterKeys, frontmatterRange, mdLanguageSupport, type MdFrontmatterModel } from '../../app/renderer/md-editor/syntax.ts'
+import { frontmatterHang, frontmatterKeys, frontmatterRange, mdLanguageSupport, type MdFrontmatterModel } from '../../app/renderer/md-editor/syntax.ts'
 import { buildBlocks, buildInline, collapseFrontmatterFacet, modeExtension, widgetKitFacet } from '../../app/renderer/md-editor/decorate.ts'
 import { revealField } from '../../app/renderer/md-editor/reveal.ts'
-import { createWidgetKit } from '../../app/renderer/md-editor/widgets.ts'
+import { createWidgetKit, FRONTMATTER_LABEL } from '../../app/renderer/md-editor/widgets.ts'
 
 const NOTE = `---
 todo: x
@@ -62,7 +62,7 @@ test('rich + fold on: one block replacement over the frontmatter, atomic to the 
   assert.equal(rest.length, 0)
   assert.deepEqual([block!.from, block!.to], [FM.from, FM.to])
   assert.equal(block!.deco.spec.block, true)
-  assert.deepEqual(modelOf(block!.deco), { keys: ['todo', 'agente', 'para_que', 'pronto_quando', 'estado'], collapsed: true })
+  assert.deepEqual(modelOf(block!.deco), { keys: ['todo', 'agente', 'para_que', 'pronto_quando', 'estado'], collapsed: true, alone: true })
   assert.deepEqual(ranges(b.atomic).map(r => [r.from, r.to]), [[FM.from, FM.to + 1]], 'the arrows step over the block and its line break')
 })
 
@@ -76,48 +76,99 @@ test('the cursor at offset 0 (the opening fence) keeps it folded; the inline pas
 test('a selection on any line 2..n of the frontmatter reveals the source while it stays there', () => {
   for (const line of [2, 5, 11]) {
     const s = make({ collapse: true, sel: lineStart(line) })
-    assert.equal(ranges(buildBlocks(s).deco).length, 0, `line ${line}`)
+    const blocks = ranges(buildBlocks(s).deco)
+    assert.deepEqual(blocks.map(r => modelOf(r.deco)), [{ collapsed: true }, undefined], `line ${line}: the open bar (▸: the option folds) and the hidden closing fence`)
     const lineCls = ranges(buildInline(s, 0, s.doc.length).deco).filter(r => r.deco.spec.class?.includes('md-fm'))
-    assert.equal(lineCls.length, 11, `line ${line}: the source frontmatter is drawn`)
-    const toggles = ranges(buildInline(s, 0, s.doc.length).deco).filter(r => modelOf(r.deco))
-    assert.deepEqual(toggles.map(r => modelOf(r.deco)), [{ collapsed: true }], `line ${line}: the chevron alone (▸), no folded block inside the line`)
+    assert.equal(lineCls.length, 9, `line ${line}: the content lines are drawn, the fences are not`)
   }
-  assert.equal(ranges(buildBlocks(make({ collapse: true, sel: [0, NOTE.length] })).deco).length, 0, 'select all')
-  assert.equal(ranges(buildBlocks(make({ collapse: true, sel: lineStart(13) })).deco).length, 1, 'a line after the block')
+  const folded = (s: EditorState) => ranges(buildBlocks(s).deco).filter(r => modelOf(r.deco)?.keys).length
+  assert.equal(folded(make({ collapse: true, sel: [0, NOTE.length] })), 0, 'select all')
+  assert.equal(folded(make({ collapse: true, sel: lineStart(13) })), 1, 'a line after the block')
 })
 
-test('formatted and raw never fold', () => {
+test('formatted and raw never fold, and show both fences', () => {
   assert.equal(ranges(buildBlocks(make({ mode: 'formatted', collapse: true })).deco).length, 0)
   const f = make({ mode: 'formatted', collapse: true })
   const inline = ranges(buildInline(f, 0, f.doc.length).deco)
-  assert.ok(inline.some(r => r.deco.spec.class?.includes('md-fm-open')))
-  assert.ok(!inline.some(r => modelOf(r.deco)), 'no toggle outside rich')
+  assert.ok(inline.some(r => r.from === 0 && r.deco.spec.class?.includes('md-fm-open')))
+  assert.ok(inline.some(r => r.from === lineStart(11) && r.deco.spec.class?.includes('md-fm-close')))
+  assert.equal(inline.filter(r => r.deco.spec.class?.includes('md-fm')).length, 11)
+  assert.ok(!inline.some(r => modelOf(r.deco)), 'no bar outside rich')
   const raw = make({ mode: 'raw', collapse: true })
   assert.equal(raw.facet(EditorView.decorations).length, 0, 'raw has no decorations at all')
 })
 
-test('fold off: the decorations of the unfolded frontmatter, plus the toggle at the end of the opening fence', () => {
+test('rich, unfolded (option off or absent): the bar replaces the opening fence, the closing fence is hidden, both atomic', () => {
   for (const collapse of [undefined, false]) {
     const s = make({ collapse, sel: lineStart(14) })
-    assert.equal(ranges(buildBlocks(s).deco).length, 0)
+    const b = buildBlocks(s)
+    const close = lineStart(11)
+    assert.deepEqual(ranges(b.deco).map(r => [r.from, r.to, r.deco.spec.block, modelOf(r.deco)]), [[0, 3, true, { collapsed: false }], [close, close + 3, true, undefined]])
+    assert.deepEqual(ranges(b.atomic).map(r => [r.from, r.to]), [[0, 4], [close - 1, close + 4]], 'each fence with the line break that joins it to the text')
     const inline = ranges(buildInline(s, 0, s.doc.length).deco)
-    assert.equal(inline.filter(r => r.deco.spec.class?.includes('md-fm')).length, 11)
-    const toggles = inline.filter(r => modelOf(r.deco))
-    assert.deepEqual(toggles.map(r => [r.from, r.to, modelOf(r.deco)!.collapsed]), [[3, 3, false]])
+    const fm = inline.filter(r => r.deco.spec.class?.includes('md-fm'))
+    assert.deepEqual(fm.map(r => r.from), [2, 3, 4, 5, 6, 7, 8, 9, 10].map(lineStart), 'only the content lines are in the box')
+    assert.ok(fm.at(-1)!.deco.spec.class.includes('md-fm-close'), 'the last content line closes the box')
+    assert.ok(!fm.some(r => r.deco.spec.class.includes('md-fm-open')))
+    assert.ok(!inline.some(r => r.from < 4 && r.deco.spec.class === 'md-mark'), 'no fence mark under the bar')
   }
+})
+
+test('an empty frontmatter is the bar alone, atomic to the next line', () => {
+  const doc = '---\n---\n\nText.\n'
+  const s = make({ doc, sel: 9 })
+  const b = buildBlocks(s)
+  assert.deepEqual(ranges(b.deco).map(r => [r.from, r.to, modelOf(r.deco)]), [[0, 7, { collapsed: false, alone: true }]])
+  assert.deepEqual(ranges(b.atomic).map(r => [r.from, r.to]), [[0, 8]])
+  assert.deepEqual(ranges(buildInline(s, 0, s.doc.length).deco).filter(r => r.deco.spec.class?.includes('md-fm')), [])
+  const folded = buildBlocks(make({ doc, sel: 9, collapse: true }))
+  assert.deepEqual(ranges(folded.deco).map(r => modelOf(r.deco)), [{ keys: [], collapsed: true, alone: true }])
+})
+
+test('the hanging indent of the content lines: under the text, 2 more on a top-level key', () => {
+  assert.equal(frontmatterHang('todo: x'), 2, 'top-level key')
+  assert.equal(frontmatterHang('why: >-'), 2)
+  assert.equal(frontmatterHang('  O Guga vê cada prancheta'), 2, 'folded scalar line: under its text')
+  assert.equal(frontmatterHang('  indented: no'), 2, 'nested key: under its text')
+  assert.equal(frontmatterHang('  - as dez pranchetas'), 4, 'nested list item: after the dash')
+  assert.equal(frontmatterHang('- item'), 2, 'list item at column 0')
+  assert.equal(frontmatterHang('# comment'), 0)
+  assert.equal(frontmatterHang('    deep: x\r'), 4)
+  const s = make({ sel: lineStart(14) })
+  const hang = new Map(ranges(buildInline(s, 0, s.doc.length).deco).filter(r => r.deco.spec.class?.includes('md-fm')).map(r => [r.from, r.deco.spec.attributes?.style]))
+  assert.equal(hang.get(lineStart(2)), '--md-hang:2ch')
+  assert.equal(hang.get(lineStart(5)), '--md-hang:2ch')
+  assert.equal(hang.get(lineStart(6)), '--md-hang:2ch')
+  assert.equal(hang.get(lineStart(7)), undefined, 'a comment does not hang')
+  assert.equal(hang.get(lineStart(9)), '--md-hang:4ch')
+  const f = make({ mode: 'formatted', sel: lineStart(14) })
+  assert.ok(!ranges(buildInline(f, 0, f.doc.length).deco).some(r => r.deco.spec.attributes?.style?.includes('--md-hang')), 'formatted keeps its lines as they were')
+})
+
+test('Backspace and Delete with a plain cursor never remove a hidden fence; a selection over it deletes', () => {
+  const close = lineStart(11)
+  const del = (s: EditorState, from: number, to: number, userEvent: string) => s.update({ changes: { from, to }, userEvent }).state.doc.toString()
+  for (const collapse of [false, true]) {
+    assert.equal(del(make({ collapse, sel: lineStart(2) }), 0, 4, 'delete.backward'), NOTE, `collapse ${collapse}: Backspace at the first content line`)
+    assert.equal(del(make({ collapse, sel: close - 1 }), close - 1, close + 4, 'delete.forward'), NOTE, 'Delete at the end of the last content line')
+    assert.equal(del(make({ collapse, sel: close + 4 }), close - 1, close + 4, 'delete.backward'), NOTE, 'Backspace on the line after the block')
+  }
+  assert.notEqual(del(make({ sel: lineStart(3) }), lineStart(3) - 1, lineStart(3), 'delete.backward'), NOTE, 'a Backspace between content lines deletes')
+  assert.equal(del(make({ sel: [0, lineStart(3)] }), 0, lineStart(3), 'delete.selection'), NOTE.slice(lineStart(3)), 'a selection over the fence deletes it')
+  assert.equal(del(make({ mode: 'formatted', sel: lineStart(2) }), 3, 4, 'delete.backward'), NOTE.slice(0, 3) + NOTE.slice(4), 'formatted: the fences are plain text')
 })
 
 test('the block field follows the option through its compartment, and the document never changes', () => {
   const c = new Compartment()
-  const blocks = (s: EditorState) => s.facet(EditorView.decorations).filter((d): d is DecorationSet => typeof d !== 'function').reduce((n, d) => n + ranges(d).filter(r => r.deco.spec.block).length, 0)
+  const bars = (s: EditorState) => s.facet(EditorView.decorations).filter((d): d is DecorationSet => typeof d !== 'function').flatMap(d => ranges(d).map(r => modelOf(r.deco)).filter(m => m))
   let s = make({}, c.of(collapseFrontmatterFacet.of(false)))
-  assert.equal(blocks(s), 0)
+  assert.deepEqual(bars(s), [{ collapsed: false }])
   s = s.update({ effects: c.reconfigure(collapseFrontmatterFacet.of(true)) }).state
-  assert.equal(blocks(s), 1)
+  assert.deepEqual(bars(s), [{ keys: ['todo', 'agente', 'para_que', 'pronto_quando', 'estado'], collapsed: true, alone: true }])
   s = s.update({ selection: EditorSelection.cursor(lineStart(3)) }).state
-  assert.equal(blocks(s), 0, 'revealed by the selection')
+  assert.deepEqual(bars(s), [{ collapsed: true }], 'revealed by the selection')
   s = s.update({ selection: EditorSelection.cursor(lineStart(14)) }).state
-  assert.equal(blocks(s), 1, 'folded again when the selection leaves')
+  assert.equal(bars(s)[0]!.keys?.length, 5, 'folded again when the selection leaves')
   assert.equal(s.doc.toString(), NOTE)
 })
 
@@ -142,21 +193,18 @@ const press = (el: FakeEl) => {
   return prevented
 }
 
-test('a press on the fold asks the host for the inverse state and changes nothing itself', () => {
+test('the bar in both states: aria-expanded, title, label, keys only when folded; a press asks the host for the inverse', () => {
   const view = { dom: { ownerDocument: fakeDocument() } } as unknown as EditorView
   asked.length = 0
-  const folded = kit.frontmatter({ keys: ['todo', 'estado'], collapsed: true }).toDOM(view) as unknown as FakeEl
-  assert.equal(folded.className, 'md-fm-collapsed')
-  const [chevron, names] = folded.children as FakeEl[]
-  assert.deepEqual([chevron!.textContent, chevron!.attrs['aria-expanded'], chevron!.title], ['▸', 'false', 'Expandir frontmatter'])
-  assert.equal(names!.textContent, 'todo · estado')
+  const folded = kit.frontmatter({ keys: ['todo', 'estado'], collapsed: true, alone: true }).toDOM(view) as unknown as FakeEl
+  assert.deepEqual([folded.tag, folded.type, folded.className, folded.attrs['aria-expanded'], folded.title], ['button', 'button', 'md-fm-bar', 'false', 'Expandir frontmatter'])
+  assert.deepEqual((folded.children as FakeEl[]).map(c => [c.className, c.textContent]), [['md-fm-chevron', '▸'], ['md-fm-label', FRONTMATTER_LABEL], ['md-fm-keys', 'todo · estado']])
   assert.ok(press(folded), 'the press does not move the selection')
   const open = kit.frontmatter({ collapsed: false }).toDOM(view) as unknown as FakeEl
-  assert.deepEqual([open.textContent, open.attrs['aria-expanded'], open.title], ['▾', 'true', 'Recolher frontmatter'])
+  assert.deepEqual([open.className, open.attrs['aria-expanded'], open.title], ['md-fm-bar md-fm-bar-open', 'true', 'Recolher frontmatter'])
+  assert.deepEqual((open.children as FakeEl[]).map(c => [c.className, c.textContent]), [['md-fm-chevron', '▾'], ['md-fm-label', FRONTMATTER_LABEL]], 'no key list under an open bar')
   press(open)
   assert.deepEqual(asked, [false, true])
-  const ahead = kit.frontmatter({ collapsed: true }).toDOM(view) as unknown as FakeEl
-  assert.deepEqual([ahead.className, ahead.textContent], ['md-fm-chevron', '▸'], 'without keys: the chevron alone, even folded')
-  const empty = kit.frontmatter({ keys: [], collapsed: true }).toDOM(view) as unknown as FakeEl
-  assert.equal((empty.children[1] as FakeEl).textContent, 'frontmatter')
+  const empty = kit.frontmatter({ keys: [], collapsed: true, alone: true }).toDOM(view) as unknown as FakeEl
+  assert.equal(empty.children.length, 2, 'no keys: chevron and label')
 })
