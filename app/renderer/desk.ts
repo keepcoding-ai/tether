@@ -83,6 +83,8 @@ function frameOfView(viewId: string): { desk: Desk; frame: Frame } | undefined {
 /** One frame: a gridview cell owning a dockview. */
 class Frame extends GridviewPanel {
   dock!: DockviewApi
+  /** The `.frame-dock` element, the card the dockview lives in. */
+  dockEl!: HTMLElement
   private readonly desk: Desk
 
   constructor(id: string, desk: Desk) {
@@ -94,6 +96,7 @@ class Frame extends GridviewPanel {
   protected getComponent(): IFrameworkPart {
     const el = document.createElement('div')
     el.className = 'frame-dock'
+    this.dockEl = el
     this.element.append(el)
     this.dock = createDockview(el, { ...this.desk.host.dockviewOptions(), theme: this.desk.theme })
     for (const side of SIDES) this.element.append(this.desk.plusButton('frame', side, this.id))
@@ -164,6 +167,13 @@ export class Desk {
   /** Dockview events of a frame, wired once its dockview exists (during the frame's init). */
   wireFrame(frame: Frame): void {
     this.frames.set(frame.id, frame)
+    // A frame split in two or more groups is drawn as separate cards (styles.css `.frame-dock.split`): dockview has a sash
+    // exactly then. A class set when the groups change, not a `:has(.dv-sash)` on the frame: that one is asked again on
+    // every node that changes inside the frame. The layout event (a microtask later) covers a restored layout.
+    const paintSplit = (): void => { frame.dockEl.classList.toggle('split', frame.dock.groups.length > 1) }
+    frame.dock.onDidAddGroup(paintSplit)
+    frame.dock.onDidRemoveGroup(paintSplit)
+    frame.dock.onDidLayoutChange(paintSplit)
     frame.dock.onDidLayoutChange(e => this.host.onLayoutChange(e.reasons))
     frame.dock.onDidAddPanel(() => this.host.onPanelsChange())
     frame.dock.onDidRemovePanel(() => {

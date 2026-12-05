@@ -513,15 +513,16 @@ body.drawer-open #pads .frame-dock { opacity: .45; filter: blur(1.5px); }
 /* Flush to the icon strip: on a side whose strip is showing and whose pad is closed, the desk's outermost frame touches the
    strip (zero margin there), so icon-to-frame equals icon-to-window-edge, as a pad's card does. --desk-ext-l/r is how far
    the desk's half-gutter is given up on that side: the padding shrinks and the grid grows into it, so the outer cards sit
-   at the desk's border and the aura (drawn inside the card) stays whole. An open pad keeps the full --gap to the desk. */
+   at the desk's border and the aura (drawn inside the card) stays whole. An open pad keeps the full --gap to the desk.
+   sidebars.ts marks the side on the workbench (`.flush-left`, `.flush-right`): a class, not a `:has()` on the workbench. */
 #dock .desk {
   padding-left: calc(var(--gap) / 2 - var(--desk-ext-l, 0px)); padding-right: calc(var(--gap) / 2 - var(--desk-ext-r, 0px));
 }
 #dock .desk > .desk-grid {
   margin-left: calc(var(--desk-ext-l, 0px) * -1); width: calc(100% + var(--desk-ext-l, 0px) + var(--desk-ext-r, 0px));
 }
-#workbench:has(> #sidebar-left:not([hidden]):not(.open)) #dock { --desk-ext-l: calc(var(--gap) / 2); }
-#workbench:has(> #sidebar-right:not([hidden]):not(.open)) #dock { --desk-ext-r: calc(var(--gap) / 2); }
+#workbench.flush-left #dock { --desk-ext-l: calc(var(--gap) / 2); }
+#workbench.flush-right #dock { --desk-ext-r: calc(var(--gap) / 2); }
 .frame { position: relative; }
 .frame-dock {
   position: absolute; inset: calc(var(--gap) / 2); overflow: hidden;
@@ -578,26 +579,29 @@ body.drawer-open #pads .frame-dock { opacity: .45; filter: blur(1.5px); }
   --dv-paneview-header-border-color: var(--border);
   --dv-scrollbar-background-color: var(--bg-hover);
 }
-/* --- groups as separate cards (a frame split into two or more groups: a .dv-sash exists only then) ---
+/* --- groups as separate cards (a frame split into two or more groups: desk.ts marks it `.split`; a class and not
+   `:has(.dv-sash)`, which Blink asks again on every node that changes inside the frame, restyling the whole frame) ---
    The frame stops being the card: its own fill becomes the window ground (--desk-bg, the icon strip's) and each group
    is a card with its own subtle border and an 8 px radius. The gutter is --gap: half of it of padding on each leaf
    (so two neighbours are --gap apart), and the desk-level frame loses its inset to make up for the outer half. The
    sash stays draggable: it is widened to the gutter and centred on it, as the desk's own sashes between frames. */
-.frame-dock:has(.dv-sash) { --frame-radius: 8px; background: var(--desk-bg); }
-body:not([data-builder="true"]) .frame-dock:has(.dv-sash) { border-color: transparent; }
-.desk-grid .frame-dock:has(.dv-sash) { inset: 0; }
-.frame-dock:has(.dv-sash) .dv-split-view-container > .dv-view-container > .dv-view:has(> .dv-groupview) { padding: calc(var(--gap) / 2); }
-.frame-dock:has(.dv-sash) .dv-groupview { border: 1px solid var(--frame-border); border-radius: var(--frame-radius); overflow: hidden; }
-.frame-dock:has(.dv-sash) .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash { width: var(--gap); margin-left: calc(2px - var(--gap) / 2); }
-.frame-dock:has(.dv-sash) .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash { height: var(--gap); margin-top: calc(2px - var(--gap) / 2); }
-.frame-dock:has(.dv-sash) .dv-view::before { background-color: transparent !important; }
+.frame-dock.split { --frame-radius: 8px; background: var(--desk-bg); }
+body:not([data-builder="true"]) .frame-dock.split { border-color: transparent; }
+.desk-grid .frame-dock.split { inset: 0; }
+.frame-dock.split .dv-split-view-container > .dv-view-container > .dv-view:has(> .dv-groupview) { padding: calc(var(--gap) / 2); }
+.frame-dock.split .dv-groupview { border: 1px solid var(--frame-border); border-radius: var(--frame-radius); overflow: hidden; }
+.frame-dock.split .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash { width: var(--gap); margin-left: calc(2px - var(--gap) / 2); }
+.frame-dock.split .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash { height: var(--gap); margin-top: calc(2px - var(--gap) / 2); }
+.frame-dock.split .dv-view::before { background-color: transparent !important; }
 /* --- surfaces per group: a terminal group sits on the deepest tone (--frame-bg, the one xterm is painted with: app/shared/theme.ts
    FRAME_BACKGROUND), any other group (a channel, a preview, a note, an app) one step lighter on dark. A group is a
-   terminal when its visible content holds a .panel (panel.ts). Descendants that read var(--frame-bg) follow the group. --- */
+   terminal when its visible content holds a .panel (panel.ts), the content of the pane's shell (pane-shell.ts): the `:has()`
+   names the whole child chain, so only those three levels are watched, never what changes inside the pane. Descendants that
+   read var(--frame-bg) follow the group. --- */
 .dv-theme-tether { --surface-term: var(--frame-bg); --surface-lift: 5%; --surface-content: color-mix(in srgb, var(--fg) var(--surface-lift), var(--frame-bg)); }
 :root[data-theme="light"] .dv-theme-tether { --surface-lift: 0%; }
 .dv-groupview { --group-body: var(--surface-content); --frame-bg: var(--group-body); --dv-group-view-background-color: var(--group-body); }
-.dv-groupview:has(> .dv-content-container .panel) { --group-body: var(--surface-term); }
+.dv-groupview:has(> .dv-content-container > .pane-shell > .panel) { --group-body: var(--surface-term); }
 /* --- tab bar with a fill of its own on every group: between the window ground and the body, so it never reads as a
    footer of the group above; the active tab takes the body's colour (it opens into it) and carries a line under it:
    the desk's colour on the active group, the same line faded on the others. --- */
@@ -1042,14 +1046,16 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ab-sp[data-drop="left"] { box-shadow: inset 2px 0 0 var(--accent); }
 .ab-sp[data-drop="right"] { box-shadow: inset -2px 0 0 var(--accent); }
 /* One slot on the right of a row that takes marks: the shortcut at rest, the three marks under the pointer (or the keyboard's
-   focus), one over the other. The slot is as wide as the wider of the two, so hovering changes nothing in size or place. */
+   focus), one over the other. The slot is as wide as the wider of the two, so hovering changes nothing in size or place.
+   Under the pointer the slot itself is hidden and the marks shown again: a rule ending in `> :not(.ctx-marks)` after a
+   `:has()` names no element, and Blink then restyles the whole subtree of every element a `:has()` hangs on. */
 :is(#ctx-menu, #app-menu) li .ctx-slot { margin-left: auto; display: grid; justify-items: end; align-items: center; padding-left: 14px; }
 :is(#ctx-menu, #app-menu) li .ctx-slot > * { grid-area: 1 / 1; }
 :is(#ctx-menu, #app-menu) li .ctx-slot kbd { margin-left: 0; padding-left: 0; }
 :is(#ctx-menu, #app-menu) li .ctx-slot + .sub-arrow { margin-left: 4px; }
 :is(#ctx-menu, #app-menu) li .ctx-marks { display: flex; visibility: hidden; }
 :is(#ctx-menu, #app-menu) li:is(:hover, :focus-visible):not(:has(> ul.submenu:hover)) > .ctx-slot > .ctx-marks { visibility: visible; }
-:is(#ctx-menu, #app-menu) li:is(:hover, :focus-visible):not(:has(> ul.submenu:hover)) > .ctx-slot > :not(.ctx-marks) { visibility: hidden; }
+:is(#ctx-menu, #app-menu) li:is(:hover, :focus-visible):not(:has(> ul.submenu:hover)) > .ctx-slot { visibility: hidden; }
 :is(#ctx-menu, #app-menu) li .ctx-mark { display: grid; place-items: center; padding: 3px; border: 0; border-radius: 3px; background: none; line-height: 0; color: var(--fg-dim); cursor: pointer; }
 :is(#ctx-menu, #app-menu) li .ctx-mark:hover { background: var(--bg-hover); color: var(--fg); }
 :is(#ctx-menu, #app-menu) li .ctx-mark .ph { width: 13px; height: 13px; color: inherit; }
