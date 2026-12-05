@@ -21,6 +21,7 @@ import type { ElectronApplication, Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { ctxRows, revealCtxItem } from './ctx-menu-helpers.ts'
 import { FAKE_SOUL_CMD as FAKE_SOUL, daemonMain, inBrowser, launchHidden, pidAlive, rawCdp, root, sleep } from './browser-kit.ts'
 
 type Pane = { id: string; tabId?: string; owner?: string; control: string; controlText: string; tone: string; actions: { pin: string; label: string }[] }
@@ -130,8 +131,18 @@ test('browser: the person gives her tab to an agent; it reloads clean first, the
     // ---- 2. the tab's menu → "Entregar a um agente…" → the picker → the question ----
     await win.locator(`.tether-tab[data-slot="${paneId}"]`).click({ button: 'right' })
     await win.waitForSelector('#ctx-menu li')
-    const menu = await win.locator('#ctx-menu li[role=menuitem]').allTextContents()
-    assert.ok(menu[0]?.includes('Entregar a um agente…'), `first row of her tab's menu: ${menu.join(' | ')}`)
+    // The menu is grouped: "Entregar a um agente…" is the agent group's only row (inline); the link and the address live in "Pasta e link".
+    const root = await ctxRows(win)
+    // The one row with no text is the strip of pins on top (the core's, as on every menu); under it no empty row, and no
+    // separator that leads, trails or doubles.
+    const below = await ctxRows(win, '#ctx-menu > li:not(.ctx-strip)')
+    assert.ok(below.length > 0 && !below.includes('') && below.at(-1) !== '—' && !below.some((t, i) => t === '—' && below[i + 1] === '—'), `her tab's root: ${root.join(' | ')}`)
+    assert.equal(await win.locator('#ctx-menu > li').first().getAttribute('class'), 'ctx-strip', `her tab's root: ${root.join(' | ')}`)
+    assert.ok(root.includes('Entregar a um agente…'), `her tab's root: ${root.join(' | ')}`)
+    assert.ok(root.includes('Pasta e link'), `her tab's root: ${root.join(' | ')}`)
+    assert.ok(!root.includes('Copiar endereço') && !root.includes('Copiar link do painel'), `link and address stay out of the root: ${root.join(' | ')}`)
+    assert.equal(await (await revealCtxItem(win, 'Copiar endereço')).count(), 1, 'the address row is inside the "Pasta e link" submenu')
+    assert.equal(await (await revealCtxItem(win, 'Copiar link do painel')).count(), 1, 'the link row is inside the "Pasta e link" submenu')
     await win.locator('#ctx-menu li', { hasText: 'Entregar a um agente…' }).click()
     const picker = win.locator('dialog.picker')
     await picker.waitFor()

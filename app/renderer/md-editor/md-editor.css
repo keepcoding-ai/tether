@@ -137,6 +137,19 @@
 .md-mode-rich .cm-line.md-fm { background: var(--md-fm-bg); padding: 0 14px; }
 .md-mode-rich .cm-line.md-fm-open { border-radius: 8px 8px 0 0; padding-top: 4px; }
 .md-mode-rich .cm-line.md-fm-close { border-radius: 0 0 8px 8px; padding-bottom: 4px; }
+/* The frontmatter fold: the chevron floats at the right of the opening fence (out of the text flow, so no YAML column
+   moves); folded, the whole block is one line of the same box with the top-level key names, cut with an ellipsis. */
+.md-mode-rich .cm-line.md-fm-open { position: relative; }
+.md-mode-rich .md-fm-chevron {
+  font: inherit; color: var(--fg-dim); background: none; border: 0; padding: 0 2px; margin: 0; cursor: pointer; line-height: inherit;
+}
+.md-mode-rich .md-fm-chevron:hover { color: var(--fg); }
+.md-mode-rich .cm-line.md-fm-open > .md-fm-chevron { position: absolute; right: 10px; top: 4px; }
+.md-mode-rich .md-fm-collapsed {
+  display: flex; gap: 8px; align-items: baseline; background: var(--md-fm-bg); border-radius: 8px; padding: 4px 14px; cursor: pointer;
+  font-family: var(--md-font, var(--mono)); font-size: calc(var(--md-size, 14px) - 1.5px); line-height: 1.5; font-weight: var(--md-weight, 400);
+}
+.md-mode-rich .md-fm-keys { color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .md-mode-rich .cm-line.md-fence { padding: 0 14px; }
 .md-mode-rich .cm-line.md-fence-open { border-radius: 8px 8px 0 0; padding-top: 4px; }
 .md-mode-rich .cm-line.md-fence-close { border-radius: 0 0 8px 8px; padding-bottom: 4px; }

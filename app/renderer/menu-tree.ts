@@ -38,6 +38,12 @@ export interface MenuTreeOps<I> {
    * and runs nothing. Absent: a heading with the group's name.
    */
   hiddenGroupRow?(group: I): I
+  /**
+   * A row that stays with the close (a danger row, as "Encerrar canal…"). When the input's last stretch holds a close row and
+   * every other row of it stays last, those rows join the close block, before the close rows: the settings block ("Ações
+   * rápidas…") then comes before the whole stretch. Absent: no row stays with the close.
+   */
+  staysLast?(item: I): boolean
 }
 
 export interface MenuTreeOptions {
@@ -45,11 +51,14 @@ export interface MenuTreeOptions {
   level?: LevelInput
 }
 
+/** A run of headings with no row between them: drawn together over the first row they govern. */
+interface Heading { key: number; texts: readonly string[] }
+
 /** An action of the tree: the item it came from, and where it sat (its heading, its part of a submenu). */
 interface TreeAction<I> extends Action {
   item: I
-  /** The heading over the item in the input (index among the headings, and its text), if any. */
-  heading?: { key: number; text: string }
+  /** The headings over the item in the input (index of the run of headings, and their texts in order), if any. */
+  heading?: Heading
   /** For a member of a group: the stretch of its submenu between two separators. */
   part: number
 }
@@ -98,7 +107,7 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (
   const actions: TreeAction<I>[] = []
   const groups: Group[] = []
   const groupItem = new Map<string, I>()
-  const groupHeading = new Map<string, { key: number; text: string }>()
+  const groupHeading = new Map<string, Heading>()
   /** The groups whose id is their own (a second group of the same name gets a derived id and takes no mark). */
   const markableGroups = new Set<string>()
   const layout: string[][] = [[]]
@@ -109,10 +118,13 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (
   const own = (id: string | undefined): string | undefined => (id !== undefined && !used.has(id) ? (used.add(id), id) : undefined)
   const anonId = (): string => { const id = `menu.row#${anon++}`; used.add(id); return id }
 
-  let heading: { key: number; text: string } | undefined
+  let heading: Heading | undefined
+  let lastWasHeading = false
   for (const e of entries) {
-    if (isSep(e)) { layout.push([]); heading = undefined; continue }
-    if (isHeading(e)) { heading = { key: headings++, text: e.heading }; continue }
+    if (isSep(e)) { layout.push([]); heading = undefined; lastWasHeading = false; continue }
+    // Headings in a row (a channel's owner line and its kind line) all stay, over the row that follows them.
+    if (isHeading(e)) { heading = lastWasHeading && heading ? { key: heading.key, texts: [...heading.texts, e.heading] } : { key: headings++, texts: [e.heading] }; lastWasHeading = true; continue }
+    lastWasHeading = false
     const item = e as I
     // A submenu with no item of its own (an extension's empty group) stays where it was given, drawn disabled; it takes no
     // mark, having nothing to act on.
@@ -130,10 +142,10 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (
       if (heading) groupHeading.set(gid, heading)
       layout[layout.length - 1]!.push(gid)
       let part = 0
-      let inner: { key: number; text: string } | undefined
+      let inner: Heading | undefined
       for (const c of item.children) {
         if (isSep(c)) { part++; inner = undefined; continue }
-        if (isHeading(c)) { inner = { key: headings++, text: c.heading }; continue }
+        if (isHeading(c)) { inner = { key: headings++, texts: [c.heading] }; continue }
         const child = c as I
         if (child.children) continue
         const id = own(child.id)
@@ -161,6 +173,7 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
   const state = withinLevel(written, customization)
   const { actions, groups, groupItem, groupHeading, markableGroups, layout } = read(entries, item => ops.closeKind(item))
   const r = resolve(actions, groups, state, { layout, customization })
+  const tail = trailingLast(entries, ops)
 
   const allowed = (list: readonly Mark[]): readonly Mark[] => list.filter(m => customization.marks[m])
   const rowMarks = allowed(ALL_MARKS)
@@ -180,7 +193,7 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
     for (const a of list) {
       if (part !== undefined && a.part !== part) { out.push(SEP); shown = undefined }
       part = a.part
-      if (a.heading && a.heading.key !== shown) out.push({ heading: a.heading.text })
+      if (a.heading && a.heading.key !== shown) out.push(...a.heading.texts.map(heading => ({ heading })))
       shown = a.heading?.key
       out.push(a.item)
     }
@@ -207,7 +220,7 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
     let shown: number | undefined
     for (const row of rows) {
       const heading = row.kind === 'action' ? row.action.heading : groupHeading.get(row.group.id)
-      if (heading && heading.key !== shown) out.push({ heading: heading.text })
+      if (heading && heading.key !== shown) out.push(...heading.texts.map(heading => ({ heading })))
       shown = heading?.key
       if (row.kind === 'action') out.push(row.action.item)
       // Inside "Ocultos ›" a group is its name over its rows: the drawer opens one level of submenu.
@@ -232,7 +245,11 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
   if (customization.editor) settings.push(ops.quickActionsRow())
 
   // The close block is the last one, and 'Fechar' its last row: nothing comes after it, whatever came after it in the input.
-  const rows = join([block(r.starred), ...r.body.map(b => block(b)), settings, r.close.map(a => a.item)])
+  // The rows that stay with the close leave the body (where the person's marks left them there) for the close block.
+  const stays = (row: Row<TreeAction<I>>): boolean => row.kind === 'action' && tail.has(row.action.item)
+  const body = r.body.map(b => b.filter(row => !stays(row)))
+  const withClose = r.body.flatMap(b => b.filter(stays))
+  const rows = join([block(r.starred), ...body.map(b => block(b)), settings, [...block(withClose), ...r.close.map(a => a.item)]])
 
   const strip = r.strip.map((p): TreeStripPin<I> => ({
     id: p.id,
@@ -244,6 +261,16 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
     side: p.side,
   }))
   return { strip, rows, marksOf: item => marks.get(item), customization }
+}
+
+/** The rows of the input's last stretch that stay with its close row (none when the stretch has no close or another row). */
+function trailingLast<I extends TreeItem>(entries: readonly TreeEntry<I>[], ops: MenuTreeOps<I>): Set<I> {
+  if (!ops.staysLast) return new Set()
+  const stretch = entries.slice(entries.lastIndexOf(SEP) + 1).filter(e => !isHeading(e)) as I[]
+  const closes = stretch.filter(i => !i.children && ops.closeKind(i) !== undefined)
+  const others = stretch.filter(i => !closes.includes(i))
+  if (closes.length === 0 || others.length === 0 || !others.every(i => !i.children && ops.staysLast!(i))) return new Set()
+  return new Set(others)
 }
 
 /** A group of a menu's catalog; `fixed`: its id is derived (a second group of the same name), so it takes no mark. */

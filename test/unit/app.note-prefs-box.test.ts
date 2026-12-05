@@ -201,7 +201,7 @@ test('Tab walks the controls and wraps at both ends', async () => {
   assert.equal(undoAll(n).disabled, true)
   // Nothing differs: the last control the keys reach is the last preference's own.
   const before = buttons(n).filter(b => !b.disabled)
-  assert.equal(before.at(-1)!.dataset.pref, 'fitNarrow')
+  assert.equal(before.at(-1)!.dataset.pref, 'collapseFrontmatter')
   n.setPrefOverride('richFont', 'serif')
   const reachable = buttons(n).filter(b => !b.disabled)
   const end = reachable.at(-1)!

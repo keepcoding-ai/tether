@@ -113,6 +113,8 @@ export interface NoteHost {
   getRichWidth(): NoteRichWidth
   /** Whether the rich text shrinks to a narrow tab when the tab has no choice of its own (settings.json `extensions.note.fitNarrow`). */
   getFitNarrow(): boolean
+  /** Whether the rich mode shows the frontmatter block collapsed when the tab has no choice of its own (settings.json `extensions.note.collapseFrontmatter`). */
+  getCollapseFrontmatter(): boolean
 }
 
 /** The markdown editor's look for the app's appearance (the terminal font, as the Monaco editor uses it). */
@@ -297,6 +299,7 @@ export class NotePanel implements IContentRenderer {
   richFontOverride: NoteRichFont | undefined
   richWidthOverride: NoteRichWidth | undefined
   fitNarrowOverride: boolean | undefined
+  collapseFrontmatterOverride: boolean | undefined
   /** The pane's width as last measured (undefined until measured): a narrow pane gets the outline as a box. */
   private paneWidth: number | undefined
   /** The markdown editor's cursor line (1-based), for the outline's marked section. */
@@ -410,6 +413,7 @@ export class NotePanel implements IContentRenderer {
     this.richFontOverride = note.richFont
     this.richWidthOverride = note.richWidth
     this.fitNarrowOverride = note.fitNarrow
+    this.collapseFrontmatterOverride = note.collapseFrontmatter
     this.initialView = note.view
     this.strip.setFile(this.path)
     this.createEditor()
@@ -560,6 +564,9 @@ export class NotePanel implements IContentRenderer {
       richFont: this.richFontInForce(),
       richWidth: NOTE_RICH_WIDTH_PX[this.richWidthInForce()],
       fitNarrow: this.fitNarrowInForce(),
+      collapseFrontmatter: this.collapseFrontmatterInForce(),
+      // The chevron asks for the wanted value; the tab keeps it as its own choice, the same way as the "Nesta guia" box, and the editor follows from there.
+      onToggleFrontmatter: collapsed => this.setCollapseFrontmatterOverride(collapsed),
       // Only typing goes to the model; an external edit came from it.
       onChange: change => { if (change.origin === 'user') this.mirrorToModel(change.changes, change.text); this.outline.textChanged(); this.find.refresh() },
       onSelection: sel => { this.scheduleView(); this.strip.setPosition(sel.line, sel.column, sel.selected); this.cursorLine = sel.line; this.outline.cursorMoved() },
@@ -855,6 +862,7 @@ export class NotePanel implements IContentRenderer {
       wordWrap: this.wordWrapOverride, minimap: this.minimapOverride, lineNumbers: this.lineNumbersOverride,
       outline: this.outlineOverride, outlineSide: this.outlineSideOverride,
       bigHeadings: this.bigHeadingsOverride, richFont: this.richFontOverride, richWidth: this.richWidthOverride, fitNarrow: this.fitNarrowOverride,
+      collapseFrontmatter: this.collapseFrontmatterOverride,
     }
     return Object.fromEntries(Object.entries(own).filter(([, v]) => v !== undefined))
   }
@@ -865,6 +873,7 @@ export class NotePanel implements IContentRenderer {
     return {
       wordWrap: h.getWordWrap(), minimap: h.getMinimap(), lineNumbers: h.getLineNumbers(), outline: h.getOutline(), outlineSide: h.getOutlineSide(),
       bigHeadings: h.getBigHeadings(), richFont: h.getRichFont(), richWidth: h.getRichWidth(), fitNarrow: h.getFitNarrow(),
+      collapseFrontmatter: h.getCollapseFrontmatter(),
     }
   }
 
@@ -875,6 +884,7 @@ export class NotePanel implements IContentRenderer {
   richFontInForce(): NoteRichFont { return this.richFontOverride ?? this.host.getRichFont() }
   richWidthInForce(): NoteRichWidth { return this.richWidthOverride ?? this.host.getRichWidth() }
   fitNarrowInForce(): boolean { return this.fitNarrowOverride ?? this.host.getFitNarrow() }
+  collapseFrontmatterInForce(): boolean { return this.collapseFrontmatterOverride ?? this.host.getCollapseFrontmatter() }
 
   /** Puts the effective look of the markdown modes in the editor (after a general setting or the tab's own value changed); the text, cursor and scroll stay. */
   refreshMarkdownLook(): void {
@@ -884,6 +894,7 @@ export class NotePanel implements IContentRenderer {
     md.setRichFont(this.richFontInForce())
     md.setRichWidth(NOTE_RICH_WIDTH_PX[this.richWidthInForce()])
     md.setFitNarrow(this.fitNarrowInForce())
+    md.setCollapseFrontmatter(this.collapseFrontmatterInForce())
   }
 
   /** This tab's own bigger-headings choice (undefined: back to the general setting), kept in its params. */
@@ -910,6 +921,13 @@ export class NotePanel implements IContentRenderer {
   /** This tab's own choice of fitting the rich text to a narrow tab (undefined: back to the general setting), kept in its params. */
   setFitNarrowOverride(value: boolean | undefined): void {
     this.fitNarrowOverride = value
+    this.refreshMarkdownLook()
+    this.flushView()
+  }
+
+  /** This tab's own choice of collapsing the frontmatter in rich mode (undefined: back to the general setting), kept in its params. */
+  setCollapseFrontmatterOverride(value: boolean | undefined): void {
+    this.collapseFrontmatterOverride = value
     this.refreshMarkdownLook()
     this.flushView()
   }
@@ -953,6 +971,7 @@ export class NotePanel implements IContentRenderer {
       case 'richFont': this.setRichFontOverride(value as NoteRichFont | undefined); break
       case 'richWidth': this.setRichWidthOverride(value as NoteRichWidth | undefined); break
       case 'fitNarrow': this.setFitNarrowOverride(value as boolean | undefined); break
+      case 'collapseFrontmatter': this.setCollapseFrontmatterOverride(value as boolean | undefined); break
     }
   }
 

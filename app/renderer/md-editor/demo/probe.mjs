@@ -77,8 +77,51 @@ await ev(() => window.__md.editor.focus())
 await page.keyboard.press('Control+z')
 check('switch: undo after switches removes the typing', (await text()) === original)
 
-// ---- task box: rich mode, one character, origin user
+// ---- frontmatter fold (rich): opens folded with the cursor at 0; the arrows step over it; the chevron asks the host
 await setMode('rich')
+{
+  await ev(() => { const e = window.__md.editor; e.focus(); e.reveal(1, 1); e.scrollToLine(0) })
+  await page.waitForTimeout(200)
+  const keys = await ev(() => document.querySelector('.md-fm-collapsed .md-fm-keys')?.textContent ?? null)
+  check('fold: folded with the cursor at offset 0, the key names on one line', keys === 'title · type · up · created · tags', keys)
+  await shot('rich-fm-collapsed', 520)
+  await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(150)
+  const after = await ev(() => ({ line: window.__md.editor.getViewState().selection.ranges[0].head, folded: !!document.querySelector('.md-fm-collapsed') }))
+  const lineAfter = await ev(() => window.__md.editor.getText().indexOf('\n---\n') + 5)
+  check('fold: ArrowRight steps over the block, which stays folded', after.folded && after.line === lineAfter, { after, lineAfter })
+  await page.keyboard.press('ArrowLeft')
+  await page.waitForTimeout(150)
+  check('fold: ArrowLeft steps back to offset 0, still folded', await ev(() => window.__md.editor.getViewState().selection.ranges[0].head === 0 && !!document.querySelector('.md-fm-collapsed')))
+  const text0 = await text()
+  await page.locator('.md-fm-collapsed .md-fm-chevron').click()
+  await page.waitForTimeout(200)
+  const open = await ev(() => { const c = document.querySelector('.cm-line.md-fm-open .md-fm-chevron'); return c && { t: c.textContent, exp: c.getAttribute('aria-expanded'), folded: !!document.querySelector('.md-fm-collapsed') } })
+  check('fold: the chevron unfolds (through the host), the opening fence shows the ▾', open && open.t === '▾' && open.exp === 'true' && !open.folded, open)
+  check('fold: the document never changes', (await text()) === text0)
+  const topOpen = await ev(() => window.__md.editor.topLine())
+  check('fold: unfolding at the top keeps the opening fence at the top', topOpen < 0.05, topOpen)
+  await shot('rich-fm-expanded', 520)
+  await page.locator('.cm-line.md-fm-open .md-fm-chevron').click()
+  await page.waitForTimeout(200)
+  check('fold: the ▾ folds again', await ev(() => !!document.querySelector('.md-fm-collapsed')))
+  await ev(() => window.__md.editor.reveal(3, 1))
+  await page.waitForTimeout(150)
+  const inside = await ev(() => ({ folded: !!document.querySelector('.md-fm-collapsed'), open: !!document.querySelector('.cm-line.md-fm-open') }))
+  check('fold: a selection inside (line 3) shows the source', !inside.folded && inside.open, inside)
+  // Away from the top, switching the option keeps the line at the top edge where it was.
+  await ev(() => { const e = window.__md.editor; e.reveal(30, 1); e.scrollToLine(20) })
+  await page.waitForTimeout(200)
+  const tops = [await ev(() => window.__md.editor.topLine())]
+  for (const b of [false, true]) {
+    await ev(b => window.__md.editor.setCollapseFrontmatter(b), b)
+    await page.waitForTimeout(200)
+    tops.push(await ev(() => window.__md.editor.topLine()))
+  }
+  check('fold: switching the option keeps the top line', tops.every(t => Math.abs(t - tops[0]) < 0.5), tops)
+}
+
+// ---- task box: rich mode, one character, origin user
 await ev(() => { window.__md.editor.reveal(1, 1); window.__md.editor.scrollToLine(18) })
 await page.waitForTimeout(200)
 const boxes = await page.locator('.md-task input').count()

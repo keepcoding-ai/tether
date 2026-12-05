@@ -15,7 +15,7 @@ export interface RondaIo {
   connect: () => Promise<DaemonClient | undefined>
 }
 
-export const RONDA_USAGE = 'uso: tether ronda [intervalo] [--nudge "<texto>"] [--criterion "<critério>"] | --status [--json] | --off [--force]  [--slot <id>]'
+export const RONDA_USAGE = 'uso: tether patrol [intervalo] [--nudge "<texto>"] [--criterion "<critério>"] | --status [--json] | --off [--force]  [--slot <id>]'
 
 function clock(iso: string): string {
   const d = new Date(iso)

@@ -7,7 +7,7 @@ import { EditorView, crosshairCursor, drawSelection, dropCursor, keymap, lineNum
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { indentUnit } from '@codemirror/language'
 import { markdownKeymap } from '@codemirror/lang-markdown'
-import { codeTokensFacet, colorizeFacet, modeExtension, refreshCodeTokens, widgetKitFacet } from './decorate.ts'
+import { codeTokensFacet, collapseFrontmatterFacet, colorizeFacet, modeExtension, refreshCodeTokens, widgetKitFacet } from './decorate.ts'
 import type { CodeTokens } from './code-tokens.ts'
 import { FLASH_MS, clearFlashEffect, createFlashTimer, flashExtension, isFlashing } from './flash.ts'
 import { gotoMatchSpec, searchExtension, searchStateOf, setSearchSpec, type MdSearchOptions } from './find.ts'
@@ -44,6 +44,10 @@ export interface MdEditorOptions {
   codeTokens?: CodeTokens
   /** The app's links (links.ts): the finder of loose links, what a gesture on a link does, its tip. */
   links?: MdLinks
+  /** Rich mode: the frontmatter folded to one line (absent: unfolded). The other modes ignore it. */
+  collapseFrontmatter?: boolean
+  /** A press on the frontmatter fold asks for `collapsed`; the editor changes nothing until the host calls setCollapseFrontmatter. */
+  onToggleFrontmatter?(collapsed: boolean): void
 }
 export interface MdEditor {
   readonly dom: HTMLElement
@@ -63,6 +67,7 @@ export interface MdEditor {
   setRichFont(f: 'ui' | 'serif'): void
   setRichWidth(px: number | null): void
   setFitNarrow(b: boolean): void
+  setCollapseFrontmatter(b: boolean): void
   setReadOnly(b: boolean): void
   /** 0-based fractional source line at the top of the viewport. */
   topLine(): number
@@ -141,7 +146,8 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   let richWidth = opts.richWidth
   let fitNarrow = opts.fitNarrow
   let minimap = opts.minimap === true
-  const modeC = new Compartment(), wrapC = new Compartment(), gutterC = new Compartment(), readOnlyC = new Compartment(), minimapC = new Compartment()
+  let collapseFm = opts.collapseFrontmatter === true
+  const modeC = new Compartment(), wrapC = new Compartment(), gutterC = new Compartment(), readOnlyC = new Compartment(), minimapC = new Compartment(), fmC = new Compartment()
 
   const root = doc.createElement('div')
   parent.append(root)
@@ -161,7 +167,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   applyAppearance(opts.appearance)
 
   let disposed = false
-  const kit = createWidgetKit({ link: (t, e) => opts.links?.gesture(t, e) === true, tip: t => opts.links?.tip?.(t) })
+  const kit = createWidgetKit({ link: (t, e) => opts.links?.gesture(t, e) === true, tip: t => opts.links?.tip?.(t), toggleFrontmatter: c => opts.onToggleFrontmatter?.(c) })
   const wrapExt = () => (wordWrap || mode === 'rich' ? EditorView.lineWrapping : [])
 
   // The held-button freeze (reveal.ts): set on a primary-button press in the content, released on any button up.
@@ -271,6 +277,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     gutterC.of(opts.lineNumbers ? lineNumbers() : []),
     readOnlyC.of([]),
     minimapC.of(minimap ? minimapExt() : []),
+    fmC.of(collapseFrontmatterFacet.of(collapseFm)),
   ]
 
   const view = new EditorView({ parent: root, state: EditorState.create({ doc: opts.text, extensions }) })
@@ -412,6 +419,15 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
         fitNarrow = b
         paintRoot()
       })
+    },
+    setCollapseFrontmatter(b) {
+      if (b === collapseFm) return
+      // Not keepTop: CodeMirror's scroll snapshot anchors on a position, and the folded block's anchor is its end, so
+      // unfolding would bring the closing fence to the top. The fractional source line maps through the block instead.
+      const top = topLine()
+      collapseFm = b
+      view.dispatch({ effects: fmC.reconfigure(collapseFrontmatterFacet.of(b)) })
+      scrollToLine(top)
     },
     setReadOnly(b) {
       view.dispatch({ effects: readOnlyC.reconfigure(b ? EditorState.readOnly.of(true) : []) })

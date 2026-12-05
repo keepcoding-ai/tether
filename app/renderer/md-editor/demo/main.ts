@@ -24,6 +24,9 @@ const editor: MdEditor = createMarkdownEditor(host, {
   fitNarrow: true,
   onChange: c => log.push({ origin: c.origin, changes: c.changes.length }),
   onSelection: s => { status.textContent = `Ln ${s.line}, Col ${s.column}` + (s.selected ? ` (${s.selected} selecionados)` : '') },
+  collapseFrontmatter: true,
+  // The host decides: the demo takes every request of the fold at once.
+  onToggleFrontmatter: c => editor.setCollapseFrontmatter(c),
   links: { gesture: (t, ev) => { if (ev.button !== 0 || !ev.ctrlKey) return false; status.textContent = `abrir ${t.kind}: ${t.value}`; return true } },
 })
 
