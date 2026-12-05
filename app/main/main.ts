@@ -1458,16 +1458,24 @@ function showStandaloneDialog(situation: string): Promise<{ answer: DialogAnswer
   })
 }
 
-/** pid -> view for the perf ruler: 'window' for the app window, else the webContents type (webview, ...). */
+/**
+ * pid -> view for the perf ruler: 'window' only for the app's main window (win); any other BrowserWindow
+ * (dialog, computer-use frame) that getType() calls 'window' is 'other-window'; every other webContents keeps its getType().
+ */
 function appPerfViews(): Map<number, string> {
   const views = new Map<number, string>()
+  const mainWc = win && !win.isDestroyed() && !win.webContents.isDestroyed() ? win.webContents : undefined
   for (const wc of webContents.getAllWebContents()) {
     if (wc.isDestroyed()) continue
     const pid = wc.getOSProcessId()
-    if (pid > 0) views.set(pid, wc.getType())
+    if (pid <= 0) continue
+    const type = wc.getType()
+    views.set(pid, type === 'window' && wc !== mainWc ? 'other-window' : type)
   }
-  const pid = win && !win.isDestroyed() && !win.webContents.isDestroyed() ? win.webContents.getOSProcessId() : 0
-  if (pid > 0) views.set(pid, 'window')
+  if (mainWc) {
+    const pid = mainWc.getOSProcessId()
+    if (pid > 0) views.set(pid, 'window')
+  }
   return views
 }
 

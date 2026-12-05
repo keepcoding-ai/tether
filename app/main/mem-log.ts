@@ -65,7 +65,7 @@ export function buildAppMemLine(t: number, metrics: AppMetric[], state?: CpuStat
 export interface AppMemLogOptions {
   home: string
   getMetrics: () => AppMetric[]
-  /** pid -> view name ('window' for the app window, else the webContents type); read at each sample. */
+  /** pid -> view name ('window' only for the app's main window, 'other-window' for other BrowserWindows, else the webContents type); read at each sample. */
   getViews?: () => ReadonlyMap<number, string>
   everyMs?: number
   maxBytes?: number
