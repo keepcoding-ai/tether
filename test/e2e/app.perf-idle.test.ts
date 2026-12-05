@@ -47,7 +47,9 @@ type Hooks = {
   closePanel(id: string): void
   detachPane(id: string): void
   activatePanel(id: string): void
+  activeId(): string | undefined
   closeDesk(id: string): void
+  sidebars(): { left: { open?: string }; right: { open?: string }; views: { pad: string; desk?: string; panel?: string; shown: boolean }[] } | undefined
 }
 /** Per creation site: [site, created, reachable, observing, observing in the document]. */
 type SiteRow = [string, number, number, number, number]
@@ -434,16 +436,25 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
     }
 
     // ---- D loops: things that go away must take their ResizeObservers with them ----
-    type Loop = { name: string; n: number; before: number; after: number; obs: [number, number]; doc: [number, number]; changed: string[]; error?: string }
+    type Loop = { name: string; n: number; before: number; after: number; obs: [number, number]; doc: [number, number]; changed: string[]; error?: string; unrestored?: string }
     const loops: Loop[] = []
-    const measureLoop = async (name: string, n: number, once: (i: number) => Promise<void>): Promise<void> => {
+    /**
+     * `state`, when given, is what the loop must give back (desks, panels, shown pads): read before and after, and a loop
+     * that does not restore it is reported as such instead of being judged on its observers.
+     */
+    const measureLoop = async (name: string, n: number, once: (i: number) => Promise<void>, state?: () => Promise<Record<string, string>>): Promise<void> => {
       await sleep(500)
+      const stateBefore = await state?.()
       const before = await liveObservers(cdp) // collects garbage first
       const snapBefore = await page.evaluate(() => window.__roCensus!())
       let error: string | undefined
       try { for (let i = 0; i < n; i++) await once(i) } catch (e) { error = (e as Error).message.split('\n')[0] }
       await frames(page)
       await sleep(1000)
+      const stateAfter = await state?.()
+      const unrestored = stateBefore && stateAfter
+        ? Object.keys(stateBefore).filter(k => stateBefore[k] !== stateAfter[k]).map(k => `${k} ${stateBefore[k]} -> ${stateAfter[k]}`).join('; ')
+        : ''
       const after = await liveObservers(cdp)
       const snapAfter = await page.evaluate(() => window.__roCensus!())
       // The creators whose numbers moved during this loop: created / reachable / observing / observing in the document.
@@ -453,21 +464,35 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
       const sg = (v: number): string => (v >= 0 ? '+' : '') + v
       loops.push({ name, n, before, after, obs: [snapBefore.observing, snapAfter.observing], doc: [snapBefore.inDoc, snapAfter.inDoc],
         changed: deltas.map(x => `${sg(x.d[0]).padStart(4)} created / ${sg(x.d[1]).padStart(4)} reachable / ${sg(x.d[2]).padStart(4)} observing / ${sg(x.d[3]).padStart(4)} in the document  ${x.k}`),
-        ...(error ? { error } : {}) })
+        ...(error ? { error } : {}), ...(unrestored ? { unrestored } : {}) })
     }
-    /** Opens or hides a pad so that it ends in the wanted state (togglePad flips it). */
+    /**
+     * Opens or hides a pad the way its strip icon does (togglePad flips it), reading the side bars' own state: a hidden pad's
+     * wrapper keeps its width (`.pad` is visibility:hidden, never display:none), so the DOM's size cannot tell shown from hidden.
+     */
     const ensurePad = async (pad: string, open: boolean): Promise<void> => {
-      const shown = (): Promise<boolean> => page.evaluate(p => {
-        const els = (document as unknown as { querySelectorAll(s: string): ArrayLike<{ getBoundingClientRect(): { width: number } }> }).querySelectorAll(`.pad[data-pad="${p}"]`)
-        return Array.from(els).some(e => e.getBoundingClientRect().width > 0)
-      }, pad)
-      if ((await shown()) !== open) await page.evaluate(p => window.__tether.togglePad(p), pad)
+      const isOpen = (): Promise<boolean> => page.evaluate(p => { const s = window.__tether.sidebars(); return s?.left.open === p || s?.right.open === p }, pad)
+      if ((await isOpen()) !== open) await page.evaluate(p => window.__tether.togglePad(p), pad)
+      const reached = await page.waitForFunction(([p, o]) => {
+        const s = window.__tether.sidebars()
+        return (s?.left.open === p || s?.right.open === p) === o && (!o || !!s?.views.some(v => v.pad === p && v.shown))
+      }, [pad, open] as const, { timeout: 5000 }).then(() => true, () => false)
+      if (!reached) padMisses.push(`${pad} did not ${open ? 'open' : 'hide'}`)
       await frames(page)
-      const deadline = Date.now() + 3000
-      while ((await shown()) !== open && Date.now() < deadline) await sleep(100)
-      if ((await shown()) !== open) padMisses.push(`${pad} did not ${open ? 'open' : 'hide'}`)
     }
     const padMisses: string[] = []
+    /** What a D loop must give back: the desks, the panels and the pads shown on the side bars. */
+    const loopState = (): Promise<Record<string, string>> => page.evaluate(() => {
+      const t = window.__tether
+      const s = t.sidebars()
+      return {
+        desks: t.desks().map(d => d.id).join(',') + ` (active ${t.activeDesk()})`,
+        panels: [...t.panelIds()].sort().join(','),
+        'shown pads': `left ${s?.left.open ?? '-'}, right ${s?.right.open ?? '-'}`,
+      }
+    })
+    /** The pad views mounted (shown or not), printed beside a loop's numbers. */
+    const padViews = (): Promise<string> => page.evaluate(() => (window.__tether.sidebars()?.views ?? []).map(v => `${v.pad}${v.desk ? `@${v.desk}` : ''}${v.panel ? `@panel:${v.panel}` : ''}${v.shown ? '*' : ''}`).join(' '))
     /** Names the step that fails inside a loop. */
     const step = async <T>(what: string, f: () => Promise<T>): Promise<T> => { try { return await f() } catch (e) { throw new Error(`${what}: ${(e as Error).message.split('\n')[0]}`) } }
 
@@ -483,31 +508,50 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
       await page.waitForFunction(id => !window.__tether.notes().some(n => n.id === id), id)
     })
 
-    // (ii) a desk created, the explorer, search and desk pads opened there, the desk closed
+    // (ii) a desk created, the explorer, search and desk pads opened there, hidden again, the desk closed. In this order, as a
+    // person puts things away: the side bars' open pads are the window's, not the desk's, so a pad left open when its desk
+    // closes stays open on the next desk (and the desk pad builds that desk's own view, which lives as long as that desk).
     const deskPads = ['explorer.files', 'search.view', 'frame-pads.desk']
+    // The explorer's view is built the first time the pad opens and is then kept (the search pad's already was, above).
+    await ensurePad('explorer.files', true)
+    await ensurePad('explorer.files', false)
+    const deskViews: [string, string] = [await padViews(), '']
     await measureLoop('desk with explorer, search and desk pads, closed', 3, async () => {
       const before = (await page.evaluate(() => window.__tether.desks())).map(d => d.id)
+      const from = await page.evaluate(() => window.__tether.activeDesk())
       await page.keyboard.press('Control+Shift+N')
       await step('new desk', () => page.waitForFunction(n => window.__tether.desks().length === n + 1, before.length))
       const id = (await page.evaluate(() => window.__tether.desks())).map(d => d.id).find(d => !before.includes(d))!
       await step('new desk active', () => page.waitForFunction(id => window.__tether.activeDesk() === id, id))
       for (const p of deskPads) await ensurePad(p, true)
+      for (const p of [...deskPads].reverse()) await ensurePad(p, false)
+      // "Fechar mesa…": a desk holding only its blank pane closes without asking; the desk layer and its pads' views go with it.
       await page.evaluate(id => window.__tether.closeDesk(id), id)
-      await step('desk closed', () => page.waitForFunction(id => !window.__tether.desks().some(d => d.id === id), id))
-      for (const p of deskPads) await ensurePad(p, false)
-    })
+      await step('desk closed', () => page.waitForFunction(id => !window.__tether.desks().some(d => d.id === id) && !window.__tether.sidebars()?.views.some(v => v.desk === id), id))
+      if (from) await page.evaluate(id => window.__tether.switchDesk(id), from)
+      await step('back on the first desk', () => page.waitForFunction(id => window.__tether.activeDesk() === id, from))
+    }, loopState)
+    deskViews[1] = await padViews()
 
-    // (iii) a per-panel pad opened on a shell's panel, the panel then closed
+    // (iii) a per-panel pad opened on a shell's panel, hidden again, the panel then closed the way a person closes a tab with
+    // a shell running: the close dialog, "Encerrar o shell" (the process ends; "Só fechar a guia" would leave it running in
+    // the daemon). The panel's pad frame, empty, is dropped by the app's frames check right after.
     await page.evaluate(id => window.__tether.switchDesk(id), deskIds[0]!)
-    // Two iterations: a third "Novo painel" in a row times out in this window (seen 2026-12-05), which is a separate question.
-    await measureLoop('per-panel pad on a panel that closes', 2, async i => {
+    const panelViews: [string, string] = [await padViews(), '']
+    await measureLoop('per-panel pad on a panel that closes', 3, async i => {
+      const was = await page.evaluate(() => window.__tether.activeId())
       const id = await step(`new shell (iteration ${i + 1})`, () => createShell(page, project))
+      await step('shell running', () => page.waitForFunction(id => window.__tether.slots().some(s => s.slotId === id && s.status === 'running'), id, { timeout: 30_000 }))
       await page.evaluate(id => window.__tether.activatePanel(id), id)
       await ensurePad('frame-pads.panel', true)
-      await page.evaluate(id => window.__tether.detachPane(id), id)
-      await step('panel closed', () => page.waitForFunction(id => !window.__tether.panelIds().includes(id), id))
       await ensurePad('frame-pads.panel', false)
-    })
+      await page.evaluate(id => window.__tether.closePanel(id), id)
+      await step('close dialog', () => page.click('dialog[open] [data-choice="stop"]'))
+      await step('panel closed', () => page.waitForFunction(id => !window.__tether.panelIds().includes(id) && !window.__tether.sidebars()?.views.some(v => v.panel === id), id))
+      await step('shell ended', () => page.waitForFunction(id => !window.__tether.slots().some(s => s.slotId === id && (s.status === 'running' || s.status === 'starting')), id, { timeout: 15_000 }))
+      if (was) await page.evaluate(id => window.__tether.activatePanel(id), was)
+    }, loopState)
+    panelViews[1] = await padViews()
 
     const census = await page.evaluate(() => window.__roCensus!())
     const byAlive = [...census.top].sort((x, y) => y[2] - x[2]).filter(t => t[2] > 0)
@@ -519,7 +563,8 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
       `B. style recalcs at rest: ${quiet.stylesWithElements.toFixed(1)}/s with elements (all passes, empty ones included: ${quiet.styles.toFixed(1)}/s; trace UpdateLayoutTree ${quiet.passes}, without elementCount ${quiet.passesWithoutCount}; main thread busy ${quiet.busyPct.toFixed(1)}%, TaskDuration, reported only)`,
       `C. running animations in hidden places: ${hidden.length}${hidden.map(h => `\n     ${h.name} @ ${h.target} — hidden by ${h.hiddenBy}`).join('')}`,
       `D. live ResizeObserver: ${roBefore} before ${ROUNDS} rounds of redraws, ${roAfter} after (IntersectionObserver ${ioBefore} -> ${ioAfter})`,
-      ...loops.map((l, i) => `D${i + 1}. ${l.name} x${l.n}: reachable ${l.before} -> ${l.after} (${l.after - l.before >= 0 ? '+' : ''}${l.after - l.before}, ${((l.after - l.before) / l.n).toFixed(1)} per iteration), observing ${l.obs[0]} -> ${l.obs[1]}, in the document ${l.doc[0]} -> ${l.doc[1]}${l.error ? ` — loop stopped: ${l.error}` : ''}\n     creators that changed in this loop (top 8):${l.changed.map(c => `\n       ${c}`).join('') || ' none'}`),
+      ...loops.map((l, i) => `D${i + 1}. ${l.name} x${l.n}: reachable ${l.before} -> ${l.after} (${l.after - l.before >= 0 ? '+' : ''}${l.after - l.before}, ${((l.after - l.before) / l.n).toFixed(1)} per iteration), observing ${l.obs[0]} -> ${l.obs[1]}, in the document ${l.doc[0]} -> ${l.doc[1]}${l.error ? ` — loop stopped: ${l.error}` : ''}${l.unrestored ? ` — the loop did not restore the state: ${l.unrestored}` : ''}\n     creators that changed in this loop (top 8):${l.changed.map(c => `\n       ${c}`).join('') || ' none'}`),
+      `   pad views mounted (shown*): before D2 ${deskViews[0]}; after D2 ${deskViews[1]}; before D3 ${panelViews[0]}; after D3 ${panelViews[1]}`,
       `   pads that did not reach the wanted state in the loops: ${padMisses.length ? [...new Set(padMisses)].join('; ') : 'none'}`,
       `E. ResizeObserver census: ${census.total} created, ${census.alive} alive at the end; top creators (created / reachable / observing / observing in the document; ${census.observing} observing, ${census.inDoc} in the document in all):${census.top.slice(0, 12).map(([k, n, a, o, d]) => `\n     ${String(n).padStart(5)} / ${String(a).padStart(5)} / ${String(o).padStart(5)} / ${String(d).padStart(5)}  ${k}`).join('')}`,
       `   creators still alive at the end, most first:${byAlive.map(([k, , a, o, d]) => `\n     ${String(a).padStart(5)} reachable / ${String(o).padStart(5)} observing / ${String(d).padStart(5)} in the document  ${k}`).join('')}`,
@@ -534,6 +579,7 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
     if (roAfter > roBefore) failed.push(`D: live ResizeObservers grew from ${roBefore} to ${roAfter} across ${ROUNDS} rounds of redraws`)
     loops.forEach((l, i) => {
       if (l.error) failed.push(`D${i + 1}: ${l.name}: the loop could not run (${l.error})`)
+      else if (l.unrestored) failed.push(`D${i + 1}: ${l.name}: the loop did not give back the state it started from (${l.unrestored}); its observers are not judged`)
       else if (l.after !== l.before) failed.push(`D${i + 1}: ${l.name}: live ResizeObservers ${l.before} -> ${l.after} over ${l.n} iterations (must stay equal)`)
     })
     if (failed.length || CENSUS || DEBUG) console.log(`\n${report}\n`)
