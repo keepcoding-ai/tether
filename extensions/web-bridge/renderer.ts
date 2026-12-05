@@ -14,6 +14,7 @@
 // closing Navegadores, "Soltar todas as abas" closing Agentes (live agents only); the foot is "Mais opções…" alone.
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import type { DialogOption } from '../../app/shared/dialog.ts'
+import { type ActionBar, createActionBar } from '../../app/renderer/action-bar.ts'
 import { icon, type IconName } from '../../app/renderer/icons.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
@@ -281,30 +282,31 @@ export function activate(ui: TetherUi): IDisposable[] {
       line.append(label)
     }
     if (b.focusTabId !== undefined) { const tabId = b.focusTabId; line.append(goButton(`Trazer o ${b.name} para a frente`, () => focusTab(b.id, tabId))) }
-    const more = el('button', 'wb-menu-btn') as HTMLButtonElement
-    more.type = 'button'
-    more.dataset.action = 'browser-menu'
-    more.title = `Ações do ${b.name}`
-    more.setAttribute('aria-label', `Ações do ${b.name}`)
-    more.setAttribute('aria-haspopup', 'menu')
-    more.setAttribute('aria-expanded', 'false')
-    more.textContent = '⋯'
+    // The row's "⋯": the base's more button (a bar with no pins); the menu is the browser's own.
     // The menu's own click-away closing runs (capture) before this button's handler: what it was before the click says whether this click toggles it off.
     let wasOpen = false
-    more.addEventListener('pointerdown', () => { wasOpen = more.getAttribute('aria-expanded') === 'true' }, true)
-    more.addEventListener('click', ev => {
-      ev.stopPropagation()
-      if (wasOpen) { wasOpen = false; return }
-      const at = more.getBoundingClientRect()
-      const run: Record<string, () => void> = {
-        options: () => { void act(() => ipc.invoke('openOptions', b.name), `Página da extensão aberta no ${b.name}.`) },
-        reload: () => { void act(() => ipc.invoke('openOptions', b.name), `Página da extensão aberta no ${b.name}: recarregue a extensão.`) },
-      }
-      ui.menus.context(at.left, at.bottom + 2, browserMenu(b, snapshot).map(item => ({
-        id: `web-bridge.${item.id}`, icon: item.id === 'reload' ? 'arrow-clockwise' : 'gear-six', label: item.label, disabled: item.disabled || acting, run: () => run[item.id]?.(),
-      })), more)
+    const moreBar = createActionBar({
+      entries: () => [],
+      label: `Ações do ${b.name}`,
+      surface: 'ext:web-bridge:browser',
+      moreLabel: `Ações do ${b.name}`,
+      moreClass: 'wb-menu-btn',
+      openMenu: (x, y, opener) => {
+        if (wasOpen) { wasOpen = false; return }
+        const run: Record<string, () => void> = {
+          options: () => { void act(() => ipc.invoke('openOptions', b.name), `Página da extensão aberta no ${b.name}.`) },
+          reload: () => { void act(() => ipc.invoke('openOptions', b.name), `Página da extensão aberta no ${b.name}: recarregue a extensão.`) },
+        }
+        ui.menus.context(x, y, browserMenu(b, snapshot).map(item => ({
+          id: `web-bridge.${item.id}`, icon: item.id === 'reload' ? 'arrow-clockwise' : 'gear-six', label: item.label, disabled: item.disabled || acting, run: () => run[item.id]?.(),
+        })), opener)
+      },
     })
-    line.append(more)
+    bars.push(moreBar)
+    const more = moreBar.element.querySelector<HTMLButtonElement>('.ab-more')!
+    more.dataset.action = 'browser-menu'
+    more.addEventListener('pointerdown', () => { wasOpen = more.getAttribute('aria-expanded') === 'true' }, true)
+    line.append(moreBar.element)
     box.append(line)
     const alert = outdated ? undefined : browserAlert(b, snapshot.version.vendored)
     if (alert) {
@@ -351,7 +353,10 @@ export function activate(ui: TetherUi): IDisposable[] {
     return li
   }
 
+  /** The "⋯" bars of the last drawing: the popover is drawn again from scratch, so they are let go first. */
+  const bars: ActionBar[] = []
   const render = (pop: HTMLElement): void => {
+    for (const bar of bars.splice(0)) bar.dispose()
     const now = Date.now()
     pop.classList.add('wb-pop')
     const state = stateOf(snapshot, now)

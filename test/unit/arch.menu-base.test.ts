@@ -53,7 +53,6 @@ const NOT_A_MENU_OR_BAR: Readonly<Record<string, string>> = {
  */
 const LEFTOVERS: Readonly<Record<string, number>> = {
   'extensions/panel-pad-manager/panel.ts': 1, // the "more" of each card (pf-act more)
-  'extensions/web-bridge/renderer.ts': 1, // the "⋯" of the browser row (wb-menu-btn)
   'extensions/channels/renderer/viewer.ts': 1, // the viewer's menu button (ch-vmenu)
   'extensions/channels/renderer/channel-pane.ts': 5, // poll, header, message, hover bar and member "more" buttons
 }
