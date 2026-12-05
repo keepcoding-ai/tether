@@ -51,6 +51,8 @@ const PANES_PER_DESK = 5
 const HEADER = '.tab-actions .action-bar'
 /** Limits (red: every bar refreshes, measures and reads; green: the visible header only). */
 const MAX_LAYOUT_READS = 60
+/** Fits that read the width, per bar seen: the refresh's own, and the room observer's when the new pin changed the host's width. */
+const MEASURES_PER_SEEN = 2
 
 const frames = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>(r => { window.requestAnimationFrame(() => { window.requestAnimationFrame(() => r()) }) }))
 
@@ -191,7 +193,7 @@ test('perf: pinning one item refreshes only the visible bars of its surface, and
       `scenario: ${DESKS} desks x ${PANES_PER_DESK} agent panes; ${totalBars} action bars in the document (${stats.live} live), ${seen} header bar(s) seen; pinned "${target}" on the pane header`,
       `A. bars refreshed: ${stats.refreshes} (limit ${seen})`,
       `B. entries() calls: ${stats.entries} (limit ${seen}); ${f(stats.entriesMs)} ms in entries(), ${f(stats.noteMs)} ms in noteSurface, ${f(stats.refreshMs)} ms in refresh in all`,
-      `C. measures (fits that read the width): ${stats.measures} (limit ${seen}), ${f(stats.fitMs)} ms; layout reads in the window: ${layoutReads} (clientWidth ${reads.clientWidth}, getBoundingClientRect ${reads.rect}, getComputedStyle ${reads.style}; limit ${MAX_LAYOUT_READS})`,
+      `C. measures (fits that read the width): ${stats.measures} (limit ${seen * MEASURES_PER_SEEN}), ${f(stats.fitMs)} ms; layout reads in the window: ${layoutReads} (clientWidth ${reads.clientWidth}, getBoundingClientRect ${reads.rect}, getComputedStyle ${reads.style}; limit ${MAX_LAYOUT_READS})`,
       `   open menu redraws: ${stats.menuRedraws}, ${f(stats.menuRedrawMs)} ms`,
       `   TaskDuration ${ms('TaskDuration')} ms, ScriptDuration ${ms('ScriptDuration')} ms, RecalcStyleDuration ${ms('RecalcStyleDuration')} ms, LayoutDuration ${ms('LayoutDuration')} ms, RecalcStyleCount +${b.RecalcStyleCount! - a.RecalcStyleCount!}, LayoutCount +${b.LayoutCount! - a.LayoutCount!}`,
       `D. pin in the headers of the desks shown later: ${missing.length ? `MISSING on ${missing.join(', ')}` : 'all'}; after unpinning: ${stuck.length ? `STILL on ${stuck.join(', ')}` : 'gone from all'}`,
@@ -201,7 +203,7 @@ test('perf: pinning one item refreshes only the visible bars of its surface, and
     const failed: string[] = []
     if (stats.refreshes > seen) failed.push(`A: ${stats.refreshes} bars refreshed (≤ ${seen})`)
     if (stats.entries > seen) failed.push(`B: ${stats.entries} entries() calls (≤ ${seen})`)
-    if (stats.measures > seen) failed.push(`C: ${stats.measures} measures (≤ ${seen})`)
+    if (stats.measures > seen * MEASURES_PER_SEEN) failed.push(`C: ${stats.measures} measures (≤ ${seen * MEASURES_PER_SEEN})`)
     if (layoutReads > MAX_LAYOUT_READS) failed.push(`C: ${layoutReads} layout reads (≤ ${MAX_LAYOUT_READS})`)
     if (missing.length) failed.push(`D: the pin is missing in the header of ${missing.join(', ')} once shown`)
     if (stuck.length) failed.push(`D: the unpinned item stays in the header of ${stuck.join(', ')}`)

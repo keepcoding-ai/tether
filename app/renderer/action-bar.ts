@@ -68,6 +68,23 @@ const OPS: MenuTreeOps<ContextMenuItem> = {
   quickActionsRow: () => ({ id: 'menu.quick-actions', icon: 'sliders-horizontal', label: 'Ações rápidas…', run: () => {} }),
 }
 
+/**
+ * The stale bars waiting to be seen, and the one watch that tells them an inert layer opened (a desk shown, a side bar or
+ * the drawer opened). The watch lives only while a bar waits, and only reads the `inert` attribute.
+ */
+const waiting = new Set<() => void>()
+let inertWatch: MutationObserver | undefined
+function wait(check: () => void): void {
+  waiting.add(check)
+  if (inertWatch || typeof MutationObserver === 'undefined') return
+  inertWatch = new MutationObserver(() => { for (const c of [...waiting]) c() })
+  inertWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['inert'], subtree: true })
+}
+function unwait(check: () => void): void {
+  waiting.delete(check)
+  if (waiting.size === 0 && inertWatch) { inertWatch.disconnect(); inertWatch = undefined }
+}
+
 /** A pin's look in the words the rows use for the preset ('highlight', 'primary', 'icon'); any other look is its mode. */
 function pinWord(p: TreeStripPin<ContextMenuItem>): string {
   if (p.mode === 'primary' && p.text) return 'highlight'
@@ -157,6 +174,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   }
 
   const refresh = (): void => {
+    if (stale) { stale = false; unwait(catchUp) }
     const t0 = performance.now()
     barStats.refreshes++
     const active = document.activeElement
@@ -190,18 +208,36 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   }
 
   // The room: the bar is watched until it is placed, then its host (whose width does not follow the bar's pins). A fit
-  // runs once per frame and only when that width changed: what fit() hides never reaches the observer again.
+  // runs once per frame and only when that width changed: what fit() hides never reaches the observer again. A stale bar
+  // (it missed a change out of view) catches up instead of fitting.
   let host: HTMLElement | undefined
   let width = -1
   let frame = 0
   const ro = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
     if (!host && bar.parentElement) { host = bar.parentElement; ro!.unobserve(bar); ro!.observe(host) }
     const w = (host ?? bar).clientWidth
-    if (w === width || frame) return
+    const changed = w !== width
     width = w
-    frame = requestAnimationFrame(() => { frame = 0; fit() })
+    if (frame || (!changed && !stale)) return
+    frame = requestAnimationFrame(() => { frame = 0; if (stale) catchUp(); else fit() })
   })
   ro?.observe(bar)
+
+  // Out of view, a change costs nothing: the bar only marks itself stale and refreshes when it is next seen. Seen = placed,
+  // with a width (the observer's last word: no layout is read) and not in an inert layer (a desk out of view, a closed side
+  // bar or drawer; the peek's inert over what stays on screen does not count). Two signals bring it back: the observer
+  // (watched afresh, so the next time the host is rendered with a size it speaks, e.g. a tab shown again or a display:none
+  // lifted) and the inert layer opening (the shared watch below).
+  let stale = false
+  const seen = (): boolean => bar.isConnected && width > 0 && !bar.closest('[inert]:not([data-inert-onscreen])')
+  const catchUp = (): void => { if (stale && seen()) refresh() }
+  const onChange = (): void => {
+    if (seen()) { refresh(); return }
+    if (stale) return
+    stale = true
+    wait(catchUp)
+    if (ro) { const t = host ?? bar; ro.unobserve(t); ro.observe(t) }
+  }
   const undrag = attachPinDrag({
     container: bar,
     enabled: () => can.reorder,
@@ -209,9 +245,9 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     drop: (id, beforeId, side) => { void applyMovePin(surface, id, beforeId, side, preset) },
   })
   // Only a change that touches this surface can change what the bar shows; a level without the pin never reads the document.
-  const unfollow = can.marks.pin ? onMenuStateChange(change => { if (change.touches(surface)) refresh() }) : () => {}
+  const unfollow = can.marks.pin ? onMenuStateChange(change => { if (change.touches(surface)) onChange() }) : () => {}
   refresh()
   barStats.live++
   let disposed = false
-  return { element: bar, refresh, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
+  return { element: bar, refresh, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } stale = false; unwait(catchUp); ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
 }
