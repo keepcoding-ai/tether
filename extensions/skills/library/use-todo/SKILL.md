@@ -46,12 +46,26 @@ Detalhes:
 
 1. **Leio o arquivo.** Se ele já tem um formato (cabeçalho, estilo de checkbox), preencho dentro dele. Se não existe, crio com o esqueleto.
 2. **Guia do agente:** no tether, logo abaixo do título fica a linha `> Guia do agente: <saída de node "$TETHER_CLI" link>`. Clicar nela traz o meu painel para a frente. Se a linha existe com outro link, troco pelo meu.
-3. **Preencho com o estado real** do trabalho, não com o que imagino que esteja feito.
-4. Digo em uma linha que adotei o arquivo e mostro a nota (pela tabela acima).
+3. **Drive:** o frontmatter diz a razão do trabalho. Se o arquivo não tem frontmatter, acrescento o do esqueleto no topo, sem mexer no resto. Se já tem frontmatter próprio, acrescento só os campos que faltam. Preencho `para_que` e `pronto_quando` a partir da conversa; se não sei a razão, pergunto ao usuário pela 🚨 em vez de inventar.
+4. **Preencho com o estado real** do trabalho, não com o que imagino que esteja feito.
+5. Digo em uma linha que adotei o arquivo e mostro a nota (pela tabela acima).
 
 ## Esqueleto
 
 ```markdown
+---
+todo: <assunto-em-kebab-case>
+agente: tether://tab/<id>
+para_que: >-
+  O problema de quem, e o que muda quando for resolvido.
+pronto_quando:
+  - critério verificável
+  - outro critério verificável
+manda: o que decide quando há conflito
+cede: o que sacrifico primeiro
+estado: em-execucao
+---
+
 # Todo: <assunto>
 
 > Guia do agente: tether://tab/<id>
@@ -62,7 +76,8 @@ Detalhes:
 ## Plano
 
 - [x] Item feito (com a prova ou o commit)
-- [ ] ▶ Item em execução: o que está rodando agora
+- [ ] ▶ Item em execução: o que está rodando agora (gargalo: o que mais limita o fluxo, quando houver)
+  - para: razão do item, só quando não decorre do `para_que`
 - [ ] Próximo item
 - [ ] Trilha paralela que não trava o plano
 
@@ -71,9 +86,21 @@ Detalhes:
 - _(nada no momento)_
 ```
 
+O frontmatter é o drive: a razão do trabalho. Ele mora só ali; o corpo não o repete.
+
+| campo | o que guarda |
+|---|---|
+| `todo` | slug do assunto, em kebab-case. Obrigatório |
+| `agente` | a saída de `node "$TETHER_CLI" link` (só no tether) |
+| `para_que` | o problema de quem, e o que muda quando for resolvido. Obrigatório |
+| `pronto_quando` | lista de critérios verificáveis. Obrigatório |
+| `manda` | o que decide quando há conflito (o driver). Opcional |
+| `cede` | o que sacrifico primeiro. Opcional |
+| `estado` | uma palavra: `em-execucao`, `aguardando-validacao` (há item na 🚨) ou `encerrado` |
+
 São três caixas, nesta ordem:
 1. **🚨 PRECISO DE VOCÊ**, no topo e sempre presente: o que me trava e depende do usuário. Vazia, mostra `_(nada no momento)_`.
-2. **Plano**: o meu trabalho. `[x]` no que foi feito, `▶` no que está em execução, e a fila em seguida. Trilha paralela também é item do plano.
+2. **Plano**: o meu trabalho. `[x]` no que foi feito, `▶` no que está em execução, e a fila em seguida. Trilha paralela também é item do plano. Só um `▶` por vez, salvo trilha paralela declarada. O item em execução nomeia o gargalo quando houver um, assim: `(gargalo: …)`. Um item ganha a sublinha `- para: …` só quando a razão dele não decorre do `para_que`.
 3. **Pendências suas**: o que é do usuário e não me trava (ex.: reiniciar um serviço quando for conveniente, validar no uso algo que já está pronto).
 
 O critério entre a caixa 1 e a 3 é um só: **isto me trava?** Se sem a resposta ou o ato dele eu não consigo seguir algum item, vai na 🚨. Se não, vai em Pendências suas. Nunca ponho na 🚨 o que não me trava, e nunca deixo uma tarefa dele em aberto fora do arquivo.
@@ -96,7 +123,12 @@ O critério entre a caixa 1 e a 3 é um só: **isto me trava?** Se sem a respost
    - Releio o arquivo antes de cada escrita: ele pode ter mexido, renomeado ou mudado de lugar (se o caminho sumir, procuro na mesma pasta e sigo o nome novo).
    - Nunca sobrescrevo o arquivo inteiro com uma versão de memória: faço edições pontuais, seção por seção, preservando o que ele escreveu.
    - Escrevo caminhos com `/`. Um `\` escrito por script vira escape quebrado (`\a`, `\f`); confiro o resultado.
+7. **Mantenho o drive:**
+   - ao criar o todo, preencho `para_que` e `pronto_quando` a partir da conversa; se não sei a razão, pergunto ao usuário pela 🚨 em vez de inventar;
+   - mantenho `estado` em dia a cada avanço (`aguardando-validacao` enquanto houver item na 🚨);
+   - depois de compactar, releio o frontmatter antes de seguir o plano;
+   - se o rumo mudar, atualizo `para_que` e `pronto_quando` e aviso numa linha.
 
 ## Encerrar
 
-Quando o plano fecha, ou o usuário pede para parar: deixo o arquivo no estado final (tudo `[x]`, ou o que ficou pendente e por quê) e aviso em uma linha.
+Quando o plano fecha, ou o usuário pede para parar: confiro cada critério de `pronto_quando`, ponho `estado: encerrado`, deixo o arquivo no estado final (tudo `[x]`, ou o que ficou pendente e por quê) e aviso em uma linha.
