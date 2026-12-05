@@ -30,7 +30,7 @@ import { killElectron } from './electron.ts'
 import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
 import { EMPTY_TEXT, FORGET_CONFIRM } from '../../extensions/processes/proc-rules.ts'
 
-type Row = { name: string; status: string; title: string; when: string; facts: string; people: string; error: string; waiting: string; actions: string[]; confirm: string }
+type Row = { name: string; status: string; title: string; when: string; facts: string; people: string; purpose: string; ficha: string; error: string; waiting: string; actions: string[]; confirm: string }
 type PadSnap = {
   visible: boolean; view: string; summary: string; empty: string; badge: { count: number } | null
   groups: { id: string; title: string; rows: Row[] }[]
@@ -147,13 +147,16 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     assert.equal(v.badge, null)
 
     // ---- started by the CLI: shows up without a reload, summary and groups ----
-    await ok(['proc', 'start', 'web', '--port', String(webPort), '--desc', 'servidor de teste', '--', 'node', fixture, String(webPort)])
+    await ok(['proc', 'start', 'web', '--port', String(webPort), '--desc', 'servidor de teste', '--as', 'kai', '--purpose', 'servidor de teste do quadro', '--need', 'ana:e2e do checkout', '--', 'node', fixture, String(webPort)])
     await track('web')
     await until('web in "Rodando"', async () => (await groupOf('web')) === 'running')
     const web = await until('web listens', async () => { const r = await rowOf('web'); return r?.facts.includes(`localhost:${webPort} ✓`) ? r : undefined })
     assert.match(web.when, /^rodando/)
     assert.equal(web.title, 'servidor de teste')
     assert.match(web.people, /^iniciado por /)
+    // the ficha: what it is for, who looks after it and who still needs it, compact
+    assert.equal(web.purpose, 'servidor de teste do quadro')
+    assert.equal(web.ficha, 'cuida: kai·precisam: ana (e2e do checkout)')
     assert.deepEqual(web.actions, ['Ver saída', 'Reiniciar', 'Parar', 'more'])
     await ok(['proc', 'start', 'worker', '--', 'node', fixture])
     await ok(['proc', 'start', 'crash', '--', 'node', fixture])

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ProcCard, ProcEvent, ProcState, UseView } from '../../src/daemon/procs.ts'
 import {
-  chipOf, commandLine, endedAtText, EMPTY_TEXT, groupOf, inUseDialog, memoryText, menuActions, othersUses, portRowView, portViews, procBadge, procGroups,
+  chipOf, commandLine, endedAtText, EMPTY_TEXT, fichaView, groupOf, inUseDialog, memoryText, menuActions, othersUses, portRowView, portViews, procBadge, procGroups,
   rowActions, runSeparator, summaryText, timelineItem, untilText, whenText,
 } from '../../extensions/processes/proc-rules.ts'
 import { clockTime } from '../../src/daemon/proc-texts.ts'
@@ -157,4 +157,15 @@ test('groups by age: down for more than 7 days goes to "Antigos"; attention wins
   assert.deepEqual(groups.map(g => [g.id, g.title, g.procs.map(p => p.name)]), [
     ['attention', 'Pedem atenção', ['c']], ['running', 'Rodando', ['d']], ['stopped', 'Parados', ['b']], ['old', 'Antigos', ['a']],
   ])
+})
+
+test('ficha: the row shows what it is for, who looks after it and the pending needs, compact; none, nothing', () => {
+  assert.deepEqual(fichaView(proc('web')), {})
+  const need = (who: string, what: string) => ({ who, what, at: '2026-12-05T10:00:00.000Z' })
+  const f = fichaView(proc('web', { card: card('web', { purpose: 'servidor do atrium', owner: 'kai', needs: [need('ana', 'e2e do checkout')] }) }))
+  assert.deepEqual(f, { purpose: 'servidor do atrium', owner: 'cuida: kai', needs: 'precisam: ana (e2e do checkout)', needsTip: 'ana: e2e do checkout' })
+  const many = fichaView(proc('web', { card: card('web', { needs: [need('ana', 'a'), need('bia', 'b'), need('caio', 'c'), need('duda', 'd')] }) }))
+  assert.equal(many.needs, 'precisam: ana (a), bia (b) +2')
+  assert.equal(many.needsTip, 'ana: a\nbia: b\ncaio: c\nduda: d', 'the tooltip names them all')
+  assert.equal(many.owner, undefined)
 })

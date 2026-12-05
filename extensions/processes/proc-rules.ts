@@ -5,7 +5,7 @@
 import type { DialogSpec } from '../../app/shared/dialog.ts'
 import type { PortRow } from '../../src/daemon/ports.ts'
 import type { ProcAuthor, ProcCard, ProcEvent, ProcState, UseView } from '../../src/daemon/procs.ts'
-import { authorText, clockTime, eventText, ownerText, statusText, useText } from '../../src/daemon/proc-texts.ts'
+import { authorText, clockTime, eventText, needText, ownerText, statusText, useText } from '../../src/daemon/proc-texts.ts'
 import { relativeTime } from '../../src/cli/format.ts'
 
 export type GroupId = 'attention' | 'running' | 'stopped' | 'old'
@@ -126,6 +126,23 @@ export function chipOf(by: ProcAuthor | undefined, pane: { name: string } | unde
   if (by.kind === 'external') return { text: by.label ?? by.user ?? 'externo', focusable: false, icon: 'outside' }
   const text = pane?.name ?? by.name ?? by.slotId ?? 'painel'
   return { text, ...(by.slotId ? { slotId: by.slotId } : {}), focusable: !!pane && !!by.slotId, icon: by.kind === 'shell' ? 'shell' : 'agent' }
+}
+
+/** How many pending needs the row names before "+N" (the full list is the tooltip). */
+export const NEEDS_SHOWN = 2
+
+/** The card's ficha as the row shows it: what it is for, "cuida: kai", "precisam: ana (e2e do checkout), bia (build) +1". */
+export interface FichaView { purpose?: string; owner?: string; needs?: string; needsTip?: string }
+
+export function fichaView(p: Pick<ProcState, 'card'>): FichaView {
+  const { purpose, owner, needs } = p.card
+  const shown = (needs ?? []).slice(0, NEEDS_SHOWN).map(n => `${n.who} (${n.what})`).join(', ')
+  const more = (needs?.length ?? 0) - NEEDS_SHOWN
+  return {
+    ...(purpose ? { purpose } : {}),
+    ...(owner ? { owner: `cuida: ${owner}` } : {}),
+    ...(needs?.length ? { needs: `precisam: ${shown}${more > 0 ? ` +${more}` : ''}`, needsTip: needs.map(needText).join('\n') } : {}),
+  }
 }
 
 /** "até 14:20" of a use. */
