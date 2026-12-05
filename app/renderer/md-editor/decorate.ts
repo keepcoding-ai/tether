@@ -21,7 +21,7 @@ export interface WidgetKit {
   task(checked: boolean): WidgetType
   fenceLabel(lang: string): WidgetType
   table(model: MdTableModel): WidgetType
-  /** Collapsed: the one-line block that stands for the whole frontmatter; else the toggle drawn on its opening fence. */
+  /** With keys: the one-line block that stands for the whole folded frontmatter; without: the toggle on its opening fence. */
   frontmatter(model: MdFrontmatterModel): WidgetType
 }
 
@@ -174,10 +174,11 @@ export function buildInline(state: EditorState, from: number, to: number, cache 
         case 'Frontmatter': {
           if (rich && kit && frontmatterFolds(state, n.node, revealedLines)) return false
           // Rich: the fold toggle sits at the end of the opening fence (absolutely placed by the stylesheet, so the YAML
-          // columns never move); it shows the option's value, which the source may override while the selection is in it.
+          // columns never move). It shows the option: with the option on, the source is here only while the selection
+          // is inside, and the toggle (▸) still offers to unfold for good.
           if (rich && kit && a >= from && a <= to) {
             const open = doc.lineAt(a)
-            out.push(Decoration.widget({ widget: kit.frontmatter({ keys: [], collapsed: state.facet(collapseFrontmatterFacet) }), side: 1 }).range(open.to))
+            out.push(Decoration.widget({ widget: kit.frontmatter({ collapsed: state.facet(collapseFrontmatterFacet) }), side: 1 }).range(open.to))
           }
           eachLine(a, b, (lf, ln, first, last) => {
             lineCls(lf, 'md-fm', ...(first ? ['md-fm-open'] : []), ...(last ? ['md-fm-close'] : []))

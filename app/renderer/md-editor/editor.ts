@@ -422,10 +422,12 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
     },
     setCollapseFrontmatter(b) {
       if (b === collapseFm) return
-      keepTop(() => {
-        collapseFm = b
-        return [fmC.reconfigure(collapseFrontmatterFacet.of(b))]
-      })
+      // Not keepTop: CodeMirror's scroll snapshot anchors on a position, and the folded block's anchor is its end, so
+      // unfolding would bring the closing fence to the top. The fractional source line maps through the block instead.
+      const top = topLine()
+      collapseFm = b
+      view.dispatch({ effects: fmC.reconfigure(collapseFrontmatterFacet.of(b)) })
+      scrollToLine(top)
     },
     setReadOnly(b) {
       view.dispatch({ effects: readOnlyC.reconfigure(b ? EditorState.readOnly.of(true) : []) })

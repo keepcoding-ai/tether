@@ -209,9 +209,9 @@ class TableWidget extends WidgetType {
 }
 
 /**
- * The frontmatter fold. Collapsed: a block standing for the whole frontmatter, one line with a chevron and the names
- * of the top-level keys; a press anywhere on it asks to unfold. Expanded: the chevron alone, at the end of the opening
- * fence. Neither changes the editor's state: the press only asks the host (WidgetHost.toggleFrontmatter), which decides.
+ * The frontmatter fold. With keys: a block standing for the whole folded frontmatter, one line with a chevron and the
+ * names of the top-level keys; a press anywhere on it asks to unfold. Without: the chevron alone, at the end of the
+ * opening fence (▾ asks to fold, ▸ to unfold). Neither changes the editor's state: the press only asks the host (WidgetHost.toggleFrontmatter), which decides.
  */
 class FrontmatterWidget extends WidgetType {
   readonly model: MdFrontmatterModel
@@ -232,7 +232,7 @@ class FrontmatterWidget extends WidgetType {
     chevron.setAttribute('aria-expanded', String(!collapsed))
     chevron.title = collapsed ? 'Expandir frontmatter' : 'Recolher frontmatter'
     let el: HTMLElement = chevron
-    if (collapsed) {
+    if (keys) {
       el = doc.createElement('div')
       el.className = 'md-fm-collapsed'
       const names = doc.createElement('span')
@@ -249,10 +249,10 @@ class FrontmatterWidget extends WidgetType {
     return el
   }
   override eq(o: FrontmatterWidget): boolean {
-    return o.model.collapsed === this.model.collapsed && o.model.keys.join('\n') === this.model.keys.join('\n')
+    return o.model.collapsed === this.model.collapsed && o.model.keys?.join('\n') === this.model.keys?.join('\n')
   }
   override get estimatedHeight(): number {
-    return this.model.collapsed ? 30 : -1
+    return this.model.keys ? 30 : -1
   }
   override ignoreEvent(): boolean {
     return true

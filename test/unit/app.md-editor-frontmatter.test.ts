@@ -79,6 +79,8 @@ test('a selection on any line 2..n of the frontmatter reveals the source while i
     assert.equal(ranges(buildBlocks(s).deco).length, 0, `line ${line}`)
     const lineCls = ranges(buildInline(s, 0, s.doc.length).deco).filter(r => r.deco.spec.class?.includes('md-fm'))
     assert.equal(lineCls.length, 11, `line ${line}: the source frontmatter is drawn`)
+    const toggles = ranges(buildInline(s, 0, s.doc.length).deco).filter(r => modelOf(r.deco))
+    assert.deepEqual(toggles.map(r => modelOf(r.deco)), [{ collapsed: true }], `line ${line}: the chevron alone (▸), no folded block inside the line`)
   }
   assert.equal(ranges(buildBlocks(make({ collapse: true, sel: [0, NOTE.length] })).deco).length, 0, 'select all')
   assert.equal(ranges(buildBlocks(make({ collapse: true, sel: lineStart(13) })).deco).length, 1, 'a line after the block')
@@ -149,10 +151,12 @@ test('a press on the fold asks the host for the inverse state and changes nothin
   assert.deepEqual([chevron!.textContent, chevron!.attrs['aria-expanded'], chevron!.title], ['▸', 'false', 'Expandir frontmatter'])
   assert.equal(names!.textContent, 'todo · estado')
   assert.ok(press(folded), 'the press does not move the selection')
-  const open = kit.frontmatter({ keys: [], collapsed: false }).toDOM(view) as unknown as FakeEl
+  const open = kit.frontmatter({ collapsed: false }).toDOM(view) as unknown as FakeEl
   assert.deepEqual([open.textContent, open.attrs['aria-expanded'], open.title], ['▾', 'true', 'Recolher frontmatter'])
   press(open)
   assert.deepEqual(asked, [false, true])
+  const ahead = kit.frontmatter({ collapsed: true }).toDOM(view) as unknown as FakeEl
+  assert.deepEqual([ahead.className, ahead.textContent], ['md-fm-chevron', '▸'], 'without keys: the chevron alone, even folded')
   const empty = kit.frontmatter({ keys: [], collapsed: true }).toDOM(view) as unknown as FakeEl
   assert.equal((empty.children[1] as FakeEl).textContent, 'frontmatter')
 })

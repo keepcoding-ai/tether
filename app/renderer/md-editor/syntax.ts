@@ -123,8 +123,11 @@ export function frontmatterRange(state: EditorState): { from: number; to: number
   return first && first.name === 'Frontmatter' ? { from: first.from, to: first.to } : null
 }
 
-/** What the frontmatter widget of the rich mode draws: its top-level keys, and whether the block is folded to one line. */
-export interface MdFrontmatterModel { keys: string[]; collapsed: boolean }
+/**
+ * What a frontmatter widget of the rich mode draws. With `keys`: the folded block, one line with the chevron and those
+ * top-level key names. Without: the chevron alone, on the opening fence of the source. `collapsed` is the fold option.
+ */
+export interface MdFrontmatterModel { collapsed: boolean; keys?: string[] }
 
 const FM_KEY = /^([A-Za-z0-9_$][\w$.-]*)[ \t]*:(?:[ \t]|$)/
 
