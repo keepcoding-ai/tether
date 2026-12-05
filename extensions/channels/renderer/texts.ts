@@ -437,7 +437,12 @@ export const CHANNEL_MENU_ROW_ID: Record<ChannelMenuId, string> = {
 export type ChannelMenuEntry =
   | { heading: string }
   | 'sep'
-  | { id: ChannelMenuId; icon: string; label: string; danger?: boolean; checked?: boolean; disabled?: boolean }
+  | { id: ChannelMenuId; icon: string; label: string; danger?: boolean; checked?: boolean; disabled?: boolean; group?: 'agent' | 'folder' }
+
+/** The core's own row each of the channel's rows stands for: the core then adds no copy of it ("Copiar link do painel", "Mover…", the close). */
+export const CHANNEL_MENU_SAME_AS: Partial<Record<ChannelMenuId, 'pane.copy-link' | 'pane.move' | 'pane.close'>> = {
+  link: 'pane.copy-link', move: 'pane.move', closePane: 'pane.close',
+}
 
 /**
  * What the pane knows that the daemon does not: whether the members column is open now, and the star: `star` is present only
@@ -474,15 +479,15 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   rows.push({ id: 'toEnd', icon: 'arrow-line-down', label: PANE_TEXT.toEnd })
   if (view.star) rows.push(view.star.on ? { id: 'star', icon: 'star-fill', label: STAR_TEXT.take } : { id: 'star', icon: 'star', label: STAR_TEXT.put })
   if (!closed) {
-    rows.push({ id: 'mute', icon: ICON.mute, label: 'Calar agente…', ...(nobody ? { disabled: true } : {}) })
-    if (muted > 0) rows.push({ id: 'unmute', icon: ICON.unmute, label: 'Devolver a voz…' })
-    rows.push({ id: 'remove', icon: ICON.remove, label: 'Tirar agente…', ...(nobody ? { disabled: true } : {}) })
+    rows.push({ id: 'mute', icon: ICON.mute, label: 'Calar agente…', group: 'agent', ...(nobody ? { disabled: true } : {}) })
+    if (muted > 0) rows.push({ id: 'unmute', icon: ICON.unmute, label: 'Devolver a voz…', group: 'agent' })
+    rows.push({ id: 'remove', icon: ICON.remove, label: 'Tirar agente…', group: 'agent', ...(nobody ? { disabled: true } : {}) })
     // What has a key has a menu: the poll form also opens by the box's button and by `/enquete`.
     rows.push({ id: 'poll', icon: 'plus', label: 'Abrir enquete…', ...(nobody ? { disabled: true } : {}) })
   }
   rows.push('sep',
-    { id: 'link', icon: 'link', label: 'Copiar link do painel' },
-    { id: 'channelLink', icon: 'link', label: 'Copiar link do canal' },
+    { id: 'link', icon: 'link', label: 'Copiar link do painel', group: 'folder' },
+    { id: 'channelLink', icon: 'link', label: 'Copiar link do canal', group: 'folder' },
     { id: 'move', icon: 'arrow-square-out', label: 'Mover…' },
     { id: 'closePane', icon: 'x', label: 'Fechar painel' })
   if (!desk) rows.push('sep', closed ? { id: 'reopen', icon: ICON.reopen, label: MENU.reopen } : { id: 'close', icon: ICON.close, label: MENU.close, danger: true })

@@ -256,7 +256,7 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     await tabTo('name of A', w => w.region === 'members' && w.member === a && w.cls.includes('ch-link'))
     await page.keyboard.press('Shift+F10')
     await page.waitForSelector('#ctx-menu li')
-    assert.match((await page.locator('#ctx-menu li').first().innerText()).trim(), new RegExp(nameA.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    assert.match((await page.locator('#ctx-menu > li:not(.ctx-strip):not(.sep)').first().innerText()).trim(), new RegExp(nameA.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
     assert.equal((await where()).region, 'menu')
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
