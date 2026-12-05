@@ -16,9 +16,9 @@ const plan = (): LaunchPlan => ({ command: 'agent', args: ['--settings', 's.json
 const inline = createExecutor({ mode: 'inline' })
 const bundleOf = (home: string) => { const skills = loadSkills(libraryDir()); return { skills, home, version: skillsVersion(skills), exec: inline } }
 
-test('the library ships use-todo with a valid frontmatter', () => {
+test('the library ships todo with a valid frontmatter', () => {
   const skills = loadSkills(libraryDir())
-  const todo = skills.find(s => s.name === 'use-todo')
+  const todo = skills.find(s => s.name === 'todo')
   assert.ok(todo)
   assert.match(todo.description, /todo/i)
   assert.equal(parseFrontmatter('---\nname: x\ndescription: >-\n  a\n  b\n---\n')?.description, 'a b')
@@ -48,7 +48,7 @@ test('claude: a `tether` plugin under the home, first on the command line, never
   const dir = out.args[1]!
   assert.ok(dir.startsWith(home))
   assert.equal(JSON.parse(readFileSync(join(dir, '.claude-plugin', 'plugin.json'), 'utf8')).name, 'tether')
-  assert.ok(existsSync(join(dir, 'skills', 'use-todo', 'SKILL.md')))
+  assert.ok(existsSync(join(dir, 'skills', 'todo', 'SKILL.md')))
   assert.deepEqual(out.args.slice(2), plan().args)
   // A variadic --mcp-config appended later does not swallow it.
   assert.deepEqual(withMcpConfigFlag(out, 'm.json').args.slice(-2), ['--mcp-config', 'm.json'])
@@ -59,7 +59,7 @@ test('soul: a shared folder appended to SOUL_CLI_SHARED_FOLDERS, args untouched'
   const out = await soulSkills.inject(plan(), bundleOf(home))
   assert.deepEqual(out.args, plan().args)
   const dir = out.env[SOUL_SHARED_FOLDERS_ENV]!
-  assert.ok(existsSync(join(dir, 'skills', 'use-todo', 'SKILL.md')))
+  assert.ok(existsSync(join(dir, 'skills', 'todo', 'SKILL.md')))
   const again = await soulSkills.inject({ ...plan(), env: { [SOUL_SHARED_FOLDERS_ENV]: 'mine' } }, bundleOf(home))
   assert.ok(again.env[SOUL_SHARED_FOLDERS_ENV]!.startsWith('mine'))
 })
@@ -67,7 +67,7 @@ test('soul: a shared folder appended to SOUL_CLI_SHARED_FOLDERS, args untouched'
 test('fallback: the skills text with the agent system prompt flag', async () => {
   const out = await systemPromptSkills('--append-system-prompt').inject(plan(), bundleOf(mkdtempSync(join(tmpdir(), 'h-'))))
   assert.equal(out.args.at(-2), '--append-system-prompt')
-  assert.match(out.args.at(-1)!, /<skill name="use-todo">/)
+  assert.match(out.args.at(-1)!, /<skill name="todo">/)
 })
 
 test('middleware: shells and agents without skills are untouched', async () => {
@@ -91,7 +91,7 @@ test('for-agents: only the soul and hands engines receive it; the others keep th
   assert.ok(existsSync(join(soulDir, 'skills', 'for-agents', 'SKILL.md')))
   const claudeDir = (await claudeSkills.inject(plan(), bundleOf(home))).args[1]!
   assert.ok(!existsSync(join(claudeDir, 'skills', 'for-agents')))
-  for (const n of ['use-todo', 'ronda', 'processes', 'llm-usage']) {
+  for (const n of ['todo', 'ronda', 'processes', 'llm-usage']) {
     assert.ok(existsSync(join(soulDir, 'skills', n, 'SKILL.md')))
     assert.ok(existsSync(join(claudeDir, 'skills', n, 'SKILL.md')))
   }

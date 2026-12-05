@@ -135,12 +135,12 @@ describe('codex MCP and skills', () => {
   })
 
   test('skills go in developer_instructions as one TOML string', async () => {
-    const p = await codexSkills.inject({ command: 'c', args: [], cwd: dir, env: {} }, { home: dir, version: 'v', exec: createExecutor({ mode: 'inline' }), skills: [{ name: 'use-todo', description: 'd "q"', dir, text: '---\nname: use-todo\n---\nfaça\n' }] })
+    const p = await codexSkills.inject({ command: 'c', args: [], cwd: dir, env: {} }, { home: dir, version: 'v', exec: createExecutor({ mode: 'inline' }), skills: [{ name: 'todo', description: 'd "q"', dir, text: '---\nname: todo\n---\nfaça\n' }] })
     assert.equal(p.args[0], '-c')
     const [key, ...rest] = p.args[1]!.split('=')
     assert.equal(key, 'developer_instructions')
     const text = JSON.parse(rest.join('=')) as string
-    assert.match(text, /<skill name="use-todo">\nfaça\n<\/skill>/)
+    assert.match(text, /<skill name="todo">\nfaça\n<\/skill>/)
     assert.ok(!p.args[1]!.includes('\n'), 'no raw newline on the command line')
   })
 

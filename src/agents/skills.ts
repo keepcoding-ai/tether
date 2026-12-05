@@ -177,7 +177,7 @@ export const soulSkills: AgentSkills = {
 /** The skills as one block of system prompt text, for an agent with no skills of its own. */
 export function skillsPromptText(skills: readonly TetherSkill[]): string {
   const body = skills.map(s => `<skill name="${s.name}">\n${s.text.replace(/^---[\s\S]*?---\r?\n/, '').trim()}\n</skill>`).join('\n\n')
-  return `O tether oferece estas skills. Quando o usuário chamar uma pelo nome (ex.: "use-todo", "/use-todo", "/tether:use-todo"), ou o pedido dele bater com a descrição, siga as instruções dela; $ARGUMENTS é o texto que veio depois do nome.\n\n` +
+  return `O tether oferece estas skills. Quando o usuário chamar uma pelo nome (ex.: "todo", "/todo", "/tether:todo"), ou o pedido dele bater com a descrição, siga as instruções dela; $ARGUMENTS é o texto que veio depois do nome.\n\n` +
     skills.map(s => `- ${s.name}: ${s.description}`).join('\n') + `\n\n${body}`
 }
 

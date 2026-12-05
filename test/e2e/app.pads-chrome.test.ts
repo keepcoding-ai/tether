@@ -18,6 +18,7 @@ import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { clickCtxItem, ctxRows, revealCtxItem } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -214,14 +215,16 @@ test('pads chrome: activity-bar icons, one --gap to the desks, content that abso
     assert.equal(await page.locator(`.pad.shown[data-pad="${EXPLORER}"] .xp-topbar .xp-open`).getAttribute('title'), 'Abrir pasta…')
     await page.screenshot({ path: join(shots, 'pads-open-light.png') })
 
-    // The desk pad's frame "⋯": the pane's items, then the pad's title and items.
+    // The desk pad's frame "⋯": the pane's items, then the pad's items in one submenu of the root named for the pad.
     await page.click(`.pad.shown[data-pad="${DESK_PAD}"] .tab-act[data-action="pane-menu"]`)
-    await page.locator('#ctx-menu li.hd').waitFor()
-    const heading = await page.locator('#ctx-menu li.hd').textContent()
-    assert.match(heading ?? '', /^Prancheta da mesa · /)
-    await menuHas(page, 'Fechar Prancheta da mesa')
+    await page.locator('#ctx-menu > li').first().waitFor()
+    const root = await ctxRows(page)
+    assert.ok(!root.some(r => r.startsWith('# ')), `no heading in the root: ${root.join(' | ')}`)
+    assert.equal(root.filter(r => /^Prancheta da mesa · /.test(r)).length, 1, `one submenu named for the pad: ${root.join(' | ')}`)
+    assert.ok(!root.includes('Fechar Prancheta da mesa'), 'the pad\'s rows are not in the root')
+    await (await revealCtxItem(page, 'Fechar Prancheta da mesa')).waitFor({ state: 'visible' })
     await page.screenshot({ path: join(shots, 'desk-pad-menu-light.png') })
-    await page.locator('#ctx-menu li', { hasText: 'Mover para a barra esquerda' }).click()
+    await clickCtxItem(page, 'Mover para a barra esquerda')
     await page.waitForFunction(() => window.__tether.sidebars()?.left.open === 'frame-pads.desk')
     // On the left now: the bar follows the side.
     const moved = await iconState(page, DESK_PAD)
@@ -229,7 +232,8 @@ test('pads chrome: activity-bar icons, one --gap to the desks, content that abso
     const gl = await rects(page)
     assert.ok(Math.abs((gl.desk[0]!.left - gl.pad!.right) - between) <= 0.5, `desk pad on the left ↔ desk = between frames (${gl.desk[0]!.left - gl.pad!.right})`)
     await page.click(`.pad.shown[data-pad="${DESK_PAD}"] .tab-act[data-action="pane-menu"]`)
-    await page.locator('#ctx-menu li', { hasText: 'Restaurar posição padrão' }).click()
+    await page.locator('#ctx-menu > li').first().waitFor()
+    await clickCtxItem(page, 'Restaurar posição padrão (barra direita)')
     await page.waitForFunction(() => window.__tether.sidebars()?.right.open === 'frame-pads.desk')
 
     // The explorer's top bar "⋯" (its empty state: no project yet, or its tree): the pad's menu with the explorer's items.
@@ -248,7 +252,7 @@ test('pads chrome: activity-bar icons, one --gap to the desks, content that abso
     await setTheme(page, 'dark')
     await page.screenshot({ path: join(shots, 'pads-open-dark.png') })
     await page.click(`.pad.shown[data-pad="${DESK_PAD}"] .tab-act[data-action="pane-menu"]`)
-    await page.locator('#ctx-menu li.hd').waitFor()
+    await revealCtxItem(page, 'Fechar Prancheta da mesa')
     await page.screenshot({ path: join(shots, 'desk-pad-menu-dark.png') })
     await page.keyboard.press('Escape')
     await page.click(`#sidebar-right ${icon(DESK_PAD)}`)

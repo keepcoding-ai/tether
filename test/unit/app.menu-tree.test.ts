@@ -215,3 +215,23 @@ test('a hidden group: inside "Ocultos ›" its name is a row with the group\'s m
   // Without the op it is a heading, as before; at level fixo nothing is hidden at all.
   assert.deepEqual(show((of({ version: 1, menus: { tab: { hidden: ['group:Dormir'] } } }).rows.find(e => e !== 'sep' && !('heading' in e) && e.id === 'menu.hidden') as Item).children!), ['# Dormir', 'Hibernar', 'Suspender'])
 })
+
+test('rows that stay with the close join its block: "Ações rápidas…" comes before the danger rows and the close', () => {
+  const last: MenuTreeOps<Item & { danger?: boolean }> = {
+    ...ops,
+    // A type's close row by its own id (as isCloseRow recognizes it through `sameAs`).
+    closeKind: i => (i.id === 'x.close-pane' ? 'close' : undefined),
+    staysLast: i => i.danger === true,
+  }
+  const rows = [{ id: 'x.read', label: 'Ler' }, 'sep', { id: 'x.end', label: 'Encerrar…', danger: true }, { id: 'x.close-pane', label: 'Fechar painel' }] as TreeEntry<Item & { danger?: boolean }>[]
+  assert.deepEqual(show(menuTree(rows, stateFor(EMPTY, 'tab'), last).rows), ['Ler', '---', 'Ações rápidas…', '---', 'Encerrar…', 'Fechar painel'])
+  // With no danger row, or with a row that does not stay last beside the close, the order is the one of before.
+  assert.deepEqual(show(menuTree(rows.filter((_, i) => i !== 2), stateFor(EMPTY, 'tab'), last).rows), ['Ler', '---', 'Ações rápidas…', '---', 'Fechar painel'])
+  const mixed = [{ id: 'x.read', label: 'Ler' }, { id: 'x.end', label: 'Encerrar…', danger: true }, { id: 'x.close-pane', label: 'Fechar painel' }] as TreeEntry<Item & { danger?: boolean }>[]
+  assert.deepEqual(show(menuTree(mixed, stateFor(EMPTY, 'tab'), last).rows), ['Ler', 'Encerrar…', '---', 'Ações rápidas…', '---', 'Fechar painel'])
+})
+
+test('headings in a row all stay over the row that follows them (a channel\'s owner line and its kind line)', () => {
+  const t = menuTree([{ heading: 'Dono: X · 2 membros' }, { heading: 'encerrado' }, { id: 'c.end', label: 'Ir para o fim' }, 'sep', { id: 'tab.close', label: 'Fechar' }], stateFor(EMPTY, 'tab'), ops)
+  assert.deepEqual(show(t.rows), ['# Dono: X · 2 membros', '# encerrado', 'Ir para o fim', '---', 'Ações rápidas…', '---', 'Fechar'])
+})

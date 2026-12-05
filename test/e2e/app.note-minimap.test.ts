@@ -16,6 +16,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 import { renameNoteTab } from './note-helpers.ts'
 
 type MinimapState = { setting: boolean; editors: { id: string; override: boolean | null; enabled: boolean; shown: { option: boolean; width: number }; visible: boolean }[] }
@@ -91,7 +92,7 @@ async function appMenuToggle(page: Page): Promise<void> {
 }
 async function tabMenu(page: Page, id: string, label: string): Promise<void> {
   await page.locator(`.tether-tab[data-slot="${id}"]`).click({ button: 'right' })
-  await page.locator('li[role^=menuitem]', { hasText: label }).first().click()
+  await clickCtxItem(page, label)
 }
 
 test('app note: minimap toggled in general and per editor, remembered across sessions', async () => {
