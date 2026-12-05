@@ -163,6 +163,7 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await track('worker')
     const crash = await track('crash')
     await until('three running', async () => (await pad()).summary.startsWith('3 rodando'))
+    await win.waitForFunction(() => (document.querySelector('#pads .pad[data-pad="processes.list"] .pad-head .pad-context') as unknown as { textContent?: string } | null)?.textContent === '3 rodando')   // the header's context
 
     // ---- Parar and Iniciar by the buttons: "você (pelo app)" ----
     await click('worker', 'stop')

@@ -25,7 +25,7 @@ import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import {
   ACTION_LABELS, canFreeMemory, chipOf, commandLine, EMPTY_TEXT, fichaView, FORCE_REASON, FORGET_ALL_CONFIRM, FORGET_ALL_LABEL, FORGET_CONFIRM, FORGOTTEN, HOLD_DURATION, HOLD_PURPOSE, inUseDialog,
   FREE_MEMORY_TEXT, FREE_MEMORY_TIP, markOf, memoryLabel, MENU_LABELS, menuActions, NO_OUTPUT, othersUses, portRowView, portViews, procBadge, procGroups, type RowAction,
-  rowActions, runSeparator, SORT_LABELS, type SortId, summaryText, systemMemoryText, timelineItem, untilText, WAIT_MS, waitingText, whenText, type MenuAction,
+  groupOf, rowActions, runSeparator, SORT_LABELS, type SortId, summaryText, systemMemoryText, timelineItem, untilText, WAIT_MS, waitingText, whenText, type MenuAction,
 } from './proc-rules.ts'
 import { procAfarBadge } from './proc-afar.ts'
 import { captureFocus, restoreFocus, ScrollKeep, type FocusHit, type Focusable, type PadTree } from './pad-keep.ts'
@@ -364,7 +364,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.element.querySelector<HTMLElement>(`.pr-row[data-proc="${CSS.escape(name)}"]`)?.scrollIntoView({ block: 'nearest' })
       setTimeout(() => { this.flashName = undefined; this.draw() }, 1200)
     }
-    host: { persist(): void } | undefined
+    host: { persist(): void; setContext?(text: string | undefined): void } | undefined
     /** One scroll position per view, kept across redraws (the whole tree is replaced each time). */
     private readonly scroll = new ScrollKeep()
     /** The scrolling body on screen, if it belongs to the current view. */
@@ -398,6 +398,11 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
     /** The bars of the rows on screen: disposed when the tree is rebuilt or the pad goes. */
     private bars: ActionBar[] = []
+    /** The header's context: how many are running ("3 rodando"), nothing at zero. */
+    syncContext(list = ui.procs.list(), now = Date.now()): void {
+      const running = list.filter(p => groupOf(p, now) === 'running').length
+      this.host?.setContext?.(running ? `${running} rodando` : undefined)
+    }
     draw(): void {
       this.saveScroll()
       const focus = this.focusKey()
@@ -405,6 +410,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.bars = []
       const list = ui.procs.list()
       const now = Date.now()
+      this.syncContext(list, now)
       const root = el('div', 'pr-pad-in')
       root.dataset.view = this.view
       const head = el('div', 'pr-head')
@@ -824,6 +830,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       ports: [...root.querySelectorAll<HTMLElement>('.pr-port-row')].map(r => ({ port: Number(r.dataset.port), listening: r.dataset.listening === 'true', who: text(r.querySelector('[data-role="who"]')), declared: text(r.querySelector('.pr-declared')) })),
     }
   })
+  ui.test.expose('processesSetContext', (text?: string) => { for (const p of pads) p.host?.setContext?.(text) })
   ui.test.expose('processesOpenPad', () => { ui.pads.open(PAD_ID) })
   ui.test.expose('processesMenuRun', (name: string, action: MenuAction) => { void runMenu(name, action) })
   ui.test.expose('processesOutput', (name: string) => outputs.get(paneIdOf(name))?.snapshot() ?? null)
@@ -846,7 +853,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     feed,
     ui.pads.register({
       id: PAD_ID,
-      create: host => { const p = new Pad(host.state); p.host = host; return p },
+      create: host => { const p = new Pad(host.state); p.host = host; p.syncContext(); return p },
     }),
     ui.panes.register({
       id: 'process', idPrefix: PROCESS_PANE_PREFIX, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB, hasSlot: false, icon: 'pulse',
