@@ -525,6 +525,7 @@ const host: PanelHost = {
   onToggleDetails: id => togglePaneDetails(id),
   onOpenFolder: id => openFolder(id),
   onCopyFolder: id => copyFolder(id),
+  onStatusMenu: (id, x, y, opener, rows) => showSlotMenuOn('panel-status', id, x, y, opener, rows),
   onOpenLink: (id, target) => openLink(target, { slotId: id }),
   isDaemonReady: () => daemonIsReady,
   daemonReady: () => daemonReadyPromise,
@@ -4320,6 +4321,16 @@ function openQuickActions(surface: string): void {
 function showTabMenu(slotId: string, x: number, y: number, opener?: HTMLElement): void {
   emblemSection = slotId
   try { showTabMenuOf(slotId, x, y, opener) } finally { emblemSection = undefined }
+}
+
+/** The pane's menu (or the `rows` of a pinned group of an action bar) on the bar's own surface, without the strip: the bar is the strip. */
+function showSlotMenuOn(surface: string, slotId: string, x: number, y: number, opener: HTMLElement, rows?: readonly ContextMenuRow[]): void {
+  emblemSection = slotId
+  try {
+    findPanel(slotId)?.api.setActive()
+    const items = rows ? fromExtMenu(rows) : basePaneEntries(slotId)
+    if (items.length) showContextMenu(x, y, items, opener, undefined, { id: surface, strip: false, preset: true })
+  } finally { emblemSection = undefined }
 }
 
 function showTabMenuOf(slotId: string, x: number, y: number, opener?: HTMLElement): void {

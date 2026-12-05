@@ -745,8 +745,8 @@ test('app chrome: pane status bar (phase 4, slice 5)', async () => {
       prevLeft = box.x
     }
     const barBox = (await bar.boundingBox())!
-    const lastBox = (await bar.locator('[data-action="copy-folder"]').boundingBox())!
-    assert.ok(barBox.x + barBox.width - (lastBox.x + lastBox.width) <= 8, 'the actions are pinned at the right end')
+    const lastBox = (await bar.locator('.ab-more').boundingBox())!
+    assert.ok(barBox.x + barBox.width - (lastBox.x + lastBox.width) <= 8, 'the actions (and the "⋮") are pinned at the right end')
 
     // "Copiar pasta" puts the folder in the clipboard (the action and the "⋯" entry).
     await writeClip('antes')

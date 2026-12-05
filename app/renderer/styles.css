@@ -672,16 +672,13 @@ body[data-builder="true"] .frame-dock :is(.dv-content-container, .dv-watermark-c
 }
 .status-bar .sp { flex: 1; min-width: 0; }
 .status-bar .status, .status-bar .bell, .status-bar .info-profile, .status-bar .unsafe { flex: none; }
+.status-bar .action-bar { flex: none; }
 .status-bar .bell { display: inline-flex; color: var(--x-alert); }
 .status-bar .bell[hidden] { display: none; }
 .status-bar .bell .ph { width: 13px; height: 13px; }
 .status-bar .info-profile[hidden] { display: none; }
 .status-bar .info-profile.none { font-style: italic; }
 .status-bar .info-cwd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 11px; }
-.status-bar .sb-action { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--fg-dim); cursor: pointer; }
-.status-bar .sb-action .ph { width: 15px; height: 15px; }
-.status-bar .sb-action:hover { background: var(--bg-hover); color: var(--fg); }
-.status-bar .sb-action[hidden] { display: none; }
 .panel-body { position: relative; flex: 1; min-height: 0; display: flex; }
 .panel-term { flex: 1; min-height: 0; padding: 2px 0 0 4px; overflow: hidden; }
 .panel-term .xterm { height: 100%; }

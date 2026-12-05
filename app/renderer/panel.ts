@@ -19,6 +19,8 @@ import { terminalFontOptions, terminalTheme, type TerminalAppearance } from '../
 import type { ColorScheme } from '../shared/theme.ts'
 import { renderChoices, roveWithArrows } from './dialog.ts'
 import { decodeOsc52 } from './clipboard.ts'
+import { createActionBar, type ActionBar } from './action-bar.ts'
+import type { ContextMenuEntry, ContextMenuRow } from './ext-api.ts'
 import { icon, setIcon, type IconName } from './icons.ts'
 import { rondaLabel, rondaTooltip } from './ronda-rules.ts'
 import { headerKey } from './panel-header-rules.ts'
@@ -212,6 +214,8 @@ export interface PanelHost {
   onOpenFolder(slotId: string): void
   /** "Copiar pasta" from the status bar's pinned action. */
   onCopyFolder(slotId: string): void
+  /** The "⋮" of the status bar's action bar: the pane's menu without the strip of pins, or the `rows` of a pinned group, on the bar's surface. */
+  onStatusMenu(slotId: string, x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[]): void
   /** A path printed in the pane's terminal was Ctrl+clicked. */
   onOpenLink(slotId: string, target: LinkTarget): void
   /** The status-bar toggle at the tab strip's right end (and Ctrl+Shift+H): show or hide the pane's header. */
@@ -335,7 +339,9 @@ export class TerminalPanel implements IContentRenderer {
   term: Terminal | undefined
   slotId = ''
   private fit: FitAddon | undefined
-  private readonly head: { status: HTMLElement; bell: HTMLElement; ronda: HTMLButtonElement; profile: HTMLElement; unsafe: HTMLElement; cwd: HTMLElement; openFolder: HTMLButtonElement; copyFolder: HTMLButtonElement; switchProfile: HTMLButtonElement }
+  private readonly head: { status: HTMLElement; bell: HTMLElement; ronda: HTMLButtonElement; profile: HTMLElement; unsafe: HTMLElement; cwd: HTMLElement; bar: ActionBar }
+  /** Whether the "Trocar perfil…" action shows (an agent, or a shell with a profile). */
+  private profileShown = false
   private readonly termHost: HTMLElement
   /** The link under the pointer right now (terminal-links.ts reports it), for the right-click menu and Alt+click. */
   private hoveredLink: LinkTarget | undefined
@@ -406,18 +412,17 @@ export class TerminalPanel implements IContentRenderer {
     // The extensions' lines (TetherUi.panes.setHeadItem): filled by app/renderer/door/tab-emblem-rules.ts, hidden while empty.
     const extHead = document.createElement('span'); extHead.className = 'ext-head'; extHead.hidden = true
     const spacer = document.createElement('span'); spacer.className = 'sp'
-    const action = (name: string, ic: IconName, label: string, run: () => void): HTMLButtonElement => {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'sb-action'; b.dataset.action = name
-      b.title = label; b.setAttribute('aria-label', label); b.append(icon(ic))
-      b.addEventListener('click', ev => { ev.stopPropagation(); run() })
-      return b
-    }
-    const switchProfile = action('switch-profile', 'swap', SWITCH_PROFILE_TOOLTIP, () => { if (this.slotId) this.host.onSwitchProfile(this.slotId) })
-    switchProfile.hidden = true
-    const openFolder = action('open-folder', 'folder-open', OPEN_FOLDER_TOOLTIP, () => { if (this.slotId) this.host.onOpenFolder(this.slotId) })
-    const copyFolder = action('copy-folder', 'copy', COPY_FOLDER_TOOLTIP, () => { if (this.slotId) this.host.onCopyFolder(this.slotId) })
-    head.append(status, bell, profile, cwd, unsafe, ronda, extHead, spacer, switchProfile, openFolder, copyFolder)
-    this.head = { status, bell, ronda, profile, unsafe, cwd, openFolder, copyFolder, switchProfile }
+    // The three pinned actions are the action bar of the status bar (the pane's folder and profile rows, as pins).
+    const bar = createActionBar({
+      entries: () => this.barEntries(),
+      label: 'Ações da barra de status',
+      surface: 'panel-status',
+      moreLabel: 'Mais ações do painel',
+      actions: { 'pane.switch-profile': 'switch-profile', 'pane.open-folder': 'open-folder', 'pane.copy-folder': 'copy-folder' },
+      openMenu: (x, y, opener, rows) => { if (this.slotId) this.host.onStatusMenu(this.slotId, x, y, opener, rows) },
+    })
+    head.append(status, bell, profile, cwd, unsafe, ronda, extHead, spacer, bar.element)
+    this.head = { status, bell, ronda, profile, unsafe, cwd, bar }
     this.termHost = document.createElement('div')
     this.termHost.className = 'panel-term'
     this.overlay = document.createElement('div')
@@ -687,9 +692,7 @@ export class TerminalPanel implements IContentRenderer {
       this.head.profile.title = profileTip
       const showProfile = !(s.kind === 'shell' && !s.profileId)
       this.head.profile.hidden = !showProfile
-      this.head.switchProfile.hidden = !showProfile
-      this.head.switchProfile.title = `${profileTip}\n${SWITCH_PROFILE_TOOLTIP}`
-      this.head.switchProfile.setAttribute('aria-label', `Perfil: ${profileLabel} · ${SWITCH_PROFILE_TOOLTIP}`)
+      this.showProfile(showProfile)
       this.head.unsafe.hidden = !s.unsafe
       this.head.ronda.hidden = !s.ronda
       if (s.ronda) {
@@ -743,7 +746,7 @@ export class TerminalPanel implements IContentRenderer {
     this.head.profile.textContent = hint?.profileName ?? NO_PROFILE_LABEL
     this.head.profile.classList.toggle('none', !hint?.profileName)
     this.head.profile.hidden = !showProfile
-    this.head.switchProfile.hidden = !showProfile
+    this.showProfile(showProfile)
     this.head.unsafe.hidden = !hint?.unsafe
     this.head.ronda.hidden = true
     this.head.bell.hidden = true
@@ -1015,8 +1018,27 @@ export class TerminalPanel implements IContentRenderer {
    * `detach: false` leaves the slot attached: another view of the same slot (a tab opened while the peek card showed it)
    * attached on its own, and a late detach would cut its output.
    */
+  /** The status bar's actions as menu rows (the ids the pane's menu gives the same actions): the bar shows their pins. */
+  private barEntries(): ContextMenuEntry[] {
+    const id = (): string => this.slotId
+    const rows: ContextMenuEntry[] = []
+    if (this.profileShown) rows.push({ id: 'pane.switch-profile', icon: 'swap', label: SWITCH_PROFILE_TOOLTIP, pin: 'icon', run: () => { if (id()) this.host.onSwitchProfile(id()) } })
+    rows.push(
+      { id: 'pane.open-folder', icon: 'folder-open', label: OPEN_FOLDER_TOOLTIP, pin: 'icon', run: () => { if (id()) this.host.onOpenFolder(id()) } },
+      { id: 'pane.copy-folder', icon: 'copy', label: COPY_FOLDER_TOOLTIP, pin: 'icon', run: () => { if (id()) this.host.onCopyFolder(id()) } },
+    )
+    return rows
+  }
+
+  private showProfile(on: boolean): void {
+    if (on === this.profileShown) return
+    this.profileShown = on
+    this.head.bar.refresh()
+  }
+
   dispose(opts: { detach?: boolean } = {}): void {
     this.disposed = true
+    this.head.bar.dispose()
     this.observer?.disconnect()
     this.visibility?.dispose()
     if (this.fitTimer) clearTimeout(this.fitTimer)
