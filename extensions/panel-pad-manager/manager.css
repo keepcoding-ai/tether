@@ -4,6 +4,10 @@
 .pad-frames > .pad-manager { position: absolute; inset: 0; z-index: 3; }
 .pad-frames > .pad-manager[hidden] { display: none; }
 .pad-frames.manager-on .frame-dock :is(.dv-content-container, .dv-watermark-container) { visibility: hidden; }
+/* Nothing hidden animates (the rule in app/renderer/styles.css): the frame's content under the manager pauses its animations. */
+.pad-frames.manager-on .frame-dock :is(.dv-content-container, .dv-watermark-container) *,
+.pad-frames.manager-on .frame-dock :is(.dv-content-container, .dv-watermark-container) *::before,
+.pad-frames.manager-on .frame-dock :is(.dv-content-container, .dv-watermark-container) *::after { animation-play-state: paused !important; }
 .pad-frames .tab-act[data-action="frames-manager"][aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .pf-pane { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: var(--frame-bg); color: var(--fg); font: 13px var(--ui); }
 .pf-pane .sp { flex: 1; }

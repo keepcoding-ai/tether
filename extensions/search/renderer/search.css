@@ -20,13 +20,15 @@
 
 .srch > .srw { flex: none; padding-top: 6px; }
 
-/* A thin bar under the fields while a search runs: a stripe sliding across. */
+/* A thin bar under the fields while a search runs: a stripe sliding across. The stripe animates only while `.searching`
+   (view.ts setSearching): an idle bar is hidden and an infinite animation there would tick, and redraw the window, forever.
+   `inherit`, not `visible`: a search running in a hidden pad must stay hidden with it. */
 .srch-progress { flex: none; position: relative; height: 2px; overflow: hidden; visibility: hidden; }
-.srch.searching .srch-progress { visibility: visible; }
+.srch.searching .srch-progress { visibility: inherit; }
 .srch-progress::before {
   content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 30%; background: var(--accent);
-  animation: srch-progress 1.1s linear infinite;
 }
+.srch.searching .srch-progress::before { animation: srch-progress 1.1s linear infinite; }
 @keyframes srch-progress { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 
 /* The message line: counts, no results, the limit warning. */

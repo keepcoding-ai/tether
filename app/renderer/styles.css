@@ -1230,6 +1230,19 @@ dialog.term-theme footer .spacer { flex: 1; }
 #dock.desk-set { position: relative; }
 .desk-set > .desk-layer { position: absolute; inset: 0; }
 .desk-set > .desk-layer.inactive { visibility: hidden; pointer-events: none; }
+/* Nothing hidden animates. Every place the window keeps mounted but hidden (visibility:hidden, so it keeps its size)
+   pauses the CSS animations under it: a running animation dirties style on every tick, and that alone makes the window
+   recalculate style and draw a main frame at every display refresh, forever. `!important` wins over the `animation`
+   shorthand of any animated rule, whatever its specificity; once the place is shown again the rule stops matching and
+   the animation runs on. Hiding places: an inactive desk, a pad not shown, the drawer closed or empty, the agent under a
+   screen in the peek card. Extensions add their own (panel-pad-manager/manager.css). A hidden place that shows a
+   descendant again (visibility:visible inside it) must not do so while it is hidden: use `inherit`. */
+:is(.desk-set > .desk-layer.inactive, .pad:not(.shown), .drawer:not([data-open="true"]), .drawer[data-empty="true"] .drawer-desk, .peek-body > .peek-under),
+:is(.desk-set > .desk-layer.inactive, .pad:not(.shown), .drawer:not([data-open="true"]), .drawer[data-empty="true"] .drawer-desk, .peek-body > .peek-under) *,
+:is(.desk-set > .desk-layer.inactive, .pad:not(.shown), .drawer:not([data-open="true"]), .drawer[data-empty="true"] .drawer-desk, .peek-body > .peek-under) *::before,
+:is(.desk-set > .desk-layer.inactive, .pad:not(.shown), .drawer:not([data-open="true"]), .drawer[data-empty="true"] .drawer-desk, .peek-body > .peek-under) *::after {
+  animation-play-state: paused !important;
+}
 /* Attention on a tab: the agent finished its turn (green ring) or waits for the user (amber, pulsing once). */
 .sb-badge { position: absolute; top: 5px; right: 5px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; pointer-events: none; }
 .sb-badge.plain { background: var(--accent); color: #fff; }
