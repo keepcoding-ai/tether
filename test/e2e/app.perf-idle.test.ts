@@ -11,7 +11,8 @@
 //   D. live ResizeObserver objects (Runtime.queryObjects) before and after N rounds of redraws: they must not grow;
 //   E. who creates the ResizeObservers: the constructor is wrapped before app code runs (Page.addScriptToEvaluateOnNewDocument
 //      + reload) and every creation stack is grouped by its first app frame. Printed when the test fails or with
-//      TETHER_PERF_CENSUS=1. TETHER_PERF_DEBUG=1 also prints the frame-related event names of the trace.
+//      TETHER_PERF_CENSUS=1. The census also follows observe/unobserve/disconnect (through WeakRefs only), to tell observers that
+//      still observe something (and something in the document) from observers that are merely reachable. TETHER_PERF_DEBUG=1 also prints the frame-related event names of the trace.
 //   F. who recalculated style at rest: when B fails or with TETHER_PERF_DEBUG=1, a second quiet stretch is traced with the
 //      stack and invalidation-tracking categories (never the measured stretch, so A and B stay what they were) and the
 //      renderer main thread's UpdateLayoutTree slices and style-invalidation events are attributed; the window ruler's
@@ -48,7 +49,9 @@ type Hooks = {
   activatePanel(id: string): void
   closeDesk(id: string): void
 }
-type Census = { total: number; alive: number; top: [string, number, number][] }
+/** Per creation site: [site, created, reachable, observing, observing in the document]. */
+type SiteRow = [string, number, number, number, number]
+type Census = { total: number; alive: number; observing: number; inDoc: number; top: SiteRow[]; all: SiteRow[] }
 declare const window: {
   __tether: Hooks
   __roCensus?: () => Census
@@ -75,6 +78,7 @@ const CENSUS_SCRIPT = `(() => {
   const Native = window.ResizeObserver;
   if (!Native || Native.__census) return;
   const sites = new Map();
+  const meta = new WeakMap(); // observer -> { targets: WeakRef[] }; nothing here holds an observer or a target strongly
   const site = stack => {
     const lines = String(stack || '').split('\\n').slice(1).map(l => l.trim()).filter(l => l.startsWith('at '));
     const app = lines.filter(l => !/__census|<anonymous>/.test(l));
@@ -86,16 +90,31 @@ const CENSUS_SCRIPT = `(() => {
     const k = site(new Error().stack);
     let s = sites.get(k); if (!s) { s = []; sites.set(k, s) }
     s.push(new WeakRef(o));
+    meta.set(o, { targets: [] });
     return o;
   }
+  const P = Native.prototype, nObserve = P.observe, nUnobserve = P.unobserve, nDisconnect = P.disconnect;
+  P.observe = function (t, opts) { const m = meta.get(this); if (m && !m.targets.some(r => r.deref() === t)) m.targets.push(new WeakRef(t)); return nObserve.call(this, t, opts) };
+  P.unobserve = function (t) { const m = meta.get(this); if (m) m.targets = m.targets.filter(r => { const x = r.deref(); return !!x && x !== t }); return nUnobserve.call(this, t) };
+  P.disconnect = function () { const m = meta.get(this); if (m) m.targets = []; return nDisconnect.call(this) };
   ResizeObserver.prototype = Native.prototype;
   ResizeObserver.__census = true;
   window.ResizeObserver = ResizeObserver;
   window.__roCensus = () => {
-    let total = 0, alive = 0; const top = [];
-    for (const [k, refs] of sites) { const a = refs.filter(r => r.deref()).length; total += refs.length; alive += a; top.push([k, refs.length, a]) }
-    top.sort((x, y) => y[1] - x[1]);
-    return { total, alive, top: top.slice(0, 12).concat(top.slice(12).filter(t => t[2] > 0)) };
+    let total = 0, alive = 0, observing = 0, inDoc = 0; const all = [];
+    for (const [k, refs] of sites) {
+      let a = 0, ob = 0, doc = 0;
+      for (const r of refs) {
+        const o = r.deref(); if (!o) continue;
+        a++;
+        const live = (meta.get(o) || { targets: [] }).targets.map(x => x.deref()).filter(Boolean);
+        if (live.length) ob++;
+        if (live.some(t => t.isConnected)) doc++;
+      }
+      total += refs.length; alive += a; observing += ob; inDoc += doc; all.push([k, refs.length, a, ob, doc]);
+    }
+    const top = all.slice().sort((x, y) => y[1] - x[1]);
+    return { total, alive, observing, inDoc, all, top: top.slice(0, 12).concat(top.slice(12).filter(t => t[2] > 0)) };
   };
 })()`
 
@@ -415,17 +434,26 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
     }
 
     // ---- D loops: things that go away must take their ResizeObservers with them ----
-    type Loop = { name: string; n: number; before: number; after: number; error?: string }
+    type Loop = { name: string; n: number; before: number; after: number; obs: [number, number]; doc: [number, number]; changed: string[]; error?: string }
     const loops: Loop[] = []
     const measureLoop = async (name: string, n: number, once: (i: number) => Promise<void>): Promise<void> => {
       await sleep(500)
-      const before = await liveObservers(cdp)
+      const before = await liveObservers(cdp) // collects garbage first
+      const snapBefore = await page.evaluate(() => window.__roCensus!())
       let error: string | undefined
       try { for (let i = 0; i < n; i++) await once(i) } catch (e) { error = (e as Error).message.split('\n')[0] }
       await frames(page)
       await sleep(1000)
       const after = await liveObservers(cdp)
-      loops.push({ name, n, before, after, ...(error ? { error } : {}) })
+      const snapAfter = await page.evaluate(() => window.__roCensus!())
+      // The creators whose numbers moved during this loop: created / reachable / observing / observing in the document.
+      const was = new Map(snapBefore.all.map(r => [r[0], r] as const))
+      const deltas = snapAfter.all.map(r => { const o = was.get(r[0]) ?? ([r[0], 0, 0, 0, 0] as SiteRow); return { k: r[0], d: [r[1] - o[1], r[2] - o[2], r[3] - o[3], r[4] - o[4]] as const } })
+        .filter(x => x.d.some(v => v !== 0)).sort((x, y) => Math.abs(y.d[1]) - Math.abs(x.d[1]) || y.d[0] - x.d[0]).slice(0, 8)
+      const sg = (v: number): string => (v >= 0 ? '+' : '') + v
+      loops.push({ name, n, before, after, obs: [snapBefore.observing, snapAfter.observing], doc: [snapBefore.inDoc, snapAfter.inDoc],
+        changed: deltas.map(x => `${sg(x.d[0]).padStart(4)} created / ${sg(x.d[1]).padStart(4)} reachable / ${sg(x.d[2]).padStart(4)} observing / ${sg(x.d[3]).padStart(4)} in the document  ${x.k}`),
+        ...(error ? { error } : {}) })
     }
     /** Opens or hides a pad so that it ends in the wanted state (togglePad flips it). */
     const ensurePad = async (pad: string, open: boolean): Promise<void> => {
@@ -491,10 +519,10 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
       `B. style recalcs at rest: ${quiet.stylesWithElements.toFixed(1)}/s with elements (all passes, empty ones included: ${quiet.styles.toFixed(1)}/s; trace UpdateLayoutTree ${quiet.passes}, without elementCount ${quiet.passesWithoutCount}; main thread busy ${quiet.busyPct.toFixed(1)}%, TaskDuration, reported only)`,
       `C. running animations in hidden places: ${hidden.length}${hidden.map(h => `\n     ${h.name} @ ${h.target} — hidden by ${h.hiddenBy}`).join('')}`,
       `D. live ResizeObserver: ${roBefore} before ${ROUNDS} rounds of redraws, ${roAfter} after (IntersectionObserver ${ioBefore} -> ${ioAfter})`,
-      ...loops.map((l, i) => `D${i + 1}. ${l.name} x${l.n}: live ResizeObserver ${l.before} -> ${l.after} (${l.after - l.before >= 0 ? '+' : ''}${l.after - l.before}, ${((l.after - l.before) / l.n).toFixed(1)} per iteration)${l.error ? ` — loop stopped: ${l.error}` : ''}`),
+      ...loops.map((l, i) => `D${i + 1}. ${l.name} x${l.n}: reachable ${l.before} -> ${l.after} (${l.after - l.before >= 0 ? '+' : ''}${l.after - l.before}, ${((l.after - l.before) / l.n).toFixed(1)} per iteration), observing ${l.obs[0]} -> ${l.obs[1]}, in the document ${l.doc[0]} -> ${l.doc[1]}${l.error ? ` — loop stopped: ${l.error}` : ''}\n     creators that changed in this loop (top 8):${l.changed.map(c => `\n       ${c}`).join('') || ' none'}`),
       `   pads that did not reach the wanted state in the loops: ${padMisses.length ? [...new Set(padMisses)].join('; ') : 'none'}`,
-      `E. ResizeObserver census: ${census.total} created, ${census.alive} alive at the end; top creators (created / alive):${census.top.slice(0, 12).map(([k, n, a]) => `\n     ${String(n).padStart(5)} / ${String(a).padStart(5)}  ${k}`).join('')}`,
-      `   creators still alive at the end, most first:${byAlive.map(([k, , a]) => `\n     ${String(a).padStart(5)}  ${k}`).join('')}`,
+      `E. ResizeObserver census: ${census.total} created, ${census.alive} alive at the end; top creators (created / reachable / observing / observing in the document; ${census.observing} observing, ${census.inDoc} in the document in all):${census.top.slice(0, 12).map(([k, n, a, o, d]) => `\n     ${String(n).padStart(5)} / ${String(a).padStart(5)} / ${String(o).padStart(5)} / ${String(d).padStart(5)}  ${k}`).join('')}`,
+      `   creators still alive at the end, most first:${byAlive.map(([k, , a, o, d]) => `\n     ${String(a).padStart(5)} reachable / ${String(o).padStart(5)} observing / ${String(d).padStart(5)} in the document  ${k}`).join('')}`,
       ...(whoStyle ? [whoStyle] : []),
     ].join('\n')
 
