@@ -1,6 +1,6 @@
 ---
 name: processes
-argument-hint: "[ls | ports | start | use | release | stop | restart | logs | history …]"
+argument-hint: "[ls | mine | ports | start | note | use | release | stop | restart | logs | history …]"
 description: >-
   Processos de fundo geridos pelo tether: servidores, workers e loops que ficam rodando fora do seu terminal, sobrevivem ao seu painel e têm histórico de quem fez o quê. Use ANTES de subir qualquer coisa que fica rodando; antes de parar ou reiniciar algo que outro subiu; quando um teste falha contra um serviço (leia history e logs antes de investigar código); para escolher uma porta livre; e ao depender de um processo por mais que um instante (declare o uso com prazo e propósito, libere ao terminar).
 ---
@@ -17,15 +17,27 @@ Tudo passa pela CLI do tether, em qualquer shell: `node "$TETHER_CLI" proc …` 
 
 | Quando | O que você roda |
 |---|---|
-| ver o que roda | `proc ls` (estado, pid, portas, memória, quem iniciou, quem usa) |
+| ver o que roda | `proc ls` (estado, pid, portas, memória, quem iniciou, quem cuida, quem usa) |
+| ao acordar: o que é meu | `proc mine` (os processos de que você cuida, com para quê existem e quem ainda precisa deles) |
 | escolher uma porta | `proc ports`; para uma só: `proc ports --check 3000` (livre, ocupada por quem, declarada por quem) |
 | subir algo que fica rodando | `proc start <nome> --port 3000 --cwd <pasta> --env NOME=valor --desc "…" -- <comando…>` |
 | esperar ficar pronto | `proc wait <nome>` (espera as portas ouvirem; se o processo cair antes, mostra o fim do log) |
+| dizer para que existe, quem cuida e quem precisa | `proc note <nome> --purpose "…" --need "quem:para quê"`; tire com `--done-need quem` |
 | depender dele por um tempo | `proc use <nome> 30m "para quê"` (padrão 15m, até 60m; declarar de novo renova) |
 | terminou de depender | `proc release <nome>` |
 | parar ou reiniciar | `proc stop <nome> --reason "…"`, `proc restart <nome> --reason "…"` |
 | entender uma falha | `proc history <nome>` e `proc logs <nome> [--tail N] [--since HH:MM]` |
 | detalhes | `proc info <nome>` |
+
+## A ficha: para que existe, quem cuida, quem precisa
+
+Todo processo pode ter uma ficha, que a pessoa lê no quadro de Processos e os outros agentes lêem em `proc ls` e `proc info`:
+
+- `--purpose "…"`: para que o processo existe (curto);
+- `--owner <agente>`: quem cuida dele. Sem isso, cuida quem o iniciou; passe `--owner` para entregar a outro;
+- `--need "quem:para quê"`: quem ainda precisa dele e para quê (repete; o mesmo "quem" renova). Ao terminar de depender, `--done-need quem`.
+
+Declare a ficha já no `proc start` (também vale em `proc adopt`) e ajuste depois com `proc note`, rodando ou não. A ficha é só informação: não bloqueia `stop` nem `restart` (quem bloqueia é o uso declarado, abaixo) e o tether não a limpa sozinho. Ao acordar depois de compactar, `proc mine` devolve a lista do que é seu; `proc ls --owner <nome>` mostra o de outro.
 
 ## Receita explícita e completa
 

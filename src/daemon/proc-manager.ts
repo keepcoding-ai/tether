@@ -21,6 +21,7 @@ import { buildPortRows, listListeners, ownerText, probePort, treeOwners, type Po
 import { LaunchError, planForAsync } from './proc-launch.ts'
 import {
   actionText,
+  applyNote,
   authorText,
   checkName,
   clockTime,
@@ -29,8 +30,10 @@ import {
   INFO_EVENTS,
   inUseBoard,
   liveUses,
+  normalizeNoteInput,
   normalizeRecipe,
   othersUses,
+  ownerName,
   pendingRequest,
   ProcError,
   ProcFiles,
@@ -43,12 +46,14 @@ import {
   USE_MAX_MS,
   useKey,
   useView,
+  withNote,
   type AdoptFile,
   type GuardedAction,
   type ProcAuthor,
   type ProcBy,
   type ProcCard,
   type ProcEvent,
+  type ProcNoteInput,
   type ProcRecipe,
   type ProcState,
   type ProcUse,
@@ -210,8 +215,12 @@ export class ProcManager {
     this.host = undefined
   }
 
-  async list(): Promise<ProcState[]> {
-    const all = [...this.entries.values()].sort((a, b) => a.card.name.localeCompare(b.card.name))
+  /** `owner`: only the processes that owner looks after (names compare without case). */
+  async list(filter: { owner?: string } = {}): Promise<ProcState[]> {
+    const owner = filter.owner?.trim().toLowerCase()
+    const all = [...this.entries.values()]
+      .filter((e) => owner === undefined || e.card.owner?.toLowerCase() === owner)
+      .sort((a, b) => a.card.name.localeCompare(b.card.name))
     await Promise.all(all.map((e) => this.checkExternal(e)))
     await Promise.all(all.map((e) => this.probe(e)))
     return all.map((e) => this.state(e))
@@ -320,8 +329,9 @@ export class ProcManager {
    * `device`: the remote portal's device that asks for a new process (RR5 M-2). A process registered by the `remote` client
    * is marked `fromAfar` on its card and counts against the ceilings of src/daemon/afar-caps.ts.
    */
-  start(name: string, recipe: ProcRecipe | undefined, by: ProcBy | undefined, client: string | undefined, force = false, device?: string): Promise<ProcState> {
+  start(name: string, recipe: ProcRecipe | undefined, by: ProcBy | undefined, client: string | undefined, force = false, device?: string, note?: ProcNoteInput): Promise<ProcState> {
     checkName(name)
+    const ficha = normalizeNoteInput(note)
     return this.locked(name, async () => {
       const author = this.author(by, client)
       let e = this.entries.get(name)
@@ -336,6 +346,7 @@ export class ProcManager {
         if (busy) throw new ProcError('port-busy', `não iniciei ${name}: ${busy}. Escolha outra porta (tether proc ports mostra quem ouve onde), pare quem ocupa, ou inicie mesmo assim com --force`)
       }
       const afar = client === 'remote'
+      const registeredNow = !e
       // The ceilings, after the last await before the card is written: the count and the take are one step, and the place is
       // held until the launch is done (S-4: starts at once see each other).
       const held = fields && !e && afar
@@ -360,6 +371,7 @@ export class ProcManager {
             }
           }
         }
+        if (e) this.noteCard(e, ficha, author, registeredNow)
         await this.launch(e!, author)
       } finally { held() }
       return this.state(e!)
@@ -443,6 +455,36 @@ export class ProcManager {
       this.broadcast({ t: 'proc-removed', name })
       return left === undefined ? undefined : `${name} saiu do quadro; o processo externo (pid ${left}) segue rodando, intocado`
     })
+  }
+
+  /** Updates the ficha (purpose, owner, needs) of a process, running or not. Answers once it is on disk. */
+  note(name: string, input: ProcNoteInput | undefined, by: ProcBy | undefined, client: string | undefined): Promise<ProcState> {
+    const ficha = normalizeNoteInput(input)
+    if (!ficha) throw new ProcError('bad-request', 'nada a anotar: use --purpose, --owner, --need "quem:para quê" ou --done-need quem')
+    return this.locked(name, async () => {
+      const e = this.require(name)
+      this.noteCard(e, ficha, this.author(by, client), false, false)
+      await this.files.flush(name)
+      return this.state(e)
+    })
+  }
+
+  /**
+   * Applies a ficha request to the card. A card with no owner gets the author's (the agent that started it looks after it),
+   * unless `backfill` is off. `silent`: the card was just registered, its "registered" event already tells.
+   */
+  private noteCard(e: Entry, input: ProcNoteInput | undefined, author: ProcAuthor, silent: boolean, backfill = true): void {
+    const owner = ownerName(author)
+    const want: ProcNoteInput = { ...input }
+    if (backfill && !e.card.owner && want.owner === undefined && owner) want.owner = owner
+    if (!Object.keys(want).length) return
+    const { note, changed } = applyNote(e.card, want)
+    if (!changed.length) return
+    const card = withNote(e.card, note)
+    this.files.writeCard(card)
+    e.card = card
+    if (silent) this.emit(e)
+    else this.append(e, { kind: 'note-changed', by: author, message: changed.join(', ') })
   }
 
   /** Declares (or renews) the caller's use: default 15m, at most 60m, a purpose is required. */
@@ -784,8 +826,9 @@ export class ProcManager {
    * Brings a process that already runs outside tether into the board. Only with the complete recipe (so tether can
    * restart it). The process is identified by pid + creation time and left running; nothing here looks it up by name.
    */
-  adoptExternal(name: string, pid: number, recipe: ProcRecipe | undefined, by: ProcBy | undefined, client: string | undefined): Promise<ProcState> {
+  adoptExternal(name: string, pid: number, recipe: ProcRecipe | undefined, by: ProcBy | undefined, client: string | undefined, note?: ProcNoteInput): Promise<ProcState> {
     checkName(name)
+    const ficha = normalizeNoteInput(note)
     return this.locked(name, async () => {
       const author = this.author(by, client)
       if (this.entries.has(name)) throw new ProcError('bad-adopt', `já existe um processo ${name} no quadro; escolha outro nome`)
@@ -807,6 +850,7 @@ export class ProcManager {
       e.adopt = adopt
       this.entries.set(name, e)
       this.append(e, { kind: 'registered', by: author })
+      this.noteCard(e, ficha, author, true)
       this.append(e, { kind: 'adopted', by: author, run: 1, pid })
       this.log(`proc ${name}: adopted external pid ${pid} by ${authorText(author)}`)
       this.sampleSoon?.()

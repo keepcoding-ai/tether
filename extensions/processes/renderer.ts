@@ -23,7 +23,7 @@ import type { PortRow } from '../../src/daemon/ports.ts'
 import type { ProcEvent, ProcState } from '../../src/daemon/procs.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import {
-  ACTION_LABELS, chipOf, commandLine, EMPTY_TEXT, FORCE_REASON, FORGET_ALL_CONFIRM, FORGET_ALL_LABEL, FORGET_CONFIRM, FORGOTTEN, HOLD_DURATION, HOLD_PURPOSE, inUseDialog,
+  ACTION_LABELS, chipOf, commandLine, EMPTY_TEXT, fichaView, FORCE_REASON, FORGET_ALL_CONFIRM, FORGET_ALL_LABEL, FORGET_CONFIRM, FORGOTTEN, HOLD_DURATION, HOLD_PURPOSE, inUseDialog,
   markOf, memoryText, MENU_LABELS, menuActions, NO_OUTPUT, othersUses, portRowView, portViews, procBadge, procGroups, type RowAction,
   rowActions, runSeparator, summaryText, timelineItem, untilText, WAIT_MS, waitingText, whenText, type MenuAction,
 } from './proc-rules.ts'
@@ -263,6 +263,27 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
   }
 
+  /** What the process is for, on its own line under the name. */
+  function purposeLine(p: ProcState): HTMLElement | undefined {
+    const { purpose } = fichaView(p)
+    if (!purpose) return undefined
+    const line = el('div', 'pr-purpose', purpose)
+    line.dataset.role = 'purpose'
+    line.title = purpose
+    return line
+  }
+  /** Who looks after it and who still needs it, compact: "cuida: kai · precisam: ana (e2e do checkout) +1". */
+  function fichaLine(p: ProcState): HTMLElement | undefined {
+    const { owner, needs, needsTip } = fichaView(p)
+    if (!owner && !needs) return undefined
+    const line = el('div', 'pr-l3')
+    line.dataset.role = 'ficha'
+    if (owner) { const o = el('span', 'pr-dim', owner); o.dataset.role = 'owner'; line.append(o) }
+    if (owner && needs) line.append(el('span', 'pr-sep', '·'))
+    if (needs) { const n = el('span', 'pr-needs', needs); n.dataset.role = 'needs'; n.title = needsTip ?? ''; line.append(n) }
+    return line
+  }
+
   // ---------- the pad ----------
 
   let clock: ReturnType<typeof setInterval> | undefined
@@ -426,6 +447,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       when.dataset.role = 'when'
       l1.append(when)
       row.append(l1)
+      const purpose = purposeLine(p)
+      if (purpose) row.append(purpose)
       const l2 = el('div', 'pr-l2')
       l2.dataset.role = 'facts'
       facts(p, l2)
@@ -434,6 +457,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       l3.dataset.role = 'people'
       people(p, l3)
       if (l3.childNodes.length) row.append(l3)
+      const ficha = fichaLine(p)
+      if (ficha) row.append(ficha)
       if (p.status === 'failed' && p.error) row.append(el('div', 'pr-err', p.error))
       if (r.waitingUntil) { const w = el('div', 'pr-wait', waitingText(r.waitingUntil)); w.dataset.role = 'waiting'; row.append(w) }
       if (r.error) { const e = el('div', 'pr-err', r.error); e.dataset.role = 'error'; row.append(e) }
@@ -645,8 +670,12 @@ export function activate(ui: TetherUi): IDisposable[] {
         facts(p, l2)
         const l3 = el('div', 'pr-l3')
         people(p, l3)
+        const purpose = purposeLine(p)
+        if (purpose) lines.push(purpose)
         if (l2.childNodes.length) lines.push(l2)
         if (l3.childNodes.length) lines.push(l3)
+        const ficha = fichaLine(p)
+        if (ficha) lines.push(ficha)
         const r = rowOf(p.name)
         if (r.waitingUntil) lines.push(el('div', 'pr-wait', waitingText(r.waitingUntil)))
         if (r.error) lines.push(el('div', 'pr-err', r.error))
@@ -734,6 +763,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         rows: [...g.querySelectorAll<HTMLElement>('.pr-row')].map(r => ({
           name: r.dataset.proc ?? '', status: r.dataset.status ?? '', title: r.title,
           when: text(r.querySelector('[data-role="when"]')), facts: text(r.querySelector('[data-role="facts"]')), people: text(r.querySelector('[data-role="people"]')),
+          purpose: text(r.querySelector('[data-role="purpose"]')), ficha: text(r.querySelector('[data-role="ficha"]')),
           error: text(r.querySelector('[data-role="error"]')), waiting: text(r.querySelector('[data-role="waiting"]')),
           actions: [...r.querySelectorAll<HTMLButtonElement>('.pr-actions button')].map(b => b.textContent || b.dataset.action || ''),
           confirm: text(r.querySelector('[data-role="confirm"] .pr-confirm')),

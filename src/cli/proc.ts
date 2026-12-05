@@ -6,7 +6,7 @@ import { userInfo } from 'node:os'
 import { procEventsPath, procLogPath, procLogsDir } from '../core/paths.ts'
 import { DaemonError, type DaemonClient } from '../daemon/client.ts'
 import { checkText, ownerText, type PortRow } from '../daemon/ports.ts'
-import { authorText, historyLine, parseProcEvents, replay, statusText, useText, WAIT_DEFAULT_MS, WAIT_MAX_MS, type ProcBy, type ProcEvent, type ProcRecipe, type ProcState } from '../daemon/procs.ts'
+import { authorText, historyLine, needText, parseProcEvents, replay, statusText, useText, WAIT_DEFAULT_MS, WAIT_MAX_MS, type ProcBy, type ProcEvent, type ProcNoteInput, type ProcRecipe, type ProcState } from '../daemon/procs.ts'
 import { formatInterval, parseInterval, RondaError } from '../daemon/ronda.ts'
 import { parseArgs, UsageError } from './args.ts'
 import { localTime, relativeTime, table, truncate } from './format.ts'
@@ -23,19 +23,26 @@ export interface ProcIo {
 
 export const PROC_USAGE = `uso: tether proc <comando>
 
-  ls [--json]                         os processos: estado, pid, desde quando, quem iniciou
+  ls [--owner <nome>] [--json]        os processos: estado, pid, desde quando, quem iniciou, quem cuida
+  mine [--json]                       os processos de que você cuida, com a ficha de cada um
   info <nome> [--json]                a ficha inteira, o estado e os últimos eventos
   start <nome> [--port N]... [--desc "…"] [--env K=V]... [--cwd p] [--info k=v]...
-        [--grace 5s] [--force] [--as rótulo] -- <comando…>
+        [--grace 5s] [--force] [--as rótulo] [ficha] -- <comando…>
                                       registra e inicia; sem comando, inicia a receita guardada
                                       (--cwd padrão: a pasta atual). Porta declarada já ocupada:
                                       recusa dizendo quem ocupa; --force inicia mesmo assim
   adopt <nome> --pid N [--port N]... [--desc "…"] [--env K=V]... [--cwd p] [--info k=v]...
-        [--grace 5s] [--as rótulo] -- <comando…>
+        [--grace 5s] [--as rótulo] [ficha] -- <comando…>
                                       traz para o quadro um processo que já roda fora do tether, SÓ com a
                                       receita completa (comando, pasta, variáveis): é ela que o tether usa
                                       para reiniciá-lo. O processo segue rodando até alguém pedir restart;
                                       aí o tether encerra aquele pid (nunca por nome) e sobe o próprio
+  note <nome> [ficha]                 atualiza a ficha de um processo que já existe, rodando ou não
+        ficha: [--purpose "para que existe"] [--owner <agente>] [--need "quem:para quê"]...
+               [--done-need <quem>]...
+        a ficha diz para que o processo existe, quem cuida dele (padrão: quem o iniciou) e quem
+        ainda precisa dele. --need repete e renova a do mesmo "quem"; --done-need a tira;
+        --purpose "" limpa o texto. Vale também em start e adopt.
   wait <nome> [--timeout 60s]         espera as portas declaradas ouvirem (sem portas: rodando);
                                       se o processo sair antes, mostra o fim do log
   stop <nome> [--reason "…"]          para (Ctrl+C, espera, depois a árvore)
@@ -58,6 +65,24 @@ reiniciar. O tether nunca reinicia nada sozinho. Todos aceitam --as <rótulo>.
 `
 
 const GUARDED = new Set(['stop', 'restart', 'rm'])
+
+/** The ficha options of a command as the request's `note` (undefined when it carries none). */
+export function noteOf(a: ReturnType<typeof parseArgs>): ProcNoteInput | undefined {
+  const note: ProcNoteInput = {}
+  if (a.options.purpose !== undefined) note.purpose = a.options.purpose
+  if (a.options.owner !== undefined && a.positional[0] !== 'ls') note.owner = a.options.owner
+  if (a.multi.need) {
+    note.needs = a.multi.need.map((raw) => {
+      const colon = raw.indexOf(':')
+      const who = raw.slice(0, Math.max(colon, 0)).trim()
+      const what = raw.slice(colon + 1).trim()
+      if (colon <= 0 || !who || !what) throw new UsageError(`--need deve ser "quem:para quê": ${raw}`)
+      return { who, what }
+    })
+  }
+  if (a.multi['done-need']) note.doneNeeds = a.multi['done-need']
+  return Object.keys(note).length ? note : undefined
+}
 const WAIT_LOG_LINES = 20
 
 function by(io: ProcIo, as: string | undefined): ProcBy {
@@ -100,6 +125,31 @@ export function usesText(s: ProcState): string {
   return s.uses?.length ? `em uso por ${s.uses.map(useText).join('; ')}` : ''
 }
 
+/** The ficha as lines (empty when it has none). */
+export function fichaText(s: ProcState): string {
+  const c = s.card
+  return [
+    c.purpose ? `  para quê: ${c.purpose}\n` : '',
+    c.owner ? `  cuida: ${c.owner}\n` : '',
+    ...(c.needs ?? []).map((n) => `  precisa: ${needText(n)}\n`),
+  ].join('')
+}
+
+/** The board of `proc ls` / `proc mine`: the table, then what each one is for and who still needs it. */
+export function listText(procs: ProcState[]): string {
+  let out = table(['NOME', 'ESTADO', 'PID', 'PORTAS', 'MEMÓRIA', 'DESDE', 'INICIADO POR', 'CUIDA', 'DESCRIÇÃO'], procs.map((s) => [
+    s.name, statusText(s) + (s.attention ? ' !' : ''), s.pid ? String(s.pid) : '-', portsText(s) || '-', s.memoryMB !== undefined ? `${s.memoryMB} MB` : '-',
+    relativeTime(since(s)), s.startedBy ? truncate(authorText(s.startedBy), 30) : '-', s.card.owner ? truncate(s.card.owner, 20) : '-', truncate(s.card.description ?? '', 40),
+  ]))
+  const notes = procs.flatMap((s) => [
+    ...(s.card.purpose ? [`${s.name}: para ${s.card.purpose}`] : []),
+    ...(s.card.needs?.length ? [`${s.name}: precisam dele: ${s.card.needs.map(needText).join('; ')}`] : []),
+    ...(s.uses?.length ? [`${s.name}: ${usesText(s)}`] : []),
+  ])
+  if (notes.length) out += '\n' + notes.join('\n') + '\n'
+  return out
+}
+
 export function describeState(s: ProcState): string {
   const head = `${s.name}: ${statusText(s)}`
   if (s.external && (s.status === 'running' || s.status === 'stopping')) return `${head}, pid ${s.pid ?? '?'}\n`
@@ -123,6 +173,9 @@ export function describeInfo(s: ProcState, events: ProcEvent[]): string {
     `  comando:     ${[c.command, ...c.args].join(' ')}`,
     `  pasta:       ${c.cwd}`,
     c.description ? `  descrição:   ${c.description}` : '',
+    c.purpose ? `  para quê:    ${c.purpose}` : '',
+    c.owner ? `  cuida:       ${c.owner}` : '',
+    ...(c.needs ?? []).map((n, i) => `  ${i === 0 ? 'precisam:' : '         '}    ${needText(n)}`),
     c.ports.length ? `  portas:      ${s.ports ? portsText(s) : c.ports.join(', ')}` : '',
     Object.keys(c.env).length ? `  env:         ${Object.entries(c.env).map(([k, v]) => `${k}=${v}`).join(' ')}` : '',
     Object.keys(c.info).length ? `  info:        ${Object.entries(c.info).map(([k, v]) => `${k}=${v}`).join(' ')}` : '',
@@ -227,17 +280,24 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
   // --force is a reason on stop/restart/rm ("motivo", it reaches whoever uses the process) and a switch elsewhere.
   const guarded = GUARDED.has(argv[0] ?? '')
   const a = parseArgs(guarded ? defaultWait(argv) : argv, {
-    valued: ['pid', 'desc', 'cwd', 'grace', 'as', 'reason', 'tail', 'since', 'run', 'check', 'timeout', ...(guarded ? ['force', 'wait'] : [])],
+    valued: ['purpose', 'owner', 'pid', 'desc', 'cwd', 'grace', 'as', 'reason', 'tail', 'since', 'run', 'check', 'timeout', ...(guarded ? ['force', 'wait'] : [])],
     flags: ['json', ...(guarded ? [] : ['force'])],
-    multi: ['port', 'env', 'info'],
+    multi: ['port', 'env', 'info', 'need', 'done-need'],
   })
   const sub = a.positional[0]
   if (!sub || sub === 'help') { io.out(PROC_USAGE); return sub ? 0 : 2 }
   if (sub === 'logs') return cmdLogs(a, io)
   if (sub === 'history') return cmdHistory(a, io)
-  if (!['ls', 'info', 'start', 'adopt', 'stop', 'restart', 'rm', 'host', 'use', 'release', 'ports', 'wait'].includes(sub)) throw new UsageError(`subcomando desconhecido: proc ${sub}\n\n${PROC_USAGE}`)
+  if (!['ls', 'info', 'start', 'adopt', 'stop', 'restart', 'rm', 'host', 'use', 'release', 'ports', 'wait', 'note', 'mine'].includes(sub)) throw new UsageError(`subcomando desconhecido: proc ${sub}\n\n${PROC_USAGE}`)
   const recipeOpts = a.options.desc !== undefined || a.options.cwd !== undefined || a.options.grace !== undefined || a.multi.port || a.multi.env || a.multi.info
   if (sub !== 'start' && sub !== 'adopt' && (recipeOpts || a.rest.length)) throw new UsageError(`--port/--desc/--env/--cwd/--info/--grace e o comando só valem em proc start e proc adopt`)
+  const fichaOpts = a.options.purpose !== undefined || a.multi.need || a.multi['done-need']
+  if ((fichaOpts || (a.options.owner !== undefined && sub !== 'ls')) && sub !== 'start' && sub !== 'adopt' && sub !== 'note') throw new UsageError('--purpose/--owner/--need/--done-need só valem em proc start, adopt e note (e --owner também em proc ls)')
+  if (a.options.owner !== undefined && sub === 'ls' && (fichaOpts || a.options.owner.trim() === '')) throw new UsageError('proc ls --owner pede só o nome de quem cuida')
+  if (sub === 'mine' && (a.rest.length || a.positional.length > 1)) throw new UsageError('uso: tether proc mine [--json]')
+  const note = noteOf(a)
+  if (sub === 'note' && !note) throw new UsageError(`nada a anotar. uso: tether proc note <nome> [--purpose "…"] [--owner <agente>] [--need "quem:para quê"]... [--done-need <quem>]...`)
+  if (sub === 'note' && a.rest.length) throw new UsageError('proc note não leva comando; para mudar a receita use proc start')
   if (a.options.pid !== undefined && sub !== 'adopt') throw new UsageError('--pid só vale em proc adopt')
   if (a.options.check !== undefined && sub !== 'ports') throw new UsageError('--check só vale em proc ports')
   if (a.options.timeout !== undefined && sub !== 'wait') throw new UsageError('--timeout só vale em proc wait')
@@ -300,7 +360,7 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
       }
     }
   } else if (sub === 'use') name = a.positional[1]!
-  else if (sub !== 'ls' && sub !== 'host' && sub !== 'ports') name = requireName(a.positional, PROC_USAGE)
+  else if (sub !== 'ls' && sub !== 'mine' && sub !== 'host' && sub !== 'ports') name = requireName(a.positional, PROC_USAGE)
   if (sub === 'host' && a.positional[1] !== undefined && a.positional[1] !== 'stop') throw new UsageError('uso: tether proc host [stop [--force]]')
 
   const client = await io.connect()
@@ -309,15 +369,23 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
   try {
     switch (sub) {
       case 'ls': {
-        const procs = (await client.request({ t: 'proc-list' })).procs ?? []
+        const owner = a.options.owner?.trim()
+        const procs = (await client.request({ t: 'proc-list', ...(owner ? { owner } : {}) })).procs ?? []
         if (a.flags.has('json')) { io.out(JSON.stringify(procs, null, 2) + '\n'); return 0 }
-        if (!procs.length) { io.out('nenhum processo (registre com: tether proc start <nome> -- <comando…>)\n'); return 0 }
-        io.out(table(['NOME', 'ESTADO', 'PID', 'PORTAS', 'MEMÓRIA', 'DESDE', 'INICIADO POR', 'DESCRIÇÃO'], procs.map((s) => [
-          s.name, statusText(s) + (s.attention ? ' !' : ''), s.pid ? String(s.pid) : '-', portsText(s) || '-', s.memoryMB !== undefined ? `${s.memoryMB} MB` : '-',
-          relativeTime(since(s)), s.startedBy ? truncate(authorText(s.startedBy), 30) : '-', truncate(s.card.description ?? '', 40),
-        ])))
-        const used = procs.filter((s) => s.uses?.length).map((s) => `${s.name}: ${usesText(s)}`)
-        if (used.length) io.out('\n' + used.join('\n') + '\n')
+        if (!procs.length) { io.out(owner ? `${owner} não cuida de nenhum processo\n` : 'nenhum processo (registre com: tether proc start <nome> -- <comando…>)\n'); return 0 }
+        io.out(listText(procs))
+        return 0
+      }
+      case 'mine': {
+        const procs = (await client.request({ t: 'proc-list', mine: true, by: who })).procs ?? []
+        if (a.flags.has('json')) { io.out(JSON.stringify(procs, null, 2) + '\n'); return 0 }
+        if (!procs.length) { io.out('você não cuida de nenhum processo (a ficha de quem inicia um processo o põe como dono; veja: tether proc ls)\n'); return 0 }
+        io.out(listText(procs))
+        return 0
+      }
+      case 'note': {
+        const s = (await client.request({ t: 'proc-note', name, note: note!, by: who })).proc!
+        io.out(a.flags.has('json') ? JSON.stringify(s, null, 2) + '\n' : `ficha de ${name} atualizada\n${fichaText(s)}`)
         return 0
       }
       case 'info': {
@@ -326,14 +394,14 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
         return 0
       }
       case 'start': {
-        const s = (await client.request({ t: 'proc-start', name, ...(recipe ? { recipe } : {}), by: who, ...(a.flags.has('force') ? { force: true } : {}) })).proc!
+        const s = (await client.request({ t: 'proc-start', name, ...(recipe ? { recipe } : {}), ...(note ? { note } : {}), by: who, ...(a.flags.has('force') ? { force: true } : {}) })).proc!
         if (a.flags.has('json')) io.out(JSON.stringify(s, null, 2) + '\n')
         else if (s.status === 'failed') io.err(`tether: ${describeState(s)}`)
         else io.out(describeState(s))
         return s.status === 'failed' ? 1 : 0
       }
       case 'adopt': {
-        const s = (await client.request({ t: 'proc-adopt', name, pid: adoptPid, recipe: recipe!, by: who })).proc!
+        const s = (await client.request({ t: 'proc-adopt', name, pid: adoptPid, recipe: recipe!, ...(note ? { note } : {}), by: who })).proc!
         io.out(a.flags.has('json') ? JSON.stringify(s, null, 2) + '\n' : `${name} adotado (pid ${s.pid}). Segue rodando fora do tether; para o tether assumir: tether proc restart ${name}\n`)
         return 0
       }
@@ -344,10 +412,11 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
         io.out(a.flags.has('json') ? JSON.stringify(s, null, 2) + '\n' : describeState(s))
         return s.status === 'failed' ? 1 : 0
       }
-      case 'rm':
-        const note = (await client.request({ t: 'proc-forget', name, by: who, ...guard })).note
-        io.out(note ? `${note}\n` : `${name} esquecido (ficha, histórico e logs apagados)\n`)
+      case 'rm': {
+        const left = (await client.request({ t: 'proc-forget', name, by: who, ...guard })).note
+        io.out(left ? `${left}\n` : `${name} esquecido (ficha, histórico e logs apagados)\n`)
         return 0
+      }
       case 'use': {
         const s = (await client.request({ t: 'proc-use', name, ...useArgs!, by: who })).proc!
         io.out(a.flags.has('json') ? JSON.stringify(s, null, 2) + '\n' : `uso declarado. ${s.name}: ${usesText(s)}\nLibere ao terminar: tether proc release ${s.name}\n`)
