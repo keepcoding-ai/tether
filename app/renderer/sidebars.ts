@@ -313,6 +313,9 @@ export class SideBars {
       // A side with no pad has no strip at all.
       aside.hidden = here.length === 0
       aside.classList.toggle('open', !!open)
+      // The strip showing with its pad closed: the desks sit flush to it (styles.css `#workbench.flush-left #dock`). A class
+      // set here, not a `:has()` on the workbench: that one is asked again on every node that changes below it.
+      this.workbench.classList.toggle(`flush-${side}`, !aside.hidden && !open)
       const strip = aside.querySelector<HTMLElement>(STRIP)!
       // The strip is redrawn; a button that had the keyboard (Enter, Space) keeps it.
       const focused = (strip.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.pad : undefined)

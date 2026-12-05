@@ -186,8 +186,10 @@ async function mutate(page: Page, focus: { name: string; from: string; to: strin
 
 // ---- families of `:has()` rules (STYLE_SCOPE_FAMILIES=1): each one names the rules it holds by a piece of their selector ----
 const FAMILIES: { name: string; file: RegExp; has: RegExp }[] = [
+  // The first two are gone from styles.css (classes set by sidebars.ts and desk.ts); they stay named for a base that has them.
   { name: 'workbench (sidebar strip, styles.css)', file: /renderer\/styles\.css$/, has: /#workbench:has\(/ },
   { name: 'frame split (.frame-dock:has(.dv-sash), styles.css)', file: /renderer\/styles\.css$/, has: /\.frame-dock:has\(\.dv-sash\)/ },
+  { name: 'leaf view (.dv-view:has(> .dv-groupview), styles.css)', file: /renderer\/styles\.css$/, has: /\.dv-view:has\(> \.dv-groupview\)/ },
   { name: 'group surface (.dv-groupview:has(… .panel), styles.css)', file: /renderer\/styles\.css$/, has: /\.dv-groupview:has\(/ },
   { name: 'dim (body.dim-unfocused:not(:has(…)), styles.css)', file: /renderer\/styles\.css$/, has: /body\.dim-unfocused:not\(:has\(/ },
   { name: 'toolbar (#toolbar:has, styles.css)', file: /renderer\/styles\.css$/, has: /#toolbar[^{]*:has\(/ },
