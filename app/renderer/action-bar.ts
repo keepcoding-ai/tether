@@ -51,6 +51,16 @@ export interface ActionBarOptions {
 }
 export interface ActionBar { readonly element: HTMLElement; refresh(): void; dispose(): void }
 
+/**
+ * What the bars did since the last reset (the e2e of a pin reads it through `window.__tether.actionBars()`): live bars,
+ * refreshes, `entries()` calls and measures (fits that read the bar's width), with the time spent in each part.
+ */
+export const barStats = { live: 0, refreshes: 0, entries: 0, entriesMs: 0, noteMs: 0, measures: 0, fitMs: 0, refreshMs: 0, menuRedraws: 0, menuRedrawMs: 0 }
+/** Zeroes the counters (the live count stays). */
+export function resetBarStats(): void {
+  for (const k of Object.keys(barStats) as (keyof typeof barStats)[]) if (k !== 'live') barStats[k] = 0
+}
+
 /** The bar reads only the strip of the tree: the rows the tree adds itself are never drawn here. */
 const OPS: MenuTreeOps<ContextMenuItem> = {
   closeKind: () => undefined,
@@ -127,6 +137,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     // No measure to trust yet: a bar built apart from the page (a list that is rebuilt often makes a new one each time) or in a
     // hidden place has no width, and fitting to nothing would hide every pin. It shows all until the observer sees it placed.
     if (!bar.isConnected || bar.clientWidth === 0) return
+    barStats.measures++
     // What the shown buttons need against what the bar has. Not scrollWidth: the bar packs to the end, and what spills
     // over its start is not counted there.
     const gap = parseFloat(getComputedStyle(bar).columnGap) || 0
@@ -146,26 +157,36 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   }
 
   const refresh = (): void => {
+    const t0 = performance.now()
+    barStats.refreshes++
     const active = document.activeElement
     const focusKey = active instanceof HTMLElement && bar.contains(active) ? (active === more ? '' : active.dataset.id) : undefined
+    barStats.entries++
     const entries = o.entries()
+    const t1 = performance.now()
+    barStats.entriesMs += t1 - t0
     preset = presetPins(entries)
     // A level without the pin keeps the app's preset: the person's written pins do not count there.
     const written = can.marks.pin ? getMenuState() : { version: 1 as const }
     const tree = menuTree<ContextMenuItem>(entries, stateFor(written, surface, preset), OPS, { level: { marks: { pin: true } } })
     // What the surface shows, read as its menu reads it, for the quick-actions screen (surface-catalog.ts).
+    const t2 = performance.now()
     noteSurface({ id: surface, ...(surfaceLabel !== undefined ? { label: surfaceLabel } : {}), ...menuCatalog<ContextMenuItem>(entries, item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined)), customization: can, preset })
+    barStats.noteMs += performance.now() - t2
     const { left, right } = barLayout(tree.strip)
     pins = [...left, ...right]
     buttons.clear()
     for (const p of pins) buttons.set(p.id, button(p))
     bar.classList.toggle('ab-has-left', left.length > 0)
     bar.replaceChildren(...left.map(p => buttons.get(p.id)!), sp, ...right.map(p => buttons.get(p.id)!), ...(o.moreButton ? [] : [more]))
+    const t3 = performance.now()
     fit()
+    barStats.fitMs += performance.now() - t3
     if (focusKey !== undefined) {
       const target = focusKey === '' ? more : buttons.get(focusKey)
       if (target && !target.hidden) target.focus()
     }
+    barStats.refreshMs += performance.now() - t0
   }
 
   // The room: the bar is watched until it is placed, then its host (whose width does not follow the bar's pins). A fit
@@ -189,5 +210,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   })
   const unfollow = onMenuStateChange(refresh)
   refresh()
-  return { element: bar, refresh, dispose: () => { ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
+  barStats.live++
+  let disposed = false
+  return { element: bar, refresh, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
 }

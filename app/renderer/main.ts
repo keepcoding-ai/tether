@@ -51,7 +51,7 @@ import { setSelectMenu, type SelectMenu } from './select-button.ts'
 import { createSessionsMenu, type SessionsMenu } from './sessions-menu.ts'
 import { createQuickMenu, type QuickMenu } from './quick-menu.ts'
 import { setupToolbarOverflow } from './toolbar-overflow.ts'
-import { createActionBar, type ActionBar } from './action-bar.ts'
+import { barStats, createActionBar, resetBarStats, type ActionBar } from './action-bar.ts'
 import { CLOSE_LABEL, LINK_ID, LINK_LABEL, PEEK_ID, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
 import { dynamicRowId, withExtRowIds } from './menu-row-ids.ts'
 import { groupId } from '../shared/actions/types.ts'
@@ -4243,6 +4243,8 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     const keyOf = (li: HTMLElement): string | undefined => li.dataset.rowId
     const redraw = (): void => {
       if (!menu.isConnected) return
+      const t0 = performance.now()
+      barStats.menuRedraws++
       // What was open and focused, by action id: the row may have moved (to the quick rows, under "Ocultos ›").
       const open = menu.querySelector<HTMLElement>(':scope > li.sub[aria-expanded=true]')
       const openKey = open ? keyOf(open) : undefined
@@ -4257,6 +4259,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       const scope = again?.querySelector<HTMLElement>(':scope > ul.submenu')
       const find = (root: ParentNode | null | undefined): HTMLElement | undefined => focusKey ? [...(root?.querySelectorAll<HTMLElement>(':scope > li[role^=menuitem]') ?? [])].find(li => keyOf(li) === focusKey) : undefined
       ;(find(scope) ?? find(menu) ?? menu.querySelector<HTMLElement>('li[role^=menuitem]'))?.focus({ preventScroll: true })
+      barStats.menuRedrawMs += performance.now() - t0
     }
     unfollow = onMenuStateChange(redraw)
   }
@@ -6016,6 +6019,8 @@ declare global {
       toggleProjectPin(path: string): void
       /** A known slot's pane on the visible desk, without starting it (an agent created with start:false stays still). */
       addSlotPane(slotId: string): void
+      /** What the action bars did since `reset` (app/renderer/action-bar.ts barStats); `reset` zeroes it first. */
+      actionBars(reset?: boolean): typeof barStats
       /** Closes a pane without asking (the slot stays, in "Slots fechados"). */
       detachPane(slotId: string): void
       describePane(id: string): PaneInfo | undefined
@@ -6239,6 +6244,7 @@ function setupTestHooks(): void {
     unpinProject: path => setWorkspace(unpinFolder(workspaceState, path, CASE_INSENSITIVE)),
     toggleProjectPin: path => setWorkspace(togglePin(workspaceState, path, CASE_INSENSITIVE)),
     addSlotPane: slotId => { const s = slots.get(slotId); if (s && !findPanel(slotId)) addPanel(s).api.setActive() },
+    actionBars: reset => { const out = { ...barStats }; if (reset) resetBarStats(); return out },
     detachPane: slotId => { void closePanel(slotId, { ask: false }) },
     describePane: id => describePane(id),
     fontSize: () => appearance.fontSize,
