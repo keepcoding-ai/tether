@@ -94,11 +94,20 @@ test('perf-capture opens the inspector of a live app, records, and leaves it as 
 
     for (const f of ['renderer.cpuprofile', 'trace.json', 'census.json', 'summary.json']) assert.doesNotThrow(() => JSON.parse(readFileSync(join(out, f), 'utf8')), f)
     const s = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as {
-      mainThread: Record<string, number>; trace: Record<string, number>; profile: { idlePct: number; programPct: number; gcPct: number; top: { selfMs: number }[] }
+      mainThread: Record<string, number>; mainThreadWhileProfiling: Record<string, number>; trace: Record<string, number>; profile: { idlePct: number; programPct: number; gcPct: number; top: { selfMs: number }[] }
       traceTop: { selfMs: number; pct: number }[]; cpu: { pct: number }[]; observers: Record<string, number | null>
     }
     const finite = (label: string, v: unknown): void => assert.ok(typeof v === 'number' && Number.isFinite(v), `${label} = ${String(v)}`)
-    for (const k of ['busyPct', 'scriptPct', 'recalcStylePerS', 'layoutPerS']) finite(`mainThread.${k}`, s.mainThread[k])
+    for (const k of ['busyPct', 'scriptPct', 'recalcStylePerS', 'layoutPerS']) {
+      finite(`mainThread.${k}`, s.mainThread[k])
+      finite(`mainThreadWhileProfiling.${k}`, s.mainThreadWhileProfiling[k])
+    }
+    assert.ok(s.mainThread.seconds! > 0, 'the clean measure covered a window')
+    // Where the profile's time goes: the shares are over the time the samples own (before the first sample, nobody owns it).
+    const prof = JSON.parse(readFileSync(join(out, 'renderer.cpuprofile'), 'utf8')) as { startTime: number; endTime: number; timeDeltas: number[] }
+    const sumDeltas = prof.timeDeltas.reduce((a, b) => a + b, 0)
+    console.log(`busy %: clean ${s.mainThread.busyPct} · while profiling ${s.mainThreadWhileProfiling.busyPct} · in the trace ${s.trace.busyPct}`)
+    console.log(`profile: span ${((prof.endTime - prof.startTime) / 1000).toFixed(1)} ms · first delta ${((prof.timeDeltas[0] ?? 0) / 1000).toFixed(1)} ms · after the last sample ${((prof.endTime - prof.startTime - sumDeltas) / 1000).toFixed(1)} ms · shares ${s.profile.idlePct} + ${s.profile.programPct} + ${s.profile.gcPct} + ${s.profile.top.reduce((n, f) => n + (f as { pct?: number }).pct!, 0).toFixed(1)}`)
     for (const k of ['busyPct', 'mainFramesPerS', 'updateLayoutTreePerS', 'updateLayoutTreeWithElementsPerS']) finite(`trace.${k}`, s.trace[k])
     for (const k of ['idlePct', 'programPct', 'gcPct'] as const) finite(`profile.${k}`, s.profile[k])
     for (const t of s.traceTop) { finite('traceTop.selfMs', t.selfMs); finite('traceTop.pct', t.pct) }

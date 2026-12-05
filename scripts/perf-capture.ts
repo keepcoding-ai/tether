@@ -5,7 +5,8 @@
 //      node scripts/perf-capture.ts --list [--pid <pid>] [--port N]
 //      node scripts/perf-capture.ts --close [--pid <pid>] [--port N]
 //   --pid      pid do processo PRINCIPAL do app. Sem ele: o pid "Browser" da última linha de <home>/perf/app.jsonl.
-//   --seconds  duração de cada gravação (perfil e trace, uma depois da outra); padrão 10.
+//   --seconds  duração de cada uma das três gravações, uma depois da outra (medida limpa, perfil e trace): a captura
+//              dura 3 x N segundos; padrão 10.
 //   --out      pasta de saída; padrão <home>/perf/captures/<AAAAMMDD-HHmmss>/.
 //   --port     porta do inspetor do Node do processo principal; padrão 9229.
 //   --list     lista os webContents do app e sai.
@@ -18,12 +19,12 @@
 // Ctrl+C) detaches the debugger this run attached and closes the inspector IF this run opened it. Read-only for the window.
 import { execFile } from 'node:child_process'
 import { createWriteStream } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { once } from 'node:events'
 import { tetherHome } from '../src/core/paths.ts'
 import {
-  appPidFromHome, captureStamp, cpuPerProcess, formatSummary, metricsDelta, parseArgs, summarizeProfile, summarizeTrace, traceEventsOf,
+  appPidFromHome, captureStamp, cpuPerProcess, formatSummary, metricsDelta, parseArgs, summarizeProfile, summarizeTrace, traceEventsOf, traceSummaryDecision,
   type AnimationEntry, type CaptureArgs, type CpuProfile, type Metrics, type ProcMetric, type Summary,
 } from './perf-capture-lib.ts'
 
@@ -35,7 +36,8 @@ Uso:
   node scripts/perf-capture.ts --close [--pid <pid>] [--port N]
 
   --pid <pid>    pid do processo principal do app (sem ele: o "Browser" da última linha de <home>/perf/app.jsonl)
-  --seconds N    duração de cada gravação, perfil e trace (padrão 10, máximo 120)
+  --seconds N    duração de cada uma das três gravações (medida limpa, perfil, trace): a captura dura
+                 3 x N segundos (padrão 10, máximo 120)
   --out <pasta>  pasta de saída (padrão <home>/perf/captures/<AAAAMMDD-HHmmss>/)
   --port N       porta do inspetor do processo principal (padrão 9229)
   --list         lista os webContents do app (id, pid, tipo, fim da URL, depurador, DevTools) e sai
@@ -342,7 +344,7 @@ async function cleanup(s: Session): Promise<string[]> {
 
 // ---- the capture ----
 
-type CaptureResult = { base: Omit<Summary, 'trace' | 'traceTop'>; traceSeconds: number; census: object }
+type CaptureResult = { base: Omit<Summary, 'trace' | 'traceTop' | 'traceSkipped'>; traceSeconds: number; census: object }
 
 async function capture(s: Session, pid: number, seconds: number, outDir: string): Promise<CaptureResult> {
   const insp = s.insp!
@@ -377,6 +379,11 @@ async function capture(s: Session, pid: number, seconds: number, outDir: string)
 
   const cpu0 = await insp.run(mainCpu)
   const wall0 = Date.now()
+
+  // (0) Clean measure: metrics alone, before any instrument runs, so the headline number carries none of their weight.
+  const c0 = await metrics()
+  await sleep(seconds * 1000)
+  const c1 = await metrics()
 
   // (a) CPU profile with main-thread metrics around it.
   await cmd('Profiler.enable')
@@ -424,7 +431,7 @@ async function capture(s: Session, pid: number, seconds: number, outDir: string)
   const anims: AnimationEntry[] = page?.animations ?? []
   const base: CaptureResult['base'] = {
     at: census.at, seconds, target: census.target, versions: info.versions, uptimeS: info.uptimeS, window: info.window, display: info.display,
-    mainThread: metricsDelta(m0, m1), profile: summarizeProfile(profile),
+    mainThread: metricsDelta(c0, c1), mainThreadWhileProfiling: metricsDelta(m0, m1), profile: summarizeProfile(profile),
     animations: { total: page?.animationCount ?? 0, running: anims.filter(a => a.state === 'running').reduce((n, a) => n + a.count, 0), hiddenRunning: anims.filter(a => a.state === 'running' && a.hidden) },
     observers,
     metrics: { Nodes: absolute.Nodes, JSEventListeners: absolute.JSEventListeners, LayoutObjects: absolute.LayoutObjects, JSHeapUsedMB: absolute.JSHeapUsedSize === undefined ? undefined : Math.round(absolute.JSHeapUsedSize / 1048576) },
@@ -472,7 +479,7 @@ export async function main(): Promise<number> {
       for (const r of rows) console.log(`${String(r.id).padStart(4)} ${String(r.pid).padStart(7)}  ${r.type.padEnd(12)} ${(r.debugger ? 'sim' : 'não').padEnd(9)} ${(r.devtools ? 'sim' : 'não').padEnd(8)}  …${r.url}`)
       return 0
     }
-    console.error(`gravando ${args.seconds} s de perfil e ${args.seconds} s de trace do app ${pid}...`)
+    console.error(`gravando ${3 * args.seconds} s do app ${pid}: ${args.seconds} s de medida limpa, ${args.seconds} s de perfil e ${args.seconds} s de trace...`)
     result = await capture(s, pid, args.seconds, outDir)
   } catch (e) {
     if (interrupted) return 130
@@ -485,8 +492,15 @@ export async function main(): Promise<number> {
 
   // The app is left alone from here: the trace is summarized from the file written above.
   const { base, traceSeconds, census } = result
-  const { top, ...trace } = summarizeTrace(traceEventsOf(await readFile(join(outDir, 'trace.json'), 'utf8')), base.target.rendererPid, traceSeconds)
-  const full: Summary = { ...base, trace: { ...trace, refreshHz: base.display?.refreshHz }, traceTop: top }
+  const tracePath = join(outDir, 'trace.json')
+  const decision = traceSummaryDecision((await stat(tracePath)).size)
+  let full: Summary
+  if (decision.summarize) {
+    const { top, ...trace } = summarizeTrace(traceEventsOf(await readFile(tracePath, 'utf8')), base.target.rendererPid, traceSeconds)
+    full = { ...base, trace: { ...trace, refreshHz: base.display?.refreshHz }, traceTop: top }
+  } else {
+    full = { ...base, traceSkipped: decision.reason }
+  }
   await writeFile(join(outDir, 'census.json'), JSON.stringify(census, null, 1))
   await writeFile(join(outDir, 'summary.json'), JSON.stringify(full, null, 1))
   console.log(formatSummary(full))

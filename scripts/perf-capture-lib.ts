@@ -168,7 +168,10 @@ export interface CpuProfile {
 }
 
 export interface ProfileSummary {
+  /** The time the samples own: the shares below are over it and add up to 100%. */
   totalMs: number
+  /** Before the first sample (the profiler starting up): owned by no sample, left out of the shares. */
+  unsampledMs: number
   samples: number
   idlePct: number
   programPct: number
@@ -178,18 +181,26 @@ export interface ProfileSummary {
 
 const SPECIAL = new Set(['(idle)', '(program)', '(garbage collector)', '(root)'])
 
-/** Self time per function of a V8 CPU profile: each sample owns the time until the next one. */
+/**
+ * Self time per function of a V8 CPU profile: each sample owns the time until the next one (the last, until endTime). The time
+ * before the first sample (timeDeltas[0], the profiler starting up: about 170 ms in a 3 s capture) belongs to no sample, so
+ * the shares are over the sampled time, not endTime - startTime.
+ */
 export function summarizeProfile(profile: CpuProfile, topN = 15): ProfileSummary {
   const samples = profile.samples ?? []
   const deltas = profile.timeDeltas ?? []
   const byId = new Map(profile.nodes.map(n => [n.id, n]))
   const self = new Map<number, number>()
-  const mean = samples.length > 1 ? (profile.endTime - profile.startTime) / samples.length : 0
+  let t = profile.startTime
+  for (let i = 0; i < samples.length; i++) t += deltas[i] ?? 0
+  const lastSampleAt = t
+  let owned = 0
   for (let i = 0; i < samples.length; i++) {
-    const us = i + 1 < deltas.length ? Math.max(0, deltas[i + 1]!) : mean
+    const us = Math.max(0, i + 1 < samples.length ? (deltas[i + 1] ?? 0) : profile.endTime - lastSampleAt)
+    owned += us
     self.set(samples[i]!, (self.get(samples[i]!) ?? 0) + us)
   }
-  const totalUs = Math.max(1, profile.endTime - profile.startTime)
+  const totalUs = Math.max(1, owned)
   const byKey = new Map<string, { name: string; where: string; us: number }>()
   let idle = 0, program = 0, gc = 0
   for (const [id, us] of self) {
@@ -208,7 +219,8 @@ export function summarizeProfile(profile: CpuProfile, topN = 15): ProfileSummary
   }
   const pct = (us: number): number => round(us / totalUs * 100)
   return {
-    totalMs: round(totalUs / 1000),
+    totalMs: round(owned / 1000),
+    unsampledMs: samples.length ? round(Math.max(0, deltas[0] ?? 0) / 1000) : 0,
     samples: samples.length,
     idlePct: pct(idle),
     programPct: pct(program),
@@ -256,9 +268,14 @@ export interface Summary {
   uptimeS: number
   window: { visible: boolean; minimized: boolean; focused: boolean }
   display?: { width: number; height: number; scale: number; refreshHz: number }
+  /** Clean measure: Performance.getMetrics alone, no profiler and no tracing running. */
   mainThread: ReturnType<typeof metricsDelta>
-  trace: Omit<TraceSummary, 'top'> & { refreshHz?: number }
-  traceTop: TraceSummary['top']
+  /** The same metrics around the CPU profile: the difference with `mainThread` is the profiler's own weight. */
+  mainThreadWhileProfiling: ReturnType<typeof metricsDelta>
+  /** Absent when the trace was too large to summarize (`traceSkipped` says why; the file stays). */
+  trace?: Omit<TraceSummary, 'top'> & { refreshHz?: number }
+  traceTop?: TraceSummary['top']
+  traceSkipped?: string
   profile: ProfileSummary
   animations: { total: number; running: number; hiddenRunning: AnimationEntry[] }
   observers: Record<string, number | null>
@@ -275,15 +292,21 @@ export function formatSummary(s: Summary): string {
   L.push(`Janela: ${s.window.visible ? 'visível' : 'oculta'}${s.window.minimized ? ', minimizada' : ''}${s.window.focused ? ', com foco' : ', sem foco'}` +
     (s.display ? ` · tela ${s.display.width}x${s.display.height} @${s.display.scale}x, ${s.display.refreshHz} Hz` : ''))
   L.push('')
-  L.push(`Thread principal do renderer: ocupada ${s.mainThread.busyPct}% · script ${s.mainThread.scriptPct}% · recálculos de estilo ${s.mainThread.recalcStylePerS}/s · layouts ${s.mainThread.layoutPerS}/s`)
-  L.push(`Quadros principais ${s.trace.mainFramesPerS}/s (tela a ${s.display?.refreshHz ?? '?'} Hz) · UpdateLayoutTree ${s.trace.updateLayoutTreePerS}/s, com elementos ${s.trace.updateLayoutTreeWithElementsPerS}/s · ocupação no trace ${s.trace.busyPct}%`)
+  const m = (x: Summary['mainThread']): string => `ocupada ${x.busyPct}% · script ${x.scriptPct}% · recálculos de estilo ${x.recalcStylePerS}/s · layouts ${x.layoutPerS}/s`
+  L.push(`Thread principal do renderer, sem instrumentos (${s.mainThread.seconds} s): ${m(s.mainThread)}`)
+  L.push(`Durante o perfil: ${m(s.mainThreadWhileProfiling)}`)
+  if (s.trace && s.traceTop) {
+    L.push(`Quadros principais ${s.trace.mainFramesPerS}/s (tela a ${s.display?.refreshHz ?? '?'} Hz) · UpdateLayoutTree ${s.trace.updateLayoutTreePerS}/s, com elementos ${s.trace.updateLayoutTreeWithElementsPerS}/s · ocupação no trace ${s.trace.busyPct}%`)
+    L.push('')
+    L.push('Eventos do trace por tempo próprio (thread principal do renderer):')
+    L.push(`${pad('ms', 9)} ${pad('%', 6)} ${pad('vezes', 7)}  evento`)
+    for (const t of s.traceTop) L.push(`${pad(t.selfMs.toFixed(1), 9)} ${pad(t.pct.toFixed(1), 6)} ${pad(t.count, 7)}  ${t.name}`)
+    if (!s.traceTop.length) L.push('   (nenhum evento na thread principal do renderer)')
+  } else {
+    L.push(`Trace não resumido: ${s.traceSkipped ?? 'sem trace'}`)
+  }
   L.push('')
-  L.push('Eventos do trace por tempo próprio (thread principal do renderer):')
-  L.push(`${pad('ms', 9)} ${pad('%', 6)} ${pad('vezes', 7)}  evento`)
-  for (const t of s.traceTop) L.push(`${pad(t.selfMs.toFixed(1), 9)} ${pad(t.pct.toFixed(1), 6)} ${pad(t.count, 7)}  ${t.name}`)
-  if (!s.traceTop.length) L.push('   (nenhum evento na thread principal do renderer)')
-  L.push('')
-  L.push(`Funções do perfil por tempo próprio (ocioso ${s.profile.idlePct}% · programa ${s.profile.programPct}% · coleta de lixo ${s.profile.gcPct}%):`)
+  L.push(`Funções do perfil por tempo próprio, sobre ${s.profile.totalMs} ms amostrados (ocioso ${s.profile.idlePct}% · programa ${s.profile.programPct}% · coleta de lixo ${s.profile.gcPct}%):`)
   L.push(`${pad('ms', 9)} ${pad('%', 6)}  função  arquivo:linha`)
   for (const f of s.profile.top) L.push(`${pad(f.selfMs.toFixed(1), 9)} ${pad(f.pct.toFixed(1), 6)}  ${f.name}  ${f.where}`)
   if (!s.profile.top.length) L.push('   (nenhuma função com tempo próprio)')
@@ -295,6 +318,16 @@ export function formatSummary(s: Summary): string {
   L.push('CPU por processo (% de um núcleo, durante a captura):')
   for (const p of s.cpu) L.push(`${pad(p.pct.toFixed(1), 9)}  ${p.type}${p.name ? ` (${p.name})` : ''} pid ${p.pid}`)
   return L.join('\n')
+}
+
+/** Past this size the trace is not summarized: one string of the whole file would throw or exhaust memory. */
+export const TRACE_SUMMARY_MAX_BYTES = 300 * 1024 * 1024
+
+/** Whether a trace file of `bytes` is summarized; when not, the line for the person says why (the file stays). */
+export function traceSummaryDecision(bytes: number, maxBytes = TRACE_SUMMARY_MAX_BYTES): { summarize: true } | { summarize: false; reason: string } {
+  if (bytes <= maxBytes) return { summarize: true }
+  const mb = (n: number): string => (n / 1048576).toFixed(0)
+  return { summarize: false, reason: `trace.json tem ${mb(bytes)} MB, acima do limite de ${mb(maxBytes)} MB para resumir; o arquivo ficou na pasta (abra no DevTools ou no Perfetto) e uma captura com menos --seconds cabe no resumo` }
 }
 
 /** Folder name of a capture: YYYYMMDD-HHmmss in local time. */

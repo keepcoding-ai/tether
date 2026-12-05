@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   APP_LOG_FRESH_MS, appPidFromHome, captureStamp, cpuPerProcess, formatSummary, metricsDelta, parseArgs, pidFromAppLogLine,
-  summarizeProfile, summarizeTrace, traceEventsOf, type Summary, type TraceEvent,
+  summarizeProfile, summarizeTrace, traceEventsOf, traceSummaryDecision, type Summary, type TraceEvent,
 } from '../../scripts/perf-capture-lib.ts'
 import { USAGE } from '../../scripts/perf-capture.ts'
 
@@ -108,15 +108,29 @@ describe('summarizeProfile', () => {
         { id: 5, callFrame: cf('(garbage collector)') },
       ],
       startTime: 0, endTime: 10_000,
-      // Each sample owns the delta to the next one: idle 5 ms, paint 3 ms, program 1 ms, gc the mean (10/4 = 2.5 ms).
+      // Each sample owns the delta to the next one, the last until endTime: idle 5 ms, paint 3 ms, program 1 ms, gc 1 ms.
       samples: [2, 4, 3, 5],
       timeDeltas: [0, 5000, 3000, 1000],
     })
     assert.equal(s.idlePct, 50)
     assert.equal(s.programPct, 10)
-    assert.equal(s.gcPct, 25)
+    assert.equal(s.gcPct, 10)
     assert.deepEqual(s.top, [{ name: 'paint', where: 'renderer.js:42', selfMs: 3, pct: 30 }])
     assert.equal(s.samples, 4)
+    assert.equal(s.totalMs, 10)
+  })
+  test('the time before the first sample is owned by no sample: the shares are over the sampled time and add up to 100%', () => {
+    const s = summarizeProfile({
+      nodes: [{ id: 1, callFrame: cf('(root)') }, { id: 2, callFrame: cf('(idle)') }, { id: 3, callFrame: cf('(program)') }, { id: 4, callFrame: cf('f', 'a.js', 0) }],
+      startTime: 0, endTime: 11_000,
+      // The profiler starts 2 ms before its first sample; samples at 2, 7 and 10 ms own 5, 3 and 1 ms.
+      samples: [2, 4, 3],
+      timeDeltas: [2000, 5000, 3000],
+    })
+    assert.equal(s.unsampledMs, 2)
+    assert.equal(s.totalMs, 9)
+    assert.deepEqual([s.idlePct, s.top[0]!.pct, s.programPct], [55.6, 33.3, 11.1])
+    assert.ok(Math.abs(s.idlePct + s.programPct + s.gcPct + s.top.reduce((n, f) => n + f.pct, 0) - 100) < 0.5)
   })
 })
 
@@ -139,12 +153,25 @@ test('summary text and folder stamp', () => {
     at: 'x', seconds: 3, target: { pid: 1, rendererPid: 2, webContentsId: 3, url: 'u' }, versions: { electron: '45' }, uptimeS: 120,
     window: { visible: true, minimized: false, focused: false }, display: { width: 1, height: 1, scale: 1, refreshHz: 60 },
     mainThread: { seconds: 3, busyPct: 1, scriptPct: 0.5, recalcStylePerS: 2, layoutPerS: 0 },
+    mainThreadWhileProfiling: { seconds: 3, busyPct: 6, scriptPct: 0.5, recalcStylePerS: 2, layoutPerS: 0 },
     trace: { events: 1, eventsOnMain: 1, busyPct: 1, mainFrames: 0, mainFramesPerS: 0, updateLayoutTree: 0, updateLayoutTreePerS: 0, updateLayoutTreeWithElements: 0, updateLayoutTreeWithElementsPerS: 0 },
     traceTop: [{ name: 'RunTask', selfMs: 1, pct: 0.1, count: 1 }],
-    profile: { totalMs: 1, samples: 1, idlePct: 90, programPct: 5, gcPct: 1, top: [] },
+    profile: { totalMs: 1, unsampledMs: 0, samples: 1, idlePct: 90, programPct: 5, gcPct: 1, top: [] },
     animations: { total: 2, running: 1, hiddenRunning: [{ name: 'spin', target: 'div.x', state: 'running', hidden: true, count: 1 }] },
     observers: { ResizeObserver: 4 }, metrics: { Nodes: 10 }, cpu: [{ pid: 1, type: 'Browser', pct: 1 }],
   }
   const text = formatSummary(s)
-  for (const want of ['ocupada 1%', 'Quadros principais 0/s (tela a 60 Hz)', 'RunTask', 'spin @ div.x', 'ResizeObserver 4', 'Browser pid 1']) assert.ok(text.includes(want), want)
+  for (const want of ['sem instrumentos (3 s): ocupada 1%', 'Durante o perfil: ocupada 6%', 'Quadros principais 0/s (tela a 60 Hz)', 'RunTask', 'spin @ div.x', 'ResizeObserver 4', 'Browser pid 1']) assert.ok(text.includes(want), want)
+  const skipped = formatSummary({ ...s, trace: undefined, traceTop: undefined, traceSkipped: 'grande demais' })
+  assert.ok(skipped.includes('Trace não resumido: grande demais') && !skipped.includes('Quadros principais'))
+})
+
+test('a trace too large is not summarized, and the reason says its size and the way out', () => {
+  assert.deepEqual(traceSummaryDecision(1000, 2000), { summarize: true })
+  assert.deepEqual(traceSummaryDecision(2000, 2000), { summarize: true })
+  const d = traceSummaryDecision(5 * 1048576, 2 * 1048576)
+  assert.equal(d.summarize, false)
+  assert.ok(!d.summarize && /5 MB/.test(d.reason) && /--seconds/.test(d.reason))
+  assert.equal(traceSummaryDecision(299 * 1048576).summarize, true)
+  assert.equal(traceSummaryDecision(301 * 1048576).summarize, false)
 })
