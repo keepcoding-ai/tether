@@ -46,7 +46,7 @@ Details:
 
 1. **I read the file.** If it already has a format (header, checkbox style), I fill in within it. If it does not exist, I create it with the skeleton.
 2. **Agent tab:** in tether, right below the title goes the line `> Agent tab: <output of node "$TETHER_CLI" link>`. Clicking it brings my pane to the front. If the line exists with another link, I replace it with mine.
-3. **Driver:** the frontmatter states the reason for the work. If the file has no frontmatter, I add the skeleton's at the top, without touching the rest. If it already has its own frontmatter, I add only the missing fields. I fill in `why` and `done_when` from the conversation; if I do not know the reason, I ask the user through the 🚨 instead of inventing it.
+3. **Purpose:** the frontmatter states the reason for the work. If the file has no frontmatter, I add the skeleton's at the top, without touching the rest. If it already has its own frontmatter, I add only the missing fields. I fill in `why` and `done_when` from the conversation; if I do not know the reason, I ask the user through the 🚨 instead of inventing it.
 4. **I fill in the real state** of the work, not what I imagine is done.
 5. I say in one line that I adopted the file and show the note (per the table above).
 
@@ -88,7 +88,7 @@ status: running
 
 The visible text of the todo (box titles, items, frontmatter values) is written in the language the user speaks to me; the skeleton shows the English form (in Portuguese: `🚨 PRECISO DE VOCÊ`, `Plano`, `Pendências suas`, `Guia do agente`, `_(nada no momento)_`). The frontmatter keys and the `status` values are always in English.
 
-The frontmatter is the driver: the reason for the work. It lives only there; the body does not repeat it.
+The frontmatter is the purpose: the reason for the work. It lives only there; the body does not repeat it.
 
 | field | what it holds |
 |---|---|
@@ -125,7 +125,7 @@ One criterion separates box 1 from box 3: **does this block me?** If without the
    - I reread the file before each write: they may have changed, renamed or moved it (if the path vanished, I look in the same folder and follow the new name).
    - I never overwrite the whole file with a version from memory: I make targeted edits, section by section, preserving what they wrote.
    - I write paths with `/`. A `\` written by a script becomes a broken escape (`\a`, `\f`); I check the result.
-7. **I maintain the driver:**
+7. **I maintain the purpose:**
    - when creating the todo, I fill in `why` and `done_when` from the conversation; if I do not know the reason, I ask the user through the 🚨 instead of inventing it;
    - I keep `status` up to date at every step (`waiting-user` while there is an item in the 🚨);
    - after compacting, I reread the frontmatter before following the plan;
