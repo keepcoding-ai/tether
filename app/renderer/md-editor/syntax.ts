@@ -127,7 +127,12 @@ export function frontmatterRange(state: EditorState): { from: number; to: number
  * What a frontmatter widget of the rich mode draws. With `keys`: the folded block, one line with the chevron and those
  * top-level key names. Without: the chevron alone, on the opening fence of the source. `collapsed` is the fold option.
  */
-export interface MdFrontmatterModel { collapsed: boolean; keys?: string[] }
+/**
+ * The header bar of the rich frontmatter. `collapsed` is the option (the press asks for its inverse); `keys`, when given,
+ * are the top-level names shown after the label (the folded block); `alone`: the bar is the whole block (folded, or an
+ * empty frontmatter), so it closes the box itself.
+ */
+export interface MdFrontmatterModel { collapsed: boolean; keys?: string[]; alone?: boolean }
 
 const FM_KEY = /^([A-Za-z0-9_$][\w$.-]*)[ \t]*:(?:[ \t]|$)/
 
@@ -143,6 +148,18 @@ export function frontmatterKeys(source: string): string[] {
     if (m) out.push(m[1]!)
   }
   return out
+}
+
+/**
+ * The hanging indent, in columns, of one frontmatter content line once it wraps: its continuation lines start under the
+ * text (after the leading whitespace and, on a list item, after `- `), and a top-level `key: value` hangs 2 more.
+ */
+export function frontmatterHang(line: string): number {
+  const text = stripCr(line)
+  const ws = /^[ \t]*/.exec(text)![0].length
+  if (/^-(?:[ \t]|$)/.test(text.slice(ws))) return ws + 2
+  if (ws === 0 && FM_KEY.test(text)) return 2
+  return ws
 }
 
 // ---------------------------------------------------------------- headings

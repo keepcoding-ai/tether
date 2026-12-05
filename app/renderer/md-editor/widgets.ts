@@ -208,10 +208,13 @@ class TableWidget extends WidgetType {
   }
 }
 
+/** The name the header bar gives the frontmatter. */
+export const FRONTMATTER_LABEL = 'Frontmatter'
+
 /**
- * The frontmatter fold. With keys: a block standing for the whole folded frontmatter, one line with a chevron and the
- * names of the top-level keys; a press anywhere on it asks to unfold. Without: the chevron alone, at the end of the
- * opening fence (▾ asks to fold, ▸ to unfold). Neither changes the editor's state: the press only asks the host (WidgetHost.toggleFrontmatter), which decides.
+ * The frontmatter's header bar, one block widget in both states: a chevron (▸ the option folds, ▾ it does not), the
+ * label and, folded, the names of the top-level keys. The whole bar is the press target. It never changes the editor's
+ * state: the press only asks the host (WidgetHost.toggleFrontmatter) for the inverse of the option, and the host decides.
  */
 class FrontmatterWidget extends WidgetType {
   readonly model: MdFrontmatterModel
@@ -223,36 +226,39 @@ class FrontmatterWidget extends WidgetType {
   }
   override toDOM(view: EditorView): HTMLElement {
     const doc = view.dom.ownerDocument
-    const { collapsed, keys } = this.model
-    const chevron = doc.createElement('button')
-    chevron.type = 'button'
-    chevron.tabIndex = -1
+    const { collapsed, keys, alone } = this.model
+    const bar = doc.createElement('button')
+    bar.type = 'button'
+    bar.tabIndex = -1
+    bar.className = alone ? 'md-fm-bar' : 'md-fm-bar md-fm-bar-open'
+    bar.setAttribute('aria-expanded', String(!collapsed))
+    bar.title = collapsed ? 'Expandir frontmatter' : 'Recolher frontmatter'
+    const chevron = doc.createElement('span')
     chevron.className = 'md-fm-chevron'
     chevron.textContent = collapsed ? '▸' : '▾'
-    chevron.setAttribute('aria-expanded', String(!collapsed))
-    chevron.title = collapsed ? 'Expandir frontmatter' : 'Recolher frontmatter'
-    let el: HTMLElement = chevron
-    if (keys) {
-      el = doc.createElement('div')
-      el.className = 'md-fm-collapsed'
+    const label = doc.createElement('span')
+    label.className = 'md-fm-label'
+    label.textContent = FRONTMATTER_LABEL
+    bar.append(chevron, label)
+    if (keys && keys.length) {
       const names = doc.createElement('span')
       names.className = 'md-fm-keys'
-      names.textContent = keys.length ? keys.join(' · ') : 'frontmatter'
-      el.append(chevron, names)
+      names.textContent = keys.join(' · ')
+      bar.append(names)
     }
     // mousedown, not click: the editor must not move the selection (which could unfold the block) for a toggle.
-    el.addEventListener('mousedown', e => {
+    bar.addEventListener('mousedown', e => {
       e.preventDefault()
       e.stopPropagation()
       if (e.button === 0) this.host.toggleFrontmatter?.(!collapsed)
     })
-    return el
+    return bar
   }
   override eq(o: FrontmatterWidget): boolean {
-    return o.model.collapsed === this.model.collapsed && o.model.keys?.join('\n') === this.model.keys?.join('\n')
+    return o.model.collapsed === this.model.collapsed && o.model.alone === this.model.alone && o.model.keys?.join('\n') === this.model.keys?.join('\n')
   }
   override get estimatedHeight(): number {
-    return this.model.keys ? 30 : -1
+    return 30
   }
   override ignoreEvent(): boolean {
     return true

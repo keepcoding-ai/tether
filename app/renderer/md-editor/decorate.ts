@@ -2,14 +2,14 @@
 //   formatted  every marker stays visible, dimmed; headings, emphasis, code, links, quotes, lists, frontmatter styled
 //   rich       markers off the revealed lines (reveal.ts) are replaced by nothing or by a widget; tables become a
 //              rendered block, tasks a clickable box, bullets a glyph, the fence opener a language label
-// Inline and line decorations cover only the viewport (a ViewPlugin); rendered tables and the folded frontmatter change
+// Inline and line decorations cover only the viewport (a ViewPlugin); rendered tables and the frontmatter's bar change
 // the vertical layout, which only a StateField may do, and come from a field that walks the block structure alone.
 // Widgets are built by an injected WidgetKit (widgets.ts in the editor), so this module stays free of the DOM.
-import { Facet, StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state'
+import { EditorState, Facet, StateEffect, StateField, type Extension, type Line, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate, type WidgetType } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
-import { fallbackColorize, frontmatterKeys, inLiteral, tableModel, wikilinks, yamlTokens, type Colorize, type MdFrontmatterModel, type MdTableLoose, type MdTableModel, type MdToken } from './syntax.ts'
+import { fallbackColorize, frontmatterHang, frontmatterKeys, inLiteral, tableModel, wikilinks, yamlTokens, type Colorize, type MdFrontmatterModel, type MdTableLoose, type MdTableModel, type MdToken } from './syntax.ts'
 import { claimedByMarkdown, foundField, unclaimed } from './links.ts'
 import { lineRevealed, rangeRevealed, revealField, type LineRanges } from './reveal.ts'
 import { AsyncCodeCache, fenceLanguage, type CodeTokens } from './code-tokens.ts'
@@ -21,7 +21,7 @@ export interface WidgetKit {
   task(checked: boolean): WidgetType
   fenceLabel(lang: string): WidgetType
   table(model: MdTableModel): WidgetType
-  /** With keys: the one-line block that stands for the whole folded frontmatter; without: the toggle on its opening fence. */
+  /** The header bar of the frontmatter (a block widget): with keys, the whole folded block; without, the top of the open box. */
   frontmatter(model: MdFrontmatterModel): WidgetType
 }
 
@@ -76,6 +76,18 @@ function frontmatterFolds(state: EditorState, n: SyntaxNode, lines: LineRanges):
   const doc = state.doc
   if (n.from !== 0 || doc.lineAt(n.to).to !== n.to) return false
   return !rangeRevealed(lines, doc.lineAt(n.from).number + 1, doc.lineAt(n.to).number)
+}
+
+/**
+ * The two fence lines of a frontmatter the rich mode draws as a box under its header bar: a closed block starting the
+ * document and ending at a line end. Null otherwise (the fences are then drawn as source, as in the formatted mode).
+ */
+function frontmatterFences(state: EditorState, n: SyntaxNode): { open: Line; close: Line } | null {
+  if (state.facet(modeFacet) !== 'rich' || !state.facet(widgetKitFacet)) return null
+  const doc = state.doc
+  if (n.from !== 0 || n.getChildren('FrontmatterMark').length < 2) return null
+  const open = doc.lineAt(0), close = doc.lineAt(n.to)
+  return close.to === n.to && close.number > open.number ? { open, close } : null
 }
 
 const LIST = new Set(['BulletList', 'OrderedList'])
@@ -173,12 +185,21 @@ export function buildInline(state: EditorState, from: number, to: number, cache 
         case 'Document': return undefined
         case 'Frontmatter': {
           if (rich && kit && frontmatterFolds(state, n.node, revealedLines)) return false
-          // Rich: the fold toggle sits at the end of the opening fence (absolutely placed by the stylesheet, so the YAML
-          // columns never move). It shows the option: with the option on, the source is here only while the selection
-          // is inside, and the toggle (▸) still offers to unfold for good.
-          if (rich && kit && a >= from && a <= to) {
-            const open = doc.lineAt(a)
-            out.push(Decoration.widget({ widget: kit.frontmatter({ collapsed: state.facet(collapseFrontmatterFacet) }), side: 1 }).range(open.to))
+          // Rich: the fences are hidden by the block field (the header bar stands for the opening one); the content lines
+          // are the box under the bar, the last one closing it, each with its hanging indent for wrapped lines.
+          const fences = rich ? frontmatterFences(state, n.node) : null
+          if (fences) {
+            if (fences.close.number - fences.open.number < 2) return false
+            eachLine(fences.open.to + 1, fences.close.from - 1, (lf, ln, _first, last) => {
+              const info = lineOf(lf)
+              info.cls.add('md-fm')
+              if (last) info.cls.add('md-fm-close')
+              const text = doc.line(ln).text
+              const hang = frontmatterHang(text)
+              if (hang > 0) info.style.set('--md-hang', `${hang}ch`)
+              for (const t of yamlTokens(text)) add(t.cls, lf + t.from, lf + t.to)
+            })
+            return false
           }
           eachLine(a, b, (lf, ln, first, last) => {
             lineCls(lf, 'md-fm', ...(first ? ['md-fm-open'] : []), ...(last ? ['md-fm-close'] : []))
@@ -391,16 +412,22 @@ function looseInTable(state: EditorState, from: number, to: number): MdTableLoos
 export interface Blocks { deco: DecorationSet; atomic: DecorationSet }
 const NO_BLOCKS: Blocks = { deco: Decoration.none, atomic: Decoration.none }
 
+/** A whole hidden line: a block replacement with no widget, which CodeMirror draws as an empty block. */
+const HIDDEN_LINE = Decoration.replace({ block: true })
+
 /**
  * Block replacements of the rich mode over whole lines, from the block structure of the whole document: rendered
- * tables, and the folded frontmatter. A table is entered by the cursor (which turns it back into source); the folded
- * frontmatter is atomic up to the start of the next line, so the arrows step over it and the cursor never lands on
- * its last line, which would unfold it.
+ * tables and the frontmatter. A table is entered by the cursor (which turns it back into source). The frontmatter
+ * always opens with its header bar: folded, the bar is the whole block; unfolded, the bar replaces the opening fence and
+ * the closing fence is hidden. Every hidden part is atomic together with the line break that joins it to the visible
+ * text, so the arrows land on the first content line, the line after the block, or the end of the last content line,
+ * and never on a fence (or the last line of a folded block, which would unfold it).
  */
 export function buildBlocks(state: EditorState): Blocks {
   const kit = state.facet(widgetKitFacet)
   if (!kit || state.facet(modeFacet) !== 'rich') return NO_BLOCKS
   const lines = state.field(revealField, false)?.lines ?? []
+  const len = state.doc.length
   const out: Range<Decoration>[] = []
   const atomic: Range<Decoration>[] = []
   syntaxTree(state).iterate({
@@ -408,9 +435,23 @@ export function buildBlocks(state: EditorState): Blocks {
       if (n.name === 'Frontmatter') {
         if (frontmatterFolds(state, n.node, lines)) {
           const keys = frontmatterKeys(state.sliceDoc(n.from, n.to))
-          out.push(Decoration.replace({ widget: kit.frontmatter({ keys, collapsed: true }), block: true }).range(n.from, n.to))
-          atomic.push(HIDDEN.range(n.from, Math.min(state.doc.length, n.to + 1)))
+          out.push(Decoration.replace({ widget: kit.frontmatter({ keys, collapsed: true, alone: true }), block: true }).range(n.from, n.to))
+          atomic.push(HIDDEN.range(n.from, Math.min(len, n.to + 1)))
+          return false
         }
+        const fences = frontmatterFences(state, n.node)
+        if (!fences) return false
+        const { open, close } = fences
+        const collapsed = state.facet(collapseFrontmatterFacet)
+        if (close.number === open.number + 1) {
+          out.push(Decoration.replace({ widget: kit.frontmatter({ collapsed, alone: true }), block: true }).range(open.from, close.to))
+          atomic.push(HIDDEN.range(open.from, Math.min(len, close.to + 1)))
+          return false
+        }
+        out.push(Decoration.replace({ widget: kit.frontmatter({ collapsed }), block: true }).range(open.from, open.to))
+        out.push(HIDDEN_LINE.range(close.from, close.to))
+        atomic.push(HIDDEN.range(open.from, open.to + 1))
+        atomic.push(HIDDEN.range(close.from - 1, Math.min(len, close.to + 1)))
         return false
       }
       if (n.name === 'Table') {
@@ -434,6 +475,23 @@ const blockField = StateField.define<Blocks>({
     return changed ? buildBlocks(tr.state) : value
   },
   provide: f => [EditorView.decorations.from(f, b => b.deco), EditorView.atomicRanges.of(view => view.state.field(f, false)?.atomic ?? Decoration.none)],
+})
+
+/**
+ * Backspace and Delete with plain cursors never remove a hidden part of the frontmatter: next to an atomic range the
+ * delete commands widen the deletion to the whole range (a fence, or the folded block), which the person cannot see.
+ * Such a transaction is dropped; a selection that spans a hidden part deletes as usual.
+ */
+const guardHiddenFrontmatter = EditorState.transactionFilter.of(tr => {
+  if (!tr.docChanged || !(tr.isUserEvent('delete.backward') || tr.isUserEvent('delete.forward'))) return tr
+  if (!tr.startState.selection.ranges.every(r => r.empty)) return tr
+  const hidden = tr.startState.field(blockField, false)?.atomic
+  if (!hidden || hidden.size === 0) return tr
+  let hit = false
+  tr.changes.iterChangedRanges((fa, ta) => {
+    if (fa < ta) hidden.between(fa, ta, (f, t) => { if (fa < t && ta > f) { hit = true; return false } return undefined })
+  })
+  return hit ? [] : tr
 })
 
 const inlinePlugin = ViewPlugin.fromClass(class {
@@ -488,5 +546,5 @@ export function refreshCodeTokens(view: EditorView): void {
 /** The extensions of one mode; raw has none. Swapped through a compartment, so the document and history never change. */
 export function modeExtension(mode: 'raw' | DecoratedMode): Extension {
   if (mode === 'raw') return []
-  return [modeFacet.of(mode), inlinePlugin, mode === 'rich' ? blockField : []]
+  return [modeFacet.of(mode), inlinePlugin, mode === 'rich' ? [blockField, guardHiddenFrontmatter] : []]
 }
