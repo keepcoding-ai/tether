@@ -51,11 +51,14 @@ export interface MenuTreeOptions {
   level?: LevelInput
 }
 
+/** A run of headings with no row between them: drawn together over the first row they govern. */
+interface Heading { key: number; texts: readonly string[] }
+
 /** An action of the tree: the item it came from, and where it sat (its heading, its part of a submenu). */
 interface TreeAction<I> extends Action {
   item: I
-  /** The heading over the item in the input (index among the headings, and its text), if any. */
-  heading?: { key: number; text: string }
+  /** The headings over the item in the input (index of the run of headings, and their texts in order), if any. */
+  heading?: Heading
   /** For a member of a group: the stretch of its submenu between two separators. */
   part: number
 }
@@ -104,7 +107,7 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (
   const actions: TreeAction<I>[] = []
   const groups: Group[] = []
   const groupItem = new Map<string, I>()
-  const groupHeading = new Map<string, { key: number; text: string }>()
+  const groupHeading = new Map<string, Heading>()
   /** The groups whose id is their own (a second group of the same name gets a derived id and takes no mark). */
   const markableGroups = new Set<string>()
   const layout: string[][] = [[]]
@@ -115,10 +118,13 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (
   const own = (id: string | undefined): string | undefined => (id !== undefined && !used.has(id) ? (used.add(id), id) : undefined)
   const anonId = (): string => { const id = `menu.row#${anon++}`; used.add(id); return id }
 
-  let heading: { key: number; text: string } | undefined
+  let heading: Heading | undefined
+  let lastWasHeading = false
   for (const e of entries) {
-    if (isSep(e)) { layout.push([]); heading = undefined; continue }
-    if (isHeading(e)) { heading = { key: headings++, text: e.heading }; continue }
+    if (isSep(e)) { layout.push([]); heading = undefined; lastWasHeading = false; continue }
+    // Headings in a row (a channel's owner line and its kind line) all stay, over the row that follows them.
+    if (isHeading(e)) { heading = lastWasHeading && heading ? { key: heading.key, texts: [...heading.texts, e.heading] } : { key: headings++, texts: [e.heading] }; lastWasHeading = true; continue }
+    lastWasHeading = false
     const item = e as I
     // A submenu with no item of its own (an extension's empty group) stays where it was given, drawn disabled; it takes no
     // mark, having nothing to act on.
@@ -136,10 +142,10 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (
       if (heading) groupHeading.set(gid, heading)
       layout[layout.length - 1]!.push(gid)
       let part = 0
-      let inner: { key: number; text: string } | undefined
+      let inner: Heading | undefined
       for (const c of item.children) {
         if (isSep(c)) { part++; inner = undefined; continue }
-        if (isHeading(c)) { inner = { key: headings++, text: c.heading }; continue }
+        if (isHeading(c)) { inner = { key: headings++, texts: [c.heading] }; continue }
         const child = c as I
         if (child.children) continue
         const id = own(child.id)
@@ -187,7 +193,7 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
     for (const a of list) {
       if (part !== undefined && a.part !== part) { out.push(SEP); shown = undefined }
       part = a.part
-      if (a.heading && a.heading.key !== shown) out.push({ heading: a.heading.text })
+      if (a.heading && a.heading.key !== shown) out.push(...a.heading.texts.map(heading => ({ heading })))
       shown = a.heading?.key
       out.push(a.item)
     }
@@ -214,7 +220,7 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
     let shown: number | undefined
     for (const row of rows) {
       const heading = row.kind === 'action' ? row.action.heading : groupHeading.get(row.group.id)
-      if (heading && heading.key !== shown) out.push({ heading: heading.text })
+      if (heading && heading.key !== shown) out.push(...heading.texts.map(heading => ({ heading })))
       shown = heading?.key
       if (row.kind === 'action') out.push(row.action.item)
       // Inside "Ocultos ›" a group is its name over its rows: the drawer opens one level of submenu.

@@ -201,7 +201,16 @@ export function groupedPaneMenu<E>(parts: PaneMenuParts<E>, ops: PaneMenuOps<E>)
   for (const p of per) groups.push(...gather(p.loose, p.name, EXTENSION_SUBMENU_ICON, ops))
   for (const p of per) groups.push(...p.own)
 
-  return blocksOf([tidy([...parts.top, ...headings], ops), tidy(own, ops), identity.map(i => i.e), groups, last], ops.sep)
+  const blocks = [tidy([...parts.top, ...headings], ops), tidy(own, ops), identity.map(i => i.e), groups, last]
+  // A heading governs the row under it: a top block of headings alone goes over the next block, with no separator between,
+  // or the menu would draw it over nothing (and the tree drops a heading with no row).
+  if (blocks[0]!.length > 0 && items(blocks[0]!, ops).length === 0) {
+    const next = blocks.findIndex((b, i) => i > 0 && b.length > 0)
+    if (next < 0) return []
+    blocks[next] = [...blocks[0]!, ...blocks[next]!]
+    blocks[0] = []
+  }
+  return blocksOf(blocks, ops.sep)
 }
 
 /**

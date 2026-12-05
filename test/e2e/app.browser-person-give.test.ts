@@ -133,6 +133,11 @@ test('browser: the person gives her tab to an agent; it reloads clean first, the
     await win.waitForSelector('#ctx-menu li')
     // The menu is grouped: "Entregar a um agente…" is the agent group's only row (inline); the link and the address live in "Pasta e link".
     const root = await ctxRows(win)
+    // The one row with no text is the strip of pins on top (the core's, as on every menu); under it no empty row, and no
+    // separator that leads, trails or doubles.
+    const below = await ctxRows(win, '#ctx-menu > li:not(.ctx-strip)')
+    assert.ok(below.length > 0 && !below.includes('') && below.at(-1) !== '—' && !below.some((t, i) => t === '—' && below[i + 1] === '—'), `her tab's root: ${root.join(' | ')}`)
+    assert.equal(await win.locator('#ctx-menu > li').first().getAttribute('class'), 'ctx-strip', `her tab's root: ${root.join(' | ')}`)
     assert.ok(root.includes('Entregar a um agente…'), `her tab's root: ${root.join(' | ')}`)
     assert.ok(root.includes('Pasta e link'), `her tab's root: ${root.join(' | ')}`)
     assert.ok(!root.includes('Copiar endereço') && !root.includes('Copiar link do painel'), `link and address stay out of the root: ${root.join(' | ')}`)

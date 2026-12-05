@@ -230,3 +230,8 @@ test('rows that stay with the close join its block: "Ações rápidas…" comes 
   const mixed = [{ id: 'x.read', label: 'Ler' }, { id: 'x.end', label: 'Encerrar…', danger: true }, { id: 'x.close-pane', label: 'Fechar painel' }] as TreeEntry<Item & { danger?: boolean }>[]
   assert.deepEqual(show(menuTree(mixed, stateFor(EMPTY, 'tab'), last).rows), ['Ler', 'Encerrar…', '---', 'Ações rápidas…', '---', 'Fechar painel'])
 })
+
+test('headings in a row all stay over the row that follows them (a channel\'s owner line and its kind line)', () => {
+  const t = menuTree([{ heading: 'Dono: X · 2 membros' }, { heading: 'encerrado' }, { id: 'c.end', label: 'Ir para o fim' }, 'sep', { id: 'tab.close', label: 'Fechar' }], stateFor(EMPTY, 'tab'), ops)
+  assert.deepEqual(show(t.rows), ['# Dono: X · 2 membros', '# encerrado', 'Ir para o fim', '---', 'Ações rápidas…', '---', 'Fechar'])
+})

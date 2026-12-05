@@ -144,7 +144,7 @@ describe('groupedPaneMenu', () => {
       row('channels.move', 'Mover do canal'), row('pane.move', 'Mover…'), SEP, row('channels.close', 'Encerrar canal…', { danger: true }), SEP, ...floor]
     const out = groupedPaneMenu({ top: [], rows, providers: [] }, paneOps)
     assert.deepEqual(show(out), [
-      '# Dono: X · 1 membro', '—',
+      '# Dono: X · 1 membro',
       'Chamar agente…', 'Calar agente…', '—', 'Mover do canal', '—',
       'Espiar', 'Mover…', '—',
       'Copiar link do painel', '—',
@@ -184,6 +184,12 @@ describe('groupedPaneMenu', () => {
   test('a type\'s row that is a submenu already stays in the root with its rows', () => {
     const own: Item = { label: 'Codificação', children: [item('UTF-8'), item('Latin-1')] }
     assert.deepEqual(show(groupedPaneMenu({ top: [], rows: [item('A'), own, ...floor], providers: [] }, paneOps)).slice(0, 2), ['A', 'Codificação[UTF-8, Latin-1]'])
+  })
+  test('the type\'s leading headings go over the first block below them, with no separator under them and none before them', () => {
+    const rows: E[] = [head('Dono: X · 0 membros'), head('encerrado'), SEP, row('channels.toEnd', 'Ir para o fim'), SEP, ...floor]
+    assert.deepEqual(show(groupedPaneMenu({ top: [], rows, providers: [] }, paneOps)), ['# Dono: X · 0 membros', '# encerrado', 'Ir para o fim', '—', 'Espiar', '—', 'Copiar link do painel', '—', 'Fechar'])
+    // No row of its own: the headings go over the identity rows.
+    assert.deepEqual(show(groupedPaneMenu({ top: [], rows: [head('Só título'), ...floor], providers: [] }, paneOps)), ['# Só título', 'Espiar', '—', 'Copiar link do painel', '—', 'Fechar'])
   })
 })
 

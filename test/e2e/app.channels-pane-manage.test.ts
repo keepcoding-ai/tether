@@ -221,6 +221,9 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // adds no second link and no second close. (The strip, the "Emblema…" and "Ações rápidas…" rows are the core's, not asserted here.)
     assert.ok(!(await ctxRows(page)).includes('Dar esta guia a um agente…'))
     const shape = await menuShape(page)
+    // The channel's heading is the menu's first line (the strip of pins above it is the core's, read as an empty row).
+    const readRoot = await ctxRows(page, '#ctx-menu > li:not(.ctx-strip)')
+    assert.match(readRoot.find(t => t !== '—') ?? '',/^# Dono: .+ · \d+ membros?/, `channel root: ${readRoot.join(' | ')}`)
     assert.deepEqual(shape.root, ['Chamar agente…', 'Membros', 'Ir para o fim', 'Pôr nos favoritos', 'Abrir enquete…', 'Espiar', 'Mover…', 'Agente', 'Pasta e link', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
     assert.deepEqual(shape.subs, { Agente: ['Calar agente…', 'Tirar agente…'], 'Pasta e link': ['Copiar link do painel', 'Copiar link do canal'] })
     const moreLabels = JSON.stringify(shape)
