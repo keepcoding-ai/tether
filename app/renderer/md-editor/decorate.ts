@@ -5,11 +5,11 @@
 // Inline and line decorations cover only the viewport (a ViewPlugin); rendered tables and the frontmatter's bar change
 // the vertical layout, which only a StateField may do, and come from a field that walks the block structure alone.
 // Widgets are built by an injected WidgetKit (widgets.ts in the editor), so this module stays free of the DOM.
-import { EditorState, Facet, StateEffect, StateField, type Extension, type Line, type Range } from '@codemirror/state'
+import { EditorSelection, EditorState, Facet, StateEffect, StateField, type Compartment, type Extension, type Line, type Range, type TransactionSpec } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate, type WidgetType } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
-import { fallbackColorize, frontmatterHang, frontmatterKeys, inLiteral, tableModel, wikilinks, yamlTokens, type Colorize, type MdFrontmatterModel, type MdTableLoose, type MdTableModel, type MdToken } from './syntax.ts'
+import { fallbackColorize, frontmatterHang, frontmatterRange, frontmatterKeys, inLiteral, tableModel, wikilinks, yamlTokens, type Colorize, type MdFrontmatterModel, type MdTableLoose, type MdTableModel, type MdToken } from './syntax.ts'
 import { claimedByMarkdown, foundField, unclaimed } from './links.ts'
 import { lineRevealed, rangeRevealed, revealField, type LineRanges } from './reveal.ts'
 import { AsyncCodeCache, fenceLanguage, type CodeTokens } from './code-tokens.ts'
@@ -76,6 +76,22 @@ function frontmatterFolds(state: EditorState, n: SyntaxNode, lines: LineRanges):
   const doc = state.doc
   if (n.from !== 0 || doc.lineAt(n.to).to !== n.to) return false
   return !rangeRevealed(lines, doc.lineAt(n.from).number + 1, doc.lineAt(n.to).number)
+}
+
+/**
+ * The transaction that puts the fold option in force through its compartment. Folding is an explicit request, so a
+ * selection on the content lines (which would keep the source revealed while the chevron already says folded) leaves
+ * the block: the cursor goes to the line after it, or to the opening fence when nothing follows.
+ */
+export function collapseFrontmatterSpec(state: EditorState, compartment: Compartment, collapse: boolean): TransactionSpec {
+  const effects = compartment.reconfigure(collapseFrontmatterFacet.of(collapse))
+  const fm = collapse ? frontmatterRange(state) : null
+  if (!fm || fm.from !== 0) return { effects }
+  const doc = state.doc
+  const first = doc.lineAt(fm.from).number + 1, last = doc.lineAt(fm.to).number
+  const inside = state.selection.ranges.some(r => doc.lineAt(r.to).number >= first && doc.lineAt(r.from).number <= last)
+  if (!inside) return { effects }
+  return { effects, selection: EditorSelection.cursor(fm.to < doc.length ? fm.to + 1 : 0) }
 }
 
 /**

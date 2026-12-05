@@ -6,7 +6,7 @@ import { Compartment, EditorSelection, EditorState, type Extension } from '@code
 import { EditorView, type Decoration, type DecorationSet } from '@codemirror/view'
 import { ensureSyntaxTree } from '@codemirror/language'
 import { frontmatterHang, frontmatterKeys, frontmatterRange, mdLanguageSupport, type MdFrontmatterModel } from '../../app/renderer/md-editor/syntax.ts'
-import { buildBlocks, buildInline, collapseFrontmatterFacet, modeExtension, widgetKitFacet } from '../../app/renderer/md-editor/decorate.ts'
+import { buildBlocks, buildInline, collapseFrontmatterFacet, collapseFrontmatterSpec, modeExtension, widgetKitFacet } from '../../app/renderer/md-editor/decorate.ts'
 import { revealField } from '../../app/renderer/md-editor/reveal.ts'
 import { createWidgetKit, FRONTMATTER_LABEL } from '../../app/renderer/md-editor/widgets.ts'
 
@@ -197,14 +197,33 @@ test('the bar in both states: aria-expanded, title, label, keys only when folded
   const view = { dom: { ownerDocument: fakeDocument() } } as unknown as EditorView
   asked.length = 0
   const folded = kit.frontmatter({ keys: ['todo', 'estado'], collapsed: true, alone: true }).toDOM(view) as unknown as FakeEl
-  assert.deepEqual([folded.tag, folded.type, folded.className, folded.attrs['aria-expanded'], folded.title], ['button', 'button', 'md-fm-bar', 'false', 'Expandir frontmatter'])
+  assert.deepEqual([folded.tag, folded.type, folded.className, folded.attrs['aria-expanded'], folded.title], ['button', 'button', 'md-fm-bar', 'false', 'Expandir propriedades'])
   assert.deepEqual((folded.children as FakeEl[]).map(c => [c.className, c.textContent]), [['md-fm-chevron', '▸'], ['md-fm-label', FRONTMATTER_LABEL], ['md-fm-keys', 'todo · estado']])
   assert.ok(press(folded), 'the press does not move the selection')
   const open = kit.frontmatter({ collapsed: false }).toDOM(view) as unknown as FakeEl
-  assert.deepEqual([open.className, open.attrs['aria-expanded'], open.title], ['md-fm-bar md-fm-bar-open', 'true', 'Recolher frontmatter'])
+  assert.deepEqual([open.className, open.attrs['aria-expanded'], open.title], ['md-fm-bar md-fm-bar-open', 'true', 'Recolher propriedades'])
   assert.deepEqual((open.children as FakeEl[]).map(c => [c.className, c.textContent]), [['md-fm-chevron', '▾'], ['md-fm-label', FRONTMATTER_LABEL]], 'no key list under an open bar')
   press(open)
   assert.deepEqual(asked, [false, true])
   const empty = kit.frontmatter({ keys: [], collapsed: true, alone: true }).toDOM(view) as unknown as FakeEl
   assert.equal(empty.children.length, 2, 'no keys: chevron and label')
+})
+
+test('a press that folds with the cursor inside the block folds it (the cursor leaves the block), and a second press unfolds', () => {
+  const c = new Compartment()
+  const bars = (s: EditorState) => s.facet(EditorView.decorations).filter((d): d is DecorationSet => typeof d !== 'function').flatMap(d => ranges(d).map(r => modelOf(r.deco)).filter(m => m))
+  const contentLines = (s: EditorState) => ranges(buildInline(s, 0, s.doc.length).deco).filter(r => r.deco.spec.class?.includes('md-fm')).length
+  let s = make({ sel: lineStart(3) }, c.of(collapseFrontmatterFacet.of(false)))
+  assert.deepEqual(bars(s), [{ collapsed: false }])
+  assert.equal(contentLines(s), 9, 'unfolded: the content lines are drawn')
+  s = s.update(collapseFrontmatterSpec(s, c, true)).state
+  assert.deepEqual(bars(s), [{ keys: ['todo', 'agente', 'para_que', 'pronto_quando', 'estado'], collapsed: true, alone: true }], 'folded: one bar over the whole block')
+  assert.equal(contentLines(s), 0, 'folded: no content line is drawn')
+  assert.equal(s.selection.main.head, FM.to + 1, 'the cursor goes to the line after the block')
+  s = s.update(collapseFrontmatterSpec(s, c, false)).state
+  assert.deepEqual(bars(s), [{ collapsed: false }])
+  assert.equal(contentLines(s), 9, 'unfolded again')
+  assert.equal(s.doc.toString(), NOTE)
+  const end = make({ doc: '---\na: 1\n---', sel: 5 }, c.of(collapseFrontmatterFacet.of(false)))
+  assert.equal(end.update(collapseFrontmatterSpec(end, c, true)).state.selection.main.head, 0, 'no line after the block: the opening fence')
 })

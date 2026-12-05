@@ -7,7 +7,7 @@ import { EditorView, crosshairCursor, drawSelection, dropCursor, keymap, lineNum
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { indentUnit } from '@codemirror/language'
 import { markdownKeymap } from '@codemirror/lang-markdown'
-import { codeTokensFacet, collapseFrontmatterFacet, colorizeFacet, modeExtension, refreshCodeTokens, widgetKitFacet } from './decorate.ts'
+import { codeTokensFacet, collapseFrontmatterFacet, collapseFrontmatterSpec, colorizeFacet, modeExtension, refreshCodeTokens, widgetKitFacet } from './decorate.ts'
 import type { CodeTokens } from './code-tokens.ts'
 import { FLASH_MS, clearFlashEffect, createFlashTimer, flashExtension, isFlashing } from './flash.ts'
 import { gotoMatchSpec, searchExtension, searchStateOf, setSearchSpec, type MdSearchOptions } from './find.ts'
@@ -426,7 +426,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
       // unfolding would bring the closing fence to the top. The fractional source line maps through the block instead.
       const top = topLine()
       collapseFm = b
-      view.dispatch({ effects: fmC.reconfigure(collapseFrontmatterFacet.of(b)) })
+      view.dispatch(collapseFrontmatterSpec(view.state, fmC, b))
       scrollToLine(top)
     },
     setReadOnly(b) {
