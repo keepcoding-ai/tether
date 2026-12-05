@@ -3,8 +3,10 @@
 // panel of a hidden desk; desks, pads and panel headers redrawn several times), then a quiet stretch measured through the
 // window's own DevTools protocol (Playwright CDP session):
 //   A. main frames per second (BeginMainFrame events of a Tracing.start/end capture on the window's renderer main thread);
-//   B. style recalculations per second (Performance.getMetrics RecalcStyleCount); TaskDuration is REPORTED as busy %, not
-//      asserted (it depends on the machine's load);
+//   B. style recalculations per second that recalculated at least one element (UpdateLayoutTree slices of the trace with
+//      args.elementCount > 0). An empty pass (0 elements) is not counted: a script read layout, or a frame ran, while an animation
+//      object was alive, and nothing was restyled. Performance.getMetrics RecalcStyleCount (all passes) is printed beside it;
+//      TaskDuration is REPORTED as busy %, not asserted (it depends on the machine's load);
 //   C. animations running in hidden places (document.getAnimations(), target or an ancestor hidden or zero-sized);
 //   D. live ResizeObserver objects (Runtime.queryObjects) before and after N rounds of redraws: they must not grow;
 //   E. who creates the ResizeObservers: the constructor is wrapped before app code runs (Page.addScriptToEvaluateOnNewDocument
@@ -150,7 +152,7 @@ async function metrics(cdp: CDPSession): Promise<Record<string, number>> {
 type StackFrame = { functionName?: string; url?: string; lineNumber?: number; columnNumber?: number }
 type TraceEvent = { name: string; ph: string; pid: number; tid: number; ts?: number; dur?: number; args?: { name?: string; elementCount?: number; data?: Record<string, unknown> & { stackTrace?: StackFrame[] }; beginData?: { stackTrace?: StackFrame[] } } }
 type Capture = { events: TraceEvent[]; mains: Set<number>; startWall: number; endWall: number }
-type Stretch = { beginMainFrame: number; styles: number; busyPct: number; span: number; capture: Capture }
+type Stretch = { beginMainFrame: number; styles: number; stylesWithElements: number; passes: number; passesWithoutCount: number; busyPct: number; span: number; capture: Capture }
 
 const BASE_CATEGORIES = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'devtools.timeline.frame', 'disabled-by-default-devtools.timeline.frame', 'cc', 'blink']
 const DIAG_CATEGORIES = [...BASE_CATEGORIES, 'disabled-by-default-devtools.timeline.stack', 'disabled-by-default-devtools.timeline.invalidationTracking']
@@ -183,7 +185,10 @@ async function quietStretch(cdp: CDPSession, rendererPid: number, seconds: numbe
       for (const e of events) if (/Frame|UpdateLayoutTree|thread_name/.test(e.name)) { const k = `${e.name} ${e.ph} pid=${e.pid}${e.pid === rendererPid ? '*' : ''} tid=${e.tid}${mains.has(e.tid) ? '*' : ''} ${e.args?.name ?? ''}`; by.set(k, (by.get(k) ?? 0) + 1) }
       console.log(`trace: ${events.length} events, renderer ${rendererPid}, main tids ${[...mains].join(',')}\n${[...by].sort((x, y) => y[1] - x[1]).slice(0, 40).map(([k, n]) => `${n} ${k}`).join('\n')}`)
     }
-    return { beginMainFrame: bmf / dt, styles: (b.RecalcStyleCount! - a.RecalcStyleCount!) / dt, busyPct: (b.TaskDuration! - a.TaskDuration!) / dt * 100, span: dt, capture: { events, mains, startWall, endWall } }
+    const passes = events.filter(e => e.pid === rendererPid && mains.has(e.tid) && e.name === 'UpdateLayoutTree' && (e.ph === 'X' || e.ph === 'B'))
+    const withElements = passes.filter(e => (e.args?.elementCount ?? 0) > 0).length
+    const passesWithoutCount = passes.filter(e => typeof e.args?.elementCount !== 'number').length
+    return { beginMainFrame: bmf / dt, stylesWithElements: withElements / dt, passes: passes.length, passesWithoutCount, styles: (b.RecalcStyleCount! - a.RecalcStyleCount!) / dt, busyPct: (b.TaskDuration! - a.TaskDuration!) / dt * 100, span: dt, capture: { events, mains, startWall, endWall } }
   } finally {
     cdp.off('Tracing.dataCollected', onData)
   }
@@ -398,7 +403,7 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
     const hidden = await hiddenAnimations(page)
     const DEBUG = process.env.TETHER_PERF_DEBUG === '1'
     let whoStyle = ''
-    if (quiet.styles > 2 || DEBUG) {
+    if (quiet.stylesWithElements > 2 || DEBUG) {
       // A second quiet stretch with the stack and invalidation-tracking categories: it never replaces the measured one.
       const diag = await quietStretch(cdp, rendererPid, QUIET_S, DIAG_CATEGORIES)
       whoStyle = [
@@ -483,7 +488,7 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
       `scenario: ${deskIds.length} desks (active ${state.activeDesk}), ronda due on desk ${rondaDesk} (.ronda.due elements: ${state.rondaDue}), .srch-progress elements: ${state.srchProgress}, .action-bar elements: ${state.actionBars}`,
       `frames available: requestAnimationFrame burst ${raf}/s`,
       `A. main frames at rest: ${quiet.beginMainFrame.toFixed(1)}/s (BeginMainFrame over ${quiet.span.toFixed(1)} s)`,
-      `B. style recalcs at rest: ${quiet.styles.toFixed(1)}/s; main thread busy ${quiet.busyPct.toFixed(1)}% (TaskDuration, reported only)`,
+      `B. style recalcs at rest: ${quiet.stylesWithElements.toFixed(1)}/s with elements (all passes, empty ones included: ${quiet.styles.toFixed(1)}/s; trace UpdateLayoutTree ${quiet.passes}, without elementCount ${quiet.passesWithoutCount}; main thread busy ${quiet.busyPct.toFixed(1)}%, TaskDuration, reported only)`,
       `C. running animations in hidden places: ${hidden.length}${hidden.map(h => `\n     ${h.name} @ ${h.target} — hidden by ${h.hiddenBy}`).join('')}`,
       `D. live ResizeObserver: ${roBefore} before ${ROUNDS} rounds of redraws, ${roAfter} after (IntersectionObserver ${ioBefore} -> ${ioAfter})`,
       ...loops.map((l, i) => `D${i + 1}. ${l.name} x${l.n}: live ResizeObserver ${l.before} -> ${l.after} (${l.after - l.before >= 0 ? '+' : ''}${l.after - l.before}, ${((l.after - l.before) / l.n).toFixed(1)} per iteration)${l.error ? ` — loop stopped: ${l.error}` : ''}`),
@@ -496,7 +501,7 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
     // Every check is collected and the test fails once, naming all that fail: a fix shows which ones remain.
     const failed: string[] = []
     if (quiet.beginMainFrame > 2) failed.push(`A: ${quiet.beginMainFrame.toFixed(1)} main frames per second at rest (≤ 2)`)
-    if (quiet.styles > 2) failed.push(`B: ${quiet.styles.toFixed(1)} style recalcs per second at rest (≤ 2)`)
+    if (quiet.stylesWithElements > 2) failed.push(`B: ${quiet.stylesWithElements.toFixed(1)} style recalcs with elements per second at rest (≤ 2)`)
     if (hidden.length > 0) failed.push(`C: ${hidden.length} running animations in hidden places (0)`)
     if (roAfter > roBefore) failed.push(`D: live ResizeObservers grew from ${roBefore} to ${roAfter} across ${ROUNDS} rounds of redraws`)
     loops.forEach((l, i) => {
