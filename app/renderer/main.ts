@@ -4261,7 +4261,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       ;(find(scope) ?? find(menu) ?? menu.querySelector<HTMLElement>('li[role^=menuitem]'))?.focus({ preventScroll: true })
       barStats.menuRedrawMs += performance.now() - t0
     }
-    unfollow = onMenuStateChange(redraw)
+    unfollow = onMenuStateChange(change => { if (change.touches(surface)) redraw() })
   }
   return { element: menu, close: () => close(false) }
 }

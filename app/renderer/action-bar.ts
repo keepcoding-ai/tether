@@ -208,7 +208,8 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     gap: () => sp,
     drop: (id, beforeId, side) => { void applyMovePin(surface, id, beforeId, side, preset) },
   })
-  const unfollow = onMenuStateChange(refresh)
+  // Only a change that touches this surface can change what the bar shows; a level without the pin never reads the document.
+  const unfollow = can.marks.pin ? onMenuStateChange(change => { if (change.touches(surface)) refresh() }) : () => {}
   refresh()
   barStats.live++
   let disposed = false

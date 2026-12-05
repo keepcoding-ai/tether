@@ -1,7 +1,7 @@
 // The renderer's one door to the menu-state document (the person's marks on the menus), kept in the preferences as `ui.menus`.
 // Reads come from a cache of the last value main echoed; writes go through the pure mutations of shared/actions/mutate.ts and
 // `setUi`, so a change made elsewhere (another window, the file edited by hand) reaches the cache by the same `onUi` echo.
-import { MenuStateDoc, type MenuStateDocInput, type PinInput, type PinSide } from '../shared/actions/schema.ts'
+import { ALL_SURFACES, MenuStateDoc, type MenuStateDocInput, type PinInput, type PinSide } from '../shared/actions/schema.ts'
 import { moveStar, movePin, setMark, setPin, type Mark, type PinPatch } from '../shared/actions/mutate.ts'
 import { DEFAULT_UI, normalizeMenus, type UiSettings } from '../shared/ui-settings.ts'
 
@@ -10,12 +10,35 @@ type Api = Pick<Window['tether'], 'getUi' | 'setUi' | 'onUi'>
 let api: Api | undefined
 let ui: UiSettings = DEFAULT_UI
 let ready: Promise<void> | undefined
-const listeners = new Set<() => void>()
+const listeners = new Set<(change: MenuStateChange) => void>()
+
+/**
+ * What a change of the document touched. The document is per surface (a surface reads its own entry, falling back to the
+ * shared one, `*`): a change to one surface's entry touches that surface only; a change to `*` or to the document around
+ * the entries touches every surface.
+ */
+export interface MenuStateChange { touches(surface: string): boolean }
+
+const EVERY: MenuStateChange = { touches: () => true }
+
+/** The change from `prev` to `next` (raw `ui.menus` values), or none when they read the same. */
+export function menuStateChange(prev: unknown, next: unknown): MenuStateChange | undefined {
+  if (JSON.stringify(prev) === JSON.stringify(next)) return undefined
+  const a = normalizeMenus(prev), b = normalizeMenus(next)
+  const around = (d: MenuStateDocInput): string => JSON.stringify({ ...d, menus: undefined })
+  if (around(a) !== around(b)) return EVERY
+  const am = a.menus ?? {}, bm = b.menus ?? {}
+  const surfaces = new Set<string>()
+  for (const k of new Set([...Object.keys(am), ...Object.keys(bm)])) if (JSON.stringify(am[k]) !== JSON.stringify(bm[k])) surfaces.add(k)
+  if (surfaces.size === 0) return undefined
+  if (surfaces.has(ALL_SURFACES)) return EVERY
+  return { touches: s => surfaces.has(s) }
+}
 
 function receive(next: UiSettings): void {
-  const changed = JSON.stringify(next.menus) !== JSON.stringify(ui.menus)
+  const change = menuStateChange(ui.menus, next.menus)
   ui = next
-  if (changed) for (const cb of [...listeners]) cb()
+  if (change) for (const cb of [...listeners]) cb(change)
 }
 
 /** Connects to main once (lazily, on first use); `tether` is injectable for tests. */
@@ -37,8 +60,11 @@ export function getMenuState(): MenuStateDoc {
   return MenuStateDoc.parse(normalizeMenus(ui.menus))
 }
 
-/** Calls back whenever the document changes, by a write here or from outside; returns the unsubscribe. */
-export function onMenuStateChange(cb: () => void): () => void {
+/**
+ * Calls back whenever the document changes, by a write here or from outside, saying which surfaces the change touched (a
+ * listener of one surface skips the others); returns the unsubscribe.
+ */
+export function onMenuStateChange(cb: (change: MenuStateChange) => void): () => void {
   void connectMenuState()
   listeners.add(cb)
   return () => { listeners.delete(cb) }
