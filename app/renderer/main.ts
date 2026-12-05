@@ -4027,7 +4027,7 @@ async function sendSetProfile(slot: SlotState, profileId: string | null, name: s
  * `data`: extra `data-*` attributes of the row (the ≡ menu's `data-command`, `data-submenu`). `radio`: a checked row that is a radio.
  */
 /** `dynamic`: a row of a list of live objects (menu-row-ids.ts dynamicRowId); it takes no mark (hide, star, pin). */
-interface MenuItem { id?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
+interface MenuItem { id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
 /** A thin line between groups of items. */
 const SEP = 'sep' as const
 /** A line naming what the items under it act on (a pad's title over its items); not an item. */
@@ -6040,6 +6040,11 @@ declare global {
       addSlotPane(slotId: string): void
       /** What the action bars did since `reset` (app/renderer/action-bar.ts barStats), with the searches of where panes live (desk.ts placeStats); `reset` zeroes them first. */
       actionBars(reset?: boolean): typeof barStats & { placeScans: number }
+      /**
+       * A bar on `surface` with these rows, in the element `host` (a selector): mounts it, or redraws it with new rows when one
+       * is mounted; `null` disposes it. Its ⋮ opens the surface's menu without the strip. Test only.
+       */
+      testBar(host: string, surface: string, rows: { id: string; slot?: string; label: string; icon: string; pin?: MenuPin; checked?: boolean; disabled?: boolean }[] | null): void
       /** Closes a pane without asking (the slot stays, in "Slots fechados"). */
       detachPane(slotId: string): void
       describePane(id: string): PaneInfo | undefined
@@ -6152,6 +6157,9 @@ declare global {
   }
 }
 
+/** The bar of the test hook `testBar`, with the rows it shows. */
+let testBarOf: { bar: ActionBar; rows: ContextMenuRow[] } | undefined
+
 /** The loans the test hook `lendPane` holds, and how many times a pane's loan was lost (closed while lent). */
 const testLoans = new Map<string, { loan: ShellLoan; done(): void }>()
 const testLost = new Map<string, number>()
@@ -6263,6 +6271,20 @@ function setupTestHooks(): void {
     unpinProject: path => setWorkspace(unpinFolder(workspaceState, path, CASE_INSENSITIVE)),
     toggleProjectPin: path => setWorkspace(togglePin(workspaceState, path, CASE_INSENSITIVE)),
     addSlotPane: slotId => { const s = slots.get(slotId); if (s && !findPanel(slotId)) addPanel(s).api.setActive() },
+    testBar: (host, surface, rows) => {
+      if (rows === null) { testBarOf?.bar.dispose(); testBarOf?.bar.element.remove(); testBarOf = undefined; return }
+      const items: ContextMenuRow[] = rows.map(r => ({ ...r, run: () => {} }))
+      if (testBarOf) { testBarOf.rows = items; testBarOf.bar.refresh(); return }
+      const own: { bar?: ActionBar; rows: ContextMenuRow[] } = { rows: items }
+      own.bar = createActionBar({
+        entries: () => own.rows.filter((r): r is ContextMenuEntry => r === 'sep' || !('heading' in r)),
+        label: 'Barra de teste',
+        surface: { id: surface },
+        openMenu: (x, y, opener, sub) => { showContextMenu(x, y, fromExtMenu(sub ?? own.rows), opener, undefined, { id: surface, preset: true, strip: false }) },
+      })
+      document.querySelector(host)?.append(own.bar.element)
+      testBarOf = own as { bar: ActionBar; rows: ContextMenuRow[] }
+    },
     actionBars: reset => { const out = { ...barStats, placeScans: placeStats.scans }; if (reset) { resetBarStats(); placeStats.scans = 0 } return out },
     detachPane: slotId => { void closePanel(slotId, { ask: false }) },
     describePane: id => describePane(id),

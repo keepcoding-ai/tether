@@ -502,7 +502,10 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 .ab-act:disabled { opacity: .45; cursor: default; }
 .ab-act[data-text="true"] { padding: 0 8px 0 6px; }
 .ab-act.danger { color: var(--err); }
+/* A toggle that is on (`checked` row): the highlight look on a default pin; a pin with its own mode keeps that mode's look. */
 .ab-act[aria-pressed="true"] { background: var(--bg-hover); color: var(--fg); }
+.ab-act.pin-none[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.ab-act.pin-none[aria-pressed="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
 .ab-act.ab-compact { padding: 0; }
 .ab-act.ab-compact .pin-text { display: none; }
 .ab-act .pin-caret { width: 10px; height: 10px; margin-left: -2px; }

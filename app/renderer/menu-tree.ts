@@ -8,7 +8,11 @@
 // The surface's level (menu manifesto, "Níveis de customização") decides what of that the person gets: `fixo` draws the
 // input as given (no marks, no strip, no settings block); `marcar` and `ajustar` add the three marks and the strip; `completo`
 // adds the editor's door ("Ações rápidas…", the ⚙ of the strip). A mark the level turns off is ignored in the written state.
-import { customizationOf, groupId, isGroupId, resolve, withinLevel, type Action, type Customization, type Group, type LevelInput, type Mark, type PinMode, type PinSide, type ResolvedMenuState, type Row } from '../shared/actions/index.ts'
+//
+// A swap pair (Pausar ↔ Retomar) is one slot: each face is a row with its own id (what runs it, what its shortcut names) and
+// the same `slot`, the id the marks are read and written under. The caller gives only the face that shows now, so the
+// slot keeps one place in the strip and in the menu whichever face it is.
+import { customizationOf, groupId, isGroupId, PRESET_LOOK, resolve, withinLevel, type Action, type Customization, type Group, type LevelInput, type Mark, type PinMode, type PinSide, type PresetPin, type ResolvedMenuState, type Row } from '../shared/actions/index.ts'
 
 /** A row of the menu as the caller writes it: an item, a separator or a heading. */
 export type TreeEntry<I> = 'sep' | { heading: string } | I
@@ -19,6 +23,13 @@ export interface TreeItem {
   dynamic?: boolean
   label: string
   icon?: string
+  /**
+   * The id the row's marks live under when it is one face of a swap pair (see the header); its own `id` still runs it.
+   * The copy of the base in core-ui (workspace/atrium packages/core-ui/src/lib/menu-tree.ts) has no `slot` yet.
+   */
+  slot?: string
+  /** The app's pin for the row (preset.ts); for a slot face, also the face's own default mode (see `faceMode`). */
+  pin?: PresetPin
   /** A submenu row: its children are the members of a group (one level; a submenu inside is dropped, as the drawer does). */
   children?: readonly TreeEntry<TreeItem>[]
 }
@@ -154,7 +165,7 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (
       continue
     }
     const kind = closeKind(item)
-    const id = own(item.id)
+    const id = own(item.slot ?? item.id)
     actions.push({
       id: id ?? anonId(), label: item.label, icon: item.icon, dynamic: id === undefined || item.dynamic === true, item, part: 0,
       ...(heading ? { heading } : {}), ...(kind === 'close' ? { close: true } : kind === 'last' ? { closeLast: true } : {}),
@@ -257,10 +268,21 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
     isGroup: p.isGroup,
     text: p.text,
     hasIcon: p.hasIcon,
-    mode: p.mode,
+    mode: p.row.kind === 'action' ? faceMode(p.row.action.item, p.mode) : p.mode,
     side: p.side,
   }))
   return { strip, rows, marksOf: item => marks.get(item), customization }
+}
+
+/**
+ * The mode a slot face's pin is drawn in: the face's own default (its preset's mode: Pausar primary, Retomar plain) while
+ * the slot's stored mode is the plain one; any other stored mode is the person's choice and holds for both faces. The
+ * preset writes a slot's pin without a mode (preset.ts), so copying it into the document never freezes one face's look.
+ * Accepted limit: on a slot whose faces declare a default mode, the person cannot choose the plain look.
+ */
+function faceMode(item: TreeItem, stored: PinMode): PinMode {
+  if (item.slot === undefined || stored !== 'none' || item.pin === undefined) return stored
+  return PRESET_LOOK[item.pin].mode
 }
 
 /** The rows of the input's last stretch that stay with its close row (none when the stretch has no close or another row). */
