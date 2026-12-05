@@ -51,6 +51,7 @@ import { setSelectMenu, type SelectMenu } from './select-button.ts'
 import { createSessionsMenu, type SessionsMenu } from './sessions-menu.ts'
 import { createQuickMenu, type QuickMenu } from './quick-menu.ts'
 import { setupToolbarOverflow } from './toolbar-overflow.ts'
+import { createActionBar, type ActionBar } from './action-bar.ts'
 import { CLOSE_LABEL, LINK_ID, LINK_LABEL, PEEK_ID, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
 import { dynamicRowId, withExtRowIds } from './menu-row-ids.ts'
 import { groupId } from '../shared/actions/types.ts'
@@ -5281,14 +5282,43 @@ async function duplicateActive(target: Target): Promise<void> {
  * window, not to a desk: a desk switch, the drawer or a pad keeps it on, so several places can be built in one go.
  */
 function setupBuilder(): void {
-  const btn = $('btn-builder')
-  btn.addEventListener('click', () => commandHost.toggleBuilder())
   onBuilderChange(on => {
-    btn.setAttribute('aria-pressed', String(on))
+    topBar?.refresh()
     const active = document.activeElement
     if (on && active instanceof HTMLElement && active.closest('.frame')) active.blur()
   })
   installBuilderGuard({ onFrameDoubleClick: frame => leaveBuilderInto(frame) })
+}
+
+/** The top bar's tooltips that read the key table (painted by paintKeyHints), by the pin's element id. */
+const topBarTitles: Record<string, string> = {}
+let topBar: ActionBar | undefined
+
+/**
+ * The top bar's actions as the common action bar: the pin strip of the ≡ menu (surface "app-menu", level `fixo`: the pins
+ * are the app's preset). The ≡ button is the bar's "⋮" (it keeps its own menu, setupMenu). Each pin keeps the id the page
+ * and its tests know; the sessions, the desk switch and the popovers stay beside it.
+ */
+function setupTopBar(): void {
+  const PIN_IDS = { 'pane.new': 'btn-new', 'pane.duplicate.pane.right': 'btn-duplicate', 'desk.builder': 'btn-builder', 'profiles.manage': 'btn-profiles', 'extensions.show': 'btn-extensions' } as const
+  topBar = createActionBar({
+    label: 'Ações',
+    surface: { id: 'app-menu', level: 'fixo' },
+    elementIds: PIN_IDS,
+    titles: id => topBarTitles[PIN_IDS[id as keyof typeof PIN_IDS] ?? ''],
+    moreButton: $('btn-menu'),
+    entries: () => [
+      { id: 'pane.new', icon: 'plus', label: 'Novo painel…', pin: 'icon', run: () => { void openNewDialog() } },
+      { id: 'pane.duplicate.pane.right', icon: 'copy', label: 'Duplicar painel', pin: 'icon', run: () => { void duplicateActive({ level: 'pane', placement: 'right' }) } },
+      { id: 'desk.builder', icon: 'square-split-horizontal', label: 'Montar a mesa', pin: 'icon', checked: isBuilder(), run: () => commandHost.toggleBuilder() },
+      { id: 'profiles.manage', icon: 'sliders-horizontal', label: 'Perfis de lançamento', pin: 'icon', run: () => openProfiles() },
+      { id: 'extensions.show', icon: 'puzzle-piece', label: 'Extensões', pin: 'icon', run: () => openExtensions() },
+    ],
+    openMenu: () => {},
+  })
+  topBar.element.classList.add('tb-bar')
+  const left = document.querySelector('#toolbar .tb-left')!
+  left.insertBefore(topBar.element, left.firstChild)
 }
 
 /** Leaves the builder mode; the keyboard goes back to the current place's active pane. */
@@ -5530,12 +5560,13 @@ function paintKeyHints(): void {
   if (quick) quick.innerHTML = kbdHtml(shortcutHint('drawer.toggle'))
   const hint = (level: Target['level'], direction: Direction): string => shortcutHint(`pane.duplicate.${level}.${direction}`) || '—'
   const dupTitle = `${DUPLICATE_LABEL} ${PLACEMENT_LABEL.right} (${hint('pane', 'right')}): outro painel com o mesmo perfil e a mesma pasta, numa sessão nova. Setas com os mesmos modificadores duplicam para os outros lados; ${hint('frame', 'right')} na borda do quadro; ${hint('desk', 'right')} num quadro novo.`
-  $('btn-duplicate').title = dupTitle
   $('drawer-duplicate').title = dupTitle
   const builderKey = shortcutHint('desk.builder')
-  $('btn-builder').title = `Montar a mesa${builderKey ? ` (${builderKey})` : ''}: os "+" nas bordas dos quadros e da mesa; o conteúdo fica esmaecido e as abas só arrastam. Esc ou clique duplo num quadro saem.`
+  topBarTitles['btn-builder'] = `Montar a mesa${builderKey ? ` (${builderKey})` : ''}: os "+" nas bordas dos quadros e da mesa; o conteúdo fica esmaecido e as abas só arrastam. Esc ou clique duplo num quadro saem.`
   const newTab = shortcutHint('pane.new-tab')
-  $('btn-new').title = `${NEW_PANEL_LABEL}: escolha o perfil, a pasta e onde abrir.${newTab ? ` ${newTab} abre uma aba vazia no grupo ativo, com o seletor dentro.` : ''}`
+  topBarTitles['btn-new'] = `${NEW_PANEL_LABEL}: escolha o perfil, a pasta e onde abrir.${newTab ? ` ${newTab} abre uma aba vazia no grupo ativo, com o seletor dentro.` : ''}`
+  topBarTitles['btn-duplicate'] = dupTitle
+  topBar?.refresh()
   renderStrip()
 }
 
@@ -5733,7 +5764,6 @@ function setupUi(): void {
     showSettings: key => { if (settingsRevealer) settingsRevealer(key); else void commands.run('settings.show', 'menu') },
     closeOthers: () => { statusBar?.close(); $('conn-wrap').classList.remove('pinned'); closeThemeMenu() },
   })
-  $('btn-new').addEventListener('click', () => { void openNewDialog() })
   $('btn-drawer').addEventListener('click', () => setDrawerOpen(!drawer.isOpen))
   $('drawer-new').addEventListener('click', () => { void openNewDialog() })
   $('drawer-empty-new').addEventListener('click', () => { void openNewDialog() })
@@ -5742,8 +5772,6 @@ function setupUi(): void {
   $('drawer-empty-new').querySelector('.de-kbd')!.remove() // "Novo painel…" has no chord (Ctrl+N is the new empty tab)
   $('drawer-duplicate').addEventListener('click', () => { void duplicateActive({ level: 'pane', placement: 'right' }) })
   $('drawer-close').addEventListener('click', () => setDrawerOpen(false))
-  $('btn-profiles').addEventListener('click', () => openProfiles())
-  $('btn-extensions').addEventListener('click', () => openExtensions())
   commands.register(...appCommands(commandHost))
   commands.register(...workspaceCommands({
     pickAndOpen: () => { void window.tether.pickFolder(currentProject).then(f => { if (f) openProject(f) }) },
@@ -5752,8 +5780,8 @@ function setupUi(): void {
   }))
   palette = new CommandPalette($<HTMLDialogElement>('palette'), commands, () => paletteMode)
   setupMenu()
-  $('btn-duplicate').addEventListener('click', () => { void duplicateActive({ level: 'pane', placement: 'right' }) })
   setupBuilder()
+  setupTopBar()
   paintKeyHints() // the tooltips and the menu hints that read the key table (painted again when the table changes)
   $('btn-retry').addEventListener('click', () => window.tether.reconnect())
   setupThemeMenu()

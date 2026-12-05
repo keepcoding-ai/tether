@@ -38,6 +38,15 @@ export interface ActionBarOptions {
   moreLabel?: string
   /** The `data-action` of a pin, by its id: the hook a surface's tests and styles keep. */
   actions?: Readonly<Record<string, string>>
+  /** The element `id` of a pin, by its id (a bar that replaces buttons the page and its tests already know by id). */
+  elementIds?: Readonly<Record<string, string>>
+  /** A pin's tooltip when it is more than label and shortcut; read on every refresh(). */
+  titles?(id: string): string | undefined
+  /**
+   * The bar's menu button when the page already has one (the top bar's ≡): the bar builds no "⋮" of its own and leaves this
+   * element where it is, with its own handlers (it is not moved into the bar, and `openMenu` is not called for it).
+   */
+  moreButton?: HTMLElement
 }
 export interface ActionBar { readonly element: HTMLElement; refresh(): void; dispose(): void }
 
@@ -66,17 +75,19 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
 
   const at = (b: HTMLElement): [number, number] => { const r = b.getBoundingClientRect(); return [r.left, r.bottom + 4] }
 
-  const more = document.createElement('button')
-  more.type = 'button'
-  more.className = `ab-act ab-more${o.moreClass ? ` ${o.moreClass}` : ''}`
-  more.draggable = false
-  const moreLabel = o.moreLabel ?? 'Mais ações da prancheta'
-  more.title = moreLabel
-  more.setAttribute('aria-label', moreLabel)
-  more.setAttribute('aria-haspopup', 'menu')
-  more.setAttribute('aria-expanded', 'false')
-  more.append(icon('dots-three'))
-  more.addEventListener('click', ev => { ev.stopPropagation(); o.openMenu(...at(more), more) })
+  const more: HTMLElement = o.moreButton ?? document.createElement('button')
+  if (!o.moreButton) {
+    more.setAttribute('type', 'button')
+    more.className = `ab-act ab-more${o.moreClass ? ` ${o.moreClass}` : ''}`
+    more.draggable = false
+    const moreLabel = o.moreLabel ?? 'Mais ações da prancheta'
+    more.title = moreLabel
+    more.setAttribute('aria-label', moreLabel)
+    more.setAttribute('aria-haspopup', 'menu')
+    more.setAttribute('aria-expanded', 'false')
+    more.append(icon('dots-three'))
+    more.addEventListener('click', ev => { ev.stopPropagation(); o.openMenu(...at(more), more) })
+  }
 
   let pins: TreeStripPin<ContextMenuItem>[] = []
   let preset: Pin[] = []
@@ -101,6 +112,10 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     b.dataset.pin = pinWord(p)
     const action = o.actions?.[p.id]
     if (action !== undefined) b.dataset.action = action
+    const elementId = o.elementIds?.[p.id]
+    if (elementId !== undefined) b.id = elementId
+    const title = o.titles?.(p.id)
+    if (title !== undefined) b.title = title
     return b
   }
 
@@ -140,7 +155,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     buttons.clear()
     for (const p of pins) buttons.set(p.id, button(p))
     bar.classList.toggle('ab-has-left', left.length > 0)
-    bar.replaceChildren(...left.map(p => buttons.get(p.id)!), sp, ...right.map(p => buttons.get(p.id)!), more)
+    bar.replaceChildren(...left.map(p => buttons.get(p.id)!), sp, ...right.map(p => buttons.get(p.id)!), ...(o.moreButton ? [] : [more]))
     fit()
     if (focusKey !== undefined) {
       const target = focusKey === '' ? more : buttons.get(focusKey)

@@ -215,10 +215,12 @@ async function toolbarChecks(page: Page): Promise<void> {
   assert.ok(!/tether(?!d)/i.test(text.replace(/Mesa \d+/g, '')), `no "tether" in the toolbar: ${JSON.stringify(text)}`)
   const sides = await page.evaluate(() => {
     const read = (sel: string) => Array.from(document.querySelectorAll(sel) as unknown as ArrayLike<{ innerText: string; getAttribute(n: string): string | null; id: string }>).map(b => ({ id: b.id, text: b.innerText.trim(), label: b.getAttribute('aria-label') ?? '' }))
-    return { left: read('#toolbar .tb-left button.ib'), right: read('#toolbar .tb-right button.ib') }
+    return { left: read('#toolbar .tb-left button.ib, #toolbar .tb-left button.ab-act'), right: read('#toolbar .tb-right button.ib') }
   })
   assert.equal(sides.left.length, 6, 'six icons on the left')
-  assert.equal(sides.left.at(-1)!.label, 'Extensões', 'the extensions button ends the left side')
+  // The actions are the common action bar (a pin each, by the old ids); the sessions icon stays beside it.
+  assert.deepEqual(sides.left.map(b => b.id), ['btn-new', 'btn-duplicate', 'btn-builder', 'btn-profiles', 'btn-extensions', 'btn-sessions'], 'the bar, then the sessions icon')
+  assert.ok(sides.left.at(-1)!.label.startsWith('Sessões'), 'the sessions icon ends the left side')
   // Five of the app's own, by id and in DOM order (search, bell, then the extensions' status icons, then connection,
   // theme, menu), plus one per extension status icon (left of the connection icon; the web bridge brings one).
   const statusIcons = await page.locator('#toolbar .tb-right #status-area button.ib.status-btn').count()
@@ -993,14 +995,13 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     const statusIcons = await page.locator('#status-area button.status-btn').count()
     // The system desks' pills (the browser extension's "Browser") sit right after the Drawer's, each a Tab stop.
     const sysPills = await page.locator('#desk-switch .seg.sys').count()
-    for (let i = 0; i < 5 + sysPills + statusIcons; i++) { await press(page, 'Tab'); stops.push(await focusId(page)) }
-    assert.equal(stops[0], '#btn-extensions')
-    assert.equal(stops[1], '#btn-drawer')
-    for (let i = 0; i < sysPills; i++) assert.equal(stops[2 + i], 'button.seg.gav.sys', `system pill ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
-    assert.match(stops[2 + sysPills]!, /^div\.seg\.on$/, `the active capsule tab is a Tab stop: ${JSON.stringify(stops)}`)
-    assert.equal(stops[3 + sysPills], 'button.seg.desk-add', 'the capsule plus button (new desk) is the next stop')
-    for (let i = 0; i < statusIcons; i++) assert.equal(stops[4 + sysPills + i], 'button.ib.status-btn', `status icon ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
-    assert.equal(stops[4 + sysPills + statusIcons], '#conn')
+    for (let i = 0; i < 4 + sysPills + statusIcons; i++) { await press(page, 'Tab'); stops.push(await focusId(page)) }
+    assert.equal(stops[0], '#btn-drawer')
+    for (let i = 0; i < sysPills; i++) assert.equal(stops[1 + i], 'button.seg.gav.sys', `system pill ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
+    assert.match(stops[1 + sysPills]!, /^div\.seg\.on$/, `the active capsule tab is a Tab stop: ${JSON.stringify(stops)}`)
+    assert.equal(stops[2 + sysPills], 'button.seg.desk-add', 'the capsule plus button (new desk) is the next stop')
+    for (let i = 0; i < statusIcons; i++) assert.equal(stops[3 + sysPills + i], 'button.ib.status-btn', `status icon ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
+    assert.equal(stops[3 + sysPills + statusIcons], '#conn')
 
     // ---- Theme menu: keys and focus return ----
     await page.locator('#btn-theme').focus()

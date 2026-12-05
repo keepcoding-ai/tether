@@ -46,15 +46,11 @@
 <body>
   <header id="toolbar">
     <div class="tb-left">
-      <button id="btn-new" class="ib" title="Novo painel…" aria-label="Novo painel…"><span class="i" data-icon="plus"></span></button>
-      <button id="btn-duplicate" class="ib" title="Duplicar painel" aria-label="Duplicar painel"><span class="i" data-icon="copy"></span></button>
-      <button id="btn-builder" class="ib" title="Montar a mesa" aria-label="Montar a mesa" aria-pressed="false"><span class="i" data-icon="square-split-horizontal"></span></button>
-      <button id="btn-profiles" class="ib" title="Perfis de lançamento" aria-label="Perfis de lançamento"><span class="i" data-icon="sliders-horizontal"></span></button>
+      <!-- The pin strip of the ≡ menu (main.ts setupTopBar, the common action bar): new panel, duplicate, builder, profiles, extensions. -->
       <div class="dropdown">
         <button id="btn-sessions" class="ib" title="Sessões" aria-label="Sessões" aria-haspopup="true" aria-expanded="false" aria-controls="sessions-list"><span class="i" data-icon="tray"></span><span id="sessions-count" class="ib-count" hidden></span></button>
         <div id="sessions-list" role="region" aria-label="Sessões" hidden></div>
       </div>
-      <button id="btn-extensions" class="ib" title="Extensões" aria-label="Extensões"><span class="i" data-icon="puzzle-piece"></span></button>
     </div>
     <div id="desk-switch">
       <button id="btn-drawer" class="seg gav" title="Gaveta" aria-label="Gaveta" aria-haspopup="dialog" aria-controls="drawer"><span class="i" data-icon="lightning"></span><span class="pill-name">Gaveta</span><span id="drawer-badge" class="cnt drawer-badge" hidden></span></button>

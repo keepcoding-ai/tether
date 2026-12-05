@@ -67,6 +67,11 @@ body { display: flex; flex-direction: column; }
 #toolbar:has(#session-search.expanded) #desk-switch { visibility: hidden; }
 /* Left actions that did not fit (toolbar-overflow.ts) leave the bar; they stay in the ☰ menu. The sessions list keeps its anchor so the menu's "Sessões…" still opens it. */
 #toolbar .tb-left { position: relative; }
+/* The top bar's actions (main.ts setupTopBar, the common action bar): the same 30px icon buttons the bar had; the ≡ stays on the right. */
+#toolbar .tb-bar { flex: none; margin-left: 0; overflow: visible; }
+#toolbar .tb-bar .ab-act { width: 30px; height: 30px; border-radius: 6px; color: inherit; }
+#toolbar .tb-bar .ab-act svg { width: 17px; height: 17px; }
+#toolbar .tb-bar .ab-act[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 #toolbar .tb-left > [data-tb-collapsed], #toolbar .tb-right > [data-tb-collapsed] { display: none; }
 /* The magnifier is gone, the command still opens the box: the wrapper makes no box of its own, so the side does not grow. */
 #toolbar .tb-right > #session-search.expanded[data-tb-collapsed] { display: contents; }

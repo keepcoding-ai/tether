@@ -1,6 +1,6 @@
 // The toolbar's overflow (DOM): measures the real widths (ResizeObserver, not a fixed breakpoint) and applies the plan of
 // toolbar-overflow-rules.ts. A collapsed icon gets `data-tb-collapsed` (display:none; every one is also an item of the ☰
-// menu). Always on the bar: ☰, the bell, and
+// menu). The actions' bar (`.tb-bar`, the common action bar) is one item of the left side. Always on the bar: ☰, the bell, and
 // any icon showing an alert or state (connection down, a status icon in warn/error, a pressed toggle, a counter).
 import { planToolbar } from './toolbar-overflow-rules.ts'
 
@@ -8,6 +8,8 @@ const ATTR = 'data-tb-collapsed'
 
 /** An icon that must stay: the bell, ☰, a pressed toggle, a counter, the connection when down, a status icon in warn/error. */
 function isPinned(el: HTMLElement): boolean {
+  // The top bar's actions (the common action bar) collapse as one item, a pressed builder included.
+  if (el.classList.contains('tb-bar')) return false
   if (el.id === 'bell-wrap' || el.querySelector('#btn-menu, #btn-bell')) return true
   if (el.matches('[aria-pressed="true"]') || el.querySelector('[aria-pressed="true"], .ib-count:not([hidden])')) return true
   if (el.querySelector('#conn.off')) return true
