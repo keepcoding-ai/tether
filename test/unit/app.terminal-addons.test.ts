@@ -103,6 +103,18 @@ test('out of view the gate holds before WebGL goes; back in view WebGL loads bef
   assert.deepEqual(log, ['hold', 'dispose'])
 })
 
+test('back in view the gate paints at once when it can (no wait for the next animation frame)', () => {
+  const log: string[] = []
+  const term = { element: {}, rows: 24, refresh: () => { log.push('refresh') } } as unknown as Terminal
+  const gate = { hold: () => { log.push('hold') }, release: () => { log.push('release') }, paint: () => { log.push('paint') } }
+  const slot = new WebglSlot(term, () => { log.push('load'); return { dispose() {} } }, gate)
+  slot.start()
+  slot.setVisible(false)
+  log.length = 0
+  slot.setVisible(true)
+  assert.deepEqual(log, ['load', 'release', 'paint'])
+})
+
 test('a terminal opened out of view is held from start', () => {
   const log: string[] = []
   const term = { element: {}, rows: 24, refresh: () => {} } as unknown as Terminal
@@ -151,6 +163,25 @@ test('xtermRenderGate: held, the fallback resize and a queued frame draw nothing
   assert.equal(Object.hasOwn(rs, 'handleResize') || Object.hasOwn(rs, '_renderRows'), false, 'the shadows are gone')
   gate.release() // idempotent
   assert.equal(calls.length, 2)
+})
+
+test('xtermRenderGate.paint: every row now on the renderer in view; held or paused, xterm refreshes in its own frame', () => {
+  const { rs, term, calls } = renderService()
+  const refreshes: Array<[number, number]> = []
+  ;(term as unknown as { refresh: (a: number, b: number) => void }).refresh = (a, b) => { refreshes.push([a, b]) }
+  const gate = xtermRenderGate(term)
+  rs.renderer = 'webgl'
+  gate.paint!()
+  assert.deepEqual(calls, ['render 0-23 on webgl'])
+  gate.hold()
+  gate.paint!()
+  assert.equal(calls.length, 1, 'held: nothing drawn')
+  gate.release()
+  calls.length = 0
+  rs._isPaused = true // xterm's own observer paused it
+  gate.paint!()
+  assert.deepEqual(calls, [])
+  assert.deepEqual(refreshes, [[0, 23], [0, 23]])
 })
 
 test('xtermRenderGate: resumed by xterm itself while held, the shadows call through', () => {
