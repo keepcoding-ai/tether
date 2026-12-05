@@ -353,7 +353,7 @@ test('new panel: "Novo painel…" chooses; "Duplicar painel" clones profile + fo
     assert.equal(await page.locator('#app-menu li[data-command="pane.duplicate.pane.right"]').getAttribute('aria-disabled'), 'false')
     assert.equal(await page.locator('#app-menu li[data-command="pane.duplicate.pane.below"]').count(), 1)
     await page.keyboard.press('Escape')
-    await page.waitForSelector('#app-menu[hidden]', { state: 'attached' })
+    await page.waitForSelector('#app-menu', { state: 'hidden' })
     // Panel 1 is alone in its group: its tab is the one in the group that holds its content.
     await page.locator(`.dv-groupview:has(.panel[data-slot-id="${id1}"]) .tether-tab`).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu')

@@ -61,14 +61,14 @@
 }
 
 /* An extension's submenu row in a context menu (ContextMenuItem.children): the ≡ menu's submenu (menu-submenus.ts), above the menu. */
-#ctx-menu li.sub .sub-arrow { margin-left: auto; width: 13px; height: 13px; }
-#ctx-menu li.sub[data-side="left"] .sub-arrow { transform: scaleX(-1); }
-#ctx-menu li.sub[aria-expanded="true"] { background: var(--bg-hover-2); }
-#ctx-menu ul.submenu {
+:is(#ctx-menu, #app-menu) li.sub .sub-arrow { margin-left: auto; width: 13px; height: 13px; }
+:is(#ctx-menu, #app-menu) li.sub[data-side="left"] .sub-arrow { transform: scaleX(-1); }
+:is(#ctx-menu, #app-menu) li.sub[aria-expanded="true"] { background: var(--bg-hover-2); }
+:is(#ctx-menu, #app-menu) ul.submenu {
   position: fixed; z-index: 71; min-width: 220px; max-width: 360px; margin: 0; padding: 4px; list-style: none; cursor: default; overflow-y: auto; overscroll-behavior: contain;
   background: var(--bg-3); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow); color: var(--fg); font-weight: normal;
 }
-#ctx-menu ul.submenu[hidden] { display: none; }
+:is(#ctx-menu, #app-menu) ul.submenu[hidden] { display: none; }
 
 /* A seal whose owner ended (DeskSeal.variant 'struck'): no fill, a dashed ring in the dim text colour, the name struck through. */
 :is(.seg, .ctx-seals) .desk-seal.struck { color: var(--fg-dim); background: transparent; box-shadow: none; outline: 1px dashed color-mix(in srgb, var(--fg-dim) 70%, transparent); outline-offset: -1px; opacity: .85; }

@@ -97,7 +97,9 @@ export function attachSubmenus(menu: HTMLElement): SubmenuController {
     const ul = ulOf(li)
     ul.style.maxHeight = ''
     ul.hidden = false
-    const size = { width: ul.offsetWidth, height: ul.scrollHeight + (ul.offsetHeight - ul.clientHeight) }
+    // Measured from the viewport's left edge: left unset, the room it shrinks to fit is what remains right of the row (a menu hugging the right edge would measure narrower than it ends up).
+    ul.style.left = '0px'
+    const size = { width: Math.ceil(ul.getBoundingClientRect().width), height: ul.scrollHeight + (ul.offsetHeight - ul.clientHeight) }
     const p = placeSubmenu(menu.getBoundingClientRect(), li.getBoundingClientRect(), size, { width: window.innerWidth, height: window.innerHeight })
     ul.style.left = `${p.left}px`
     ul.style.top = `${p.top}px`

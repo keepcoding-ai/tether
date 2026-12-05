@@ -781,9 +781,9 @@ body.no-tab-close .tether-tab .close { display: none; }
 .tab-more.busy:not(.attention)::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: var(--ok); opacity: .7; }
 .tab-more .more-dot, .menu .attn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--x-alert); flex: none; }
 .menu .attn-dot { margin-left: auto; }
-#ctx-menu li.hd { padding: 6px 10px 6px; font-size: 11px; font-weight: 600; color: var(--fg-dim); cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#ctx-menu li.hd:hover { background: none; }
-#ctx-menu li.sep { height: 1px; padding: 0; margin: 4px 2px; background: var(--border); cursor: default; }
+:is(#ctx-menu, #app-menu) li.hd { padding: 6px 10px 6px; font-size: 11px; font-weight: 600; color: var(--fg-dim); cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(#ctx-menu, #app-menu) li.hd:hover { background: none; }
+:is(#ctx-menu, #app-menu) li.sep { height: 1px; padding: 0; margin: 4px 2px; background: var(--border); cursor: default; }
 
 /* --- the situation language: icon badge + title, context block, choice cards (dialogs and panel overlays) --- */
 .badge { width: 36px; height: 36px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
@@ -978,7 +978,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
    menu items take focus from script; the strip's buttons sit in a clipped row, so their ring goes inside. */
 .seg:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tab-actions button:focus-visible, .tether-tab .close:focus-visible { outline-offset: -2px; }
-#app-menu li:focus-visible, #theme-menu li:focus-visible, #ctx-menu li:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:is(#ctx-menu, #app-menu) li:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .desk-colors .swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .seg { transition: none; } .seg:active { transform: none; } }
 
@@ -990,46 +990,46 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .status-bar .unsafe { padding: 1px 6px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 14%, transparent); }
 
 /* --- context menu (tab right-click): the in-app menu's look, placed at the pointer --- */
-#ctx-menu {
+:is(#ctx-menu, #app-menu) {
   position: fixed; z-index: 70; min-width: 220px; margin: 0; padding: 4px; list-style: none;
   background: var(--bg-3); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow);
   /* In a short window the menu is capped to the viewport and scrolls, so its last rows stay reachable (main.ts clamps the position after measuring). */
   max-height: calc(100vh - 8px); overflow-y: auto; overscroll-behavior: contain;
 }
-#ctx-menu li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 4px; cursor: pointer; outline: none; font-size: 12.5px; }
-#ctx-menu li .ph { width: 15px; height: 15px; color: var(--fg-dim); }
-#ctx-menu li:hover, #ctx-menu li:focus { background: var(--bg-hover-2); }
-#ctx-menu li[aria-disabled="true"] { opacity: .5; cursor: default; }
-#ctx-menu li[aria-disabled="true"]:hover { background: none; }
+:is(#ctx-menu, #app-menu) li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 4px; cursor: pointer; outline: none; font-size: 12.5px; }
+:is(#ctx-menu, #app-menu) li .ph { width: 15px; height: 15px; color: var(--fg-dim); }
+:is(#ctx-menu, #app-menu) li:hover, :is(#ctx-menu, #app-menu) li:focus { background: var(--bg-hover-2); }
+:is(#ctx-menu, #app-menu) li[aria-disabled="true"] { opacity: .5; cursor: default; }
+:is(#ctx-menu, #app-menu) li[aria-disabled="true"]:hover { background: none; }
 /* The name of a hidden group inside "Ocultos ›": it carries the group's marks and runs nothing. */
-#ctx-menu li.inert { cursor: default; }
-#ctx-menu li .ctx-check { margin-left: auto; color: var(--accent); }
-#ctx-menu li kbd { margin-left: auto; padding-left: 16px; font: 11px var(--ui); color: var(--fg-dim); }
-#ctx-menu li.danger { color: var(--err); }
-#ctx-menu li.danger .ph { color: var(--err); }
+:is(#ctx-menu, #app-menu) li.inert { cursor: default; }
+:is(#ctx-menu, #app-menu) li .ctx-check { margin-left: auto; color: var(--accent); }
+:is(#ctx-menu, #app-menu) li kbd { margin-left: auto; padding-left: 16px; font: 11px var(--ui); color: var(--fg-dim); }
+:is(#ctx-menu, #app-menu) li.danger { color: var(--err); }
+:is(#ctx-menu, #app-menu) li.danger .ph { color: var(--err); }
 /* The strip of pins on top of a surface's menu (main.ts menuStrip): icon buttons, the ⚙ at the far right. */
-#ctx-menu li.ctx-strip { padding: 0; cursor: default; }
-#ctx-menu li.ctx-strip:hover, #ctx-menu li.ctx-strip:focus { background: none; }
-#ctx-menu .ctx-pins { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; padding: 2px 2px 0; }
-#ctx-menu .ctx-pins button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--fg); font: inherit; font-size: 12.5px; cursor: pointer; }
-#ctx-menu .ctx-pins button:hover:not(:disabled) { background: var(--bg-hover-2); }
-#ctx-menu .ctx-pins button:disabled { opacity: .5; cursor: default; }
-#ctx-menu .ctx-pins button.danger, #ctx-menu .ctx-pins button.danger .ph { color: var(--err); }
-#ctx-menu .ctx-pins .pin-caret { width: 10px; height: 10px; margin-left: -2px; }
-#ctx-menu .ctx-pins .ctx-pins-hint { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
-#ctx-menu .ctx-pins .ctx-pins-hint .ph { width: 12px; height: 12px; }
-#ctx-menu .ctx-pins .ctx-pins-gear { margin-left: auto; color: var(--fg-dim); }
+:is(#ctx-menu, #app-menu) li.ctx-strip { padding: 0; cursor: default; }
+:is(#ctx-menu, #app-menu) li.ctx-strip:hover, :is(#ctx-menu, #app-menu) li.ctx-strip:focus { background: none; }
+:is(#ctx-menu, #app-menu) .ctx-pins { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; padding: 2px 2px 0; }
+:is(#ctx-menu, #app-menu) .ctx-pins button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--fg); font: inherit; font-size: 12.5px; cursor: pointer; }
+:is(#ctx-menu, #app-menu) .ctx-pins button:hover:not(:disabled) { background: var(--bg-hover-2); }
+:is(#ctx-menu, #app-menu) .ctx-pins button:disabled { opacity: .5; cursor: default; }
+:is(#ctx-menu, #app-menu) .ctx-pins button.danger, :is(#ctx-menu, #app-menu) .ctx-pins button.danger .ph { color: var(--err); }
+:is(#ctx-menu, #app-menu) .ctx-pins .pin-caret { width: 10px; height: 10px; margin-left: -2px; }
+:is(#ctx-menu, #app-menu) .ctx-pins .ctx-pins-hint { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
+:is(#ctx-menu, #app-menu) .ctx-pins .ctx-pins-hint .ph { width: 12px; height: 12px; }
+:is(#ctx-menu, #app-menu) .ctx-pins .ctx-pins-gear { margin-left: auto; color: var(--fg-dim); }
 /* The five looks of a pin (pin-button.ts), the same in a menu's strip and in an action bar: none = no background, secondary =
    a discreet outline, primary = the accent, accent = the highlight (warn), risk = the danger colour. */
-.pin.pin-secondary, #ctx-menu .ctx-pins .pin.pin-secondary { box-shadow: inset 0 0 0 1px var(--border); background: var(--bg-2); color: var(--fg); }
-.pin.pin-primary, #ctx-menu .ctx-pins .pin.pin-primary, .pin.pin-primary:hover:not(:disabled), #ctx-menu .ctx-pins .pin.pin-primary:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
-.pin.pin-accent, #ctx-menu .ctx-pins .pin.pin-accent, .pin.pin-accent:hover:not(:disabled), #ctx-menu .ctx-pins .pin.pin-accent:hover:not(:disabled) { background: var(--warn); color: var(--on-warn); }
-.pin.pin-risk, #ctx-menu .ctx-pins .pin.pin-risk, .pin.pin-risk:hover:not(:disabled), #ctx-menu .ctx-pins .pin.pin-risk:hover:not(:disabled) { background: var(--err); color: #fff; }
+.pin.pin-secondary, :is(#ctx-menu, #app-menu) .ctx-pins .pin.pin-secondary { box-shadow: inset 0 0 0 1px var(--border); background: var(--bg-2); color: var(--fg); }
+.pin.pin-primary, :is(#ctx-menu, #app-menu) .ctx-pins .pin.pin-primary, .pin.pin-primary:hover:not(:disabled), :is(#ctx-menu, #app-menu) .ctx-pins .pin.pin-primary:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+.pin.pin-accent, :is(#ctx-menu, #app-menu) .ctx-pins .pin.pin-accent, .pin.pin-accent:hover:not(:disabled), :is(#ctx-menu, #app-menu) .ctx-pins .pin.pin-accent:hover:not(:disabled) { background: var(--warn); color: var(--on-warn); }
+.pin.pin-risk, :is(#ctx-menu, #app-menu) .ctx-pins .pin.pin-risk, .pin.pin-risk:hover:not(:disabled), :is(#ctx-menu, #app-menu) .ctx-pins .pin.pin-risk:hover:not(:disabled) { background: var(--err); color: #fff; }
 .pin.pin-primary:hover:not(:disabled), .pin.pin-accent:hover:not(:disabled), .pin.pin-risk:hover:not(:disabled) { filter: brightness(1.1); }
-#ctx-menu .ctx-pins .pin.pin-risk .ph { color: inherit; }
+:is(#ctx-menu, #app-menu) .ctx-pins .pin.pin-risk .ph { color: inherit; }
 /* The pin's menu (pin-menu.ts): each mode row leads with the pin in miniature, in that mode's colors. */
-#ctx-menu .pin-sample { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 18px; border-radius: 4px; font-size: 10px; }
-#ctx-menu .pin-sample .ph { width: 12px; height: 12px; color: inherit; }
+:is(#ctx-menu, #app-menu) .pin-sample { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 18px; border-radius: 4px; font-size: 10px; }
+:is(#ctx-menu, #app-menu) .pin-sample .ph { width: 12px; height: 12px; color: inherit; }
 /* Dragging a pin (pin-drag.ts): the dragged pin fades, and a line marks where it lands (an edge of a pin, a half of the gap). */
 .pin.pin-dragging { opacity: .45; cursor: grabbing; }
 .pin[data-drop="before"] { box-shadow: -2px 0 0 var(--accent); }
@@ -1038,20 +1038,25 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ab-sp[data-drop="right"] { box-shadow: inset -2px 0 0 var(--accent); }
 /* One slot on the right of a row that takes marks: the shortcut at rest, the three marks under the pointer (or the keyboard's
    focus), one over the other. The slot is as wide as the wider of the two, so hovering changes nothing in size or place. */
-#ctx-menu li .ctx-slot { margin-left: auto; display: grid; justify-items: end; align-items: center; padding-left: 14px; }
-#ctx-menu li .ctx-slot > * { grid-area: 1 / 1; }
-#ctx-menu li .ctx-slot kbd { margin-left: 0; padding-left: 0; }
-#ctx-menu li .ctx-slot + .sub-arrow { margin-left: 4px; }
-#ctx-menu li .ctx-marks { display: flex; visibility: hidden; }
-#ctx-menu li:is(:hover, :focus-visible):not(:has(> ul.submenu:hover)) > .ctx-slot > .ctx-marks { visibility: visible; }
-#ctx-menu li:is(:hover, :focus-visible):not(:has(> ul.submenu:hover)) > .ctx-slot > :not(.ctx-marks) { visibility: hidden; }
-#ctx-menu li .ctx-mark { display: grid; place-items: center; padding: 3px; border: 0; border-radius: 3px; background: none; line-height: 0; color: var(--fg-dim); cursor: pointer; }
-#ctx-menu li .ctx-mark:hover { background: var(--bg-hover); color: var(--fg); }
-#ctx-menu li .ctx-mark .ph { width: 13px; height: 13px; color: inherit; }
-#ctx-menu li .ctx-mark[aria-pressed="true"] { color: var(--warn); }
-#ctx-menu li .ctx-mark[data-mark="hide"][aria-pressed="true"] { color: var(--accent); }
-#app-menu li[aria-disabled="true"] { opacity: .45; cursor: default; }
-#app-menu li[aria-disabled="true"]:hover { background: none; }
+:is(#ctx-menu, #app-menu) li .ctx-slot { margin-left: auto; display: grid; justify-items: end; align-items: center; padding-left: 14px; }
+:is(#ctx-menu, #app-menu) li .ctx-slot > * { grid-area: 1 / 1; }
+:is(#ctx-menu, #app-menu) li .ctx-slot kbd { margin-left: 0; padding-left: 0; }
+:is(#ctx-menu, #app-menu) li .ctx-slot + .sub-arrow { margin-left: 4px; }
+:is(#ctx-menu, #app-menu) li .ctx-marks { display: flex; visibility: hidden; }
+:is(#ctx-menu, #app-menu) li:is(:hover, :focus-visible):not(:has(> ul.submenu:hover)) > .ctx-slot > .ctx-marks { visibility: visible; }
+:is(#ctx-menu, #app-menu) li:is(:hover, :focus-visible):not(:has(> ul.submenu:hover)) > .ctx-slot > :not(.ctx-marks) { visibility: hidden; }
+:is(#ctx-menu, #app-menu) li .ctx-mark { display: grid; place-items: center; padding: 3px; border: 0; border-radius: 3px; background: none; line-height: 0; color: var(--fg-dim); cursor: pointer; }
+:is(#ctx-menu, #app-menu) li .ctx-mark:hover { background: var(--bg-hover); color: var(--fg); }
+:is(#ctx-menu, #app-menu) li .ctx-mark .ph { width: 13px; height: 13px; color: inherit; }
+:is(#ctx-menu, #app-menu) li .ctx-mark[aria-pressed="true"] { color: var(--warn); }
+:is(#ctx-menu, #app-menu) li .ctx-mark[data-mark="hide"][aria-pressed="true"] { color: var(--accent); }
+/* --- in-app menu (toolbar, right side): drawn by the common context menu (main.ts showContextMenu, surface "app-menu",
+   level `fixo`), so it shares the `#ctx-menu` rules above (selector lists); only what differs from them is here. --- */
+#app-menu { min-width: 300px; }
+#app-menu li { font-size: 13px; }
+#app-menu li[aria-disabled="true"] { opacity: .45; }
+#app-menu li kbd { margin-left: auto; padding: 1px 6px; font: 11px var(--ui); color: var(--fg-dim); background: var(--bg); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; }
+#app-menu li.sub > ul.submenu { min-width: 260px; max-width: none; }
 
 /* --- dialog option list (switch profile): radios between the context and the cards --- */
 dialog.ask .options { display: flex; flex-direction: column; gap: 4px; margin: 0 20px 14px; padding: 8px 10px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
@@ -1081,38 +1086,6 @@ dialog.ask .choices.inert .choice:disabled:hover { background: var(--bg-3); }
 ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--fg-dim) 38%, transparent); background-clip: padding-box; border: 2px solid transparent; border-radius: 6px; min-height: 28px; min-width: 28px; }
 ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--fg-dim) 65%, transparent); background-clip: padding-box; }
-
-/* --- in-app menu (toolbar, right side) --- */
-#app-menu, #theme-menu {
-  position: absolute; top: 100%; right: 0; left: auto; z-index: 60;
-  min-width: 300px; margin: 4px 0 0; padding: 4px; list-style: none;
-  background: var(--bg-3); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow);
-}
-#theme-menu { min-width: 180px; }
-/* The ≡ menu fits the viewport below its top (main.ts sets --menu-top on open) and scrolls when its items do not fit (settings plan 10). */
-#app-menu { max-height: calc(100vh - var(--menu-top, 40px) - 8px); overflow-y: auto; overscroll-behavior: contain; }
-#app-menu li, #theme-menu li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 4px; cursor: pointer; outline: none; }
-#app-menu li .ph, #theme-menu li .ph { width: 15px; height: 15px; color: var(--fg-dim); }
-#app-menu li:hover, #app-menu li:focus, #theme-menu li:hover, #theme-menu li:focus { background: var(--bg-hover-2); }
-#app-menu li kbd { margin-left: auto; font: 11px var(--ui); color: var(--fg-dim); background: var(--bg); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 1px 6px; }
-#app-menu li.sep { height: 1px; padding: 0; margin: 4px 2px; background: var(--border); cursor: default; }
-#app-menu li.label { color: var(--fg-dim); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; cursor: default; padding-bottom: 2px; }
-#app-menu li.label:hover { background: none; }
-#app-menu li[data-theme] .check, #app-menu li[data-command^="ui."] .check, #theme-menu li .check { visibility: hidden; }
-#app-menu li[aria-checked="true"] .check, #theme-menu li[aria-checked="true"] .check { visibility: visible; }
-#app-menu li[aria-checked="true"] .check .ph, #theme-menu li[aria-checked="true"] .check .ph { color: var(--accent); }
-#theme-menu li .check { margin-left: auto; }
-#app-menu li.danger { color: var(--err); }
-#app-menu li.danger .ph { color: var(--err); }
-/* Submenus (menu-submenus.ts): a fixed <ul> nested in its row, placed by script beside the menu (right, or left near the edge). */
-#app-menu li.sub .sub-arrow { margin-left: auto; width: 13px; height: 13px; }
-#app-menu li.sub[data-side="left"] .sub-arrow { transform: scaleX(-1); }
-#app-menu li.sub[aria-expanded="true"] { background: var(--bg-hover-2); }
-#app-menu ul.submenu {
-  position: fixed; z-index: 61; min-width: 260px; margin: 0; padding: 4px; list-style: none; cursor: default; overflow-y: auto; overscroll-behavior: contain;
-  background: var(--bg-3); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow); color: var(--fg); font-weight: normal;
-}
-#app-menu ul.submenu[hidden] { display: none; }
 
 /* --- profile list (Novo painel: radios; manager: pressable rows), grouped by agent --- */
 fieldset.profiles { flex-direction: column; gap: 6px; padding: 8px 10px 10px; }

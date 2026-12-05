@@ -95,9 +95,7 @@
       </div>
     <div class="dropdown">
       <button id="btn-menu" class="ib" title="Menu" aria-label="Menu" aria-haspopup="menu" aria-expanded="false"><span class="i" data-icon="list"></span></button>
-      <!-- Built at startup from the menu registry (app/renderer/app-menu.ts): the core's items and the extensions'. Every item
-           runs a command of the registry (app/renderer/app-commands.ts); the key hints come from it. -->
-      <ul id="app-menu" class="menu" role="menu" hidden></ul>
+      <!-- The ≡ menu is drawn on open by the common context menu (main.ts setupMenu: surface "app-menu"); its rows come from app/renderer/app-menu.ts. -->
     </div>
     </div>
   </header>

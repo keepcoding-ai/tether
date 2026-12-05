@@ -1,7 +1,7 @@
 // The ≡ app menu (F9 §4.3): built from the menu registry (app/shared/vscode-menu-registry.ts) fed by the core's items
-// below and by extensions (TetherUi.menus). The core fixes the group order; separators fall between groups. The
-// rendering keeps the markup the static index.html list had (roles, data-command, data-theme, aria-checked, classes,
-// data-icon spans), so the hint painting, greying, keys and check syncing in main.ts work unchanged. Pure, no DOM.
+// below and by extensions (TetherUi.menus). The core fixes the group order; separators fall between groups. The registry's
+// rows become plain rows (appMenuRows) that main.ts hands to the common context menu (surface "app-menu"), which draws them
+// each time the menu opens. Pure, no DOM.
 import { MenuId, MenuRegistryImpl, type MenuEntry, type MenuItem } from '../shared/vscode-menu-registry.ts'
 import type { MenuItemContribution } from '../../extensions/types.ts'
 
@@ -85,28 +85,38 @@ export function menuItemOf(m: MenuItemContribution, toggled?: () => boolean): Me
   }
 }
 
-const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+/** A command row of the ≡ menu: the label is already resolved; `checked` is the live check of a radio/checkbox (read when the menu opens). */
+export interface AppMenuItem {
+  command: string
+  label: string
+  icon?: string
+  danger?: boolean
+  kind?: 'radio' | 'checkbox'
+  checked?: boolean
+  /** Extra `data-*` attributes of the row (a radio's value). */
+  data?: Record<string, string>
+}
+/** A submenu row: opens the items of its `submenu` group (one level). */
+export interface AppMenuSub { submenu: string; label: string; icon?: string; children: AppMenuItem[] }
+/** A row of the ≡ menu, in order: a separator, a heading, a command or a submenu. */
+export type AppMenuRow = 'sep' | { heading: string } | AppMenuItem | AppMenuSub
 
 /**
- * The menu's <li> rows. Icons are `<span class="i" data-icon="…">` placeholders (main.ts swaps them for the SVG, as for
- * the rest of index.html). `titleOf` gives the label of an item that declares none (the command's title).
+ * The menu's rows from the registry's built entries. `titleOf` gives the label of an item that declares none (the command's title).
  */
-export function appMenuHtml(entries: readonly MenuEntry[], titleOf: (command: string) => string | undefined = () => undefined): string {
-  const iconSpan = (name: string, extra = ''): string => `<span class="i${extra}" data-icon="${esc(name)}"></span>`
-  const row = (i: MenuItem): string => {
-    const role = i.kind === 'radio' ? 'menuitemradio' : i.kind === 'checkbox' ? 'menuitemcheckbox' : 'menuitem'
-    const data = Object.entries(i.data ?? {}).map(([k, v]) => ` data-${esc(k)}="${esc(v)}"`).join('')
-    const checked = i.kind === 'checkbox' ? ` aria-checked="${(i.toggled ? i.toggled() : i.checked) === true}"` : ''
-    const cls = i.danger ? ' class="danger"' : ''
-    const lead = i.kind ? iconSpan('check', ' check') : i.icon ? iconSpan(i.icon) : ''
-    return `<li role="${role}"${data} data-command="${esc(i.command)}"${checked}${cls}>${lead}${esc(i.label ?? titleOf(i.command) ?? i.command)}</li>`
-  }
-  return entries.map(e => {
-    if (e.type === 'separator') return '<li class="sep" role="separator"></li>'
-    if (e.type === 'submenu') {
-      return `<li class="sub" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-submenu="${esc(e.group)}">${e.icon ? iconSpan(e.icon) : ''}${esc(e.label)}${iconSpan('caret-right', ' sub-arrow')}<ul class="submenu" role="menu" hidden>${e.items.map(row).join('')}</ul></li>`
-    }
-    if (e.type === 'heading') return `<li class="label">${e.icon ? iconSpan(e.icon) : ''}${esc(e.label)}</li>`
+export function appMenuRows(entries: readonly MenuEntry[], titleOf: (command: string) => string | undefined = () => undefined): AppMenuRow[] {
+  const row = (i: MenuItem): AppMenuItem => ({
+    command: i.command,
+    label: i.label ?? titleOf(i.command) ?? i.command,
+    ...(i.icon ? { icon: i.icon } : {}),
+    ...(i.danger ? { danger: true } : {}),
+    ...(i.kind ? { kind: i.kind, checked: (i.toggled ? i.toggled() : i.checked) === true } : {}),
+    ...(i.data ? { data: { ...i.data } } : {}),
+  })
+  return entries.map((e): AppMenuRow => {
+    if (e.type === 'separator') return 'sep'
+    if (e.type === 'heading') return { heading: e.label }
+    if (e.type === 'submenu') return { submenu: e.group, label: e.label, ...(e.icon ? { icon: e.icon } : {}), children: e.items.map(row) }
     return row(e.item)
-  }).join('\n')
+  })
 }

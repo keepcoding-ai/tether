@@ -129,8 +129,8 @@ import { bridgeOpener, type LinkMenuAct, setBridgeOpener, setBrowserOpener, setL
 import { type LinkMenuAction, type LinkMenuFacts, linkCopyText, isPeekClick, linkMenuPlan, peekKey, relativeCopyText } from './link-menu-rules.ts'
 import { type LinkTarget, registeredKindOf } from '../shared/links.ts'
 import { ConfigurationRegistry, readExtensionsSettings, withSetting, writeExtensionsSettings, type ExtensionsSettings, type SettingValue } from '../shared/vscode-configuration-registry.ts'
-import { MenuId, flatItems, type MenuItem as RegistryMenuItem } from '../shared/vscode-menu-registry.ts'
-import { appMenuHtml, coreMenuRegistry, menuItemOf } from './app-menu.ts'
+import { MenuId, type MenuItem as RegistryMenuItem } from '../shared/vscode-menu-registry.ts'
+import { appMenuRows, coreMenuRegistry, menuItemOf, type AppMenuItem } from './app-menu.ts'
 import { attachSubmenus } from './menu-submenus.ts'
 import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange, moveFolder, openFolder as openWorkspaceFolder, pathKey, pinnedInOrder, readWorkspace, togglePin, unpinFolder, workspaceCommands, type PaneSource, type ProjectFolder, type WorkspaceState } from './workspace.ts'
 import type { CreateResult, DeskTree, DeskView, PaneInfo, PeekNewSpec, PickItem } from './ext-api.ts'
@@ -1962,8 +1962,7 @@ function setDrawerOpen(open: boolean): void {
     drawerReturnEl = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
     drawerState = openDrawer(drawerState, focusedDeskPane())
     // Menus of the toolbar belong to the desks behind: they close, they do not stay floating over the drawer.
-    $('app-menu').hidden = true
-    $('btn-menu').setAttribute('aria-expanded', 'false')
+    closeAppMenu()
     sessionsMenu?.setOpen(false)
     closeToolbarPopups()
   } else {
@@ -2035,7 +2034,7 @@ async function quickShell(): Promise<void> {
 function escBlocked(): boolean {
   return dialogOpen() || manager.open || themeDialog.open
     || document.querySelector('dialog[open], #ctx-menu, #desk-colors, input.desk-rename') !== null
-    || !$('app-menu').hidden || (sessionsMenu?.isOpen() ?? false) || (quickMenu?.isOpen() ?? false)
+    || appMenuOpen() || (sessionsMenu?.isOpen() ?? false) || (quickMenu?.isOpen() ?? false)
 }
 
 /**
@@ -2418,8 +2417,7 @@ function peekHost(): PeekHost {
       if (!modal) { document.body.classList.toggle('peek-open', open); return }
       if (open) {
         // Menus of the toolbar belong to the window behind: they close, they do not float over the card.
-        $('app-menu').hidden = true
-        $('btn-menu').setAttribute('aria-expanded', 'false')
+        closeAppMenu()
         sessionsMenu?.setOpen(false)
         closeToolbarPopups()
         peekInerted = BEHIND_PEEK.filter(id => !$(id).hasAttribute('inert'))
@@ -4003,9 +4001,10 @@ async function sendSetProfile(slot: SlotState, profileId: string | null, name: s
  * `id`: the row's stable action id (a registry command's id when the row runs that command, else 'tab.<verb>', 'desk.<verb>'…;
  * an extension's row without one gets a derived id, menu-row-ids.ts). `pin`: how the item also shows outside the menu (ext-api MenuPin). `standalone`: it acts without the pane on screen (a closed
  * tab's menu runs it as is). `tip`: tooltip. `children`: a submenu row (menu-submenus.ts), one level; `run` is not called.
+ * `data`: extra `data-*` attributes of the row (the ≡ menu's `data-command`, `data-submenu`). `radio`: a checked row that is a radio.
  */
 /** `dynamic`: a row of a list of live objects (menu-row-ids.ts dynamicRowId); it takes no mark (hide, star, pin). */
-interface MenuItem { id?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
+interface MenuItem { id?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
 /** A thin line between groups of items. */
 const SEP = 'sep' as const
 /** A line naming what the items under it act on (a pad's title over its items); not an item. */
@@ -4015,8 +4014,9 @@ type MenuEntry = MenuItem | MenuHeading | typeof SEP
  * A menu's surface with the level the app gives it there (menu manifesto, "Níveis de customização"). `strip: false`: the
  * menu leaves out its strip of pins (the "⋮" of an action bar: the bar is the strip). `preset`: the rows' own `pin` are the
  * app's pins for the surface (shared/actions/preset.ts), counted while the person wrote none (the surfaces of the bars).
+ * `elementId`: the id the drawn <ul> takes (default 'ctx-menu'); `alignRight`: (x, y) is where the menu's right edge goes.
  */
-interface MenuSurface { id: string; level?: LevelInput; strip?: boolean; preset?: boolean }
+interface MenuSurface { id: string; level?: LevelInput; strip?: boolean; preset?: boolean; elementId?: string; alignRight?: boolean }
 
 /**
  * The pad whose items the next context menu appends (its title, then close, move…): set by the "⋯" of a frame inside a
@@ -4080,8 +4080,9 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const active = document.activeElement
   const owner = opener ?? (active instanceof HTMLElement && active !== document.body ? active : undefined)
   document.getElementById('ctx-menu')?.remove()
+  document.getElementById('app-menu')?.remove()
   const menu = document.createElement('ul')
-  menu.id = 'ctx-menu'; menu.className = 'menu'; menu.setAttribute('role', 'menu')
+  menu.id = typeof menuSurface === 'object' ? menuSurface.elementId ?? 'ctx-menu' : 'ctx-menu'; menu.className = 'menu'; menu.setAttribute('role', 'menu')
   opener?.setAttribute('aria-expanded', 'true')
   /** Stops following the marks (a surface's menu redraws itself while open). */
   let unfollow: (() => void) | undefined
@@ -4176,7 +4177,8 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const rowOf = (item: MenuEntry, sub: boolean): HTMLElement => {
     if (item === SEP) { const sep = document.createElement('li'); sep.className = 'sep'; sep.setAttribute('role', 'separator'); return sep }
     if ('heading' in item) { const hd = document.createElement('li'); hd.className = 'hd'; hd.setAttribute('role', 'presentation'); hd.textContent = item.heading; return hd }
-    const li = document.createElement('li'); li.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'); li.tabIndex = -1
+    const li = document.createElement('li'); li.setAttribute('role', item.checked === undefined ? 'menuitem' : item.radio ? 'menuitemradio' : 'menuitemcheckbox'); li.tabIndex = -1
+    for (const [k, v] of Object.entries(item.data ?? {})) li.setAttribute(`data-${k}`, v)
     const m = marksOf(item)
     const key = m?.id ?? item.id
     if (key !== undefined) li.dataset.rowId = key
@@ -4193,7 +4195,8 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     }
     if (item.checked !== undefined) li.setAttribute('aria-checked', String(item.checked))
     if (item.danger) li.classList.add('danger')
-    if (item.disabled) li.setAttribute('aria-disabled', 'true')
+    // A row that says so (`disabled: false` too) states it: the ≡ menu's rows read aria-disabled either way.
+    if (item.disabled !== undefined) li.setAttribute('aria-disabled', String(item.disabled))
     if (item.tip) li.title = item.tip
     if (item.inert) li.classList.add('inert')
     li.append(...rowIcon(item.icon), ...(item.lead ? [item.lead] : []), document.createTextNode(item.label))
@@ -4225,7 +4228,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     menu.style.left = `${Math.max(4, Math.min(left, window.innerWidth - r.width - 4))}px`
     menu.style.top = `${Math.max(4, Math.min(top, window.innerHeight - r.height - 4))}px`
   }
-  clamp(x, y)
+  clamp(typeof menuSurface === 'object' && menuSurface.alignRight ? x - menu.getBoundingClientRect().width : x, y)
   document.addEventListener('click', onDoc, true)
   document.addEventListener('keydown', onKey, true)
   menu.querySelector<HTMLElement>('li[role^=menuitem]')?.focus()
@@ -5494,14 +5497,20 @@ function applyKeybindings(bindings: Keybinding[]): void {
   paintKeyHints()
 }
 
-/** The hints that read the table (menus, tooltips): painted at start and again when the table changes. */
-function paintKeyHints(): void {
+/** The ≡ menu's shortcut hints, on the rows it is drawn with (painted when it opens, and again when the table changes under it). */
+function paintMenuHints(): void {
   const menu = document.getElementById('app-menu')
-  if (menu) for (const li of menu.querySelectorAll<HTMLElement>('li[data-command]')) {
+  if (!menu) return
+  for (const li of menu.querySelectorAll<HTMLElement>('li[data-command]')) {
     li.querySelector('kbd')?.remove()
     const hint = commands.hint(li.dataset.command!)
     if (hint) { const kbd = document.createElement('kbd'); kbd.textContent = hint; li.append(kbd) }
   }
+}
+
+/** The hints that read the table (menus, tooltips): painted at start and again when the table changes. */
+function paintKeyHints(): void {
+  paintMenuHints()
   const quick = $('drawer-empty-quick').querySelector('.de-kbd')
   if (quick) quick.innerHTML = kbdHtml(shortcutHint('drawer.toggle'))
   const hint = (level: Target['level'], direction: Direction): string => shortcutHint(`pane.duplicate.${level}.${direction}`) || '—'
@@ -5567,69 +5576,50 @@ let pill: ChordPill
 /** The keydown the dispatcher let through to the terminal (Ctrl+K twice = ^K): the panel's own policy must not take it back. */
 let letThrough: KeyboardEvent | undefined
 
-/** The ≡ menu: every item names a command; the hint, the greying and the run come from the registry. */
-/** The ≡ checkboxes an extension's setting drives (MenuItem.toggled): their check follows the setting. */
-function syncMenuChecks(): void {
-  for (const item of flatItems(menuRegistry.build(MenuId.App))) {
-    if (!item.toggled) continue
-    document.querySelector(`#app-menu li[data-command="${item.command}"]`)?.setAttribute('aria-checked', String(item.toggled()))
+/**
+ * The ≡ menu: every item names a command; the hint, the greying and the run come from the registry. It is drawn by the
+ * common context menu each time it opens (surface "app-menu", level `fixo`: the rows as given, no strip, no marks), so it
+ * holds the registry as it is then: the extensions' items, the `when` of each, the live check of a checkbox.
+ */
+let appMenu: SelectMenu | undefined
+
+function closeAppMenu(): void { if (appMenu?.element.isConnected) appMenu.close(); appMenu = undefined }
+
+/** Whether the ≡ menu is up (it exists in the page only while open). */
+const appMenuOpen = (): boolean => appMenu?.element.isConnected === true
+
+/** The registry's ≡ rows as the drawer's entries: a row's id is its command, and it keeps `data-command` (a submenu row, `data-submenu`). */
+function appMenuEntries(ctx: CommandContext): MenuEntry[] {
+  const row = (r: AppMenuItem): MenuItem[] => {
+    const command = commands.get(r.command)
+    if (!command) { console.error(`menu item without a command: ${r.command}`); return [] }
+    return [{
+      id: r.command, icon: (r.icon ?? '') as IconName, label: r.label, data: { ...r.data, command: r.command },
+      // Items whose command is unavailable now (no active pane, a single desk…) are greyed out, not hidden.
+      disabled: !commands.isAvailable(command, ctx),
+      ...(r.danger ? { danger: true } : {}), ...(r.kind ? { checked: r.checked === true, ...(r.kind === 'radio' ? { radio: true } : {}) } : {}),
+      run: () => { void commands.run(r.command, 'menu') },
+    }]
   }
+  return appMenuRows(menuRegistry.build(MenuId.App, ctx), id => commands.get(id)?.title).flatMap((r): MenuEntry[] => {
+    if (r === 'sep') return [SEP]
+    if ('heading' in r) return [r]
+    if ('submenu' in r) return [{ icon: (r.icon ?? '') as IconName, label: r.label, data: { submenu: r.submenu }, children: r.children.flatMap(row), run: () => {} }]
+    return row(r)
+  })
 }
 
 function setupMenu(): void {
   const btn = $('btn-menu')
-  const menu = $('app-menu')
-  const entries = menuRegistry.build(MenuId.App)
-  menu.innerHTML = appMenuHtml(entries, id => commands.get(id)?.title)
-  for (const el of menu.querySelectorAll<HTMLElement>('[data-icon]')) el.replaceChildren(icon(el.dataset.icon as IconName))
-  const items = [...menu.querySelectorAll<HTMLElement>('li[data-command]')]
-  // The registry's items in the rendered order: an item with `when` is hidden while it does not hold.
-  const conditional = flatItems(entries).map((item, i) => ({ item, li: items[i]! })).filter(x => x.item.when)
-  for (const li of items) {
-    const id = li.dataset.command!
-    if (!commands.get(id)) throw new Error(`menu item without a command: ${id}`)
-  }
-  // The key hints are painted by paintKeyHints (they follow the table).
-  const submenus = attachSubmenus(menu)
-  const toggle = (open: boolean): void => {
-    submenus.closeAll()
-    menu.hidden = !open
-    btn.setAttribute('aria-expanded', String(open))
-    if (open) {
-      // The menu's CSS max-height reads the room below its top, so a short window scrolls the menu instead of clipping it.
-      menu.style.setProperty('--menu-top', `${menu.getBoundingClientRect().top}px`)
-      menu.scrollTop = 0
-      menu.querySelector<HTMLElement>('li[role^=menuitem]')?.focus()
-    }
-  }
+  // The menu's own click-away closing runs (capture) before this button's handler: what it was before the click says whether this click toggles it off.
+  let wasOpen = false
+  window.addEventListener('click', ev => { wasOpen = btn.getAttribute('aria-expanded') === 'true' && btn.contains(ev.target as Node) }, true)
   btn.addEventListener('click', ev => {
     ev.stopPropagation()
-    // Items whose command is unavailable now (no active pane, a single desk…) are greyed out, not hidden.
-    const ctx = commandContext()
-    for (const li of items) li.setAttribute('aria-disabled', String(!commands.isAvailable(commands.get(li.dataset.command!)!, ctx)))
-    for (const { item, li } of conditional) li.hidden = !(item.when as (c: CommandContext) => boolean)(ctx)
-    syncMenuChecks()
-    toggle(menu.hidden)
-  })
-  document.addEventListener('click', ev => { if (!menu.hidden && !menu.contains(ev.target as Node)) toggle(false) })
-  for (const li of menu.querySelectorAll<HTMLElement>('li[role^=menuitem]')) li.tabIndex = -1
-  const run = (li: HTMLElement): void => {
-    if (li.getAttribute('aria-disabled') === 'true') return
-    toggle(false)
-    if (li.dataset.command) void commands.run(li.dataset.command, 'menu')
-  }
-  menu.addEventListener('click', ev => {
-    if (submenus.handleClick(ev)) { ev.stopPropagation(); return }
-    const li = (ev.target as HTMLElement).closest<HTMLElement>('li[role^=menuitem]')
-    if (li) { ev.stopPropagation(); run(li) }
-  })
-  menu.addEventListener('keydown', ev => {
-    // Arrows, Home/End and the submenus' open/close (ArrowRight/Enter, ArrowLeft/Escape) are the submenu controller's.
-    if (submenus.handleKey(ev)) return
-    const active = document.activeElement as HTMLElement
-    if (ev.key === 'Escape') { ev.preventDefault(); toggle(false); btn.focus() }
-    else if (ev.key === 'Tab') toggle(false)
-    else if ((ev.key === 'Enter' || ev.key === ' ') && active.matches('li[role^=menuitem]')) { ev.preventDefault(); run(active) }
+    if (wasOpen) { wasOpen = false; closeAppMenu(); return }
+    const at = btn.getBoundingClientRect()
+    appMenu = showContextMenu(at.right, at.bottom + 2, appMenuEntries(commandContext()), btn, undefined, { id: 'app-menu', level: 'fixo', elementId: 'app-menu', alignRight: true })
+    paintMenuHints()
   })
 }
 
@@ -6349,7 +6339,7 @@ const extensionStore = new DisposableStore()
 const configuration = new ConfigurationRegistry()
 let extSettings: ExtensionsSettings = { enabled: [], disabled: [], values: {} }
 const extSettingListeners = new Map<string, Set<(value: SettingValue) => void>>()
-/** The ≡ menu: the core's items and groups, plus what extensions contribute (built once by setupMenu). */
+/** The ≡ menu: the core's items and groups, plus what extensions contribute (read each time the menu opens, appMenuEntries). */
 const menuRegistry = coreMenuRegistry()
 /** Every extension's state with `choices`, as every process resolves it. */
 const extensionStates = (choices: ExtensionChoices): ExtensionStates => resolveExtensions([...manifests, ...testManifests], choices, PRODUCT_EXTENSIONS)
@@ -6367,7 +6357,6 @@ function syncSettingsSchema(): void {
 function onExtSetting(change: { id: string; key: string; value: SettingValue }): void {
   extSettings = withSetting(extSettings, change.id, change.key, change.value)
   for (const l of extSettingListeners.get(`${change.id}.${change.key}`) ?? []) l(configuration.read(extSettings, change.id, change.key) ?? change.value)
-  syncMenuChecks()
 }
 
 /** What each extension registered, so a failed activation takes its declarative contributions back too. */

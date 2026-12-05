@@ -17,3 +17,13 @@ export async function clickMenuItem(page: Page, command: string): Promise<void> 
   const item = await revealMenuItem(page, command)
   await item.click()
 }
+
+/** How many rows of the ≡ menu run `command`: the menu is drawn when it opens, so this opens it, counts and closes it. */
+export async function menuCommandCount(page: Page, command: string): Promise<number> {
+  await page.click('#btn-menu')
+  await page.waitForSelector('#app-menu')
+  const count = await page.locator(`#app-menu li[data-command="${command}"]`).count()
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#app-menu', { state: 'hidden' })
+  return count
+}

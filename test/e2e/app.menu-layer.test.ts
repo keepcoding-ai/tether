@@ -14,6 +14,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { clickMenuItem } from './menu-helpers.ts'
+import { renameNoteTab } from './note-helpers.ts'
 
 type Hooks = {
   panelIds(): string[]
@@ -102,6 +103,8 @@ test('app menu layer: the app menu stays above the editor minimap and scrollbar'
     await clickMenuItem(page, 'note.new')
     await page.waitForFunction(() => window.__tether.notes().length === 1)
     const noteId = (await page.evaluate(() => window.__tether.notes()))[0]!.id
+    // Markdown notes are edited by the markdown engine; this test is about Monaco's minimap, so the note moves to a plain-text file.
+    await renameNoteTab(page, noteId, 'notas.txt')
     await page.locator(`.note-panel[data-note-id="${noteId}"] .monaco-editor`).click()
     await page.keyboard.insertText(Array.from({ length: 120 }, (_, n) => `line ${n} lorem ipsum dolor sit amet`).join('\n'))
 
@@ -154,11 +157,11 @@ test('app menu layer: the app menu stays above the editor minimap and scrollbar'
       'pane.new-tab', 'pane.duplicate.pane.right', 'pane.duplicate.pane.below', 'pane.new-at-frame-edge', 'frame.new', 'pane.switch-profile', 'pane.asleep',
       'note.new', 'note.open', 'note.save-as',
       'desk.new', 'desk.builder', 'pane.move', 'desk.actions', 'desk.close',
-      'profiles.manage', 'sessions.search', 'sessions.menu', 'keybindings.show', 'extensions.show', 'daemon.restart', 'theme.pick', 'web-bridge.install', 'links.associate',
+      'profiles.manage', 'sessions.search', 'sessions.menu', 'keybindings.show', 'perf.show', 'extensions.show', 'daemon.restart', 'theme.pick', 'web-bridge.install', 'links.associate',
       'terminal.theme', 'settings.show',
       'window.close', 'app.quit-all',
     ])
-    assert.equal(cmds.length, 32)
+    assert.equal(cmds.length, 33)
 
     // The root fits without scrolling at the default size (1280x800) and in a modest window (1024x560).
     const fits = (): Promise<{ scrollHeight: number; clientHeight: number; top: number; bottom: number; inner: number }> => page.evaluate(() => {
@@ -187,7 +190,7 @@ test('app menu layer: the app menu stays above the editor minimap and scrollbar'
       pane: ['pane.new-tab', 'pane.duplicate.pane.right', 'pane.duplicate.pane.below', 'pane.new-at-frame-edge', 'frame.new', 'pane.switch-profile', 'pane.asleep'],
       note: ['note.new', 'note.open', 'note.save-as'],
       desk: ['desk.new', 'desk.builder', 'pane.move', 'desk.actions', 'desk.close'],
-      tools: ['profiles.manage', 'sessions.search', 'sessions.menu', 'keybindings.show', 'extensions.show', 'daemon.restart', 'theme.pick', 'web-bridge.install', 'links.associate'],
+      tools: ['profiles.manage', 'sessions.search', 'sessions.menu', 'keybindings.show', 'perf.show', 'extensions.show', 'daemon.restart', 'theme.pick', 'web-bridge.install', 'links.associate'],
     }
     const subState = (id: string): Promise<{ open: boolean; side: string | null; items: string[]; rect: { left: number; right: number; top: number; bottom: number }; menuLeft: number; inner: [number, number]; visibleItems: number }> => page.evaluate(sub => {
       const li = document.querySelector(`#app-menu > li.sub[data-submenu="${sub}"]`)!

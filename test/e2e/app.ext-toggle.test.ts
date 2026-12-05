@@ -21,6 +21,7 @@ import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, findProcesses, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { FAKE_SOUL_CMD } from './browser-kit.ts'
+import { menuCommandCount } from './menu-helpers.ts'
 
 type SavedPanel = { id: string; contentComponent: string; tabComponent: string; params?: Record<string, unknown> }
 type Hooks = {
@@ -113,7 +114,7 @@ test('app channels and explorer extensions: off → restart → placeholder keep
     await page.waitForFunction(hasLine, channelId)
     const idsOn = await page.evaluate(() => window.__tether.commands().map(c => c.id))
     for (const id of ['channels.open', 'explorer.focus', 'explorer.open-folder']) assert.ok(idsOn.includes(id), `${id} is there while on`)
-    assert.equal(await page.locator('#app-menu li[data-command="explorer.open-folder"]').count(), 1, 'its item is in ≡ while on')
+    assert.equal(await menuCommandCount(page, 'explorer.open-folder'), 1, 'its item is in ≡ while on')
     await waitFor('the channel saved in layout.json', () => savedPanes(home).some(p => p.contentComponent === 'channels-pane'))
     const saved = savedPanes(home).find(p => p.contentComponent === 'channels-pane')!
     assert.equal(saved.params?.channelId, channelId)
@@ -156,7 +157,7 @@ test('app channels and explorer extensions: off → restart → placeholder keep
     for (const id of ['channels.open', 'explorer.focus', 'explorer.open-folder']) assert.ok(!ids.includes(id), `${id} is gone`)
     assert.ok(ids.includes('pane.new') && ids.includes('extensions.show'), 'the core commands are there')
     assert.deepEqual(await page.evaluate(() => [...['channels', 'explorer'].filter(id => id in window.__tether.ext), ...['explorer', 'marks'].filter(name => name in window.__tether)]), [], 'no hooks, under ext or flat')
-    assert.equal(await page.locator('#app-menu li[data-command="explorer.open-folder"]').count(), 0, 'no explorer item in ≡')
+    assert.equal(await menuCommandCount(page, 'explorer.open-folder'), 0, 'no explorer item in ≡')
     // A change the person makes is saved: the channel's entry stays as it was.
     await page.evaluate(() => window.__tether.runCommand('desk.new'))
     await waitFor('a second desk saved', () => (JSON.parse(readFileSync(join(home, 'layout.json'), 'utf8')) as { desks: unknown[] }).desks.length === 2)
@@ -184,7 +185,7 @@ test('app channels and explorer extensions: off → restart → placeholder keep
     assert.equal(await page.locator('.ext-off-pane').count(), 0, 'no placeholder left')
     const idsBack = await page.evaluate(() => window.__tether.commands().map(c => c.id))
     assert.ok(idsBack.includes('channels.open') && idsBack.includes('explorer.open-folder'), 'the commands are back')
-    assert.equal(await page.locator('#app-menu li[data-command="explorer.open-folder"]').count(), 1, 'the ≡ item is back')
+    assert.equal(await menuCommandCount(page, 'explorer.open-folder'), 1, 'the ≡ item is back')
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) {
@@ -295,7 +296,7 @@ test('app keybindings-screen extension (F9 slice 3): on → the screen lists eve
     assert.equal(await page.locator('.ext-off-pane').count(), 0, 'no placeholder')
     const ids = await page.evaluate(() => window.__tether.commands().map(c => c.id))
     for (const id of ['keybindings.show', 'keybindings.record', 'pane.new', 'desk.new']) assert.ok(ids.includes(id), `${id} is there`)
-    assert.equal(await page.locator('#app-menu li[data-command="keybindings.show"]').count(), 1, 'its item is in ≡')
+    assert.equal(await menuCommandCount(page, 'keybindings.show'), 1, 'its item is in ≡')
     assert.equal(await page.evaluate(() => typeof (window.__tether as unknown as { openKeybindings?: unknown }).openKeybindings), 'function', 'the screen hooks are there')
     const panesBefore = savedPanes(home).length
     // From another desk, Ctrl+K Ctrl+S brings the screen forward.

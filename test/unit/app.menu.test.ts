@@ -1,12 +1,12 @@
 // The ≡ menu built from the menu registry (app/renderer/app-menu.ts, app/shared/vscode-menu-registry.ts): the PO-approved
 // structure (root rows + the Painel / Nota / Mesa / Ferramentas submenus) is pinned row for row in
-// test/unit/fixtures/app-menu-static.html; plus the registry's ordering (core group order, then order, then registration),
+// test/unit/fixtures/app-menu-rows.txt; plus the registry's ordering (core group order, then order, then registration),
 // submenus by group, headings, separators, `when` and contributions from extensions.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { appMenuHtml, APP_MENU_GROUPS, CORE_APP_MENU, coreMenuRegistry as coreOnly, menuItemOf } from '../../app/renderer/app-menu.ts'
+import { appMenuRows, APP_MENU_GROUPS, CORE_APP_MENU, coreMenuRegistry as coreOnly, menuItemOf, type AppMenuRow } from '../../app/renderer/app-menu.ts'
 import { manifest as noteManifest } from '../../extensions/note/manifest.ts'
 import { manifest as keybindingsManifest } from '../../extensions/keybindings-screen/manifest.ts'
 import { manifest as settingsManifest } from '../../extensions/settings-screen/manifest.ts'
@@ -24,7 +24,11 @@ function fullRegistry(): ReturnType<typeof coreOnly> {
 }
 const coreMenuRegistry = fullRegistry
 
-const fixture = (): string[] => readFileSync(join(import.meta.dirname, 'fixtures', 'app-menu-static.html'), 'utf8').split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+const fixture = (): string[] => readFileSync(join(import.meta.dirname, 'fixtures', 'app-menu-rows.txt'), 'utf8').split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+/** The rows as text, one per line: "command | icon | label[ | danger]"; a submenu as "submenu:group | icon | label" followed by its items, each prefixed "> ". */
+const rowsText = (rows: readonly AppMenuRow[]): string[] => rows.flatMap(r =>
+  r === 'sep' ? ['---'] : 'heading' in r ? [`# ${r.heading}`] : 'submenu' in r ? [`submenu:${r.submenu} | ${r.icon ?? ''} | ${r.label}`, ...rowsText(r.children).map(l => `> ${l}`)]
+    : [`${r.command} | ${r.icon ?? ''} | ${r.label}${r.danger ? ' | danger' : ''}`])
 /** The built menu as text: root rows by label; a submenu as "Label ›" followed by its items indented. */
 const outline = (entries: readonly MenuEntry[]): string[] => entries.flatMap(e =>
   e.type === 'separator' ? ['---'] : e.type === 'heading' ? [`# ${e.label}`] : e.type === 'submenu' ? [`${e.label} ›`, ...e.items.map(i => `  ${i.label}`)] : [e.item.label ?? e.item.command])
@@ -55,7 +59,7 @@ describe('the ≡ menu from the registry', () => {
   })
 
   test('generates the fixture row for row (labels, icons, order, danger, separators, submenu markup)', () => {
-    assert.deepEqual(appMenuHtml(fullRegistry().build(MenuId.App)).split('\n'), fixture())
+    assert.deepEqual(rowsText(appMenuRows(fullRegistry().build(MenuId.App))), fixture())
   })
 
   test('every command of the previous flat menu is still reachable (root or submenu)', () => {
@@ -107,13 +111,26 @@ describe('the ≡ menu from the registry', () => {
     assert.deepEqual(sortMenuItems(items, ['b', 'a']).map(i => i.n), [4, 5, 1, 3, 6, 2])
   })
 
-  test('a label falls back to the command title; text is escaped', () => {
+  test('a label falls back to the command title; the text is kept as written (the drawer sets it as text)', () => {
     const r = new MenuRegistryImpl()
     r.appendMenuItem(MenuId.App, { command: 'c', group: 'g', icon: 'x' })
     r.appendMenuItem(MenuId.App, { command: 'd', group: 'g', label: '<b>&' })
-    assert.deepEqual(appMenuHtml(r.build(MenuId.App), id => id === 'c' ? 'Título' : undefined).split('\n'), [
-      '<li role="menuitem" data-command="c"><span class="i" data-icon="x"></span>Título</li>',
-      '<li role="menuitem" data-command="d">&lt;b&gt;&amp;</li>',
+    assert.deepEqual(appMenuRows(r.build(MenuId.App), id => id === 'c' ? 'Título' : undefined), [
+      { command: 'c', label: 'Título', icon: 'x' },
+      { command: 'd', label: '<b>&' },
     ])
+  })
+
+  test('a checkbox or radio row carries its live check, read when the rows are built', () => {
+    const r = new MenuRegistryImpl()
+    let on = false
+    r.appendMenuItem(MenuId.App, { command: 'box', group: 'g', kind: 'checkbox', toggled: () => on, label: 'Box' })
+    r.appendMenuItem(MenuId.App, { command: 'rad', group: 'g', kind: 'radio', checked: true, data: { dim: 'weak' }, label: 'Rad' })
+    assert.deepEqual(appMenuRows(r.build(MenuId.App)), [
+      { command: 'box', label: 'Box', kind: 'checkbox', checked: false },
+      { command: 'rad', label: 'Rad', kind: 'radio', checked: true, data: { dim: 'weak' } },
+    ])
+    on = true
+    assert.equal((appMenuRows(r.build(MenuId.App))[0] as { checked: boolean }).checked, true)
   })
 })
