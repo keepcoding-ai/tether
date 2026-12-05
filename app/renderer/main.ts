@@ -526,7 +526,7 @@ const host: PanelHost = {
   onToggleDetails: id => togglePaneDetails(id),
   onOpenFolder: id => openFolder(id),
   onCopyFolder: id => copyFolder(id),
-  onStatusMenu: (id, x, y, opener, rows) => showSlotMenuOn('panel-status', id, x, y, opener, rows),
+  onStatusMenu: (id, x, y, opener, rows) => showSlotMenuOn('panel-status', 'Barra de status do painel', id, x, y, opener, rows),
   onOpenLink: (id, target) => openLink(target, { slotId: id }),
   isDaemonReady: () => daemonIsReady,
   daemonReady: () => daemonReadyPromise,
@@ -835,7 +835,7 @@ function setupDock(): void {
 function showPadMenu(id: string, x: number, y: number, opener?: HTMLElement, opts: PadMenuOptions = {}): void {
   const items = opts.rows ? fromExtMenu(opts.rows, padRegistry.get(id)?.extension) : padMenuEntries(id)
   // One surface per pad (its view's actions are its own), the one its header's action bar shows.
-  if (items.length) showContextMenu(x, y, items, opener, undefined, { id: `pad:${id}`, preset: true, ...(opts.strip === false ? { strip: false } : {}) })
+  if (items.length) showContextMenu(x, y, items, opener, undefined, { id: `pad:${id}`, label: `Prancheta: ${sidebars?.padDescriptorTitle(id) ?? 'sem título'}`, preset: true, ...(opts.strip === false ? { strip: false } : {}) })
 }
 
 /** A pad's whole menu: its title as the heading, the core's items, then the view's own. */
@@ -4019,7 +4019,7 @@ type MenuEntry = MenuItem | MenuHeading | typeof SEP
  * app's pins for the surface (shared/actions/preset.ts), counted while the person wrote none (the surfaces of the bars).
  * `elementId`: the id the drawn <ul> takes (default 'ctx-menu'); `alignRight`: (x, y) is where the menu's right edge goes.
  */
-interface MenuSurface { id: string; level?: LevelInput; strip?: boolean; preset?: boolean; elementId?: string; alignRight?: boolean }
+interface MenuSurface { id: string; label?: string; level?: LevelInput; strip?: boolean; preset?: boolean; elementId?: string; alignRight?: boolean }
 
 /**
  * The pad whose items the next context menu appends (its title, then close, move…): set by the "⋯" of a frame inside a
@@ -4074,6 +4074,7 @@ function rowIcon(name: string): SVGSVGElement[] {
  */
 function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpener?: HTMLElement, onClose?: () => void, menuSurface?: string | MenuSurface): SelectMenu | undefined {
   const surface = typeof menuSurface === 'string' ? menuSurface : menuSurface?.id
+  const surfaceLabel = typeof menuSurface === 'string' ? undefined : menuSurface?.label
   const level = typeof menuSurface === 'string' ? undefined : menuSurface?.level
   const withStrip = typeof menuSurface === 'string' || menuSurface?.strip !== false
   const withPreset = typeof menuSurface !== 'string' && menuSurface?.preset === true
@@ -4151,7 +4152,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     marksOf = tree.marksOf
     const can = tree.customization
     // What the surface shows, for the quick-actions screen to list with no menu open (surface-catalog.ts).
-    noteSurface({ id: surface, ...menuCatalog(given, closeKind), customization: can, ...(preset ? { preset } : {}) })
+    noteSurface({ id: surface, ...(surfaceLabel !== undefined ? { label: surfaceLabel } : {}), ...menuCatalog(given, closeKind), customization: can, ...(preset ? { preset } : {}) })
     // The strip is where pins go: a level without the pin has none (and no ⚙, the editor's other door, without the editor).
     if (!withStrip || (!can.marks.pin && !can.editor)) return { rows: tree.rows }
     const edit: StripEdit = { surface, customization: can, ...(preset ? { preset } : {}), close: () => close(false), ...(explicitOpener ? { opener: explicitOpener } : {}) }
@@ -4326,18 +4327,21 @@ function showTabMenu(slotId: string, x: number, y: number, opener?: HTMLElement,
 }
 
 /** The pane's menu (or the `rows` of a pinned group of an action bar) on the bar's own surface, without the strip: the bar is the strip. */
-function showSlotMenuOn(surface: string, slotId: string, x: number, y: number, opener: HTMLElement, rows?: readonly ContextMenuRow[]): void {
+/** An extension's name as a person reads it (its manifest's `displayName`), for the surfaces its menus declare. */
+const extDisplayName = (id: string): string => [...manifests, ...testManifests].find(e => e.id === id)?.displayName ?? 'Extensão'
+
+function showSlotMenuOn(surface: string, label: string, slotId: string, x: number, y: number, opener: HTMLElement, rows?: readonly ContextMenuRow[]): void {
   emblemSection = slotId
   try {
     findPanel(slotId)?.api.setActive()
     const items = rows ? fromExtMenu(rows) : basePaneEntries(slotId)
-    if (items.length) showContextMenu(x, y, items, opener, undefined, { id: surface, strip: false, preset: true })
+    if (items.length) showContextMenu(x, y, items, opener, undefined, { id: surface, label, strip: false, preset: true })
   } finally { emblemSection = undefined }
 }
 
 function showTabMenuOf(slotId: string, x: number, y: number, opener?: HTMLElement, bar?: { rows?: readonly ContextMenuRow[] }): void {
   // The header's action bar opens it on its own surface without the strip (the bar is the strip), or the rows of a pinned group.
-  const surface: string | MenuSurface = bar ? { id: 'pane-header', strip: false, preset: true } : 'tab'
+  const surface: string | MenuSurface = bar ? { id: 'pane-header', label: 'Cabeçalho do painel', strip: false, preset: true } : 'tab'
   const rowsOf = (): MenuEntry[] => bar?.rows ? fromExtMenu(bar.rows) : basePaneEntries(slotId)
   const slot = slots.get(slotId)
   const panel = findPanel(slotId)
@@ -5303,7 +5307,7 @@ function setupTopBar(): void {
   const PIN_IDS = { 'pane.new': 'btn-new', 'pane.duplicate.pane.right': 'btn-duplicate', 'desk.builder': 'btn-builder', 'profiles.manage': 'btn-profiles', 'extensions.show': 'btn-extensions' } as const
   topBar = createActionBar({
     label: 'Ações',
-    surface: { id: 'app-menu', level: 'fixo' },
+    surface: { id: 'app-menu', label: 'Menu do app', level: 'fixo' },
     elementIds: PIN_IDS,
     titles: id => topBarTitles[PIN_IDS[id as keyof typeof PIN_IDS] ?? ''],
     moreButton: $('btn-menu'),
@@ -5786,7 +5790,7 @@ function setupUi(): void {
   $('btn-retry').addEventListener('click', () => window.tether.reconnect())
   setupThemeMenu()
   setupConnectionPopover()
-  statusBar = new StatusBar($('status-area'), statusRegistry, { contextMenu: (x, y, entries, ext) => showContextMenu(x, y, fromExtMenu(entries, ext), undefined, undefined, ext ? `ext:${ext}:status` : undefined) })
+  statusBar = new StatusBar($('status-area'), statusRegistry, { contextMenu: (x, y, entries, ext) => showContextMenu(x, y, fromExtMenu(entries, ext), undefined, undefined, ext ? { id: `ext:${ext}:status`, label: `${extDisplayName(ext)}: barra de status` } : undefined) })
   statusBar.render()
   // The popup's Esc (the dialog's own `cancel`, when the focus is outside the chooser), its × and a click on the backdrop all cancel the way the chooser does.
   const dlgNew = $<HTMLDialogElement>('dlg-new')
@@ -6687,8 +6691,8 @@ function activateRendererExtensions(): void {
       menus: {
         app: (item: RegistryMenuItem<CommandContext>) => add(menuRegistry.appendMenuItem(MenuId.App, item as RegistryMenuItem)),
         context: (x, y, entries: readonly ContextMenuRow[], opener, menu) => showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, menu
-          ? { id: `ext:${manifest.id}:${menu.menu}`, ...(menu.strip === false ? { strip: false } : {}), ...(menu.preset ? { preset: true } : {}) }
-          : `ext:${manifest.id}:context`),
+          ? { id: `ext:${manifest.id}:${menu.menu}`, label: menu.label ?? `${manifest.displayName}: menu`, ...(menu.strip === false ? { strip: false } : {}), ...(menu.preset ? { preset: true } : {}) }
+          : { id: `ext:${manifest.id}:context`, label: `${manifest.displayName}: menu` }),
       },
       links: {
         follow: (target, origin) => openLink(target, origin),

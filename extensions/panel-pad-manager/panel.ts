@@ -369,7 +369,7 @@ ${detail}`.trim() : detail
     const moreBar = createActionBar({
       entries: () => [],
       label: 'Menu da guia',
-      surface: 'ext:panel-pad-manager:card',
+      surface: { id: 'ext:panel-pad-manager:card', label: 'Gerente de painéis: cartão' },
       moreLabel: 'Menu da guia',
       moreClass: 'pf-act more',
       // The base measured the button before this runs: selecting redraws the list, and a detached button measures as the window's corner.

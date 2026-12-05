@@ -1224,7 +1224,7 @@ export class ExplorerView implements PadView {
     const moreBar = createActionBar({
       entries: () => [],
       label: 'Ações do explorador',
-      surface: 'ext:explorer:topbar',
+      surface: { id: 'ext:explorer:topbar', label: 'Explorador: barra superior' },
       moreLabel: 'Mais ações da prancheta',
       moreClass: 'ib xp-more',
       openMenu: (x, y, opener) => this.ui.menus.context(x, y, [...this.host.menuItems(), 'sep', ...this.menu()], opener),

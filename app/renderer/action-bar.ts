@@ -19,7 +19,7 @@ import { isCloseRow, TAB_CLOSE_ID } from './tab-menu-basics.ts'
 import { openPinMenu } from './pin-menu.ts'
 
 /** The surface whose marks the bar shows, with the level the app gives it (as showContextMenu's surface). */
-export type BarSurface = string | { id: string; level?: LevelInput }
+export type BarSurface = string | { id: string; level?: LevelInput; /** The plain name the quick-actions screen lists it by. */ label?: string }
 
 export interface ActionBarOptions {
   /** The surface's menu as rows; read again on every refresh(). The bar shows its pins. */
@@ -68,6 +68,7 @@ function pinWord(p: TreeStripPin<ContextMenuItem>): string {
 export function createActionBar(o: ActionBarOptions): ActionBar {
   const surface = typeof o.surface === 'string' ? o.surface : o.surface.id
   const level = typeof o.surface === 'string' ? undefined : o.surface.level
+  const surfaceLabel = typeof o.surface === 'string' ? undefined : o.surface.label
   const can = customizationOf(level ?? 'completo')
   const bar = document.createElement('div')
   bar.className = 'action-bar'
@@ -153,7 +154,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     const written = can.marks.pin ? getMenuState() : { version: 1 as const }
     const tree = menuTree<ContextMenuItem>(entries, stateFor(written, surface, preset), OPS, { level: { marks: { pin: true } } })
     // What the surface shows, read as its menu reads it, for the quick-actions screen (surface-catalog.ts).
-    noteSurface({ id: surface, ...menuCatalog<ContextMenuItem>(entries, item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined)), customization: can, preset })
+    noteSurface({ id: surface, ...(surfaceLabel !== undefined ? { label: surfaceLabel } : {}), ...menuCatalog<ContextMenuItem>(entries, item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined)), customization: can, preset })
     const { left, right } = barLayout(tree.strip)
     pins = [...left, ...right]
     buttons.clear()

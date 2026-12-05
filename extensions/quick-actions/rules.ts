@@ -2,35 +2,34 @@
 // the three marks as the base lets them), the search by label, and the two columns (the strip's pins, the quick rows). It
 // reads a surface's catalog (app/renderer/surface-catalog.ts) and its marks (shared/actions stateFor); it writes nothing.
 import { resolve, stateFor, withinLevel, type Mark, type MenuStateDocInput, type PinMode, type PinSide } from '../../app/shared/actions/index.ts'
-import type { SurfaceCatalog } from '../../app/renderer/surface-catalog.ts'
+import { UNNAMED_SURFACE, type SurfaceCatalog } from '../../app/renderer/surface-catalog.ts'
 import { wordFilter } from '../../app/renderer/word-filter.ts'
 
-/** The names of the surfaces the app knows; an extension's menu falls back to its id and menu. */
-const NAMES: Readonly<Record<string, string>> = {
-  tab: 'Menu da guia',
-  desk: 'Menu da mesa',
-  link: 'Menu do link',
-  pad: 'Menu da prancheta',
-  '*': 'Todos os menus',
-}
-const EXT_MENUS: Readonly<Record<string, string>> = {
-  context: 'menu do painel',
-  status: 'barra de status',
-  bar: 'barra de ações',
-  'pad-tab': 'ações da guia',
-  'pad-agent': 'ações do agente',
-  'pad-ended': 'agentes encerrados',
-  'pad-closed': 'guias fechadas',
+/** The id of the surface the list opens with. */
+export const FIRST_SURFACE = 'tab'
+
+/** The name a person reads for a surface: the one its declaration gave (never its id). */
+export function surfaceName(c: SurfaceCatalog | undefined): string {
+  return c?.label ?? UNNAMED_SURFACE
 }
 
-/** The name a person reads for a surface id. */
-export function surfaceName(id: string): string {
-  const known = NAMES[id]
-  if (known) return known
-  if (id.startsWith('pad:')) return `Prancheta ${id.slice(4)}`
-  const ext = /^ext:([^:]+):(.+)$/.exec(id)
-  if (ext) return `${ext[1]}: ${EXT_MENUS[ext[2]!] ?? ext[2]}`
-  return id
+/** Whether the person can change anything on a surface: some row takes a mark there. */
+export function isConfigurable(c: SurfaceCatalog, doc: MenuStateDocInput): boolean {
+  return screenRows(c, doc).some(r => MARK_ORDER.some(m => r.marks[m].allowed))
+}
+
+/**
+ * The surfaces the screen lists, as `{ id, label }`: only those seen with an action the person can configure, 'tab' first
+ * and the rest in the order they were registered. `ids` come in the order they were registered.
+ */
+export function listedSurfaces(ids: readonly string[], catalogOf: (id: string) => SurfaceCatalog | undefined, doc: MenuStateDocInput): { id: string; label: string }[] {
+  const out: { id: string; label: string }[] = []
+  for (const id of ids) {
+    const c = catalogOf(id)
+    if (c && isConfigurable(c, doc)) out.push({ id, label: surfaceName(c) })
+  }
+  const first = out.findIndex(o => o.id === FIRST_SURFACE)
+  return first > 0 ? [out[first]!, ...out.slice(0, first), ...out.slice(first + 1)] : out
 }
 
 /** One mark of a row: whether it is set, and whether the person may toggle it here. */

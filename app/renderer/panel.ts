@@ -416,7 +416,7 @@ export class TerminalPanel implements IContentRenderer {
     const bar = createActionBar({
       entries: () => this.barEntries(),
       label: 'Ações da barra de status',
-      surface: 'panel-status',
+      surface: { id: 'panel-status', label: 'Barra de status do painel' },
       moreLabel: 'Mais ações do painel',
       actions: { 'pane.switch-profile': 'switch-profile', 'pane.open-folder': 'open-folder', 'pane.copy-folder': 'copy-folder' },
       openMenu: (x, y, opener, rows) => { if (this.slotId) this.host.onStatusMenu(this.slotId, x, y, opener, rows) },

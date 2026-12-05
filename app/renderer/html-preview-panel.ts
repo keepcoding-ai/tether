@@ -129,7 +129,7 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     this.bar = createActionBar({
       entries: () => this.barEntries(),
       label: 'Ações da prévia',
-      surface: HTML_PREVIEW_SURFACE,
+      surface: { id: HTML_PREVIEW_SURFACE, label: 'Prévia HTML' },
       moreLabel: 'Mais ações da prévia',
       actions: { 'note.html-reload': 'reload', 'note.html-source': 'source', 'note.html-browser': 'browser' },
       openMenu: (x, y, opener, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, this.barEntries(), rows) },

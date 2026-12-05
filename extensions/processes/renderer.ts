@@ -210,10 +210,10 @@ export function activate(ui: TetherUi): IDisposable[] {
     const bar = createActionBar({
       entries: () => barEntries(p, opts),
       label: `Ações de ${p.name}`,
-      surface: opts.inPane ? CARD_SURFACE : ROW_SURFACE,
+      surface: opts.inPane ? { id: CARD_SURFACE, label: 'Processos: cartão' } : { id: ROW_SURFACE, label: 'Processos: linha' },
       moreLabel: `Mais ações de ${p.name}`,
       actions: { 'processes.output': 'output', 'processes.restart': 'restart', 'processes.stop': 'stop', 'processes.start': 'start' },
-      openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? barEntries(p, opts), opener, { menu: opts.inPane ? 'card' : 'row', strip: false, preset: true }),
+      openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? barEntries(p, opts), opener, { menu: opts.inPane ? 'card' : 'row', label: opts.inPane ? 'Processos: cartão' : 'Processos: linha', strip: false, preset: true }),
     })
     const more = bar.element.querySelector<HTMLElement>('.ab-more')
     if (more) more.dataset.action = 'more'

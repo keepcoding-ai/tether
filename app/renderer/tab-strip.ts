@@ -119,7 +119,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     this.bar = createActionBar({
       entries: () => this.barEntries(),
       label: 'Ações do painel',
-      surface: PANE_HEADER_SURFACE,
+      surface: { id: PANE_HEADER_SURFACE, label: 'Cabeçalho do painel' },
       moreLabel: PANE_MENU_LABEL,
       moreClass: 'tab-act',
       actions: { 'note.open-preview-side': 'md-preview-side', 'pane.details': 'status-bar' },

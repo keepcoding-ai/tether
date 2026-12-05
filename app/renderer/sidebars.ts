@@ -252,6 +252,9 @@ export class SideBars {
 
   private pad(id: string): PadDescriptor | undefined { return this.host.pads().find(p => p.id === id) }
 
+  /** A pad's own title, with no desk or panel suffix (the name of its surface in the quick-actions screen). */
+  padDescriptorTitle(padId: string): string | undefined { return this.pad(padId)?.title }
+
   /** A pad's title as its header shows it: a desk pad carries the active desk's name ('Prancheta da mesa · Soul'), a panel pad its panel's. */
   padTitle(padId: string, deskId?: string, panelId?: string): string {
     const pad = this.pad(padId)
@@ -425,7 +428,7 @@ export class SideBars {
       const floatBar = createActionBar({
         entries: () => [],
         label: 'Ações da prancheta',
-        surface: `pad-float:${pad.id}`,
+        surface: { id: `pad-float:${pad.id}`, label: `Prancheta: ${pad.title}` },
         openMenu: (x, y, opener) => this.host.onPadMenu(pad.id, x, y, opener),
         moreClass: 'ib pad-more',
       })
@@ -441,7 +444,7 @@ export class SideBars {
       bar = createActionBar({
         entries: () => [...this.host.padMenuItems(pad.id), 'sep', ...(viewOf?.()?.menu?.() ?? [])],
         label: 'Ações da prancheta',
-        surface: `pad:${pad.id}`,
+        surface: { id: `pad:${pad.id}`, label: `Prancheta: ${pad.title}` },
         openMenu: (x, y, opener, rows) => this.host.onPadMenu(pad.id, x, y, opener, { strip: false, ...(rows ? { rows } : {}) }),
         moreClass: 'ib pad-more',
       })

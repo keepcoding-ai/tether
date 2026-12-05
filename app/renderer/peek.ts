@@ -302,7 +302,7 @@ export class PeekCard {
     const menuBar = createActionBar({
       entries: () => [],
       label: 'Ações do cartão',
-      surface: 'peek:card',
+      surface: { id: 'peek:card', label: 'Visão rápida: cartão' },
       moreLabel: 'Mais ações',
       moreClass: 'ib peek-menu',
       openMenu: () => this.showMenu(),
@@ -378,7 +378,7 @@ export class PeekCard {
     const qvBar = createActionBar({
       entries: () => [],
       label: 'Ações desta guia',
-      surface: 'peek:quick-view',
+      surface: { id: 'peek:quick-view', label: 'Visão rápida: painel' },
       moreLabel: 'Ações desta guia',
       moreClass: 'ib qv-menu',
       openMenu: (_x, _y, opener) => {

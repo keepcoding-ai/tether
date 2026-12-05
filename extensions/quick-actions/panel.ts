@@ -13,10 +13,10 @@ import { pinButton } from '../../app/renderer/pin-button.ts'
 import { attachPinDrag } from '../../app/renderer/pin-drag.ts'
 import { openPinMenu } from '../../app/renderer/pin-menu.ts'
 import { createSelect } from '../../app/renderer/select-button.ts'
-import { onSurfaceNoted, seenSurfaces, surfaceCatalog, type SurfaceCatalog } from '../../app/renderer/surface-catalog.ts'
+import { onSurfaceNoted, registeredSurfaces, seenSurfaces, surfaceCatalog, UNNAMED_SURFACE, type SurfaceCatalog } from '../../app/renderer/surface-catalog.ts'
 import type { Mark } from '../../app/shared/actions/index.ts'
 import { QUICK_ACTIONS_TITLE } from '../../app/shared/quick-actions.ts'
-import { filterRows, screenColumns, screenRows, surfaceName, type ColumnPin, type ScreenRow } from './rules.ts'
+import { filterRows, listedSurfaces, screenColumns, screenRows, type ColumnPin, type ScreenRow } from './rules.ts'
 
 /** How a mark looks on a row (the menu's own icons, main.ts MARK_LOOK). */
 const MARK_LOOK: Record<Mark, { off: IconName; on: IconName; set: string; unset: string }> = {
@@ -122,13 +122,16 @@ export class QuickActionsPanel implements IContentRenderer {
   /** Reads the catalog and the marks again and draws everything. */
   refresh(): void {
     if (this.disposed) return
-    const seen = seenSurfaces()
-    if (this.surface === undefined) this.surface = seen[seen.length - 1]
-    const ids = this.surface !== undefined && !seen.includes(this.surface) ? [...seen, this.surface] : seen
-    this.select.setOptions(ids.map(id => ({ value: id, label: surfaceName(id) })))
+    const doc = getMenuState()
+    const listed = listedSurfaces(registeredSurfaces(), surfaceCatalog, doc)
+    // The default (and a surface that holds nothing to configure) is the one seen last of those listed.
+    const lastListed = [...seenSurfaces()].reverse().find(id => listed.some(l => l.id === id))
+    if (this.surface === undefined || (surfaceCatalog(this.surface) !== undefined && !listed.some(l => l.id === this.surface))) this.surface = lastListed
+    // A surface named by a door and never seen has no catalog: it stays, under the generic name, to say so.
+    const options = this.surface !== undefined && !listed.some(l => l.id === this.surface) ? [...listed, { id: this.surface, label: UNNAMED_SURFACE }] : listed
+    this.select.setOptions(options.map(o => ({ value: o.id, label: o.label })))
     this.select.value = this.surface ?? ''
     this.catalog = this.surface !== undefined ? surfaceCatalog(this.surface) : undefined
-    const doc = getMenuState()
     this.emptyText = this.surface === undefined ? NONE_SEEN : this.catalog ? undefined : UNSEEN
     this.empty.textContent = this.emptyText ?? ''
     this.empty.hidden = this.emptyText === undefined

@@ -3,10 +3,11 @@
 // and the two columns.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { menuCatalog, type TreeEntry } from '../../app/renderer/menu-tree.ts'
-import { MAX_SURFACES, noteSurface, openQuickActionsScreen, setQuickActionsOpener, onSurfaceNoted, resetSurfaces, seenSurfaces, surfaceCatalog, type SurfaceCatalog } from '../../app/renderer/surface-catalog.ts'
+import { MAX_SURFACES, noteSurface, openQuickActionsScreen, registeredSurfaces, setQuickActionsOpener, onSurfaceNoted, resetSurfaces, seenSurfaces, surfaceCatalog, type SurfaceCatalog } from '../../app/renderer/surface-catalog.ts'
 import { customizationOf, setMark, setPin, type MenuStateDocInput } from '../../app/shared/actions/index.ts'
-import { filterRows, screenColumns, screenRows, surfaceName } from '../../extensions/quick-actions/rules.ts'
+import { filterRows, listedSurfaces, screenColumns, screenRows, surfaceName } from '../../extensions/quick-actions/rules.ts'
 
 interface Item { id?: string; dynamic?: boolean; label: string; icon?: string; children?: TreeEntry<Item>[] }
 
@@ -72,14 +73,59 @@ test('registry: bounded, the surface seen longest ago leaves first', () => {
   resetSurfaces()
 })
 
-test('surfaceName: the known surfaces in Portuguese, the others by their parts', () => {
-  assert.equal(surfaceName('tab'), 'Menu da guia')
-  assert.equal(surfaceName('desk'), 'Menu da mesa')
-  assert.equal(surfaceName('pad:abc'), 'Prancheta abc')
-  assert.equal(surfaceName('ext:browser:pad-tab'), 'browser: ações da guia')
-  assert.equal(surfaceName('ext:foo:x'), 'foo: x')
+test('surfaceName: the label the declaration gave; with none, a generic name that is never the id', () => {
+  assert.equal(surfaceName({ ...catalog(), label: 'Menu da guia' }), 'Menu da guia')
+  assert.equal(surfaceName({ ...catalog('completo', 'ext:foo:x') }), 'Menu sem nome')
+  resetSurfaces()
+  noteSurface(catalog('completo', 'tab'))
+  noteSurface(catalog('completo', 'desk'))
+  assert.equal(surfaceCatalog('tab')!.label, 'Menu da guia', 'the core string surfaces carry their name')
+  assert.equal(surfaceCatalog('desk')!.label, 'Menu da mesa')
+  noteSurface({ ...catalog('completo', 'pad:x.y'), label: 'Prancheta: Contexto' })
+  noteSurface(catalog('completo', 'pad:x.y'))
+  assert.equal(surfaceCatalog('pad:x.y')!.label, 'Prancheta: Contexto', 'a note without a label keeps the one given before')
 })
 
+test('listedSurfaces: only surfaces with something to configure, "Menu da guia" first, the rest as registered', () => {
+  resetSurfaces()
+  noteSurface({ ...catalog('completo', 'ext:note:note-strip'), label: 'Faixa da nota' })
+  noteSurface({ ...catalog('completo', 'peek:card'), label: 'Visão rápida: cartão', actions: [], groups: [] })
+  noteSurface({ ...catalog('fixo', 'app-menu'), label: 'Menu do app' })
+  noteSurface(catalog('completo', 'tab'))
+  noteSurface({ ...catalog('completo', 'ext:note:note-strip'), label: 'Faixa da nota' })
+  const list = listedSurfaces(registeredSurfaces(), surfaceCatalog, empty)
+  assert.deepEqual(list.map(l => l.label), ['Menu da guia', 'Faixa da nota'])
+})
+
+// The surfaces the app declares, by id: each is declared in the source with its plain name beside it.
+const DECLARED: Record<string, string> = {
+  'peek:card': 'Visão rápida: cartão',
+  'peek:quick-view': 'Visão rápida: painel',
+  'app-menu': 'Menu do app',
+  'pane-header': 'Cabeçalho do painel',
+  'panel-status': 'Barra de status do painel',
+  'ext:note:note-strip': 'Faixa da nota',
+  'ext:note:html-preview': 'Prévia HTML',
+  'ext:note:image-preview': 'Prévia de imagem',
+  'ext:processes:row': 'Processos: linha',
+  'ext:browser:bar': 'Navegador: ações',
+  'ext:browser:nav': 'Navegador: navegação',
+}
+
+test('every known surface is declared with a plain name, and no name shows an id', () => {
+  const root = new URL('../../', import.meta.url)
+  const files = ['app/renderer/peek.ts', 'app/renderer/main.ts', 'app/renderer/tab-strip.ts', 'app/renderer/panel.ts', 'app/renderer/note-strip.ts',
+    'app/renderer/html-preview-panel.ts', 'app/renderer/image-preview-panel.ts', 'app/renderer/sidebars.ts', 'extensions/processes/renderer.ts', 'extensions/browser/renderer.ts', 'extensions/note/renderer.ts']
+  const source = files.map(f => readFileSync(new URL(f, root), 'utf8')).join(' ')
+  for (const [id, name] of Object.entries(DECLARED)) {
+    assert.ok(source.includes(`'${name}'`), `${id}: the name "${name}" is declared in the source`)
+    assert.ok(!/\S[:.\-]\S/.test(name) && !name.startsWith('ext:'), `${name} shows no id`)
+  }
+  // The pads are named by their title, and the browser's own bars by BAR_NAMES.
+  assert.ok(source.includes('label: `Prancheta: ${pad.title}`'), 'pads: "Prancheta: <title>"')
+  assert.ok(source.includes("label: `Prancheta: ${sidebars?.padDescriptorTitle(id)"), 'pad menus: "Prancheta: <title>"')
+  assert.ok(!/\S[:.\-]\S/.test('Prancheta: Contexto') && !/\S[:.\-]\S/.test(surfaceName(catalog('completo', 'ext:x:y'))), 'the fallback shows no id')
+})
 test('screenRows: group before its members; dynamic without marks; close only the pin', () => {
   const rows = screenRows(catalog(), empty)
   assert.deepEqual(rows.map(r => r.id), ['tab.rename', 'tab.wake:p1', 'group:Novo', 'new.note', 'new.browser', 'pane.close', 'tab.close'])

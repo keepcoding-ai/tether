@@ -74,8 +74,8 @@ export function inventoryPad(ui: Ui): IDisposable[] {
       this.bar = createActionBar({
         entries: () => this.menu(),
         label: 'Ações do inventário',
-        surface: 'ext:for-agents:inventory',
-        openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? [...host.menuItems(), 'sep', ...this.menu()], opener, { menu: 'inventory', strip: false, preset: true }),
+        surface: { id: 'ext:for-agents:inventory', label: 'Agentes: inventário' },
+        openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? [...host.menuItems(), 'sep', ...this.menu()], opener, { menu: 'inventory', label: 'Agentes: inventário', strip: false, preset: true }),
       })
       const top = el('div', 'fa-inv-top')
       top.append(this.lead, this.title, this.bar.element)

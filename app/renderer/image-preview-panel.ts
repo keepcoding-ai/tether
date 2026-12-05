@@ -108,7 +108,7 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
     this.bar = createActionBar({
       entries: () => this.barEntries(),
       label: 'Ações da imagem',
-      surface: IMAGE_PREVIEW_SURFACE,
+      surface: { id: IMAGE_PREVIEW_SURFACE, label: 'Prévia de imagem' },
       moreLabel: 'Mais ações da imagem',
       actions: { 'note.image-zoom-out': 'zoom-out', 'note.image-zoom-in': 'zoom-in', 'note.image-fit': 'fit', 'note.image-actual': 'actual', 'note.image-source': 'source', 'note.image-reload': 'reload' },
       openMenu: (x, y, opener, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, this.barEntries(), rows) },

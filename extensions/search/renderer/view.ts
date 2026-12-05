@@ -262,7 +262,7 @@ export class SearchView implements PadView {
     const moreBar = createActionBar({
       entries: () => [],
       label: 'Ações da pesquisa',
-      surface: 'ext:search:topbar',
+      surface: { id: 'ext:search:topbar', label: 'Busca: barra superior' },
       moreLabel: 'Mais ações da prancheta',
       moreClass: 'ib srch-more',
       openMenu: (x, y, opener) => this.showMore(x, y, opener),

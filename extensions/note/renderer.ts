@@ -95,7 +95,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     saveAsFailed: async reason => { await ui.dialogs.ask(noteSaveAsFailedSituation(reason)) },
     onSourceChange: panel => { for (const p of previewsOf(panel.path)) p.sourceChanged() },
     onScroll: panel => { for (const p of previewsOf(panel.path)) p.editorScrolled(panel) },
-    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'note-strip', strip: false, preset: true }),
+    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'note-strip', label: 'Faixa da nota', strip: false, preset: true }),
     onPathChange: (panel, from) => { for (const p of previewsOf(from)) p.setPath(panel.path) },
     getMarkdownMode: markdownOpenIn,
     getCodeMode: codeOpenIn,
@@ -363,7 +363,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     openInBrowser: path => openInBrowser(path),
     activate: panel => { const p = ui.panes.find(panel.id); if (p && !p.api.isGroupActive) p.api.setActive() },
     onTabMenu: (id, x, y) => ui.panes.showTabMenu(id, x, y),
-    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'html-preview', strip: false, preset: true }),
+    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'html-preview', label: 'Prévia HTML', strip: false, preset: true }),
   }
 
   const imagePreviewHost: ImagePreviewHost = {
@@ -378,7 +378,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     viewSource: (panel, path) => openPreviewSource(panel.id, path),
     activate: panel => { const p = ui.panes.find(panel.id); if (p && !p.api.isGroupActive) p.api.setActive() },
     onTabMenu: (id, x, y) => ui.panes.showTabMenu(id, x, y),
-    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'image-preview', strip: false, preset: true }),
+    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'image-preview', label: 'Prévia de imagem', strip: false, preset: true }),
   }
 
   const openFolder = (path: string): void => { void ui.shell.openPath(noteDirOf(path)).then(r => { if (!r.ok) console.warn(`open folder: ${r.message}`) }) }

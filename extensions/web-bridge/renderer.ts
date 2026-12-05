@@ -288,7 +288,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     const moreBar = createActionBar({
       entries: () => [],
       label: `Ações do ${b.name}`,
-      surface: 'ext:web-bridge:browser',
+      surface: { id: 'ext:web-bridge:browser', label: 'Navegador externo: ações' },
       moreLabel: `Ações do ${b.name}`,
       moreClass: 'wb-menu-btn',
       openMenu: (x, y, opener) => {

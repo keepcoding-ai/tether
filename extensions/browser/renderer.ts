@@ -91,8 +91,16 @@ function dressChip(chip: HTMLElement, slotId: string | undefined, agent: { name:
 }
 /** How long the tab's dot stays lit after the agent's last command. */
 const ACTIVE_MS = 1500
+/** The plain names of the browser's bars, by their menu (the quick-actions screen lists the surfaces by these). */
+const BAR_NAMES: Readonly<Record<string, string>> = {
+  nav: 'Navegador: navegação',
+  bar: 'Navegador: ações',
+  'pad-tab': 'Navegador: ações da guia',
+  'pad-ended': 'Navegador: agentes encerrados',
+  'pad-closed': 'Navegador: guias fechadas',
+}
 /** The menu of an action bar's "⋮" (and of its pinned groups): the bar's surface, without the strip, the rows' pins as the preset. */
-const barMenu = (menu: string): ContextMenuSurface => ({ menu, strip: false, preset: true })
+const barMenu = (menu: string): ContextMenuSurface => ({ menu, label: BAR_NAMES[menu] ?? 'Navegador: ações', strip: false, preset: true })
 const ownerOfPanel = (p: IDockviewPanel): string | undefined => (p.params as { ownerSlotId?: string } | undefined)?.ownerSlotId
 
 export function activate(ui: TetherUi): IDisposable[] {
@@ -324,7 +332,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   /** An action bar drawn in `root`, let go at the root's next redraw. `paneId`: the bar belongs to that tab, so its "⋮" opens the tab's whole menu. */
   const barIn = (root: HTMLElement, label: string, menu: string, entries: () => ContextMenuEntry[], paneId?: string): HTMLElement => {
-    const b = createActionBar({ entries, label, surface: `ext:browser:${menu}`, openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? (paneId ? wholeTabMenu(paneId, entries) : entries()), opener, barMenu(menu)) })
+    const b = createActionBar({ entries, label, surface: { id: `ext:browser:${menu}`, label: BAR_NAMES[menu] ?? 'Navegador: ações' }, openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? (paneId ? wholeTabMenu(paneId, entries) : entries()), opener, barMenu(menu)) })
     const bars = barsOf.get(root) ?? []
     barsOf.set(root, bars)
     bars.push(b)
@@ -717,7 +725,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
     constructor() {
       this.navBar = createActionBar({
-        label: 'Navegação da guia', moreLabel: 'Mais ações da guia', surface: 'ext:browser:nav',
+        label: 'Navegação da guia', moreLabel: 'Mais ações da guia', surface: { id: 'ext:browser:nav', label: 'Navegador: navegação' },
         entries: () => this.navEntries(),
         actions: { 'browser.nav-back': 'back', 'browser.nav-forward': 'forward', 'browser.nav-reload': 'reload' },
         openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? [...this.navEntries(), 'sep', ...wholeTabMenu(this.paneId, () => [])], opener, barMenu('nav')),
@@ -767,7 +775,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.spinner.hidden = true
       this.addrEl.append(this.infoBtn, this.urlEl, this.urlInput, this.stateEl, this.spinner)
       this.actionBar = createActionBar({
-        label: 'Ações da guia', moreClass: 'br-web-more', surface: 'ext:browser:bar',
+        label: 'Ações da guia', moreClass: 'br-web-more', surface: { id: 'ext:browser:bar', label: 'Navegador: ações' },
         entries: () => this.barEntries(),
         openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? wholeTabMenu(this.paneId, () => this.barEntries()), opener, barMenu('bar')),
       })

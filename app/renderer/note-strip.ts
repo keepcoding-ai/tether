@@ -99,7 +99,7 @@ export class NoteStrip {
     this.bar = createActionBar({
       entries: () => this.barEntries(),
       label: 'Ações da nota',
-      surface: NOTE_STRIP_SURFACE,
+      surface: { id: NOTE_STRIP_SURFACE, label: 'Faixa da nota' },
       moreLabel: 'Mais ações da nota',
       actions: { 'note.strip-toc': 'toc', 'note.strip-language': 'language', 'note.strip-prefs': 'prefs' },
       openMenu: (x, y, opener, rows) => host.openBarMenu(x, y, opener, this.barEntries(), rows),
