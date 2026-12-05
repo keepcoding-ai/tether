@@ -492,7 +492,11 @@ export class SideBars {
       })
       header = bar
       head.append(sp, bar.element, close)
-      wrapper.append(head, body)
+      // The card holds the header as its first row and the body under it: one framed piece, as the absorbed pads' views draw.
+      const card = document.createElement('div')
+      card.className = 'pad-card'
+      card.append(head, body)
+      wrapper.append(card)
     }
     this.layer.append(wrapper)
     return { wrapper, body, bar, ...(header ? { header } : {}) }
