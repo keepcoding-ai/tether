@@ -6,6 +6,8 @@
 //     size in pixels, the size on disk and the zoom;
 //   - live: the picture is read again when its file changes on disk (the zoom is kept).
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import { createActionBar, type ActionBar } from './action-bar.ts'
+import type { ContextMenuEntry, ContextMenuRow } from './ext-api.ts'
 import { icon, setIcon } from './icons.ts'
 import type { NoteIo, NotePanel } from './note-panel.ts'
 import type { PreviewPane } from './preview-pane.ts'
@@ -34,7 +36,12 @@ export interface ImagePreviewHost {
   /** The pane got the keyboard: it becomes the active pane. */
   activate(panel: ImagePreviewPanel): void
   onTabMenu(id: string, x: number, y: number): void
+  /** The "⋮" of the strip's action bar: `own` (the bar's rows) then the pane's menu, or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
+  onBarMenu(id: string, x: number, y: number, opener: HTMLElement, own: ContextMenuEntry[], rows?: ContextMenuRow[]): void
 }
+
+/** The surface of the strip's action bar (the extension's name for it). */
+export const IMAGE_PREVIEW_SURFACE = 'ext:note:image-preview'
 
 /** What a test reads of an image viewer. */
 export interface ImagePreviewSnapshot {
@@ -67,7 +74,10 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
   private readonly stage: HTMLElement
   private readonly img: HTMLImageElement
   private readonly statusEl: HTMLElement
-  private readonly fitButton: HTMLElement
+  private readonly bar: ActionBar
+  /** What the bar last drew of the fit toggle and of the source row (the bar is redrawn only when one changes). */
+  private barFit = true
+  private barSvg = false
   private readonly state: { root: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement }
   private stateName: string | undefined
   private objectUrl: string | undefined
@@ -95,13 +105,15 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
     const kind = document.createElement('span'); kind.className = 'ip-kind'; kind.append(icon('file-image'))
     this.nameEl = document.createElement('span'); this.nameEl.className = 'ip-name'
     const spacer = document.createElement('span'); spacer.className = 'ip-spacer'
-    this.fitButton = this.button('fit', 'arrows-out-simple', '', 'Ajustar à janela (Ctrl+0)', () => this.fitToWindow())
-    strip.append(kind, this.nameEl, spacer,
-      this.button('zoom-out', 'magnifying-glass-minus', '', 'Reduzir (Ctrl+-)', () => this.zoomBy(1 / ZOOM_STEP)),
-      this.button('zoom-in', 'magnifying-glass-plus', '', 'Ampliar (Ctrl+=)', () => this.zoomBy(ZOOM_STEP)),
-      this.fitButton,
-      this.button('actual', 'circle', '1:1', 'Tamanho real, 100% (1)', () => this.actualSize()),
-      this.button('reload', 'arrow-clockwise', '', 'Recarregar a imagem', () => this.reload()))
+    this.bar = createActionBar({
+      entries: () => this.barEntries(),
+      label: 'Ações da imagem',
+      surface: IMAGE_PREVIEW_SURFACE,
+      moreLabel: 'Mais ações da imagem',
+      actions: { 'note.image-zoom-out': 'zoom-out', 'note.image-zoom-in': 'zoom-in', 'note.image-fit': 'fit', 'note.image-actual': 'actual', 'note.image-source': 'source', 'note.image-reload': 'reload' },
+      openMenu: (x, y, opener, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, this.barEntries(), rows) },
+    })
+    strip.append(kind, this.nameEl, spacer, this.bar.element)
     this.strip = strip
 
     this.stage = document.createElement('div'); this.stage.className = 'ip-stage'
@@ -125,13 +137,24 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
     this.wire()
   }
 
-  private button(action: string, ic: Parameters<typeof icon>[0], label: string, title: string, run: () => void): HTMLButtonElement {
-    const b = document.createElement('button')
-    b.type = 'button'; b.className = 'ip-btn'; b.dataset.action = action; b.title = title; b.setAttribute('aria-label', label || title)
-    b.append(icon(ic))
-    if (label) { const t = document.createElement('span'); t.textContent = label; b.append(t) }
-    b.addEventListener('click', ev => { ev.stopPropagation(); run() })
-    return b
+  /** The strip's actions as menu rows: the bar shows their pins. */
+  private barEntries(): ContextMenuEntry[] {
+    const rows: ContextMenuEntry[] = [
+      { id: 'note.image-zoom-out', icon: 'magnifying-glass-minus', label: 'Reduzir', hint: 'Ctrl+-', pin: 'icon', run: () => this.zoomBy(1 / ZOOM_STEP) },
+      { id: 'note.image-zoom-in', icon: 'magnifying-glass-plus', label: 'Ampliar', hint: 'Ctrl+=', pin: 'icon', run: () => this.zoomBy(ZOOM_STEP) },
+      { id: 'note.image-fit', icon: 'arrows-out-simple', label: 'Ajustar à janela', hint: 'Ctrl+0', checked: this.fit, pin: 'icon', run: () => this.fitToWindow() },
+      { id: 'note.image-actual', icon: 'circle', label: 'Tamanho real, 100%', hint: '1', pin: 'icon', run: () => this.actualSize() },
+    ]
+    if (isSvgPath(this.path)) rows.push({ id: 'note.image-source', icon: 'brackets-curly', label: 'Ver código', pin: 'icon', run: () => this.host.viewSource(this, this.path) })
+    rows.push({ id: 'note.image-reload', icon: 'arrow-clockwise', label: 'Recarregar a imagem', pin: 'icon', run: () => this.reload() })
+    return rows
+  }
+
+  private syncBar(): void {
+    const svg = isSvgPath(this.path)
+    if (this.barFit === this.fit && this.barSvg === svg) return
+    this.barFit = this.fit; this.barSvg = svg
+    this.bar.refresh()
   }
 
   private wire(): void {
@@ -355,11 +378,7 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
   private paintStrip(): void {
     this.nameEl.textContent = noteTitle(this.path)
     this.nameEl.title = this.path
-    this.strip.querySelector('[data-action="source"]')?.remove()
-    if (isSvgPath(this.path)) {
-      const source = this.button('source', 'brackets-curly', 'Ver código', 'Ver código: abre o SVG no editor', () => this.host.viewSource(this, this.path))
-      this.strip.querySelector('[data-action="reload"]')?.before(source)
-    }
+    this.syncBar()
   }
 
   private statusText(): string {
@@ -370,7 +389,7 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
   private paintStatus(): void {
     this.statusEl.textContent = this.statusText()
     this.statusEl.hidden = this.natural.width === 0
-    this.fitButton.classList.toggle('on', this.fit)
+    this.syncBar()
   }
 
   private showState(ic: Parameters<typeof icon>[0], title: string, text: string): void {
@@ -395,6 +414,7 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.bar.dispose()
     if (this.reloadTimer) { clearTimeout(this.reloadTimer); this.reloadTimer = undefined }
     this.observer?.disconnect()
     this.unwatch()

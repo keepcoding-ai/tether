@@ -376,6 +376,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     viewSource: (panel, path) => openPreviewSource(panel.id, path),
     activate: panel => { const p = ui.panes.find(panel.id); if (p && !p.api.isGroupActive) p.api.setActive() },
     onTabMenu: (id, x, y) => ui.panes.showTabMenu(id, x, y),
+    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? [...own, 'sep', ...ui.panes.tabMenuEntries(id)], opener, { menu: 'image-preview', strip: false, preset: true }),
   }
 
   const openFolder = (path: string): void => { void ui.shell.openPath(noteDirOf(path)).then(r => { if (!r.ok) console.warn(`open folder: ${r.message}`) }) }

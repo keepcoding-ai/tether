@@ -361,14 +361,6 @@
 .image-preview .ip-kind .ph { width: 15px; height: 15px; }
 .image-preview .ip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .image-preview .ip-spacer { flex: 1 1 auto; }
-.image-preview .ip-btn {
-  display: inline-flex; align-items: center; gap: 5px;
-  flex: none; height: 22px; padding: 0 7px; border-radius: 5px;
-  font-size: 12px; color: var(--fg-dim);
-}
-.image-preview .ip-btn .ph { width: 14px; height: 14px; }
-.image-preview .ip-btn:hover { background: var(--bg-hover); color: var(--fg); }
-.image-preview .ip-btn.on { color: var(--fg); }
 .image-preview .ip-stage {
   position: relative;
   flex: 1 1 auto;
