@@ -280,6 +280,8 @@ export interface PadHost {
    * false (the default) to have the core float the pad's "⋯" in the top-right corner.
    */
   setMenuHosted(hosted: boolean): void
+  /** The dim text after the pad's name in its header ('3 rodando'); empty or undefined clears it. A desk's or panel's pad shows it before the desk's or panel's name. The same text twice touches nothing. */
+  setContext(text: string | undefined): void
   /** The view's menu() changed: the header's pinned items are redrawn. A no-op for a pad that absorbs the header. */
   menuChanged(): void
 }
