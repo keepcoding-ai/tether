@@ -314,9 +314,17 @@ export function activate(ui: TetherUi): IDisposable[] {
   /** The action bars drawn in each pad root: the pad redraws by replacing children, so the bars (each with a ResizeObserver) are let go first. */
   const barsOf = new WeakMap<HTMLElement, ActionBar[]>()
   const disposeBars = (root: HTMLElement): void => { for (const b of barsOf.get(root) ?? []) b.dispose(); barsOf.delete(root) }
-  /** An action bar drawn in `root`, let go at the root's next redraw. */
-  const barIn = (root: HTMLElement, label: string, menu: string, entries: () => ContextMenuEntry[]): HTMLElement => {
-    const b = createActionBar({ entries, label, surface: `ext:browser:${menu}`, openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? entries(), opener, barMenu(menu)) })
+  /**
+   * The "⋮" of a tab's bar: the menu the tab's own context menu shows (the type's rows and the core's), without the strip of
+   * pins; a pane with no menu of its own yet keeps the bar's rows.
+   */
+  const wholeTabMenu = (paneId: string, entries: () => ContextMenuEntry[]): ContextMenuEntry[] => {
+    const all = ui.panes.tabMenuEntries(paneId)
+    return all.length > 0 ? all : entries()
+  }
+  /** An action bar drawn in `root`, let go at the root's next redraw. `paneId`: the bar belongs to that tab, so its "⋮" opens the tab's whole menu. */
+  const barIn = (root: HTMLElement, label: string, menu: string, entries: () => ContextMenuEntry[], paneId?: string): HTMLElement => {
+    const b = createActionBar({ entries, label, surface: `ext:browser:${menu}`, openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? (paneId ? wholeTabMenu(paneId, entries) : entries()), opener, barMenu(menu)) })
     const bars = barsOf.get(root) ?? []
     barsOf.set(root, bars)
     bars.push(b)
@@ -354,7 +362,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   const drawList = (root: HTMLElement, model: PadModel): void => {
     const now = Date.now()
-    const bar = (label: string, menu: string, entries: () => ContextMenuEntry[]): HTMLElement => barIn(root, label, menu, entries)
+    const bar = (label: string, menu: string, entries: () => ContextMenuEntry[], paneId?: string): HTMLElement => barIn(root, label, menu, entries, paneId)
     const list = el('div', 'br-pad-list')
     list.dataset.state = 'list'
     if (padFilter !== undefined) {
@@ -384,7 +392,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const state = rowStateText(section, { control, asking: tab.asking, expired: tab.expired, ended: isEnded(owner), name, url: tab.url, ...(actions.get(tab.tabId) ? { action: actions.get(tab.tabId)! } : {}), now })
       if (state) { const s = el('span', 'br-pad-state', state); s.dataset.role = 'state'; text.append(s) }
       else r.dataset.bare = 'true' // no state phrase: the bar shares the address line instead of taking a third one
-      foot.append(text, bar('Ações da guia', 'pad-tab', () => tabMenuEntries(paneId)))
+      foot.append(text, bar('Ações da guia', 'pad-tab', () => tabMenuEntries(paneId), paneId))
       r.append(open, foot)
       // The whole row reveals the tab (the bar's buttons stop their own clicks); right-click opens the tab's menu.
       r.addEventListener('click', () => ui.panes.reveal(paneId))
@@ -712,7 +720,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         label: 'Navegação da guia', moreLabel: 'Mais ações da guia', surface: 'ext:browser:nav',
         entries: () => this.navEntries(),
         actions: { 'browser.nav-back': 'back', 'browser.nav-forward': 'forward', 'browser.nav-reload': 'reload' },
-        openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? this.navEntries(), opener, barMenu('nav')),
+        openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? [...this.navEntries(), 'sep', ...wholeTabMenu(this.paneId, () => [])], opener, barMenu('nav')),
       })
       this.navEl.append(this.navBar.element)
       this.ownerEl.type = 'button'
@@ -761,7 +769,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.actionBar = createActionBar({
         label: 'Ações da guia', moreClass: 'br-web-more', surface: 'ext:browser:bar',
         entries: () => this.barEntries(),
-        openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? this.barEntries(), opener, barMenu('bar')),
+        openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? wholeTabMenu(this.paneId, () => this.barEntries()), opener, barMenu('bar')),
       })
       this.actionBar.element.classList.add('br-web-actions')
       this.bar.append(this.navEl, this.ownerEl, this.addrEl, this.actionBar.element)
