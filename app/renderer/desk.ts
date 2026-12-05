@@ -55,6 +55,52 @@ export interface DeskHost {
 const liveDesks = new Set<Desk>()
 
 /**
+ * Searches of where a pane lives that look through every desk or pad (not one place): read by the e2e of a tab switch
+ * through `window.__tether.actionBars()`, where they must not grow with the number of panes.
+ */
+export const placeStats = { scans: 0 }
+
+/**
+ * Which live Desk holds each pane, so "where is this pane" is one map read and not a search through every desk, drawer and
+ * pad (a tab switch asked it per pane, per walk of every agent pane). Rebuilt lazily, in one walk, after anything that can
+ * change where panes live: a pane added to or removed from a frame (dockview fires both for every add, remove and move
+ * between dockviews; a move inside one dockview keeps the pane in the same Desk), a frame added or removed, a desk created,
+ * cleared or disposed, a view restored. While a view is being restored the map is not trusted (a pane can be in its dockview
+ * before the add event), and a hit is checked against its Desk before it is answered.
+ */
+const paneHome = new Map<string, Desk>()
+let placesEpoch = 0
+let indexedEpoch = -1
+let restoring = 0
+
+function placesChanged(): void { placesEpoch++ }
+
+function rebuildPaneHome(): void {
+  placeStats.scans++
+  paneHome.clear()
+  for (const desk of liveDesks) for (const f of desk.frames.values()) {
+    for (const p of (f.dock as DockviewApi | undefined)?.panels ?? []) if (!paneHome.has(p.id)) paneHome.set(p.id, desk)
+  }
+  indexedEpoch = placesEpoch
+}
+
+/** The live Desk (a desk, the drawer's, a pad's) whose frames hold the pane; undefined when no frame does. */
+export function deskHolding(slotId: string): Desk | undefined {
+  if (restoring > 0) {
+    placeStats.scans++
+    placesChanged()
+    for (const desk of liveDesks) if (desk.getPanel(slotId)) return desk
+    return undefined
+  }
+  if (indexedEpoch !== placesEpoch) rebuildPaneHome()
+  const home = paneHome.get(slotId)
+  if (!home || home.getPanel(slotId)) return home
+  // A stale hit (a change no event announced): rebuilt once, and the fresh answer is the answer.
+  rebuildPaneHome()
+  return paneHome.get(slotId)
+}
+
+/**
  * Starts, from any element (a row of the panel pad's manager), the drag a pane's own tab would start: the same transfer
  * (dockview's PanelTransfer of the pane's frame and group), so every place that takes a dragged tab (a frame's groups
  * and edges, a desk's outer edge, an empty frame, a pad, the drawer) takes this one. False when the pane is not in a frame.
@@ -133,8 +179,9 @@ export class Desk {
       proportionalLayout: true,
       createComponent: ({ id }) => new Frame(id, this),
     })
-    this.grid.onDidAddPanel(p => { this.frames.set(p.id, p as Frame); this.paintFocus() })
+    this.grid.onDidAddPanel(p => { placesChanged(); this.frames.set(p.id, p as Frame); this.paintFocus() })
     this.grid.onDidRemovePanel(p => {
+      placesChanged()
       this.frames.delete(p.id)
       // The focused frame left: the mark goes to the frame that takes over (activeFrame's fallback) once the grid settles.
       if (this.activeFrameId === p.id) { this.activeFrameId = undefined; queueMicrotask(() => this.paintFocus()) }
@@ -142,6 +189,7 @@ export class Desk {
     this.grid.onDidActivePanelChange(p => { if (p) this.activeFrameId = p.id; host.onActivePanelChange?.() })
     this.grid.onDidLayoutChange(e => host.onLayoutChange(e.reasons))
     liveDesks.add(this)
+    placesChanged()
     if (!host.singleFrame) for (const side of SIDES) container.append(this.plusButton('desk', side, undefined))
     // Whatever takes the focus inside a frame makes it the focused frame (dockview only reports a change of the active
     // group, so a click into the already-active group of another frame would leave the signals on the old one).
@@ -175,8 +223,10 @@ export class Desk {
     frame.dock.onDidRemoveGroup(paintSplit)
     frame.dock.onDidLayoutChange(paintSplit)
     frame.dock.onDidLayoutChange(e => this.host.onLayoutChange(e.reasons))
-    frame.dock.onDidAddPanel(() => this.host.onPanelsChange())
+    placesChanged()
+    frame.dock.onDidAddPanel(() => { placesChanged(); this.host.onPanelsChange() })
     frame.dock.onDidRemovePanel(() => {
+      placesChanged()
       this.host.onPanelsChange()
       // The last pane of a frame leaves: the frame goes with it, once dockview is done with the removal.
       queueMicrotask(() => this.removeIfEmpty(frame))
@@ -198,12 +248,15 @@ export class Desk {
 
   /** Restores a frame's dockview; if its JSON is refused, every pane it names is still opened, one by one. */
   loadView(frame: Frame, view: SerializedDockview): void {
-    try { frame.dock.fromJSON(view); return } catch (err) { console.error(`quadro ${frame.id}: layout inválido, reabrindo os painéis um a um`, err) }
-    frame.dock.clear()
-    for (const id of panelIdsOf(view)) {
-      const p = view.panels[id]!
-      frame.dock.addPanel({ id, component: p.contentComponent ?? 'terminal', tabComponent: p.tabComponent, title: p.title, params: p.params })
-    }
+    restoring++
+    try {
+      try { frame.dock.fromJSON(view); return } catch (err) { console.error(`quadro ${frame.id}: layout inválido, reabrindo os painéis um a um`, err) }
+      frame.dock.clear()
+      for (const id of panelIdsOf(view)) {
+        const p = view.panels[id]!
+        frame.dock.addPanel({ id, component: p.contentComponent ?? 'terminal', tabComponent: p.tabComponent, title: p.title, params: p.params })
+      }
+    } finally { restoring--; placesChanged() }
   }
 
   /**
@@ -577,6 +630,7 @@ export class Desk {
   /** Disposes every frame (and their panes: each terminal detaches) and removes the desk's element. */
   dispose(): void {
     liveDesks.delete(this)
+    placesChanged()
     document.removeEventListener('dragend', this.onDocumentDragEnd, true)
     this.grid.clear()
     this.grid.dispose()
@@ -585,6 +639,7 @@ export class Desk {
   }
 
   clear(): void {
+    placesChanged()
     this.grid.clear()
     this.frames.clear()
     this.activeFrameId = undefined
