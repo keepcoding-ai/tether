@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { menuTree, type MenuTreeOps, type TreeEntry } from '../../app/renderer/menu-tree.ts'
 import { stateFor, type MenuStateDocInput } from '../../app/shared/actions/index.ts'
 
-interface Item { id?: string; dynamic?: boolean; label: string; icon?: string; children?: TreeEntry<Item>[] }
+interface Item { id?: string; dynamic?: boolean; label: string; icon?: string; checked?: boolean; disabled?: boolean; children?: TreeEntry<Item>[] }
 
 const ops: MenuTreeOps<Item> = {
   closeKind: i => (i.id === 'tab.close' ? 'last' : i.id === 'pane.close' ? 'close' : undefined),
@@ -79,6 +79,26 @@ test('the strip holds the pins in the state\'s order; a group pin carries its su
   assert.deepEqual(show([t.strip[0]!.item]), ['Dormir > [Hibernar, Suspender]'])
   // A pin takes the action from nowhere.
   assert.ok(show(t.rows).includes('Espiar'))
+})
+
+test('a pinned toggle reaches the strip with its on state, and a pinned disabled row keeps its place there', () => {
+  const rows: TreeEntry<Item>[] = [
+    { id: 'pad.pause', label: 'Pausar', icon: 'pause', checked: true },
+    { id: 'pad.collapse', label: 'Recolher tudo', icon: 'minus', disabled: true },
+    { id: 'pad.refresh', label: 'Atualizar', icon: 'arrow' , checked: false },
+  ]
+  const pins = { version: 1 as const, menus: { tab: { pins: [{ id: 'pad.pause' }, { id: 'pad.collapse' }, { id: 'pad.refresh' }] } } }
+  const t = menuTree(rows, stateFor(pins, 'tab'), ops)
+  assert.deepEqual(t.strip.map(p => [p.id, p.item.checked, p.item.disabled]), [
+    ['pad.pause', true, undefined],
+    ['pad.collapse', undefined, true],
+    ['pad.refresh', false, undefined],
+  ])
+  // The same rows enabled: the strip is the same, in the same order.
+  const enabled = menuTree(rows.map(r => (r === 'sep' || 'heading' in r ? r : { ...r, disabled: undefined })), stateFor(pins, 'tab'), ops)
+  assert.deepEqual(enabled.strip.map(p => p.id), t.strip.map(p => p.id))
+  // And the menu keeps the disabled row in its place too.
+  assert.deepEqual(show(t.rows).slice(0, 3), ['Pausar', 'Recolher tudo', 'Atualizar'])
 })
 
 test('the close is never hidden nor starred, and stays the last row', () => {

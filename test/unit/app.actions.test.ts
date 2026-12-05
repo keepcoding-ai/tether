@@ -128,6 +128,17 @@ test('resolve: text is forced on a pin without icon', () => {
   assert.deepEqual(r.strip.map(p => [p.id, p.text, p.hasIcon]), [['tab.peek', true, false], ['tab.rename', false, true]])
 })
 
+test('resolve: a pinned toggle keeps its on state and a pinned disabled action keeps its place in the strip', () => {
+  const pins = (['tab.rename', 'tab.peek', 'new.note'] as const).map(id => ({ id, side: 'right' as const, mode: 'none' as const, text: false }))
+  const marked = actions.map(a => (a.id === 'tab.rename' ? { ...a, checked: true } : a.id === 'tab.peek' ? { ...a, disabled: true } : a))
+  const r = resolve(marked, groups, st({ pins }), { layout })
+  assert.deepEqual(r.strip.map(p => p.id), ['tab.rename', 'tab.peek', 'new.note'], 'the disabled pin stays at its position')
+  const action = (i: number) => (r.strip[i]!.row.kind === 'action' ? r.strip[i]!.row.action : undefined)
+  assert.equal(action(0)?.checked, true)
+  assert.equal(action(1)?.disabled, true)
+  assert.equal(where(r, 'tab.peek').body, true, 'and in the body of the menu')
+})
+
 test('resolve: unknown ids are ignored, and stateFor keeps them in the state', () => {
   const doc: MenuStateDocInput = { version: 1, menus: { tab: { pins: [{ id: 'gone.ext' }], starred: ['gone.ext'], hidden: ['gone.ext', groupId('Gone')] } } }
   const s = stateFor(doc, 'tab')
