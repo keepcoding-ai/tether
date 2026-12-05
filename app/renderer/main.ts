@@ -26,7 +26,7 @@ import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } fr
 import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import type { PaletteMode } from './palette-rules.ts'
-import { beginPaneDrag, type Desk, type DeskHost, placeStats, transferFrame, transferPanel } from './desk.ts'
+import { beginPaneDrag, type Desk, deskHolding, type DeskHost, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { DeskSet } from './desk-set.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
 import { mergeFolders, mergeProfiles, suggestFolder, suggestNoteDestination, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
@@ -278,6 +278,8 @@ const padTypes = new Map<string, PadType>()
 let sidebars: SideBars | undefined
 /** The live frames of the `frames: true` pads (one per global pad, one per desk for a desk pad): places panes live, like the desks and the drawer. */
 const framePads = new Set<FramesPad>()
+/** The pad each live pad's Desk belongs to (a pad's desk is fixed at its birth): where a pane is ends in one map read. */
+const padOfDesk = new Map<Desk, FramesPad>()
 /**
  * The pad whose frames hold the window's one focused frame; undefined while the desks (or the drawer) have it. Follows
  * where the keyboard or the pointer goes (followFocus): new panes, the shortcuts, Ctrl+K arrows and the F6 signals use it.
@@ -1862,9 +1864,8 @@ function allPanels(): IDockviewPanel[] {
 
 /** The pad whose frames hold a pane. */
 function framePadOf(slotId: string): FramesPad | undefined {
-  placeStats.scans++
-  for (const p of framePads) if (p.desk.getPanel(slotId)) return p
-  return undefined
+  const home = deskHolding(slotId)
+  return home ? padOfDesk.get(home) : undefined
 }
 
 /** The live frames of a pad (of a desk, for a desk pad). */
@@ -1884,7 +1885,7 @@ function newFramesPad(host: PadHost): FramesPad {
     deskHost: pad => deskHost(pad),
     seed: pad => { pad.desk.addPanel(emptyPanelOptions(padTargetCwd(pad) ?? paneCwdOf(currentDesk().activePanel?.id), 'layout', true)) },
     focusPane: id => focusPane(id),
-    onCreate: pad => { framePads.add(pad) },
+    onCreate: pad => { framePads.add(pad); padOfDesk.set(pad.desk, pad) },
     // A pad closed while it had the keyboard: the keyboard goes back to the desks' active pane (else it falls on <body>,
     // and the keyboard mark would sit on a tab that has no keyboard).
     onHidden: pad => {
@@ -1897,12 +1898,12 @@ function newFramesPad(host: PadHost): FramesPad {
         if (lost && id) focusPane(id)
       })
     },
-    onDispose: pad => { if (focusedPad === pad) setFocusedPad(undefined); framePads.delete(pad); refreshSessions() },
+    onDispose: pad => { if (focusedPad === pad) setFocusedPad(undefined); framePads.delete(pad); padOfDesk.delete(pad.desk); refreshSessions() },
   }, DOCK_THEME)
 }
 
 function inDrawer(slotId: string): boolean {
-  return drawer?.desk.getPanel(slotId) !== undefined
+  return drawer !== undefined && deskHolding(slotId) === drawer.desk
 }
 
 function removeAnyPanel(panel: IDockviewPanel): void {
@@ -3650,6 +3651,31 @@ const agentTabMenuProviders = new Set<{ name: string; ext: string; fn: (slotId: 
 let agentPaneSnapshot: AgentPane[] = []
 let agentPaneQueued = false
 
+/** An agent's pane where it lives now (its pad, the drawer or its desk: each one read of desk.ts's index of the panes). */
+function agentPaneAt(slot: SlotState): AgentPane | undefined {
+  const pad = framePadOf(slot.slotId)
+  const drawerPane = inDrawer(slot.slotId)
+  const deskId = drawerPane ? undefined : pad ? pad.deskId : desks.deskOf(slot.slotId)
+  return agentPaneOf(slot, {
+    paneId: slot.slotId,
+    ...(deskId !== undefined ? { deskId, deskTitle: deskName(deskId) } : {}),
+    isSystemDesk: deskId !== undefined && desks.isSystem(deskId),
+    inDrawer: drawerPane,
+    ...(pad ? { padId: pad.padId } : {}),
+  })
+}
+
+/**
+ * One slot's entry of agentPanes(), read for that slot alone (agents.get walked every agent pane per call). Nothing is
+ * cached: the answer is built from the slot and where its pane is now, so it cannot go stale.
+ */
+function agentPaneFor(slotId: string): AgentPane | undefined {
+  const slot = slots.get(slotId)
+  if (!slot || slot.kind === 'shell') return undefined
+  // A pane anywhere (a desk, the drawer, a pad) makes it a pane's entry; a live agent no pane shows is a loose one.
+  return deskHolding(slotId) ? agentPaneAt(slot) : loosePaneOf(slot)
+}
+
 /** Every pane that shows an agent's slot, with where it lives now. */
 function agentPanes(): AgentPane[] {
   barStats.agentWalks++
@@ -3662,16 +3688,7 @@ function agentPanes(): AgentPane[] {
     seen.add(panel.id)
     const slot = slots.get(panel.id)
     if (!slot || slot.kind === 'shell') continue
-    const pad = framePadOf(slot.slotId)
-    const drawerPane = inDrawer(slot.slotId)
-    const deskId = drawerPane ? undefined : pad ? pad.deskId : desks.deskOf(slot.slotId)
-    const pane = agentPaneOf(slot, {
-      paneId: slot.slotId,
-      ...(deskId !== undefined ? { deskId, deskTitle: deskName(deskId) } : {}),
-      isSystemDesk: deskId !== undefined && desks.isSystem(deskId),
-      inDrawer: drawerPane,
-      ...(pad ? { padId: pad.padId } : {}),
-    })
+    const pane = agentPaneAt(slot)
     if (pane) out.push(pane)
   }
   // Live agents no pane shows ("Sem guia") are still agents: they can own desks and panes, so extensions must see them.
@@ -6776,7 +6793,7 @@ function activateRendererExtensions(): void {
       agents: {
         register: ui => add(registerAgentUi(ui)),
         list: () => agentPanes(),
-        get: slotId => agentPanes().find(p => p.slotId === slotId),
+        get: slotId => agentPaneFor(slotId),
         nameOf: slotId => agentNames.nameOf(slotId),
         onDidChange: listener => { agentPaneListeners.add(listener); return add(toDisposable(() => { agentPaneListeners.delete(listener) })) },
         focus: slotId => focusAgentPane(slotId),

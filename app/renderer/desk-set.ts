@@ -8,7 +8,7 @@
 // strip); this file only adds the row.
 import type { AddPanelOptions, DockviewTheme, IDockviewPanel } from 'dockview-core'
 import type { Target } from './create.ts'
-import { Desk, type DeskHost, placeStats, transferFrame, transferPanel } from './desk.ts'
+import { Desk, deskHolding, type DeskHost, transferFrame, transferPanel } from './desk.ts'
 import { closeDesk, deskSeqOf, type DeskHue, type DeskInfo, insertDesk, moveDesk, nextDeskId, readDeskColor, recolorDesk, renameDesk, setDeskAsleep, touchMru } from './desks.ts'
 import { emptyDesk, isSystemDeskId, queueDesks, resolveActiveDesk, type DeskLayout, type Layout, type SystemDeskLayout } from './layout.ts'
 
@@ -218,14 +218,15 @@ export class DeskSet {
   get activePanel(): IDockviewPanel | undefined { return this.activeOrNone?.activePanel }
 
   getPanel(slotId: string): IDockviewPanel | undefined {
-    placeStats.scans++
-    for (const m of this.mounted.values()) { const p = m.desk.getPanel(slotId); if (p) return p }
-    return undefined
+    const id = this.deskOf(slotId)
+    return id !== undefined ? this.mounted.get(id)!.desk.getPanel(slotId) : undefined
   }
 
+  /** The id of the mounted desk whose frames hold the pane (desk.ts keeps which Desk holds each pane; the mounted desks are few). */
   deskOf(slotId: string): string | undefined {
-    placeStats.scans++
-    for (const [id, m] of this.mounted) if (m.desk.getPanel(slotId)) return id
+    const home = deskHolding(slotId)
+    if (!home) return undefined
+    for (const [id, m] of this.mounted) if (m.desk === home) return id
     return undefined
   }
 
