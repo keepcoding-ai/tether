@@ -123,6 +123,25 @@ export function frontmatterRange(state: EditorState): { from: number; to: number
   return first && first.name === 'Frontmatter' ? { from: first.from, to: first.to } : null
 }
 
+/** What the frontmatter widget of the rich mode draws: its top-level keys, and whether the block is folded to one line. */
+export interface MdFrontmatterModel { keys: string[]; collapsed: boolean }
+
+const FM_KEY = /^([A-Za-z0-9_$][\w$.-]*)[ \t]*:(?:[ \t]|$)/
+
+/**
+ * Names of the top-level keys of a frontmatter block, given its whole source (fences included): the body lines that
+ * start at column 0 with `name:`. Indented lines, list items, comments and quoted keys are not top-level names.
+ */
+export function frontmatterKeys(source: string): string[] {
+  const body = source.split('\n').slice(1, -1)
+  const out: string[] = []
+  for (const line of body) {
+    const m = FM_KEY.exec(stripCr(line))
+    if (m) out.push(m[1]!)
+  }
+  return out
+}
+
 // ---------------------------------------------------------------- headings
 
 const HEADING = /^(?:ATX|Setext)Heading(\d)$/

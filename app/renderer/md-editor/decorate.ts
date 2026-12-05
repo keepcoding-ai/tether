@@ -2,14 +2,14 @@
 //   formatted  every marker stays visible, dimmed; headings, emphasis, code, links, quotes, lists, frontmatter styled
 //   rich       markers off the revealed lines (reveal.ts) are replaced by nothing or by a widget; tables become a
 //              rendered block, tasks a clickable box, bullets a glyph, the fence opener a language label
-// Inline and line decorations cover only the viewport (a ViewPlugin); rendered tables change the vertical layout, which
-// only a StateField may do, and come from a field that walks the block structure alone.
+// Inline and line decorations cover only the viewport (a ViewPlugin); rendered tables and the folded frontmatter change
+// the vertical layout, which only a StateField may do, and come from a field that walks the block structure alone.
 // Widgets are built by an injected WidgetKit (widgets.ts in the editor), so this module stays free of the DOM.
 import { Facet, StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate, type WidgetType } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import type { SyntaxNode } from '@lezer/common'
-import { fallbackColorize, inLiteral, tableModel, wikilinks, yamlTokens, type Colorize, type MdTableLoose, type MdTableModel, type MdToken } from './syntax.ts'
+import { fallbackColorize, frontmatterKeys, inLiteral, tableModel, wikilinks, yamlTokens, type Colorize, type MdFrontmatterModel, type MdTableLoose, type MdTableModel, type MdToken } from './syntax.ts'
 import { claimedByMarkdown, foundField, unclaimed } from './links.ts'
 import { lineRevealed, rangeRevealed, revealField, type LineRanges } from './reveal.ts'
 import { AsyncCodeCache, fenceLanguage, type CodeTokens } from './code-tokens.ts'
@@ -21,9 +21,13 @@ export interface WidgetKit {
   task(checked: boolean): WidgetType
   fenceLabel(lang: string): WidgetType
   table(model: MdTableModel): WidgetType
+  /** Collapsed: the one-line block that stands for the whole frontmatter; else the toggle drawn on its opening fence. */
+  frontmatter(model: MdFrontmatterModel): WidgetType
 }
 
 export const modeFacet = Facet.define<DecoratedMode, DecoratedMode>({ combine: v => v[0] ?? 'formatted' })
+/** The rich mode folds the frontmatter to one line (absent: unfolded); the formatted mode ignores it. */
+export const collapseFrontmatterFacet = Facet.define<boolean, boolean>({ combine: v => v[0] ?? false })
 export const widgetKitFacet = Facet.define<WidgetKit, WidgetKit | null>({ combine: v => v[0] ?? null })
 export const colorizeFacet = Facet.define<Colorize, Colorize>({ combine: v => v[0] ?? fallbackColorize })
 /** The asynchronous colourer of fenced code (code-tokens.ts); absent: the synchronous one above alone. */
@@ -61,6 +65,17 @@ function tableRenders(state: EditorState, n: SyntaxNode, lines: LineRanges): boo
   if (doc.lineAt(n.from).from !== n.from || doc.lineAt(n.to).to !== n.to) return false
   const [a, b] = tableLinesOf(state, n)
   return !rangeRevealed(lines, a, b)
+}
+
+/**
+ * The frontmatter folds to its one-line widget in rich mode when the option is on and no revealed line touches it,
+ * the opening fence excepted: a note opens with the cursor at offset 0, inside the block, and must still open folded.
+ */
+function frontmatterFolds(state: EditorState, n: SyntaxNode, lines: LineRanges): boolean {
+  if (state.facet(modeFacet) !== 'rich' || !state.facet(collapseFrontmatterFacet)) return false
+  const doc = state.doc
+  if (n.from !== 0 || doc.lineAt(n.to).to !== n.to) return false
+  return !rangeRevealed(lines, doc.lineAt(n.from).number + 1, doc.lineAt(n.to).number)
 }
 
 const LIST = new Set(['BulletList', 'OrderedList'])
@@ -157,6 +172,13 @@ export function buildInline(state: EditorState, from: number, to: number, cache 
       switch (name) {
         case 'Document': return undefined
         case 'Frontmatter': {
+          if (rich && kit && frontmatterFolds(state, n.node, revealedLines)) return false
+          // Rich: the fold toggle sits at the end of the opening fence (absolutely placed by the stylesheet, so the YAML
+          // columns never move); it shows the option's value, which the source may override while the selection is in it.
+          if (rich && kit && a >= from && a <= to) {
+            const open = doc.lineAt(a)
+            out.push(Decoration.widget({ widget: kit.frontmatter({ keys: [], collapsed: state.facet(collapseFrontmatterFacet) }), side: 1 }).range(open.to))
+          }
           eachLine(a, b, (lf, ln, first, last) => {
             lineCls(lf, 'md-fm', ...(first ? ['md-fm-open'] : []), ...(last ? ['md-fm-close'] : []))
             const text = doc.line(ln).text
@@ -364,14 +386,32 @@ function looseInTable(state: EditorState, from: number, to: number): MdTableLoos
   return unclaimed(inside, claimedByMarkdown(state, from, to)).map(l => ({ offset: l.from - from, text: state.sliceDoc(l.from, l.to), ref: l.ref }))
 }
 
-/** Rendered tables (rich mode): block replacements over whole lines, from the block structure of the whole document. */
-export function buildTables(state: EditorState): DecorationSet {
+/** The block replacements of the rich mode; `atomic` holds the ones the cursor steps over as one unit. */
+export interface Blocks { deco: DecorationSet; atomic: DecorationSet }
+const NO_BLOCKS: Blocks = { deco: Decoration.none, atomic: Decoration.none }
+
+/**
+ * Block replacements of the rich mode over whole lines, from the block structure of the whole document: rendered
+ * tables, and the folded frontmatter. A table is entered by the cursor (which turns it back into source); the folded
+ * frontmatter is atomic up to the start of the next line, so the arrows step over it and the cursor never lands on
+ * its last line, which would unfold it.
+ */
+export function buildBlocks(state: EditorState): Blocks {
   const kit = state.facet(widgetKitFacet)
-  if (!kit || state.facet(modeFacet) !== 'rich') return Decoration.none
+  if (!kit || state.facet(modeFacet) !== 'rich') return NO_BLOCKS
   const lines = state.field(revealField, false)?.lines ?? []
   const out: Range<Decoration>[] = []
+  const atomic: Range<Decoration>[] = []
   syntaxTree(state).iterate({
     enter(n) {
+      if (n.name === 'Frontmatter') {
+        if (frontmatterFolds(state, n.node, lines)) {
+          const keys = frontmatterKeys(state.sliceDoc(n.from, n.to))
+          out.push(Decoration.replace({ widget: kit.frontmatter({ keys, collapsed: true }), block: true }).range(n.from, n.to))
+          atomic.push(HIDDEN.range(n.from, Math.min(state.doc.length, n.to + 1)))
+        }
+        return false
+      }
       if (n.name === 'Table') {
         if (tableRenders(state, n.node, lines)) {
           const model = tableModel(state, n.node)
@@ -383,16 +423,16 @@ export function buildTables(state: EditorState): DecorationSet {
       return n.name === 'Document' || n.name === 'Blockquote' || LIST.has(n.name) || n.name === 'ListItem' ? undefined : false
     },
   })
-  return Decoration.set(out)
+  return { deco: Decoration.set(out), atomic: Decoration.set(atomic) }
 }
 
-const tableField = StateField.define<DecorationSet>({
-  create: buildTables,
+const blockField = StateField.define<Blocks>({
+  create: buildBlocks,
   update(value, tr) {
-    const changed = tr.docChanged || tr.startState.field(foundField, false) !== tr.state.field(foundField, false) || tr.startState.field(revealField, false) !== tr.state.field(revealField, false) || syntaxTree(tr.startState) !== syntaxTree(tr.state)
-    return changed ? buildTables(tr.state) : value
+    const changed = tr.docChanged || tr.startState.field(foundField, false) !== tr.state.field(foundField, false) || tr.startState.field(revealField, false) !== tr.state.field(revealField, false) || tr.startState.facet(collapseFrontmatterFacet) !== tr.state.facet(collapseFrontmatterFacet) || syntaxTree(tr.startState) !== syntaxTree(tr.state)
+    return changed ? buildBlocks(tr.state) : value
   },
-  provide: f => EditorView.decorations.from(f),
+  provide: f => [EditorView.decorations.from(f, b => b.deco), EditorView.atomicRanges.of(view => view.state.field(f, false)?.atomic ?? Decoration.none)],
 })
 
 const inlinePlugin = ViewPlugin.fromClass(class {
@@ -420,7 +460,7 @@ const inlinePlugin = ViewPlugin.fromClass(class {
   }
   update(u: ViewUpdate): void {
     // The plugin instance survives a switch between the decorated modes (same plugin, new facet value): rebuild then too.
-    const facetsChanged = u.startState.facet(modeFacet) !== u.state.facet(modeFacet) || u.startState.facet(widgetKitFacet) !== u.state.facet(widgetKitFacet) || u.startState.facet(colorizeFacet) !== u.state.facet(colorizeFacet) || u.startState.facet(codeTokensFacet) !== u.state.facet(codeTokensFacet)
+    const facetsChanged = u.startState.facet(modeFacet) !== u.state.facet(modeFacet) || u.startState.facet(widgetKitFacet) !== u.state.facet(widgetKitFacet) || u.startState.facet(colorizeFacet) !== u.state.facet(colorizeFacet) || u.startState.facet(codeTokensFacet) !== u.state.facet(codeTokensFacet) || u.startState.facet(collapseFrontmatterFacet) !== u.state.facet(collapseFrontmatterFacet)
     const codeReady = u.transactions.some(tr => tr.effects.some(e => e.is(codeTokensReady)))
     if (facetsChanged || codeReady || u.docChanged || u.viewportChanged || u.startState.field(revealField, false) !== u.state.field(revealField, false) || syntaxTree(u.startState) !== syntaxTree(u.state)) {
       if (u.startState.facet(codeTokensFacet) !== u.state.facet(codeTokensFacet)) this.codeCache.clear()
@@ -447,5 +487,5 @@ export function refreshCodeTokens(view: EditorView): void {
 /** The extensions of one mode; raw has none. Swapped through a compartment, so the document and history never change. */
 export function modeExtension(mode: 'raw' | DecoratedMode): Extension {
   if (mode === 'raw') return []
-  return [modeFacet.of(mode), inlinePlugin, mode === 'rich' ? tableField : []]
+  return [modeFacet.of(mode), inlinePlugin, mode === 'rich' ? blockField : []]
 }

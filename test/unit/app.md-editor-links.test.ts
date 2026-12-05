@@ -105,14 +105,14 @@ test('normalizeFound keeps whole spans inside the text, in order', () => {
 })
 
 test('a loose link inside a table reaches the rendered table model, relative to the table, and not a link markdown claims', async () => {
-  const { buildTables, modeExtension, widgetKitFacet } = await import('../../app/renderer/md-editor/decorate.ts')
+  const { buildBlocks, modeExtension, widgetKitFacet } = await import('../../app/renderer/md-editor/decorate.ts')
   const doc = 'intro\n\n| a | b |\n|---|---|\n| tether://tab/1 | [x](https://e.x) |\n'
   const seen: Array<{ offset: number; text: string; ref: unknown }[] | undefined> = []
-  const kit = { bullet: () => ({}), task: () => ({}), fenceLabel: () => ({}), table: (m: { loose?: never }) => { seen.push(m.loose); return { toDOM: () => document, eq: () => false, updateDOM: () => false, estimatedHeight: 0, lineBreaks: 0, ignoreEvent: () => true, coordsAt: () => null, destroy() {}, compare: () => false } } }
+  const kit = { bullet: () => ({}), task: () => ({}), fenceLabel: () => ({}), frontmatter: () => ({}), table: (m: { loose?: never }) => { seen.push(m.loose); return { toDOM: () => document, eq: () => false, updateDOM: () => false, estimatedHeight: 0, lineBreaks: 0, ignoreEvent: () => true, coordsAt: () => null, destroy() {}, compare: () => false } } }
   const found = [at(doc, 'tether://tab/1'), at(doc, 'https://e.x')]
   const s = EditorState.create({ doc, extensions: [mdLanguageSupport(), foundField.init(() => found), widgetKitFacet.of(kit as never), modeExtension('rich')] })
   ensureSyntaxTree(s, s.doc.length, 5000)
-  buildTables(s)
+  buildBlocks(s)
   const tableStart = doc.indexOf('| a')
   assert.deepEqual(seen[0], [{ offset: doc.indexOf('tether://') - tableStart, text: 'tether://tab/1', ref: 'tether://tab/1' }])
 })

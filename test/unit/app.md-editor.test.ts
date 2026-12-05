@@ -9,7 +9,7 @@ import {
   changeOrigin, externalSpec, fallbackColorize, frontmatterEnd, frontmatterRange, headings, linkAt, mdLanguageSupport,
   minimalChange, refineChanges, tableModel, taskToggle, wikilinks, yamlTokens,
 } from '../../app/renderer/md-editor/syntax.ts'
-import { buildInline, buildTables, modeExtension } from '../../app/renderer/md-editor/decorate.ts'
+import { buildInline, buildBlocks, modeExtension } from '../../app/renderer/md-editor/decorate.ts'
 import { rootLook } from '../../app/renderer/md-editor/editor.ts'
 import { revealField, selectionLines, setPointerHeld } from '../../app/renderer/md-editor/reveal.ts'
 
@@ -146,7 +146,7 @@ test('switching modes keeps text, selection and undo history; every mode builds 
       const built = buildInline(s, 0, s.doc.length)
       assert.ok(built.deco.size > 0)
       if (m === 'rich') assert.ok(built.atomic.size > 0, 'rich hides markers off the cursor lines')
-      buildTables(s)
+      buildBlocks(s)
     }
   }
   let undone: EditorState | null = null

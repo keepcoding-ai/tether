@@ -1,15 +1,17 @@
-// The DOM widgets of the rich mode: bullet glyph, task box, fence language label, rendered table.
+// The DOM widgets of the rich mode: bullet glyph, task box, fence language label, rendered table, frontmatter fold.
 // Every widget is built from text alone (never innerHTML), and a task box writes exactly one character.
 import { EditorSelection } from '@codemirror/state'
 import { EditorView, WidgetType } from '@codemirror/view'
 import type { WidgetKit } from './decorate.ts'
-import { taskToggle, type MdInline, type MdLinkTarget, type MdTableModel } from './syntax.ts'
+import { taskToggle, type MdFrontmatterModel, type MdInline, type MdLinkTarget, type MdTableModel } from './syntax.ts'
 
 export interface WidgetHost {
   /** A mouse event on a link of a rendered table; true: the host took it (a link gesture), else it is the table's own. */
   link(target: MdLinkTarget, ev: MouseEvent): boolean
   /** The one-line tip of a link, shown as the browser's title when the pointer rests on it. */
   tip?(target: MdLinkTarget): string | undefined
+  /** A press on the frontmatter fold: `collapsed` is the state asked for (the inverse of the one shown). */
+  toggleFrontmatter?(collapsed: boolean): void
 }
 
 const BULLETS = ['•', '◦', '▪']
@@ -206,11 +208,63 @@ class TableWidget extends WidgetType {
   }
 }
 
+/**
+ * The frontmatter fold. Collapsed: a block standing for the whole frontmatter, one line with a chevron and the names
+ * of the top-level keys; a press anywhere on it asks to unfold. Expanded: the chevron alone, at the end of the opening
+ * fence. Neither changes the editor's state: the press only asks the host (WidgetHost.toggleFrontmatter), which decides.
+ */
+class FrontmatterWidget extends WidgetType {
+  readonly model: MdFrontmatterModel
+  readonly host: WidgetHost
+  constructor(model: MdFrontmatterModel, host: WidgetHost) {
+    super()
+    this.model = model
+    this.host = host
+  }
+  override toDOM(view: EditorView): HTMLElement {
+    const doc = view.dom.ownerDocument
+    const { collapsed, keys } = this.model
+    const chevron = doc.createElement('button')
+    chevron.type = 'button'
+    chevron.tabIndex = -1
+    chevron.className = 'md-fm-chevron'
+    chevron.textContent = collapsed ? '▸' : '▾'
+    chevron.setAttribute('aria-expanded', String(!collapsed))
+    chevron.title = collapsed ? 'Expandir frontmatter' : 'Recolher frontmatter'
+    let el: HTMLElement = chevron
+    if (collapsed) {
+      el = doc.createElement('div')
+      el.className = 'md-fm-collapsed'
+      const names = doc.createElement('span')
+      names.className = 'md-fm-keys'
+      names.textContent = keys.length ? keys.join(' · ') : 'frontmatter'
+      el.append(chevron, names)
+    }
+    // mousedown, not click: the editor must not move the selection (which could unfold the block) for a toggle.
+    el.addEventListener('mousedown', e => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.button === 0) this.host.toggleFrontmatter?.(!collapsed)
+    })
+    return el
+  }
+  override eq(o: FrontmatterWidget): boolean {
+    return o.model.collapsed === this.model.collapsed && o.model.keys.join('\n') === this.model.keys.join('\n')
+  }
+  override get estimatedHeight(): number {
+    return this.model.collapsed ? 30 : -1
+  }
+  override ignoreEvent(): boolean {
+    return true
+  }
+}
+
 export function createWidgetKit(host: WidgetHost): WidgetKit {
   return {
     bullet: depth => new BulletWidget(depth),
     task: checked => new TaskWidget(checked),
     fenceLabel: lang => new FenceLabelWidget(lang),
     table: model => new TableWidget(model, host),
+    frontmatter: model => new FrontmatterWidget(model, host),
   }
 }
