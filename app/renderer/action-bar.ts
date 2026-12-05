@@ -55,7 +55,7 @@ export interface ActionBar { readonly element: HTMLElement; refresh(): void; dis
  * What the bars did since the last reset (the e2e of a pin reads it through `window.__tether.actionBars()`): live bars,
  * refreshes, `entries()` calls and measures (fits that read the bar's width), with the time spent in each part.
  */
-export const barStats = { live: 0, refreshes: 0, entries: 0, entriesMs: 0, noteMs: 0, measures: 0, fitMs: 0, refreshMs: 0, menuRedraws: 0, menuRedrawMs: 0 }
+export const barStats = { live: 0, refreshes: 0, entries: 0, entriesMs: 0, noteMs: 0, measures: 0, fitMs: 0, refreshMs: 0, menuRedraws: 0, menuRedrawMs: 0, agentWalks: 0, entriesWalks: 0 }
 /** Zeroes the counters (the live count stays). */
 export function resetBarStats(): void {
   for (const k of Object.keys(barStats) as (keyof typeof barStats)[]) if (k !== 'live') barStats[k] = 0
@@ -180,7 +180,9 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     const active = document.activeElement
     const focusKey = active instanceof HTMLElement && bar.contains(active) ? (active === more ? '' : active.dataset.id) : undefined
     barStats.entries++
+    const walks = barStats.agentWalks
     const entries = o.entries()
+    barStats.entriesWalks += barStats.agentWalks - walks
     const t1 = performance.now()
     barStats.entriesMs += t1 - t0
     preset = presetPins(entries)

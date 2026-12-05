@@ -5,7 +5,7 @@
 // header through the real UI (the ⋮ of the visible header, the row's pin mark). The checks are on COUNTS, independent of the
 // machine:
 //   A. bars refreshed at the pin (only the visible bars of the pinned surface);
-//   B. entries() calls (as many as the refreshes, no more);
+//   B. entries() calls (as many as the refreshes, no more), and the walks of every agent pane each one costs (two, not one per pane);
 //   C. measures (fits that read a bar's width) and layout reads (clientWidth, getBoundingClientRect, getComputedStyle) in the window;
 //   D. correctness: the pin is in the visible header at once, and in every other desk's header when that desk is shown; unpinned,
 //      it leaves them all the same way.
@@ -24,7 +24,7 @@ import { startDaemon } from '../../src/daemon/server.ts'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
 
-type BarStats = { live: number; refreshes: number; entries: number; entriesMs: number; noteMs: number; measures: number; fitMs: number; refreshMs: number; menuRedraws: number; menuRedrawMs: number }
+type BarStats = { live: number; refreshes: number; entries: number; entriesMs: number; noteMs: number; measures: number; fitMs: number; refreshMs: number; menuRedraws: number; menuRedrawMs: number; agentWalks: number; entriesWalks: number }
 type Hooks = {
   panelIds(): string[]
   desks(): { id: string; panes: string[] }[]
@@ -53,6 +53,11 @@ const HEADER = '.tab-actions .action-bar'
 const MAX_LAYOUT_READS = 60
 /** Fits that read the width, per bar seen: the refresh's own, and the room observer's when the new pin changed the host's width. */
 const MEASURES_PER_SEEN = 2
+/**
+ * Walks of every agent pane (main.ts agentPanes) per entries(): a pane's menu reads the ownership facts twice (the rows on top
+ * and the "Agente" group), each one walk; a walk per pane in the facts (agents.get) made it panes x walks.
+ */
+const WALKS_PER_ENTRIES = 2
 
 const frames = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>(r => { window.requestAnimationFrame(() => { window.requestAnimationFrame(() => r()) }) }))
 
@@ -192,7 +197,7 @@ test('perf: pinning one item refreshes only the visible bars of its surface, and
     const report = [
       `scenario: ${DESKS} desks x ${PANES_PER_DESK} agent panes; ${totalBars} action bars in the document (${stats.live} live), ${seen} header bar(s) seen; pinned "${target}" on the pane header`,
       `A. bars refreshed: ${stats.refreshes} (limit ${seen})`,
-      `B. entries() calls: ${stats.entries} (limit ${seen}); ${f(stats.entriesMs)} ms in entries(), ${f(stats.noteMs)} ms in noteSurface, ${f(stats.refreshMs)} ms in refresh in all`,
+      `B. entries() calls: ${stats.entries} (limit ${seen}); ${f(stats.entriesMs)} ms in entries(), ${f(stats.noteMs)} ms in noteSurface, ${f(stats.refreshMs)} ms in refresh in all; walks of every agent pane in entries(): ${stats.entriesWalks} (limit ${stats.entries * WALKS_PER_ENTRIES}; ${stats.agentWalks} in the window)`,
       `C. measures (fits that read the width): ${stats.measures} (limit ${seen * MEASURES_PER_SEEN}), ${f(stats.fitMs)} ms; layout reads in the window: ${layoutReads} (clientWidth ${reads.clientWidth}, getBoundingClientRect ${reads.rect}, getComputedStyle ${reads.style}; limit ${MAX_LAYOUT_READS})`,
       `   open menu redraws: ${stats.menuRedraws}, ${f(stats.menuRedrawMs)} ms`,
       `   TaskDuration ${ms('TaskDuration')} ms, ScriptDuration ${ms('ScriptDuration')} ms, RecalcStyleDuration ${ms('RecalcStyleDuration')} ms, LayoutDuration ${ms('LayoutDuration')} ms, RecalcStyleCount +${b.RecalcStyleCount! - a.RecalcStyleCount!}, LayoutCount +${b.LayoutCount! - a.LayoutCount!}`,
@@ -203,6 +208,7 @@ test('perf: pinning one item refreshes only the visible bars of its surface, and
     const failed: string[] = []
     if (stats.refreshes > seen) failed.push(`A: ${stats.refreshes} bars refreshed (≤ ${seen})`)
     if (stats.entries > seen) failed.push(`B: ${stats.entries} entries() calls (≤ ${seen})`)
+    if (stats.entriesWalks > stats.entries * WALKS_PER_ENTRIES) failed.push(`B: ${stats.entriesWalks} walks of every agent pane for ${stats.entries} entries() (≤ ${stats.entries * WALKS_PER_ENTRIES})`)
     if (stats.measures > seen * MEASURES_PER_SEEN) failed.push(`C: ${stats.measures} measures (≤ ${seen * MEASURES_PER_SEEN})`)
     if (layoutReads > MAX_LAYOUT_READS) failed.push(`C: ${layoutReads} layout reads (≤ ${MAX_LAYOUT_READS})`)
     if (missing.length) failed.push(`D: the pin is missing in the header of ${missing.join(', ')} once shown`)

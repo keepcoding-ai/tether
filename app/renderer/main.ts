@@ -26,7 +26,7 @@ import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } fr
 import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import type { PaletteMode } from './palette-rules.ts'
-import { beginPaneDrag, type Desk, type DeskHost, transferFrame, transferPanel } from './desk.ts'
+import { beginPaneDrag, type Desk, type DeskHost, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { DeskSet } from './desk-set.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
 import { mergeFolders, mergeProfiles, suggestFolder, suggestNoteDestination, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
@@ -1862,6 +1862,7 @@ function allPanels(): IDockviewPanel[] {
 
 /** The pad whose frames hold a pane. */
 function framePadOf(slotId: string): FramesPad | undefined {
+  placeStats.scans++
   for (const p of framePads) if (p.desk.getPanel(slotId)) return p
   return undefined
 }
@@ -3651,6 +3652,7 @@ let agentPaneQueued = false
 
 /** Every pane that shows an agent's slot, with where it lives now. */
 function agentPanes(): AgentPane[] {
+  barStats.agentWalks++
   const out: AgentPane[] = []
   // Walks the open panes, not every slot on disk (hundreds of closed ones): each findPanel of a slot without a pane
   // searched every desk, the drawer and every pad, on every state event.
@@ -6019,8 +6021,8 @@ declare global {
       toggleProjectPin(path: string): void
       /** A known slot's pane on the visible desk, without starting it (an agent created with start:false stays still). */
       addSlotPane(slotId: string): void
-      /** What the action bars did since `reset` (app/renderer/action-bar.ts barStats); `reset` zeroes it first. */
-      actionBars(reset?: boolean): typeof barStats
+      /** What the action bars did since `reset` (app/renderer/action-bar.ts barStats), with the searches of where panes live (desk.ts placeStats); `reset` zeroes them first. */
+      actionBars(reset?: boolean): typeof barStats & { placeScans: number }
       /** Closes a pane without asking (the slot stays, in "Slots fechados"). */
       detachPane(slotId: string): void
       describePane(id: string): PaneInfo | undefined
@@ -6244,7 +6246,7 @@ function setupTestHooks(): void {
     unpinProject: path => setWorkspace(unpinFolder(workspaceState, path, CASE_INSENSITIVE)),
     toggleProjectPin: path => setWorkspace(togglePin(workspaceState, path, CASE_INSENSITIVE)),
     addSlotPane: slotId => { const s = slots.get(slotId); if (s && !findPanel(slotId)) addPanel(s).api.setActive() },
-    actionBars: reset => { const out = { ...barStats }; if (reset) resetBarStats(); return out },
+    actionBars: reset => { const out = { ...barStats, placeScans: placeStats.scans }; if (reset) { resetBarStats(); placeStats.scans = 0 } return out },
     detachPane: slotId => { void closePanel(slotId, { ask: false }) },
     describePane: id => describePane(id),
     fontSize: () => appearance.fontSize,

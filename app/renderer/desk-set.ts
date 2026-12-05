@@ -8,7 +8,7 @@
 // strip); this file only adds the row.
 import type { AddPanelOptions, DockviewTheme, IDockviewPanel } from 'dockview-core'
 import type { Target } from './create.ts'
-import { Desk, type DeskHost, transferFrame, transferPanel } from './desk.ts'
+import { Desk, type DeskHost, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { closeDesk, deskSeqOf, type DeskHue, type DeskInfo, insertDesk, moveDesk, nextDeskId, readDeskColor, recolorDesk, renameDesk, setDeskAsleep, touchMru } from './desks.ts'
 import { emptyDesk, isSystemDeskId, queueDesks, resolveActiveDesk, type DeskLayout, type Layout, type SystemDeskLayout } from './layout.ts'
 
@@ -218,11 +218,13 @@ export class DeskSet {
   get activePanel(): IDockviewPanel | undefined { return this.activeOrNone?.activePanel }
 
   getPanel(slotId: string): IDockviewPanel | undefined {
+    placeStats.scans++
     for (const m of this.mounted.values()) { const p = m.desk.getPanel(slotId); if (p) return p }
     return undefined
   }
 
   deskOf(slotId: string): string | undefined {
+    placeStats.scans++
     for (const [id, m] of this.mounted) if (m.desk.getPanel(slotId)) return id
     return undefined
   }

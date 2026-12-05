@@ -55,6 +55,12 @@ export interface DeskHost {
 const liveDesks = new Set<Desk>()
 
 /**
+ * Searches of where a pane lives that look through every desk or pad (not one place): read by the e2e of a tab switch
+ * through `window.__tether.actionBars()`, where they must not grow with the number of panes.
+ */
+export const placeStats = { scans: 0 }
+
+/**
  * Starts, from any element (a row of the panel pad's manager), the drag a pane's own tab would start: the same transfer
  * (dockview's PanelTransfer of the pane's frame and group), so every place that takes a dragged tab (a frame's groups
  * and edges, a desk's outer edge, an empty frame, a pad, the drawer) takes this one. False when the pane is not in a frame.
