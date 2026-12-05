@@ -12,6 +12,7 @@ import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-co
 import { FitAddon } from '@xterm/addon-fit'
 import type { Terminal } from '@xterm/xterm'
 import type { ContextMenuEntry, Disposable, PadView, ProcAttachment, TetherUi } from '../../app/renderer/ext-api.ts'
+import { createActionBar, type ActionBar } from '../../app/renderer/action-bar.ts'
 import { icon } from '../../app/renderer/icons.ts'
 import { createTerminal } from '../../app/renderer/panel.ts'
 import { terminalLinkProvider } from '../../app/renderer/terminal-links.ts'
@@ -174,34 +175,51 @@ export function activate(ui: TetherUi): IDisposable[] {
       run: () => { void runMenu(p.name, a) },
     }))
 
-  /** The row's (and the card's) labelled buttons, then the "⋯". */
-  function actionBar(p: ProcState, opts: { inPane?: boolean } = {}): HTMLElement {
-    const bar = el('div', 'pr-actions')
+  /** The surfaces of the bars: every row of the pad shares one (a pin moved on one row moves on all), the card has its own. */
+  const ROW_SURFACE = 'ext:processes:row'
+  const CARD_SURFACE = 'ext:processes:card'
+  const ACTION_ICONS: Record<RowAction, string> = { output: 'terminal-window', restart: 'arrow-clockwise', stop: 'stop-circle', start: 'play' }
+
+  /** The row's labelled actions as the bar's rows (pinned as texts; stop in danger), then the menu's rows. */
+  function barEntries(p: ProcState, opts: { inPane?: boolean } = {}): ContextMenuEntry[] {
+    const busy = !!rowOf(p.name).busy
+    const acts: ContextMenuEntry[] = rowActions(p)
+      .filter(a => !(opts.inPane && a === 'output'))
+      .map(a => ({
+        id: `processes.${a}`, icon: ACTION_ICONS[a], label: ACTION_LABELS[a], pin: 'primary' as const,
+        ...(a === 'stop' ? { danger: true } : {}), ...(busy ? { disabled: true } : {}),
+        run: () => { void runAction(p.name, a) },
+      }))
+    return [...acts, 'sep', ...menuEntries(p, opts)]
+  }
+
+  /**
+   * The row's (and the card's) action bar, or its forget confirmation. The bar is kept in `sink` so the draw that replaces it
+   * disposes it (its observers and its menu-state subscription): the pad is rebuilt on every process event.
+   */
+  function actionBar(p: ProcState, sink: ActionBar[], opts: { inPane?: boolean } = {}): HTMLElement {
+    const box = el('div', 'pr-actions')
     const row = rowOf(p.name)
     if (row.confirmForget) {
-      bar.dataset.role = 'confirm'
-      bar.append(el('span', 'pr-confirm', FORGET_CONFIRM),
+      box.dataset.role = 'confirm'
+      box.append(el('span', 'pr-confirm', FORGET_CONFIRM),
         keyed(button('pr-btn danger', 'Esquecer', () => { void forget(p.name) }), 'forget-yes'),
         keyed(button('pr-btn', 'Cancelar', () => { row.confirmForget = false; redraw() }), 'forget-no'))
-      return bar
+      return box
     }
-    for (const a of rowActions(p)) {
-      if (opts.inPane && a === 'output') continue
-      const b = button(`pr-btn${a === 'stop' ? ' quiet-danger' : ''}`, ACTION_LABELS[a], () => { void runAction(p.name, a) })
-      b.dataset.action = a
-      b.disabled = !!row.busy
-      bar.append(b)
-    }
-    const more = button('pr-more', '', () => {
-      const r = more.getBoundingClientRect()
-      ui.menus.context(r.left, r.bottom + 2, menuEntries(p, opts))
+    const bar = createActionBar({
+      entries: () => barEntries(p, opts),
+      label: `Ações de ${p.name}`,
+      surface: opts.inPane ? CARD_SURFACE : ROW_SURFACE,
+      moreLabel: `Mais ações de ${p.name}`,
+      actions: { 'processes.output': 'output', 'processes.restart': 'restart', 'processes.stop': 'stop', 'processes.start': 'start' },
+      openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? barEntries(p, opts), opener, { menu: opts.inPane ? 'card' : 'row', strip: false, preset: true }),
     })
-    more.append(icon('dots-three'))
-    more.title = 'Mais ações'
-    more.dataset.action = 'more'
-    more.setAttribute('aria-label', `Mais ações de ${p.name}`)
-    bar.append(more)
-    return bar
+    const more = bar.element.querySelector<HTMLElement>('.ab-more')
+    if (more) more.dataset.action = 'more'
+    sink.push(bar)
+    box.append(bar.element)
+    return box
   }
 
   /** An author's chip: the panel's current name; a click brings the agent's pane forward. */
@@ -327,9 +345,13 @@ export function activate(ui: TetherUi): IDisposable[] {
         fixed: scope => named(scope === 'head' ? '.pr-chipbtn[data-view]' : '.pr-ports-bar button'),
       }
     }
+    /** The bars of the rows on screen: disposed when the tree is rebuilt or the pad goes. */
+    private bars: ActionBar[] = []
     draw(): void {
       this.saveScroll()
       const focus = this.focusKey()
+      for (const b of this.bars) b.dispose()
+      this.bars = []
       const list = ui.procs.list()
       const now = Date.now()
       const root = el('div', 'pr-pad-in')
@@ -415,7 +437,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       if (p.status === 'failed' && p.error) row.append(el('div', 'pr-err', p.error))
       if (r.waitingUntil) { const w = el('div', 'pr-wait', waitingText(r.waitingUntil)); w.dataset.role = 'waiting'; row.append(w) }
       if (r.error) { const e = el('div', 'pr-err', r.error); e.dataset.role = 'error'; row.append(e) }
-      row.append(actionBar(p))
+      row.append(actionBar(p, this.bars))
       return row
     }
     private drawPorts(body: HTMLElement): void {
@@ -439,7 +461,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       }
       body.append(table)
     }
-    dispose(): void { pads.delete(this); syncClock() }
+    dispose(): void { pads.delete(this); syncClock(); for (const b of this.bars) b.dispose(); this.bars = [] }
   }
 
   // ---------- the output pane ----------
@@ -600,7 +622,10 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
 
     /** The card: name, state, ports, who started it, uses, memory and the row's actions. */
+    private bars: ActionBar[] = []
     paint(): void {
+      for (const b of this.bars) b.dispose()
+      this.bars = []
       const p = this.forgotten ? undefined : ui.procs.get(this.name)
       this.element.dataset.forgotten = String(!p)
       const top = el('div', 'pr-card-l1')
@@ -625,7 +650,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         const r = rowOf(p.name)
         if (r.waitingUntil) lines.push(el('div', 'pr-wait', waitingText(r.waitingUntil)))
         if (r.error) lines.push(el('div', 'pr-err', r.error))
-        lines.push(actionBar(p, { inPane: true }))
+        lines.push(actionBar(p, this.bars, { inPane: true }))
         if (p.card.description) this.card.title = p.card.description
       }
       this.card.replaceChildren(...lines)
@@ -649,6 +674,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     dispose(): void {
       this.disposed = true
       this.gen++
+      for (const b of this.bars) b.dispose()
+      this.bars = []
       this.attachment?.dispose()
       this.ro?.disconnect()
       clearTimeout(this.fitTimer)

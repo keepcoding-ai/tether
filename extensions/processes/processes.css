@@ -43,6 +43,8 @@
 .pr-err { padding-left: 18px; font-size: 12px; color: var(--err); white-space: pre-wrap; }
 .pr-wait { padding-left: 18px; font-size: 12px; color: var(--warn); }
 .pr-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 0 0 18px; }
+/* The row's action bar (app/renderer/action-bar.ts): left under the row, its own room is the row's width. */
+.pr-actions .action-bar { margin-left: 0; justify-content: flex-start; }
 .pr-btn { height: 24px; padding: 0 10px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: 12px var(--ui); cursor: pointer; white-space: nowrap; }
 .pr-btn:hover:not(:disabled) { background: var(--bg-hover); }
 .pr-btn:disabled { opacity: .5; cursor: default; }
@@ -51,9 +53,6 @@
 .pr-btn.quiet-danger:hover:not(:disabled) { color: var(--err); }
 .pr-btn.ghost { border-color: transparent; color: var(--fg-dim); }
 .pr-btn.ghost[aria-pressed="true"] { color: var(--accent); }
-.pr-more { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
-.pr-more:hover { background: var(--bg-hover); color: var(--fg); }
-.pr-more svg { width: 15px; height: 15px; }
 .pr-confirm { font-size: 12px; color: var(--fg); margin-right: 4px; }
 .pr-ports-bar { display: flex; justify-content: flex-end; padding: 4px 4px 6px; }
 .pr-ports { display: flex; flex-direction: column; }
