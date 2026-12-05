@@ -110,6 +110,7 @@ import { manifests } from '../../extensions/index.manifests.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
 import { DisposableStore, toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
+import { addSelfRemoving } from '../shared/store-disposable.ts'
 import { uiIpc } from '../shared/ext-ipc.ts'
 import { CORE_SETTINGS } from '../shared/core-settings.ts'
 import { generateSettingsSchema } from '../shared/settings-schema.ts'
@@ -6498,22 +6499,9 @@ function activateRendererExtensions(): void {
     const own = extensionStore.add(new DisposableStore())
     contributionStores.set(id, own)
     contributeDeclared(manifest, own)
-    // What the API hands to the extension leaves `own` when the extension disposes it, so the store holds only what is
-    // live; disposing the store still disposes every remaining one, each exactly once. The extension gets a proxy of `d`
-    // (every member but `dispose` reaches `d` itself); a `d` whose `dispose` a proxy cannot replace (non-configurable,
-    // e.g. a frozen object) is kept as is, until the store goes.
-    const add = <T extends IDisposable>(d: T): T => {
-      if (!d || Object.getOwnPropertyDescriptor(d, 'dispose')?.configurable === false) return own.add(d)
-      const entry = own.add(toDisposable(() => { d.dispose() }))
-      const release = (): void => { own.delete(entry) }
-      return new Proxy(d, {
-        get: (target, key) => {
-          if (key === 'dispose') return release
-          const value: unknown = Reflect.get(target, key, target)
-          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
-        },
-      })
-    }
+    // What the API hands to the extension (the same object) leaves `own` when it is disposed, so the store holds only
+    // what is live; disposing the store still disposes every remaining one, each exactly once.
+    const add = <T extends IDisposable>(d: T): T => addSelfRemoving(own, d)
     // What the extension put on the UI goes with it.
     add(toDisposable(() => { const a = badges.removeOwner(id); const b = seals.removeOwner(id); if (a && !b) refreshSeals(); door.removeOwner(id) }))
     const ownSystemDesk = (deskId: string): void => {
