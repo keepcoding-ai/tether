@@ -5,6 +5,7 @@
 // implementations stay in app/renderer (note-panel.ts, preview-panel.ts, html-preview-panel.ts, monaco.ts); they get
 // their files through the bus `ext:note:*` (extensions/note/ipc.ts) injected in their hosts.
 import type { IDockviewPanel } from 'dockview-core'
+import { barMenuRows } from '../../app/renderer/bar-menu-rows.ts'
 import type { ContextMenuEntry, FilePane, TetherUi, PaneType } from '../../app/renderer/ext-api.ts'
 import type { Target } from '../../app/renderer/create.ts'
 import { NotePanel, type NoteHost, type NoteIo } from '../../app/renderer/note-panel.ts'
@@ -94,7 +95,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     saveAsFailed: async reason => { await ui.dialogs.ask(noteSaveAsFailedSituation(reason)) },
     onSourceChange: panel => { for (const p of previewsOf(panel.path)) p.sourceChanged() },
     onScroll: panel => { for (const p of previewsOf(panel.path)) p.editorScrolled(panel) },
-    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? [...own, 'sep', ...ui.panes.tabMenuEntries(id)], opener, { menu: 'note-strip', strip: false, preset: true }),
+    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'note-strip', strip: false, preset: true }),
     onPathChange: (panel, from) => { for (const p of previewsOf(from)) p.setPath(panel.path) },
     getMarkdownMode: markdownOpenIn,
     getCodeMode: codeOpenIn,
@@ -362,7 +363,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     openInBrowser: path => openInBrowser(path),
     activate: panel => { const p = ui.panes.find(panel.id); if (p && !p.api.isGroupActive) p.api.setActive() },
     onTabMenu: (id, x, y) => ui.panes.showTabMenu(id, x, y),
-    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? [...own, 'sep', ...ui.panes.tabMenuEntries(id)], opener, { menu: 'html-preview', strip: false, preset: true }),
+    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'html-preview', strip: false, preset: true }),
   }
 
   const imagePreviewHost: ImagePreviewHost = {
@@ -377,7 +378,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     viewSource: (panel, path) => openPreviewSource(panel.id, path),
     activate: panel => { const p = ui.panes.find(panel.id); if (p && !p.api.isGroupActive) p.api.setActive() },
     onTabMenu: (id, x, y) => ui.panes.showTabMenu(id, x, y),
-    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? [...own, 'sep', ...ui.panes.tabMenuEntries(id)], opener, { menu: 'image-preview', strip: false, preset: true }),
+    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'image-preview', strip: false, preset: true }),
   }
 
   const openFolder = (path: string): void => { void ui.shell.openPath(noteDirOf(path)).then(r => { if (!r.ok) console.warn(`open folder: ${r.message}`) }) }
@@ -420,9 +421,9 @@ export function activate(ui: TetherUi): IDisposable[] {
     const preview = previews.get(id)
     if (!preview) return
     ui.menus.context(x, y, [
-      ...(preview.kind === 'image' && !isSvgPath(preview.path) ? [] : [{ id: 'note.preview-source', icon: 'note-pencil', label: preview.kind === 'md' ? 'Abrir o arquivo-fonte' : 'Ver código', run: () => openPreviewSource(id) }]),
-      ...(preview instanceof ImagePreviewPanel ? [{ id: 'note.preview-reload-image', icon: 'arrow-clockwise', label: 'Recarregar a imagem', run: () => preview.reload() }] : []),
-      ...(preview instanceof HtmlPreviewPanel ? [{ id: 'note.preview-open-browser', icon: 'arrow-square-out', label: 'Abrir no navegador', run: () => openInBrowser(preview.path) }, { id: 'note.preview-reload-page', icon: 'arrow-clockwise', label: 'Recarregar a página', run: () => preview.reload() }] : []),
+      ...(preview.kind === 'image' && !isSvgPath(preview.path) ? [] : [{ id: preview.kind === 'md' ? 'note.preview-source' : preview.kind === 'html' ? 'note.html-source' : 'note.image-source', icon: preview.kind === 'md' ? 'note-pencil' : 'brackets-curly', label: preview.kind === 'md' ? 'Abrir o arquivo-fonte' : 'Ver código', run: () => openPreviewSource(id) }]),
+      ...(preview instanceof ImagePreviewPanel ? [{ id: 'note.image-reload', icon: 'arrow-clockwise', label: 'Recarregar a imagem', run: () => preview.reload() }] : []),
+      ...(preview instanceof HtmlPreviewPanel ? [{ id: 'note.html-browser', icon: 'arrow-square-out', label: 'Abrir no navegador', run: () => openInBrowser(preview.path) }, { id: 'note.html-reload', icon: 'arrow-clockwise', label: 'Recarregar a página', run: () => preview.reload() }] : []),
       { id: 'note.copy-link', sameAs: 'pane.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
       { id: 'note.preview-copy-path', icon: 'copy', label: 'Copiar caminho do arquivo', run: () => ui.shell.writeClipboard(preview.path) },
       { id: 'note.preview-open-folder', icon: 'folder-open', label: 'Abrir pasta do arquivo no Explorer', run: () => openFolder(preview.path) },
