@@ -27,7 +27,7 @@ import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { USER } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
-import { ctxRows } from './ctx-menu-helpers.ts'
+import { clickCtxItem, ctxRows } from './ctx-menu-helpers.ts'
 
 type Snap = {
   actions: { primary: string; labeled: boolean; more: boolean; toEnd: boolean }
@@ -466,6 +466,30 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await pane(vz).locator('.ch-nobody').waitFor()
     assert.equal((await view(vz))!.foldBar.shown, false)
     assert.equal(await pane(vz).locator('.ch-fold').isVisible(), false)
+
+    // ---- 10. a channel inside a pad: the frame's "⋯" has the channel's rows and the pad's rows in one submenu named for it ----
+    console.log('step 10')
+    await resize(1900, 760)
+    await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: '#horizontes' }).first().click({ button: 'right' })
+    await page.waitForSelector('#ctx-menu li')
+    await clickCtxItem(page, 'Mover…')
+    await page.waitForSelector('dialog.move[open]')
+    await page.click('dialog.move .mv-row.g[data-scope="pad:frame-pads.global"]')
+    await page.click('dialog.move .oz.left')
+    await page.click('#mv-go')
+    const padMore = '.pad.shown[data-pad="frame-pads.global"] .tab-act[data-action="pane-menu"]'
+    await page.waitForSelector(padMore)
+    await page.click(padMore)
+    await page.locator('#ctx-menu > li').first().waitFor()
+    const inPad = await menuShape(page)
+    assert.equal(inPad.root.filter(r => r === 'Copiar link do painel').length, 0, `no second link in the root: ${JSON.stringify(inPad)}`)
+    assert.equal(inPad.root.filter(r => /^(Fechar|Encerrar)/.test(r) && r !== 'Encerrar canal…').length, 1, `one close row for the pane: ${JSON.stringify(inPad)}`)
+    assert.deepEqual(inPad.subs['Pasta e link'], ['Copiar link do painel', 'Copiar link do canal'])
+    const padSubs = inPad.root.filter(r => r === 'Prancheta global' || r.startsWith('Prancheta global'))
+    assert.equal(padSubs.length, 1, `one submenu named for the pad: ${JSON.stringify(inPad)}`)
+    assert.ok((inPad.subs[padSubs[0]!] ?? []).length > 0, 'the pad submenu holds the pad rows')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#ctx-menu li', { state: 'detached' })
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})
