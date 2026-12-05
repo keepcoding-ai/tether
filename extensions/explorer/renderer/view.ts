@@ -17,6 +17,7 @@
 // twistie, the indent, the multi-root folder rows; the list's keys). The empty state follows VS Code's empty view
 // ("You have not yet opened a folder" + "Open Folder"), made useful with the app's recent folders.
 import type { ContextMenuEntry, PadHost, PadView, ProjectFolder, TetherUi } from '../../../app/renderer/ext-api.ts'
+import { createActionBar } from '../../../app/renderer/action-bar.ts'
 import { icon, setIcon, type IconName } from '../../../app/renderer/icons.ts'
 import { ListView } from '../../../app/renderer/vscode-list-view.ts'
 import { StickyScrollController } from '../../../app/renderer/vscode-tree-sticky-scroll.ts'
@@ -1219,22 +1220,23 @@ export class ExplorerView implements PadView {
     open.type = 'button'; open.title = OPEN_FOLDER_LABEL; open.setAttribute('aria-label', OPEN_FOLDER_LABEL)
     open.append(icon('folder-open'))
     open.addEventListener('click', () => { void this.pickFolder() })
-    const more = el('button', 'ib xp-more')
-    more.type = 'button'; more.title = 'Mais ações da prancheta'; more.setAttribute('aria-label', 'Mais ações da prancheta')
-    more.append(icon('dots-three'))
+    // The pad's "⋯": the base's more button (a bar with no pins); the menu is the core's items, then the explorer's own.
+    const moreBar = createActionBar({
+      entries: () => [],
+      label: 'Ações do explorador',
+      surface: 'ext:explorer:topbar',
+      moreLabel: 'Mais ações da prancheta',
+      moreClass: 'ib xp-more',
+      openMenu: (x, y, opener) => this.ui.menus.context(x, y, [...this.host.menuItems(), 'sep', ...this.menu()], opener),
+    })
     const follow = this.toggleButton('follow', 'target', 'Seguir o agente ativo')
     const autoReveal = this.toggleButton('autoReveal', 'eye', 'Revelar o arquivo ativo')
-    more.addEventListener('click', ev => {
-      ev.stopPropagation()
-      const r = more.getBoundingClientRect()
-      this.ui.menus.context(r.left, r.bottom + 4, [...this.host.menuItems(), 'sep', ...this.menu()])
-    })
     this.topbar.append(
       el('span', 'xp-topbar-title', 'Explorador de Projeto'), el('span', 'xp-sp'),
       this.actionButton('xp-new-file', 'file-plus', 'Novo arquivo…', () => this.run('new-file')),
       this.actionButton('xp-new-folder', 'folder-plus', 'Nova pasta…', () => this.run('new-folder')),
       this.actionButton('xp-collapse', 'arrows-in-line-vertical', 'Recolher tudo', () => this.collapseAll()),
-      follow, autoReveal, open, more,
+      follow, autoReveal, open, moreBar.element,
     )
     this.updateTopbar()
   }

@@ -52,7 +52,6 @@ const NOT_A_MENU_OR_BAR: Readonly<Record<string, string>> = {
  * button moved to createActionBar goes off the list. A new file here is a step back.
  */
 const LEFTOVERS: Readonly<Record<string, number>> = {
-  'extensions/explorer/renderer/view.ts': 1, // xp-more in the explorer's top bar
   'extensions/panel-pad-manager/panel.ts': 1, // the "more" of each card (pf-act more)
   'extensions/search/renderer/view.ts': 1, // srch-more in the search pad's top bar
   'extensions/web-bridge/renderer.ts': 1, // the "⋯" of the browser row (wb-menu-btn)
