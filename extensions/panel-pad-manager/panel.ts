@@ -10,6 +10,7 @@
 // shows the menu items that declare a pin (MenuPin): the primaries on the left with their labels, the icons on the
 // right; the icons that do not fit leave the bar (right to left), never the menu. Esc and the header's switch take the
 // pad back to the frame. The model is app/renderer/panel-frames.ts; the frames live in the core (TetherUi.pads.panelFrames).
+import { type ActionBar, createActionBar } from '../../app/renderer/action-bar.ts'
 import { ICON_NAMES, icon, type IconName } from '../../app/renderer/icons.ts'
 import { emblemNode } from '../../app/renderer/door/tab-emblem-rules.ts'
 import type { AgentPane, ContextMenuEntry, FrameFilter, FramePane, PaneHeadItem, PaneInfo, PanelFrameRow, PanelFrameTree, TabEmblem } from '../../app/renderer/ext-api.ts'
@@ -131,6 +132,8 @@ export class PanelPadManager implements ManagerView {
   private cards: { pane: FramePane; group: FrameGuideGroup }[] = []
   /** A card is being dragged: redraws wait for its dragend (removing the source would cancel the drag). */
   private dragging = false
+  /** The "⋯" bars of the cards on screen: let go when the list is drawn again. */
+  private bars: ActionBar[] = []
   private readonly list: HTMLElement
   private readonly chips: Record<FrameFilter, HTMLButtonElement>
   private readonly clean: HTMLButtonElement
@@ -219,6 +222,8 @@ export class PanelPadManager implements ManagerView {
 
   private renderList(): void {
     if (this.dragging) return
+    const old = this.bars
+    this.bars = []
     const hadFocus = this.list.contains(document.activeElement)
     const out: HTMLElement[] = []
     if (this.cards.length === 0) {
@@ -232,6 +237,7 @@ export class PanelPadManager implements ManagerView {
       }
     }
     this.list.replaceChildren(...out)
+    for (const b of old) b.dispose()
     this.fitBars()
     if (hadFocus) this.list.focus({ preventScroll: true })
     // Scroll only the list: scrollIntoView would also scroll the window's own containers and push the top bar away.
@@ -359,22 +365,22 @@ ${detail}`.trim() : detail
     for (const e of primary) bar.append(button(e, e.pin === 'highlight' ? 'highlight' : 'primary'))
     bar.append(el('span', 'sp'))
     for (const e of icons) bar.append(button(e, 'icon'))
-    const more = el('button', 'pf-act more')
-    more.type = 'button'
-    more.dataset.action = 'menu'
-    more.title = 'Menu da guia'
-    more.setAttribute('aria-label', 'Menu da guia')
-    more.setAttribute('aria-haspopup', 'menu')
-    more.draggable = false
-    more.append(icon('dots-three'))
-    more.addEventListener('click', ev => {
-      ev.stopPropagation()
-      // Measure before selecting: selecting redraws the list, and a detached button measures as the window's corner.
-      const box = more.getBoundingClientRect()
-      this.select(p.id)
-      this.host.tabMenu(p.id, box.left, box.bottom, this.cardOf(p.id)?.querySelector<HTMLElement>('.pf-act.more') ?? undefined)
+    // The card's "⋯": the base's more button (a bar with no pins); the menu is the guide's own tab menu.
+    const moreBar = createActionBar({
+      entries: () => [],
+      label: 'Menu da guia',
+      surface: 'ext:panel-pad-manager:card',
+      moreLabel: 'Menu da guia',
+      moreClass: 'pf-act more',
+      // The base measured the button before this runs: selecting redraws the list, and a detached button measures as the window's corner.
+      openMenu: (x, y) => {
+        this.select(p.id)
+        this.host.tabMenu(p.id, x, y, this.cardOf(p.id)?.querySelector<HTMLElement>('.pf-act.more') ?? undefined)
+      },
     })
-    bar.append(more)
+    this.bars.push(moreBar)
+    moreBar.element.querySelector<HTMLElement>('.ab-more')!.dataset.action = 'menu'
+    bar.append(moreBar.element)
     return bar
   }
 
@@ -454,5 +460,5 @@ ${detail}`.trim() : detail
     }
   }
 
-  dispose(): void { this.fit.disconnect() }
+  dispose(): void { this.fit.disconnect(); for (const b of this.bars.splice(0)) b.dispose() }
 }

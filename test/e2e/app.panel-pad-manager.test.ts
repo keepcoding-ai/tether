@@ -122,7 +122,7 @@ const groups = async (page: Page): Promise<number> => page.evaluate(() => window
 
 /** The card's foot bar, exactly: [Focar guia] [Fechar guia] as primaries, then 🔗 ↗ as icons, the ⋯ last. */
 async function barShape(page: Page, paneId: string): Promise<void> {
-  const acts = await page.locator(`${card(paneId)} .pf-r-bar > button`).evaluateAll(bs => bs.map(b => ({ pin: (b as HTMLElement).dataset.pin ?? (b.classList.contains('more') ? 'more' : ''), label: (b as HTMLElement).dataset.label ?? '' })))
+  const acts = await page.locator(`${card(paneId)} :is(.pf-r-bar, .pf-r-bar > .action-bar) > button`).evaluateAll(bs => bs.map(b => ({ pin: (b as HTMLElement).dataset.pin ?? (b.classList.contains('more') ? 'more' : ''), label: (b as HTMLElement).dataset.label ?? '' })))
   assert.deepEqual(acts, [
     { pin: 'primary', label: 'Focar guia' },
     { pin: 'primary', label: 'Fechar guia' },
