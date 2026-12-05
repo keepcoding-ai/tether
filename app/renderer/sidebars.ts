@@ -414,10 +414,6 @@ export class SideBars {
     if (deskId) { const d = document.createElement('span'); d.className = 'pad-desk'; d.textContent = this.host.deskName(deskId); head.append(d) }
     if (panelId) { const d = document.createElement('span'); d.className = 'pad-desk'; d.textContent = this.host.panelName(panelId); head.append(d) }
     const sp = document.createElement('span'); sp.className = 'sp'
-    const more = document.createElement('button')
-    more.className = 'ib pad-more'; more.type = 'button'; more.title = 'Mais ações da prancheta'; more.setAttribute('aria-label', 'Mais ações da prancheta')
-    more.append(icon('dots-three'))
-    more.addEventListener('click', ev => { const r = more.getBoundingClientRect(); ev.stopPropagation(); this.host.onPadMenu(pad.id, r.left, r.bottom + 4, more) })
     const body = document.createElement('div')
     body.className = 'pad-body'
     let bar: ActionBar | undefined
@@ -425,7 +421,15 @@ export class SideBars {
       // No header row: the "⋯" floats over the content's top-right corner (hidden while the view hosts the menu).
       const float = document.createElement('div')
       float.className = 'pad-float'
-      float.append(more)
+      // A bar with no pins: the base's "⋯" alone, opening the pad's whole menu (the menu keeps its own strip: no bar draws it here).
+      const floatBar = createActionBar({
+        entries: () => [],
+        label: 'Ações da prancheta',
+        surface: `pad-float:${pad.id}`,
+        openMenu: (x, y, opener) => this.host.onPadMenu(pad.id, x, y, opener),
+        moreClass: 'ib pad-more',
+      })
+      float.append(floatBar.element)
       wrapper.append(body, float)
     } else {
       const close = document.createElement('button')
