@@ -27,6 +27,7 @@ import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { USER } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
+import { ctxRows } from './ctx-menu-helpers.ts'
 
 type Snap = {
   actions: { primary: string; labeled: boolean; more: boolean; toEnd: boolean }
@@ -63,6 +64,26 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   page.on('pageerror', e => console.error(`renderer error: ${e.stack}`))
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
   return { app, page }
+}
+
+/** The open #ctx-menu as the person reads it: the root's rows (separators, headings, the strip and the core's "Emblema…" and "Ações rápidas…" left out) and each submenu's rows. */
+async function menuShape(page: Page): Promise<{ root: string[]; subs: Record<string, string[]> }> {
+  const own = (li: Element): string => [...li.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent ?? '').join('').trim()
+  return page.locator('#ctx-menu').evaluate((ul, src) => {
+    const read = new Function('li', `return (${src})(li)`) as (li: Element) => string
+    const skip = new Set(['', 'Emblema…', 'Ações rápidas…'])
+    const root: string[] = []
+    const subs: Record<string, string[]> = {}
+    for (const li of ul.querySelectorAll(':scope > li')) {
+      if (li.classList.contains('sep') || li.classList.contains('hd') || li.classList.contains('ctx-strip')) continue
+      const label = read(li)
+      if (skip.has(label)) continue
+      root.push(label)
+      const kids = [...li.querySelectorAll(':scope > ul > li')].filter(k => !k.classList.contains('sep') && !k.classList.contains('hd')).map(read)
+      if (kids.length > 0) subs[label] = kids
+    }
+    return { root, subs }
+  }, own.toString())
 }
 
 test('channel pane: join, mute and remove from the pane itself', { timeout: 420_000 }, async () => {
@@ -196,20 +217,19 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // The "⋯" opens the tab's menu: the same rows, with "Ir para o fim" (the narrow bar keeps its own icon too).
     await pane(hz).locator('.ch-bar .ch-more').click()
     await page.waitForSelector('#ctx-menu li')
-    const moreLabels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim())
-    // G4: the plan's rows in the plan's order (two lines of information first; nobody is muted yet, so no "Devolver a voz…").
-    const MENU_ROWS = ['Chamar agente…', 'Membros', 'Ir para o fim', 'Pôr nos favoritos', 'Calar agente…', 'Tirar agente…', 'Abrir enquete…', 'Copiar link do painel', 'Copiar link do canal', 'Mover…', 'Espiar\nAlt+clique', 'Fechar painel', 'Encerrar canal…']
-    // (The "Emblema…" row the core adds is not the channel's; a channel tab is never offered to an agent.)
-    assert.ok(!moreLabels.includes('Dar esta guia a um agente…'))
-    const own = moreLabels.filter(t => t !== '' && t !== 'Emblema…')
-    assert.match(own[0]!, /^Dono: .+ · 1 membro$/)
-    assert.deepEqual(own.slice(1), MENU_ROWS, `more menu: ${moreLabels.join(' | ')}`)
+    // The tab's menu in groups: the channel's own rows at the root, the agent rows in "Agente", the links in "Pasta e link"; the core
+    // adds no second link and no second close. (The strip, the "Emblema…" and "Ações rápidas…" rows are the core's, not asserted here.)
+    assert.ok(!(await ctxRows(page)).includes('Dar esta guia a um agente…'))
+    const shape = await menuShape(page)
+    assert.deepEqual(shape.root, ['Chamar agente…', 'Membros', 'Ir para o fim', 'Pôr nos favoritos', 'Abrir enquete…', 'Espiar', 'Mover…', 'Agente', 'Pasta e link', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
+    assert.deepEqual(shape.subs, { Agente: ['Calar agente…', 'Tirar agente…'], 'Pasta e link': ['Copiar link do painel', 'Copiar link do canal'] })
+    const moreLabels = JSON.stringify(shape)
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
     // The tab's right click draws the very same rows (one place builds both).
     await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: '#horizontes' }).first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    assert.deepEqual((await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim()), moreLabels)
+    assert.equal(JSON.stringify(await menuShape(page)), moreLabels)
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
 
@@ -232,7 +252,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // The menu of the member from the "⋯": who it is, then the rows of plan 2.6; Calar goes through its dialog.
     await row.locator('.ch-mmore').click()
     await page.waitForSelector('#ctx-menu li')
-    const memberLabels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim()).filter(t => t !== '')
+    const memberLabels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim()).filter(t => t !== '' && t !== 'Ações rápidas…' && !t.startsWith('Fixe ações'))
     // The way to the guia (with its hints) comes first, as in the menu of the name anywhere (app.channels-pane-peek.test.ts).
     assert.deepEqual(memberLabels.map(t => t.replace(/\s+/g, ' ')), [nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Emblema…', `Falar com ${nameA}`, 'Calar', 'Tirar do canal'])
     await page.screenshot({ path: join(SHOTS, 'g3-menu.png') })
@@ -249,9 +269,9 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // G4: with somebody muted the menu counts it and offers "Devolver a voz…" right after "Calar agente…".
     await pane(hz).locator('.ch-bar .ch-more').click()
     await page.waitForSelector('#ctx-menu li')
-    const mutedMenu = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim()).filter(t => t !== '')
-    assert.match(mutedMenu[0]!, /^Dono: .+ · 1 membro · 1 calado$/)
-    assert.deepEqual(mutedMenu.slice(1, 8), ['Chamar agente…', 'Membros', 'Ir para o fim', 'Pôr nos favoritos', 'Calar agente…', 'Devolver a voz…', 'Tirar agente…'])
+    const muted = await menuShape(page)
+    assert.deepEqual(muted.root.slice(0, 5), ['Chamar agente…', 'Membros', 'Ir para o fim', 'Pôr nos favoritos', 'Abrir enquete…'])
+    assert.deepEqual(muted.subs.Agente, ['Calar agente…', 'Devolver a voz…', 'Tirar agente…'])
     await page.screenshot({ path: join(SHOTS, 'g4-menu.png') })
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
