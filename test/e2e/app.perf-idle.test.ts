@@ -10,6 +10,10 @@
 //   E. who creates the ResizeObservers: the constructor is wrapped before app code runs (Page.addScriptToEvaluateOnNewDocument
 //      + reload) and every creation stack is grouped by its first app frame. Printed when the test fails or with
 //      TETHER_PERF_CENSUS=1. TETHER_PERF_DEBUG=1 also prints the frame-related event names of the trace.
+//   F. who recalculated style at rest: when B fails or with TETHER_PERF_DEBUG=1, a second quiet stretch is traced with the
+//      stack and invalidation-tracking categories (never the measured stretch, so A and B stay what they were) and the
+//      renderer main thread's UpdateLayoutTree slices and style-invalidation events are attributed; the window ruler's
+//      incidents and summaries of the stretches are read through the window's own `perfGet`.
 // The window is the E2E offscreen window (TETHER_E2E_HIDDEN: never on the person's screen, backgroundThrottling off, 30 fps);
 // a requestAnimationFrame burst proves it produces frames before a "few frames" reading is trusted.
 // Isolation: private TETHER_HOME (OS temp) and TETHER_PIPE, guarded by electron.ts/app-env.ts; every kill by identity.
@@ -143,22 +147,29 @@ async function metrics(cdp: CDPSession): Promise<Record<string, number>> {
   return Object.fromEntries(r.metrics.map(m => [m.name, m.value]))
 }
 
-type TraceEvent = { name: string; ph: string; pid: number; tid: number; args?: { name?: string } }
+type StackFrame = { functionName?: string; url?: string; lineNumber?: number; columnNumber?: number }
+type TraceEvent = { name: string; ph: string; pid: number; tid: number; ts?: number; dur?: number; args?: { name?: string; elementCount?: number; data?: Record<string, unknown> & { stackTrace?: StackFrame[] }; beginData?: { stackTrace?: StackFrame[] } } }
+type Capture = { events: TraceEvent[]; mains: Set<number>; startWall: number; endWall: number }
+type Stretch = { beginMainFrame: number; styles: number; busyPct: number; span: number; capture: Capture }
+
+const BASE_CATEGORIES = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'devtools.timeline.frame', 'disabled-by-default-devtools.timeline.frame', 'cc', 'blink']
+const DIAG_CATEGORIES = [...BASE_CATEGORIES, 'disabled-by-default-devtools.timeline.stack', 'disabled-by-default-devtools.timeline.invalidationTracking']
 
 /** Traces `seconds` of the window and counts the main frames of its renderer's main thread. */
-async function quietStretch(cdp: CDPSession, rendererPid: number, seconds: number): Promise<{ beginMainFrame: number; styles: number; busyPct: number; span: number }> {
+async function quietStretch(cdp: CDPSession, rendererPid: number, seconds: number, categories: string[] = BASE_CATEGORIES): Promise<Stretch> {
   const events: TraceEvent[] = []
   let done!: () => void
   const complete = new Promise<void>(r => { done = r })
   const onData = (p: { value: object[] }): void => { events.push(...(p.value as TraceEvent[])) }
   cdp.on('Tracing.dataCollected', onData)
   cdp.once('Tracing.tracingComplete', () => done())
-  const categories = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'devtools.timeline.frame', 'disabled-by-default-devtools.timeline.frame', 'cc', 'blink']
   try {
     const a = await metrics(cdp)
+    const startWall = Date.now()
     await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { recordMode: 'recordUntilFull', includedCategories: categories, excludedCategories: ['*'] } })
     await sleep(seconds * 1000)
     await cdp.send('Tracing.end')
+    const endWall = Date.now()
     const b = await metrics(cdp)
     await Promise.race([complete, sleep(30_000)])
     const dt = b.Timestamp! - a.Timestamp!
@@ -172,10 +183,79 @@ async function quietStretch(cdp: CDPSession, rendererPid: number, seconds: numbe
       for (const e of events) if (/Frame|UpdateLayoutTree|thread_name/.test(e.name)) { const k = `${e.name} ${e.ph} pid=${e.pid}${e.pid === rendererPid ? '*' : ''} tid=${e.tid}${mains.has(e.tid) ? '*' : ''} ${e.args?.name ?? ''}`; by.set(k, (by.get(k) ?? 0) + 1) }
       console.log(`trace: ${events.length} events, renderer ${rendererPid}, main tids ${[...mains].join(',')}\n${[...by].sort((x, y) => y[1] - x[1]).slice(0, 40).map(([k, n]) => `${n} ${k}`).join('\n')}`)
     }
-    return { beginMainFrame: bmf / dt, styles: (b.RecalcStyleCount! - a.RecalcStyleCount!) / dt, busyPct: (b.TaskDuration! - a.TaskDuration!) / dt * 100, span: dt }
+    return { beginMainFrame: bmf / dt, styles: (b.RecalcStyleCount! - a.RecalcStyleCount!) / dt, busyPct: (b.TaskDuration! - a.TaskDuration!) / dt * 100, span: dt, capture: { events, mains, startWall, endWall } }
   } finally {
     cdp.off('Tracing.dataCollected', onData)
   }
+}
+
+// ---- F. attribution of style recalculation at rest ----
+const baseName = (url?: string): string => (url ?? '').split(/[/\\]/).pop() || '(no url)'
+const frameText = (f: StackFrame): string => `${f.functionName || '(anonymous)'} @ ${f.lineNumber}:${f.columnNumber}${f.url ? ` ${baseName(f.url)}` : ''}`
+const topFrames = (st: StackFrame[] | undefined, n: number): string => st?.length ? st.slice(0, n).map(frameText).join(' <- ') : '(no stack)'
+type Slice = { name: string; ts: number; end: number; args: TraceEvent['args']; ev: TraceEvent }
+const FRAME_SLICE = /BeginMainFrame|PageAnimator|UpdateLifecycle|ServiceScriptedAnimations/
+
+function sliceText(s: Slice): string {
+  const d = s.args?.data ?? {}
+  if (s.name === 'FunctionCall') return `FunctionCall(${String(d.functionName || '(anonymous)')} ${baseName(d.url as string | undefined)}:${String(d.lineNumber)})`
+  if (s.name === 'EventDispatch') return `EventDispatch(${String(d.type)})`
+  if (s.name === 'TimerFire') return `TimerFire(#${String(d.timerId)})`
+  return s.name
+}
+
+/** What the renderer main thread did about style in a capture: one line per UpdateLayoutTree, then the invalidation counts. */
+function attribution(c: Capture, rendererPid: number): string {
+  const main = c.events.filter(e => e.pid === rendererPid && c.mains.has(e.tid) && e.ph !== 'M' && typeof e.ts === 'number')
+  const t0 = Math.min(...c.events.filter(e => e.ph !== 'M' && typeof e.ts === 'number' && e.ts > 0).map(e => e.ts!))
+  // Slices of the main thread: complete events, plus begin/end pairs matched per thread.
+  const slices: Slice[] = []
+  const open = new Map<number, TraceEvent[]>()
+  for (const e of [...main].sort((x, y) => x.ts! - y.ts!)) {
+    if (e.ph === 'X') slices.push({ name: e.name, ts: e.ts!, end: e.ts! + (e.dur ?? 0), args: e.args, ev: e })
+    else if (e.ph === 'B') { const st = open.get(e.tid) ?? []; st.push(e); open.set(e.tid, st) }
+    else if (e.ph === 'E') { const b = open.get(e.tid)?.pop(); if (b) slices.push({ name: b.name, ts: b.ts!, end: e.ts!, args: b.args, ev: b }) }
+  }
+  const ms = (us: number): string => (us / 1000).toFixed(1)
+  const updates = slices.filter(s => s.name === 'UpdateLayoutTree').sort((x, y) => x.ts - y.ts)
+  const frames = main.filter(e => e.name === 'BeginMainThreadFrame').map(e => ms(e.ts! - t0))
+  const lines = [`   main frames (BeginMainThreadFrame) at ms: ${frames.join(' ') || 'none'}`, `   UpdateLayoutTree on the renderer main thread: ${updates.length}`]
+  for (const u of updates) {
+    const enc = slices.filter(s => s !== u && s.ts <= u.ts && s.end >= u.end).sort((x, y) => x.ts - y.ts || y.end - x.end)
+    const inFrame = enc.some(s => FRAME_SLICE.test(s.name))
+    const stack = u.args?.beginData?.stackTrace ?? (u.args?.data?.stackTrace as StackFrame[] | undefined)
+    lines.push(`   +${ms(u.ts - t0).padStart(8)} ms  dur ${ms(u.end - u.ts)} ms  elements ${u.args?.elementCount ?? '?'}  ${inFrame ? 'in a main frame' : 'OUTSIDE a main frame'}  slices: ${enc.map(sliceText).join(' > ') || '(none)'}  stack: ${topFrames(stack, 3)}`)
+  }
+  for (const name of ['ScheduleStyleRecalculation', 'StyleRecalcInvalidationTracking', 'StyleInvalidatorInvalidationTracking']) {
+    const evs = main.filter(e => e.name === name)
+    const by = new Map<string, number>()
+    for (const e of evs) {
+      const d = e.args?.data ?? {}
+      const k = `node ${String(d.nodeName ?? '?')}  reason ${String(d.reason ?? '?')}${d.extraData ? ` (${String(d.extraData)})` : ''}  at ${topFrames(d.stackTrace, 1)}`
+      by.set(k, (by.get(k) ?? 0) + 1)
+    }
+    lines.push(`   ${name}: ${evs.length} events, top ${Math.min(10, by.size)} groups:`)
+    for (const [k, n] of [...by].sort((x, y) => y[1] - x[1]).slice(0, 10)) lines.push(`     ${String(n).padStart(4)}  ${k}`)
+  }
+  return lines.join('\n')
+}
+
+type PerfView = { renderer?: { summaries: { at: number; windowMs: number; rafGapMaxMs: number; longFrames: { count: number; maxMs: number } }[]; incidents: { at: number; kind: string; ms: number; detail?: string }[] } }
+
+/** What the window ruler reported (main-process store, read through the window's own `perfGet`) from `from` on. */
+async function rulerReport(page: Page, windows: [string, number, number][]): Promise<string> {
+  const got = await page.evaluate(() => (window as unknown as { tether: { perfGet(): Promise<unknown> } }).tether.perfGet()) as PerfView
+  const r = got.renderer
+  if (!r) return '   the window ruler answered without a renderer part'
+  const tag = (at: number): string => windows.find(([, a, b]) => at >= a && at <= b)?.[0] ?? 'outside the stretches'
+  const from = Math.min(...windows.map(w => w[1]))
+  const inc = r.incidents.filter(i => i.at >= from)
+  const sum = r.summaries.filter(s => s.at >= from)
+  return [
+    `   store holds ${r.incidents.length} incidents and ${r.summaries.length} summaries in all (in memory of the main process; no file); since the measured stretch began: ${inc.length} incidents, ${sum.length} summaries`,
+    ...inc.map(i => `   incident  ${tag(i.at)}  kind ${i.kind}  ${i.ms} ms${i.detail ? `  ${i.detail}` : ''}`),
+    ...sum.map(s => `   summary   ${tag(s.at)}  windowMs ${s.windowMs}  rafGapMaxMs ${s.rafGapMaxMs}  longFrames ${s.longFrames.count} (max ${s.longFrames.maxMs} ms)`),
+  ].join('\n')
 }
 
 /** Live ResizeObserver objects in the page (queryObjects collects garbage first). */
@@ -316,6 +396,18 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
     // ---- the quiet stretch ----
     const quiet = await quietStretch(cdp, rendererPid, QUIET_S)
     const hidden = await hiddenAnimations(page)
+    const DEBUG = process.env.TETHER_PERF_DEBUG === '1'
+    let whoStyle = ''
+    if (quiet.styles > 2 || DEBUG) {
+      // A second quiet stretch with the stack and invalidation-tracking categories: it never replaces the measured one.
+      const diag = await quietStretch(cdp, rendererPid, QUIET_S, DIAG_CATEGORIES)
+      whoStyle = [
+        `F. who recalculated style at rest (second stretch, ${diag.span.toFixed(1)} s, with the stack and invalidation-tracking categories; its own A ${diag.beginMainFrame.toFixed(1)}/s, B ${diag.styles.toFixed(1)}/s)`,
+        attribution(diag.capture, rendererPid),
+        'G. what the window ruler reported:',
+        await rulerReport(page, [['measured stretch', quiet.capture.startWall, quiet.capture.endWall], ['diagnostic stretch', diag.capture.startWall, diag.capture.endWall]]),
+      ].join('\n')
+    }
 
     // ---- D loops: things that go away must take their ResizeObservers with them ----
     type Loop = { name: string; n: number; before: number; after: number; error?: string }
@@ -398,6 +490,7 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
       `   pads that did not reach the wanted state in the loops: ${padMisses.length ? [...new Set(padMisses)].join('; ') : 'none'}`,
       `E. ResizeObserver census: ${census.total} created, ${census.alive} alive at the end; top creators (created / alive):${census.top.slice(0, 12).map(([k, n, a]) => `\n     ${String(n).padStart(5)} / ${String(a).padStart(5)}  ${k}`).join('')}`,
       `   creators still alive at the end, most first:${byAlive.map(([k, , a]) => `\n     ${String(a).padStart(5)}  ${k}`).join('')}`,
+      ...(whoStyle ? [whoStyle] : []),
     ].join('\n')
 
     // Every check is collected and the test fails once, naming all that fail: a fix shows which ones remain.
@@ -410,7 +503,7 @@ test('perf: the window at rest draws no frames, recalculates no style, animates 
       if (l.error) failed.push(`D${i + 1}: ${l.name}: the loop could not run (${l.error})`)
       else if (l.after !== l.before) failed.push(`D${i + 1}: ${l.name}: live ResizeObservers ${l.before} -> ${l.after} over ${l.n} iterations (must stay equal)`)
     })
-    if (failed.length || CENSUS) console.log(`\n${report}\n`)
+    if (failed.length || CENSUS || DEBUG) console.log(`\n${report}\n`)
     assert.equal(failed.length, 0, `${failed.length} check(s) failing:\n  ${failed.join('\n  ')}\n\n${report}`)
   } finally {
     if (app) await killElectron(app, root)
