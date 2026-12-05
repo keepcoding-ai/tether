@@ -110,8 +110,27 @@ export class SideBars {
       const id = (ev.target as Element | null)?.closest?.<HTMLElement>('.pad')?.dataset.pad
       if (id) this.touch(id)
     })
-    new ResizeObserver(() => this.applyWidths()).observe(workbench)
+    // The sizes applyWidths needs come from the observer's entries, measured by the browser at its own layout: reading them
+    // in applyWidths, right after render() wrote the strips and views, forced a layout of the whole window on every call.
+    const observer = new ResizeObserver(entries => {
+      for (const e of entries) {
+        const w = Math.round(e.borderBoxSize?.[0]?.inlineSize ?? e.contentRect.width)
+        if (e.target === workbench) this.workbenchWidth = Math.round(e.contentRect.width)
+        else this.stripWidth[e.target === this.strip('left') ? 'left' : 'right'] = w
+      }
+      this.applyWidths()
+    })
+    observer.observe(workbench)
+    for (const s of SIDES) observer.observe(this.strip(s))
   }
+
+  /** Sizes last seen by the ResizeObserver (undefined until it first reports); a strip hidden with its side reports 0. */
+  private workbenchWidth: number | undefined
+  private readonly stripWidth: Record<Side, number | undefined> = { left: undefined, right: undefined }
+  /** The inputs of the last width pass: a pass with the same ones writes nothing. */
+  private widthKey = ''
+
+  private strip(side: Side): HTMLElement { return this.asides[side].querySelector<HTMLElement>(STRIP)! }
 
   // ---------- state ----------
 
@@ -353,7 +372,20 @@ export class SideBars {
 
   /** Each side's width, fitted to the window: on the slot (the room an open pad takes) and on that side's views. */
   private applyWidths(): void {
-    const narrow = isNarrowWorkbench(this.workbench.clientWidth)
+    // Reads first, all from the observer's cache; a measure only before it first reported, or for a strip that just
+    // appeared (its side was hidden, so it reported 0) and whose new size the observer has not reported yet.
+    const width = this.workbenchWidth ?? this.workbench.clientWidth
+    const strips = { left: 0, right: 0 }
+    for (const s of SIDES) {
+      if (this.asides[s].hidden) continue
+      const cached = this.stripWidth[s]
+      strips[s] = cached ? cached : this.strip(s).offsetWidth
+    }
+    const open = { left: !!this.openOn('left'), right: !!this.openOn('right') }
+    const key = `${width}|${strips.left}|${strips.right}|${open.left}|${open.right}|${this.state.left.width}|${this.state.right.width}|${!!this.state.left.open}|${!!this.state.right.open}`
+    if (key === this.widthKey) return
+    this.widthKey = key
+    const narrow = isNarrowWorkbench(width)
     if (narrow !== this.narrow) {
       this.narrow = narrow
       this.workbench.classList.toggle('narrow', narrow)
@@ -361,14 +393,13 @@ export class SideBars {
       if (narrow && this.state.left.open && this.state.right.open) queueMicrotask(() => this.apply({ ...this.state }, undefined))
     }
     this.scrim.hidden = !(narrow && (this.state.left.open || this.state.right.open))
-    const room = this.workbench.clientWidth - SIDES.reduce((n, s) => n + (this.asides[s].hidden ? 0 : this.asides[s].querySelector<HTMLElement>(STRIP)!.offsetWidth), 0)
-    const open = { left: !!this.openOn('left'), right: !!this.openOn('right') }
+    const room = width - strips.left - strips.right
     // Narrow: a drawer takes no room from the desks and the other side is closed, so only the desks' minimum is kept.
     const left = fitWidth(this.state.left.width, room, !narrow && open.right ? this.state.right.width : 0)
     const right = fitWidth(this.state.right.width, room, !narrow && open.left ? left : 0)
     this.workbench.style.setProperty('--sb-left-w', `${left}px`)
     this.workbench.style.setProperty('--sb-right-w', `${right}px`)
-    for (const s of SIDES) this.workbench.style.setProperty(`--sb-${s}-strip`, `${this.asides[s].hidden ? 0 : this.asides[s].querySelector<HTMLElement>(STRIP)!.offsetWidth}px`)
+    for (const s of SIDES) this.workbench.style.setProperty(`--sb-${s}-strip`, `${strips[s]}px`)
   }
 
   private iconButton(pad: PadDescriptor, open: boolean): HTMLElement {
