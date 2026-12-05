@@ -127,12 +127,90 @@ export function groupedTabMenu<E>(parts: TabMenuParts<E>, ops: TabMenuOps<E>): E
   for (const p of per) lower.push(...gather(p.loose, p.name, EXTENSION_SUBMENU_ICON, ops))
   for (const p of per) lower.push(...p.own)
 
-  const blocks = [parts.top, submenu('agent'), parts.identity, lower, parts.close]
+  return blocksOf([parts.top, submenu('agent'), parts.identity, lower, parts.close], ops.sep)
+}
+
+/** Blocks apart by a separator; an empty block leaves no trace. */
+function blocksOf<E>(blocks: readonly (readonly E[])[], sep: E): E[] {
   const out: E[] = []
   for (const block of blocks) {
     if (block.length === 0) continue
-    if (out.length) out.push(ops.sep)
+    if (out.length) out.push(sep)
     out.push(...block)
   }
   return out
+}
+
+/** The rows of name and place a pane menu gathers in one block, in this order. */
+export type IdentityRow = 'rename' | 'peek' | 'move'
+const IDENTITY_ORDER: readonly IdentityRow[] = ['rename', 'peek', 'move']
+
+/** What the caller knows of a pane type's rows besides TabMenuOps: told apart by id (or `sameAs`), never by wording. */
+export interface PaneMenuOps<E> extends TabMenuOps<E> {
+  /** The rename, the peek, the move: which one the row is, if any. */
+  identityOf(e: E): IdentityRow | undefined
+  /** The pane's link: it goes to "Pasta e link" unless the row asks for another group. */
+  isLink(e: E): boolean
+  /** A row that stays last: a close, a danger row. */
+  isLast(e: E): boolean
+}
+
+export interface PaneMenuParts<E> {
+  /** The extensions' `place: 'top'` rows. */
+  top: readonly E[]
+  /** The pane type's own rows with the core's floor (peek, link, close), in its order. */
+  rows: readonly E[]
+  /** What the other extensions put in the menu, a provider at a time. */
+  providers: readonly ProviderRows<E>[]
+}
+
+/**
+ * The menu of a pane that is not an agent's (note, channel, browser, previews…) in the groups of the agent tab's:
+ * the top rows with the type's leading headings; the type's own rows with no group, in their order (never in a submenu
+ * named for the type); the identity rows (rename, peek, move); the group submenus in GROUP_SUBMENUS order (the type's rows of
+ * a group first, then each extension's), each extension's rows with no group in a submenu of its own; the close and danger
+ * rows. A group with one item shows it in the line; a group with none is gone.
+ */
+export function groupedPaneMenu<E>(parts: PaneMenuParts<E>, ops: PaneMenuOps<E>): E[] {
+  const rows = [...parts.rows]
+  const headings: E[] = []
+  while (rows.length && (ops.isHeading(rows[0]!) || ops.isSep(rows[0]!))) { const e = rows.shift()!; if (ops.isHeading(e)) headings.push(e) }
+
+  const own: E[] = []
+  const grouped = new Map<TabMenuGroup, E[]>()
+  const identity: { kind: IdentityRow; e: E }[] = []
+  const last: E[] = []
+  let pending: E[] = []
+  for (const e of rows) {
+    if (ops.isSep(e) || ops.isHeading(e)) { pending.push(e); continue }
+    const kind = ops.isSubmenu(e) ? undefined : ops.identityOf(e)
+    if (kind) { identity.push({ kind, e }); pending = []; continue }
+    if (ops.isLast(e)) { last.push(e); pending = []; continue }
+    const group = ops.isSubmenu(e) ? undefined : ops.groupOf(e) ?? (ops.isLink(e) ? 'folder' : undefined)
+    const target = group ? (grouped.get(group) ?? grouped.set(group, []).get(group)!) : own
+    target.push(...pending, e)
+    pending = []
+  }
+  identity.sort((a, b) => IDENTITY_ORDER.indexOf(a.kind) - IDENTITY_ORDER.indexOf(b.kind))
+
+  const per = parts.providers.map(p => ({ name: p.name, ...split(p.rows, ops) }))
+  const groups: E[] = (Object.keys(GROUP_SUBMENUS) as TabMenuGroup[]).flatMap(g => {
+    const { label, icon } = GROUP_SUBMENUS[g]
+    return gather(joined(grouped.get(g) ?? [], per.map(p => p.grouped.get(g) ?? []), ops), label, icon, ops)
+  })
+  for (const p of per) groups.push(...gather(p.loose, p.name, EXTENSION_SUBMENU_ICON, ops))
+  for (const p of per) groups.push(...p.own)
+
+  return blocksOf([tidy([...parts.top, ...headings], ops), tidy(own, ops), identity.map(i => i.e), groups, last], ops.sep)
+}
+
+/**
+ * `menu` with `sub` in a block of its own before its trailing block of last rows (the close), or at its end when it has none.
+ * The pad's rows go this way into the menu of a pane whose "⋯" is also the pad's.
+ */
+export function withSubmenuBeforeLast<E>(menu: readonly E[], sub: E, sep: E, isLast: (e: E) => boolean): E[] {
+  const at = menu.lastIndexOf(sep)
+  const tail = menu.slice(at + 1)
+  if (tail.length === 0 || !tail.every(isLast)) return menu.length ? [...menu, sep, sub] : [sub]
+  return at < 0 ? [sub, sep, ...tail] : [...menu.slice(0, at), sep, sub, sep, ...tail]
 }

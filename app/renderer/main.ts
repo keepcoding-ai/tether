@@ -64,7 +64,7 @@ import { attachPinDrag } from './pin-drag.ts'
 import { openPinMenu, setPinMenuHost } from './pin-menu.ts'
 import { menuCatalog, menuTree, type CloseKind, type RowMarks, type TreeStripPin } from './menu-tree.ts'
 import { noteSurface, openQuickActionsScreen } from './surface-catalog.ts'
-import { GROUP_SUBMENUS, groupedTabMenu, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
+import { GROUP_SUBMENUS, groupedPaneMenu, groupedTabMenu, withSubmenuBeforeLast, type PaneMenuOps, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
 import type { SearchTab } from './session-search-rules.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
 import { ICON_NAMES, icon, KIND_ICON, type IconName } from './icons.ts'
@@ -4123,7 +4123,8 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       items = items.map((e, i) => i === settings ? { ...row, children: [row.children![0]!, entry, ...row.children!.slice(1)] } : e)
     } else items = last < 0 ? [...items, SEP, entry] : [...items.slice(0, last), entry, ...items.slice(last)]
   }
-  if (padSection) { const id = padSection; padSection = undefined; items = [...items, SEP, ...padMenuEntries(id)] }
+  // The pad's rows fold into one submenu of the root named for the pad (its heading dropped: the submenu's label says it).
+  if (padSection) { const id = padSection; padSection = undefined; const sub = padSubmenu(id); if (sub) items = withSubmenuBeforeLast<MenuEntry>(items, sub, SEP, PANE_MENU_OPS.isLast) }
   const run = (item: MenuItem): void => {
     close(false)
     menuRunOwner = owner
@@ -4470,6 +4471,8 @@ function basePaneEntries(id: string, forManager = false, withTop = true): MenuEn
   const slot = slots.get(id)
   // An agent's tab menu is in groups; a manager's keeps the flat rows its rules reshape by id (manager-menu-rules.ts).
   if (slot && !forManager) return slotGroupedEntries(slot)
+  // Any other pane type's tab menu is in the same groups (its own rows with no group stay in the root).
+  if (!slot && !forManager && !empties.has(id)) return typeGroupedEntries(id)
   const own = slot ? slotMenuEntries(slot) : empties.has(id) ? emptyMenuEntries(id) : typeMenuEntries(id)
   const pane = describePane(id)
   // In a manager an extension's `primary` is an icon: the two primaries of its bar are the guide's own (and a `highlight`).
@@ -4583,6 +4586,42 @@ const TAB_MENU_OPS: TabMenuOps<MenuEntry> = {
   isSubmenu: e => e !== SEP && 'children' in e && !!e.children,
   groupOf: e => (e !== SEP && 'label' in e ? e.group : undefined),
   submenu: (label, icon, children) => ({ id: groupId(label), icon: icon as IconName, label, run: () => {}, children }),
+}
+
+/** What a pane type's menu in groups needs to know of its rows besides TAB_MENU_OPS: the core's actions, by id or `sameAs`. */
+const PANE_MENU_OPS: PaneMenuOps<MenuEntry> = {
+  ...TAB_MENU_OPS,
+  identityOf: e => {
+    if (e === SEP || 'heading' in e) return undefined
+    if (isActionRow(e, 'pane.rename', 'Renomear…')) return 'rename'
+    if (isActionRow(e, PEEK_ID, PEEK_LABEL)) return 'peek'
+    return isActionRow(e, 'pane.move', MOVE_LABEL) ? 'move' : undefined
+  },
+  isLink: e => e !== SEP && 'label' in e && isLinkRow(e),
+  isLast: e => e !== SEP && 'label' in e && (isCloseRow(e) || e.danger === true),
+}
+
+/**
+ * A pane type's tab menu (note, channel, browser, previews…) in groups (tab-menu-groups.ts groupedPaneMenu): the type's rows
+ * with the core's floor, the extensions' rows by provider. None for a pane that is not live.
+ */
+function typeGroupedEntries(id: string): MenuEntry[] {
+  const rows = typeMenuEntries(id)
+  if (rows.length === 0) return []
+  const pane = describePane(id)
+  return groupedPaneMenu<MenuEntry>({
+    top: tidyRows(fromExtMenu(door.paneMenuTop(pane))),
+    rows,
+    providers: door.paneMenuSources(pane).map(p => ({ name: p.name, rows: fromExtMenu(p.rows) })),
+  }, PANE_MENU_OPS)
+}
+
+/** The pad's rows (padMenuEntries) as one submenu named for the pad, with a stable id; none when the pad has no rows. */
+function padSubmenu(id: string): MenuItem | undefined {
+  const rows = tidyRows(padMenuEntries(id).filter(e => e === SEP || !('heading' in e)))
+  if (rows.length === 0) return undefined
+  const pad = padRegistry.get(id)
+  return { id: groupId(`pad:${id}`), icon: (pad?.icon ?? 'sidebar-simple') as IconName, label: sidebars?.padTitle(id) ?? id, run: () => {}, children: rows }
 }
 
 /**
