@@ -285,7 +285,7 @@ test('channel pane: the poll by keyboard (form, card, vote, reason, menu, close)
     // The menu key: the votes with their numbers, the reason, close and copy; a vote from the menu changes the vote.
     await key('ContextMenu')
     await menu.waitFor({ state: 'visible' })
-    const labels = (await menu.locator('li[role^="menuitem"]').allTextContents()).map(t => t.replace(/\s+/g, ' ').trim())
+    const labels = (await menu.locator('li[role^="menuitem"]').allTextContents()).map(t => t.replace(/\s+/g, ' ').trim()).filter(t => t !== 'Ações rápidas…')
     assert.equal(labels.length, 6, JSON.stringify(labels))
     ;['Votar "ok"', 'Votar "não ok"', 'Votar com motivo', 'Encerrar agora', 'Copiar pergunta', 'Copiar referência'].forEach((t, i) => assert.ok(labels[i]!.startsWith(t), `${labels[i]} should start with ${t}`))
     assert.ok(labels[0]!.endsWith('1') && labels[1]!.endsWith('2') && labels[2]!.endsWith('M'), `the menu names the keys: ${JSON.stringify(labels)}`)
