@@ -79,6 +79,7 @@ export class NoteStrip {
   private readonly seg: HTMLElement
   private readonly modeButtons = new Map<NoteMode, HTMLButtonElement>()
   private counts: StripCounts = { line: 1, column: 1, selected: 0, words: undefined }
+  private disposed = false
 
   constructor(host: NoteStripHost) {
     this.host = host
@@ -121,6 +122,7 @@ export class NoteStrip {
 
   /** Draws the bar again and puts back what the pins do not carry: the outline's `data-on`, the accent of the preferences button, the language id. */
   private syncBar(): void {
+    if (this.disposed) return
     this.bar.refresh()
     const at = (action: string): HTMLElement | null => this.bar.element.querySelector<HTMLElement>(`[data-action="${action}"]`)
     const toc = at('toc')
@@ -220,6 +222,13 @@ export class NoteStrip {
     this.position.textContent = position
     this.extra.textContent = extra
     this.extra.hidden = extra === ''
+  }
+
+  /** Releases the bar (its resize observer and its menu-state subscription); the strip is not used again after it. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.bar.dispose()
   }
 
   /** What a test reads of the strip. */

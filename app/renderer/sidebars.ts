@@ -56,6 +56,8 @@ interface Mounted {
   /** The focusable panel a per-panel pad's view belongs to. */
   panelId?: string
   wrapper: HTMLElement
+  /** The wrapper's action bar (header or floating "⋯"): disposed when the wrapper goes. */
+  bar: ActionBar
   view: PadView
   shown: boolean
 }
@@ -80,7 +82,7 @@ export class SideBars {
   /** The view keys whose view is being created right now (see ensureView). */
   private readonly creating = new Set<string>()
   /** A per-panel pad shown while no panel has the focus: just the blank view saying so (one per pad, no state). */
-  private readonly noTarget = new Map<string, HTMLElement>()
+  private readonly noTarget = new Map<string, { wrapper: HTMLElement; bar: ActionBar }>()
   /** Pads by how recently they were opened or focused (the palette's "Mover prancheta…" acts on the first one still open). */
   private mru: string[] = []
   /** The workbench is narrow (sidebar-rules.ts NARROW_BELOW): the open pad is a drawer over the desks, one at a time. */
@@ -119,7 +121,7 @@ export class SideBars {
   load(layout: SideBarsLayout, desks: readonly { id: string; pads?: Record<string, unknown> }[]): void {
     for (const m of this.views.values()) this.disposeView(m)
     this.views.clear()
-    for (const el of this.noTarget.values()) el.remove()
+    for (const t of this.noTarget.values()) this.dropWrapper(t)
     this.noTarget.clear()
     this.deskStates.clear()
     this.state = layout
@@ -220,7 +222,7 @@ export class SideBars {
     if (m) {
       this.views.delete(key)
       try { m.view.dispose() } catch (err) { console.error(`prancheta ${padId}: erro ao descartar a vista`, err) }
-      m.wrapper.remove()
+      this.dropWrapper(m)
     }
     if (owner.deskId !== undefined) {
       const d = this.deskStates.get(owner.deskId)
@@ -321,7 +323,7 @@ export class SideBars {
         else this.ensureView(open, open.scope === 'desk' ? desk : undefined, open.scope === 'panel' ? panel : undefined)
       }
     }
-    for (const [padId, el] of this.noTarget) {
+    for (const [padId, { wrapper: el }] of this.noTarget) {
       const pad = this.pad(padId)
       const side = pad ? sideOf(this.state, pad) : undefined
       const shown = !!pad && !!side && !panel && this.openOn(side)?.id === pad.id
@@ -397,8 +399,12 @@ export class SideBars {
     return panelId !== undefined ? `${padId}@panel:${panelId}` : deskId === undefined ? padId : `${padId}@${deskId}`
   }
 
-  /** The wrapper of a pad's area (header or floating "⋯") and the body its content goes in. */
-  private buildWrapper(pad: PadDescriptor, deskId: string | undefined, panelId: string | undefined, viewOf?: () => PadView | undefined): { wrapper: HTMLElement; body: HTMLElement; bar?: ActionBar } {
+  /**
+   * The wrapper of a pad's area (header or floating "⋯") and the body its content goes in. `bar` is the action bar the
+   * wrapper owns (header or floating); `header` is the same bar when it is the header's (the one that shows the view's pins).
+   * Whoever drops the wrapper releases the bar with it (dropWrapper).
+   */
+  private buildWrapper(pad: PadDescriptor, deskId: string | undefined, panelId: string | undefined, viewOf?: () => PadView | undefined): { wrapper: HTMLElement; body: HTMLElement; bar: ActionBar; header?: ActionBar } {
     const wrapper = document.createElement('section')
     wrapper.className = pad.absorbsHeader ? 'pad absorbed' : 'pad'
     wrapper.dataset.pad = pad.id
@@ -419,7 +425,8 @@ export class SideBars {
     const sp = document.createElement('span'); sp.className = 'sp'
     const body = document.createElement('div')
     body.className = 'pad-body'
-    let bar: ActionBar | undefined
+    let bar: ActionBar
+    let header: ActionBar | undefined
     if (pad.absorbsHeader) {
       // No header row: the "⋯" floats over the content's top-right corner (hidden while the view hosts the menu).
       const float = document.createElement('div')
@@ -434,6 +441,7 @@ export class SideBars {
       })
       float.append(floatBar.element)
       wrapper.append(body, float)
+      bar = floatBar
     } else {
       const close = document.createElement('button')
       close.className = 'ib pad-close'; close.type = 'button'; close.title = 'Fechar a prancheta'; close.setAttribute('aria-label', 'Fechar a prancheta')
@@ -448,20 +456,27 @@ export class SideBars {
         openMenu: (x, y, opener, rows) => this.host.onPadMenu(pad.id, x, y, opener, { strip: false, ...(rows ? { rows } : {}) }),
         moreClass: 'ib pad-more',
       })
+      header = bar
       head.append(sp, bar.element, close)
       wrapper.append(head, body)
     }
     this.layer.append(wrapper)
-    return { wrapper, body, ...(bar ? { bar } : {}) }
+    return { wrapper, body, bar, ...(header ? { header } : {}) }
+  }
+
+  /** Takes a wrapper out of the page and releases its action bar (observer and menu-state subscription). */
+  private dropWrapper(w: { wrapper: HTMLElement; bar: ActionBar }): void {
+    w.bar.dispose()
+    w.wrapper.remove()
   }
 
   /** A per-panel pad open while no panel has the focus: nothing to show but a discreet line saying why. */
   private ensureNoTarget(pad: PadDescriptor): void {
     if (this.noTarget.has(pad.id)) return
-    const { wrapper, body } = this.buildWrapper(pad, undefined, undefined)
+    const { wrapper, body, bar } = this.buildWrapper(pad, undefined, undefined)
     wrapper.classList.add('pad-no-target')
     body.append(createBlankView({ message: 'Nenhum painel em foco.' }))
-    this.noTarget.set(pad.id, wrapper)
+    this.noTarget.set(pad.id, { wrapper, bar })
   }
 
   /** The view of a pad (for a desk, or for a panel), created on first need; none when no extension registered what the pad shows. */
@@ -482,7 +497,7 @@ export class SideBars {
 
   private createView(pad: PadDescriptor, type: PadType, key: string, deskId: string | undefined, panelId: string | undefined): Mounted | undefined {
     let view: PadView | undefined
-    const { wrapper, body, bar } = this.buildWrapper(pad, deskId, panelId, () => view)
+    const { wrapper, body, bar, header } = this.buildWrapper(pad, deskId, panelId, () => view)
     const state = panelId !== undefined ? this.state.pads[panelPadKey(pad.id, panelId)] : deskId === undefined ? this.state.pads[pad.id] : this.deskStates.get(deskId)?.[pad.id]
     try {
       view = type.create({
@@ -491,16 +506,16 @@ export class SideBars {
         title: () => this.padTitle(pad.id, deskId, panelId),
         menuItems: () => this.host.padMenuItems(pad.id),
         setMenuHosted: hosted => { wrapper.classList.toggle('menu-hosted', !!pad.absorbsHeader && hosted) },
-        menuChanged: () => bar?.refresh(),
+        menuChanged: () => header?.refresh(),
       })
     } catch (err) {
       console.error(`prancheta ${pad.id}: a extensão falhou ao criar a vista`, err)
-      wrapper.remove()
+      this.dropWrapper({ wrapper, bar })
       return undefined
     }
     body.append(view.element)
-    bar?.refresh()
-    const m: Mounted = { padId: pad.id, ...(deskId ? { deskId } : {}), ...(panelId ? { panelId } : {}), wrapper, view, shown: false }
+    header?.refresh()
+    const m: Mounted = { padId: pad.id, ...(deskId ? { deskId } : {}), ...(panelId ? { panelId } : {}), wrapper, bar, view, shown: false }
     this.views.set(key, m)
     return m
   }
@@ -514,7 +529,7 @@ export class SideBars {
       }
       m.view.dispose()
     } catch (err) { console.error(`prancheta ${m.padId}: erro ao descartar a vista`, err) }
-    m.wrapper.remove()
+    this.dropWrapper(m)
   }
 
   // ---------- the sash ----------

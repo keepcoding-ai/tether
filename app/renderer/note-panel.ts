@@ -1881,6 +1881,7 @@ export class NotePanel implements IContentRenderer {
     this.outline.dispose()
     this.disposeView()
     this.find.dispose()
+    this.strip.dispose()
     // Told after the editor is gone: the host drops the actions it had registered for this note.
     this.focused = false
     this.host.onFocus(this, false)

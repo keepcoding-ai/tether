@@ -267,6 +267,7 @@ export class SearchView implements PadView {
       moreClass: 'ib srch-more',
       openMenu: (x, y, opener) => this.showMore(x, y, opener),
     })
+    this.subs.push(moreBar)
     this.buttons = {
       // First of the group: the bar is right-aligned, so it appearing never moves the other icons.
       cancel: this.button('srch-cancel', 'stop', 'Cancelar pesquisa', () => this.cancel()),
