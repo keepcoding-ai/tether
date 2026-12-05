@@ -125,6 +125,8 @@ export class Chooser {
   private recentsOpen = false
   private whereOpen = false
   private disposed = false
+  /** Keeps the folder field's tail in view as its width changes; disconnected on dispose. */
+  private readonly folderResize: ResizeObserver
   /** The item a single click on its row just selected: the row a double click opens (cleared by the next first press). */
   private pressedRow: string | undefined
   private readonly dest: HTMLElement
@@ -262,7 +264,8 @@ export class Chooser {
 
     // ---- wiring ----
     this.query.addEventListener('input', () => { this.state.query = this.query.value; this.state.highlight = undefined; this.render() })
-    new ResizeObserver(() => this.showTail()).observe(this.folderInput)
+    this.folderResize = new ResizeObserver(() => this.showTail())
+    this.folderResize.observe(this.folderInput)
     this.folderInput.addEventListener('input', () => { this.state.folder = this.folderInput.value; this.state.touched = true; this.openRecents(this.folderInput.value); this.paintFolderTag(); this.paintSuffix() })
     this.folderInput.addEventListener('focus', () => { if (!this.fixedOption()) { this.folderInput.value = this.effective().folder; this.paintSuffix() } })
     this.folderInput.addEventListener('blur', () => { setTimeout(() => { if (this.disposed) return; if (!this.recentsList.contains(document.activeElement)) { this.closeRecents(); this.paintFolder() } }, 120) })
@@ -736,6 +739,7 @@ export class Chooser {
 
   dispose(): void {
     this.disposed = true
+    this.folderResize.disconnect()
     this.element.remove()
   }
 }
