@@ -198,13 +198,13 @@ describe('the hands extension', () => {
     try {
       const home = dirs.make()
       const lib = dirs.make()
-      mkdirSync(join(lib, 'use-todo'))
-      writeFileSync(join(lib, 'use-todo', 'SKILL.md'), '---\nname: use-todo\ndescription: x\n---\nbody\n')
-      const bundle = { skills: [{ name: 'use-todo', description: 'x', dir: join(lib, 'use-todo'), text: 'body' }], home, version: 'v1', exec }
+      mkdirSync(join(lib, 'todo'))
+      writeFileSync(join(lib, 'todo', 'SKILL.md'), '---\nname: todo\ndescription: x\n---\nbody\n')
+      const bundle = { skills: [{ name: 'todo', description: 'x', dir: join(lib, 'todo'), text: 'body' }], home, version: 'v1', exec }
       const out = await handsSkills.inject({ command: 'h', args: [], cwd: '.', env: {} }, bundle as never)
       const dir = out.env[HANDS_SHARED_FOLDERS_ENV]!
       assert.ok(dir.startsWith(join(home, 'skills', 'hands')), dir)
-      assert.ok(existsSync(join(dir, 'skills', 'use-todo', 'SKILL.md')))
+      assert.ok(existsSync(join(dir, 'skills', 'todo', 'SKILL.md')))
       const again = await handsSkills.inject({ command: 'h', args: [], cwd: '.', env: { [HANDS_SHARED_FOLDERS_ENV]: 'mine' } }, bundle as never)
       assert.ok(again.env[HANDS_SHARED_FOLDERS_ENV]!.startsWith('mine'))
       assert.deepEqual(Object.keys(out.env), [HANDS_SHARED_FOLDERS_ENV])
