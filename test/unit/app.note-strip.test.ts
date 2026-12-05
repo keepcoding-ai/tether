@@ -3,7 +3,7 @@
 // and what the strip shows. The real NotePanel runs over a disk the test holds (support/note-panel-rig.ts).
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { modeButtons, pass, Rig, typeIn, type Note } from './support/note-panel-rig.ts'
+import { liveBarCount, modeButtons, pass, Rig, typeIn, type Note } from './support/note-panel-rig.ts'
 import { languageName, nextNoteMode, noteModesFor, noteParams, withNote } from '../../app/shared/notes.ts'
 // After the rig, whose hooks stand in for the icons; not a literal: the strip's types need the DOM, which the root typecheck does not have.
 type Counts = { line: number; column: number; selected: number; words: number | undefined }
@@ -210,4 +210,15 @@ test('the word count waits for a pause in typing', async () => {
   assert.match(n.strip.snapshot().counters, /1 palavra$/, 'not yet')
   await pass(1000)
   assert.match(n.strip.snapshot().counters, /3 palavras$/)
+})
+
+test("closing the note releases the strip's action bar", async () => {
+  rig.disk.set(rig.path, 'texto')
+  const before = liveBarCount()
+  const n = await rig.note()
+  assert.ok(liveBarCount() > before, 'the strip made its bar')
+  n.dispose()
+  assert.equal(liveBarCount(), before, 'no bar of the closed note stays alive')
+  n.dispose()
+  assert.equal(liveBarCount(), before, 'a second dispose changes nothing')
 })

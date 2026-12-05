@@ -433,7 +433,10 @@ const monaco = {
 }
 
 const g = globalThis as unknown as Record<string, unknown>
-g.__noteRig = { monaco, createMarkdownEditor: (_parent: unknown, opts: MdOptions) => new FakeMd(opts) }
+/** The action bars made and not disposed yet: a pane that goes away leaves none behind. */
+const liveBars = new Set<unknown>()
+export const liveBarCount = (): number => liveBars.size
+g.__noteRig = { monaco, createMarkdownEditor: (_parent: unknown, opts: MdOptions) => new FakeMd(opts), liveBars }
 g.document = { createElement: (tag: string) => new FakeElement(tag), activeElement: null, addEventListener() {} }
 g.requestAnimationFrame = (fn: () => void) => { fn(); return 0 }
 
@@ -441,7 +444,7 @@ const source = (code: string): string => `data:text/javascript,${encodeURICompon
 const STUBS: Record<string, string> = {
   './monaco.ts': source('export const monaco = globalThis.__noteRig.monaco; export const defineTheme = () => "t"; export const THEME_NAME = "t"; export const languageIdFor = () => undefined; export const colorizeSpans = async () => undefined; export const applySchemeTheme = () => false; export const watchSchemeSwitch = () => ({ dispose() {} })'),
   './monaco-links.ts': source('export const installNoteLinkMenu = () => {}'),
-  './action-bar.ts': source('export const createActionBar = o => ({ element: globalThis.document.createElement("div"), refresh() { o.entries() }, dispose() {} })'),
+  './action-bar.ts': source('export const createActionBar = o => { const live = globalThis.__noteRig.liveBars; const bar = { element: globalThis.document.createElement("div"), refresh() { o.entries() }, dispose() { live.delete(bar) } }; live.add(bar); return bar }'),
   './icons.ts': source('export const setIcon = () => {}; export const icon = () => globalThis.document.createElement("svg")'),
   './md-editor/editor.ts': source('export const createMarkdownEditor = (...a) => globalThis.__noteRig.createMarkdownEditor(...a)'),
 }
