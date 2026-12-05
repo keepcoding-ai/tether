@@ -6498,7 +6498,22 @@ function activateRendererExtensions(): void {
     const own = extensionStore.add(new DisposableStore())
     contributionStores.set(id, own)
     contributeDeclared(manifest, own)
-    const add = <T extends IDisposable>(d: T): T => own.add(d)
+    // What the API hands to the extension leaves `own` when the extension disposes it, so the store holds only what is
+    // live; disposing the store still disposes every remaining one, each exactly once. The extension gets a proxy of `d`
+    // (every member but `dispose` reaches `d` itself); a `d` whose `dispose` a proxy cannot replace (non-configurable,
+    // e.g. a frozen object) is kept as is, until the store goes.
+    const add = <T extends IDisposable>(d: T): T => {
+      if (!d || Object.getOwnPropertyDescriptor(d, 'dispose')?.configurable === false) return own.add(d)
+      const entry = own.add(toDisposable(() => { d.dispose() }))
+      const release = (): void => { own.delete(entry) }
+      return new Proxy(d, {
+        get: (target, key) => {
+          if (key === 'dispose') return release
+          const value: unknown = Reflect.get(target, key, target)
+          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
+        },
+      })
+    }
     // What the extension put on the UI goes with it.
     add(toDisposable(() => { const a = badges.removeOwner(id); const b = seals.removeOwner(id); if (a && !b) refreshSeals(); door.removeOwner(id) }))
     const ownSystemDesk = (deskId: string): void => {
@@ -6779,9 +6794,7 @@ function activateRendererExtensions(): void {
       status: {
         register: item => {
           if (!manifest.contributes?.status?.some(s => s.id === item.id)) throw new Error(`status não declarado no manifesto de ${id}: ${item.id}`)
-          const handle = statusRegistry.register(item)
-          add(handle)
-          return handle
+          return add(statusRegistry.register(item))
         },
         items: () => statusViewsOf(statusRegistry.all()),
         onDidChange: listener => add(statusRegistry.onDidChange(() => listener())),
