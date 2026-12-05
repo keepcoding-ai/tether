@@ -24,8 +24,6 @@ const NOT_SOURCE = /\.(?:test|d)\.ts$/
 const MENU_BASE = 'app/renderer/main.ts'
 /** The base that draws the action bar and its "more" button (check B). */
 const BAR_BASE = 'app/renderer/action-bar.ts'
-/** The pure part of the base: it reads the bar's entries, it draws nothing. */
-const BAR_RULES = 'app/renderer/action-bar-rules.ts'
 /** Files that may use `pinButton` (path: why). */
 const PIN_USERS: Readonly<Record<string, string>> = {
   'app/renderer/action-bar.ts': 'the action bar draws its pins',
@@ -196,7 +194,7 @@ test('only the base builds an action bar: no own more button, no local bar build
   assert.deepEqual(Object.keys(allowed).filter(f => !more.has(f)), [], 'an exception with no more button left: take it off NOT_A_MENU_OR_BAR')
   assert.ok(more.has(BAR_BASE), 'the base still draws the more button (the search is alive)')
   const hand = sweep(handMadeBars).found
-  assert.deepEqual(lines(hand, f => f === BAR_BASE || f === BAR_RULES), [], `FIX: ${FIX_B}`)
+  assert.deepEqual(lines(hand, f => f === BAR_BASE), [], `FIX: ${FIX_B}`)
 })
 
 test('the leftovers (hand-made more buttons the sweep found) only go down', () => {
