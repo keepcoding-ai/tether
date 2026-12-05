@@ -18,6 +18,8 @@ export interface FilterBar {
   closePopover(): void
   /** The pane's tier or width changed: the chips are re-fitted and the mobile sheet closes when it is not mobile. */
   refit(): void
+  /** Releases the resize observer and the document listener; the bar is not used again after it. */
+  dispose(): void
 }
 
 /** What the popover's pin, pencil and "Nova label" ask of the pane (the editor and the daemon are the pane's). */
@@ -125,7 +127,8 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
     more.hidden = n >= kids.length
     more.textContent = `+${kids.length - n}`
   }
-  new ResizeObserver(() => { fitPins() }).observe(element)
+  const resize = new ResizeObserver(() => { fitPins() })
+  resize.observe(element)
   more.addEventListener('click', () => { if (pop.hidden) lbBtn.click() })
 
   // The popover keeps its search box and its list as two parts, so typing redraws the list only (the box keeps the focus).
@@ -192,10 +195,11 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
     lbBtn.setAttribute('aria-expanded', 'true')
   })
   // On mobile the popover is part of the sheet: a tap elsewhere in the sheet must not collapse it under the finger.
-  document.addEventListener('pointerdown', ev => {
+  const outside = (ev: PointerEvent): void => {
     const t = ev.target as Node
     if (!pop.hidden && !wrap.contains(t) && !(tierNow() === 'mobile' && ctl.contains(t))) closePopover()
-  })
+  }
+  document.addEventListener('pointerdown', outside)
   element.addEventListener('keydown', ev => {
     if (ev.key !== 'Escape') return
     if (!pop.hidden) { ev.stopPropagation(); closePopover(); lbBtn.focus() }
@@ -223,6 +227,10 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
   return {
     element,
     closePopover,
+    dispose() {
+      resize.disconnect()
+      document.removeEventListener('pointerdown', outside)
+    },
     refit() {
       if (tierNow() !== 'mobile') setSheet(false)
       if (!pop.hidden) placePop()

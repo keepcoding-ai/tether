@@ -126,6 +126,7 @@ export class WorkbenchPane implements IContentRenderer {
     if (this.frame) cancelAnimationFrame(this.frame)
     if (this.clock) clearInterval(this.clock)
     this.resize?.disconnect()
+    this.bar.dispose()
     for (const s of this.subs) s.dispose()
     this.element.remove()
     this.onDispose?.()
