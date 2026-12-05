@@ -74,6 +74,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   more.title = moreLabel
   more.setAttribute('aria-label', moreLabel)
   more.setAttribute('aria-haspopup', 'menu')
+  more.setAttribute('aria-expanded', 'false')
   more.append(icon('dots-three'))
   more.addEventListener('click', ev => { ev.stopPropagation(); o.openMenu(...at(more), more) })
 

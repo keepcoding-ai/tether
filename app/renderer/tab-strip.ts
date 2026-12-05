@@ -9,6 +9,8 @@
 // saved with the layout) into the place of the visible tab used longest ago. The active tab left alone gets
 // `.tab-alone`: only then may its title shrink (styles.css). Rules in tab-strip-rules.ts.
 import type { IDockviewGroupPanel, IDockviewPanel, IGroupHeaderProps, IHeaderActionsRenderer } from 'dockview-core'
+import { createActionBar, type ActionBar } from './action-bar.ts'
+import type { ContextMenuEntry, ContextMenuRow } from './ext-api.ts'
 import { icon, type IconName } from './icons.ts'
 import { detailsLabel, detailsOpen } from './pane-details.ts'
 import { shortcutHint } from './shortcuts.ts'
@@ -27,7 +29,9 @@ export interface TabStripHost {
   /** The moon menu at (x, y): one entry per hibernated tab; `wake` wakes it and makes it active. */
   showAsleep(x: number, y: number, tabs: HiddenTab[], wake: (id: string) => void, opener: HTMLElement): void
   /** "⋯": the pane menu (the same one as a right-click on the tab). `opener` is the "⋯" button. */
-  paneMenu(id: string, x: number, y: number, opener: HTMLElement): void
+  paneMenu(id: string, x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[]): void
+  /** The pane's whole menu as rows, without their pins (the header's bar shows only what the person pinned, besides its own two). */
+  paneEntries(id: string): ContextMenuEntry[]
   toggleDetails(id: string): void
   /** The "+": an empty pane as a new tab beside `activeId` (the group's active pane), origin `add`. */
   addTab(activeId: string): void
@@ -39,6 +43,21 @@ export interface TabStripHost {
 
 /** The title of the "+" button (the chord follows). */
 export const ADD_TAB_LABEL = 'Nova aba'
+
+/** The surface of the header's action bar. */
+export const PANE_HEADER_SURFACE = 'pane-header'
+const PREVIEW_SIDE_ID = 'note.open-preview-side'
+const DETAILS_ID = 'pane.details'
+
+/** The rows without the ones in `ids` (submenus too), and without their pins. */
+function withoutRows(rows: readonly ContextMenuEntry[], ids: ReadonlySet<string>): ContextMenuEntry[] {
+  return rows.flatMap((e): ContextMenuEntry[] => {
+    if (e === 'sep') return [e]
+    if (e.id !== undefined && ids.has(e.id)) return []
+    const { pin: _pin, ...rest } = e
+    return [e.children ? { ...rest, children: withoutRows(e.children.filter((c): c is ContextMenuEntry => typeof c === 'string' || !('heading' in c)), ids) } : rest]
+  })
+}
 
 /** The title of the preview button. */
 export const PREVIEW_SIDE_LABEL = 'Abrir prévia ao lado'
@@ -62,9 +81,10 @@ export class TabStripActions implements IHeaderActionsRenderer {
   private readonly sleep: HTMLButtonElement
   private readonly sleepCount = document.createTextNode('')
   private asleep: string[] = []
-  private readonly toggle: HTMLButtonElement
-  private readonly preview: HTMLButtonElement
-  private readonly dots: HTMLButtonElement
+  /** The action bar of the header: the preview and status-bar buttons, then the "⋮" (the pane's menu). */
+  private readonly bar: ActionBar
+  /** What the bar last drew (it is redrawn only when one of them changes). */
+  private barKey = ''
   private group: IDockviewGroupPanel | undefined
   /** Use stamps of this group's tabs (session only). */
   private readonly used = new Map<string, number>()
@@ -96,18 +116,21 @@ export class TabStripActions implements IHeaderActionsRenderer {
     this.sleep.className = 'tab-more tab-sleep'; this.sleep.dataset.action = 'asleep'; this.sleep.hidden = true
     this.sleep.type = 'button'; this.sleep.setAttribute('aria-haspopup', 'menu'); this.sleep.setAttribute('aria-expanded', 'false')
     this.sleep.append(icon('moon'), this.sleepCount)
-    this.preview = document.createElement('button')
-    this.preview.className = 'tab-act'; this.preview.dataset.action = 'md-preview-side'; this.preview.type = 'button'; this.preview.hidden = true
-    this.preview.title = PREVIEW_SIDE_LABEL; this.preview.setAttribute('aria-label', PREVIEW_SIDE_LABEL)
-    this.preview.append(icon('square-split-horizontal'))
-    this.toggle = document.createElement('button')
-    this.toggle.className = 'tab-act'; this.toggle.dataset.action = 'status-bar'; this.toggle.type = 'button'
-    this.toggle.append(icon('rows'))
-    this.dots = document.createElement('button')
-    this.dots.className = 'tab-act'; this.dots.dataset.action = 'pane-menu'
-    this.dots.title = PANE_MENU_LABEL; this.dots.setAttribute('aria-label', PANE_MENU_LABEL); this.dots.setAttribute('aria-haspopup', 'menu'); this.dots.setAttribute('aria-expanded', 'false'); this.dots.type = 'button'
-    this.dots.append(icon('dots-three'))
-    this.element.append(this.preview, this.toggle, this.dots)
+    this.bar = createActionBar({
+      entries: () => this.barEntries(),
+      label: 'Ações do painel',
+      surface: PANE_HEADER_SURFACE,
+      moreLabel: PANE_MENU_LABEL,
+      moreClass: 'tab-act',
+      actions: { 'note.open-preview-side': 'md-preview-side', 'pane.details': 'status-bar' },
+      openMenu: (x, y, opener, rows) => { const id = this.activeId(); if (id) this.host.paneMenu(id, x, y, opener, rows) },
+    })
+    const more = this.bar.element.querySelector<HTMLButtonElement>('.ab-more')
+    if (more) {
+      more.dataset.action = 'pane-menu'
+      more.addEventListener('keydown', ev => { if (ev.key === 'ArrowDown') { ev.preventDefault(); more.click() } })
+    }
+    this.element.append(this.bar.element)
     // The "+N" is not one of the actions: it lives in the tab row right after the last visible tab (placed by measure).
     this.more.addEventListener('pointerdown', ev => ev.stopPropagation())
     this.sleep.addEventListener('pointerdown', ev => ev.stopPropagation())
@@ -120,15 +143,16 @@ export class TabStripActions implements IHeaderActionsRenderer {
     this.add.addEventListener('click', ev => { ev.stopPropagation(); const id = this.activeId(); if (id) this.host.addTab(id) })
     this.more.addEventListener('click', ev => { ev.stopPropagation(); this.openHidden() })
     this.more.addEventListener('keydown', ev => { if (ev.key === 'ArrowDown') { ev.preventDefault(); this.openHidden() } })
-    this.dots.addEventListener('keydown', ev => { if (ev.key === 'ArrowDown') { ev.preventDefault(); this.dots.click() } })
-    this.preview.addEventListener('click', ev => { ev.stopPropagation(); const id = this.activeId(); if (id) this.host.previewSide(id) })
-    this.toggle.addEventListener('click', ev => { ev.stopPropagation(); const id = this.activeId(); if (id) this.host.toggleDetails(id) })
-    this.dots.addEventListener('click', ev => {
-      ev.stopPropagation()
-      const id = this.activeId()
-      const r = this.dots.getBoundingClientRect()
-      if (id) this.host.paneMenu(id, r.right - 4, r.bottom + 2, this.dots)
-    })
+  }
+
+  /** The header's rows: the two buttons, then the pane's menu (its pins left to the person's marks). */
+  private barEntries(): ContextMenuEntry[] {
+    const id = this.activeId()
+    const open = detailsOpen(this.group?.activePanel?.params)
+    const own: ContextMenuEntry[] = []
+    if (id && this.host.canPreview(id)) own.push({ id: PREVIEW_SIDE_ID, icon: 'square-split-horizontal', label: PREVIEW_SIDE_LABEL, pin: 'icon', run: () => this.host.previewSide(id) })
+    if (id) own.push({ id: DETAILS_ID, icon: 'rows', label: detailsLabel(open), hint: shortcutHint('pane.details'), checked: open, pin: 'icon', run: () => this.host.toggleDetails(id) })
+    return id ? [...own, 'sep', ...withoutRows(this.host.paneEntries(id), new Set([PREVIEW_SIDE_ID, DETAILS_ID]))] : own
   }
 
   init(params: IGroupHeaderProps): void {
@@ -177,12 +201,9 @@ export class TabStripActions implements IHeaderActionsRenderer {
   private paintToggle(): void {
     const p = this.group?.activePanel
     this.element.hidden = !p
-    this.preview.hidden = !p || !this.host.canPreview(p.id)
-    const open = detailsOpen(p?.params)
-    const title = `${detailsLabel(open)} (${shortcutHint('pane.details')})`
-    if (this.toggle.title !== title) this.toggle.title = title
-    if (this.toggle.getAttribute('aria-label') !== detailsLabel(open)) this.toggle.setAttribute('aria-label', detailsLabel(open))
-    if (this.toggle.getAttribute('aria-pressed') !== String(open)) this.toggle.setAttribute('aria-pressed', String(open))
+    // The bar changes with the pane (its preview button), the status bar's state, and the pane's menu rows.
+    const key = `${p?.id ?? ''}|${p && this.host.canPreview(p.id)}|${detailsOpen(p?.params)}`
+    if (key !== this.barKey) { this.barKey = key; this.bar.refresh() }
   }
 
   /** Whether a mutation record is this strip's own doing: inside its buttons, or the placing of "+N" and "+". */
@@ -322,6 +343,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     strips.delete(this)
     if (this.frame) cancelAnimationFrame(this.frame)
     this.paramsSub?.()
+    this.bar.dispose()
     for (const d of this.disposers) d()
     this.disposers = []
     this.observer = undefined

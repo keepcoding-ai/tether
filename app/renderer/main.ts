@@ -690,11 +690,12 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
         showHidden: (x, y, list, pick, opener) => showContextMenu(x, y, list.map(t => ({ id: dynamicRowId('tab.go', t.id), dynamic: true, icon: t.icon, label: t.label, attention: t.attention, run: () => pick(t.id) })), opener),
         isAsleep: id => asleepPanes.has(id),
         showAsleep: (x, y, list, wake, opener) => showContextMenu(x, y, [{ heading: 'Guias hibernadas' }, ...list.map(t => ({ id: dynamicRowId('tab.wake', t.id), dynamic: true, icon: t.icon, label: t.label, attention: t.attention, ...leadOf(t.id, t.label), run: () => { wake(t.id); void startSlot(t.id) } }))], opener),
-        paneMenu: (id, x, y, opener) => {
+        paneEntries: id => toExtEntries(paneMenuEntries(id)),
+        paneMenu: (id, x, y, opener, rows) => {
           menuOpener = opener
           // A pad that absorbs its header: its frame's "⋯" is the pad's menu too (the pad's items after the pane's).
           padSection = scope instanceof FramesPad && padRegistry.get(scope.padId)?.absorbsHeader ? scope.padId : undefined
-          try { showTabMenu(id, x, y) } finally { padSection = undefined }
+          try { showTabMenu(id, x, y, undefined, { rows }) } finally { padSection = undefined }
         },
         toggleDetails: id => togglePaneDetails(id),
         addTab: id => { newTabBeside(id) },
@@ -4318,9 +4319,9 @@ function openQuickActions(surface: string): void {
  * The pane menu: right-click on a tab and the "⋯" at the tab strip's right end (one source). Grouped: open
  * next to it, name and profile, the status bar and its folder entries, where it lives, close.
  */
-function showTabMenu(slotId: string, x: number, y: number, opener?: HTMLElement): void {
+function showTabMenu(slotId: string, x: number, y: number, opener?: HTMLElement, bar?: { rows?: readonly ContextMenuRow[] }): void {
   emblemSection = slotId
-  try { showTabMenuOf(slotId, x, y, opener) } finally { emblemSection = undefined }
+  try { showTabMenuOf(slotId, x, y, opener, bar) } finally { emblemSection = undefined }
 }
 
 /** The pane's menu (or the `rows` of a pinned group of an action bar) on the bar's own surface, without the strip: the bar is the strip. */
@@ -4333,20 +4334,23 @@ function showSlotMenuOn(surface: string, slotId: string, x: number, y: number, o
   } finally { emblemSection = undefined }
 }
 
-function showTabMenuOf(slotId: string, x: number, y: number, opener?: HTMLElement): void {
+function showTabMenuOf(slotId: string, x: number, y: number, opener?: HTMLElement, bar?: { rows?: readonly ContextMenuRow[] }): void {
+  // The header's action bar opens it on its own surface without the strip (the bar is the strip), or the rows of a pinned group.
+  const surface: string | MenuSurface = bar ? { id: 'pane-header', strip: false, preset: true } : 'tab'
+  const rowsOf = (): MenuEntry[] => bar?.rows ? fromExtMenu(bar.rows) : basePaneEntries(slotId)
   const slot = slots.get(slotId)
   const panel = findPanel(slotId)
   if (!slot) {
-    if (empties.has(slotId)) { panel?.api.setActive(); showContextMenu(x, y, basePaneEntries(slotId), opener, undefined, 'tab'); return }
+    if (empties.has(slotId)) { panel?.api.setActive(); showContextMenu(x, y, rowsOf(), opener, undefined, surface); return }
     // Any other kind of pane shows its type's own menu (an extension's: the note, the previews, a placeholder), read as
     // data and completed with the core's floor (link, close); a type without a menu shows only the floor.
     if (!panel) return
     panel.api.setActive()
-    showContextMenu(x, y, basePaneEntries(slotId), opener, undefined, 'tab')
+    showContextMenu(x, y, rowsOf(), opener, undefined, surface)
     return
   }
   panel?.api.setActive()
-  showContextMenu(x, y, basePaneEntries(slotId), opener, undefined, 'tab')
+  showContextMenu(x, y, rowsOf(), opener, undefined, surface)
 }
 
 /** Labels shared by the core's menus and the pins read off menus drawn by pane types (which declare no pins). */

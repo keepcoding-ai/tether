@@ -760,6 +760,7 @@ body.no-tab-close .tether-tab .close { display: none; }
 .tab-actions { display: flex; align-items: center; gap: 1px; height: 100%; padding: 0 4px; border-left: 1px solid var(--border); }
 .tab-actions[hidden] { display: none; }
 .tab-actions button, .tab-more { font: inherit; border: 0; background: none; color: var(--fg-dim); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.tab-actions .action-bar { flex: none; margin-left: 0; overflow: visible; }
 .tab-act { width: 26px; height: 24px; border-radius: 5px; padding: 0; }
 .tab-act .ph { width: 15px; height: 15px; }
 .tab-act:hover, .tab-act[aria-pressed="true"] { background: var(--bg-hover); color: var(--fg); }
