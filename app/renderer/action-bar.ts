@@ -4,6 +4,7 @@
 // (shared/actions/preset.ts) while the person wrote no pins there. Layout: the left pins, an elastic space, the right pins,
 // the "⋮" (it never leaves). Short of room, pins give up their text, then leave (shared/actions/bar.ts collapseOrder); the
 // bar watches the room its host gives it, not its own size (which follows what it shows), so fitting never feeds itself.
+// A bar not placed yet (or in a hidden place) shows every pin: its first fit comes with the observer, once it has a width.
 // The right button on a pin opens the pin's menu (pin-menu.ts) and a pin drags to another place or side (pin-drag.ts),
 // each as far as the surface's level lets.
 import { barLayout, collapseOrder, customizationOf, presetPins, stateFor, type LevelInput, type Pin } from '../shared/actions/index.ts'
@@ -122,6 +123,9 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   /** Gives up room until the bar fits: texts first, then whole pins, in collapseOrder's order. */
   const fit = (): void => {
     for (const b of buttons.values()) { b.hidden = false; b.classList.remove('ab-compact') }
+    // No measure to trust yet: a bar built apart from the page (a list that is rebuilt often makes a new one each time) or in a
+    // hidden place has no width, and fitting to nothing would hide every pin. It shows all until the observer sees it placed.
+    if (!bar.isConnected || bar.clientWidth === 0) return
     // What the shown buttons need against what the bar has. Not scrollWidth: the bar packs to the end, and what spills
     // over its start is not counted there.
     const gap = parseFloat(getComputedStyle(bar).columnGap) || 0
