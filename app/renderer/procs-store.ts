@@ -99,6 +99,7 @@ export class ProcsStore {
     return r.t === 'ok' ? { ...r, ...(r.proc ? { proc: namesOnly(r.proc) } : {}), ...(r.events ? { events: r.events.map(eventNamesOnly) } : {}) } : r
   }
   ports(): Promise<Reply> { return this.request({ t: 'proc-ports' }) }
+  memory(): Promise<Reply> { return this.request({ t: 'proc-memory' }) }
 
   /**
    * Watches the output of the process' current run: the scrollback now, then `onData` for what follows. Output that

@@ -681,6 +681,9 @@ export class ProcManager {
 
   private append(e: Entry, ev: Omit<ProcEvent, 'v' | 'ts'>): void {
     const full: ProcEvent = { v: 1, ts: new Date().toISOString(), ...ev }
+    if (full.kind === 'started' || full.kind === 'adopted') e.memoryMB = undefined   // a new run has no sample yet
+    // An end keeps the run's last memory sample: the stopped process still tells what it used.
+    if (full.kind === 'ended' && full.memoryMB === undefined && e.memoryMB !== undefined) full.memoryMB = e.memoryMB
     this.files.appendEvent(e.card.name, full)
     e.events.push(full)
     this.emit(e)

@@ -40,11 +40,55 @@ export function groupOf(p: Pick<ProcState, 'status' | 'attention'> & { exit?: { 
 
 export const isLive = (p: Pick<ProcState, 'status'>): boolean => p.status === 'running' || p.status === 'stopping'
 
-/** The non-empty groups, in the order of what asks for action; each sorted by name. */
-export function procGroups(list: readonly ProcState[], now = Date.now()): { id: GroupId; title: string; procs: ProcState[] }[] {
+/** How the rows of each group are ordered: by name, or the heaviest first. */
+export type SortId = 'name' | 'memory'
+export const SORT_LABELS: Record<SortId, string> = { name: 'Nome', memory: 'Memória' }
+
+/** What the process uses in memory: the live sample while it runs, the last sample of its run once it ended. */
+export function memoryOf(p: Pick<ProcState, 'status' | 'memoryMB' | 'lastMemoryMB'>): number | undefined {
+  return isLive(p) ? p.memoryMB : p.lastMemoryMB
+}
+
+/** "310 MB" while it runs, "usou 310 MB" once it is down; nothing when it was never measured. */
+export function memoryLabel(p: Pick<ProcState, 'status' | 'memoryMB' | 'lastMemoryMB'>): string | undefined {
+  const mb = memoryOf(p)
+  if (mb === undefined) return undefined
+  return isLive(p) ? memoryText(mb) : `usou ${memoryText(mb)}`
+}
+
+/** The non-empty groups, in the order of what asks for action; each sorted by name (or by memory, heaviest first, name breaking ties). */
+export function procGroups(list: readonly ProcState[], now = Date.now(), sort: SortId = 'name'): { id: GroupId; title: string; procs: ProcState[] }[] {
+  const byName = (a: ProcState, b: ProcState): number => a.name.localeCompare(b.name)
+  const order = sort === 'memory' ? (a: ProcState, b: ProcState): number => (memoryOf(b) ?? -1) - (memoryOf(a) ?? -1) || byName(a, b) : byName
   return GROUP_ORDER
-    .map(id => ({ id, title: GROUP_TITLES[id], procs: list.filter(p => groupOf(p, now) === id).sort((a, b) => a.name.localeCompare(b.name)) }))
+    .map(id => ({ id, title: GROUP_TITLES[id], procs: list.filter(p => groupOf(p, now) === id).sort(order) }))
     .filter(g => g.procs.length > 0)
+}
+
+/** The board's header on memory: "livre 3,2 GB de 16 GB" (the machine tetherd runs on). */
+export function systemMemoryText(m: { freeMB: number; totalMB: number }): string {
+  return `memória livre ${memoryText(m.freeMB)} de ${memoryText(m.totalMB)}`
+}
+
+/** Text of the row's suggestion (the person decides; looking never stops anything). */
+export const FREE_MEMORY_TEXT = 'Pode liberar memória'
+export const FREE_MEMORY_TIP = 'Está rodando, pode ser iniciado de novo e ninguém pediu para esperar: parar libera a memória e o tether sobe de volta quando quiser.'
+
+/**
+ * Can a process be started again after a stop? The card has no "kind", so a service is told by what it declares: a port
+ * (it serves something that returns at the same address). Without one it may be a one-shot task, whose stop cannot be
+ * undone by a start, and the answer is no (a miss here only hides a suggestion).
+ */
+export function isReversible(p: Pick<ProcState, 'card'>): boolean {
+  return p.card.ports.length > 0
+}
+
+/**
+ * "Pode liberar memória": only when it runs now, a stop can be undone and nobody asked to wait (P5's request, `proc wait`).
+ * An expired wait asks nothing (activeWait ignores it).
+ */
+export function canFreeMemory(p: Pick<ProcState, 'status' | 'card'>, now = Date.now()): boolean {
+  return p.status === 'running' && isReversible(p) && !activeWait(p.card, now)
 }
 
 /** "310 MB", "1,2 GB". */

@@ -11,7 +11,7 @@ import { watch, type FSWatcher } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import { AttentionState, IDLE_MS, attentionOptions, parseAttentionReport, parseSoulReports, type SoulReport } from './attention.ts'
-import { memoryChanged, sampleProcessTable, treeBytes } from './memory.ts'
+import { memoryChanged, sampleProcessTable, systemMemory, treeBytes } from './memory.ts'
 import '../agents/load.ts'
 import { agentChoices, agentRegistry, isAgentName } from '../agents/registry.ts'
 import { shellAdapter } from '../agents/shell.ts'
@@ -2775,6 +2775,8 @@ class DaemonImpl implements Daemon {
         const r = await this.procAct(() => this.procs.release(req.name, req.by, client.kind))
         return { t: 'ok', id, proc: r.proc, released: r.released }
       }
+      case 'proc-memory':
+        return { t: 'ok', id, memory: systemMemory() }
       case 'proc-ports':
         return { t: 'ok', id, ports: await this.procAct(() => this.procs.ports(req.check)) }
       case 'proc-adopt':

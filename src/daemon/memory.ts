@@ -4,6 +4,7 @@
 // is one `Get-CimInstance Win32_Process` through PowerShell (Node has no parent-pid API), on POSIX one `ps`. The command
 // runs on the executor's worker (src/exec/ops-os.ts), so neither the process creation nor the wait touches the daemon loop;
 // about 0.9 s wall and CPU per sample on Windows, see MEMORY_INTERVAL_MS.
+import { freemem, totalmem } from 'node:os'
 import { agentExecutor } from '../agents/agent-exec.ts'
 
 export interface ProcRow {
@@ -73,4 +74,9 @@ export function memoryChanged(prevMB: number | undefined, nextMB: number): boole
   if (prevMB === undefined) return true
   const d = Math.abs(nextMB - prevMB)
   return d > 20 || d > prevMB * 0.05
+}
+
+/** What the machine has free now, in MB (the board's header: the pressure the processes' memory is read against). */
+export function systemMemory(free = freemem(), total = totalmem()): { freeMB: number; totalMB: number } {
+  return { freeMB: Math.round(free / 1048576), totalMB: Math.round(total / 1048576) }
 }

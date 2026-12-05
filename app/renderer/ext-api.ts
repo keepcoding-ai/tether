@@ -1097,6 +1097,8 @@ export interface TetherUi {
     info(name: string): Promise<Reply>
     /** Who listens on each port (tether's processes or outside it) and the ports stopped processes declare. */
     ports(): Promise<Reply>
+    /** Free and total memory of the machine tetherd runs on (`reply.memory`). */
+    memory(): Promise<Reply>
     attach(name: string, onData: (data: string) => void): Promise<ProcAttachment>
   }
   /** The profile editor. */
