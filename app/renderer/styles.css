@@ -481,9 +481,19 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
   display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: 32px; padding: 0 4px 0 12px; flex: none;
   color: var(--fg-dim); user-select: none; background: var(--pad-head-bg); border-bottom: 1px solid var(--border);
 }
-.pad-title { flex: 0 1 auto; min-width: 0; font-size: 12px; font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pad-desk { flex: 0 100 auto; min-width: 0; font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pad-desk::before { content: "·"; margin-right: 6px; }
+/* Short of room the header gives way in a fixed order, and back in the reverse order: (1) the context shrinks to nothing,
+   (2) the bar's pins drop their text, (3) the pins leave to the "⋯" (action-bar.ts fit), (4) the name shrinks, down to
+   a readable start. The "⋯" and the X never leave. (1) before (2): the context's shrink factor dwarfs the bar's, so the
+   bar loses less than a pixel's fraction (inside fit's tolerance) until the context is at 0; its negative margin cancels
+   its gap, so at 0 it takes no room and showing, changing or dropping it never moves the bar (no refit needed). Once the
+   bar gave anything up (`ab-tight`) the context is gone, so it does not grow back into the room the pins freed. (4) after
+   (3): the name does not shrink while a pin is left; once none is (`ab-spent`) the bar keeps its "⋯" and the name gives. */
+.pad-title { flex: none; min-width: 0; font-size: 12px; font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pad-head:has(> .action-bar.ab-spent) > .pad-title { flex: 0 1 auto; min-width: 26px; }
+.pad-head > .action-bar.ab-spent { flex-shrink: 0; }
+.pad-desk { flex: 0 100000 auto; min-width: 0; margin-left: -6px; font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pad-desk::before { content: "·"; margin: 0 6px; }
+.pad-head:has(> .action-bar.ab-tight) > .pad-context { display: none; }
 .pad-head .sp { flex: 1; }
 .pad-head .ib { width: 24px; height: 24px; }
 .pad-head .ib .ph { width: 15px; height: 15px; }
