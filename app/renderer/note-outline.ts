@@ -198,5 +198,5 @@ export class NoteOutline {
     }
   }
 
-  dispose(): void { this.cancel() }
+  dispose(): void { this.cancel(); this.box.dispose() }
 }

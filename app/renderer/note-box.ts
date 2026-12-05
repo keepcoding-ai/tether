@@ -51,6 +51,8 @@ export class NoteBox {
   private rows: NoteBoxRow[] = []
   /** The row the keys are on, among the rows drawn. */
   private at = 0
+  /** The window-wide click-away listener: the document holds it (and through it the owner) until dispose. */
+  private readonly onOutside: (ev: PointerEvent) => void
 
   constructor(opts: NoteBoxOptions) {
     this.opts = opts
@@ -75,12 +77,16 @@ export class NoteBox {
     this.filter.addEventListener('input', () => { this.at = 0; this.opts.onFilter() })
     this.root.addEventListener('keydown', ev => this.onKey(ev as KeyboardEvent))
     // Capture: a click anywhere else in the window closes the box (a click inside it, or on the button that opens it, does not).
-    document.addEventListener('pointerdown', ev => {
+    this.onOutside = ev => {
       if (this.root.hidden || this.pinned || !(ev.target instanceof Node) || this.root.contains(ev.target)) return
       if (ev.target instanceof Element && ev.target.closest(`[data-action="${opts.opener}"]`)) return
       this.close()
-    }, true)
+    }
+    document.addEventListener('pointerdown', this.onOutside, true)
   }
+
+  /** Removes the document listener; the box is not used again after it. */
+  dispose(): void { document.removeEventListener('pointerdown', this.onOutside, true) }
 
   get isOpen(): boolean { return !this.root.hidden }
 
