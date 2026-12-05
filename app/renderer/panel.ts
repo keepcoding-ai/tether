@@ -32,6 +32,7 @@ import { applyAppearance, loadTerminalFonts, TerminalAddons, terminalFontsLoaded
 import { focusIfStillActive, followActive, type ActivePanelApi } from './focus-follow.ts'
 import { startProbe } from '../../src/core/perf-probe.ts'
 import { perfKey } from './perf-collector.ts'
+import { forget, joinLayer, leaveLayer, unwatchIntersection, watchIntersection, type ViewTracker } from './view-watch.ts'
 import { effectiveStatus, KIND_LABEL, NO_PROFILE_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
 
 export { effectiveStatus, KIND_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
@@ -248,15 +249,16 @@ export const HIDE_DELAY_MS = 300
  * Reports whether `el` is on screen: laid out, intersecting the viewport and not `visibility:hidden` (an inactive dockview
  * tab is display:none; another desk, the closed drawer and a hidden pad are visibility:hidden, which IntersectionObserver
  * ignores, so a MutationObserver on the nearest layer re-reads the computed visibility when its class or data-open flips).
- * Showing is reported at once, hiding after HIDE_DELAY_MS.
+ * Showing is reported at once, hiding after HIDE_DELAY_MS. The observers are shared (view-watch.ts): a flip or an
+ * intersection change marks the reporter dirty, and one microtask reads every dirty reporter before any of them reports.
  */
-export class VisibilityReporter {
+export class VisibilityReporter implements ViewTracker {
   private visible = true
   private told: boolean | undefined
   private timer: ReturnType<typeof setTimeout> | undefined
   private intersecting = true
-  private readonly io: IntersectionObserver | undefined
-  private readonly mo: MutationObserver | undefined
+  private readonly observing: boolean
+  private disposed = false
   private watched: Element | null = null
   private readonly el: Element
   private readonly send: (visible: boolean) => void
@@ -264,16 +266,12 @@ export class VisibilityReporter {
   constructor(el: Element, send: (visible: boolean) => void) {
     this.el = el
     this.send = send
-    if (typeof IntersectionObserver === 'undefined') return
-    this.io = new IntersectionObserver(entries => {
-      const e = entries[entries.length - 1]
-      if (!e) return
-      this.intersecting = e.isIntersecting && e.boundingClientRect.width > 0 && e.boundingClientRect.height > 0
-      this.rewatch()
-      this.recompute()
-    })
-    this.io.observe(el)
-    this.mo = new MutationObserver(() => this.recompute())
+    this.observing = watchIntersection(el, this)
+    if (this.observing) this.rewatch()
+  }
+
+  intersect(e: IntersectionObserverEntry): void {
+    this.intersecting = e.isIntersecting && e.boundingClientRect.width > 0 && e.boundingClientRect.height > 0
     this.rewatch()
   }
 
@@ -281,14 +279,18 @@ export class VisibilityReporter {
   private rewatch(): void {
     const layer = this.el.closest('.desk-layer, .drawer, .pad')
     if (layer === this.watched) return
-    this.mo?.disconnect()
+    if (this.watched) leaveLayer(this.watched, this)
     this.watched = layer
-    if (layer) this.mo?.observe(layer, { attributes: true, attributeFilter: ['class', 'data-open'] })
+    if (layer) joinLayer(layer, this)
   }
 
-  private recompute(): void {
+  read(): boolean {
     const shown = (this.el as Element & { checkVisibility?: (o: { visibilityProperty: boolean }) => boolean }).checkVisibility?.({ visibilityProperty: true }) ?? true
-    this.set(this.intersecting && shown)
+    return this.intersecting && shown
+  }
+
+  apply(visible: boolean): void {
+    if (!this.disposed) this.set(visible) // a report earlier in the same batch may have closed this pane
   }
 
   private set(visible: boolean): void {
@@ -310,8 +312,8 @@ export class VisibilityReporter {
    * back), where the IntersectionObserver may see no change (visibility:hidden layers intersect too) and the layer to watch differs.
    */
   refresh(): void {
-    this.rewatch()
-    this.recompute()
+    if (this.observing) this.rewatch()
+    this.set(this.read())
   }
 
   /** Says the current state again when it is hidden (the main starts a pane visible; on a fresh attach it must hear "hidden" again). */
@@ -320,8 +322,11 @@ export class VisibilityReporter {
   }
 
   dispose(): void {
-    this.io?.disconnect()
-    this.mo?.disconnect()
+    this.disposed = true
+    unwatchIntersection(this.el, this)
+    if (this.watched) leaveLayer(this.watched, this)
+    this.watched = null
+    forget(this)
     if (this.timer) clearTimeout(this.timer)
   }
 }
