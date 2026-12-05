@@ -38,6 +38,8 @@ export { effectiveStatus, KIND_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UN
 
 /** Key->echo probe: the main loads the page with ?probe when TETHER_PROBE=1. Off, a key costs one `if`. */
 export const PROBE = new URLSearchParams(location.search).has('probe')
+/** Test-only (TETHER_MEASURE_NO_B, see app/main/main.ts): every pane keeps its xterm, parked and out of view too. */
+const MEASURE_NO_B = new URLSearchParams(location.search).has('measureNoB')
 let probeSeq = 0
 
 const IS_WINDOWS = typeof navigator !== 'undefined' && !IS_MAC && /Win/i.test(navigator.platform)
@@ -577,7 +579,7 @@ export class TerminalPanel implements IContentRenderer {
   /** Mounts or releases the xterm by the rule in the class comment; nothing before boot or after dispose. */
   private syncMount(): void {
     if (!this.booted || this.disposed) return
-    const want = this.live || this.inView || this.loan !== undefined
+    const want = MEASURE_NO_B || this.live || this.inView || this.loan !== undefined
     if (want && !this.term) this.mountTerm()
     else if (!want && this.term) this.unmountTerm()
   }

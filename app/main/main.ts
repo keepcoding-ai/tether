@@ -74,6 +74,11 @@ import { isProbeResultNotice, probeEnabled } from '../shared/probe-app.ts'
 
 // Key->echo probe (TETHER_PROBE=1): off by default; every use below sits behind this flag.
 const probe = probeEnabled(process.env)
+// Test-only switches of test/e2e/app.measure-hidden-panes.test.ts, read once (unset = every feature on, behavior unchanged):
+// TETHER_MEASURE_NO_A=1 keeps feeding hidden panes their output (as performance.hiddenPanes: false); TETHER_MEASURE_NO_B=1
+// loads the page with ?measureNoB, and the renderer keeps every pane's xterm mounted (app/renderer/panel.ts).
+const MEASURE_NO_A = process.env.TETHER_MEASURE_NO_A === '1'
+const MEASURE_NO_B = process.env.TETHER_MEASURE_NO_B === '1'
 import { isSyncNowUrl, linkBringsWindow, TETHER_SCHEME, tetherUrlInArgv } from '../shared/tether-url.ts'
 import { wireSyncRunner } from './sync-runner.ts'
 import type { LinkAssociation } from '../shared/api.ts'
@@ -194,7 +199,7 @@ const panelRouter: PanelRouter = new PanelRouter({
   request: body => request(body),
   emit: (slotId, data) => { perfEchoData(slotId); win?.webContents.send('tether:event', { t: 'data', slotId, data }) },
   log: msg => appLog(msg),
-  hiddenPanes: () => (settings() as { performance?: { hiddenPanes?: unknown } }).performance?.hiddenPanes !== false,
+  hiddenPanes: () => !MEASURE_NO_A && (settings() as { performance?: { hiddenPanes?: unknown } }).performance?.hiddenPanes !== false,
 })
 
 function readJson<T>(path: string, fallback: T): T {
@@ -931,7 +936,10 @@ function createWindow(): void {
       resolve()
     })
   })
-  void created.loadFile(join(__dirname, '..', 'renderer', 'index.html'), probe ? { query: { probe: '1' } } : undefined) // the renderer reads ?probe
+  const query: Record<string, string> = {}
+  if (probe) query.probe = '1' // the renderer reads ?probe
+  if (MEASURE_NO_B) query.measureNoB = '1'
+  void created.loadFile(join(__dirname, '..', 'renderer', 'index.html'), Object.keys(query).length ? { query } : undefined)
 }
 
 // ---------- tray ----------
