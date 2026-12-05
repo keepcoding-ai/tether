@@ -153,8 +153,11 @@ export class Desk {
     container.addEventListener('dragover', ev => this.onPlaceDragOver(ev), true)
     container.addEventListener('drop', ev => this.onPlaceDrop(ev), true)
     container.addEventListener('dragleave', ev => { if (!container.contains(ev.relatedTarget as Node | null)) this.hideDropHint() })
-    document.addEventListener('dragend', () => this.hideDropHint(), true)
+    document.addEventListener('dragend', this.onDocumentDragEnd, true)
   }
+
+  /** Listener the desk puts on `document`; `dispose` removes it, so a discarded desk is not reachable from the document. */
+  private readonly onDocumentDragEnd = (): void => { this.hideDropHint() }
 
   // ---------- frames ----------
 
@@ -564,6 +567,7 @@ export class Desk {
   /** Disposes every frame (and their panes: each terminal detaches) and removes the desk's element. */
   dispose(): void {
     liveDesks.delete(this)
+    document.removeEventListener('dragend', this.onDocumentDragEnd, true)
     this.grid.clear()
     this.grid.dispose()
     this.frames.clear()
