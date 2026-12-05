@@ -209,7 +209,7 @@ class TableWidget extends WidgetType {
 }
 
 /** The name the header bar gives the frontmatter. */
-export const FRONTMATTER_LABEL = 'Frontmatter'
+export const FRONTMATTER_LABEL = 'Propriedades'
 
 /**
  * The frontmatter's header bar, one block widget in both states: a chevron (▸ the option folds, ▾ it does not), the
@@ -232,7 +232,7 @@ class FrontmatterWidget extends WidgetType {
     bar.tabIndex = -1
     bar.className = alone ? 'md-fm-bar' : 'md-fm-bar md-fm-bar-open'
     bar.setAttribute('aria-expanded', String(!collapsed))
-    bar.title = collapsed ? 'Expandir frontmatter' : 'Recolher frontmatter'
+    bar.title = collapsed ? 'Expandir propriedades' : 'Recolher propriedades'
     const chevron = doc.createElement('span')
     chevron.className = 'md-fm-chevron'
     chevron.textContent = collapsed ? '▸' : '▾'
