@@ -219,6 +219,7 @@ export function activate(ui: TetherUi): IDisposable[] {
    * The tab's right-click, the strip's "⋯", the pad's row bar and the tab's own bar all read it; the bar passes its actions with
    * the bar's pins (bar-rules.ts), the others take tab-actions.ts's.
    */
+  const AGENT_GROUP_ACTIONS: ReadonlySet<TabActionId> = new Set<TabActionId>(['take', 'give-back', 'decline', 'pause', 'resume'])
   const tabMenuEntries = (paneId: string, barActions?: TabAction[]): ContextMenuEntry[] => {
     const p = panels.get(paneId)
     const tabId = p?.saved?.tabId
@@ -226,17 +227,17 @@ export function activate(ui: TetherUi): IDisposable[] {
       return [{ id: 'browser.copy-pane-link', sameAs: 'pane.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(paneId) }, { id: 'browser.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(paneId) }, 'sep', { id: 'browser.close-tab', sameAs: 'pane.close', icon: 'x', label: CLOSE_TAB, run: () => ui.panes.close(paneId) }]
     }
     const acts = barActions ?? tabActions(actionState(tabId), ownerName(tabId))
-    const entry = (a: TabAction): ContextMenuEntry => ({ id: TAB_ACTION_MENU_ID[a.id], ...(a.id === 'close' ? { sameAs: 'pane.close' as const } : {}), icon: a.icon, label: a.label, ...(a.danger ? { danger: true } : {}), ...(a.pin ? { pin: a.pin } : {}), run: () => { void runTabAction(a.id, tabId) } })
+    const entry = (a: TabAction): ContextMenuEntry => ({ id: TAB_ACTION_MENU_ID[a.id], ...(a.id === 'close' ? { sameAs: 'pane.close' as const } : {}), ...(AGENT_GROUP_ACTIONS.has(a.id) ? { group: 'agent' as const } : {}), icon: a.icon, label: a.label, ...(a.danger ? { danger: true } : {}), ...(a.pin ? { pin: a.pin } : {}), run: () => { void runTabAction(a.id, tabId) } })
     const url = p.padTab()?.url ?? ''
     const owner = p.saved?.ownerSlotId
-    const give: ContextMenuEntry[] = canGive(actionState(tabId)) ? [{ id: 'browser.give-tab', icon: GIVE_TAB_ICON, label: GIVE_TAB, run: () => { void giveTab(tabId) } }] : []
+    const give: ContextMenuEntry[] = canGive(actionState(tabId)) ? [{ id: 'browser.give-tab', group: 'agent' as const, icon: GIVE_TAB_ICON, label: GIVE_TAB, run: () => { void giveTab(tabId) } }] : []
     return [
       ...give,
       ...acts.filter(a => a.id !== 'close').map(entry),
       'sep',
-      ...(owner && !isPersonOwned(owner) && agentOf(owner) ? [{ id: 'browser.see-agent', icon: 'globe-simple', label: padSeeAgent(agentName(owner)), run: () => seeAgent(owner) }] : []),
-      { id: 'browser.copy-pane-link', sameAs: 'pane.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(paneId) },
-      ...(url ? [{ id: 'browser.copy-address', icon: 'copy', label: 'Copiar endereço', run: () => ui.shell.writeClipboard(url) }] : []),
+      ...(owner && !isPersonOwned(owner) && agentOf(owner) ? [{ id: 'browser.see-agent', group: 'agent' as const, icon: 'globe-simple', label: padSeeAgent(agentName(owner)), run: () => seeAgent(owner) }] : []),
+      { id: 'browser.copy-pane-link', sameAs: 'pane.copy-link', group: 'folder' as const, icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(paneId) },
+      ...(url ? [{ id: 'browser.copy-address', group: 'folder' as const, icon: 'copy', label: 'Copiar endereço', run: () => ui.shell.writeClipboard(url) }] : []),
       'sep',
       { id: 'browser.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(paneId) },
       'sep',
