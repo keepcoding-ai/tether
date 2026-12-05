@@ -77,38 +77,77 @@ await ev(() => window.__md.editor.focus())
 await page.keyboard.press('Control+z')
 check('switch: undo after switches removes the typing', (await text()) === original)
 
-// ---- frontmatter fold (rich): opens folded with the cursor at 0; the arrows step over it; the chevron asks the host
+// ---- frontmatter (rich): the header bar in both states; folded with the cursor at 0; unfolded, the fences are hidden
+// and atomic, the arrows land on content or past the block, and Backspace/Delete at the edges remove nothing
 await setMode('rich')
 {
+  const head = () => ev(() => window.__md.editor.getViewState().selection.ranges[0].head)
+  const bar = () => ev(() => { const b = document.querySelector('.md-fm-bar'); return b && { open: b.classList.contains('md-fm-bar-open'), exp: b.getAttribute('aria-expanded'), title: b.title, chev: b.querySelector('.md-fm-chevron')?.textContent, label: b.querySelector('.md-fm-label')?.textContent, keys: b.querySelector('.md-fm-keys')?.textContent ?? null } })
+  const press = async key => { await page.keyboard.press(key); await page.waitForTimeout(120) }
+  const src = await text()
+  const lines = src.split('\n')
+  const closeLine = lines.indexOf('---', 1) + 1 // 1-based line of the closing fence
+  const offsetOf = l => lines.slice(0, l - 1).reduce((n, s) => n + s.length + 1, 0)
+  const line2 = offsetOf(2), lastEnd = offsetOf(closeLine - 1) + lines[closeLine - 2].length, after = offsetOf(closeLine + 1)
+
   await ev(() => { const e = window.__md.editor; e.focus(); e.reveal(1, 1); e.scrollToLine(0) })
   await page.waitForTimeout(200)
-  const keys = await ev(() => document.querySelector('.md-fm-collapsed .md-fm-keys')?.textContent ?? null)
-  check('fold: folded with the cursor at offset 0, the key names on one line', keys === 'title · type · up · created · tags', keys)
+  const folded = await bar()
+  check('fm: folded with the cursor at 0, one bar with label and key names', folded && !folded.open && folded.exp === 'false' && folded.chev === '▸' && folded.label === 'Frontmatter' && folded.keys === 'title · type · up · created · tags', folded)
   await shot('rich-fm-collapsed', 520)
-  await page.keyboard.press('ArrowRight')
-  await page.waitForTimeout(150)
-  const after = await ev(() => ({ line: window.__md.editor.getViewState().selection.ranges[0].head, folded: !!document.querySelector('.md-fm-collapsed') }))
-  const lineAfter = await ev(() => window.__md.editor.getText().indexOf('\n---\n') + 5)
-  check('fold: ArrowRight steps over the block, which stays folded', after.folded && after.line === lineAfter, { after, lineAfter })
-  await page.keyboard.press('ArrowLeft')
-  await page.waitForTimeout(150)
-  check('fold: ArrowLeft steps back to offset 0, still folded', await ev(() => window.__md.editor.getViewState().selection.ranges[0].head === 0 && !!document.querySelector('.md-fm-collapsed')))
-  const text0 = await text()
-  await page.locator('.md-fm-collapsed .md-fm-chevron').click()
+  await press('ArrowRight')
+  check('fm folded: ArrowRight steps over the block, which stays folded', (await head()) === after && !(await bar()).open, await head())
+  await press('ArrowLeft')
+  check('fm folded: ArrowLeft steps back to offset 0, still folded', (await head()) === 0 && !(await bar()).open)
+
+  await page.locator('.md-fm-bar').click({ position: { x: 300, y: 8 } })
   await page.waitForTimeout(200)
-  const open = await ev(() => { const c = document.querySelector('.cm-line.md-fm-open .md-fm-chevron'); return c && { t: c.textContent, exp: c.getAttribute('aria-expanded'), folded: !!document.querySelector('.md-fm-collapsed') } })
-  check('fold: the chevron unfolds (through the host), the opening fence shows the ▾', open && open.t === '▾' && open.exp === 'true' && !open.folded, open)
-  check('fold: the document never changes', (await text()) === text0)
+  const open = await bar()
+  check('fm: a press anywhere on the bar unfolds (through the host): ▾, aria-expanded, no key list', open && open.open && open.exp === 'true' && open.chev === '▾' && open.title === 'Recolher frontmatter' && open.keys === null, open)
+  const fences = await ev(() => [...document.querySelectorAll('.cm-line')].filter(l => l.textContent === '---').length)
+  check('fm open: neither fence is drawn', fences === 0, fences)
+  const box = await ev(() => { const ls = [...document.querySelectorAll('.cm-line.md-fm')]; return { n: ls.length, close: ls.at(-1)?.classList.contains('md-fm-close') } })
+  check('fm open: the content lines form the box, the last one closes it', box.n === closeLine - 2 && box.close, box)
+  check('fm: the document never changes', (await text()) === src)
   const topOpen = await ev(() => window.__md.editor.topLine())
-  check('fold: unfolding at the top keeps the opening fence at the top', topOpen < 0.05, topOpen)
+  check('fm: unfolding at the top keeps the top', topOpen < 0.05, topOpen)
   await shot('rich-fm-expanded', 520)
-  await page.locator('.cm-line.md-fm-open .md-fm-chevron').click()
+
+  // Cursor at the hidden fences.
+  await ev(() => window.__md.editor.reveal(1, 1))
+  await press('ArrowDown')
+  check('fm open: from offset 0, ArrowDown lands on the first content line', (await head()) === line2, await head())
+  await ev(() => window.__md.editor.reveal(1, 1))
+  await press('ArrowRight')
+  check('fm open: from offset 0, ArrowRight lands on the first content line', (await head()) === line2, await head())
+  await ev(l => window.__md.editor.reveal(l, 1e4), closeLine - 1)
+  check('fm open: the end of the last content line is reachable', (await head()) === lastEnd, await head())
+  await press('ArrowDown')
+  check('fm open: from the last content line, ArrowDown leaves the block', (await head()) === after, await head())
+  await ev(l => window.__md.editor.reveal(l, 1e4), closeLine - 1)
+  await press('ArrowRight')
+  check('fm open: from the end of the content, ArrowRight leaves the block', (await head()) === after, await head())
+  await press('ArrowUp')
+  const up = await head()
+  check('fm open: from the line after, ArrowUp lands on the last content line', up >= offsetOf(closeLine - 1) && up <= lastEnd, up)
+  await press('ArrowLeft')
+  // Backspace / Delete at the edges remove nothing.
+  await ev(() => window.__md.editor.reveal(2, 1))
+  await press('Backspace')
+  await ev(l => window.__md.editor.reveal(l, 1e4), closeLine - 1)
+  await press('Delete')
+  await ev(l => window.__md.editor.reveal(l, 1), closeLine + 1)
+  await press('Backspace')
+  check('fm open: Backspace/Delete next to a hidden fence delete nothing', (await text()) === src)
+
+  await page.locator('.md-fm-bar').click()
   await page.waitForTimeout(200)
-  check('fold: the ▾ folds again', await ev(() => !!document.querySelector('.md-fm-collapsed')))
+  check('fm: the open bar folds again', (await bar())?.open === false)
   await ev(() => window.__md.editor.reveal(3, 1))
   await page.waitForTimeout(150)
-  const inside = await ev(() => ({ folded: !!document.querySelector('.md-fm-collapsed'), open: !!document.querySelector('.cm-line.md-fm-open') }))
-  check('fold: a selection inside (line 3) shows the source', !inside.folded && inside.open, inside)
+  const inside = await bar()
+  const insideLines = await ev(() => document.querySelectorAll('.cm-line.md-fm').length)
+  check('fm: a selection inside (line 3) shows the content under a ▸ bar', inside && inside.open && inside.chev === '▸' && insideLines === closeLine - 2, { inside, insideLines })
   // Away from the top, switching the option keeps the line at the top edge where it was.
   await ev(() => { const e = window.__md.editor; e.reveal(30, 1); e.scrollToLine(20) })
   await page.waitForTimeout(200)
@@ -118,7 +157,7 @@ await setMode('rich')
     await page.waitForTimeout(200)
     tops.push(await ev(() => window.__md.editor.topLine()))
   }
-  check('fold: switching the option keeps the top line', tops.every(t => Math.abs(t - tops[0]) < 0.5), tops)
+  check('fm: switching the option keeps the top line', tops.every(t => Math.abs(t - tops[0]) < 0.5), tops)
 }
 
 // ---- task box: rich mode, one character, origin user
@@ -216,6 +255,62 @@ await page.waitForTimeout(200)
   await target.click({ modifiers: ['Control'] })
   const status = await page.locator('#status').textContent()
   check('ctrl+click: wikilink opens', /abrir wikilink: eu-e-o-guga/.test(status), status)
+}
+
+// ---- frontmatter in a narrow column: wrapped lines hang under their text (a folded scalar, a long list, a long key)
+{
+  const fm = [
+    '---',
+    'todo: barra-das-pranchetas',
+    'agent: tether://tab/eb83b721',
+    'why: >-',
+    '  O Guga vê cada prancheta do tether com a barra de título de um jeito (três modelos para dez pranchetas).',
+    '  Com um modelo só, desenhado pelo núcleo, toda prancheta tem nome, ações, ⋯ e X no mesmo lugar, e a pessoa',
+    '  fixa, oculta e reordena as ações de qualquer uma.',
+    'done_when:',
+    '  - as dez pranchetas desenham a barra do modelo no develop do tether (nenhum absorbsHeader em extensions/)',
+    '  - cada marco provado pelo seu teste',
+    'driver: o modelo aprovado em 05/12 (pranchetas-modelo.html)',
+    'yields: velocidade; não mesclo marco sem prova',
+    'status: running',
+    '---',
+    '',
+    '# Barra das pranchetas',
+    '',
+    'Texto do corpo.',
+    '',
+  ].join('\n')
+  await ev(t => { const e = window.__md.editor; e.applyExternal({ fullText: t }); window.__md.setMode('rich'); e.setCollapseFrontmatter(false); e.reveal(16, 1); e.scrollToLine(0) }, fm)
+  await page.setViewportSize({ width: 470, height: 760 })
+  await page.waitForTimeout(300)
+  // Per line: where its text starts (first non-blank character), and where each continuation (visual line 2..n) starts,
+  // in columns from the box's left padding edge.
+  const hang = await ev(() => [...document.querySelectorAll('.cm-line.md-fm')].map(l => {
+    const ch = parseFloat(l.style.getPropertyValue('--md-hang')) || 0
+    const base = l.getBoundingClientRect().left + 14 // the box's own padding, before the hang
+    const col = x => Math.round((x - base) / ((parseFloat(getComputedStyle(l).paddingLeft) - 14) / (ch || 1)) * 10) / 10
+    const w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT)
+    let textAt = null, lastTop = null
+    const cont = []
+    for (let tn = w.nextNode(); tn; tn = w.nextNode()) for (let i = 0; i < tn.data.length; i++) {
+      const r = document.createRange(); r.setStart(tn, i); r.setEnd(tn, i + 1)
+      const b = r.getBoundingClientRect()
+      if (b.width === 0) continue
+      const top = Math.round(b.top)
+      if (lastTop !== null && top > lastTop + 2) cont.push(b.left)
+      lastTop = lastTop === null ? top : Math.max(lastTop, top)
+      if (textAt === null && /\S/.test(tn.data[i])) textAt = b.left
+    }
+    return { text: l.textContent.slice(0, 14), hang: ch, textCol: textAt === null ? null : col(textAt), contCols: cont.map(col) }
+  }))
+  const wrapped = hang.filter(h => h.contCols.length)
+  const key = h => /^[A-Za-z_]\w*:/.test(h.text)
+  const item = h => /^\s*- /.test(h.text)
+  check('fm narrow: wrapped lines continue at their hang column (text start; +2 on a top-level key; after "- " on an item)',
+    wrapped.length >= 4 && wrapped.some(key) && wrapped.some(item) && wrapped.every(h => h.contCols.every(c => Math.abs(c - h.hang) < 0.2) && (key(h) || item(h) || Math.abs(h.textCol - h.hang) < 0.2)), hang)
+  await page.screenshot({ path: join(shots, 'rich-fm-expanded-narrow.png') })
+  await page.setViewportSize({ width: 1100, height: 520 })
+  await page.waitForTimeout(100)
 }
 
 // ---- large document: decorations stay bounded to the viewport
