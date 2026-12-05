@@ -12,6 +12,7 @@
 import type { ContextMenuEntry, ContextMenuRow, PadType, PadView } from './ext-api.ts'
 import { countLabel, type Badge } from './seal-rules.ts'
 
+import { padContextText } from './pad-head-rules.ts'
 import { createBlankView } from './blank-view.ts'
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
 import { createActionBar, type ActionBar } from './action-bar.ts'
@@ -508,7 +509,7 @@ export class SideBars {
    */
   private paintContext(head: HTMLElement, context: string | undefined, deskId: string | undefined, panelId: string | undefined): void {
     const name = deskId ? this.host.deskName(deskId) : panelId ? this.host.panelName(panelId) : undefined
-    const text = [context, name].filter(Boolean).join(' · ')
+    const text = padContextText(context, name)
     const cur = head.querySelector<HTMLElement>(':scope > .pad-context')
     if (!text) { cur?.remove(); return }
     if (!cur) {
