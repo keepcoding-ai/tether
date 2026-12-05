@@ -34,6 +34,10 @@ export interface ActionBarOptions {
   openMenu(x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[]): void
   /** Extra class of the "⋮" button (the pad header keeps `pad-more`). */
   moreClass?: string
+  /** Title and aria-label of the "⋮" (default: "Mais ações da prancheta"). */
+  moreLabel?: string
+  /** The `data-action` of a pin, by its id: the hook a surface's tests and styles keep. */
+  actions?: Readonly<Record<string, string>>
 }
 export interface ActionBar { readonly element: HTMLElement; refresh(): void; dispose(): void }
 
@@ -66,8 +70,9 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   more.type = 'button'
   more.className = `ab-act ab-more${o.moreClass ? ` ${o.moreClass}` : ''}`
   more.draggable = false
-  more.title = 'Mais ações da prancheta'
-  more.setAttribute('aria-label', 'Mais ações da prancheta')
+  const moreLabel = o.moreLabel ?? 'Mais ações da prancheta'
+  more.title = moreLabel
+  more.setAttribute('aria-label', moreLabel)
   more.setAttribute('aria-haspopup', 'menu')
   more.append(icon('dots-three'))
   more.addEventListener('click', ev => { ev.stopPropagation(); o.openMenu(...at(more), more) })
@@ -93,6 +98,8 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     b.dataset.side = p.side
     b.dataset.label = item.label
     b.dataset.pin = pinWord(p)
+    const action = o.actions?.[p.id]
+    if (action !== undefined) b.dataset.action = action
     return b
   }
 

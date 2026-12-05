@@ -340,7 +340,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     await page.waitForFunction(id => window.__tether.htmlPreview(id)!.state === undefined, demoId)
 
     // 5. "Ver código" opens the file as a note in the same group; Ctrl+Shift+V on that note brings the preview forward (no second one).
-    await page.click(`.html-preview[data-preview-id="${demoId}"] .hp-btn[data-action="source"]`)
+    await page.click(`.html-preview[data-preview-id="${demoId}"] .hp-strip .ab-act[data-action="source"]`)
     await page.waitForFunction(() => window.__tether.notes().length === 1)
     const src = (await page.evaluate(() => window.__tether.notes()))[0]!
     assert.ok(same(src.path, demo), 'the source of the page')
@@ -395,7 +395,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
 
     // "Abrir no navegador": the file goes to the system (recorded, not opened).
     await page.evaluate(id => window.__tether.activate(id), demoId)
-    await page.click(`.html-preview[data-preview-id="${demoId}"] .hp-btn[data-action="browser"]`)
+    await page.click(`.html-preview[data-preview-id="${demoId}"] .hp-strip .ab-act[data-action="browser"]`)
     await waitUntil(async () => (await systemPaths()).length === 1)
     assert.ok(same((await systemPaths())[0]!, demo), 'the page file was handed to the system')
 
@@ -455,8 +455,8 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     await page.waitForFunction(id => window.__tether.htmlPreview(id)!.state === 'Esta pasta não abre na prévia', secondId)
     const refusedPane = page.locator(`.html-preview[data-preview-id="${secondId}"]`)
     assert.match(await refusedPane.locator('.note-state').textContent() ?? '', /pasta de usuário[\s\S]*"Abrir no navegador" ou "Ver código"/)
-    assert.equal(await refusedPane.locator('.hp-btn[data-action="browser"]').count(), 1, '"Abrir no navegador" stays')
-    assert.equal(await refusedPane.locator('.hp-btn[data-action="source"]').count(), 1, '"Ver código" stays')
+    assert.equal(await refusedPane.locator('.hp-strip .ab-act[data-action="browser"]').count(), 1, '"Abrir no navegador" stays')
+    assert.equal(await refusedPane.locator('.hp-strip .ab-act[data-action="source"]').count(), 1, '"Ver código" stays')
     await page.evaluate(([id, p]) => window.__tether.htmlPreviewAction(id!, 'setPath', p), [secondId, join(dir, 'missing.html')] as const)
     await page.waitForFunction(id => window.__tether.htmlPreview(id)!.state === 'Arquivo não encontrado', secondId)
     writeFileSync(join(dir, 'gone.html'), '<!doctype html><title>gone</title>')

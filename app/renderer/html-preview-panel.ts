@@ -9,6 +9,8 @@
 // The pane is `renderer: 'always'` for dockview: an `<iframe>`/`<webview>` that is detached and re-attached loads again,
 // and a running page must not restart when the pane is activated or dragged to another group.
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import { createActionBar, type ActionBar } from './action-bar.ts'
+import type { ContextMenuEntry, ContextMenuRow } from './ext-api.ts'
 import { icon, setIcon } from './icons.ts'
 import type { NoteIo, NotePanel } from './note-panel.ts'
 import type { PreviewPane } from './preview-pane.ts'
@@ -52,7 +54,12 @@ export interface HtmlPreviewHost {
   activate(panel: HtmlPreviewPanel): void
   /** A chord pressed inside the page, replayed on the pane element so the app's key handling sees it. */
   onTabMenu(id: string, x: number, y: number): void
+  /** The "⋮" of the strip's action bar: `own` (the bar's rows) then the pane's menu, or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
+  onBarMenu(id: string, x: number, y: number, opener: HTMLElement, own: ContextMenuEntry[], rows?: ContextMenuRow[]): void
 }
+
+/** The surface of the strip's action bar (the extension's name for it). */
+export const HTML_PREVIEW_SURFACE = 'ext:note:html-preview'
 
 /** What a test reads of an HTML preview. */
 export interface HtmlPreviewSnapshot {
@@ -89,6 +96,7 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
   private readonly strip: { root: HTMLElement; name: HTMLElement; blocked: HTMLElement; blockedText: HTMLElement }
   private readonly state: { root: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement }
   private readonly body: HTMLElement
+  private readonly bar: ActionBar
   private webview: WebviewElement | undefined
   private partition = ''
   private disposed = false
@@ -118,6 +126,14 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     this.element.className = 'preview-panel html-preview'
     this.element.dataset.preview = 'html'
 
+    this.bar = createActionBar({
+      entries: () => this.barEntries(),
+      label: 'Ações da prévia',
+      surface: HTML_PREVIEW_SURFACE,
+      moreLabel: 'Mais ações da prévia',
+      actions: { 'note.html-reload': 'reload', 'note.html-source': 'source', 'note.html-browser': 'browser' },
+      openMenu: (x, y, opener, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, this.barEntries(), rows) },
+    })
     const strip = document.createElement('div'); strip.className = 'hp-strip'
     const kind = document.createElement('span'); kind.className = 'hp-kind'; kind.append(icon('file-html'))
     const name = document.createElement('span'); name.className = 'hp-name'
@@ -126,9 +142,7 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     blocked.append(icon('shield-warning'), blockedText)
     const spacer = document.createElement('span'); spacer.className = 'hp-spacer'
     strip.append(kind, name, blocked, spacer,
-      this.button('reload', 'arrow-clockwise', '', 'Recarregar a página', () => this.reload()),
-      this.button('source', 'brackets-curly', 'Ver código', 'Ver código: abre o arquivo no editor', () => this.host.viewSource(this, this.currentPath || this.path)),
-      this.button('browser', 'arrow-square-out', 'Abrir no navegador', 'Abrir no navegador: o arquivo no navegador do sistema', () => this.host.openInBrowser(this.currentPath || this.path)))
+      this.bar.element)
     this.strip = { root: strip, name, blocked, blockedText }
 
     this.body = document.createElement('div'); this.body.className = 'hp-body'
@@ -146,13 +160,13 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     strip.addEventListener('contextmenu', ev => { ev.preventDefault(); if (this.api) this.host.onTabMenu(this.api.id, ev.clientX, ev.clientY) })
   }
 
-  private button(action: string, ic: Parameters<typeof icon>[0], label: string, title: string, run: () => void): HTMLButtonElement {
-    const b = document.createElement('button')
-    b.type = 'button'; b.className = 'hp-btn'; b.dataset.action = action; b.title = title; b.setAttribute('aria-label', label || title)
-    b.append(icon(ic))
-    if (label) { const t = document.createElement('span'); t.textContent = label; b.append(t) }
-    b.addEventListener('click', ev => { ev.stopPropagation(); run() })
-    return b
+  /** The strip's actions as menu rows: the bar shows their pins. */
+  private barEntries(): ContextMenuEntry[] {
+    return [
+      { id: 'note.html-source', icon: 'brackets-curly', label: 'Ver código', pin: 'primary', run: () => this.host.viewSource(this, this.currentPath || this.path) },
+      { id: 'note.html-browser', icon: 'arrow-square-out', label: 'Abrir no navegador', pin: 'primary', run: () => this.host.openInBrowser(this.currentPath || this.path) },
+      { id: 'note.html-reload', icon: 'arrow-clockwise', label: 'Recarregar a página', pin: 'icon', run: () => this.reload() },
+    ]
   }
 
   init(params: GroupPanelPartInitParameters): void {
@@ -423,6 +437,7 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     if (this.reloadTimer) { clearTimeout(this.reloadTimer); this.reloadTimer = undefined }
     if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = undefined }
     this.disposed = true
+    this.bar.dispose()
     for (const key of [...this.watched.keys()]) this.unwatch(key)
     for (const d of this.disposers.splice(0)) d.dispose()
     this.unmount()

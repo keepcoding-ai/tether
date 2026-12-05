@@ -361,6 +361,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     openInBrowser: path => openInBrowser(path),
     activate: panel => { const p = ui.panes.find(panel.id); if (p && !p.api.isGroupActive) p.api.setActive() },
     onTabMenu: (id, x, y) => ui.panes.showTabMenu(id, x, y),
+    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? [...own, 'sep', ...ui.panes.tabMenuEntries(id)], opener, { menu: 'html-preview', strip: false, preset: true }),
   }
 
   const imagePreviewHost: ImagePreviewHost = {
