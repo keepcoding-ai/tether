@@ -95,6 +95,8 @@ export class NotePrefsBox {
 
   get isOpen(): boolean { return this.box.isOpen }
 
+  dispose(): void { this.box.dispose() }
+
   /** Shows the box with the controls of the file the tab holds, and gives the first one the keys. */
   open(): void {
     this.build()

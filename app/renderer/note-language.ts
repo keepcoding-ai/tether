@@ -55,6 +55,8 @@ export class NoteLanguageBox {
   /** Closes the box and gives the keyboard back. */
   close(): void { this.box.close() }
 
+  dispose(): void { this.box.dispose() }
+
   private paint(): void {
     const s = this.state
     if (!s) return

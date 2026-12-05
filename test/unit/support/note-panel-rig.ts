@@ -437,7 +437,14 @@ const g = globalThis as unknown as Record<string, unknown>
 const liveBars = new Set<unknown>()
 export const liveBarCount = (): number => liveBars.size
 g.__noteRig = { monaco, createMarkdownEditor: (_parent: unknown, opts: MdOptions) => new FakeMd(opts), liveBars }
-g.document = { createElement: (tag: string) => new FakeElement(tag), activeElement: null, addEventListener() {} }
+/** The listeners the document holds: a pane that goes away takes its own back. */
+const docListeners = new Set<unknown>()
+export const documentListenerCount = (): number => docListeners.size
+g.document = {
+  createElement: (tag: string) => new FakeElement(tag), activeElement: null,
+  addEventListener(_type: string, fn: unknown) { docListeners.add(fn) },
+  removeEventListener(_type: string, fn: unknown) { docListeners.delete(fn) },
+}
 g.requestAnimationFrame = (fn: () => void) => { fn(); return 0 }
 
 const source = (code: string): string => `data:text/javascript,${encodeURIComponent(code)}`
