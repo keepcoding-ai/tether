@@ -1879,6 +1879,8 @@ export class NotePanel implements IContentRenderer {
     this.langSub?.dispose()
     this.langSub = undefined
     this.outline.dispose()
+    this.langBox.dispose()
+    this.prefsBox.dispose()
     this.disposeView()
     this.find.dispose()
     this.strip.dispose()
