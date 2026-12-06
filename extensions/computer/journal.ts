@@ -52,6 +52,12 @@ export interface JournalEntry {
   shots?: string[]
   /** The session it belongs to (sessions.ts); absent on lines written before sessions existed. */
   session?: string
+  /** Where the action aimed, in screen pixels (a click, a drag's start, a scroll at a point). */
+  point?: { x: number; y: number }
+  /** The screen rectangle its last thumbnail covers: the replay places `point` on that image. */
+  frame?: { x: number; y: number; w: number; h: number }
+  /** Its thumbnail is the record's own capture after the action (server.ts AUTO_SHOT_SIDE), not one the agent asked for. */
+  auto?: true
 }
 
 export interface LogPage {

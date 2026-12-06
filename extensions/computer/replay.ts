@@ -1,19 +1,28 @@
-// The replay of one computer-use session, the detail of the pad "Computador" (pad.ts hands it to the mold's renderDetail):
-// one screen at a time, a scrubber over the actions, "‹" / "›" and the arrow keys, the caption of the action under the screen
-// (time, tool, duration, arguments, result or failure), "Exportar sessão", and the session's actions below, a click jumps.
-// Rules in session-rules.ts (framesOf, stepForKey, scrollToShow), texts of an action in pad-rules.ts (entryView).
+// The replay of one computer-use session, the detail of the pad "Computador" (pad.ts hands it to the mold's renderDetail; the
+// bar's trail reads "‹ Computador / <session>"). Two modes (modelo das pranchetas de gestão, Computador):
+//   - Carrossel, on entry: "‹" / "›" over the image, or ← →, one step at a time;
+//   - Tocando, by ▶ or space: the steps pass by themselves at 1×, 2× or 4×, the side arrows hide, ❚❚ pauses; a pause or the
+//     end goes back to Carrossel.
+// On each step: the image as the agent left the screen, the action's point marked on it (a circle; red when it failed), the
+// caption (time, the action in words, the result), the progress bar and the position. The steps are listed below: the current
+// one stands out, a click jumps to it and goes back to Carrossel. A run of the same read-only action is one step ("12 capturas
+// da tela"); the log's JSON never shows. Rules in session-rules.ts (replayItems, itemWords, resultWords, markOf, framesOf...).
 //
 // What it costs (mind: a tela leve do tether): the session's log is read once, when the replay opens; ONE capture is asked at a
-// time, the one on screen (the pad's cache answers a capture seen before); the action list is a fixed-height window
-// (resource-pad-rules.ts windowOf) over the steps, so a session of thousands of actions holds a screenful of rows; the only
-// layout read is the list's scrollTop inside its own scroll event, its height comes from the ResizeObserver's entry, and the
-// rows redraw in one frame. The listeners on the pad's element (the keys) and the observer leave with dispose().
+// time, the one on screen (the pad's cache answers a capture seen before), playing included; one timer while playing, none in
+// Carrossel, and it stops when the pad hides (setVisible) or the replay closes; the step list is a fixed-height window over the
+// steps (resource-pad-rules.ts windowOf), its height from the ResizeObserver's entry, its scrollTop read inside its own scroll
+// event; the progress bar's width is read only inside a click on it. The listeners on the pad's element (the keys) and the
+// observer leave with dispose().
 import { windowOf } from '../../app/renderer/resource-pad-rules.ts'
 import type { JournalEntry, LogPage } from './journal.ts'
-import { entryView } from './pad-rules.ts'
-import { actionsText, clampStep, durationText, failuresText, frameName, framesOf, positionText, scrollToShow, stepForKey } from './session-rules.ts'
+import { whenText } from './pad-rules.ts'
+import {
+  actionsText, clampStep, durationText, failuresText, frameName, framesOf, itemWords, markOf, nextSpeed, outcomeOf, type ReplayItem,
+  replayItems, resultWords, scrollToShow, type Speed, speedText, stepForKey, stepMsAt,
+} from './session-rules.ts'
 
-export const REPLAY_ROW = 24
+export const REPLAY_ROW = 32
 const REPLAY_OVERSCAN = 4
 
 export const REPLAY_LOADING = 'Carregando a sessão…'
@@ -21,10 +30,15 @@ export const REPLAY_EMPTY = 'Nenhuma ação registrada nesta sessão.'
 export const REPLAY_NO_FRAME = 'Nenhuma captura da tela até esta ação.'
 export const REPLAY_PREV = 'Ação anterior (←)'
 export const REPLAY_NEXT = 'Próxima ação (→)'
+export const REPLAY_PLAY = 'Tocar (espaço)'
+export const REPLAY_PAUSE = 'Pausar (espaço)'
+export const REPLAY_SPEED = 'Velocidade'
 export const REPLAY_EXPORT = 'Exportar sessão'
+export const MODE_CAROUSEL = 'Carrossel'
+export const MODE_PLAYING = 'Tocando'
 export const replayFailed = (message: string): string => `Não foi possível ler a sessão: ${message}`
-/** Under the caption when the screen is an earlier action's: 'Tela da ação 3'. */
-export const frameFromText = (step: number): string => `Tela da ação ${step + 1}`
+/** The position under the image: '3/30'. */
+export const replayPosition = (step: number, count: number): string => (count <= 0 ? '0/0' : `${step + 1}/${count}`)
 
 export interface ReplayDeps {
   /** One page of the session's log from `offset` (most recent first, the daemon's `log` with `session`). */
@@ -33,33 +47,46 @@ export interface ReplayDeps {
   cachedShot(name: string): string | undefined
   /** Asks one capture (deduplicated and cached by the pad). */
   askShot(name: string): Promise<string | undefined>
-  /** The agent's name and the session's numbers, for the line on top. */
-  summary: { agent: string; actions: number; failures: number; durationMs: number }
+  /** The agent's name and the session's numbers, for the line under the player. */
+  summary: { agent: string; actions: number; failures: number; durationMs: number; lease?: string }
   /** "Exportar sessão" of this session. */
   exportSession(): void
   exporting: boolean
-  /** Where the arrow keys are heard (the pad's element: the focus may be on the mold's "← voltar"). */
+  /** Where the keys are heard (the pad's element: the focus may be on the mold's "← voltar"). */
   keys: HTMLElement
+  /** The entry to open on (a request about an error opens on the failing action): the step that holds it. Default: the first. */
+  startAt?: 'first' | 'last-failure'
 }
 
 export interface ReplayTestView {
   loading: boolean
+  /** Steps (actions, with the repeated read-only runs merged) and log entries. */
   count: number
+  entries: number
   step: number
   position: string
+  mode: 'carousel' | 'playing'
+  /** The side arrows over the image show. */
+  arrows: boolean
+  speed: string
   frame: string
   frameLoaded: boolean
-  tool: string
-  text: string
+  words: string
+  result: string
+  time: string
   outcome: string
-  from: string
-  /** Action rows in the list's DOM. */
+  /** The action's point on the image, in percent; null: none on this step. */
+  mark: { left: number; top: number; failed: boolean } | null
+  progress: number
+  /** Step rows in the list's DOM, and the one marked current (-1: none mounted). */
   listRows: number
   current: number
 }
 
 export interface ReplayHandle {
   setExporting(on: boolean): void
+  /** The pad hid (or came back): playing stops when it hides. */
+  setVisible(visible: boolean): void
   testView(): ReplayTestView
   dispose(): void
 }
@@ -82,84 +109,95 @@ type ListRow = HTMLDivElement & { _step?: number }
 
 export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
   let entries: JournalEntry[] = []
+  let items: ReplayItem[] = []
   let frames = new Int32Array(0)
   let step = 0
   let loading = true
   let disposed = false
   let frame = 0
   let shownFrame: string | undefined
+  let playing = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let speed: Speed = 1
 
   // ── DOM ──
   const root = el('div', 'cu-replay')
+  const player = el('div', 'cu-rp-player')
+  player.dataset.mode = 'carousel'
+  const stage = el('div', 'cu-rp-stage')
+  const pic = el('div', 'cu-rp-pic')
+  const img = el('img', 'cu-rp-frame')
+  img.alt = 'Tela depois desta ação'
+  img.decoding = 'async'
+  const mark = el('span', 'cu-rp-mark')
+  mark.hidden = true
+  pic.append(img, mark)
+  pic.hidden = true
+  const noFrame = el('div', 'cu-rp-noframe', REPLAY_LOADING)
+  const prev = button('cu-rp-nav cu-rp-prev', '‹', REPLAY_PREV)
+  const next = button('cu-rp-nav cu-rp-next', '›', REPLAY_NEXT)
+  const modeTag = el('span', 'cu-rp-mode', MODE_CAROUSEL)
+  stage.append(pic, noFrame, prev, next, modeTag)
+  const cap = el('div', 'cu-rp-cap')
+  const capTime = el('span', 'cu-rp-time')
+  const capWords = el('b', 'cu-rp-words')
+  const capResult = el('span', 'cu-rp-result')
+  cap.append(capTime, capWords, capResult)
+  const ctl = el('div', 'cu-rp-ctl')
+  const play = button('cu-rp-play', '▶', REPLAY_PLAY)
+  const bar = el('div', 'cu-rp-bar')
+  bar.setAttribute('role', 'slider')
+  bar.setAttribute('aria-label', 'Progresso da sessão')
+  const fill = el('i', 'cu-rp-fill')
+  bar.append(fill)
+  const pos = el('span', 'cu-rp-pos')
+  const speedBtn = button('cu-rp-speed', speedText(speed), REPLAY_SPEED)
+  const exp = button('cu-rp-export', '⤓', REPLAY_EXPORT)
+  // Marked busy, never disabled: a disabled button drops the focus, and the keys (Esc, the arrows) with it.
+  exp.setAttribute('aria-disabled', String(deps.exporting))
+  ctl.append(play, bar, pos, speedBtn, exp)
+  player.append(stage, cap, ctl)
   const sumLine = el('div', 'cu-rp-sum')
   const s = deps.summary
   sumLine.append(el('span', 'cu-rp-agent', s.agent), el('span', 'cu-rp-nums', `${actionsText(s.actions)} · ${durationText(s.durationMs)}`))
   if (s.failures > 0) sumLine.append(el('span', 'cu-fails', failuresText(s.failures)))
-  const stage = el('div', 'cu-rp-stage')
-  const img = el('img', 'cu-rp-frame')
-  img.alt = 'Tela capturada nesta ação'
-  img.hidden = true
-  const noFrame = el('div', 'cu-rp-noframe', REPLAY_LOADING)
-  stage.append(img, noFrame)
-  const cap = el('div', 'cu-rp-cap')
-  const capN = el('span', 'cu-rp-n')
-  const capWhen = el('span', 'cu-when')
-  const capTool = el('span', 'cu-tool')
-  const capMs = el('span', 'cu-ms')
-  const l1 = el('div', 'cu-l1')
-  l1.append(capN, capWhen, capTool, capMs)
-  const capArgs = el('div', 'cu-args')
-  const capText = el('div', 'cu-text')
-  const capFrom = el('div', 'cu-rp-from')
-  cap.append(l1, capArgs, capText, capFrom)
-  const ctl = el('div', 'cu-rp-ctl')
-  const prev = button('rpad-btn cu-rp-prev', '‹', REPLAY_PREV)
-  const scrub = el('input', 'cu-rp-scrub')
-  scrub.type = 'range'
-  scrub.min = '0'
-  scrub.step = '1'
-  scrub.setAttribute('aria-label', 'Linha do tempo da sessão')
-  const next = button('rpad-btn cu-rp-next', '›', REPLAY_NEXT)
-  const pos = el('span', 'cu-rp-pos')
-  const exp = button('rpad-btn cu-rp-export', REPLAY_EXPORT)
-  // Marked busy, never disabled: a disabled button drops the focus, and the keys (Esc, the arrows) with it. A click while
-  // busy is ignored by the pad (exportSession).
-  exp.setAttribute('aria-disabled', String(deps.exporting))
-  ctl.append(prev, scrub, next, pos, exp)
+  if (s.lease) sumLine.append(el('span', 'cu-rp-lease', s.lease))
   const list = el('div', 'cu-rp-list')
   list.setAttribute('role', 'list')
   list.setAttribute('aria-label', 'Ações da sessão')
-  // Focusable: a click on a row keeps the focus inside the pad, where the arrow keys and Esc are heard.
+  // Focusable: a click on a row keeps the focus inside the pad, where the keys and Esc are heard.
   list.tabIndex = 0
   const spacer = el('div', 'cu-rp-spacer')
   list.append(spacer)
-  root.append(sumLine, stage, cap, ctl, list)
+  root.append(player, sumLine, list)
   host.append(root)
   setEnabled()
 
-  // ── The action list: a fixed-height window over the steps ──
+  // ── The step list: a fixed-height window over the steps ──
   const mounted = new Map<number, ListRow>()
   let listTop = 0
   let listViewport = 0
   let spacerHeight = -1
   function renderList(): void {
-    const h = entries.length * REPLAY_ROW
+    const h = items.length * REPLAY_ROW
     if (h !== spacerHeight) { spacerHeight = h; spacer.style.height = `${h}px` }
-    const span = windowOf(listTop, listViewport, REPLAY_ROW, entries.length, REPLAY_OVERSCAN)
+    const span = windowOf(listTop, listViewport, REPLAY_ROW, items.length, REPLAY_OVERSCAN)
     for (const [i, row] of mounted) if (i < span.start || i >= span.end) { row.remove(); mounted.delete(i) }
     const now = Date.now()
     for (let i = span.start; i < span.end; i++) {
       if (mounted.has(i)) continue
-      const v = entryView(entries[i]!, now)
+      const it = items[i]!
+      const e = entries[it.last]!
       const row = el('div', 'cu-rp-row') as ListRow
       row._step = i
       row.dataset.step = String(i)
-      row.dataset.outcome = v.outcome
+      row.dataset.outcome = outcomeOf(e)
       row.setAttribute('role', 'listitem')
       row.style.transform = `translateY(${i * REPLAY_ROW}px)`
       if (i === step) row.setAttribute('aria-current', 'true')
-      row.append(el('span', 'cu-rp-n', String(i + 1)), el('span', 'cu-when', v.when), el('span', 'cu-tool', v.tool), el('span', 'cu-text', v.text))
-      if (v.shots.length) row.classList.add('has-shot')
+      const main = el('span', 'cu-rp-rmain')
+      main.append(el('span', 'cu-rp-rwords', itemWords(it, entries)), el('span', 'cu-rp-rres', resultWords(e)))
+      row.append(el('span', 'cu-rp-rtime', whenText(entries[it.first]!.at, now)), main)
       spacer.append(row)
       mounted.set(i, row)
     }
@@ -180,52 +218,63 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
 
   // ── A step ──
   function setEnabled(): void {
-    const n = entries.length
+    const n = items.length
     // Marked, never disabled: at an end the focused button would drop the focus, and the keys with it (go() clamps).
     prev.setAttribute('aria-disabled', String(loading || step <= 0))
     next.setAttribute('aria-disabled', String(loading || step >= n - 1))
-    scrub.disabled = loading || n <= 1
+    play.setAttribute('aria-disabled', String(loading || n === 0))
   }
   function showFrame(): void {
-    const name = frameName(entries, frames, step)
-    const at = frames[step] ?? -1
-    capFrom.textContent = name !== undefined && at !== step ? frameFromText(at) : ''
-    if (name === shownFrame) return
-    shownFrame = name
-    if (name === undefined) {
-      img.hidden = true
-      img.removeAttribute('src')
-      noFrame.textContent = REPLAY_NO_FRAME
-      noFrame.hidden = false
-      return
+    const it = items[step]
+    const name = it ? frameName(entries, frames, it.last) : undefined
+    if (name !== shownFrame) {
+      shownFrame = name
+      if (name === undefined) {
+        pic.hidden = true
+        img.removeAttribute('src')
+        noFrame.textContent = REPLAY_NO_FRAME
+        noFrame.hidden = false
+      } else {
+        const url = deps.cachedShot(name)
+        if (url) { img.src = url; pic.hidden = false; noFrame.hidden = true; stage.classList.remove('is-loading') } else {
+          // The screen before stays (dimmed) until this one arrives: no blank between two steps.
+          stage.classList.add('is-loading')
+          void deps.askShot(name).then(u => {
+            if (disposed || shownFrame !== name) return
+            stage.classList.remove('is-loading')
+            if (!u) { pic.hidden = true; noFrame.textContent = REPLAY_NO_FRAME; noFrame.hidden = false; return }
+            img.src = u
+            pic.hidden = false
+            noFrame.hidden = true
+          })
+        }
+      }
     }
-    const url = deps.cachedShot(name)
-    if (url) { img.src = url; img.hidden = false; noFrame.hidden = true; return }
-    // The screen before stays (dimmed) until this one arrives: no blank between two steps.
-    stage.classList.add('is-loading')
-    void deps.askShot(name).then(u => {
-      if (disposed || shownFrame !== name) return
-      stage.classList.remove('is-loading')
-      if (!u) { img.hidden = true; noFrame.textContent = REPLAY_NO_FRAME; noFrame.hidden = false; return }
-      img.src = u
-      img.hidden = false
-      noFrame.hidden = true
-    })
+    // The point: the step's own aim, on the rectangle the shown capture covers.
+    const e = it ? entries[it.last] : undefined
+    const at = it ? frames[it.last] ?? -1 : -1
+    const m = e && at >= 0 ? markOf(e.point, entries[at]!.frame) : undefined
+    mark.hidden = !m
+    if (m) {
+      mark.style.left = `${m.left}%`
+      mark.style.top = `${m.top}%`
+      mark.classList.toggle('is-failed', outcomeOf(e!) !== 'ok')
+    }
   }
   function go(to: number): void {
-    if (loading || entries.length === 0) return
+    if (loading || items.length === 0) return
     const was = step
-    step = clampStep(to, entries.length)
-    const v = entryView(entries[step]!, Date.now())
-    cap.dataset.outcome = v.outcome
-    capN.textContent = `#${step + 1}`
-    capWhen.textContent = v.when
-    capTool.textContent = v.tool
-    capMs.textContent = v.ms
-    capArgs.textContent = v.args
-    capText.textContent = v.text
-    scrub.value = String(step)
-    pos.textContent = positionText(step, entries.length)
+    step = clampStep(to, items.length)
+    const it = items[step]!
+    const e = entries[it.last]!
+    const outcome = outcomeOf(e)
+    cap.dataset.outcome = outcome
+    capTime.textContent = whenText(e.at, Date.now())
+    capWords.textContent = itemWords(it, entries)
+    capResult.textContent = resultWords(e)
+    pos.textContent = replayPosition(step, items.length)
+    fill.style.width = `${((step + 1) / items.length) * 100}%`
+    bar.setAttribute('aria-valuenow', String(step + 1))
     setEnabled()
     showFrame()
     mounted.get(was)?.removeAttribute('aria-current')
@@ -235,24 +284,78 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
     schedule()
   }
 
+  // ── The two modes ──
+  function setPlaying(on: boolean): void {
+    if (playing === on) return
+    playing = on
+    player.dataset.mode = on ? 'playing' : 'carousel'
+    modeTag.textContent = on ? MODE_PLAYING : MODE_CAROUSEL
+    play.textContent = on ? '❚❚' : '▶'
+    play.title = on ? REPLAY_PAUSE : REPLAY_PLAY
+    play.setAttribute('aria-label', play.title)
+    clearTimeout(timer)
+    timer = undefined
+    if (on) tick()
+  }
+  function tick(): void {
+    timer = setTimeout(() => {
+      timer = undefined
+      if (!playing || disposed) return
+      if (step >= items.length - 1) { setPlaying(false); return }
+      go(step + 1)
+      if (step >= items.length - 1) setPlaying(false)
+      else tick()
+    }, stepMsAt(speed))
+  }
+  function togglePlay(): void {
+    if (loading || items.length === 0) return
+    if (playing) { setPlaying(false); return }
+    // From the end, it plays from the start.
+    if (step >= items.length - 1) go(0)
+    setPlaying(true)
+  }
+  /** A manual step (the arrows, the list, the bar, the keys): back to Carrossel. */
+  function stepTo(to: number): void {
+    setPlaying(false)
+    go(to)
+  }
+
   // ── Gestures ──
-  prev.addEventListener('click', () => go(step - 1))
-  next.addEventListener('click', () => go(step + 1))
-  scrub.addEventListener('input', () => go(Number(scrub.value)))
+  prev.addEventListener('click', () => stepTo(step - 1))
+  next.addEventListener('click', () => stepTo(step + 1))
+  play.addEventListener('click', togglePlay)
+  speedBtn.addEventListener('click', () => {
+    speed = nextSpeed(speed)
+    speedBtn.textContent = speedText(speed)
+    // The new pace applies from now: the step on screen gets a full step at it.
+    if (playing) { clearTimeout(timer); tick() }
+  })
+  bar.addEventListener('click', e => {
+    if (loading || items.length === 0) return
+    // A read inside the gesture, before any write of it.
+    const w = bar.clientWidth
+    if (w > 0) stepTo(Math.floor((e.offsetX / w) * items.length))
+  })
   exp.addEventListener('click', () => deps.exportSession())
   list.addEventListener('click', e => {
     const row = (e.target as Element).closest('.cu-rp-row') as ListRow | null
-    if (row?._step !== undefined) go(row._step)
+    if (row?._step !== undefined) stepTo(row._step)
   })
   const onKey = (e: KeyboardEvent): void => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return
-    // The scrubber moves itself with the arrows (its `input` event lands here); a text field keeps its keys.
     const t = e.target as Element | null
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || (t as HTMLElement).isContentEditable)) return
-    const to = stepForKey(e.key, step, entries.length)
+    if (e.key === ' ') {
+      // A focused button answers space itself (its click).
+      if (t?.tagName === 'BUTTON' || loading) return
+      e.preventDefault()
+      togglePlay()
+      return
+    }
+    const to = stepForKey(e.key, step, items.length)
     if (to === undefined || loading) return
     e.preventDefault()
-    go(to)
+    stepTo(to)
   }
   deps.keys.addEventListener('keydown', onKey)
 
@@ -276,32 +379,45 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
     if (disposed) return
     all.reverse()
     entries = all
+    items = replayItems(entries)
     frames = framesOf(entries)
     loading = false
-    scrub.max = String(Math.max(0, entries.length - 1))
-    if (entries.length === 0) {
+    bar.setAttribute('aria-valuemin', '1')
+    bar.setAttribute('aria-valuemax', String(items.length))
+    if (items.length === 0) {
       noFrame.textContent = REPLAY_EMPTY
-      pos.textContent = positionText(0, 0)
+      pos.textContent = replayPosition(0, 0)
       setEnabled()
       return
     }
-    go(0)
+    let first = 0
+    if (deps.startAt === 'last-failure') {
+      for (let i = items.length - 1; i >= 0; i--) if (outcomeOf(entries[items[i]!.last]!) === 'failed') { first = i; break }
+    }
+    go(first)
   })()
 
   return {
     setExporting(on) { exp.setAttribute('aria-disabled', String(on)) },
+    setVisible(visible) { if (!visible) setPlaying(false) },
     testView() {
-      const v = entries[step]
+      const it = items[step]
+      const e = it ? entries[it.last] : undefined
       return {
-        loading, count: entries.length, step, position: pos.textContent ?? '', frame: shownFrame ?? '',
-        frameLoaded: !img.hidden && img.complete && img.naturalWidth > 0,
-        tool: capTool.textContent ?? '', text: capText.textContent ?? '', outcome: v ? (cap.dataset.outcome ?? '') : '',
-        from: capFrom.textContent ?? '', listRows: mounted.size, current: Number(list.querySelector<HTMLElement>('.cu-rp-row[aria-current="true"]')?.dataset.step ?? -1),
+        loading, count: items.length, entries: entries.length, step, position: pos.textContent ?? '', mode: playing ? 'playing' : 'carousel',
+        arrows: !prev.hidden && prev.isConnected && getComputedStyle(prev).display !== 'none', speed: speedBtn.textContent ?? '',
+        frame: shownFrame ?? '', frameLoaded: !pic.hidden && img.complete && img.naturalWidth > 0,
+        words: capWords.textContent ?? '', result: capResult.textContent ?? '', time: capTime.textContent ?? '', outcome: e ? (cap.dataset.outcome ?? '') : '',
+        mark: mark.hidden ? null : { left: parseFloat(mark.style.left), top: parseFloat(mark.style.top), failed: mark.classList.contains('is-failed') },
+        progress: parseFloat(fill.style.width) || 0,
+        listRows: mounted.size, current: Number(list.querySelector<HTMLElement>('.cu-rp-row[aria-current="true"]')?.dataset.step ?? -1),
       }
     },
     dispose() {
       if (disposed) return
       disposed = true
+      clearTimeout(timer)
+      timer = undefined
       if (frame) cancelAnimationFrame(frame)
       frame = 0
       resize.disconnect()
