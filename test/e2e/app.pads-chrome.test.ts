@@ -97,7 +97,7 @@ const rects = (page: Page) => page.evaluate(() => {
   const r = (el: El): R => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height } }
   const desk = [...document.querySelectorAll('.desk-layer:not(.inactive) .frame-dock')].map(r).sort((a, b) => a.left - b.left)
   const pad = document.querySelector('#pads .pad.shown[data-pad="frame-pads.desk"] .frame-dock')
-  const xp = document.querySelector('#pads .pad.shown[data-pad="explorer.files"] .xp')
+  const xp = document.querySelector('#pads .pad.shown[data-pad="explorer.files"] .pad-card')
   return { desk, pad: pad ? r(pad) : undefined, xp: xp ? r(xp) : undefined, gap: parseFloat(getComputedStyle(document.documentElement as unknown as El).getPropertyValue('--gap')) }
 })
 
