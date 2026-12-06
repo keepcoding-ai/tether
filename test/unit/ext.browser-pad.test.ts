@@ -1,11 +1,11 @@
-// The pad "Guias" rules (extensions/browser/pad-rules.ts, design §5.3, §12a): the tabs with the person on top, the groups by agent,
-// the counts, the sentence for the agent's last action, and the number on the icon.
+// The pad "Browser" rules (extensions/browser/pad-rules.ts, design §5.3, §12a): the tabs by agent, the counts, the menus of the
+// pad and of an agent's group, the sentence for the agent's last action, and the number on the icon.
 import { pillMark } from '../../app/renderer/seal-rules.ts'
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ACTION_FRESH_MS, actionKindOf, buildPad, isEnded, lastActionText, logoutDialog, oldestAsking, padBadge, pillBadgeCount, paneInBrowserDesk, padSections, padMenu, padGroupMenu, padGroupMenuRowId, rowStateText, PAD_ACTIVE, PAD_ENDED, PAD_CLOSE_ALL_ENDED, padOnlyAgent, type PadModel, type PadGroup, resolveAgent, shortAddress, type PadAgentInfo, type PadTab,
-  COLLAPSED_MAX, groupHead, padViewStateOf, toggleCollapsed, brakeableIds, PERSON_AGENT, withPersonAgent,
+  ACTION_FRESH_MS, actionKindOf, buildPad, isEnded, lastActionText, logoutDialog, oldestAsking, padBadge, pillBadgeCount, paneInBrowserDesk, padMenu, padGroupMenu, padGroupMenuRowId, PAD_CLOSE_ALL_ENDED, PAD_ENDED_MARK, endedTabIds, padOnlyAgent, type PadModel, type PadGroup, resolveAgent, shortAddress, type PadAgentInfo, type PadTab,
+  brakeableIds, PERSON_AGENT, withPersonAgent,
 } from '../../extensions/browser/pad-rules.ts'
 import { DESK_ID, DESK_TITLE } from '../../extensions/browser/manifest.ts'
 import { PERSON_OWNER } from '../../extensions/browser/tab-rules.ts'
@@ -50,7 +50,7 @@ describe('browser pad: the model', () => {
   })
 
   test('the ended agents\' tabs, for the clean-up', () => {
-    assert.deepEqual(padSections(buildPad(tabs, agentOf)).endedIds, ['c1'])
+    assert.deepEqual(endedTabIds(buildPad(tabs, agentOf)), ['c1'])
   })
 
   test('the icon: nothing with nobody holding a tab; a plain count for a take; the flag when an agent asks', () => {
@@ -101,7 +101,7 @@ describe('browser pad: the agent\'s real life (E12)', () => {
     const info = resolveAgent(undefined, slot(true), true)
     assert.deepEqual(info, { name: 'Slot A', alive: true })
     assert.equal(isEnded(info), false)
-    assert.deepEqual(padSections(buildPad([tab('a1', 'a')], () => info)).endedIds, [])
+    assert.deepEqual(endedTabIds(buildPad([tab('a1', 'a')], () => info)), [])
   })
 
   test('open pane with an exited slot is ended; main\'s word on life wins over the pane\'s', () => {
@@ -113,7 +113,7 @@ describe('browser pad: the agent\'s real life (E12)', () => {
     const info = resolveAgent(undefined, undefined, true)
     assert.equal(isEnded(info), true)
     assert.equal(info?.name, 'Agente')
-    assert.deepEqual(padSections(buildPad([tab('a1', 'a')], () => info)).endedIds, ['a1'])
+    assert.deepEqual(endedTabIds(buildPad([tab('a1', 'a')], () => info)), ['a1'])
   })
 
   test('the pane\'s name wins; before main answered the pane\'s word stands and nothing is ended by guess', () => {
@@ -178,7 +178,7 @@ describe('browser: which panes count as being in the Browser desk', () => {
   })
 })
 
-describe('browser pad: sections, menus and row state', () => {
+describe('browser pad: the tabs of ended agents and the menus', () => {
   const tabs = [tab('a1', 'a'), tab('a2', 'a', { control: 'user' }), tab('b1', 'b', { control: 'user' }), tab('b2', 'b', { asking: true }),
     tab('c1', 'c'), tab('c2', 'c', { control: 'paused' }), tab('a3', 'a', { control: 'paused' })]
   const m = buildPad(tabs, agentOf)
@@ -188,14 +188,12 @@ describe('browser pad: sections, menus and row state', () => {
     assert.equal(m.brakeable, 4) // a1, a2, b1, b2
   })
 
-  test('sections: a group wholly with the person is in neither list; ended rows feed "Fechar todas"', () => {
-    const s = padSections(m)
-    assert.deepEqual(s.withPerson.map(t => t.tabId), ['a2', 'b1', 'b2'])
-    assert.deepEqual(s.active.map(g => g.slotId), ['a'])
-    assert.deepEqual(s.ended.map(g => g.slotId), ['c'])
-    assert.deepEqual(s.endedIds, ['c1', 'c2'])
-    assert.equal(PAD_ACTIVE, 'Com os agentes'); assert.equal(PAD_ENDED, 'De agentes encerrados')
-    assert.equal(PAD_CLOSE_ALL_ENDED, 'Fechar todas'); assert.equal(padOnlyAgent('Sonda'), 'Só as guias do Sonda')
+  test('the tabs of ended agents (those not with the person) feed "Fechar as guias de agentes encerrados"', () => {
+    assert.deepEqual(m.withPerson.map(t => t.tabId), ['a2', 'b1', 'b2'])
+    assert.deepEqual(endedTabIds(m), ['c1', 'c2'])
+    assert.deepEqual(endedTabIds(buildPad([tab('c1', 'c', { control: 'user' })], agentOf)), [], 'a tab she holds stays with her')
+    assert.equal(PAD_CLOSE_ALL_ENDED, 'Fechar as guias de agentes encerrados'); assert.equal(PAD_ENDED_MARK, 'encerrado')
+    assert.equal(padOnlyAgent('Sonda'), 'Só as guias do Sonda')
   })
 
   const model = (over: Partial<PadModel>): PadModel => ({ ...m, ...over })
@@ -217,12 +215,14 @@ describe('browser pad: sections, menus and row state', () => {
     }
   })
 
-  test('panel menu: order, "Mostrar todas" always there (disabled with no filter), logout last and dangerous', () => {
+  test('panel menu: order, "Mostrar todas" always there (disabled with no filter), the close of ended agents, logout last and dangerous', () => {
     const list = padMenu(model({ brakeable: 1, paused: 1 }), true)
-    assert.deepEqual(list.map(i => i === 'sep' ? 'sep' : i.id), ['show-all', 'resume-all', 'sep', 'logout-all'])
+    assert.deepEqual(list.map(i => i === 'sep' ? 'sep' : i.id), ['show-all', 'resume-all', 'sep', 'close-ended', 'logout-all'])
     const items = list.filter(i => i !== 'sep')
-    assert.deepEqual(items.map(i => [i.label, i.pin]), [['Mostrar todas', 'primary'], ['Retomar', 'highlight'], ['Sair de todas as contas…', undefined]])
+    assert.deepEqual(items.map(i => [i.label, i.pin]), [['Mostrar todas', 'primary'], ['Retomar', 'highlight'], ['Fechar as guias de agentes encerrados', undefined], ['Sair de todas as contas…', undefined]])
     assert.equal(items[0]!.disabled, undefined, 'a filter: "Mostrar todas" enabled')
+    assert.deepEqual([items[2]!.danger, items[2]!.disabled], [true, undefined], 'an ended agent has tabs: the close is there')
+    assert.equal(rows(buildPad([tab('a1', 'a')], agentOf)).find(i => i.id === 'close-ended')!.disabled, true, 'no ended agent: disabled, in place')
     assert.equal(items.at(-1)!.danger, true)
     const plain = rows(m, false)
     assert.deepEqual([plain[0]!.id, plain[0]!.disabled], ['show-all', true], 'no filter: "Mostrar todas" in place, disabled')
@@ -245,53 +245,12 @@ describe('browser pad: sections, menus and row state', () => {
     assert.deepEqual(ended.map(i => i === 'sep' ? 'sep' : i.id), ['close-agent', 'see-agent'])
     assert.deepEqual([(ended[0] as { pin: string }).pin, (ended[0] as { danger: boolean }).danger], ['icon', true])
   })
-
-  test('row state: one sentence per section', () => {
-    const base = { control: 'agent', asking: false, expired: false, ended: false, name: 'Sonda', url: 'https://x.test/', now: 1 } as const
-    assert.equal(rowStateText('ended', { ...base, ended: true }), '')
-    assert.equal(rowStateText('user', { ...base, asking: true }), 'Sonda espera você')
-    assert.equal(rowStateText('user', { ...base, expired: true }), 'Sonda desistiu de esperar')
-    assert.equal(rowStateText('user', { ...base, control: 'user' }), 'com você, do Sonda')
-    assert.equal(rowStateText('active', { ...base, control: 'paused' }), 'pausada')
-  })
 })
 
-describe('browser pad: collapsing an agent group', () => {
+describe('browser pad: an agent group', () => {
   test('a group counts the tabs that asked, the ones on top included', () => {
     const m = buildPad([tab('a1', 'a'), tab('a2', 'a', { asking: true, control: 'user' }), tab('b1', 'b')], agentOf)
     assert.deepEqual(m.groups.map(g => [g.slotId, g.asking]), [['a', 1], ['b', 0]])
-  })
-
-  test('collapsed: the count stays and an open request shows the attention sign; expanded: no sign (the row says it)', () => {
-    const g = { tabs: [tab('a1', 'a'), tab('a3', 'a')], asking: 1 }
-    assert.deepEqual(groupHead(g, true), { collapsed: true, count: 2, attention: true })
-    assert.deepEqual(groupHead(g, false), { collapsed: false, count: 2, attention: false })
-    assert.deepEqual(groupHead({ ...g, asking: 0 }, true), { collapsed: true, count: 2, attention: false })
-  })
-
-  test('a new request does not unfold the group: only the click changes what is kept', () => {
-    const kept = ['a']
-    const before = groupHead({ tabs: [tab('a1', 'a')], asking: 0 }, kept.includes('a'))
-    const after = groupHead({ tabs: [tab('a1', 'a')], asking: 1 }, kept.includes('a'))
-    assert.equal(before.collapsed, true)
-    assert.equal(after.collapsed, true)
-    assert.equal(after.attention, true)
-  })
-
-  test('a click toggles one agent; the list is capped, the oldest choice going first', () => {
-    assert.deepEqual(toggleCollapsed([], 'a'), ['a'])
-    assert.deepEqual(toggleCollapsed(['a', 'b'], 'a'), ['b'])
-    const many = Array.from({ length: COLLAPSED_MAX }, (_, i) => `s${i}`)
-    const next = toggleCollapsed(many, 'new')
-    assert.equal(next.length, COLLAPSED_MAX)
-    assert.equal(next[0], 's1')
-    assert.equal(next.at(-1), 'new')
-  })
-
-  test('the view state read back from layout.json: anything else is dropped', () => {
-    assert.deepEqual(padViewStateOf(undefined), { collapsed: [], closedCollapsed: [] })
-    assert.deepEqual(padViewStateOf({ collapsed: ['a', 'a', 3, '', 'b'], closedCollapsed: 'x' }), { collapsed: ['a', 'b'], closedCollapsed: [] })
-    assert.deepEqual(padViewStateOf({ collapsed: [], closedCollapsed: ['*', 'c'] }), { collapsed: [], closedCollapsed: ['*', 'c'] })
   })
 })
 
@@ -305,7 +264,7 @@ describe('browser pad: the person\'s own tabs', () => {
     assert.equal(isEnded(of(P)), false)
     assert.deepEqual(of('a'), agents.a, 'agents answer as before')
   })
-  test('her tabs are their own section, first; never an agent\'s group, "Com você", the ended ones or the icon\'s number', () => {
+  test('her tabs are her own; never an agent\'s group, "Com você", the ended ones or the icon\'s number', () => {
     const tabs = [tab('t1', 'a'), tab('m1', P, { control: 'user' }), tab('t2', 'c'), tab('m2', P, { control: 'user' }), tab('t3', 'a', { control: 'user' })]
     const m = buildPad(tabs, of)
     assert.deepEqual(m.mine.map(t => t.tabId), ['m1', 'm2'])
@@ -315,9 +274,7 @@ describe('browser pad: the person\'s own tabs', () => {
     assert.equal(m.attention, 1, 'her own tabs light nothing')
     assert.equal(m.endedTabs, 1)
     assert.equal(padBadge(m)?.count, 1)
-    const s = padSections(m)
-    assert.deepEqual(s.mine.map(t => t.tabId), ['m1', 'm2'])
-    assert.deepEqual(s.endedIds, ['t2'], '"Fechar todas" of the ended never closes hers')
+    assert.deepEqual(endedTabIds(m), ['t2'], 'the close of ended agents never takes hers')
     // Only her tabs: a list (not the empty state), nothing to brake, no badge.
     const only = buildPad([tab('m1', P, { control: 'user' })], of)
     assert.equal(only.total, 1)
@@ -331,8 +288,5 @@ describe('browser pad: the person\'s own tabs', () => {
     assert.deepEqual(brakeableIds(tabs, of), ['t1'])
     assert.deepEqual(brakeableIds(tabs, slot => (slot === P ? { name: 'x', alive: true } : agentOf(slot))), ['t1'])
     assert.equal(buildPad(tabs, of).brakeable, 1)
-  })
-  test('her row has no state sentence', () => {
-    assert.equal(rowStateText('mine', { control: 'user', asking: false, expired: false, ended: false, name: 'Você', url: 'https://a.test/', now: 0 }), '')
   })
 })

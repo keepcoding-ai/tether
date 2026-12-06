@@ -53,8 +53,7 @@ export const PERSON_NAME = 'Você'
 export const PERSON_TITLE = 'Sua guia'
 /** The fixed line on the bar of her tab: the tabs share one partition, so whatever account she signs in to, the agents can use. */
 export const SHARED_LOGINS = 'Contas em que você entrar aqui ficam disponíveis aos agentes.'
-/** The pad's section of her own tabs (first), and the gestures that open one. */
-export const PAD_MINE = 'Suas guias'
+/** The gestures that open a tab of her own. */
 export const NEW_TAB = 'Nova guia'
 /** The address field while the person can type in it, and its hint. */
 export const EDIT_ADDRESS = 'Endereço da página'

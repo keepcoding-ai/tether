@@ -52,8 +52,8 @@ export interface BrowserChannels {
     emptyReserved: (ids?: string[]) => number
     /** "Reabrir": a new tab with the entry's address, held by the person; the entry leaves the history. */
     reopenClosed: (id: string) => TabInfo | null
-    /** "Limpar histórico". */
-    clearClosed: () => void
+    /** "Liberar" in the pad: these closed tabs of the agent go to the reserve (as its WebDeleteTab would). Returns how many went. */
+    releaseClosed: (slotId: string, ids: string[]) => number
     /** "Reabrir" of a tab in the crash state: created again with its id, owner and address. */
     reopen: (tabId: string) => TabInfo | null
     status: () => BrowserStatus
@@ -171,7 +171,7 @@ export interface BrowserChannels {
 export const BROWSER_INVOKES = [
   'list', 'get', 'restore', 'close', 'reopen', 'status', 'localNetworkOpen', 'localNetworkAnswer', 'fileFolderOpen', 'fileFolderAnswer', 'controls', 'take', 'giveBack', 'decline',
   'cleanReload', 'pause', 'resume', 'back', 'forward', 'reload', 'pauseTabs', 'resumeTabs', 'agents', 'logoutAll', 'downloads',
-  'showDownload', 'uploadOpen', 'uploadAnswer', 'closedList', 'reservedList', 'resourceCounts', 'restoreReserved', 'emptyReserved', 'reopenClosed', 'clearClosed', 'openForPerson', 'openForAgent', 'go', 'give',
+  'showDownload', 'uploadOpen', 'uploadAnswer', 'closedList', 'reservedList', 'resourceCounts', 'restoreReserved', 'emptyReserved', 'reopenClosed', 'releaseClosed', 'openForPerson', 'openForAgent', 'go', 'give',
   'pageDialogOpen', 'pageDialogAnswer', 'shot',
 ] as const satisfies readonly (keyof BrowserChannels['invoke'])[]
 type Missing = Exclude<keyof BrowserChannels['invoke'], (typeof BROWSER_INVOKES)[number]>

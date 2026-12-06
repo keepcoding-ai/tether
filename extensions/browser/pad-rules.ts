@@ -1,6 +1,7 @@
-// The pure rules of the pad "Guias" (Tether Browser E11, design §5.3, §12a): which tabs go on top (the ones with the person),
-// how the rest are grouped by agent, the counts the controls and the icon show, and the sentence for an agent's last action.
-// The view (renderer.ts) feeds these what it knows (the panes, the agents, who has each tab) and only draws the answer.
+// The pure rules of the pad "Browser" (Tether Browser E11, design §5.3, §12a; the list itself is the agent-resources mold,
+// resource-adapter.ts): the tabs by agent, the counts the controls and the icon show, the menus of the pad and of an agent's
+// group, and the sentence for an agent's last action. The view (renderer.ts) feeds these what it knows (the panes, the agents,
+// who has each tab) and only draws the answer.
 import type { DialogSpec } from '../../app/shared/dialog.ts'
 import type { MenuPin } from '../../app/renderer/ext-api.ts'
 import { controlTexts, type Control } from './control-rules.ts'
@@ -207,17 +208,14 @@ export function padBadge(m: PadModel): { count: number; attention: boolean; tool
 
 export const PAD_LOGOUT_ALL = 'Sair de todas as contas'
 export const PAD_LOGOUT_CONFIRM = 'Todos os agentes perdem o acesso às contas logadas.'
-export const PAD_WITH_YOU = 'Com você'
 export const padResumeAgent = (name: string): string => `Retomar as guias do ${name}`
 export const padCloseAgent = (name: string): string => `Fechar as guias do ${name}`
 export const padSeeAgent = (name: string): string => `Ver guias do ${name}`
 export const PAD_SHOW_ALL = 'Mostrar todas'
 export const PAD_NONE_OF_AGENT = 'Este agente não tem guias abertas.'
-export const padWhere = (place: string): string => `Em ${place}`
-
-export const PAD_ACTIVE = 'Com os agentes'
-export const PAD_ENDED = 'De agentes encerrados'
-export const PAD_CLOSE_ALL_ENDED = 'Fechar todas'
+/** After an ended agent's name in its group ("Sonda · encerrado"). */
+export const PAD_ENDED_MARK = 'encerrado'
+export const PAD_CLOSE_ALL_ENDED = 'Fechar as guias de agentes encerrados'
 export const padOnlyAgent = (name: string): string => `Só as guias do ${name}`
 
 export const LOGOUT_SITUATION = 'browser-logout-all'
@@ -257,33 +255,14 @@ export function paneInBrowserDesk(deskOf: (paneId: string) => string | undefined
   return deskOf(paneId) === DESK_ID
 }
 
-// ---- the pad's sections ----
+// ---- the ended agents' tabs ----
 
-export interface PadSections {
-  /** The person's own tabs ("Suas guias"): the pad's first section. */
-  mine: PadTab[]
-  /** Agents' tabs with the person (asking, or she holds them). */
-  withPerson: PadTab[]
-  /** Alive agents that have at least one tab not with the person, in the model's order. */
-  active: PadGroup[]
-  /** Ended agents that have at least one tab not with the person. */
-  ended: PadGroup[]
-  /** The tab ids of the `ended` rows: what the section's "Fechar todas" closes. */
-  endedIds: string[]
-}
+/** What "Fechar as guias de agentes encerrados" closes: the ended agents' tabs, but those with the person (they stay with her). */
+export const endedTabIds = (m: PadModel): string[] => m.groups.flatMap(g => (g.ended ? g.tabs.map(t => t.tabId) : []))
 
-export function padSections(m: PadModel): PadSections {
-  const shown = m.groups.filter(g => g.tabs.length > 0)
-  const ended = shown.filter(g => g.ended)
-  return {
-    mine: m.mine, withPerson: m.withPerson, active: shown.filter(g => !g.ended), ended,
-    endedIds: ended.flatMap(g => g.tabs.map(t => t.tabId)),
-  }
-}
+// ---- the menus of the pad and of an agent's group ----
 
-// ---- the menus of the pad's action bars ----
-
-export type PadMenuId = 'show-all' | 'pause-all' | 'resume-all' | 'logout-all'
+export type PadMenuId = 'show-all' | 'pause-all' | 'resume-all' | 'close-ended' | 'logout-all'
 /** `slot`: the swap pair a face belongs to (ContextMenuItem.slot, without the extension's prefix); `tip`: the pin's tooltip. */
 export interface PadMenuItem { id: PadMenuId; slot?: 'brake-all'; icon: string; label: string; tip?: string; pin?: MenuPin; disabled?: boolean; danger?: boolean }
 
@@ -305,7 +284,12 @@ export function padMenu(all: PadModel, filtered: boolean): (PadMenuItem | 'sep')
   const brake: PadMenuItem = all.paused > 0
     ? { id: 'resume-all', slot: 'brake-all', icon: 'play', label: PAD_RESUME, tip: PAD_RESUME_TIP, pin: 'highlight' }
     : { id: 'pause-all', slot: 'brake-all', icon: 'pause', label: PAD_PAUSE, tip: PAD_PAUSE_TIP, pin: 'primary', ...(all.brakeable === 0 ? { disabled: true } : {}) }
-  return [showAll, brake, 'sep', { id: 'logout-all', icon: 'shield-warning', label: `${PAD_LOGOUT_ALL}…`, danger: true }]
+  const ended = endedTabIds(all).length
+  return [
+    showAll, brake, 'sep',
+    { id: 'close-ended', icon: 'x', label: PAD_CLOSE_ALL_ENDED, danger: true, ...(ended === 0 ? { disabled: true } : {}) },
+    { id: 'logout-all', icon: 'shield-warning', label: `${PAD_LOGOUT_ALL}…`, danger: true },
+  ]
 }
 
 export type PadGroupMenuId = 'pause-agent' | 'resume-agent' | 'see-agent' | 'close-agent'
@@ -314,7 +298,7 @@ export interface PadGroupMenuItem { id: PadGroupMenuId; icon: string; label: str
 /** The stable menu-row id of an agent header's row; pause and resume are one toggle, so one id in both states. */
 export const padGroupMenuRowId = (id: PadGroupMenuId): string => id === 'resume-agent' ? 'browser.pause-agent' : `browser.${id}`
 
-/** The agent header's menu. An ended agent has no brake: nobody answers on its tabs. */
+/** The menu of an agent's group (its right-click in the pad). An ended agent has no brake: nobody answers on its tabs. */
 export function padGroupMenu(g: PadGroup): (PadGroupMenuItem | 'sep')[] {
   const see: PadGroupMenuItem = { id: 'see-agent', icon: 'list', label: padSeeAgent(g.name) }
   const close: PadGroupMenuItem = { id: 'close-agent', icon: 'x', label: padCloseAgent(g.name), danger: true }
@@ -324,51 +308,4 @@ export function padGroupMenu(g: PadGroup): (PadGroupMenuItem | 'sep')[] {
     ? { id: 'resume-agent', icon: 'play', label: padResumeAgent(g.name), pin: 'icon' }
     : { id: 'pause-agent', icon: 'pause', label: controlTexts(g.name).pauseAgent, pin: 'icon' }
   return [brake, see, 'sep', close]
-}
-
-// ---- the row's one state sentence ----
-
-export type PadSectionId = 'mine' | 'user' | 'active' | 'ended'
-
-/** The sentence of a row; the section already says what the ended ones and the person's own are. */
-export function rowStateText(section: PadSectionId, i: Parameters<typeof lastActionText>[0]): string {
-  if (section === 'ended' || section === 'mine') return ''
-  if (section === 'user') {
-    if (i.asking) return `${i.name} espera você`
-    if (i.expired) return lastActionText(i)
-    return `com você, do ${i.name}`
-  }
-  return lastActionText(i)
-}
-
-// ---- collapsing a group (the open tabs by agent, and the closed history by agent) ----
-
-/** How many collapsed groups are kept: the oldest choices go first (agents come and go). */
-export const COLLAPSED_MAX = 200
-/** The key of the "Fechadas" section itself among the collapsed ones of the closed history. */
-export const CLOSED_SECTION_KEY = '*'
-
-/** What the pad keeps of its own view (PadView.serialize, in layout.json): the collapsed groups, open tabs and closed history apart. */
-export interface PadViewState { collapsed: string[]; closedCollapsed: string[] }
-
-const keysOf = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((k): k is string => typeof k === 'string' && k.length > 0 && k.length <= 80))].slice(-COLLAPSED_MAX) : [])
-
-/** The pad's view state read back (anything may be there). */
-export function padViewStateOf(raw: unknown): PadViewState {
-  const o = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
-  return { collapsed: keysOf(o.collapsed), closedCollapsed: keysOf(o.closedCollapsed) }
-}
-
-/** The collapsed keys after a click on `key`'s header: in goes out, out goes in (last), at most COLLAPSED_MAX. */
-export function toggleCollapsed(keys: readonly string[], key: string): string[] {
-  return keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key].slice(-COLLAPSED_MAX)
-}
-
-/**
- * The header of an agent's group: collapsed, its rows are hidden and it shows the count; the attention sign whenever one of the
- * agent's tabs asks for help and the group is collapsed (the request's row is on top, under "Com você", but the folded group still
- * says it). A new request never unfolds the group: only the person's click does.
- */
-export function groupHead(g: Pick<PadGroup, 'tabs' | 'asking'>, collapsed: boolean): { collapsed: boolean; count: number; attention: boolean } {
-  return { collapsed, count: g.tabs.length, attention: collapsed && g.asking > 0 }
 }

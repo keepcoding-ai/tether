@@ -1,7 +1,7 @@
 // E2E of the browser's option in the profile editor (hidden window, private home/pipe, real tetherd, product build): the
 // checkbox "Navegador para os agentes" is off on a default Claude profile, saving it on writes
 // `extensions.browser.serve` into profiles.json (and only there), it is not offered for a shell profile, and the
-// Guias pad's empty state (mode perProfile) leads to this editor.
+// Browser pad's empty state (mode perProfile) leads to this editor.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

@@ -34,6 +34,11 @@ export interface ResourcePadOptions {
   ownerLabel(owner: string): string
   /** The adopting pad's detail of a record, drawn into `host` (emptied before each open); the result is disposed on back. */
   renderDetail(record: ResourceRecord, host: HTMLElement): { dispose(): void } | void
+  /**
+   * The pad's own gesture on a row (a click, Enter): true when the pad handled it (the Browser goes to an open tab or reopens a
+   * closed one); otherwise the mold opens the record's detail.
+   */
+  onActivate?(record: ResourceRecord): boolean
   /** The pad's words for each state ('aberta/abertas'...). */
   words?: Partial<ResourceWords>
   /** The pad's own row content (default: a state dot, title, address, badge and time). Called only for new or changed rows. */
@@ -77,6 +82,8 @@ export interface ResourcePad {
   refreshCounts(): Promise<void>
   /** The agent's name changed. */
   relabel(owner: string): void
+  /** Opens an agent's group (the Browser's "Ver guias do ‹agente›"); nothing when it is open already. */
+  expand(owner: string): void
   openDetail(id: string): void
   /** The record the detail shows, if open. */
   detailId(): string | undefined
@@ -582,6 +589,8 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       if (await opts.adapter.restore(id)) {
         const i = trash.findIndex(r => r.id === id)
         if (i >= 0) trash.splice(i, 1)
+        // The row (and the button that held the focus) leaves at the next frame: the focus goes to "← voltar", so Esc still works.
+        trashBack.focus({ preventScroll: true })
         trashDirty = true
         schedule()
         await refreshCounts()
@@ -601,7 +610,11 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       const releaseBtn = (target as Element | null)?.closest?.('.rpad-release') as HTMLButtonElement | null
       if (releaseBtn) void release(owner, releaseBtn)
       else toggleGroup(owner)
-    } else if (key.startsWith('r:')) openDetail(key.slice(2))
+    } else if (key.startsWith('r:')) {
+      const r = records.get(key.slice(2))
+      if (r && opts.onActivate?.(r)) return
+      openDetail(key.slice(2))
+    }
   }
   scroller.addEventListener('click', e => {
     const row = (e.target as Element).closest('.rpad-row') as RowEl | null
@@ -791,6 +804,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     setCounts,
     refreshCounts,
     relabel,
+    expand(owner) { if (!expanded.has(owner)) toggleGroup(owner) },
     openDetail,
     detailId: () => detailOf,
     openTrash,

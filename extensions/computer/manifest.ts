@@ -16,7 +16,7 @@ export const manifest: ExtensionManifest = {
   description: 'Os agentes dos painéis veem a tela e usam o mouse e o teclado deste computador, quando o perfil deles tem a opção "Uso do computador".',
   hosts: ['renderer', 'main', 'daemon'],
   contributes: {
-    // Beside the browser's "Guias" (order 20) on the left bar: the same model (with the agent, with you, paused).
+    // Beside the browser's "Browser" pad (order 20) on the left bar: the same model (with the agent, with you, paused).
     pads: [{ id: PAD_ID, title: 'Computador', icon: 'monitor', defaultSide: 'left', scope: 'global', order: 25 }],
   },
 }

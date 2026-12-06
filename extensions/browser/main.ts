@@ -404,7 +404,6 @@ export function activateLocal(main: TetherMain): IDisposable[] {
       agentTabs.forget(tabId); registry.close(tabId); control.closed(tabId)
     }),
     ipc.handle('closedList', async () => (await closedReady).closed()),
-    ipc.handle('clearClosed', async () => { const h = await closedReady; h.clear(); tellClosed(h) }),
     ipc.handle('reservedList', async () => (await closedReady).reserved()),
     ipc.handle('resourceCounts', async () => (await closedReady).counts(registry.list().length)),
     ipc.handle('restoreReserved', async id => {
@@ -412,6 +411,12 @@ export function activateLocal(main: TetherMain): IDisposable[] {
       const ok = typeof id === 'string' && h.restore(id)
       if (ok) tellClosed(h)
       return ok
+    }),
+    ipc.handle('releaseClosed', async (slotId, ids) => {
+      const h = await closedReady
+      const n = typeof slotId === 'string' && Array.isArray(ids) ? h.release(ids.filter((x): x is string => typeof x === 'string'), slotId) : 0
+      if (n) tellClosed(h)
+      return n
     }),
     ipc.handle('emptyReserved', async ids => {
       const h = await closedReady

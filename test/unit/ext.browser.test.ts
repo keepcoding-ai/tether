@@ -27,11 +27,12 @@ describe('browser extension manifest', () => {
     assert.deepEqual(systemDeskProblems(manifest.id, d!), [])
   })
 
-  test('the pad "Guias" sits on the left bar below the explorer', () => {
+  test('the pad "Browser" (its id kept: browser.tabs) sits on the left bar below the explorer', () => {
     const [p, ...rest] = manifest.contributes!.pads!
     assert.equal(rest.length, 0)
     assert.equal(p!.id, PAD_ID)
-    assert.equal(p!.title, 'Guias')
+    assert.equal(p!.title, 'Browser')
+    assert.equal(p!.id, 'browser.tabs', 'the id saved in layout.json never changes')
     assert.equal(p!.defaultSide, 'left')
     assert.ok(p!.order! > explorer.contributes!.pads![0]!.order!)
   })

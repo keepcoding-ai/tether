@@ -96,6 +96,27 @@ export class ClosedHistory {
     return true
   }
 
+  /**
+   * "Liberar" (the person, in the pad): these closed entries of `slotId` go to the reserve, as if their agent had deleted them.
+   * One pass over the list and one write, whatever the number; a reserved entry, another owner's or an unknown id is left alone.
+   * Returns how many went.
+   */
+  release(ids: readonly string[], slotId: string): number {
+    const want = new Set(ids)
+    if (!want.size) return 0
+    const at = this.now()
+    let n = 0
+    for (const it of this.items) {
+      if (!want.has(it.id) || isReserved(it) || it.ownerSlotId !== slotId) continue
+      it.deletedAt = at
+      delete it.restoredAt
+      this.queue.set(it.id, entryClock(it))
+      n++
+    }
+    if (n) this.save()
+    return n
+  }
+
   /** The person takes an entry back from the reserve: closed again, its agent sees it again. */
   restore(id: string): boolean {
     const it = this.items.find(x => x.id === id)
@@ -117,15 +138,6 @@ export class ClosedHistory {
     for (const id of goneIds) this.queue.delete(id)
     this.save()
     return gone.length
-  }
-
-  /** "Limpar histórico": the closed entries go (the reserve stays: it is emptied on its own). */
-  clear(): void {
-    const kept = this.items.filter(isReserved)
-    if (kept.length === this.items.length) return
-    for (const it of this.items) if (!isReserved(it)) this.queue.delete(it.id)
-    this.items = kept
-    this.save()
   }
 
   /** The expired entries go (closed or deleted for the retention). Costs the expired ones only. Returns how many went. */

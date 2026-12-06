@@ -1,5 +1,5 @@
 // The browser extension (Tether Browser, slice E1): the skeleton. It declares what the core needs before activation: the
-// system desk "Browser" (where the agents' tabs will live, design §5.1), the pad "Guias" on the left bar (the list and the
+// system desk "Browser" (where the agents' tabs will live, design §5.1), the pad "Browser" on the left bar (the list and the
 // controls, §5.3), the `web` pane type (the frame a tab sits in; empty for now) and the three settings of design §10.
 // The vendored server (vendor/tether-browser/) and the gatekeeper, the network and the real tab come in later slices.
 // Ids (desk, pad, pane type, settings) are saved in layout.json and settings.json and never change.
@@ -60,6 +60,6 @@ export const manifest: ExtensionManifest = {
     },
     systemDesks: [{ id: DESK_ID, title: DESK_TITLE, toggleTitle: 'Abrir ou fechar o Navegador', icon: 'app-window', color: 'blue' }],
     // Below the explorer (order 10) on the left bar.
-    pads: [{ id: PAD_ID, title: 'Guias', icon: 'globe-simple', defaultSide: 'left', scope: 'global', order: 20 }],
+    pads: [{ id: PAD_ID, title: 'Browser', icon: 'globe-simple', defaultSide: 'left', scope: 'global', order: 20 }],
   },
 }
