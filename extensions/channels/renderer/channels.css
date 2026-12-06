@@ -627,3 +627,10 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-rd .aid-letter, .ch-rd .ch-emblem, .ch-rd .ch-em { width: 14px; height: 14px; font-size: 8.5px; border-radius: 4px; }
 .ch-rd .ch-em svg.ph { width: 9px; height: 9px; }
 .ch-rd-more { font: 600 10px var(--ui); color: var(--fg-dim); padding-left: 2px; }
+
+/* "Fulano está pensando…": one quiet line over the box; the dots breathe only while it shows. */
+.ch-thinking { padding: 3px 14px; font-size: 11.5px; color: var(--fg-dim); }
+.ch-thinking[hidden] { display: none; }
+.ch-thinking-dots { display: inline-block; animation: ch-think 1.4s ease-in-out infinite; }
+@keyframes ch-think { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ch-thinking-dots { animation: none; } }

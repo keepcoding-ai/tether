@@ -29,6 +29,7 @@ import {
 import { CMD, channelIdOfPane, channelPaneId } from '../manifest.ts'
 import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
+import { stillSpoke, thinkingLabel, thinkingNames } from './thinking-rules.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
 import { createDraftSaver, draftKey, parseDraft, type DraftSaver } from './draft-store.ts'
 import { createFileViews } from './files.ts'
@@ -325,6 +326,11 @@ export function createChannelViews(host: ChannelHost) {
     private readonly newBar = el('button', 'ch-newbar')
     private readonly muteBox = el('div', 'ch-mutebar')
     private readonly foot = el('div', 'ch-foot')
+    /** "Fulano está pensando…": one line over the box, text and animated dots (css), changed only when its words change. */
+    private readonly thinkEl = el('div', 'ch-thinking')
+    private thinkText = ''
+    /** Members whose line came in their current turn: they stop being waited for until their next turn. */
+    private spoke = new Set<string>()
     /** The sum of the reactions of each message held (apart from the timeline: a reaction is no line of the conversation). */
     private tallies: Tallies = new Map()
     /** The person's gestures the daemon has not answered yet, by message. */
@@ -524,12 +530,15 @@ export function createChannelViews(host: ChannelHost) {
       try { const kept = parseDraft(storage()?.getItem(key)); if (kept) this.composer.restore(kept) } catch { /* no storage: no draft to put back */ }
       window.addEventListener('beforeunload', this.onUnload)
       live.add(this)
+      syncBusy()
       if (wanted?.channelId === channelId) { this.wantSeq = wanted.seq; wanted = undefined }
 
       this.newBar.type = 'button'
       this.newBar.addEventListener('click', () => this.onBar())
       this.composerSlot.dataset.slot = 'composer'
-      this.foot.append(this.composerSlot)
+      this.thinkEl.hidden = true
+      this.thinkEl.setAttribute('aria-hidden', 'true')
+      this.foot.append(this.thinkEl, this.composerSlot)
       this.toastEl.hidden = true
       this.toastEl.setAttribute('role', 'status')
       this.announceEl.setAttribute('role', 'status')
@@ -696,6 +705,7 @@ export function createChannelViews(host: ChannelHost) {
       for (const s of this.subs) s.dispose()
       this.memberListeners.clear()
       live.delete(this)
+      syncBusy()
       // A pane that moved to another desk is rebuilt: its place is what the new one starts from.
       // (The scroll is read from the last scroll event: by now the element has left the page and says 0.)
       if (this.loaded) keep(this.channelId, { timeline: this.timeline, tallies: this.tallies, polls: this.pollStates, scrollTop: this.lastTop, stick: this.stick, floor: this.floor })
@@ -870,6 +880,8 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     onLine(ev: LineEvent): void {
+      // A member that speaks is no longer waited for in this turn.
+      if (host.busy && ev.line.from.id !== USER && this.answer?.members.some(m => m.id === ev.line.from.id)) { this.spoke.add(ev.line.from.id); this.paintThinking() }
       // Before the first answer the line may or may not be in it: keep it, and apply it when the page is in (a repeat is ignored).
       if (!this.loaded) { if (this.early.length < PAGE_SIZE * 4) this.early.push(ev.line); return }
       const r = applyLine(this.timeline, ev.line, this.quiet)
@@ -1857,7 +1869,26 @@ export function createChannelViews(host: ChannelHost) {
       this.muteBox.replaceChildren(...(text === '' ? [] : [glyph('speaker-slash'), el('span', '', text)]))
     }
 
+    /** The busy state of an agent changed (told once per burst): who waits is read again, nothing else repaints. */
+    onBusy(): void {
+      if (this.disposed) return
+      if (this.spoke.size > 0) this.spoke = stillSpoke(this.spoke, id => host.busy?.is(id) === true)
+      this.paintThinking()
+    }
+
+    private paintThinking(): void {
+      const busy = host.busy
+      const text = busy && this.answer && this.answer.channel.closed === undefined
+        ? thinkingLabel(thinkingNames(this.answer.members, id => busy.is(id), this.spoke))
+        : ''
+      if (text === this.thinkText) return
+      this.thinkText = text
+      this.thinkEl.hidden = text === ''
+      this.thinkEl.replaceChildren(...(text === '' ? [] : [el('span', 'ch-thinking-text', text.replace(/…$/, '')), el('span', 'ch-thinking-dots', '…')]))
+    }
+
     private paintFoot(): void {
+      this.paintThinking()
       // A closed channel says so and has no box; an open one has the box in `.ch-composer-slot` (the draft lives in the box, not here).
       const closed = this.answer?.channel.closed !== undefined
       this.foot.querySelector('.ch-closed')?.remove()
@@ -3291,8 +3322,15 @@ export function createChannelViews(host: ChannelHost) {
       },
     }
   }
+  // The busy state of the agents is heard only while a view lives: one listener for all of them.
+  let busySub: HostDisposable | undefined
+  function syncBusy(): void {
+    if (live.size > 0 && !busySub && host.busy) busySub = host.busy.onDidChange(() => { for (const p of live) p.onBusy() })
+    else if (live.size === 0 && busySub) { busySub.dispose(); busySub = undefined }
+  }
   // The daemon half's events go to the views of their channel.
   const disposables: HostDisposable[] = [
+    { dispose: () => { busySub?.dispose(); busySub = undefined } },
     host.onEvent<LineEvent>('line', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onLine(ev) }),
     host.onEvent<ChannelEvent>('channel', ev => { for (const p of live) if (p.channelId === ev.channel.id) p.onChannel() }),
     host.onEvent<ReactionEvent>('reaction', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onReaction(ev) }),

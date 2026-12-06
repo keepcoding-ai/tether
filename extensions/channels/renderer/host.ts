@@ -86,6 +86,11 @@ export interface ChannelHost {
   star?(channelId: string, on: boolean): Promise<{ ok: true } | { refusal: string }>
   /** An agent by its slot id: its engine, and whether a pane shows it (`placed: false`: its name peeks instead of going to a tab). */
   agent(id: string): { kind: string; placed?: boolean } | undefined
+  /**
+   * Whether the agent's pane is mid-turn (the tether's own state: the agent sends nothing), and a change of that for any agent,
+   * told once per burst. Optional: a host that cannot know (the remote) has no "pensando" line.
+   */
+  readonly busy?: { is(id: string): boolean; onDidChange(listener: () => void): HostDisposable }
   /** The emblem the person put on the agent's tab. */
   personEmblem(id: string): PaneEmblem | undefined
   /** An emblem changed (undefined: the library did). */

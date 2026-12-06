@@ -9,6 +9,7 @@ import { CHANNEL_COMPONENT, CHANNEL_PANE_PREFIX, CHANNEL_TAB, channelIdOfPane, c
 import { POLL_COMMAND_ID, REACT_COMMAND, createChannelViews, type ChannelView, type PaneSnapshot } from './channel-pane.ts'
 import { channelTabMarks } from './channel-tab-rules.ts'
 import { channelEmbeds, type EmbeddedChannel, type EmbedOptions } from './embed.ts'
+import { createBusyBoard } from './busy-board.ts'
 import type { ChannelHost } from './host.ts'
 import type { Marks } from './marks.ts'
 import { FIVE } from './reactions.ts'
@@ -39,6 +40,7 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
     channels: channelList,
     star: (channelId, on) => channelEmbeds.star(channelId, on),
     agent: id => ui.agents.get(id),
+    busy: createBusyBoard(ui),
     personEmblem: id => ui.panes.personEmblem(id),
     onDidChangeEmblems: listener => ui.panes.onDidChangeMarks(listener),
     moderatorName: () => ui.settings.get<string>('moderatorName'),
