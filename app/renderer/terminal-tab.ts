@@ -1,6 +1,6 @@
 // What a terminal's tab shows and does (PaneType.tab of the terminal): a slot read into a view. Pure (no DOM, unit-tested);
 // the core draws it (pane-tab.ts) and adds what it knows of any pane: the attention, the quick view's eye, the letter.
-import { agentHue } from '../shared/agent-color.ts'
+import { hueOf } from './agent-hue.ts'
 import { folderNameOf } from '../shared/agent-info.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { letterOf } from './agent-identity-rules.ts'
@@ -63,7 +63,7 @@ export function slotTabView(pane: PaneTabPane, { slot: s, daemonReady, asleep, s
 /** The agent's letter, for a tab without the person's emblem: a known slot, or what the layout remembers before the daemon answers. */
 export function slotTabLetter(pane: PaneTabPane, slot: SlotState | undefined, daemonReady: boolean): PaneTabFacts['letter'] {
   if (!slot && (daemonReady || !hintParam(pane.params))) return undefined
-  return { letter: letterOf(pane.title ?? pane.id), hue: agentHue(pane.id) }
+  return { letter: letterOf(pane.title ?? pane.id), hue: hueOf(pane.id) }
 }
 
 export interface TerminalTabHost {

@@ -35,6 +35,7 @@ import type { TabMenuGroup } from './tab-menu-groups.ts'
 import type { ProfileOption } from './profile-options.ts'
 import type { AttentionHandle, AttentionRaise, Badge } from './seal-rules.ts'
 import type { Brand } from '../shared/brand.ts'
+import type { PaneState } from '../shared/pane-state.ts'
 import type { HueName } from '../shared/palette.ts'
 import type { StatusHandle, StatusItem } from './status-rules.ts'
 import type { SurfaceBinding } from './surface-host.ts'
@@ -547,6 +548,12 @@ export interface PickItem<T> {
    * matches that name. A list where some row has it reserves the column (and the emblem's slot) in every row.
    */
   engine?: string
+  /**
+   * The state of the agent the row stands for (app/shared/pane-state.ts). Drawn at the row's RIGHT end: a coloured dot, or the
+   * moon and a dimmed row for 'asleep', with the state's words as the hint. A list where some row has it reserves the column.
+   * With no query typed, the awake rows come before the asleep ones inside each group.
+   */
+  state?: PaneState
   icon?: string
   /** One character drawn in the row's icon place, in the row's hue (an agent's initial: "A", "K"); longer text is cut to its first character. Wins over `icon`. */
   letter?: string
@@ -711,14 +718,15 @@ export interface TetherUi {
     /** What the app knows of the slot behind a pane (see PaneSlotFacts); undefined for a pane with no slot. */
     slotFacts(paneId: string): PaneSlotFacts | undefined
     /**
-     * The emblem the PERSON put on the tab of a pane ("Emblema…"), as the tab shows it (an edited emblem under its new name;
-     * undefined for none, an unknown id or a hidden built-in). Not to be confused with `emblems`, the marks of extensions. It
-     * reads the pane's params, so it works for a pane of any desk, the drawer or a live frames pad, visible or not.
+     * The emblem the PERSON put on a pane or agent ("Emblema…"), as the tab shows it (an edited emblem under its new name;
+     * undefined for none, an unknown id or a hidden built-in). Not to be confused with `emblems`, the marks of extensions. An
+     * agent's emblem lives in its slot, so it answers for an agent with no tab too; a pane with no slot keeps it in its params.
+     * It works for a pane of any desk, the drawer or a live frames pad, visible or not.
      */
     personEmblem(paneId: string): PaneEmblem | undefined
     /**
-     * Opens the tab's own "Emblema…" popover (the same one the tab menu opens) for a pane, at page coordinates. The emblem belongs
-     * to the tab: a pane with no tab (an agent running with no pane) opens nothing.
+     * Opens the "Emblema…" popover (the same one the tab menu opens) for a pane or an agent, at page coordinates. An agent's
+     * emblem lives in its slot: an agent running with no pane opens it too; an unknown id opens nothing.
      */
     emblemMenu(paneId: string, x: number, y: number): void
     /**

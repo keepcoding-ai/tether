@@ -62,14 +62,18 @@ export const PROC_USAGE = `uso: tether proc <comando>
   use <nome> [tempo] "para quê"       declara que você depende do processo (padrão 15m, até 60m);
                                       declarar de novo renova
   release <nome>                      libera o seu uso
+  lease <nome> <tempo> --reason "…"  outro prazo para um processo que roda (padrão 4h, até 24h a partir
+                                      de agora); pedir de novo prorroga; fica no histórico. Perto do fim o
+                                      tether avisa quem o iniciou; vencido sem resposta, o tether o para
+                                      ("prazo vencido"). Em start: --lease <tempo> --lease-reason "…"
   ports [--check N] [--json]          quem ouve em cada porta (do tether ou de fora) e as declaradas
   logs <nome> [--tail N] [--since HH:MM|ISO] [--run k]
                                       a saída da execução (padrão: a mais recente, 200 linhas)
   history <nome> [--json]             os eventos: quem fez o quê, quando e por quê
   host [stop [--force]]               o anfitrião dos processos; stop recusa com processos vivos
 
-O processo continua rodando se o painel que o iniciou fechar, e se o tetherd
-reiniciar. O tether nunca reinicia nada sozinho. Todos aceitam --as <rótulo>.
+O processo continua rodando se o agente que o iniciou sair e se o tetherd
+reiniciar; se o painel do agente for fechado de vez, o tether o para ("dono sumiu"). O tether nunca reinicia nada sozinho. Todos aceitam --as <rótulo>.
 `
 
 const GUARDED = new Set(['stop', 'restart', 'rm'])
@@ -306,7 +310,7 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
   // --force is a reason on stop/restart/rm ("motivo", it reaches whoever uses the process) and a switch elsewhere.
   const guarded = GUARDED.has(argv[0] ?? '')
   const a = parseArgs(guarded ? defaultWait(argv) : argv, {
-    valued: ['purpose', 'owner', 'pid', 'desc', 'cwd', 'grace', 'as', 'reason', 'tail', 'since', 'run', 'check', 'timeout', 'until', ...(guarded ? ['force', 'wait'] : [])],
+    valued: ['purpose', 'owner', 'pid', 'desc', 'cwd', 'grace', 'as', 'reason', 'tail', 'since', 'run', 'check', 'timeout', 'until', 'lease', 'lease-reason', ...(guarded ? ['force', 'wait'] : [])],
     flags: ['json', ...(guarded ? ['override'] : ['force'])],
     multi: ['port', 'env', 'info', 'need', 'done-need'],
   })
@@ -314,7 +318,7 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
   if (!sub || sub === 'help') { io.out(PROC_USAGE); return sub ? 0 : 2 }
   if (sub === 'logs') return cmdLogs(a, io)
   if (sub === 'history') return cmdHistory(a, io)
-  if (!['ls', 'info', 'start', 'adopt', 'stop', 'restart', 'rm', 'host', 'use', 'release', 'ports', 'wait', 'unwait', 'note', 'mine'].includes(sub)) throw new UsageError(`subcomando desconhecido: proc ${sub}\n\n${PROC_USAGE}`)
+  if (!['ls', 'info', 'start', 'adopt', 'stop', 'restart', 'rm', 'host', 'use', 'release', 'ports', 'wait', 'unwait', 'note', 'mine', 'lease'].includes(sub)) throw new UsageError(`subcomando desconhecido: proc ${sub}\n\n${PROC_USAGE}`)
   const recipeOpts = a.options.desc !== undefined || a.options.cwd !== undefined || a.options.grace !== undefined || a.multi.port || a.multi.env || a.multi.info
   if (sub !== 'start' && sub !== 'adopt' && (recipeOpts || a.rest.length)) throw new UsageError(`--port/--desc/--env/--cwd/--info/--grace e o comando só valem em proc start e proc adopt`)
   const fichaOpts = a.options.purpose !== undefined || a.multi.need || a.multi['done-need']
@@ -322,6 +326,14 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
   if (a.options.owner !== undefined && sub === 'ls' && (fichaOpts || a.options.owner.trim() === '')) throw new UsageError('proc ls --owner pede só o nome de quem cuida')
   if (sub === 'mine' && (a.rest.length || a.positional.length > 1)) throw new UsageError('uso: tether proc mine [--json]')
   const note = noteOf(a)
+  if ((a.options.lease !== undefined || a.options['lease-reason'] !== undefined) && sub !== 'start') throw new UsageError('--lease e --lease-reason só valem em proc start (para mudar depois: tether proc lease <nome> <tempo> --reason "…")')
+  if (sub === 'start' && a.options.lease !== undefined && !a.options['lease-reason']?.trim()) throw new UsageError('--lease pede o motivo: --lease-reason "…"')
+  let leaseArgs: { duration: string; reason: string } | undefined
+  if (sub === 'lease') {
+    const [, n, d, ...more] = a.positional
+    if (!n || !d || more.length || !a.options.reason?.trim()) throw new UsageError('uso: tether proc lease <nome> <tempo> --reason "…"')
+    leaseArgs = { duration: d, reason: a.options.reason }
+  }
   if (sub === 'note' && !note) throw new UsageError(`nada a anotar. uso: tether proc note <nome> [--purpose "…"] [--owner <agente>] [--need "quem:para quê"]... [--done-need <quem>]...`)
   if (sub === 'note' && a.rest.length) throw new UsageError('proc note não leva comando; para mudar a receita use proc start')
   if (a.options.pid !== undefined && sub !== 'adopt') throw new UsageError('--pid só vale em proc adopt')
@@ -389,7 +401,7 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
         ...(stopGraceMs !== undefined ? { stopGraceMs } : {}),
       }
     }
-  } else if (sub === 'use') name = a.positional[1]!
+  } else if (sub === 'use' || sub === 'lease') name = a.positional[1]!
   else if (sub !== 'ls' && sub !== 'mine' && sub !== 'host' && sub !== 'ports') name = requireName(a.positional, PROC_USAGE)
   if (sub === 'host' && a.positional[1] !== undefined && a.positional[1] !== 'stop') throw new UsageError('uso: tether proc host [stop [--force]]')
 
@@ -424,7 +436,8 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
         return 0
       }
       case 'start': {
-        const s = (await client.request({ t: 'proc-start', name, ...(recipe ? { recipe } : {}), ...(note ? { note } : {}), by: who, ...(a.flags.has('force') ? { force: true } : {}) })).proc!
+        const lease = a.options.lease !== undefined ? { lease: a.options.lease, leaseReason: a.options['lease-reason']! } : {}
+        const s = (await client.request({ t: 'proc-start', name, ...(recipe ? { recipe } : {}), ...(note ? { note } : {}), ...lease, by: who, ...(a.flags.has('force') ? { force: true } : {}) })).proc!
         if (a.flags.has('json')) io.out(JSON.stringify(s, null, 2) + '\n')
         else if (s.status === 'failed') io.err(`tether: ${describeState(s)}`)
         else io.out(describeState(s))
@@ -450,6 +463,11 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
       case 'use': {
         const s = (await client.request({ t: 'proc-use', name, ...useArgs!, by: who })).proc!
         io.out(a.flags.has('json') ? JSON.stringify(s, null, 2) + '\n' : `uso declarado. ${s.name}: ${usesText(s)}\nLibere ao terminar: tether proc release ${s.name}\n`)
+        return 0
+      }
+      case 'lease': {
+        const s = (await client.request({ t: 'proc-lease', name, ...leaseArgs!, by: who })).proc!
+        io.out(a.flags.has('json') ? JSON.stringify(s, null, 2) + '\n' : `prazo de ${name} até ${s.lease?.until ? new Date(s.lease.until).toLocaleString('pt-BR') : '?'} (${s.lease?.reason ?? ''}). Pare quando não precisar mais: tether proc stop ${name}\n`)
         return 0
       }
       case 'release': {

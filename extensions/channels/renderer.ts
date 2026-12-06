@@ -83,7 +83,7 @@ export function activate(ui: TetherUi): Disposable[] {
     links,
     ...directory.disposables, ...marks.disposables, ...panes.disposables,
     ...createStatus(ui, marks, directory.list),
-    ...createNotifier(ui, marks, { nameOf: id => directory.list().find(c => c.id === id)?.name ?? id, openSpeech: (id, seq) => panes.openSpeech(id, seq) }),
+    ...createNotifier(ui, marks, { nameOf: id => directory.list().find(c => c.id === id)?.name ?? id, openSpeech: (id, seq) => panes.openSpeech(id, seq), peekSpeech: (id, seq) => panes.peekSpeech(id, seq) }),
     ...createCommands(ui, { open: panes.open, directory }),
     ...createMenus(ui, directory, panes.open, panes.openAtDesk),
     ...holds(ui, directory.memberIds),

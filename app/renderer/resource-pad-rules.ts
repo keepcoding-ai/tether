@@ -70,6 +70,8 @@ export interface PadCounts extends ResourceCounts { bytes?: number }
 export const contextText = (active: number, words: ResourceWords): string => (active > 0 ? countWord(active, words.active) : '')
 
 export const LIST_EMPTY = 'Nenhum recurso.'
+/** Nothing open, closed ones in the footer. */
+export const LIST_NONE_OPEN = 'Nada aberto agora.'
 export const LIST_NO_MATCH = 'Nada com esse filtro.'
 export const FILTER_LABEL = 'Buscar e filtrar…'
 /** The group of the person's own resources: always first, by this name. */

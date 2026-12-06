@@ -64,8 +64,8 @@ describe('browser: the texts the agent reads', () => {
     assert.deepEqual(out.tools[1], list.tools[1])
     assert.deepEqual(out.tools[0]!.inputSchema, { type: 'object' })
     // The tether's own lifecycle tools join the list once, at the end (a paged list: on its last page only).
-    assert.deepEqual(out.tools.slice(2).map(t => t.name), ['WebClosedTabs', 'WebDeleteTab'])
-    assert.equal((patchToolsListResult(out) as typeof list).tools.length, 4, 'not twice')
+    assert.deepEqual(out.tools.slice(2).map(t => t.name), ['WebClosedTabs', 'WebDeleteTab', 'WebLease'])
+    assert.equal((patchToolsListResult(out) as typeof list).tools.length, 5, 'not twice')
     assert.equal((patchToolsListResult({ tools: [], nextCursor: 'p2' }) as typeof list).tools.length, 0)
     assert.equal(patchToolsListResult(undefined), undefined)
     assert.deepEqual(patchToolsListResult({ tools: 'x' }), { tools: 'x' })
@@ -77,7 +77,7 @@ describe('browser: the texts the agent reads', () => {
       { name: 'WebRead', description: 'Read the page.' },
     ] }
     const out = patchToolsListResult(list) as { tools: { name: string; description: string; inputSchema: { required?: string[]; properties?: Record<string, unknown> } }[] }
-    assert.deepEqual(out.tools.map(t => t.name), ['WebResize', 'WebRead', 'WebClosedTabs', 'WebDeleteTab'])
+    assert.deepEqual(out.tools.map(t => t.name), ['WebResize', 'WebRead', 'WebClosedTabs', 'WebDeleteTab', 'WebLease'])
     assert.match(out.tools[0]!.description, /follows the tab the person sees/)
     assert.equal(out.tools[0]!.inputSchema.required, undefined)
     assert.ok(out.tools[0]!.inputSchema.properties?.mode)

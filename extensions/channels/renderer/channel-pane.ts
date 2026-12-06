@@ -3582,5 +3582,20 @@ export function createChannelViews(host: ChannelHost) {
       if (there) { wanted = undefined; void there.revealSeq(seq) }
       return true
     },
+    /**
+     * The same, in the quick view: `show` builds the card's view of the channel (it is born with the speech wanted), or finds the one
+     * the card already has; no tab is made. False when the channel is unknown or the card would not open.
+     */
+    peekSpeech: (channel: string, seq: number, show: (c: ChannelSummary) => boolean): boolean => {
+      const lower = channel.toLowerCase()
+      const c = channelList().find(x => x.id === channel) ?? channelList().find(x => x.name.toLowerCase() === lower)
+      if (!c) return false
+      wanted = { channelId: c.id, seq }
+      const shown = show(c)
+      const there = paneOf(c.id)
+      if (shown && there) void there.revealSeq(seq)
+      wanted = undefined
+      return shown
+    },
   }
 }

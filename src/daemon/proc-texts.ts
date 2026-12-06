@@ -67,6 +67,7 @@ export function eventText(e: ProcEvent): string {
     case 'forced': return `forçou ${actionText(e.action ?? 'restart')} sobre o uso de ${(e.over ?? []).map((u) => authorText(u.by)).join(', ')}`
     case 'wait-set': return `pediu para esperar${e.until ? ` até ${clockTime(e.until)}` : ''}: ${e.reason ?? ''}`
     case 'wait-cleared': return 'tirou o pedido de espera'
+    case 'lease-set': return `pediu prazo até ${clockTime(e.until ?? e.ts)}: ${e.reason ?? ''}`
     case 'refused-wait': return `quis ${actionText(e.action ?? 'restart')}, recusado: ${e.message ?? 'há um pedido de espera'}`
     case 'forced-wait': return `passou por cima do pedido de espera para ${actionText(e.action ?? 'restart')}: ${e.message ?? ''}`
     case 'note-changed': return `atualizou a ficha${e.message ? `: ${e.message}` : ''}`

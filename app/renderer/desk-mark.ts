@@ -1,7 +1,7 @@
 // A desk's (or the drawer's) mark: a pane asking for attention (orange count) beats any busy pane (quiet green dot)
 // beats nothing. Same hierarchy as the tab's dot (turn-rules.ts tabMark). Pure.
 import type { SlotState } from '../../src/daemon/protocol.ts'
-import { agentHue } from '../shared/agent-color.ts'
+import { hueOf } from './agent-hue.ts'
 
 export interface MarkAttention { done: number; waiting: number }
 /** `routedHue`: a pane of the desk waits for an agent owner (hue of the first one); it is not counted. `busy`: the quiet dot, when only the diamond makes the mark an object. */
@@ -26,6 +26,6 @@ export function markAttention(m: DeskMark): MarkAttention {
 
 /** The hue of the first owner a pane of the desk waits for (`attentionFor`), undefined when none. Orange (the person's attention on the pane) wins, as on the tab. */
 export function routedHue(slots: Iterable<Pick<SlotState, 'attention' | 'attentionFor'> | undefined>): number | undefined {
-  for (const s of slots) if (s?.attentionFor && !s.attention) return agentHue(s.attentionFor.slotId)
+  for (const s of slots) if (s?.attentionFor && !s.attention) return hueOf(s.attentionFor.slotId)
   return undefined
 }

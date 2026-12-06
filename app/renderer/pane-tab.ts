@@ -9,7 +9,7 @@ import type { ITabRenderer, TabPartInitParameters } from 'dockview-core'
 import { createAfarMark } from './afar-mark.ts'
 import { bareMark, engineSeal, identityOf } from './agent-identity.ts'
 import { letterOf } from './agent-identity-rules.ts'
-import { agentHue } from '../shared/agent-color.ts'
+import { hueOf } from './agent-hue.ts'
 import { icon, ICON_NAMES, setIcon, type IconName } from './icons.ts'
 import { STATUS_LABEL, unsafeBadge } from './panel.ts'
 import { type PaneTabFacts, type PaneTabPane, type PaneTabStatus, renamed, TabLife, type TabPlan, type TabPlanMark, type TabType } from './pane-tab-rules.ts'
@@ -108,10 +108,10 @@ function createMark(kind: TabPlanMark['kind']): MarkView {
         if (m.kind === 'person') { setAttr(el, 'data-mark', 'person'); el.replaceChildren(letterOf(m.name)) }
         else if (m.kind === 'owner') {
           // Too tight for the pair: the owner's emblem (else its letter), with the engine as a seal on the corner.
-          const id = identityOf({ kind: m.engine, name: m.name, seed: m.agent, emblem: m.emblem })
+          const id = identityOf({ kind: m.engine, name: m.name, seed: m.agent, emblem: m.emblem, hue: m.hue })
           setAttr(el, 'data-mark', id.mark.type)
           setAttr(el, 'data-ended', m.ended ? 'true' : undefined)
-          setVar(el, '--owner-hue', String(agentHue(m.agent)))
+          setVar(el, '--owner-hue', String(m.hue ?? hueOf(m.agent)))
           el.replaceChildren(id.mark.type === 'emblem' ? bareMark(id.mark) : id.mark.letter, ...(m.engine ? [engineSeal(id)] : []))
         } else return
         named(el, m.tip)
@@ -222,7 +222,7 @@ export class PaneTab implements ITabRenderer {
   private mount(pane: PaneTabPane): () => void {
     // How the strip (tab-strip.ts) and the painter of the extensions' emblems find the pane of a tab, with a slot or not.
     this.element.dataset.slot = pane.id
-    const unmount = mountTabEmblem(this.kind, pane, pane.params)
+    const unmount = mountTabEmblem(this.kind, pane)
     return () => { this.endRename?.(false); unmount() }
   }
 

@@ -27,7 +27,7 @@ import { PROC_ROW, procRow } from './pad-row.ts'
 import {
   ATTENTION, ATTENTION_LABEL, NOBODY, NOBODY_LABEL, ownerSlot, PROC_SORTS, PROC_WORDS, procRecord, processesAdapter, type RowState, YOU, YOU_LABEL,
 } from './pad-records.ts'
-import { EMPTY_TEXT, isLive, portRowView, procBadge, type RowAction, systemMemoryText, whenLine } from './proc-rules.ts'
+import { EMPTY_OPEN_TEXT, EMPTY_TEXT, isLive, portRowView, procBadge, type RowAction, systemMemoryText, whenLine } from './proc-rules.ts'
 
 const MINUTE = 60_000
 const SYS_MEMORY_EVERY_MS = 15_000
@@ -324,7 +324,7 @@ export class Pad implements PadView {
       adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), words: PROC_WORDS, sorts: PROC_SORTS, className: 'pr-rpad',
       // An old board's sort ('memory') is the mold's 'size'.
       initial: { ...state, sort: state.sort === 'memory' ? 'size' : state.sort },
-      rowHeight: PROC_ROW, groupHeight: ROW_HEIGHT, overscan: 2, firstOwner: ATTENTION, emptyText: EMPTY_TEXT,
+      rowHeight: PROC_ROW, groupHeight: ROW_HEIGHT, overscan: 2, firstOwner: ATTENTION, emptyText: EMPTY_TEXT, emptyOpenText: EMPTY_OPEN_TEXT,
       onStateChange: () => host.persist(),
       row: procRow({ proc: n => pads.ui.procs.get(n), row: n => pads.row(n), parts: pads.parts, retentionDays: () => pads.retentionDays(), agentName: s => pads.agentName(s),
         bar: { entries: n => pads.rowEntries(n), openMenu: (x, y, opener, rows, n) => { pads.rowMenu(x, y, opener, rows, n) } } }),

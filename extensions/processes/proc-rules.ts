@@ -14,6 +14,8 @@ const DAY = 86_400_000
 export const OLD_AFTER_MS = 7 * DAY
 
 export const EMPTY_TEXT = 'Nenhum processo. Quando um agente iniciar um pelo Tether, ele aparece aqui.'
+/** The list when nothing runs but stopped ones wait in Fechados (the footer). */
+export const EMPTY_OPEN_TEXT = 'Nenhum processo aberto agora. Os parados estão em Fechados, no rodapé.'
 /** "Esquecer" is a delete into the person's reserve (the Lixeira): history and logs stay until it expires or she empties it. */
 export const FORGET_CONFIRM = 'Esquecer manda para a lixeira (dá para restaurar até expirar).'
 export const NO_OUTPUT = (name: string): string => `sem saída em memória; use \`tether proc logs ${name}\``

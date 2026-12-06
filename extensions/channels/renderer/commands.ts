@@ -5,6 +5,7 @@
 import type { Disposable, PickSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
+import type { PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import {
   NAME_PICK, PICK, RENAME_NAME_PICK, renameRow, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
   type JoinOutcome, type MemberText,
@@ -190,7 +191,10 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
         const emblemOf = (id: string) => ui.panes.personEmblem(id)
         if (kind === 'join') {
           const desks = ui.desks.list().map(d => ({ id: d.id, asleep: d.asleep }))
-          return joinItems(agents(), new Set(a.members.map(m => m.id)), ui.desks.activeId(), emblemOf, { removed: new Set(a.removed), desks })
+          // The tree says what each pane is doing (busy, waiting, hibernated); read once per opening, not per row.
+          const panes = new Map<string, PaneStateFacts>()
+          for (const d of ui.desks.tree().desks) for (const p of d.panes) panes.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, exited: p.exited })
+          return joinItems(agents(), new Set(a.members.map(m => m.id)), ui.desks.activeId(), emblemOf, { removed: new Set(a.removed), desks, panes })
         }
         const ownerId = a.channel.owner.kind === 'agent' ? a.channel.owner.id : undefined
         return memberItems(a.members, ownerId, kind as MemberGesture, emblemOf, id => ui.agents.get(id)?.kind)

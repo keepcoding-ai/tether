@@ -1,5 +1,6 @@
-// Tab emblems on screen (docs/tab-emblems-preview.html): the chip in every tab, the "Emblema…" popover, the "Emblemas"
-// editor and its icon picker. The rules live in emblem-rules.ts; main.ts owns the panels and layout.json (EmblemHost).
+// Tab emblems on screen (docs/tab-emblems-preview.html): the chip in every tab, the "Emblema…" and "Cor…" popovers, the
+// "Emblemas" editor and its icon picker. The rules live in emblem-rules.ts; main.ts owns the panels, the slots and
+// layout.json (EmblemHost). An agent's emblem and hue live in its slot (slot-identity-rules.ts), so they outlive its tab.
 //
 // Performance: the tab chip is static DOM written only when its value changes (no observers, timers or animation, so the
 // tab strip's measurement never loops on it). Icons are <symbol>s in one hidden sprite, injected the first time
@@ -7,6 +8,8 @@
 // reused; every list uses event delegation; the category highlight comes from an IntersectionObserver; the search is
 // coalesced to one pass per frame over a prebuilt index.
 import { HUE_NAMES } from '../shared/palette.ts'
+import { AGENT_HUE_CHOICES } from '../shared/agent-hue-choices.ts'
+import { agentHue } from '../shared/agent-color.ts'
 import { EMBLEM_CATEGORIES, EMBLEM_ICONS } from './emblem-icons.ts'
 import { BUILTIN_EMBLEMS, buildIconIndex, displayName, type Emblem, HUE_LABELS, isModified, MAX_NAME, newEmblemId, readEmblems, searchIcons, shownEmblem, type IconIndexEntry } from './emblem-rules.ts'
 import { icon, type IconName } from './icons.ts'
@@ -15,17 +18,26 @@ import type { PaneEmblem } from './ext-api.ts'
 /** A row of the emblem menu, as the app's common context menu draws it (`lead`: the emblem's chip; `checked`: the tab wears it). */
 export interface EmblemMenuRow { id: string; dynamic?: boolean; icon?: IconName; label: string; lead?: HTMLElement; checked?: boolean; run(): void }
 
-/** What the emblems need from the app: the panels (to count and clear wearers), writing a tab's emblem, saving the library. */
+/** What the emblems need from the app: who wears what (to count and clear wearers), writing an emblem or a hue, saving the library. */
 export interface EmblemHost {
-  panels(): readonly { id: string; params: unknown }[]
-  /** Writes the tab's `emblem` param (undefined removes it) and schedules the layout save. */
-  setParam(panelId: string, emblemId: string | undefined): void
+  /** Every agent (slot) and every pane with no slot, with the emblem id it wears. */
+  wearers(): readonly { id: string; emblem: string | undefined }[]
+  /** The emblem id a pane or an agent wears (slot-identity-rules.ts emblemIdOf). */
+  emblemIdOf(id: string): string | undefined
+  /** Writes the emblem (undefined removes it): an agent's in its slot, a pane's with no slot in its `emblem` param. */
+  setEmblem(id: string, emblemId: string | undefined): void
+  /** Whether `id` is an agent (a slot): only an agent has a hue to choose. */
+  isAgent(id: string): boolean
+  /** The hue the person chose for the agent (undefined: the automatic one). */
+  chosenHue(slotId: string): number | undefined
+  /** Writes the agent's chosen hue into its slot (undefined: back to the automatic one). */
+  setHue(slotId: string, hue: number | undefined): void
   /** The library changed: keep it in layout.json. */
   saveLibrary(lib: Emblem[]): void
   /** The emblem a tab wears changed (undefined: the library did, any tab may look different): readers of `personEmblem` redraw. */
   changed(panelId: string | undefined): void
-  /** Shows the emblem menu at (x, y) through the app's context menu (surface "emblem"); `onClose` runs when it closes, picked or not. */
-  menu(x: number, y: number, rows: readonly (EmblemMenuRow | 'sep' | { heading: string })[], onClose: () => void): void
+  /** Shows a choice menu at (x, y) through the app's context menu (surface `surface`: "emblem", or "agent-hue" for "Cor…"); `onClose` runs when it closes, picked or not. */
+  menu(x: number, y: number, rows: readonly (EmblemMenuRow | 'sep' | { heading: string })[], onClose: () => void, surface: 'emblem' | 'agent-hue'): void
 }
 
 let host: EmblemHost | undefined
@@ -39,11 +51,8 @@ export function initEmblems(raw: unknown, h: EmblemHost): void {
   repaintAll()
 }
 
-const emblemParam = (params: unknown): string | undefined => {
-  const v = (params as { emblem?: unknown } | undefined)?.emblem
-  return typeof v === 'string' ? v : undefined
-}
-const usesOf = (id: string): number => host?.panels().filter(p => emblemParam(p.params) === id).length ?? 0
+const wornBy = (id: string): string | undefined => host?.emblemIdOf(id)
+const usesOf = (id: string): number => host?.wearers().filter(p => p.emblem === id).length ?? 0
 const guias = (n: number): string => `${n} guia${n === 1 ? '' : 's'}`
 const esc = (s: string): string => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 
@@ -75,8 +84,6 @@ const chipHtml = (e: Emblem, cls = ''): string =>
 
 type Chip = HTMLSpanElement & { embKey?: string }
 const chips = new Map<string, Set<Chip>>()
-/** The emblem id each mounted tab wears (its params' `emblem`). */
-const worn = new Map<string, string | undefined>()
 
 function newChip(): Chip {
   const el = document.createElement('span') as Chip
@@ -130,18 +137,12 @@ function nameChip(el: Chip, name: string | undefined): void {
 
 /** A detached chip with the emblem a tab wears (a menu row's right end), or undefined when it wears none. */
 export function emblemChip(panelId: string): HTMLElement | undefined {
-  const e = shownEmblem(lib, worn.get(panelId))
+  const e = shownEmblem(lib, wornBy(panelId))
   if (!e) return undefined
   const el = newChip()
   paint(el, e)
   el.classList.add('menu-emblem')
   return el
-}
-
-/** The emblem a pane's params make the tab show (library edits and hiding applied), as an extension may read it. */
-export function personEmblemOf(params: unknown): PaneEmblem | undefined {
-  const e = shownEmblem(lib, emblemParam(params))
-  return e ? { name: displayName(e), color: e.color, icon: e.icon } : undefined
 }
 
 /** A detached chip of an emblem (a picker row's right end): the tab's chip, named in its title and aria-label. */
@@ -155,7 +156,7 @@ export function emblemBadge(e: PaneEmblem): HTMLElement {
 function repaintPanel(panelId: string): void {
   const set = chips.get(panelId)
   if (!set) return
-  const e = shownEmblem(lib, worn.get(panelId))
+  const e = shownEmblem(lib, wornBy(panelId))
   const letter = letters.get(panelId)
   for (const c of set) paint(c, e, letter)
 }
@@ -168,36 +169,46 @@ export function setTabLetter(panelId: string, letter: TabLetter | undefined): vo
   repaintPanel(panelId)
 }
 
-/** The emblem a mounted tab wears now, as the identity piece reads it (agent-identity.ts); undefined when it wears none. */
+/**
+ * The emblem a pane or an agent wears now (library edits and hiding applied), as the identity piece and the extensions read
+ * it (agent-identity.ts, `panes.personEmblem`); an agent wears its slot's with or without a tab. Undefined when none.
+ */
 export function emblemOfPanel(panelId: string): PaneEmblem | undefined {
-  const e = shownEmblem(lib, worn.get(panelId))
+  const e = shownEmblem(lib, wornBy(panelId))
   return e ? { name: displayName(e), color: e.color, icon: e.icon } : undefined
 }
 
 function repaintAll(): void { for (const id of chips.keys()) repaintPanel(id) }
 
+/**
+ * The agent's emblem or hue changed in its slot (a pick here, another client, the migration): its tabs repaint and the
+ * readers of `personEmblem` hear of that one agent only.
+ */
+export function slotIdentityChanged(slotId: string): void {
+  repaintPanel(slotId)
+  host?.changed(slotId)
+}
+
 /** Puts the emblem chip right after the tab's `.kind` icon; the returned function unmounts it (the tab's dispose). */
-export function mountTabEmblem(kind: HTMLElement, api: { id: string }, params: unknown): () => void {
+export function mountTabEmblem(kind: HTMLElement, api: { id: string }): () => void {
   const el = newChip()
   kind.after(el)
   const id = api.id
-  worn.set(id, emblemParam(params))
   let set = chips.get(id)
   if (!set) chips.set(id, set = new Set())
   set.add(el)
-  paint(el, shownEmblem(lib, worn.get(id)), letters.get(id))
+  paint(el, shownEmblem(lib, wornBy(id)), letters.get(id))
   return () => {
     el.remove()
     const s = chips.get(id)
     if (!s) return
     s.delete(el)
-    if (!s.size) { chips.delete(id); worn.delete(id); letters.delete(id) }
+    if (!s.size) { chips.delete(id); letters.delete(id) }
   }
 }
 
 function setTabEmblem(panelId: string, emblemId: string | undefined): void {
-  worn.set(panelId, emblemId)
-  host?.setParam(panelId, emblemId)
+  host?.setEmblem(panelId, emblemId)
   repaintPanel(panelId)
   host?.changed(panelId)
 }
@@ -216,8 +227,7 @@ function libraryChanged(): void {
  * says where the keyboard goes after a pick or Esc.
  */
 export function openEmblemMenu(panelId: string, x: number, y: number, back?: () => void): void {
-  const panel = host?.panels().find(p => p.id === panelId)
-  const current = shownEmblem(lib, panel ? emblemParam(panel.params) : worn.get(panelId))?.id
+  const current = shownEmblem(lib, wornBy(panelId))?.id
   const shown = lib.filter(e => !e.hidden)
   addSymbols(shown.map(e => e.icon))
   let picked = false
@@ -236,7 +246,34 @@ export function openEmblemMenu(panelId: string, x: number, y: number, back?: () 
     row({ id: 'emblem.manage', icon: 'tag', label: 'Gerenciar emblemas…', run: () => openEmblemEditor(current, back) }),
   ]
   // Esc, Tab or a click away close it with no pick: the keyboard goes back to whoever opened it (a pick runs right after the close).
-  host?.menu(x, y, rows, () => queueMicrotask(() => { if (!picked) back?.() }))
+  host?.menu(x, y, rows, () => queueMicrotask(() => { if (!picked) back?.() }), 'emblem')
+}
+
+// ---------- "Cor…" popover ----------
+
+/** A swatch of a hue for a menu row: the agent's letter square, as its tab would show it. */
+function hueSwatch(hue: number, letter: string): HTMLElement {
+  const el = newChip()
+  paint(el, undefined, { letter, hue })
+  return el
+}
+
+/**
+ * The hue popover of an agent at (x, y): "Automática" (the hue derived from its slot id), then the palette's hues without
+ * the colours of state (agent-hue-choices.ts). Drawn like the emblem's (EmblemHost.menu); `back` as in openEmblemMenu.
+ */
+export function openHueMenu(slotId: string, x: number, y: number, back?: () => void): void {
+  if (!host?.isAgent(slotId)) return
+  const chosen = host.chosenHue(slotId)
+  const letter = letters.get(slotId)?.letter ?? ''
+  let picked = false
+  const row = (r: EmblemMenuRow): EmblemMenuRow => ({ ...r, run: () => { picked = true; r.run(); back?.() } })
+  const rows: (EmblemMenuRow | 'sep' | { heading: string })[] = [
+    { heading: 'Cor' },
+    row({ id: 'hue.auto', label: 'Automática', lead: hueSwatch(agentHue(slotId), letter), checked: chosen === undefined, run: () => host?.setHue(slotId, undefined) }),
+    ...AGENT_HUE_CHOICES.map(c => row({ id: `hue.set:${c.name}`, dynamic: true, label: c.label, lead: hueSwatch(c.hue, letter), checked: chosen === c.hue, run: () => host?.setHue(slotId, c.hue) })),
+  ]
+  host.menu(x, y, rows, () => queueMicrotask(() => { if (!picked) back?.() }), 'agent-hue')
 }
 
 // ---------- the editor ----------
@@ -344,7 +381,7 @@ function wire(e: Editor): void {
     else if (a === 'cancel') { askingDelete = false; renderFooter() }
     else if (a === 'confirm') {
       askingDelete = false
-      for (const p of host?.panels() ?? []) if (emblemParam(p.params) === em.id) setTabEmblem(p.id, undefined)
+      for (const p of host?.wearers() ?? []) if (p.emblem === em.id) setTabEmblem(p.id, undefined)
       if (em.builtin) em.hidden = true
       else { lib = lib.filter(x => x !== em); sel = lib[0]?.id ?? '' }
       libraryChanged(); renderList(); renderForm()

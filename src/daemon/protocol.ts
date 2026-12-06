@@ -170,6 +170,10 @@ export interface SlotState {
    * it at boot when it can). Absent on slots from before it existed and on daemons older than 0.3.8.
    */
   want?: SlotWant
+  /** The emblem the person put on the agent (SlotMeta.emblem): an id of the app's emblem library. Absent: none. */
+  emblem?: string
+  /** The hue the person chose for the agent (SlotMeta.hue, HSL 0..359). Absent: the automatic one (agentHue of the slot id). */
+  hue?: number
 }
 
 /** Who holds a pane given to an agent: the extension that says so and the holder (an agent's slotId). */
@@ -319,6 +323,11 @@ export type Request =
   /** Stop and remove the slot from tether (agent session files are never touched). */
   | { t: 'forget'; id: number; slotId: string }
   | { t: 'rename-slot'; id: number; slotId: string; name: string }
+  /**
+   * The agent's identity the person chose: `emblem` (an emblem library id) and `hue` (HSL 0..359). A field left out is kept;
+   * `null` removes it. Reply: `slot`.
+   */
+  | { t: 'set-slot-identity'; id: number; slotId: string; emblem?: string | null; hue?: number | null }
   /** Ask the daemon to exit (tests / upgrades). Running agents die with it; they resume on next start. */
   | { t: 'shutdown'; id: number }
   /** The launch profiles (<home>/profiles.json). Reply: `profiles`, plus `problem` when the file had to be repaired. */
@@ -421,7 +430,7 @@ export type Request =
   /** Register (or change the recipe of a stopped one) and start; no recipe = the stored one. Reply: `proc` (status failed when it did not start). */
   /** `force`: start even when a declared port is busy (else `port-busy`). */
   /** `device`: from the `remote` client only, the device that asks for a new process (RR5 M-2, src/daemon/afar-caps.ts). */
-  | { t: 'proc-start'; id: number; name: string; recipe?: ProcRecipe; by?: ProcBy; force?: boolean; device?: string; note?: ProcNoteInput }
+  | { t: 'proc-start'; id: number; name: string; recipe?: ProcRecipe; by?: ProcBy; force?: boolean; device?: string; note?: ProcNoteInput; lease?: string; leaseReason?: string }
   /**
    * Ctrl+C, the card's grace, then the tree. Answers once it stopped. stop / restart / forget meet the uses others
    * declared: refused with `proc-in-use` by default; `waitMs` holds the act until they end (at most 5 min);
@@ -452,6 +461,8 @@ export type Request =
   | { t: 'proc-use'; id: number; name: string; duration?: string; purpose: string; by?: ProcBy }
   /** End the caller's use. Reply: `proc`, `released` (false: there was none). */
   | { t: 'proc-release'; id: number; name: string; by?: ProcBy }
+  /** Another lease on a live run (app/shared/resource-lease.ts): `duration` from now ("8h", "90m"), with a reason. Reply: `proc`. */
+  | { t: 'proc-lease'; id: number; name: string; duration: string; reason: string; by?: ProcBy }
   /** The ports view: listening ports (managed or outside tether) and declared ones; `check`: that port only. */
   | { t: 'proc-ports'; id: number; check?: number }
   /** The machine's memory now (os.freemem / os.totalmem, in MB): the board's header. Reply: `memory`. */

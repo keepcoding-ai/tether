@@ -4,6 +4,7 @@
 // keeps in view. Pure: the unit tests run these as they are.
 import type { PadCounts, ResourceAdapter, ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import type { ResourceCounts } from '../../app/shared/resource-life.ts'
+import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
 import type { JournalEntry } from './journal.ts'
 import type { ComputerSession } from './sessions.ts'
 
@@ -61,7 +62,10 @@ export function sessionRecord(s: ComputerSession, now: number): ResourceRecord {
 }
 
 /** Who closed a session and why, for its row in the closed view. */
-const CLOSED_BY: Record<NonNullable<ComputerSession['closedBy']>, string> = { agent: 'fechou ao terminar', idle: 'ficou parada', ended: 'o agente terminou' }
+/** The reasons of the closed view (CLOSE_REASON_TEXT): idle past the window and past the hour are both the lease running out. */
+const CLOSED_BY: Record<NonNullable<ComputerSession['closedBy']>, string> = {
+  agent: CLOSE_REASON_TEXT.done, idle: CLOSE_REASON_TEXT.expired, expired: CLOSE_REASON_TEXT.expired, ended: CLOSE_REASON_TEXT.gone, user: CLOSE_REASON_TEXT.user,
+}
 
 /** The sessions' lifecycle on the pipe, as the renderer asks it (a fake over a real ComputerSessions in the units). */
 export interface ComputerResourceService {

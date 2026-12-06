@@ -5,6 +5,8 @@
 //   WebDeleteTab   a tab it no longer needs, open (`tab`, the id WebTabs gives; default the active one) or closed (`closed`,
 //                  an id of WebClosedTabs), goes to the person's reserve: out of the agent's sight, until she restores it or
 //                  it expires.
+//   WebLease       another lease on an open tab of the agent's (`tab`, default the active one): `minutes` from now, up to 8 h,
+//                  with a `reason` (required); asked again to renew. Every lease is logged (app/shared/resource-lease.ts).
 //   WebResize      replaces the server's (which refuses to resize a page it does not own): the visible tab defines the page
 //                  size; the agent fixes one on its active tab to test a dimension, and `mode: "auto"` gives it back.
 // The transports answer them before the server sees them (mcp-proxy.mjs over stdio, daemon.ts over HTTP): the call goes to
@@ -12,10 +14,12 @@
 // The definitions join the server's list in mcp-texts.ts (`patchToolsListResult`).
 import { request } from 'node:http'
 import { LIFECYCLE_RULE } from '../../app/shared/resource-life.ts'
+import { LEASE_POLICY, LEASE_RULE, parseSpan, spanText } from '../../app/shared/resource-lease.ts'
 
 export const CLOSED_TABS_TOOL = 'WebClosedTabs'
 export const DELETE_TAB_TOOL = 'WebDeleteTab'
 export const RESIZE_TOOL = 'WebResize'
+export const LEASE_TOOL = 'WebLease'
 /** The sides a fixed size may have (the server's own limits for WebResize). */
 export const RESIZE_MIN = 100
 export const RESIZE_MAX = 4000
@@ -39,6 +43,19 @@ export const RESOURCE_TOOLS: readonly Json[] = [
         tab: { type: 'string', description: 'Open tab id such as "t2". Default: the active tab.' },
         closed: { type: 'string', description: 'The id of one of your closed tabs (WebClosedTabs). Give this or `tab`, not both.' },
       },
+    },
+  },
+  {
+    name: LEASE_TOOL,
+    description: `Ask for another lease on an open tab of yours. By default a tab you open closes after 30 minutes without use (the tether reminds you a little before; with no answer it closes the tab, "prazo vencido"). Give \`minutes\` from now (up to ${spanText(LEASE_POLICY.tab.ceilingMs)}) and the \`reason\` you need it that long; ask again to renew. Every lease is logged for the person. ${LEASE_RULE}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tab: { type: 'string', description: 'Open tab id such as "t2". Default: the active tab.' },
+        minutes: { type: 'number', description: `How long from now, in minutes (up to ${LEASE_POLICY.tab.ceilingMs / 60_000}).` },
+        reason: { type: 'string', description: 'Why you need the tab that long (required).' },
+      },
+      required: ['minutes', 'reason'],
     },
   },
 ]
@@ -65,7 +82,7 @@ export function resourceCallOf(message: unknown): { id: string | number; name: s
   if (!isObject(message) || message.method !== 'tools/call' || (typeof message.id !== 'string' && typeof message.id !== 'number')) return undefined
   const params = isObject(message.params) ? message.params : {}
   const name = params.name
-  if (name !== CLOSED_TABS_TOOL && name !== DELETE_TAB_TOOL && name !== RESIZE_TOOL) return undefined
+  if (name !== CLOSED_TABS_TOOL && name !== DELETE_TAB_TOOL && name !== RESIZE_TOOL && name !== LEASE_TOOL) return undefined
   return { id: message.id, name, args: isObject(params.arguments) ? params.arguments : {} }
 }
 
@@ -73,6 +90,13 @@ export function resourceCallOf(message: unknown): { id: string | number; name: s
 export function gateRequestOf(name: string, args: Json): Json | string {
   if (name === CLOSED_TABS_TOOL) return { op: 'closed' }
   if (name === RESIZE_TOOL) return resizeRequestOf(args)
+  if (name === LEASE_TOOL) {
+    const ms = parseSpan(args.minutes)
+    if (ms === undefined) return 'give "minutes": how long from now, in minutes'
+    if (typeof args.reason !== 'string' || !args.reason.trim()) return 'give the "reason" you need the tab that long'
+    if (args.tab !== undefined && typeof args.tab !== 'string') return '"tab" must be a tab id such as "t2"'
+    return { op: 'lease', minutes: ms / 60_000, reason: args.reason, ...(typeof args.tab === 'string' ? { tab: args.tab } : {}) }
+  }
   const tab = args.tab, closed = args.closed
   if (tab !== undefined && typeof tab !== 'string') return '"tab" must be a tab id such as "t2"'
   if (closed !== undefined && typeof closed !== 'string') return '"closed" must be an id from WebClosedTabs'
@@ -103,6 +127,7 @@ export function resultOf(name: string, answer: unknown): { text: string; isError
     return { text: JSON.stringify({ count: closed.length, closed }), isError: false }
   }
   if (name === RESIZE_TOOL) return { text: JSON.stringify({ mode: a.mode, width: a.width, height: a.height }), isError: false }
+  if (name === LEASE_TOOL) return { text: JSON.stringify({ tab: a.tab, until: a.until, reason: a.reason, renewals: a.renewals }), isError: false }
   return { text: 'Deleted: the tab went to the person\'s reserve. You can no longer see it or open it again.', isError: false }
 }
 

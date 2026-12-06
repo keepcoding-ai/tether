@@ -30,7 +30,7 @@ export const PIPE_REACH = {
   // Peeking at a terminal (RR6 6.1, class `observe`): attach only with `observe` (REMOTE_OBSERVE_ARGS below), so a device
   // reads the pane and never sets its size; `resize` stays `never`. Typing from afar (RR6 6.2) is `input` below.
   'attach': 'observe', 'detach': 'observe',
-  'set-want': 'never', 'shutdown': 'never',
+  'set-want': 'never', 'set-slot-identity': 'never', 'shutdown': 'never',
   'profiles-list': 'never', 'profile-save': 'never', 'profile-delete': 'never', 'set-profile': 'never',
   'seen': 'never', 'unseen': 'never', 'desk-map': 'never', 'place-for-agent': 'never', 'habits': 'never', 'habit': 'never', 'habits-apply': 'never', 'agent-opened': 'never',
   // Tunnels (rule 4): a remote op never carries another type inside its body. An extension request that is exposed gets its
@@ -40,7 +40,7 @@ export const PIPE_REACH = {
   'pause-start': 'never', 'pause-get': 'never', 'pause-remove': 'never', 'pause-cancel': 'never', 'pause-resume': 'never', 'pause-more-answer': 'never',
   'ronda-set': 'op', 'ronda-get': 'op', 'ronda-off': 'op',
   'proc-list': 'op', 'proc-info': 'op', 'proc-start': 'op', 'proc-stop': 'op', 'proc-restart': 'op',
-  'proc-forget': 'op', 'proc-use': 'op', 'proc-release': 'op',
+  'proc-forget': 'op', 'proc-use': 'op', 'proc-release': 'op', 'proc-lease': 'never',
   'proc-adopt': 'never', 'proc-ports': 'never', 'proc-memory': 'never', 'proc-note': 'never', 'proc-wait': 'never', 'proc-unwait': 'never',
   'proc-seen': 'never', 'proc-host': 'never', 'proc-host-stop': 'never',
   // The person's reserve of deleted processes is the app's alone (server.ts appOnly): no remote path.

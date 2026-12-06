@@ -70,7 +70,7 @@ import { GROUP_SUBMENUS, groupedPaneMenu, groupedTabMenu, withSubmenuBeforeLast,
 import type { SearchTab } from './session-search-rules.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
 import { ICON_NAMES, icon, KIND_ICON, type IconName } from './icons.ts'
-import { agentHue } from '../shared/agent-color.ts'
+import { bindChosenHue, hueOf } from './agent-hue.ts'
 import { BRAND } from '../shared/brand.ts'
 import { StatusRegistry, statusViewsOf } from './status-rules.ts'
 import { StatusBar } from './status-bar.ts'
@@ -105,7 +105,7 @@ import { registerAgentUi } from './agent-ui.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
 import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
-import { DESK_PLACE_LABEL, EMBLEM_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
+import { DESK_PLACE_LABEL, EMBLEM_LABEL, GO_DESK_LABEL, HUE_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
 import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
@@ -143,7 +143,8 @@ import { deskTreeOf, type TreePaneFacts } from './desk-tree-rules.ts'
 import type { DeskInfo } from './desks.ts'
 import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep, type PaneMove } from './door/host.ts'
 import { ExtensionsPanel, extensionsTab, type ExtensionsHost } from './extensions-panel.ts'
-import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, personEmblemOf } from './tab-emblems.ts'
+import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMenu, slotIdentityChanged } from './tab-emblems.ts'
+import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
 import { identityOf, markOf } from './agent-identity.ts'
 import { letterOf } from './agent-identity-rules.ts'
 import { extensionRows } from './extensions-list.ts'
@@ -569,7 +570,8 @@ const paneTabHost: PaneTabHost = {
       },
       lentTip: peekCard?.lentSlot === pane.id ? lentNotice('').tip : peekCard?.lentPane === pane.id ? paneLentNotice('').tip : undefined,
       letter: slotTabLetter(pane, s, daemonIsReady),
-      emblemOf: id => personEmblemOf(findPanel(id)?.params),
+      emblemOf: id => emblemOfPanel(id),
+      hueOf,
     }
   },
   close: id => { void closePanel(id) },
@@ -2235,7 +2237,7 @@ function pickPeek(): void {
     if (s && s.kind !== 'shell') {
       const h = peekHeader(s, now)
       const emblem = emblemOfPanel(id)
-      items.push({ value: id, label: facts.title, detail: h.text, group, engine: s.kind, icon: KIND_ICON[s.kind] ?? 'terminal-window', letter: letterOf(facts.title), ...(emblem ? { emblem } : {}), hue: agentHue(id) })
+      items.push({ value: id, label: facts.title, detail: h.text, group, engine: s.kind, icon: KIND_ICON[s.kind] ?? 'terminal-window', letter: letterOf(facts.title), ...(emblem ? { emblem } : {}), hue: hueOf(id) })
     } else {
       items.push({ value: id, label: facts.title, detail: paneKindLabel(facts.type, false), group, icon: facts.icon })
     }
@@ -2244,7 +2246,7 @@ function pickPeek(): void {
     if (findPanel(s.slotId) || peekRoute(s, false) !== 'card') continue
     const h = peekHeader(s, now)
     const emblem = emblemOfPanel(s.slotId)
-    items.push({ value: s.slotId, label: h.title, detail: h.text, group: 'Sem guia', engine: s.kind, icon: KIND_ICON[s.kind] ?? 'terminal-window', letter: letterOf(h.title), ...(emblem ? { emblem } : {}), hue: agentHue(s.slotId) })
+    items.push({ value: s.slotId, label: h.title, detail: h.text, group: 'Sem guia', engine: s.kind, icon: KIND_ICON[s.kind] ?? 'terminal-window', letter: letterOf(h.title), ...(emblem ? { emblem } : {}), hue: hueOf(s.slotId) })
   }
   void door.pickList<string>({ title: 'Espiar guia', placeholder: 'Buscar guia…', items, emptyText: 'Nenhuma guia para espiar.' }).then(id => { if (id) peekPane(id) })
 }
@@ -2436,7 +2438,7 @@ function peekHost(): PeekHost {
     ...placeHost(),
     contextMenu: (x, y, specs, opener) => showContextMenu(x, y, menuEntriesOf(specs), opener),
     copyLink: copyPaneLink,
-    emblemMenu: (slotId, x, y, back) => { if (findPanel(slotId)) openEmblemMenu(slotId, x, y, back) },
+    emblemMenu: (slotId, x, y, back) => { if (findPanel(slotId) || slots.has(slotId)) openEmblemMenu(slotId, x, y, back) },
     slot: id => slots.get(id),
     createPanel: createPeekPanel,
     releasePanel: (panel, detach) => {
@@ -3132,6 +3134,7 @@ async function moveToFolder(slotId: string): Promise<void> {
 function applyState(slot: SlotState): void {
   const before = slots.get(slot.slotId)
   slots.set(slot.slotId, slot)
+  if (before && (before.emblem !== slot.emblem || before.hue !== slot.hue)) slotIdentityChanged(slot.slotId)
   agentNames.learn(slot)
   queue.update(slot.slotId, slot.status === 'queued')
   if (slot.status === 'running' || slot.status === 'starting' || slot.status === 'queued') {
@@ -3249,14 +3252,78 @@ function updateHint(slot: SlotState): void {
  * frame's view) and backed up as layout.v1.bak before the first v2 write. Panes the daemon no longer knows are
  * pruned frame by frame; a frame whose JSON is refused still reopens every pane it named (Desk.loadView).
  */
-/** What the tab emblems (tab-emblems.ts) need: the panels, a tab's `emblem` param, the library in layout.json. */
+/**
+ * What the tab emblems (tab-emblems.ts) need: who wears what, writing an emblem or a hue, the library in layout.json. An
+ * agent's emblem and hue live in its slot (set-slot-identity), so they outlive its tab; a pane with no slot keeps its
+ * emblem in its `emblem` param.
+ */
 const emblemHost: EmblemHost = {
-  panels: () => allPanels().map(p => ({ id: p.id, params: p.params })),
-  setParam: (id, emblem) => { findPanel(id)?.api.updateParameters({ emblem }); scheduleSave() },
+  wearers: () => [
+    ...[...slots.values()].map(s => ({ id: s.slotId, emblem: s.emblem })),
+    ...allPanels().filter(p => !slots.has(p.id)).map(p => ({ id: p.id, emblem: emblemParam(p.params) })),
+  ],
+  emblemIdOf: id => emblemIdOf(slots.get(id), findPanel(id)?.params),
+  setEmblem: (id, emblem) => {
+    if (slots.has(id)) { setSlotIdentity(id, { emblem: emblem ?? null }); return }
+    findPanel(id)?.api.updateParameters({ emblem })
+    scheduleSave()
+  },
+  isAgent: id => slots.has(id),
+  chosenHue: id => slots.get(id)?.hue,
+  setHue: (id, hue) => setSlotIdentity(id, { hue: hue ?? null }),
   saveLibrary: lib => { layoutFile = { ...layoutFile, emblems: lib }; scheduleSave() },
   changed: id => door.marksChanged(id),
-  // The emblem menu is a choice, not a set of actions to arrange: level `fixo` draws the rows as given (no marks, no strip).
-  menu: (x, y, rows, onClose) => { showContextMenu(x, y, rows.map((r): MenuEntry => (r === 'sep' || 'heading' in r ? r : { ...r, icon: r.icon ?? ('' as IconName) })), undefined, onClose, { id: 'emblem', level: 'fixo' }) },
+  // A choice menu, not a set of actions to arrange: level `fixo` draws the rows as given (no marks, no strip).
+  menu: (x, y, rows, onClose, surface) => { showContextMenu(x, y, rows.map((r): MenuEntry => (r === 'sep' || 'heading' in r ? r : { ...r, icon: r.icon ?? ('' as IconName) })), undefined, onClose, { id: surface, level: 'fixo' }) },
+}
+// The hue every mark of an agent wears (agent-hue.ts): its slot's chosen one, else the layout's hint before the daemon answers.
+bindChosenHue(id => chosenHueOf(slots.get(id), slots.has(id) ? undefined : findPanel(id)?.params))
+
+/**
+ * Writes the agent's emblem and/or hue into its slot (`null` removes one). The local state takes it at once, so the tab and
+ * the lists show the pick before the daemon's reply; the reply (or the error, which brings back what the daemon has) settles it.
+ */
+function setSlotIdentity(slotId: string, change: { emblem?: string | null; hue?: number | null }): void {
+  const s = slots.get(slotId)
+  if (!s) return
+  const next: SlotState = { ...s }
+  if (change.emblem !== undefined) { if (change.emblem === null) delete next.emblem; else next.emblem = change.emblem }
+  if (change.hue !== undefined) { if (change.hue === null) delete next.hue; else next.hue = change.hue }
+  applyState(next)
+  void window.tether.request({ t: 'set-slot-identity', slotId, ...change }).then(reply => {
+    if (reply.t === 'error') {
+      console.error(`não foi possível gravar a identidade do agente ${slotId}: ${reply.message}`)
+      const now = slots.get(slotId)
+      if (!now) return
+      const back: SlotState = { ...now }
+      delete back.emblem; delete back.hue
+      applyState({ ...back, ...(s.emblem !== undefined ? { emblem: s.emblem } : {}), ...(s.hue !== undefined ? { hue: s.hue } : {}) })
+      return
+    }
+    if (reply.slot) applyState(reply.slot)
+  })
+}
+
+/**
+ * Once: the emblem a slot pane kept in its `emblem` param (before the emblem lived in the slot) moves to its slot. The param
+ * goes once the daemon took it; a pane whose slot the daemon does not list keeps it untouched (it moves at a later start).
+ */
+function migrateEmblemParams(): void {
+  const dropParam = (id: string): void => {
+    const p = findPanel(id)
+    if (!p || emblemParam(p.params) === undefined) return
+    p.api.updateParameters({ emblem: undefined })
+    scheduleSave()
+  }
+  const plan = planEmblemMigration(allPanels().map(p => ({ id: p.id, params: p.params })), id => slots.get(id))
+  for (const id of plan.strip) dropParam(id)
+  for (const m of plan.moves) {
+    void window.tether.request({ t: 'set-slot-identity', slotId: m.slotId, emblem: m.emblem }).then(reply => {
+      if (reply.t === 'error') { console.error(`emblema do painel ${m.slotId} não migrou: ${reply.message}`); return }
+      if (reply.slot) applyState(reply.slot)
+      dropParam(m.slotId)
+    })
+  }
 }
 
 async function restoreLayout(): Promise<void> {
@@ -3287,6 +3354,7 @@ async function restoreLayout(): Promise<void> {
   await discardPendingSave()
   workspaceState = readWorkspace(layoutFile.workspace)
   initEmblems(layoutFile.emblems, emblemHost)
+  migrateEmblemParams()
   layoutRestored = true
   door.layoutRestored()
   schedulePlaceNote()
@@ -4180,14 +4248,16 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   }
   if (emblemSection) {
     const id = emblemSection; emblemSection = undefined
-    const entry: MenuItem = { id: 'tab.emblem', icon: 'tag', label: 'Emblema…', run: () => openEmblemMenu(id, x, y) }
+    const emblem: MenuItem = { id: 'tab.emblem', icon: 'tag', label: EMBLEM_LABEL, run: () => openEmblemMenu(id, x, y) }
+    // An agent (a slot) chooses its colour too, right after its emblem: both live in its slot.
+    const added: MenuItem[] = slots.has(id) ? [emblem, { id: 'tab.hue', icon: 'palette', label: HUE_LABEL, run: () => openHueMenu(id, x, y) }] : [emblem]
     // The agent tab's menu has an "Ajustes ›" submenu: the emblem is one of its settings, after the profile.
     const settings = items.findIndex(e => e !== SEP && 'children' in e && e.children && e.id === groupId(GROUP_SUBMENUS.settings.label))
     const last = items.lastIndexOf(SEP)
     if (settings >= 0) {
       const row = items[settings] as MenuItem
-      items = items.map((e, i) => i === settings ? { ...row, children: [row.children![0]!, entry, ...row.children!.slice(1)] } : e)
-    } else items = last < 0 ? [...items, SEP, entry] : [...items.slice(0, last), entry, ...items.slice(last)]
+      items = items.map((e, i) => i === settings ? { ...row, children: [row.children![0]!, ...added, ...row.children!.slice(1)] } : e)
+    } else items = last < 0 ? [...items, SEP, ...added] : [...items.slice(0, last), ...added, ...items.slice(last)]
   }
   // The pad's rows fold into one submenu of the root named for the pad (its heading dropped: the submenu's label says it).
   if (padSection) { const id = padSection; padSection = undefined; const sub = padSubmenu(id); if (sub) items = withSubmenuBeforeLast<MenuEntry>(items, sub, SEP, PANE_MENU_OPS.isLast) }
@@ -4512,6 +4582,7 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
     ...(asleepPanes.has(id) && slots.has(id) ? { wake: { id: 'tab.wake', icon: 'sun' as const, label: WAKE_PANE_LABEL, run: () => { void startSlot(id).then(a => opts.onWake?.(a)) } } } : {}),
     // The emblem belongs to the tab: only a pane with one (findPanel above) wears it, wherever its desk is.
     emblem: { id: 'tab.emblem', icon: 'tag' as const, label: EMBLEM_LABEL, run: () => { const p = at(); openEmblemMenu(id, p.x, p.y) } },
+    ...(slots.has(id) ? { hue: { id: 'tab.hue', icon: 'palette' as const, label: HUE_LABEL, run: () => { const p = at(); openHueMenu(id, p.x, p.y) } } } : {}),
   } : undefined
   if (full && opts.groups) {
     const g = opts.groups
@@ -6715,8 +6786,8 @@ function activateRendererExtensions(): void {
         tabLine: paneId => door.tabLineOf(paneId),
         onDidChangeMarks: listener => add(door.onMarksChange(listener)),
         slotFacts: paneId => door.slotFacts(paneId),
-        personEmblem: paneId => { const p = findPanel(paneId); return p ? personEmblemOf(p.params) : undefined },
-        emblemMenu: (paneId, x, y) => { if (findPanel(paneId)) openEmblemMenu(paneId, x, y) },
+        personEmblem: paneId => (findPanel(paneId) || slots.has(paneId) ? emblemOfPanel(paneId) : undefined),
+        emblemMenu: (paneId, x, y) => { if (findPanel(paneId) || slots.has(paneId)) openEmblemMenu(paneId, x, y) },
         rename: (paneId, name) => renamePaneTo(paneId, name),
         refreshTab: paneId => paneTabs.get(paneId)?.refresh(),
         startRename: paneId => startTabRename(paneId),

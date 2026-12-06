@@ -6,27 +6,33 @@
 //     out of the agent's sight (its lines no longer reach ComputerLog), until she restores it, empties the reserve or it expires;
 //   - expiry: closed or deleted for the retention (`resources.retentionDays`), counted from when it entered that state. A purged
 //     session's log lines and thumbnails leave the disk (journal.ts dropSessions). The journal's size caps stay as a safety.
-// The idle window: 15 minutes. An agent's own pauses inside one task (reading a screenshot, thinking, waiting for a window or a
-// build) are seconds to a few minutes; a quarter of an hour without touching the computer means it went to other work or is
-// waiting on the person, and what comes next is another run. A window too short only splits one task in two closed sessions
-// (both kept); one too long glues unrelated tasks. Idle closing costs no timer per slot: it is read from `lastAt` when the slot
-// acts again, and materialized by the coarse purge tick over the active sessions only.
+// The lease (app/shared/resource-lease.ts, kind 'computer'): the control goes back after 5 minutes idle (the session closes; the
+// next action starts another), and a session runs 1 hour at most. The agent may ask for its own lease (ComputerSession action
+// "lease", with a reason, up to 1 hour from then): the idle window gives way to it. Close to the hour (or to the asked deadline)
+// the owner is nudged; the idle window is not (it is the control going back between tasks). Idle closing costs no timer per
+// slot: it is read from `lastAt` when the slot acts again, and materialized by the daemon's one lease sweep over the active
+// sessions only (one per acting slot).
 // On disk: `<home>/computer/sessions.json` ({ v: 1, items: [...] }), written through the daemon's io, coalesced (one write per
 // SAVE_DELAY_MS at most, whatever the number of actions).
 import { join } from 'node:path'
 import { ExpiryQueue, type ResourceCounts } from '../../app/shared/resource-life.ts'
+import { askLease, deadlineOf, LEASE_POLICY, LEASE_RENEWALS_MAX, leaseReason, leaseStep, leaseView, type Lease, type LeaseAnswer, type LeaseRenewal } from '../../app/shared/resource-lease.ts'
 import { SLOT_ID_RE } from '../../src/core/store-model.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import type { LegacyRun, LineFilter, LineRange } from './journal.ts'
 
-export const SESSION_IDLE_MS = 15 * 60_000
+export const SESSION_IDLE_MS = LEASE_POLICY.computer.idleMs!
+/** The longest a session runs on the default lease. */
+export const SESSION_MAX_MS = LEASE_POLICY.computer.defaultMs!
 const SAVE_DELAY_MS = 2_000
 const SESSION_ID_RE = /^cs-[a-z0-9]{1,16}-[a-z0-9]{1,8}$/
 /** A thumbnail's file name (journal.ts names them `<epoch ms>-<n>.jpg`). */
 const SHOT_NAME_RE = /^\d+-\d+\.jpg$/
 
 export type SessionState = 'active' | 'closed' | 'deleted'
-export type SessionEnd = 'agent' | 'idle' | 'ended'
+/** agent: its agent closed it; idle: the control went back; expired: past its hour or its asked lease; ended: its agent left; user: the person. */
+export type SessionEnd = 'agent' | 'idle' | 'expired' | 'ended' | 'user'
+const ENDS: readonly SessionEnd[] = ['agent', 'idle', 'expired', 'ended', 'user']
 
 export interface ComputerSession {
   id: string
@@ -46,6 +52,11 @@ export interface ComputerSession {
   closedBy?: SessionEnd
   deletedAt?: number
   restoredAt?: number
+  /** The lease the agent asked for (absent: the default, 5 min idle and 1 h at most). */
+  leaseUntil?: number
+  leaseReason?: string
+  /** Every lease the agent asked for, oldest first (the person's detail shows them). */
+  renewals?: LeaseRenewal[]
   /**
    * An earlier session: lines the journal wrote before sessions existed (no `session` in them), grouped by the idle window
    * when the daemon first read them (ComputerSessions.adoptLegacy). Its lines are found by time (journal.ts LineFilter `range`).
@@ -69,10 +80,24 @@ export const sessionsFileOf = (home: string): string => join(home, 'computer', '
 export const sessionClock = (s: Pick<ComputerSession, 'lastAt' | 'closedAt' | 'deletedAt' | 'restoredAt'>): number =>
   s.deletedAt ?? s.restoredAt ?? s.closedAt ?? s.lastAt
 
-/** The session as it stands at `now`: an active one idle for the window is closed, at the end of that window. */
+/** The session's lease: the one its agent asked for, else the default (the idle window, the hour). */
+export function sessionLease(s: ComputerSession, idleMs = SESSION_IDLE_MS): Lease {
+  const base = { kind: 'computer' as const, startedAt: s.startedAt, lastUseAt: s.lastAt, renewals: s.renewals ?? [] }
+  return s.leaseUntil !== undefined ? { ...base, until: s.leaseUntil, ...(s.leaseReason ? { reason: s.leaseReason } : {}) } : { ...base, idleMs, until: s.startedAt + SESSION_MAX_MS }
+}
+
+/** When an active session ends by itself, and why: the control going back (idle) or its lease running out. */
+export function sessionDeadline(s: ComputerSession, idleMs = SESSION_IDLE_MS): { at: number; by: 'idle' | 'expired' } {
+  const l = sessionLease(s, idleMs)
+  const at = deadlineOf(l)!
+  return { at, by: l.idleMs !== undefined && at === s.lastAt + idleMs && at < l.until! ? 'idle' : 'expired' }
+}
+
+/** The session as it stands at `now`: an active one past its deadline is closed, at that deadline. */
 export function sessionAt(s: ComputerSession, now: number, idleMs = SESSION_IDLE_MS): ComputerSession {
-  if (s.state !== 'active' || now - s.lastAt < idleMs) return s
-  return { ...s, state: 'closed', closedAt: s.lastAt + idleMs, closedBy: 'idle' }
+  if (s.state !== 'active') return s
+  const d = sessionDeadline(s, idleMs)
+  return now < d.at ? s : { ...s, state: 'closed', closedAt: d.at, closedBy: d.by }
 }
 
 /** The file's content read back (anything may be there): only well-formed sessions. */
@@ -93,7 +118,18 @@ export function parseSessions(raw: unknown): ComputerSession[] {
     if (failures !== undefined && failures > 0) s.failures = Math.floor(failures)
     if (typeof o.lastShot === 'string' && SHOT_NAME_RE.test(o.lastShot)) s.lastShot = o.lastShot
     for (const k of ['closedAt', 'deletedAt', 'restoredAt'] as const) { const n = num(o[k]); if (n !== undefined) s[k] = n }
-    if (o.closedBy === 'agent' || o.closedBy === 'idle' || o.closedBy === 'ended') s.closedBy = o.closedBy
+    if (ENDS.includes(o.closedBy as SessionEnd)) s.closedBy = o.closedBy as SessionEnd
+    const until = num(o.leaseUntil)
+    if (until !== undefined) s.leaseUntil = until
+    const why = leaseReason(o.leaseReason)
+    if (why) s.leaseReason = why
+    if (Array.isArray(o.renewals)) {
+      const r = o.renewals.flatMap(x => {
+        const at = num((x as { at?: unknown })?.at), u = num((x as { until?: unknown })?.until), reason = leaseReason((x as { reason?: unknown })?.reason)
+        return at !== undefined && u !== undefined && reason ? [{ at, until: u, reason }] : []
+      }).slice(-LEASE_RENEWALS_MAX)
+      if (r.length) s.renewals = r
+    }
     if (o.legacy === true) s.legacy = true
     out.push(s)
   }
@@ -105,6 +141,7 @@ export function sessionView(s: ComputerSession): Record<string, unknown> {
   return {
     id: s.id, state: s.state, startedAt: new Date(s.startedAt).toISOString(), lastActionAt: new Date(s.lastAt).toISOString(), actions: s.actions,
     ...(s.closedAt !== undefined ? { closedAt: new Date(s.closedAt).toISOString(), closedBy: s.closedBy } : {}),
+    ...(s.state === 'active' ? { lease: leaseView(sessionLease(s)) } : {}),
   }
 }
 
@@ -130,6 +167,8 @@ export class ComputerSessions {
   /** Per slot, its active session. */
   private readonly active = new Map<string, ComputerSession>()
   private readonly expiry = new ExpiryQueue<string>()
+  /** Per active session, the deadline its owner was nudged about (one nudge per deadline). */
+  private readonly nudged = new Map<string, number>()
   private seq = 0
   private saveTimer: NodeJS.Timeout | undefined
   private writing: Promise<void> = Promise.resolve()
@@ -153,7 +192,7 @@ export class ComputerSessions {
     for (const s of parseSessions(raw)) {
       if (this.byId.has(s.id)) continue
       // A session active when the last daemon went is closed: its agent's run went with it.
-      const cur = s.state === 'active' ? { ...s, state: 'closed' as const, closedAt: Math.min(s.lastAt + this.idleMs, this.now()), closedBy: 'ended' as const } : s
+      const cur = s.state === 'active' ? { ...s, state: 'closed' as const, closedAt: Math.min(sessionDeadline(s, this.idleMs).at, this.now()), closedBy: 'ended' as const } : s
       this.byId.set(cur.id, cur)
       this.expiry.set(cur.id, sessionClock(cur))
     }
@@ -211,7 +250,7 @@ export class ComputerSessions {
     if (!SLOT_ID_RE.test(slotId)) return undefined
     const now = this.now()
     let s = this.active.get(slotId)
-    if (s && now - s.lastAt >= this.idleMs) { this.end(s, s.lastAt + this.idleMs, 'idle'); s = undefined }
+    if (s && this.endIfDue(s, now)) s = undefined
     if (!s) {
       s = { id: `cs-${now.toString(36)}-${(++this.seq).toString(36)}`, slotId, startedAt: now, lastAt: now, actions: 0, state: 'active', ...(name ? { name: name.slice(0, 120) } : {}) }
       this.byId.set(s.id, s)
@@ -236,7 +275,7 @@ export class ComputerSessions {
   /** The slot's active session id now (an idle one is not). */
   current(slotId: string): string | undefined {
     const s = this.active.get(slotId)
-    return s && this.now() - s.lastAt < this.idleMs ? s.id : undefined
+    return s && this.now() < sessionDeadline(s, this.idleMs).at ? s.id : undefined
   }
 
   get(id: string): ComputerSession | undefined {
@@ -271,7 +310,7 @@ export class ComputerSessions {
   counts(): ResourceCounts {
     const now = this.now()
     let active = 0, reserved = 0
-    for (const s of this.active.values()) if (now - s.lastAt < this.idleMs) active++
+    for (const s of this.active.values()) if (now < sessionDeadline(s, this.idleMs).at) active++
     for (const s of this.byId.values()) if (s.state === 'deleted') reserved++
     return { active, closed: this.byId.size - active - reserved, reserved }
   }
@@ -281,10 +320,46 @@ export class ComputerSessions {
     const s = id ? this.byId.get(id) : this.active.get(slotId)
     if (!s || s.slotId !== slotId || s.state !== 'active') return undefined
     const now = this.now()
-    if (now - s.lastAt >= this.idleMs) this.end(s, s.lastAt + this.idleMs, 'idle')
-    else this.end(s, now, 'agent')
+    if (!this.endIfDue(s, now)) this.end(s, now, 'agent')
     this.save()
     return s
+  }
+
+  /**
+   * The agent asks for a lease on its active session: `ms` from now, with a reason, up to the hour (resource-lease.ts askLease).
+   * Logged in the session's renewals; the idle window gives way to it.
+   */
+  lease(slotId: string, ms: number, reason: unknown): LeaseAnswer & { session?: ComputerSession } {
+    const s = this.active.get(slotId)
+    const now = this.now()
+    if (!s || this.endIfDue(s, now)) return { ok: false, why: 'you have no active session: it starts with your next action; ask for the lease right after it' }
+    const a = askLease(sessionLease(s, this.idleMs), ms, reason, now)
+    if (!a.ok) return a
+    s.leaseUntil = a.lease.until
+    s.leaseReason = a.lease.reason
+    s.renewals = a.lease.renewals
+    this.nudged.delete(s.id)
+    this.save()
+    this.o.onChange?.()
+    return { ...a, session: s }
+  }
+
+  /**
+   * The daemon's lease sweep (one timer, the active sessions only): a session past its deadline closes ("prazo vencido" when its
+   * lease ran out, the control back when it sat idle); one close to its hour or asked deadline gets ONE nudge, returned here for
+   * the daemon to leave to its slot.
+   */
+  sweepLeases(): { slotId: string; sessionId: string; deadline: number }[] {
+    const now = this.now()
+    const out: { slotId: string; sessionId: string; deadline: number }[] = []
+    let ended = false
+    for (const s of [...this.active.values()]) {
+      const step = leaseStep({ ...sessionLease(s, this.idleMs), ...(this.nudged.has(s.id) ? { nudgedFor: this.nudged.get(s.id)! } : {}) }, now)
+      if (step.do === 'expire') ended = this.endIfDue(s, now) || ended
+      else if (step.do === 'nudge') { this.nudged.set(s.id, step.deadline); out.push({ slotId: s.slotId, sessionId: s.id, deadline: step.deadline }) }
+    }
+    if (ended) this.save()
+    return out
   }
 
   /** The agent throws a session of its away (active or closed): into the person's reserve, out of its sight. */
@@ -292,7 +367,7 @@ export class ComputerSessions {
     const s = id ? this.byId.get(id) : this.active.get(slotId)
     if (!s || s.slotId !== slotId || s.state === 'deleted') return undefined
     const now = this.now()
-    if (s.state === 'active') this.end(s, Math.min(now, s.lastAt + this.idleMs), now - s.lastAt >= this.idleMs ? 'idle' : 'agent')
+    if (s.state === 'active' && !this.endIfDue(s, now)) this.end(s, now, 'agent')
     s.state = 'deleted'
     s.deletedAt = now
     delete s.restoredAt
@@ -325,7 +400,7 @@ export class ComputerSessions {
     for (const id of ids) {
       const s = this.byId.get(id)
       if (!s || s.slotId !== slotId || sessionAt(s, now, this.idleMs).state !== 'closed') continue
-      if (s.state === 'active') this.end(s, s.lastAt + this.idleMs, 'idle')
+      if (s.state === 'active') this.endIfDue(s, now)
       s.state = 'deleted'
       s.deletedAt = now
       delete s.restoredAt
@@ -341,7 +416,7 @@ export class ComputerSessions {
     const s = this.active.get(slotId)
     if (!s) return
     const now = this.now()
-    this.end(s, Math.min(now, s.lastAt + this.idleMs), now - s.lastAt >= this.idleMs ? 'idle' : 'ended')
+    if (!this.endIfDue(s, now)) this.end(s, now, 'ended')
     this.save()
   }
 
@@ -357,7 +432,7 @@ export class ComputerSessions {
    */
   async purge(): Promise<string[]> {
     const now = this.now()
-    for (const s of [...this.active.values()]) if (now - s.lastAt >= this.idleMs) this.end(s, s.lastAt + this.idleMs, 'idle')
+    for (const s of [...this.active.values()]) this.endIfDue(s, now)
     const due = this.expiry.due(now - this.o.retentionMs()).map(id => this.byId.get(id)).filter((s): s is ComputerSession => !!s && s.state !== 'active')
     return this.remove(due)
   }
@@ -372,7 +447,16 @@ export class ComputerSessions {
 
   // ---- inside ----
 
+  /** Ends the session at its deadline when `now` is past it; whether it ended. */
+  private endIfDue(s: ComputerSession, now: number): boolean {
+    const d = sessionDeadline(s, this.idleMs)
+    if (now < d.at) return false
+    this.end(s, d.at, d.by)
+    return true
+  }
+
   private end(s: ComputerSession, at: number, by: SessionEnd): void {
+    this.nudged.delete(s.id)
     s.state = 'closed'
     s.closedAt = at
     s.closedBy = by
