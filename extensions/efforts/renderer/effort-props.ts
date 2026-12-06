@@ -11,7 +11,8 @@ import { openPopover } from './effort-ui.ts'
 import { glyph } from './glyphs.ts'
 import type { DeskRef, MountedChannel } from './host.ts'
 import { openLabelEditor } from './label-editor.ts'
-import { hueOf } from './workbench-rules.ts'
+import { agentLine } from './agent-line.ts'
+import { ownerState } from './workbench-rules.ts'
 
 export interface PropsDeps {
   acts: EffortActs
@@ -244,15 +245,10 @@ export function createProps(deps: PropsDeps): Props {
       touched.v.textContent = `${when(e.updated)} · ${e.updatedByName}`
     },
     setParticipants(members) {
+      // Each participant: identity on the left, its state on the right (its tab lives, waits for the person or ended).
       part.v.replaceChildren(...members.map(m => {
         const w = el('span', 'ef-pr-member')
-        const aid = el('span', 'ef-aid', (m.name[0] ?? '?').toUpperCase())
-        const hue = hueOf(m.id || m.name)
-        aid.style.background = `var(--x-${hue})`
-        aid.style.color = `var(--x-${hue}-foreground)`
-        const sg = el('span', `ef-sg ${m.tone === 'off' ? 'ended' : 'live'}`)
-        sg.append(el('i'), document.createTextNode(m.tone === 'off' ? 'guia encerrada' : 'guia viva'))
-        w.append(aid, el('span', 'ef-who-nm', m.name), sg)
+        w.append(agentLine(m.id || m.name, m.name, ownerState({ alive: m.tone !== 'off', busy: false, attention: m.tone === 'wait' ? 'waiting' : undefined })))
         return w
       }))
       if (members.length === 0) part.v.replaceChildren(el('span', 'ef-mut', '—'))

@@ -63,7 +63,7 @@ export function createEffortSource(deps: EffortSourceDeps): EffortEmbedSource & 
         if (!s || s.openDecisions === 0) continue
         for (const d of r.decisions) {
           out.push({
-            effortId: id, effortTitle: s.title, id: d.id, question: d.question, askedByName: d.askedByName || d.askedBy, askedAt: d.askedAt, rev: revOf(d),
+            effortId: id, effortTitle: s.title, id: d.id, question: d.question, askedBy: d.askedBy, askedByName: d.askedByName || d.askedBy, askedAt: d.askedAt, rev: revOf(d),
             ...(d.options && d.options.length > 0 ? { options: [...d.options] } : {}),
           })
         }

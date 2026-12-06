@@ -126,4 +126,4 @@ export function createPanel(open: (id: string, how: OpenHow) => void, goStatus: 
 }
 
 /** What a panel row shows of an effort, besides what `PanelData` already carries: the state of the owner's tab. */
-const drawSigOf = (s: Summary, ctx: DrawCtx): string => `${s.id}|${ctx.ownerState(s)}`
+const drawSigOf = (s: Summary, ctx: DrawCtx): string => `${s.id}|${ctx.ownerState(s).text}`

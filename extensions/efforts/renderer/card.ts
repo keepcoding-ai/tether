@@ -7,12 +7,14 @@ import { el } from './dom.ts'
 import { glyph, labelGlyph } from './glyphs.ts'
 import type { OpenHow } from './host.ts'
 import { cardHow } from '../../../app/shared/card-gesture.ts'
-import { checklistSigns, decisionsLabel, hueOf, OWNER_STATE_LABEL, type OwnerState } from './workbench-rules.ts'
+import type { PaneStateView } from '../../../app/shared/pane-state.ts'
+import { agentLine } from './agent-line.ts'
+import { checklistSigns, decisionsLabel } from './workbench-rules.ts'
 
 /** What a card or a row needs besides the summary. */
 export interface DrawCtx {
   labelOf(id: string): Label | undefined
-  ownerState(s: Summary): OwnerState
+  ownerState(s: Summary): PaneStateView
   /** How the effort's desk reads (its name, or "mesa apagada"); undefined for an effort with no desk. */
   deskOf(s: Summary): DeskView | undefined
   /** What the code of the effort says at a glance (undefined: nothing to say, or not read yet). */
@@ -72,21 +74,9 @@ export function fitLabelRows(root: ParentNode): void {
 }
 
 export function ownerBlock(s: Summary, ctx: Pick<DrawCtx, 'ownerState'>, withState = true): HTMLElement {
-  const who = el('span', 'ef-who')
-  const name = s.ownerName || 'sem dono'
-  const aid = el('span', 'ef-aid', (name[0] ?? '?').toUpperCase())
-  const hue = hueOf(s.owner || name)
-  aid.style.background = `var(--x-${hue})`
-  aid.style.color = `var(--x-${hue}-foreground)`
-  aid.setAttribute('aria-hidden', 'true')
-  who.append(aid, el('span', 'ef-who-nm', name))
-  if (withState) {
-    const st = ctx.ownerState(s)
-    const sg = el('span', `ef-sg ${st}`)
-    sg.append(el('i'), document.createTextNode(OWNER_STATE_LABEL[st]))
-    who.append(sg)
-  }
-  return who
+  // No owner: just the words. An owner: its identity on the left, its state on the right (the app's words for it).
+  if (!s.owner) return el('span', 'ef-who', 'sem dono')
+  return agentLine(s.owner, s.ownerName || s.owner, withState ? ctx.ownerState(s) : undefined)
 }
 
 /** The open decision as an orange mark with "?" and the question in one line; "+N" when there are more. */
@@ -131,7 +121,7 @@ export function checklistMark(s: Summary): HTMLElement | undefined {
 /** What a card or row looks like, as one string: a node is rebuilt only when this changes. */
 export function drawSig(s: Summary, ctx: DrawCtx): string {
   const labels = s.labels.map(id => { const l = ctx.labelOf(id); return l ? `${l.text}|${l.icon ?? ''}|${l.fg}|${l.bg}` : id }).join(',')
-  return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, ctx.deskOf(s)?.text ?? '', ctx.ownerState(s), s.question?.text ?? '', labels, signalKey(ctx.codeSignalOf?.(s)), s.checklist ? JSON.stringify(s.checklist) : ''].join('\u0001')
+  return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, ctx.deskOf(s)?.text ?? '', ctx.ownerState(s).text, s.question?.text ?? '', labels, signalKey(ctx.codeSignalOf?.(s)), s.checklist ? JSON.stringify(s.checklist) : ''].join('\u0001')
 }
 
 export function howOf(ev: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; target: EventTarget | null }, space = false): OpenHow {

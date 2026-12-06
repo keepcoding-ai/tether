@@ -3,6 +3,7 @@
 // Blocks are reconciled by decision: an event leaves untouched the one the person is answering.
 import { revOf, type Decision } from '../rules.ts'
 import { whenText } from './activity-rules.ts'
+import { agentMark } from './agent-line.ts'
 import { el, reconcile } from './dom.ts'
 import { answerArgs, answeredDecisions, DECISION_FIELDS, editChange, openDecisions, optionsFieldText, sendBackText, showReview, type EffortActs, type EffortRead } from './effort-rules.ts'
 import { openForm } from './effort-ui.ts'
@@ -77,7 +78,11 @@ export function createDecisions(acts: EffortActs): Decisions {
         },
       }, edit)
     })
-    head.append(mark, el('span', 'ef-ep-dec-k', 'Decisão sua'), el('span', 'ef-mut', `perguntada por ${d.askedByName || d.askedBy}`), edit)
+    // The agent that asked wears its mark, the name stays as text (the person has none).
+    const asked = el('span', 'ef-mut ef-ep-dec-by')
+    if (d.askedBy && d.askedBy !== 'user') asked.append(agentMark(d.askedBy, d.askedByName || d.askedBy))
+    asked.append(`perguntada por ${d.askedByName || d.askedBy}`)
+    head.append(mark, el('span', 'ef-ep-dec-k', 'Decisão sua'), asked, edit)
     b.append(head, el('p', 'ef-ep-dec-q', d.question))
     if (d.options && d.options.length > 0) {
       const opts = el('div', 'ef-ep-opts')

@@ -5,16 +5,17 @@ import type { Summary } from '../rules.ts'
 import { ownerBlock } from './card.ts'
 import { el } from './dom.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
-import { askArgs, closeVerb, DECISION_FIELDS, ownerStateText, STATUS_ROWS, titleChange, type EffortActs, type EffortRead } from './effort-rules.ts'
+import { askArgs, closeVerb, DECISION_FIELDS, STATUS_ROWS, titleChange, type EffortActs, type EffortRead } from './effort-rules.ts'
 import { openForm, openPopover } from './effort-ui.ts'
 import { glyph } from './glyphs.ts'
 import type { AgentRef } from './host.ts'
-import { ownerState, type OwnerState } from './workbench-rules.ts'
+import { ownerState, type AgentFacts } from './workbench-rules.ts'
+import { rowSeals, stateSealOf } from '../../../app/renderer/agent-identity.ts'
 
 export interface HeaderDeps {
   acts: EffortActs
   agents(): readonly AgentRef[]
-  agentState(slotId: string): { alive: boolean; busy: boolean } | undefined
+  agentState(slotId: string): AgentFacts | undefined
 }
 
 export interface Header {
@@ -125,13 +126,10 @@ export function createHeader(deps: HeaderDeps): Header {
       crumbRoom.hidden = !r.room
       if (document.activeElement !== title) title.value = e.title
       status.value = e.status
-      const st: OwnerState = ownerState(deps.agentState(e.owner), e.status)
-      const ctx = { ownerState: () => st }
-      const who = ownerBlock(e as unknown as Summary, ctx, false)
-      const tag = el('span', 'ef-ep-tag', 'dono')
-      const sg = el('span', `ef-sg ${st}`)
-      sg.append(el('i'), document.createTextNode(ownerStateText(st)))
-      who.append(tag, sg)
+      const st = ownerState(deps.agentState(e.owner))
+      const who = ownerBlock(e as unknown as Summary, { ownerState: () => st }, false)
+      // Identity, the "dono" tag, then the state on the right.
+      who.append(el('span', 'ef-ep-tag', 'dono'), rowSeals([stateSealOf(st)]))
       ownerBox.replaceChildren(who)
       ownerBox.hidden = e.owner === ''
       close.replaceChildren(...(closeVerb(e.status) === 'close' ? [glyph('check'), document.createTextNode('Concluir')] : [document.createTextNode('Reabrir')]))

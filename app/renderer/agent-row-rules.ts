@@ -9,7 +9,7 @@ import { EMBLEM_TOOLTIP as COMPUTER_TOOLTIP, computerOn } from '../../extensions
 import { afarBadge } from './afar-rules.ts'
 import { identityOf, letterOf, type Identity } from './agent-identity-rules.ts'
 import type { PaneEmblem } from './ext-api.ts'
-import { paneStateOf, type PaneState } from '../shared/pane-state.ts'
+import { paneStateOf, type PaneState, type PaneStateView } from '../shared/pane-state.ts'
 import { rondaMarkTooltip } from './ronda-rules.ts'
 import { slotIsLive, slotTitle } from '../shared/agent-info.ts'
 import { NO_SUSPEND_TIP } from './suspend.ts'
@@ -57,6 +57,11 @@ export interface StateSealInput {
 
 const STATE_TONE: Readonly<Record<PaneState, SealTone>> = { waiting: 'alert', busy: 'ok', idle: 'dim', asleep: 'dim' }
 
+/** The seal of a pane state seen without a slot (a list that knows only the state, as the Frentes do with their owners). */
+export function stateSealOf(v: PaneStateView): RowSeal {
+  return { kind: 'state', text: v.text, tip: v.text, tone: STATE_TONE[v.state], state: v.state }
+}
+
 /** The agent's state seals, from its slot and profile, in STATE_SEAL_ORDER. Works for an agent with no tab. */
 export function stateSeals(input: StateSealInput, now: number): RowSeal[] {
   const s = input.slot
@@ -65,7 +70,7 @@ export function stateSeals(input: StateSealInput, now: number): RowSeal[] {
     const v = paneStateOf({
       attention: s.attention, busy: s.turn === 'busy', asleep: input.asleep || s.want === 'asleep', exited: !slotIsLive(s) && s.want !== 'asleep',
     })
-    out.push({ kind: 'state', text: v.text, tip: v.text, tone: STATE_TONE[v.state], state: v.state })
+    out.push(stateSealOf(v))
   }
   if (s.unsafe) out.push({ kind: 'unsafe', icon: 'shield-warning', tip: UNSAFE_TOOLTIP, tone: 'warn' })
   if (s.ronda) out.push({ kind: 'ronda', icon: 'timer', tip: rondaMarkTooltip(s.ronda, now), tone: 'accent' })

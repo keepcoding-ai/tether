@@ -298,7 +298,10 @@ function decisionCard(item: WaitingItem): HTMLElement {
   qm.setAttribute('aria-hidden', 'true')
   const q = el('span', 'rg-w1', d.question)
   q.title = d.question
-  const who = el('span', 'rg-w2', `${item.label} · ${d.askedByName}`)
+  const who = el('span', 'rg-w2')
+  // The agent that asked wears its mark (a letter in its hue, or its emblem); the name stays as text. The person has none.
+  if (d.askedBy && d.askedBy !== 'user') who.append(markOf(identityOf({ kind: '', name: d.askedByName || '?', seed: d.askedBy })))
+  who.append(`${item.label} · ${d.askedByName}`)
   who.title = `${item.label} · perguntada por ${d.askedByName}`
   const ans = el('div', 'rg-dec-ans')
   if (d.options) {
@@ -334,7 +337,9 @@ function reviewCard(item: WaitingItem): HTMLElement {
   const mark = glyph('check', 'Para conferir')
   const name = el('span', 'rg-w1', item.label)
   name.title = item.label
-  const who = el('span', 'rg-w2', item.ownerName ? `Conferir · ${item.ownerName}` : 'Conferir')
+  const who = el('span', 'rg-w2')
+  if (item.ownerId && item.ownerName) who.append(markOf(identityOf({ kind: '', name: item.ownerName, seed: item.ownerId })))
+  who.append(item.ownerName ? `Conferir · ${item.ownerName}` : 'Conferir')
   const ok = el('button', 'rg-dec-opt rg-accept', 'Aceitar')
   ok.type = 'button'
   ok.dataset.action = 'ef-accept'
