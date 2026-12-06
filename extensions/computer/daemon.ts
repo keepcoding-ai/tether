@@ -18,6 +18,8 @@ import { ComputerControl } from './control.ts'
 import type { ExecutorHost } from './executor-host.ts'
 import { createExecutorHost } from './executor-launcher.ts'
 import { ComputerJournal } from './journal.ts'
+import { ComputerSessions } from './sessions.ts'
+import { PURGE_EVERY_MS, RETENTION_KEY, retentionDaysOf, retentionMsOf } from '../../app/shared/resource-life.ts'
 import { computerOn, PROFILE_OPTION } from './rules.ts'
 import { parseSetServe } from './serve-toggle.ts'
 import { ComputerMcp, MCP_SERVER_NAME } from './server.ts'
@@ -26,8 +28,8 @@ export { manifest } from './manifest.ts'
 
 // What the app (the renderer, which relays main) gets of the control, under ext 'computer': the events and requests named in
 // wire.ts (pure, shared with the renderer).
-import { EVENT_ACTION, EVENT_STATE, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
-export { EVENT_ACTION, EVENT_STATE, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
+import { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
+export { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
 
 const asRecord = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : {})
 const slotIdArg = (a: Record<string, unknown>): string => {
@@ -69,6 +71,32 @@ export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests' | 'slo
   ]
 }
 
+/** The pipe side of the sessions' lifecycle (sessions.ts): the person's counts, lists, restore and empty-now. */
+export function wireSessions(api: Pick<TetherDaemon, 'events' | 'requests'>, sessions: ComputerSessions): IDisposable[] {
+  return [
+    api.requests.handle(REQUEST_RESOURCES, () => sessions.counts()),
+    api.requests.handle(REQUEST_SESSIONS, args => {
+      const a = asRecord(args)
+      if (a.reserved === true) return sessions.reserved()
+      return sessions.visibleOf(slotIdArg(a))
+    }),
+    api.requests.handle(REQUEST_RESTORE, args => {
+      const a = asRecord(args)
+      return { restored: typeof a.id === 'string' && sessions.restore(a.id) }
+    }),
+    api.requests.handle(REQUEST_EMPTY, async args => {
+      const a = asRecord(args)
+      const ids = Array.isArray(a.ids) ? a.ids.filter((x): x is string => typeof x === 'string') : undefined
+      return { emptied: await sessions.emptyReserved(ids) }
+    }),
+  ]
+}
+
+/** The shared retention of agent resources, read from settings.json now (the daemon has no change event). */
+export function retentionOf(api: Pick<TetherDaemon, 'settings'>): number {
+  return retentionMsOf(retentionDaysOf(api.settings.get<unknown>(RETENTION_KEY)))
+}
+
 /**
  * Whether the launch gets computer use (rules.ts computerOn): the slot's own `ext.computer.serve` wins, a `false` too; without
  * it, the launch's profile (a slot without a profile, or whose profile is gone, does not).
@@ -93,7 +121,20 @@ export function activate(api: TetherDaemon): IDisposable[] {
   let executor: ExecutorHost | undefined
   const control = new ComputerControl({ nameOf: slotId => api.slots.get(slotId)?.name })
   const journal = new ComputerJournal({ home: api.home, io: api.io, log })
-  const mcp = new ComputerMcp({ executor: () => (executor ??= createExecutorHost({ log })), log, control, journal })
+  // The sessions' counts reach the interface coalesced: one event per tick of the loop, whatever changed in it.
+  let countsQueued = false
+  const sessions: ComputerSessions = new ComputerSessions({
+    home: api.home, io: api.io, log,
+    retentionMs: () => retentionOf(api),
+    drop: (slotId, ids) => journal.dropSessions(slotId, ids),
+    onChange: () => {
+      if (countsQueued) return
+      countsQueued = true
+      queueMicrotask(() => { countsQueued = false; api.events.emit(EVENT_RESOURCES, sessions.counts()) })
+    },
+  })
+  let purgeTimer: NodeJS.Timeout | undefined
+  const mcp = new ComputerMcp({ executor: () => (executor ??= createExecutorHost({ log })), log, control, journal, sessions })
   let listening: Promise<number> | undefined
   // The system node for the stdio relay, looked up once (a miss is asked again); the daemon's own binary is the last resort.
   let nodeFound: Promise<string | undefined> | undefined
@@ -120,6 +161,10 @@ export function activate(api: TetherDaemon): IDisposable[] {
         n => { if (n) log(`${n} arquivo(s) de chave/MCP de um tetherd anterior removidos`) },
         e => log(`limpeza de chaves falhou: ${e instanceof Error ? e.message : String(e)}`),
       )
+      // The sessions: read once, expired ones purged now and then on a coarse timer (the queue: only the expired cost).
+      void sessions.load().then(() => sessions.purge()).catch(e => log(`sessões: leitura falhou (${e instanceof Error ? e.message : String(e)})`))
+      purgeTimer = setInterval(() => { void sessions.purge().catch(() => {}) }, PURGE_EVERY_MS)
+      purgeTimer.unref()
       listening = http.listen()
       listening.then(
         port => log(`servido aos agentes por HTTP em localhost:${port}`),
@@ -128,12 +173,13 @@ export function activate(api: TetherDaemon): IDisposable[] {
     }),
     api.launch.use(middleware),
     ...wireControl(api, control, journal),
+    ...wireSessions(api, sessions),
     api.onSlot(ev => {
       if (ev.kind !== 'exited' || ev.slot.kind === 'shell') return
       const id = ev.slot.slotId
-      http.revoke(id); mcp.forget(id); control.forget(id); journal.forget(id)
+      http.revoke(id); mcp.forget(id); control.forget(id); journal.forget(id); sessions.slotEnded(id)
       void releaseSlot(api.home, id, api.io)
     }),
-    { dispose: () => { void http.close(); executor?.close() } },
+    { dispose: () => { if (purgeTimer) clearInterval(purgeTimer); sessions.dispose(); void http.close(); executor?.close() } },
   ]
 }

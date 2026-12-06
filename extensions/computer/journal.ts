@@ -50,6 +50,8 @@ export interface JournalEntry {
   refused?: RefusalReason
   /** File names of the thumbnails (in the slot's shots folder). */
   shots?: string[]
+  /** The session it belongs to (sessions.ts); absent on lines written before sessions existed. */
+  session?: string
 }
 
 export interface LogPage {
@@ -104,6 +106,21 @@ export const briefText = (s: string): string => (s.length > RESULT_MAX ? `${s.sl
 
 const SHOT_NAME_RE = /^(\d+)-(\d+)\.jpg$/
 
+/** One log line parsed, or undefined (a torn line). */
+function parseLine(l: string): JournalEntry | undefined {
+  try { const v = JSON.parse(l) as unknown; return v && typeof v === 'object' ? v as JournalEntry : undefined } catch { return undefined }
+}
+
+/** Whether a line stays in a filtered read: not of a hidden session, and of `session` when one is asked. */
+function keepLine(l: string, hide: ReadonlySet<string> | undefined, session: string | undefined): boolean {
+  // Cheap first: with no session asked, a line that names none of the hidden ids is kept without parsing.
+  if (session === undefined && hide && ![...hide].some(id => l.includes(id))) return true
+  const e = parseLine(l)
+  const s = e && typeof e.session === 'string' ? e.session : undefined
+  if (session !== undefined && s !== session) return false
+  return !(s !== undefined && hide?.has(s))
+}
+
 export class ComputerJournal {
   private readonly o: ComputerJournalOptions
   private readonly logMax: number
@@ -144,16 +161,20 @@ export class ComputerJournal {
   /** Resolves when everything recorded so far is on disk (tests, close). */
   flush(): Promise<void> { return this.chain }
 
-  /** A page of a slot's log, most recent first: `offset` lines skipped from the newest. */
-  async read(slotId: string, opts: { offset?: number; limit?: number } = {}): Promise<LogPage> {
+  /**
+   * A page of a slot's log, most recent first: `offset` lines skipped from the newest. `hide`: sessions whose lines are left
+   * out (the agent's deleted ones); `session`: only that session's lines.
+   */
+  async read(slotId: string, opts: { offset?: number; limit?: number; hide?: ReadonlySet<string>; session?: string } = {}): Promise<LogPage> {
     if (!SLOT_ID_RE.test(slotId)) return { entries: [], total: 0 }
     await this.flush()
     const offset = Math.max(0, Math.floor(opts.offset ?? 0))
     const limit = Math.min(LOG_PAGE_MAX, Math.max(1, Math.floor(opts.limit ?? LOG_PAGE_DEFAULT)))
+    const filtered = (opts.hide !== undefined && opts.hide.size > 0) || opts.session !== undefined
     const lines: string[] = []
     for (const f of [rotatedLogOf(this.o.home, slotId), logFileOf(this.o.home, slotId)]) {
       const text = await this.o.io.tryReadText(f).catch(() => undefined)
-      if (text) for (const l of text.split('\n')) if (l.trim()) lines.push(l)
+      if (text) for (const l of text.split('\n')) if (l.trim() && (!filtered || keepLine(l, opts.hide, opts.session))) lines.push(l)
     }
     const total = lines.length
     const end = total - offset
@@ -181,10 +202,13 @@ export class ComputerJournal {
    * with the thumbnails still on disk embedded; the folder keeps the EXPORT_KEEP newest of the slot. Throws when the slot id is
    * not valid or the write fails.
    */
-  async exportSession(slotId: string, name: string = slotId, at: number = Date.now()): Promise<ExportResult> {
+  async exportSession(slotId: string, name: string = slotId, at: number = Date.now(), hide?: ReadonlySet<string>): Promise<ExportResult> {
     if (!SLOT_ID_RE.test(slotId)) throw new Error('slot inválido')
     const entries: JournalEntry[] = []
-    for (const l of await this.lines(slotId)) { try { entries.push(JSON.parse(l) as JournalEntry) } catch { /* a torn line */ } }
+    for (const l of await this.lines(slotId)) {
+      if (hide && hide.size && !keepLine(l, hide, undefined)) continue
+      try { entries.push(JSON.parse(l) as JournalEntry) } catch { /* a torn line */ }
+    }
     const shots = new Map<string, string>()
     for (const e of entries) for (const n of Array.isArray(e.shots) ? e.shots : []) {
       if (typeof n !== 'string' || shots.has(n)) continue
@@ -203,6 +227,48 @@ export class ComputerJournal {
   async shot(slotId: string, name: string): Promise<string | undefined> {
     if (!SLOT_ID_RE.test(slotId) || !SHOT_NAME_RE.test(name)) return undefined
     return readFile(join(shotDirOf(this.o.home, slotId), name)).then(b => b.toString('base64'), () => undefined)
+  }
+
+  /**
+   * The sessions `ids` of a slot leave the disk (purged: expired, or the person emptied her reserve): their lines are taken
+   * out of both log files and their thumbnails removed. Runs on the journal's chain, after what was recorded before it.
+   */
+  dropSessions(slotId: string, ids: ReadonlySet<string>): Promise<void> {
+    if (!SLOT_ID_RE.test(slotId) || ids.size === 0) return Promise.resolve()
+    const done = this.chain.then(async () => {
+      const shots: string[] = []
+      for (const f of [rotatedLogOf(this.o.home, slotId), logFileOf(this.o.home, slotId)]) {
+        const text = await this.o.io.tryReadText(f).catch(() => undefined)
+        if (!text) continue
+        const kept: string[] = []
+        let dropped = 0
+        for (const l of text.split('\n')) {
+          if (!l.trim()) continue
+          const e = parseLine(l)
+          if (e && typeof e.session === 'string' && ids.has(e.session)) {
+            dropped++
+            for (const n of Array.isArray(e.shots) ? e.shots : []) if (typeof n === 'string') shots.push(n)
+            continue
+          }
+          kept.push(l)
+        }
+        if (!dropped) continue
+        if (kept.length) await this.o.io.writeTextAtomic(f, `${kept.join('\n')}\n`)
+        else await this.o.io.rm(f)
+      }
+      this.sizes.delete(slotId)
+      if (!shots.length) return
+      const gone = new Set(shots)
+      for (const n of gone) if (SHOT_NAME_RE.test(n)) await this.o.io.rm(join(shotDirOf(this.o.home, slotId), n)).catch(() => {})
+      const list = this.shots?.get(slotId)
+      if (list) {
+        const left = list.filter(f => { if (!gone.has(f.name)) return true; this.shotTotal -= f.bytes; return false })
+        if (left.length) this.shots!.set(slotId, left)
+        else this.shots!.delete(slotId)
+      }
+    })
+    this.chain = done.catch(e => { this.o.log?.(`registro do computer use: limpeza falhou (${e instanceof Error ? e.message : String(e)})`) })
+    return done
   }
 
   /** The slot's run is over: its log size is forgotten (the files stay for the person). */
