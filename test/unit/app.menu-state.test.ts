@@ -117,3 +117,32 @@ test('menu state: a seeded surface stays seeded after the person clears every ma
   await seedMenuSurface('pad-icon', ids, 'pad:')
   assert.equal(getMenuState().menus['pad-icon'], undefined, 'still cleared after reload')
 })
+
+test('menu state: echoes of older writes do not undo the next click (two marks, or a mark right after the seed)', async () => {
+  resetMenuState()
+  // Main echoes each write a moment later, in order: the echoes are held until the test lets them through.
+  let ui = normalizeUi({})
+  let listener: (u: UiSettings) => void = () => {}
+  const echoes: UiSettings[] = []
+  const api = {
+    getUi: async () => ui,
+    setUi: (u: UiSettings) => { ui = normalizeUi(u); echoes.push(ui) },
+    onUi: (l: (u: UiSettings) => void) => { listener = l; return () => {} },
+  }
+  await connectMenuState(api)
+  await applyMark('pad-icon', 'pad.dock', 'pin') // pinned
+  await applyMark('pad-icon', 'pad.dock', 'star') // starred
+  assert.deepEqual(getMenuState().menus['pad-icon']?.pins?.map(p => p.id), ['pad.dock'])
+  listener(echoes[0]!) // the first echo lands after the second click
+  assert.deepEqual(getMenuState().menus['pad-icon']?.starred, ['pad.dock'], 'the old echo does not take the star away')
+  await applyMark('pad-icon', 'pad.dock', 'pin') // unpinned, starting from the latest
+  listener(echoes[1]!)
+  listener(echoes[2]!)
+  assert.deepEqual(getMenuState().menus['pad-icon']?.pins ?? [], [])
+  assert.deepEqual(getMenuState().menus['pad-icon']?.starred, ['pad.dock'])
+  assert.deepEqual(ui.menus.menus?.['pad-icon'], { starred: ['pad.dock'] }, 'what main holds')
+  // A write from outside still wins.
+  listener(normalizeUi({ menus: { version: 1, menus: { tab: { hidden: ['x'] } } } }))
+  assert.deepEqual(getMenuState().menus.tab?.hidden, ['x'])
+  assert.equal(getMenuState().menus['pad-icon'], undefined)
+})
