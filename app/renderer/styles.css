@@ -2028,3 +2028,6 @@ dialog.ask.emb-dlg { width: min(860px, 96vw); max-width: 96vw; height: min(600px
 #quick-menu .qm-ft { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px; border-top: 1px solid var(--border); }
 #quick-menu .qm-ft button { height: 28px; font-size: 12px; white-space: nowrap; }
 #quick-menu .qm-ft button:last-child { margin-left: auto; }
+/* The agent's seals at the end of a tab-list row ("+N", the moon; main.ts tabListParts): the menu's icon colour does not reach them. */
+#ctx-menu li > .arow-seals { margin-left: auto; padding-left: 16px; }
+#ctx-menu li .arow-seal .ph { width: 13px; height: 13px; color: inherit; }

@@ -10,7 +10,8 @@ import type { PauseBatch } from '../../src/daemon/pause.ts'
 import type { RequestBody } from '../shared/api.ts'
 import { groupId } from '../shared/actions/types.ts'
 import { icon, KIND_ICON, type IconName } from './icons.ts'
-import { identityOf, markOf } from './agent-identity.ts'
+import { identityOf, markOf, rowSeals, type ProfileExtensionsOf } from './agent-identity.ts'
+import { stateSeals } from './agent-row-rules.ts'
 import { emblemOfPanel } from './tab-emblems.ts'
 import { canResume, entryText, entryTone, hasBatch, orderedEntries, summaryText } from './pause-rules.ts'
 import { bulkCloseAction, OPEN_ELSEWHERE_LABEL, pauseAction, rowGroupOf, rowMenuPlan, sessionRows, sessionsCounter, sessionsSummary, type RowGroup, type SessionRow } from './sessions-rules.ts'
@@ -24,6 +25,8 @@ export interface SessionsMenuHost extends PlaceHost {
   /** The app's context menu at (x, y); `opener` gets the focus back when it closes. */
   contextMenu(x: number, y: number, entries: MenuSpec[], opener?: HTMLElement): void
   slots(): Iterable<SlotState>
+  /** A profile's extensions by id (the computer-use seal). */
+  profileExtensions?: ProfileExtensionsOf
   /** A pane shows the session. */
   hasTab(slotId: string): boolean
   batch(): PauseBatch | null
@@ -249,7 +252,9 @@ export function createSessionsMenu(host: SessionsMenuHost): SessionsMenu {
     })
     // The engine's icon, then the emblem the pane wears or the agent's letter, then the name (agent-identity.ts).
     const mark = markOf(identityOf({ kind: kindName, name: r.name, seed: r.slotId, emblem: emblemOfPanel(r.slotId) }))
-    row.append(led, kind, mark, tx, acts)
+    // Its state seals at the end of the line, besides the led and the words (agent-row-rules.ts): the four-state seal is left to them.
+    const seals = rowSeals(stateSeals({ slot: r.slot, profileExtensions: r.slot.profileId ? host.profileExtensions?.(r.slot.profileId) : undefined, state: false }, Date.now()))
+    row.append(led, kind, mark, tx, seals, acts)
     return row
   }
 
