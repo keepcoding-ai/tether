@@ -159,6 +159,8 @@
 .br-pad-top { flex: none; }
 .br-pad-top:empty { display: none; }
 .br-pad > .rpad { flex: 1; height: auto; min-height: 0; }
+/* An inner view of the mold (closed, requests) takes the whole pad. */
+.br-pad.is-inner > .br-pad-top, .br-pad.is-inner > .br-pad-files { display: none; }
 .br-pad.is-empty .rpad-list > .rpad-empty { display: none; }
 .br-rpad .rpad-item[data-state="active"] .rpad-when { display: none; }
 /* The rows' own actions ("Reabrir"; "✕" "⋯"; the group's "⋯"), always in view: plain buttons, one listener per list. */

@@ -7,7 +7,7 @@
 import type { PadCounts, ResourceAdapter, ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
-import { activeWait } from '../../src/daemon/proc-texts.ts'
+import { activeWait, statusText } from '../../src/daemon/proc-texts.ts'
 import { asksAttention, canFreeMemory, commandLine, isLive, memoryOf } from './proc-rules.ts'
 
 /** The pad's words for the lifecycle: "3 rodando · 12 parados · 4 na lixeira". */
@@ -85,6 +85,17 @@ export function procSig(p: ProcState, row: RowState | undefined, name: (slotId: 
   ].join('\u0001')
 }
 
+/**
+ * Who stopped a process and why, for its row in the closed view: "parado por você · motivo: deploy", "encerrou sozinho (1)",
+ * "caiu com o anfitrião". The panel's current name when it is known.
+ */
+export function stopNote(p: ProcState, name: (slotId: string) => string | undefined): string {
+  const by = p.stoppedBy
+  const who = !by ? '' : by.kind === 'app' ? 'você' : by.kind === 'external' ? by.label ?? by.user ?? 'externo' : (by.slotId ? name(by.slotId) : undefined) ?? by.name ?? by.slotId ?? 'painel'
+  const base = by && p.status === 'stopped' ? `parado por ${who}` : statusText(p)
+  return p.reason ? `${base} · motivo: ${p.reason}` : base
+}
+
 /** A process as the mold shows it. */
 export function procRecord(p: ProcState, row: RowState | undefined, name: (slotId: string) => string | undefined, now: number): ResourceRecord {
   const mb = memoryOf(p)
@@ -92,7 +103,7 @@ export function procRecord(p: ProcState, row: RowState | undefined, name: (slotI
   return {
     id: p.name, owner: groupOwner(p), state: isLive(p) ? 'active' : 'closed', title: p.name,
     sub: p.card.purpose || commandLine(p.card), at: procAt(p), sig: procSig(p, row, name, now),
-    ...(mb !== undefined ? { bytes: mb * MB } : {}), ...(badge ? { badge } : {}),
+    ...(mb !== undefined ? { bytes: mb * MB } : {}), ...(badge ? { badge } : {}), ...(isLive(p) ? {} : { closedNote: stopNote(p, name) }),
   }
 }
 

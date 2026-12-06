@@ -371,7 +371,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       sysmem: pad.view === 'procs' ? text(sys) : '',
       sysmemFreeMB: Number(sys?.dataset.freeMb ?? NaN),
       summary: view.header,
-      trash: text(root.querySelector('.rpad-trash-text')),
+      footer: view.footer,
       empty: empty && !empty.hidden ? text(empty) : '',
       badge: pads.attentionCount() ? { count: pads.attentionCount() } : null,
       groups,

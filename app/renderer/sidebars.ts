@@ -9,7 +9,7 @@
 // desks (desk-set.ts) and the closed drawer (drawer.ts). Moving a pad to the other side only changes its position. The
 // side bar itself (strip, the slot the pad covers, the sash) is in the flex row beside #dock, so an open pad takes its
 // width from the desks and a closed one gives it back.
-import type { ContextMenuEntry, ContextMenuRow, PadType, PadView } from './ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, PadCrumb, PadType, PadView } from './ext-api.ts'
 import { countLabel, type Badge } from './seal-rules.ts'
 
 import { padContextText } from './pad-head-rules.ts'
@@ -94,6 +94,8 @@ export class SideBars {
   private readonly contexts = new WeakMap<HTMLElement, string>()
   /** The core's bar of each wrapper that has one, in its card or out of it (see hostTabs). */
   private readonly heads = new WeakMap<HTMLElement, HTMLElement>()
+  /** The trail painted in each header (see paintCrumb): its elements and the view's crumb now. */
+  private readonly crumbs = new WeakMap<HTMLElement, { back: HTMLButtonElement; sep: HTMLElement; item: HTMLElement; crumb: PadCrumb }>()
   /** The view keys whose view is being created right now (see ensureView). */
   private readonly creating = new Set<string>()
   /** A per-panel pad shown while no panel has the focus: just the blank view saying so (one per pad, no state). */
@@ -806,6 +808,58 @@ export class SideBars {
   }
 
   /**
+   * An inner view's trail where the pad's name is: '‹ Name / item'. The ‹ and the name go back (the view's `back`), and so
+   * does Esc pressed on the bar. Writes only what changed; the trail lives in the header, so a frames pad's header taken out
+   * and put back keeps it.
+   */
+  private paintCrumb(head: HTMLElement, crumb: PadCrumb | undefined): void {
+    const title = head.querySelector<HTMLElement>(':scope > .pad-title')
+    if (!title) return
+    let parts = this.crumbs.get(head)
+    if (!crumb) {
+      if (!parts) return
+      parts.back.remove(); parts.sep.remove(); parts.item.remove()
+      title.classList.remove('is-crumb')
+      title.removeAttribute('role'); title.removeAttribute('tabindex'); title.removeAttribute('title')
+      this.crumbs.delete(head)
+      return
+    }
+    if (!parts) {
+      const back = document.createElement('button')
+      back.type = 'button'
+      back.className = 'pad-crumb-back'
+      back.textContent = '‹'
+      back.title = 'Voltar à lista (Esc)'
+      back.setAttribute('aria-label', 'Voltar à lista')
+      const sep = document.createElement('span')
+      sep.className = 'pad-crumb-sep'
+      sep.textContent = '/'
+      const item = document.createElement('span')
+      item.className = 'pad-crumb-item'
+      const made = { back, sep, item, crumb }
+      parts = made
+      const go = (): void => { made.crumb.back() }
+      back.addEventListener('click', go)
+      title.addEventListener('click', () => { if (this.crumbs.get(head) === made) go() })
+      head.addEventListener('keydown', ev => {
+        if (ev.key !== 'Escape' || this.crumbs.get(head) !== made) return
+        ev.preventDefault(); ev.stopPropagation(); go()
+      })
+      this.crumbs.set(head, made)
+    }
+    parts.crumb = crumb
+    if (!parts.back.isConnected) {
+      title.before(parts.back)
+      title.after(parts.sep, parts.item)
+      title.classList.add('is-crumb')
+      title.setAttribute('role', 'button')
+      title.tabIndex = 0
+      title.title = 'Voltar à lista'
+    }
+    if (parts.item.textContent !== crumb.item) { parts.item.textContent = crumb.item; parts.item.title = crumb.item }
+  }
+
+  /**
    * A pad that holds panes shows their tabs in its bar: `hosted` while its view's tab strip is the bar. The core's own bar
    * leaves the card then, and comes back, drawn again, when the view has no tab left.
    */
@@ -863,6 +917,10 @@ export class SideBars {
         menuItems: () => this.host.padMenuItems(pad.id),
         setMenuHosted: hosted => { if (pad.frames) this.hostTabs(wrapper, hosted, bar, deskId, panelId) },
         menuChanged: () => bar.refresh(),
+        setCrumb: crumb => {
+          const head = this.heads.get(wrapper)
+          if (head) this.paintCrumb(head, crumb)
+        },
         setContext: text => {
           const next = text || undefined
           if (this.contexts.get(wrapper) === next) return

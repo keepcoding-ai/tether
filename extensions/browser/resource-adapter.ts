@@ -35,7 +35,7 @@ export function closedRecord(c: ClosedTab): ResourceRecord {
   const address = shortAddress(c.url)
   return {
     id: c.id, owner: c.ownerSlotId, state: isReserved(c) ? 'deleted' : 'closed',
-    title: c.title || address || 'Guia', sub: `${address} · ${closedByText(c.by)}`, at: entryClock(c),
+    title: c.title || address || 'Guia', sub: address, closedNote: closedByText(c.by), at: entryClock(c),
   }
 }
 

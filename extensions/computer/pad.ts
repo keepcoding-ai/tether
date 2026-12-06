@@ -15,7 +15,7 @@
 import { createResourcePad, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
 import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import type { ContextMenuEntry, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
-import type { ResourceCounts } from '../../app/shared/resource-life.ts'
+import { RETENTION_KEY, retentionDaysOf, type ResourceCounts } from '../../app/shared/resource-life.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { ComputerLastAction, ComputerState, ComputerStatus } from './control.ts'
 import type { LogPage } from './journal.ts'
@@ -110,6 +110,9 @@ export class ComputerPads {
 
   /** Where an answer of the daemon goes: main too, not only the pads (renderer.ts). */
   private readonly publish: (state: ComputerState | null) => void
+
+  /** How many days a closed session stays (the closed footer's "somem em N dias"). */
+  retentionDays(): number { return retentionDaysOf(this.ui.settings.get<number>(RETENTION_KEY)) }
 
   constructor(ui: TetherUi, publish: (state: ComputerState | null) => void) {
     this.ui = ui
@@ -455,6 +458,9 @@ class ThumbLoader {
   dispose(): void { this.io?.disconnect() }
 }
 
+/** A closed session's own action in the closed view: its replay. */
+const CLOSED_ACTIONS = [{ id: 'view', label: 'Ver' }] as const
+
 class Pad implements PadView {
   readonly element = el('div', 'cu-pad')
   visible = true
@@ -500,6 +506,12 @@ class Pad implements PadView {
         },
       },
       renderDetail: (r, body) => this.openReplay(r, body),
+      closedActions: () => CLOSED_ACTIONS,
+      onClosedAction: r => this.mold.openDetail(r.id),
+      retentionDays: () => pads.retentionDays(),
+      setCrumb: c => host.setCrumb?.(c),
+      filterId: 'computer.pad-filter',
+      onMode: m => { this.element.classList.toggle('is-inner', m !== 'list') },
     })
     this.element.append(this.head, this.emptyEl, this.mold.element)
     pads.add(this)
@@ -597,7 +609,7 @@ class Pad implements PadView {
     return m ? Number(m[1]) : 0
   }
 
-  menu(): ContextMenuEntry[] { return this.pads.menu() }
+  menu(): ContextMenuEntry[] { return [...this.pads.menu(), ...this.mold.menuEntries()] }
   serialize(): unknown { return this.mold.serialize() }
 
   focus(): void { this.mold.focus() }

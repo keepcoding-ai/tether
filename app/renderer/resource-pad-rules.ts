@@ -1,7 +1,8 @@
-// The pure rules of the agent-resources pad mold (resource-pad.ts): what a record is, how records group by agent and order
-// inside a group, the texts of the header, the group summaries and the reserve, the virtual window's arithmetic and the
-// adapter each adopting pad implements over its own lifecycle API (app/shared/resource-life.ts: counts, the reserve, restore,
-// empty now; plus "Liberar", an agent's closed resources to the reserve). No DOM: the unit tests run these as they are.
+// The pure rules of the agent-resources pad mold (resource-pad.ts): what a record is, how open records group by agent and order
+// inside a group, the inner views and the bar's trail, the closed ones (footer, rows, "Limpar"), the requests (strip, queue
+// grouped by kind, identical asks merged), the virtual window's arithmetic and the adapter each adopting pad implements over
+// its own lifecycle API (app/shared/resource-life.ts; "Limpar" and a closed row's ✕ are its release). No DOM: the unit
+// tests run these as they are.
 import type { LifeState, ResourceCounts } from '../shared/resource-life.ts'
 import { wordFilter } from './word-filter.ts'
 
@@ -26,19 +27,20 @@ export interface ResourceRecord {
    * mold redraws a row when any shown field or this changes, and leaves it alone otherwise.
    */
   sig?: string
+  /** A closed record: who closed it and why ("fechou ao terminar", "prazo vencido", "você fechou"), as the pad knows it. */
+  closedNote?: string
 }
 
 /** 'size': the heaviest first (a record's `bytes`: the space on disk, a process' memory). */
 export type ResourceSort = 'recent' | 'name' | 'size'
-export type ResourceShow = 'all' | 'active' | 'closed'
-/** What the one filter icon of the header sets. */
-export interface ResourceView { sort: ResourceSort; show: ResourceShow; text: string }
-export const DEFAULT_VIEW: ResourceView = { sort: 'recent', show: 'all', text: '' }
-/** The sorts the filter icon offers, the first one the default (a pad may offer others: Processos sorts by name or memory). */
+/** What "Buscar e filtrar…" (in the pad's "⋯") sets: the order inside a group and the words a row must have. */
+export interface ResourceView { sort: ResourceSort; text: string }
+export const DEFAULT_VIEW: ResourceView = { sort: 'recent', text: '' }
+/** The sorts the filter offers, the first one the default (a pad may offer others: Processos sorts by name or memory). */
 export const DEFAULT_SORTS: readonly { id: ResourceSort; label: string }[] = [{ id: 'recent', label: 'Mais recentes' }, { id: 'name', label: 'Nome' }]
-export const viewIsDefault = (v: ResourceView, defaultSort: ResourceSort = 'recent'): boolean => v.sort === defaultSort && v.show === 'all' && v.text.trim() === ''
-/** Text or a state filter on: groups show only what matches. */
-export const isFiltering = (v: ResourceView): boolean => v.show !== 'all' || v.text.trim() !== ''
+export const viewIsDefault = (v: ResourceView, defaultSort: ResourceSort = 'recent'): boolean => v.sort === defaultSort && v.text.trim() === ''
+/** Words typed: groups show only what matches (and open by themselves). */
+export const isFiltering = (v: ResourceView): boolean => v.text.trim() !== ''
 
 /** Singular and plural of each state, per pad: guias "abertas/fechadas", processos "rodando/parados". */
 export interface ResourceWords {
@@ -50,13 +52,6 @@ export const DEFAULT_WORDS: ResourceWords = { active: ['ativo', 'ativos'], close
 
 export const countWord = (n: number, [one, many]: readonly [string, string]): string => `${n} ${n === 1 ? one : many}`
 
-/** A group's summary: '3 abertas · 12 fechadas' (a zero part is left out). */
-export function groupSummary(active: number, closed: number, words: ResourceWords): string {
-  const parts: string[] = []
-  if (active > 0) parts.push(countWord(active, words.active))
-  if (closed > 0) parts.push(countWord(closed, words.closed))
-  return parts.join(' · ')
-}
 
 /** Bytes in pt-BR: '0 B', '512 B', '1,5 KB', '12,3 MB', '1,1 GB'. */
 export function formatBytes(n: number): string {
@@ -71,27 +66,132 @@ export function formatBytes(n: number): string {
 /** What the header counts: the lifecycle's numbers and, when the pad knows it, the space used. */
 export interface PadCounts extends ResourceCounts { bytes?: number }
 
-/** The header: '3 ativos · 12 fechados · 4 reservados · 12,3 MB'. */
-export function headerText(c: PadCounts, words: ResourceWords): string {
-  const parts = [countWord(c.active, words.active), countWord(c.closed, words.closed), countWord(c.reserved, words.reserved)]
-  if (c.bytes !== undefined) parts.push(formatBytes(c.bytes))
-  return parts.join(' · ')
-}
+/** The pad bar's context while the list shows: '3 abertas' (nothing at zero: the empty list says it). */
+export const contextText = (active: number, words: ResourceWords): string => (active > 0 ? countWord(active, words.active) : '')
 
-export const TRASH_LABEL = 'Lixeira'
-export const EMPTY_NOW = 'Esvaziar agora'
-export const EMPTY_CONFIRM = 'Esvaziar'
-export const CANCEL = 'Cancelar'
-export const RESTORE = 'Restaurar'
-export const RELEASE = 'Liberar'
-export const BACK = '← voltar'
-export const RELEASE_TITLE = 'Manda os fechados deste agente para a lixeira (dá para restaurar até expirar)'
-/** The inline question of "Esvaziar agora". */
-export const emptyQuestion = (n: number, words: ResourceWords): string => `Apagar ${countWord(n, words.reserved)} para sempre?`
-export const trashButtonText = (reserved: number): string => (reserved > 0 ? `${TRASH_LABEL} · ${reserved}` : TRASH_LABEL)
-export const TRASH_EMPTY = 'A lixeira está vazia.'
 export const LIST_EMPTY = 'Nenhum recurso.'
 export const LIST_NO_MATCH = 'Nada com esse filtro.'
+export const FILTER_LABEL = 'Buscar e filtrar…'
+/** The group of the person's own resources: always first, by this name. */
+export const PERSON_GROUP = 'Suas'
+
+// ── Inner views: the list, a record's detail, the closed ones and the requests, with the bar's trail ──────────────────────
+
+export type PadMode = 'list' | 'detail' | 'closed' | 'requests'
+export const CLOSED_TITLE = 'Fechados'
+export const REQUESTS_TITLE = 'Pedidos'
+/** The item of the bar's trail ("‹ Computador / stacking-input"): none while the list shows. */
+export function crumbItem(mode: PadMode, detailTitle: string | undefined): string | undefined {
+  if (mode === 'detail') return detailTitle || '…'
+  if (mode === 'closed') return CLOSED_TITLE
+  if (mode === 'requests') return REQUESTS_TITLE
+  return undefined
+}
+
+// ── Closed ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export const CLEAR = 'Limpar'
+export const CLEAR_TITLE = 'Tira todos os fechados daqui'
+export const REMOVE_ONE = 'Tirar só este'
+export const CLOSED_NONE = 'Nenhum fechado.'
+export const daysText = (days: number): string => (days === 1 ? '1 dia' : `${days} dias`)
+/** The footer and the closed view's note: 'somem em 30 dias' (the retention the person set). */
+export const fadeText = (days: number): string => `somem em ${daysText(days)}`
+/** The closed view's top line. */
+export const closedLead = (days: number): string => `Fechados pelo agente, por prazo vencido ou por você. Somem sozinhos em ${daysText(days)}.`
+/** A closed row's second line: who owned it, what it was, who closed it and why, when ('knot-m7 · 12 min · prazo vencido · 14:02'). */
+export function closedDetail(r: ResourceRecord, ownerName: string, now: number): string {
+  return [ownerName, r.sub, r.closedNote || 'fechado', shortTime(r.at, now)].filter(Boolean).join(' · ')
+}
+/** The order of the closed view: the newest first, the id last (a total order: binary search finds a record). */
+export const compareClosed = (a: ResourceRecord, b: ResourceRecord): number => b.at - a.at || idOrder(a.id, b.id)
+/** "Limpar": the closed ids by owner (the adapter takes one agent at a time). */
+export function idsByOwner(items: Iterable<ResourceRecord>): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  for (const r of items) {
+    let ids = out.get(r.owner)
+    if (!ids) out.set(r.owner, ids = [])
+    ids.push(r.id)
+  }
+  return out
+}
+
+// ── Requests: what only the person can decide ─────────────────────────────────────────────────────────────────────────
+
+/** One thing an agent needs from the person (a login, a confirmation, an error that stopped it). */
+export interface PadRequest {
+  id: string
+  /** One of the pad's RequestKind ids. */
+  kind: string
+  /** The agent asking (a slot id). */
+  owner: string
+  /** What it is about ('github.com', 'Enviar formulário em fly.io'). */
+  title: string
+  /** Why the agent asks ('abrir o PR do provedor'). */
+  sub?: string
+  /** Requests with the same kind and key are the same ask (one site, one login): they merge into one row. Default: the id. */
+  key?: string
+}
+
+/** How a pad names and answers one kind of request. */
+export interface RequestKind {
+  id: string
+  /** 'login'/'logins'. */
+  label: readonly [string, string]
+  /** The group's title in the queue ('Logins'); default: the plural, capitalized. */
+  title?: string
+  /** A row's button ('Entrar'); none: the row only opens. */
+  act?: string
+  /** The button of a row that merged several agents' asks ('Entrar uma vez'); default: `act`. */
+  actMerged?: string
+  /** The group's batch button ('Abrir todos', 'Recusar todas'); none: no batch. */
+  batch?: string
+}
+
+/** A queue row: one ask, or several agents' identical asks merged. */
+export interface RequestRow { key: string; kind: string; title: string; sub?: string; ids: string[]; owners: string[] }
+export interface RequestGroup { kind: RequestKind; count: number; rows: RequestRow[] }
+
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+const kindOf = (kinds: readonly RequestKind[], id: string): RequestKind => kinds.find(k => k.id === id) ?? { id, label: ['pedido', 'pedidos'] }
+
+/**
+ * The queue: one group per kind (the pad's order of kinds, unknown kinds after), each with its asks merged by key (the first
+ * ask's text; the owners in order of arrival, once each). `count` is the asks, not the rows.
+ */
+export function groupRequests(list: readonly PadRequest[], kinds: readonly RequestKind[]): RequestGroup[] {
+  const groups = new Map<string, { kind: RequestKind; count: number; rows: Map<string, RequestRow> }>()
+  for (const k of kinds) groups.set(k.id, { kind: k, count: 0, rows: new Map() })
+  for (const r of list) {
+    let g = groups.get(r.kind)
+    if (!g) groups.set(r.kind, g = { kind: kindOf(kinds, r.kind), count: 0, rows: new Map() })
+    g.count++
+    const key = r.key ?? `id:${r.id}`
+    const row = g.rows.get(key)
+    if (row) {
+      row.ids.push(r.id)
+      if (!row.owners.includes(r.owner)) row.owners.push(r.owner)
+    } else g.rows.set(key, { key, kind: r.kind, title: r.title, ...(r.sub ? { sub: r.sub } : {}), ids: [r.id], owners: [r.owner] })
+  }
+  const out: RequestGroup[] = []
+  for (const g of groups.values()) if (g.count > 0) out.push({ kind: g.kind, count: g.count, rows: [...g.rows.values()] })
+  return out
+}
+
+export const requestGroupTitle = (k: RequestKind): string => k.title ?? cap(k.label[1])
+/** The strip at the top: '⚠ 7 pedidos · 5 logins · 2 confirmações' (empty when there is none: the strip hides). */
+export function requestStripText(groups: readonly RequestGroup[]): string {
+  const total = groups.reduce((n, g) => n + g.count, 0)
+  if (total === 0) return ''
+  return [`⚠ ${countWord(total, ['pedido', 'pedidos'])}`, ...groups.map(g => countWord(g.count, g.kind.label))].join(' · ')
+}
+/** A merged row's second line: the agents asking ('knot-m7, soul-context') or the one agent and why. */
+export function requestDetail(row: RequestRow, ownerName: (owner: string) => string): string {
+  if (row.owners.length > 1) return row.owners.map(ownerName).join(', ')
+  return [ownerName(row.owners[0] ?? ''), row.sub].filter(Boolean).join(' · ')
+}
+/** A row's button: the merged label when several agents asked the same. */
+export const requestAct = (k: RequestKind, row: RequestRow): string | undefined => (row.ids.length > 1 ? k.actMerged ?? k.act : k.act)
 
 /** The time a row shows: the hour today, the day otherwise (no timer: the text is right when drawn and stays true). */
 export function shortTime(at: number, now: number): string {
@@ -152,10 +252,8 @@ export function removeSorted<T>(arr: T[], item: T, cmp: (a: T, b: T) => number):
   return i
 }
 
-/** Whether a record passes the view's filter (the state; the text over title, address and badge). */
+/** Whether a record passes the view's filter (the text over title, address and badge). */
 export function matchesView(r: ResourceRecord, v: ResourceView): boolean {
-  if (v.show === 'active' && r.state !== 'active') return false
-  if (v.show === 'closed' && r.state !== 'closed') return false
   const q = v.text.trim()
   if (!q) return true
   return wordFilter(q, r.title) !== null || (!!r.sub && wordFilter(q, r.sub) !== null) || (!!r.badge && wordFilter(q, r.badge) !== null)
@@ -164,10 +262,8 @@ export function matchesView(r: ResourceRecord, v: ResourceView): boolean {
 /** Whether two versions of a record show the same: no redraw when true. Field by field, never a serialization. */
 export const sameRecord = (a: ResourceRecord, b: ResourceRecord): boolean =>
   a.id === b.id && a.owner === b.owner && a.state === b.state && a.title === b.title && a.sub === b.sub && a.at === b.at &&
-  a.bytes === b.bytes && a.badge === b.badge && a.sig === b.sig
+  a.bytes === b.bytes && a.badge === b.badge && a.sig === b.sig && a.closedNote === b.closedNote
 
-/** The ids "Liberar" sends to the reserve: the group's closed records (active ones are the agent's, still in use). */
-export const releasableIds = (items: readonly ResourceRecord[]): string[] => items.filter(r => r.state === 'closed').map(r => r.id)
 
 // ── The virtual window ──────────────────────────────────────────────────────────────────────────────────────────────────
 // Rows have one fixed height, so the window is arithmetic: no row is measured.
