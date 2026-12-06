@@ -1,130 +1,114 @@
-// A process' row in the pad "Processos" (the mold's `row`, app/renderer/resource-pad.ts): five fixed lines, one height for
-// every row (the virtual list places rows by arithmetic):
-//   1. the state's mark, the name, "visto de longe", when (with the expiry of one stopped long ago);
-//   2. what it is for (else its command, dim);
-//   3. the ports (links while they listen), the memory, "Pode liberar memória", the ficha (cuida, precisam, espere);
-//   4. who started it, who stopped it and why, who uses it until when;
-//   5. the actions in view (pad-row-actions.ts) and the row's own line: a refusal, the wait for uses, why it failed.
-// A bind writes only what changed: each cell's text is compared, and a line made of chips or links (ports, ficha, people) is
-// rebuilt only when its own signature changed. A memory sample changes the memory cell's text and nothing else; the time is
-// written by the pad's clock (pad.ts), never by a redraw.
+// A process' row in the pad "Processos" (the mold's `row`, app/renderer/resource-pad.ts), on the model of the management pads:
+// one row per process, two lines of one fixed height (the virtual list places rows by arithmetic):
+//   - the state's dot (running, asks for attention or has a problem, down), the name, "visto de longe";
+//   - dim below: the ports and the lease with its reason (running), or when and how it went down; a refusal, the wait for
+//     uses or why it failed take that line's place;
+//   - on the right the memory, or the problem's badge ("porta", "memória");
+//   - the actions on hover or focus, in the same row (the core's action bar: Ver saída, Parar/Iniciar, ⋯).
+// A bind writes only what changed (each cell's text compared); the time of a stopped one is written by the pad's clock (pad.ts).
 import { icon } from '../../app/renderer/icons.ts'
-import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
+import type { ProcState } from '../../src/daemon/procs.ts'
 import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
-import { activeWait } from '../../src/daemon/proc-texts.ts'
 import { type CardParts, el } from './card-parts.ts'
 import { bindRowActions, createRowActions, disposeRowActions, type RowBarHost } from './pad-row-actions.ts'
 import type { RowState } from './pad-records.ts'
+import { leaseLine, portsLine } from './pad-problems.ts'
 import { procAfarBadge } from './proc-afar.ts'
-import { canFreeMemory, commandLine, FREE_MEMORY_TEXT, FREE_MEMORY_TIP, markOf, memoryLabel, waitingText, whenLine } from './proc-rules.ts'
+import { isLive, markOf, memoryLabel, waitingText, whenLine } from './proc-rules.ts'
 
-/** Five lines of 17 px and the row's padding. */
-export const PROC_ROW = 96
+/** The mold's row: 36 px of two lines plus 8 px between rows. */
+export const PROC_ROW = 44
 
 export interface ProcRowHost {
   proc(name: string): ProcState | undefined
   row(name: string): RowState | undefined
   parts: CardParts
   retentionDays(): number
-  /** An agent's pane name now, for the chips' signature (a rename redraws the chip). */
+  /** An agent's pane name now. */
   agentName(slotId: string): string | undefined
+  /** The badge of an open problem on this process ('porta', 'memória'), '' for none. */
+  problem(name: string): string
   /** The rows of the row's action bar and its menus. */
   bar: RowBarHost
 }
 
-type Line = HTMLElement & { _sig?: string }
-
 const setText = (e: HTMLElement, text: string): void => { if (e.textContent !== text) e.textContent = text }
 const setHidden = (e: HTMLElement, hidden: boolean): void => { if (e.hidden !== hidden) e.hidden = hidden }
 const setAttr = (e: HTMLElement, name: string, value: string): void => { if (e.getAttribute(name) !== value) e.setAttribute(name, value) }
-/** Rebuilds a line's children only when what it shows changed. */
-function rebuild(line: Line, sig: string, build: () => void): void {
-  if (line._sig === sig) return
-  line._sig = sig
-  line.replaceChildren()
-  build()
-}
 
 export function procRow(host: ProcRowHost): { create(): HTMLElement; bind(content: HTMLElement, r: ResourceRecord): void; dispose(content: HTMLElement): void } {
-  const by = (a: ProcAuthor | undefined): string => (a ? `${a.kind}/${a.slotId ?? ''}/${a.name ?? ''}/${a.label ?? a.user ?? ''}/${a.slotId ? host.agentName(a.slotId) ?? '' : ''}` : '')
   return {
     create(): HTMLElement {
       const box = el('div', 'pr-r')
+      const mark = el('span', 'pr-mark')
+      const main = el('div', 'pr-main')
       const l1 = el('div', 'pr-l1')
-      const when = el('span', 'pr-when')
-      when.dataset.role = 'when'
       const afar = el('span', 'pr-afar')
       afar.dataset.role = 'afar'
-      l1.append(el('span', 'pr-mark'), el('span', 'pr-name'), afar, when)
+      l1.append(el('span', 'pr-name'), afar)
       const l2 = el('div', 'pr-l2')
-      const purpose = el('span', 'pr-purpose')
-      purpose.dataset.role = 'purpose'
-      l2.append(purpose, el('span', 'pr-cmd'))
-      const l3 = el('div', 'pr-l3')
-      l3.dataset.role = 'facts'
-      const mem = el('span', 'pr-fact pr-mem')
+      const sub = el('span', 'pr-sub')
+      sub.dataset.role = 'facts'
+      const when = el('span', 'pr-when')
+      when.dataset.role = 'when'
+      l2.append(sub, when, el('span', 'pr-status'))
+      main.append(l1, l2)
+      const right = el('span', 'pr-right')
+      const mem = el('span', 'pr-mem')
       mem.dataset.role = 'memory'
-      const suggest = el('span', 'pr-fact pr-suggest')
-      suggest.dataset.role = 'free-memory'
-      suggest.title = FREE_MEMORY_TIP
-      const ficha = el('span', 'pr-fact pr-ficha')
-      ficha.dataset.role = 'ficha'
-      l3.append(el('span', 'pr-fact pr-ports'), mem, suggest, ficha)
-      const l4 = el('div', 'pr-l4')
-      l4.dataset.role = 'people'
-      const l5 = el('div', 'pr-l5')
-      l5.append(createRowActions(host.bar), el('span', 'pr-status'))
-      box.append(l1, l2, l3, l4, l5)
+      const badge = el('span', 'pr-badge')
+      badge.dataset.role = 'problem'
+      right.append(badge, mem)
+      const hov = el('span', 'pr-hov')
+      hov.append(createRowActions(host.bar))
+      box.append(mark, main, right, hov)
       return box
     },
     dispose(box: HTMLElement): void {
-      const acts = box.lastElementChild?.firstElementChild
-      if (acts instanceof HTMLElement) disposeRowActions(acts)
+      const acts = box.querySelector<HTMLElement>('.pr-acts')
+      if (acts) disposeRowActions(acts)
     },
     bind(box: HTMLElement, r: ResourceRecord): void {
       const p = host.proc(r.id)
       if (!p) return
       const row = host.row(p.name)
       const now = Date.now()
+      const problem = host.problem(p.name)
       if (box.dataset.proc !== p.name) box.dataset.proc = p.name
       if (box.dataset.status !== p.status) box.dataset.status = p.status
-      const tip = p.card.description ?? ''
+      const tip = p.card.description ?? p.card.purpose ?? ''
       if (box.title !== tip) box.title = tip
-      const [l1, l2, l3, l4, l5] = box.children as unknown as HTMLElement[]
-      // 1
-      const [mark, name, afar, when] = l1!.children as unknown as HTMLElement[]
-      if (mark!.dataset.mark !== markOf(p)) {
-        mark!.dataset.mark = markOf(p)
+      const [mark, main, right, hov] = box.children as unknown as HTMLElement[]
+      const m = problem ? 'warn' : markOf(p)
+      if (mark!.dataset.mark !== m) {
+        mark!.dataset.mark = m
         mark!.replaceChildren()
-        if (markOf(p) === 'warn') mark!.append(icon('warning'))
+        if (m === 'warn' && !isLive(p)) mark!.append(icon('warning'))
       }
+      const [l1, l2] = main!.children as unknown as HTMLElement[]
+      const [name, afar] = l1!.children as unknown as HTMLElement[]
       setText(name!, p.name)
       const far = procAfarBadge(p)
       setHidden(afar!, !far)
       if (far) { setText(afar!, far.text); afar!.className = `pr-afar ${far.kind}`; afar!.title = far.tip; setAttr(afar!, 'aria-label', far.tip) }
-      setText(when!, whenLine(p, now, host.retentionDays()))
-      // 2
-      const [purpose, cmd] = l2!.children as unknown as HTMLElement[]
-      const what = p.card.purpose ?? ''
-      setText(purpose!, what)
-      if (purpose!.title !== what) purpose!.title = what
-      setText(cmd!, what ? '' : commandLine(p.card))
-      // 3
-      const [ports, mem, suggest, ficha] = l3!.children as unknown as Line[]
-      rebuild(ports!, (p.ports ?? p.card.ports.map(port => ({ port, listening: false }))).map(x => `${x.port}${x.listening ? '+' : ''}`).join(','), () => host.parts.ports(p, ports!))
-      setText(mem!, memoryLabel(p) ?? '')
-      setText(suggest!, canFreeMemory(p, now) ? FREE_MEMORY_TEXT : '')
-      const wait = activeWait(p.card, now)
-      rebuild(ficha!, `${p.card.owner ?? ''}|${(p.card.needs ?? []).map(n => `${n.who}:${n.what}`).join(',')}|${wait ? `${wait.who}:${wait.reason}:${wait.until ?? ''}` : ''}`, () => host.parts.ficha(p, ficha!))
-      // 4
-      rebuild(l4 as Line, [p.status, by(p.startedBy), by(p.stoppedBy), p.reason ?? '', ...(p.uses ?? []).map(u => `${by(u.by)}:${u.until}:${u.purpose}`)].join('|'), () => host.parts.people(p, l4!))
-      // 5
-      const [acts, status] = l5!.children as unknown as HTMLElement[]
-      bindRowActions(acts!, p, row, p.name)
+      const [sub, when, status] = l2!.children as unknown as HTMLElement[]
       const [role, text] = row?.error ? ['error', row.error] : row?.waitingUntil ? ['waiting', waitingText(row.waitingUntil)] : p.status === 'failed' && p.error ? ['failed', p.error] : ['', '']
       if ((status!.dataset.role ?? '') !== role) { if (role) status!.dataset.role = role; else delete status!.dataset.role }
       setText(status!, text)
       if (status!.title !== text) status!.title = text
+      const live = isLive(p)
+      const facts = [portsLine(p), live ? leaseLine(p) : ''].filter(Boolean).join(' · ')
+      setText(sub!, role ? '' : facts)
+      setHidden(sub!, !!role || !facts)
+      setText(when!, role || live ? '' : whenLine(p, now, host.retentionDays()))
+      setHidden(when!, !!role || live)
+      const [badge, mem] = right!.children as unknown as HTMLElement[]
+      setText(badge!, problem)
+      setHidden(badge!, !problem)
+      setText(mem!, problem ? '' : memoryLabel(p) ?? '')
+      setHidden(mem!, !!problem)
+      box.classList.toggle('is-confirm', !!row?.confirmForget)
+      bindRowActions(hov!.firstElementChild as HTMLElement, p, row, p.name)
     },
   }
 }

@@ -44,7 +44,7 @@ export const PIPE_REACH = {
   'proc-adopt': 'never', 'proc-ports': 'never', 'proc-memory': 'never', 'proc-note': 'never', 'proc-wait': 'never', 'proc-unwait': 'never',
   'proc-seen': 'never', 'proc-host': 'never', 'proc-host-stop': 'never',
   // The person's reserve of deleted processes is the app's alone (server.ts appOnly): no remote path.
-  'proc-resources': 'never', 'proc-reserved': 'never', 'proc-restore': 'never', 'proc-empty': 'never',
+  'proc-resources': 'never', 'proc-problems': 'never', 'proc-problem': 'never', 'proc-reserved': 'never', 'proc-restore': 'never', 'proc-empty': 'never',
   // A process's record, read only (RR6 6.4): `proc-attach` gives the run's scrollback and then its output, `proc-detach`
   // lets go. There is no message that writes to a process, so the class holds only what reads (REMOTE_OBSERVE_ARGS: the name, nothing else).
   'proc-attach': 'observe', 'proc-detach': 'observe',

@@ -95,6 +95,8 @@ export interface ResourcePadOptions {
   onRequest?(ids: readonly string[], kind: string, batch: boolean): void
   /** The pad bar's trail while an inner view shows (PadHost.setCrumb): without it, each inner view draws its own "← voltar". */
   setCrumb?(crumb: PadCrumb | undefined): void
+  /** The trail's item for a record's detail (default: its title): the Computador's "knot-m7 · 16:40". */
+  crumbTitle?(record: ResourceRecord): string
   /** The pad bar's context ('3 abertas', PadHost.setContext), for a pad that has no state line of its own. */
   setContext?(text: string | undefined): void
   /** The view in front changed: an inner view takes the whole pad, so the pad hides what it shows around the mold. */
@@ -164,6 +166,8 @@ export interface ResourcePad {
   setRequests(list: readonly PadRequest[]): void
   /** The agent's name changed. */
   relabel(owner: string): void
+  /** What a group's header says changed (its summary, the pad's own extra): the header is redrawn at the next frame. */
+  refreshGroup(owner: string): void
   /** Opens an agent's group (the Browser's "Ver guias do ‹agente›"); nothing when it is open already. */
   expand(owner: string): void
   /** Brings an open record's row into view (its group opened, the list back from an inner view), focused and lit a moment. */
@@ -734,7 +738,8 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   // ── Inner views ──
   function paintCrumb(): void {
     if (!opts.setCrumb) return
-    const item = crumbItem(mode, detailOf ? records.get(detailOf)?.title : undefined)
+    const rec = detailOf ? records.get(detailOf) : undefined
+    const item = crumbItem(mode, rec ? opts.crumbTitle?.(rec) ?? rec.title : undefined)
     if (item === crumbNow) return
     crumbNow = item
     opts.setCrumb(item === undefined ? undefined : { item, back })
@@ -1088,6 +1093,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     refreshCounts,
     setRequests,
     relabel,
+    refreshGroup(owner) { if (!groups.has(owner)) return; rowsList.markDirty(`g:${owner}`); listDirty = true; schedule() },
     expand(owner) { if (!ownerOpen(owner)) toggleGroup(owner) },
     reveal(id) {
       const r = records.get(id)

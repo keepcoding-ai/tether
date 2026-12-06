@@ -5,12 +5,15 @@
 // `by`: tetherd records the author as the person in the app.
 import type { Event as DaemonEvent, Reply } from '../../src/daemon/protocol.ts'
 import type { ProcEvent, ProcRecipe, ProcState } from '../../src/daemon/procs.ts'
+import type { ProcProblem } from '../../src/daemon/proc-problems.ts'
 import type { RequestBody } from '../shared/api.ts'
 import { toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 
 /** What changed: these names (absent: the whole list was read again); `reconnected`: a new connection to tetherd (watchers attach again). */
 export interface ProcsChange {
   names?: string[]
+  /** Only the problems changed (proc-problems): the list of processes did not. */
+  problems?: true
   reconnected?: boolean
 }
 
@@ -32,6 +35,7 @@ type Request = (body: RequestBody) => Promise<Reply>
 
 export class ProcsStore {
   private readonly procs = new Map<string, ProcState>()
+  private problemList: readonly ProcProblem[] = []
   private readonly listeners = new Set<(e: ProcsChange) => void>()
   private readonly watchers = new Map<string, Set<(data: string) => void>>()
   /** proc-attach requests in flight per name: a detach must not overtake them. */
@@ -66,12 +70,15 @@ export class ProcsStore {
     if (r.t !== 'ok') return
     this.procs.clear()
     for (const p of r.procs ?? []) this.procs.set(p.name, namesOnly(p))
+    const pr = await this.request({ t: 'proc-problems' })
+    this.problemList = pr.t === 'ok' ? pr.problems ?? [] : []
     this.fire({ ...(reconnected ? { reconnected } : {}) })
   }
 
   onEvent(ev: DaemonEvent): void {
     if (ev.t === 'proc') { this.procs.set(ev.proc.name, namesOnly(ev.proc)); this.fire({ names: [ev.proc.name] }) }
     else if (ev.t === 'proc-removed') { if (this.procs.delete(ev.name)) this.fire({ names: [ev.name] }) }
+    else if (ev.t === 'proc-problems') { this.problemList = ev.problems; this.fire({ problems: true }) }
     else if (ev.t === 'proc-data') for (const fn of this.watchers.get(ev.name) ?? []) fn(ev.data)
   }
 
@@ -97,6 +104,12 @@ export class ProcsStore {
   async info(name: string): Promise<Reply> {
     const r = await this.request({ t: 'proc-info', name })
     return r.t === 'ok' ? { ...r, ...(r.proc ? { proc: namesOnly(r.proc) } : {}), ...(r.events ? { events: r.events.map(eventNamesOnly) } : {}) } : r
+  }
+  problems(): readonly ProcProblem[] { return this.problemList }
+  async answerProblem(problem: string, act: { option?: string; snooze?: boolean }): Promise<Reply> {
+    const r = await this.request({ t: 'proc-problem', problem, ...act })
+    if (r.t === 'ok' && r.problems) { this.problemList = r.problems; this.fire({ problems: true }) }
+    return r
   }
   ports(): Promise<Reply> { return this.request({ t: 'proc-ports' }) }
   memory(): Promise<Reply> { return this.request({ t: 'proc-memory' }) }

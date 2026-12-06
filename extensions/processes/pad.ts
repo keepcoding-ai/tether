@@ -20,12 +20,14 @@ import { RETENTION_KEY, retentionDaysOf } from '../../app/shared/resource-life.t
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { PortRow } from '../../src/daemon/ports.ts'
 import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
+import type { ProcProblem } from '../../src/daemon/proc-problems.ts'
+import { asksYou, contextLine, groupLine, isOpenProblem, problemBadge, problemCrumb, problemRequests, PROBLEM_REQUEST_KINDS } from './pad-problems.ts'
 import { button, type CardParts, el } from './card-parts.ts'
 import { PAD_ID } from './manifest.ts'
 import { padRowAction } from './pad-row-actions.ts'
 import { PROC_ROW, procRow } from './pad-row.ts'
 import {
-  ATTENTION, ATTENTION_LABEL, NOBODY, NOBODY_LABEL, ownerSlot, PROC_SORTS, PROC_WORDS, procRecord, processesAdapter, type RowState, YOU, YOU_LABEL,
+  ATTENTION, ATTENTION_LABEL, groupOwner, NOBODY, NOBODY_LABEL, ownerSlot, PROC_SORTS, PROC_WORDS, procRecord, processesAdapter, type RowState, YOU, YOU_LABEL,
 } from './pad-records.ts'
 import { EMPTY_OPEN_TEXT, EMPTY_TEXT, isLive, portRowView, procBadge, type RowAction, systemMemoryText, whenLine } from './proc-rules.ts'
 
@@ -49,7 +51,7 @@ export interface PadActs {
   detail(name: string, host: HTMLElement, timeline: boolean): Disposable
 }
 
-interface Mine { live: boolean; mb: number; attention: boolean; slots: string[] }
+interface Mine { live: boolean; mb: number; attention: boolean; slots: string[]; owner: string }
 
 const authorSlots = (p: ProcState): string[] => {
   const out = new Set<string>()
@@ -75,6 +77,16 @@ export class ProcessPads {
   private readonly ownerSlots = new Map<string, string>()
   private live = 0
   private memMB = 0
+  /** Per owner (a group): its running processes and their memory, kept per event (the group's summary and bar). */
+  private readonly ownerLive = new Map<string, number>()
+  private readonly ownerMB = new Map<string, number>()
+  /** The problems tetherd found, by the process that carries each (src/daemon/proc-problems.ts), and the person's pick. */
+  private problems: readonly ProcProblem[] = []
+  private readonly problemOn = new Map<string, ProcProblem>()
+  private asking = 0
+  private requestsSig = ''
+  private requests: ReturnType<typeof problemRequests> = []
+  readonly picked = new Map<string, string>()
   private attention = 0
   private reserved = 0
   private reserveTimer: ReturnType<typeof setTimeout> | undefined
@@ -119,7 +131,7 @@ export class ProcessPads {
     this.reload()
     return [
       this.ui.pads.register({ id: PAD_ID, create: host => new Pad(host, this) }),
-      this.ui.procs.onDidChange(e => { if (e.names) this.apply(e.names); else this.reload() }),
+      this.ui.procs.onDidChange(e => { if (e.problems) this.applyProblems(); else if (e.names) this.apply(e.names); else this.reload() }),
       this.ui.agents.onDidChange(pane => this.agentChanged(pane.slotId)),
       this.ui.settings.onChange(RETENTION_KEY, v => { this.retention = retentionDaysOf(v); for (const v2 of this.views) v2.tick(Date.now(), true) }),
       { dispose: () => { clearTimeout(this.reserveTimer); if (this.clock) clearInterval(this.clock); if (this.memClock) clearInterval(this.memClock) } },
@@ -142,6 +154,48 @@ export class ProcessPads {
 
   retentionDays(): number { return this.retention }
   agentName(slotId: string): string | undefined { return this.ui.agents.get(slotId)?.name }
+
+  // ---- the problems ----
+
+  /** The open or recently resolved problem a process carries. */
+  problemOf(name: string): ProcProblem | undefined { return this.problemOn.get(name) }
+  /** The badge of an open problem on its row ('porta'), '' for none. */
+  problemBadgeOf(name: string): string { const p = this.problemOn.get(name); return p && isOpenProblem(p) ? problemBadge(p) : '' }
+  requestsNow(): ReturnType<typeof problemRequests> { return this.requests }
+  problemById(id: string): ProcProblem | undefined { return this.problems.find(p => p.id === id) }
+
+  /** tetherd's problems changed: the rows that carry one (before or now) are redrawn, the strip and the badge follow. */
+  private applyProblems(): void {
+    this.problems = this.ui.procs.problems()
+    const touched = new Set(this.problemOn.keys())
+    this.problemOn.clear()
+    for (const p of this.problems) {
+      const name = p.procs[0]
+      if (!name) continue
+      const cur = this.problemOn.get(name)
+      if (!cur || (isOpenProblem(p) && !isOpenProblem(cur))) this.problemOn.set(name, p)
+      touched.add(name)
+    }
+    const asking = this.problems.filter(asksYou).length
+    const changedBadge = asking !== this.asking
+    this.asking = asking
+    this.apply([...touched])
+    for (const n of touched) this.onTouch(n)
+    this.requests = problemRequests(this.problems, n => this.records.get(n)?.owner ?? NOBODY)
+    const sig = this.requests.map(r => `${r.id}\u0000${r.title}\u0000${r.owner}`).join('\u0001')
+    if (sig !== this.requestsSig) { this.requestsSig = sig; for (const v of this.views) v.mold.setRequests(this.requests) }
+    if (changedBadge) this.ui.pads.setBadge(PAD_ID, procBadge(this.attention + this.asking))
+  }
+
+  /** The person answers a problem from its detail: Aplicar (the picked option) or Adiar 1 h. */
+  async answer(id: string, act: { option?: string; snooze?: boolean }): Promise<string | undefined> {
+    const r = await this.ui.procs.answerProblem(id, act)
+    return r.t === 'error' ? r.message : undefined
+  }
+
+  groupSummary(owner: string): string { return groupLine(this.ownerLive.get(owner) ?? 0, this.ownerMB.get(owner) ?? 0) }
+  /** A group's share of the memory the running processes use (its bar), 0..1. */
+  groupShare(owner: string): number { return this.memMB > 0 ? Math.min(1, (this.ownerMB.get(owner) ?? 0) / this.memMB) : 0 }
 
   ownerLabel(owner: string): string {
     if (owner === ATTENTION) return ATTENTION_LABEL
@@ -166,6 +220,7 @@ export class ProcessPads {
     for (const p of list) seen.add(p.name)
     const gone = [...this.records.keys()].filter(n => !seen.has(n))
     this.apply(list.map(p => p.name).concat(gone))
+    this.applyProblems()
     this.askReserved()
   }
 
@@ -175,16 +230,18 @@ export class ProcessPads {
     const before = { live: this.live, attention: this.attention, memMB: this.memMB, total: this.records.size }
     let removed = false
     const owners = new Set<string>()
+    const groups = new Set<string>()
     for (const name of names) {
       const p = this.ui.procs.get(name)
-      this.forgetMine(name)
+      this.forgetMine(name, groups)
       if (!p) {
         if (this.records.delete(name)) { removed = true; for (const v of this.views) v.mold.remove(name) }
         this.rows.delete(name)
         continue
       }
-      const m: Mine = { live: isLive(p), mb: isLive(p) ? p.memoryMB ?? 0 : 0, attention: !isLive(p) && !!p.attention, slots: authorSlots(p) }
+      const m: Mine = { live: isLive(p), mb: isLive(p) ? p.memoryMB ?? 0 : 0, attention: !isLive(p) && !!p.attention, slots: authorSlots(p), owner: groupOwner(p) }
       this.mine.set(name, m)
+      this.ownerCount(m, 1, groups)
       if (m.live) this.live++
       if (m.attention) this.attention++
       this.memMB += m.mb
@@ -193,26 +250,33 @@ export class ProcessPads {
         if (!set) { this.bySlot.set(s, set = new Set()); this.slotNames.set(s, this.agentName(s)) }
         set.add(name)
       }
-      const r = procRecord(p, this.rows.get(name), s => this.agentName(s), now)
+      const r = procRecord(p, this.rows.get(name), s => this.agentName(s), now, this.problemBadgeOf(name))
       const slot = ownerSlot(p)
       if (slot && this.ownerSlots.get(r.owner) !== slot) { this.ownerSlots.set(r.owner, slot); owners.add(r.owner) }
       this.records.set(name, r)
       for (const v of this.views) v.mold.upsert(r)
     }
     for (const o of owners) for (const v of this.views) v.mold.relabel(o)
-    if (before.attention !== this.attention) {
-      this.ui.pads.setBadge(PAD_ID, procBadge(this.attention))
-      if (before.attention === 0 && this.attention > 0) for (const v of this.views) v.mold.expand(ATTENTION)
-    }
+    for (const g of groups) for (const v of this.views) v.mold.refreshGroup(g)
+    if (before.attention !== this.attention) this.ui.pads.setBadge(PAD_ID, procBadge(this.attention + this.asking))
     if (before.live !== this.live || before.memMB !== this.memMB || before.total !== this.records.size) this.pushCounts()
     for (const v of this.views) v.drawEmpty()
     if (removed) this.askReserved()
   }
 
-  private forgetMine(name: string): void {
+  /** A process' share in its owner's numbers, added (1) or taken (-1); the groups whose numbers moved are collected. */
+  private ownerCount(m: Mine, sign: 1 | -1, groups: Set<string>): void {
+    if (!m.live) return
+    this.ownerLive.set(m.owner, (this.ownerLive.get(m.owner) ?? 0) + sign)
+    this.ownerMB.set(m.owner, (this.ownerMB.get(m.owner) ?? 0) + sign * m.mb)
+    groups.add(m.owner)
+  }
+
+  private forgetMine(name: string, groups: Set<string>): void {
     const m = this.mine.get(name)
     if (!m) return
     this.mine.delete(name)
+    this.ownerCount(m, -1, groups)
     if (m.live) this.live--
     if (m.attention) this.attention--
     this.memMB -= m.mb
@@ -233,6 +297,7 @@ export class ProcessPads {
     for (const v of this.views) { v.mold.setCounts(c); v.syncContext() }
   }
   liveCount(): number { return this.live }
+  liveMB(): number { return this.memMB }
 
   private askReserved(): void {
     if (this.reserveTimer !== undefined) return
@@ -244,7 +309,7 @@ export class ProcessPads {
 
   // ---- the views ----
 
-  add(p: Pad): void { this.views.add(p); p.mold.setRecords(this.allRecords()); this.pushCounts(); if (this.attention > 0) p.mold.expand(ATTENTION) }
+  add(p: Pad): void { this.views.add(p); p.mold.setRecords(this.allRecords()); this.pushCounts(); if (this.requests.length) p.mold.setRequests(this.requests) }
   remove(p: Pad): void { this.views.delete(p); this.syncClocks() }
 
   /** The minute's clock and the machine's memory, only while a pad shows. */
@@ -324,9 +389,9 @@ export class Pad implements PadView {
       adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), words: PROC_WORDS, sorts: PROC_SORTS, className: 'pr-rpad',
       // An old board's sort ('memory') is the mold's 'size'.
       initial: { ...state, sort: state.sort === 'memory' ? 'size' : state.sort },
-      rowHeight: PROC_ROW, groupHeight: ROW_HEIGHT, overscan: 2, firstOwner: ATTENTION, emptyText: EMPTY_TEXT, emptyOpenText: EMPTY_OPEN_TEXT,
+      rowHeight: PROC_ROW, groupHeight: ROW_HEIGHT, overscan: 6, personOwner: YOU, emptyText: EMPTY_TEXT, emptyOpenText: EMPTY_OPEN_TEXT,
       onStateChange: () => host.persist(),
-      row: procRow({ proc: n => pads.ui.procs.get(n), row: n => pads.row(n), parts: pads.parts, retentionDays: () => pads.retentionDays(), agentName: s => pads.agentName(s),
+      row: procRow({ proc: n => pads.ui.procs.get(n), row: n => pads.row(n), parts: pads.parts, retentionDays: () => pads.retentionDays(), agentName: s => pads.agentName(s), problem: n => pads.problemBadgeOf(n),
         bar: { entries: n => pads.rowEntries(n), openMenu: (x, y, opener, rows, n) => { pads.rowMenu(x, y, opener, rows, n) } } }),
       onActivate: (r, target) => this.activate(r.id, target),
       onGroupActivate: (owner, target) => {
@@ -335,13 +400,19 @@ export class Pad implements PadView {
         pads.ui.agents.focus(slot)
         return true
       },
+      groupSummary: owner => pads.groupSummary(owner),
       groupExtra: {
-        create: () => el('span', 'pr-gx'),
+        create: () => { const x = el('span', 'pr-gx'); const bar = el('span', 'pr-gbar'); bar.append(el('i', '')); x.append(bar); return x },
         bind: (box, g) => {
+          const share = pads.groupShare(g.owner)
+          const bar = box.firstElementChild as HTMLElement
+          bar.hidden = share <= 0
+          const w = `${Math.round(share * 100)}%`
+          const fill = bar.firstElementChild as HTMLElement
+          if (fill.style.width !== w) fill.style.width = w
           const slot = pads.ownerPane(g.owner)
           const row = box.parentElement
           row?.classList.toggle('is-agent', !!slot)
-          row?.classList.toggle('is-attention', g.owner === ATTENTION)
           const owner = row?.querySelector<HTMLElement>('.rpad-owner')
           if (owner) owner.title = slot ? `Ir para o painel de ${pads.ownerLabel(g.owner)}` : ''
         },
@@ -353,8 +424,11 @@ export class Pad implements PadView {
         const d = pads.detail(r.id, body, timeline)
         return { dispose: () => { d.dispose(); if (this.detailName === r.id) this.detailName = undefined } }
       },
-      // A stopped process that asks for attention stays in its group (first) until someone looks at it.
-      listed: r => r.state === 'active' || r.owner === ATTENTION,
+      // A stopped process that asks for attention, or carries an open problem, stays in its group until it is looked at or solved.
+      listed: r => r.state === 'active' || !!r.keep,
+      requestKinds: PROBLEM_REQUEST_KINDS,
+      onRequest: ids => { const p = pads.problemById(ids[0] ?? ''); if (p?.procs[0]) this.openDetail(p.procs[0]) },
+      crumbTitle: r => { const p = pads.problemOf(r.id); return p && isOpenProblem(p) ? `${r.title} · ${problemCrumb(p)}` : r.title },
       closedActions: () => CLOSED_ACTIONS,
       onClosedAction: (r, act) => { if (act === 'start') pads.act(r.id, 'start'); else this.openDetail(r.id) },
       retentionDays: () => pads.retentionDays(),
@@ -391,8 +465,7 @@ export class Pad implements PadView {
 
   /** The header's context: how many are running ("3 rodando"), nothing at zero. */
   syncContext(): void {
-    const n = this.pads.liveCount()
-    this.host.setContext(n ? `${n} rodando` : undefined)
+    this.host.setContext(contextLine(this.pads.liveCount(), this.pads.liveMB()))
   }
 
   /** The header's context set by hand (the E2E of the header's room). */
@@ -417,7 +490,7 @@ export class Pad implements PadView {
     for (const box of this.mold.element.querySelectorAll<HTMLElement>('.rpad-list .pr-r')) {
       const p = this.pads.ui.procs.get(box.dataset.proc ?? '')
       const cell = box.querySelector<HTMLElement>('.pr-when')
-      if (!p || !cell) continue
+      if (!p || !cell || isLive(p)) continue
       const text = whenLine(p, now, days)
       if (cell.textContent !== text) { cell.textContent = text; n++ }
     }

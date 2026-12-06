@@ -20,7 +20,9 @@ import {
   othersUses, rowActions, type MenuAction, type RowAction, WAIT_MS, waitingText, whenText,
 } from './proc-rules.ts'
 import { button, cardParts, el } from './card-parts.ts'
-import { ATTENTION } from './pad-records.ts'
+import { ATTENTION, ownerKey, YOU_LABEL } from './pad-records.ts'
+import { fichaRows } from './pad-problems.ts'
+import { fichaGrid, problemView } from './pad-problem-view.ts'
 import { ProcessPads } from './pad.ts'
 import { rowBarStats } from './pad-row-actions.ts'
 import { ProcessView, type ProcessSnapshot } from './process-view.ts'
@@ -228,7 +230,20 @@ export function activate(ui: TetherUi): IDisposable[] {
     tl.dataset.action = 'timeline'
     top.append(tl)
     const lines: HTMLElement[] = [top]
-    if (p) {
+    if (p && where === 'detail') {
+      // The model's detail: the problem it carries (if any), then the ficha; the output follows (process-view.ts).
+      const problem = pads.problemOf(p.name)
+      if (problem) lines.push(problemView(problem, { picked: pads.picked, answer: (id, act) => pads.answer(id, act), who: (slotId, said) => (slotId && ui.agents.get(slotId) ? ui.agents.nameOf(slotId) : said) }))
+      const owner = pads.ownerLabel(ownerKey(p))
+      const port = problem?.kind === 'port' && problem.state !== 'resolved' ? Number(problem.id.slice(5)) : undefined
+      lines.push(fichaGrid(fichaRows(p, owner === YOU_LABEL ? 'você' : owner, port)))
+      const r = pads.row(p.name)
+      if (r?.waitingUntil) lines.push(el('div', 'pr-wait', waitingText(r.waitingUntil)))
+      if (r?.error) lines.push(el('div', 'pr-err', r.error))
+      if (p.status === 'failed' && p.error) lines.push(el('div', 'pr-err', p.error))
+      lines.push(cardActions(p, where, sink))
+      card.title = p.card.description ?? ''
+    } else if (p) {
       const purpose = fichaView(p).purpose
       if (purpose) { const l = el('div', 'pr-purpose', purpose); l.dataset.role = 'purpose'; l.title = purpose; lines.push(l) }
       const l2 = el('div', 'pr-l2')
@@ -248,7 +263,10 @@ export function activate(ui: TetherUi): IDisposable[] {
       lines.push(cardActions(p, where, sink))
       card.title = p.card.description ?? ''
     }
+    // A repaint takes the focused button with it (Aplicar after the answer): the focus stays in the card, so Esc still goes back.
+    const hadFocus = card.contains(document.activeElement)
     card.replaceChildren(...lines)
+    if (hadFocus) { card.tabIndex = -1; card.focus({ preventScroll: true }) }
     return sink
   }
 
@@ -352,7 +370,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       }
       groups.at(-1)!.rows.push({
         name: box.dataset.proc ?? '', status: box.dataset.status ?? '', title: box.title, state: r.dataset.state ?? '',
-        memory: text(box.querySelector('[data-role="memory"]')), suggest: text(box.querySelector('[data-role="free-memory"]')),
+        memory: text(box.querySelector('[data-role="memory"]')), problem: text(box.querySelector('[data-role="problem"]')), dot: box.querySelector<HTMLElement>('.pr-mark')?.dataset.mark ?? '', suggest: text(box.querySelector('[data-role="free-memory"]')),
         when: text(box.querySelector('[data-role="when"]')), facts: text(box.querySelector('[data-role="facts"]')), people: text(box.querySelector('[data-role="people"]')),
         purpose: text(box.querySelector('[data-role="purpose"]')), ficha: text(box.querySelector('[data-role="ficha"]')),
         error: status?.dataset.role === 'error' ? text(status) : '', waiting: status?.dataset.role === 'waiting' ? text(status) : '',
@@ -374,6 +392,19 @@ export function activate(ui: TetherUi): IDisposable[] {
       footer: view.footer,
       empty: empty && !empty.hidden ? text(empty) : '',
       badge: pads.attentionCount() ? { count: pads.attentionCount() } : null,
+      strip: view.strip,
+      crumb: view.crumb ?? null,
+      problem: (() => {
+        const b = root.querySelector<HTMLElement>('.pr-pbox')
+        if (!b || view.mode !== 'detail') return null
+        return {
+          id: b.dataset.problem ?? '', state: b.dataset.state ?? '', stateText: text(b.querySelector('[data-role="problem-state"]')), title: text(b.querySelector('.pr-ptitle')),
+          sides: [...b.querySelectorAll('.pr-side .pr-t1')].map(e => text(e)),
+          options: [...b.querySelectorAll<HTMLElement>('.pr-opt')].map(o => ({ id: o.dataset.option ?? '', label: text(o.querySelector('b')), recommended: o.classList.contains('is-rec'), checked: !!o.querySelector<HTMLInputElement>('input')?.checked })),
+          timeline: [...b.parentElement!.querySelectorAll('.pr-step .pr-t1')].map(e => text(e)),
+        }
+      })(),
+      ficha: [...root.querySelectorAll('[data-role="ficha-grid"] > span')].map(e => text(e)).join(' '),
       groups,
       ports: [...root.querySelectorAll<HTMLElement>('.pr-port-row')].map(r => ({ port: Number(r.dataset.port), listening: r.dataset.listening === 'true', who: text(r.querySelector('[data-role="who"]')), declared: text(r.querySelector('.pr-declared')) })),
       clock: { ...pads.clockStats },

@@ -49,6 +49,7 @@ import type { Reply } from '../../src/daemon/protocol.ts'
 import type { SlotExt as SlotCreateExt } from '../../src/core/slot-ext.ts'
 import type { ClosedSession } from './closed-sessions-rules.ts'
 import type { ProcRecipe, ProcState } from '../../src/daemon/procs.ts'
+import type { ProcProblem } from '../../src/daemon/proc-problems.ts'
 
 /** Why a panel frame became loose: the person closed its panel, or the panel went by itself. */
 export type LooseCause = 'closed' | 'lost'
@@ -1173,6 +1174,10 @@ export interface TetherUi {
     restore(name: string): Promise<Reply>
     /** "Esvaziar agora": the reserve (all, or `names`) goes for good (`reply.names`: what went). */
     empty(names?: readonly string[]): Promise<Reply>
+    /** The problems no agent solved alone (port conflict, low memory: src/daemon/proc-problems.ts), as tetherd last said. */
+    problems(): readonly ProcProblem[]
+    /** The person answers a problem: an option applied, or "Adiar 1 h" (`snooze`). `reply.problems`: the list after. */
+    answerProblem(problem: string, act: { option?: string; snooze?: boolean }): Promise<Reply>
     attach(name: string, onData: (data: string) => void): Promise<ProcAttachment>
   }
   /** The profile editor. */

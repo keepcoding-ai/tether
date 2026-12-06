@@ -1,5 +1,6 @@
 // Typed client of tetherd for the app and the CLI: connect (spawning the daemon detached when it is not
 // running), send requests and await their replies, receive `state` / `data` / `removed` events.
+import type { ProcProblem } from './proc-problems.ts'
 import { execFile, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { connect, type Socket } from 'node:net'
@@ -81,6 +82,7 @@ type Events = {
   pause: [batch: PauseBatch]
   proc: [proc: ProcState]
   'proc-removed': [name: string]
+  'proc-problems': [problems: ProcProblem[]]
   'proc-data': [name: string, data: string]
   /** Agent door: the desk map changed. */
   desks: [map: DeskMap]
@@ -248,6 +250,9 @@ export class DaemonClient extends EventEmitter<Events> {
         return
       case 'proc-removed':
         this.emit('proc-removed', msg.name)
+        return
+      case 'proc-problems':
+        this.emit('proc-problems', msg.problems)
         return
       case 'proc-data':
         this.emit('proc-data', msg.name, msg.data)

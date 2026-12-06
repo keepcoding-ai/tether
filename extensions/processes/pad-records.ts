@@ -9,7 +9,7 @@ import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
 import { activeWait, statusText } from '../../src/daemon/proc-texts.ts'
 import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
-import { asksAttention, canFreeMemory, commandLine, isLive, memoryOf } from './proc-rules.ts'
+import { canFreeMemory, commandLine, isLive, memoryOf } from './proc-rules.ts'
 
 /** The pad's words for the lifecycle: "3 rodando · 12 parados · 4 na lixeira". */
 export const PROC_WORDS = {
@@ -43,8 +43,11 @@ export function ownerKey(p: Pick<ProcState, 'card' | 'startedBy'>): string {
   return p.card.owner || authorKey(p.startedBy ?? p.card.registeredBy)
 }
 
-/** The group a process falls in: "Pedem atenção" while its notice is unseen, else its agent's. */
-export const groupOwner = (p: ProcState): string => (asksAttention(p) ? ATTENTION : ownerKey(p))
+/**
+ * The group a process falls in: its owner's ("Suas" for the person's, one per agent), always (modelo das pranchetas: a request
+ * is a badge on its row, never a pile of its own). ATTENTION stays as a key for old boards' folded state.
+ */
+export const groupOwner = (p: ProcState): string => ownerKey(p)
 
 /** The pane behind an owner key, when the key came from an author with a slot (to name the group by the pane and go to it). */
 export function ownerSlot(p: Pick<ProcState, 'card' | 'startedBy'>): string | undefined {
@@ -109,13 +112,13 @@ export function stopNote(p: ProcState, name: (slotId: string) => string | undefi
 const TETHER_REASONS: ReadonlySet<string> = new Set([CLOSE_REASON_TEXT.expired, CLOSE_REASON_TEXT.gone])
 
 /** A process as the mold shows it. */
-export function procRecord(p: ProcState, row: RowState | undefined, name: (slotId: string) => string | undefined, now: number): ResourceRecord {
+export function procRecord(p: ProcState, row: RowState | undefined, name: (slotId: string) => string | undefined, now: number, problem = ''): ResourceRecord {
   const mb = memoryOf(p)
   const badge = portsBadge(p)
   return {
     id: p.name, owner: groupOwner(p), state: isLive(p) ? 'active' : 'closed', title: p.name,
-    sub: p.card.purpose || commandLine(p.card), at: procAt(p), sig: procSig(p, row, name, now),
-    ...(mb !== undefined ? { bytes: mb * MB } : {}), ...(badge ? { badge } : {}), ...(isLive(p) ? {} : { closedNote: stopNote(p, name) }),
+    sub: p.card.purpose || commandLine(p.card), at: procAt(p), sig: `${procSig(p, row, name, now)}${problem}${p.lease?.until ?? ''}:${p.lease?.reason ?? ''}`,
+    ...(mb !== undefined ? { bytes: mb * MB } : {}), ...(badge ? { badge } : {}), ...(isLive(p) ? {} : { closedNote: stopNote(p, name) }), ...(!isLive(p) && (p.attention || problem) ? { keep: true } : {}),
   }
 }
 

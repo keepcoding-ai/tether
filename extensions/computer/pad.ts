@@ -29,7 +29,7 @@ import type { ComputerSession } from './sessions.ts'
 import type { PadRequest } from '../../app/renderer/resource-pad-rules.ts'
 import {
   COMPUTER_REQUEST_KINDS, type ComputerResourceService, computerAdapter, failuresText, nextStopAt, SESSION_WORDS, sessionLeaseText, sessionOfRequest,
-  sessionRecord, shotKey, startText, stoppedRequests,
+  readSeen, SEEN_KEY, SEEN_MAX, sessionCrumb, sessionRecord, shotKey, startText, stoppedRequests,
 } from './session-rules.ts'
 import {
   type ExportAnswer, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME,
@@ -40,6 +40,9 @@ import {
  * Screens kept as data: URLs (the least recently used goes first). More than the rows a pad's list can hold (the rows in view,
  * the overscan and the pool of a tall pad stay under a hundred), so scrolling back and forth never asks a screen twice.
  */
+const loadSeen = (): string[] => { try { return readSeen(localStorage.getItem(SEEN_KEY)) } catch { return [] } }
+const saveSeen = (seen: ReadonlySet<string>): void => { try { localStorage.setItem(SEEN_KEY, JSON.stringify([...seen])) } catch { /* storage unavailable: seen lives for the session */ } }
+
 export const SHOT_CACHE_MAX = 160
 /** Actions arrive in bursts: what they touch is read again together, this long after the first. */
 const RELOAD_DELAY_MS = 400
@@ -120,7 +123,7 @@ export class ComputerPads {
   /** Each agent's last tool (event `action`): what the live card says it is doing. */
   private readonly lastTool = new Map<string, string>()
   /** The sessions whose stopping error the person already looked at (their request is gone). */
-  private readonly seen = new Set<string>()
+  private readonly seen = new Set<string>(loadSeen())
   private requests: PadRequest[] = []
   private requestsSig = ''
   private stopTimer: ReturnType<typeof setTimeout> | undefined
@@ -252,7 +255,8 @@ export class ComputerPads {
   answer(ids: readonly string[], batch: boolean): string | undefined {
     const sessions = ids.map(sessionOfRequest).filter((x): x is string => x !== undefined)
     for (const id of sessions) this.seen.add(id)
-    if (this.seen.size > 500) this.seen.delete(this.seen.values().next().value as string)
+    while (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.values().next().value as string)
+    if (sessions.length) saveSeen(this.seen)
     this.feedRequests()
     return batch ? undefined : sessions[0]
   }
@@ -597,6 +601,7 @@ class Pad implements PadView {
       onClosedAction: r => this.mold.openDetail(r.id),
       retentionDays: () => pads.retentionDays(),
       setCrumb: c => host.setCrumb?.(c),
+      crumbTitle: r => sessionCrumb(pads.ownerLabel(r.owner), pads.session(r.id)?.startedAt ?? r.at, Date.now()),
       filterId: 'computer.pad-filter',
       requestKinds: COMPUTER_REQUEST_KINDS,
       onRequest: (ids, _kind, batch) => {
