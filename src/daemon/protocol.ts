@@ -170,6 +170,10 @@ export interface SlotState {
    * it at boot when it can). Absent on slots from before it existed and on daemons older than 0.3.8.
    */
   want?: SlotWant
+  /** The emblem the person put on the agent (SlotMeta.emblem): an id of the app's emblem library. Absent: none. */
+  emblem?: string
+  /** The hue the person chose for the agent (SlotMeta.hue, HSL 0..359). Absent: the automatic one (agentHue of the slot id). */
+  hue?: number
 }
 
 /** Who holds a pane given to an agent: the extension that says so and the holder (an agent's slotId). */
@@ -319,6 +323,11 @@ export type Request =
   /** Stop and remove the slot from tether (agent session files are never touched). */
   | { t: 'forget'; id: number; slotId: string }
   | { t: 'rename-slot'; id: number; slotId: string; name: string }
+  /**
+   * The agent's identity the person chose: `emblem` (an emblem library id) and `hue` (HSL 0..359). A field left out is kept;
+   * `null` removes it. Reply: `slot`.
+   */
+  | { t: 'set-slot-identity'; id: number; slotId: string; emblem?: string | null; hue?: number | null }
   /** Ask the daemon to exit (tests / upgrades). Running agents die with it; they resume on next start. */
   | { t: 'shutdown'; id: number }
   /** The launch profiles (<home>/profiles.json). Reply: `profiles`, plus `problem` when the file had to be repaired. */

@@ -96,6 +96,10 @@ export interface SlotMeta {
   bootTries?: number
   /** The extensions' options for this slot, given at creation (core/slot-ext.ts), e.g. `{ computer: { serve: true } }`. */
   ext?: Record<string, Record<string, unknown>>
+  /** The emblem the person put on the agent: an id of the app's emblem library (layout.json `emblems`). Absent: none. */
+  emblem?: string
+  /** The hue the person chose for the agent (HSL, integer 0..359). Absent: the one derived from the slot id (agentHue). */
+  hue?: number
 }
 
 /**
