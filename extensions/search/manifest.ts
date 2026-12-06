@@ -15,7 +15,7 @@ export const manifest: ExtensionManifest = {
   contributes: {
     paneTypes: [REPLACE_PREVIEW_LAYOUT],
     pads: [
-      { id: 'search.view', title: 'Pesquisar', icon: 'magnifying-glass', defaultSide: 'left', scope: 'global', absorbsHeader: true, order: 20 },
+      { id: 'search.view', title: 'Pesquisar', icon: 'magnifying-glass', defaultSide: 'left', scope: 'global', order: 20 },
     ],
     settings: {
       searchOnType: { type: 'boolean', default: true, title: 'Pesquisar enquanto digita', description: 'Roda a pesquisa a cada pausa na digitação, sem precisar apertar Enter.' },

@@ -267,13 +267,13 @@ test('explorer 5: new file/folder, rename, trash, guard, copy path, new pane her
 
     // ---- 9. top bar: "Novo arquivo…" lands in the selected folder; "Recolher tudo" closes the folders ----
     await pick(page, 'docs')
-    await page.click('.xp-topbar .xp-new-file')
+    await page.click('.pad.shown[data-pad="explorer.files"] .pad-head .ab-act[data-id="explorer.new-file"]')
     await page.waitForSelector('.pad.shown .xp-edit .xp-input')
     const docsLevel = (await page.evaluate(() => window.__tether.explorer()!.rows)).find(r => r.name === 'docs')!.level
     assert.equal(Number(await page.locator('.pad.shown .xp-edit').first().getAttribute('data-level')), docsLevel + 1, 'the input row is inside docs')
     await page.keyboard.press('Escape')
     assert.equal(await edit(page), undefined)
-    await page.click('.xp-topbar .xp-collapse')
+    await page.click('.pad.shown[data-pad="explorer.files"] .pad-head .ab-act[data-id="explorer.collapse-all"]')
     await until('folders collapsed', async () => (await page.evaluate(() => window.__tether.explorer()!.rows)).every(r => r.name !== 'sub'))
     assert.equal(await page.locator(rowSel('docs')).getAttribute('aria-expanded'), 'false', 'docs closed')
   } finally {

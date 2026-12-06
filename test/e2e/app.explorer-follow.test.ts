@@ -101,7 +101,7 @@ async function stays(page: Page, name: string, what: string): Promise<void> {
 }
 
 async function padMenu(page: Page): Promise<{ label: string; checked: string | null }[]> {
-  await page.click('.pad.shown .xp-topbar .xp-more')
+  await page.click('.pad.shown[data-pad="explorer.files"] .pad-head .pad-more')
   await page.waitForSelector('#ctx-menu')
   return page.evaluate(() => [...document.querySelectorAll('#ctx-menu li[role^=menuitem]')].map(li => ({ label: li.textContent ?? '', checked: li.getAttribute('aria-checked') })))
 }
@@ -109,13 +109,13 @@ async function padMenu(page: Page): Promise<{ label: string; checked: string | n
 /** The two header toggles' `aria-pressed`, in order: [follow, auto-reveal]. */
 async function headerToggles(page: Page): Promise<(string | null)[]> {
   return page.evaluate(() => ['Seguir o agente ativo', 'Revelar o arquivo ativo'].map(l =>
-    document.querySelectorAll(`.pad.shown .xp-topbar .xp-toggle[aria-label="${l}"]`)[0]?.getAttribute('aria-pressed') ?? null))
+    document.querySelectorAll(`.pad.shown[data-pad="explorer.files"] .pad-head .ab-act[aria-label="${l}"]`)[0]?.getAttribute('aria-pressed') ?? null))
 }
 
 async function toggleFromHeader(page: Page, label: string): Promise<void> {
   const before = (await headerToggles(page))[label === 'Seguir o agente ativo' ? 0 : 1]
-  await page.click(`.pad.shown .xp-topbar .xp-toggle[aria-label="${label}"]`)
-  await page.waitForFunction(([l, b]) => document.querySelectorAll(`.pad.shown .xp-topbar .xp-toggle[aria-label="${l}"]`)[0]?.getAttribute('aria-pressed') !== b, [label, before] as const)
+  await page.click(`.pad.shown[data-pad="explorer.files"] .pad-head .ab-act[aria-label="${label}"]`)
+  await page.waitForFunction(([l, b]) => document.querySelectorAll(`.pad.shown[data-pad="explorer.files"] .pad-head .ab-act[aria-label="${l}"]`)[0]?.getAttribute('aria-pressed') !== b, [label, before] as const)
 }
 
 const settingsOf = (home: string): { follow?: unknown; autoReveal?: unknown } => {
@@ -166,10 +166,10 @@ test('explorer 2: seguir o agente ativo; revelar no explorador; revelar automát
     // ---- 1. follow (on by default): an agent moves the current project; a terminal and a note do not ----
     assert.deepEqual(await headerToggles(page), ['true', 'false'], 'header toggles: follow on, auto-reveal off by default')
     assert.deepEqual((await padMenu(page)).slice(-3), [
+      { label: 'Revelar no explorador', checked: null },
       { label: 'Atualizar', checked: null },
-      { label: 'Recolher tudo', checked: null },
       { label: 'Ações rápidas…', checked: null },
-    ], 'the pad menu: the two actions on the tree, then the core quick-actions line (the toggles moved to the header)')
+    ], 'the pad menu: the actions that are not pinned, then the core quick-actions line (the pinned ones live in the header)')
     await page.keyboard.press('Escape')
     await page.evaluate(id => window.__tether.activate(id), agentB)
     await waitCurrent(page, 'beta', 'focusing the agent of B makes B current')
@@ -235,7 +235,7 @@ test('explorer 2: seguir o agente ativo; revelar no explorador; revelar automát
     await sleep(2_000)
     ;({ app, page } = await launch(home))
     await page.waitForFunction(() => window.__tether.sidebars()?.left.open === 'explorer.files', undefined, { timeout: 15_000 })
-    await page.waitForSelector('.pad.shown .xp-topbar .xp-more')
+    await page.waitForSelector('.pad.shown[data-pad="explorer.files"] .pad-head .pad-more')
     assert.deepEqual(await headerToggles(page), ['false', 'true'], 'the toggles come back as they were left')
   } finally {
     if (app) await killElectron(app, root).catch(() => {})

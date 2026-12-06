@@ -269,7 +269,7 @@ test('search: replace end to end (match, file, folder, all, regex, case, encodin
     assert.deepEqual(s.results.rows.filter(r => r.kind === 'file').map(r => r.label), ['file2.txt'], 'the replaced file left the tree')
     await page.fill(FIELD('Substituir'), 'OMEGA')
     s = await search(page, 'EPSQ', '4 resultados em 3 arquivos')
-    await page.click(`${PAD_SEL} .srch-view`)
+    await page.click(`${PAD_SEL} .pad-head .ab-act[data-id="search.view-mode"]`)
     s = await settled(page)
     assert.equal(s.viewMode, 'tree')
     await rowMenu(page, rowOf(s, r => r.kind === 'folder' && r.label === 'dirA').id, 'Substituir tudo nesta pasta')
@@ -279,7 +279,7 @@ test('search: replace end to end (match, file, folder, all, regex, case, encodin
     assert.equal(read(P('dirB', 'z.txt')), 'EPSQ z\n', 'the other folder untouched')
     s = await settled(page)
     assert.ok(!s.results.rows.some(r => r.label === 'dirA'), 'the folder left the tree')
-    await page.click(`${PAD_SEL} .srch-view`)
+    await page.click(`${PAD_SEL} .pad-head .ab-act[data-id="search.view-mode"]`)
 
     // ---- 3. replace all: the dialog, Esc, Enter, then confirm ----
     await page.fill(FIELD('Substituir'), 'ETA')

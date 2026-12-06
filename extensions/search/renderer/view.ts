@@ -1,4 +1,4 @@
-// The search pad (VS Code's search view): the top bar, the fields (widget.ts), a thin progress bar, the message line and
+// The search pad (VS Code's search view): its actions on the core's header (menu()), the fields (widget.ts), a thin progress bar, the message line and
 // the results tree (results.ts), glued to the results model and to main's search service over `ext:search:*`.
 // The flow is searchView.ts's: an edit of the fields runs the search (typing after a pause when "search on type" is on, a
 // toggle or Enter at once); an empty term cancels and clears; a regex is checked here before it reaches the engine; each
@@ -24,8 +24,6 @@
 // "Abrir novo editor de pesquisa" writes the results on screen as a `.code-search` document and opens it in the note
 // editor (search-editor.ts).
 import type { ContextMenuEntry, PadHost, PadView, TetherUi } from '../../../app/renderer/ext-api.ts'
-import { createActionBar } from '../../../app/renderer/action-bar.ts'
-import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import type { UiIpc } from '../../../app/shared/ext-ipc.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { monaco } from '../../../app/renderer/monaco.ts'
@@ -50,6 +48,11 @@ import { SearchWidget, type SearchWidgetState } from './widget.ts'
 import { serializeSearchResultForEditor } from '../../../app/shared/vscode-search-editor-serialization.ts'
 import { composeDocument, emptyDocument, labelFor, SEARCH_RESULT_LANGUAGE } from './search-editor-rules.ts'
 import type { SearchEditors } from './search-editor.ts'
+
+/** The swap pairs of the header (ContextMenuItem.slot): the id each pair's marks live under. */
+const SLOT_RUN = 'search.refresh-cancel'
+const SLOT_VIEW = 'search.view-mode'
+const SLOT_COLLAPSE = 'search.collapse-expand'
 
 const PLATFORM: 'win32' | 'posix' = /^win/i.test(navigator.platform) ? 'win32' : 'posix'
 const CASE_INSENSITIVE = /^(win|mac)/i.test(navigator.platform)
@@ -190,13 +193,13 @@ export class SearchView implements PadView {
   private readonly model = new SearchModel({ caseInsensitive: CASE_INSENSITIVE })
   private readonly widget: SearchWidget
   private readonly results: SearchResults
-  private readonly topbar = el('div', 'srch-topbar')
   private readonly progress = el('div', 'srch-progress')
   private readonly messageEl = el('div', 'srch-msg')
   private readonly body = el('div', 'srch-body')
   private readonly subs: IDisposable[] = []
   private readonly editors: SearchEditors
-  private readonly buttons: Record<'refresh' | 'clear' | 'editor' | 'view' | 'collapse' | 'cancel' | 'more', HTMLButtonElement>
+  /** What the core's header last drew from menu(): a change asks it to redraw, nothing else does (a search's batches don't). */
+  private headSig: string | undefined
   private viewMode: ViewMode
   private seq = 0
   /** Grows with every request to search (and whenever the running search is dropped): a changed-files answer for an older one is ignored. */
@@ -258,34 +261,12 @@ export class SearchView implements PadView {
       describe: element => this.describe(element),
     })
 
-    // The pad's "⋯": the base's more button (a bar with no pins); the menu is the core's items, then the search's own.
-    const moreBar = createActionBar({
-      entries: () => [],
-      label: 'Ações da pesquisa',
-      surface: { id: 'ext:search:topbar', label: 'Busca: barra superior' },
-      moreLabel: 'Mais ações da prancheta',
-      moreClass: 'ib srch-more',
-      openMenu: (x, y, opener) => this.showMore(x, y, opener),
-    })
-    this.subs.push(moreBar)
-    this.buttons = {
-      // First of the group: the bar is right-aligned, so it appearing never moves the other icons.
-      cancel: this.button('srch-cancel', 'stop', 'Cancelar pesquisa', () => this.cancel()),
-      refresh: this.button('srch-refresh', 'arrows-clockwise', 'Atualizar', () => this.refresh()),
-      clear: this.button('srch-clear', 'broom', 'Limpar resultados da pesquisa', () => this.clear()),
-      editor: this.button('srch-editor', 'file-magnifying-glass', 'Abrir novo editor de pesquisa', () => this.openEditor()),
-      view: this.button('srch-view', 'tree-view', 'Ver como árvore', () => this.setViewMode(this.viewMode === 'tree' ? 'list' : 'tree')),
-      collapse: this.button('srch-collapse', 'arrows-in-line-vertical', 'Recolher tudo', () => this.toggleCollapse()),
-      more: moreBar.element.querySelector<HTMLButtonElement>('.ab-more')!,
-    }
-    this.topbar.append(el('span', 'srch-title', 'Pesquisar'), el('span', 'srch-sp'), ...Object.values(this.buttons).map(b => b === this.buttons.more ? moreBar.element : b))
     this.messageEl.setAttribute('role', 'status')
     this.messageEl.setAttribute('aria-live', 'polite')
     this.progress.setAttribute('aria-hidden', 'true')
     this.body.append(this.results.element)
-    this.element.append(this.topbar, this.widget.element, this.progress, this.messageEl, this.body)
+    this.element.append(this.widget.element, this.progress, this.messageEl, this.body)
     this.element.tabIndex = -1
-    host.setMenuHosted(true)
 
     const w = this.widget
     this.subs.push(
@@ -298,7 +279,7 @@ export class SearchView implements PadView {
       w.onDidRequestFocusResults(() => this.results.focus()),
       w.onDidChangeState(() => this.host.persist()),
       this.results.onDidRequestFocusInput(() => this.widget.focusSearch()),
-      this.results.onDidChangeCollapseState(() => this.updateTopbar()),
+      this.results.onDidChangeCollapseState(() => this.syncHead()),
       this.ipc.on('progress', (id, matches) => this.onProgress(id, matches)),
       this.ipc.on('done', (id, result) => this.finish(id, result)),
       ui.settings.onChange('showLineNumbers', () => this.results.refresh()),
@@ -321,7 +302,7 @@ export class SearchView implements PadView {
       this.subs.push({ dispose: () => ro.disconnect() })
     }
     this.renderMessage()
-    this.updateTopbar()
+    this.syncHead()
   }
 
   // ---------- PadView ----------
@@ -344,8 +325,31 @@ export class SearchView implements PadView {
     return { widget: this.widget.state(), history: this.widget.history(), viewMode: this.viewMode }
   }
 
+  /**
+   * The pad's actions, drawn by the core's header (pinned by default) and its "⋯". Two of them are swap pairs that keep one
+   * place: "Atualizar" ↔ "Cancelar pesquisa" (while a search runs), "Ver como árvore" ↔ "Ver como lista" and "Recolher tudo"
+   * ↔ "Expandir tudo"; an action with nothing to act on stays in place, disabled.
+   */
   menu(): ContextMenuEntry[] {
-    return [{ id: 'search.clear-history', icon: 'broom', label: 'Limpar histórico de pesquisa', run: () => this.clearHistory() }]
+    const noTerm = this.widget.state().search === ''
+    const none = this.model.searchResult.count() === 0
+    const tree = this.viewMode === 'tree'
+    const collapsed = this.results.isAllCollapsed()
+    return [
+      this.live
+        ? { id: 'search.cancel', slot: SLOT_RUN, icon: 'stop', label: 'Cancelar pesquisa', pin: 'icon', run: () => this.cancel() }
+        : { id: 'search.refresh', slot: SLOT_RUN, icon: 'arrows-clockwise', label: 'Atualizar', pin: 'icon', disabled: noTerm, run: () => this.refresh() },
+      { id: 'search.clear', icon: 'broom', label: 'Limpar resultados da pesquisa', pin: 'icon', disabled: none, run: () => this.clear() },
+      { id: 'search.open-editor', icon: 'file-magnifying-glass', label: 'Abrir novo editor de pesquisa', pin: 'icon', disabled: noTerm, run: () => this.openEditor() },
+      tree
+        ? { id: 'search.view-as-list', slot: SLOT_VIEW, icon: 'list', label: 'Ver como lista', pin: 'icon', disabled: none, run: () => this.setViewMode('list') }
+        : { id: 'search.view-as-tree', slot: SLOT_VIEW, icon: 'tree-view', label: 'Ver como árvore', pin: 'icon', disabled: none, run: () => this.setViewMode('tree') },
+      collapsed
+        ? { id: 'search.expand-all', slot: SLOT_COLLAPSE, icon: 'arrows-out-line-vertical', label: 'Expandir tudo', pin: 'icon', disabled: none, run: () => this.expandAll() }
+        : { id: 'search.collapse-all', slot: SLOT_COLLAPSE, icon: 'arrows-in-line-vertical', label: 'Recolher tudo', pin: 'icon', disabled: none, run: () => this.collapseAll() },
+      'sep',
+      { id: 'search.clear-history', icon: 'broom', label: 'Limpar histórico de pesquisa', run: () => this.clearHistory() },
+    ]
   }
 
   dispose(): void {
@@ -431,14 +435,14 @@ export class SearchView implements PadView {
     void this.editors.open(doc)
   }
 
-  collapseAll(): void { this.results.collapseAll(); this.updateTopbar() }
-  expandAll(): void { this.results.expandAll(); this.updateTopbar() }
+  collapseAll(): void { this.results.collapseAll(); this.syncHead() }
+  expandAll(): void { this.results.expandAll(); this.syncHead() }
 
   setViewMode(mode: ViewMode): void {
     if (this.viewMode === mode) return
     this.viewMode = mode
     this.results.refresh()
-    this.updateTopbar()
+    this.syncHead()
     this.host.persist()
   }
 
@@ -505,7 +509,7 @@ export class SearchView implements PadView {
   // ---------- the search ----------
 
   private onQueryEdit(source: 'typed' | 'toggle' | 'submit'): void {
-    this.updateTopbar()
+    this.syncHead()
     const what = triggerOf(source,this.ui.settings.get<boolean>('searchOnType') !== false)
     if (what === 'none') return
     clearTimeout(this.typeTimer)
@@ -854,13 +858,13 @@ export class SearchView implements PadView {
     this.model.searchResult.clear()
     this.results.reset()
     this.preview.close()
-    this.updateTopbar()
+    this.syncHead()
   }
 
   /** The results changed: during a search the count follows at most every COUNT_EVERY_MS; otherwise (a dismissal) at once. */
   private onResultsChanged(): void {
     if (this.disposed) return
-    this.updateTopbar()
+    this.syncHead()
     this.preview.changed()
     if (!this.counting) return
     if (!this.live) { this.showCount(); return }
@@ -1062,52 +1066,24 @@ export class SearchView implements PadView {
 
   // ---------- drawing ----------
 
-  private button(className: string, ic: IconName, label: string, onClick: () => void): HTMLButtonElement {
-    const b = el('button', `ib ${className}`)
-    b.type = 'button'
-    b.append(icon(ic))
-    this.label(b, label)
-    b.addEventListener('click', ev => { ev.stopPropagation(); onClick() })
-    return b
-  }
-
-  private label(b: HTMLButtonElement, label: string): void {
-    b.title = label
-    b.setAttribute('aria-label', label)
-  }
-
-  private showMore(x: number, y: number, opener: HTMLElement): void {
-    this.ui.menus.context(x, y, [...this.host.menuItems(), 'sep', ...this.menu()], opener)
-  }
-
-  private toggleCollapse(): void {
-    if (this.results.isAllCollapsed()) this.expandAll()
-    else this.collapseAll()
-  }
-
   /** The progress bar: a search running, or a replace being applied. */
   private setSearching(on: boolean): void {
     this.element.classList.toggle('searching', on || this.busy === 'apply')
-    this.updateTopbar()
+    this.syncHead()
   }
 
-  /** Which top bar actions make sense now, and the two that alternate (tree/list, collapse/expand). */
-  private updateTopbar(): void {
+  /**
+   * The header's actions follow the search: the core redraws them only when what menu() shows changed (a face swapped, an
+   * action enabled or disabled), never per batch of results. The first draw is the core's own, after the view is created.
+   */
+  private syncHead(): void {
     if (this.disposed) return
-    const b = this.buttons
-    const has = this.model.searchResult.count() > 0
-    b.refresh.disabled = this.widget.state().search === ''
-    b.clear.disabled = !has
-    b.editor.disabled = this.widget.state().search === ''
-    b.view.disabled = !has
-    b.collapse.disabled = !has
-    b.cancel.hidden = this.live === undefined
-    const tree = this.viewMode === 'tree'
-    b.view.replaceChildren(icon(tree ? 'list' : 'tree-view'))
-    this.label(b.view, tree ? 'Ver como lista' : 'Ver como árvore')
-    const collapsed = this.results.isAllCollapsed()
-    b.collapse.replaceChildren(icon(collapsed ? 'arrows-out-line-vertical' : 'arrows-in-line-vertical'))
-    this.label(b.collapse, collapsed ? 'Expandir tudo' : 'Recolher tudo')
+    const sig = [this.live !== undefined, this.widget.state().search === '', this.model.searchResult.count() === 0, this.viewMode, this.results.isAllCollapsed()].join()
+    if (sig !== this.headSig) {
+      const first = this.headSig === undefined
+      this.headSig = sig
+      if (!first) this.host.menuChanged()
+    }
     this.updateReplaceAll()
   }
 

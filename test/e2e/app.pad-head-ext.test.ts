@@ -31,7 +31,7 @@ type El = {
 }
 declare const window: { __tether: Hooks }
 declare const document: { querySelector(s: string): El | null; querySelectorAll(s: string): ArrayLike<El> & Iterable<El> }
-declare const getComputedStyle: (el: El) => Record<string, string>
+declare const getComputedStyle: (el: El) => { color: string; backgroundColor: string }
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')

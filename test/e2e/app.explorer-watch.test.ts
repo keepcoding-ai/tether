@@ -257,11 +257,12 @@ test('explorer 3: the tree follows the disk; reads only what is open; one handle
     await until(page, 'Atualizar reads the open folders again', s => s.reads > r5 && s.notice === '')
 
     const menu = async (): Promise<string[]> => {
-      await page.click('.pad.shown .xp-topbar .xp-more')
+      await page.click('.pad.shown[data-pad="explorer.files"] .pad-head .pad-more')
       await page.waitForSelector('#ctx-menu')
       return page.evaluate(() => [...document.querySelectorAll('#ctx-menu li[role^=menuitem]')].map(li => li.textContent ?? ''))
     }
-    assert.deepEqual((await menu()).slice(-2), ['Atualizar', 'Recolher tudo'])
+    // "Recolher tudo" is a pin of the core header; the menu keeps "Atualizar", before the core's quick-actions line.
+    assert.deepEqual((await menu()).slice(-2), ['Atualizar', 'Ações rápidas…'])
     const r6 = (await snap(page)).reads
     await page.click('#ctx-menu li:has-text("Atualizar")')
     await page.waitForSelector('#ctx-menu', { state: 'detached' })
@@ -275,7 +276,7 @@ test('explorer 3: the tree follows the disk; reads only what is open; one handle
 
     // ---- 6. one handle per root; a root deleted, a root closed ----
     await stubPicker(app, M)
-    await page.click('.xp-topbar .xp-open')
+    await page.click('.pad.shown[data-pad="explorer.files"] .pad-head .ab-act[data-id="explorer.open-folder"]')
     await page.waitForFunction(() => window.__tether.explorer()!.roots.length === 2)
     const two = await stats(page)
     assert.equal(two.roots, 2)
