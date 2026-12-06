@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerAgentUi } from '../../app/renderer/agent-ui.ts'
 import { bindChosenHue } from '../../app/renderer/agent-hue.ts'
-import { agentRowOf, STATE_SEAL_ORDER, stateSeals, tabSeals, TAB_SEAL_ORDER, type AgentSlotFacts } from '../../app/renderer/agent-row-rules.ts'
+import { agentRowOf, sealsBesidesEmblems, STATE_SEAL_ORDER, stateSeals, tabListRowOf, tabSeals, TAB_SEAL_ORDER, type AgentSlotFacts } from '../../app/renderer/agent-row-rules.ts'
 import { rondaMarkTooltip } from '../../app/renderer/ronda-rules.ts'
 import { UNSAFE_TOOLTIP } from '../../app/renderer/slot-text.ts'
 import { EMBLEM_TOOLTIP } from '../../extensions/computer/rules.ts'
@@ -76,4 +76,25 @@ test('the name: the list\'s, else the slot\'s title (name, session title, folder
   assert.equal(agentRowOf({ slot: slot(), name: 'outro' }, NOW).identity.name, 'outro')
   assert.equal(agentRowOf({ slot: { ...slot(), name: undefined, title: 'sessão' } as never }, NOW).identity.name, 'sessão')
   assert.equal(agentRowOf({ slot: { ...slot(), name: undefined } as never }, NOW).identity.name, 'x')
+})
+
+test('the "+N" line of a hidden agent: identity first, the whole state as seals', () => {
+  const row = tabListRowOf({ slot: slot({ turn: 'busy', unsafe: true, ronda }), name: 'conferente' }, 'hidden', NOW)
+  assert.equal(row.identity.kind, 'claude-row')
+  assert.equal(row.identity.name, 'conferente')
+  assert.deepEqual(row.seals.map(x => x.kind), ['state', 'unsafe', 'ronda'])
+  assert.equal(row.seals[0]!.text, 'trabalhando')
+})
+
+test('the moon line leaves the four-state seal out (the list is the state) and keeps the rest', () => {
+  const row = tabListRowOf({ slot: slot({ unsafe: true }), asleep: true }, 'asleep', NOW)
+  assert.deepEqual(row.seals.map(x => x.kind), ['unsafe'])
+  assert.equal(row.identity.name, 'conferente')
+})
+
+test('a card that draws the computer emblem does not draw the monitor seal twice', () => {
+  const seals = stateSeals({ slot: slot(), profileExtensions: { computer: { serve: true } }, state: false }, NOW)
+  assert.deepEqual(seals.map(x => x.kind), ['computer'])
+  assert.deepEqual(sealsBesidesEmblems(seals, [{ tooltip: EMBLEM_TOOLTIP }]), [])
+  assert.deepEqual(sealsBesidesEmblems(seals, [{ tooltip: 'outro' }]).map(x => x.kind), ['computer'])
 })

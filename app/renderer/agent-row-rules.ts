@@ -121,3 +121,17 @@ export function agentRowOf(input: AgentRowInput, now: number): AgentRowModel {
     seals: [...stateSeals(input, now), ...tabSeals(input.tab)],
   }
 }
+
+/**
+ * The line of an agent in a tab list of the strip: the "+N" of hidden tabs (the whole state) and the moon's hibernated tabs
+ * (the state is already the list's title, so that seal is left out; the rest of the state stays).
+ */
+export function tabListRowOf(input: AgentRowInput, list: 'hidden' | 'asleep', now: number): AgentRowModel {
+  return agentRowOf(list === 'asleep' ? { ...input, state: false } : input, now)
+}
+
+/** A card that already draws the tab's extension emblems leaves out the seal that says the same (the computer's monitor), by tooltip. */
+export function sealsBesidesEmblems(seals: readonly RowSeal[], emblems: readonly { tooltip: string }[]): RowSeal[] {
+  const said = new Set(emblems.map(e => e.tooltip))
+  return seals.filter(s => !said.has(s.tip))
+}
