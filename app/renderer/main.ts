@@ -6305,6 +6305,8 @@ declare global {
       deskOf(slotId: string): string | undefined
       switchDesk(id: string): void
       createDesk(side: 'before' | 'after', relativeTo?: string): string
+      /** What an extension's `ui.create.slot` does: a pane of a profile born in a desk (not switched to). */
+      createSlotOn(spec: { deskId: string; kind: string; cwd: string; profileId?: string }): Promise<{ paneId: string } | { error: string }>
       renameDesk(id: string, name: string): void
       recolorDesk(id: string, color: string): void
       moveDesk(id: string, to: number): void
@@ -6551,6 +6553,7 @@ function setupTestHooks(): void {
     deskOf: slotId => desks.deskOf(slotId),
     switchDesk: id => desks.switchTo(id),
     createDesk: (side, relativeTo) => desks.create(side, relativeTo),
+    createSlotOn: spec => createSlotOn(spec),
     renameDesk: (id, name) => desks.rename(id, name),
     recolorDesk: (id, color) => desks.recolor(id, readDeskColor(color)),
     moveDesk: (id, to) => desks.move(id, to),

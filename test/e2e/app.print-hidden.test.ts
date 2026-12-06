@@ -35,6 +35,7 @@ declare const window: {
     termMounted(id: string): boolean
     desks(): { id: string; panes: string[] }[]
     switchDesk(id: string): void
+    createSlotOn(spec: { deskId: string; kind: string; cwd: string; profileId?: string }): Promise<{ paneId: string } | { error: string }>
   }
 }
 declare const document: { querySelectorAll(s: string): { length: number } }
@@ -207,5 +208,79 @@ test('print: a new tab whose program writes from the start is born at the grid i
     assert.deepEqual(shown, beside, 'the new tab has the grid of the tab beside it')
     assert.deepEqual(seen, [`${shown!.cols}x${shown!.rows}`], 'the program only ever saw the grid its tab shows (born at it, never resized)')
     assertPrinted(text, ticks / 5, 'new tab')
+  } finally { await close(s) }
+})
+
+/** Saves the profile "Live" (a shell whose program is live-footer.cjs) and returns the log file it writes. */
+async function liveProfile(s: Session, ticks: number): Promise<string> {
+  const log = join(s.home, 'footer-live.log')
+  const saved = await s.page.evaluate(([node, script, log, ticks, ms]) => window.tether.request({ t: 'profile-save', profile: { name: 'Live', agent: 'shell', args: [], shell: { command: node, args: [script, ticks, ms, log] } } }), [process.execPath, join(s.home, 'live-footer.cjs'), log, String(ticks), String(MS_PER_TICK)] as const)
+  assert.equal(saved.t, 'ok', 'the profile was saved')
+  await sleep(1000) // the window learns the profile from the daemon's broadcast
+  return log
+}
+
+for (const placement of ['right', 'below'] as const) test(`print: a pane born as a split (${placement}) of the pane beside is born at the grid it shows`, { timeout: 240_000 }, async () => {
+  const s = await open(`print-split-${placement}`)
+  try {
+    const a = await shell(s)
+    await sleep(1500)
+    const ticks = 100
+    const log = await liveProfile(s, ticks)
+    const widths = (): Promise<number[]> => s.page.evaluate(() => Array.from((document as unknown as { querySelectorAll(s: string): ArrayLike<{ clientWidth: number }> }).querySelectorAll('.dv-content-container'), e => e.clientWidth))
+    const widthBefore = await widths()
+    const before = await s.page.evaluate(() => window.__tether.panelIds())
+    await s.page.click('#btn-new')
+    await s.page.waitForSelector('#dlg-new[open]')
+    await s.page.click('#dlg-new .where-sum')
+    await s.page.click(`#dlg-new .placement[data-level="pane"][data-placement="${placement}"]`)
+    await s.page.fill('#dlg-new .ch-path-input', s.home)
+    await s.page.click('#dlg-new .ch-item[data-id="live"]')
+    await s.page.click('#dlg-new .btn.primary.go')
+    await s.page.waitForFunction(() => document.querySelectorAll('#dlg-new[open]').length === 0)
+    await s.page.waitForFunction(before => window.__tether.panelIds().some(id => !before.includes(id)), before)
+    const b = (await s.page.evaluate(() => window.__tether.panelIds())).find(id => !before.includes(id))!
+    await s.page.waitForFunction(id => window.__tether.text(id).includes('DONE'), b, { timeout: 40_000 })
+    await sleep(800)
+    const shown = await size(s, b)
+    const seen = sizesSeen(log)
+    console.log(`content widths before ${widthBefore.join(',')} after ${(await widths()).join(',')}`)
+    console.log(`split: pane ${shown?.cols}x${shown?.rows}; sizes the program saw: ${seen.join(' → ')}`)
+    assert.ok(shown && (placement === 'right' ? shown.cols < 100 : shown.rows < 25), `it is a split (${JSON.stringify(shown)})`)
+    assert.equal(seen[0], `${shown!.cols}x${shown!.rows}`, 'the program started at the grid the split shows (not 120x30)')
+    assert.equal(a === b, false)
+  } finally { await close(s) }
+})
+
+test('print: a pane an extension creates in another desk is born at the grid that desk shows', { timeout: 240_000 }, async () => {
+  const s = await open('print-other-desk')
+  try {
+    const a = await shell(s)
+    await s.page.keyboard.press('Control+Shift+N')
+    await s.page.waitForFunction(() => window.__tether.desks().length === 2)
+    const b = await shell(s)
+    await sleep(1500)
+    const beside = await size(s, b)
+    assert.ok(beside && beside.cols > 100, `the pane of the other desk measured its grid in view (${JSON.stringify(beside)})`)
+    const desks = await s.page.evaluate(() => window.__tether.desks())
+    const deskA = desks.find(d => d.panes.includes(a))!.id
+    const deskB = desks.find(d => d.panes.includes(b))!.id
+    await s.page.evaluate(id => window.__tether.switchDesk(id), deskA)
+    await sleep(1500) // desk B out of view
+    const ticks = 100
+    const log = await liveProfile(s, ticks)
+    const made = await s.page.evaluate(([deskId, cwd]) => window.__tether.createSlotOn({ deskId: deskId!, kind: 'shell', cwd: cwd!, profileId: 'live' }), [deskB, s.home] as const)
+    assert.ok('paneId' in made, `created ${JSON.stringify(made)}`)
+    const c = (made as { paneId: string }).paneId
+    const deadline = Date.now() + 15_000
+    while (!existsSync(log) && Date.now() < deadline) await sleep(100)
+    assert.ok(existsSync(log), 'the program of the new pane started')
+    await s.page.evaluate(id => window.__tether.switchDesk(id), deskB)
+    await sleep(2500)
+    const shown = await size(s, c)
+    const seen = sizesSeen(log)
+    console.log(`other desk: neighbour ${beside.cols}x${beside.rows}; new pane ${shown?.cols}x${shown?.rows}; sizes the program saw: ${seen.join(' → ')}`)
+    assert.deepEqual(shown, beside, 'the pane has the grid its desk shows')
+    assert.equal(seen[0], `${beside.cols}x${beside.rows}`, 'the program started at that grid (not 120x30)')
   } finally { await close(s) }
 })
