@@ -430,7 +430,7 @@ export class SideBars {
       const strip = aside.querySelector<HTMLElement>(STRIP)!
       // The strip is redrawn; a button that had the keyboard (Enter, Space) keeps it.
       const focused = (strip.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.pad : undefined)
-      strip.replaceChildren(...here.map(p => this.iconButton(p, p.id === open?.id || p.id === float?.id)))
+      strip.replaceChildren(...here.map(p => this.iconButton(p, p.id === open?.id ? 'sticky' : p.id === float?.id ? 'float' : undefined)))
       if (focused) strip.querySelector<HTMLElement>(`[data-pad="${CSS.escape(focused)}"]`)?.focus()
       for (const p of [open, float]) {
         if (!p) continue
@@ -541,9 +541,11 @@ export class SideBars {
     return el
   }
 
-  private iconButton(pad: PadDescriptor, open: boolean): HTMLElement {
+  /** `open`: the slot the pad is open in (sticky: accent blue; float: lilac, styles.css `.sb-icon.open-*`), none when closed. */
+  private iconButton(pad: PadDescriptor, slot: PadMode | undefined): HTMLElement {
+    const open = !!slot
     const b = document.createElement('button')
-    b.className = 'sb-icon'
+    b.className = slot ? `sb-icon open-${slot}` : 'sb-icon'
     b.type = 'button'
     b.dataset.pad = pad.id
     b.setAttribute('aria-pressed', String(open))
