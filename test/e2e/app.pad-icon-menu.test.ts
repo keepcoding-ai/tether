@@ -13,7 +13,7 @@ import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = { togglePad(id: string): void }
-type UiDoc = Record<string, unknown> & { menus?: { menus?: Record<string, { pins?: { id: string }[] }> } }
+type UiDoc = Record<string, unknown> & { menus?: { version?: number; menus?: Record<string, { pins?: { id: string }[] }> } }
 declare const window: { __tether: Hooks; tether: { getUi(): Promise<UiDoc>; setUi(ui: UiDoc): void } }
 interface El { dataset: Record<string, string>; click(): void }
 declare const document: { querySelectorAll(s: string): ArrayLike<El> }
