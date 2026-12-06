@@ -3,7 +3,7 @@
 // launch, in PowerShell processes that reuse app/shortcut.ps1 (scan / ensure / release). Never throws; the outcome goes to
 // the app log. Dev runs and E2E never touch the user's Start Menu (TETHER_NO_SHORTCUT_HEAL=1 turns it off anyway).
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cookieRuntimeDir, runtimeExe } from '../shared/cookie-runtime.ts'
 import { OWN_SHORTCUT_NAME, parseScan, planShortcutHeal } from '../shared/shortcut-heal.ts'
@@ -29,10 +29,10 @@ export function scheduleShortcutHeal(opts: { home: string, execPath: string, ele
   if (process.platform !== 'win32' || process.env.TETHER_NO_SHORTCUT_HEAL === '1') return
   if (!isInstalledRuntime(opts)) return
   const script = join(opts.appDir, 'shortcut.ps1')
-  if (!existsSync(script)) return
   const timer = setTimeout(() => {
     void (async () => {
       try {
+        try { await access(script) } catch { return }
         const plan = planShortcutHeal({ aumid: opts.aumid, links: parseScan(await ps(script, ['-Action', 'scan'])) })
         for (const action of plan.actions) {
           try {
