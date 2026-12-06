@@ -25,7 +25,7 @@ import { stopPtyd } from './ptyd-driver.ts'
 
 type Size = { cols: number; rows: number }
 declare const window: {
-  tether: { notice(n: unknown): void }
+  tether: { notice(n: unknown): void; request(b: unknown): Promise<{ t: string }> }
   __tether: {
     connection(): { pid?: number } | undefined
     panelIds(): string[]
@@ -77,12 +77,12 @@ async function close(s: Session): Promise<void> {
 }
 
 /** A shell made as the person makes it ("+ Novo painel"), so the layout keeps it across a reload. */
-async function shell(s: Session): Promise<string> {
+async function shell(s: Session, profile = 'powershell'): Promise<string> {
   const before = await s.page.evaluate(() => window.__tether.panelIds())
   await s.page.click('#btn-new')
   await s.page.waitForSelector('#dlg-new[open]')
   await s.page.fill('#dlg-new .ch-path-input', s.home)
-  await s.page.click('#dlg-new .ch-item[data-id="powershell"]')
+  await s.page.click(`#dlg-new .ch-item[data-id="${profile}"]`)
   await s.page.click('#dlg-new .btn.primary.go')
   await s.page.waitForFunction(() => document.querySelectorAll('#dlg-new[open]').length === 0)
   await s.page.waitForFunction(before => window.__tether.panelIds().some(id => !before.includes(id)), before)
@@ -182,5 +182,30 @@ test('print: a pane on a hidden desk measures with the cell it has in view when 
     // what the program wrote at the old width before it saw the resize lands after the reflow: a footer copy can stay.
     const text = await s.page.evaluate(id => window.__tether.text(id), a)
     console.log(`footer lines left after a resize out of view (informational): ${text.split('\n').filter(l => l.includes('FOOTER')).length}`)
+  } finally { await close(s) }
+})
+
+test('print: a new tab whose program writes from the start is born at the grid it shows', { timeout: 240_000 }, async () => {
+  const s = await open('print-new')
+  try {
+    const a = await shell(s)
+    await sleep(1500)
+    const beside = await size(s, a)
+    assert.ok(beside && beside.cols > 100, `the pane beside measured its grid in view (${JSON.stringify(beside)})`)
+    // A shell profile whose "shell" is the program itself: it writes from the instant the pty exists.
+    const ticks = 100
+    const log = join(s.home, 'footer-new.log')
+    const saved = await s.page.evaluate(([node, script, log, ticks, ms]) => window.tether.request({ t: 'profile-save', profile: { name: 'Live', agent: 'shell', args: [], shell: { command: node, args: [script, ticks, ms, log] } } }), [process.execPath, join(s.home, 'live-footer.cjs'), log, String(ticks), String(MS_PER_TICK)] as const)
+    assert.equal(saved.t, 'ok', 'the profile was saved')
+    const b = await shell(s, 'live') // a tab in a's group (the chooser's default place)
+    await s.page.waitForFunction(id => window.__tether.text(id).includes('DONE'), b, { timeout: 40_000 })
+    await sleep(800)
+    const shown = await size(s, b)
+    const seen = sizesSeen(log)
+    const text = await s.page.evaluate(id => window.__tether.text(id), b)
+    console.log(`grid beside ${beside.cols}x${beside.rows}; new tab ${shown?.cols}x${shown?.rows}; sizes the program saw: ${seen.join(' → ')}; footer lines left: ${text.split('\n').filter(l => l.includes('FOOTER')).length}`)
+    assert.deepEqual(shown, beside, 'the new tab has the grid of the tab beside it')
+    assert.deepEqual(seen, [`${shown!.cols}x${shown!.rows}`], 'the program only ever saw the grid its tab shows (born at it, never resized)')
+    assertPrinted(text, ticks / 5, 'new tab')
   } finally { await close(s) }
 })
