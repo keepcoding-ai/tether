@@ -4374,7 +4374,8 @@ function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem
     if (pin === sides.right[0]) bar.append(sp)
     bar.append(b)
   }
-  if (!sp.isConnected && pins.length > 0) bar.append(sp)
+  // `bar` is still detached here, so ask the parent (not isConnected): a second append would move the spacer to the end.
+  if (!sp.parentNode && pins.length > 0) bar.append(sp)
   if (edit) attachPinDrag({ container: bar, enabled: () => edit.customization.reorder, gap: () => sp, drop: (id, beforeId, side) => { void applyMovePin(edit.surface, id, beforeId, side, edit.preset) } })
   if (settings) {
     const gear = document.createElement('button'); gear.type = 'button'; gear.className = 'ctx-pins-gear'
