@@ -70,6 +70,7 @@ import { attachCarriesFiles, attachRefusal, UPLOAD_GRANT_MS, type UploadGrant } 
 import { isFileUrl } from './tab-rules.ts'
 import { agentNavigation, rewriteAddresses, rewritesEvent } from './file-rules.ts'
 import { FILE_NEEDS_NEW_TAB, fileRefusalText } from './file-folder-rules.ts'
+import { RESIZE_MAX, RESIZE_MIN } from './agent-resources.ts'
 
 /** What the gate needs of the tab registry (tabs.ts). */
 export interface GateTabs {
@@ -132,6 +133,16 @@ export interface GateResources {
   deleteTab(slotId: string, handle: string | undefined): { ok: true; tabId: string } | { ok: false; why: string }
   /** Moves one of the agent's closed tabs into the reserve. */
   deleteClosed(slotId: string, id: string): boolean
+  /** WebResize on the agent's active tab: a size fixes the page, 'auto' gives it back to the tab; the size measured in the page. */
+  resize(slotId: string, size: { width: number; height: number } | 'auto'): Promise<{ ok: true; mode: 'fixed' | 'auto'; width: number; height: number } | { ok: false; why: string }>
+}
+
+/** A resize body checked again here (the key's owner may send anything): a size within the tool's limits, or 'auto'. */
+function resizeAsk(m: Record<string, unknown>): { size: { width: number; height: number } | 'auto' } | { why: string } {
+  if (m.mode === 'auto' && m.width === undefined && m.height === undefined) return { size: 'auto' }
+  const side = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= RESIZE_MIN && n <= RESIZE_MAX
+  if (m.mode === undefined && side(m.width) && side(m.height)) return { size: { width: m.width, height: m.height } }
+  return { why: `give width and height, integers from ${RESIZE_MIN} to ${RESIZE_MAX}, or mode "auto"` }
 }
 
 /** The ceiling of a `POST /tether/resources` body (a few ids). */
@@ -904,6 +915,12 @@ export async function startGate(opts: GateOptions): Promise<Gate> {
       let m: Json
       try { const v = JSON.parse(body) as unknown; m = v && typeof v === 'object' && !Array.isArray(v) ? v as Json : {} } catch { return answer(res, 400) }
       if (m.op === 'closed') return answer(res, 200, { ok: true, closed: ops.closed(who.slotId) })
+      if (m.op === 'resize') {
+        const req = resizeAsk(m)
+        if ('why' in req) return answer(res, 200, { ok: false, why: req.why })
+        ops.resize(who.slotId, req.size).then(r => answer(res, 200, r), (e: unknown) => answer(res, 200, { ok: false, why: `the page did not resize (${e instanceof Error ? e.message : String(e)})` }))
+        return
+      }
       if (m.op !== 'delete') return answer(res, 400)
       if (typeof m.closed === 'string') return answer(res, 200, ops.deleteClosed(who.slotId, m.closed) ? { ok: true, deleted: m.closed } : { ok: false, why: 'no closed tab of yours has that id (WebClosedTabs lists them)' })
       const r = ops.deleteTab(who.slotId, typeof m.tab === 'string' ? m.tab : undefined)

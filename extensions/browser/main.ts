@@ -253,6 +253,8 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     }),
     control.onChange(v => {
       if (v.control !== 'agent') uploads.cancelTab(v.tabId, v.control === 'paused' ? 'guia pausada' : 'a pessoa assumiu')
+      // A fixed page size exists only while the agent tests a dimension (WebResize): the person taking the tab ends it.
+      if (v.holder === 'user') { const s = registry.surface(v.tabId); if (s && !s.state().autoSize) s.setPageSize('auto').catch(() => {}) }
       personPage.controlChanged(v.tabId, v.control)
       shieldOf(v.tabId); syncNotice(v); ipc.send('control', v)
     }),
@@ -355,6 +357,17 @@ export function activateLocal(main: TetherMain): IDisposable[] {
       if (!closedNow?.delete(id, slotId)) return false
       tellClosed(closedNow)
       return true
+    },
+    resize: async (slotId, size) => {
+      const tabId = agentTabs.tabOf(slotId, undefined)
+      const tab = tabId ? registry.get(tabId) : undefined
+      const surface = tabId ? registry.surface(tabId) : undefined
+      if (!tabId || !tab || tab.ownerSlotId !== slotId || !surface) return { ok: false, why: 'you have no active tab' }
+      if (control.view(tabId).holder === 'user') return { ok: false, why: 'the person has this tab now: its page follows the tab she sees' }
+      const st = await surface.setPageSize(size)
+      const measured = await registry.webContents(tabId)?.executeJavaScript('[innerWidth, innerHeight]', true).catch(() => undefined) as number[] | undefined
+      const [width, height] = measured ?? [st.pageSize?.width ?? 0, st.pageSize?.height ?? 0]
+      return { ok: true, mode: st.autoSize ? 'auto' : 'fixed', width: width!, height: height! }
     },
   }
   // Expiry at start (in open) and then on a coarse timer: the queue costs nothing while nothing is due.
