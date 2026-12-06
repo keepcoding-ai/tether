@@ -16,6 +16,7 @@ import { CLIP_TITLE, createAttachBox, type AttachDeps, type AttachSnapshot } fro
 import { dropRef, insertRefs } from './file-refs.ts'
 import { backslashBreak } from './break-rules.ts'
 import { REF_TEXT, type ReplyDraft } from './speech-refs.ts'
+import type { BoxDraft } from './draft-store.ts'
 
 export interface ComposerOptions {
   /** Opening a poll from the box (E4): the members the form may call, and the daemon's `poll`. Absent: no button, `/enquete` is a speech. */
@@ -28,6 +29,8 @@ export interface ComposerOptions {
   clipNearPoll?: boolean
   /** The open channels the "#" list offers, read when the list opens (the current one is marked). */
   channels?(): readonly ChannelChoice[]
+  /** The text or the speech answered changed (typing, a pick, a send, giving up): the host keeps the draft. */
+  changed?(): void
 }
 
 /** One row of whichever list is open: its text, the discreet mark and what goes after the mark when it is picked. */
@@ -98,6 +101,10 @@ export interface Composer {
   reply(draft: ReplyDraft): boolean
   /** Gives up answering (the draft in the field stays). */
   cancelReply(): void
+  /** What the box holds to keep across a restart: the text and the speech answered (files are not part of it). */
+  draft(): BoxDraft
+  /** Puts a kept draft back: the text with the caret at its end and the reply bar. Does not tell `changed`. */
+  restore(d: BoxDraft): void
 }
 
 let composerSeq = 0
@@ -206,12 +213,14 @@ export function createComposer(opts: ComposerOptions): Composer {
       field.focus()
       field.setSelectionRange(next.caret, next.caret)
       error.hidden = true
+      opts.changed?.()
     },
     dropped(n) {
       const next = dropRef(field.value, n, field.selectionStart)
       if (next.text === field.value) return
       field.value = next.text
       field.setSelectionRange(next.caret, next.caret)
+      opts.changed?.()
     },
   }) : undefined
   // A host whose box is a phone's first (the remote) puts the clip beside "Enquete", where the thumb reaches both.
@@ -262,11 +271,13 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (replying) replyBar.dataset.seq = String(replying.seq)
     else delete replyBar.dataset.seq
   }
-  const cancelReply = (): void => {
-    if (!replying) return
+  const dropReply = (): boolean => {
+    if (!replying) return false
     replying = undefined
     paintReply()
+    return true
   }
+  const cancelReply = (): void => { if (dropReply()) opts.changed?.() }
 
   const paintEnabled = (): void => {
     field.disabled = !enabled
@@ -274,7 +285,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     sendBtn.disabled = !enabled || busy
     pollBtn.disabled = !enabled
     clipBtn.disabled = !enabled
-    if (!enabled) { form.hide(); cancelReply() }
+    if (!enabled) { form.hide(); dropReply() }
     field.placeholder = !enabled ? SAY_PLACEHOLDER.off : box && box.count() > 0 ? SAY_PLACEHOLDER_FILES : SAY_PLACEHOLDER.on
     field.setAttribute('aria-label', enabled ? SAY_LABEL.on : SAY_LABEL.off)
     note.textContent = enabled ? '' : SAY_OFF_NOTE
@@ -310,7 +321,8 @@ export function createComposer(opts: ComposerOptions): Composer {
       field.value = ''
       pick.value = ''
       box?.sent()
-      if (replying === answering) cancelReply()
+      if (replying === answering) dropReply()
+      opts.changed?.()
     } catch (e) {
       error.textContent = `Não consegui enviar: ${(e as Error).message}`
       error.hidden = false
@@ -356,6 +368,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     dismissedAt = -1
     error.hidden = true
     field.focus()
+    opts.changed?.()
   }
 
   /** The rows the trigger asks for: the members for `@` ("todos" first), the open channels for `#`. */
@@ -423,7 +436,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     void submit()
   })
   replyX.addEventListener('click', () => { cancelReply(); if (enabled) field.focus() })
-  field.addEventListener('input', () => { error.hidden = true; refresh() })
+  field.addEventListener('input', () => { error.hidden = true; refresh(); opts.changed?.() })
   field.addEventListener('keyup', ev => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) refresh() })
   field.addEventListener('click', refresh)
   field.addEventListener('blur', () => { close() })
@@ -467,9 +480,17 @@ export function createComposer(opts: ComposerOptions): Composer {
       paintReply()
       error.hidden = true
       field.focus()
+      opts.changed?.()
       return true
     },
     cancelReply,
+    draft: () => ({ text: field.value, ...(replying ? { reply: replying } : {}) }),
+    restore(d) {
+      field.value = d.text
+      field.setSelectionRange(d.text.length, d.text.length)
+      replying = d.reply
+      paintReply()
+    },
     openPoll(question) { if (enabled && opts.poll) form.show(question) },
     drop(dt) {
       if (!enabled || !box) return 'off'

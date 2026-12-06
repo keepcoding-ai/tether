@@ -28,6 +28,7 @@ import {
 } from './reactions.ts'
 import { CMD, channelIdOfPane, channelPaneId } from '../manifest.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
+import { createDraftSaver, draftKey, parseDraft, type DraftSaver } from './draft-store.ts'
 import { createFileViews } from './files.ts'
 import type { AttachDeps } from './attach-box.ts'
 import type { FileSource } from '../attachments.ts'
@@ -369,7 +370,11 @@ export function createChannelViews(host: ChannelHost) {
         open: async args => { await this.ask('poll', { ...args }) },
       },
       channels: () => channelChoices(openChannels(), this.channelId),
+      changed: () => this.draftSaver?.schedule(),
     })
+    /** Keeps the box's draft in this window's storage (draft-store.ts); made when the channel is known. */
+    private draftSaver: DraftSaver | undefined
+    private readonly onUnload = (): void => this.draftSaver?.flush()
     /** The image viewer over the pane (A3): its images are the thumbnails of the conversation, in order. */
     private readonly viewer = createViewer({
       host: this.element,
@@ -466,6 +471,13 @@ export function createChannelViews(host: ChannelHost) {
       if (k) { this.timeline = k.timeline; this.tallies = new Map(k.tallies); this.pollStates = new Map(k.polls); this.floor = k.floor; this.stick = k.stick; this.lastTop = k.scrollTop; this.pendingScroll = k.stick ? 'end' : k.scrollTop }
       else this.pendingScroll = 'end'
       try { this.recents = readRecents(localStorage.getItem(RECENTS_KEY)) } catch { this.recents = [] }
+      // The box's draft: what a restart left is put back, and what is typed from now on is kept (flushed when the window closes).
+      const storage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
+      const key = draftKey(channelId)
+      this.draftSaver?.flush()
+      this.draftSaver = createDraftSaver({ key: () => key, read: () => this.composer.draft(), storage })
+      try { const kept = parseDraft(storage()?.getItem(key)); if (kept) this.composer.restore(kept) } catch { /* no storage: no draft to put back */ }
+      window.addEventListener('beforeunload', this.onUnload)
       live.add(this)
       if (wanted?.channelId === channelId) { this.wantSeq = wanted.seq; wanted = undefined }
 
@@ -614,6 +626,8 @@ export function createChannelViews(host: ChannelHost) {
     dispose(): void {
       this.disposed = true
       window.removeEventListener('focus', this.onWatch)
+      window.removeEventListener('beforeunload', this.onUnload)
+      this.draftSaver?.flush()
       document.removeEventListener('visibilitychange', this.onWatch)
       document.removeEventListener('focusin', this.onFocusMove)
       if (this.membersTimer) clearTimeout(this.membersTimer)
