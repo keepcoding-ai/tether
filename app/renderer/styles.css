@@ -1123,7 +1123,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 :is(#ctx-menu, #app-menu) li .ctx-slot { margin-left: auto; display: grid; justify-items: end; align-items: center; padding-left: 14px; }
 :is(#ctx-menu, #app-menu) li .ctx-slot > * { grid-area: 1 / 1; }
 :is(#ctx-menu, #app-menu) li .ctx-slot kbd { margin-left: 0; padding-left: 0; }
-:is(#ctx-menu, #app-menu) li .ctx-slot + .sub-arrow { margin-left: 4px; }
+/* One level over door.css `li.sub .sub-arrow { margin-left: auto }`: a submenu row with marks keeps its slot against the right edge, the caret after it. */
+:is(#ctx-menu, #app-menu) li.sub .ctx-slot + .sub-arrow { margin-left: 4px; }
 :is(#ctx-menu, #app-menu) li .ctx-marks { display: flex; visibility: hidden; }
 :is(#ctx-menu, #app-menu) li:is(:hover, :focus-visible):not(:has(> ul.submenu:hover)) > .ctx-slot > .ctx-marks { visibility: visible; }
 :is(#ctx-menu, #app-menu) li:is(:hover, :focus-visible):not(:has(> ul.submenu:hover)) > .ctx-slot { visibility: hidden; }

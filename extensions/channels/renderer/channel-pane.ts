@@ -2708,7 +2708,8 @@ export function createChannelViews(host: ChannelHost) {
         { id: `channels.react:${reactionKey(p.emoji)}`, icon: '', label: p.mine ? 'Tirar minha reação' : `Reagir com ${p.emoji} também`, run: () => this.reactTo(seq, p.emoji) },
         'sep',
         { heading: 'Quem reagiu' },
-        ...p.by.map((b): ContextMenuRow => ({ heading: b.id === USER ? 'Você' : b.name })),
+        // Rows, not headings: the menu's tree keeps a heading only over the row that follows it, so a heading list at the end would vanish.
+        ...p.by.map((b, i): ContextMenuRow => ({ id: `channels.reacted-by:${i}`, icon: '', label: b.id === USER ? 'Você' : b.name, disabled: true, dynamic: true, run: () => {} })),
       ]
       host.menu(x, y, rows as ContextMenuEntry[])
     }
