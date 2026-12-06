@@ -1,12 +1,10 @@
 // The pad "Computador" (pad.ts draws it): what it says of the control (with the agents, paused, the person is using it), the
-// header's actions, the shortcut's line, and each agent's recent actions from its log (journal.ts). Pure; times are epoch ms
-// and the daemon's are corrected by the snapshot's `now` (frame-rules.ts).
+// header's actions, the shortcut's line, and how one action of the log (journal.ts) reads in the replay and the export. The
+// sessions on the mold have their own rules (session-rules.ts). Pure; times are epoch ms and the daemon's are corrected by
+// the snapshot's `now` (frame-rules.ts).
 import type { ComputerState } from './control.ts'
 import { frameView } from './frame-rules.ts'
 import type { JournalEntry } from './journal.ts'
-
-/** Entries asked per page of an agent's log. */
-export const PAD_PAGE = 20
 
 export const PAD_PAUSE = 'Pausar'
 export const PAD_RESUME = 'Retomar'
@@ -19,9 +17,7 @@ export function padMenuRows(s: Pick<PadStatus, 'canPause' | 'canResume'>): PadMe
   if (s.canResume) return [{ id: 'computer.resume', slot: 'computer.pause-resume', icon: 'play', label: PAD_RESUME, tip: PAD_RESUME_TIP, pin: 'highlight' }]
   return [{ id: 'computer.pause', slot: 'computer.pause-resume', icon: 'pause', label: PAD_PAUSE, tip: PAD_PAUSE_TIP, pin: 'primary', ...(s.canPause ? {} : { disabled: true }) }]
 }
-export const PAD_MORE = 'Mostrar mais antigas'
-export const PAD_EMPTY = 'Nenhum agente usou o computador ainda. Quando um agente com a opção "Uso do computador" agir, as ações dele aparecem aqui.'
-export const PAD_LOADING = 'Carregando…'
+export const PAD_EMPTY = 'Nenhum agente usou o computador ainda. Quando um agente com a opção "Uso do computador" agir, as sessões dele aparecem aqui.'
 export const PAD_EXPORT = 'Exportar sessão'
 export const PAD_EXPORTING = 'Exportando…'
 
@@ -124,25 +120,6 @@ export function entryView(e: JournalEntry, now: number): EntryView {
     shots: Array.isArray(e.shots) ? e.shots.filter(s => typeof s === 'string') : [],
   }
 }
-
-/** One agent of the pad: its log as far as it was read. */
-export interface AgentLog {
-  slotId: string
-  name: string
-  entries: JournalEntry[]
-  total: number
-  next?: number
-  /** Epoch ms of its newest entry (the order of the agents). */
-  lastAt: number
-}
-
-/** The agents with a log, most recently active first. */
-export function agentOrder(logs: Iterable<AgentLog>): AgentLog[] {
-  return [...logs].filter(l => l.total > 0).sort((a, b) => b.lastAt - a.lastAt || a.name.localeCompare(b.name))
-}
-
-/** An agent's count line: '12 ações' / '1 ação'. */
-export const countText = (total: number): string => (total === 1 ? '1 ação' : `${total} ações`)
 
 /** The pad icon's badge: attention while paused (the agents wait for the person). */
 export function padBadge(status: PadStatus): { attention: true; tooltip: string } | undefined {

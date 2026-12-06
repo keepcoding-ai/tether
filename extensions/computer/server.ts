@@ -15,7 +15,7 @@ import type { McpBackend, McpTransport } from '../../src/daemon/mcp-http.ts'
 import { LEGACY_REVISIONS } from '../../src/daemon/ronda-channel.ts'
 import { ControlRefusal, isGated, type ComputerControl, type ComputerState, type ControlActor, type InputProbe, type RefusalReason } from './control.ts'
 import { ExecutorError, type ExecutorHost } from './executor-host.ts'
-import { briefArgs, briefText, LOG_PAGE_MAX, THUMB_SIDE, type ComputerJournal } from './journal.ts'
+import { briefArgs, briefText, LOG_PAGE_MAX, SESSIONLESS_TOOLS, THUMB_SIDE, type ComputerJournal } from './journal.ts'
 import { type ComputerSessions, SESSION_IDLE_MS, sessionView } from './sessions.ts'
 import { LIFECYCLE_RULE } from '../../app/shared/resource-life.ts'
 import type { ActAction, DisplaysResult, ElementNode, Guard, Mark, Modifier, MouseButton, Rect, ScreenshotArgs, WindowInfo } from './executor-protocol.ts'
@@ -163,7 +163,7 @@ const WAIT_POLL_MS = 500
 export const CONTROL_ACTIONS = ['status', 'pause', 'resume'] as const
 export const SESSION_ACTIONS = ['status', 'close', 'delete'] as const
 /** The tools that read the agent's own record or session: they never start (nor keep alive) a session. */
-const SESSIONLESS = new Set(['ComputerSession', 'ComputerLog'])
+const SESSIONLESS = SESSIONLESS_TOOLS
 
 export const TOOLS: readonly Json[] = [
   {
@@ -460,7 +460,9 @@ export class ComputerMcp {
     const ok = !result.isError
     // An action belongs to the agent's active session (a new one after a pause of the idle window); reading the record does not.
     const session = sessions && !SESSIONLESS.has(tool) ? sessions.touch(slotId, control?.name(slotId)) : undefined
-    journal?.record(slotId, { at, tool, args: briefArgs(args) as Json, ok, result: summary, ms, control: control?.control ?? 'agent', ...(refused ? { refused } : {}), ...(session ? { session } : {}) }, thumbs)
+    const entry = journal?.record(slotId, { at, tool, args: briefArgs(args) as Json, ok, result: summary, ms, control: control?.control ?? 'agent', ...(refused ? { refused } : {}), ...(session ? { session } : {}) }, thumbs)
+    const shot = entry?.shots?.at(-1)
+    if (session) sessions!.noteResult(session, { failed: !ok, ...(shot !== undefined ? { shot } : {}) })
     control?.noteAction({ slotId, tool, at, ms, ok, ...(refused ? { refused } : {}), summary })
   }
 
@@ -638,7 +640,7 @@ export class ComputerMcp {
     const journal = this.o.journal
     if (!journal) throw new ToolInputError('the record of computer use is not available here')
     if (a.export === true) {
-      const r = await journal.exportSession(slotId, this.o.control?.name(slotId), undefined, this.o.sessions?.hiddenOf(slotId))
+      const r = await journal.exportSession(slotId, this.o.control?.name(slotId), undefined, this.o.sessions?.agentFilter(slotId))
       return { data: { exported: true, path: r.path, entries: r.entries, shots: r.shots } }
     }
     const shot = str(a, 'shot', true)
@@ -653,7 +655,7 @@ export class ComputerMcp {
     // The agent's deleted sessions are out of its sight: their lines too.
     if (session !== undefined && sessions && sessions.get(session)?.slotId !== slotId) throw new ToolInputError(`no session "${session}" of yours (ComputerSession status lists them)`)
     if (session !== undefined && sessions?.get(session)?.state === 'deleted') throw new ToolInputError(`no session "${session}" of yours (ComputerSession status lists them)`)
-    const page = await journal.read(slotId, { offset, limit, ...(sessions ? { hide: sessions.hiddenOf(slotId) } : {}), ...(session !== undefined ? { session } : {}) })
+    const page = await journal.read(slotId, { offset, limit, ...(sessions ? sessions.agentFilter(slotId, session) : session !== undefined ? { session } : {}) })
     return { data: { total: page.total, ...(page.next !== undefined ? { next: page.next } : {}), entries: page.entries.map(e => ({ time: new Date(e.at).toISOString(), ...e })) } }
   }
 

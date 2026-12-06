@@ -1,10 +1,10 @@
 // The pad "Computador"'s rules (extensions/computer/pad-rules.ts): the state it shows, the header's actions, the shortcut's
-// line, and an agent's log entries. Pure.
+// line, and how an action of the log reads (the replay, the export). Pure.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ComputerState } from '../../extensions/computer/control.ts'
 import type { JournalEntry } from '../../extensions/computer/journal.ts'
-import { agentOrder, argsText, countText, entryView, padBadge, padMenuRows, padStatus, shortcutHint, toolLabel, whenText } from '../../extensions/computer/pad-rules.ts'
+import { argsText, entryView, padBadge, padMenuRows, padStatus, shortcutHint, toolLabel, whenText } from '../../extensions/computer/pad-rules.ts'
 
 const state = (over: Partial<ComputerState> = {}): ComputerState => ({
   control: 'agent', pausedAt: null, person: { active: false, at: null, hook: 'ok' }, turn: null, now: 1_000, ...over,
@@ -72,13 +72,6 @@ describe('log entries', () => {
     assert.equal(toolLabel('ComputerNovo'), 'Novo')
     assert.equal(argsText({ text: 'olá', keys: ['a', 'b'], opts: { a: 1 }, none: null }), 'text "olá" · keys [2] · opts {…}')
     assert.ok(argsText({ text: 'x'.repeat(300) }).endsWith('…'))
-    assert.equal(countText(1), '1 ação')
-    assert.equal(countText(3), '3 ações')
-  })
-
-  test('agents with a log, most recent first', () => {
-    const l = (slotId: string, total: number, lastAt: number) => ({ slotId, name: slotId, entries: [], total, lastAt })
-    assert.deepEqual(agentOrder([l('a', 2, 10), l('b', 0, 99), l('c', 1, 20)]).map(x => x.slotId), ['c', 'a'])
   })
 })
 

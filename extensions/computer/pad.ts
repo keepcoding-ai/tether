@@ -1,24 +1,43 @@
-// The pad "Computador": the control as the person sees it (with the agents, paused, she is using it), "Pausar" and "Retomar"
-// on the pad's header, the global shortcut's line, and each agent's recent actions from its log (request `log`), with the
-// thumbnails a log entry names (request `shot`, asked when drawn and kept in a small cache). Pages of PAD_PAGE through the
-// log's `next`. One timer for the pad's "using now" line, not one per agent. Texts and rules in pad-rules.ts.
+// The pad "Computador": on top, the control as the person sees it (with the agents, paused, she is using it), the global
+// shortcut's line and "Pausar" / "Retomar" on the pad's header; below, the agents' computer-use sessions on the resources mold
+// (app/renderer/resource-pad.ts): grouped by agent (its name goes to its pane), a row per session with its start, duration,
+// actions, failures in red, the last screen and "Exportar", "Liberar" per agent and the Lixeira (Restaurar, Esvaziar agora);
+// a session's detail is its replay (replay.ts). Rules in pad-rules.ts and session-rules.ts.
+//
+// What it costs (mind: a tela leve do tether):
+//   - the sessions are read when a pad shows (request `sessions`); an agent's action re-reads that agent's sessions only, a
+//     change of the lifecycle (event `resources`) the list, both coalesced (one read per RELOAD_DELAY_MS) and only while a pad
+//     shows; hidden, a change only marks the list stale;
+//   - a re-read pushes each record through the mold's upsert, which leaves a record that shows the same alone;
+//   - a row's screen is asked only when the row is in view (ONE IntersectionObserver per pad, rooted at the list's scroller,
+//     no layout read of ours), once: the cache holds more screens than the list can have rows, so scrolling back asks nothing;
+//   - one timer for the pad's "using now" line, not one per agent.
+import { createResourcePad, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
+import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import type { ContextMenuEntry, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
+import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { ComputerLastAction, ComputerState, ComputerStatus } from './control.ts'
 import type { LogPage } from './journal.ts'
 import { PAD_ID } from './manifest.ts'
+import { exportedText, exportFailedText, PAD_EMPTY, PAD_EXPORT, PAD_EXPORTING, padBadge, padMenuRows, padStatus, type PadStatus, shortcutHint } from './pad-rules.ts'
+import { openReplay, type ReplayHandle, type ReplayTestView } from './replay.ts'
+import type { ComputerSession } from './sessions.ts'
+import { type ComputerResourceService, computerAdapter, failuresText, SESSION_WORDS, sessionRecord, shotKey, startText } from './session-rules.ts'
 import {
-  agentOrder, type AgentLog, countText, entryView, exportedText, exportFailedText, PAD_EMPTY, PAD_EXPORT, PAD_EXPORTING, PAD_LOADING, PAD_MORE, PAD_PAGE, padBadge, padMenuRows, padStatus,
-  type PadStatus, shortcutHint,
-} from './pad-rules.ts'
-import { type ExportAnswer, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS, type ShotAnswer } from './wire.ts'
+  type ExportAnswer, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME,
+  REQUEST_SESSIONS, REQUEST_SHOT, REQUEST_STATUS, type ShotAnswer,
+} from './wire.ts'
 
-/** Thumbnails kept as data: URLs (the least recently drawn goes first). */
-const SHOT_CACHE_MAX = 60
-/** Most entries one reload of an agent's log asks (the daemon's own page cap). */
-const RELOAD_MAX = 200
-/** Actions arrive in bursts: the logs they touch are read again together, this long after the first. */
+/**
+ * Screens kept as data: URLs (the least recently used goes first). More than the rows a pad's list can hold (the rows in view,
+ * the overscan and the pool of a tall pad stay under a hundred), so scrolling back and forth never asks a screen twice.
+ */
+export const SHOT_CACHE_MAX = 160
+/** Actions arrive in bursts: what they touch is read again together, this long after the first. */
 const RELOAD_DELAY_MS = 400
+/** The row of a session holds its screen: taller than the mold's default. */
+const SESSION_ROW = 44
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -27,14 +46,38 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
   return e
 }
 
+export interface PadTestRow {
+  key: string
+  kind: 'group' | 'item'
+  owner?: string
+  name?: string
+  summary?: string
+  open?: boolean
+  agentLink?: boolean
+  id?: string
+  state?: string
+  start?: string
+  duration?: string
+  actions?: string
+  failures?: string
+  thumb?: string
+  thumbLoaded?: boolean
+}
+
 export interface PadTestView {
   mode: string
   label: string
   detail: string
   hint: string
-  empty: boolean
-  agents: { slotId: string; name: string; count: string; more: boolean; export: string; entries: { tool: string; text: string; outcome: string; shots: number; shotsLoaded: number }[] }[]
   header: string[]
+  /** The empty state ("Nenhum agente usou o computador ainda"). */
+  empty: boolean
+  exportLine: string
+  view: ResourcePadTestView
+  rows: PadTestRow[]
+  /** Screens asked of the daemon since the last reset: how many and which. */
+  shots: { requests: number; keys: string[] }
+  replay?: ReplayTestView
 }
 
 /** The pad's data and its views; `state` is what the renderer last heard of the daemon. */
@@ -44,18 +87,26 @@ export class ComputerPads {
   private state: ComputerState | null = null
   private receivedAt = 0
   private shortcut: string | null | undefined
-  private readonly logs = new Map<string, AgentLog>()
-  private readonly names = new Map<string, string>()
-  private readonly dirty = new Set<string>()
-  private reloadTimer: ReturnType<typeof setTimeout> | undefined
   private statusTimer: ReturnType<typeof setTimeout> | undefined
-  private loadedOnce = false
-  private loading = false
-  private readonly shots = new Map<string, string>()
-  private readonly shotAsks = new Set<string>()
   private lastStatus: PadStatus | undefined
-  /** Per agent, the line under its name about its last export (the running mark, then where it went or why it failed). */
-  private readonly exports = new Map<string, string>()
+  /** The sessions as last read (active and closed of every agent), and each agent's ids among them. */
+  private readonly sessions = new Map<string, ComputerSession>()
+  private readonly bySlot = new Map<string, Set<string>>()
+  private readonly names = new Map<string, string>()
+  private loaded = false
+  private stale = true
+  private readonly dirtySlots = new Set<string>()
+  private reloadTimer: ReturnType<typeof setTimeout> | undefined
+  private reloading = false
+  private counts: ResourceCounts | undefined
+  private readonly shots = new Map<string, string>()
+  private readonly shotAsks = new Map<string, Promise<string | undefined>>()
+  private shotRequests = 0
+  private shotKeys: string[] = []
+  private readonly exporting = new Set<string>()
+  /** The line under the pad's state about the last export (the running mark, then where it went or why it failed). */
+  private exportLine = ''
+  readonly adapter: ReturnType<typeof computerAdapter>
 
   /** Where an answer of the daemon goes: main too, not only the pads (renderer.ts). */
   private readonly publish: (state: ComputerState | null) => void
@@ -63,6 +114,15 @@ export class ComputerPads {
   constructor(ui: TetherUi, publish: (state: ComputerState | null) => void) {
     this.ui = ui
     this.publish = publish
+    const req = <T>(name: string, args?: unknown): Promise<T> => ui.daemon.request<T>(name, args)
+    const svc: ComputerResourceService = {
+      counts: () => req<ResourceCounts>(REQUEST_RESOURCES),
+      reserved: () => req<ComputerSession[]>(REQUEST_SESSIONS, { reserved: true }),
+      restore: async id => (await req<{ restored: boolean }>(REQUEST_RESTORE, { id })).restored,
+      empty: async ids => (await req<{ emptied: string[] }>(REQUEST_EMPTY, ids ? { ids: [...ids] } : {})).emptied,
+      release: async (slotId, ids) => (await req<{ released: number }>(REQUEST_RELEASE, { slotId, ids: [...ids] })).released,
+    }
+    this.adapter = computerAdapter(svc)
   }
 
   register(): IDisposable[] {
@@ -80,35 +140,58 @@ export class ComputerPads {
     this.redraw()
   }
 
-  /** The last action of each slot (request `status`): their names, and their logs to read. */
+  /** The last action of each slot (request `status`): the agents' names. */
   noteLast(last: readonly ComputerLastAction[]): void {
     for (const a of last) this.names.set(a.slotId, a.name)
-    if (this.visible()) for (const a of last) this.dirty.add(a.slotId)
+  }
+
+  /** An agent acted (event `action`): its sessions are read again while a pad shows. */
+  noteAction(a: ComputerLastAction): void {
+    this.names.set(a.slotId, a.name)
+    if (!this.visible()) { this.stale = true; return }
+    this.dirtySlots.add(a.slotId)
     this.scheduleReload()
   }
 
-  /** An agent acted (event `action`): its log is read again while a pad shows. */
-  noteAction(a: ComputerLastAction): void {
-    this.names.set(a.slotId, a.name)
-    this.dirty.add(a.slotId)
+  /** The lifecycle's numbers changed (event `resources`): the header follows, the list is read again. */
+  noteCounts(c: ResourceCounts): void {
+    this.counts = c
+    for (const v of this.views) v.mold.setCounts(c)
+    this.stale = true
     if (this.visible()) this.scheduleReload()
   }
 
   status(): PadStatus { return padStatus(this.state, this.receivedAt, Date.now()) }
+  shortcutLine(): string { return shortcutHint(this.shortcut) }
+  lastExport(): string { return this.exportLine }
+  isLoaded(): boolean { return this.loaded }
+  hasSessions(): boolean { return this.sessions.size > 0 }
+  session(id: string): ComputerSession | undefined { return this.sessions.get(id) }
+  countsNow(): ResourceCounts | undefined { return this.counts }
+  isExporting(id: string): boolean { return this.exporting.has(id) }
 
-  /** "Exportar sessão": the daemon writes the agent's session as an HTML page; it is opened as any file, or its path is shown. */
-  async exportSession(slotId: string): Promise<void> {
-    if (this.exports.get(slotId) === PAD_EXPORTING) return
-    this.exports.set(slotId, PAD_EXPORTING)
-    this.redraw()
+  /** The agent's name for its group: the pane's while it is in the tether, else the one it had (the session keeps it). */
+  ownerLabel(slotId: string): string {
+    if (this.ui.agents.get(slotId)) return this.ui.agents.nameOf(slotId)
+    return this.names.get(slotId) ?? slotId
+  }
+
+  /** "Exportar sessão": the daemon writes the session as an HTML page; it is opened as any file, or its path is shown. */
+  async exportSession(id: string): Promise<void> {
+    const s = this.sessions.get(id)
+    if (!s || this.exporting.has(id)) return
+    this.exporting.add(id)
+    this.exportLine = PAD_EXPORTING
+    this.notifyExport(id)
     try {
-      const r = await this.ui.daemon.request<ExportAnswer>(REQUEST_EXPORT, { slotId, name: this.names.get(slotId) ?? this.ui.agents.nameOf(slotId) })
+      const r = await this.ui.daemon.request<ExportAnswer>(REQUEST_EXPORT, { slotId: s.slotId, name: this.ownerLabel(s.slotId), session: id })
       const opened = await this.ui.shell.openPath(r.path).then(o => o.ok, () => false)
-      this.exports.set(slotId, exportedText(r.path, opened))
+      this.exportLine = exportedText(r.path, opened)
     } catch (e) {
-      this.exports.set(slotId, exportFailedText(e instanceof Error ? e.message : String(e)))
+      this.exportLine = exportFailedText(e instanceof Error ? e.message : String(e))
     }
-    this.redraw()
+    this.exporting.delete(id)
+    this.notifyExport(id)
   }
 
   async pause(): Promise<void> { await this.act(REQUEST_PAUSE) }
@@ -118,102 +201,84 @@ export class ComputerPads {
     return padMenuRows(this.status()).map(r => ({ ...r, run: () => { void (r.id === 'computer.resume' ? this.resume() : this.pause()) } }))
   }
 
-  /** A pad came into view: every agent's log is read (the first time and again after a while away). */
+  /** A pad came into view: the list is read when it never was or changed while hidden. */
   shown(): void {
-    for (const a of this.ui.agents.list()) this.dirty.add(a.slotId)
-    for (const id of this.names.keys()) this.dirty.add(id)
-    void this.reloadNow()
+    if (!this.loaded || this.stale) void this.reloadAll()
   }
 
   add(p: Pad): void { this.views.add(p) }
   remove(p: Pad): void { this.views.delete(p) }
 
-  draw(root: HTMLElement): void {
-    const s = this.status()
-    root.replaceChildren()
-    const head = el('div', 'cu-head')
-    const line = el('div', 'cu-status')
-    line.dataset.mode = s.mode
-    line.append(el('span', 'cu-mark'), el('span', 'cu-label', s.label))
-    head.append(line, el('div', 'cu-detail', s.detail))
-    const hint = shortcutHint(this.shortcut)
-    if (hint) head.append(el('div', 'cu-hint', hint))
-    const body = el('div', 'cu-body')
-    const agents = agentOrder(this.logs.values())
-    if (agents.length === 0) body.append(el('div', 'cu-empty', this.loadedOnce ? PAD_EMPTY : PAD_LOADING))
-    const now = Date.now()
-    for (const a of agents) {
-      const g = el('section', 'cu-agent')
-      g.dataset.slot = a.slotId
-      const gh = el('div', 'cu-agent-head')
-      const name = el('button', 'cu-agent-name', a.name)
-      name.type = 'button'
-      name.title = `Ir para o painel de ${a.name}`
-      name.addEventListener('click', () => { this.ui.agents.focus(a.slotId) })
-      const exp = el('button', 'cu-export', PAD_EXPORT)
-      exp.type = 'button'
-      exp.dataset.action = 'export'
-      exp.disabled = this.exports.get(a.slotId) === PAD_EXPORTING
-      exp.addEventListener('click', () => { void this.exportSession(a.slotId) })
-      gh.append(name, el('span', 'cu-count', countText(a.total)), exp)
-      g.append(gh)
-      const expLine = this.exports.get(a.slotId)
-      if (expLine) g.append(el('div', 'cu-export-line', expLine))
-      for (const e of a.entries) {
-        const v = entryView(e, now)
-        const row = el('div', 'cu-entry')
-        row.dataset.outcome = v.outcome
-        const l1 = el('div', 'cu-l1')
-        l1.append(el('span', 'cu-when', v.when), el('span', 'cu-tool', v.tool), el('span', 'cu-ms', v.ms))
-        row.append(l1)
-        if (v.args) row.append(el('div', 'cu-args', v.args))
-        if (v.text) row.append(el('div', 'cu-text', v.text))
-        if (v.shots.length) {
-          const shots = el('div', 'cu-shots')
-          for (const n of v.shots) shots.append(this.thumb(a.slotId, n))
-          row.append(shots)
-        }
-        g.append(row)
-      }
-      if (a.next !== undefined) {
-        const more = el('button', 'cu-more', PAD_MORE)
-        more.type = 'button'
-        more.dataset.action = 'more'
-        more.addEventListener('click', () => { void this.more(a.slotId) })
-        g.append(more)
-      }
-      body.append(g)
-    }
-    root.append(head, body)
+  // ---- the screens ----
+
+  cachedShot(key: string): string | undefined {
+    const url = this.shots.get(key)
+    if (url !== undefined) { this.shots.delete(key); this.shots.set(key, url) }
+    return url
   }
 
+  /** One screen of a slot (request `shot`), asked once however many rows or replays want it, then cached. */
+  askShot(slotId: string, name: string): Promise<string | undefined> {
+    const key = shotKey(slotId, name)
+    const hit = this.cachedShot(key)
+    if (hit !== undefined) return Promise.resolve(hit)
+    const pending = this.shotAsks.get(key)
+    if (pending) return pending
+    this.shotRequests++
+    this.shotKeys.push(key)
+    const ask = this.ui.daemon.request<ShotAnswer | null>(REQUEST_SHOT, { slotId, name }).then(
+      r => {
+        if (!r || typeof r.base64 !== 'string') return undefined
+        const url = `data:${r.mime};base64,${r.base64}`
+        this.shots.set(key, url)
+        while (this.shots.size > SHOT_CACHE_MAX) this.shots.delete(this.shots.keys().next().value as string)
+        return url
+      },
+      () => undefined,
+    ).finally(() => { this.shotAsks.delete(key) })
+    this.shotAsks.set(key, ask)
+    return ask
+  }
+
+  shotStats(reset: boolean): { requests: number; keys: string[] } {
+    const out = { requests: this.shotRequests, keys: [...this.shotKeys] }
+    if (reset) { this.shotRequests = 0; this.shotKeys = [] }
+    return out
+  }
+
+  /** One page of a session's log (the replay). */
+  logPage(slotId: string, session: string, offset: number): Promise<LogPage> {
+    return this.ui.daemon.request<LogPage>(REQUEST_LOG, { slotId, session, offset, limit: 200 })
+  }
+
+  /** Opens an agent's group in every view (the E2E's gesture, as a click on its header). */
+  expand(owner: string): void { for (const v of this.views) v.mold.expand(owner) }
+
+  focusAgent(slotId: string): boolean {
+    if (!this.ui.agents.get(slotId)) return false
+    this.ui.agents.focus(slotId)
+    return true
+  }
+  knownAgent(slotId: string): boolean { return this.ui.agents.get(slotId) !== undefined }
+
   /** What the pad on screen shows (the E2E's view), or undefined when no pad is drawn. */
-  testView(): PadTestView | undefined {
-    const root = [...this.views].find(v => v.element.isConnected)?.element
-    if (!root) return undefined
-    const text = (e: Element | null): string => e?.textContent ?? ''
+  testView(reset = false): PadTestView | undefined {
+    const pad = [...this.views].find(v => v.element.isConnected)
+    if (!pad) return undefined
+    const s = this.status()
     return {
-      mode: (root.querySelector<HTMLElement>('.cu-status')?.dataset.mode) ?? '',
-      label: text(root.querySelector('.cu-label')),
-      detail: text(root.querySelector('.cu-detail')),
-      hint: text(root.querySelector('.cu-hint')),
-      empty: !!root.querySelector('.cu-empty'),
-      agents: [...root.querySelectorAll<HTMLElement>('.cu-agent')].map(g => ({
-        slotId: g.dataset.slot ?? '', name: text(g.querySelector('.cu-agent-name')), count: text(g.querySelector('.cu-count')),
-        more: !!g.querySelector('.cu-more'), export: text(g.querySelector('.cu-export-line')),
-        entries: [...g.querySelectorAll<HTMLElement>('.cu-entry')].map(r => ({
-          tool: text(r.querySelector('.cu-tool')), text: text(r.querySelector('.cu-text')), outcome: r.dataset.outcome ?? '',
-          shots: r.querySelectorAll('img.cu-shot').length,
-          shotsLoaded: [...r.querySelectorAll<HTMLImageElement>('img.cu-shot')].filter(i => i.complete && i.naturalWidth > 0).length,
-        })),
-      })),
+      mode: s.mode, label: s.label, detail: s.detail, hint: this.shortcutLine(),
       header: this.menu().filter((m): m is Exclude<ContextMenuEntry, 'sep'> => m !== 'sep' && !!m.pin).map(m => m.label),
+      ...pad.testParts(reset),
+      shots: this.shotStats(reset),
     }
   }
 
   // ---- inside ----
 
   private visible(): boolean { return [...this.views].some(v => v.visible) }
+
+  private notifyExport(id: string): void { for (const v of this.views) v.exportChanged(id) }
 
   private async act(name: string): Promise<void> {
     try { this.publish(await this.ui.daemon.request<ComputerState>(name)) } catch { await this.refreshStatus() }
@@ -229,111 +294,324 @@ export class ComputerPads {
     const changed = !this.lastStatus || this.lastStatus.canResume !== s.canResume || this.lastStatus.canPause !== s.canPause
     this.lastStatus = s
     this.ui.pads.setBadge(PAD_ID, padBadge(s))
-    for (const v of this.views) v.redraw(changed)
+    for (const v of this.views) v.drawState(changed)
     clearTimeout(this.statusTimer)
     this.statusTimer = undefined
     if (s.refreshAt !== null) this.statusTimer = setTimeout(() => this.redraw(), Math.max(0, s.refreshAt - Date.now()) + 50)
   }
 
   private scheduleReload(): void {
-    if (this.reloadTimer !== undefined || this.dirty.size === 0) return
-    this.reloadTimer = setTimeout(() => { this.reloadTimer = undefined; void this.reloadNow() }, RELOAD_DELAY_MS)
+    if (this.reloadTimer !== undefined) return
+    this.reloadTimer = setTimeout(() => {
+      this.reloadTimer = undefined
+      if (this.stale) void this.reloadAll()
+      else void this.reloadSlots()
+    }, RELOAD_DELAY_MS)
   }
 
-  private async reloadNow(): Promise<void> {
-    if (this.loading) { this.scheduleReload(); return }
-    this.loading = true
-    const ids = [...this.dirty]
-    this.dirty.clear()
+  /** Every agent's sessions again (the first show, a change of the lifecycle). */
+  private async reloadAll(): Promise<void> {
+    if (this.reloading) { this.scheduleReload(); return }
+    this.reloading = true
+    this.stale = false
+    this.dirtySlots.clear()
     try {
-      await Promise.all(ids.map(async id => {
-        const had = this.logs.get(id)
-        const limit = Math.min(RELOAD_MAX, Math.max(PAD_PAGE, had?.entries.length ?? 0))
-        const page = await this.ui.daemon.request<LogPage>(REQUEST_LOG, { slotId: id, limit }).catch(() => undefined)
-        if (!page) return
-        this.put(id, page.entries, page)
+      const list = await this.ui.daemon.request<ComputerSession[]>(REQUEST_SESSIONS).catch(() => undefined)
+      if (!list) { this.stale = true; return }
+      const now = Date.now()
+      const ids = new Set<string>()
+      for (const s of list) { ids.add(s.id); this.put(s) }
+      for (const id of [...this.sessions.keys()]) if (!ids.has(id)) this.drop(id)
+      this.loaded = true
+      const records = list.map(s => sessionRecord(s, now))
+      for (const v of this.views) v.sync(records, ids)
+    } finally {
+      this.reloading = false
+    }
+  }
+
+  /** The sessions of the agents that acted (their active session's numbers and screen). */
+  private async reloadSlots(): Promise<void> {
+    if (this.reloading) { this.scheduleReload(); return }
+    this.reloading = true
+    const slots = [...this.dirtySlots]
+    this.dirtySlots.clear()
+    try {
+      await Promise.all(slots.map(async slotId => {
+        const list = await this.ui.daemon.request<ComputerSession[]>(REQUEST_SESSIONS, { slotId }).catch(() => undefined)
+        if (!list) return
+        const had = new Set(this.bySlot.get(slotId) ?? [])
+        const now = Date.now()
+        const records: ResourceRecord[] = []
+        for (const s of list) { had.delete(s.id); this.put(s); records.push(sessionRecord(s, now)) }
+        for (const id of had) this.drop(id)
+        for (const v of this.views) v.syncSlot(records, had)
       }))
     } finally {
-      this.loading = false
-      this.loadedOnce = true
+      this.reloading = false
     }
-    this.redraw()
   }
 
-  private async more(slotId: string): Promise<void> {
-    const had = this.logs.get(slotId)
-    if (!had || had.next === undefined) return
-    const page = await this.ui.daemon.request<LogPage>(REQUEST_LOG, { slotId, offset: had.next, limit: PAD_PAGE }).catch(() => undefined)
-    if (!page) return
-    this.put(slotId, [...had.entries, ...page.entries], page)
-    this.redraw()
+  private put(s: ComputerSession): void {
+    this.sessions.set(s.id, s)
+    let set = this.bySlot.get(s.slotId)
+    if (!set) this.bySlot.set(s.slotId, set = new Set())
+    set.add(s.id)
+    if (s.name && !this.names.has(s.slotId)) this.names.set(s.slotId, s.name)
   }
 
-  private put(slotId: string, entries: LogPage['entries'], page: LogPage): void {
-    const name = this.names.get(slotId) ?? this.ui.agents.nameOf(slotId)
-    const log: AgentLog = { slotId, name, entries, total: page.total, lastAt: entries[0]?.at ?? 0 }
-    if (page.next !== undefined) log.next = page.next
-    this.logs.set(slotId, log)
+  private drop(id: string): void {
+    const s = this.sessions.get(id)
+    if (!s) return
+    this.sessions.delete(id)
+    const set = this.bySlot.get(s.slotId)
+    set?.delete(id)
+    if (set && set.size === 0) this.bySlot.delete(s.slotId)
+  }
+}
+
+/** The row of a session: its last screen, start and duration, actions and failures, "Exportar". */
+function sessionRow(pads: ComputerPads, thumbs: ThumbLoader): { create(): HTMLElement; bind(content: HTMLElement, r: ResourceRecord): void } {
+  return {
+    create(): HTMLElement {
+      const box = el('span', 'cu-srow')
+      const thumb = el('span', 'cu-sthumb')
+      const img = el('img', 'cu-sthumb-img')
+      img.alt = ''
+      img.decoding = 'async'
+      thumb.append(img)
+      const main = el('span', 'cu-smain')
+      const l1 = el('span', 'cu-sl1')
+      l1.append(el('span', 'cu-start'), el('span', 'cu-dur'))
+      const l2 = el('span', 'cu-sl2')
+      l2.append(el('span', 'cu-acts'), el('span', 'cu-fails'))
+      main.append(l1, l2)
+      const exp = el('button', 'rpad-btn cu-sexport', 'Exportar')
+      exp.type = 'button'
+      exp.dataset.act = 'export'
+      exp.title = PAD_EXPORT
+      exp.setAttribute('aria-label', PAD_EXPORT)
+      box.append(thumb, main, exp)
+      return box
+    },
+    bind(box: HTMLElement, r: ResourceRecord): void {
+      const s = pads.session(r.id)
+      const [thumb, main] = box.children as unknown as HTMLElement[]
+      const [l1, l2] = main!.children as unknown as HTMLElement[]
+      const [start, dur] = l1!.children as unknown as HTMLElement[]
+      const [acts, fails] = l2!.children as unknown as HTMLElement[]
+      start!.textContent = startText(r.at, Date.now())
+      dur!.textContent = r.sub ?? ''
+      acts!.textContent = r.badge ?? ''
+      const n = s?.failures ?? 0
+      fails!.textContent = n > 0 ? failuresText(n) : ''
+      fails!.hidden = n === 0
+      thumbs.bind(thumb!.firstElementChild as HTMLImageElement, s?.lastShot !== undefined ? { slotId: r.owner, name: s.lastShot } : undefined)
+      thumb!.classList.toggle('is-none', s?.lastShot === undefined)
+    },
+  }
+}
+
+/**
+ * The rows' screens: asked when a row's image is in the list's view (one IntersectionObserver rooted at the scroller), set at
+ * once from the cache. A row the virtual list rebinds to another session (a pooled one too) changes its image's key and is
+ * observed again, so the observer's first report decides; a row in the overscan, out of view, asks nothing.
+ */
+class ThumbLoader {
+  private io: IntersectionObserver | undefined
+  private readonly pads: ComputerPads
+  private readonly root: () => HTMLElement
+
+  /** `root`: the list's scroller, asked at the first row (the mold that holds it is made with this loader's rows). */
+  constructor(pads: ComputerPads, root: () => HTMLElement) {
+    this.pads = pads
+    this.root = root
   }
 
-  private thumb(slotId: string, name: string): HTMLImageElement {
-    const key = `${slotId}/${name}`
-    const img = el('img', 'cu-shot')
-    img.alt = 'Miniatura da tela'
+  bind(img: HTMLImageElement, shot: { slotId: string; name: string } | undefined): void {
+    this.io ??= new IntersectionObserver(entries => {
+      for (const e of entries) {
+        const img = e.target as HTMLImageElement
+        if (e.isIntersecting && img.dataset.key && !img.getAttribute('src')) this.load(img)
+      }
+    }, { root: this.root() })
+    const key = shot ? shotKey(shot.slotId, shot.name) : ''
+    if (img.dataset.key === key) { this.io.observe(img); return }
     img.dataset.key = key
-    const url = this.shots.get(key)
-    if (url) {
-      this.shots.delete(key); this.shots.set(key, url)
-      img.src = url
-    } else void this.askShot(slotId, name, key)
-    return img
+    const url = key ? this.pads.cachedShot(key) : undefined
+    if (url) img.src = url
+    else img.removeAttribute('src')
+    // Observed again from scratch: the observer's first report says whether this row (a pooled one too) is in view now.
+    this.io.unobserve(img)
+    this.io.observe(img)
   }
 
-  private async askShot(slotId: string, name: string, key: string): Promise<void> {
-    if (this.shotAsks.has(key)) return
-    this.shotAsks.add(key)
-    try {
-      const r = await this.ui.daemon.request<ShotAnswer | null>(REQUEST_SHOT, { slotId, name }).catch(() => null)
-      if (!r || typeof r.base64 !== 'string') return
-      const url = `data:${r.mime};base64,${r.base64}`
-      this.shots.set(key, url)
-      while (this.shots.size > SHOT_CACHE_MAX) this.shots.delete(this.shots.keys().next().value as string)
-      for (const v of this.views) for (const i of v.element.querySelectorAll<HTMLImageElement>('img.cu-shot')) if (i.dataset.key === key) i.src = url
-    } finally {
-      this.shotAsks.delete(key)
-    }
+  private load(img: HTMLImageElement): void {
+    const key = img.dataset.key!
+    const cut = key.indexOf('/')
+    void this.pads.askShot(key.slice(0, cut), key.slice(cut + 1)).then(url => { if (url && img.dataset.key === key) img.src = url })
   }
+
+  dispose(): void { this.io?.disconnect() }
 }
 
 class Pad implements PadView {
   readonly element = el('div', 'cu-pad')
   visible = true
+  readonly mold: ResourcePad
   private readonly host: PadHost
   private readonly pads: ComputerPads
+  private readonly head = el('div', 'cu-head')
+  private readonly statusLine = el('div', 'cu-status')
+  private readonly stateName = el('span', 'cu-label')
+  private readonly detailEl = el('div', 'cu-detail')
+  private readonly hintEl = el('div', 'cu-hint')
+  private readonly exportEl = el('div', 'cu-export-line')
+  private readonly emptyEl = el('div', 'cu-empty', PAD_EMPTY)
+  private readonly thumbs: ThumbLoader
+  private replay: { id: string; handle: ReplayHandle } | undefined
+  private synced = new Set<string>()
 
   constructor(host: PadHost, pads: ComputerPads) {
     this.host = host
     this.pads = pads
     this.element.dataset.pad = PAD_ID
+    this.statusLine.append(el('span', 'cu-mark'), this.stateName)
+    this.head.append(this.statusLine, this.detailEl, this.hintEl, this.exportEl)
+    this.thumbs = new ThumbLoader(pads, () => this.mold.element.querySelector<HTMLElement>('.rpad-list > .rpad-scroller')!)
+    this.mold = createResourcePad({
+      adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), words: SESSION_WORDS, initial: host.state, className: 'cu-rpad',
+      rowHeight: SESSION_ROW,
+      onStateChange: () => host.persist(),
+      row: sessionRow(pads, this.thumbs),
+      onActivate: (r, target) => {
+        if ((target as Element | null)?.closest?.('[data-act="export"]')) { void pads.exportSession(r.id); return true }
+        return false
+      },
+      onGroupActivate: (owner, target) => !!(target as Element | null)?.closest?.('.rpad-owner') && pads.focusAgent(owner),
+      groupExtra: {
+        create: () => el('span', 'cu-gx'),
+        bind: (box, g) => {
+          const known = pads.knownAgent(g.owner)
+          const row = box.parentElement
+          row?.classList.toggle('is-agent', known)
+          const owner = row?.querySelector<HTMLElement>('.rpad-owner')
+          if (owner) owner.title = known ? `Ir para o painel de ${pads.ownerLabel(g.owner)}` : ''
+        },
+      },
+      renderDetail: (r, body) => this.openReplay(r, body),
+    })
+    this.element.append(this.head, this.emptyEl, this.mold.element)
     pads.add(this)
-    pads.draw(this.element)
+    this.drawState(false)
+    this.exportChanged()
+    const c = pads.countsNow()
+    if (c) this.mold.setCounts(c)
+    this.drawEmpty()
     pads.shown()
   }
 
-  redraw(menuChanged: boolean): void {
-    this.pads.draw(this.element)
+  /** The state, its detail and the shortcut's line (texts only, set where they changed). */
+  drawState(menuChanged: boolean): void {
+    const s = this.pads.status()
+    if (this.statusLine.dataset.mode !== s.mode) this.statusLine.dataset.mode = s.mode
+    const { label: name } = s
+    if (this.stateName.textContent !== name) this.stateName.textContent = name
+    if (this.detailEl.textContent !== s.detail) this.detailEl.textContent = s.detail
+    const hint = this.pads.shortcutLine()
+    if (this.hintEl.textContent !== hint) this.hintEl.textContent = hint
+    this.hintEl.hidden = hint === ''
     if (menuChanged) this.host.menuChanged()
   }
 
-  menu(): ContextMenuEntry[] { return this.pads.menu() }
+  exportChanged(id?: string): void {
+    const line = this.pads.lastExport()
+    if (this.exportEl.textContent !== line) this.exportEl.textContent = line
+    this.exportEl.hidden = line === ''
+    if (id !== undefined && this.replay?.id === id) this.replay.handle.setExporting(this.pads.isExporting(id))
+  }
 
-  focus(): void { this.element.querySelector<HTMLElement>('button')?.focus() }
+  /** The whole list as read: records that show the same are left alone, ids that left are removed. */
+  sync(records: readonly ResourceRecord[], ids: ReadonlySet<string>): void {
+    for (const r of records) this.mold.upsert(r)
+    for (const id of this.synced) if (!ids.has(id)) this.mold.remove(id)
+    this.synced = new Set(ids)
+    for (const o of new Set(records.map(r => r.owner))) this.mold.relabel(o)
+    this.drawEmpty()
+  }
+
+  /** One agent's sessions as read; `gone`: its ids that left. */
+  syncSlot(records: readonly ResourceRecord[], gone: ReadonlySet<string>): void {
+    for (const r of records) { this.mold.upsert(r); this.synced.add(r.id) }
+    for (const id of gone) { this.mold.remove(id); this.synced.delete(id) }
+    this.drawEmpty()
+  }
+
+  private drawEmpty(): void {
+    const none = this.pads.isLoaded() && !this.pads.hasSessions()
+    this.emptyEl.hidden = !none
+    this.element.classList.toggle('is-empty', none)
+  }
+
+  private openReplay(r: ResourceRecord, body: HTMLElement): { dispose(): void } | void {
+    const s = this.pads.session(r.id)
+    if (!s) return
+    const handle = openReplay(body, {
+      page: offset => this.pads.logPage(s.slotId, s.id, offset),
+      cachedShot: name => this.pads.cachedShot(shotKey(s.slotId, name)),
+      askShot: name => this.pads.askShot(s.slotId, name),
+      summary: { agent: this.pads.ownerLabel(s.slotId), actions: s.actions, failures: s.failures ?? 0, durationMs: s.lastAt - s.startedAt },
+      exportSession: () => { void this.pads.exportSession(s.id) },
+      exporting: this.pads.isExporting(s.id),
+      keys: this.element,
+    })
+    this.replay = { id: s.id, handle }
+    return { dispose: () => { handle.dispose(); if (this.replay?.handle === handle) this.replay = undefined } }
+  }
+
+  testParts(reset: boolean): Pick<PadTestView, 'empty' | 'exportLine' | 'view' | 'rows' | 'replay'> {
+    const text = (e: Element | null | undefined): string => e?.textContent ?? ''
+    const rows = [...this.mold.element.querySelectorAll<HTMLElement>('.rpad-list .rpad-row')]
+      .sort((a, b) => this.rowIndex(a) - this.rowIndex(b))
+      .map((r): PadTestRow => {
+        const key = r.dataset.key ?? ''
+        if (key.startsWith('g:')) {
+          return { key, kind: 'group', owner: key.slice(2), name: text(r.querySelector('.rpad-owner')), summary: text(r.querySelector('.rpad-summary')), open: r.classList.contains('is-open'), agentLink: r.classList.contains('is-agent') }
+        }
+        const img = r.querySelector<HTMLImageElement>('.cu-sthumb-img')
+        const fails = r.querySelector<HTMLElement>('.cu-fails')
+        return {
+          key, kind: 'item', id: key.slice(2), state: r.dataset.state ?? '', start: text(r.querySelector('.cu-start')), duration: text(r.querySelector('.cu-dur')),
+          actions: text(r.querySelector('.cu-acts')), failures: fails && !fails.hidden ? text(fails) : '', thumb: img?.dataset.key ?? '',
+          thumbLoaded: !!img && !!img.getAttribute('src') && img.complete && img.naturalWidth > 0,
+        }
+      })
+    return {
+      empty: !this.emptyEl.hidden, exportLine: this.exportEl.hidden ? '' : text(this.exportEl), view: this.mold.testView(reset), rows,
+      ...(this.replay ? { replay: this.replay.handle.testView() } : {}),
+    }
+  }
+
+  private rowIndex(r: HTMLElement): number {
+    const m = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(r.style.transform)
+    return m ? Number(m[1]) : 0
+  }
+
+  menu(): ContextMenuEntry[] { return this.pads.menu() }
+  serialize(): unknown { return this.mold.serialize() }
+
+  focus(): void { this.mold.focus() }
 
   setVisible(visible: boolean): void {
     const was = this.visible
     this.visible = visible
+    this.mold.setVisible(visible)
     if (visible && !was) this.pads.shown()
   }
 
-  dispose(): void { this.pads.remove(this) }
+  dispose(): void {
+    this.thumbs.dispose()
+    this.mold.dispose()
+    this.pads.remove(this)
+  }
 }

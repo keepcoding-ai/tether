@@ -1,9 +1,11 @@
 // The computer use extension in the app: the checkbox "Computer use" of the profile editor, stored in the profile as
-// `extensions.computer.serve` (the daemon reads it at every launch, daemon.ts); the pad "Computador" (pad.ts); and the relay
+// `extensions.computer.serve` (the daemon reads it at every launch, daemon.ts); the pad "Computador" (pad.ts: the control and
+// the sessions with their replay); and the relay
 // between the daemon and Electron main (ipc.ts), which draws the frame and owns the global shortcut: every snapshot of the
 // control goes to main, and main's "pause" (the frame's "Parar", the shortcut) and "refresh" come back here to be asked.
 // The checkbox of the agent creation card sits in the regency's create view (regency/renderer/create-view.ts).
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
+import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { ComputerLastAction, ComputerState, ComputerStatus } from './control.ts'
 import { shortcutLabel } from './frame-rules.ts'
@@ -12,7 +14,7 @@ import { PAD_ID } from './manifest.ts'
 import { ComputerPads } from './pad.ts'
 import { EMBLEM_TOOLTIP, emblemPanes, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL } from './rules.ts'
 import { SERVE_COMMAND_OFF, SERVE_COMMAND_ON, SERVE_OFF_TITLE, SERVE_ON_TITLE, serveCommandShown, serveFailedNotice, serveMenuItem, type ServePane } from './serve-toggle.ts'
-import { EVENT_ACTION, EVENT_STATE, REQUEST_PAUSE, REQUEST_SET_SERVE, REQUEST_STATUS } from './wire.ts'
+import { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_PAUSE, REQUEST_SET_SERVE, REQUEST_STATUS } from './wire.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -91,8 +93,9 @@ export function activate(ui: TetherUi): IDisposable[] {
     run: (): void => { const a = activePane(); if (a) void setServe(a.id, set) },
   })
   ui.test.expose('computerEmblems', () => [...marked])
-  ui.test.expose('computerPad', () => pads.testView())
+  ui.test.expose('computerPad', (reset?: boolean) => pads.testView(reset === true))
   ui.test.expose('computerPadOpen', () => { ui.pads.open(PAD_ID) })
+  ui.test.expose('computerPadExpand', (owner: string) => { pads.expand(owner) })
   return [
     ui.profiles.registerOption({ key: PROFILE_OPTION, label: PROFILE_OPTION_LABEL, hint: PROFILE_OPTION_HINT }),
     ...pads.register(),
@@ -105,6 +108,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.register(serveCommand(SERVE_COMMAND_ON, SERVE_ON_TITLE, true), serveCommand(SERVE_COMMAND_OFF, SERVE_OFF_TITLE, false)),
     ui.daemon.onEvent<ComputerState>(EVENT_STATE, s => take(s)),
     ui.daemon.onEvent<ComputerLastAction>(EVENT_ACTION, a => pads.noteAction(a)),
+    ui.daemon.onEvent<ResourceCounts>(EVENT_RESOURCES, c => pads.noteCounts(c)),
     ipc.on('pause', () => { void ui.daemon.request<ComputerState>(REQUEST_PAUSE).then(take, () => refresh()) }),
     ipc.on('refresh', () => { void refresh() }),
     // The core reads tetherd's processes again on every new connection: the control is asked again with them.
