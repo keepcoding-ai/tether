@@ -117,6 +117,7 @@ const api: TetherApi = {
   osToast: req => ipcRenderer.send('toast:show', req),
   onOpenTarget: listener => on<ToastTarget>('tether:open-target', listener),
   targetsReady: () => ipcRenderer.send('toast:ready'),
+  toastReport: line => ipcRenderer.send('toast:result', line),
   onAttention: listener => on<AttentionState>('tether:attention', listener),
   onSettingsChanged: listener => on<string[]>('tether:settings-changed', listener),
   onSettingsErrors: listener => on<SettingsError[]>('tether:settings-errors', listener),

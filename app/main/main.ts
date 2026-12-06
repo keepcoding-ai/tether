@@ -57,7 +57,7 @@ import { AgentTracker } from './agents.ts'
 import { FONT_SIZE_LABEL, type FontSizeCommand } from '../shared/font.ts'
 import { slotLabel, trayModel, trayWanted } from '../shared/tray.ts'
 import { windowsPtyFor } from '../shared/windows-pty.ts'
-import { normalizeToastRequest, TargetMailbox, type ToastRequest, type ToastTarget } from '../shared/toast-target.ts'
+import { normalizeToastRequest, restartsPage, TargetMailbox, type ToastRequest, type ToastTarget } from '../shared/toast-target.ts'
 import { AttentionHistory, isMuted, isMuteChoice, muteUntil, normalizeOsNotify, OS_NOTIFY_COALESCE_MS, OsNotifyRules, toastFor, type AttentionState, type PendingToast } from '../shared/os-notify.ts'
 import type { TrayCommand } from '../shared/tray.ts'
 import { createTray, type TrayController } from './tray.ts'
@@ -376,6 +376,7 @@ function windowInFront(): boolean {
 function noteAttention(slot: SlotState): void {
   const toast = osNotifyRules.apply(slot, slotLabel(slot), normalizeOsNotify(settings().notifications?.os), windowInFront())
   if (!toast) return
+  appLog(`toast: terminal attention ${toast.kind} of ${toast.slotId} ("${toast.label}") queued`)
   attentionHistory.add(toast, Date.now())
   sendAttention()
   if (isMuted(mutedUntil, Date.now())) return
@@ -412,38 +413,45 @@ function showOsToast(): void {
   const t = toastFor(osNotifyBatch)
   dropOsToasts()
   // Focus may have come back while coalescing (the tab seal is enough).
-  if (!t || windowInFront()) return
-  displayToast(t.title, t.body, () => { void openWindow(t.slotId) })
+  if (!t) return
+  if (windowInFront()) { appLog(`toast: terminal ${t.slotId} dropped (the window came back to the front)`); return }
+  displayToast(`terminal ${t.slotId}`, t.title, t.body, () => { appLog(`toast: clicked terminal ${t.slotId}; opening the window on that pane`); void openWindow(t.slotId) })
 }
 
 /**
  * The one door every system toast goes through (terminals' attention and extensions' notices): same icon and name, the mute of
  * the bell, the taskbar flash. E2E windows never reach the user's screen, so they show none.
  */
-function displayToast(title: string, body: string, onClick: () => void): void {
-  if (hidden || isMuted(mutedUntil, Date.now()) || !Notification.isSupported()) return
+function displayToast(origin: string, title: string, body: string, onClick: () => void): void {
+  const refusal = hidden ? 'e2e window' : isMuted(mutedUntil, Date.now()) ? 'muted by the bell' : !Notification.isSupported() ? 'notifications unsupported' : undefined
+  if (refusal) { appLog(`toast: ${origin} not shown (${refusal}) "${title}"`); return }
   const n = new Notification({ title, body, icon: join(__dirname, 'tether.ico') })
   liveToasts.add(n)
-  n.on('click', () => { liveToasts.delete(n); onClick() })
+  n.on('click', () => { liveToasts.delete(n); appLog(`toast: click on ${origin} "${title}"`); onClick() })
   n.on('close', () => liveToasts.delete(n))
+  n.on('failed', (_e, error) => appLog(`toast: ${origin} failed to show (${error})`))
   n.show()
+  appLog(`toast: shown ${origin} "${title}"`)
   if (win && !win.isDestroyed()) win.flashFrame(true)
 }
 
 /** Where a toast's click goes once the window is back: the renderer opens it (waiting here until it is listening). */
-const targetMailbox = new TargetMailbox(target => win?.webContents.send('tether:open-target', target))
+const targetMailbox = new TargetMailbox(target => win?.webContents.send('tether:open-target', target), msg => appLog(msg))
 
 function clickToast(target: ToastTarget): void {
-  void openWindow().then(() => targetMailbox.post(target))
+  void openWindow().then(() => { appLog(`toast: window opened for ${target.kind} ${target.id} #${target.seq}`); targetMailbox.post(target) })
 }
 
 // An extension's toast (the renderer decided to notify; showing it and the click are the main's).
 ipcMain.on('toast:show', (e, raw: unknown) => {
-  if (!win || e.sender !== win.webContents) return
+  if (!win || e.sender !== win.webContents) { appLog('toast: request from a sender that is not the window; ignored'); return }
   const req: ToastRequest | undefined = normalizeToastRequest(raw)
-  if (req) displayToast(req.title, req.body, () => clickToast(req.target))
+  if (!req) { appLog('toast: malformed request from the renderer; ignored'); return }
+  displayToast(`${req.target.kind} ${req.target.id} #${req.target.seq}`, req.title, req.body, () => clickToast(req.target))
 })
 ipcMain.on('toast:ready', e => { if (win && e.sender === win.webContents) targetMailbox.ready() })
+// What the renderer did with a delivered target (one line per click: the proof of the whole path).
+ipcMain.on('toast:result', (e, raw: unknown) => { if (win && e.sender === win.webContents && typeof raw === 'string') appLog(`toast: renderer ${raw.slice(0, 300)}`) })
 
 /** Loads the slot list for the tray (the renderer asks for its own copy). */
 async function syncSlots(client: DaemonClient): Promise<void> {
@@ -938,11 +946,12 @@ function createWindow(): void {
     e.preventDefault()
     void hideToTray()
   })
-  created.webContents.on('did-start-loading', () => { if (win === created) { tetherLinkListening = false; targetMailbox.reset() } }) // a reload asks again too
+  // A new page (a reload too) asks again; an iframe loading inside the page (a preview) does not unseat what the page announced once.
+  created.webContents.on('did-start-navigation', details => { if (win === created && restartsPage(details)) { tetherLinkListening = false; targetMailbox.reset('page navigation') } })
   // A reloaded page (main frame; a subframe never fires this) attaches its panes again, the old ones never detach: the link starts over.
   created.webContents.on('did-navigate', () => { if (win === created) panelRouter.reset() })
   created.on('closed', () => {
-    if (win === created) { win = undefined; tetherLinkListening = false; targetMailbox.reset() } // a new window asks for its pending link again
+    if (win === created) { win = undefined; tetherLinkListening = false; targetMailbox.reset('window closed') } // a new window asks for its pending link again
     // Nobody will answer the dialogs asked of a window that is gone.
     for (const resolve of pendingAsks.values()) resolve({ choice: 'cancel', remember: false })
     pendingAsks.clear()

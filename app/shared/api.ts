@@ -253,6 +253,8 @@ export interface TetherApi {
   onOpenTarget(listener: (target: ToastTarget) => void): () => void
   /** The renderer listens for `onOpenTarget`: the main delivers the target a click left waiting. */
   targetsReady(): void
+  /** One line for the app log about a toast's path in the renderer (why a speech did not notify, what a click did): the main writes it, prefixed. */
+  toastReport(line: string): void
   /** Performance ruler: main-process and daemon snapshots newer than `since` (wall-clock ms). */
   perfGet(since?: number): Promise<PerfGet>
   /** The renderer's ruler reports to the main (summary every 5 s when something happened; incidents at once). */

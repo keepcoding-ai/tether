@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { normalizeToastRequest, TargetMailbox, type ToastTarget } from '../../app/shared/toast-target.ts'
+import { describeTarget, normalizeToastRequest, restartsPage, TargetMailbox, type ToastTarget } from '../../app/shared/toast-target.ts'
 import { createNotifier } from '../../extensions/channels/renderer/notify.ts'
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
 
@@ -49,6 +49,7 @@ test('createNotifier: the toast goes to the main with the channel target and a c
   g.Notification = class { constructor() { constructed++ } }
   try {
     const shown: unknown[] = []
+    const reports: string[] = []
     const opened: [string, number][] = []
     const peeked: [string, number][] = []
     let tabs: string[] = []
@@ -58,7 +59,7 @@ test('createNotifier: the toast goes to the main with the channel target and a c
       settings: { get: () => 'Guga' },
       panes: { activeId: () => undefined, find: (id: string) => (tabs.includes(id) ? {} : undefined) },
       daemon: { onEvent: (name: string, l: (ev: never) => void) => { if (name === 'line') lineListener = l; return { dispose() {} } } },
-      osToast: { show: (r: unknown) => { shown.push(r) }, onOpen: (_k: string, h: (t: ToastTarget) => boolean | void) => { onOpen = h; return { dispose() {} } } },
+      osToast: { show: (r: unknown) => { shown.push(r) }, report: (l: string) => { reports.push(l) }, onOpen: (_k: string, h: (t: ToastTarget) => boolean | void) => { onOpen = h; return { dispose() {} } } },
     } as unknown as TetherUi
     const marks = { onNewAsks: () => ({ dispose() {} }) } as never
     const parts = createNotifier(ui, marks, { nameOf: id => `#${id}`, openSpeech: (id, seq) => { opened.push([id, seq]); return true }, peekSpeech: (id, seq) => { peeked.push([id, seq]); return true } })
@@ -73,6 +74,34 @@ test('createNotifier: the toast goes to the main with the channel target and a c
     assert.equal(onOpen!({ kind: 'channel', id: 'c1', seq: 10 }), true)
     assert.deepEqual(opened, [['c1', 10]], 'a tab: the tab')
     assert.equal(peeked.length, 1)
+    assert.ok(reports.some(l => l.includes('notify: toast of') && l.includes('seq 9')), 'the toast sent is in the log')
+    assert.ok(reports.some(l => l.includes('no tab') && l.includes('opened')), 'the click without a tab is in the log')
+    assert.ok(reports.some(l => l.includes('tab found')), 'the click with a tab is in the log')
+    lineListener!({ channelId: 'c1', line: { seq: 11, at: 'x', kind: 'message', from: { id: 'a1', name: 'Knot', role: 'member' }, body: 'oi', to: ['Rivet'] } } as never)
+    assert.ok(reports.some(l => l.includes('seq 11') && l.includes('not notified') && l.includes('not addressed')), 'a refused speech with a name in `to` says why')
     for (const p of parts) p.dispose()
   } finally { g.document = had.document; g.Notification = had.Notification }
+})
+
+test('restartsPage: only a new document of the main frame; an iframe loading or an in-page navigation leaves what the page announced alone', () => {
+  assert.equal(restartsPage({ isMainFrame: true, isSameDocument: false }), true, 'reload or navigation of the page')
+  assert.equal(restartsPage({ isMainFrame: false, isSameDocument: false }), false, 'a preview iframe loading (did-start-loading fires for it)')
+  assert.equal(restartsPage({ isMainFrame: true, isSameDocument: true }), false, 'hash or history change')
+})
+
+test('TargetMailbox: the log says what happened to a target (waits, ready, delivered, reset only when it was ready)', () => {
+  const lines: string[] = []
+  const box = new TargetMailbox(() => {}, m => lines.push(m))
+  box.reset('before ready')
+  assert.deepEqual(lines, [], 'a reset of a mailbox that was never ready says nothing')
+  box.post(target(1))
+  box.ready()
+  box.post(target(2))
+  box.reset('page navigation')
+  assert.deepEqual(lines, [
+    `mailbox: ${describeTarget(target(1))} waits (renderer not ready)`,
+    `mailbox: renderer ready, delivering ${describeTarget(target(1))}`,
+    `mailbox: ${describeTarget(target(2))} delivered to the renderer`,
+    'mailbox: reset (page navigation)',
+  ])
 })

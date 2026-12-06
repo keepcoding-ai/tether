@@ -30,11 +30,12 @@ export class TargetMailbox {
   private isReady = false
   private pending: ToastTarget | undefined
   private readonly deliver: (target: ToastTarget) => void
-  constructor(deliver: (target: ToastTarget) => void) { this.deliver = deliver }
+  private readonly log: (msg: string) => void
+  constructor(deliver: (target: ToastTarget) => void, log: (msg: string) => void = () => {}) { this.deliver = deliver; this.log = log }
 
   post(target: ToastTarget): void {
-    if (this.isReady) this.deliver(target)
-    else this.pending = target
+    if (this.isReady) { this.log(`mailbox: ${describeTarget(target)} delivered to the renderer`); this.deliver(target) }
+    else { this.log(`mailbox: ${describeTarget(target)} waits (renderer not ready)`); this.pending = target }
   }
 
   /** The renderer listens now: what waited goes out. */
@@ -42,12 +43,33 @@ export class TargetMailbox {
     this.isReady = true
     const t = this.pending
     this.pending = undefined
+    this.log(`mailbox: renderer ready${t ? `, delivering ${describeTarget(t)}` : ''}`)
     if (t) this.deliver(t)
   }
 
   /** The page is going away or loading again: nothing is listening. A waiting target stays for the next page. */
-  reset(): void { this.isReady = false }
+  reset(reason = 'page loading'): void {
+    if (this.isReady) this.log(`mailbox: reset (${reason})`)
+    this.isReady = false
+  }
 
   /** For tests and the E2E hook. */
   get waiting(): ToastTarget | undefined { return this.pending }
+}
+
+/** One line for a log: where a toast leads. */
+export function describeTarget(t: ToastTarget): string {
+  return `${t.kind} ${t.id} #${t.seq}`
+}
+
+/** The slice of a navigation start the main looks at (Electron's `did-start-navigation` details). */
+export interface NavigationStart { isMainFrame: boolean; isSameDocument: boolean }
+
+/**
+ * Whether a navigation starting makes the page load again, so that what its script announced (the renderer is ready, a
+ * tether:// link is listened for) is gone. Only a new document of the main frame does: `did-start-loading` also fires when
+ * an iframe loads (a preview), and resetting then left the renderer deaf for good, since it announces itself once per page.
+ */
+export function restartsPage(d: NavigationStart): boolean {
+  return d.isMainFrame && !d.isSameDocument
 }

@@ -8,7 +8,7 @@ import { reactionKey } from '../rules.ts'
 import { channelPaneId } from '../manifest.ts'
 import { firstLineOf } from '../mark-board.ts'
 import type { Marks } from './marks.ts'
-import { createCoalescer, isForPerson, isSpeechOfOthers, openNotice, readNotifyLevel, shouldNotify, type Hit, type Toast } from './notify-rules.ts'
+import { createCoalescer, isForPerson, isSpeechOfOthers, notifyRefusal, openNotice, readNotifyLevel, type Hit, type Toast } from './notify-rules.ts'
 import { DEFAULT_MODERATOR_NAME } from './view-model.ts'
 
 export interface NotifyDeps {
@@ -31,7 +31,9 @@ export function createNotifier(ui: TetherUi, marks: Marks, deps: NotifyDeps): Di
   const paneShown = (channelId: string): boolean => ui.panes.activeId() === channelPaneId(channelId)
 
   // The main shows the toast (the app's identity, the bell's mute) and, on a click, brings the window back before the renderer is told.
+  const report = (line: string): void => { try { ui.osToast.report(line) } catch { /* the log is a courtesy */ } }
   const show = (t: Toast): void => {
+    report(`notify: toast of #${deps.nameOf(t.channelId)} (${t.channelId}) seq ${t.seq} sent to the main ("${t.title}", ${t.count} speech${t.count > 1 ? 'es' : ''})`)
     try { ui.osToast.show({ title: t.title, body: t.body, target: { kind: 'channel', id: t.channelId, seq: t.seq } }) } catch (e) { console.error('channels notification', e) }
   }
 
@@ -50,22 +52,25 @@ export function createNotifier(ui: TetherUi, marks: Marks, deps: NotifyDeps): Di
   const hit = (h: Hit): void => {
     const t = coalescer.offer(h, Date.now())
     if (t) show(t)
-    else arm()
+    else { report(`notify: speech ${h.channelId} seq ${h.seq} waits for the channel's coalescing window`); arm() }
   }
 
   const hear = (ev: LineEvent | PollEvent): void => {
     const line = ev.line
     const level = readNotifyLevel(storage(), ev.channelId)
-    if (level === 'off') return
     const fromOthers = isSpeechOfOthers(line)
-    if (!shouldNotify({ level, forPerson: isForPerson(line, moderator()), fromOthers, windowFocused: windowFocused(), paneShown: paneShown(ev.channelId) })) return
+    const forPerson = isForPerson(line, moderator())
+    // One line when a speech addressed to her does not pop up: the answer to "why no toast".
+    const refusal = notifyRefusal({ level, forPerson, fromOthers, windowFocused: windowFocused(), paneShown: paneShown(ev.channelId) })
+    if (refusal) { if (forPerson || (line.to ?? []).length > 0) report(`notify: speech ${ev.channelId} seq ${line.seq} from ${line.from.name} to [${(line.to ?? []).join(',')}] not notified: ${refusal} (moderator "${moderator()}")`); return }
     const text = line.kind === 'poll' && line.poll ? line.poll.question : line.body
     hit({ channelId: ev.channelId, who: line.from.name, seq: line.seq, snippet: firstLineOf(text) })
   }
 
   const asked = (channelId: string, asks: readonly { on: number; emoji: string; by: string }[]): void => {
     const level = readNotifyLevel(storage(), channelId)
-    if (!shouldNotify({ level, forPerson: true, fromOthers: true, windowFocused: windowFocused(), paneShown: paneShown(channelId) })) return
+    const refusal = notifyRefusal({ level, forPerson: true, fromOthers: true, windowFocused: windowFocused(), paneShown: paneShown(channelId) })
+    if (refusal) { report(`notify: ❓ on a speech of hers in ${channelId} not notified: ${refusal}`); return }
     for (const a of asks) if (reactionKey(a.emoji) === reactionKey('❓')) hit({ channelId, who: a.by, seq: a.on, snippet: '❓ pergunta sobre a sua fala' })
   }
 
@@ -74,7 +79,12 @@ export function createNotifier(ui: TetherUi, marks: Marks, deps: NotifyDeps): Di
     ui.daemon.onEvent<PollEvent>('poll', ev => { if (ev.line.kind === 'poll') hear(ev) }),
     marks.onNewAsks(asked),
     // A channel with a tab comes forward there; one without opens in the quick view (a notification never makes a tab).
-    ui.osToast.onOpen('channel', target => openNotice({ hasTab: id => ui.panes.find(channelPaneId(id)) !== undefined, peekSpeech: deps.peekSpeech, openSpeech: deps.openSpeech }, target.id, target.seq)),
+    ui.osToast.onOpen('channel', target => {
+      const hasTab = ui.panes.find(channelPaneId(target.id)) !== undefined
+      const ok = openNotice({ hasTab: () => hasTab, peekSpeech: deps.peekSpeech, openSpeech: deps.openSpeech }, target.id, target.seq)
+      report(`notify: click on #${deps.nameOf(target.id)} seq ${target.seq}: ${hasTab ? 'tab found, brought forward' : 'no tab, quick view tried'} -> ${ok ? 'opened' : 'failed (target unknown to the channels)'}`)
+      return ok
+    }),
     { dispose: () => { disposed = true; if (timer) clearTimeout(timer); timer = undefined } },
   ]
 }

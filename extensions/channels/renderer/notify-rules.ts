@@ -62,11 +62,18 @@ export interface NotifyContext {
   paneShown: boolean
 }
 
+/** Why a speech does not pop up (for the log), or undefined when it does. */
+export function notifyRefusal(c: NotifyContext): string | undefined {
+  if (!c.fromOthers) return 'not a speech of someone else'
+  if (c.level === 'off') return 'channel level is off'
+  if (c.windowFocused && c.paneShown) return 'window focused and the channel pane in front'
+  if (c.level !== 'all' && !c.forPerson) return 'level "mine" and the speech is not addressed to her'
+  return undefined
+}
+
 /** Whether a speech pops up: she is not already looking at that channel, and the channel's level lets it through. */
 export function shouldNotify(c: NotifyContext): boolean {
-  if (!c.fromOthers || c.level === 'off') return false
-  if (c.windowFocused && c.paneShown) return false
-  return c.level === 'all' || c.forPerson
+  return notifyRefusal(c) === undefined
 }
 
 export interface Hit { channelId: string; who: string; seq: number; snippet: string }

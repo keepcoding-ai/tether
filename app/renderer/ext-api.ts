@@ -1209,6 +1209,8 @@ export interface TetherUi {
     show(req: { title: string; body: string; target: { kind: 'channel'; id: string; seq: number } }): void
     /** The handler of a kind of target: heard once the layout is restored, one listener of the app for all. `false` says the target is not known yet (tried again for a few seconds). */
     onOpen(kind: 'channel', handler: (target: { kind: 'channel'; id: string; seq: number }) => boolean | void): IDisposable
+    /** One line in the app log about the toast's path (why a speech did not notify, what a click did). Cheap: one IPC per event, nothing at rest. */
+    report(line: string): void
   }
   /** The extension's own pane pills (`contributes.panePills`; another id throws). */
   panePills: {

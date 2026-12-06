@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  COALESCE_MS, DEFAULT_NOTIFY_LEVEL, createCoalescer, isForPerson, noticeOpening, notifyKey, openNotice, parseNotifyLevel, readNotifyLevel, shouldNotify, writeNotifyLevel,
+  COALESCE_MS, DEFAULT_NOTIFY_LEVEL, createCoalescer, isForPerson, noticeOpening, notifyKey, openNotice, parseNotifyLevel, readNotifyLevel, notifyRefusal, shouldNotify, writeNotifyLevel,
   type NotifyContext, type NotifyStorage,
 } from '../../extensions/channels/renderer/notify-rules.ts'
 import { channelMenu } from '../../extensions/channels/renderer/texts.ts'
@@ -18,6 +18,14 @@ test('isForPerson: a speech to her name, a poll that calls her; never her own, a
   assert.equal(isForPerson(poll, 'Guga'), true)
   assert.equal(isForPerson(line({ to: ['Guga'], from: { id: 'user', name: 'Guga', role: 'moderator' } }), 'Guga'), false)
   assert.equal(isForPerson(line({ to: ['Guga'], kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' } }), 'Guga'), false)
+})
+
+test('notifyRefusal: names the reason a speech does not pop up, and is silent when it does', () => {
+  assert.equal(notifyRefusal(ctx()), undefined)
+  assert.match(notifyRefusal(ctx({ windowFocused: true, paneShown: true }))!, /in front/)
+  assert.match(notifyRefusal(ctx({ level: 'off' }))!, /off/)
+  assert.match(notifyRefusal(ctx({ forPerson: false }))!, /not addressed/)
+  assert.match(notifyRefusal(ctx({ fromOthers: false }))!, /someone else/)
 })
 
 test('shouldNotify: out of focus or pane not shown; never when she looks at it; never own speeches; level decides what passes', () => {

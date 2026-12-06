@@ -7018,6 +7018,7 @@ function activateRendererExtensions(): void {
       },
       osToast: {
         show: req => window.tether.osToast(req),
+        report: line => window.tether.toastReport(line),
         onOpen: (kind, handler) => {
           toastHandlers.set(kind, handler)
           return add(toDisposable(() => { if (toastHandlers.get(kind) === handler) toastHandlers.delete(kind) }))
@@ -7201,14 +7202,17 @@ window.tether.onOpenDrawer(() => {
 // A toast's click (app/main/main.ts): the window is back; wait for the layout and the extension's handler, then go to the target.
 window.tether.onOpenTarget(target => {
   void (async () => {
+    const what = `${target.kind} ${target.id} #${target.seq}`
+    window.tether.toastReport(`open-target ${what} received (layoutRestored=${layoutRestored})`)
     // A handler answering false does not know the target yet (the channel list is still loading): a few tries, then it is let go.
     for (let i = 0; i < 50; i++) {
       if (layoutRestored) {
         const handler = toastHandlers.get(target.kind)
-        if (handler && handler(target) !== false) return
+        if (handler && handler(target) !== false) { window.tether.toastReport(`open-target ${what} handled after ${i + 1} tr${i ? 'ies' : 'y'}`); return }
       }
       await new Promise(r => setTimeout(r, 200))
     }
+    window.tether.toastReport(`open-target ${what} given up (handler ${toastHandlers.has(target.kind) ? 'kept answering false' : 'missing'}, layoutRestored=${layoutRestored})`)
   })()
 })
 window.tether.targetsReady()
