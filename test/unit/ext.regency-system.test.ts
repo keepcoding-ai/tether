@@ -37,7 +37,7 @@ describe('Processos', () => {
   test('row: pid, ports, who started it, who uses it and until when', () => {
     const m = systemModelOf(input({
       procs: [proc('web', {
-        startedBy: { kind: 'agent', name: 'Maria' }, ports: [{ port: 3000, listening: true }, { port: 5173, listening: false }],
+        startedBy: { kind: 'agent', slotId: 's7', name: 'Maria' }, ports: [{ port: 3000, listening: true }, { port: 5173, listening: false }],
         uses: [{ by: { kind: 'agent', name: 'Maria' }, until: at(12), purpose: 'rodar a prova' }, { by: { kind: 'app' }, until: at(30), purpose: 'olhar' }, { by: { kind: 'app' }, until: at(-1), purpose: 'velho' }],
       })],
     }))
@@ -49,6 +49,7 @@ describe('Processos', () => {
     assert.equal(portsWords([{ port: 53365, listening: false }], 'running'), 'porta 53365 ainda sem resposta')
     assert.equal(portsWords([{ port: 53365, listening: false }], 'stopped'), 'porta 53365')
     assert.equal(r.startedByText, 'Iniciado por Maria')
+    assert.deepEqual(r.startedByAgent, { slotId: 's7', name: 'Maria' })
     assert.equal(r.uses.length, 2, 'an expired use is not shown')
     assert.equal(r.uses[0]!.text, 'Maria usa até daqui a 12 min, para: rodar a prova')
     assert.equal(r.uses[1]!.byName, 'Você')

@@ -31,7 +31,7 @@ export const isSystemSection = (x: unknown): x is SystemSection => ALL_SYSTEM_SE
 
 // ---------------------------------------------------------------- inputs (structural: the daemon's and the app's types fit)
 
-export interface SystemAuthorInput { kind: 'agent' | 'shell' | 'app' | 'external'; name?: string; user?: string; label?: string }
+export interface SystemAuthorInput { kind: 'agent' | 'shell' | 'app' | 'external'; slotId?: string; name?: string; user?: string; label?: string }
 export interface SystemUseInput { by: SystemAuthorInput; until: string; purpose: string }
 
 /** The part of a `ProcState` the model reads. `card.env` is deliberately not here. */
@@ -105,7 +105,9 @@ export interface ProcRow {
   portsText?: string
   /** "Iniciado por Maria". */
   startedByText?: string
-  uses: { byName: string; mine: boolean; untilText: string; purpose: string; text: string }[]
+  /** The agent that started it, when the record carries its slot id (the row draws its identity before the phrase). */
+  startedByAgent?: { slotId: string; name: string }
+  uses: { byName: string; slotId?: string; mine: boolean; untilText: string; purpose: string; text: string }[]
   /** What the person may do now. */
   can: { start: boolean; stop: boolean; restart: boolean; hold: boolean; release: boolean; log: boolean }
   cwd: string
@@ -236,7 +238,7 @@ function procRow(p: SystemProcInput, now: number): ProcRow {
   const uses = liveUses(p, now).map(u => {
     const name = authorName(u.by)
     const untilText = `até ${inWords(u.until, now).replace(/^em /, 'daqui a ')}`
-    return { byName: name, mine: u.by.kind === 'app', untilText, purpose: u.purpose, text: `${name} usa ${untilText}, para: ${u.purpose}` }
+    return { byName: name, ...(u.by.kind === 'agent' && u.by.slotId ? { slotId: u.by.slotId } : {}), mine: u.by.kind === 'app', untilText, purpose: u.purpose, text: `${name} usa ${untilText}, para: ${u.purpose}` }
   })
   const ended = p.status === 'stopped' || p.status === 'exited' || p.status === 'host-lost' || p.status === 'failed'
   const row: ProcRow = {
@@ -255,7 +257,10 @@ function procRow(p: SystemProcInput, now: number): ProcRow {
   if (far) row.afar = { text: far.text, tip: far.tip }
   if (p.pid !== undefined && (p.status === 'running' || p.status === 'stopping')) row.pid = p.pid
   if (ports.length > 0) row.portsText = portsWords(ports, p.status)
-  if (p.startedBy !== undefined) row.startedByText = `Iniciado por ${authorName(p.startedBy)}`
+  if (p.startedBy !== undefined) {
+    row.startedByText = `Iniciado por ${authorName(p.startedBy)}`
+    if (p.startedBy.kind === 'agent' && p.startedBy.slotId) row.startedByAgent = { slotId: p.startedBy.slotId, name: authorName(p.startedBy) }
+  }
   if (p.envNames !== undefined && p.envNames.length > 0) row.envNames = [...p.envNames].sort(byName)
   return row
 }

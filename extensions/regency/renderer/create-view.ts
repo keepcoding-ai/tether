@@ -5,7 +5,7 @@
 // where it came from when it closes. Enter goes on, Esc goes back a step (on the first, it closes). Nothing here creates:
 // the host runs the plan (renderer.ts, by create-run.ts) and the card says how it ended.
 import type { CreateItem, DeskTree, PickItem, PickManySpec, PickSpec } from '../../../app/renderer/ext-api.ts'
-import { identityMark, identityOf } from '../../../app/renderer/agent-identity.ts'
+import { identityMark, identityOf, markOf } from '../../../app/renderer/agent-identity.ts'
 import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
 import { HUE_NAMES } from '../../../app/shared/palette.ts'
 import type { ChannelSummary } from '../../channels/daemon/requests.ts'
@@ -723,7 +723,7 @@ export class CreateCard {
       if (c.owner) {
         const own = el('span', 'rg-own')
         own.title = `Dono da mesa: ${c.owner}`
-        own.append(glyph('crown-simple', 'Dono da mesa'), el('span', '', c.owner))
+        own.append(c.ownerId ? markOf(identityOf({ kind: '', name: c.owner, seed: c.ownerId }), { crown: true }) : glyph('crown-simple', 'Dono da mesa'), el('span', '', c.owner))
         content.push(own)
       }
       if (!c.isNew) {

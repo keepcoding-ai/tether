@@ -4,7 +4,7 @@
 // element before and after, so its fields keep their text, caret and focus; the body's scroll is untouched; the button with
 // the keyboard is found again by its key. Values of environment variables never reach this file: profiles show names only.
 import type { IdentityInput } from '../../../app/renderer/agent-identity.ts'
-import { identityView } from '../../../app/renderer/agent-identity.ts'
+import { identityOf, identityView, markOf } from '../../../app/renderer/agent-identity.ts'
 import type { ContextMenuEntry, RondaAnswer, RondaChange } from '../../../app/renderer/ext-api.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
 import type { GuardedOptions, ProcAct } from '../../processes/embed.ts'
@@ -99,6 +99,14 @@ interface KeptRow { el: HTMLElement; head: HTMLElement; panel?: HTMLElement }
 export class SystemView {
   readonly element: HTMLElement
   private readonly host: SystemViewHost
+
+  /** An agent's chip leads with its identity (the shared piece); the phrase stays as the chip's text. A chip with no slot id stays as it was. */
+  private withWho(c: HTMLElement, slotId: string | undefined, name: string | undefined): HTMLElement {
+    if (!slotId) return c
+    const who = this.host.identity(slotId) ?? { kind: '', name: name ?? '?', seed: slotId }
+    c.prepend(markOf(identityOf(who)))
+    return c
+  }
   private readonly nav: SystemNav
   private readonly tabs = el('div', 'rg-sys-tabs')
   private readonly body = el('div', 'rg-sys-body')
@@ -336,8 +344,8 @@ export class SystemView {
       line.append(far)
     }
     if (r.portsText) line.append(chip(r.portsText, 'ports', `Portas: ${r.portsText}`))
-    if (r.startedByText) line.append(chip(r.startedByText, 'who'))
-    for (const u of r.uses) line.append(chip(u.mine ? `Você segura ${u.untilText}` : `${u.byName} usa ${u.untilText}`, u.mine ? 'use mine' : 'use', u.text))
+    if (r.startedByText) line.append(this.withWho(chip(r.startedByText, 'who'), r.startedByAgent?.slotId, r.startedByAgent?.name))
+    for (const u of r.uses) line.append(this.withWho(chip(u.mine ? `Você segura ${u.untilText}` : `${u.byName} usa ${u.untilText}`, u.mine ? 'use mine' : 'use', u.text), u.slotId, u.byName))
     // The variables by name only: a value never comes back to the screen (to change one, the recipe is typed again).
     if (r.envNames) line.append(chip(`variáveis: ${r.envNames.join(', ')}`, 'env', `Variáveis de ambiente do processo (só os nomes): ${r.envNames.join(', ')}`))
     main.append(name, line)

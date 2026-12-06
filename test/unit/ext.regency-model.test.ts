@@ -129,11 +129,13 @@ describe('tree by desk', () => {
     const other = { id: 'a2', name: 'bancada' }
     const t = treeOf(input({ owners: { desk: { d1: me }, pane: { a1: me, a2: other, n1: me } } }))
     assert.equal(t[0]!.owner, 'conferente')
+    assert.equal(t[0]!.ownerId, me.id)
     const badges = Object.fromEntries(t[0]!.panes.map(p => [p.target.id, p.ownerBadge]))
     assert.deepEqual(badges, { a1: undefined, a2: 'bancada', n1: undefined })
     // a desk with no owner: any pane owner differs
     const t2 = treeOf(input({ owners: { desk: {}, pane: { a2: other } } }))
     assert.equal(t2[0]!.panes.find(p => p.target.id === 'a2')!.ownerBadge, 'bancada')
+    assert.equal(t2[0]!.panes.find(p => p.target.id === 'a2')!.ownerBadgeId, other.id)
   })
 })
 
@@ -184,6 +186,7 @@ describe('tree by agent', () => {
     assert.deepEqual(g.map(x => x.target.id), ['a1', 'a2', YOU_ID])
     assert.deepEqual(g[0]!.panes.map(p => p.target.id), ['n1'])
     assert.equal(g[1]!.inDeskOf, 'conferente')
+    assert.equal(g[1]!.inDeskOfId, 'a1')
     assert.deepEqual(g[1]!.panes.map(p => p.target.id), ['b1'])
     assert.equal(g[1]!.panes[0]!.deskName, 'casa')
     assert.deepEqual(g[2]!.panes.map(p => p.target.id), ['g1'])

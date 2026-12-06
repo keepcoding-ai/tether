@@ -248,6 +248,8 @@ export interface DeskChoice {
   color: string
   /** The name of the agent that owns the desk. */
   owner?: string
+  /** The slot id of `owner`. */
+  ownerId?: string
   /** The desk the "+" came from. */
   origin?: true
   /** "Mesa nova…". */
@@ -259,8 +261,8 @@ export function deskChoices(desks: DeskTree, owners: RegencyInput['owners'], ori
   const rows: DeskChoice[] = []
   for (const d of desks.desks) {
     if (d.kind !== 'queue' || d.asleep) continue
-    const owner = owners.desk[d.id]?.name
-    rows.push({ id: d.id, name: d.name, color: d.color, ...(owner !== undefined ? { owner } : {}), ...(d.id === origin ? { origin: true as const } : {}) })
+    const ref = owners.desk[d.id], owner = ref?.name
+    rows.push({ id: d.id, name: d.name, color: d.color, ...(owner !== undefined ? { owner, ownerId: ref!.id } : {}), ...(d.id === origin ? { origin: true as const } : {}) })
   }
   rows.push({ id: NEW_DESK, name: 'Mesa nova…', color: 'gray', isNew: true })
   return rows
