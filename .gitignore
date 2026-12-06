@@ -13,3 +13,4 @@ test/e2e/artifacts/
 
 .tmp/
 test-results/
+test/perf/out/
