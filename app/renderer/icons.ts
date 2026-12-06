@@ -103,6 +103,7 @@ import arrowLineRight from '@phosphor-icons/core/assets/regular/arrow-line-right
 import arrowLineUp from '@phosphor-icons/core/assets/regular/arrow-line-up.svg'
 import arrowLineDown from '@phosphor-icons/core/assets/regular/arrow-line-down.svg'
 import arrowCounterClockwise from '@phosphor-icons/core/assets/regular/arrow-counter-clockwise.svg'
+import smiley from '@phosphor-icons/core/assets/regular/smiley.svg'
 import linkIcon from '@phosphor-icons/core/assets/regular/link.svg'
 import linkBreak from '@phosphor-icons/core/assets/regular/link-break.svg'
 import palette from '@phosphor-icons/core/assets/regular/palette.svg'
@@ -234,6 +235,7 @@ const SVG = {
   trash,
   tray,
   warning,
+  smiley,
   x,
   'x-circle': xCircle,
   check,

@@ -3,6 +3,7 @@
 // tree makes of them (app/renderer/menu-tree.ts).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import type { ContextMenuItem, ContextMenuRow } from '../../app/renderer/ext-api.ts'
 import { menuTree, type MenuTreeOps } from '../../app/renderer/menu-tree.ts'
 import { presetPins, setMark, stateFor, type MenuStateDocInput } from '../../app/shared/actions/index.ts'
@@ -148,4 +149,12 @@ test('the rows run what the pane gave them', () => {
   items(group.children!).at(-1)!.run()
   for (const id of ['channels.reply', 'channels.copy-ref', 'channels.copy-text', 'channels.copy-markdown', 'channels.edit', 'channels.remove-speech']) items(r).find(i => i.id === id)!.run()
   assert.deepEqual(calls, [`react ${FIVE[1]!.emoji}`, 'other', 'reply', 'link', 'text', 'md', 'edit', 'remove'])
+})
+
+test('"Outro emoji…" wears the smiley icon, a name the core icon registry knows', () => {
+  const group = items(rows()).find(i => i.id === SPEECH_ID.reactGroup)!
+  const other = items(group.children ?? []).find(i => i.id === SPEECH_ID.reactOther)!
+  assert.equal(other.icon, 'smiley')
+  const registry = readFileSync(new URL('../../app/renderer/icons.ts', import.meta.url), 'utf8')
+  assert.match(registry, /^\s+smiley,$/m)
 })
