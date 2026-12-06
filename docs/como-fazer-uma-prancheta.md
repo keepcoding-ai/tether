@@ -22,3 +22,7 @@ A faixa de abas do quadro ocupa o lugar do nome, na mesma linha (`tab-strip.ts`,
 ## 4. O conteúdo
 
 O corpo (`.pad-body`) é da vista. Ela não desenha cartão, borda nem barra em volta: o cartão já está lá. Cores vêm dos tokens do tema.
+
+## 5. Pranchetas de recurso (Guias, Computador, Processos)
+
+As três pranchetas que gerem o que os agentes abrem (prazos, pedidos, fechados, replay, problema) seguem um molde comum: veja `pranchetas-de-gestao.md`.
