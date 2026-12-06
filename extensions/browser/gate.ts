@@ -490,7 +490,7 @@ export async function startGate(opts: GateOptions): Promise<Gate> {
         case 'Emulation.setFocusEmulationEnabled':
           if (params.enabled === true) return reply({}) // already on, by the tether
           throw refusal(method, 'focus emulation is the tether\'s')
-        case 'Emulation.setDeviceMetricsOverride': throw refusal(method, 'the page size is fixed by the tether (1280x800)')
+        case 'Emulation.setDeviceMetricsOverride': throw refusal(method, 'the page size is the tether\'s (it follows the tab the person sees)')
         case 'Page.reload': {
           if (s.kind !== 'page') throw refusal(method, 'only the tab itself reloads')
           const wc = surface.webContents

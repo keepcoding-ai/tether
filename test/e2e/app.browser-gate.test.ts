@@ -299,7 +299,7 @@ test('browser gate: endpoint, keys, isolation between agents, and the conformanc
     await P('Page.enable')
     await P('Runtime.enable')
     const resize = await P('Emulation.setDeviceMetricsOverride', { width: 400, height: 300, deviceScaleFactor: 1, mobile: false })
-    assert.match(resize.error?.message ?? '', /refused by the gate: the page size is fixed by the tether/, 'resize refused by name')
+    assert.match(resize.error?.message ?? '', /refused by the gate: the page size is the tether's/, 'resize refused by name')
     assert.deepEqual((await P('Emulation.setFocusEmulationEnabled', { enabled: true })).result, {}, 'focus on: answered')
     assert.match((await P('Emulation.setFocusEmulationEnabled', { enabled: false })).error?.message ?? '', /refused/, 'focus off: refused')
     assert.deepEqual((await P('Page.bringToFront')).result, {}, 'bringToFront answered without effect')

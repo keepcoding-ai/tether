@@ -1,5 +1,6 @@
-// The tab registry (Tether Browser E2, design §2.1, §4.1, §5.2): each tab is a core surface (main.surfaces, a WebContentsView at
-// a fixed 1280×800, born hidden) in the tabs' partition, owned by one agent (its daemon slot id). The registry creates, closes
+// The tab registry (Tether Browser E2, design §2.1, §4.1, §5.2): each tab is a core surface (main.surfaces, a WebContentsView
+// whose page follows the tab as a browser window's does: 1280×800 until first seen, then the tab's size, kept while out of
+// sight; born hidden) in the tabs' partition, owned by one agent (its daemon slot id). The registry creates, closes
 // and lists tabs and tells the renderer what changes (title, address, loading, closed). The page is held in:
 //   - a popup never opens a window: a web address becomes a new tab of the same owner, anything else is denied;
 //   - `<webview>` is never attached; a navigation to a scheme other than http(s) (or the blank page) is refused;
@@ -46,6 +47,7 @@ import { Refused, type Refusal } from '../../app/main/local-page/refusal.ts'
 import type { FileFolder, FileSessions } from './file-session.ts'
 import { failedProblem, fileNavigation, filePopup, folderProblem, ownerKeyOf, pageProblem } from './file-rules.ts'
 
+/** The page's size before the tab is first on screen (afterwards the visible tab defines it: SurfaceOptions.autoSize). */
 export const PAGE_SIZE = { width: 1280, height: 800 } as const
 
 /** The hang watchdog: how often a tab's page is asked, how long it may take to answer, and the isolated world it runs in. */
@@ -559,7 +561,7 @@ export class TabRegistry {
     // Her own tab slows down out of view like any browser's; an agent's never does (the agent works on it unseen).
     let surface: Surface
     try {
-      surface = await this.main.surfaces.create({ pageSize: { ...PAGE_SIZE }, webPreferences: { partition: place.partition, backgroundThrottling: throttlesInBackground(owner) } })
+      surface = await this.main.surfaces.create({ pageSize: { ...PAGE_SIZE }, autoSize: true, webPreferences: { partition: place.partition, backgroundThrottling: throttlesInBackground(owner) } })
     } catch (e) { drop(); throw e }
     const tab = makeTab({ tabId, ownerSlotId: owner, surfaceId: surface.id, url: place.url, title, createdAt: Date.now() })
     if (!tab || this.disposed) { surface.destroy(); drop(); throw new Error('guia: não criada') }

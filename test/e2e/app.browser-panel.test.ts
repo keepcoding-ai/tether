@@ -3,7 +3,7 @@
 //   1. the bar: the real address (read-only), the owner's chip (name, hue derived from the slot id), loading, cookies of the site,
 //      the "logins not kept" notice, history and reload disabled while the agent has the tab; the tab: icon, title, chip, activity;
 //   2. the agent acts → the tab's dot lights;
-//   3. the letterbox: the fitted page is centred in the page area, never enlarged;
+//   3. the page is the tab: on screen it fills the page area at scale 1 (the visible tab defines the page size), no bands;
 //   4. "Assumir" maximizes the pane; back, forward and reload work; "Devolver ao ‹agente›" restores the size;
 //   5. the agent ends → "Sonda encerrado" (bar and tab), the chip dimmed.
 // Prints in both themes: test/e2e/artifacts/browser-panel-*.png.
@@ -164,14 +164,12 @@ test('browser panel: bar, tab, letterbox, take maximizes and give back restores,
     await shots(win, 'agent')
     await until('the dot goes out', async () => (await pane()).tab?.activity === 'idle', 6000)
 
-    // ---- 3. the letterbox ----
-    const lb = (await until('the letterbox is reported', async () => { const x = await pane(); return x.letterbox?.effective ? x.letterbox : undefined }))
+    // ---- 3. the page is the tab ----
+    const lb = (await until('the page area is reported', async () => { const x = await pane(); return x.letterbox?.effective ? x.letterbox : undefined }))
     const eff = lb.effective!
-    assert.ok(lb.scale > 0 && lb.scale <= 1, `never enlarged: scale ${lb.scale}`)
-    assert.ok(eff.width <= lb.host.width + 1 && eff.height <= lb.host.height + 1, 'the page fits its area')
+    assert.equal(lb.scale, 1, 'the page is not scaled')
     const left = eff.x, right = lb.host.width - (eff.x + eff.width), top = eff.y, bottom = lb.host.height - (eff.y + eff.height)
-    assert.ok(Math.abs(left - right) <= 1.5 && Math.abs(top - bottom) <= 1.5, `centred: ${JSON.stringify({ left, right, top, bottom })}`)
-    assert.ok(Math.abs(eff.width / eff.height - 1280 / 800) < 0.02, 'the page keeps its 1280x800 proportion')
+    assert.ok([left, right, top, bottom].every(b => Math.abs(b) <= 1), `the page fills its area, no bands: ${JSON.stringify({ left, right, top, bottom })}`)
     console.log(`letterbox: area ${lb.host.width.toFixed(0)}x${lb.host.height.toFixed(0)}, page ${eff.width.toFixed(0)}x${eff.height.toFixed(0)}, scale ${lb.scale.toFixed(3)}, bands ${JSON.stringify({ left, right, top, bottom })}`)
 
     // ---- 4. take: maximizes; history; give back: restores ----
