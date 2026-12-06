@@ -22,6 +22,7 @@ import { auditVendor } from './vendor-rules.ts'
 import { manifest } from './manifest.ts'
 import { scrubLogLine } from './log-scrub.ts'
 import { toolCallGate, requestWake, wakePipeUp } from './wake.ts'
+import { answerResourceCall, resourceCallOf } from './agent-resources.ts'
 import { PROFILE_OPTION, serveModeOf, servesAgent, type ServeMode } from './rules.ts'
 
 export { manifest } from './manifest.ts'
@@ -76,7 +77,7 @@ interface BrowserBundle {
  * agent that initializes (never at startup: a daemon whose agents do not use the browser never loads it); each slot then gets
  * its own server object. A bundle that is not whole is never loaded into the daemon: the error reaches the agent's CLI.
  */
-export function createBrowserBackends(vendorDir: string, server: string, log: (msg: string) => void, importBundle: (path: string) => Promise<unknown> = p => import(pathToFileURL(p).href)): (input: BrowserBackendInput) => Promise<McpBackend> {
+export function createBrowserBackends(vendorDir: string, server: string, log: (msg: string) => void, importBundle: (path: string) => Promise<unknown> = p => import(pathToFileURL(p).href), readText?: (path: string) => Promise<string | undefined>): (input: BrowserBackendInput) => Promise<McpBackend> {
   let bundle: Promise<BrowserBundle> | undefined
   const load = async (): Promise<BrowserBundle> => {
     const problems = await auditVendor(vendorDir)
@@ -103,26 +104,36 @@ export function createBrowserBackends(vendorDir: string, server: string, log: (m
       // Only the connection's own line; tool failures name addresses and stay out of the log.
       log: line => { if (line.startsWith('connected')) log(line) },
     })
-    return wakeBeforeCalls(server, () => requestWake(input.endpointFile))
+    // The tabs' lifecycle tools (agent-resources.ts) are answered here, never by the server.
+    const own = readText ? (call: ResourceCall) => answerResourceCall(call, { readText, endpointFile: input.endpointFile, keyFile: input.keyFile }) : undefined
+    return wakeBeforeCalls(server, () => requestWake(input.endpointFile), own)
   }
 }
+
+type ResourceCall = NonNullable<ReturnType<typeof resourceCallOf>>
 
 /**
  * The browser process runs only while something needs it: an agent's tool call, over HTTP, first asks the app to have it up
  * (wake.ts). The server's transport is wrapped so its incoming tool calls wait for that; everything else passes in order.
  */
-export function wakeBeforeCalls(backend: McpBackend, wake: () => Promise<unknown>): McpBackend {
+export function wakeBeforeCalls(backend: McpBackend, wake: () => Promise<unknown>, own?: (call: ResourceCall) => Promise<Record<string, unknown>>): McpBackend {
   return {
     close: () => backend.close(),
     connect: transport => {
       const gate = toolCallGate(wake)
       let handler: ((message: unknown, extra?: unknown) => void) | undefined
+      // A call of the tether's own tools is answered on the transport (the client hears it as the server's answer).
+      const deliver = (m: unknown, e: unknown): void => {
+        const call = own ? resourceCallOf(m) : undefined
+        if (!call || !own) { handler?.(m, e); return }
+        void own(call).then(reply => transport.send(reply as Parameters<typeof transport.send>[0])).catch(() => {})
+      }
       const wrapped = new Proxy(transport, {
         get: (t, prop) => (prop === 'onmessage' ? handler : bound(t, prop)),
         set: (t, prop, value) => {
           if (prop !== 'onmessage') { (t as unknown as Record<PropertyKey, unknown>)[prop] = value; return true }
           handler = value as typeof handler
-          t.onmessage = value ? (message, extra) => gate.push(message, extra, (m, e) => handler?.(m, e)) : undefined
+          t.onmessage = value ? (message, extra) => gate.push(message, extra, deliver) : undefined
           return true
         },
       })
@@ -151,7 +162,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
   const middleware = createBrowserLaunchMiddleware({
     io: api.io,
     http,
-    backend: createBrowserBackends(vendorDir, resolve(vendorDir, 'tether-browser', 'server.mjs'), log),
+    backend: createBrowserBackends(vendorDir, resolve(vendorDir, 'tether-browser', 'server.mjs'), log, undefined, path => api.io.tryReadText(path).catch(() => undefined)),
     home: api.home,
     agent: name => api.agents.get(name),
     serve: slot => serveFor(api, slot),

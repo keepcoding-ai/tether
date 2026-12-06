@@ -14,13 +14,15 @@ import type { TetherMain } from '../../app/main/ext-api.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { ControlHub, type ControlView } from './control.ts'
 import { helpLine } from './control-rules.ts'
-import { type Gate, type GateTabs, startGate } from './gate.ts'
+import { type Gate, type GateResources, type GateTabs, startGate } from './gate.ts'
 import { createDebugWriter, DEBUG_KEYS } from './debug-file.ts'
 import { DownloadStore } from './downloads.ts'
 import { UploadConsent } from './upload-consent.ts'
 import { AGENT_TABS_FILE, AgentTabs } from './agent-tabs.ts'
 import { CLOSED_HISTORY_FILE, ClosedHistory } from './closed-history.ts'
-import { type ClosedBy, closedEntryOf, keepOf } from './closed-rules.ts'
+import { type ClosedBy, closedEntryOf } from './closed-rules.ts'
+import { PURGE_EVERY_MS } from '../../app/shared/resource-life.ts'
+import { readRetentionMs } from '../../src/core/resource-retention.ts'
 import { closeTabsOnAgentRemoved } from './agent-end.ts'
 import type { BrowserChannels, ShotOutcome } from './ipc.ts'
 import { fitLong, SHOT_MAX_BYTES, SHOT_TRIES } from '../../src/remote/peek-browser.ts'
@@ -306,8 +308,13 @@ export function activateLocal(main: TetherMain): IDisposable[] {
       throw e
     }
   }
-  // The closed history (closed-history.ts), next to the agents' tab ids; its expiry follows the setting at every read.
-  const closedReady = ClosedHistory.open({ file: join(main.home, 'browser', CLOSED_HISTORY_FILE), keep: () => keepOf(main.settings.get('closedHistory')), log })
+  // The closed history (closed-history.ts), next to the agents' tab ids; it expires by the shared retention
+  // (`resources.retentionDays`) at open and on a coarse timer below.
+  const closedReady = ClosedHistory.open({ file: join(main.home, 'browser', CLOSED_HISTORY_FILE), retentionMs: () => readRetentionMs(main.home, main.userDir), log })
+  /** The pad's list changed: the closed entries and the counts again. */
+  const tellClosed = (h: ClosedHistory): void => { ipc.send('closedHistory', h.closed()); ipc.send('resources', h.counts(registry.list().length)) }
+  /** Per agent, the tab its WebDeleteTab is closing now (the close records it, then it goes to the reserve). */
+  const deleting = new Set<string>()
   /**
    * A tab is closing on purpose: it enters the history before it goes (the live tab's address, else the pane's saved one for a
    * tab main never loaded). A tab that goes with the window, or is recreated after a crash, never passes here.
@@ -320,8 +327,39 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     const ownerName = main.agents.get(from.ownerSlotId)?.name || ownerNameWas || ''
     const entry = closedEntryOf({ tabId, ownerSlotId: from.ownerSlotId, ownerName, title: from.title, url: from.url, closedAt: Date.now(), by })
     if (!entry) return
-    void closedReady.then(h => { if (h.record(entry)) ipc.send('closedHistory', h.list()) })
+    const toReserve = deleting.delete(tabId)
+    void closedReady.then(h => {
+      const recorded = h.record(entry)
+      if (toReserve) h.delete(entry.id)
+      if (recorded) tellClosed(h)
+    })
   }
+  // The history once open, for the gate's synchronous answers (before it opens an agent has no closed tab to see).
+  let closedNow: ClosedHistory | undefined
+  void closedReady.then(h => { closedNow = h })
+  /** The agent's lifecycle of its tabs, asked by its tools through the gate (gate.ts GateResources, agent-resources.ts). */
+  const gateResources: GateResources = {
+    closed: slotId => (closedNow?.closedOf(slotId) ?? []).map(c => ({ id: c.id, title: c.title, url: c.url, closedAt: c.closedAt, by: c.by })),
+    deleteTab: (slotId, handle) => {
+      const tabId = agentTabs.tabOf(slotId, handle)
+      const tab = tabId ? registry.get(tabId) : undefined
+      if (!tabId || !tab || tab.ownerSlotId !== slotId) return { ok: false, why: handle ? `you have no open tab "${handle}" (WebTabs lists them)` : 'you have no active tab' }
+      if (control.view(tabId).holder === 'user') return { ok: false, why: 'the person has this tab now: it stays with her' }
+      deleting.add(tabId)
+      recordClose(tabId, 'agent')
+      deleting.delete(tabId)
+      agentTabs.forget(tabId); registry.close(tabId); control.closed(tabId)
+      return { ok: true, tabId }
+    },
+    deleteClosed: (slotId, id) => {
+      if (!closedNow?.delete(id, slotId)) return false
+      tellClosed(closedNow)
+      return true
+    },
+  }
+  // Expiry at start (in open) and then on a coarse timer: the queue costs nothing while nothing is due.
+  const purgeTimer = setInterval(() => { void closedReady.then(h => { if (h.purge()) tellClosed(h) }) }, PURGE_EVERY_MS)
+  purgeTimer.unref?.()
   // The gate's way to the tabs: the registry, with the agent's own close (WebCloseTab) entering the history first.
   const gateTabs: GateTabs = {
     list: () => registry.list(),
@@ -337,7 +375,7 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     fileView: tabId => registry.fileView(tabId),
     watch: w => registry.watch(w),
   }
-  const gateReady = startGate({ home: main.home, tabs: gateTabs, control, confirmUpload, agentTabs, activity: pulse, log, ...(trace ? { trace } : {}) }).then(g => {
+  const gateReady = startGate({ home: main.home, tabs: gateTabs, control, confirmUpload, agentTabs, activity: pulse, log, resources: gateResources, ...(trace ? { trace } : {}) }).then(g => {
     if (gateDisposed) g.dispose()
     else gate = g
     return g
@@ -365,8 +403,22 @@ export function activateLocal(main: TetherMain): IDisposable[] {
       recordClose(tabId, by === 'cleanup' ? 'cleanup' : 'user', savedTabOf(saved))
       agentTabs.forget(tabId); registry.close(tabId); control.closed(tabId)
     }),
-    ipc.handle('closedList', async () => (await closedReady).list()),
-    ipc.handle('clearClosed', async () => { (await closedReady).clear(); ipc.send('closedHistory', []) }),
+    ipc.handle('closedList', async () => (await closedReady).closed()),
+    ipc.handle('clearClosed', async () => { const h = await closedReady; h.clear(); tellClosed(h) }),
+    ipc.handle('reservedList', async () => (await closedReady).reserved()),
+    ipc.handle('resourceCounts', async () => (await closedReady).counts(registry.list().length)),
+    ipc.handle('restoreReserved', async id => {
+      const h = await closedReady
+      const ok = typeof id === 'string' && h.restore(id)
+      if (ok) tellClosed(h)
+      return ok
+    }),
+    ipc.handle('emptyReserved', async ids => {
+      const h = await closedReady
+      const n = h.emptyReserved(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : undefined)
+      if (n) tellClosed(h)
+      return n
+    }),
     // "Reabrir": a new tab with the address, under the same owner (a tab always has one), held by the person: she asked for it,
     // whether the agent is alive or not; she hands it to a live agent with "Devolver". Her click is the consent a local address needs.
     ipc.handle('reopenClosed', async id => {
@@ -378,7 +430,7 @@ export function activateLocal(main: TetherMain): IDisposable[] {
       if (!info) return null
       control.take(info.tabId)
       closedTabs.remove(entry.id)
-      ipc.send('closedHistory', closedTabs.list())
+      tellClosed(closedTabs)
       return info
     }),
     ipc.handle('reopen', async tabId => (isId(tabId) ? (await registry.reopen(tabId).catch(e => { log(`guia ${tabId}: não reabriu (${(e as Error).message})`); return undefined })) ?? null : null)),
@@ -478,8 +530,7 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     ipc.handle('resumeTabs', ids => control.resumeMany(tabIdsOf(ids))),
     ...controlSubs,
     ...DEBUG_KEYS.map(k => main.settings.onChange(k, () => { void debugWriter.sync() })),
-    main.settings.onChange('closedHistory', () => { void closedReady.then(h => ipc.send('closedHistory', h.list())) }),
-    { dispose: () => { gateDisposed = true; gate?.dispose(); personPage.dispose(); uploads.dispose(); downloads.dispose(); control.dispose(); localGate.dispose(); folderGate.dispose(); registry.dispose(); files.dispose(); made?.dispose() } },
+    { dispose: () => { clearInterval(purgeTimer); gateDisposed = true; gate?.dispose(); personPage.dispose(); uploads.dispose(); downloads.dispose(); control.dispose(); localGate.dispose(); folderGate.dispose(); registry.dispose(); files.dispose(); made?.dispose() } },
   ]
   if (typeof __TETHER_TEST_EXTENSIONS__ !== 'undefined' && __TETHER_TEST_EXTENSIONS__) {
     const g = globalThis as { __browserTabs?: unknown }

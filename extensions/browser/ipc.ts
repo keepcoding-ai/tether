@@ -1,5 +1,6 @@
 // The browser extension's channels between its renderer and main sides (E2: the tab registry; E4: the local-network question).
 import type { ClosedTab } from './closed-rules.ts'
+import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import type { ControlView } from './control.ts'
 import type { DownloadEntry, UploadAsk } from './files-rules.ts'
 import type { LocalNetworkAsk } from './local-network-rules.ts'
@@ -39,8 +40,16 @@ export interface BrowserChannels {
      * pane's saved tab, for a tab back from layout.json that main never loaded.
      */
     close: (tabId: string, by?: 'user' | 'cleanup', saved?: SavedTab) => void
-    /** The closed history ("Fechadas"), newest first, the expiry applied. */
+    /** The closed history ("Fechadas"), newest first: the closed entries only (the reserve is `reservedList`). */
     closedList: () => ClosedTab[]
+    /** The person's reserve: the tabs agents deleted (WebDeleteTab), newest first. */
+    reservedList: () => ClosedTab[]
+    /** The tabs' lifecycle in numbers (app/shared/resource-life.ts): open tabs, closed entries, reserved entries. */
+    resourceCounts: () => ResourceCounts
+    /** The person takes a deleted tab back from the reserve: closed again, its agent sees it again. False when not there. */
+    restoreReserved: (id: string) => boolean
+    /** "Esvaziar agora": the reserve (all, or the ids given) goes for good. Returns how many went. */
+    emptyReserved: (ids?: string[]) => number
     /** "Reabrir": a new tab with the entry's address, held by the person; the entry leaves the history. */
     reopenClosed: (id: string) => TabInfo | null
     /** "Limpar histórico". */
@@ -120,8 +129,10 @@ export interface BrowserChannels {
     /** A tab was created or changed (title, address, loading). */
     tab: (info: TabInfo) => void
     closed: (tabId: string) => void
-    /** The closed history changed: the whole list again. */
+    /** The closed history changed: the whole list of closed entries again (the reserve is not in it). */
     closedHistory: (list: ClosedTab[]) => void
+    /** The reserve or the counts changed (a delete, a restore, an emptying, an expiry). */
+    resources: (counts: ResourceCounts) => void
     /** A request of the tab was refused by the network filter (reason and destination origin only). */
     blocked: (event: TabBlocked) => void
     /** An agent asks to open a local address: ask the person (one question at a time). */
@@ -160,7 +171,7 @@ export interface BrowserChannels {
 export const BROWSER_INVOKES = [
   'list', 'get', 'restore', 'close', 'reopen', 'status', 'localNetworkOpen', 'localNetworkAnswer', 'fileFolderOpen', 'fileFolderAnswer', 'controls', 'take', 'giveBack', 'decline',
   'cleanReload', 'pause', 'resume', 'back', 'forward', 'reload', 'pauseTabs', 'resumeTabs', 'agents', 'logoutAll', 'downloads',
-  'showDownload', 'uploadOpen', 'uploadAnswer', 'closedList', 'reopenClosed', 'clearClosed', 'openForPerson', 'openForAgent', 'go', 'give',
+  'showDownload', 'uploadOpen', 'uploadAnswer', 'closedList', 'reservedList', 'resourceCounts', 'restoreReserved', 'emptyReserved', 'reopenClosed', 'clearClosed', 'openForPerson', 'openForAgent', 'go', 'give',
   'pageDialogOpen', 'pageDialogAnswer', 'shot',
 ] as const satisfies readonly (keyof BrowserChannels['invoke'])[]
 type Missing = Exclude<keyof BrowserChannels['invoke'], (typeof BROWSER_INVOKES)[number]>

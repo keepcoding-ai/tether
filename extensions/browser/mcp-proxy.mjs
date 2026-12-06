@@ -4,6 +4,8 @@
 // the stdio between the agent's CLI and it, line by line, rewriting only the answers `mcp-texts.ts` names. Stderr is the
 // server's own. The proxy ends when the CLI closes its stdin or the server ends (and takes the server down with it).
 import { spawn } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { answerResourceCall, resourceCallOf } from './agent-resources.ts'
 import { McpRewriter } from './mcp-texts.ts'
 import { isToolCallLine, requestWake, toolCallGate } from './wake.ts'
 
@@ -32,10 +34,20 @@ function lines(stream, onLine) {
 // lines pass at once (in order). Without the app's answer the call goes on and the server says the app is not running.
 const flagAt = serverArgs.indexOf('--adopt-endpoint-file')
 const endpointFile = flagAt >= 0 ? serverArgs[flagAt + 1] : undefined
+const keyAt = serverArgs.indexOf('--adopt-key-file')
+const keyFile = keyAt >= 0 ? serverArgs[keyAt + 1] : undefined
 const toolCalls = toolCallGate(() => (endpointFile ? requestWake(endpointFile) : Promise.resolve(false)))
+// The tabs' lifecycle tools (agent-resources.ts) are the tether's own: answered here, after the wake, never sent to the server.
+const readText = path => readFile(path, 'utf8').catch(() => undefined)
 lines(process.stdin, line => {
-  const message = isToolCallLine(line) ? { method: 'tools/call' } : {}
-  toolCalls.push(message, undefined, () => { child.stdin.write(`${rewriter.fromClient(line)}\n`) })
+  const toolCall = isToolCallLine(line)
+  let own
+  if (toolCall && endpointFile && keyFile) { try { own = resourceCallOf(JSON.parse(line)) } catch { own = undefined } }
+  const message = toolCall ? { method: 'tools/call' } : {}
+  toolCalls.push(message, undefined, () => {
+    if (!own) { child.stdin.write(`${rewriter.fromClient(line)}\n`); return }
+    void answerResourceCall(own, { readText, endpointFile, keyFile }).then(reply => { process.stdout.write(`${JSON.stringify(reply)}\n`) })
+  })
 })
 lines(child.stdout, line => { process.stdout.write(`${rewriter.fromServer(line)}\n`) })
 process.stdin.on('end', () => child.stdin.end())

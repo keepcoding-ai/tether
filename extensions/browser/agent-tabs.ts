@@ -87,6 +87,15 @@ export class AgentTabs {
     if (changed) this.save()
   }
 
+  /** The tab `owner`'s tool calls `handle` ("t3"), or without a handle the owner's active tab; undefined when there is none. */
+  tabOf(owner: string, handle?: string): string | undefined {
+    const o = this.doc.owners[owner]
+    if (!o) return undefined
+    if (handle === undefined) return o.active
+    for (const [tabId, h] of Object.entries(o.handles)) if (h === handle) return tabId
+    return undefined
+  }
+
   /** What is kept for `owner` (tests, doctor). */
   view(owner: string): { seq: number; active?: string; handles: Record<string, string> } | undefined {
     const o = this.doc.owners[owner]

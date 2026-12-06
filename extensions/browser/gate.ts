@@ -116,7 +116,26 @@ export interface GateOptions {
   trace?: (line: string) => void
   /** M2: the bytes a connection may have waiting in its socket before it is closed (tests lower it). */
   writeCeiling?: number
+  /**
+   * The agent's side of the tabs' lifecycle (app/shared/resource-life.ts), asked by its tool over `POST /tether/resources`
+   * with its key (agent-resources.ts): its closed tabs, and deleting a tab (open or closed) into the person's reserve.
+   * Without it the route answers 404.
+   */
+  resources?: GateResources
 }
+
+/** What `POST /tether/resources` does for the agent whose key came with the request (main.ts implements it). */
+export interface GateResources {
+  /** The agent's closed tabs (never the deleted ones), newest first. */
+  closed(slotId: string): { id: string; title: string; url: string; closedAt: number; by: string }[]
+  /** Closes the agent's tab called `handle` ("t2"; absent: its active tab) and puts it in the reserve. */
+  deleteTab(slotId: string, handle: string | undefined): { ok: true; tabId: string } | { ok: false; why: string }
+  /** Moves one of the agent's closed tabs into the reserve. */
+  deleteClosed(slotId: string, id: string): boolean
+}
+
+/** The ceiling of a `POST /tether/resources` body (a few ids). */
+const RESOURCES_BODY_MAX = 4096
 
 export interface Gate extends IDisposable {
   readonly port: number
@@ -869,10 +888,34 @@ export async function startGate(opts: GateOptions): Promise<Gate> {
     else res.writeHead(status).end()
   }
 
+  /** The agent's lifecycle of its tabs (GateResources): JSON in, JSON out, the owner from the key. */
+  const resourcesRoute = (req: IncomingMessage, res: ServerResponse): void => {
+    const who = ownerOf(req)
+    if (!who) return answer(res, 401)
+    const ops = opts.resources
+    if (!ops) return answer(res, 404)
+    let body = ''
+    let tooBig = false
+    req.setEncoding('utf8')
+    req.on('data', (c: string) => { body += c; if (body.length > RESOURCES_BODY_MAX) { tooBig = true; req.destroy() } })
+    req.on('error', () => {})
+    req.on('end', () => {
+      if (tooBig) return
+      let m: Json
+      try { const v = JSON.parse(body) as unknown; m = v && typeof v === 'object' && !Array.isArray(v) ? v as Json : {} } catch { return answer(res, 400) }
+      if (m.op === 'closed') return answer(res, 200, { ok: true, closed: ops.closed(who.slotId) })
+      if (m.op !== 'delete') return answer(res, 400)
+      if (typeof m.closed === 'string') return answer(res, 200, ops.deleteClosed(who.slotId, m.closed) ? { ok: true, deleted: m.closed } : { ok: false, why: 'no closed tab of yours has that id (WebClosedTabs lists them)' })
+      const r = ops.deleteTab(who.slotId, typeof m.tab === 'string' ? m.tab : undefined)
+      return answer(res, 200, r.ok ? { ok: true, deleted: r.tabId } : { ok: false, why: r.why })
+    })
+  }
+
   const server: Server = createServer((req, res) => {
     const path = (req.url ?? '').split('?')[0]
     const status = refusedStatus(req)
     if (status) return answer(res, status)
+    if (path === '/tether/resources' && req.method === 'POST') return resourcesRoute(req, res)
     if (req.method !== 'GET') return answer(res, 405)
     if (path === '/tether/identity') return answer(res, 200, { instance })
     if (!ownerOf(req)) return answer(res, 401)
