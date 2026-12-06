@@ -18,6 +18,7 @@ import { dropRef, insertRefs } from './file-refs.ts'
 import { backslashBreak } from './break-rules.ts'
 import { REF_TEXT, type ReplyDraft } from './speech-refs.ts'
 import type { BoxDraft } from './draft-store.ts'
+import { SLASH_COMMANDS, completeSlash, escLayer, filterSlash, parseSlashLine, SLASH_TEXT, slashArg, slashTrigger, type SlashId } from './composer-rules.ts'
 
 export interface ComposerOptions {
   /** Opening a poll from the box (E4): the members the form may call, and the daemon's `poll`. Absent: no button, `/enquete` is a speech. */
@@ -36,6 +37,13 @@ export interface ComposerOptions {
   history?(): readonly string[]
   /** A speech went out (its text): the host remembers it for `history`. */
   sent?(text: string): void
+  /** The speech Ctrl+↑ answers: the newest of another member (not hers, not a notice). Absent or undefined: the key does nothing. */
+  lastOther?(): ReplyDraft | undefined
+  /**
+   * The "/" commands of the channel (commands.ts) this box can run now, read when the list opens or a line is read, and the runner.
+   * `poll` is the box's own form and needs no runner. Absent: only `/enquete` (when the poll is there).
+   */
+  slash?: { ids(): ReadonlySet<SlashId>; run(id: Exclude<SlashId, 'poll'>, arg: string): void }
 }
 
 /** One row of whichever list is open: its text, the discreet mark and what goes after the mark when it is picked. */
@@ -52,7 +60,7 @@ export interface ComposerSnapshot {
   label: string
   note: string
   /** The "@" or "#" list: whether it is open, which mark opened it, its rows (name and discreet mark) and the highlighted one. */
-  mention: { open: boolean; mark: '@' | '#' | ''; rows: Array<{ name: string; mark: string }>; active: number }
+  mention: { open: boolean; mark: '@' | '#' | '/' | ''; rows: Array<{ name: string; mark: string }>; active: number }
   /** The poll form pinned above the box (E4). */
   poll: PollFormSnapshot
   /** The files on the speech (A1): chips, the reasons a file did not go in, the room's warning; whether the clip is there. */
@@ -113,6 +121,7 @@ export interface Composer {
 }
 
 let composerSeq = 0
+const SLASH_ID_OF = new Map<string, SlashId>(SLASH_COMMANDS.map(c => [c.name, c.id]))
 
 /**
  * Pairs each option of the "@" list with the identity of its member. The list is by name: members that share a name come as separate
@@ -260,7 +269,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   let identities: readonly (Identity | undefined)[] = []
   let options: Row[] = []
   let active = 0
-  let trigger: ListTrigger | undefined
+  let trigger: (Omit<ListTrigger, 'mark'> & { mark: ListTrigger['mark'] | '/' }) | undefined
   /** The `@` the person dismissed with Esc: the list stays shut for it until the text moves to another `@`. */
   let dismissedAt = -1
   let busy = false
@@ -310,9 +319,14 @@ export function createComposer(opts: ComposerOptions): Composer {
   function paintFiles(): void { if (enabled) paintEnabled() }
 
   const submit = async (): Promise<void> => {
-    const text = field.value.trim()
+    let text = field.value.trim()
     const files = box?.sources() ?? []
     if ((text === '' && files.length === 0) || busy || !enabled) return
+    // "/" at the very start: a command of the channel runs (with the rest of the line as its argument), `//x` is the speech "/x",
+    // any other line that starts with "/" is a speech as it is.
+    const line = parseSlashLine(field.value, slashIds())
+    if (line.kind === 'literal') text = line.text.trim()
+    else if (line.kind === 'command' && files.length === 0) { runSlash(line.id, line.arg); return }
     // `/enquete` is the command of the poll form, not a speech: the command is consumed, a question after it goes into the form.
     const asked = opts.poll && files.length === 0 ? pollCommand(text) : undefined
     if (asked) { field.value = ''; error.hidden = true; close(); form.show(asked.question); return }
@@ -340,6 +354,21 @@ export function createComposer(opts: ComposerOptions): Composer {
   }
 
   const isOpen = (): boolean => !list.hidden
+  const slashIds = (): ReadonlySet<SlashId> => {
+    const ids = new Set<SlashId>(opts.slash?.ids() ?? [])
+    if (opts.poll) ids.add('poll'); else ids.delete('poll')
+    return ids
+  }
+  /** Runs a "/" command: the field is emptied (the draft with it), `poll` opens the form with the argument as its question. */
+  const runSlash = (id: SlashId, arg: string): void => {
+    walker.reset()
+    field.value = ''
+    error.hidden = true
+    close()
+    opts.changed?.()
+    if (id === 'poll') form.show(arg)
+    else opts.slash?.run(id, arg)
+  }
   const walker = createHistoryWalker()
 
   /** ↑/↓ in the field walk the person's own sent speeches (the mention list, when open, has the arrows before this). */
@@ -353,6 +382,15 @@ export function createComposer(opts: ComposerOptions): Composer {
     field.setSelectionRange(next.length, next.length)
     error.hidden = true
     opts.changed?.()
+  }
+
+  /** Ctrl+↑: the box answers the newest speech of another member (the path of "Responder"). */
+  const answerLast = (ev: KeyboardEvent): void => {
+    if (ev.isComposing || ev.shiftKey || ev.altKey || ev.metaKey || !enabled) return
+    const d = opts.lastOther?.()
+    if (!d) return
+    ev.preventDefault()
+    api.reply(d)
   }
 
   const close = (): void => {
@@ -382,6 +420,17 @@ export function createComposer(opts: ComposerOptions): Composer {
   const choose = (i: number): void => {
     const o = options[i]
     if (!o || !trigger) return
+    if (trigger.mark === '/') {
+      const next = completeSlash(field.value, o.token)
+      field.value = next.text
+      field.setSelectionRange(next.caret, next.caret)
+      close()
+      dismissedAt = -1
+      error.hidden = true
+      field.focus()
+      opts.changed?.()
+      return
+    }
     const next = applyPick(field.value, trigger, field.selectionStart, o.token, trigger.mark)
     field.value = next.text
     field.setSelectionRange(next.caret, next.caret)
@@ -393,7 +442,9 @@ export function createComposer(opts: ComposerOptions): Composer {
   }
 
   /** The rows the trigger asks for: the members for `@` ("todos" first), the open channels for `#`. */
-  const rowsFor = (t: ListTrigger): Row[] => t.mark === '@'
+  const rowsFor = (t: NonNullable<typeof trigger>): Row[] => t.mark === '/'
+    ? filterSlash(t.term, slashIds()).map(c => ({ label: `/${c.name}`, mark: c.hint, token: c.name, all: false }))
+    : t.mark === '@'
     ? withIdentities(filterMentionOptions(t.term, names), names, identities).map(({ o, ident }) => ({
       label: o.all ? MENTION_TEXT.everyone : o.name, mark: o.all ? '' : marks.get(o.name) ?? '', token: mentionToken(o.name, names), all: o.all, ...(ident ? { ident } : {}),
     }))
@@ -401,7 +452,9 @@ export function createComposer(opts: ComposerOptions): Composer {
 
   /** Opens, refreshes or closes the list for the `@` or `#` the caret is in. */
   const refresh = (): void => {
-    const t = enabled && field.selectionStart === field.selectionEnd ? listTrigger(field.value, field.selectionStart) : undefined
+    const caretOnly = enabled && field.selectionStart === field.selectionEnd
+    const sl = caretOnly ? slashTrigger(field.value, field.selectionStart) : undefined
+    const t = sl ? { mark: '/' as const, start: 0, term: sl.term } : caretOnly ? listTrigger(field.value, field.selectionStart) : undefined
     if (!t) { dismissedAt = -1; close(); return }
     if (t.start === dismissedAt) { close(); return }
     const found = rowsFor(t)
@@ -409,7 +462,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     const same = trigger !== undefined && trigger.start === t.start && trigger.mark === t.mark && isOpen()
     trigger = t
     options = found
-    list.setAttribute('aria-label', t.mark === '@' ? MENTION_TEXT.listLabel : HASH_TEXT.listLabel)
+    list.setAttribute('aria-label', t.mark === '/' ? SLASH_TEXT.listLabel : t.mark === '@' ? MENTION_TEXT.listLabel : HASH_TEXT.listLabel)
     if (!same || active >= found.length) active = 0
     list.replaceChildren(...found.map((o, i) => {
       const li = el('li', `ch-mention-opt${o.all ? ' all' : ''}`)
@@ -421,7 +474,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       if (o.mark !== '') li.append(el('span', 'ch-mention-mark', o.mark))
       // mousedown would blur the field; the choice is taken on click.
       li.addEventListener('mousedown', ev => ev.preventDefault())
-      li.addEventListener('click', () => choose(i))
+      li.addEventListener('click', () => (t.mark === '/' ? runSlashRow(i) : choose(i)))
       return li
     }))
     list.hidden = false
@@ -438,11 +491,19 @@ export function createComposer(opts: ComposerOptions): Composer {
         paintActive()
         return
       }
+      // In the "/" list Enter runs the command and Tab completes its name; in the others both pick.
+      if (ev.key === 'Enter' && !ev.shiftKey && trigger?.mark === '/') { ev.preventDefault(); runSlashRow(active); return }
       if ((ev.key === 'Enter' && !ev.shiftKey) || ev.key === 'Tab') { ev.preventDefault(); choose(active); return }
-      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); dismissedAt = trigger?.start ?? -1; close(); return }
     }
+    if (ev.key === 'Escape' && !ev.isComposing) {
+      // Layered: the open list, then the reply (the text stays), then the field gives up the focus.
+      ev.preventDefault(); ev.stopPropagation()
+      const layer = escLayer({ listOpen: isOpen(), replying: replying !== undefined })
+      if (layer === 'list') { dismissedAt = trigger?.start ?? -1; close() } else if (layer === 'reply') cancelReply(); else field.blur()
+      return
+    }
+    if (ev.key === 'ArrowUp' && ev.ctrlKey) { answerLast(ev); return }
     if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { walkHistory(ev); return }
-    if (ev.key === 'Escape' && replying && !ev.isComposing) { ev.preventDefault(); ev.stopPropagation(); cancelReply(); return }
     if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return
     const caret = field.selectionStart
     if (backslashBreak(field.value, caret, field.selectionEnd)) {
@@ -457,6 +518,10 @@ export function createComposer(opts: ComposerOptions): Composer {
     ev.preventDefault()
     void submit()
   })
+  const runSlashRow = (i: number): void => {
+    const id = SLASH_ID_OF.get(options[i]?.token ?? '')
+    if (id) runSlash(id, slashArg(field.value))
+  }
   replyX.addEventListener('click', () => { cancelReply(); if (enabled) field.focus() })
   field.addEventListener('input', () => { error.hidden = true; walker.edited(field.value); refresh(); opts.changed?.() })
   field.addEventListener('keyup', ev => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) refresh() })
@@ -468,7 +533,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   field.addEventListener('paste', ev => { if (enabled && box?.paste(ev)) ev.preventDefault() })
   pollBtn.addEventListener('click', () => form.show())
 
-  return {
+  const api: Composer = {
     element,
     setMembers(next) {
       if (next.length === names.length && next.every((n, i) => n === names[i])) return
@@ -526,4 +591,5 @@ export function createComposer(opts: ComposerOptions): Composer {
       field.focus()
     },
   }
+  return api
 }

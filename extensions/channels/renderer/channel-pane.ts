@@ -28,6 +28,7 @@ import {
 } from './reactions.ts'
 import { CMD, channelIdOfPane, channelPaneId } from '../manifest.ts'
 import { readHistory, rememberSent } from './own-history.ts'
+import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
 import { createDraftSaver, draftKey, parseDraft, type DraftSaver } from './draft-store.ts'
 import { createFileViews } from './files.ts'
@@ -377,6 +378,16 @@ export function createChannelViews(host: ChannelHost) {
       changed: () => this.draftSaver?.schedule(),
       history: () => readHistory(localStorageOrUndefined(), this.channelId),
       sent: text => rememberSent(localStorageOrUndefined(), this.channelId, text),
+      lastOther: () => {
+        if (!replies || this.inert()) return undefined
+        const l = lastOtherSpeech(this.timeline.lines)
+        return l ? replyDraft(l) : undefined
+      },
+      slash: {
+        ids: () => (this.inert() || !manages() ? new Set<SlashId>() : new Set<SlashId>(['join', 'remove', 'mute', 'unmute', ...(tabs || host.manageAfar?.()?.close === true ? ['close' as const] : [])])),
+        // The command acts on this channel; the argument is the agent (join, remove, mute, unmute). Confirmations are the commands' own.
+        run: (id, arg) => { void host.run(CMD[id], { channel: this.channelId, ...(arg !== '' && id !== 'close' ? { agent: arg } : {}) }) },
+      },
     })
     /** Keeps the box's draft in this window's storage (draft-store.ts); made when the channel is known. */
     private draftSaver: DraftSaver | undefined

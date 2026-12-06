@@ -1,0 +1,58 @@
+// The keyboard rules of the speaking box (extensions/channels/renderer/composer-rules.ts).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { completeSlash, escLayer, filterSlash, lastOtherSpeech, parseSlashLine, slashArg, slashTrigger, type SlashId } from '../../extensions/channels/renderer/composer-rules.ts'
+
+const ALL = new Set<SlashId>(['join', 'remove', 'mute', 'unmute', 'close', 'poll'])
+const L = (seq: number, id: string, role: string, kind = 'message') => ({ seq, kind, from: { id, role } })
+
+test('Esc peels one layer: the list, then the reply, then the field', () => {
+  assert.equal(escLayer({ listOpen: true, replying: true }), 'list')
+  assert.equal(escLayer({ listOpen: true, replying: false }), 'list')
+  assert.equal(escLayer({ listOpen: false, replying: true }), 'reply')
+  assert.equal(escLayer({ listOpen: false, replying: false }), 'blur')
+})
+
+test('Ctrl+Up answers the newest speech of another member, never hers, a notice or the tether', () => {
+  const lines = [L(1, 'a1', 'member'), L(2, 'user', 'moderator'), L(3, 'a2', 'owner'), L(4, 'tether', 'system', 'notice'), L(5, 'a2', 'member', 'reaction'), L(6, 'user', 'moderator')]
+  assert.equal(lastOtherSpeech(lines)?.seq, 3)
+  assert.equal(lastOtherSpeech([L(1, 'user', 'moderator'), L(2, 'tether', 'system')]), undefined)
+  assert.equal(lastOtherSpeech([]), undefined)
+  assert.equal(lastOtherSpeech([L(9, 'x', 'member', 'poll'), L(4, 'y', 'member')])?.seq, 4)
+})
+
+test('the list opens only for the first word of a text that starts with "/"', () => {
+  assert.deepEqual(slashTrigger('/', 1), { term: '' })
+  assert.deepEqual(slashTrigger('/sil', 4), { term: 'sil' })
+  assert.equal(slashTrigger('/silenciar Knot', 15), undefined)
+  assert.equal(slashTrigger(' /sil', 5), undefined)
+  assert.equal(slashTrigger('oi /sil', 7), undefined)
+  assert.equal(slashTrigger('//x', 3), undefined)
+  assert.equal(slashTrigger('/sil', 0), undefined)
+})
+
+test('the list filters as one types, accent-blind, prefix first; a command the box cannot run is not offered', () => {
+  assert.deepEqual(filterSlash('', ALL).map(c => c.name), ['entrar', 'tirar', 'silenciar', 'reativar', 'fechar', 'enquete'])
+  assert.deepEqual(filterSlash('en', ALL).map(c => c.name), ['entrar', 'enquete', 'silenciar'])
+  assert.deepEqual(filterSlash('ar', ALL).map(c => c.name), ['entrar', 'tirar', 'silenciar', 'reativar', 'fechar'])
+  assert.deepEqual(filterSlash('xyz', ALL), [])
+  assert.deepEqual(filterSlash('', new Set<SlashId>(['poll'])).map(c => c.id), ['poll'])
+})
+
+test('a line is a command with its argument, a literal "//", or a plain speech', () => {
+  assert.deepEqual(parseSlashLine('/silenciar Knot', ALL), { kind: 'command', id: 'mute', arg: 'Knot' })
+  assert.deepEqual(parseSlashLine('/Fechar', ALL), { kind: 'command', id: 'close', arg: '' })
+  assert.deepEqual(parseSlashLine('/enquete vamos? sim', ALL), { kind: 'command', id: 'poll', arg: 'vamos? sim' })
+  assert.deepEqual(parseSlashLine('//enquete', ALL), { kind: 'literal', text: '/enquete' })
+  assert.deepEqual(parseSlashLine('/nada disso', ALL), { kind: 'none' })
+  assert.deepEqual(parseSlashLine('/usr/bin é um caminho', ALL), { kind: 'none' })
+  assert.deepEqual(parseSlashLine('oi /fechar', ALL), { kind: 'none' })
+  assert.deepEqual(parseSlashLine('/enquete x', new Set<SlashId>(['join'])), { kind: 'none' })
+})
+
+test('Tab completes the name and keeps the rest; the argument is what follows the first word', () => {
+  assert.deepEqual(completeSlash('/sil', 'silenciar'), { text: '/silenciar ', caret: 11 })
+  assert.deepEqual(completeSlash('/sil Knot', 'silenciar'), { text: '/silenciar Knot', caret: 11 })
+  assert.equal(slashArg('/silenciar  Knot '), 'Knot')
+  assert.equal(slashArg('/fechar'), '')
+})
