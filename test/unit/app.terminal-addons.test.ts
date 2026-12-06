@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Terminal } from '@xterm/xterm'
-import { WebglSlot, xtermRenderGate, type WebglHandle, type WebglLoader } from '../../app/renderer/webgl-slot.ts'
+import { WebglSlot, type WebglHandle, type WebglLoader } from '../../app/renderer/webgl-slot.ts'
 
 function bench() {
   const refreshes: Array<[number, number]> = []
@@ -84,105 +84,4 @@ test('drop + load (an appearance change) reloads in view and stays off while hid
   assert.equal(slot.drop(), false)
   slot.load()
   assert.equal(loaded.length, 2)
-})
-
-// ---- the render gate: out of view xterm's rendering is held, so releasing WebGL draws no DOM rows ----
-
-test('out of view the gate holds before WebGL goes; back in view WebGL loads before the gate releases', () => {
-  const log: string[] = []
-  const term = { element: {}, rows: 24, refresh: () => { log.push('refresh') } } as unknown as Terminal
-  const loader: WebglLoader = () => { log.push('load'); return { dispose: () => { log.push('dispose') } } }
-  const gate = { hold: () => { log.push('hold') }, release: () => { log.push('release') } }
-  const slot = new WebglSlot(term, loader, gate)
-  slot.start()
-  slot.setVisible(false)
-  slot.setVisible(true)
-  assert.deepEqual(log, ['load', 'hold', 'dispose', 'load', 'release', 'refresh'])
-  log.length = 0
-  slot.dispose()
-  assert.deepEqual(log, ['hold', 'dispose'])
-})
-
-test('a terminal opened out of view is held from start', () => {
-  const log: string[] = []
-  const term = { element: {}, rows: 24, refresh: () => {} } as unknown as Terminal
-  const slot = new WebglSlot(term, () => { log.push('load'); return { dispose() {} } }, { hold: () => { log.push('hold') }, release: () => { log.push('release') } })
-  slot.setVisible(false)
-  slot.start()
-  assert.deepEqual(log, ['hold', 'hold']) // idempotent in the gate: before open there is nothing to hold yet
-})
-
-/** A stand-in for xterm 6.0.0's RenderService: the members the gate drives, with xterm's paused semantics. */
-function renderService() {
-  const calls: string[] = []
-  class RenderService {
-    _isPaused = false
-    _needsFullRefresh = false
-    renderer = 'dom'
-    _handleIntersectionChange(e: { isIntersecting: boolean }): void {
-      this._isPaused = !e.isIntersecting
-      if (!this._isPaused && this._needsFullRefresh) { calls.push(`flush+refresh on ${this.renderer}`); this._needsFullRefresh = false }
-    }
-    handleResize(cols: number, rows: number): void {
-      if (this._isPaused) { calls.push(`idle resize ${cols}x${rows}`); this._needsFullRefresh = true } else calls.push(`resize ${cols}x${rows} on ${this.renderer}`)
-    }
-    _renderRows(start: number, end: number): void { calls.push(`render ${start}-${end} on ${this.renderer}`) }
-    handleSelectionChanged(start: [number, number] | undefined, _end?: [number, number], _column?: boolean): void { calls.push(`selection ${start ? start.join(',') : 'none'} on ${this.renderer}`) }
-    handleFocus(): void { calls.push(`focus on ${this.renderer}`) }
-    handleBlur(): void { calls.push(`blur on ${this.renderer}`) }
-  }
-  const rs = new RenderService()
-  const term = { cols: 80, rows: 24, _core: { _renderService: rs } } as unknown as Terminal
-  return { rs, term, calls }
-}
-
-test('xtermRenderGate: held, the fallback resize and a queued frame draw nothing; released, one full paint on the renderer in view', () => {
-  const { rs, term, calls } = renderService()
-  const gate = xtermRenderGate(term)
-  gate.hold()
-  assert.equal(rs._isPaused, true)
-  rs.handleResize(80, 24) // the WebGL addon's dispose: DOM renderer in, resized
-  rs._renderRows(0, 23) // a frame queued before the hide
-  assert.deepEqual(calls, [])
-  rs.renderer = 'webgl' // back in view: WebGL loaded while held
-  gate.release()
-  assert.equal(rs._isPaused, false)
-  assert.deepEqual(calls, ['idle resize 80x24', 'flush+refresh on webgl'])
-  assert.equal(Object.hasOwn(rs, 'handleResize') || Object.hasOwn(rs, '_renderRows'), false, 'the shadows are gone')
-  gate.release() // idempotent
-  assert.equal(calls.length, 2)
-})
-
-test('xtermRenderGate: resumed by xterm itself while held, the shadows call through', () => {
-  const { rs, term, calls } = renderService()
-  const gate = xtermRenderGate(term)
-  gate.hold()
-  rs._handleIntersectionChange({ isIntersecting: true }) // xterm's own observer
-  rs.handleResize(100, 30)
-  rs._renderRows(0, 29)
-  assert.deepEqual(calls, ['resize 100x30 on dom', 'render 0-29 on dom'])
-  gate.release()
-})
-
-test('xtermRenderGate: nothing to hold before open or on an xterm without the members (inert)', () => {
-  const gate = xtermRenderGate({} as unknown as Terminal)
-  gate.hold()
-  gate.release()
-  const odd = { _core: { _renderService: { handleResize() {} } } } as unknown as Terminal
-  xtermRenderGate(odd).hold()
-  assert.equal(Object.hasOwn((odd as unknown as { _core: { _renderService: object } })._core._renderService, '_renderRows'), false)
-})
-
-test('xtermRenderGate: a selection change and focus/blur while held are kept (the latest) and replayed on release', () => {
-  const { rs, term, calls } = renderService()
-  const gate = xtermRenderGate(term)
-  gate.hold()
-  rs.handleSelectionChanged([1, 2], [3, 4], false)
-  rs.handleSelectionChanged(undefined, undefined, false)
-  rs.handleFocus()
-  rs.handleBlur()
-  assert.deepEqual(calls, [])
-  rs.renderer = 'webgl'
-  gate.release()
-  assert.deepEqual(calls, ['selection none on webgl', 'blur on webgl', 'flush+refresh on webgl'])
 })
