@@ -36,6 +36,35 @@ import { effectiveStatus, KIND_LABEL, NO_PROFILE_LABEL, panelTitle, STATUS_LABEL
 
 export { effectiveStatus, KIND_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
 
+/**
+ * What the last measure in view learned, for a terminal that does not exist yet (its pty is born at the grid it will show):
+ * the cell, the xterm's paddings and scrollbar, what the pane's body takes of its group's content (`chrome`) and what the
+ * group takes above that content (`headerH`, its tab strip). Forgotten when the font changes: the cell is not the same.
+ */
+interface ViewMetrics { cell: Cell; padLeft: number; padRight: number; padTop: number; padBottom: number; scrollbar: number; chromeW: number; chromeH: number; headerH: number }
+let viewMetrics: ViewMetrics | undefined
+
+function rememberViewMetrics(box: TermBox, cell: Cell, parent: HTMLElement): void {
+  const content = parent.closest<HTMLElement>('.dv-content-container')
+  const group = content?.parentElement
+  if (!content || !group || content.clientHeight === 0) return
+  viewMetrics = {
+    cell: { width: cell.width, height: cell.height },
+    padLeft: box.padLeft, padRight: box.padRight, padTop: box.padTop, padBottom: box.padBottom, scrollbar: box.scrollbar,
+    chromeW: content.clientWidth - box.width, chromeH: content.clientHeight - box.height, headerH: group.clientHeight - content.clientHeight,
+  }
+}
+
+/** The grid a terminal born in a group whose content area is `content` will show, from the last measure in view; undefined with none yet or no size. */
+export function estimateGrid(content: { width: number; height: number }): Grid | undefined {
+  const m = viewMetrics
+  if (!m || !(content.width > 0) || !(content.height > 0)) return undefined
+  return gridFor({ width: content.width - m.chromeW, height: content.height - m.chromeH, padLeft: m.padLeft, padRight: m.padRight, padTop: m.padTop, padBottom: m.padBottom, scrollbar: m.scrollbar }, m.cell)
+}
+
+/** What a group takes above its content (its tab strip), as last measured in view; undefined with no measure yet. */
+export function groupHeaderHeight(): number | undefined { return viewMetrics?.headerH }
+
 /** Key->echo probe: the main loads the page with ?probe when TETHER_PROBE=1. Off, a key costs one `if`. */
 export const PROBE = new URLSearchParams(location.search).has('probe')
 let probeSeq = 0
@@ -887,6 +916,7 @@ export class TerminalPanel implements IContentRenderer {
     this.addons?.update(appearance)
     term.refresh(0, term.rows - 1)
     this.viewCell = undefined // the font may have changed the cell: out of view, wait to measure in view again
+    viewMetrics = undefined
     this.scheduleFit()
   }
 
@@ -958,6 +988,7 @@ export class TerminalPanel implements IContentRenderer {
       padBottom: parseInt(es.getPropertyValue('padding-bottom')),
       scrollbar: term.options.scrollback === 0 ? 0 : (term.options.overviewRuler?.width || DEFAULT_SCROLL_BAR_WIDTH),
     }
+    if (this.inView) rememberViewMetrics(box, pick.cell, parent)
     return gridFor(box, pick.cell)
   }
 
