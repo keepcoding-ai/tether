@@ -18,6 +18,7 @@
     "check": "npm run typecheck && npm test",
     "test:geral": "node scripts/test-geral.mjs",
     "perf:capture": "node scripts/perf-capture.ts",
+    "perf:load": "node --test --test-concurrency=1 test/perf/load.test.ts",
     "daemon": "node src/daemon/main.ts",
     "brand:derive": "node app/brand-derive.mjs",
     "emblems:derive": "node app/emblem-icons-derive.mjs",
