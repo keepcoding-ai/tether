@@ -18,7 +18,10 @@ import { ComputerControl } from './control.ts'
 import type { ExecutorHost } from './executor-host.ts'
 import { createExecutorHost } from './executor-launcher.ts'
 import { ComputerJournal, type LineFilter } from './journal.ts'
-import { ComputerSessions, SESSION_IDLE_MS } from './sessions.ts'
+import { ComputerSessions } from './sessions.ts'
+import { LEASE_SWEEP_MS, nudgeText } from '../../app/shared/resource-lease.ts'
+import { slotNoticesPath } from '../../src/core/paths.ts'
+import { noticeLine } from '../../src/daemon/notices.ts'
 import { PURGE_EVERY_MS, RETENTION_KEY, retentionDaysOf, retentionMsOf } from '../../app/shared/resource-life.ts'
 import { computerOn, PROFILE_OPTION } from './rules.ts'
 import { parseSetServe } from './serve-toggle.ts'
@@ -122,6 +125,9 @@ export function localRoutes(http: McpHttpHost): McpSlotRoutes {
   }
 }
 
+/** The idle window the journal's session-less lines were grouped by when sessions began (kept: those groups are fixed once read). */
+const LEGACY_IDLE_MS = 15 * 60_000
+
 export function activate(api: TetherDaemon): IDisposable[] {
   const log = (msg: string): void => api.log(`computer: ${msg}`)
   const http = new McpHttpHost({ name: MCP_SERVER_NAME, log })
@@ -141,6 +147,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
     },
   })
   let purgeTimer: NodeJS.Timeout | undefined
+  let leaseTimer: NodeJS.Timeout | undefined
   const mcp = new ComputerMcp({ executor: () => (executor ??= createExecutorHost({ log })), log, control, journal, sessions })
   let listening: Promise<number> | undefined
   // The system node for the stdio relay, looked up once (a miss is asked again); the daemon's own binary is the last resort.
@@ -172,13 +179,21 @@ export function activate(api: TetherDaemon): IDisposable[] {
       // The lines written before sessions existed become earlier sessions, once per home (then they live as any other).
       void sessions.load().then(async () => {
         if (sessions.needsLegacyScan()) {
-          for (const [slotId, runs] of await journal.legacyRuns(SESSION_IDLE_MS)) sessions.adoptLegacy(slotId, runs, api.slots.get(slotId)?.name)
+          for (const [slotId, runs] of await journal.legacyRuns(LEGACY_IDLE_MS)) sessions.adoptLegacy(slotId, runs, api.slots.get(slotId)?.name)
           sessions.markLegacyDone()
         }
         return sessions.purge()
       }).catch(e => log(`sessões: leitura falhou (${e instanceof Error ? e.message : String(e)})`))
       purgeTimer = setInterval(() => { void sessions.purge().catch(() => {}) }, PURGE_EVERY_MS)
       purgeTimer.unref()
+      // The leases: ONE sweep for every session (the active ones only). A nudge goes to the owner agent's notices (delivered on
+      // its next step, never typed, never to the person).
+      leaseTimer = setInterval(() => {
+        for (const n of sessions.sweepLeases()) {
+          void api.io.appendText(slotNoticesPath(api.home, n.slotId), noticeLine(nudgeText(`a sua sessão do computador (${n.sessionId})`, n.deadline, 'ComputerSession action "lease" com minutes e reason'))).catch(e => log(`aviso de prazo não gravado (${e instanceof Error ? e.message : String(e)})`))
+        }
+      }, LEASE_SWEEP_MS)
+      leaseTimer.unref()
       listening = http.listen()
       listening.then(
         port => log(`servido aos agentes por HTTP em localhost:${port}`),
@@ -194,6 +209,6 @@ export function activate(api: TetherDaemon): IDisposable[] {
       http.revoke(id); mcp.forget(id); control.forget(id); journal.forget(id); sessions.slotEnded(id)
       void releaseSlot(api.home, id, api.io)
     }),
-    { dispose: () => { if (purgeTimer) clearInterval(purgeTimer); sessions.dispose(); void http.close(); executor?.close() } },
+    { dispose: () => { if (purgeTimer) clearInterval(purgeTimer); if (leaseTimer) clearInterval(leaseTimer); sessions.dispose(); void http.close(); executor?.close() } },
   ]
 }

@@ -14,6 +14,7 @@ import type { HostRun, RunExit } from '../procd/protocol.ts'
 import { relativeTime } from '../cli/format.ts'
 import { sampleProcessTable } from './memory.ts'
 import { noticeLine, quoted } from './notices.ts'
+import { askLease, CLOSE_REASON_TEXT, LEASE_SWEEP_MS, LeaseClock, newLease, nudgeText, ownerGone, parseSpan, type Lease } from '../../app/shared/resource-lease.ts'
 import { AfarCaps, afarDevice, type Release } from './afar-caps.ts'
 
 const tooMany = (message: string): never => { throw new ProcError('too-many', message) }
@@ -176,6 +177,14 @@ export class ProcManager {
   private readonly now: () => number
   private readonly purgeEveryMs: number
   private purgeTimer: NodeJS.Timeout | undefined
+  /**
+   * The leases of the live runs an agent started (app/shared/resource-lease.ts, kind 'process': 4 h even running, up to 24 h
+   * asked with a reason): one heap, one sweep timer. The person's runs and adopted processes have none. `leaseOwner`: the panel
+   * that started the run (the nudge goes there; its removal is the owner gone).
+   */
+  private readonly leases = new LeaseClock<string>()
+  private readonly leaseOwner = new Map<string, string>()
+  private leaseTimer: NodeJS.Timeout | undefined
   /** `proc rm`: the person's reserve, out of every agent's sight (the lifecycle of app/shared/resource-life.ts). */
   private readonly reserved = new Map<string, Entry>()
   /** Stopped and reserved processes by the time they entered that state: what the purge looks at, oldest first. */
@@ -245,11 +254,18 @@ export class ProcManager {
       this.purgeTimer = setInterval(() => { void this.purgeExpired() }, this.purgeEveryMs)
       this.purgeTimer.unref()
     }
+    // A run found live at boot keeps at least a nudge's time: it is never stopped before its owner could answer.
+    for (const e of this.entries.values()) if (isLive(e)) this.armLease(e, Date.now() + BOOT_LEASE_FLOOR_MS)
+    if (!this.closing) {
+      this.leaseTimer = setInterval(() => this.sweepLeases(), LEASE_SWEEP_MS)
+      this.leaseTimer.unref()
+    }
   }
 
   close(): void {
     this.closing = true
     if (this.purgeTimer) clearInterval(this.purgeTimer)
+    if (this.leaseTimer) clearInterval(this.leaseTimer)
     for (const e of this.entries.values()) {
       if (e.useTimer) clearTimeout(e.useTimer)
       for (const w of e.waiters) w()
@@ -372,9 +388,10 @@ export class ProcManager {
    * `device`: the remote portal's device that asks for a new process (RR5 M-2). A process registered by the `remote` client
    * is marked `fromAfar` on its card and counts against the ceilings of src/daemon/afar-caps.ts.
    */
-  start(name: string, recipe: ProcRecipe | undefined, by: ProcBy | undefined, client: string | undefined, force = false, device?: string, note?: ProcNoteInput): Promise<ProcState> {
+  start(name: string, recipe: ProcRecipe | undefined, by: ProcBy | undefined, client: string | undefined, force = false, device?: string, note?: ProcNoteInput, lease?: { duration: string; reason: string }): Promise<ProcState> {
     checkName(name)
     const ficha = normalizeNoteInput(note)
+    const leaseMs = lease ? leaseSpan(lease.duration) : undefined
     return this.locked(name, async () => {
       const author = this.author(by, client)
       // A name in the reserve is free for a new registration: the reserved one goes for good first (no recipe: unknown).
@@ -424,6 +441,7 @@ export class ProcManager {
         }
         if (e) this.noteCard(e, ficha, author, registeredNow)
         await this.launch(e!, author)
+        if (lease && leaseMs !== undefined && isLive(e!)) this.askLeaseOn(e!, leaseMs, lease.reason, author)
       } finally { held() }
       return this.state(e!)
     })
@@ -691,6 +709,97 @@ export class ProcManager {
     return this.state(e)
   }
 
+  /**
+   * Another lease on a live run (`proc lease`, or `proc start --lease`): `duration` from now, with a reason, up to 24 h; logged
+   * in the history (`lease-set`). A run without a lease (the person's, an adopted one) has none to change.
+   */
+  async lease(name: string, duration: string | undefined, reason: string | undefined, by: ProcBy | undefined, client: string | undefined): Promise<ProcState> {
+    const ms = leaseSpan(duration)
+    return this.locked(name, async () => {
+      const e = this.require(name)
+      if (!isLive(e)) throw new ProcError('bad-request', `${name} não está rodando: não há prazo a mudar`)
+      if (!this.leases.get(name)) throw new ProcError('bad-request', `${name} não tem prazo (processo da pessoa ou adotado)`)
+      this.askLeaseOn(e, ms, reason, this.author(by, client))
+      await this.files.flush(name)
+      return this.state(e)
+    })
+  }
+
+  private askLeaseOn(e: Entry, ms: number, reason: string | undefined, author: ProcAuthor): void {
+    const cur = this.leases.get(e.card.name)
+    if (!cur) return
+    const a = askLease(cur, ms, reason, Date.now())
+    if (!a.ok) throw new ProcError('bad-request', a.why === 'say why you need it: every lease needs a reason' ? 'diga o motivo do prazo (--reason "…")' : `prazo longo demais: o teto é 24 h a partir de agora; renove antes de vencer`)
+    this.leases.set(e.card.name, a.lease)
+    this.append(e, { kind: 'lease-set', by: author, until: new Date(a.lease.until!).toISOString(), reason: a.lease.reason! })
+  }
+
+  /** The live run's lease from its history: the default from its start, then each `lease-set` after it. Only an agent's run. */
+  private armLease(e: Entry, floor?: number): void {
+    const name = e.card.name
+    let i = -1
+    for (let k = e.events.length - 1; k >= 0; k--) if (e.events[k]!.kind === 'started') { i = k; break }
+    const started = e.events[i]
+    const slotId = started?.by?.slotId
+    if (!started || !slotId || (started.by!.kind !== 'agent' && started.by!.kind !== 'shell')) { this.leases.delete(name); this.leaseOwner.delete(name); return }
+    let l: Lease = newLease('process', Date.parse(started.ts))
+    for (const ev of e.events.slice(i + 1)) {
+      if (ev.kind !== 'lease-set' || !ev.until || !ev.reason) continue
+      const at = Date.parse(ev.ts), until = Date.parse(ev.until)
+      l = { ...l, until, reason: ev.reason, renewals: [...l.renewals, { at, until, reason: ev.reason }].slice(-20) }
+    }
+    if (floor !== undefined && l.until! < floor) l = { ...l, until: floor }
+    this.leases.set(name, l)
+    this.leaseOwner.set(name, slotId)
+  }
+
+  /** The one sweep of the leases: nudges to the panel that started the run, and the runs whose lease ran out are stopped. */
+  private sweepLeases(): void {
+    const now = Date.now()
+    const due = this.leases.sweep(now)
+    for (const n of due.nudge) {
+      const slotId = this.leaseOwner.get(n.key)
+      if (!slotId) continue
+      try { this.store.append(slotNoticesPath(this.home, slotId), noticeLine(nudgeText(`o processo ${n.key}`, n.deadline, `tether proc lease ${n.key} <tempo> --reason "…"`))) } catch (err) { this.log(`lease notice to ${slotId} failed: ${(err as Error).message}`) }
+    }
+    for (const x of due.expire) {
+      const e = this.entries.get(x.key)
+      if (!e || !isLive(e)) continue
+      // Another panel declared it still needs the run: the lease waits for that use to end.
+      const owner = this.leaseOwner.get(x.key)
+      const others = liveUses(e.uses).filter((u) => u.by.slotId !== owner)
+      if (others.length) { this.leases.set(x.key, { ...x.lease, until: Math.max(...others.map((u) => Date.parse(u.until))) }); continue }
+      void this.closeByTether(x.key, CLOSE_REASON_TEXT.expired)
+    }
+  }
+
+  /** The tether stops a live run for `reason` ("prazo vencido", "dono sumiu"): recorded as the tether's, the users told. */
+  private closeByTether(name: string, reason: string): Promise<void> {
+    return this.locked(name, async () => {
+      const e = this.entries.get(name)
+      if (!e || !isLive(e)) return
+      const run = replay(e.events).started!.run!
+      this.append(e, { kind: 'stop-requested', by: TETHER_AUTHOR, run, reason })
+      if (e.adopt) await this.stopExternal(e, run)
+      else await this.stopRun(e, run)
+      this.tellUsers(e, undefined, `${name} foi parado pelo tether, motivo: ${reason}. O tether não o sobe de novo sozinho`)
+      this.log(`proc ${name}: stopped by the tether (${reason})`)
+    }).catch((err) => this.log(`proc ${name}: stop by the tether failed (${(err as Error).message})`))
+  }
+
+  /**
+   * A panel was closed for good (its agent is gone, not merely exited): the runs it started pass to the heir of its effort when
+   * the system knows one (none is known yet), else the tether stops them ("dono sumiu"). Never the person's task.
+   */
+  ownerRemoved(slotId: string, heirOf: (slotId: string) => string | undefined = () => undefined): void {
+    for (const [name, owner] of [...this.leaseOwner]) {
+      if (owner !== slotId) continue
+      const step = ownerGone(heirOf(slotId))
+      if ('pass' in step) { this.leaseOwner.set(name, step.pass); continue }
+      void this.closeByTether(name, CLOSE_REASON_TEXT.gone)
+    }
+  }
+
   /** Ends the caller's use (no use: nothing changes). */
   async release(name: string, by: ProcBy | undefined, client: string | undefined): Promise<{ proc: ProcState; released: boolean }> {
     const e = this.require(name)
@@ -788,6 +897,8 @@ export class ProcManager {
     const uses = liveUses(e.uses)
     if (uses.length) s.uses = uses.map(useView)
     if (this.watchedFromAfar?.(e.card.name)) s.afar = {}
+    const l = isLive(e) ? this.leases.get(e.card.name) : undefined
+    if (l?.until !== undefined) s.lease = { until: new Date(l.until).toISOString(), ...(l.reason ? { reason: l.reason } : {}), renewals: l.renewals.length }
     return s
   }
 
@@ -817,6 +928,9 @@ export class ProcManager {
     if (this.entries.get(e.card.name) === e) {
       if (isLive(e)) this.expiry.delete(e.card.name)
       else this.expiry.set(e.card.name, this.now())
+      // The lease: a new run starts on the default; a run that ended has none.
+      if (full.kind === 'started') this.armLease(e)
+      else if (!isLive(e)) { this.leases.delete(e.card.name); this.leaseOwner.delete(e.card.name) }
     }
     this.emit(e)
     if (full.kind === 'ended' && full.cause === 'own') {
@@ -1312,6 +1426,18 @@ function newEntry(card: ProcCard, events: ProcEvent[]): Entry {
 function isExternalLive(e: Entry): boolean {
   const r = replay(e.events)
   return r.started?.kind === 'adopted' && r.ended === undefined
+}
+
+/** The tether itself, as the author of what it does on its own (a lease that ran out, an owner gone). */
+const TETHER_AUTHOR: ProcAuthor = { kind: 'external', label: 'tether' }
+/** The least a lease found at boot still runs: time for one nudge and an answer. */
+const BOOT_LEASE_FLOOR_MS = 15 * 60_000
+
+/** A lease's span as written ("8h", "90m", "45"), or the refusal. */
+function leaseSpan(duration: string | undefined): number {
+  const ms = parseSpan(duration)
+  if (ms === undefined) throw new ProcError('bad-request', `prazo inválido: ${JSON.stringify(duration ?? '')} (ex.: 8h, 90m)`)
+  return ms
 }
 
 function isLive(e: Entry): boolean {

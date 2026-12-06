@@ -22,6 +22,10 @@ import { AGENT_TABS_FILE, AgentTabs } from './agent-tabs.ts'
 import { CLOSED_HISTORY_FILE, ClosedHistory } from './closed-history.ts'
 import { type ClosedBy, closedEntryOf } from './closed-rules.ts'
 import { PURGE_EVERY_MS } from '../../app/shared/resource-life.ts'
+import { askLease, LEASE_SWEEP_MS, LeaseClock, newLease, nudgeText } from '../../app/shared/resource-lease.ts'
+import { appendFile } from 'node:fs/promises'
+import { slotNoticesPath } from '../../src/core/paths.ts'
+import { noticeLine } from '../../src/daemon/notices.ts'
 import { readRetentionMs } from '../../src/core/resource-retention.ts'
 import { closeTabsOnAgentRemoved } from './agent-end.ts'
 import type { BrowserChannels, ShotOutcome } from './ipc.ts'
@@ -246,10 +250,16 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     },
     log,
   })
+  // The leases of the agents' tabs (app/shared/resource-lease.ts): born with the tab (the person's have none), moved by every
+  // command of the agent on the tab, looked at by ONE sweep timer below (the heap: only what is due costs).
+  const leases = new LeaseClock<string>()
   const controlSubs: IDisposable[] = [
     registry.watch({
-      added: info => { control.added(info.tabId, registry.opener(info.tabId), info.ownerSlotId); shieldOf(info.tabId); personPage.added(info.tabId) },
-      closed: tabId => { personPage.closed(tabId); uploads.cancelTab(tabId, 'guia fechada'); control.closed(tabId); lastPulse.delete(tabId); notices.get(tabId)?.resolve(); notices.delete(tabId) },
+      added: info => {
+        control.added(info.tabId, registry.opener(info.tabId), info.ownerSlotId); shieldOf(info.tabId); personPage.added(info.tabId)
+        if (!isPersonOwned(info.ownerSlotId)) leases.set(info.tabId, newLease('tab', Date.now()))
+      },
+      closed: tabId => { leases.delete(tabId); personPage.closed(tabId); uploads.cancelTab(tabId, 'guia fechada'); control.closed(tabId); lastPulse.delete(tabId); notices.get(tabId)?.resolve(); notices.delete(tabId) },
     }),
     control.onChange(v => {
       if (v.control !== 'agent') uploads.cancelTab(v.tabId, v.control === 'paused' ? 'guia pausada' : 'a pessoa assumiu')
@@ -268,6 +278,7 @@ export function activateLocal(main: TetherMain): IDisposable[] {
   ]
   const pulse = (tabId: string, kind: ActionKind): void => {
     const now = Date.now()
+    leases.touch(tabId, now)
     const last = lastPulse.get(tabId)
     // A new kind of action goes through at once (the pad says what the agent does now); the same one at most every 400 ms.
     if (last && last.kind === kind && now - last.at < 400) return
@@ -358,6 +369,17 @@ export function activateLocal(main: TetherMain): IDisposable[] {
       tellClosed(closedNow)
       return true
     },
+    lease: (slotId, handle, minutes, reason) => {
+      const tabId = agentTabs.tabOf(slotId, handle)
+      const tab = tabId ? registry.get(tabId) : undefined
+      const cur = tabId ? leases.get(tabId) : undefined
+      if (!tabId || !tab || tab.ownerSlotId !== slotId || !cur) return { ok: false, why: handle ? `you have no open tab "${handle}" (WebTabs lists them)` : 'you have no active tab' }
+      const a = askLease(cur, minutes * 60_000, reason, Date.now())
+      if (!a.ok) return a
+      leases.set(tabId, a.lease)
+      log(`prazo da guia ${tabId}: ${minutes} min (${a.lease.renewals.length}ª vez)`)
+      return { ok: true, tab: agentTabs.view(slotId)?.handles[tabId] ?? tabId, until: new Date(a.lease.until!).toISOString(), reason: a.lease.reason!, renewals: a.lease.renewals.length }
+    },
     resize: async (slotId, size) => {
       const tabId = agentTabs.tabOf(slotId, undefined)
       const tab = tabId ? registry.get(tabId) : undefined
@@ -373,6 +395,26 @@ export function activateLocal(main: TetherMain): IDisposable[] {
   // Expiry at start (in open) and then on a coarse timer: the queue costs nothing while nothing is due.
   const purgeTimer = setInterval(() => { void closedReady.then(h => { if (h.purge()) tellClosed(h) }) }, PURGE_EVERY_MS)
   purgeTimer.unref?.()
+  // The leases' one sweep: a nudge goes to the owner agent's notices (its next step reads it; never the person); a lease that ran
+  // out closes the tab ("prazo vencido"), unless the person holds it now (it stays with her, on a fresh lease).
+  const leaseTimer = setInterval(() => {
+    const now = Date.now()
+    const due = leases.sweep(now)
+    for (const n of due.nudge) {
+      const tab = registry.get(n.key)
+      if (!tab || isPersonOwned(tab.ownerSlotId)) continue
+      const handle = agentTabs.view(tab.ownerSlotId)?.handles[n.key]
+      appendFile(slotNoticesPath(main.home, tab.ownerSlotId), noticeLine(nudgeText(`a sua guia ${handle ?? ''} (${tab.title || 'sem título'})`.replace('  ', ' '), n.deadline, `WebLease com tab${handle ? ` "${handle}"` : ''}, minutes e reason`))).catch(e => log(`aviso de prazo não gravado (${(e as Error).message})`))
+    }
+    for (const x of due.expire) {
+      const tab = registry.get(x.key)
+      if (!tab || isPersonOwned(tab.ownerSlotId)) continue
+      if (control.view(x.key).holder === 'user') { leases.set(x.key, newLease('tab', now)); continue }
+      recordClose(x.key, 'expired'); agentTabs.forget(x.key); registry.close(x.key); control.closed(x.key)
+      log(`guia ${x.key} fechada: prazo vencido`)
+    }
+  }, LEASE_SWEEP_MS)
+  leaseTimer.unref?.()
   // The gate's way to the tabs: the registry, with the agent's own close (WebCloseTab) entering the history first.
   const gateTabs: GateTabs = {
     list: () => registry.list(),
@@ -554,7 +596,7 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     ipc.handle('resumeTabs', ids => control.resumeMany(tabIdsOf(ids))),
     ...controlSubs,
     ...DEBUG_KEYS.map(k => main.settings.onChange(k, () => { void debugWriter.sync() })),
-    { dispose: () => { clearInterval(purgeTimer); gateDisposed = true; gate?.dispose(); personPage.dispose(); uploads.dispose(); downloads.dispose(); control.dispose(); localGate.dispose(); folderGate.dispose(); registry.dispose(); files.dispose(); made?.dispose() } },
+    { dispose: () => { clearInterval(purgeTimer); clearInterval(leaseTimer); gateDisposed = true; gate?.dispose(); personPage.dispose(); uploads.dispose(); downloads.dispose(); control.dispose(); localGate.dispose(); folderGate.dispose(); registry.dispose(); files.dispose(); made?.dispose() } },
   ]
   if (typeof __TETHER_TEST_EXTENSIONS__ !== 'undefined' && __TETHER_TEST_EXTENSIONS__) {
     const g = globalThis as { __browserTabs?: unknown }

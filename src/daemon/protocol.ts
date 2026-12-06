@@ -418,7 +418,7 @@ export type Request =
   /** Register (or change the recipe of a stopped one) and start; no recipe = the stored one. Reply: `proc` (status failed when it did not start). */
   /** `force`: start even when a declared port is busy (else `port-busy`). */
   /** `device`: from the `remote` client only, the device that asks for a new process (RR5 M-2, src/daemon/afar-caps.ts). */
-  | { t: 'proc-start'; id: number; name: string; recipe?: ProcRecipe; by?: ProcBy; force?: boolean; device?: string; note?: ProcNoteInput }
+  | { t: 'proc-start'; id: number; name: string; recipe?: ProcRecipe; by?: ProcBy; force?: boolean; device?: string; note?: ProcNoteInput; lease?: string; leaseReason?: string }
   /**
    * Ctrl+C, the card's grace, then the tree. Answers once it stopped. stop / restart / forget meet the uses others
    * declared: refused with `proc-in-use` by default; `waitMs` holds the act until they end (at most 5 min);
@@ -449,6 +449,8 @@ export type Request =
   | { t: 'proc-use'; id: number; name: string; duration?: string; purpose: string; by?: ProcBy }
   /** End the caller's use. Reply: `proc`, `released` (false: there was none). */
   | { t: 'proc-release'; id: number; name: string; by?: ProcBy }
+  /** Another lease on a live run (app/shared/resource-lease.ts): `duration` from now ("8h", "90m"), with a reason. Reply: `proc`. */
+  | { t: 'proc-lease'; id: number; name: string; duration: string; reason: string; by?: ProcBy }
   /** The ports view: listening ports (managed or outside tether) and declared ones; `check`: that port only. */
   | { t: 'proc-ports'; id: number; check?: number }
   /** The machine's memory now (os.freemem / os.totalmem, in MB): the board's header. Reply: `memory`. */

@@ -14,6 +14,7 @@
 
 import { RESIZE_TOOL, RESIZE_TOOL_DEF, RESOURCE_TOOLS } from './agent-resources.ts'
 import { LIFECYCLE_RULE } from '../../app/shared/resource-life.ts'
+import { LEASE_RULE } from '../../app/shared/resource-lease.ts'
 
 /** The sentence of WebNavigate's description that is false in the tether (vendored server, TOOL_TEXTS.navigate). */
 export const NAVIGATE_OLD = 'Only public http(s) addresses are reachable; addresses inside the machine or its private network are refused.'
@@ -29,7 +30,7 @@ export interface McpTextsOptions {
 export const FAILED_CALL = 'When a call fails, keep the call id that ends the first line of the error ("(call <id>, ..."), run WebDiagnose, and run `node "$TETHER_CLI" trace <id>` in your shell: it prints the whole timeline of that call from the logs. If that is not enough and the debug mode is off, ask the person to turn on "Modo de depuração" in the tether\'s Settings (Navegador > Depuração): it takes effect at once, with no restart, and the next failure is recorded step by step.'
 
 /** The tabs the agent opens are its own to look after: close what someone will come back to, delete what nobody needs. */
-export const OWN_TABS = `The tabs you open are yours to look after: when you finish what you opened a tab for, close it with WebCloseTab if you or the person will come back to it (WebClosedTabs lists your closed tabs, and the person reopens them from the tether's history), or delete it with WebDeleteTab if nobody needs it any more. Leave a tab open for the person only when she needs it, and say why in the conversation. ${LIFECYCLE_RULE}`
+export const OWN_TABS = `The tabs you open are yours to look after: when you finish what you opened a tab for, close it with WebCloseTab if you or the person will come back to it (WebClosedTabs lists your closed tabs, and the person reopens them from the tether's history), or delete it with WebDeleteTab if nobody needs it any more. Leave a tab open for the person only when she needs it, and say why in the conversation. A tab of yours closes after 30 minutes without use; when you need one longer (a long login, a page you watch), ask for a lease with WebLease and a reason, right after opening it or before it runs out. ${LEASE_RULE} ${LIFECYCLE_RULE}`
 
 /** The server's `instructions`: whose browser this is, the local network, what is not offered and why, the tabs are the agent's to close, a failed call. */
 export function serverInstructions(o: McpTextsOptions): string {

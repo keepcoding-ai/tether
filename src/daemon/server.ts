@@ -2771,7 +2771,7 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, proc, events }
       }
       case 'proc-start':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.start(req.name, req.recipe, req.by, client.kind, req.force === true, client.kind === 'remote' ? req.device : undefined, client.kind === 'remote' ? undefined : req.note)) }
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.start(req.name, req.recipe, req.by, client.kind, req.force === true, client.kind === 'remote' ? req.device : undefined, client.kind === 'remote' ? undefined : req.note, client.kind !== 'remote' && typeof req.lease === 'string' ? { duration: req.lease, reason: typeof req.leaseReason === 'string' ? req.leaseReason : '' } : undefined)) }
       case 'proc-note':
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.note(String(req.name), req.note, req.by, client.kind)) }
       case 'proc-stop':
@@ -2784,6 +2784,8 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.unwait(req.name, req.by, client.kind)) }
       case 'proc-use':
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.use(req.name, typeof req.duration === 'string' ? req.duration : undefined, typeof req.purpose === 'string' ? req.purpose : undefined, req.by, client.kind)) }
+      case 'proc-lease':
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.lease(req.name, typeof req.duration === 'string' ? req.duration : undefined, typeof req.reason === 'string' ? req.reason : undefined, req.by, client.kind)) }
       case 'proc-release': {
         const r = await this.procAct(() => this.procs.release(req.name, req.by, client.kind))
         return { t: 'ok', id, proc: r.proc, released: r.released }
@@ -2959,6 +2961,8 @@ class DaemonImpl implements Daemon {
     // The slot is gone for good (its pane was closed): extensions drop what they kept with it.
     this.emitSlot('removed', slot)
     this.procs.slotGone(slot.meta.slotId)
+    // Gone for good: the runs its agent started pass to an heir, or the tether stops them ("dono sumiu").
+    this.procs.ownerRemoved(slot.meta.slotId)
     this.broadcast({ t: 'removed', slotId: slot.meta.slotId })
   }
 

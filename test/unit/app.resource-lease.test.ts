@@ -69,6 +69,10 @@ describe('resources: nudge and expiry', () => {
     assert.equal(leaseStep({ ...l, nudgedFor: T0 + 30 * MIN }, T0 + 26 * MIN).do, 'none', 'once per deadline')
     assert.equal(leaseStep(l, T0 + 30 * MIN).do, 'expire')
     assert.equal(nudgeLeadOf(newLease('computer', T0)), MIN)
+    assert.equal(leaseStep(newLease('computer', T0), T0 + 4.5 * MIN).do, 'none', 'the idle window of the computer is not nudged')
+    let busy = newLease('computer', T0)
+    for (let t = 4; t <= 56; t += 4) busy = touchLease(busy, T0 + t * MIN)
+    assert.equal(leaseStep(busy, T0 + 53 * MIN).do, 'nudge', 'its hour is')
     assert.equal(nudgeLeadOf(newLease('process', T0)), 10 * MIN)
   })
   test('the nudge says when, how to renew, and what happens without an answer', () => {

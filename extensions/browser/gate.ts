@@ -135,6 +135,8 @@ export interface GateResources {
   deleteClosed(slotId: string, id: string): boolean
   /** WebResize on the agent's active tab: a size fixes the page, 'auto' gives it back to the tab; the size measured in the page. */
   resize(slotId: string, size: { width: number; height: number } | 'auto'): Promise<{ ok: true; mode: 'fixed' | 'auto'; width: number; height: number } | { ok: false; why: string }>
+  /** WebLease: another lease on the agent's tab called `handle` (absent: its active tab), `minutes` from now, for `reason`. */
+  lease?(slotId: string, handle: string | undefined, minutes: number, reason: string): { ok: true; tab: string; until: string; reason: string; renewals: number } | { ok: false; why: string }
 }
 
 /** A resize body checked again here (the key's owner may send anything): a size within the tool's limits, or 'auto'. */
@@ -920,6 +922,10 @@ export async function startGate(opts: GateOptions): Promise<Gate> {
         if ('why' in req) return answer(res, 200, { ok: false, why: req.why })
         ops.resize(who.slotId, req.size).then(r => answer(res, 200, r), (e: unknown) => answer(res, 200, { ok: false, why: `the page did not resize (${e instanceof Error ? e.message : String(e)})` }))
         return
+      }
+      if (m.op === 'lease') {
+        if (!ops.lease || typeof m.minutes !== 'number' || typeof m.reason !== 'string' || (m.tab !== undefined && typeof m.tab !== 'string')) return answer(res, 400)
+        return answer(res, 200, ops.lease(who.slotId, typeof m.tab === 'string' ? m.tab : undefined, m.minutes, m.reason))
       }
       if (m.op !== 'delete') return answer(res, 400)
       if (typeof m.closed === 'string') return answer(res, 200, ops.deleteClosed(who.slotId, m.closed) ? { ok: true, deleted: m.closed } : { ok: false, why: 'no closed tab of yours has that id (WebClosedTabs lists them)' })

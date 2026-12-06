@@ -28,7 +28,7 @@ import type { ContextMenuEntry, PadCrumb } from './ext-api.ts'
 import { icon } from './icons.ts'
 import {
   CLEAR, CLEAR_TITLE, CLOSED_NONE, CLOSED_TITLE, closedDetail, closedLead, compareClosed, compareGroups, compareRecords, contextText,
-  crumbItem, DEFAULT_SORTS, DEFAULT_WORDS, fadeText, FILTER_LABEL, findSorted, groupRequests, idsByOwner, insertSorted, isFiltering, LIST_EMPTY,
+  crumbItem, DEFAULT_SORTS, DEFAULT_WORDS, fadeText, FILTER_LABEL, findSorted, groupRequests, idsByOwner, insertSorted, isFiltering, LIST_EMPTY, LIST_NONE_OPEN,
   LIST_NO_MATCH, locate, matchesView, type PadCounts, type PadMode, type PadRequest, PERSON_GROUP, prefixOf, REMOVE_ONE, removeSorted,
   requestAct, requestDetail, requestGroupTitle, type RequestGroup, type RequestKind, requestStripText, REQUESTS_TITLE, type ResourceAdapter,
   type ResourceRecord, type ResourceSort, type ResourceView, type ResourceWords, groupedLayout, type RowLayout, sameRecord, shortTime, shownRows,
@@ -103,6 +103,8 @@ export interface ResourcePadOptions {
   sorts?: readonly { id: ResourceSort; label: string }[]
   /** What the list says when there is nothing open (default: LIST_EMPTY). */
   emptyText?: string
+  /** What it says when nothing is open but closed ones wait in the footer (default: LIST_NONE_OPEN). */
+  emptyOpenText?: string
   /** The pad's words for each state ('aberta/abertas'...). */
   words?: Partial<ResourceWords>
   /** The pad's own row content (default: the name above the detail, the badge or the time, the actions). Called only for new or changed rows. */
@@ -604,10 +606,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       rowsList.render()
       const none = order.length === 0
       if (emptyEl.hidden !== !none) emptyEl.hidden = !none
-      if (none) {
-        const text = groups.size > 0 ? LIST_NO_MATCH : opts.emptyText ?? LIST_EMPTY
-        if (emptyEl.textContent !== text) emptyEl.textContent = text
-      }
+      if (none) writeEmpty()
       if (flashKey) {
         const row = rowsList.rowOf(flashKey)
         flashKey = undefined
@@ -634,6 +633,12 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   }
   const changed = (): void => { listDirty = true; schedule() }
 
+  /** The empty list's line: a filter that hides all, nothing open with closed ones in the footer, or nothing at all. */
+  function writeEmpty(): void {
+    const text = groups.size > 0 ? LIST_NO_MATCH : closed.length > 0 ? opts.emptyOpenText ?? LIST_NONE_OPEN : opts.emptyText ?? LIST_EMPTY
+    if (emptyEl.textContent !== text) emptyEl.textContent = text
+  }
+
   /** The strip, the footer and the bar's context: texts written only where they changed. */
   function drawChrome(): void {
     const s = requestStripText(requests)
@@ -641,6 +646,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     if (strip.hidden !== (s === '')) strip.hidden = s === ''
     const n = closed.length
     if (foot.hidden !== (n === 0)) foot.hidden = n === 0
+    if (!emptyEl.hidden) writeEmpty()
     const nText = String(n)
     if (footCount.textContent !== nText) footCount.textContent = nText
     const fade = fadeText(retention())

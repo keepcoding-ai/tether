@@ -8,6 +8,7 @@ import type { PadCounts, ResourceAdapter, ResourceRecord } from '../../app/rende
 import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
 import { activeWait, statusText } from '../../src/daemon/proc-texts.ts'
+import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
 import { asksAttention, canFreeMemory, commandLine, isLive, memoryOf } from './proc-rules.ts'
 
 /** The pad's words for the lifecycle: "3 rodando · 12 parados · 4 na lixeira". */
@@ -86,15 +87,26 @@ export function procSig(p: ProcState, row: RowState | undefined, name: (slotId: 
 }
 
 /**
- * Who stopped a process and why, for its row in the closed view: "parado por você · motivo: deploy", "encerrou sozinho (1)",
- * "caiu com o anfitrião". The panel's current name when it is known.
+ * Why a process closed, for its row in the closed view, in the reasons of the model (CLOSE_REASON_TEXT): the tether's own stop
+ * ("prazo vencido", "dono sumiu"), "você fechou", "fechou ao terminar" (its agent stopped it, or it ended by itself with 0),
+ * "caiu e o agente não religou" (a failure code, or it went down with the host). Another panel's stop says who; a free reason
+ * rides along ("· motivo: deploy").
  */
 export function stopNote(p: ProcState, name: (slotId: string) => string | undefined): string {
+  if (p.reason && TETHER_REASONS.has(p.reason)) return p.reason
   const by = p.stoppedBy
-  const who = !by ? '' : by.kind === 'app' ? 'você' : by.kind === 'external' ? by.label ?? by.user ?? 'externo' : (by.slotId ? name(by.slotId) : undefined) ?? by.name ?? by.slotId ?? 'painel'
-  const base = by && p.status === 'stopped' ? `parado por ${who}` : statusText(p)
+  let base: string
+  if (p.status === 'stopped' && by) {
+    const mine = !!by.slotId && by.slotId === p.startedBy?.slotId
+    const who = by.kind === 'external' ? by.label ?? by.user ?? 'externo' : (by.slotId ? name(by.slotId) : undefined) ?? by.name ?? by.slotId ?? 'painel'
+    base = by.kind === 'app' ? CLOSE_REASON_TEXT.user : mine ? CLOSE_REASON_TEXT.done : `parado por ${who}`
+  } else if (p.status === 'exited') base = p.exit?.code === 0 ? CLOSE_REASON_TEXT.done : CLOSE_REASON_TEXT.crashed
+  else if (p.status === 'host-lost') base = CLOSE_REASON_TEXT.crashed
+  else base = statusText(p)
   return p.reason ? `${base} · motivo: ${p.reason}` : base
 }
+
+const TETHER_REASONS: ReadonlySet<string> = new Set([CLOSE_REASON_TEXT.expired, CLOSE_REASON_TEXT.gone])
 
 /** A process as the mold shows it. */
 export function procRecord(p: ProcState, row: RowState | undefined, name: (slotId: string) => string | undefined, now: number): ResourceRecord {
