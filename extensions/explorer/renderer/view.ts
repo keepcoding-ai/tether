@@ -17,7 +17,6 @@
 // twistie, the indent, the multi-root folder rows; the list's keys). The empty state follows VS Code's empty view
 // ("You have not yet opened a folder" + "Open Folder"), made useful with the app's recent folders.
 import type { ContextMenuEntry, PadHost, PadView, ProjectFolder, TetherUi } from '../../../app/renderer/ext-api.ts'
-import { createActionBar } from '../../../app/renderer/action-bar.ts'
 import { icon, setIcon, type IconName } from '../../../app/renderer/icons.ts'
 import { ListView } from '../../../app/renderer/vscode-list-view.ts'
 import { StickyScrollController } from '../../../app/renderer/vscode-tree-sticky-scroll.ts'
@@ -155,8 +154,8 @@ export class ExplorerView implements PadView {
   /** Why the pad cannot follow the disk by itself (a watcher failed), shown with an "Atualizar" action. */
   private notice: string | undefined
   private readonly noticeEl = el('div', 'xp-notice')
-  /** The pad's own top bar (title, "Abrir pasta…", the pad's "⋯"): the first child of the card, always there. */
-  private readonly topbar = el('div', 'xp-topbar')
+  /** What the core's header last drew from menu() (the tree's presence): a change asks it to redraw, nothing else does. */
+  private headSig = ''
   /** The area under the bars: the scrolling tree (with the layers over it) or the empty state. */
   private readonly body = el('div', 'xp-body')
   /** The scrolling element of the list, the ARIA tree and the keyboard's target. */
@@ -240,10 +239,10 @@ export class ExplorerView implements PadView {
     this.subs.push(this.ipc.on('changed', dirs => this.onDiskChanged(dirs)))
     this.subs.push(this.ipc.on('rootMissing', (root, missing) => this.onRootMissing(root, missing)))
     this.subs.push(this.ipc.on('watchFailed', (_root, message) => this.setNotice(message)))
-    this.buildTopbar()
-    host.setMenuHosted(true)
+    // The two toggles are pins of the core's header: a change from anywhere (pin, palette, settings) redraws their state.
+    this.subs.push(controls.onChange('follow', () => host.menuChanged()), controls.onChange('autoReveal', () => host.menuChanged()))
     this.paintNotice()
-    this.element.append(this.topbar, this.noticeEl, this.body)
+    this.element.append(this.noticeEl, this.body)
     this.render()
     void this.loadRecent()
   }
@@ -258,13 +257,23 @@ export class ExplorerView implements PadView {
     else this.scroll.focus()
   }
 
-  /** The pad's "⋯" menu: the command and the two actions on the tree (the two toggles live in the header). */
+  /**
+   * The pad's actions, drawn by the core's header (pinned by default) and its "⋯": the tree actions (disabled in place with
+   * no project open), the two toggles, "Abrir pasta…"; then the menu's own rows.
+   */
   menu(): ContextMenuEntry[] {
+    const noTree = !this.hasTree
     return [
+      { id: 'explorer.new-file', icon: 'file-plus', label: 'Novo arquivo…', pin: 'icon', disabled: noTree, run: () => this.run('new-file') },
+      { id: 'explorer.new-folder', icon: 'folder-plus', label: 'Nova pasta…', pin: 'icon', disabled: noTree, run: () => this.run('new-folder') },
+      { id: 'explorer.collapse-all', icon: 'arrows-in-line-vertical', label: 'Recolher tudo', pin: 'icon', disabled: noTree, run: () => this.collapseAll() },
+      { id: 'explorer.follow', icon: 'target', label: 'Seguir o agente ativo', pin: 'icon', checked: this.controls.isOn('follow'), run: () => this.controls.toggle('follow') },
+      { id: 'explorer.auto-reveal', icon: 'eye', label: 'Revelar o arquivo ativo', pin: 'icon', checked: this.controls.isOn('autoReveal'), run: () => this.controls.toggle('autoReveal') },
+      { id: 'explorer.open-folder', icon: 'folder-open', label: OPEN_FOLDER_LABEL, pin: 'icon', run: () => { void this.pickFolder() } },
+      'sep',
       { id: 'explorer.reveal', icon: 'target', label: 'Revelar no explorador', run: () => this.controls.reveal() },
       'sep',
       { id: 'explorer.refresh', icon: 'arrows-clockwise', label: 'Atualizar', run: () => this.refresh() },
-      { id: 'explorer.collapse-all', icon: 'arrows-in-line-vertical', label: 'Recolher tudo', run: () => this.collapseAll() },
     ]
   }
 
@@ -1186,7 +1195,7 @@ export class ExplorerView implements PadView {
       for (const path of loads) void this.load(path)
       this.probeRoots(folders)
     }
-    this.updateTopbar()
+    this.syncHead()
     this.list.scrollTop = scroll
     if (hadFocus) this.focus()
   }
@@ -1212,60 +1221,23 @@ export class ExplorerView implements PadView {
     this.paint()
   }
 
-  private updateCurrent(): void { this.paint() }
+  private updateCurrent(): void { this.paint(); this.syncHead() }
 
-  /** Title on the left; on the right "Abrir pasta…" and the pad's "⋯" (the core's items, then the explorer's own). */
-  private buildTopbar(): void {
-    const open = el('button', 'ib xp-open')
-    open.type = 'button'; open.title = OPEN_FOLDER_LABEL; open.setAttribute('aria-label', OPEN_FOLDER_LABEL)
-    open.append(icon('folder-open'))
-    open.addEventListener('click', () => { void this.pickFolder() })
-    // The pad's "⋯": the base's more button (a bar with no pins); the menu is the core's items, then the explorer's own.
-    const moreBar = createActionBar({
-      entries: () => [],
-      label: 'Ações do explorador',
-      surface: { id: 'ext:explorer:topbar', label: 'Explorador: barra superior' },
-      moreLabel: 'Mais ações da prancheta',
-      moreClass: 'ib xp-more',
-      openMenu: (x, y, opener) => this.ui.menus.context(x, y, [...this.host.menuItems(), 'sep', ...this.menu()], opener),
-    })
-    this.subs.push(moreBar)
-    const follow = this.toggleButton('follow', 'target', 'Seguir o agente ativo')
-    const autoReveal = this.toggleButton('autoReveal', 'eye', 'Revelar o arquivo ativo')
-    this.topbar.append(
-      el('span', 'xp-topbar-title', 'Explorador de Projeto'), el('span', 'xp-sp'),
-      this.actionButton('xp-new-file', 'file-plus', 'Novo arquivo…', () => this.run('new-file')),
-      this.actionButton('xp-new-folder', 'folder-plus', 'Nova pasta…', () => this.run('new-folder')),
-      this.actionButton('xp-collapse', 'arrows-in-line-vertical', 'Recolher tudo', () => this.collapseAll()),
-      follow, autoReveal, open, moreBar.element,
-    )
-    this.updateTopbar()
-  }
-
-  /** A top bar icon button that acts on the tree. */
-  private actionButton(className: string, ic: IconName, label: string, onClick: () => void): HTMLButtonElement {
-    const b = el('button', `ib ${className} xp-tree-action`)
-    b.type = 'button'; b.title = label; b.setAttribute('aria-label', label)
-    b.append(icon(ic))
-    b.addEventListener('click', onClick)
-    return b
-  }
-
-  /** The three tree actions need a tree: with no project open they are disabled. */
-  private updateTopbar(): void {
-    for (const b of this.topbar.querySelectorAll<HTMLButtonElement>('.xp-tree-action')) b.disabled = !this.hasTree
-  }
-
-  /** A header toggle: `aria-pressed` mirrors the setting, kept in sync when it changes elsewhere. */
-  private toggleButton(key: 'follow' | 'autoReveal', ic: IconName, label: string): HTMLButtonElement {
-    const b = el('button', 'ib xp-toggle')
-    b.type = 'button'; b.title = label; b.setAttribute('aria-label', label)
-    b.append(icon(ic))
-    const paint = (): void => b.setAttribute('aria-pressed', String(this.controls.isOn(key)))
-    paint()
-    b.addEventListener('click', () => { this.controls.toggle(key); paint() })
-    this.subs.push(this.controls.onChange(key, paint))
-    return b
+  /**
+   * The core's header: the open folder as its context (the current project, else the only one), and a redraw of its pins
+   * only when what they show changed (the tree actions' enabled state).
+   */
+  private syncHead(): void {
+    const folders = this.ui.workspace.folders()
+    const current = this.ui.workspace.current()
+    const shown = (current !== undefined ? folders.find(f => f.path === current) : undefined) ?? (folders.length === 1 ? folders[0] : undefined)
+    this.host.setContext(shown?.name)
+    const sig = String(this.hasTree)
+    if (sig === this.headSig) return
+    const first = this.headSig === ''
+    this.headSig = sig
+    // The first draw is the core's own, right after the view is created.
+    if (!first) this.host.menuChanged()
   }
 
   private button(className: string, label: string, ic: IconName, onClick: () => void): HTMLButtonElement {

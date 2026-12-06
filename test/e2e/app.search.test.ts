@@ -351,21 +351,21 @@ test('search: the pad end to end (fields, tree, open, keyboard, replace preview,
     assert.equal(await selectedId(), m1.id, 'Shift+F4 goes back')
 
     // ---- 6. collapse all / expand all; tree / list ----
-    await page.click(`${PAD_SEL} .srch-collapse`)
+    await page.click(`${PAD_SEL} .pad-head .ab-act[data-id="search.collapse-expand"]`)
     s = await snap(page)
     assert.ok(s.results.rows.every(r => r.kind === 'file' && r.expanded === false), 'Recolher tudo: only collapsed files')
-    assert.equal(await page.getAttribute(`${PAD_SEL} .srch-collapse`, 'aria-label'), 'Expandir tudo')
-    await page.click(`${PAD_SEL} .srch-collapse`)
+    assert.equal(await page.getAttribute(`${PAD_SEL} .pad-head .ab-act[data-id="search.collapse-expand"]`, 'aria-label'), 'Expandir tudo')
+    await page.click(`${PAD_SEL} .pad-head .ab-act[data-id="search.collapse-expand"]`)
     s = await snap(page)
     assert.ok(s.results.rows.some(r => r.kind === 'match'), 'Expandir tudo brings the matches back')
-    assert.equal(await page.getAttribute(`${PAD_SEL} .srch-collapse`, 'aria-label'), 'Recolher tudo')
-    await page.click(`${PAD_SEL} .srch-view`)
+    assert.equal(await page.getAttribute(`${PAD_SEL} .pad-head .ab-act[data-id="search.collapse-expand"]`, 'aria-label'), 'Recolher tudo')
+    await page.click(`${PAD_SEL} .pad-head .ab-act[data-id="search.view-mode"]`)
     s = await snap(page)
     assert.equal(s.viewMode, 'tree')
     const folders = s.results.rows.filter(r => r.kind === 'folder').map(r => `${r.level}:${r.label}`)
     assert.deepEqual(folders, ['1:docs', '1:src', '2:deep'], `the tree shows the intermediate folders (${folders})`)
-    assert.equal(await page.getAttribute(`${PAD_SEL} .srch-view`, 'aria-label'), 'Ver como lista')
-    await page.click(`${PAD_SEL} .srch-view`)
+    assert.equal(await page.getAttribute(`${PAD_SEL} .pad-head .ab-act[data-id="search.view-mode"]`, 'aria-label'), 'Ver como lista')
+    await page.click(`${PAD_SEL} .pad-head .ab-act[data-id="search.view-mode"]`)
     assert.equal((await snap(page)).viewMode, 'list')
 
     // ---- 7. the replace preview, then with a regex and $1 ----
@@ -422,16 +422,23 @@ test('search: the pad end to end (fields, tree, open, keyboard, replace preview,
     // ---- 9. cancel a big search: the button, then Esc ----
     writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { search: { maxResults: 200_000 } } }))
     await sleep(1_500) // settings.json is read again on change
-    // The stop button while a big search runs: first of the group, in the alert colour, in both themes.
+    // The stop button while a big search runs: the first pin of the core's header, in the place of "Atualizar", in both themes.
     for (const scheme of ['dark', 'light'] as const) {
       await setTheme(page, scheme)
       await page.focus(FIELD('Pesquisar'))
       await setField(page, 'Pesquisar', scheme === 'dark' ? 'okapi' : 'okap')
-      await page.waitForFunction(() => { const x = window.__tether.searchStatus()!; return x.searching && x.count > 0 }, undefined, { timeout: 20_000, polling: 5 })
+      // Read in the page in the same tick the search is seen running: a round trip to the test may land after its end.
+      const order = await page.evaluate(sel => new Promise<(string | null)[]>(done => {
+        const tick = (): void => {
+          const x = window.__tether.searchStatus()!
+          if (!(x.searching && x.count > 0)) { setTimeout(tick, 0); return }
+          done(Array.from(document.querySelectorAll(sel + ' .pad-head .action-bar > .ab-act[data-id]')).map(b => (b as unknown as { getAttribute(n: string): string | null }).getAttribute('aria-label')))
+        }
+        tick()
+      }), PAD_SEL)
       await page.screenshot({ path: join(shots, `search-stop-${scheme}.png`) })
-      const order = await page.evaluate(sel => Array.from(document.querySelectorAll(sel + ' .srch-topbar .ib')).map(b => ((b as unknown as { className: string }).className.split(' ')[1])), PAD_SEL)
-      assert.equal(order[0], 'srch-cancel', `the stop button comes first (${order})`)
-      await page.evaluate(sel => (document.querySelector(sel + ' .srch-cancel') as unknown as { click(): void }).click(), PAD_SEL)
+      assert.equal(order[0], 'Cancelar pesquisa', `the stop button comes first (${order})`)
+      await page.evaluate(sel => (document.querySelector(sel + ' .pad-head .ab-act[data-id="search.refresh-cancel"]') as unknown as { click(): void }).click(), PAD_SEL)
       await page.waitForFunction(() => !window.__tether.searchStatus()!.searching, undefined, { timeout: 20_000, polling: 100 })
     }
     for (const how of ['button', 'Escape'] as const) {
@@ -448,20 +455,20 @@ test('search: the pad end to end (fields, tree, open, keyboard, replace preview,
           resolve(x.count)
         }
         tick()
-      }), [how, `${PAD_SEL} .srch-cancel`, FIELD('Pesquisar')])
+      }), [how, `${PAD_SEL} .pad-head .ab-act[data-id="search.refresh-cancel"]`, FIELD('Pesquisar')])
       await page.waitForFunction(() => { const x = window.__tether.searchStatus()!; return !x.searching && x.message.includes('Pesquisa cancelada.') }, undefined, { timeout: 20_000, polling: 100 })
       await sleep(500) // batches of the cancelled search still on their way are dropped
       s = await snap(page)
       console.log(`cancel by ${how}: cancelled with ${at} matches in, ${s.count} kept of 640000`)
       assert.ok(s.count > 0 && s.count < 640_000, `what arrived stays (${s.count})`)
       assert.ok(s.message.includes('Pesquisa cancelada.'), `the message says so (${s.message})`)
-      assert.equal(await page.isVisible(`${PAD_SEL} .srch-cancel`), false, 'the cancel button hides')
+      assert.equal(await page.getAttribute(`${PAD_SEL} .pad-head .ab-act[data-id="search.refresh-cancel"]`, 'aria-label'), 'Atualizar', 'the cancel face gives its place back to Atualizar')
     }
 
     // ---- 10. clear; the state survives a relaunch ----
     await setField(page, 'Pesquisar', 'needle')
     await waitDone(page, '7 resultados em 4 arquivos', 'needle again')
-    await page.click(`${PAD_SEL} .srch-clear`)
+    await page.click(`${PAD_SEL} .pad-head .ab-act[data-id="search.clear"]`)
     s = await snap(page)
     assert.equal(s.widget.search, '')
     assert.equal(s.widget.replace, '')
@@ -474,7 +481,7 @@ test('search: the pad end to end (fields, tree, open, keyboard, replace preview,
     await page.click(TOGGLE('Palavra inteira'))
     await waitDone(page, '6 resultados em 4 arquivos', 'whole word before the relaunch')
     await page.click(`${PAD_SEL} .srw-dots`)
-    await page.click(`${PAD_SEL} .srch-view`)
+    await page.click(`${PAD_SEL} .pad-head .ab-act[data-id="search.view-mode"]`)
     const before = (await snap(page)).widget
     await sleep(2_500) // the history delayer and layout.json
     await killElectron(app, root)

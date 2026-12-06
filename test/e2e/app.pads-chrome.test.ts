@@ -97,7 +97,7 @@ const rects = (page: Page) => page.evaluate(() => {
   const r = (el: El): R => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height } }
   const desk = [...document.querySelectorAll('.desk-layer:not(.inactive) .frame-dock')].map(r).sort((a, b) => a.left - b.left)
   const pad = document.querySelector('#pads .pad.shown[data-pad="frame-pads.desk"] .frame-dock')
-  const xp = document.querySelector('#pads .pad.shown[data-pad="explorer.files"] .xp')
+  const xp = document.querySelector('#pads .pad.shown[data-pad="explorer.files"] .pad-card')
   return { desk, pad: pad ? r(pad) : undefined, xp: xp ? r(xp) : undefined, gap: parseFloat(getComputedStyle(document.documentElement as unknown as El).getPropertyValue('--gap')) }
 })
 
@@ -196,7 +196,7 @@ test('pads chrome: activity-bar icons, one --gap to the desks, content that abso
     const m = await page.evaluate(({ e, d }) => {
       const gl = (sel: string): R => document.querySelector(sel)!.querySelector('svg')!.getBoundingClientRect()
       const L = gl(e), Rr = gl(d)
-      const xp = document.querySelector('#pads .pad.shown[data-pad="explorer.files"] .xp')!.getBoundingClientRect()
+      const xp = document.querySelector('#pads .pad.shown[data-pad="explorer.files"] .pad-card')!.getBoundingClientRect()
       const pf = document.querySelector('#pads .pad.shown[data-pad="frame-pads.desk"] .frame-dock')!.getBoundingClientRect()
       const win = (globalThis as unknown as { innerWidth: number }).innerWidth
       return { leftEdge: L.left, leftFrame: xp.left - L.right, rightEdge: win - Rr.right, rightFrame: Rr.left - pf.right }
@@ -208,11 +208,12 @@ test('pads chrome: activity-bar icons, one --gap to the desks, content that abso
 
     // ---- 3. header absorbed ----
     console.log('step 3')
-    assert.equal(await page.evaluate(() => document.querySelectorAll('#pads .pad .pad-head').length), 0, 'no pad header row')
+    // Only the frames pads absorb their header now; the explorer's is the core's.
+    assert.equal(await page.evaluate(() => document.querySelectorAll('#pads .pad[data-pad="frame-pads.desk"] .pad-head').length), 0, 'desk pad: no pad header row')
     assert.equal(await visible(page, `.pad.shown[data-pad="${DESK_PAD}"] .pad-float .pad-more`), false, 'desk pad with tabs: no floating ⋯')
-    assert.equal(await visible(page, `.pad.shown[data-pad="${EXPLORER}"] .pad-float .pad-more`), false, 'explorer: no floating ⋯ (its own top bar hosts it)')
-    assert.equal(await page.locator(`.pad.shown[data-pad="${EXPLORER}"] .xp-topbar-title`).textContent(), 'Explorador de Projeto')
-    assert.equal(await page.locator(`.pad.shown[data-pad="${EXPLORER}"] .xp-topbar .xp-open`).getAttribute('title'), 'Abrir pasta…')
+    assert.equal(await visible(page, `.pad.shown[data-pad="${EXPLORER}"] .pad-float .pad-more`), false, 'explorer: no floating ⋯ (the core header hosts it)')
+    assert.equal(await page.locator(`.pad.shown[data-pad="${EXPLORER}"] .pad-head > .pad-title`).textContent(), 'Explorador')
+    assert.equal(await page.locator(`.pad.shown[data-pad="${EXPLORER}"] .pad-head .ab-act[data-id="explorer.open-folder"]`).getAttribute('aria-label'), 'Abrir pasta…')
     await page.screenshot({ path: join(shots, 'pads-open-light.png') })
 
     // The desk pad's frame "⋯": the pane's items, then the pad's items in one submenu of the root named for the pad.
@@ -236,10 +237,10 @@ test('pads chrome: activity-bar icons, one --gap to the desks, content that abso
     await clickCtxItem(page, 'Restaurar posição padrão (barra direita)')
     await page.waitForFunction(() => window.__tether.sidebars()?.right.open === 'frame-pads.desk')
 
-    // The explorer's top bar "⋯" (its empty state: no project yet, or its tree): the pad's menu with the explorer's items.
+    // The explorer's header "⋯" (its empty state: no project yet, or its tree): the pad's menu with the explorer's items.
     await page.click(`#sidebar-left ${icon(EXPLORER)}`)
     await page.waitForFunction(() => window.__tether.sidebars()?.left.open === 'explorer.files')
-    await page.click(`.pad.shown[data-pad="${EXPLORER}"] .xp-topbar .xp-more`)
+    await page.click(`.pad.shown[data-pad="${EXPLORER}"] .pad-head .pad-more`)
     await menuHas(page, 'Revelar no explorador')
     await menuHas(page, 'Mover para a barra direita')
     await page.screenshot({ path: join(shots, 'explorer-menu-light.png') })

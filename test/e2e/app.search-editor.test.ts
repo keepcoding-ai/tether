@@ -154,13 +154,13 @@ test('search: the search editor (.code-search in the note editor: links, F12, pe
     await page.evaluate(f => window.__tether.openFolder(f), A)
     await page.keyboard.press('Control+Shift+F')
     await page.waitForSelector(`${PAD_SEL}.shown .srw`)
-    assert.equal(await page.locator(`${PAD_SEL} .srch-editor`).isDisabled(), true, 'disabled with no term')
+    assert.equal(await page.locator(`${PAD_SEL} .pad-head .ab-act[data-id="search.open-editor"]`).isDisabled(), true, 'disabled with no term')
 
     // ---- 1. open the results as a document ----
     await page.click(TOGGLE('Palavra inteira'))
     await search(page, 'needleq', '4 resultados em 3 arquivos')
-    assert.equal(await page.locator(`${PAD_SEL} .srch-editor`).isDisabled(), false)
-    await page.click(`${PAD_SEL} .srch-editor`)
+    assert.equal(await page.locator(`${PAD_SEL} .pad-head .ab-act[data-id="search.open-editor"]`).isDisabled(), false)
+    await page.click(`${PAD_SEL} .pad-head .ab-act[data-id="search.open-editor"]`)
     let doc = await until('the document opened and decorated', () => docs(page), d => d.length === 1 && d[0]!.matches.length > 0)
     let d = doc[0]!
     const P = d.path
