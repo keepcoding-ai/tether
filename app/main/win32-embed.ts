@@ -41,6 +41,14 @@ function load(): User32 | undefined {
   return user32 ?? undefined
 }
 
+/**
+ * The options of a window that will be embedded (the browser process's tab windows). `thickFrame: false` is what makes its
+ * client area the whole window: with Electron's default thick frame, the frameless window keeps the invisible resize borders
+ * in its non-client area even after embed() drops WS_THICKFRAME (measured at 125%: client 8 px in from the left, right and
+ * bottom), so a page placed at the window's size lost 16 px on the right and 8 at the bottom (E2E app.browser-embed-client).
+ */
+export const EMBEDDED_WINDOW_OPTIONS = { show: false, frame: false, thickFrame: false, skipTaskbar: true, resizable: false, hasShadow: false, focusable: true } as const
+
 /** True when windows can be embedded across processes here (Windows with koffi loaded). */
 export function canEmbed(): boolean { return load() !== undefined }
 

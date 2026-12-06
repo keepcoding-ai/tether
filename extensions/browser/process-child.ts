@@ -20,7 +20,7 @@ import { SurfaceBridge } from '../../app/main/surface-bridge.ts'
 import type { Rect, Size } from '../../app/main/surface-rules.ts'
 import type { AgentExit, AgentInfo, AgentRemoval, MainAgents, TetherMain } from '../../app/main/ext-api.ts'
 import { scaledRect, wholePixels } from './scale-rules.ts'
-import { canEmbed, embed, focus, hwndOf, place, raise } from '../../app/main/win32-embed.ts'
+import { canEmbed, embed, EMBEDDED_WINDOW_OPTIONS, focus, hwndOf, place, raise } from '../../app/main/win32-embed.ts'
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { SettingValue } from '../../app/shared/vscode-configuration-registry.ts'
 import type { MainIpc } from '../../app/shared/ext-ipc.ts'
@@ -121,7 +121,7 @@ class EmbeddedStage implements SurfaceStage {
     this.host = host
     this.resize = resize
     this.closed = closed
-    this.carrier = new BaseWindow({ show: false, frame: false, skipTaskbar: true, resizable: false, hasShadow: false, focusable: true, width: 1, height: 1 })
+    this.carrier = new BaseWindow({ ...EMBEDDED_WINDOW_OPTIONS, width: 1, height: 1 })
     this.hwnd = hwndOf(this.carrier.getNativeWindowHandle())
     // No app window (it closed to the tray): never shown on its own; the surfaces go with the window anyway.
     this.embedded = !hidden && host.state.hwnd !== 0 && canEmbed() && embed(this.hwnd, host.state.hwnd)
