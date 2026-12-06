@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { Decision } from '../../extensions/efforts/rules.ts'
 import {
-  answeredDecisions, answerArgs, askArgs, closeVerb, editChange, editedOptions, optionsFieldText, effortIdOf, effortPaneId, gestureOf, linkHref, neighbourCard, openDecisions, ownerStateText, paneTitle, parseOptions,
+  answeredDecisions, answerArgs, askArgs, closeVerb, editChange, editedOptions, optionsFieldText, effortIdOf, effortPaneId, gestureOf, linkHref, neighbourCard, openDecisions, paneTitle, parseOptions,
   peekSize, sendBackText, showReview, STATUS_ROWS, textChange, titleChange,
 } from '../../extensions/efforts/renderer/effort-rules.ts'
 
@@ -96,10 +96,7 @@ describe('effort pane rules', () => {
     assert.equal(sendBackText(' falta X '), 'falta X')
   })
 
-  test('the owner state and the tab title have their words', () => {
-    assert.equal(ownerStateText('live'), 'guia viva')
-    assert.equal(ownerStateText('ended'), 'guia encerrada')
-    assert.equal(ownerStateText('working'), 'trabalhando')
+  test('the tab title has its words', () => {
     assert.equal(paneTitle('Carta'), 'Carta')
     assert.equal(paneTitle(undefined), 'Frente')
   })

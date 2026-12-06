@@ -11,7 +11,7 @@ import { el, reconcile } from './dom.ts'
 import type { EffortActs, EffortRead } from './effort-rules.ts'
 import { createSection, type Section } from './effort-section.ts'
 import { glyph } from './glyphs.ts'
-import { hueOf } from './workbench-rules.ts'
+import { agentMark, identityColor } from './agent-line.ts'
 
 export interface ActivityDeps {
   acts: EffortActs
@@ -76,17 +76,14 @@ export function createActivity(deps: ActivityDeps): Activity {
   const words = { labelName: (id: string): string | undefined => deps.labelName(id) }
 
   const buildRow = (r: ActivityRow): HTMLElement => {
-    const hue = hueOf(r.whoId || r.who)
+    const seed = r.whoId || r.who
     if (r.kind === 'note') {
       const box = el('div', 'ef-ac-item ef-ac-note')
       box.dataset.kind = 'note'
       const head = el('div', 'ef-ac-note-h')
-      const aid = el('span', 'ef-aid', r.initial)
-      aid.style.background = `var(--x-${hue})`
-      aid.style.color = `var(--x-${hue}-foreground)`
-      head.append(aid, el('b', 'ef-ac-who', r.who), el('span', 'ef-mut', 'anotou'), el('span', 'ef-ac-when', whenText(r.at)))
+      head.append(agentMark(seed, r.who), el('b', 'ef-ac-who', r.who), el('span', 'ef-mut', 'anotou'), el('span', 'ef-ac-when', whenText(r.at)))
       box.append(head, el('div', 'ef-ac-text', r.text))
-      box.style.setProperty('--ac-hue', `var(--x-${hue})`)
+      box.style.setProperty('--ac-hue', identityColor(seed, r.who))
       return box
     }
     const line = el('div', 'ef-ac-item ef-ac-line')

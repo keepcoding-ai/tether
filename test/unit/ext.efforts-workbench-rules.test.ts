@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { Summary } from '../../extensions/efforts/rules.ts'
 import {
-  barOn, boardColumns, checklistSigns, columnCount, decisionCount, deskChoices, emptyFilter, hueOf, inDesk, isToday, nextSort, NO_DESK, ownerOptions, ownerState, passes,
+  barOn, boardColumns, checklistSigns, columnCount, decisionCount, deskChoices, emptyFilter, inDesk, isToday, nextSort, NO_DESK, ownerOptions, ownerState, passes,
   readState, relativeTime, soloLabel, sortList, stateParams, toggleLabel, visible, type Sort,
 } from '../../extensions/efforts/renderer/workbench-rules.ts'
 
@@ -114,13 +114,13 @@ describe('workbench rules', () => {
     assert.equal(relativeTime('lixo', NOW), '')
   })
 
-  test('the owner: the state of the tab, a stable hue, the options of the bar', () => {
-    assert.equal(ownerState(undefined, 'doing'), 'ended')
-    assert.equal(ownerState({ alive: false, busy: false }, 'doing'), 'ended')
-    assert.equal(ownerState({ alive: true, busy: true }, 'doing'), 'working')
-    assert.equal(ownerState({ alive: true, busy: false }, 'done'), 'free')
-    assert.equal(ownerState({ alive: true, busy: false }, 'review'), 'live')
-    assert.equal(hueOf('slot-1'), hueOf('slot-1'))
+  test('the owner: the state of the tab, the options of the bar', () => {
+    assert.equal(ownerState(undefined).text, 'encerrado')
+    assert.equal(ownerState({ alive: false, busy: false }).text, 'encerrado')
+    assert.equal(ownerState({ alive: true, busy: true }).state, 'busy')
+    assert.equal(ownerState({ alive: true, busy: false }).text, 'livre')
+    assert.equal(ownerState({ alive: true, busy: true, attention: 'waiting' }).state, 'waiting')
+    assert.equal(ownerState({ alive: true, busy: false, asleep: true }).state, 'asleep')
     assert.deepEqual(ownerOptions(ALL, [{ id: 'a1', name: 'Ana viva' }, { id: 'a9', name: 'Caio' }]), [{ id: 'a1', name: 'Ana viva' }, { id: 'a2', name: 'Bia' }, { id: 'a9', name: 'Caio' }])
   })
 

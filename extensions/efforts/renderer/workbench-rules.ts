@@ -1,6 +1,6 @@
 // The Workbench's pure rules: the state the pane keeps (view, desk, filter, sort), the filter, the board's columns, the list's order,
 // the counts and the small texts (relative time, the owner's state). No DOM and no I/O, so the unit test reads them as they are.
-import { HUE_NAMES, type HueName } from '../../../app/shared/palette.ts'
+import { paneStateOf, type PaneStateView } from '../../../app/shared/pane-state.ts'
 import { isStatus, STATUSES, statusOrder, type Status, type Summary } from '../rules.ts'
 
 /** The desk selector's value for the efforts that have no desk. '' means every desk. */
@@ -210,21 +210,12 @@ export function relativeTime(iso: string, now: Date): string {
 }
 const startOfDay = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 
-/** A hue of the palette, stable for an id (the owner's square). */
-export function hueOf(id: string): HueName {
-  let h = 0
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0
-  return HUE_NAMES[h % HUE_NAMES.length]!
-}
+/** The facts of an agent's tab the Frentes read (the host's `agentState`). */
+export interface AgentFacts { alive: boolean; busy: boolean; attention?: 'done' | 'waiting' | undefined; asleep?: boolean | undefined }
 
-export type OwnerState = 'working' | 'free' | 'live' | 'ended'
-export const OWNER_STATE_LABEL: Record<OwnerState, string> = { working: 'trabalhando', free: 'livre', live: 'guia viva', ended: 'guia encerrada' }
-
-/** The owner's tab as the card tells it: no live tab = ended; a busy one = working; a live one is free when the effort is done, else just live. */
-export function ownerState(agent: { alive: boolean; busy: boolean } | undefined, status: Status): OwnerState {
-  if (!agent || !agent.alive) return 'ended'
-  if (agent.busy) return 'working'
-  return status === 'done' ? 'free' : 'live'
+/** The owner's state in the app's own words (pane-state.ts); an agent with no live tab is ended ("encerrado"). */
+export function ownerState(agent: AgentFacts | undefined): PaneStateView {
+  return paneStateOf({ attention: agent?.attention, busy: agent?.busy, asleep: agent?.asleep, exited: !agent || !agent.alive })
 }
 
 /** "1 decisão sua" / "N decisões suas". */

@@ -8,7 +8,7 @@ import { hueOf } from './agent-hue.ts'
 import { agentRowOf, type AgentRowInput, type RowSeal } from './agent-row-rules.ts'
 
 export { identityOf, letterOf, type Identity, type IdentityInput } from './agent-identity-rules.ts'
-export { agentRowOf, stateSeals, tabSeals, type AgentRowInput, type RowSeal } from './agent-row-rules.ts'
+export { agentRowOf, stateSealOf, stateSeals, tabSeals, type AgentRowInput, type RowSeal } from './agent-row-rules.ts'
 
 export interface MarkOptions {
   /** The engine as a seal on the mark's corner, for a place that cannot hold the pair side by side. */

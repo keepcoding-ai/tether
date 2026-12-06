@@ -2,6 +2,7 @@
 // wrapped once, in renderer.ts.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { EffortsClient } from './client.ts'
+import type { AgentFacts } from './workbench-rules.ts'
 
 export interface AgentRef { id: string; name: string }
 export interface DeskRef { id: string; name: string }
@@ -46,7 +47,7 @@ export interface WorkbenchHost {
   /** The name to show for an agent by its id: its current name, else the last seen, else the code (ui.agents.nameOf). */
   nameOf?(slotId: string): string
   /** The owner's tab: alive or not, and whether it is working now; undefined when the tether has no such agent. */
-  agentState(slotId: string): { alive: boolean; busy: boolean } | undefined
+  agentState(slotId: string): AgentFacts | undefined
   /** The queue desks, in order. */
   desks(): readonly DeskRef[]
   /** The desk the person is on. */

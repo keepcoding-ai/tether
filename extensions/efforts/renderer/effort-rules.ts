@@ -2,7 +2,6 @@
 // words of the owner's state, the arguments of each request, and what a click on a card means. No DOM here.
 import type { Checklist, ChecklistCount } from '../checklist-rules.ts'
 import { isOpen, STATUSES, STATUS_LABEL, type Decision, type Effort, type Status } from '../rules.ts'
-import { OWNER_STATE_LABEL, type OwnerState } from './workbench-rules.ts'
 import type { SelectRow } from '../../../app/renderer/select-rules.ts'
 import { CARD_PEEK_HINTS } from '../../../app/shared/card-gesture.ts'
 
@@ -181,7 +180,6 @@ export const sendBackText = (draft: string): string | undefined => { const t = d
 export const showReview = (status: Status): boolean => status === 'review'
 
 /** The owner's line in the header: "guia viva", "trabalhando"... */
-export const ownerStateText = (state: OwnerState): string => OWNER_STATE_LABEL[state]
 
 /** The tab's title: the effort's own. */
 export const paneTitle = (title: string | undefined): string => (title && title !== '' ? title : 'Frente')

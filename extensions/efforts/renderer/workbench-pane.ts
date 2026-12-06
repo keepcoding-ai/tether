@@ -278,7 +278,7 @@ export class WorkbenchPane implements IContentRenderer {
     const desks = new Map(this.host.desks().map(d => [d.id, d.name]))
     return {
       labelOf: id => c.label(id),
-      ownerState: s => ownerState(this.host.agentState(s.owner), s.status),
+      ownerState: s => ownerState(this.host.agentState(s.owner)),
       deskOf: s => deskView(s, desks),
       codeSignalOf: s => signalOf(c.codeStates(s.id)),
     }

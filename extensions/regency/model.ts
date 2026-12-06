@@ -109,6 +109,8 @@ export interface DecisionInput {
   id: string
   question: string
   options?: string[]
+  /** Who asked: an agent's slot id (the mark), or 'user'. */
+  askedBy?: string
   askedByName: string
   /** ISO time it was asked. */
   askedAt?: string
@@ -149,9 +151,11 @@ export interface WaitingItem {
   /** The desk of a pane. */
   desk?: Target
   /** The decision asked (reason `decision`): its id, the question, the options (none: a short answer) and who asked. */
-  decision?: { id: string; question: string; options?: string[]; askedByName: string; rev?: number }
+  decision?: { id: string; question: string; options?: string[]; askedBy?: string; askedByName: string; rev?: number }
   /** The effort's owner, by name (reasons `decision` and `review`). */
   ownerName?: string
+  /** The effort's owner, by slot id (reason `review`: its mark). */
+  ownerId?: string
 }
 
 /** What a list tells of its rows when it is folded (hiddenMarks). */
@@ -446,7 +450,7 @@ function decisionItems(ef: EffortsInput): WaitingItem[] {
     items.push({
       key: `effort:${e.id}:decision:${d.id}`, target: { kind: 'effort', id: e.id }, reason: 'decision', label: e.title, said: d.question,
       ...(since !== undefined ? { since } : {}),
-      decision: { id: d.id, question: d.question, ...(d.options && d.options.length > 0 ? { options: [...d.options] } : {}), askedByName: d.askedByName, ...(d.rev !== undefined ? { rev: d.rev } : {}) },
+      decision: { id: d.id, question: d.question, ...(d.options && d.options.length > 0 ? { options: [...d.options] } : {}), ...(d.askedBy ? { askedBy: d.askedBy } : {}), askedByName: d.askedByName, ...(d.rev !== undefined ? { rev: d.rev } : {}) },
       ownerName: e.ownerName,
     })
   }
@@ -458,7 +462,7 @@ function reviewItems(ef: EffortsInput): WaitingItem[] {
     const since = timeOf(e.updated)
     return {
       key: `effort:${e.id}:review`, target: { kind: 'effort', id: e.id }, reason: 'review', label: e.title,
-      ...(since !== undefined ? { since } : {}), ownerName: e.ownerName,
+      ...(since !== undefined ? { since } : {}), ownerName: e.ownerName, ...(e.owner ? { ownerId: e.owner } : {}),
     }
   }))
 }

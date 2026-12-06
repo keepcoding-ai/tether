@@ -11,6 +11,8 @@ export interface EffortDecision {
   id: string
   question: string
   options?: string[]
+  /** Who asked: an agent's slot id, or 'user'. */
+  askedBy: string
   askedByName: string
   askedAt: string
   /** The decision's revision this feed shows (0 when never edited): an answer sends it back. */

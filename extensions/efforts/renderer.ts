@@ -14,6 +14,8 @@ import { createLinkedChannels } from './renderer/linked.ts'
 import { openCreateDialog } from './renderer/create-dialog.ts'
 import { effortEmbeds, type WorkbenchPaneSpec } from './renderer/embed.ts'
 import { createEffortSource } from './renderer/embed-source.ts'
+import { bindIdentity } from './renderer/agent-line.ts'
+import { identityOf } from '../../app/renderer/agent-identity.ts'
 import { el } from './renderer/dom.ts'
 import { EffortPane } from './renderer/effort-pane.ts'
 import { effortIdOf, effortPaneId, effortParams, gestureOf, paneTitle, peekSize, type PeekSize } from './renderer/effort-rules.ts'
@@ -105,7 +107,7 @@ export function activate(ui: TetherUi): Disposable[] {
       const a = ui.agents.get(slotId)
       if (!a) return undefined
       const p = tree().get(a.paneId)
-      return { alive: a.alive && p?.exited !== true, busy: p?.busy === true }
+      return { alive: a.alive && p?.exited !== true, busy: p?.busy === true, attention: p?.attention, asleep: p?.asleep === true }
     },
     desks: () => ui.desks.list().map(d => ({ id: d.id, name: d.name })),
     currentDesk: () => ui.desks.activeId(),
@@ -202,8 +204,12 @@ export function activate(ui: TetherUi): Disposable[] {
   const linked = createLinkedChannels(client)
   const linkedHandle = channelEmbeds.provideLinked(linked)
 
+  // The Frentes keep only an agent's id and name; the engine and the emblem come from the app's slots.
+  const identity = bindIdentity((slotId, name) => identityOf({ kind: ui.agents.get(slotId)?.kind ?? '', name, seed: slotId, emblem: ui.panes.personEmblem(slotId) }))
+
   return [
     watch,
+    identity,
     linkedHandle,
     { dispose: () => { linked.dispose() } },
     effortEmbeds.publish(source),

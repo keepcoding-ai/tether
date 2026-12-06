@@ -19,8 +19,6 @@
 
 .ef-mc-top { padding-right: 24px; min-width: 0; }
 .ef-mc .ef-who { gap: 9px; flex-wrap: nowrap; font-size: 13px; font-weight: 650; }
-.ef-mc .ef-aid { width: 28px; height: 28px; border-radius: 8px; font-size: 14px; }
-.ef-mc .ef-sg { font-weight: 400; font-size: 11.5px; }
 .ef-mc-t { font-size: 17px; font-weight: 650; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .ef-mc-body { flex: 1 1 auto; min-height: 0; font-size: 13.5px; line-height: 1.42; color: var(--fg-dim); overflow: hidden; }
 .ef-mc-ln { margin: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
