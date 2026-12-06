@@ -42,6 +42,7 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
   return {
     request: (name, args) => ui.daemon.request(name, args),
     onEvent: (name, listener) => ui.daemon.onEvent(name, listener),
+    toast: spec => { ui.toast.show(spec) },
     marks,
     channels: channelList,
     notify: { get: id => readNotifyLevel(windowStorage(), id), set: (id, level) => writeNotifyLevel(windowStorage(), id, level) },

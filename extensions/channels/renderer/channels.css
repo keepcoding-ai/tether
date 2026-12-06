@@ -280,10 +280,7 @@ button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .ch-hb { position: absolute; right: 8px; top: -14px; z-index: 2; display: none; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-3); box-shadow: var(--shadow); }
 .ch-msg:hover > .ch-hb, .ch-msg:focus-within > .ch-hb { display: flex; }
 /* The bar inside is the core's action bar: the channel only places this floating box. */
-.ch-toast { flex: none; margin: 0 14px 6px; padding: 6px 10px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--err, var(--x-alert)) 50%, var(--border)); background: color-mix(in srgb, var(--err, var(--x-alert)) 10%, var(--bg-2)); font-size: 12px; }
-.ch-toast[hidden] { display: none; }
 /* A calm confirmation (a copy), not a refusal: the neutral frame. */
-.ch-toast.ok { border-color: var(--border); background: var(--bg-2); color: var(--fg); }
 
 /* Reactions by keyboard (R4): the speech that holds the focus, the "+" and "+N" of the pills, the "⋯" of the narrow pane, the picker. */
 .ch-msg:focus { outline: none; }

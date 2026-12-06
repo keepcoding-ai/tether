@@ -29,13 +29,13 @@ describe('groupByDay', () => {
   const pins = [pin(1, 'a', 'velha', local(1, 10)), pin(2, 'b', 'ontem', local(5, 18)), pin(3, 'c', 'cedo', local(6, 9)), pin(4, 'd', 'tarde', local(6, 10))]
   test('newest day first, newest speech first inside', () => {
     const g = groupByDay(pins, NOW)
-    assert.deepEqual(g.map(d => d.label), ['Hoje', 'Ontem', '01/12'])
+    assert.deepEqual(g.map(d => d.heading), ['Hoje', 'Ontem', '01/12'])
     assert.deepEqual(g[0]!.pins.map(p => p.seq), [4, 3])
   })
   test('empty and no-time pins', () => {
     assert.deepEqual(groupByDay([], NOW), [])
     const g = groupByDay([pin(9, 'x', 't', ''), pin(8, 'y', 't', local(6, 1))], NOW)
-    assert.deepEqual(g.map(d => d.label), ['Hoje', ''])
+    assert.deepEqual(g.map(d => d.heading), ['Hoje', ''])
   })
 })
 

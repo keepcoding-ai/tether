@@ -3,7 +3,7 @@
 import type { PinView } from '../rules.ts'
 import { normalize } from './find-rules.ts'
 
-export interface PinDay { label: string; pins: PinView[] }
+export interface PinDay { heading: string; pins: PinView[] }
 
 const two = (n: number): string => String(n).padStart(2, '0')
 const dayKey = (d: Date): number => d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate()
@@ -33,8 +33,8 @@ export function groupByDay(pins: readonly PinView[], now: Date): PinDay[] {
   for (const p of sorted) {
     const label = dayLabel(p.at, now)
     const last = out[out.length - 1]
-    if (last && last.label === label) last.pins.push(p)
-    else out.push({ label, pins: [p] })
+    if (last && last.heading === label) last.pins.push(p)
+    else out.push({ heading: label, pins: [p] })
   }
   return out
 }

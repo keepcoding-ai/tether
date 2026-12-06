@@ -73,6 +73,8 @@ export interface ChannelHost {
    * view only converses. Ignored without `talkOnly` (the app manages it all).
    */
   manageAfar?(): { close: boolean } | undefined
+  /** A passing notice (the core's `ui.toast`). Absent in the remote, which has no such surface: the notice is silent there. */
+  toast?(spec: { text: string; ms?: number }): void
   /** A request to the channels' daemon half (`history`, `members`, `say`...). */
   request<T>(name: string, args?: Record<string, unknown>): Promise<T>
   /** The daemon half's events (`line`, `channel`, `reaction`, `poll`). */

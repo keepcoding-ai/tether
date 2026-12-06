@@ -40,7 +40,7 @@ import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from '../unit/d
 import { killElectron } from './electron.ts'
 
 type Hooks = { ext: { channels: { open(channelId: string, name?: string): void; view(channelId: string): PaneSnapshot | undefined } } }
-interface Win { __tether: Hooks; __dt?: DataTransfer; __hv?: ReturnType<typeof setInterval> }
+interface Win { __tether: Hooks & { uiToast(): { text: string } | undefined }; __dt?: DataTransfer; __hv?: ReturnType<typeof setInterval> }
 declare const window: Win
 
 const require = createRequire(import.meta.url)
@@ -420,8 +420,9 @@ test('channel pane: image viewer and dropping files (viewer, arrows, keyboard, d
     await pane.screenshot({ path: join(SHOTS, '12-soltar-em-encerrado.png') })
     await release()
     await fire('drop')
-    s = await waitView('the notice', x => x.toast !== '')
-    assert.equal(s.toast, 'Canal encerrado: não dá para anexar arquivos.')
+    await page.waitForFunction(() => window.__tether.uiToast()?.text !== undefined, undefined, { timeout: 5_000 })
+    assert.equal((await page.evaluate(() => window.__tether.uiToast()))?.text, 'Canal encerrado: não dá para anexar arquivos.')
+    s = (await view())!
     assert.equal(s.composer, undefined)
     assert.equal(s.drop.shown, false)
     // The viewer still works in a closed channel.

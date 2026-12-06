@@ -39,6 +39,7 @@ import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.help
 import { killElectron } from './electron.ts'
 
 type Hooks = {
+  uiToast(): { text: string } | undefined
   panelIds(): string[]
   ext: { channels: {
     open(channelId: string, name?: string): void
@@ -149,7 +150,7 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
       for (;;) {
         const s = await view()
         if (s !== undefined && fn(s)) return
-        if (Date.now() > end) throw new Error(`timeout: ${what}\n${JSON.stringify(s ? { loaded: s.loaded, toast: s.toast, last: s.last, unread: s.unread } : s)}`)
+        if (Date.now() > end) throw new Error(`timeout: ${what}\n${JSON.stringify(s ? { loaded: s.loaded, last: s.last, unread: s.unread } : s)}`)
         await new Promise(r => setTimeout(r, 100))
       }
     }
@@ -301,7 +302,7 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
       await refBtn.waitFor({ state: 'visible' })
       assert.deepEqual([await refBtn.getAttribute('aria-label'), await refBtn.getAttribute('title')], ['Copiar link', `Copiar link (obra#${s2})`])
       await refBtn.click()
-      await waitView('the copy notice', v => v.toast === `Referência copiada: obra#${s2}`)
+      await page.waitForFunction(t => window.__tether.uiToast()?.text === t, `Referência copiada: obra#${s2}`, { timeout: 5_000 })
       assert.equal(await app!.evaluate(({ clipboard }) => clipboard.readText()), `obra#${s2}`, 'the address is on the clipboard')
     } finally {
       await app!.evaluate(({ clipboard }, t) => clipboard.writeText(t), savedClip)
@@ -383,8 +384,8 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
     await pillIs(s1, '🎉', 1, true)
     await msg(s1).hover()
     await msg(s1).locator('.ch-hb .ab-act[data-id="channels.react:❌"]').click()
-    await waitView('the refusal notice', v => v.toast !== '')
-    assert.equal((await view())!.toast, 'Você já tem 3 reações nesta fala: tire uma para pôr outra.')
+    await page.waitForFunction(() => window.__tether.uiToast()?.text !== undefined, undefined, { timeout: 5_000 })
+    assert.equal((await page.evaluate(() => window.__tether.uiToast()))?.text, 'Você já tem 3 reações nesta fala: tire uma para pôr outra.')
     await pillIs(s1, '❌', 0)
     assert.deepEqual((await personReactions(s1)).sort(), ['✅', '👍', '🎉'].sort(), 'nothing of the refused one was written')
     await page.screenshot({ path: join(SHOTS, 'guia-larga-recusa.png') })

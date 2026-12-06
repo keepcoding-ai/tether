@@ -143,8 +143,6 @@ export interface PaneSnapshot {
   viewer?: ViewerSnapshot
   /** The drop zone (A3): shown while files of the system are dragged over the pane; `refuse` while the channel is closed. */
   drop: { shown: boolean; title: string; sub: string; refuse: boolean }
-  /** The short notice of a refused reaction, '' when none shows. */
-  toast: string
   /** What was last said aloud (the polite live region) about a reaction change. */
   announce: string
   /** The reaction picker: open, for which speech, its recents, the hint of its field and the field's notice. */
@@ -354,8 +352,6 @@ export function createChannelViews(host: ChannelHost) {
     private speechBar: HostBar | undefined
     /** What the bar was last drawn for (the speech, what the person gave, the pin, the amend): the same again draws nothing. */
     private barSig = ''
-    private readonly toastEl = el('div', 'ch-toast')
-    private toastTimer: ReturnType<typeof setTimeout> | undefined
     /** The lowest `seq` the pages asked cover: the cursor of the older page when a whole page is reactions (no line to read it from). */
     private floor: number | undefined
     /** The polite live region of reaction changes, apart from the conversation's log (which says only new speeches). */
@@ -554,15 +550,13 @@ export function createChannelViews(host: ChannelHost) {
       this.thinkEl.hidden = true
       this.thinkEl.setAttribute('aria-hidden', 'true')
       this.foot.append(this.thinkEl, this.composerSlot)
-      this.toastEl.hidden = true
-      this.toastEl.setAttribute('role', 'status')
       this.announceEl.setAttribute('role', 'status')
       this.announceEl.setAttribute('aria-live', 'polite')
       this.announceEl.setAttribute('aria-atomic', 'true')
       // The "novas" bar floats over the end of the conversation only (not over the speaking box under it): the two share a positioned box.
       const wrap = el('div', 'ch-msgs-wrap')
       wrap.append(this.msgs, this.newBar)
-      this.conv.append(wrap, this.toastEl, this.announceEl, this.muteBox, this.foot)
+      this.conv.append(wrap, this.announceEl, this.muteBox, this.foot)
       this.buildHoverBar()
       this.msgs.addEventListener('mouseover', ev => {
         const m = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.ch-msg') : null
@@ -707,7 +701,6 @@ export function createChannelViews(host: ChannelHost) {
       document.removeEventListener('visibilitychange', this.onWatch)
       document.removeEventListener('focusin', this.onFocusMove)
       if (this.membersTimer) clearTimeout(this.membersTimer)
-      if (this.toastTimer) clearTimeout(this.toastTimer)
       if (this.dropTimer) clearTimeout(this.dropTimer)
       this.viewer.close(false)
       this.stopPollTimer()
@@ -1164,8 +1157,8 @@ export function createChannelViews(host: ChannelHost) {
       p.list.replaceChildren()
       if (shown.length === 0) p.list.append(el('div', 'ch-pb-empty', PIN_TEXT.none))
       for (const day of groupByDay(shown, new Date())) {
-        if (day.label !== '') p.list.append(el('div', 'ch-pb-sec', day.label))
-        for (const pin of day.pins) p.list.append(this.pinRow(pin, day.label))
+        if (day.heading !== '') p.list.append(el('div', 'ch-pb-sec', day.heading))
+        for (const pin of day.pins) p.list.append(this.pinRow(pin, day.heading))
       }
       if (heldSeq !== undefined) {
         const again = p.list.querySelector<HTMLElement>(`.ch-pb-item[data-seq="${heldSeq}"] .ch-pb-go`)
@@ -2541,11 +2534,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The pane's short notice: a refusal by default; `ok` is a calm confirmation (a copy) that goes sooner. */
     private toast(text: string, kind?: 'ok'): void {
-      this.toastEl.textContent = text
-      this.toastEl.hidden = false
-      this.toastEl.classList.toggle('ok', kind === 'ok')
-      if (this.toastTimer) clearTimeout(this.toastTimer)
-      this.toastTimer = setTimeout(() => { this.toastEl.hidden = true }, kind === 'ok' ? COPIED_MS : TOAST_MS)
+      host.toast?.({ text, ms: kind === 'ok' ? COPIED_MS : TOAST_MS })
     }
 
     // The hover bar: the app's action bar on the speech surface (its pins are the five reactions, "Responder" and "Copiar link" until the
@@ -3489,7 +3478,6 @@ export function createChannelViews(host: ChannelHost) {
         hasComposerSlot: this.element.querySelector('.ch-composer-slot') !== null,
         ...(this.viewer.snapshot() ? { viewer: this.viewer.snapshot()! } : {}),
         drop: { shown: !this.dropZone.hidden, title: this.dropZone.querySelector('.ch-drop-t')?.textContent ?? '', sub: this.dropZone.querySelector('.ch-drop-s')?.textContent ?? '', refuse: this.dropZone.classList.contains('refuse') },
-        toast: this.toastEl.hidden ? '' : (this.toastEl.textContent ?? ''),
         announce: this.announceEl.textContent ?? '',
         picker: {
           open: this.picker !== undefined, seq: this.picker?.seq ?? 0, recents: [...this.recents],
