@@ -35,6 +35,30 @@ export function menuStateChange(prev: unknown, next: unknown): MenuStateChange |
   return { touches: s => surfaces.has(s) }
 }
 
+/**
+ * The marks this window wrote that main has not echoed yet, oldest first (JSON of the normalized document). Main echoes every
+ * write, in order, a moment later; the echo of a write that is not the latest must not replace the cache, or the next click
+ * would start from the older document and undo the one before it (two quick marks, or a mark right after the pad menu's seed).
+ */
+const inflight: string[] = []
+const keyOf = (menus: unknown): string => JSON.stringify(normalizeMenus(menus))
+
+/** An echo from main: the other fields are taken as they come; the marks only when no newer write of ours is still on its way. */
+function onEcho(next: UiSettings): void {
+  const at = inflight.indexOf(keyOf(next.menus))
+  if (at < 0) { inflight.length = 0; receive(next); return } // somebody else wrote (another window, the file): it wins
+  inflight.splice(0, at + 1)
+  receive(inflight.length ? { ...next, menus: ui.menus } : next)
+}
+
+/** Writes `next`: the cache takes it at once, main echoes it back later. */
+function commit(next: UiSettings): void {
+  inflight.push(keyOf(next.menus))
+  if (inflight.length > 100) inflight.shift()
+  api!.setUi(next)
+  receive(next)
+}
+
 function receive(next: UiSettings): void {
   const change = menuStateChange(ui.menus, next.menus)
   ui = next
@@ -46,13 +70,13 @@ export function connectMenuState(tether?: Api): Promise<void> {
   if (ready) return ready
   tether ??= window.tether
   api = tether
-  tether.onUi(receive)
+  tether.onUi(onEcho)
   ready = tether.getUi().then(receive)
   return ready
 }
 
 /** Forgets the connection (tests). */
-export function resetMenuState(): void { api = undefined; ready = undefined; ui = DEFAULT_UI; listeners.clear() }
+export function resetMenuState(): void { inflight.length = 0; api = undefined; ready = undefined; ui = DEFAULT_UI; listeners.clear() }
 
 /** The last document read; empty until the first read lands. */
 export function getMenuState(): MenuStateDoc {
@@ -75,8 +99,7 @@ async function write(mutate: (doc: MenuStateDocInput) => MenuStateDocInput): Pro
   await connectMenuState()
   const menus = mutate(ui.menus)
   const next = { ...ui, menus }
-  api!.setUi(next)
-  receive(next)
+  commit(next)
 }
 
 /** `preset`: the app's pins for the surface (shared/actions/preset.ts), when it has one. */
@@ -94,6 +117,5 @@ export async function seedMenuSurface(target: string, ids: readonly string[], so
   const seeded = seedSurface(doc, target, Object.keys(doc.menus ?? {}).filter(k => k.startsWith(sourcePrefix)), ids)
   const next = { ...seeded, seeded: [...(doc.seeded ?? []), target] }
   const nextUi = { ...ui, menus: next }
-  api!.setUi(nextUi)
-  receive(nextUi)
+  commit(nextUi)
 }
