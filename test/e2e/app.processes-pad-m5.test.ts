@@ -1,8 +1,8 @@
 // Processos on the model of the management pads (M5), against the real app (TETHER_TEST_EXTENSIONS=1, hidden window, private
 // home and pipe), a REAL tetherd and a REAL tether-procd, test fixtures only:
-//   - the list groups by owner: "Suas" first (the person's processes), then one group per agent with its summary ("1 rodando ·
-//     N MB"); a row says its ports and lease ("sem prazo") and the bar's context says "N rodando";
-//   - two of her processes declare the same port: the later one fails (EADDRINUSE) and tetherd finds the conflict; with no
+//   - the list groups by owner (one group per agent, the CLI's runs under the shell user) with its summary ("1 rodando · N MB");
+//     a row says its ports and lease ("até 21:04");
+//   - two processes declare the same port: the later one's start is refused (port-busy) and tetherd finds the conflict; with no
 //     agent behind them it is a request at once: the strip says "porta em conflito", the row of the later one wears "porta";
 //   - the queue's "Resolver" opens the problem: state "esperando você", both sides, the options with one recommended ("Parar
 //     hold e religar late"), the timeline; Aplicar stops the holder and starts the later one: the problem is "resolvido" and
@@ -103,13 +103,17 @@ test('Processos M5: groups by owner, port conflict as a request, the problem det
     assert.equal(await win.evaluate(() => window.__tether.runCommand('processes.open')), 'ran')
     await win.waitForSelector(`${PAD} .rpad-list`)
 
-    // ---- the person's holder, an agent's process (an outside author "kai"), then the later one on the same port ----
+    // ---- late registered while the port is free, then down; the holder takes the port; late's start is refused (port-busy) ----
+    await ok(['proc', 'start', 'late', '--port', String(port), '--', 'node', join(work, 'listen.cjs'), String(port)])
+    await until('late running', async () => (await ls()).find(p => p.name === 'late')?.status === 'running')
+    for (const p of await ls()) if (p.pid) seen.add(p.pid)
+    await ok(['proc', 'stop', 'late'])
     await ok(['proc', 'start', 'hold', '--port', String(port), '--', 'node', join(work, 'listen.cjs'), String(port)])
     await ok(['proc', 'start', 'kai-web', '--as', 'kai', '--', 'node', join(work, 'stay.cjs')])
     await until('hold listening', async () => (await rowOf('hold'))?.facts.includes(`:${port}`) && (await ls()).find(p => p.name === 'hold')?.status === 'running')
-    await sleep(800)
-    await ok(['proc', 'start', 'late', '--port', String(port), '--', 'node', join(work, 'listen.cjs'), String(port)]).catch(() => '')
-    await until('late failed', async () => (await ls()).find(p => p.name === 'late')?.status === 'exited')
+    const refused = await cli(['proc', 'start', 'late'])
+    assert.notEqual(refused.code, 0, 'the port is taken: tetherd refuses the start')
+    assert.match(refused.stderr + refused.stdout, /ocupada|declarada/)
     for (const p of await ls()) if (p.pid) seen.add(p.pid)
 
     // ---- the conflict is a request at once (no agent behind these): the strip, the row's badge ----
@@ -118,14 +122,17 @@ test('Processos M5: groups by owner, port conflict as a request, the problem det
     const late = await until('late wears "porta"', async () => { const r = await rowOf('late'); return r?.problem === 'porta' ? r : undefined })
     assert.equal(late.dot, 'warn')
 
-    // ---- the list groups by owner: "Suas" first, then kai with its summary ----
+    // ---- the list groups by owner (the CLI's runs are the shell user's, an agent's group per label): each with its summary ----
     const snap = await pad()
-    assert.deepEqual(snap.groups.map(g => g.title), ['Suas', 'kai'])
-    assert.match(snap.groups[0]!.summary, /^1 rodando/)
-    assert.match(snap.groups[1]!.summary, /^1 rodando/)
-    assert.deepEqual(snap.groups[0]!.rows.map(r => r.name).sort(), ['hold', 'late'])
+    assert.equal(snap.groups.length, 2)
+    const kai = snap.groups.find(g => g.title === 'kai')!
+    const shell = snap.groups.find(g => g.title !== 'kai')!
+    assert.match(kai.summary, /^1 rodando · \d+ MB$/)
+    assert.match(shell.summary, /^1 rodando/)
+    assert.deepEqual(shell.rows.map(r => r.name).sort(), ['hold', 'late'])
     const hold = (await rowOf('hold'))!
-    assert.equal(hold.facts, `:${port} · sem prazo`)
+    assert.ok(hold.facts.startsWith(`:${port} · `), hold.facts)
+    assert.match(hold.facts, / · até \d\d:\d\d$/)
     assert.equal(hold.dot, 'live')
     await shot('list')
 
@@ -138,7 +145,8 @@ test('Processos M5: groups by owner, port conflict as a request, the problem det
     assert.equal(problem.title, `A porta ${port} está em conflito`)
     assert.equal(problem.state, 'waiting-you')
     assert.equal(problem.stateText, 'esperando você')
-    assert.deepEqual(problem.sides, ['late · você', 'hold · você'])
+    assert.match(problem.sides[0]!, /^late · /)
+    assert.match(problem.sides[1]!, /^hold · /)
     assert.deepEqual(problem.options.map(o => [o.id, o.recommended, o.checked]), [['stop-holder', true, true], ['agents', false, false]])
     assert.equal(problem.options[0]!.label, 'Parar hold e religar late')
     assert.deepEqual(problem.timeline, [`late falhou ao abrir a ${port}`, 'Virou pedido para você'])
@@ -162,7 +170,7 @@ test('Processos M5: groups by owner, port conflict as a request, the problem det
     await until('back in the list', async () => (await pad()).mode === 'list')
     await win.locator(`${PAD} .pr-r[data-proc="kai-web"] .pr-name`).click()
     const ficha = await until('the ficha', async () => { const p = await pad(); return p.mode === 'detail' && p.ficha ? p.ficha : undefined })
-    assert.match(ficha, /^Dono kai Prazo sem prazo/)
+    assert.match(ficha, /^Dono kai Prazo até \d\d:\d\d/)
     assert.match(ficha, /Quem precisa ninguém declarou/)
     await shot('detail')
   } finally {

@@ -27,9 +27,9 @@ describe('processes pad: owners and groups', () => {
     assert.equal(ownerKey(proc('a')), 'reg')
     assert.equal(ownerKey(proc('a', { card: card('a', { registeredBy: { kind: 'shell' } }) })), NOBODY)
   })
-  test('"Pedem atenção" is a group of its own while the notice is unseen; seen, the process goes back to its agent', () => {
+  test('an unseen notice keeps the process in its agent group (modelo das pranchetas: a badge on its row, not a group of its own)', () => {
     const p = proc('a', { status: 'exited', attention: true, startedBy: { kind: 'agent', name: 'bia' } })
-    assert.equal(groupOwner(p), ATTENTION)
+    assert.equal(groupOwner(p), 'bia')
     assert.equal(groupOwner({ ...p, attention: undefined }), 'bia')
     assert.equal(groupOwner(proc('a', { attention: true, startedBy: { kind: 'agent', name: 'bia' } })), 'bia', 'a live one never asks')
   })
