@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  LEVELS, MenuStateDoc, collapseOrder, barLayout, groupId, movePin, moveStar, resolve, setMark, setPin, stateFor,
+  LEVELS, MenuStateDoc, collapseOrder, barLayout, groupId, pinTip, movePin, moveStar, resolve, setMark, setPin, stateFor,
   type Action, type Group, type MenuStateDocInput, type Resolved, type ResolvedMenuState, type Row,
 } from '../../app/shared/actions/index.ts'
 
@@ -283,4 +283,12 @@ test('collapseOrder: texts go first, then whole pins, by mode and from the end w
     'drop-text:n3', 'drop-text:n1', 'drop-text:s', 'drop-text:a', 'drop-text:p',
     'hide:n3', 'hide:n2', 'hide:n1', 'hide:s', 'hide:r', 'hide:a', 'hide:p',
   ])
+})
+
+test("pinTip: the label, or the row's own tip that says the reach; the shortcut after either", () => {
+  assert.equal(pinTip('Pausar'), 'Pausar')
+  assert.equal(pinTip('Pausar', 'Ctrl+P'), 'Pausar (Ctrl+P)')
+  assert.equal(pinTip('Pausar', undefined, 'Pausar todas as guias dos agentes'), 'Pausar todas as guias dos agentes')
+  assert.equal(pinTip('Pausar', 'Ctrl+P', 'Pausar todas as guias dos agentes'), 'Pausar todas as guias dos agentes (Ctrl+P)')
+  assert.equal(pinTip('Pausar', undefined, ''), 'Pausar', 'an empty tip is no tip')
 })

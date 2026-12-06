@@ -291,7 +291,8 @@ test('M5 B: Processos (two pinned groups), Guias and Computador (Pausar ↔ Reto
     const groupRows = async (id: string): Promise<{ id: string; checked: string | null }[]> => {
       await page.click(pin(PR, id))
       await page.waitForSelector('#ctx-menu li[data-row-id]')
-      return page.locator('#ctx-menu > li[data-row-id]').evaluateAll(els => els.map(e => ({ id: (e as HTMLElement).dataset.rowId!, checked: e.getAttribute('aria-checked') })))
+      const rows = await page.locator('#ctx-menu > li[data-row-id]').evaluateAll(els => els.map(e => ({ id: (e as HTMLElement).dataset.rowId!, checked: e.getAttribute('aria-checked') })))
+      return rows.filter(r => r.id.startsWith('processes.'))
     }
     assert.deepEqual(await groupRows(VIEW), [{ id: 'processes.view-procs', checked: 'true' }, { id: 'processes.view-ports', checked: 'false' }], 'the view choices, the current one marked')
     await page.click('#ctx-menu li[data-row-id="processes.view-ports"]')

@@ -1,18 +1,10 @@
-/* The inventory pad of tether for agents ("O que <dono> pode"). A card on the desk ground like the explorer's; colours are the
-   theme tokens and the owner's hue (--hue, 0-359) goes through the same --mark-* tokens as the tab emblems (door/door.css). */
+/* The inventory pad of tether for agents ("O que o agente pode"): it fills the body of the core's card (the card and its header,
+   with the owner and the desk as context, are the core's, styles.css .pad-card); colours are the theme tokens and the owner's
+   hue (--hue, 0-359) goes through the same --mark-* tokens as the tab emblems (door/door.css). */
 .fa-inv {
-  position: absolute; inset: var(--pad-inset, 0 var(--gap) var(--gap)); display: flex; flex-direction: column; overflow: hidden;
-  background: var(--frame-bg); border: 1px solid var(--frame-border); border-radius: var(--frame-radius);
+  position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden;
   color: var(--fg); font: 13px var(--ui);
 }
-.fa-inv-top {
-  flex: none; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 6px 0 12px;
-  border-bottom: 1px solid var(--border); user-select: none;
-}
-.fa-inv-lead { display: inline-flex; flex: none; margin-right: 6px; }
-.fa-inv-lead:empty { display: none; }
-.fa-inv-title { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fa-inv-top .action-bar { flex: none; }
 .fa-inv-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 8px 12px; }
 
 .fa-sec { margin: 14px 4px 4px; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--fg-dim); }

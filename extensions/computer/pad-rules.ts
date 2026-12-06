@@ -10,6 +10,15 @@ export const PAD_PAGE = 20
 
 export const PAD_PAUSE = 'Pausar'
 export const PAD_RESUME = 'Retomar'
+export const PAD_PAUSE_TIP = 'Pausar os agentes no computador: nenhum usa o mouse nem o teclado'
+export const PAD_RESUME_TIP = 'Devolver o computador aos agentes'
+
+/** The header's one row: "Pausar" ↔ "Retomar" as one slot in one place; "Pausar" disabled in place with nothing to pause. */
+export interface PadMenuRow { id: 'computer.pause' | 'computer.resume'; slot: 'computer.pause-resume'; icon: string; label: string; tip: string; pin: 'primary' | 'highlight'; disabled?: boolean }
+export function padMenuRows(s: Pick<PadStatus, 'canPause' | 'canResume'>): PadMenuRow[] {
+  if (s.canResume) return [{ id: 'computer.resume', slot: 'computer.pause-resume', icon: 'play', label: PAD_RESUME, tip: PAD_RESUME_TIP, pin: 'highlight' }]
+  return [{ id: 'computer.pause', slot: 'computer.pause-resume', icon: 'pause', label: PAD_PAUSE, tip: PAD_PAUSE_TIP, pin: 'primary', ...(s.canPause ? {} : { disabled: true }) }]
+}
 export const PAD_MORE = 'Mostrar mais antigas'
 export const PAD_EMPTY = 'Nenhum agente usou o computador ainda. Quando um agente com a opção "Uso do computador" agir, as ações dele aparecem aqui.'
 export const PAD_LOADING = 'Carregando…'

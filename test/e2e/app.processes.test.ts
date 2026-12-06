@@ -126,6 +126,11 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 820))
     const pad = async (): Promise<PadSnap> => (await win.evaluate(() => window.__tether.processesPad()))!
+    /** The view is a pinned group of the pad's header: its button opens the choices. */
+    const view = async (v: 'procs' | 'ports'): Promise<void> => {
+      await win.locator(`${PAD_SECTION} .pad-head .ab-act[data-id="group:processes.view"]`).click()
+      await win.locator(`#ctx-menu li[data-row-id="processes.view-${v}"]`).click()
+    }
     const rowOf = async (name: string): Promise<Row | undefined> => (await pad()).groups.flatMap(g => g.rows).find(r => r.name === name)
     const groupOf = async (name: string): Promise<string | undefined> => (await pad()).groups.find(g => g.rows.some(r => r.name === name))?.id
     const click = async (name: string, action: string): Promise<void> => { await win.locator(`${PAD} .pr-row[data-proc="${name}"] button[data-action="${action}"]`).click() }
@@ -211,9 +216,9 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
       return [n, p.pid ?? null, p.run ?? null, p.status, (await history(n)).length]
     })))
     const before = await snapshot()
-    await win.locator(`${PAD} button[data-view="ports"]`).click()
+    await view('ports')
     await until('ports view', async () => (await pad()).ports.length > 0)
-    await win.locator(`${PAD} button[data-view="procs"]`).click()
+    await view('procs')
     await win.locator(`${PAD} .pr-row[data-proc="web"] button[data-action="more"]`).click()
     await win.waitForSelector('#ctx-menu')
     await win.keyboard.press('Escape')
@@ -259,7 +264,7 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     // ---- the ports view: the process' port and a server outside tether ----
     outside = createServer(() => {}).listen(outsidePort, '127.0.0.1')
     await new Promise(r => outside!.once('listening', r))
-    await win.locator(`${PAD} button[data-view="ports"]`).click()
+    await view('ports')
     await win.locator(`${PAD} .pr-ports-bar button`).click()
     v = await until('both ports listed', async () => { const p = await pad(); return p.ports.some(r => r.port === outsidePort) && p.ports.some(r => r.port === webPort && r.who === 'web') ? p : undefined })
     const out = v.ports.find(r => r.port === outsidePort)!
@@ -270,7 +275,7 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await win.locator(PAD_SECTION).screenshot({ path: join(artifacts, 'processes-ports-light.png') })
     await setTheme('dark')
     await win.locator(PAD_SECTION).screenshot({ path: join(artifacts, 'processes-ports-dark.png') })
-    await win.locator(`${PAD} button[data-view="procs"]`).click()
+    await view('procs')
     await win.waitForSelector(`${PAD} .pr-group[data-group="stopped"]`)
     await win.locator(PAD_SECTION).screenshot({ path: join(artifacts, 'processes-pad-dark.png') })
     await setTheme('light')

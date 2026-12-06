@@ -294,6 +294,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
     const entries = padMenu(buildPad(tabs, agentInfo), padFilter !== undefined).map((i): ContextMenuEntry => i === 'sep' ? i : {
       id: `browser.${i.id}`, icon: i.icon, label: i.label, run: () => run(i.id),
+      ...(i.slot ? { slot: `browser.${i.slot}` } : {}), ...(i.tip ? { tip: i.tip } : {}),
       ...(i.pin ? { pin: i.pin } : {}), ...(i.disabled ? { disabled: true } : {}), ...(i.danger ? { danger: true } : {}),
     })
     // "+": a tab of the person's own, pinned on the panel's header.
@@ -306,6 +307,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     )
     return entries
   }
+  /** What the pad's header shows from menu(): each row's id, name and enabled state. */
+  const headSignature = (): string => padMenuEntries().map(e => (e === 'sep' ? '-' : `${e.id}:${e.label}:${e.disabled ? 0 : 1}`)).join('|')
   /** An agent group's menu: the brake and close act on every tab of the agent (the ones with the person included). */
   const groupMenuEntries = (g: PadGroup): ContextMenuEntry[] => {
     const own = (): string[] => padTabs().filter(t => t.ownerSlotId === g.slotId).map(t => t.tabId)
@@ -624,11 +627,21 @@ export function activate(ui: TetherUi): IDisposable[] {
       if (!viewStateSeeded) { viewState = padViewStateOf(host.state); viewStateSeeded = true }
       this.element.dataset.pad = PAD_ID
       drawPad(this.element)
+      // The first draw of the header is the core's own, right after the view is created.
+      this.headSig = headSignature()
       this.sub = ui.settings.onChange('serveToAgents', () => this.redraw())
       pads.add(this)
     }
+    /** What the header last drew from menu(): it redraws only when a pin's face, name or enabled state changed. */
+    private headSig: string
     /** The header shows the pinned items of menu(), which follow the same state as the list. */
-    redraw(): void { drawPad(this.element); this.host.menuChanged() }
+    redraw(): void {
+      drawPad(this.element)
+      const sig = headSignature()
+      if (sig === this.headSig) return
+      this.headSig = sig
+      this.host.menuChanged()
+    }
     menu(): ContextMenuEntry[] { return padMenuEntries() }
     /** The collapsed groups, kept in layout.json (they survive reopening the pad and the app). */
     serialize(): PadViewState { return viewState }

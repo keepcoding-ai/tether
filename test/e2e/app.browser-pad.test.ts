@@ -2,11 +2,11 @@
 // (hidden window, private home and pipe, real tetherd, loopback only). Two real agents (inert "soul" slots) named Sonda and Beta, and a
 // third owner nobody shows (its pane is gone: "encerrado"):
 //   1. the list by section (with you / with the agents / ended agents), chips, address, ONE state sentence per row, the header's
-//      pinned actions ("Pausar todas as guias" / "Retomar todas"), nothing loose in the content;
+//      pinned actions ("Pausar" ↔ "Retomar", one slot), nothing loose in the content;
 //   2. "Ver guias do ‹agente›" in the agent pane's tab menu: the pad filtered to that agent, and "Mostrar todas";
 //   3. a taken tab goes on top and the icon counts it; a tab taken to another desk keeps its owner and the pad says where it is;
 //      a click goes where the tab is (its desk), a click on the agent focuses the agent's pane;
-//   4. "Pausar todas as guias" / "Retomar todas", and the agent's own pause / resume (the held tab stays with the person);
+//   4. "Pausar" / "Retomar" (all the tabs), and the agent's own pause / resume (the held tab stays with the person);
 //   5. the agent ends: the ended section appears with "Fechar todas", which closes only its tabs;
 //   6. the app reopens: the order by owner is kept;
 //   7. "Fechar as guias do ‹agente›" and the ended ones again; the empty state.
@@ -187,8 +187,8 @@ test('browser pad: list by agent, filter, taken on top, moved tab, pause, reopen
     const clipped = await win.locator(`${PAD} [data-ended="true"] .br-pad-row .action-bar`).evaluateAll(bs => bs.filter(b => b.scrollWidth > b.clientWidth + 1).length)
     assert.equal(clipped, 0, 'the ended row bar shows both buttons, nothing clipped')
     // The "+" (a tab of the person's own) is always pinned, as an icon (the bar draws the primary first).
-    assert.deepEqual(await header(), [{ pin: 'primary', label: 'Pausar todas as guias' }, { pin: 'icon', label: 'Nova guia' }], 'there is something to brake: the header pins "Pausar todas as guias"')
-    assert.equal(await win.locator(`${PAD} .pad-head [data-label="Pausar todas as guias"]`).getAttribute('data-pin'), 'primary')
+    assert.deepEqual(await header(), [{ pin: 'primary', label: 'Mostrar todas' }, { pin: 'primary', label: 'Pausar' }, { pin: 'icon', label: 'Nova guia' }], 'there is something to brake: the header pins "Pausar" ("Mostrar todas" in place, disabled)')
+    assert.equal(await win.locator(`${PAD} .pad-head [data-label="Pausar"]`).getAttribute('data-pin'), 'primary')
     assert.deepEqual(v.buttonsInContent, [], 'no loose button in the content')
     assert.equal(await win.locator(`${PAD} .br-pad >> text="Sair de todas as contas"`).count(), 0, '"Sair de todas as contas" is not in the content')
     assert.equal(await win.locator(`${PAD} .br-pad [data-action="logout-all"], ${PAD} .br-pad [data-role="control"], ${PAD} .br-pad .br-pad-who`).count(), 0)
@@ -268,15 +268,15 @@ test('browser pad: list by agent, filter, taken on top, moved tab, pause, reopen
     assert.equal(await win.evaluate(() => window.__tether.activeDesk()), d1, 'the click on the agent focuses its pane (its desk)')
 
     // ---- 4. pause all / resume all; the agent's own ----
-    await headerClick('Pausar todas as guias')
+    await headerClick('Pausar')
     await until('all paused but the held one', async () => (await control(a2)) === 'paused' && (await control(b1)) === 'paused' && (await control(a1)) === 'user')
     v = await until('rows say pausada', async () => { const x = await pad(); return x.groups[1]!.rows[0]!.state === 'pausada' ? x : undefined })
     assert.equal(v.groups[0]!.rows[0]!.state, 'pausada')
     assert.equal(v.withPerson[0]!.state, 'com você, do Sonda', 'pausing does not take the tab from her hands')
-    const paused = await until('the header offers "Retomar todas" highlighted', async () => { const h = await header(); return h.find(a => a.label === 'Retomar todas' && a.pin === 'highlight') ? h : undefined })
-    assert.equal(await win.locator(`${PAD} .pad-head [data-label="Retomar todas"]`).getAttribute('data-pin'), 'highlight', JSON.stringify(paused))
+    const paused = await until('the header offers "Retomar" highlighted', async () => { const h = await header(); return h.find(a => a.label === 'Retomar' && a.pin === 'highlight') ? h : undefined })
+    assert.equal(await win.locator(`${PAD} .pad-head [data-label="Retomar"]`).getAttribute('data-pin'), 'highlight', JSON.stringify(paused))
     await shot('2-guia-pausada')
-    await headerClick('Retomar todas')
+    await headerClick('Retomar')
     await until('all resumed', async () => (await control(a2)) === 'agent' && (await control(b1)) === 'agent')
     await act(`[data-agent="${beta}"]`, 'Pausar as guias do Beta')
     await until('Beta paused, Sonda not', async () => (await control(b1)) === 'paused' && (await control(a2)) === 'agent')
@@ -342,8 +342,8 @@ test('browser pad: list by agent, filter, taken on top, moved tab, pause, reopen
     // Sonda's slot runs again in the reopened app: its tabs are with the agents and the header offers the brake (main's list reaches the browser process after its hello).
     v = await until('a live agent is not ended after the reopening', async () => { const x = await pad(); return x.groups[0]!.slotId === sonda && !x.groups[0]!.ended ? x : undefined })
     assert.equal(v.endedHead, 'De agentes encerrados (3)', 'only the gone owners x and y')
-    await until('the header offers the brake', async () => (await header()).some(h => h.label === 'Pausar todas as guias'))
-    await headerClick('Pausar todas as guias')
+    await until('the header offers the brake', async () => (await header()).some(h => h.label === 'Pausar'))
+    await headerClick('Pausar')
     await until('the unloaded tab is paused in main', async () => (await control(a2)) === 'paused')
     await until('and its bar says so', async () => { const p = (await panes()).find(q => q.tabId === a2)!; return p.controlText === 'Pausada' && p.action === 'Retomar' && p.state === 'not-loaded' })
     v = await until('the pad row is paused', async () => { const x = await pad(); return x.groups.find(g => g.slotId === sonda)!.rows.find(r => r.tabId === a2)?.control === 'paused' ? x : undefined })
@@ -355,7 +355,7 @@ test('browser pad: list by agent, filter, taken on top, moved tab, pause, reopen
     await until('the tab loads when shown', async () => (await panes()).find(p => p.tabId === a2)!.state === 'live')
     assert.equal(await control(a2), 'paused', 'and it is born paused')
     assert.equal((await panes()).find(p => p.tabId === a2)!.controlText, 'Pausada')
-    await headerClick('Retomar todas')
+    await headerClick('Retomar')
     await until('all resumed', async () => (await control(a2)) === 'agent' && (await control(a1)) !== 'paused')
 
     // ---- 7. close one agent's, then the rest ----

@@ -93,7 +93,11 @@ test('processes pad: the list stays where it was on a redraw, in Processos and i
     /** Tags the tree on screen; a redraw replaces it, so the tag disappearing proves a redraw happened. */
     const tag = (): Promise<void> => win.evaluate(sel => { (document.querySelector(`${sel} .pr-pad-in`) as { dataset: Record<string, string> }).dataset.tag = 'old' }, PAD)
     const redrawn = async (): Promise<boolean> => win.evaluate(sel => (document.querySelector(`${sel} .pr-pad-in`) as { dataset: Record<string, string> }).dataset.tag !== 'old', PAD)
-    const view = (v: 'procs' | 'ports'): Promise<void> => win.locator(`${PAD} button[data-view="${v}"]`).click()
+    // The view is a pinned group of the pad's header: its button opens the choices.
+    const view = async (v: 'procs' | 'ports'): Promise<void> => {
+      await win.locator('#pads section[data-pad="processes.list"] .pad-head .ab-act[data-id="group:processes.view"]').click()
+      await win.locator(`#ctx-menu li[data-row-id="processes.view-${v}"]`).click()
+    }
     /** Scrolls the current view down, fires the redraws, and checks the position did not move. */
     const holdsAcrossRedraws = async (label: string, fire: () => Promise<void>, wait: () => Promise<unknown>): Promise<number> => {
       const b = (await box())!
