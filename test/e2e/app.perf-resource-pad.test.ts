@@ -1,12 +1,16 @@
-// E2E bench of the agent-resources pad mold (app/renderer/resource-pad.ts) with 5,000 records: 25 agents × 200, every group
-// open, in a real Chromium (its own Electron, no app, no daemon: resource-pad-probe/). The checks are COUNTS per gesture,
+// E2E bench of the agent-resources pad mold (app/renderer/resource-pad.ts) with 5,000 records: 25 agents × 200 (1,000 open,
+// 4,000 closed), every group open, in a real Chromium (its own Electron, no app, no daemon: resource-pad-probe/). The checks are COUNTS per gesture,
 // independent of the machine:
 //   A. rows in the DOM ≤ 2 × the rows the viewport shows, at the top and after scrolling to the middle;
 //   B. a record that changes in view touches 1 row (one bind, nothing created, nothing moved); one out of view touches none;
 //      a burst of 300 changes lands in one render;
-//   C. open → detail → "← voltar" (and Esc) keeps the scroll position, the open groups and the rows in view;
-//   D. a group folds by its header; "Liberar" sends its closed records to the reserve; the Lixeira lists the reserve as a
-//      virtual list too, "Restaurar" brings one back and "Esvaziar agora" (inline confirm) empties it.
+//   C. open → detail → the bar's trail back (and Esc) keeps the scroll position, the open groups and the rows in view; the
+//      trail names the record;
+//   D. a group folds by its header; the list holds only open records; the footer "Fechados N · somem em N dias" opens the
+//      closed view (a virtual list too, trail "Fechados"): a row's own action, its ✕ (one release), "Limpar" (all), and the
+//      footer hides at zero;
+//   E. the requests strip: hidden at zero; "⚠ N pedidos · por tipo" opens the queue (trail "Pedidos"), one group per kind,
+//      identical asks merged into one row, a row's button and a group's batch answer with their ids; Esc back.
 // Times (setRecords of 5,000, a scroll's render) are printed, never asserted.
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -18,7 +22,7 @@ import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
-import type { PadCounts, ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
+import type { PadCounts, PadRequest, ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import { removeHome } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
 
@@ -36,6 +40,11 @@ type Hooks = {
   details(): { open: number; disposed: number; id?: string }
   counts(): Promise<PadCounts>
   calls(): string[]
+  requests(list: PadRequest[]): void
+  crumb(): string | undefined
+  crumbBack(): void
+  answered(): string[]
+  closedActs(): string[]
 }
 declare const window: { __rpad: Hooks }
 
@@ -90,19 +99,21 @@ test('A. 5,000 records: the DOM holds the rows in view (×2 at most), at the top
   assert.ok(v0.visible > 10, `the viewport shows rows (${v0.visible})`)
   assert.ok(v0.rows > 0 && v0.rows <= 2 * v0.visible, `DOM rows ${v0.rows} ≤ 2 × ${v0.visible}`)
   assert.equal(v0.expanded.length, 25)
-  assert.match(v0.header, /^1000 abertas · 4000 fechadas · 30 reservadas · /)
+  assert.equal(v0.header, '1000 abertas', 'the bar\'s context: the open ones')
+  assert.equal(v0.closed, 4000)
+  assert.equal(await page.evaluate(() => document.querySelectorAll('.rpad-list .rpad-row[data-state="closed"]').length), 0, 'no closed row in the list')
 
   await view(true)
   await touched()
   const t0 = Date.now()
-  await page.evaluate(() => window.__rpad.scrollTo(70_000))
+  await page.evaluate(() => window.__rpad.scrollTo(20_000))
   await frame()
   const v1 = await view(true)
   console.log(`scroll to the middle: ${Date.now() - t0} ms round trip; ${v1.stats.created} rows created, ${v1.stats.bound} bound, ${v1.stats.released} released, ${v1.stats.renders} renders`)
-  assert.equal(v1.scrollTop, 70_000)
+  assert.equal(v1.scrollTop, 20_000)
   assert.ok(v1.rows <= 2 * v1.visible, `DOM rows ${v1.rows} ≤ 2 × ${v1.visible} after the scroll`)
   assert.ok(v1.stats.created <= 2 * v1.visible, `rows are reused from the pool (${v1.stats.created} created)`)
-  const first = Math.floor(70_000 / (await page.evaluate(() => window.__rpad.rowHeight)))
+  const first = Math.floor(20_000 / (await page.evaluate(() => window.__rpad.rowHeight)))
   assert.ok(v1.keys.length > 0)
   assert.ok(v1.keys.length >= v1.visible && v1.keys.length <= v1.visible + 12, `the window around row ${first}: the screen and the overscan`)
   const count = await page.evaluate(() => document.querySelectorAll('.rpad-list .rpad-row').length)
@@ -159,15 +170,18 @@ test('C. open → detail → back (button and Esc) keeps the scroll, the open gr
   assert.equal((await view(true)).mode, 'detail')
   assert.ok(await page.isVisible('.probe-detail'), 'the pad\'s detail is drawn')
   assert.ok(!(await page.isVisible('.rpad-list')), 'the list is behind')
+  assert.equal(await page.evaluate(() => window.__rpad.crumb()), (await page.evaluate(id => window.__rpad.record(id)!.title, target.slice(2))), 'the trail names the record')
+  assert.equal(await page.isVisible('.rpad-detail .rpad-back'), false, 'with a trail in the pad bar, no inner "← voltar"')
 
   // Changes while the detail is open do not draw the hidden list.
   await hooks((h, id: string) => { const r = h.record(id)!; h.upsert({ ...r, badge: 'meanwhile' }) }, items[Math.floor(items.length / 2) + 1]!.slice(2))
   await frame()
   assert.equal((await view()).stats.renders, 0, 'no render of the list behind the detail')
 
-  await page.click('.rpad-detail .rpad-back')
+  await page.evaluate(() => window.__rpad.crumbBack())
   await frame()
   const back = await view(true)
+  assert.equal(back.crumb, undefined, 'the list: no trail')
   assert.equal(back.mode, 'list')
   assert.equal(await page.evaluate(() => window.__rpad.domScroll()), scroll, 'the scroller is where it was')
   assert.equal(back.scrollTop, before.scrollTop)
@@ -187,7 +201,7 @@ test('C. open → detail → back (button and Esc) keeps the scroll, the open gr
   assert.deepEqual(esc.keys, before.keys)
 })
 
-test('D. fold a group, "Liberar" to the reserve, the Lixeira: restore one, empty now with confirm', async () => {
+test('D. fold a group; the footer opens the closed view: a row\'s action, ✕ releases one, "Limpar" all, the footer hides', async () => {
   await page.evaluate(() => window.__rpad.scrollTo(0))
   await frame()
   // The first group's header is the first row; folding it shows the next group's header right after.
@@ -199,45 +213,73 @@ test('D. fold a group, "Liberar" to the reserve, the Lixeira: restore one, empty
   assert.ok(!folded.expanded.includes(owner))
   assert.ok(folded.keys[1]!.startsWith('g:'), 'the next row is the next group\'s header')
   assert.ok(folded.rows <= 2 * folded.visible)
+  assert.equal(await page.textContent(`.rpad-row[data-key="g:${owner}"] .rpad-n`), '40', 'the header counts its open records')
 
+  assert.equal(folded.footer, 'Fechados 4000 · somem em 30 dias')
+  assert.ok(await page.isVisible('.rpad-foot .rpad-clear'), '"Limpar" on the footer line')
+  await page.click('.rpad-foot .rpad-foot-label')
+  await page.waitForFunction(() => window.__rpad.view().closedRows > 0)
+  const c = await view(true)
+  assert.equal(c.mode, 'closed')
+  assert.equal(await page.evaluate(() => window.__rpad.crumb()), 'Fechados')
+  assert.ok(c.closedRows <= 40, `the closed view is virtual (${c.closedRows} rows for ${c.closed})`)
+  const firstRow = await page.evaluate(() => document.querySelector<HTMLElement>('.rpad-closed .rpad-row')!.dataset.key!)
+  const sub = await page.textContent(`.rpad-closed .rpad-row[data-key="${firstRow}"] .rpad-sub`)
+  assert.match(sub ?? '', /^Agente \d+ · (.+ · )?fechado · /, 'who owned it, what it was, the reason, when')
+
+  // The row's own action and its ✕ show on hover, in the row.
+  const row = `.rpad-closed .rpad-row[data-key="${firstRow}"]`
+  assert.equal(await page.isVisible(`${row} .rpad-remove`), false, 'actions hidden until hover')
+  await page.hover(row)
+  await page.click(`${row} [data-act="reopen"]`)
+  assert.deepEqual(await page.evaluate(() => window.__rpad.closedActs()), [`reopen ${firstRow.slice(2)}`])
   const c0 = await page.evaluate(() => window.__rpad.counts())
-  await page.mouse.move(0, 0)
-  assert.equal(await page.isVisible(`.rpad-row[data-key="g:${owner}"] .rpad-release`), true, '"Liberar" is in view without a hover')
-  await page.click(`.rpad-row[data-key="g:${owner}"] .rpad-release`)
-  await page.waitForFunction(o => window.__rpad.calls().some(c => c.startsWith(`release ${o}`)), owner)
+  await page.hover(row)
+  await page.click(`${row} .rpad-remove`)
+  await page.waitForFunction(() => window.__rpad.calls().some(x => x.endsWith(' 1') && x.startsWith('release ')))
   await frame()
+  assert.equal((await page.evaluate(() => window.__rpad.counts())).reserved, c0.reserved + 1, '✕: one to the reserve')
+  assert.equal((await view()).closed, 3999)
+
+  await page.click('.rpad-closed .rpad-clear')
+  await page.waitForFunction(() => window.__rpad.view().closed === 0)
   await frame()
-  const c1 = await page.evaluate(() => window.__rpad.counts())
-  assert.equal(c1.reserved, c0.reserved + 160, 'the group\'s 160 closed went to the reserve')
-  assert.equal(c1.active, c0.active)
-  const header = (await view()).header
-  assert.match(header, new RegExp(`· ${c1.reserved} reservadas · `), 'the header shows the new numbers')
-  assert.equal(await page.isVisible(`.rpad-row[data-key="g:${owner}"] .rpad-release`), false, 'nothing left to release')
-
-  await page.click('.rpad-trash-btn')
-  await page.waitForFunction(() => window.__rpad.view().trashRows > 0)
-  const t = await view()
-  assert.equal(t.mode, 'trash')
-  const trashRows = await page.evaluate(() => document.querySelectorAll('.rpad-trash .rpad-row').length)
-  assert.ok(trashRows <= 2 * t.visible, `the Lixeira is virtual too (${trashRows} rows for ${c1.reserved})`)
-
-  await page.click('.rpad-trash .rpad-row .rpad-restore')
-  await page.waitForFunction(() => window.__rpad.calls().some(c => c.startsWith('restore ')))
+  assert.equal((await page.evaluate(() => window.__rpad.counts())).closed, 0, '"Limpar": every closed one released')
+  assert.ok(await page.isVisible('.rpad-closed .rpad-empty'), 'the empty closed view says so')
+  await page.keyboard.press('Escape')
   await frame()
-  const c2 = await page.evaluate(() => window.__rpad.counts())
-  assert.equal(c2.reserved, c1.reserved - 1)
-  assert.equal(c2.closed, c1.closed + 1, 'restored: closed again')
+  const after = await view()
+  assert.equal(after.mode, 'list')
+  assert.equal(after.footer, '', 'nothing closed: the footer hides')
+  assert.equal(await page.isVisible('.rpad-foot'), false)
+})
 
-  await page.click('.rpad-empty-now')
-  assert.match((await page.textContent('.rpad-confirm-text')) ?? '', new RegExp(`^Apagar ${c2.reserved} reservadas para sempre\\?$`))
-  await page.click('.rpad-confirm .rpad-danger')
-  await page.waitForFunction(() => window.__rpad.calls().includes('empty'))
+test('E. the requests strip: hidden at zero; the queue merges identical asks, a row and a batch answer with their ids', async () => {
+  assert.equal((await view()).strip, '')
+  assert.equal(await page.isVisible('.rpad-strip'), false, 'no request: no strip')
+  const list: PadRequest[] = [
+    { id: 'a', kind: 'login', owner: 'slot-01', title: 'github.com', key: 'github.com' },
+    { id: 'b', kind: 'login', owner: 'slot-02', title: 'github.com', key: 'github.com' },
+    { id: 'c', kind: 'login', owner: 'slot-03', title: 'npmjs.com', key: 'npmjs.com', sub: 'publicar o pacote' },
+    { id: 'd', kind: 'confirm', owner: 'slot-04', title: 'Baixar arquivo .zip' },
+  ]
+  await page.evaluate(l => window.__rpad.requests(l), list)
   await frame()
-  assert.equal((await page.evaluate(() => window.__rpad.counts())).reserved, 0)
-  assert.equal(await page.evaluate(() => document.querySelectorAll('.rpad-trash .rpad-row').length), 0)
-  assert.ok(await page.isVisible('.rpad-trash .rpad-empty'), 'the empty Lixeira says so')
-
+  assert.equal((await view()).strip, '⚠ 4 pedidos · 3 logins · 1 confirmação')
+  await page.click('.rpad-strip')
+  await frame()
+  const q = await view()
+  assert.equal(q.mode, 'requests')
+  assert.equal(await page.evaluate(() => window.__rpad.crumb()), 'Pedidos')
+  assert.deepEqual(q.requests.map(g => [g.title, g.count, g.batch, g.rows.length]), [['Logins', 3, 'Abrir todos', 2], ['Confirmações', 1, 'Recusar todas', 1]])
+  assert.deepEqual(q.requests[0]!.rows[0], { title: 'github.com', sub: 'Agente 01, Agente 02', act: 'Entrar uma vez', ids: ['a', 'b'] }, 'two agents, one row')
+  await page.click('.rpad-qgrp[data-kind="login"] .rpad-qrow[data-key="github.com"] .rpad-qact')
+  await page.click('.rpad-qgrp[data-kind="confirm"] .rpad-qbatch')
+  assert.deepEqual(await page.evaluate(() => window.__rpad.answered()), ['one login a,b', 'batch confirm d'])
   await page.keyboard.press('Escape')
   await frame()
   assert.equal((await view()).mode, 'list')
+  await page.evaluate(() => window.__rpad.requests([]))
+  await frame()
+  assert.equal(await page.isVisible('.rpad-strip'), false, 'answered: the strip hides')
 })

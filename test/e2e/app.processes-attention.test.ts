@@ -3,9 +3,9 @@
 // home and pipe), a REAL tetherd and a REAL tether-procd:
 //   - a process that ends by itself while the pad is hidden: the board opens with it still in "Pedem atenção" (its own group,
 //     first; showing the pad clears nothing), and stays there; "Ver saída" (the detail inside the pad) is the look that moves
-//     it to its agent's group and clears the badge;
+//     it to the closed ones (the footer's "Fechados") and clears the badge;
 //   - the renderer's clock moved 3 days ahead: the end time reads "há 3 dias" instead of a clock time;
-//   - a process stopped with a reason shows "parado por <quem>" and "motivo: <por quê>" on its row.
+//   - a process stopped with a reason shows "parado por <quem>" and "motivo: <por quê>" on its row in the closed view.
 // Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test test/e2e/app.processes-attention.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -19,7 +19,7 @@ import { killElectron } from './electron.ts'
 import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
 
 type Row = { name: string; status: string; when: string; people: string }
-type PadSnap = { visible: boolean; view: string; mode: string; badge: { count: number } | null; groups: { id: string; rows: Row[] }[] }
+type PadSnap = { visible: boolean; view: string; mode: string; footer: string; badge: { count: number } | null; groups: { id: string; rows: Row[] }[] }
 declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
@@ -125,16 +125,23 @@ test('processes pad: attention is an unseen notice, old ends show a relative dat
     await until('badge cleared', async () => (await pad()).badge === null)
     await win.keyboard.press('Escape')
     await until('back in the list', async () => (await pad()).mode === 'list')
-    await until('moved to its agent', async () => { const g = await groupOf('quick'); return g !== undefined && g !== 'attention' })
+    await until('moved to the closed ones', async () => (await groupOf('quick')) === undefined && (await pad()).footer.startsWith('Fechados 1 '))
     assert.ok(!(await pad()).groups.some(g => g.id === 'attention'), 'nothing unseen: no "Pedem atenção"')
 
-    // ---- who stopped it and why ----
+    // ---- who stopped it and why: the closed view's rows ----
     await ok(['proc', 'stop', 'stay', '--reason', 'liberar a porta para o teste', '--as', 'kai'])
-    await until('stay stopped', async () => (await statusOf('stay')) === 'stopped')
-    const stay = await until('who and why on the row', async () => { const r = await rowOf('stay'); return r?.people.includes('motivo:') ? r : undefined })
-    assert.match(stay.people, /parado por .*kai/)
-    assert.match(stay.people, /motivo: liberar a porta para o teste/)
-    assert.doesNotMatch((await rowOf('quick'))!.people, /parado por/, 'a process that ended by itself has no one who stopped it')
+    await until('stay stopped', async () => (JSON.parse(await ok(['proc', 'ls', '--json'])) as { name: string; status: string }[]).find(x => x.name === 'stay')?.status === 'stopped')
+    await until('two closed', async () => (await pad()).footer.startsWith('Fechados 2 '))
+    await win.locator(`${PAD} .rpad-foot-label`).click()
+    const closedSub = (name: string): Promise<string | null> => win.locator(`${PAD} .rpad-closed .rpad-row[data-key="c:${name}"] .rpad-sub`).textContent()
+    const stay = await until('who and why on the row', async () => { const t = await closedSub('stay'); return t?.includes('motivo:') ? t : undefined })
+    assert.match(stay, /parado por .*kai/)
+    assert.match(stay, /motivo: liberar a porta para o teste/)
+    const quick = (await closedSub('quick')) ?? ''
+    assert.ok(quick.includes('encerrou sozinho (3)'), `how it ended (${quick})`)
+    assert.doesNotMatch(quick, /parado por/, 'a process that ended by itself has no one who stopped it')
+    await win.locator(`${PAD} .rpad-closed`).focus()
+    await win.keyboard.press('Escape')
   } finally {
     try {
       const h = await cli(['proc', 'host', '--json'])

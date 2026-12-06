@@ -287,6 +287,9 @@ export interface PadType {
   create(host: PadHost): PadView
 }
 
+/** The trail of an inner view (see PadHost.setCrumb). */
+export interface PadCrumb { item: string; back(): void }
+
 export interface PadHost {
   readonly padId: string
   /** The desk this view belongs to (scope 'desk'). */
@@ -308,6 +311,11 @@ export interface PadHost {
   setMenuHosted(hosted: boolean): void
   /** The dim text after the pad's name in its header ('3 rodando'); empty or undefined clears it. A desk's or panel's pad shows it before the desk's or panel's name. The same text twice touches nothing. */
   setContext(text: string | undefined): void
+  /**
+   * An inner view's trail in the bar, where the pad's name is: '‹ Computador / stacking-input'. The ‹, a click on the pad's
+   * name and Esc on the bar call `back`; undefined puts the name alone back. The same trail twice touches nothing.
+   */
+  setCrumb?(crumb: PadCrumb | undefined): void
   /** The view's menu() changed: the header's pinned items are redrawn. */
   menuChanged(): void
 }

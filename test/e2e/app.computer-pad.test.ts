@@ -2,20 +2,21 @@
 // private home and pipe, its own tetherd). Two inert "soul" agents, Sonda and Outra, and the sessions of Sonda (40, each of 25
 // actions with three screens, a refusal and a failure) and of an agent no longer in the tether ("Antigo", 2 sessions) written
 // into the test home before the app opens (nobody touches the screen, the mouse or the keyboard: no tool call runs):
-//   1. on top, the state "Com os agentes", the global shortcut's line and "Pausar" on the header; below, the mold's counts and a
-//      group per agent; Sonda's name goes to Sonda's pane;
-//   2. Sonda's group open: a row per session with its start, duration, actions, failures and its last screen;
-//   3. a session in the middle of the list opens its replay: the first action and its screen, "›" and "‹", the arrow keys, End,
-//      a click on the action list, the caption of a failure; "Exportar sessão" from the replay; Esc goes back to the list
-//      with the scroll where it was;
-//   4. "Exportar" on a row;
-//   5. "Liberar" of Antigo's group: both to the Lixeira; "Restaurar" one; "Esvaziar agora" the other;
+//   1. on top, the state "Com os agentes", the global shortcut's line and "Pausar" on the header; nothing open (every seeded
+//      session is closed), the footer "Fechados 43";
+//   2. the closed view (trail "Fechados"): a row per session, newest first, whose it was and how long it took;
+//   3. a session in the middle of the closed view opens its replay by "Ver": the trail names it; the first action and its
+//      screen, "›" and "‹", the arrow keys, End, a click on the action list, the caption of a failure; "Exportar sessão" from
+//      the replay; Esc goes back to the closed view with the scroll where it was;
+//   4. (the row's "Exportar" belongs to open sessions, which a seeded home cannot have);
+//   5. a closed row's ✕ takes one of Antigo's sessions out; the earlier session (lines before sessions existed) is listed,
+//      marked, and its replay opens;
 //   6. "Pausar" and "Retomar" from the header, and main's "pause" (the frame's "Parar", the shortcut) through the renderer;
 //   7. no frame window ever appears (no agent holds the turn).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
@@ -41,7 +42,7 @@ declare const window: {
 
 const pipe = `\\\\.\\pipe\\tether-cupad-${process.pid}`
 const PAD = '[data-pad="computer.control"]'
-const SCROLLER = `${PAD} .rpad-list > .rpad-scroller`
+const CLOSED = `${PAD} .rpad-closed > .rpad-scroller`
 const ANTIGO = 'antigo-cu'
 
 async function until<T>(what: string, fn: () => Promise<T | undefined | false>, ms = 15_000): Promise<T> {
@@ -130,45 +131,43 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
     await win.evaluate(id => window.__tether.openSlot(id), outraId)
     await until('Outra is the active pane', async () => (await win.evaluate(() => window.__tether.activeId())) === outraId)
 
-    // ---- 1. the state, the shortcut, the counts, a group per agent ----
+    // ---- 1. the state, the shortcut, nothing open, the closed footer ----
     await win.evaluate(() => window.__tether.computerPadOpen())
-    let v = await until('the sessions in the pad', async () => { const x = await pad(); return x?.rows.length === 2 && x.mode === 'agent' && /^0 ativas · 43 encerradas · 0 na lixeira/.test(x.view.header) ? x : undefined }, 30_000)
+    let v = await until('the sessions behind the footer', async () => { const x = await pad(); return x?.mode === 'agent' && x.view.closed === 43 && x.view.footer !== '' ? x : undefined }, 30_000)
     assert.equal(v.mode, 'agent')
     assert.equal(v.label, 'Com os agentes')
     assert.ok(v.hint !== '', 'the shortcut line')
     assert.deepEqual(v.header, ['Pausar'])
     assert.equal(v.empty, false)
-    const [antigo, sonda] = v.rows
-    assert.deepEqual([antigo!.owner, antigo!.name, antigo!.summary, antigo!.agentLink], [ANTIGO, 'Antigo', '2 encerradas', false])
-    assert.deepEqual([sonda!.owner, sonda!.name, sonda!.summary, sonda!.agentLink], [sondaId, 'Sonda', '41 encerradas', true])
-    await win.locator(`${PAD} .rpad-row[data-key="g:${sondaId}"] .rpad-owner`).click()
-    await until('Sonda\'s name goes to its pane', async () => (await win.evaluate(() => window.__tether.activeId())) === sondaId)
+    assert.equal(v.rows.length, 0, 'nothing open: no group in the list')
+    assert.equal(v.view.footer, 'Fechados 43 · somem em 30 dias')
 
-    // ---- 2. Sonda's sessions ----
-    await win.locator(`${PAD} .rpad-row[data-key="g:${sondaId}"] .rpad-summary`).click()
-    v = await until('Sonda\'s group open', async () => { const x = await pad(); return x.rows.filter(r => r.kind === 'item').length > 3 ? x : undefined })
-    const firstRow = v.rows.find(r => r.kind === 'item')!
-    assert.equal(firstRow.id, seeded[0]!.id, 'newest first')
-    assert.deepEqual([firstRow.state, firstRow.duration, firstRow.actions, firstRow.failures], ['closed', '24 min', '25 ações', '2 falhas'])
-    assert.match(firstRow.start!, /^\d\d:\d\d$|^\d\d\/\d\d \d\d:\d\d$/)
-    assert.equal(firstRow.thumb, `${sondaId}/${seeded[0]!.lastShot}`)
-    await until('its last screen decoded', async () => (await pad()).rows.find(r => r.id === firstRow.id)?.thumbLoaded)
+    // ---- 2. the closed view ----
+    await win.locator(`${PAD} .rpad-foot-label`).click()
+    v = await until('the closed view', async () => { const x = await pad(); return x.view.mode === 'closed' && x.view.closedRows > 3 ? x : undefined })
+    assert.equal(await win.textContent(`${PAD} .pad-head .pad-crumb-item`), 'Fechados')
+    const firstKey = await win.evaluate(sel => [...document.querySelectorAll<HTMLElement>(`${sel} .rpad-closed .rpad-row`)].sort((x, y) => Number(/translateY\((\d+)px\)/.exec(x.style.transform)?.[1]) - Number(/translateY\((\d+)px\)/.exec(y.style.transform)?.[1]))[0]!.dataset.key, PAD)
+    assert.equal(firstKey, `c:${seeded[0]!.id}`, 'newest first')
+    assert.match((await win.textContent(`${PAD} .rpad-row[data-key="${firstKey}"] .rpad-sub`)) ?? '', /^Sonda · 24 min · .+ · /, 'whose, how long, why, when')
 
-    // ---- 3. the replay of a session in the middle of the list, and back ----
-    await win.evaluate(sel => { document.querySelector<HTMLElement>(sel)!.scrollTop = 600 }, SCROLLER)
-    await until('scrolled', async () => (await pad()).view.scrollTop === 600)
+    // ---- 3. the replay of a session in the middle of the closed view, and back ----
+    await win.evaluate(sel => { document.querySelector<HTMLElement>(sel)!.scrollTop = 600 }, CLOSED)
+    await until('scrolled', async () => (await win.evaluate(sel => document.querySelector<HTMLElement>(sel)!.scrollTop, CLOSED)) === 600)
+    await sleep(300)
     // The first session row fully below the scroll's top: the one the person would click.
     const inView = await win.evaluate(sel => {
       const s = document.querySelector<HTMLElement>(sel)!
       const top = s.scrollTop
-      const rows = [...s.querySelectorAll<HTMLElement>('.rpad-item')].map(r => ({ key: r.dataset.key!, y: Number(/translateY\((\d+)px\)/.exec(r.style.transform)?.[1] ?? -1) }))
+      const rows = [...s.querySelectorAll<HTMLElement>('.rpad-row')].map(r => ({ key: r.dataset.key!, y: Number(/translateY\((\d+)px\)/.exec(r.style.transform)?.[1] ?? -1) }))
       return rows.filter(r => r.y >= top).sort((a, b) => a.y - b.y)[0]!.key
-    }, SCROLLER)
-    assert.ok(inView.startsWith('r:'))
+    }, CLOSED)
+    assert.ok(inView.startsWith('c:'))
     const openId = inView.slice(2)
     const session = seeded.find(s => s.id === openId)!
-    await win.locator(`${PAD} .rpad-row[data-key="${inView}"] .cu-start`).click()
+    await win.hover(`${PAD} .rpad-row[data-key="${inView}"]`)
+    await win.locator(`${PAD} .rpad-row[data-key="${inView}"] [data-act="view"]`).click()
     v = await until('the replay at its first action', async () => { const x = await pad(); return x.view.mode === 'detail' && x.replay && !x.replay.loading && x.replay.frameLoaded && x.replay.listRows > 0 ? x : undefined })
+    assert.equal(v.view.crumb, await win.textContent(`${PAD} .rpad-row[data-key="${inView}"] .rpad-title`), 'the trail names the session')
     let r = v.replay!
     assert.deepEqual([r.count, r.step, r.position, r.frame, r.tool], [25, 0, '1 de 25', session.shots[0], 'Captura da tela'])
     assert.ok(r.listRows > 0 && r.listRows < 25, `the action list holds ${r.listRows} rows`)
@@ -197,53 +196,36 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
       console.log(`export: ${v.exportLine}`)
     } else console.log('shell.openPath could not be stubbed: the export is not clicked')
     await win.keyboard.press('Escape')
-    v = await until('back in the list', async () => { const x = await pad(); return x.view.mode === 'list' ? x : undefined })
-    assert.equal(v.view.scrollTop, 600, 'the scroll where it was')
-    assert.ok(v.rows.some(x => x.key === inView), 'the row opened is in view')
+    v = await until('back in the closed view', async () => { const x = await pad(); return x.view.mode === 'closed' ? x : undefined })
     assert.equal(v.replay, undefined)
-    assert.equal(await win.evaluate(sel => document.querySelector<HTMLElement>(sel)!.scrollTop, SCROLLER), 600)
+    await until('the scroll where it was', async () => (await win.evaluate(sel => document.querySelector<HTMLElement>(sel)!.scrollTop, CLOSED)) === 600)
+    assert.equal(await win.locator(`${PAD} .rpad-row[data-key="${inView}"]`).count(), 1, 'the row opened is in view')
 
-    // ---- 4. "Exportar" on a row ----
-    if (stubbed) {
-      // An export's file is named by the second: a second later, the row's export is a second file.
-      await sleep(1100)
-      await win.locator(`${PAD} .rpad-row[data-key="${inView}"] .cu-sexport`).click()
-      await until('exported from the row', async () => readdirSync(join(home, 'computer', 'export')).length === 2)
-      await until('its line', async () => /^Sessão exportada/.test((await pad()).exportLine))
-      assert.equal((await pad()).view.mode, 'list', 'the row\'s button does not open the replay')
+    // ---- 5. a closed row's ✕; the earlier session ----
+    // The virtual list holds the rows in view: walk it down until one of Antigo's comes into view.
+    const findRow = async (text: string): Promise<ReturnType<typeof win.locator>> => {
+      const loc = win.locator(`${PAD} .rpad-closed .rpad-row`, { hasText: text }).first()
+      for (let top = 0; top < 43 * 44; top += 200) {
+        await win.evaluate(a => { document.querySelector<HTMLElement>(a.sel)!.scrollTop = a.top }, { sel: CLOSED, top })
+        await sleep(120)
+        if (await loc.count()) return loc
+      }
+      throw new Error(`no closed row with "${text}"`)
     }
-
-    // ---- 5. "Liberar", the Lixeira ----
-    await win.evaluate(sel => { document.querySelector<HTMLElement>(sel)!.scrollTop = 0 }, SCROLLER)
-    await until('top', async () => (await pad()).view.scrollTop === 0)
-    await win.locator(`${PAD} .rpad-row[data-key="g:${ANTIGO}"]`).hover()
-    await win.locator(`${PAD} .rpad-row[data-key="g:${ANTIGO}"] .rpad-release`).click()
-    v = await until('Antigo\'s sessions in the Lixeira', async () => { const x = await pad(); return /41 encerradas · 2 na lixeira/.test(x.view.header) && !x.rows.some(y => y.key === `g:${ANTIGO}`) ? x : undefined })
-    assert.equal(await win.locator(`${PAD} .rpad-trash-text`).textContent(), 'Lixeira · 2')
-    await win.locator(`${PAD} .rpad-trash-btn`).click()
-    await until('the Lixeira lists them', async () => (await pad()).view.trashRows === 2)
-    await win.locator(`${PAD} .rpad-trash .rpad-restore`).first().click()
-    await until('one restored', async () => /42 encerradas · 1 na lixeira/.test((await pad()).view.header))
-    await win.locator(`${PAD} .rpad-empty-now`).click()
-    await win.locator(`${PAD} .rpad-confirm .rpad-danger`).click()
-    await until('emptied', async () => /42 encerradas · 0 na lixeira/.test((await pad()).view.header))
-    await win.keyboard.press('Escape')
-    // ---- 5b. the earlier session (lines before sessions existed): listed, marked, its replay ----
-    await win.locator(`${PAD} .rpad-filter`).click()
-    await win.locator(`${PAD} .rpad-q`).fill('anterior')
-    v = await until('the earlier session alone', async () => { const x = await pad(); return x.rows.filter(y => y.kind === 'item').length === 1 ? x : undefined })
-    const earlier = v.rows.find(y => y.kind === 'item')!
-    assert.deepEqual([v.rows.find(y => y.kind === 'group')?.owner, earlier.duration, earlier.actions, earlier.failures], [sondaId, '2 min · anterior', '3 ações', '1 falha'])
-    await win.keyboard.press('Escape')
-    await win.locator(`${PAD} .rpad-row[data-key="${earlier.key}"] .cu-start`).click()
+    const antigoRow = await findRow('Antigo ·')
+    await antigoRow.hover()
+    await antigoRow.locator('.rpad-remove').click()
+    await until('one of Antigo\'s sessions out', async () => (await pad()).view.closed === 42)
+    const earlier = await findRow('anterior')
+    assert.match((await earlier.locator('.rpad-sub').textContent()) ?? '', /^Sonda · 2 min · anterior · /)
+    await earlier.hover()
+    await earlier.locator('[data-act="view"]').click()
     v = await until('its replay', async () => { const x = await pad(); return x.replay && !x.replay.loading ? x : undefined })
     assert.deepEqual([v.replay!.count, v.replay!.text], [3, 'velho 0'])
     await win.keyboard.press('Escape')
-    await until('back', async () => (await pad()).view.mode === 'list')
-    await win.locator(`${PAD} .rpad-filter`).click()
-    await win.locator(`${PAD} .rpad-q`).fill('')
+    await until('back in the closed view again', async () => (await pad()).view.mode === 'closed')
     await win.keyboard.press('Escape')
-    v = await until('back with Antigo\'s restored session', async () => { const x = await pad(); return x.view.mode === 'list' && x.rows.some(y => y.key === `g:${ANTIGO}` && y.summary === '1 encerrada') ? x : undefined })
+    await until('back in the list', async () => (await pad()).view.mode === 'list')
 
     // ---- 6. pause and resume from the header; main's "pause" ----
     await win.locator(`${PAD} .pad-head .ab-act[data-label="Pausar"]`).click()

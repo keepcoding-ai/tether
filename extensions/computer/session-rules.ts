@@ -56,8 +56,12 @@ export function sessionRecord(s: ComputerSession, now: number): ResourceRecord {
     id: s.id, owner: s.slotId, state: s.state, title: sessionTitle(s.startedAt, now), sub: s.legacy ? `${durationText(s.lastAt - s.startedAt)} · ${LEGACY_MARK}` : durationText(s.lastAt - s.startedAt),
     at: s.state === 'deleted' ? (s.deletedAt ?? s.lastAt) : s.startedAt, badge: actionsText(s.actions),
     sig: `${s.failures ?? 0}|${s.lastShot ?? ''}`,
+    ...(s.state === 'closed' && s.closedBy ? { closedNote: CLOSED_BY[s.closedBy] } : {}),
   }
 }
+
+/** Who closed a session and why, for its row in the closed view. */
+const CLOSED_BY: Record<NonNullable<ComputerSession['closedBy']>, string> = { agent: 'fechou ao terminar', idle: 'ficou parada', ended: 'o agente terminou' }
 
 /** The sessions' lifecycle on the pipe, as the renderer asks it (a fake over a real ComputerSessions in the units). */
 export interface ComputerResourceService {

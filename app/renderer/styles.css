@@ -515,6 +515,13 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 .pad-title { flex: none; min-width: 0; font-size: 12px; font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pad-head:has(> .action-bar.ab-spent) > .pad-title { flex: 0 1 auto; min-width: 26px; }
 .pad-head > .action-bar.ab-spent { flex-shrink: 0; }
+/* An inner view's trail where the name is (sidebars.ts paintCrumb): '‹ Name / item'; the ‹ and the name go back. */
+.pad-crumb-back { flex: none; height: 24px; margin-left: -6px; padding: 0 4px; border: 0; border-radius: 5px; background: none; color: var(--accent); font: 16px/1 var(--ui); cursor: pointer; }
+.pad-crumb-back:hover { background: var(--bg-hover); }
+.pad-title.is-crumb { color: var(--fg-dim); font-weight: 400; cursor: pointer; }
+.pad-title.is-crumb:hover { color: var(--fg); }
+.pad-crumb-sep { flex: none; margin: 0 -2px; font-size: 12px; color: var(--fg-dim); }
+.pad-crumb-item { flex: 0 1 auto; min-width: 26px; font-size: 12px; font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pad-desk { flex: 0 100000 auto; min-width: 0; margin-left: -6px; font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pad-desk::before { content: "·"; margin: 0 6px; }
 .pad-head:has(> .action-bar.ab-tight) > .pad-context { display: none; }

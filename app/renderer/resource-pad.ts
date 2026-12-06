@@ -1,36 +1,54 @@
-// The mold of the agent-resources pads (Browser, Computador, Processos adopt it): one header with the lifecycle's counts and
-// the space used, sort and filter behind ONE icon; the resources grouped by agent (collapsed by default, a summary each,
-// active first inside, "Liberar" sends a group's closed ones to the reserve); a virtual list; a detail view inside the pad
-// (the adopting pad draws it) with "← voltar" and Esc, back where the list was; and the footer's "Lixeira" (the reserve:
-// Restaurar, Esvaziar agora with an inline confirm). Rules and texts in resource-pad-rules.ts; the pad's own API behind a
-// ResourceAdapter.
+// The mold of the agent-resources pads (Browser, Computador, Processos adopt it). What every one of them shares:
+//   - the list shows only what is open, grouped: "Suas" (the person's own, when the pad has them) first, then one group per
+//     agent with its number and a one-line summary; a row is the name above, the dim detail below, the state or a badge on the
+//     right, and the actions on hover in the same row;
+//   - inner views take the whole pad: a record's detail (the adopting pad draws it), the closed ones and the requests; the
+//     pad bar's name becomes a trail ("‹ Computador / stacking-input", PadHost.setCrumb) and ‹, the name or Esc go back to
+//     the list where it was;
+//   - the footer's one line "▸ Fechados N · somem em N dias [Limpar]", hidden at zero: it opens the closed view (who closed
+//     each and why, the pad's own actions and ✕ per row); ✕ and Limpar are the adapter's release (to the reserve);
+//   - the requests strip at the top, "⚠ N pedidos · 5 logins · 2 confirmações ›", hidden at zero: it opens the queue, one
+//     group per kind with its batch action, identical asks of several agents merged into one row (setRequests);
+//   - "Buscar e filtrar…" (sort and words) lives in the pad's "⋯" (menuEntries), the open count in the bar's context.
+// Rules and texts in resource-pad-rules.ts; the pad's own API behind a ResourceAdapter.
 //
 // What it costs (mind: a tela leve do tether):
 //   - the DOM holds the rows in view plus a small overscan, never the list: rows have fixed heights (a record's row, a group's
 //     header), so the window is arithmetic over the groups' sizes (resource-pad-rules.ts groupedLayout, windowIn, prefixOf,
-//     locate), with no row measured;
+//     locate), with no row measured; the closed view is a second virtual list of the same kind;
 //   - a change redraws its own row, found by key: a record that keeps its place only marks its row dirty; one that moves
-//     changes the groups' sorted arrays by binary search (no scan of the list, no serialization of it), and the rows in view
-//     slide by a transform;
+//     changes the sorted arrays by binary search (no scan of the list, no serialization of it), and the rows in view slide by
+//     a transform;
 //   - changes in a burst land in one frame (one requestAnimationFrame, only while something is pending); while the pad is
-//     hidden or another view covers the list, changes only update the model, and the list pays once when it shows again;
-//   - the only layout read is the scroller's scrollTop inside its own scroll event; the viewport's height comes from the
-//     ResizeObserver's entry. Clicks are delegated (one listener per list, none per row).
+//     hidden or another view covers the list, changes only update the model, and the view pays once when it shows again; the
+//     queue (a handful of rows after merging) is drawn whole, and only while it shows;
+//   - the only layout reads are the scrollers' scrollTop inside their own scroll events; the viewports' heights come from the
+//     ResizeObserver's entries. Clicks are delegated (one listener per list, none per row).
+import type { ContextMenuEntry, PadCrumb } from './ext-api.ts'
 import { icon } from './icons.ts'
 import {
-  BACK, CANCEL, compareGroups, compareRecords, DEFAULT_SORTS, DEFAULT_WORDS, EMPTY_CONFIRM, EMPTY_NOW, emptyQuestion, findSorted, groupSummary,
-  headerText, insertSorted, isFiltering, LIST_EMPTY, LIST_NO_MATCH, locate, matchesView, type PadCounts, prefixOf, RELEASE, RELEASE_TITLE,
-  releasableIds, removeSorted, type ResourceAdapter, type ResourceRecord, type ResourceShow, type ResourceSort, type ResourceView,
-  type ResourceWords, RESTORE, groupedLayout, type RowLayout, sameRecord, shortTime, shownRows, TRASH_EMPTY, TRASH_LABEL, trashButtonText,
+  CLEAR, CLEAR_TITLE, CLOSED_NONE, CLOSED_TITLE, closedDetail, closedLead, compareClosed, compareGroups, compareRecords, contextText,
+  crumbItem, DEFAULT_SORTS, DEFAULT_WORDS, fadeText, FILTER_LABEL, findSorted, groupRequests, idsByOwner, insertSorted, isFiltering, LIST_EMPTY,
+  LIST_NO_MATCH, locate, matchesView, type PadCounts, type PadMode, type PadRequest, PERSON_GROUP, prefixOf, REMOVE_ONE, removeSorted,
+  requestAct, requestDetail, requestGroupTitle, type RequestGroup, type RequestKind, requestStripText, REQUESTS_TITLE, type ResourceAdapter,
+  type ResourceRecord, type ResourceSort, type ResourceView, type ResourceWords, groupedLayout, type RowLayout, sameRecord, shortTime, shownRows,
   uniformLayout, viewIsDefault, windowIn,
 } from './resource-pad-rules.ts'
+import { RETENTION_DEFAULT_DAYS } from '../shared/resource-life.ts'
 
-export const ROW_HEIGHT = 28
+/** A row: 36 px of two lines plus 8 px between rows (a transparent border of 4 px above and below). */
+export const ROW_HEIGHT = 44
+/** A group's header: 12 px above it (with the last row's 4 px and its own 4 px, 20 px between sections) and a 32 px line. */
+export const GROUP_HEIGHT = 44
 export const OVERSCAN = 6
+export const BACK = '← voltar'
 /** Detached rows kept for reuse, per kind. */
 const POOL_MAX = 48
 /** How long a revealed row stays lit. */
 const FLASH_MS = 1200
+
+/** A closed row's own action (the Browser's "Reabrir", the Computador's "Ver", the Processos' "Saída"). */
+export interface ClosedAction { id: string; label: string }
 
 export interface ResourcePadOptions {
   adapter: ResourceAdapter
@@ -40,30 +58,54 @@ export interface ResourcePadOptions {
   renderDetail(record: ResourceRecord, host: HTMLElement): { dispose(): void } | void
   /**
    * The pad's own gesture on a row (a click, Enter; `target` is what was clicked, a button of the pad's row content included,
-   * null for Enter): true when the pad handled it (the Browser goes to an open tab, reopens a closed one, closes one); otherwise
-   * the mold opens the record's detail.
+   * null for Enter): true when the pad handled it (the Browser goes to an open tab, closes one); otherwise the mold opens the
+   * record's detail.
    */
   onActivate?(record: ResourceRecord, target: EventTarget | null): boolean
   /**
-   * The pad's own content after a default record row (the Browser's "Reabrir", "✕", "⋯"): its buttons are plain, their clicks
-   * reach onActivate with the button as `target` (one listener per list). `bind` runs only for new or changed rows.
+   * The pad's own actions after a default record row (the Browser's "✕", "⋯"): shown on hover or focus, in the row. Their
+   * clicks reach onActivate with the button as `target` (one listener per list). `bind` runs only for new or changed rows.
    */
   itemExtra?: { create(): HTMLElement; bind(content: HTMLElement, record: ResourceRecord): void }
   /** The pad's own content in a group's header, after the summary (the Browser's "⋯"). Called only for new or changed headers. */
-  groupExtra?: { create(): HTMLElement; bind(content: HTMLElement, group: { owner: string; active: number; closed: number }): void }
+  groupExtra?: { create(): HTMLElement; bind(content: HTMLElement, group: { owner: string; active: number }): void }
   /** The pad's own gesture on a group's header (`target`: what was clicked): true when handled; otherwise the group folds. */
   onGroupActivate?(owner: string, target: EventTarget | null): boolean
-  /** The owner whose group always comes first (the Browser's "Com você", the Processos' "Pedem atenção"). */
+  /** A group's one-line summary after its number ('lendo electronjs.org'); default none. Called only for new or changed headers. */
+  groupSummary?(owner: string, items: readonly ResourceRecord[]): string
+  /**
+   * Whether a record is in the list (default: open ones); the others are in the closed view. A function of the record's own
+   * fields: the Processos keep a stopped process that asks for attention in its group until someone looks at it.
+   */
+  listed?(record: ResourceRecord): boolean
+  /** The owner of the person's own resources: its group is named "Suas" and comes first. */
+  personOwner?: string
+  /** An owner whose group comes first after the person's (the Processos' "Pedem atenção"). */
   firstOwner?: string
-  /** Whether a group offers "Liberar" (default: any group with closed records). */
-  canRelease?(owner: string): boolean
-  /** The sorts the filter icon offers, the first one the default (default: most recent, name). */
+  /** A closed row's own actions, before its ✕; their clicks call onClosedAction. */
+  closedActions?(record: ResourceRecord): readonly ClosedAction[]
+  onClosedAction?(record: ResourceRecord, action: string): void
+  /** How many days a closed record stays (the footer's "somem em N dias"; default the lifecycle's retention). */
+  retentionDays?(): number
+  /** The kinds of request the pad feeds (setRequests), in the queue's order. */
+  requestKinds?: readonly RequestKind[]
+  /** The person answered requests: a row's button (the ids it merged) or a group's batch (`batch`: every id of the kind). */
+  onRequest?(ids: readonly string[], kind: string, batch: boolean): void
+  /** The pad bar's trail while an inner view shows (PadHost.setCrumb): without it, each inner view draws its own "← voltar". */
+  setCrumb?(crumb: PadCrumb | undefined): void
+  /** The pad bar's context ('3 abertas', PadHost.setContext), for a pad that has no state line of its own. */
+  setContext?(text: string | undefined): void
+  /** The view in front changed: an inner view takes the whole pad, so the pad hides what it shows around the mold. */
+  onMode?(mode: PadMode): void
+  /** The id of "Buscar e filtrar…" in the pad's menu (default 'resource-pad.filter'). */
+  filterId?: string
+  /** The sorts the filter offers, the first one the default (default: most recent, name). */
   sorts?: readonly { id: ResourceSort; label: string }[]
-  /** What the list says when there is nothing at all (default: LIST_EMPTY). */
+  /** What the list says when there is nothing open (default: LIST_EMPTY). */
   emptyText?: string
   /** The pad's words for each state ('aberta/abertas'...). */
   words?: Partial<ResourceWords>
-  /** The pad's own row content (default: a state dot, title, address, badge and time). Called only for new or changed rows. */
+  /** The pad's own row content (default: the name above the detail, the badge or the time, the actions). Called only for new or changed rows. */
   row?: { create(): HTMLElement; bind(content: HTMLElement, record: ResourceRecord): void; dispose?(content: HTMLElement): void }
   /** What serialize() returned last time. */
   initial?: unknown
@@ -72,7 +114,7 @@ export interface ResourcePadOptions {
   /** Extra class on the root (the pad's own styles). */
   className?: string
   rowHeight?: number
-  /** A group's header, when it is not as tall as a record's row (Processos: rows of five lines, headers of one). */
+  /** A group's header, when it is not GROUP_HEIGHT (Processos: rows of five lines). */
   groupHeight?: number
   overscan?: number
 }
@@ -80,7 +122,7 @@ export interface ResourcePadOptions {
 export interface ResourcePadStats { renders: number; created: number; bound: number; moved: number; released: number }
 
 export interface ResourcePadTestView {
-  mode: 'list' | 'detail' | 'trash'
+  mode: PadMode
   /** Rows in the list's DOM / rows the viewport can show. */
   rows: number
   visible: number
@@ -88,49 +130,69 @@ export interface ResourcePadTestView {
   scrollTop: number
   keys: string[]
   expanded: string[]
+  /** The bar's context the mold gives ('3 abertas'). */
   header: string
-  trashRows: number
+  /** The footer's line ('' while hidden), the closed records, the closed rows in the DOM. */
+  footer: string
+  closed: number
+  closedRows: number
+  /** The strip's line ('' while hidden) and the queue as drawn: per kind, its rows' titles and buttons. */
+  strip: string
+  requests: { kind: string; title: string; count: number; batch: string; rows: { title: string; sub: string; act: string; ids: string[] }[] }[]
+  /** The trail the mold gave the bar (undefined in the list). */
+  crumb: string | undefined
+  counts: PadCounts
   stats: ResourcePadStats
 }
 
 export interface ResourcePad {
   readonly element: HTMLElement
-  /** The whole list again (the first load, a reconnection). Reserved records are left out: they live in the Lixeira. */
+  /** The whole list again (the first load, a reconnection). Reserved records are left out. */
   setRecords(list: readonly ResourceRecord[]): void
-  /** One record new or changed (a record that became `deleted` leaves the list). Nothing happens when it shows the same. */
+  /** One record new or changed (a record that became `deleted` leaves). Nothing happens when it shows the same. */
   upsert(record: ResourceRecord): void
   remove(id: string): void
-  /** The header's numbers (from the pad's own `resources` event). */
+  /** The lifecycle's numbers from the pad's own `resources` event (kept for the pad's tests; the mold shows its own model). */
   setCounts(counts: PadCounts): void
   /** Asks the adapter for the numbers. */
   refreshCounts(): Promise<void>
+  /** What agents ask of the person now (the whole list each time): the strip and the queue follow. */
+  setRequests(list: readonly PadRequest[]): void
   /** The agent's name changed. */
   relabel(owner: string): void
   /** Opens an agent's group (the Browser's "Ver guias do ‹agente›"); nothing when it is open already. */
   expand(owner: string): void
-  /** Brings a record's row into view (its group opened, the list back from the detail or the Lixeira), focused and lit a moment. */
+  /** Brings an open record's row into view (its group opened, the list back from an inner view), focused and lit a moment. */
   reveal(id: string): void
   openDetail(id: string): void
   /** The record the detail shows, if open. */
   detailId(): string | undefined
-  openTrash(): Promise<void>
-  /** From the detail or the Lixeira back to the list, where it was. */
+  openClosed(): void
+  openRequests(): void
+  /** From an inner view back to the list, where it was. */
   back(): void
+  /** "Buscar e filtrar…" for the pad's menu. */
+  menuEntries(): ContextMenuEntry[]
   focus(): void
   setVisible(visible: boolean): void
-  serialize(): { expanded: string[]; sort: ResourceSort; show: ResourceShow }
+  serialize(): { expanded: string[]; sort: ResourceSort }
   testView(resetStats?: boolean): ResourcePadTestView
   dispose(): void
 }
 
-type RowKind = 'group' | 'item' | 'trash'
-type RowEl = HTMLElement & { _i?: number; _top?: number; _kind?: RowKind; _key?: string }
+type RowKind = 'group' | 'item' | 'closed'
+type RowEl = HTMLElement & { _i?: number; _top?: number; _kind?: RowKind; _key?: string; _acts?: string }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
   e.className = className
   if (text !== undefined) e.textContent = text
   return e
+}
+const btn = (className: string, text: string): HTMLButtonElement => {
+  const b = el('button', className, text)
+  b.type = 'button'
+  return b
 }
 
 interface VirtualSource {
@@ -242,155 +304,179 @@ class VirtualRows {
   }
 }
 
-interface Group { owner: string; name: string; items: ResourceRecord[]; shown: ResourceRecord[]; active: number; closed: number }
-
-type Mode = 'list' | 'detail' | 'trash'
+/** One owner's open records. */
+interface Group { owner: string; name: string; items: ResourceRecord[]; shown: ResourceRecord[] }
 
 export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   const words: ResourceWords = { ...DEFAULT_WORDS, ...opts.words }
   const rowHeight = opts.rowHeight ?? ROW_HEIGHT
+  const groupHeight = opts.groupHeight ?? GROUP_HEIGHT
   const overscan = opts.overscan ?? OVERSCAN
-  const initial = (opts.initial && typeof opts.initial === 'object' ? opts.initial : {}) as { expanded?: unknown; sort?: unknown; show?: unknown }
+  const initial = (opts.initial && typeof opts.initial === 'object' ? opts.initial : {}) as { expanded?: unknown; sort?: unknown }
   const sorts = opts.sorts?.length ? opts.sorts : DEFAULT_SORTS
   const defaultSort = sorts[0]!.id
+  const kinds = opts.requestKinds ?? []
   const stats: ResourcePadStats = { renders: 0, created: 0, bound: 0, moved: 0, released: 0 }
+  const retention = (): number => opts.retentionDays?.() ?? RETENTION_DEFAULT_DAYS
+  const listed = (r: ResourceRecord): boolean => opts.listed?.(r) ?? r.state === 'active'
 
   // ── Model ──
   const records = new Map<string, ResourceRecord>()
   const groups = new Map<string, Group>()
+  /** The closed records, newest first (compareClosed). */
+  let closed: ResourceRecord[] = []
+  let active = 0
   const expanded = new Set<string>(Array.isArray(initial.expanded) ? initial.expanded.filter((x): x is string => typeof x === 'string') : [])
-  let view: ResourceView = {
-    sort: sorts.find(s => s.id === initial.sort)?.id ?? defaultSort,
-    show: initial.show === 'active' || initial.show === 'closed' ? initial.show : 'all',
-    text: '',
-  }
+  let view: ResourceView = { sort: sorts.find(s => s.id === initial.sort)?.id ?? defaultSort, text: '' }
   let cmp = compareRecords(view.sort)
   let order: Group[] = []
   let prefix: number[] = [0]
   let structureDirty = true
   let counts: PadCounts = { active: 0, closed: 0, reserved: 0 }
-  let trash: ResourceRecord[] = []
+  let requests: RequestGroup[] = []
 
   // ── View state ──
-  let mode: Mode = 'list'
+  let mode: PadMode = 'list'
   let visible = true
   let disposed = false
   let frame = 0
-  let headerDirty = true
+  let chromeDirty = true
   let listDirty = true
-  let trashDirty = false
+  let closedDirty = false
+  let requestsDirty = false
   let savedScroll = 0
+  /** A detail opened from the closed view (its row's own action) goes back there, at the closed view's scroll. */
+  let detailFromClosed = false
   let detailOf: string | undefined
   let detailHandle: { dispose(): void } | void
-  let confirming = false
+  let crumbNow: string | undefined
+  let contextNow: string | undefined
   let flashKey: string | undefined
   let flashTimer: ReturnType<typeof setTimeout> | undefined
 
   // ── DOM ──
-  const root = el('div', `rpad${opts.className ? ` ${opts.className}` : ''}`)
+  const root = el('div', `rpad${opts.className ? ` ${opts.className}` : ''}${opts.setCrumb ? ' has-crumb' : ''}`)
   root.dataset.mode = 'list'
-  const groupHeight = opts.groupHeight ?? rowHeight
   root.style.setProperty('--rpad-row', `${rowHeight}px`)
   root.style.setProperty('--rpad-group', `${groupHeight}px`)
+
   const listSection = el('div', 'rpad-list')
-  const head = el('div', 'rpad-head')
-  const countsEl = el('span', 'rpad-counts')
-  const filterBtn = el('button', 'rpad-icon rpad-filter')
-  filterBtn.type = 'button'
-  filterBtn.title = 'Ordenar e filtrar'
-  filterBtn.setAttribute('aria-label', 'Ordenar e filtrar')
-  filterBtn.setAttribute('aria-haspopup', 'true')
-  filterBtn.append(icon('funnel'))
-  head.append(countsEl, filterBtn)
+  const strip = btn('rpad-strip', '')
+  strip.hidden = true
+  const stripText = el('span', 'rpad-strip-text')
+  strip.append(stripText, el('span', 'rpad-strip-go', '›'))
   const scroller = el('div', 'rpad-scroller')
   scroller.tabIndex = 0
   scroller.setAttribute('role', 'list')
   const emptyEl = el('div', 'rpad-empty')
   emptyEl.hidden = true
   const foot = el('div', 'rpad-foot')
-  const trashBtn = el('button', 'rpad-trash-btn')
-  trashBtn.type = 'button'
-  const trashText = el('span', 'rpad-trash-text', TRASH_LABEL)
-  trashBtn.append(icon('trash'), trashText)
-  const note = el('span', 'rpad-note')
-  foot.append(trashBtn, note)
-  listSection.append(head, scroller, emptyEl, foot)
+  foot.hidden = true
+  foot.tabIndex = 0
+  foot.setAttribute('role', 'button')
+  foot.title = 'Ver os fechados'
+  const footCaret = el('span', 'rpad-caret')
+  footCaret.append(icon('caret-right'))
+  const footCount = el('span', 'rpad-n')
+  const footFade = el('span', 'rpad-fade')
+  const footClear = btn('rpad-btn rpad-clear', CLEAR)
+  footClear.title = CLEAR_TITLE
+  foot.append(footCaret, el('span', 'rpad-foot-label', CLOSED_TITLE), footCount, el('span', 'rpad-sp'), footFade, footClear)
+  // The empty line above the (empty) scroller, which takes the room down to the footer.
+  listSection.append(strip, emptyEl, scroller, foot)
+
+  /** An inner view's own bar, for a pad with no trail in its pad bar (has-crumb hides it). */
+  const innerBar = (title: string): { bar: HTMLElement; back: HTMLButtonElement; title: HTMLElement } => {
+    const bar = el('div', 'rpad-bar')
+    const back = btn('rpad-back', BACK)
+    const t = el('span', 'rpad-bar-title', title)
+    bar.append(back, t)
+    return { bar, back, title: t }
+  }
 
   const detailSection = el('div', 'rpad-detail')
-  const detailBar = el('div', 'rpad-bar')
-  const detailBack = el('button', 'rpad-back', BACK)
-  detailBack.type = 'button'
-  const detailTitle = el('span', 'rpad-bar-title')
-  detailBar.append(detailBack, detailTitle)
+  detailSection.tabIndex = -1
+  const detailBar = innerBar('')
   const detailBody = el('div', 'rpad-detail-body')
-  detailSection.append(detailBar, detailBody)
+  detailSection.append(detailBar.bar, detailBody)
 
-  const trashSection = el('div', 'rpad-trash')
-  const trashBar = el('div', 'rpad-bar')
-  const trashBack = el('button', 'rpad-back', BACK)
-  trashBack.type = 'button'
-  const trashTitle = el('span', 'rpad-bar-title', TRASH_LABEL)
-  const emptyBtn = el('button', 'rpad-btn rpad-empty-now', EMPTY_NOW)
-  emptyBtn.type = 'button'
-  const confirmEl = el('span', 'rpad-confirm')
-  confirmEl.hidden = true
-  const confirmText = el('span', 'rpad-confirm-text')
-  const confirmYes = el('button', 'rpad-btn rpad-danger', EMPTY_CONFIRM)
-  confirmYes.type = 'button'
-  const confirmNo = el('button', 'rpad-btn', CANCEL)
-  confirmNo.type = 'button'
-  confirmEl.append(confirmText, confirmYes, confirmNo)
-  trashBar.append(trashBack, trashTitle, emptyBtn, confirmEl)
-  const trashScroller = el('div', 'rpad-scroller')
-  trashScroller.setAttribute('role', 'list')
-  const trashEmpty = el('div', 'rpad-empty', TRASH_EMPTY)
-  trashEmpty.hidden = true
-  trashSection.append(trashBar, trashScroller, trashEmpty)
-  root.append(listSection, detailSection, trashSection)
+  const closedSection = el('div', 'rpad-closed')
+  closedSection.tabIndex = -1
+  const closedBar = innerBar(CLOSED_TITLE)
+  const closedHead = el('div', 'rpad-closed-head')
+  const closedLeadEl = el('span', 'rpad-closed-lead')
+  const closedClear = btn('rpad-btn rpad-clear', CLEAR)
+  closedClear.title = CLEAR_TITLE
+  closedHead.append(closedLeadEl, closedClear)
+  const closedScroller = el('div', 'rpad-scroller')
+  closedScroller.setAttribute('role', 'list')
+  const closedEmpty = el('div', 'rpad-empty', CLOSED_NONE)
+  closedEmpty.hidden = true
+  closedSection.append(closedBar.bar, closedHead, closedScroller, closedEmpty)
+
+  const requestsSection = el('div', 'rpad-requests')
+  requestsSection.tabIndex = -1
+  const requestsBar = innerBar(REQUESTS_TITLE)
+  const requestsBody = el('div', 'rpad-requests-body')
+  requestsSection.append(requestsBar.bar, requestsBody)
+
+  const note = el('div', 'rpad-note')
+  note.hidden = true
+  root.append(listSection, detailSection, closedSection, requestsSection, note)
 
   // ── Groups ──
-  const isOpen = (g: Group): boolean => expanded.has(g.owner) || view.text.trim() !== ''
-  const filtering = (): boolean => isFiltering(view)
+  const isOpen = (g: Group): boolean => expanded.has(g.owner) || isFiltering(view)
+  const nameOf = (owner: string): string => (owner === opts.personOwner ? PERSON_GROUP : opts.ownerLabel(owner))
+  const rank = (owner: string): number => (owner === opts.personOwner ? 2 : owner === opts.firstOwner ? 1 : 0)
 
   function groupOf(owner: string): Group {
     let g = groups.get(owner)
     if (!g) {
-      g = { owner, name: opts.ownerLabel(owner), items: [], shown: [], active: 0, closed: 0 }
+      g = { owner, name: nameOf(owner), items: [], shown: [] }
       g.shown = g.items
       groups.set(owner, g)
     }
     return g
   }
-  function addToGroup(r: ResourceRecord): void {
+  /** An open record into its group, or a closed one into the closed list. */
+  function place(r: ResourceRecord): void {
+    if (!listed(r)) {
+      insertSorted(closed, r, compareClosed)
+      closedDirty = true
+      chromeDirty = true
+      return
+    }
     const g = groupOf(r.owner)
     insertSorted(g.items, r, cmp)
     if (g.shown !== g.items && matchesView(r, view)) insertSorted(g.shown, r, cmp)
-    if (r.state === 'active') g.active++
-    else g.closed++
+    active++
+    chromeDirty = true
     rowsList.markDirty(`g:${g.owner}`)
   }
-  function removeFromGroup(r: ResourceRecord): void {
+  function unplace(r: ResourceRecord): void {
+    if (!listed(r)) {
+      if (removeSorted(closed, r, compareClosed) >= 0) { closedDirty = true; chromeDirty = true }
+      return
+    }
     const g = groups.get(r.owner)
-    if (!g) return
-    if (removeSorted(g.items, r, cmp) < 0) return
+    if (!g || removeSorted(g.items, r, cmp) < 0) return
     if (g.shown !== g.items) removeSorted(g.shown, r, cmp)
-    if (r.state === 'active') g.active--
-    else g.closed--
+    active--
+    chromeDirty = true
     if (g.items.length === 0) groups.delete(g.owner)
     else rowsList.markDirty(`g:${g.owner}`)
   }
   function refilter(): void {
-    const on = filtering()
+    const on = isFiltering(view)
     for (const g of groups.values()) g.shown = on ? g.items.filter(r => matchesView(r, view)) : g.items
   }
   function rebuild(): void {
     if (!structureDirty) return
     structureDirty = false
-    const on = filtering()
+    const on = isFiltering(view)
     order = []
     for (const g of groups.values()) if (!on || g.shown.length > 0) order.push(g)
-    const first = opts.firstOwner
-    order.sort(first === undefined ? compareGroups : (a, b) => (b.owner === first ? 1 : 0) - (a.owner === first ? 1 : 0) || compareGroups(a, b))
+    order.sort((a, b) => rank(b.owner) - rank(a.owner) || compareGroups({ owner: a.owner, name: a.name, active: a.items.length }, { owner: b.owner, name: b.name, active: b.items.length }))
     prefix = prefixOf(order.map(g => 1 + (isOpen(g) ? g.shown.length : 0)))
   }
 
@@ -401,43 +487,48 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     row.tabIndex = -1
     const caret = el('span', 'rpad-caret')
     caret.append(icon('caret-right'))
-    const release = el('button', 'rpad-btn rpad-release', RELEASE)
-    release.type = 'button'
-    release.title = RELEASE_TITLE
-    row.append(caret, el('span', 'rpad-owner'), el('span', 'rpad-summary'))
+    row.append(caret, el('span', 'rpad-owner'), el('span', 'rpad-n'), el('span', 'rpad-summary'))
     if (opts.groupExtra) row.append(opts.groupExtra.create())
-    row.append(release)
     return row
   }
   function bindGroupRow(row: RowEl, g: Group): void {
     const open = isOpen(g)
     row.classList.toggle('is-open', open)
     row.setAttribute('aria-expanded', String(open))
-    const [, owner, summary, extra] = row.children as unknown as HTMLElement[]
+    row.classList.toggle('is-person', g.owner === opts.personOwner)
+    const [, owner, n, summary, extra] = row.children as unknown as HTMLElement[]
     owner!.textContent = g.name
-    summary!.textContent = groupSummary(g.active, g.closed, words)
-    if (opts.groupExtra) opts.groupExtra.bind(extra!, { owner: g.owner, active: g.active, closed: g.closed })
-    ;(row.lastElementChild as HTMLButtonElement).hidden = g.closed === 0 || opts.canRelease?.(g.owner) === false
+    n!.textContent = String(g.items.length)
+    summary!.textContent = opts.groupSummary?.(g.owner, g.items) ?? ''
+    if (opts.groupExtra) opts.groupExtra.bind(extra!, { owner: g.owner, active: g.items.length })
   }
   function createItemRow(): RowEl {
     const row = el('div', 'rpad-row rpad-item') as RowEl
     row.setAttribute('role', 'listitem')
     row.tabIndex = -1
-    if (opts.row) row.append(opts.row.create())
-    else row.append(el('span', 'rpad-dot'), el('span', 'rpad-title'), el('span', 'rpad-sub'), el('span', 'rpad-badge'), el('span', 'rpad-when'))
-    if (!opts.row && opts.itemExtra) row.append(opts.itemExtra.create())
+    if (opts.row) { row.append(opts.row.create()); return row }
+    row.classList.add('rpad-std')
+    const main = el('div', 'rpad-main')
+    main.append(el('span', 'rpad-title'), el('span', 'rpad-sub'))
+    const state = el('span', 'rpad-state')
+    state.append(el('span', 'rpad-badge'), el('span', 'rpad-when'))
+    const acts = el('span', 'rpad-acts')
+    if (opts.itemExtra) acts.append(opts.itemExtra.create())
+    row.append(main, state, acts)
     return row
   }
   function bindItemRow(row: RowEl, r: ResourceRecord): void {
     if (row.dataset.state !== r.state) row.dataset.state = r.state
     if (opts.row) { opts.row.bind(row.firstElementChild as HTMLElement, r); return }
-    const [, title, sub, badge, when, extra] = row.children as unknown as HTMLElement[]
+    const [main, state, acts] = row.children as unknown as HTMLElement[]
+    const [title, sub] = main!.children as unknown as HTMLElement[]
+    const [badge, when] = state!.children as unknown as HTMLElement[]
     title!.textContent = r.title
     title!.title = r.title
     sub!.textContent = r.sub ?? ''
     badge!.textContent = r.badge ?? ''
-    when!.textContent = shortTime(r.at, Date.now())
-    if (opts.itemExtra) opts.itemExtra.bind(extra!, r)
+    when!.textContent = r.badge ? '' : shortTime(r.at, Date.now())
+    if (opts.itemExtra) opts.itemExtra.bind(acts!.firstElementChild as HTMLElement, r)
   }
 
   const listSource: VirtualSource = {
@@ -457,29 +548,43 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   }
   const rowsList = new VirtualRows(scroller, listSource, groupedLayout(() => prefix, groupHeight, rowHeight), overscan, stats)
 
-  const trashSource: VirtualSource = {
-    count: () => trash.length,
-    keyAt: i => `t:${trash[i]!.id}`,
-    kindAt: () => 'trash',
+  const closedSource: VirtualSource = {
+    count: () => closed.length,
+    keyAt: i => `c:${closed[i]!.id}`,
+    kindAt: () => 'closed',
     create() {
-      const row = el('div', 'rpad-row rpad-item rpad-reserved') as RowEl
+      const row = el('div', 'rpad-row rpad-std rpad-closed-row') as RowEl
       row.setAttribute('role', 'listitem')
-      const restore = el('button', 'rpad-btn rpad-restore', RESTORE)
-      restore.type = 'button'
-      row.append(el('span', 'rpad-title'), el('span', 'rpad-sub'), el('span', 'rpad-when'), restore)
+      const main = el('div', 'rpad-main')
+      main.append(el('span', 'rpad-title'), el('span', 'rpad-sub'))
+      const acts = el('span', 'rpad-acts')
+      const own = el('span', 'rpad-own-acts')
+      const x = btn('rpad-icon rpad-remove', '')
+      x.dataset.act = 'remove'
+      x.title = REMOVE_ONE
+      x.setAttribute('aria-label', REMOVE_ONE)
+      x.append(icon('x'))
+      acts.append(own, x)
+      row.append(main, acts)
       return row
     },
     bind(row, i) {
-      const r = trash[i]!
-      const [title, sub, when, restore] = row.children as unknown as HTMLElement[]
+      const r = closed[i]!
+      const [main, acts] = row.children as unknown as HTMLElement[]
+      const [title, sub] = main!.children as unknown as HTMLElement[]
       title!.textContent = r.title
       title!.title = r.title
-      sub!.textContent = opts.ownerLabel(r.owner)
-      when!.textContent = shortTime(r.at, Date.now())
-      ;(restore as HTMLButtonElement).disabled = false
+      sub!.textContent = closedDetail(r, opts.ownerLabel(r.owner), Date.now())
+      const list = opts.closedActions?.(r) ?? []
+      const sig = list.map(a => `${a.id}\u0000${a.label}`).join('\u0001')
+      if (row._acts !== sig) {
+        row._acts = sig
+        const own = acts!.firstElementChild as HTMLElement
+        own.replaceChildren(...list.map(a => { const b = btn('rpad-btn rpad-closed-act', a.label); b.dataset.act = a.id; return b }))
+      }
     },
   }
-  const trashList = new VirtualRows(trashScroller, trashSource, uniformLayout(rowHeight), overscan, stats)
+  const closedList = new VirtualRows(closedScroller, closedSource, uniformLayout(ROW_HEIGHT), overscan, stats)
 
   // ── Frame ──
   function schedule(): void {
@@ -489,13 +594,9 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   function flush(): void {
     frame = 0
     if (disposed || !visible) return
-    if (headerDirty) {
-      headerDirty = false
-      const text = headerText(counts, words)
-      if (countsEl.textContent !== text) countsEl.textContent = text
-      const t = trashButtonText(counts.reserved)
-      if (trashText.textContent !== t) trashText.textContent = t
-      filterBtn.classList.toggle('is-on', !viewIsDefault(view, defaultSort))
+    if (chromeDirty) {
+      chromeDirty = false
+      drawChrome()
     }
     if (mode === 'list' && listDirty) {
       listDirty = false
@@ -503,7 +604,10 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       rowsList.render()
       const none = order.length === 0
       if (emptyEl.hidden !== !none) emptyEl.hidden = !none
-      if (none) emptyEl.textContent = groups.size > 0 ? LIST_NO_MATCH : opts.emptyText ?? LIST_EMPTY
+      if (none) {
+        const text = groups.size > 0 ? LIST_NO_MATCH : opts.emptyText ?? LIST_EMPTY
+        if (emptyEl.textContent !== text) emptyEl.textContent = text
+      }
       if (flashKey) {
         const row = rowsList.rowOf(flashKey)
         flashKey = undefined
@@ -515,37 +619,186 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
         }
       }
     }
-    if (mode === 'trash' && trashDirty) {
-      trashDirty = false
-      trashList.render()
-      trashEmpty.hidden = trash.length > 0
-      emptyBtn.disabled = trash.length === 0
+    if (mode === 'closed' && closedDirty) {
+      closedDirty = false
+      closedList.render()
+      if (closedEmpty.hidden !== closed.length > 0) closedEmpty.hidden = closed.length > 0
+      // A disabled button with the focus drops it to the body (and Esc no longer reaches the pad): the section takes it first.
+      if (closed.length === 0 && document.activeElement === closedClear) focusInner(closedSection, closedBar.back)
+      closedClear.disabled = closed.length === 0
+    }
+    if (mode === 'requests' && requestsDirty) {
+      requestsDirty = false
+      drawRequests()
     }
   }
   const changed = (): void => { listDirty = true; schedule() }
 
+  /** The strip, the footer and the bar's context: texts written only where they changed. */
+  function drawChrome(): void {
+    const s = requestStripText(requests)
+    if (stripText.textContent !== s) stripText.textContent = s
+    if (strip.hidden !== (s === '')) strip.hidden = s === ''
+    const n = closed.length
+    if (foot.hidden !== (n === 0)) foot.hidden = n === 0
+    const nText = String(n)
+    if (footCount.textContent !== nText) footCount.textContent = nText
+    const fade = fadeText(retention())
+    if (footFade.textContent !== fade) footFade.textContent = fade
+    if (mode === 'closed') {
+      const lead = closedLead(retention())
+      if (closedLeadEl.textContent !== lead) closedLeadEl.textContent = lead
+    }
+    const ctx = contextText(active, words)
+    if (ctx !== contextNow) { contextNow = ctx; opts.setContext?.(ctx || undefined) }
+  }
+
+  function drawRequests(): void {
+    const out: HTMLElement[] = []
+    for (const g of requests) {
+      const box = el('div', 'rpad-qgrp')
+      box.dataset.kind = g.kind.id
+      const head = el('div', 'rpad-qh')
+      head.append(el('span', 'rpad-qtitle', requestGroupTitle(g.kind)), el('span', 'rpad-n', String(g.count)), el('span', 'rpad-sp'))
+      if (g.kind.batch) { const b = btn('rpad-btn rpad-qbatch', g.kind.batch); b.dataset.act = 'batch'; head.append(b) }
+      box.append(head)
+      for (const r of g.rows) {
+        const row = el('div', 'rpad-row rpad-qrow')
+        row.dataset.key = r.key
+        const main = el('div', 'rpad-main')
+        const title = el('span', 'rpad-title', r.title)
+        if (r.ids.length > 1) title.append(el('span', 'rpad-n', `×${r.ids.length}`))
+        main.append(title, el('span', 'rpad-sub', requestDetail(r, opts.ownerLabel)))
+        row.append(main)
+        const act = requestAct(g.kind, r)
+        if (act) { const b = btn('rpad-btn rpad-qact', act); b.dataset.act = 'one'; row.append(b) }
+        box.append(row)
+      }
+      out.push(box)
+    }
+    if (out.length === 0) out.push(el('div', 'rpad-empty', 'Nenhum pedido.'))
+    requestsBody.replaceChildren(...out)
+  }
+
   // ── Scroll and size ──
   const onScroll = (): void => { rowsList.scrollTop = scroller.scrollTop; changed() }
-  const onTrashScroll = (): void => { trashList.scrollTop = trashScroller.scrollTop; trashDirty = true; schedule() }
+  const onClosedScroll = (): void => { closedList.scrollTop = closedScroller.scrollTop; closedDirty = true; schedule() }
   scroller.addEventListener('scroll', onScroll, { passive: true })
-  trashScroller.addEventListener('scroll', onTrashScroll, { passive: true })
+  closedScroller.addEventListener('scroll', onClosedScroll, { passive: true })
   // A hidden section reports 0: the last real height stays, so the list never draws empty while it shows again.
   const resize = new ResizeObserver(entries => {
     for (const e of entries) {
       const h = e.contentRect.height
       if (h <= 0) continue
       if (e.target === scroller && h !== rowsList.viewport) { rowsList.viewport = h; changed() }
-      if (e.target === trashScroller && h !== trashList.viewport) { trashList.viewport = h; trashDirty = true; schedule() }
+      if (e.target === closedScroller && h !== closedList.viewport) { closedList.viewport = h; closedDirty = true; schedule() }
     }
   })
   resize.observe(scroller)
-  resize.observe(trashScroller)
+  resize.observe(closedScroller)
 
-  // ── Gestures ──
-  function setMode(next: Mode): void {
+  // ── Inner views ──
+  function paintCrumb(): void {
+    if (!opts.setCrumb) return
+    const item = crumbItem(mode, detailOf ? records.get(detailOf)?.title : undefined)
+    if (item === crumbNow) return
+    crumbNow = item
+    opts.setCrumb(item === undefined ? undefined : { item, back })
+  }
+  /** Leaves the list (its scroll kept) or another inner view for `next`. */
+  function enter(next: Exclude<PadMode, 'list'>): void {
+    closePop()
+    if (mode === 'list') savedScroll = rowsList.scrollTop
+    detailFromClosed = next === 'detail' && mode === 'closed'
+    disposeDetail()
+    const was = mode
     mode = next
     root.dataset.mode = next
+    if (was === 'list') opts.onMode?.(next)
   }
+  function focusInner(section: HTMLElement, back: HTMLButtonElement): void {
+    ;(opts.setCrumb ? section : back).focus({ preventScroll: true })
+  }
+  function openDetail(id: string): void {
+    const r = records.get(id)
+    if (!r) return
+    enter('detail')
+    detailOf = id
+    detailBar.title.textContent = r.title
+    detailBody.replaceChildren()
+    paintCrumb()
+    detailHandle = opts.renderDetail(r, detailBody)
+    focusInner(detailSection, detailBar.back)
+  }
+  function disposeDetail(): void {
+    const h = detailHandle
+    detailHandle = undefined
+    detailOf = undefined
+    if (h) h.dispose()
+  }
+  function openClosed(keepScroll = false): void {
+    const top = closedList.scrollTop
+    enter('closed')
+    paintCrumb()
+    closedList.markAllDirty()
+    closedList.setScrollTop(keepScroll ? top : 0)
+    closedDirty = true
+    chromeDirty = true
+    focusInner(closedSection, closedBar.back)
+    schedule()
+  }
+  function openRequests(): void {
+    enter('requests')
+    paintCrumb()
+    requestsDirty = true
+    focusInner(requestsSection, requestsBar.back)
+    schedule()
+  }
+  function back(): void {
+    if (mode === 'list') return
+    if (mode === 'detail' && detailFromClosed) { openClosed(true); return }
+    const from = detailOf
+    disposeDetail()
+    mode = 'list'
+    root.dataset.mode = 'list'
+    opts.onMode?.('list')
+    paintCrumb()
+    rebuild()
+    // The rows in view stayed mounted under the hidden section: the scroll goes back to where it was and the window is the
+    // same, so the first frame already shows the list (changes that came meanwhile land in the next one).
+    rowsList.setScrollTop(savedScroll)
+    chromeDirty = true
+    changed()
+    const row = from ? rowsList.rowOf(`r:${from}`) : undefined
+    ;(row ?? scroller).focus({ preventScroll: true })
+  }
+
+  function say(e: unknown): void {
+    note.textContent = `Não deu: ${e instanceof Error ? e.message : String(e)}`
+    note.hidden = false
+  }
+  function hush(): void { if (!note.hidden) { note.hidden = true; note.textContent = '' } }
+
+  /** ✕ on a closed row, or "Limpar" (all of them): the adapter's release per owner; what went leaves the mold now. */
+  async function dropClosed(items: readonly ResourceRecord[], from: HTMLButtonElement | undefined): Promise<void> {
+    hush()
+    if (items.length === 0) return
+    if (from) from.disabled = true
+    try {
+      for (const [owner, ids] of idsByOwner(items)) {
+        await opts.adapter.release(owner, ids)
+        for (const id of ids) remove(id)
+      }
+    } catch (e) {
+      say(e)
+    } finally {
+      if (from) from.disabled = false
+      // The button that held the focus may be gone with its row: the section keeps the keyboard, so Esc still works.
+      if (mode === 'closed' && (!document.activeElement || !closedSection.contains(document.activeElement))) focusInner(closedSection, closedBar.back)
+    }
+  }
+
+  // ── Gestures ──
   function toggleGroup(owner: string): void {
     if (expanded.has(owner)) expanded.delete(owner)
     else expanded.add(owner)
@@ -554,126 +807,13 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     changed()
     opts.onStateChange?.()
   }
-  async function release(owner: string, button: HTMLButtonElement): Promise<void> {
-    const g = groups.get(owner)
-    if (!g) return
-    const ids = releasableIds(g.items)
-    if (ids.length === 0) return
-    button.disabled = true
-    try {
-      await opts.adapter.release(owner, ids)
-      await refreshCounts()
-    } catch (e) {
-      say(e)
-    } finally {
-      button.disabled = false
-    }
-  }
-  function say(e: unknown): void { note.textContent = `Não deu: ${e instanceof Error ? e.message : String(e)}` }
-
-  function openDetail(id: string): void {
-    const r = records.get(id)
-    if (!r) return
-    closePop()
-    if (mode === 'list') savedScroll = rowsList.scrollTop
-    disposeDetail()
-    detailOf = id
-    detailTitle.textContent = r.title
-    detailBody.replaceChildren()
-    setMode('detail')
-    detailHandle = opts.renderDetail(r, detailBody)
-    detailBack.focus({ preventScroll: true })
-  }
-  function disposeDetail(): void {
-    const h = detailHandle
-    detailHandle = undefined
-    detailOf = undefined
-    if (h) h.dispose()
-  }
-  async function openTrash(): Promise<void> {
-    closePop()
-    if (mode === 'list') savedScroll = rowsList.scrollTop
-    disposeDetail()
-    setConfirm(false)
-    setMode('trash')
-    trashBack.focus({ preventScroll: true })
-    try {
-      trash = await opts.adapter.reserved()
-    } catch (e) {
-      trash = []
-      say(e)
-    }
-    if (disposed || mode !== 'trash') return
-    trashList.markAllDirty()
-    trashList.setScrollTop(0)
-    trashDirty = true
-    schedule()
-  }
-  function back(): void {
-    if (mode === 'list') return
-    const from = detailOf
-    disposeDetail()
-    setConfirm(false)
-    setMode('list')
-    rebuild()
-    // The rows in view stayed mounted under the hidden section: the scroll goes back to where it was and the window is the
-    // same, so the first frame already shows the list (changes that came meanwhile land in the next one).
-    rowsList.setScrollTop(savedScroll)
-    changed()
-    const row = from ? rowsList.rowOf(`r:${from}`) : undefined
-    ;(row ?? scroller).focus({ preventScroll: true })
-  }
-  function setConfirm(on: boolean): void {
-    confirming = on
-    confirmEl.hidden = !on
-    emptyBtn.hidden = on
-    if (on) confirmText.textContent = emptyQuestion(trash.length, words)
-  }
-  async function emptyNow(): Promise<void> {
-    confirmYes.disabled = true
-    try {
-      await opts.adapter.emptyReserved()
-      trash = []
-      trashList.markAllDirty()
-      trashDirty = true
-      // The confirm held the focus: it goes to "← voltar", so Esc still works.
-      setConfirm(false)
-      trashBack.focus({ preventScroll: true })
-      await refreshCounts()
-      schedule()
-    } catch (e) {
-      say(e)
-    } finally {
-      confirmYes.disabled = false
-    }
-  }
-  async function restore(id: string, button: HTMLButtonElement): Promise<void> {
-    button.disabled = true
-    try {
-      if (await opts.adapter.restore(id)) {
-        const i = trash.findIndex(r => r.id === id)
-        if (i >= 0) trash.splice(i, 1)
-        // The row (and the button that held the focus) leaves at the next frame: the focus goes to "← voltar", so Esc still works.
-        trashBack.focus({ preventScroll: true })
-        trashDirty = true
-        schedule()
-        await refreshCounts()
-      }
-    } catch (e) {
-      say(e)
-    } finally {
-      button.disabled = false
-    }
-  }
 
   // One listener per list: the row says what it is by its key.
   function activate(row: RowEl, target: EventTarget | null): void {
     const key = row._key ?? ''
     if (key.startsWith('g:')) {
       const owner = key.slice(2)
-      const releaseBtn = (target as Element | null)?.closest?.('.rpad-release') as HTMLButtonElement | null
-      if (releaseBtn) void release(owner, releaseBtn)
-      else if (!opts.onGroupActivate?.(owner, target)) toggleGroup(owner)
+      if (!opts.onGroupActivate?.(owner, target)) toggleGroup(owner)
     } else if (key.startsWith('r:')) {
       const r = records.get(key.slice(2))
       if (r && opts.onActivate?.(r, target)) return
@@ -691,36 +831,57 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     e.preventDefault()
     activate(row, null)
   })
-  trashScroller.addEventListener('click', e => {
-    const btn = (e.target as Element).closest('.rpad-restore') as HTMLButtonElement | null
-    const row = btn?.closest('.rpad-row') as RowEl | null
-    if (btn && row?._key) void restore(row._key.slice(2), btn)
+  closedScroller.addEventListener('click', e => {
+    const b = (e.target as Element).closest('button[data-act]') as HTMLButtonElement | null
+    const row = b?.closest('.rpad-row') as RowEl | null
+    const r = row?._key ? records.get(row._key.slice(2)) : undefined
+    if (!b || !r) return
+    if (b.dataset.act === 'remove') void dropClosed([r], b)
+    else {
+      // The act may take the row out of this view (reopened, started again): the keys stay with the view, so Esc still works.
+      closedSection.focus({ preventScroll: true })
+      opts.onClosedAction?.(r, b.dataset.act!)
+    }
   })
-  trashBtn.addEventListener('click', () => { void openTrash() })
-  detailBack.addEventListener('click', back)
-  trashBack.addEventListener('click', back)
-  emptyBtn.addEventListener('click', () => { setConfirm(true); confirmNo.focus({ preventScroll: true }) })
-  confirmNo.addEventListener('click', () => { setConfirm(false); emptyBtn.focus({ preventScroll: true }) })
-  confirmYes.addEventListener('click', () => { void emptyNow() })
+  requestsBody.addEventListener('click', e => {
+    const b = (e.target as Element).closest('button[data-act]') as HTMLButtonElement | null
+    const kind = b?.closest<HTMLElement>('.rpad-qgrp')?.dataset.kind
+    const g = kind === undefined ? undefined : requests.find(x => x.kind.id === kind)
+    if (!b || !g) return
+    if (b.dataset.act === 'batch') opts.onRequest?.(g.rows.flatMap(r => r.ids), g.kind.id, true)
+    else {
+      const key = b.closest<HTMLElement>('.rpad-qrow')?.dataset.key
+      const row = g.rows.find(r => r.key === key)
+      if (row) opts.onRequest?.(row.ids, g.kind.id, false)
+    }
+  })
+  strip.addEventListener('click', openRequests)
+  foot.addEventListener('click', e => { if (!(e.target as Element).closest('.rpad-clear')) openClosed() })
+  foot.addEventListener('keydown', e => {
+    if ((e.key !== 'Enter' && e.key !== ' ') || e.target !== foot) return
+    e.preventDefault()
+    openClosed()
+  })
+  footClear.addEventListener('click', () => { void dropClosed([...closed], footClear) })
+  closedClear.addEventListener('click', () => { void dropClosed([...closed], closedClear) })
+  detailBar.back.addEventListener('click', back)
+  closedBar.back.addEventListener('click', back)
+  requestsBar.back.addEventListener('click', back)
   root.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return
-    if (pop && !pop.hidden) { closePop(); filterBtn.focus({ preventScroll: true }) }
-    else if (confirming) { setConfirm(false); emptyBtn.focus({ preventScroll: true }) }
+    if (pop && !pop.hidden) closePop()
     else if (mode !== 'list') back()
     else return
     e.preventDefault()
     e.stopPropagation()
   })
 
-  // ── The one filter icon ──
+  // ── "Buscar e filtrar…" ──
   let pop: HTMLDivElement | undefined
   let popInput: HTMLInputElement | undefined
-  const onOutside = (e: PointerEvent): void => {
-    if (pop && !pop.contains(e.target as Node) && !filterBtn.contains(e.target as Node)) closePop()
-  }
+  const onOutside = (e: PointerEvent): void => { if (pop && !pop.contains(e.target as Node)) closePop() }
   function radio(label: string, on: boolean, pick: () => void): HTMLButtonElement {
-    const b = el('button', 'rpad-opt', label)
-    b.type = 'button'
+    const b = btn('rpad-opt', label)
     b.setAttribute('role', 'radio')
     b.setAttribute('aria-checked', String(on))
     b.addEventListener('click', pick)
@@ -730,57 +891,42 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     if (!pop) return
     // A choice redrawn under the keyboard keeps it (else the focus falls to the body and Esc no longer reaches the pad).
     const had = document.activeElement
-    const kept = had instanceof HTMLElement && had.classList.contains('rpad-opt') && pop.contains(had)
-      ? `${had.closest('.rpad-pop-group')?.getAttribute('aria-label') ?? ''}${had.textContent ?? ''}` : undefined
-    const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
-    const shows: [ResourceShow, string][] = [['all', 'Tudo'], ['active', cap(words.active[1])], ['closed', cap(words.closed[1])]]
-    const group = (title: string, rows: HTMLButtonElement[]): HTMLDivElement => {
-      const g = el('div', 'rpad-pop-group')
-      g.setAttribute('role', 'radiogroup')
-      g.setAttribute('aria-label', title)
-      g.append(el('div', 'rpad-pop-label', title), ...rows)
-      return g
-    }
-    pop.replaceChildren(
-      popInput!,
-      group('Ordenar', sorts.map(({ id, label }) => radio(label, view.sort === id, () => setView({ ...view, sort: id })))),
-      group('Mostrar', shows.map(([s, label]) => radio(label, view.show === s, () => setView({ ...view, show: s })))),
-    )
-    if (kept !== undefined) {
-      for (const b of pop.querySelectorAll<HTMLElement>('.rpad-opt')) {
-        if (`${b.closest('.rpad-pop-group')?.getAttribute('aria-label') ?? ''}${b.textContent ?? ''}` === kept) { b.focus({ preventScroll: true }); break }
-      }
-    }
+    const kept = had instanceof HTMLElement && had.classList.contains('rpad-opt') && pop.contains(had) ? had.textContent ?? '' : undefined
+    const group = el('div', 'rpad-pop-group')
+    group.setAttribute('role', 'radiogroup')
+    group.setAttribute('aria-label', 'Ordenar')
+    group.append(el('div', 'rpad-pop-label', 'Ordenar'), ...sorts.map(({ id, label }) => radio(label, view.sort === id, () => setView({ ...view, sort: id }))))
+    pop.replaceChildren(popInput!, group)
+    if (kept !== undefined) for (const b of pop.querySelectorAll<HTMLElement>('.rpad-opt')) if (b.textContent === kept) { b.focus({ preventScroll: true }); break }
   }
   function openPop(): void {
+    if (mode !== 'list') back()
     if (!pop) {
-      // A small panel with a text field and two choices (not a context menu: the core's menu has no field).
+      // A small panel with a text field and the sorts (not a context menu: the core's menu has no field).
       pop = el('div', 'rpad-pop')
       pop.setAttribute('role', 'dialog')
-      pop.setAttribute('aria-label', 'Ordenar e filtrar')
+      pop.setAttribute('aria-label', FILTER_LABEL)
       popInput = el('input', 'rpad-q')
       popInput.type = 'search'
-      popInput.placeholder = 'Filtrar'
+      popInput.placeholder = 'Buscar'
       popInput.addEventListener('input', () => setView({ ...view, text: popInput!.value }))
-      head.after(pop)
+      root.append(pop)
     }
     fillPop()
     pop.hidden = false
-    filterBtn.setAttribute('aria-expanded', 'true')
     document.addEventListener('pointerdown', onOutside, true)
-    popInput!.focus({ preventScroll: true })
+    // The menu that ran this gives the focus back to its opener as it closes: the field takes it after that.
+    setTimeout(() => { if (pop && !pop.hidden) popInput!.focus({ preventScroll: true }) }, 0)
   }
   function closePop(): void {
     if (!pop || pop.hidden) return
     pop.hidden = true
-    filterBtn.setAttribute('aria-expanded', 'false')
     document.removeEventListener('pointerdown', onOutside, true)
+    if (pop.contains(document.activeElement)) scroller.focus({ preventScroll: true })
   }
-  filterBtn.addEventListener('click', () => { if (pop && !pop.hidden) closePop(); else openPop() })
 
   function setView(next: ResourceView): void {
     const sortChanged = next.sort !== view.sort
-    const persisted = sortChanged || next.show !== view.show
     view = next
     if (sortChanged) {
       cmp = compareRecords(view.sort)
@@ -789,28 +935,32 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     refilter()
     structureDirty = true
     rowsList.markAllDirty()
-    headerDirty = true
-    if (pop && !pop.hidden && persisted) fillPop()
+    if (pop && !pop.hidden && sortChanged) fillPop()
     changed()
-    if (persisted) opts.onStateChange?.()
+    if (sortChanged) opts.onStateChange?.()
   }
 
   // ── Records ──
   function setRecords(list: readonly ResourceRecord[]): void {
     records.clear()
     groups.clear()
+    closed = []
+    active = 0
     for (const r of list) {
       if (r.state === 'deleted') continue
       records.set(r.id, r)
-      const g = groupOf(r.owner)
-      g.items.push(r)
-      if (r.state === 'active') g.active++
-      else g.closed++
+      if (!listed(r)) { closed.push(r); continue }
+      groupOf(r.owner).items.push(r)
+      active++
     }
     for (const g of groups.values()) g.items.sort(cmp)
+    closed.sort(compareClosed)
     refilter()
     structureDirty = true
     rowsList.markAllDirty()
+    closedList.markAllDirty()
+    closedDirty = true
+    chromeDirty = true
     changed()
   }
   function upsert(r: ResourceRecord): void {
@@ -818,36 +968,43 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     if (old && sameRecord(old, r)) return
     if (r.state === 'deleted') { if (old) remove(r.id); return }
     records.set(r.id, r)
-    if (old && old.owner === r.owner && cmp(old, r) === 0 && matchesView(old, view) === matchesView(r, view)) {
+    if (old && listed(old) && listed(r) && old.owner === r.owner && cmp(old, r) === 0 && matchesView(old, view) === matchesView(r, view)) {
       // Same place: the record is swapped in its slot and only its row is redrawn.
       const g = groups.get(r.owner)!
       const i = findSorted(g.items, old, cmp)
       if (i >= 0) g.items[i] = r
       if (g.shown !== g.items) { const j = findSorted(g.shown, old, cmp); if (j >= 0) g.shown[j] = r }
       rowsList.markDirty(`r:${r.id}`)
-      if (detailOf === r.id) detailTitle.textContent = r.title
+      rowsList.markDirty(`g:${r.owner}`)
+      if (detailOf === r.id) { detailBar.title.textContent = r.title; paintCrumb() }
       changed()
       return
     }
-    if (old) removeFromGroup(old)
-    addToGroup(r)
+    if (old && !listed(old) && !listed(r) && compareClosed(old, r) === 0) {
+      const i = findSorted(closed, old, compareClosed)
+      if (i >= 0) closed[i] = r
+      closedList.markDirty(`c:${r.id}`)
+      closedDirty = true
+      schedule()
+      return
+    }
+    if (old) unplace(old)
+    place(r)
     rowsList.markDirty(`r:${r.id}`)
+    closedList.markDirty(`c:${r.id}`)
     structureDirty = true
+    if (detailOf === r.id) { detailBar.title.textContent = r.title; paintCrumb() }
     changed()
   }
   function remove(id: string): void {
     const old = records.get(id)
     if (!old) return
     records.delete(id)
-    removeFromGroup(old)
+    unplace(old)
     structureDirty = true
     changed()
   }
-  function setCounts(c: PadCounts): void {
-    counts = { ...c }
-    headerDirty = true
-    schedule()
-  }
+  function setCounts(c: PadCounts): void { counts = { ...c } }
   async function refreshCounts(): Promise<void> {
     try {
       setCounts(await opts.adapter.counts())
@@ -855,18 +1012,26 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       say(e)
     }
   }
+  function setRequests(list: readonly PadRequest[]): void {
+    requests = groupRequests(list, kinds)
+    chromeDirty = true
+    requestsDirty = true
+    schedule()
+  }
   function relabel(owner: string): void {
+    // Closed rows carry the owner's name too: the ones in view take it at the next frame.
+    closedList.markAllDirty()
+    closedDirty = true
+    requestsDirty = true
     const g = groups.get(owner)
-    if (!g) return
-    const name = opts.ownerLabel(owner)
-    if (name === g.name) return
+    if (!g) { schedule(); return }
+    const name = nameOf(owner)
+    if (name === g.name) { schedule(); return }
     g.name = name
     structureDirty = true
     rowsList.markDirty(`g:${owner}`)
     changed()
   }
-
-  void refreshCounts()
 
   return {
     element: root,
@@ -875,14 +1040,15 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     remove,
     setCounts,
     refreshCounts,
+    setRequests,
     relabel,
     expand(owner) { if (!expanded.has(owner)) toggleGroup(owner) },
     reveal(id) {
       const r = records.get(id)
-      if (!r) return
+      if (!r || !listed(r)) return
       if (mode !== 'list') back()
-      if (!expanded.has(r.owner) && view.text.trim() === '') toggleGroup(r.owner)
-      if (filtering() && !matchesView(r, view)) setView({ ...view, show: 'all', text: '' })
+      if (!expanded.has(r.owner) && !isFiltering(view)) toggleGroup(r.owner)
+      if (isFiltering(view) && !matchesView(r, view)) setView({ ...view, text: '' })
       rebuild()
       const g = groups.get(r.owner)!
       const at = order.indexOf(g)
@@ -895,10 +1061,17 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     },
     openDetail,
     detailId: () => detailOf,
-    openTrash,
+    openClosed: () => openClosed(),
+    openRequests,
     back,
+    menuEntries: () => [{
+      id: opts.filterId ?? 'resource-pad.filter', icon: 'funnel', label: FILTER_LABEL, checked: !viewIsDefault(view, defaultSort),
+      run: () => openPop(),
+    }],
     focus() {
-      const target = mode === 'detail' ? detailBack : mode === 'trash' ? trashBack : scroller
+      const target = mode === 'detail' ? (opts.setCrumb ? detailSection : detailBar.back)
+        : mode === 'closed' ? (opts.setCrumb ? closedSection : closedBar.back)
+          : mode === 'requests' ? (opts.setCrumb ? requestsSection : requestsBar.back) : scroller
       target.focus({ preventScroll: true })
     },
     setVisible(v) {
@@ -907,13 +1080,14 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       if (!v) { if (frame) { cancelAnimationFrame(frame); frame = 0 } closePop(); return }
       // A scroller that was out of the layout forgets its position: it goes back to the one the list kept (a write only).
       if (mode === 'list') rowsList.setScrollTop(rowsList.scrollTop)
-      else if (mode === 'trash') trashList.setScrollTop(trashList.scrollTop)
+      else if (mode === 'closed') closedList.setScrollTop(closedList.scrollTop)
       listDirty = true
-      if (mode === 'trash') trashDirty = true
-      headerDirty = true
+      if (mode === 'closed') closedDirty = true
+      if (mode === 'requests') requestsDirty = true
+      chromeDirty = true
       schedule()
     },
-    serialize: () => ({ expanded: [...expanded], sort: view.sort, show: view.show }),
+    serialize: () => ({ expanded: [...expanded], sort: view.sort }),
     testView(resetStats) {
       const out: ResourcePadTestView = {
         mode,
@@ -923,8 +1097,17 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
         scrollTop: rowsList.scrollTop,
         keys: rowsList.keys(),
         expanded: [...expanded],
-        header: countsEl.textContent ?? '',
-        trashRows: trashList.size,
+        header: contextNow ?? '',
+        footer: foot.hidden ? '' : `${CLOSED_TITLE} ${closed.length} · ${footFade.textContent ?? ''}`,
+        closed: closed.length,
+        closedRows: closedList.size,
+        strip: strip.hidden ? '' : stripText.textContent ?? '',
+        requests: requests.map(g => ({
+          kind: g.kind.id, title: requestGroupTitle(g.kind), count: g.count, batch: g.kind.batch ?? '',
+          rows: g.rows.map(r => ({ title: r.title, sub: requestDetail(r, opts.ownerLabel), act: requestAct(g.kind, r) ?? '', ids: [...r.ids] })),
+        })),
+        crumb: crumbNow,
+        counts: { ...counts },
         stats: { ...stats },
       }
       if (resetStats) { stats.renders = 0; stats.created = 0; stats.bound = 0; stats.moved = 0; stats.released = 0 }
@@ -939,10 +1122,11 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       closePop()
       resize.disconnect()
       scroller.removeEventListener('scroll', onScroll)
-      trashScroller.removeEventListener('scroll', onTrashScroll)
+      closedScroller.removeEventListener('scroll', onClosedScroll)
       disposeDetail()
+      if (crumbNow !== undefined) opts.setCrumb?.(undefined)
       rowsList.dispose()
-      trashList.dispose()
+      closedList.dispose()
       root.remove()
     },
   }

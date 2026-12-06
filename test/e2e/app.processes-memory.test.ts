@@ -85,9 +85,14 @@ test('processes board: free memory in the header, memory per process (and the la
     const rowOf = async (name: string): Promise<Row | undefined> => (await rows()).find(r => r.name === name)
     /** The running rows in the order the pad shows them (a group keeps its running ones first). */
     const order = async (): Promise<string[]> => (await rows()).filter(r => r.status === 'running').map(r => r.name)
-    /** The sort lives behind the pad's one filter icon (the mold's panel): a click there, a click on the choice. */
+    /** The sort lives behind the header's "Buscar e filtrar…" (a pin, or a row of its "⋯"): a click there, a click on the choice. */
     const sortBy = async (label: 'Nome' | 'Memória', id: string): Promise<void> => {
-      await win.locator(`${PAD} .rpad-filter`).click()
+      const pin = win.locator(`${PAD} .pad-head [data-id="processes.pad-filter"]`)
+      if (await pin.count()) await pin.click()
+      else {
+        await win.locator(`${PAD} .pad-head .pad-more`).click()
+        await win.locator('#ctx-menu li[role^=menuitem]', { hasText: 'Buscar e filtrar…' }).click()
+      }
       await win.locator(`${PAD} .rpad-pop .rpad-opt`, { hasText: label }).click()
       await win.keyboard.press('Escape')
       await until(`sorted by ${label}`, async () => (await pad()).sort === id)

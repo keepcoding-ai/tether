@@ -207,6 +207,8 @@ describe('computer pad: a session as the mold\'s record', () => {
     assert.ok(!sameRecord(r, sessionRecord({ ...base, failures: 1 }, now)), 'a failure shows')
     assert.ok(!sameRecord(r, sessionRecord({ ...base, lastShot: '1-1.jpg' }, now)), 'a new screen shows')
     assert.ok(!sameRecord(r, sessionRecord({ ...base, actions: 31 }, now)))
+    assert.equal(sessionRecord({ ...base, closedBy: 'idle' }, now).closedNote, 'ficou parada', 'who closed it and why')
+    assert.equal(sessionRecord({ ...base, closedBy: 'agent' }, now).closedNote, 'fechou ao terminar')
     const reserved = sessionRecord({ ...base, state: 'deleted', deletedAt: now - 5 }, now)
     assert.deepEqual([reserved.state, reserved.at], ['deleted', now - 5])
   })
