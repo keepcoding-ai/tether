@@ -19,7 +19,7 @@ import { createRequire } from 'node:module'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { _electron, type ElectronApplication, type Locator, type Page } from 'playwright-core'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
@@ -46,7 +46,8 @@ type Hooks = {
     marks(channelId: string): { unread: number; toMe: number; seen: number; seal: boolean }
   } }
 }
-declare const window: { __tether: Hooks }
+type UiDoc = Record<string, unknown> & { menus?: unknown }
+declare const window: { __tether: Hooks; tether: { getUi(): Promise<UiDoc>; setUi(ui: UiDoc): void } }
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
@@ -214,6 +215,44 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
     const reactPin = (e: string) => bar.locator(`.ab-act[data-id="channels.react:${e}"]`)
     assert.equal(await bar.locator('.ab-act[data-id^="channels.react:"]').count(), 5, 'the five agreed reactions')
     assert.deepEqual(await bar.locator('.ab-act').evaluateAll(bs => bs.map(b => (b as HTMLElement).dataset.id)), ['channels.react:👀', 'channels.react:👍', 'channels.react:✅', 'channels.react:❌', 'channels.react:❓', 'channels.reply', 'channels.copy-ref', undefined], 'the pins of the preset, then the "⋯"')
+    // What a hover shows, not what a click can reach: the bar has a real width and every pin (and the "⋯") is on screen, inside the bar.
+    const geometry = async (at: Locator = bar) => at.evaluate(hb => {
+      const ab = hb.querySelector<HTMLElement>('.action-bar')!
+      const box = ab.getBoundingClientRect()
+      const buttons = [...ab.querySelectorAll<HTMLElement>('button')].map(b => { const r = b.getBoundingClientRect(); return { id: b.dataset.id ?? 'more', hidden: b.hidden, w: r.width, h: r.height, inside: r.left >= box.left - 0.5 && r.right <= box.right + 0.5 } })
+      return { hbW: hb.getBoundingClientRect().width, barW: box.width, barH: box.height, buttons, tight: ab.classList.contains('ab-tight'), spent: ab.classList.contains('ab-spent') }
+    })
+    const shown = await geometry()
+    assert.ok(shown.hbW > 40 && shown.barW > 40 && shown.barH > 10, `the hover bar has a width: ${JSON.stringify(shown)}`)
+    assert.equal(shown.buttons.length, 8, `five reactions, reply, copy link and "⋯": ${JSON.stringify(shown)}`)
+    assert.ok(shown.buttons.every(b => !b.hidden && b.w > 10 && b.h > 10 && b.inside), `every pin is on screen: ${JSON.stringify(shown)}`)
+    assert.equal(shown.spent, false)
+    // A hand does not jump: it leaves the conversation, comes back over another speech in many small moves, then crosses to the next.
+    const center = async (seq: number): Promise<{ x: number; y: number }> => { const r = (await msg(seq).boundingBox())!; return { x: r.x + r.width * 0.4, y: r.y + Math.min(r.height / 2, 30) } }
+    for (const seq of [s1, s2, s3, s1]) {
+      const head = (await pane.locator('.ch-head').first().boundingBox())!
+      await page.mouse.move(head.x + 20, head.y + head.height / 2)
+      await pane.locator('.ch-hb').waitFor({ state: 'detached' })
+      const at = await center(seq)
+      await page.mouse.move(at.x, at.y, { steps: 12 })
+      await msg(seq).locator('.ch-hb').waitFor({ state: 'visible' })
+      await page.waitForTimeout(300)
+      const again = await geometry(msg(seq).locator('.ch-hb'))
+      assert.ok(again.hbW > 40 && again.barW > 40 && again.buttons.length === 8 && again.buttons.every(b => !b.hidden && b.w > 10 && b.h > 10 && b.inside), `the bar after the hand came back to ${seq}: ${JSON.stringify(again)}`)
+      assert.equal(await msg(seq).locator('.ch-hb').count(), 1, `the bar is on speech ${seq}`)
+    }
+    // The pins the person wrote on the surface (what the app keeps in settings.json) draw the same bar as the preset does.
+    const written = ['channels.react:👀', 'channels.react:👍', 'channels.react:✅', 'channels.react:❌', 'channels.react:❓', 'channels.reply', 'channels.copy-ref', 'channels.pin']
+    await page.evaluate(async pins => { const ui = await window.tether.getUi(); window.tether.setUi({ ...ui, menus: { version: 1, menus: { 'ext:channels:speech': { pins: pins.map(id => ({ id })) } } } }) }, written)
+    for (const seq of [s2, s3]) {
+      await msg(seq).hover()
+      await msg(seq).locator('.ch-hb').waitFor({ state: 'visible' })
+      await page.waitForTimeout(500)
+      const mine = await geometry(msg(seq).locator('.ch-hb'))
+      assert.ok(mine.barW > 40 && mine.buttons.length >= 8 && mine.buttons.every(b => !b.hidden && b.w > 10 && b.h > 10 && b.inside), `the bar with the pins the person wrote, on ${seq}: ${JSON.stringify(mine)}`)
+    }
+    await page.evaluate(async () => { const ui = await window.tether.getUi(); window.tether.setUi({ ...ui, menus: { version: 1, menus: {} } }) })
+    await msg(s2).hover()
     await page.screenshot({ path: join(SHOTS, 'guia-larga-barra.png') })
     await reactPin('✅').click()
     await pillIs(s2, '✅', 1, true)
@@ -374,6 +413,9 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
     // With a mouse the compact bar still comes on hover.
     await msg(s2).hover()
     await msg(s2).locator('.ch-hb').waitFor({ state: 'visible' })
+    await page.waitForTimeout(300)
+    const compact = await geometry(msg(s2).locator('.ch-hb'))
+    assert.ok(compact.barW > 40 && compact.buttons.filter(b => b.id !== 'more').length === 7 && compact.buttons.filter(b => b.id !== 'more').every(b => !b.hidden && b.w > 10 && b.h > 10), `the compact bar on hover has its pins: ${JSON.stringify(compact)}`)
     await pane.evaluate(e => { e.style.width = '900px'; e.style.maxWidth = '900px' })
     await page.waitForFunction(i => !document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('narrow'), id)
     await pane.screenshot({ path: join(SHOTS_NARROW, 'canal-900.png') })
