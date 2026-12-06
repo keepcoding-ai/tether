@@ -22,6 +22,8 @@ export interface QuickLine {
   title: string
   /** True when `title` is not a name (the menu draws it in italics). */
   anonymous?: boolean
+  /** The agent's engine (`SessionRow.kind`), when the line knows it: the menu draws the identity from it if the app has no slot. */
+  engine?: string
   state?: SessionStateId
   stateLabel?: string
   desk?: string
@@ -117,7 +119,7 @@ export function searchModel(rows: readonly SessionRow[], s: SessionsSummary | un
   const lines: QuickLine[] = rows.slice(0, QUICK_SEARCH_LIMIT).map(r => {
     const t = titleOf(r.name, r.start)
     return {
-      kind: 'result', slotId: r.slotId, ...t, state: r.state, stateLabel: SESSION_STATE_LABEL[r.state], desk: deskLabel(r.deskKey, r.deskName),
+      kind: 'result', slotId: r.slotId, ...t, engine: r.kind, state: r.state, stateLabel: SESSION_STATE_LABEL[r.state], desk: deskLabel(r.deskKey, r.deskName),
       when: formatAgo(now - (r.touch ?? r.activity)), button: buttonOf(r.state),
     }
   })

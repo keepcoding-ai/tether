@@ -3650,6 +3650,8 @@ function setupSessionsMenu(): void {
     peekSlot: id => peek(id, $('btn-sessions')),
     openFollow: openPauseDialog,
     openPause: openPauseDialog,
+    slotOf: id => slots.get(id),
+    profileExtensions: profileExtensionsOf,
   })
 }
 
@@ -3664,7 +3666,15 @@ function openPauseDialog(): void {
     titleOf: slotId => { const s = slots.get(slotId); return s ? panelTitle(s) : undefined },
     request: async body => { const r = await window.tether.request(body); return r.t === 'error' ? r.message : undefined },
     openSlot: slotId => openSlot(slotId, true, true),
+    profileExtensions: profileExtensionsOf,
   })
+}
+
+/** A profile's extensions, by id (the agent rows' computer-use seal): an index rebuilt when the profile list is replaced. */
+let profileIndex: { of: Profile[]; byId: Map<string, Profile> } | undefined
+function profileExtensionsOf(profileId: string): Record<string, unknown> | undefined {
+  if (profileIndex?.of !== profiles) profileIndex = { of: profiles, byId: new Map(profiles.map(p => [p.id, p])) }
+  return profileIndex.byId.get(profileId)?.extensions
 }
 
 /** Where a session's tab is ("Mesa 1", "Gaveta", a pad's title), or undefined when it has none. */

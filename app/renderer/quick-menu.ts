@@ -4,10 +4,12 @@
 // costs nothing. Typing searches ALL sessions through the daemon's query (8 results, ended ones included).
 //
 // Invariant: opening and looking never have an effect; every effect is born from a button inside the menu.
-import type { Reply } from '../../src/daemon/protocol.ts'
+import type { Reply, SlotState } from '../../src/daemon/protocol.ts'
 import type { SessionsSummary } from '../../src/daemon/sessions-index.ts'
 import type { SessionRow } from '../../src/daemon/sessions-query.ts'
 import type { RequestBody } from '../shared/api.ts'
+import { agentRowOf, identityMark, identityOf, rowSeals, slotRowInput, type ProfileExtensionsOf } from './agent-identity.ts'
+import { emblemOfPanel } from './tab-emblems.ts'
 import { PROBE_TIMEOUT_MS, QUICK_SEARCH_LIMIT, menuFor, searchModel, type ProbeOutcome, standingModel, type QuickLine, type QuickModel } from './quick-menu-rules.ts'
 
 export interface QuickMenuHost {
@@ -20,6 +22,10 @@ export interface QuickMenuHost {
   openFollow(): void
   /** The polite pause (its own preview of who receives the request, and its confirmation). */
   openPause(): void
+  /** The slot the app holds for a session (its identity and state seals); absent or undefined: the line draws what it knows. */
+  slotOf?(slotId: string): SlotState | undefined
+  /** A profile's extensions (computer use reads them). */
+  profileExtensions?: ProfileExtensionsOf
 }
 
 export interface QuickMenu {
@@ -78,7 +84,18 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
 
   const model = (): QuickModel => (text.trim() ? searchModel(results, summary, Date.now()) : standingModel(summary, Date.now()))
 
-  function lineEl(l: QuickLine): HTMLElement {
+  /** The agent's identity (left of the name) and state seals (end of the line), read from its slot; the dot keeps the state. */
+  function agentParts(l: QuickLine, slotId: string, now: number): { mark?: HTMLElement; seals?: HTMLElement } {
+    const slot = host.slotOf?.(slotId)
+    if (slot) {
+      const row = agentRowOf(slotRowInput(slot, host.profileExtensions, { ...(l.anonymous ? {} : { name: l.title }), state: false }), now)
+      return { mark: identityMark(row.identity), seals: rowSeals(row.seals) }
+    }
+    if (!l.engine) return {}
+    return { mark: identityMark(identityOf({ kind: l.engine, name: l.anonymous ? '?' : l.title, seed: slotId, emblem: emblemOfPanel(slotId) })) }
+  }
+
+  function lineEl(l: QuickLine, now: number): HTMLElement {
     const row = el('div', `qm-row ${l.kind}${l.state ? ` st-${l.state}` : ''}`)
     const go = el('button', 'qm-go')
     go.type = 'button'
@@ -95,9 +112,12 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
     const tx = el('span', 'tx')
     const l1 = el('span', 'l1')
     const tt = el('span', `tt${l.anonymous ? ' anon' : ''}`, l.title)
+    const agent = l.slotId ? agentParts(l, l.slotId, now) : {}
+    if (agent.mark) l1.append(agent.mark)
     l1.append(tt)
     if (l.kind !== 'calling') l1.append(el('span', 'w', l.stateLabel))
     l1.append(el('span', 'cw', `${l.desk} · ${l.when}`))
+    if (agent.seals) l1.append(agent.seals)
     tx.append(l1)
     if (l.kind === 'calling') {
       const ask = el('span', 'ask')
@@ -130,7 +150,8 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
     sum.hidden = !m.summary
     sum.textContent = m.summary
     sum.title = 'Abrir o acompanhamento'
-    listEl.replaceChildren(...m.lines.map(lineEl))
+    const now = Date.now()
+    listEl.replaceChildren(...m.lines.map(l => lineEl(l, now)))
     empty.hidden = !m.empty
     empty.textContent = m.empty ?? ''
     footer.replaceChildren(...m.footer.map(f => {
