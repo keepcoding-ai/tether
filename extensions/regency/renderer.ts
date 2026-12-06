@@ -3,6 +3,7 @@
 // only mark the pane dirty; one animation frame repaints it, and only while the Regency is the visible desk.
 import type { ContextMenuItem, ContextMenuRow, Disposable, TetherUi, TreePane, WakeAnswer } from '../../app/renderer/ext-api.ts'
 import type { IdentityInput } from '../../app/renderer/agent-identity.ts'
+import { hueOf } from '../../app/renderer/agent-hue.ts'
 import { GO_DESK_LABEL } from '../../app/renderer/manager-menu-rules.ts'
 import { afarBadge, afarShotLeft, afarTypingLeft, type AfarFact } from '../../app/renderer/afar-rules.ts'
 import type { HueName } from '../../app/shared/palette.ts'
@@ -76,7 +77,7 @@ export function activate(ui: TetherUi): Disposable[] {
 
   const agentRefs = (): AgentRef[] => ui.agents.list().filter(a => a.placed !== false).map(a => {
     const emblem = ui.panes.personEmblem(a.paneId)
-    return { id: a.paneId, kind: a.kind, name: a.name, ...(emblem ? { emblem: { name: emblem.name, color: emblem.color, icon: emblem.icon } } : {}) }
+    return { id: a.paneId, kind: a.kind, name: a.name, hue: hueOf(a.paneId), ...(emblem ? { emblem: { name: emblem.name, color: emblem.color, icon: emblem.icon } } : {}) }
   })
 
   /** The ended sessions of the core's list, read again only when it says it changed (the core scans the slots to make it). */

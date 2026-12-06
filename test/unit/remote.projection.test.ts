@@ -119,6 +119,16 @@ describe('projections by allow list', () => {
     assert.equal(has(remoteInputOf({ slots: [slot] })), false, "the Regency's floor for a remote screen keeps none of it either")
   })
 
+  test("the Regency's published tree carries the hue each agent wears, only when it is a hue", () => {
+    const base = { desks: { desks: [] }, owners: { desk: {}, pane: {} }, channels: [], channelMarks: {}, since: {}, collapsed: [] }
+    const agents = [
+      { id: 'a1', kind: 'claude', name: 'A', hue: 200 }, { id: 'a2', kind: 'claude', name: 'B', hue: 400 },
+      { id: 'a3', kind: 'claude', name: 'C', hue: 1.5 }, { id: 'a4', kind: 'claude', name: 'D' },
+    ]
+    const tree = publishedTreeOf({ ...base, agents } as unknown as RegencyInput)
+    assert.deepEqual(tree.agents.map(a => a.hue), [200, undefined, undefined, undefined])
+  })
+
   test("the Regency's published tree: no env, profile or path the app holds is published, kept or read back", async () => {
     // Every object of the entry carries fields the app might hold beside the allowed ones (an env, a profile, args, a
     // folder, a later field); the allow list copies none of them, the app sends none, tetherd keeps and gives none.

@@ -13,8 +13,10 @@
 // (`talkOnly`); with the channels' scope it also manages the channel (RR5, fio-spec 18: calling, muting, taking out,
 // closing, reopening, closing a poll) through channel-afar.ts, by the view's own commands and dialogs (`manageAfar`).
 import type { IdentityInput } from '../../../app/renderer/agent-identity.ts'
+import { bindChosenHue, hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { ContextMenuEntry, PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import { HUE_NAMES } from '../../../app/shared/palette.ts'
+import type { PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import type { ChannelSummary, MemberInfo, MessageReactions, PollState } from '../../../extensions/channels/daemon/requests.ts'
 import type { ChannelMarks } from '../../../extensions/channels/mark-board.ts'
 import type { Line } from '../../../extensions/channels/rules.ts'
@@ -377,6 +379,38 @@ export function emblemOf(agent: AgentRef | undefined): PaneEmblem | undefined {
   return e && color ? { name: e.name, color, icon: e.icon } : undefined
 }
 
+/** What an identity piece needs of an agent the house published: its engine, name, emblem and the hue it wears (chosen, else the automatic one). */
+export function identityInputOf(agent: AgentRef): IdentityInput {
+  return { kind: agent.kind, name: agent.name, seed: agent.id, emblem: emblemOf(agent), ...(agent.hue !== undefined ? { hue: agent.hue } : {}) }
+}
+
+/**
+ * Tells the app's hue helper (agent-hue.ts) where the chosen hues are from afar: the house's agents. Every shared piece that
+ * asks `hueOf(slotId)` (the channel's pane, the seals) then draws the colour the person chose, as in the app. The index is
+ * rebuilt only when the house hands another list of agents.
+ */
+export function bindHouseHues(house: RemoteHouse): void {
+  let list: readonly AgentRef[] | undefined
+  let byId = new Map<string, number | undefined>()
+  bindChosenHue(id => {
+    const agents = house.input().agents
+    if (agents !== list) { list = agents; byId = new Map(agents.map(a => [a.id, a.hue])) }
+    return byId.get(id)
+  })
+}
+
+/** What the house's tree says of each pane (by pane = agent slot id), as the state reads it; the desk's own sleep comes apart. */
+export function paneFactsOf(input: Pick<RegencyInput, 'desks'>): Map<string, Omit<PaneStateFacts, 'deskAsleep'>> {
+  const out = new Map<string, Omit<PaneStateFacts, 'deskAsleep'>>()
+  for (const d of input.desks.desks) for (const p of d.panes) out.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, exited: p.exited })
+  return out
+}
+
+/** The rows of a picker of agents wear the hue each agent wears now (the person's choice, else the automatic one), as in the app. */
+export function wearHues<T extends { value: string; hue?: number | undefined }>(items: readonly T[]): T[] {
+  return items.map(it => (it.hue === undefined ? it : { ...it, hue: hueOf(it.value) }))
+}
+
 // ---------------------------------------------------------------- the channel's view
 
 const NOTHING = { dispose: (): void => {} }
@@ -622,7 +656,7 @@ export function remoteRegencyHost(house: RemoteHouse, parts: RemoteRegencyParts)
   }
   const identity = (paneId: string): IdentityInput | undefined => {
     const a = house.input().agents.find(x => x.id === paneId)
-    return a ? { kind: a.kind, name: a.name, seed: a.id, emblem: emblemOf(a) } : undefined
+    return a ? identityInputOf(a) : undefined
   }
   const openChannels = (): ChannelSummary[] => house.input().channels.filter(c => !c.closed)
   const manage = parts.manage

@@ -6,6 +6,8 @@
 // (a desk), and a desk's name and colour.
 import type { PickItem as ListItem, PickManySpec, PickSpec } from '../../../app/renderer/ext-api.ts'
 import { HUE_NAMES, type HueName } from '../../../app/shared/palette.ts'
+import { identityMark, identityOf, letterSquare } from '../../../app/renderer/agent-identity.ts'
+import { PANE_STATE_TEXT } from '../../../app/shared/pane-state.ts'
 import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import { PROOF_LINE, reasonCheck, type Question } from './manage-rules.ts'
@@ -206,12 +208,30 @@ function pickRows<T>(list: HTMLElement, items: readonly ListItem<T>[], row: (it:
   list.replaceChildren(...out)
 }
 
-/** An agent's initial in the row's icon place, as the app's picker draws it (its hue is the app's palette, not a token: plain here). */
-function rowMark(it: ListItem<unknown>): HTMLElement | undefined {
+/**
+ * The row's mark, as the app's picker draws an agent: the emblem the agent wears, else its initial in the hue it wears, with
+ * the engine's seal on the corner (agent-identity.ts, the compact form). A row with no engine keeps just the initial's square.
+ */
+function rowMark(it: Pick<ListItem<unknown>, 'engine' | 'emblem' | 'letter' | 'hue' | 'value'>): HTMLElement | undefined {
+  if (it.engine !== undefined) {
+    return identityMark(identityOf({
+      kind: it.engine, name: it.letter ?? '', seed: typeof it.value === 'string' ? it.value : '',
+      emblem: it.emblem, ...(it.hue !== undefined ? { hue: it.hue } : {}),
+    }), { compact: true })
+  }
+  if (it.emblem) return identityMark(identityOf({ kind: '', name: it.letter ?? '', seed: '', emblem: it.emblem }), { compact: true })
   if (!it.letter) return undefined
-  const m = el('span', 'rr-ask-mk', it.letter.charAt(0))
-  m.setAttribute('aria-hidden', 'true')
-  return m
+  return letterSquare(it.letter.charAt(0), it.hue ?? 0)
+}
+
+/** The state of the agent a row stands for, at the row's right end (app/shared/pane-state.ts): a dot, or the moon for a sleeper. */
+function rowState(it: Pick<ListItem<unknown>, 'state'>): HTMLElement | undefined {
+  if (!it.state) return undefined
+  const s = el('span', `rr-ask-state ${it.state}`)
+  s.title = PANE_STATE_TEXT[it.state]
+  s.setAttribute('role', 'img')
+  s.setAttribute('aria-label', PANE_STATE_TEXT[it.state])
+  return s
 }
 
 /** The items of a spec, as they are or as its reader gives them. */
@@ -235,6 +255,8 @@ export async function pickList<T>(tier: Tier, spec: PickSpec<T>): Promise<T | un
         if (mk) b.append(mk)
         b.append(el('span', 'rr-ask-ol', it.label))
         if (it.detail) b.append(el('span', 'rr-ask-od', it.detail))
+        const st = rowState(it)
+        if (st) { b.append(st); if (it.state === 'asleep') b.classList.add('asleep') }
         b.addEventListener('click', () => done(it.value))
         return b
       })
@@ -283,6 +305,8 @@ export async function pickMany<T>(tier: Tier, spec: PickManySpec<T>): Promise<T[
         if (mk) b.append(mk)
         b.append(el('span', 'rr-ask-ol', it.label))
         if (it.detail) b.append(el('span', 'rr-ask-od', it.detail))
+        const st = rowState(it)
+        if (st) { b.append(st); if (it.state === 'asleep') b.classList.add('asleep') }
         b.addEventListener('click', () => {
           if (marked.has(i)) marked.delete(i); else marked.add(i)
           b.setAttribute('aria-checked', String(marked.has(i)))
@@ -320,7 +344,11 @@ function filterField(placeholder: string, paint: (q: string) => void): HTMLEleme
   return label
 }
 
-export interface PickItem { value: string; label: string; detail?: string; color?: string; title?: string }
+export interface PickItem {
+  value: string; label: string; detail?: string; color?: string; title?: string
+  /** An agent's row: its engine, emblem, initial and hue (the identity's), and its state at the right end. */
+  engine?: ListItem<string>['engine']; emblem?: ListItem<string>['emblem']; letter?: string; hue?: number; state?: ListItem<string>['state']
+}
 
 /** A list to choose one from (the desk a pane goes to, the desk a session reopens in); the cancel at its foot. */
 export function pick(tier: Tier, title: string, items: readonly PickItem[], o: { note?: string; empty: string; cancel?: string }): Promise<string | undefined> {
@@ -338,8 +366,12 @@ export function pick(tier: Tier, title: string, items: readonly PickItem[], o: {
         sw.style.setProperty('--rr-desk', `var(--x-${it.color}, var(--accent))`)
         b.append(sw)
       }
+      const mk = rowMark(it)
+      if (mk) b.append(mk)
       b.append(el('span', 'rr-ask-ol', it.label))
       if (it.detail) b.append(el('span', 'rr-ask-od', it.detail))
+      const st = rowState(it)
+      if (st) { b.append(st); if (it.state === 'asleep') b.classList.add('asleep') }
       b.addEventListener('click', () => done(it.value))
       list.append(b)
     }

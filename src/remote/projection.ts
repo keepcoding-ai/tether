@@ -815,7 +815,7 @@ export interface RemoteChannel {
   starred?: true
 }
 export interface RemoteChannelMarks { unread: number; toMe: number; asks: number; owed: number; first?: { why: (typeof FIRST_WHY)[number]; text: string } }
-export interface RemoteAgent { id: string; kind: string; name: string; emblem?: { name: string; color: string; icon: string }; folderLabel?: string }
+export interface RemoteAgent { id: string; kind: string; name: string; emblem?: { name: string; color: string; icon: string }; hue?: number; folderLabel?: string }
 export interface RemoteClosed { slotId: string; kind: string; name: string; title?: string; endedAt?: string }
 /** The entry of the Regency's model as a device gets it: the shape of RegencyInput (extensions/regency/model.ts), field by field. */
 export interface RemoteRegencyInput {
@@ -917,6 +917,7 @@ function remoteAgent(v: unknown, home: string | undefined): RemoteAgent {
     { id: idOf(a.id), kind: short(a.kind), name: label(a.name, 64, home) },
     {
       emblem: a.emblem ? { name: label(e.name, 128, home), color: short(e.color), icon: short(e.icon) } : undefined,
+      hue: int(a.hue, 0, 359),
       // Only the label: whatever arrives is cut to its last path segment, so no path leaves the machine.
       folderLabel: typeof a.folderLabel === 'string' ? (label(a.folderLabel.split(/[\\/]/).filter(Boolean).pop() ?? '', 64, home) || undefined) : undefined,
     },

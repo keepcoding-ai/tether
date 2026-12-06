@@ -53,6 +53,8 @@ export interface AgentRef {
   kind: string
   name: string
   emblem?: { name: string; color: string; icon: string }
+  /** The hue the agent wears (0-359): the one the person chose in "Cor…", else the automatic one. A remote screen draws its letter with it. */
+  hue?: number
   /** The LABEL of the agent's folder (last segment of its path), never the path. */
   folderLabel?: string
 }

@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import type { HistoryPage, MembersAnswer } from '../../extensions/channels/renderer/view-model.ts'
 import { fakeHouse } from '../../remote/web/bench/page/fake.ts'
 import {
-  RemoteHouse, SourceRefused, emblemOf, remoteChannelHost, remoteRegencyHost, sealSays, type PageAnswer, type PageLine, type RemoteNotice, type RemoteSource, type RemoteTalk,
+  RemoteHouse, SourceRefused, emblemOf, identityInputOf, paneFactsOf, wearHues, remoteChannelHost, remoteRegencyHost, sealSays, type PageAnswer, type PageLine, type RemoteNotice, type RemoteSource, type RemoteTalk,
 } from '../../remote/web/src/host.ts'
 
 const tick = (): Promise<void> => new Promise(done => setTimeout(done, 0))
@@ -332,5 +332,21 @@ describe('the Regency\'s host over the house', () => {
     assert.equal(emblemOf({ id: 'a', kind: 'claude', name: 'a', emblem: { name: 'x', color: 'red;background:url(x)', icon: 'wrench' } }), undefined)
     assert.equal(emblemOf({ id: 'a', kind: 'claude', name: 'a' }), undefined)
     assert.equal(emblemOf(undefined), undefined)
+  })
+
+  test('an agent is drawn with the hue it wears: the published one wins, the emblem comes along, no hue stays absent', () => {
+    assert.deepEqual(
+      identityInputOf({ id: 'a', kind: 'codex', name: 'Rev', hue: 200, emblem: { name: 'Rev', color: 'purple', icon: 'wrench' } }),
+      { kind: 'codex', name: 'Rev', seed: 'a', emblem: { name: 'Rev', color: 'purple', icon: 'wrench' }, hue: 200 },
+    )
+    assert.equal('hue' in identityInputOf({ id: 'a', kind: 'claude', name: 'a' }), false)
+  })
+
+  test("a picker's rows wear the hue of the agent (the bound one), and the tree's facts say each pane's state", () => {
+    const bound = wearHues([{ value: 'x', hue: 1 }, { value: 'y' }])
+    assert.equal(bound[1]!.hue, undefined, 'a row with no hue (no letter) is left alone')
+    assert.equal(typeof bound[0]!.hue, 'number')
+    const facts = paneFactsOf({ desks: { desks: [{ id: 'd', name: 'D', color: 'blue', kind: 'queue', asleep: false, panes: [{ id: 'p', type: 'agent', icon: 'claude', title: 'P', busy: true }] }] } })
+    assert.equal(facts.get('p')?.busy, true)
   })
 })
