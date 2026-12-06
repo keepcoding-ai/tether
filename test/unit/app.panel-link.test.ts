@@ -227,6 +227,25 @@ describe('panel link logic with a fake connection', () => {
     link.stop()
   })
 
+  test('resuming a paused slot settles once what it missed was delivered (and at once when nothing was paused)', async () => {
+    // The host answers the resume late (a real pipe round trip): the resume must wait for it.
+    const late = (r: { scrollback: string; off: number; epoch: string }) => new Promise((ok) => setTimeout(() => ok(r), 20)) as unknown as typeof r
+    const c = fake((b) => ((b as { from?: number }).from === undefined ? { scrollback: 'AB', off: 2, epoch: 'e' } : late({ scrollback: 'CD', off: 4, epoch: 'e' })))
+    let got = ''
+    const link = new PanelLink({ pipe: 'x', onData: (_i, d) => { got += d }, open: async () => c })
+    await link.start()
+    await link.attach('s')
+    await sleep(0)
+    await link.setPaused('s', true)
+    c.fire('data', 's', 'CD', 4) // missed while paused
+    assert.equal(got, '')
+    await link.setPaused('s', false)
+    assert.equal(got, 'CD', 'settled after the delta was delivered')
+    await link.setPaused('s', false) // not paused: settles at once
+    await link.setPaused('other', false)
+    link.stop()
+  })
+
   const reply = () => ({ scrollback: '', off: 0, epoch: 'e' })
 
   test('input written while the link is down is queued and goes out in order after the reconnection', async () => {

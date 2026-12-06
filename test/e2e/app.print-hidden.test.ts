@@ -7,9 +7,11 @@
 //   1. reload with the program writing in a hidden tab: the new pane mounts out of view and cannot measure (display:none);
 //      it must not impose a size on the pty (xterm's default 80×24 did, through the attach), and once shown the buffer has
 //      no footer copy and every paragraph once, in order;
-//   2. a pane on a hidden desk while the window shrinks: it measures its grid with the cell of the renderer it has in
-//      view (WebGL), not with the DOM renderer xterm falls back to out of view, so it gets the columns a pane in view gets.
-//      (Its buffer is printed, not asserted: see the note in the test.)
+//   2. a pane on a hidden desk while the window shrinks: out of view it keeps the grid it had (its output is paused, so
+//      a reflow now would put the output it missed, made at the old size, over a screen already reflowed: lines of the
+//      history were lost); once shown, after that output is written, it takes the grid a pane in view gets. Every
+//      paragraph once, in order; the footer lines left are the same the same shrink leaves in view (the program erases
+//      by the lines it drew, which the reflow of a shrink makes too few: the program's own, not the pane's).
 // Isolation: private TETHER_HOME (OS temp) and TETHER_PIPE; every kill by identity; hidden windows.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -108,10 +110,17 @@ function sizesSeen(log: string): string[] {
   return readFileSync(log, 'utf8').split('\n').map(l => /^\d+ (?:start|resize) (\d+x\d+)$/.exec(l)?.[1]).filter((x): x is string => !!x)
 }
 
+const footerLines = (text: string): string[] => text.split('\n').filter(l => l.includes('FOOTER'))
+
 /** The buffer has no footer left behind and every paragraph once, in order (its END marker), up to the program's DONE. */
 function assertPrinted(text: string, paragraphs: number, what: string): void {
-  const footers = text.split('\n').filter(l => l.includes('FOOTER'))
+  const footers = footerLines(text)
   assert.equal(footers.length, 0, `${what}: ${footers.length} footer line(s) left in the buffer, e.g. ${JSON.stringify(footers.slice(0, 3))}`)
+  assertParagraphs(text, paragraphs, what)
+}
+
+/** Every paragraph once, in order (its END marker), up to the program's DONE. */
+function assertParagraphs(text: string, paragraphs: number, what: string): void {
   const ends = text.match(/END\d{4}/g) ?? []
   const want = Array.from({ length: paragraphs }, (_, i) => `END${String(i + 1).padStart(4, '0')}`)
   assert.deepEqual(ends, want, `${what}: every paragraph once, in order`)
@@ -149,7 +158,7 @@ test('print: a reload with a program writing in a hidden tab leaves its buffer a
   } finally { await close(s) }
 })
 
-test('print: a pane on a hidden desk measures with the cell it has in view when the window shrinks', { timeout: 240_000 }, async () => {
+test('print: a pane on a hidden desk keeps its grid while the window shrinks and takes the new one once shown, after what it missed', { timeout: 240_000 }, async () => {
   const s = await open('print-desk')
   try {
     const a = await shell(s)
@@ -159,14 +168,17 @@ test('print: a pane on a hidden desk measures with the cell it has in view when 
     const desks = await s.page.evaluate(() => window.__tether.desks())
     const deskA = desks.find(d => d.panes.includes(a))!.id
     const deskB = desks.find(d => d.panes.includes(b))!.id
+    const shrink = (): Promise<void> => s.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]!; const [x, y] = w.getSize(); w.setSize(x! - 200, y!) })
     await s.page.evaluate(id => window.__tether.switchDesk(id), deskA)
     await sleep(1500)
+    const before = await size(s, a)
+    assert.ok(before && before.cols > 100, `the pane measured its grid in view (${JSON.stringify(before)})`)
     const ticks = 400
     const log = await runProgram(s, a, ticks)
     await sleep(1000)
     await s.page.evaluate(id => window.__tether.switchDesk(id), deskB)
-    await sleep(1500) // desk A out of view: its terminal released WebGL (DOM renderer now)
-    await s.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]!; const [x, y] = w.getSize(); w.setSize(x! - 200, y!) })
+    await sleep(1500) // desk A out of view (reported after HIDE_DELAY_MS): its output paused, its WebGL released
+    await shrink()
     await sleep(1500)
     const hiddenA = await size(s, a)
     const shownB = await size(s, b)
@@ -175,13 +187,27 @@ test('print: a pane on a hidden desk measures with the cell it has in view when 
     await sleep(800)
     const shownA = await size(s, a)
     const seen = sizesSeen(log)
-    console.log(`after the shrink: hidden pane ${hiddenA?.cols}x${hiddenA?.rows}, pane in view ${shownB?.cols}x${shownB?.rows}, hidden pane once shown ${shownA?.cols}x${shownA?.rows}; sizes the program saw: ${seen.join(' → ')}`)
-    assert.deepEqual(hiddenA, shownB, 'out of view, the pane measured the grid a pane in view of the same width has')
-    assert.deepEqual(shownA, shownB, 'back in view, the size stays')
-    // Not asserted: the buffer here. A pane out of view receives no output (hiddenPanes) yet its xterm resizes at once, so
-    // what the program wrote at the old width before it saw the resize lands after the reflow: a footer copy can stay.
     const text = await s.page.evaluate(id => window.__tether.text(id), a)
-    console.log(`footer lines left after a resize out of view (informational): ${text.split('\n').filter(l => l.includes('FOOTER')).length}`)
+    console.log(`in view ${before.cols}x${before.rows}; after the shrink: hidden pane ${hiddenA?.cols}x${hiddenA?.rows}, pane in view ${shownB?.cols}x${shownB?.rows}, hidden pane once shown ${shownA?.cols}x${shownA?.rows}; sizes the program saw: ${seen.join(' → ')}; footer lines left: ${footerLines(text).length}`)
+    assert.deepEqual(hiddenA, before, 'out of view, the pane keeps the grid it had in view (never resized, never unmeasured)')
+    assert.deepEqual(shownA, shownB, 'back in view, it takes the grid a pane in view of the same width has')
+    assert.deepEqual(seen, [`${before.cols}x${before.rows}`, `${shownA!.cols}x${shownA!.rows}`], 'the program saw the old grid, then the new one once (when the pane was shown)')
+    assertParagraphs(text, ticks / 5, 'after a shrink out of view')
+
+    // The same shrink with the pane in view (desk B): the footer lines it leaves are the program's (erase by the lines it
+    // drew, too few after the reflow), and a shrink out of view must leave no more than that.
+    const inViewTicks = 150
+    await s.page.evaluate(id => window.__tether.switchDesk(id), deskB)
+    await sleep(1500)
+    const logB = await runProgram(s, b, inViewTicks)
+    await sleep(2500)
+    await shrink()
+    await s.page.waitForFunction(id => window.__tether.text(id).includes('DONE'), b, { timeout: 40_000 })
+    await sleep(800)
+    const textB = await s.page.evaluate(id => window.__tether.text(id), b)
+    console.log(`the same shrink in view: sizes the program saw: ${sizesSeen(logB).join(' → ')}; footer lines left: ${footerLines(textB).length}`)
+    assertParagraphs(textB, inViewTicks / 5, 'after a shrink in view')
+    assert.equal(footerLines(text).length, footerLines(textB).length, 'a shrink out of view leaves the footer lines the same shrink leaves in view')
   } finally { await close(s) }
 })
 

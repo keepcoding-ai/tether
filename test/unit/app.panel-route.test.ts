@@ -6,6 +6,7 @@ import { describe, test } from 'node:test'
 import { PanelRouter, TERMINAL_RESET, type RouteLink } from '../../app/main/panel-route.ts'
 import type { Reply, SlotState } from '../../src/daemon/protocol.ts'
 import type { RequestBody } from '../../app/shared/api.ts'
+import { PANE_SHOWN_MARK } from '../../app/shared/pane-shown.ts'
 
 const tick = (): Promise<void> => new Promise((r) => setImmediate(r))
 
@@ -25,7 +26,13 @@ class FakeLink implements RouteLink {
   writeOk = true
   paused = new Set<string>()
   pauses: [string, boolean][] = []
-  setPaused(id: string, paused: boolean): void { this.pauses.push([id, paused]); if (paused) this.paused.add(id); else this.paused.delete(id) }
+  /** What a resume returns (the link settles it once the missed output was delivered). */
+  resume: () => Promise<void> = () => Promise.resolve()
+  setPaused(id: string, paused: boolean): Promise<void> {
+    this.pauses.push([id, paused])
+    if (paused) { this.paused.add(id); return Promise.resolve() }
+    return this.paused.delete(id) ? this.resume() : Promise.resolve()
+  }
   has(id: string): boolean { return this.attached.has(id) }
   async attach(id: string, from?: number): Promise<{ scrollback: string }> {
     if (!this.connected) throw new Error('down')
@@ -228,6 +235,39 @@ describe('PanelRouter', () => {
       t.router.setVisible('s1', true)
       t.router.setVisible('s1', false)
       assert.equal(t.link.paused.has('s1'), false)
+    })
+
+    test('showing a pane marks the end of what it missed: after the resume of a paused pane, at once for any other', async () => {
+      const t = setup(() => hostedReply())
+      await attach(t)
+      t.router.setVisible('s1', false)
+      assert.deepEqual(t.out, [], 'hiding marks nothing')
+      let settle!: () => void
+      t.link.resume = () => new Promise<void>((r) => { settle = () => { t.router.onLinkData('s1', 'MISSED'); r() } })
+      t.router.setVisible('s1', true)
+      await tick()
+      assert.deepEqual(t.out, [], 'the mark waits for the resume')
+      settle()
+      await tick()
+      assert.deepEqual(t.out, [['s1', 'MISSED'], ['s1', PANE_SHOWN_MARK]], 'the missed output, then the mark')
+      t.router.setVisible('s1', true)
+      assert.deepEqual(t.out.at(-1), ['s1', PANE_SHOWN_MARK], 'not paused (shown again): marked at once')
+      const p = setup(() => plainReply())
+      await attach(p)
+      p.router.setVisible('s1', false)
+      p.router.setVisible('s1', true)
+      assert.deepEqual(p.out, [['s1', PANE_SHOWN_MARK]], 'an in-process pane: marked at once')
+      const n = setup(() => hostedReply())
+      n.router.setVisible('s1', true)
+      assert.deepEqual(n.out, [], 'a pane the window has not attached: nothing to mark')
+    })
+
+    test('hiddenPanes off: a shown pane is marked at once (nothing was paused)', async () => {
+      const t = setup(() => hostedReply(), () => false)
+      await attach(t)
+      t.router.setVisible('s1', false)
+      t.router.setVisible('s1', true)
+      assert.deepEqual(t.out, [['s1', PANE_SHOWN_MARK]])
     })
 
     test('an in-process pane is never touched by visibility; detach forgets the hidden mark', async () => {
