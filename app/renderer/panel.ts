@@ -316,22 +316,6 @@ export class VisibilityReporter implements ViewTracker {
     this.set(this.read())
   }
 
-  /**
-   * The element was just put on screen (dockview appended the active tab's content, in the task of the click): read it now,
-   * the intersection measured from its box. The IntersectionObserver's report comes in a task after the frame that already
-   * shows the tab, so that frame would paint a terminal not yet told it is in view (no WebGL, rows held: an empty area).
-   * Told now, the terminal draws before that frame (WebglSlot.setVisible paints at once). The observer's later report
-   * agrees (or corrects). One box and style read per tab shown.
-   */
-  shownNow(): void {
-    if (this.disposed) return
-    if (this.observing) {
-      const r = this.el.getBoundingClientRect()
-      this.intersecting = r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight
-    }
-    this.refresh()
-  }
-
   /** Says the current state again when it is hidden (the main starts a pane visible; on a fresh attach it must hear "hidden" again). */
   resend(): void {
     if (!this.visible && !this.timer) { this.told = undefined; this.tell(false) }
@@ -863,12 +847,6 @@ export class TerminalPanel implements IContentRenderer {
     term.write(data)
     if (!this.ready && data.length > 0) this.markReady()
   }
-
-  /**
-   * dockview shows this tab's content (a tab switch; PaneShell forwards it while the content is home): the terminal is told
-   * it is in view now, not when the IntersectionObserver reports a frame later (VisibilityReporter.shownNow).
-   */
-  onShow(): void { this.visibility?.shownNow() }
 
   /** Focuses the xterm when there is one; a pane that mounts while active takes the focus then (mountTerm). */
   focus(): void { this.term?.focus() }
