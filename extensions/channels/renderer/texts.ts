@@ -626,16 +626,20 @@ export const READ_TEXT = {
   copiedMarkdown: 'Fala copiada como markdown',
 } as const
 
-/** The words of the search bar of a channel (Ctrl+F): find-bar.ts draws them, find-rules.ts words the counter. */
+/** The words of the search of a channel (Ctrl+F or the header's lupa): find-bar.ts draws them, find-rules.ts words the counter. */
 export const FIND_TEXT = {
   label: 'Buscar na conversa',
-  placeholder: 'Buscar na conversa (de:Nome filtra por autor)',
-  next: 'Próximo resultado',
-  prev: 'Resultado anterior',
-  close: 'Fechar busca',
-  none: 'Nenhum resultado',
-  older: 'Procurar em mensagens mais antigas',
-  searching: 'Procurando em mensagens mais antigas…',
-  endOfHistory: 'Fim do histórico: nada mais antigo.',
-  counter: (at: number, total: number): string => `${at} de ${total}`,
+  placeholder: 'Buscar na conversa · de:Nome · hoje · 7d · 📌',
+  close: 'Sair da busca',
+  headBtn: 'Buscar na conversa (Ctrl+F)',
+  none: 'Nenhuma mensagem',
+  count: (n: number): string => (n === 1 ? '1 mensagem' : `${n} mensagens`),
+  caseTip: 'Diferenciar maiúsculas de minúsculas',
+  wordTip: 'Palavra inteira',
+  regexTip: 'Expressão regular',
+  badRegex: 'Expressão inválida',
+  searching: 'buscando em mensagens antigas…',
+  older: 'Continuar buscando',
+  olderTip: 'Continuar a procurar em mensagens mais antigas',
+  nothingHere: 'Nenhuma mensagem com esse filtro',
 } as const

@@ -22,7 +22,7 @@ import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
   type PollCard, type PollOpenView, type PollState,
 } from './polls.ts'
-import { AMEND_TEXT, amendWhy, ICON, PIN_TEXT, READ_TEXT, READERS_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog, unpinAllDialog } from './texts.ts'
+import { AMEND_TEXT, amendWhy, FIND_TEXT, ICON, PIN_TEXT, READ_TEXT, READERS_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog, unpinAllDialog } from './texts.ts'
 import {
   announceText, applyReaction, emojiKeyHint, FIVE, minesOf, msgAria, otherEmoji, pillAria, pillsOf, pillsSummary, pillTitle, pushRecent, readRecents, refusalText, seesNextText, splitPills, whoText,
   type Pending, type Pill, type Tallies,
@@ -48,6 +48,7 @@ import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
+import type { ExitPlan } from './find-rules.ts'
 import { filterPins, groupByDay, hueOfName, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, jumpPill, speechAsMarkdown } from './reading-rules.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
@@ -375,10 +376,15 @@ export function createChannelViews(host: ChannelHost) {
     private readonly find = createFindBar({
       host: this.conv,
       msgs: this.msgs,
-      lines: () => this.timeline.lines,
+      pinned: () => new Set(this.pins.map(p => p.seq)),
       more: () => this.timeline.more,
+      firstSeq: () => this.timeline.lines[0]?.seq,
       loadOlder: () => this.loadOlder(),
       disposed: () => this.disposed,
+      position: () => ({ scrollTop: this.visible() ? this.msgs.scrollTop : this.lastTop, stick: this.stick }),
+      repaint: anchor => this.paintFound(anchor),
+      leave: plan => this.leaveFind(plan),
+      changed: open => { this.findBtn?.classList.toggle('on', open); this.findBtn?.setAttribute('aria-pressed', String(open)) },
       fallbackFocus: () => { if (!this.isClosed() && this.composerSlot.contains(this.composer.element)) this.composer.focus(); else this.msgs.focus({ preventScroll: true }) },
     })
     private readonly side = el('div', 'ch-members')
@@ -390,6 +396,8 @@ export function createChannelViews(host: ChannelHost) {
     /** Until when an emptied list moves the focus to the accent (set by "Tirar"; 0 = not waiting). */
     private joinFocusUntil = 0
     private endBtn: HTMLButtonElement | undefined
+    /** The header's lupa: opens the search (and shows it open). */
+    private findBtn: HTMLButtonElement | undefined
     /** The bar's "⋯": a view that manages from afar gets it when its host says so (`manageAfar`), at a paint of the bar. */
     private moreBtn: HTMLButtonElement | undefined
     /** Whether the empty state ("Ninguém no canal ainda.") was drawn last, to repaint the conversation when it flips. */
@@ -726,6 +734,8 @@ export function createChannelViews(host: ChannelHost) {
      */
     private checkSeen(): void {
       if (!this.loaded || this.disposed || !this.visible()) return
+      // The filtered conversation is not the end: what is not drawn must not be taken as seen.
+      if (this.find.isFiltering()) return
       if (!document.hasFocus() || document.visibilityState !== 'visible') return
       const asks = marks.asksOf(this.channelId)
       if (this.stick) {
@@ -865,8 +875,6 @@ export function createChannelViews(host: ChannelHost) {
       if (olderCursor(this.timeline, this.floor) === undefined || this.loadingOlder || this.disposed) return
       this.loadingOlder = true
       const m = this.msgs
-      const oldHeight = m.scrollHeight
-      const oldTop = m.scrollTop
       try {
         // A page that is all reactions brings no line (they come apart, as sums): the next one is asked at once, from the floor.
         for (let i = 0; i < ChannelPane.OLDER_SKIP_MAX; i++) {
@@ -880,8 +888,10 @@ export function createChannelViews(host: ChannelHost) {
           this.absorbPolls(page)
           if (page.lines.length > 0 || !page.more) break
         }
+        // The lines go on top: what the person is reading stays where it is (measured now, not before the wait: she may have scrolled).
+        const oldHeight = m.scrollHeight
+        const oldTop = m.scrollTop
         this.paintMsgs()
-        // The lines went on top: what the person was reading stays where it was.
         m.scrollTop = oldTop + (m.scrollHeight - oldHeight)
       } catch { /* the "Ver anteriores" button tries again */ }
       this.loadingOlder = false
@@ -905,7 +915,7 @@ export function createChannelViews(host: ChannelHost) {
       if (pin) { this.heardPin(pin.seq, pin.type === 'pin'); return }
       if (!this.stick) this.unread++
       this.paintMsgs()
-      if (this.stick) this.scrollEnd()
+      if (this.stick && !this.find.isFiltering()) this.scrollEnd()
       this.paintNewBar()
       this.scheduleMembers()
       this.checkSeen()
@@ -1231,13 +1241,14 @@ export function createChannelViews(host: ChannelHost) {
         const old = this.msgs.querySelector<HTMLElement>(`:scope > .ch-msg[data-seq="${r.seq}"], :scope > .ch-gone[data-seq="${r.seq}"]`)
         if (!old) continue
         const had = old === document.activeElement || old.contains(document.activeElement)
-        const fresh = this.rowEl(r)
+        // In the filtered conversation every speech wears its author, as the filter drew it.
+        const fresh = this.rowEl(this.find.isFiltering() && r.continued ? { ...r, continued: false } : r)
         old.replaceWith(fresh)
         this.contentRo?.observe(fresh)
         if (had) fresh.focus({ preventScroll: true })
         touched = true
       }
-      if (touched) this.find.repainted()
+      if (touched) this.find.painted()
     }
 
     onChannel(): void { if (this.loaded) void this.refreshMembers() }
@@ -1741,6 +1752,8 @@ export function createChannelViews(host: ChannelHost) {
     private onScroll(): void {
       if (!this.visible()) return
       const m = this.msgs
+      // The filtered conversation is the search's own view: it keeps neither the pane's scroll memory nor its seen marks.
+      if (this.find.isFiltering()) { if (m.scrollTop <= TOP_SLACK_PX) void this.loadOlder(); return }
       this.lastTop = m.scrollTop
       this.stick = isNearBottom(m.scrollTop, m.clientHeight, m.scrollHeight)
       this.farUp = !this.stick && isFarUp(m.scrollTop, m.clientHeight, m.scrollHeight)
@@ -1852,6 +1865,10 @@ export function createChannelViews(host: ChannelHost) {
       pins.addEventListener('click', ev => { ev.stopPropagation(); this.togglePinBox() })
       this.pinsBtn = pins
       this.pinsCount = pinsCount
+      const find = this.actionBtn('ch-act ch-find-btn', FIND_TEXT.headBtn, 'magnifying-glass', () => { if (this.find.isOpen()) this.find.close(); else this.find.open() })
+      find.setAttribute('aria-pressed', String(this.find.isOpen()))
+      find.classList.toggle('on', this.find.isOpen())
+      this.findBtn = find
       const end = this.actionBtn('ch-act ch-end', PANE_TEXT.toEnd, 'arrow-line-down', () => this.toEnd())
       this.endBtn = end
       // The same menu as the tab's (right click): the bar shows what is frequent, the "⋯" opens the whole list.
@@ -1862,7 +1879,7 @@ export function createChannelViews(host: ChannelHost) {
       this.moreBtn = more
       this.bar.setAttribute('role', 'toolbar')
       this.bar.setAttribute('aria-label', 'Ações do canal')
-      this.bar.append(this.joinBtn, this.reopenBtn, pins, members, end, more)
+      this.bar.append(this.joinBtn, this.reopenBtn, pins, find, members, end, more)
       this.paintBar()
     }
 
@@ -2174,7 +2191,25 @@ export function createChannelViews(host: ChannelHost) {
         ;(again ?? msg)?.focus({ preventScroll: true })
       }
       this.watchContent()
-      this.find.repainted()
+      this.find.painted()
+    }
+
+    /** The search changed what the conversation shows: only the matching speeches are drawn again, and 'end' reads them from the newest. */
+    private paintFound(anchor: 'end' | 'keep'): void {
+      this.paintMsgs()
+      if (anchor === 'end' && this.visible()) this.msgs.scrollTop = this.msgs.scrollHeight
+    }
+
+    /** The search ended: the whole conversation is drawn and lands where the plan says (the selected speech in view, or where it was). */
+    private leaveFind(plan: ExitPlan): void {
+      if (this.disposed || plan.kind === 'stay') return
+      this.paintMsgs()
+      if (plan.kind === 'reveal') { void this.revealSeq(plan.seq); return }
+      this.stick = plan.stick
+      if (plan.stick) this.scrollEnd()
+      else if (this.visible()) this.msgs.scrollTop = plan.scrollTop
+      else this.pendingScroll = plan.scrollTop
+      this.onScroll()
     }
 
     /**
@@ -2184,7 +2219,7 @@ export function createChannelViews(host: ChannelHost) {
     private watchContent(): void {
       if (this.disposed) return
       this.contentRo ??= new ResizeObserver(() => {
-        if (this.disposed || !this.stick || this.pendingScroll !== undefined || !this.visible()) return
+        if (this.disposed || !this.stick || this.pendingScroll !== undefined || !this.visible() || this.find.isFiltering()) return
         const m = this.msgs
         if (m.scrollHeight - (m.scrollTop + m.clientHeight) > 1) m.scrollTop = m.scrollHeight
       })
@@ -2206,19 +2241,24 @@ export function createChannelViews(host: ChannelHost) {
         return
       }
       if (!this.loaded && this.timeline.lines.length === 0) { m.append(el('div', 'ch-empty', 'Lendo o canal…')); return }
-      if (this.timeline.more) {
+      const filtering = this.find.isFiltering()
+      if (this.timeline.more && !filtering) {
         const older = el('button', 'ch-btn ch-older', 'Ver anteriores')
         older.type = 'button'
         older.addEventListener('click', () => void this.loadOlder())
         m.append(older)
       }
       this.placeReaders()
-      const rows = this.rows()
+      const all = this.rows()
+      // While the search holds something to look for, only the speeches that match are drawn (each under its day).
+      const rows = filtering ? this.find.filter(all) : all
       this.separatorAt = marks.of(this.channelId).firstToMe
       this.drewNoMembers = this.noMembers()
       this.drewClosed = this.isClosed()
       for (const r of rows) m.append(this.rowEl(r))
-      if (this.drewNoMembers) {
+      if (filtering) {
+        if (rows.length === 0) m.append(el('div', 'ch-empty', FIND_TEXT.nothingHere))
+      } else if (this.drewNoMembers) {
         // Nobody is here: under the system lines, the empty state and the way to bring someone in (it goes when a member comes).
         const box = el('div', 'ch-empty ch-nobody')
         const ill = el('span', 'ch-ill')
