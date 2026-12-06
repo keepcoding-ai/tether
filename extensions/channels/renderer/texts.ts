@@ -235,6 +235,29 @@ export interface CloseText { channel: string; members: number }
 
 /** "Encerrar": nobody speaks any more, the history stays readable and can be reopened (P6). */
 /** Editing and deleting the person's own speech (the pane's menu, the box's edit bar). */
+/** Pinning speeches (the strip over the conversation and the speech's menu). */
+export const PIN_TEXT = {
+  pin: 'Fixar',
+  unpin: 'Desafixar',
+  strip: (n: number): string => `${n} ${n === 1 ? 'fixada' : 'fixadas'}`,
+  stripAria: (n: number, open: boolean): string => `${n} ${n === 1 ? 'fala fixada' : 'falas fixadas'}. ${open ? 'Recolher a lista' : 'Mostrar a lista'}`,
+  mark: 'Fixada',
+  goTo: (author: string): string => `Ir à fala fixada de ${author}`,
+  noText: '(anexo)',
+  failed: (why: string): string => `Não consegui mudar a fixação: ${why}`,
+  why: (code: string | undefined, message: string): string => {
+    switch (code) {
+      case 'too-many-pins': return 'o canal já tem 10 falas fixadas; desafixe uma antes'
+      case 'already-pinned': return 'a fala já está fixada'
+      case 'not-pinned': return 'a fala não está mais fixada'
+      case 'deleted': return 'a fala foi apagada'
+      case 'closed': return 'o canal está encerrado'
+      case 'unknown-line': case 'not-a-message': return 'só uma fala se fixa'
+      default: return message
+    }
+  },
+} as const
+
 export const AMEND_TEXT = {
   edit: 'Editar',
   /** The speech is answered already: the text goes back to the box as a new speech that answers it. */

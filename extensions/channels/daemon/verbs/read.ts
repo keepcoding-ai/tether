@@ -112,6 +112,7 @@ export const readVerb: VerbDef = {
       const text = l.files?.length && l.body.trim() === '' ? ['', first, ...rest] : [first, ...rest]
       text[0] = `${l.seq} ${head}${text[0] ? ` ${text[0]}` : ''}${tallies?.length ? `  [${pills(tallies)}]` : ''}`
       if (l.editedAt !== undefined) text[text.length - 1] += ' (editada)'
+      if (l.kind === 'message' && ch.pins?.includes(l.seq)) text[text.length - 1] += ' (fixada)'
       return text.join('\n')
     }
     const rows = shown.map(row)

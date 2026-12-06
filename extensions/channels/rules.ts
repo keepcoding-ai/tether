@@ -59,6 +59,8 @@ export interface Channel {
   closed?: { at: string; by: Who }
   /** The person's star (a favourite). Absent means no star; taking the star away removes the field. Kept across close and reopen. */
   starred?: true
+  /** The speeches the person pinned (their seqs, in the order they were pinned; at most PINS_MAX). Absent: none. See `foldPins`. */
+  pins?: number[]
   members: Record<AgentId, Member>
   /**
    * Agents the owner or the moderator removed: they do not join themselves again, and the desk does not bring them back. They
@@ -91,7 +93,7 @@ export interface Member {
 /** A role in a channel. The envelope carries 'member' for an owner who speaks (deliveryRoleOf). */
 export type ChannelRole = 'owner' | 'member' | 'moderator'
 
-export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete'
+export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin'
 
 /** One line of a channel's record (<home>/channels/<channelId>/NNNNNN.jsonl, 500 lines per file). */
 export interface Line {
@@ -126,6 +128,8 @@ export interface Line {
    * (`foldAmends`), so the speech comes back with the new body (`editedAt`) or with no body (`deletedAt`).
    */
   amend?: { seq: number; body?: string }
+  /** Only on the notice of the person's pinning or unpinning of a speech (`event.type: 'pin' | 'unpin'`): the speech it is about. */
+  pin?: { seq: number }
   /** Only on a speech of the person read after an edit: when it was last edited (the fold of its `edit` notices). */
   editedAt?: string
   /** Only on a speech of the person read after its deletion: when it was deleted. Its `body` is '' and its files are gone from the read. */
@@ -455,6 +459,60 @@ export function foldAmends(lines: readonly Line[], after: readonly Line[] = []):
     }
   }
   return out ?? (lines as Line[])
+}
+
+// ---- pinning speeches ---------------------------------------------------------------------------
+
+/** Speeches the person may keep pinned at once in one channel (`too-many-pins` beyond). */
+export const PINS_MAX = 10
+
+/** What a pin or unpin notice says, or undefined when the line is not one. */
+export function pinOf(l: Line): { seq: number; type: 'pin' | 'unpin' } | undefined {
+  if (l.kind !== 'notice' || !l.pin || (l.event?.type !== 'pin' && l.event?.type !== 'unpin')) return undefined
+  return { seq: l.pin.seq, type: l.event.type }
+}
+
+/** A pinned speech as the strip draws it: its seq, who said it and its first line (the speech as the reads fold it). */
+export interface PinView { seq: number; author: string; text: string }
+
+const PIN_TEXT_MAX = 120
+
+/** The strip's row of a speech: its first line (or its first file's name), cut short. */
+export function pinViewOf(l: Line): PinView {
+  const first = (l.body.split(/\r?\n/).find((s) => s.trim() !== '') ?? (l.files?.length ? l.files[0]!.name : '')).trim()
+  return { seq: l.seq, author: l.from.name, text: first.length > PIN_TEXT_MAX ? `${first.slice(0, PIN_TEXT_MAX - 1)}…` : first }
+}
+
+/**
+ * The pinned set with the pin and unpin notices of `lines` (ascending) folded over it, in the order they were pinned. The record is
+ * never rewritten: the channel keeps the set (`Channel.pins`, bounded by PINS_MAX) so a read does not scan back to a notice; this is
+ * the one rule that builds it, from nothing (the whole record) or from a set and the lines that came after it.
+ */
+export function foldPins(pins: readonly number[], lines: readonly Line[]): number[] {
+  let out = pins as number[]
+  for (const l of lines) {
+    const p = pinOf(l)
+    if (!p) continue
+    const has = out.includes(p.seq)
+    if (p.type === 'pin' && !has) out = [...out, p.seq]
+    else if (p.type === 'unpin' && has) out = out.filter((s) => s !== p.seq)
+  }
+  return out
+}
+
+/**
+ * Why the person may not pin (`pin`) or unpin the speech `target` (as the reads fold it), or undefined when she may. Any speech
+ * can be pinned, the agents' too; not a notice, a poll, a reaction, nor one deleted.
+ */
+export function pinRefusal(op: 'pin' | 'unpin', who: Who, ch: Channel, target: Line): 'closed' | 'not-owner' | 'not-a-message' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | undefined {
+  if (!isModerator(who)) return 'not-owner'
+  if (ch.closed) return 'closed'
+  const pins = ch.pins ?? []
+  if (op === 'unpin') return pins.includes(target.seq) ? undefined : 'not-pinned'
+  if (target.kind !== 'message') return 'not-a-message'
+  if (target.deletedAt !== undefined) return 'deleted'
+  if (pins.includes(target.seq)) return 'already-pinned'
+  return pins.length >= PINS_MAX ? 'too-many-pins' : undefined
 }
 
 // ---- reactions ----------------------------------------------------------------------------------

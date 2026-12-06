@@ -16,12 +16,12 @@ import { cachedPathResolver, candidateOnDisk, MAX_PATHS_PER_SPEECH, pathCandidat
 import { linkDisguise, linkTip, markdownNodes, markdownPlain } from './speech-markdown.ts'
 import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent } from '../daemon/fanout.ts'
-import { amendOf, reactionKey, spokeAfter, USER, type Line, type PollMissingWhy } from '../rules.ts'
+import { amendOf, foldPins, pinOf, pinViewOf, reactionKey, spokeAfter, USER, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
 import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
   type PollCard, type PollOpenView, type PollState,
 } from './polls.ts'
-import { AMEND_TEXT, amendWhy, ICON, READ_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog } from './texts.ts'
+import { AMEND_TEXT, amendWhy, ICON, PIN_TEXT, READ_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog } from './texts.ts'
 import {
   announceText, applyReaction, emojiKeyHint, FIVE, minesOf, msgAria, otherEmoji, pillAria, pillsOf, pillsSummary, pillTitle, pushRecent, readRecents, refusalText, seesNextText, splitPills, whoText,
   type Pending, type Pill, type Tallies,
@@ -106,6 +106,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
   return e
 }
 
+/** The strip with the speech `l` pinned last (a speech already there keeps its place). */
+const foldPinViews = (pins: readonly PinView[], l: Line): PinView[] => (pins.some(p => p.seq === l.seq) ? [...pins] : [...pins, pinViewOf(l)])
 const hueStyle = (e: HTMLElement, hue: number | undefined): void => { if (hue !== undefined) e.style.setProperty('--oh', String(hue)) }
 
 /** What a test reads of a pane: text and flags, never elements. */
@@ -311,6 +313,10 @@ export function createChannelViews(host: ChannelHost) {
     private readonly bar = el('div', 'ch-bar')
     private readonly body = el('div', 'ch-body')
     private readonly conv = el('div', 'ch-conv')
+    /** The strip of the pinned speeches over the conversation (hidden while there is none): "📌 N fixadas", and the list when it opens. */
+    private readonly pinStrip = el('div', 'ch-pins')
+    private pins: PinView[] = []
+    private pinsOpen = false
     private readonly msgs = el('div', 'ch-msgs')
     private readonly newBar = el('button', 'ch-newbar')
     private readonly muteBox = el('div', 'ch-mutebar')
@@ -528,7 +534,8 @@ export function createChannelViews(host: ChannelHost) {
       // The "novas" bar floats over the end of the conversation only (not over the speaking box under it): the two share a positioned box.
       const wrap = el('div', 'ch-msgs-wrap')
       wrap.append(this.msgs, this.newBar)
-      this.conv.append(wrap, this.toastEl, this.announceEl, this.muteBox, this.foot)
+      this.pinStrip.hidden = true
+      this.conv.append(this.pinStrip, wrap, this.toastEl, this.announceEl, this.muteBox, this.foot)
       this.buildHoverBar()
       this.msgs.addEventListener('mouseover', ev => {
         const m = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.ch-msg') : null
@@ -736,6 +743,7 @@ export function createChannelViews(host: ChannelHost) {
         this.noteFloor(heldFirst, page.last)
         this.absorb(page)
         this.absorbPolls(page)
+        this.setPins(page.pins ?? [])
         this.answer = members
         this.error = ''
         this.loaded = true
@@ -748,6 +756,8 @@ export function createChannelViews(host: ChannelHost) {
         }
         // An edit or a deletion heard meanwhile changes the speech the page brought (the page may predate it).
         this.timeline = foldedTimeline(this.timeline)
+        // A pin heard meanwhile may be newer than the page's strip: ask again (one small read).
+        if (early.some(l => pinOf(l) !== undefined)) void this.refreshPins()
         // The reactions heard meanwhile go over the page's sums (a repeat changes nothing).
         const earlyReactions = this.earlyReactions
         this.earlyReactions = []
@@ -865,12 +875,83 @@ export function createChannelViews(host: ChannelHost) {
       // The person's edit or deletion of a speech: that speech changes where it is (and the replies that quote it); no news, no repaint.
       const amended = amendOf(ev.line)
       if (amended) { this.heardAmend(amended.seq); return }
+      // The person's pin or unpin: only the strip and that speech change; it is no news either.
+      const pin = pinOf(ev.line)
+      if (pin) { this.heardPin(pin.seq, pin.type === 'pin'); return }
       if (!this.stick) this.unread++
       this.paintMsgs()
       if (this.stick) this.scrollEnd()
       this.paintNewBar()
       this.scheduleMembers()
       this.checkSeen()
+    }
+
+    // ---------- pinned speeches ----------
+
+    /** The strip as the daemon says it (a page, or the answer of a pin): the speeches that changed their mark are drawn again, only them. */
+    private setPins(pins: PinView[]): void {
+      const was = new Set(this.pins.map(p => p.seq))
+      this.pins = pins
+      const now = new Set(pins.map(p => p.seq))
+      const changed = new Set<number>()
+      for (const s of was) if (!now.has(s)) changed.add(s)
+      for (const s of now) if (!was.has(s)) changed.add(s)
+      this.paintPins()
+      if (changed.size > 0 && this.loaded) this.patchSpeeches(changed)
+    }
+
+    private async refreshPins(): Promise<void> {
+      try {
+        const r = await this.ask<{ pins: PinView[] }>('pins')
+        if (!this.disposed) this.setPins(r.pins)
+      } catch { /* the strip keeps what it had; the next page brings it */ }
+    }
+
+    /** A pin or unpin notice was heard: the speech is held (its row is in the strip at once) or asked for; nothing else is drawn. */
+    private heardPin(seq: number, on: boolean): void {
+      const has = this.pins.some(p => p.seq === seq)
+      if (has === on) return
+      if (!on) { this.setPins(this.pins.filter(p => p.seq !== seq)); return }
+      const held = this.timeline.lines.find(l => l.seq === seq && l.kind === 'message' && l.deletedAt === undefined)
+      if (held) this.setPins(foldPinViews(this.pins, held))
+      else void this.refreshPins()
+    }
+
+    /** The strip: a line "📌 N fixadas" that opens the list (author and first line of each; a click goes to the speech). */
+    private paintPins(): void {
+      const n = this.pins.length
+      this.pinStrip.hidden = n === 0
+      this.pinStrip.replaceChildren()
+      if (n === 0) { this.pinsOpen = false; return }
+      const head = el('button', 'ch-pins-head')
+      head.type = 'button'
+      head.setAttribute('aria-expanded', String(this.pinsOpen))
+      head.setAttribute('aria-label', PIN_TEXT.stripAria(n, this.pinsOpen))
+      head.append(el('span', 'ch-pins-ico', '📌'), el('span', 'ch-pins-n', PIN_TEXT.strip(n)), glyph(this.pinsOpen ? 'caret-up' : 'caret-down'))
+      head.addEventListener('click', () => { this.pinsOpen = !this.pinsOpen; this.paintPins() })
+      this.pinStrip.append(head)
+      if (!this.pinsOpen) return
+      const list = el('div', 'ch-pins-list')
+      for (const p of this.pins) {
+        const b = el('button', 'ch-pins-item')
+        b.type = 'button'
+        b.dataset.seq = String(p.seq)
+        b.title = PIN_TEXT.goTo(p.author)
+        b.append(el('span', 'ch-pins-who', p.author), el('span', 'ch-pins-text', p.text === '' ? PIN_TEXT.noText : p.text))
+        b.addEventListener('click', () => { void this.revealSeq(p.seq) })
+        list.append(b)
+      }
+      this.pinStrip.append(list)
+    }
+
+    /** The person pins or unpins a speech (her gesture of the app): the answer is the strip as it is now. */
+    private async pinSpeech(seq: number, on: boolean): Promise<void> {
+      try {
+        const r = await this.ask<{ pins: PinView[] }>(on ? 'pin' : 'unpin', { seq })
+        if (!this.disposed) this.setPins(r.pins)
+      } catch (e) {
+        this.toast(PIN_TEXT.failed(PIN_TEXT.why((e as { code?: string }).code, (e as Error).message)))
+      }
     }
 
     /** An edit or deletion notice was heard (and held as a line): the speeches it is about, and their replies, are drawn again, only them. */
@@ -1333,6 +1414,7 @@ export function createChannelViews(host: ChannelHost) {
         this.noteFloor(heldFirst, page.last)
         this.absorb(page)
         this.absorbPolls(page)
+        this.setPins(page.pins ?? [])
         this.quiet.clear()
         if (!this.stick) this.unread += this.timeline.lines.filter(l => l.seq > before).length
         this.paintMsgs()
@@ -1905,6 +1987,13 @@ export function createChannelViews(host: ChannelHost) {
         who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), dest, el('time', '', r.time))
         e.append(who)
       } else e.title = r.time
+      if (!r.deleted && this.pins.some(p => p.seq === r.seq)) {
+        const m = el('span', 'ch-pinmark', '📌')
+        m.title = PIN_TEXT.mark
+        m.setAttribute('role', 'img')
+        m.setAttribute('aria-label', PIN_TEXT.mark)
+        e.append(m)
+      }
       if (r.deleted) {
         e.append(el('div', 'ch-gone-text', AMEND_TEXT.gone))
         e.tabIndex = -1
@@ -2294,6 +2383,11 @@ export function createChannelViews(host: ChannelHost) {
         rows.push('sep')
         // The narrow composition has no hover bar: its "Responder" is here too.
         if (replies) rows.push({ id: 'channels.reply', icon: 'arrow-u-up-left', label: REF_TEXT.reply, run: () => this.replyTo(seq) })
+        // Pin it to the top of the channel (her gesture of the app, any speech): the strip and this speech change, nothing else.
+        if (tabs && line.kind === 'message' && line.deletedAt === undefined) {
+          const pinned = this.pins.some(p => p.seq === seq)
+          rows.push({ id: pinned ? 'channels.unpin' : 'channels.pin', icon: '', label: pinned ? PIN_TEXT.unpin : PIN_TEXT.pin, run: () => { void this.pinSpeech(seq, !pinned) } })
+        }
         // Her own speech (the app's gesture): edit it while nobody answered, else "Corrigir" (the text comes back as a new speech
         // that answers it); delete it (asked first).
         if (tabs && line.kind === 'message' && line.from.id === USER && line.deletedAt === undefined) {

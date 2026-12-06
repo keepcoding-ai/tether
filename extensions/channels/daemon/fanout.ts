@@ -37,7 +37,7 @@ import { DisposableStore, toDisposable, type IDisposable } from '../../../app/sh
 import type { DeliveryMessage, DeliveryReceipt, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
 import {
-  allVoted, AMEND_WINDOW, amendRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, mayModerate,
+  allVoted, AMEND_WINDOW, amendRefusal, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, mayModerate,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
@@ -48,7 +48,7 @@ import { withFiles, type FileRefusal } from '../attachments.ts'
 import { storeFiles, type FileSource } from './files.ts'
 import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './store.ts'
 import {
-  clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
+  clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, pinnedLine, unpinnedLine, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
   AFAR_MARK, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
   removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
 } from './notices.ts'
@@ -66,7 +66,7 @@ export type Refusal =
   | StoreError
   | 'closed' | 'not-member' | 'muted' | 'not-owner' | 'removed' | 'desk' | 'not-closed'
   | 'unknown-agent' | 'bad-request'
-  | 'unknown-line' | 'not-a-message' | 'too-old' | 'not-own' | 'answered' | 'deleted' | 'bad-reaction' | 'limit' | 'slow-down'
+  | 'unknown-line' | 'not-a-message' | 'too-old' | 'not-own' | 'answered' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | 'bad-reaction' | 'limit' | 'slow-down'
   | 'too-long' | 'vote-first' | 'nobody-called' | 'poll-closed' | 'not-called' | 'bad-option' | 'not-author'
   | FileRefusal
 
@@ -173,6 +173,13 @@ export interface Channels {
    * `changed: false` (no line) when the new text is the one it has.
    */
   amend(who: Who, id: ChannelId, input: AmendInput): Promise<Outcome<{ changed: boolean; line?: Line; target: Line }>>
+  /**
+   * The person pins (`on`) or unpins one speech (any member's, not a notice or a deleted one): the channel's `pins` (at most PINS_MAX)
+   * and a notice appended to the record (`pin`/`unpin`, never a rewrite) that every member but her gets, and the `line` event so the
+   * pane changes only its strip and that speech. `unknown-line`, `not-a-message`, `deleted`, `closed`, `too-many-pins`, `already-pinned`,
+   * `not-pinned`, `not-owner` (only the person) are the refusals.
+   */
+  pin(who: Who, id: ChannelId, seq: number, on: boolean): Promise<Outcome<{ line: Line; channel: Channel }>>
   /**
    * Opens a poll: a line of its own (`kind: 'poll'`) and the poll in the channel's index, the event `poll`, and ONE request to
    * each agent called (no line event, no notice). `deaf`: the called that do not hear now and why (asked when they run again,
@@ -1075,8 +1082,30 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           kind: 'notice', from: { ...SYSTEM_FROM }, body: op === 'edit' ? editedLine(by, input.seq) : deletedLine(by, input.seq),
           event: { type: op, by: who }, amend: { seq: input.seq, ...(op === 'edit' ? { body: input.body! } : {}) },
         })
+        if (op === 'delete' && ch.pins?.includes(input.seq)) await store.setPinned(id, input.seq, false)
         await fanout(ch, line, undefined)
         return { ok: true as const, changed: true, line, target }
+      })
+    },
+
+    pin(who, id, seq, on) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        if (!Number.isInteger(seq) || seq < 1 || seq > await store.lastSeq(id)) return fail('unknown-line')
+        const [target] = await store.peek(id, seq, seq)
+        if (!target || target.seq !== seq) return fail('unknown-line')
+        const refusal = pinRefusal(on ? 'pin' : 'unpin', who, ch, target)
+        if (refusal) return fail(refusal)
+        const set = await store.setPinned(id, seq, on)
+        if (!set.ok) return set
+        const by = nameOf(who)
+        const line = await append(ch, {
+          kind: 'notice', from: { ...SYSTEM_FROM }, body: on ? pinnedLine(by, seq) : unpinnedLine(by, seq),
+          event: { type: on ? 'pin' : 'unpin', by: who }, pin: { seq },
+        })
+        await fanout(ch, line, undefined)
+        return { ok: true as const, line, channel: ch }
       })
     },
 

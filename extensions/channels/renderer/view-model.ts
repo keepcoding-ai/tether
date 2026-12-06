@@ -6,13 +6,13 @@ import { agentHue } from '../../../app/shared/agent-color.ts'
 import { tabUrl } from '../../../app/shared/tether-url.ts'
 import type { PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import { fileRef, kindOf, KIND_LABEL, sizeLabel, type FileKind } from '../attachments.ts'
-import { amendOf, foldAmends, type Line, type LineEventType, type LineFile } from '../rules.ts'
-import type { ChannelSummary, MemberInfo, MessageReactions, PollState } from '../daemon/requests.ts'
+import { amendOf, foldAmends, pinOf, type Line, type LineEventType, type LineFile } from '../rules.ts'
+import type { ChannelSummary, MemberInfo, MessageReactions, PinView, PollState } from '../daemon/requests.ts'
 import { groupChannels, type GroupId } from './channel-groups.ts'
 import { quoteOf, type Quote } from './speech-refs.ts'
 
 /** The answer of the `history` request. `polls`: the state of each poll line of the page (open, or its result). */
-export interface HistoryPage { channel: ChannelSummary; lines: Line[]; reactions?: MessageReactions[]; polls?: PollState[]; more: boolean; last: number }
+export interface HistoryPage { channel: ChannelSummary; lines: Line[]; reactions?: MessageReactions[]; polls?: PollState[]; pins?: PinView[]; more: boolean; last: number }
 /** The answer of the `members` request. */
 export interface MembersAnswer { channel: ChannelSummary; members: MemberInfo[]; removed: string[] }
 
@@ -273,7 +273,7 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
   }
   for (const l of lines) {
     // The person's edit or deletion of a speech: it changed that speech (a read folds it) and is no row of its own.
-    if (amendOf(l)) continue
+    if (amendOf(l) || pinOf(l)) continue
     const day = dayKey(new Date(l.at))
     if (day !== lastDay && !day.includes('NaN')) { rows.push({ kind: 'day', key: day, label: dayLabel(l.at, now) }); lastDay = day; prev = undefined }
     if (l.kind === 'notice') {

@@ -14,7 +14,7 @@ import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
-import { REACTION_WINDOW, sumReactions, USER, type Channel, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
+import { pinViewOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
 import { refusalText, type FileRefusal } from '../attachments.ts'
 import type { Channels, Outcome } from './fanout.ts'
 import { onlyRemoteUploads, parseSources } from './files.ts'
@@ -72,6 +72,19 @@ export function summaryOf(ch: Channel): ChannelSummary {
   }
 }
 
+export type { PinView }
+
+/** The strip of a channel: its pinned speeches, one small read each (at most PINS_MAX); one deleted meanwhile is left out. */
+export async function pinsOf(c: Channels, ch: Channel): Promise<PinView[]> {
+  const out: PinView[] = []
+  for (const seq of ch.pins ?? []) {
+    const [l] = await c.store.peek(ch.id, seq, seq)
+    if (!l || l.seq !== seq || l.kind !== 'message' || l.deletedAt !== undefined) continue
+    out.push(pinViewOf(l))
+  }
+  return out
+}
+
 /** The reactions of one message as the pane draws them: who gave which emoji, in the order they came. */
 export interface MessageReactions { seq: number; tallies: ReactionTally[] }
 
@@ -90,7 +103,7 @@ export const openView = (p: OpenPoll): PollOpenView => {
 }
 
 /** A line the pane never draws as a row of the conversation: a reaction, a vote and a poll's close (the card shows them). */
-const apart = (l: Line): boolean => l.kind === 'reaction' || l.kind === 'vote' || (l.kind === 'notice' && (l.event?.type === 'poll-close' || l.event?.type === 'edit' || l.event?.type === 'delete'))
+const apart = (l: Line): boolean => l.kind === 'reaction' || l.kind === 'vote' || (l.kind === 'notice' && (l.event?.type === 'poll-close' || l.event?.type === 'edit' || l.event?.type === 'delete' || l.event?.type === 'pin' || l.event?.type === 'unpin'))
 
 /**
  * The sum of the reactions of the messages of a page. A reaction to a message sits within REACTION_WINDOW lines after it, so the page
@@ -222,7 +235,7 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
       const after = wants ? await c.store.since(ch.id, page[page.length - 1]!.seq, REACTION_WINDOW) : []
       // Who is in it now and the person's own name (what "para você" matches): from memory, no read of the record.
       return {
-        channel: summaryOf(ch), lines, reactions: reactionsOf(page, after, lines), polls: await pollsOf(c, ch, lines, [...page, ...after]),
+        channel: summaryOf(ch), lines, reactions: reactionsOf(page, after, lines), polls: await pollsOf(c, ch, lines, [...page, ...after]), pins: await pinsOf(c, ch),
         more: page.length > 0 && page[0]!.seq > 1, last: await c.store.lastSeq(ch.id),
         members: pageMembersOf(c, ch), moderator: { name: c.nameOf(USER) },
       }
@@ -388,6 +401,28 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
       const r = done(await c.amend(USER, ch.id, { seq, remove: true }))
       return { changed: r.changed, ...(r.line ? { seq: r.line.seq } : {}) }
     }],
+
+    // Pin and unpin: the person's gesture of the app (no pair in EXT_WRITES). The answer is the pinned strip as the pane draws it.
+    ['pin', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, fixa uma fala')
+      const ch = channelOf(c, a)
+      const seq = int(a, 'seq')
+      if (seq === undefined) throw refuse('bad-request', 'o argumento seq é um inteiro')
+      const r = done(await c.pin(USER, ch.id, seq, true))
+      return { seq: r.line.seq, pins: await pinsOf(c, r.channel) }
+    }],
+
+    ['unpin', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, desafixa uma fala')
+      const ch = channelOf(c, a)
+      const seq = int(a, 'seq')
+      if (seq === undefined) throw refuse('bad-request', 'o argumento seq é um inteiro')
+      const r = done(await c.pin(USER, ch.id, seq, false))
+      return { seq: r.line.seq, pins: await pinsOf(c, r.channel) }
+    }],
+
+    // The strip: the pinned speeches now (the channel's pins, oldest pin first), for a pane that opens or hears a pin.
+    ['pins', async (c, a) => ({ pins: await pinsOf(c, channelOf(c, a)) })],
 
     ['reopen', async (c, a, ctx) => {
       const afar = manager(ctx)

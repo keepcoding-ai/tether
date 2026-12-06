@@ -145,7 +145,7 @@ describe('channels requests: the person talks from afar', () => {
   test('every request the file registers is either talking or managing or a read: none escapes the lists', () => {
     const b = bench()
     // `star` is the person's too (gate `person`); its pair of EXT_WRITES is the remote operation `channels.star`.
-    const known = new Set<string>([...PERSON, ...MANAGE, 'star', 'rename', 'edit', 'delete', 'list', 'members', 'history', 'asks', 'marks'])
+    const known = new Set<string>([...PERSON, ...MANAGE, 'star', 'rename', 'edit', 'delete', 'pin', 'unpin', 'pins', 'list', 'members', 'history', 'asks', 'marks'])
     assert.deepEqual([...b.handlers.keys()].filter((n) => !known.has(n)), [])
     b.done()
   })

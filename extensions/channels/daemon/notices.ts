@@ -87,6 +87,9 @@ export const reopenedLine = (room: string, by: string): string => `#${room} foi 
 /** The person edited or deleted one of her own speeches: the line every member reads, and the notice the agents get (one text). */
 export const editedLine = (who: string, seq: number): string => `${who} editou a fala #${seq}`
 export const deletedLine = (who: string, seq: number): string => `${who} apagou a fala #${seq}`
+/** The person pinned or unpinned a speech: the line every member reads, and the notice the agents get (one text). */
+export const pinnedLine = (who: string, seq: number): string => `${who} fixou a fala #${seq}`
+export const unpinnedLine = (who: string, seq: number): string => `${who} desafixou a fala #${seq}`
 export const renamedLine = (was: string, room: string, by: string): string => `#${was} agora é #${room}, por ${by}`
 /** The desk channel that still had the plain name takes the desk room (`-desk`): said once, to its members. */
 export const deskRenamedLine = (was: string, room: string): string => `#${was} agora é #${room}: o canal da mesa passou a levar o sufixo -desk`

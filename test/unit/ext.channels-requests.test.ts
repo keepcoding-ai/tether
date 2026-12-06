@@ -260,6 +260,60 @@ describe('channels moderator requests (H4)', () => {
     await assert.rejects(ask(app, 'delete', { channel: 'ghost', seq: second }), rejectsWith('unknown-channel'))
   })
 
+  test("pin and unpin: the person pins any speech (an agent's too) up to 10, the record only grows, the agents get a notice, the strip comes with the page; the refusals answer with their codes", async () => {
+    const made = (await ask(app, 'create', { name: 'fixadas' })).channel.id
+    assert.equal((await ask(app, 'join', { channel: made, agent: a })).already, false)
+    const mine = (await ask(app, 'say', { channel: made, text: 'primeira linha\nsegunda linha' })).line.seq
+    const theirs = await ch.say(a, made, { body: 'fala do agente' })
+    assert.ok(theirs.ok)
+    // Pins an agent's speech and her own; the answer is the strip (first line of each, oldest pin first).
+    const pinned = await ask(app, 'pin', { channel: made, seq: theirs.line.seq })
+    assert.deepEqual(pinned.pins, [{ seq: theirs.line.seq, author: 'dentro-a', text: 'fala do agente' }])
+    const second = await ask(app, 'pin', { channel: made, seq: mine })
+    assert.deepEqual(second.pins.map((p: any) => [p.seq, p.text]), [[theirs.line.seq, 'fala do agente'], [mine, 'primeira linha']])
+    // The record kept both notices and rewrote nothing; the pin is no row of the pane; the strip is in the page and in `pins`.
+    const raw = readLines<any>(join(home, 'channels', made, '000001.jsonl'))
+    const note = raw.find((l) => l.seq === pinned.seq)
+    assert.deepEqual([note.kind, note.event.type, note.pin], ['notice', 'pin', { seq: theirs.line.seq }])
+    assert.equal(raw.find((l) => l.seq === mine).body, 'primeira linha\nsegunda linha')
+    const page = await ask(app, 'history', { channel: made })
+    assert.equal(page.lines.some((l: any) => l.event?.type === 'pin' || l.event?.type === 'unpin'), false)
+    assert.deepEqual(page.pins.map((p: any) => p.seq), [theirs.line.seq, mine])
+    assert.deepEqual((await ask(app, 'pins', { channel: made })).pins.map((p: any) => p.seq), [theirs.line.seq, mine])
+    // The members hear it as a notice, and the pane's `line` event carries it.
+    await waitUntil(() => notes(a).some((n) => n.params!.content.endsWith(`fixou a fala #${mine}`)), 10_000, 'the pin notice at a')
+    await waitUntil(() => events.some((e) => e.name === 'line' && e.payload.line.pin?.seq === mine), 5_000, 'the line event of the pin')
+    assert.equal(ch.store.get(made)!.pins!.length, 2)
+    // Refusals.
+    await assert.rejects(ask(app, 'pin', { channel: made, seq: mine }), rejectsWith('already-pinned'))
+    await assert.rejects(ask(app, 'pin', { channel: made, seq: 99999 }), rejectsWith('unknown-line'))
+    await assert.rejects(ask(app, 'pin', { channel: made, seq: pinned.seq }), rejectsWith('not-a-message'))
+    await assert.rejects(ask(app, 'pin', { channel: made }), rejectsWith('bad-request'))
+    await assert.rejects(ask(cli, 'pin', { channel: made, seq: mine }), rejectsWith('not-moderator'))
+    await assert.rejects(ask(cli, 'unpin', { channel: made, seq: mine }), rejectsWith('not-moderator'))
+    // Unpin, twice: the second is `not-pinned`.
+    assert.deepEqual((await ask(app, 'unpin', { channel: made, seq: mine })).pins.map((p: any) => p.seq), [theirs.line.seq])
+    await assert.rejects(ask(app, 'unpin', { channel: made, seq: mine }), rejectsWith('not-pinned'))
+    await waitUntil(() => notes(a).some((n) => n.params!.content.endsWith(`desafixou a fala #${mine}`)), 10_000, 'the unpin notice at a')
+    // A deleted speech is not pinned, and deleting a pinned one takes its pin.
+    const gone = (await ask(app, 'say', { channel: made, text: 'some' })).line.seq
+    await ask(app, 'pin', { channel: made, seq: gone })
+    await ask(app, 'delete', { channel: made, seq: gone })
+    assert.deepEqual((await ask(app, 'pins', { channel: made })).pins.map((p: any) => p.seq), [theirs.line.seq])
+    await assert.rejects(ask(app, 'pin', { channel: made, seq: gone }), rejectsWith('deleted'))
+    // At most 10.
+    const seqs: number[] = [theirs.line.seq]
+    for (let i = 0; i < 10; i++) seqs.push((await ask(app, 'say', { channel: made, text: `fala ${i}` })).line.seq)
+    for (const s of seqs.slice(1, 10)) await ask(app, 'pin', { channel: made, seq: s })
+    assert.equal(ch.store.get(made)!.pins!.length, 10)
+    await assert.rejects(ask(app, 'pin', { channel: made, seq: seqs[10] }), rejectsWith('too-many-pins'))
+    // The pins survive a restart of the store (they are in the index), and a closed channel refuses.
+    assert.deepEqual((await openStore(fsIo, home)).get(made)!.pins, seqs.slice(0, 10))
+    await ask(app, 'close', { channel: made })
+    await assert.rejects(ask(app, 'unpin', { channel: made, seq: seqs[0] }), rejectsWith('closed'))
+    await assert.rejects(ask(app, 'pin', { channel: made, seq: seqs[10] }), rejectsWith('closed'))
+  })
+
   test('seen writes with a delay and one timer for every channel', async () => {
     const other = (await ask(app, 'create', { name: 'segundo' })).channel.id
     const indexSeen = async (cid: string): Promise<number> => JSON.parse(await fsIo.readText(join(home, 'channels', 'index.json'))).channels[cid].seenByUser

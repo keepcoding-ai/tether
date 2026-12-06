@@ -96,6 +96,8 @@ export interface ChannelStore {
   reopen(id: ChannelId): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** The person's star: written (or removed) at once; `changed: false` and nothing written when it is already so. Closed channels too. */
   setStarred(id: ChannelId, on: boolean): Promise<Done<{ channel: Channel; changed: boolean }>>
+  /** The person's pinned speeches (the channel's `pins`): written at once; `changed: false` and nothing written when it is already so. */
+  setPinned(id: ChannelId, seq: number, on: boolean): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** A desk channel's new owner (from the desk): clears `ownerEnded`. */
   setOwner(id: ChannelId, owner: ChannelOwner): Promise<Done<{ channel: Channel }>>
   setTitle(id: ChannelId, title: string): Promise<Done<{ channel: Channel; changed: boolean }>>
@@ -520,6 +522,18 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       if ((ch.starred === true) === on) return { ok: true, channel: ch, changed: false }
       if (on) ch.starred = true
       else delete ch.starred
+      await persist()
+      return { ok: true, channel: ch, changed: true }
+    },
+
+    async setPinned(id, seq, on) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      const had = ch.pins ?? []
+      if (had.includes(seq) === on) return { ok: true, channel: ch, changed: false }
+      const pins = on ? [...had, seq] : had.filter((s) => s !== seq)
+      if (pins.length > 0) ch.pins = pins
+      else delete ch.pins
       await persist()
       return { ok: true, channel: ch, changed: true }
     },
