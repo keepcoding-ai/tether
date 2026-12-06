@@ -454,6 +454,19 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 .pad[data-side="left"] { left: var(--sb-left-strip); width: var(--sb-left-w); }
 .pad[data-side="right"] { right: var(--sb-right-strip); width: var(--sb-right-w); }
 .pad.shown { visibility: visible; pointer-events: auto; }
+/* A float pad (sidebars.ts, PadMode 'float'): over everything on its side, the sticky pad included, at its own width
+   (--sb-<side>-fw); it takes no room from the desks. Its sash sits on its outer edge, in #pads; the side bar's own sash
+   (the sticky's edge, under the float) is off while a float is open there (`.float-open`, set by sidebars.ts). */
+.pad.floating[data-side="left"] { width: var(--sb-left-fw, 380px); }
+.pad.floating[data-side="right"] { width: var(--sb-right-fw, 380px); }
+.pad.floating.shown { z-index: 2; box-shadow: 0 0 24px rgba(0, 0, 0, .35); }
+.sidebar.float-open .sb-sash { display: none; }
+.pad-float-sash { position: absolute; top: 0; bottom: 0; width: 6px; z-index: 3; cursor: ew-resize; pointer-events: auto; }
+.pad-float-sash[hidden] { display: none; }
+.pad-float-sash[data-side="left"] { left: calc(var(--sb-left-strip) + var(--sb-left-fw, 0px) - 3px); }
+.pad-float-sash[data-side="right"] { right: calc(var(--sb-right-strip) + var(--sb-right-fw, 0px) - 3px); }
+.pad-float-sash::after { content: ""; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; background: transparent; transition: background var(--motion-fast) ease-out; }
+.pad-float-sash:hover::after { background: var(--accent); }
 /* Where a pad's card sits in its body (--pad-inset, top right bottom left): none on the side facing the icon strip (the
    card touches it, so icon-to-card equals icon-to-window-edge, the icon being centred in its cell) and none on the side
    facing the desks, whose own border already has one --gap, so pad and desk are one --gap apart, as two frames are. */

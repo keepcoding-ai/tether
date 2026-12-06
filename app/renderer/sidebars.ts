@@ -17,8 +17,8 @@ import { createBlankView } from './blank-view.ts'
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
 import { createActionBar, type ActionBar } from './action-bar.ts'
 import {
-  DEFAULT_SIDEBAR_WIDTH, emptySideBars, fitWidth, isMoved, isNarrowWorkbench, keepOneOpen, movePad, openPad, padsOn, padToggleCommand, panelIdsOfPad, panelPadKey, restorePad, setWidth, SIDES, sideOf,
-  togglePad, toggleSideBar, shownPadOn, togglePadFollowing, openPadFollowing, toggleSideBarFollowing, type PadOwners, type PadDescriptor, type Side, type SideBarsLayout,
+  DEFAULT_SIDEBAR_WIDTH, emptySideBars, fitWidth, clampWidth, closeFloat, floatPadOn, MIN_SIDEBAR_WIDTH, padMode, padWidth, setPadMode, setPadWidth, type PadMode, isMoved, isNarrowWorkbench, keepOneOpen, movePad, openPad, padsOn, padToggleCommand, panelIdsOfPad, panelPadKey, restorePad, SIDES, sideOf,
+  otherSide, togglePad, toggleSideBar, shownPadOn, togglePadFollowing, openPadFollowing, toggleSideBarFollowing, type PadOwners, type PadDescriptor, type Side, type SideBarsLayout,
 } from './sidebar-rules.ts'
 
 export interface SideBarsHost {
@@ -71,6 +71,11 @@ interface Mounted {
 
 const STRIP = '.sb-strip'
 
+/** Where a pointer down or an Esc does not take the focus from a float pad: menus, lists and dialogs it may have opened. */
+const FLOAT_KEEPS = '[role="menu"], [role="listbox"], dialog[open], .peek, .quick-menu'
+/** Esc belongs to what is being typed in or run (terminal, editor, inputs, open dialogs): pads take it only from their chrome. */
+const ESC_OWNERS = 'input, textarea, select, [contenteditable="true"], .xterm, .monaco-editor, .md-editor, dialog[open], [role="dialog"]:not([hidden])'
+
 export class SideBars {
   private readonly workbench: HTMLElement
   private readonly layer: HTMLElement
@@ -91,6 +96,10 @@ export class SideBars {
   /** The workbench is narrow (sidebar-rules.ts NARROW_BELOW): the open pad is a drawer over the desks, one at a time. */
   private narrow = false
   private readonly scrim: HTMLElement
+  /** Each side's float sash: on the float pad's outer edge, in #pads (the float is over the side bar's own sash). */
+  private readonly floatSash: Record<Side, HTMLElement>
+  /** The wrappers shown on each side now (sticky, float): the only ones whose width a width pass writes. */
+  private shownWrappers: Record<Side, { sticky?: HTMLElement; float?: HTMLElement }> = { left: {}, right: {} }
 
   constructor(workbench: HTMLElement, host: SideBarsHost) {
     this.workbench = workbench
@@ -100,14 +109,48 @@ export class SideBars {
     this.scrim = workbench.querySelector<HTMLElement>('#pads-scrim')!
     // Narrow mode: a click outside the drawer (the scrim over the desks) closes it, and so does Esc.
     this.scrim.addEventListener('mousedown', ev => { ev.preventDefault(); this.closeDrawer() })
+    // Esc pressed in a float closes it before its content sees it (an empty frame's blank panel would take it to cancel),
+    // except where something is typed in or run (ESC_OWNERS): there Esc stays the content's.
     document.addEventListener('keydown', ev => {
-      if (ev.key !== 'Escape' || ev.defaultPrevented || !this.narrow || (!this.openOn('left') && !this.openOn('right'))) return
-      // Esc belongs to what is being typed in or run (terminal, editor, inputs, open dialogs): the drawer takes it only from its chrome.
+      if (ev.key !== 'Escape' || ev.defaultPrevented || !this.anyFloat()) return
       const t = ev.target as Element | null
-      if (t?.closest?.('input, textarea, select, [contenteditable="true"], .xterm, .monaco-editor, .md-editor, dialog[open], [role="dialog"]:not([hidden])')) return
+      const inside = this.floatSideOf(t)
+      if (!inside || t?.closest?.(ESC_OWNERS)) return
+      ev.preventDefault()
+      ev.stopPropagation()
+      this.closeFloats([inside])
+    }, true)
+    document.addEventListener('keydown', ev => {
+      if (ev.key !== 'Escape' || ev.defaultPrevented) return
+      const t = ev.target as Element | null
+      if (t?.closest?.(ESC_OWNERS)) return
+      // Esc nobody took, with a float open: every float closes.
+      if (this.anyFloat()) {
+        ev.preventDefault()
+        this.closeFloats(SIDES)
+        return
+      }
+      if (!this.narrow || (!this.openOn('left') && !this.openOn('right'))) return
       ev.preventDefault()
       this.closeDrawer()
     })
+    // A float closes when the focus leaves it: a pointer down anywhere but in it, its sash, its side's icons and the menus
+    // and dialogs it opened. One listener for the window, out at once while no float is open. On a strip (an icon of the
+    // other side), the float closes on the click instead: redrawing the strips at the pointer down would take the button
+    // from under the pointer and the click would never reach it.
+    document.addEventListener('pointerdown', ev => {
+      if (!this.anyFloat()) return
+      const t = ev.target as Element | null
+      if (t?.closest?.(STRIP)) return
+      this.closeFloats(SIDES.filter(s => !this.keepsFloat(s, t)))
+    }, true)
+    document.addEventListener('click', ev => {
+      if (!this.anyFloat()) return
+      const t = ev.target as Element | null
+      if (!t?.closest?.(STRIP)) return
+      this.closeFloats(SIDES.filter(s => !this.keepsFloat(s, t)))
+    }, true)
+    this.floatSash = { left: this.makeFloatSash('left'), right: this.makeFloatSash('right') }
     for (const side of SIDES) this.wireSash(side)
     this.layer.addEventListener('focusin', ev => {
       const id = (ev.target as Element | null)?.closest?.<HTMLElement>('.pad')?.dataset.pad
@@ -164,7 +207,9 @@ export class SideBars {
       if (m.deskId !== undefined || !m.view.serialize) continue
       pads[m.panelId === undefined ? m.padId : panelPadKey(m.padId, m.panelId)] = m.view.serialize()
     }
-    return { ...this.state, pads }
+    // A float open now is not saved: it would come back open with nothing having the focus in it.
+    const side = (s: Side) => { const { float: _f, ...rest } = this.state[s]; return rest }
+    return { ...this.state, left: side('left'), right: side('right'), pads }
   }
 
   /** A desk's per-desk pad states for layout.json (undefined when it has none). */
@@ -202,14 +247,52 @@ export class SideBars {
   move(padId: string): void { this.apply(movePad(this.state, this.host.pads(), padId), padId) }
   restore(padId: string): void { this.apply(restorePad(this.state, this.host.pads(), padId), padId) }
 
-  /** The pad open on a side (declared and on that side), if any. */
+  /** The sticky pad open on a side (declared and on that side), if any. */
   openOn(side: Side): PadDescriptor | undefined { return shownPadOn(this.host.pads(), this.state, side, this.owners()) }
+
+  /** The float pad open over a side, if any. */
+  floatOn(side: Side): PadDescriptor | undefined { return floatPadOn(this.host.pads(), this.state, side) }
+
+  /** A pad's mode (sticky by default). */
+  modeOf(padId: string): PadMode { return padMode(this.state, padId) }
+
+  /** Sets how a pad opens (the menu that sets it comes later; the e2e sets it through the hook). */
+  setMode(padId: string, mode: PadMode): void { this.apply(setPadMode(this.state, this.host.pads(), padId, mode), undefined) }
+
+  private anyFloat(): boolean { return this.state.left.float !== undefined || this.state.right.float !== undefined }
+
+  /** The side whose float `t` is in (its wrapper or its sash), if any. */
+  private floatSideOf(t: Element | null): Side | undefined {
+    for (const s of SIDES) {
+      const w = this.shownWrappers[s].float
+      if (t && ((w && w.contains(t)) || this.floatSash[s].contains(t))) return s
+    }
+    return undefined
+  }
+
+  /** Whether a pointer down on `t` leaves `side`'s float open: in it, on its sash, on its own icons, anywhere on the other side, in a menu or dialog. */
+  private keepsFloat(side: Side, t: Element | null): boolean {
+    if (!this.state[side].float) return true
+    if (!t) return false
+    if (this.floatSideOf(t) === side) return true
+    if (this.strip(side).contains(t) && t.closest('.sb-icon')) return true
+    // The sides are independent: the other side's bar (strip, sash), its pads and its float leave this float open.
+    const other = otherSide(side)
+    if (this.asides[other].contains(t) || this.floatSash[other].contains(t) || t.closest<HTMLElement>('#pads > .pad')?.dataset.side === other) return true
+    return !!t.closest(FLOAT_KEEPS)
+  }
+
+  private closeFloats(sides: readonly Side[]): void {
+    let next = this.state
+    for (const s of sides) next = closeFloat(next, s)
+    this.apply(next, undefined)
+  }
 
   /** The current owners when the setting `ui.padsFollowFocus` is on; undefined (the default behaviour) when off. */
   private owners(): PadOwners | undefined {
     return this.host.padsFollowFocus() ? { deskId: this.host.activeDeskId(), panelId: this.host.activePanelId() } : undefined
   }
-  isOpen(padId: string): boolean { return SIDES.some(s => this.openOn(s)?.id === padId) }
+  isOpen(padId: string): boolean { return SIDES.some(s => this.openOn(s)?.id === padId || this.floatOn(s)?.id === padId) }
   sideOf(padId: string): Side | undefined { const p = this.pad(padId); return p ? sideOf(this.state, p) : undefined }
   isMoved(padId: string): boolean { const p = this.pad(padId); return !!p && isMoved(this.state, p) }
 
@@ -328,31 +411,45 @@ export class SideBars {
     const pads = this.host.pads()
     const desk = this.host.activeDeskId()
     const panel = this.host.activePanelId()
+    const floats: Record<Side, PadDescriptor | undefined> = { left: this.floatOn('left'), right: this.floatOn('right') }
+    const sticky: Record<Side, PadDescriptor | undefined> = { left: this.openOn('left'), right: this.openOn('right') }
     for (const side of SIDES) {
       const here = padsOn(pads, this.state, side)
-      const open = this.openOn(side)
+      const open = sticky[side]
+      const float = floats[side]
       const aside = this.asides[side]
       // A side with no pad has no strip at all.
       aside.hidden = here.length === 0
       aside.classList.toggle('open', !!open)
+      // The float covers the sticky's edge: its sash goes while the float is over it (the float has its own).
+      aside.classList.toggle('float-open', !!float)
+      this.floatSash[side].hidden = !float
       // The strip showing with its pad closed: the desks sit flush to it (styles.css `#workbench.flush-left #dock`). A class
       // set here, not a `:has()` on the workbench: that one is asked again on every node that changes below it.
       this.workbench.classList.toggle(`flush-${side}`, !aside.hidden && !open)
       const strip = aside.querySelector<HTMLElement>(STRIP)!
       // The strip is redrawn; a button that had the keyboard (Enter, Space) keeps it.
       const focused = (strip.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.pad : undefined)
-      strip.replaceChildren(...here.map(p => this.iconButton(p, p.id === open?.id)))
+      strip.replaceChildren(...here.map(p => this.iconButton(p, p.id === open?.id || p.id === float?.id)))
       if (focused) strip.querySelector<HTMLElement>(`[data-pad="${CSS.escape(focused)}"]`)?.focus()
-      if (open) {
-        if (open.scope === 'panel' && !panel) this.ensureNoTarget(open)
-        else this.ensureView(open, open.scope === 'desk' ? desk : undefined, open.scope === 'panel' ? panel : undefined)
+      for (const p of [open, float]) {
+        if (!p) continue
+        if (p.scope === 'panel' && !panel) this.ensureNoTarget(p)
+        else this.ensureView(p, p.scope === 'desk' ? desk : undefined, p.scope === 'panel' ? panel : undefined)
       }
     }
+    const shownWrappers: Record<Side, { sticky?: HTMLElement; float?: HTMLElement }> = { left: {}, right: {} }
+    /** Whether `pad` is shown on `side` now (sticky or float), and in which mode. */
+    const shownAs = (pad: PadDescriptor | undefined, side: Side | undefined): 'sticky' | 'float' | undefined =>
+      !pad || !side ? undefined : sticky[side]?.id === pad.id ? 'sticky' : floats[side]?.id === pad.id ? 'float' : undefined
     for (const [padId, { wrapper: el }] of this.noTarget) {
       const pad = this.pad(padId)
       const side = pad ? sideOf(this.state, pad) : undefined
-      const shown = !!pad && !!side && !panel && this.openOn(side)?.id === pad.id
+      const as = panel ? undefined : shownAs(pad, side)
+      const shown = !!as
       if (side) el.dataset.side = side
+      el.classList.toggle('floating', !!pad && padMode(this.state, pad.id) === 'float')
+      if (as && side) shownWrappers[side][as] = el
       el.classList.toggle('shown', shown)
       el.toggleAttribute('inert', !shown)
       el.setAttribute('aria-hidden', String(!shown))
@@ -360,8 +457,11 @@ export class SideBars {
     for (const m of this.views.values()) {
       const pad = this.pad(m.padId)
       const side = pad ? sideOf(this.state, pad) : undefined
-      const shown = !!pad && !!side && this.openOn(side)?.id === pad.id && (m.deskId === undefined || m.deskId === desk) && (m.panelId === undefined || m.panelId === panel)
+      const as = (m.deskId === undefined || m.deskId === desk) && (m.panelId === undefined || m.panelId === panel) ? shownAs(pad, side) : undefined
+      const shown = !!as
       if (side) m.wrapper.dataset.side = side
+      m.wrapper.classList.toggle('floating', !!pad && padMode(this.state, pad.id) === 'float')
+      if (as && side) shownWrappers[side][as] = m.wrapper
       m.wrapper.classList.toggle('shown', shown)
       m.wrapper.toggleAttribute('inert', !shown)
       m.wrapper.setAttribute('aria-hidden', String(!shown))
@@ -369,6 +469,7 @@ export class SideBars {
       if (head && (m.deskId || m.panelId)) this.paintContext(head, this.contexts.get(m.wrapper), m.deskId, m.panelId)
       if (shown !== m.shown) { m.shown = shown; m.view.setVisible?.(shown) }
     }
+    this.shownWrappers = shownWrappers
     this.applyWidths()
   }
 
@@ -383,9 +484,17 @@ export class SideBars {
       const cached = this.stripWidth[s]
       strips[s] = cached ? cached : this.strip(s).offsetWidth
     }
-    const open = { left: !!this.openOn('left'), right: !!this.openOn('right') }
-    const key = `${width}|${strips.left}|${strips.right}|${open.left}|${open.right}|${this.state.left.width}|${this.state.right.width}|${!!this.state.left.open}|${!!this.state.right.open}`
-    if (key === this.widthKey) return
+    const openPad = { left: this.openOn('left'), right: this.openOn('right') }
+    const open = { left: !!openPad.left, right: !!openPad.right }
+    const floatPad = { left: this.floatOn('left'), right: this.floatOn('right') }
+    // A sticky pad's width is its own (else its side's); with none open the side's, as before pads had their own.
+    const want = (s: Side): number => openPad[s] ? padWidth(this.state, openPad[s].id, s) : this.state[s].width
+    const wantFloat = (s: Side): number => floatPad[s] ? padWidth(this.state, floatPad[s].id, s) : 0
+    const wrappers = this.shownWrappers
+    const key = `${width}|${strips.left}|${strips.right}|${open.left}|${open.right}|${want('left')}|${want('right')}|${!!this.state.left.open}|${!!this.state.right.open}|${wantFloat('left')}|${wantFloat('right')}`
+    const sameWrappers = SIDES.every(s => wrappers[s].sticky === this.widthWrappers?.[s].sticky && wrappers[s].float === this.widthWrappers?.[s].float)
+    if (key === this.widthKey && sameWrappers) return
+    this.widthWrappers = wrappers
     this.widthKey = key
     const narrow = isNarrowWorkbench(width)
     if (narrow !== this.narrow) {
@@ -397,11 +506,39 @@ export class SideBars {
     this.scrim.hidden = !(narrow && (this.state.left.open || this.state.right.open))
     const room = width - strips.left - strips.right
     // Narrow: a drawer takes no room from the desks and the other side is closed, so only the desks' minimum is kept.
-    const left = fitWidth(this.state.left.width, room, !narrow && open.right ? this.state.right.width : 0)
-    const right = fitWidth(this.state.right.width, room, !narrow && open.left ? left : 0)
+    const left = fitWidth(want('left'), room, !narrow && open.right ? want('right') : 0)
+    const right = fitWidth(want('right'), room, !narrow && open.left ? left : 0)
     this.workbench.style.setProperty('--sb-left-w', `${left}px`)
     this.workbench.style.setProperty('--sb-right-w', `${right}px`)
     for (const s of SIDES) this.workbench.style.setProperty(`--sb-${s}-strip`, `${strips[s]}px`)
+    // A float takes no room from the desks: it fits the room between the strips.
+    const fitted: Record<Side, number> = { left, right }
+    for (const s of SIDES) {
+      const fw = floatPad[s] ? Math.max(MIN_SIDEBAR_WIDTH, Math.min(clampWidth(wantFloat(s)), room)) : 0
+      this.workbench.style.setProperty(`--sb-${s}-fw`, `${fw}px`)
+      // Each shown pad carries its own width; a hidden one keeps the width it had (nothing in it is resized while closed).
+      const st = wrappers[s].sticky
+      if (st) st.style.width = `${fitted[s]}px`
+      const fl = wrappers[s].float
+      if (fl) fl.style.width = `${fw}px`
+    }
+  }
+
+  /** The wrappers the last width pass wrote (a new set of shown pads writes again even with the same widths). */
+  private widthWrappers: Record<Side, { sticky?: HTMLElement; float?: HTMLElement }> | undefined
+
+  /** A side's float sash, in #pads over the float's outer edge; hidden while no float is open there. */
+  private makeFloatSash(side: Side): HTMLElement {
+    const el = document.createElement('div')
+    el.className = 'pad-float-sash'
+    el.dataset.side = side
+    el.hidden = true
+    el.setAttribute('role', 'separator')
+    el.setAttribute('aria-orientation', 'vertical')
+    el.setAttribute('aria-label', `Largura da prancheta flutuante ${side === 'left' ? 'da esquerda' : 'da direita'}`)
+    el.title = 'Arraste para mudar a largura · duplo clique: largura padrão'
+    this.layer.append(el)
+    return el
   }
 
   private iconButton(pad: PadDescriptor, open: boolean): HTMLElement {
@@ -600,18 +737,24 @@ export class SideBars {
 
   // ---------- the sash ----------
 
+  /** The side bar's sash (the sticky pad's edge) and the float sash (the float pad's): each resizes the pad it edges and stores its width. */
   private wireSash(side: Side): void {
-    const sash = this.asides[side].querySelector<HTMLElement>('.sb-sash')!
+    this.wireOneSash(side, this.asides[side].querySelector<HTMLElement>('.sb-sash')!, () => this.openOn(side)?.id, `--sb-${side}-w`)
+    this.wireOneSash(side, this.floatSash[side], () => this.floatOn(side)?.id, `--sb-${side}-fw`)
+  }
+
+  private wireOneSash(side: Side, sash: HTMLElement, padOf: () => string | undefined, cssVar: string): void {
     sash.addEventListener('pointerdown', ev => {
-      if (ev.button !== 0 || !this.openOn(side)) return
+      const padId = padOf()
+      if (ev.button !== 0 || !padId) return
       ev.preventDefault()
       sash.setPointerCapture(ev.pointerId)
       const start = ev.clientX
-      const from = parseFloat(this.workbench.style.getPropertyValue(`--sb-${side}-w`)) || this.state[side].width
+      const from = parseFloat(this.workbench.style.getPropertyValue(cssVar)) || padWidth(this.state, padId, side)
       document.body.classList.add('sb-resizing')
       const move = (e: PointerEvent): void => {
         const dx = e.clientX - start
-        this.state = setWidth(this.state, side, side === 'left' ? from + dx : from - dx)
+        this.state = setPadWidth(this.state, side, padId, side === 'left' ? from + dx : from - dx)
         this.applyWidths()
       }
       const up = (): void => {
@@ -620,7 +763,7 @@ export class SideBars {
         sash.removeEventListener('pointercancel', up)
         document.body.classList.remove('sb-resizing')
         // What is saved is what shows (the window may have held it narrower than the drag asked).
-        this.state = setWidth(this.state, side, parseFloat(this.workbench.style.getPropertyValue(`--sb-${side}-w`)) || this.state[side].width)
+        this.state = setPadWidth(this.state, side, padId, parseFloat(this.workbench.style.getPropertyValue(cssVar)) || padWidth(this.state, padId, side))
         this.host.onChange()
       }
       sash.addEventListener('pointermove', move)
@@ -628,27 +771,29 @@ export class SideBars {
       sash.addEventListener('pointercancel', up)
     })
     sash.addEventListener('dblclick', () => {
-      if (!this.openOn(side)) return
-      this.state = setWidth(this.state, side, DEFAULT_SIDEBAR_WIDTH)
+      const padId = padOf()
+      if (!padId) return
+      this.state = setPadWidth(this.state, side, padId, DEFAULT_SIDEBAR_WIDTH)
       this.applyWidths()
       this.host.onChange()
     })
   }
 
   /** What the e2e reads: each side's strip, open pad and width; each live view. */
-  snapshot(): { left: SideSnapshot; right: SideSnapshot; placement: Record<string, Side>; views: { pad: string; desk?: string; panel?: string; side: string; shown: boolean; width: number }[] } {
+  snapshot(): { left: SideSnapshot; right: SideSnapshot; placement: Record<string, Side>; modes: Record<string, 'float'>; widths: Record<string, number>; views: { pad: string; desk?: string; panel?: string; side: string; shown: boolean; width: number }[] } {
     const side = (s: Side): SideSnapshot => ({
       strip: this.asides[s].hidden ? [] : [...this.asides[s].querySelectorAll<HTMLElement>('.sb-icon')].map(b => b.dataset.pad!),
       open: this.openOn(s)?.id,
+      float: this.floatOn(s)?.id,
       width: this.state[s].width,
       shownWidth: parseFloat(this.workbench.style.getPropertyValue(`--sb-${s}-w`)) || 0,
       slot: (this.asides[s].querySelector<HTMLElement>('.sb-slot')?.offsetWidth) ?? 0,
     })
     return {
-      left: side('left'), right: side('right'), placement: { ...this.state.placement },
+      left: side('left'), right: side('right'), placement: { ...this.state.placement }, modes: { ...this.state.modes }, widths: { ...this.state.widths },
       views: [...this.views.values()].map(m => ({ pad: m.padId, ...(m.deskId ? { desk: m.deskId } : {}), ...(m.panelId ? { panel: m.panelId } : {}), side: m.wrapper.dataset.side ?? '', shown: m.shown, width: m.wrapper.offsetWidth })),
     }
   }
 }
 
-export interface SideSnapshot { strip: string[]; open: string | undefined; width: number; shownWidth: number; slot: number }
+export interface SideSnapshot { strip: string[]; open: string | undefined; float: string | undefined; width: number; shownWidth: number; slot: number }
