@@ -45,6 +45,7 @@ import { agentHue } from '../../../app/shared/agent-color.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
+import { createFindBar } from './find-bar.ts'
 import { firstUnreadSeq, isFarUp, jumpPill, speechAsMarkdown } from './reading-rules.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
 import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
@@ -347,6 +348,16 @@ export function createChannelViews(host: ChannelHost) {
     private rxNarrow = false
     private recents: string[] = []
     private readonly composerSlot = el('div', 'ch-composer-slot')
+    /** The search bar over the conversation (Ctrl+F in the pane): find-bar.ts. */
+    private readonly find = createFindBar({
+      host: this.conv,
+      msgs: this.msgs,
+      lines: () => this.timeline.lines,
+      more: () => this.timeline.more,
+      loadOlder: () => this.loadOlder(),
+      disposed: () => this.disposed,
+      fallbackFocus: () => { if (!this.isClosed() && this.composerSlot.contains(this.composer.element)) this.composer.focus(); else this.msgs.focus({ preventScroll: true }) },
+    })
     private readonly side = el('div', 'ch-members')
     /** The narrow composition's strip of members (one button): over the conversation, folded or with its list down. */
     private readonly fold = el('button', 'ch-fold')
@@ -544,6 +555,13 @@ export function createChannelViews(host: ChannelHost) {
       })
       // The keyboard: the arrows walk the speeches, R and 1-5 react, the menu key opens the speech's menu (see onMsgKey).
       this.msgs.addEventListener('keydown', ev => this.onMsgKey(ev))
+      // Ctrl+F anywhere in the pane (the box included) opens the search of this conversation; the image viewer keeps its own keys.
+      this.element.addEventListener('keydown', ev => {
+        if (ev.defaultPrevented || this.viewer.isOpen() || !(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey || ev.key.toLowerCase() !== 'f') return
+        ev.preventDefault()
+        ev.stopPropagation()
+        this.find.open()
+      })
       this.msgs.addEventListener('focusin', ev => {
         const m = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.ch-msg') : null
         if (!m) return
@@ -660,6 +678,7 @@ export function createChannelViews(host: ChannelHost) {
       this.closePicker(false)
       this.ro?.disconnect()
       this.contentRo?.disconnect()
+      this.find.dispose()
       this.overlays?.disconnect()
       for (const s of this.subs) s.dispose()
       this.memberListeners.clear()
@@ -1747,6 +1766,7 @@ export function createChannelViews(host: ChannelHost) {
         ;(again ?? msg)?.focus({ preventScroll: true })
       }
       this.watchContent()
+      this.find.repainted()
     }
 
     /**

@@ -517,3 +517,17 @@ export const READ_TEXT = {
   copyMarkdown: 'Copiar como markdown',
   copiedMarkdown: 'Fala copiada como markdown',
 } as const
+
+/** The words of the search bar of a channel (Ctrl+F): find-bar.ts draws them, find-rules.ts words the counter. */
+export const FIND_TEXT = {
+  label: 'Buscar na conversa',
+  placeholder: 'Buscar na conversa (de:Nome filtra por autor)',
+  next: 'Próximo resultado',
+  prev: 'Resultado anterior',
+  close: 'Fechar busca',
+  none: 'Nenhum resultado',
+  older: 'Procurar em mensagens mais antigas',
+  searching: 'Procurando em mensagens mais antigas…',
+  endOfHistory: 'Fim do histórico: nada mais antigo.',
+  counter: (at: number, total: number): string => `${at} de ${total}`,
+} as const

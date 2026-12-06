@@ -585,3 +585,15 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-newbar.jump { left: auto; right: 14px; transform: none; }
 .ch-newline { color: var(--accent); }
 .ch-newline::before, .ch-newline::after { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+
+/* The search of the conversation (Ctrl+F): a small bar at the top of the column; the marks are classes on the drawn speeches. */
+.ch-find { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-bottom: 1px solid var(--border); background: var(--bg-2); flex: 0 0 auto; flex-wrap: wrap; }
+.ch-find[hidden] { display: none; }
+.ch-find-input { flex: 1 1 160px; min-width: 0; padding: 3px 7px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); font: inherit; }
+.ch-find-input:focus { outline: 1px solid var(--accent); }
+.ch-find-count { font-size: 11.5px; color: var(--fg-dim); white-space: nowrap; min-width: 6ch; }
+.ch-find .ch-btn { padding: 1px 8px; }
+.ch-find .ch-btn:disabled { opacity: .5; }
+.ch-find-older { font-size: 11.5px; }
+.ch-msg.ch-find-hit { background: color-mix(in srgb, var(--x-alert) 10%, transparent); }
+.ch-msg.ch-find-cur { background: color-mix(in srgb, var(--x-alert) 22%, transparent); outline: 2px solid var(--accent); outline-offset: -2px; }
