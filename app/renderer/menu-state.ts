@@ -2,7 +2,7 @@
 // Reads come from a cache of the last value main echoed; writes go through the pure mutations of shared/actions/mutate.ts and
 // `setUi`, so a change made elsewhere (another window, the file edited by hand) reaches the cache by the same `onUi` echo.
 import { ALL_SURFACES, MenuStateDoc, type MenuStateDocInput, type PinInput, type PinSide } from '../shared/actions/schema.ts'
-import { moveStar, movePin, setMark, setPin, type Mark, type PinPatch } from '../shared/actions/mutate.ts'
+import { moveStar, movePin, seedSurface, setMark, setPin, type Mark, type PinPatch } from '../shared/actions/mutate.ts'
 import { DEFAULT_UI, normalizeMenus, type UiSettings } from '../shared/ui-settings.ts'
 
 type Api = Pick<Window['tether'], 'getUi' | 'setUi' | 'onUi'>
@@ -84,3 +84,15 @@ export const applyMark = (surface: string, id: string, mark: Mark, preset?: read
 export const applyPin = (surface: string, id: string, patch: PinPatch, preset?: readonly PinInput[]): Promise<void> => write(d => setPin(d, surface, id, patch, preset))
 export const applyMovePin = (surface: string, id: string, beforeId: string | null, side?: PinSide, preset?: readonly PinInput[]): Promise<void> => write(d => movePin(d, surface, id, beforeId, side, preset))
 export const applyMoveStar = (surface: string, id: string, beforeId: string | null): Promise<void> => write(d => moveStar(d, surface, id, beforeId))
+
+/** Starts `target` from the marks of the `sources` surfaces on the given action ids when it has none (shared/actions/mutate.ts seedSurface); writes nothing when there is nothing to seed. */
+export async function seedMenuSurface(target: string, ids: readonly string[], sourcePrefix: string): Promise<void> {
+  await connectMenuState()
+  const doc = normalizeMenus(ui.menus)
+  if (doc.menus?.[target]) return
+  const next = seedSurface(doc, target, Object.keys(doc.menus ?? {}).filter(k => k.startsWith(sourcePrefix)), ids)
+  if (next === doc) return
+  const nextUi = { ...ui, menus: next }
+  api!.setUi(nextUi)
+  receive(nextUi)
+}

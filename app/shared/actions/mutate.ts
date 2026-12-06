@@ -95,3 +95,27 @@ export function moveStar(doc: MenuStateDocInput, surface: string, id: string, be
   const starred = moveIn(stateFor(doc, surface).starred, x => x, id, beforeId)
   return starred ? writeList(doc, surface, 'starred', starred) : doc
 }
+
+/**
+ * Starts a surface from the marks other surfaces wrote for the same actions: when `target` has no entry, it gets the union of
+ * the marks of `sources` (pins by first appearance, starred, hidden) restricted to the action `ids`; the sources are left as
+ * they are. A surface that already has an entry, or no mark to take, returns the same document.
+ */
+export function seedSurface(doc: MenuStateDocInput, target: string, sources: readonly string[], ids: readonly string[]): MenuStateDocInput {
+  if (doc.menus?.[target]) return doc
+  const keep = new Set(ids)
+  const entry: MenuStateInput = {}
+  const pins: PinInput[] = [], starred: string[] = [], hidden: string[] = []
+  for (const s of sources) {
+    const from = doc.menus?.[s]
+    if (!from) continue
+    for (const p of from.pins ?? []) if (keep.has(p.id) && !pins.some(q => q.id === p.id)) pins.push(minimalPin(p))
+    for (const id of from.starred ?? []) if (keep.has(id) && !starred.includes(id)) starred.push(id)
+    for (const id of from.hidden ?? []) if (keep.has(id) && !hidden.includes(id)) hidden.push(id)
+  }
+  if (pins.length) entry.pins = pins
+  if (starred.length) entry.starred = starred
+  if (hidden.length) entry.hidden = hidden
+  if (Object.keys(entry).length === 0) return doc
+  return { ...doc, menus: { ...doc.menus, [target]: entry } }
+}
