@@ -3,6 +3,7 @@
 // group, and the sentence for an agent's last action. The view (renderer.ts) feeds these what it knows (the panes, the agents,
 // who has each tab) and only draws the answer.
 import type { DialogSpec } from '../../app/shared/dialog.ts'
+import { PANE_MARK_TEXT } from '../../app/shared/pane-state.ts'
 import type { MenuPin } from '../../app/renderer/ext-api.ts'
 import { controlTexts, type Control } from './control-rules.ts'
 import { PERSON_NAME, shortName } from './rules.ts'
@@ -181,7 +182,7 @@ export function lastActionText(i: { control: Control; asking: boolean; expired: 
   if (i.expired) return `${i.name} desistiu de esperar`
   if (i.control === 'user') return 'com você'
   if (i.control === 'paused') return 'pausada'
-  if (i.ended) return `${i.name} encerrado`
+  if (i.ended) return `${i.name} ${PANE_MARK_TEXT.ended}`
   if (!i.action || i.now - i.action.at > ACTION_FRESH_MS) return 'sem ação agora'
   const host = hostOf(i.url)
   return host ? `${VERB[i.action.kind]} em ${host}` : VERB[i.action.kind]
@@ -216,7 +217,7 @@ export const padSeeAgent = (name: string): string => `Ver guias do ${name}`
 export const PAD_SHOW_ALL = 'Mostrar todas'
 export const PAD_NONE_OF_AGENT = 'Este agente não tem guias abertas.'
 /** After an ended agent's name in its group ("Sonda · encerrado"). */
-export const PAD_ENDED_MARK = 'encerrado'
+export const PAD_ENDED_MARK = PANE_MARK_TEXT.ended
 export const PAD_CLOSE_ALL_ENDED = 'Fechar as guias de agentes encerrados'
 /** Every closed tab to the Lixeira (it comes back from there with "Restaurar" until it expires). */
 export const PAD_RELEASE_CLOSED = 'Mandar as guias fechadas para a lixeira'

@@ -1,5 +1,6 @@
 // The browser extension's texts (design §5.3 and §12a), pure so the unit test and the views share them.
 import { hueOf } from '../../app/renderer/agent-hue.ts'
+import { PANE_MARK_TEXT } from '../../app/shared/pane-state.ts'
 
 export const EMPTY_TITLE = 'Nenhuma guia aberta'
 export const EMPTY_HELP = 'Quando um agente abrir uma guia, ela aparece aqui.'
@@ -93,7 +94,7 @@ export function shortName(name: string | undefined): string {
 /** The owner chip: the short name, "‹Agente› encerrado" once it exited (the chip then dimmed), or a neutral word when no pane shows it. */
 export function ownerChip(agent: { name: string; alive: boolean } | undefined): { text: string; ended: boolean; known: boolean } {
   if (!agent) return { text: 'Agente', ended: false, known: false }
-  return agent.alive ? { text: shortName(agent.name), ended: false, known: true } : { text: `${shortName(agent.name)} encerrado`, ended: true, known: true }
+  return agent.alive ? { text: shortName(agent.name), ended: false, known: true } : { text: `${shortName(agent.name)} ${PANE_MARK_TEXT.ended}`, ended: true, known: true }
 }
 
 /** The owner's hue is the agent's hue: one colour function for every host (app/renderer/agent-hue.ts: the one the person chose, else the automatic). */

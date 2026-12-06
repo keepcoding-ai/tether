@@ -11,6 +11,7 @@
 // right; the icons that do not fit leave the bar (right to left), never the menu. Esc and the header's switch take the
 // pad back to the frame. The model is app/renderer/panel-frames.ts; the frames live in the core (TetherUi.pads.panelFrames).
 import { type ActionBar, createActionBar } from '../../app/renderer/action-bar.ts'
+import { PANE_MARK_TEXT } from '../../app/shared/pane-state.ts'
 import { ICON_NAMES, icon, type IconName } from '../../app/renderer/icons.ts'
 import { identityMark, identityOf } from '../../app/renderer/agent-identity.ts'
 import { emblemNode } from '../../app/renderer/door/tab-emblem-rules.ts'
@@ -81,7 +82,7 @@ export function panelKind(r: PanelFrameRow, agent: AgentPane | undefined, info: 
 /** The owner's state in words: "rodando"/"encerrado" for an agent, "em foco", "fechado"/"sessão encerrada". */
 export function ownerState(r: PanelFrameRow, agent: AgentPane | undefined, revivable: { ok: boolean; reason: string } | undefined): string[] {
   if (r.loose) return [revivable?.reason.includes('encerrada') ? 'sessão encerrada' : 'fechado']
-  return [agent ? (agent.alive ? 'rodando' : 'encerrado') : '', r.focused ? 'em foco' : ''].filter(Boolean)
+  return [agent ? (agent.alive ? 'rodando' : PANE_MARK_TEXT.ended) : '', r.focused ? 'em foco' : ''].filter(Boolean)
 }
 
 /** A guide's name: its agent's name when it is one, else its tab's title. */

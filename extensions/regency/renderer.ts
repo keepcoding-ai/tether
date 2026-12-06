@@ -2,6 +2,7 @@
 // model's input (the desk tree of the core, the owner board of for-agents, the channel feed of channels, the agents). Events
 // only mark the pane dirty; one animation frame repaints it, and only while the Regency is the visible desk.
 import type { ContextMenuItem, ContextMenuRow, Disposable, TetherUi, TreePane, WakeAnswer } from '../../app/renderer/ext-api.ts'
+import { PANE_MARK_TEXT, PANE_STATE_TEXT } from '../../app/shared/pane-state.ts'
 import type { IdentityInput } from '../../app/renderer/agent-identity.ts'
 import { hueOf } from '../../app/renderer/agent-hue.ts'
 import { GO_DESK_LABEL } from '../../app/renderer/manager-menu-rules.ts'
@@ -344,7 +345,7 @@ export function activate(ui: TetherUi): Disposable[] {
     if (t.kind !== 'agent') return
     const p = treePane(t.id)
     const name = nameOf(t.id)
-    if (p?.asleep) { refuse(`${name} está hibernando`, 'Desperte a guia (menu da linha, "Despertar guia") para falar com o agente.'); return }
+    if (p?.asleep) { refuse(`${name} está ${PANE_STATE_TEXT.asleep}`, 'Desperte a guia (menu da linha, "Despertar guia") para falar com o agente.'); return }
     if (p?.exited) { refuse(`${name} está encerrado`, 'A sessão terminou: reinicie o agente para falar com ele.'); return }
     openQuickView(t, true)
   }
@@ -355,7 +356,7 @@ export function activate(ui: TetherUi): Disposable[] {
     const row = ui.desks.menuEntries(deskId, { from: 'manager', onWake: woke }).find((e): e is ContextMenuItem => e !== 'sep' && e.id === rowId)
     if (row && !row.disabled) { row.run(); return }
     const name = ui.desks.list().find(d => d.id === deskId)?.name ?? 'A mesa'
-    if (wake) refuse(`${name} não está hibernando`, 'A mesa já está desperta.')
+    if (wake) refuse(`${name} não está ${PANE_STATE_TEXT.asleep}`, 'A mesa já está desperta.')
     else refuse(`${name} não pode hibernar agora`, 'A última mesa desperta fica desperta, e uma mesa que já hibernou não hiberna de novo.')
   }
 
@@ -466,7 +467,7 @@ export function activate(ui: TetherUi): Disposable[] {
       const name = nameOf(id)
       const p = treePane(id)
       // Asleep or ended there is no terminal to talk to: the row says so, off.
-      const off = p?.asleep ? 'hibernando' : p?.exited ? 'encerrado' : undefined
+      const off = p?.asleep ? PANE_STATE_TEXT.asleep : p?.exited ? PANE_MARK_TEXT.ended : undefined
       extra.push(
         off
           ? { id: 'regency.talk', icon: 'chats-circle', label: `Falar com ${name} (${off})`, disabled: true, run: () => {} }

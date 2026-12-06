@@ -2,6 +2,7 @@
 // shows. The menu reads a SUMMARY, never the list of all sessions; whatever the number of sessions, it has at most
 // QUICK_MENU_MAX_LINES lines and never scrolls. The ended ones are never in the standing lists (a search may find one).
 import type { SessionsSummary } from '../../src/daemon/sessions-index.ts'
+import { PANE_STATE_TEXT } from '../shared/pane-state.ts'
 import { deskLabel, type SessionRow } from '../../src/daemon/sessions-query.ts'
 import { SESSION_STATE_LABEL, isLiveState, type SessionStateId } from '../../src/daemon/sessions-vocab.ts'
 import { formatAgo } from './sessions-rules.ts'
@@ -57,7 +58,7 @@ export function summaryText(s: SessionsSummary): string {
   const parts: string[] = []
   const calling = s.byState.calling
   if (calling > 0) parts.push(plural(calling, 'chama você', 'chamam você'))
-  if (s.byState.working > 0) parts.push(`${s.byState.working} trabalhando`)
+  if (s.byState.working > 0) parts.push(`${s.byState.working} ${PANE_STATE_TEXT.busy}`)
   if (s.byState.idle > 0) parts.push(plural(s.byState.idle, 'ociosa', 'ociosas'))
   return parts.join(' · ')
 }

@@ -1,5 +1,6 @@
 // How a slot is named and described where its pane shows it (the status bar, the overlays, the tab). Pure (no DOM, unit-tested).
 import { agentTable } from './agent-ui.ts'
+import { PANE_MARK_TEXT } from '../shared/pane-state.ts'
 import { slotTitle } from '../shared/agent-info.ts'
 import type { SlotKind, SlotState, SlotStatus } from '../../src/daemon/protocol.ts'
 
@@ -8,7 +9,7 @@ export const STATUS_LABEL: Record<SlotStatus, string> = {
   running: 'rodando',
   queued: 'na fila',
   starting: 'iniciando…',
-  exited: 'encerrado',
+  exited: PANE_MARK_TEXT.ended,
   unconfirmed: 'não confirmado',
   error: 'erro',
 }

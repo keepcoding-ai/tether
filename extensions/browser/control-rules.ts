@@ -1,3 +1,4 @@
+import { PANE_MARK_TEXT } from '../../app/shared/pane-state.ts'
 // The pure rules of who has a tab (Tether Browser E7, design §3.3, §6, §12b rules 14-16). Two separate bits per tab: who
 // HOLDS it (the agent, by default, or the person: she took it, or the agent asked for help) and whether it is PAUSED (the
 // brake: one tab, all of them, all of one agent's). What the agent sees is one of three: `user` while the person holds it
@@ -219,14 +220,14 @@ export function heldError(c: Exclude<Control, 'agent'>): { code: string; message
 export const controlTexts = (agent: string) => ({
   agent: `${agent} usando`,
   /** The bar of a tab whose agent exited (its chip says the same). */
-  ended: `${agent} encerrado`,
+  ended: `${agent} ${PANE_MARK_TEXT.ended}`,
   /** The pill of an ended agent on a narrow pane. */
   endedShort: 'Encerrado',
   user: 'Com você',
   /** The owner pill while a help request is open, and after it ran out. */
   userAsked: `Com você · pedido do ${agent}`,
   userExpired: `Com você · ${agent} desistiu de esperar`,
-  userEnded: `Com você · ${agent} encerrado`,
+  userEnded: `Com você · ${agent} ${PANE_MARK_TEXT.ended}`,
   paused: 'Pausada',
   take: 'Assumir',
   giveBack: `Devolver ao ${agent}`,

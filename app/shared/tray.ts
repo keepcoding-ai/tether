@@ -1,6 +1,7 @@
 // The tray menu as data: built from the daemon's slot states, turned into an Electron Menu by app/main/tray.ts.
 // Kept free of Electron so the unit tests can build and read it.
 import type { SlotState, SlotStatus } from '../../src/daemon/protocol.ts'
+import { PANE_MARK_TEXT, PANE_STATE_TEXT } from './pane-state.ts'
 
 /** Menu commands that are not a pane. */
 export type TrayCommand = 'open' | 'open-drawer' | 'restart-daemon' | 'quit-keep' | 'quit-all'
@@ -51,7 +52,7 @@ const STATUS_LABEL: Record<SlotStatus, string> = {
   running: 'rodando',
   starting: 'iniciando',
   queued: 'na fila',
-  exited: 'encerrado',
+  exited: PANE_MARK_TEXT.ended,
   unconfirmed: 'aguardando escolha',
   error: 'com erro',
 }
@@ -87,7 +88,7 @@ export function trayModel(slots: Iterable<SlotState>, notices: readonly TrayNoti
   if (list.length > 0) {
     items.push({ kind: 'separator' })
     for (const s of list.slice(0, TRAY_PANE_LIMIT)) {
-      const state = s.attention === 'waiting' ? 'espera você' : s.attention === 'done' ? 'terminou' : STATUS_LABEL[s.status]
+      const state = s.attention === 'waiting' ? PANE_STATE_TEXT.waiting : s.attention === 'done' ? PANE_MARK_TEXT.done : STATUS_LABEL[s.status]
       items.push({ kind: 'pane', slotId: s.slotId, label: `${slotLabel(s)} (${state})`, status: s.status })
     }
     if (list.length > TRAY_PANE_LIMIT) items.push({ kind: 'info', label: `e mais ${list.length - TRAY_PANE_LIMIT}` })

@@ -2,6 +2,7 @@
 // was not in front, the level of the system toasts (the SAME setting as the settings page: `notifications.os`) and a
 // temporary mute. Main owns the history and the mute (app/main/main.ts, rules in app/shared/os-notify.ts); this draws them.
 import { icon } from './icons.ts'
+import { PANE_MARK_TEXT } from '../shared/pane-state.ts'
 import { bellState, normalizeOsNotify, OS_NOTIFY_LEVELS, type AttentionState, type MuteChoice, type OsNotifyLevel } from '../shared/os-notify.ts'
 
 const LEVEL_LABEL: Record<OsNotifyLevel, string> = { all: 'Todas', waiting: 'Só quando esperam você', off: 'Desligadas' }
@@ -58,7 +59,7 @@ export function setupBell(deps: BellDeps): { close(): void } {
       b.type = 'button'
       b.className = `bell-item${e.seen ? '' : ' unseen'}`
       const name = Object.assign(document.createElement('span'), { className: 'bell-name', textContent: e.label })
-      const kind = Object.assign(document.createElement('span'), { className: `bell-kind ${e.kind}`, textContent: e.kind === 'waiting' ? 'esperando' : 'terminou' })
+      const kind = Object.assign(document.createElement('span'), { className: `bell-kind ${e.kind}`, textContent: e.kind === 'waiting' ? 'esperando' : PANE_MARK_TEXT.done })
       const at = Object.assign(document.createElement('span'), { className: 'bell-at', textContent: hhmm(e.at) })
       b.append(name, kind, at)
       b.addEventListener('click', () => { toggle(false); deps.openSlot(e.slotId) })

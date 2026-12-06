@@ -13,7 +13,7 @@ import { formatAgo } from '../../../app/renderer/sessions-rules.ts'
 import { createChannelViews } from '../../../extensions/channels/renderer/channel-pane.ts'
 import { regencyModelOf, type Target, type TreeDeskRow, type TreePaneRow } from '../../../extensions/regency/model.ts'
 import { glyph as paneGlyph, paneStateOf } from '../../../extensions/regency/renderer/columns.ts'
-import { paneStateOf as paneStateOfFacts } from '../../../app/shared/pane-state.ts'
+import { PANE_STATE_TEXT, paneStateOf as paneStateOfFacts } from '../../../app/shared/pane-state.ts'
 import { layoutParams, tierOf, type RegencyLayout, type Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import { RegencyPane } from '../../../extensions/regency/renderer/pane.ts'
 import { keysStrip, mountSpatialFocus } from './focus.ts'
@@ -276,7 +276,7 @@ class QuickCard {
     }
     const swatch = el('span', 'rr-swatch')
     swatch.style.setProperty('--rr-desk', `var(--x-${desk.color}, var(--accent))`)
-    row('Mesa', swatch, `${desk.name}${desk.asleep ? ' · hibernando' : ''}`)
+    row('Mesa', swatch, `${desk.name}${desk.asleep ? ` · ${PANE_STATE_TEXT.asleep}` : ''}`)
     if (agent) row('Motor', engineOf(agent.kind).label)
     const state = paneStateOf(pane)
     const since = input.since[`agent:${pane.target.id}`] ?? input.since[`pane:${pane.target.id}`]

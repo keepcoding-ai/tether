@@ -2,6 +2,7 @@
 // summary, the bulk-close batch and the short Portuguese texts. Absorbs the old closed-slots model (groupClosed,
 // forgetEndedSituation). A "guia" is a tab (pane) showing the session.
 import type { SlotState } from '../../src/daemon/protocol.ts'
+import { PANE_STATE_TEXT } from '../shared/pane-state.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import type { DialogSpec } from '../shared/dialog.ts'
 import { buttonTitle as pauseButtonTitle, counter as pauseCounter, hasBatch, orderedEntries, pauseAction } from './pause-rules.ts'
@@ -163,7 +164,7 @@ function rowText(s: SessionSlot, state: TurnState, now: number): string {
     case 'attention': return 'pede atenção'
     case 'busy': {
       const busy = sinceMs(s.busySince, now)
-      return busy === undefined ? 'trabalhando agora' : `trabalhando ${formatAgo(busy)}`
+      return busy === undefined ? `${PANE_STATE_TEXT.busy} agora` : `${PANE_STATE_TEXT.busy} ${formatAgo(busy)}`
     }
     case 'idle': {
       const idle = sinceMs(s.idleSince, now)

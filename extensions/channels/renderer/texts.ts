@@ -3,7 +3,7 @@
 // membro, moderador, calado).
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { DialogSpec } from '../../../app/shared/dialog.ts'
-import { paneStateOf, type PaneState, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
+import { PANE_STATE_TEXT, paneStateOf, type PaneState, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import type { PaneEmblem, PickItem, PickSpec } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
 import { GROUP_IDS, GROUP_LABELS, channelGroupFolds, createGroupFolds, groupChannels, type GroupFolds, type GroupId } from './channel-groups.ts'
@@ -150,7 +150,7 @@ export interface JoinContext {
 }
 
 export const JOIN_GROUP = { drawer: 'Gaveta e blocos', noDesk: 'Sem mesa', stopped: 'Parados' } as const
-export const JOIN_MARK = { removed: 'tirado deste canal', stopped: 'parado', asleep: 'mesa hibernando', noDesk: 'sem mesa' } as const
+export const JOIN_MARK = { removed: 'tirado deste canal', stopped: 'parado', asleep: `mesa ${PANE_STATE_TEXT.asleep}`, noDesk: 'sem mesa' } as const
 
 /**
  * The join's list (G5): every agent pane outside the channel. Groups in order: the active desk ("Nesta mesa · nome"), the
