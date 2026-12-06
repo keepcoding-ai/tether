@@ -6,9 +6,12 @@ import { HUE_NAMES, HUES, type HueName, oklchToLinear } from './palette.ts'
 /** The palette hues an agent never wears (colours of state). */
 export const STATE_HUES: readonly HueName[] = ['red', 'orange', 'yellow', 'green']
 
+/** Hues left out of the menu for sitting too close to a state colour (lime hugs yellow and green). */
+const NEAR_STATE_HUES: readonly HueName[] = ['lime']
+
 /** Portuguese names of the choosable hues, as the menu shows them. */
 const LABELS: Readonly<Partial<Record<HueName, string>>> = {
-  lime: 'Lima', teal: 'Verde-azulado', cyan: 'Ciano', sky: 'Céu', blue: 'Azul', purple: 'Roxo', magenta: 'Magenta', pink: 'Rosa',
+  teal: 'Verde-azulado', cyan: 'Ciano', sky: 'Céu', blue: 'Azul', purple: 'Roxo', magenta: 'Magenta', pink: 'Rosa',
 }
 
 export interface AgentHueChoice { name: HueName; label: string; hue: number }
@@ -26,5 +29,5 @@ export function paletteHslHue(name: HueName): number {
 
 /** The choosable hues, in the palette's order around the wheel. */
 export const AGENT_HUE_CHOICES: readonly AgentHueChoice[] = HUE_NAMES
-  .filter(n => !STATE_HUES.includes(n))
+  .filter(n => !STATE_HUES.includes(n) && !NEAR_STATE_HUES.includes(n))
   .map(n => ({ name: n, label: LABELS[n] ?? n, hue: paletteHslHue(n) }))

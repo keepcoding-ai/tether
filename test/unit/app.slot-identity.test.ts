@@ -87,7 +87,8 @@ test('AGENT_HUE_CHOICES: the palette without red, orange, yellow and green, each
   assert.deepEqual([...STATE_HUES].sort(), ['green', 'orange', 'red', 'yellow'])
   const names = AGENT_HUE_CHOICES.map(c => c.name)
   for (const s of STATE_HUES) assert.equal(names.includes(s), false, s)
-  assert.deepEqual(names, ['lime', 'teal', 'cyan', 'sky', 'blue', 'purple', 'magenta', 'pink'])
+  assert.equal(names.includes('lime'), false, 'lime hugs yellow and green')
+  assert.deepEqual(names, ['teal', 'cyan', 'sky', 'blue', 'purple', 'magenta', 'pink'])
   assert.equal(new Set(AGENT_HUE_CHOICES.map(c => c.hue)).size, AGENT_HUE_CHOICES.length)
   for (const c of AGENT_HUE_CHOICES) {
     assert.equal(chosenHue(c.hue), c.hue, `${c.name} is a valid chosen hue`)
